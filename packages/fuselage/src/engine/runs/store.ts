@@ -188,7 +188,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			c.cte(
 				'admitted',
 				`WITH busy AS (${busy}),
-				ranked AS (SELECT q.id, q.automation, q.due_at, pg_column_size(q.input) AS bytes, row_number() OVER (PARTITION BY q.automation ORDER BY q.due_at, q.id) AS n
+				ranked AS (SELECT q.id, q.automation, q.due_at, pg_column_size(q.input) + coalesce(pg_column_size(q.trigger), 0) AS bytes, row_number() OVER (PARTITION BY q.automation ORDER BY q.due_at, q.id) AS n
 					FROM sys_run q WHERE q.state = 'queued' AND q.due_at <= ${due}::timestamptz
 					AND (NOT ${c.p(pruned)} OR q.automation <> ${c.p(PRUNE)}))
 				SELECT r.id, sum(r.bytes) OVER (ORDER BY r.due_at, r.id) - r.bytes AS before
@@ -197,7 +197,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			runPiece(c,
 				'claimed',
 				`WITH queue_head AS MATERIALIZED (SELECT q.id FROM sys_run q JOIN admitted a ON a.id = q.id
-					WHERE a.before < ${CLAIM_BYTES} FOR UPDATE OF q SKIP LOCKED)
+					WHERE a.before < ${CLAIM_BYTES} AND q.state = 'queued' AND q.due_at <= ${due}::timestamptz FOR UPDATE OF q SKIP LOCKED)
 				UPDATE sys_run q SET state = 'running', attempts = q.attempts + 1, started_at = ${due}::timestamptz,
 					run_key = coalesce(q.key, q.run_key),
 					key = CASE WHEN q.automation IN (SELECT jsonb_array_elements_text(${authored}::jsonb)) OR starts_with(q.key, '${DRAIN_KEY_PREFIX}') THEN NULL ELSE q.key END

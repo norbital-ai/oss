@@ -223,6 +223,7 @@ describe('delivery status order (status.ts)', () => {
 		expect(status_after('delivered', 'bounced')).toBe('bounced');
 		expect(status_after('bounced', 'delivered')).toBe('bounced');
 		expect(status_after('failed', 'replied')).toBe('failed');
+		expect(status_after('uncertain', 'sent')).toBe('sent');
 		expect(status_after('uncertain', 'delivered')).toBe('delivered');
 	});
 	it("an auto-reply is told by RFC 3834 and the common markers, a person's reply is not", () => {

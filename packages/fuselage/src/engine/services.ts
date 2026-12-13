@@ -295,7 +295,11 @@ export type AutomationExecution = {
 	/** Persisted progress (`sys_run.progress`), including `$scan` for resumed batched scans. */
 	readonly progress?: Json;
 };
+export type ScheduleIntent =
+	| { readonly kind: 'cancel'; readonly automation: string; readonly key: string; readonly version: string | null }
+	| StagedSchedule;
 export type StagedSchedule = {
+	readonly kind: 'schedule';
 	readonly automation: string;
 	readonly input: Json;
 	readonly at: number;
@@ -319,9 +323,8 @@ export type AutomationJob = {
 	readonly dues: number[];
 	readonly warnings: string[];
 	/** Staged `ctx.schedule` mutations, flushed atomically with `succeeded` settlement. */
-	readonly schedules: StagedSchedule[];
-	/** Set when `ctx.unschedule` cancelled a queued run so deadlines re-settle. */
-	cancelled?: boolean;
+	readonly schedules: ScheduleIntent[];
+	scheduleReads?: ReadGuards;
 	/**
 	 * Durable attempt suspension: `Continued` set by `scan.checkpoint` when a 2-arg `ctx.query(req, onBatch)` yields a continuation slice.
 	 */

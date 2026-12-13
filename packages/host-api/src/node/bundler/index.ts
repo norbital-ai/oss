@@ -18,6 +18,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect, FiberSet, Option, Predicate, Schema, Semaphore } from 'effect';
+import { off } from '../../off.ts';
 import type { Bundled, BundleRequest, BundlerPort } from '../../index.ts';
 
 const MiB = 1024 * 1024;
@@ -67,6 +68,7 @@ const THREADS = {
 	OPENSSL_CONF: '/dev/null'
 };
 const BWRAP = '/usr/bin/bwrap';
+const SANDBOX = '/usr/bin/sandbox-exec';
 const quote = (path: string) => JSON.stringify(path);
 
 /**
@@ -122,7 +124,7 @@ const layout = Effect.fnUntraced(function* () {
 (allow file-read-metadata)`;
 	const command: { readonly file: string; readonly args: readonly string[] } =
 		process.platform === 'darwin'
-			? { file: '/usr/bin/sandbox-exec', args: ['-p', profile, ...argv] }
+			? { file: SANDBOX, args: ['-p', profile, ...argv] }
 			: process.platform === 'linux' && existsSync(BWRAP)
 				? {
 						file: BWRAP,
@@ -216,6 +218,14 @@ type Live = {
 	next: number;
 };
 const failed = (why: string): Bundled => ({ errors: [`the bundler failed: ${why}`] });
+/** A single-workspace host offers file runs only with an OS-confined bundler. */
+export const local_bundler = Effect.fn('node.local_bundler')(function* (scope: string) {
+	const confined = process.platform === 'darwin'
+		? existsSync(SANDBOX)
+		: process.platform === 'linux' && existsSync(BWRAP);
+	return confined ? (yield* bundler()).port(scope) : off;
+});
+
 const safePath = (path: string) =>
 	path !== '' &&
 	!path.startsWith('/') &&

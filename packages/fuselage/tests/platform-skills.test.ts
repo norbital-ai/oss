@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { PLATFORM_SKILLS, platformFile } from '../src/engine/agent/skills.ts';
+import { AUTHORING_SKILLS, PLATFORM_SKILLS, platformFile } from '../src/engine/agent/skills.ts';
 
 it('every platform skill is a concise protocol from the canonical source corpus', () => {
 	for (const [name, { text }] of Object.entries(PLATFORM_SKILLS)) {
@@ -35,7 +35,8 @@ it('no authoring skill carries a code sample', () => {
 it('workspace authors receive the same UI flow review used by the realm', () => {
 	const file = 'references/ui-standard.md';
 	expect(PLATFORM_SKILLS['product-ux']?.files).toContain(file);
-	expect(platformFile('product-ux', file)).toContain('Desktop and phone acceptance');
-	for (const name of ['product-ux', 'workspace-eval', 'engineering'])
+	for (const name of ['product-ux', 'workspace-eval', 'engineering']) {
+		expect(AUTHORING_SKILLS.has(name), name).toBe(true);
 		expect(PLATFORM_SKILLS[name]?.text).toContain(file);
+	}
 });

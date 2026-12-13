@@ -113,11 +113,10 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 </script>
 
 {#if readonly ?? controls.readonly}
-	{@const read = format({ kind: 'money' }, value, {
-		locale: host.locale,
-		...(currency === undefined ? {} : { currency })
-	})}
-	<CopyText {id} text={read} class="tabular-nums" />
+	{@const read = currency === undefined && value !== null
+		? shown
+		: format({ kind: 'money' }, value, { locale: host.locale, currency })}
+	<CopyText {id} text={read} class="items-center text-xs font-normal tabular-nums align-middle pointer-coarse:text-base/[normal]" />
 {:else}
 	<div
 		data-money-input

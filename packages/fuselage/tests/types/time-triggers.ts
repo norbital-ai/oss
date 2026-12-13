@@ -133,6 +133,8 @@ automation({
 		is<Eq<typeof res, void>>();
 		yield* ctx.schedule('nightly', {}, { at: ctx.now, key: 'now', grain: '1min' });
 		yield* ctx.unschedule('nightly', 'now');
+		// @ts-expect-error conflict resolution needs a schedule key
+		yield* ctx.schedule('nightly', {}, { conflict: 'keep' });
 	}
 });
 
@@ -365,5 +367,25 @@ automation({
 		}
 		// @ts-expect-error nothing here starts on a write
 		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') void ctx.trigger.verb;
+	}
+});
+
+automation({
+	description: 'Automatic starts have no caller to supply a required input',
+	policies: ['sales_rep'],
+	input: { title: { kind: 'text' } },
+	// @ts-expect-error automatic starts must accept an empty input
+	on: [{ cron: '@daily' }],
+	run: function* () {}
+});
+
+automation({
+	description: 'Automatic starts accept defaults',
+	policies: ['sales_rep'],
+	input: { title: { kind: 'text', default: 'Today' } },
+	on: [{ cron: '@daily' }],
+	run: function* (input, ctx) {
+		void input.title.toLowerCase();
+		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'effect') void ctx.trigger.records;
 	}
 });

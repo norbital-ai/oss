@@ -24,6 +24,7 @@ import {
 	type DecisionResult,
 	FacilityFailure,
 	Port,
+	REFERENCE,
 	type Unavailable
 } from '@norbital-ai/host-api';
 import {
@@ -411,8 +412,8 @@ export const unwritableFile = <F extends { readonly id: string; readonly owner: 
 		const by = actor.kind === 'member' ? actor.id : actor.kind === 'visitor' || actor.kind === 'api_key' ? null : undefined;
 		const stored = new Map((yield* o.db.rows(Schema.Struct({ id: Schema.String, field: Schema.String, mine: Schema.Boolean }), {
 			text: `SELECT f.id, coalesce(f.field, '') AS field, ($3::boolean AND f.created_by IS NOT DISTINCT FROM $2) AS mine
-				FROM sys_file f WHERE f.id = ${anyOf('$1')}`,
-			params: [JSON.stringify([...new Set(files.map((file) => file.id))]), by ?? null, by !== undefined]
+				FROM sys_file f WHERE f.id = ${anyOf('$1')} AND f.mime <> $4`,
+			params: [JSON.stringify([...new Set(files.map((file) => file.id))]), by ?? null, by !== undefined, REFERENCE.mime]
 		})).map((row) => [row.id, row]));
 		// its own upload for this owner is the writer's while no row holds it yet
 		const uploaded = (file: F) => stored.get(file.id)?.mine === true && stored.get(file.id)?.field === file.owner;

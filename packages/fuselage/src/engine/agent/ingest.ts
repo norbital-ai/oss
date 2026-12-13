@@ -20,7 +20,7 @@ import { row } from '../system/rows.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { size } from './context.ts';
 
-const TEXT = /^(text\/|application\/(json|csv|xml|[\w.-]+\+(json|xml))$)/;
+export const TEXT_MIME = /^(text\/|application\/(json|csv|xml|[\w.-]+\+(json|xml))$)/;
 
 /** What a file with no parser answers: its name, type and size, and that it is binary. */
 export const unparsed = (name: string, mime: string, size: number) =>
@@ -110,7 +110,7 @@ export function route(mime: string, name: string): Route {
 	if (mime.startsWith('image/')) return 'image';
 	if (mime.startsWith('audio/')) return 'audio';
 	if (mime.startsWith('video/')) return 'unsupported';
-	if (TEXT.test(mime)) return 'text';
+	if (TEXT_MIME.test(mime)) return 'text';
 	const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
 	return (mime === '' || mime === 'application/octet-stream') && ext !== undefined
 		? (BY_EXTENSION[ext] ?? 'unsupported')

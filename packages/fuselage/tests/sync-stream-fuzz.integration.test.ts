@@ -125,7 +125,7 @@ const manifest: EngineManifest = {
 		}
 	},
 	integrations: {
-		erp: { description: 'ERP', driver: 'http', http: { base_url: 'https://erp.example' } }
+		erp: { description: 'ERP', driver: 'http', http: { base_url: 'https://erp.example', idempotent_writes: true } }
 	},
 	policies: {
 		sync_policy: {

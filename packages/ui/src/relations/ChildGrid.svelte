@@ -860,7 +860,7 @@ A related-record grid with explicit child operations, original revisions and par
 {/snippet}
 
 <section class="grid min-w-0 gap-1 md:gap-2" data-child-grid={relation} data-save-scope={save}>
-	<div class="flex min-h-7 flex-wrap items-center justify-between gap-2 has-[>h3.sr-only+div:empty]:hidden">
+	<div class="flex min-h-7 flex-wrap items-center justify-between gap-2 pointer-coarse:min-h-11 has-[>h3.sr-only+div:empty]:hidden">
 		<h3 class={repeated ? 'sr-only' : 'min-w-0 text-sm font-semibold wrap-anywhere'}>{heading}</h3>
 		<div class="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
 			{#if editing && allowCreate && strategy.create !== undefined}<Button

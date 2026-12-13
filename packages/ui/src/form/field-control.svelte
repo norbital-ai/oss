@@ -87,9 +87,12 @@
 	{...rest}
 	class={cn(
 		'grid min-w-0 content-start',
+		wide && 'col-span-full',
 		dense ? 'relative gap-0 py-0.5' : 'gap-0 md:gap-1.5',
 		className
 	)}
+	data-field-control
+	data-field-large={wide || undefined}
 	data-readonly={readonly || undefined}
 	data-invalid={field.invalid ? true : undefined}
 	data-dense-control={dense || undefined}

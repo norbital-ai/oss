@@ -61,6 +61,7 @@ struct NorbitalOrigins {
 /// Registers the shell plugin, admits bridge messages from home documents only, and injects the device runtime.
 class NorbitalBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
+        webView?.allowsBackForwardNavigationGestures = true
         bridge?.registerPluginInstance(NorbitalShellPlugin())
         guard let native = bridge as? CapacitorBridge,
               let origins = NorbitalOrigins(config: native.config.getPluginConfig("NorbitalShell")) else {

@@ -1,18 +1,7 @@
 import { Effect, Predicate } from 'effect';
-import {
-	type Downloaded,
-	FacilityFailure,
-	type HostTool,
-	type HostToolContext,
-	http_allows,
-	http_auth,
-	http_target,
-	Port,
-	Unavailable
-} from '@norbital-ai/host-api';
+import { type Downloaded, type HostTool, type HostToolContext, Port } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
-import { layered } from '../../manifest.ts';
-import { row as systemRow } from '../../system/rows.ts';
+import { viaConnection } from './connection.ts';
 import { FIXED_NAMES } from './definitions.ts';
 import { conversationFiles, namedFiles, recordFile, storeFile } from './files.ts';
 import { attach, err, mcpName, ok, validatorFor } from './helpers.ts';
@@ -28,8 +17,6 @@ import {
 	type ToolContext
 } from './types.ts';
 
-const InstanceRow = systemRow('sys_integration', ['id']);
-
 export const isStudioAuthoringTool = (tool: HostTool): boolean =>
 	tool.studio !== undefined || tool.behavior.source_edit === true;
 
@@ -43,7 +30,6 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 ) {
 	const e = x.engine,
 		a = x.authority;
-	const hostOffered: AgentTool[] = [];
 	const activeBrowserTools = a.preview === undefined ? x.browser_tools : [];
 	const task = x.audience === 'system';
 	const authoringSession = task
@@ -91,7 +77,6 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 				);
 	};
 
-	const mcpTools: AgentTool[] = [];
 	for (const { tool, name } of discovered) {
 		if (
 			(yield* rejected(name, `MCP tool '${tool.name}' of ${tool.server}`)) ||
@@ -105,7 +90,6 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 			caller: 'script',
 			behavior: {}
 		};
-		mcpTools.push(definition);
 		if (!agent) continue;
 		const schema = tool.input;
 		add(
@@ -115,61 +99,13 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 				if (typeof input === 'string') return err(input);
 				return (
 					hold(definition.name, input, 'call an MCP tool') ??
-					ok(yield* x.mcp.call(tool.server, tool.name, input))
+					ok(yield* x.mcp.call(tool.server, tool.name, input, a))
 				);
 			},
 			{},
 			mcpEntries
 		);
 	}
-
-	const viaConnection = Effect.fnUntraced(function* (
-		integration: string,
-		request: { readonly method: string; readonly path: string; readonly max_bytes: number }
-	) {
-		const sealed = e.credentials,
-			http = e.http,
-			definition = layered(e.manifest).integrations[integration],
-			spec = definition?.http,
-			member = a.actor.kind === 'member' ? a.actor.id : null;
-		if (sealed === undefined || http === undefined || spec === undefined) return undefined;
-		const [row] = yield* e.db.rows(InstanceRow, {
-			text: `SELECT id FROM sys_integration WHERE integration = $1 AND active AND (owner = $2 OR (owner IS NULL AND $3)) ORDER BY owner IS NULL, id LIMIT 1`,
-			params: [integration, member, a.admin || spec.lend === true]
-		});
-		if (row === undefined) return undefined;
-		if (!spec.base_url.startsWith('https://') || definition?.oauth !== undefined)
-			return yield* new FacilityFailure({
-				kind: 'unsupported',
-				message: `the ${integration} connection takes no host request`
-			});
-		const url = yield* Effect.try({
-			try: () => http_target(spec.base_url, request.path),
-			catch: (error) =>
-				error instanceof FacilityFailure
-					? error
-					: FacilityFailure.invalid('the request URL is invalid')
-		});
-		if (!http_allows(spec.allow, spec.base_url, request.method, url))
-			return yield* new FacilityFailure({
-				kind: 'unsupported',
-				message: `this connection does not allow ${request.method.toUpperCase()} ${url.pathname}`
-			});
-		const signed = http_auth(spec.auth, (yield* sealed.read(row.id)).values.get('credential'));
-		if (signed === undefined)
-			return yield* new Unavailable({
-				facility: 'http',
-				reason: 'the connection is not paired: its credential is missing'
-			});
-		return yield* http.fetch(
-			{
-				method: request.method.toUpperCase(),
-				url: url.href,
-				headers: Object.entries({ 'user-agent': 'norbital', ...signed })
-			},
-			{ redirects: 5, max_bytes: request.max_bytes }
-		);
-	});
 
 	for (const host of [...activeBrowserTools, ...activeHostTools]) {
 		const { name, description, input: schema, output, caller, behavior } = host;
@@ -187,7 +123,6 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 		)
 			continue;
 		const declared = output === undefined ? {} : { output };
-		hostOffered.push({ name, description, input: schema, caller, behavior, ...declared });
 		if (!(agent || host.read_only === true)) continue;
 		add(
 			{ name, description, input: schema, caller, behavior, ...declared, decode: Effect.succeed },
@@ -220,8 +155,9 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 					},
 					keep: (file) => kept.push(file),
 					files: files.map((file) => [file.name, file.bytes] as const),
+					scoped_requests: true,
 					request: (integration, request, signal) =>
-						Effect.runPromise(viaConnection(integration, request), { signal })
+						Effect.runPromise(viaConnection(x, integration, request), { signal })
 				};
 				const offered = Effect.fnUntraced(function* (result: Json) {
 					if (
@@ -264,6 +200,4 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 			}
 		);
 	}
-
-	return { hostOffered, mcpTools };
 });

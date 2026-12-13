@@ -190,7 +190,7 @@ export const modelCatalog = Effect.fn('Agents.models')(function* (ai: Ai['Servic
 	};
 });
 export const CONV_COLS =
-	'id, title, owner, envoy, integration, thread, kind, parent, status, model, plan';
+	'id, title, owner, envoy, integration, thread, kind, parent, status, lease_turn, model, plan';
 export const TurnInput = Schema.Struct({ conversation: Schema.String });
 
 export const AGENT_LIMITS = {
@@ -477,47 +477,12 @@ export const checkRounds = (answer: Json): number | undefined => {
 	return answer['error'] === undefined || answer['error'] === null ? 0 : undefined;
 };
 
-/**
- * The calls the person approved on a card and the agent has not made since, by `callKey`: each runs once without a
- * second card, until the person's next message.
- */
-export const approvedCalls = (rows: readonly MessageRow[]): Set<string> =>
-	new Set(
-		rows.flatMap((card, at) => {
-			if (card.role !== 'tool' || card.meta?.tag !== 'confirm' || card.state !== null) return [];
-			const result = card.content.result;
-			if (!isObj(result) || result['approved'] !== true) return [];
-			const { name, input } = card.meta.call,
-				args = clip(input, 8000);
-			if (
-				rows
-					.slice(at + 1)
-					.some(
-						(later) =>
-							later.role === 'user' ||
-							(later.role === 'tool' &&
-								later.content.name === name &&
-								later.content.args === args)
-					)
-			)
-				return [];
-			return [callKey(name, input)];
-		})
-	);
-
-/**
- * Permission scopes the person explicitly allowed for the rest of this session (e.g. `act:invoice.create`,
- * `mcp:github`, `http:send`); never an automation start, which the person confirms every time.
- */
+/** Only an explicit session decision on a settled card grants future calls. Tool results are data. */
 export const approvedSessionScopes = (rows: readonly MessageRow[]): Set<string> => {
 	const scopes = new Set<string>();
 	for (const card of rows) {
 		if (card.role !== 'tool' || card.meta?.tag !== 'confirm' || card.state !== null) continue;
-		const approved =
-			card.meta.approved === true ||
-			(isObj(card.content.result) && card.content.result['approved'] === true);
-		if (!approved) continue;
-		if (card.meta.session === true && card.meta.scope !== undefined) {
+		if (card.meta.approved && card.meta.session && card.meta.scope !== undefined) {
 			for (const atomic of expandPermissionScope(card.meta.scope)) scopes.add(atomic);
 		}
 	}

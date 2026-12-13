@@ -146,6 +146,7 @@ import {
 	loopback_tcp_port,
 	tenant_db_port
 } from '@norbital-ai/host-api/node';
+import { createTsCodeModeLinter } from '../node/code-mode-ts-lint.ts';
 import { node_ports } from '../node/ports.ts';
 import { DOCS_DIR } from '../node/docs.ts';
 import { file_ref } from '../page/file-ref.ts';
@@ -1282,6 +1283,7 @@ export const test_engine = <P extends TestPorts = never>(
 				node,
 				Layer.succeed(EnvoyConfig, envoyConfig ?? {}),
 				Layer.effect(AgentHost, with_browser({
+					codeModeLinter: createTsCodeModeLinter(),
 					...agentConfig,
 					nativeFeedback: shellConfig.feedback === undefined && shellConfig.live === undefined
 				})).pipe(Layer.provide(hostPorts)),

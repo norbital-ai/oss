@@ -187,6 +187,13 @@ const install = Effect.gen(function* () {
 		yield* Effect.acquireRelease(
 			native(() =>
 				App.addListener('backButton', ({ canGoBack }) => {
+					// Let the top sheet, menu or editor handle Back before moving the page.
+					const escape = new KeyboardEvent('keydown', {
+						key: 'Escape',
+						bubbles: true,
+						cancelable: true
+					});
+					if (!(document.activeElement ?? document).dispatchEvent(escape)) return;
 					if (canGoBack) history.back();
 					else
 						fork(

@@ -14,7 +14,6 @@ import {
 	DOWNLOAD,
 	type GuestTurn,
 	type HttpRequest,
-	type HttpResponse,
 	media_type,
 	Port,
 	type PortFailure
@@ -24,6 +23,7 @@ import type { EngineError } from '../errors.ts';
 import { PRELUDE } from '../guest/prelude.ts';
 import type { Bundler, GuestIsolates, Http } from '../ports.ts';
 import type { FuselageError } from '../../protocol/errors.ts';
+import type { ToolAnswer } from './ai.ts';
 import { isValidUtf8 } from './ingest.ts';
 import {
 	explainInputBlockCollision,
@@ -34,6 +34,7 @@ import {
 	formatCodeModeSuccess,
 	lintCodeModeResult,
 	permissionScopeOf,
+	type CodeModeDiagnostic,
 	type CodeModeScriptLinter
 } from './code-mode-lint.ts';
 import { NODE_SHIM } from './run-js-node.ts';
@@ -52,7 +53,8 @@ export const RUN_JS = {
 	inBytes: 64 * MiB,
 	/** A bundle, a cold bundler included. */
 	bundleMs: 60_000,
-	/** How many calls one run's `tool(name, input)` makes; it reaches the tools whose `caller` is `script`. */
+	/** Bound guest requests before dispatch. Sixteen maximum HTTP responses already hold 64 MiB. */
+	batch: 16,
 	toolCalls: 200
 } as const;
 
@@ -90,17 +92,8 @@ const positionIn = (head: number, text: string): string | undefined => {
 const located = (text: string, where: string | undefined) =>
 	where === undefined ? text : `${text} (${where})`;
 
-/** A wall a session hit, by name. */
-const wallOf = (error: FuselageError): string | undefined =>
-	error.code === 'cpu_budget'
-		? `the script used its ${LIMITS.guestCpuMs / 1000} s of CPU`
-		: error.code === 'memory'
-			? `the script used its ${LIMITS.guestMemoryMiB} MiB of memory`
-			: undefined;
 /** A session's failure in the script's terms: its walls by name, a syntax error at its line. */
 const failureOf = (error: FuselageError, head: number): string => {
-	const wall = wallOf(error);
-	if (wall !== undefined) return wall;
 	const cause = error.cause;
 	const message =
 		Predicate.hasProperty(cause, 'message') && Predicate.isString(cause.message)
@@ -120,9 +113,9 @@ const request = {
 	url: Schema.String,
 	headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
 };
-const HttpCall = Schema.fromJsonString(
-	Schema.Tuple([Schema.Struct({ ...request, body: Schema.optionalKey(Schema.String) })])
-);
+const ScriptRequest = Schema.Struct({ ...request, body: Schema.optionalKey(Schema.String) });
+const HttpCall = Schema.fromJsonString(Schema.Tuple([ScriptRequest]));
+const frozenRequest = Schema.decodeUnknownOption(ScriptRequest, { onExcessProperty: 'error' });
 /** A bytes value across the bridge: its index among the call's bytes. */
 const Bin = Schema.Struct({ $bin: Schema.Number });
 const FetchCall = Schema.fromJsonString(
@@ -146,39 +139,25 @@ const refuse = (message: string) => answered({ ok: false, error: { kind: 'invali
 const fetchOne = (http: Http['Service'], req: HttpRequest) =>
 	http.fetch(req, { redirects: 0, max_bytes: RUN_JS.httpBytes }).pipe(
 		Port.call('http', RUN_JS.httpMs),
-		Effect.map((response): Result.Result<HttpResponse, Answer> => Result.succeed(response)),
-		Effect.catch((failure: PortFailure) =>
-			Effect.succeed(
-				Result.fail(
-					answered({
-						ok: false,
-						error: {
-							kind: failure._tag === 'Unavailable' ? 'unavailable' : failure.kind,
-							message: failure.message
-						}
-					})
-				)
-			)
-		)
+		Effect.mapError((failure) =>
+			answered({
+				ok: false,
+				error: {
+					kind: failure._tag === 'Unavailable' ? 'unavailable' : failure.kind,
+					message: failure.message
+				}
+			})
+		),
+		Effect.result
 	);
 export type PendingInnerConfirm = {
 	readonly name: string;
 	readonly input: Json;
 	readonly scope: string;
+	readonly revision?: string;
 };
 /** The catalogue's tools, for a script. */
-export type Tool = (
-	name: string,
-	input: unknown
-) => Effect.Effect<
-	| { readonly result: Json }
-	| {
-			readonly confirm: true;
-			readonly input?: Json;
-			readonly inner?: { readonly name: string; readonly input: Json };
-			readonly scope?: string;
-	  }
->;
+export type Tool = (name: string, input: unknown) => Effect.Effect<ToolAnswer>;
 /** Inline code's crossings: `tool`, and `http` for a run granted it. */
 const ToolCall = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Json]));
 const decodeToolCall = Schema.decodeUnknownOption(ToolCall);
@@ -256,46 +235,36 @@ export const summarizeCrossing = (
 	return undefined;
 };
 
-/** Executes a frozen, user-approved HTTP request directly on the host without re-running script code. */
+const sendScriptRequest = (http: Http['Service'], req: typeof ScriptRequest.Type, method: string) =>
+	fetchOne(http, {
+		method,
+		url: req.url,
+		headers: Object.entries(req.headers ?? {}),
+		...(req.body === undefined ? {} : { body: utf8.encode(req.body) })
+	}).pipe(Effect.map(Result.map((response) => ({
+		status: response.status,
+		headers: Object.fromEntries(response.headers),
+		text: new TextDecoder().decode(response.body)
+	}))));
+
+/** Send only the approved request. A lost response cannot establish whether the provider committed. */
 export const executeFrozenHttp = Effect.fn('Agents.executeFrozenHttp')(function* (
 	http: Http['Service'],
 	input: Json
 ) {
-	const raw = isObjHttp(input) ? input : {};
-	const method = typeof raw['method'] === 'string' ? raw['method'] : 'GET';
-	const url = typeof raw['url'] === 'string' ? raw['url'] : '';
-	if (url === '') return { ok: false as const, error: 'Frozen HTTP request is missing url.', summary: 'invalid http request' };
-	const headersObj = isObjHttp(raw['headers']) ? raw['headers'] : {};
-	const headers: [string, string][] = Object.entries(headersObj).flatMap(([k, v]) =>
-		typeof v === 'string' ? [[k, v]] : []
-	);
-	const body = typeof raw['body'] === 'string' ? utf8.encode(raw['body']) : undefined;
-	const got = yield* fetchOne(http, {
-		method,
-		url,
-		headers,
-		...(body === undefined ? {} : { body })
-	});
-	if (Result.isFailure(got)) {
-		return {
-			ok: false as const,
-			error: `${method} ${url} failed`,
-			summary: `${method} ${url} failed`
-		};
-	}
-	return {
-		ok: true as const,
-		value: {
-			status: got.success.status,
-			headers: Object.fromEntries(got.success.headers),
-			text: new TextDecoder().decode(got.success.body)
-		} satisfies Json,
-		summary: `${method} ${url} → ${got.success.status}`
-	};
+	const decoded = frozenRequest(input);
+	if (Option.isNone(decoded) || !decoded.value.method || !decoded.value.url)
+		return { ok: false as const, error: 'Invalid HTTP confirmation.', summary: 'invalid http request' };
+	const { method, url } = decoded.value;
+	const got = yield* sendScriptRequest(http, decoded.value, method);
+	return Result.isFailure(got)
+		? {
+				ok: false as const,
+				error: 'The outcome is unknown. Check the destination for this request before retrying.',
+				summary: `${method} ${url} → unknown`
+			}
+		: { ok: true as const, value: got.success, summary: `${method} ${url} → ${got.success.status}` };
 });
-
-const isObjHttp = (v: unknown): v is Record<string, unknown> =>
-	typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const inlineAnswer = (
 	http: Http['Service'] | undefined,
@@ -323,6 +292,7 @@ const inlineAnswer = (
 					onConfirm({
 						name: innerName,
 						input: resolvedInput,
+						...(answer.revision === undefined ? {} : { revision: answer.revision }),
 						scope: answer.scope ?? permissionScopeOf(innerName, resolvedInput)
 					});
 					return refuse('__confirm_pause__');
@@ -366,12 +336,7 @@ const inlineAnswer = (
 			});
 			return refuse('__confirm_pause__');
 		}
-		const got = yield* fetchOne(http, {
-			method,
-			url: req.url,
-			headers: Object.entries(req.headers ?? {}),
-			...(req.body === undefined ? {} : { body: utf8.encode(req.body) })
-		});
+		const got = yield* sendScriptRequest(http, req, method);
 		const ms = Math.max(0, (yield* Clock.currentTimeMillis) - startedAt);
 		if (onTrace !== undefined && nextSeq !== undefined) {
 			const clippedArgs = clipTraceArgs({ method, url: req.url });
@@ -386,20 +351,16 @@ const inlineAnswer = (
 					: `${method} ${req.url} failed`
 			});
 		}
-		return Result.isFailure(got)
-			? got.failure
-			: answered({
-					ok: true,
-					value: {
-						status: got.success.status,
-						headers: Object.fromEntries(got.success.headers),
-						text: new TextDecoder().decode(got.success.body)
-					}
-				});
+		return Result.isFailure(got) ? got.failure : answered({ ok: true, value: got.success });
 	});
 
+type Resource = 'cpu_budget' | 'memory' | 'wall' | 'calls';
 type Outcome =
-	{ readonly ok: true; readonly answer: Json } | { readonly ok: false; readonly error: string };
+	| { readonly ok: true; readonly answer: Json }
+	| { readonly ok: false; readonly error: string; readonly limit?: Resource };
+const limited = (limit: Resource, reason: string): Outcome => ({
+	ok: false, limit, error: `${reason}. Reduce the work or explain the limit. Check prior effects before retrying.`
+});
 /** How a run's failures read: a throw (name, message, stack) and a session's own failure. */
 type Failures = {
 	readonly thrown: (name: string, message: string, stack: string) => string;
@@ -437,6 +398,7 @@ const execute = (
 				invocation
 			})
 		);
+		let remaining = RUN_JS.toolCalls;
 		for (;;) {
 			const [final, calls, bins, ranTimer] = taken;
 			if (ranTimer) {
@@ -466,10 +428,15 @@ const execute = (
 					ok: false,
 					error: 'the script awaits something that never settles (only tool and http answer)'
 				} as const;
+			if (calls.length > RUN_JS.batch)
+				return limited('calls', `At most ${RUN_JS.batch} calls per batch. This batch did not run`);
+			if (calls.length > remaining)
+				return limited('calls', `At most ${RUN_JS.toolCalls} host calls per script. This batch did not run`);
+			remaining -= calls.length;
 			const answers = yield* Effect.forEach(
 				calls,
 				([member, args], i) => answer(member, args, bins[i] ?? []),
-				{ concurrency: 'unbounded' }
+				{ concurrency: 4 }
 			);
 			if (aborted?.() === true) return { ok: false, error: '__confirm_pause__' } as const;
 			({ taken } = yield* turn(
@@ -482,16 +449,14 @@ const execute = (
 		}
 	}).pipe(
 		Effect.scoped,
-		Effect.catch((error: FuselageError) =>
-			Effect.succeed({ ok: false, error: failures.session(error) } as const)
-		),
+		Effect.catch((error: FuselageError) => Effect.succeed(
+			error.code === 'cpu_budget' ? limited(error.code, `CPU budget exhausted (up to ${LIMITS.guestCpuMs / 1000} s)`)
+			: error.code === 'memory' ? limited(error.code, `Memory budget exhausted (${LIMITS.guestMemoryMiB} MiB)`)
+			: { ok: false, error: failures.session(error) } as const
+		)),
 		Effect.timeoutOrElse({
 			duration: RUN_JS.wallMs,
-			orElse: () =>
-				Effect.succeed({
-					ok: false,
-					error: `the script ran past its ${RUN_JS.wallMs / 1000} s wall`
-				} as const)
+			orElse: () => Effect.succeed(limited('wall', `Time limit exceeded (${RUN_JS.wallMs / 1000} s)`))
 		})
 	);
 };
@@ -569,7 +534,7 @@ const Returned = Schema.Struct({
 	files: Schema.Array(
 		Schema.Union([
 			Schema.Struct({ name: Schema.NonEmptyString, text: Schema.String }),
-			Schema.Struct({ name: Schema.NonEmptyString, base64: Schema.String })
+			Schema.Struct({ name: Schema.NonEmptyString, base64: Schema.Uint8ArrayFromBase64 })
 		])
 	)
 });
@@ -601,6 +566,7 @@ export type RunJs = {
 	readonly direct?: ((name: string) => boolean) | undefined;
 	/** The release's TypeScript + AST static linter for Code Mode scripts. */
 	readonly linter?: CodeModeScriptLinter | undefined;
+	readonly canSaveModule?: boolean;
 	/** When true, non-read HTTP sends pause at the bridge for confirmation. */
 	readonly httpSendNeedsConfirm?: boolean | undefined;
 	/** When false, any confirmation attempt fails closed instead of pausing (used by `ai.infer`). */
@@ -662,12 +628,7 @@ export type RunJsOutcome =
 	  };
 
 export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn.Return<RunJsOutcome, EngineError | PortFailure> {
-	let scriptWarnings: readonly {
-		readonly code: string;
-		readonly line: number;
-		readonly column: number;
-		readonly message: string;
-	}[] = [];
+	let scriptWarnings: readonly CodeModeDiagnostic[] = [];
 	const trace: ScriptTraceEntry[] = [];
 	let traceSeq = 0;
 	const parsedBlocks = parseInputBlocks(run.code);
@@ -722,7 +683,12 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 					}
 				)
 			);
-			const baseError = `Static analysis failed (${diagnostics.length} issue${diagnostics.length === 1 ? '' : 's'}); script was not executed.`;
+			const needsModule = run.canSaveModule && diagnostics.some(({ code }) =>
+				code === 'TS1232' || code === 'TS2307' || code === 'code-mode/no-dynamic-import'
+			);
+			const baseError = needsModule
+				? 'Inline code cannot import. Return { files: [{ name: "main.ts", text: source }] } with imports and export default input => value. Then run_js with file set to its id, omit code. Only listed packages and supplied .ts files work.'
+				: `Static analysis failed (${diagnostics.length} issue${diagnostics.length === 1 ? '' : 's'}); script was not executed.`;
 			return {
 				kind: 'done',
 				trace,
@@ -752,13 +718,7 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 		said,
 		(member, args) =>
 			member === 'files' && files.length > 0
-				? Effect.succeed({
-						text: JSON.stringify({
-							ok: true,
-							value: files.map((file, i) => ({ id: file.id, name: file.name, type: file.type, size: file.bytes.byteLength, bytes: { $bin: i } }))
-						}),
-						bins: files.map((file) => file.bytes)
-					})
+				? Effect.succeed(scriptFiles(files))
 				: inlineAnswer(
 						run.http,
 						run.tool,
@@ -785,104 +745,73 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	if (pendingConfirm !== undefined) {
 		return { kind: 'confirm', inner: pendingConfirm, trace };
 	}
-	const printedOut = printed();
-	if (!outcome.ok) {
-		const errorText = outcome.error.startsWith('SyntaxError:')
-			? explainInputBlockCollision(blocksOk, outcome.error)
-			: outcome.error;
-		return {
-			kind: 'done',
-			trace,
-			value: {
-				error: formatCodeModeFailure({
-					error: errorText,
-					trace,
-					...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
-					...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
-				})
-			} satisfies Json
-		};
-	}
+	const result = !outcome.ok && outcome.error.startsWith('SyntaxError:')
+		? { ok: false as const, error: explainInputBlockCollision(blocksOk, outcome.error) }
+		: outcome;
+	return { kind: 'done', trace, value: yield* scriptResult(result, run.keep, printed(), trace, scriptWarnings) };
+});
+
+const scriptFiles = (files: NonNullable<RunJs['files']>) => ({
+	text: JSON.stringify({
+		ok: true,
+		value: files.map(({ id, name, type, bytes }, i) => ({ id, name, type, size: bytes.byteLength, bytes: { $bin: i } }))
+	}),
+	bins: files.map(({ bytes }) => bytes)
+});
+
+/** Inline scripts and private modules return the same values, files, warnings and diagnostics. */
+const scriptResult = Effect.fn('Agents.scriptResult')(function* (
+	outcome: Outcome,
+	keep: Keep,
+	printed: { readonly console?: readonly string[]; readonly dropped?: number },
+	trace: readonly ScriptTraceEntry[] = [],
+	scriptWarnings: readonly CodeModeDiagnostic[] = []
+): Effect.fn.Return<Json, EngineError | PortFailure> {
+	const logs = {
+		...(printed.console === undefined ? {} : { logs: printed.console }),
+		...(printed.dropped === undefined ? {} : { dropped: printed.dropped })
+	};
+	const failure = (error: string) => ({ error: formatCodeModeFailure({ error, trace, ...logs }) });
+	if (!outcome.ok) return { ...failure(outcome.error), ...(outcome.limit && { limit: outcome.limit }) };
 	let answer = outcome.answer;
-	let keptFiles: { readonly kept: Json[]; readonly refused: { readonly refused?: Json[] } } | undefined;
+	let keptFiles: Effect.Success<ReturnType<typeof keepAll>> | undefined;
 	if (Predicate.isObject(answer) && 'files' in answer) {
 		const returned = decodeReturned(answer);
-		// files are what the person keeps only in their own shape; any other `files` is data the code answered
-		if (Option.isNone(returned)) {
-			if (
-				EffectArray.isArray(answer['files']) &&
-				answer['files'].some(
-					(file) => Predicate.isObject(file) && ('text' in file || 'base64' in file)
-				)
-			) {
-				const errorMessage = 'files must be [{ name, text } | { name, base64 }]';
-				return {
-					kind: 'done',
-					trace,
-					value: {
-						error: formatCodeModeFailure({
-							error: errorMessage,
-							trace,
-							...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
-							...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
-						})
-					} satisfies Json
-				};
-			}
-		} else {
+		if (Option.isSome(returned)) {
 			keptFiles = yield* keepAll(
 				returned.value.files.map((file) => ({
 					name: file.name,
-					bytes: 'text' in file ? utf8.encode(file.text) : Buffer.from(file.base64, 'base64')
+					bytes: 'text' in file ? utf8.encode(file.text) : file.base64
 				})),
-				run.keep
+				keep
 			);
 			answer = { ...answer, files: keptFiles.kept };
+		} else if (
+			EffectArray.isArray(answer['files']) &&
+			answer['files'].some((file) => Predicate.isObject(file) && ('text' in file || 'base64' in file))
+		) {
+			// Other arrays named files may be ordinary data.
+			return failure('files must be [{ name, text } | { name, base64 }]');
 		}
 	}
-	const resultLint = lintCodeModeResult(answer, {
-		hasConsole: 'console' in printedOut,
-		hasFiles: keptFiles !== undefined && keptFiles.kept.length > 0,
+	const lint = lintCodeModeResult(answer, {
+		hasConsole: printed.console !== undefined,
+		hasFiles: (keptFiles?.kept.length ?? 0) > 0,
 		hasCalls: trace.length > 0
 	});
-	if (!resultLint.ok) {
-		return {
-			kind: 'done',
-			trace,
-			value: {
-				error: formatCodeModeFailure({
-					error: resultLint.error,
-					trace,
-					...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
-					...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped })
-				}),
-				diagnostics: resultLint.diagnostics.map((d) => ({
-					code: d.code,
-					severity: d.severity,
-					...(d.path === undefined ? {} : { path: d.path }),
-					message: d.message
-				}))
-			} satisfies Json
-		};
-	}
-	const warnings = [
-		...scriptWarnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
-		...resultLint.warnings.map((w) => ({
-			code: w.code,
-			message: `${w.path ? `(${w.path}) ` : ''}${w.message}`
-		}))
-	];
-	return {
-		kind: 'done',
-		trace,
-		value: formatCodeModeSuccess({
-			value: resultLint.value,
-			...(warnings.length === 0 ? {} : { warnings }),
-			...(printedOut.console === undefined ? {} : { logs: printedOut.console }),
-			...(printedOut.dropped === undefined ? {} : { dropped: printedOut.dropped }),
-			...(keptFiles?.refused.refused === undefined ? {} : { refused: keptFiles.refused.refused })
-		})
-	};
+	if (!lint.ok) return { ...failure(lint.error), diagnostics: lint.diagnostics };
+	return formatCodeModeSuccess({
+		value: lint.value,
+		warnings: [
+			...scriptWarnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
+			...lint.warnings.map((w) => ({
+				code: w.code,
+				message: `${w.path ? `(${w.path}) ` : ''}${w.message}`
+			}))
+		],
+		...logs,
+		...keptFiles?.refused
+	});
 });
 
 export type RunFile = {
@@ -894,7 +823,9 @@ export type RunFile = {
 	/** `process.argv` after the script. */
 	readonly args: readonly string[];
 	/** The conversation files the call names, read-only at `/in/<name>`. */
-	readonly inputs: readonly (readonly [name: string, bytes: Uint8Array])[];
+	readonly inputs: NonNullable<RunJs['files']>;
+	/** A private TypeScript entry's default export receives this input and returns an inline result. */
+	readonly module?: Json;
 	readonly guest: GuestIsolates['Service'];
 	readonly bundler: Bundler['Service'];
 	/** Only for a run granted HTTP: the script then has `fetch`. */
@@ -939,14 +870,15 @@ export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile) {
 		return { error: bundled.success.errors.join('\n') } satisfies Json;
 	const { code, map } = bundled.success;
 	const { said, printed } = printer();
-	const mounts = [
+	const mounts = run.module !== undefined ? [] : [
 		...run.tree.map(([path, bytes]) => [`/app/${path}`, bytes] as const),
-		...run.inputs.map(([name, bytes]) => [`/in/${name}`, bytes] as const)
+		...run.inputs.map(({ name, bytes }) => [`/in/${name}`, bytes] as const)
 	];
 	const outputs = new Map<string, Uint8Array>();
 	let written = 0;
 	const answer = (member: string, args: string, bins: readonly Uint8Array[]) =>
 		Effect.gen(function* () {
+			if (member === 'mounts' && run.module !== undefined) return scriptFiles(run.inputs);
 			if (member === 'mounts')
 				return {
 					text: JSON.stringify({
@@ -959,6 +891,7 @@ export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile) {
 					bins: mounts.map(([, bytes]) => bytes)
 				};
 			if (member === 'out') {
+				if (run.module !== undefined) return refuse('Return files from the module instead of writing /out.');
 				const decoded = decodeOutCall(args);
 				if (Option.isNone(decoded)) return refuse('out takes { files: [{ path, bytes }] }');
 				for (const file of decoded.value[0].files) {
@@ -1004,22 +937,28 @@ export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile) {
 	const outcome = yield* execute(
 		run.guest,
 		`${code}\n${NODE_SHIM}`,
-		{ entry: `/app/${run.entry}`, args: [...run.args], http: run.http !== undefined },
+		{
+			entry: `/app/${run.entry}`,
+			args: [...run.args],
+			http: run.http !== undefined,
+			...(run.module === undefined ? {} : { module: run.module })
+		},
 		run.invocation,
 		said,
 		answer,
 		{
 			thrown: (name, message, stack) => mapped(map, name, message, stack),
-			session: (error) => wallOf(error) ?? error.message
+			session: (error) => error.message
 		}
 	);
+	if (run.module !== undefined) return yield* scriptResult(outcome, run.keep, printed());
 	const { kept, refused } = yield* keepAll(
 		[...outputs].map(([name, bytes]) => ({ name, bytes })),
 		run.keep
 	);
 	const files = kept.length === 0 ? {} : { files: kept };
 	if (!outcome.ok)
-		return { error: outcome.error, ...files, ...refused, ...printed() } satisfies Json;
+		return { error: outcome.error, ...(outcome.limit && { limit: outcome.limit }), ...files, ...refused, ...printed() } satisfies Json;
 	const exit = decodeExitCode(outcome.answer);
 	return {
 		exitCode: Option.isSome(exit) ? exit.value.exitCode : 0,

@@ -290,7 +290,7 @@ and the browser's location also set the point.
 		>
 			<Icon icon="lucide:map-pin" class={CONTROL_ICON} />
 			<span class="min-w-0 flex-1 truncate">{shown || t('searchAddress')}</span>
-			<Icon icon="lucide:chevrons-up-down" class={CONTROL_ICON} />
+			<Icon icon="lucide:chevrons-up-down" class="{CONTROL_ICON} selector-chevron" />
 		</Popover.Trigger>
 		<Popover.Content
 			align="start"

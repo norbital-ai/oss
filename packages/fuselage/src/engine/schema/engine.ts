@@ -274,6 +274,14 @@ end $$`
 		]
 	},
 	{
+		name: 'fus_timer_epoch',
+		rank: 'table',
+		why: 'one generation per active deadline source, shared by its offsets and queued occurrences',
+		sql: [
+			`create table if not exists fus_timer_epoch (trigger text not null, row_id text not null, epoch bigint not null, primary key (trigger, row_id))`
+		]
+	},
+	{
 		name: 'fus_timer',
 		rank: 'table',
 		why: 'armed time-trigger and dynamic-zone cron timers; internal scheduler bookkeeping, never queried as a model',

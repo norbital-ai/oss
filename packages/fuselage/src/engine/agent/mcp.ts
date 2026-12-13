@@ -16,13 +16,16 @@ export type McpHost = {
 };
 export type McpTool = { server: string; name: string; description: string; input: Json };
 
+const granted = (authority: Authority, server: string) =>
+	authority.admin || authority.capabilities.mcp.includes(server);
+
 /** The servers a held policy's capabilities name (an administrator holds every declared one). */
 export const mcpServers = (
 	m: Pick<EngineManifest, 'mcp'>,
 	a: Authority
 ): { name: string; description: string }[] =>
 	Object.entries(m.mcp)
-		.filter(([n]) => a.admin || a.capabilities.mcp.includes(n))
+		.filter(([n]) => granted(a, n))
 		.map(([name, s]) => ({ name, description: s.description }));
 
 /** Sessions and their cache belong to the calling turn's scope. */
@@ -98,8 +101,15 @@ export const mcpSessions = Effect.fn('Mcp.sessions')(function* (
 		const only = m.mcp[server]?.tools;
 		return only === undefined || only.includes(tool);
 	};
-	const call = Effect.fn('Mcp.call')(function* (server: string, tool: string, input: Json) {
+	const call = Effect.fn('Mcp.call')(function* (
+		server: string,
+		tool: string,
+		input: Json,
+		authority: Authority
+	) {
 		if (!(yield* open)) return yield* unavailable(server, 'the session scope is closed');
+		// The session can outlive the grant that discovered this server.
+		if (!granted(authority, server)) return yield* unavailable(server, 'no access to this MCP server');
 		if (!allowed(server, tool))
 			return yield* unavailable(server, `${tool} is not in the server's allowlist`);
 		if (!Predicate.isObject(input))

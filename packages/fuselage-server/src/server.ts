@@ -56,6 +56,7 @@ import {
 	host_file_of,
 	images_port,
 	load_host,
+	local_bundler,
 	mcp_port,
 	node_guests,
 	public_fetch
@@ -351,6 +352,7 @@ export const ServerLive = (options: ServeOptions) =>
 					)
 			});
 			const mcp = yield* mcp_port;
+			const bundler = yield* local_bundler(SCOPE);
 			const draftDir = options.draftDir?.trim();
 			const draftPort: import('@norbital-ai/host-api').WorkspacePort | undefined =
 				draftDir !== undefined && draftDir !== ''
@@ -408,7 +410,7 @@ export const ServerLive = (options: ServeOptions) =>
 							},
 							images: images_port,
 							mcp,
-							bundler: off,
+							bundler,
 							convert: serving.convert ?? off,
 							render: serving.render ?? off,
 							geocoder: serving.geocoder ?? off,

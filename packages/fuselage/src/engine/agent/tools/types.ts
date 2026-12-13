@@ -1,4 +1,4 @@
-import { Effect, Schema, type SchemaAST } from 'effect';
+import { Context, Effect, Schema, type SchemaAST } from 'effect';
 import {
 	type HostTool,
 	type Ingested,
@@ -102,10 +102,17 @@ export type Spec = { confirm?: true };
 /** The catalogue note's lines by key: `skill:`, `model:`, `native:`, `automation:`, `sync:` (a file sync) and `mcp:`. */
 export type CatalogueIndex = { readonly [key: string]: string };
 
+/** The input's original turn survives takeover. The message identifies the exact running tool. */
+export const CallOrigin = Context.Reference<{ readonly turn: string; readonly message: string } | undefined>(
+	'fuselage/CallOrigin', { defaultValue: () => undefined }
+);
+
 // fuselage-check:allow flat-optional-bag -- mode is turn mode orthogonal to optional host ports and turn metadata
 export type ToolContext = {
 	engine: Engine;
 	conv: ConversationRow;
+	/** Live turns check for Stop at each dispatch. Confirmations claim the card separately. */
+	beforeCall?: Effect.Effect<void, PortFailure>;
 	authority: Authority;
 	bindings: Bindings;
 	turn: string;
@@ -118,6 +125,8 @@ export type ToolContext = {
 	inApp: boolean;
 	/** Whether the person approved this exact call on a card it has not run since; a true answer uses the approval up. */
 	approved: (name: string, input: Json) => boolean;
+	/** Target seen at review, supplied by the stored card only. */
+	reviewedRevision?: string | undefined;
 	delegation: boolean;
 	/** A sub-agent's turn: no plan of its own and no sub-agents (one level deep). */
 	child: boolean;
@@ -332,9 +341,6 @@ export const SettingsInput = Schema.Struct({
 });
 
 export type AdminSetting = (typeof ADMIN_SETTINGS)[number];
-
-/** A `settings` call a card holds: an administrator's. */
-export const AdminSettingsInput = Schema.Struct({ op: Schema.Literals(ADMIN_SETTINGS), input: ToolJson });
 
 export const Decide = Schema.Struct({
 	request_id: Schema.String,

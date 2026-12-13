@@ -34,6 +34,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NorbitalShellPlugin.class);
+        registerPlugin(SystemLocationPlugin.class);
         super.onCreate(savedInstanceState);
         if (bridge == null) return;
         // Remove Capacitor's all-frame fallback and auxiliary Java interfaces. Modern plugin calls remain available.

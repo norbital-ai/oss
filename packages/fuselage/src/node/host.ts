@@ -17,7 +17,7 @@ import {
 import { FuselageError, CODES, PHASES } from '../protocol/errors.ts';
 import { HOST_API } from '../protocol/host-api.ts';
 import type { NodePorts } from './ports.ts';
-import { cron_clock } from '@norbital-ai/host-api/node';
+import { cron_clock, local_bundler } from '@norbital-ai/host-api/node';
 
 const isCode = Schema.is(Schema.Literals(CODES)),
 	isPhase = Schema.is(Schema.Literals(PHASES));
@@ -108,6 +108,7 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 			Effect.flatMap((current) => call((signal) => current.pulse({ signal })))
 		)
 	});
+	const bundler = yield* local_bundler(options.scope);
 	const workspace = yield* Effect.acquireRelease(
 		call((signal) =>
 			HOST_API.activate(
@@ -126,7 +127,7 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 					},
 					images: options.native.images,
 					mcp: options.native.mcp,
-					bundler: off,
+					bundler,
 					convert: serving.convert ?? off,
 					render: serving.render ?? off,
 					geocoder: serving.geocoder ?? off,

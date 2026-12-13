@@ -1,6 +1,7 @@
 import { Clock, Effect, Option, Schema } from 'effect';
 import * as HttpServerRequest from 'effect/http/HttpServerRequest';
 import * as HttpServerResponse from 'effect/http/HttpServerResponse';
+import { REFERENCE } from '@norbital-ai/host-api';
 import { LIMITS } from '../engine/contracts.ts';
 import { FuselageError } from './errors.ts';
 import { charges_for, resetAfter } from '../engine/access/rate.ts';
@@ -136,7 +137,8 @@ export const files_routes = (request: HttpServerRequest.HttpServerRequest) =>
 			text: 'SELECT key, mime, name, field FROM sys_file WHERE id = $1',
 			params: [rest]
 		});
-		if (Option.isNone(row))
+		// A reference index contains internal storage keys. Its entries are read through the agent.
+		if (Option.isNone(row) || row.value.mime === REFERENCE.mime)
 			return yield* Effect.fail(FuselageError.make('not_found', 'admission', 'Not found or no access.'));
 		const reads = yield* Reads;
 		if (

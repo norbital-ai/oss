@@ -52,7 +52,7 @@ const backgroundColor = (config: AppConfig) =>
 
 /** Every `{{KEY}}` the native templates use, for one app. */
 export const templateValues = (config: AppConfig): Readonly<Record<string, string>> => {
-	const { location, notifications, camera } = config.capabilities;
+	const { location, notifications, camera, microphone } = config.capabilities;
 	const androidPermissions = [
 		...(location === undefined ? [] : ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION']),
 		...(location?.background
@@ -66,7 +66,8 @@ export const templateValues = (config: AppConfig): Readonly<Record<string, strin
 		...(notifications
 			? ['POST_NOTIFICATIONS', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_SPECIAL_USE']
 			: []),
-		...(camera === undefined ? [] : ['CAMERA'])
+		...(camera === undefined ? [] : ['CAMERA']),
+		...(microphone === undefined ? [] : ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS'])
 	];
 	return {
 		APP_ID: config.id,
@@ -87,6 +88,9 @@ export const templateValues = (config: AppConfig): Readonly<Record<string, strin
 					]
 				: []),
 			...(camera === undefined ? [] : [plistString('NSCameraUsageDescription', camera.purpose)]),
+			...(microphone === undefined
+				? []
+				: [plistString('NSMicrophoneUsageDescription', microphone.purpose)]),
 			...(cleartext(config)
 				? [
 						// development only: local IPs, and `localhost` with its subdomains (a local host's tenants)
@@ -102,6 +106,11 @@ export const templateValues = (config: AppConfig): Readonly<Record<string, strin
 			: '',
 		ANDROID_PERMISSIONS: [
 			...[...new Set(androidPermissions)].map(permission),
+			...(microphone === undefined
+				? []
+				: [
+						'    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n'
+					]),
 			...(camera === undefined
 				? []
 				: [
@@ -120,20 +129,24 @@ export const templateValues = (config: AppConfig): Readonly<Record<string, strin
 						'    </debug-overrides>',
 						''
 					].join('\n'),
-		ANDROID_COMPONENTS: notifications
-			? [
-					'',
-					'        <service',
-					'            android:name=".NoticesService"',
-					'            android:exported="false"',
-					'            android:foregroundServiceType="specialUse">',
-					'            <property',
-					'                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"',
-					'                android:value="Delivers workspace notices while the app is closed, without a third-party push service." />',
-					'        </service>',
-					''
-				].join('\n')
-			: ''
+		ANDROID_COMPONENTS:
+			(location?.background
+				? '\n        <service android:name=".LocationSharingService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="location" />\n'
+				: '') +
+			(notifications
+				? [
+						'',
+						'        <service',
+						'            android:name=".NoticesService"',
+						'            android:exported="false"',
+						'            android:foregroundServiceType="specialUse">',
+						'            <property',
+						'                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"',
+						'                android:value="Delivers workspace notices while the app is closed, without a third-party push service." />',
+						'        </service>',
+						''
+					].join('\n')
+				: '')
 	};
 };
 

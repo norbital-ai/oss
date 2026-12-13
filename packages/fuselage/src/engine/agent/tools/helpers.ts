@@ -251,6 +251,16 @@ export const sweeping = (callable: string, input: Json | undefined): boolean => 
 	);
 };
 
+/** Recheck the same actor and host grant at preparation and at settlement. */
+export const scriptHttp = ({ authority: a, engine, inApp, beforeCall }: ToolContext): Http['Service'] | undefined => {
+	const http = engine.http;
+	if (!inApp || !engine.guest || !http || a.actor.kind !== 'member' || a.actor.external ||
+		(!a.admin && !a.capabilities.tools.includes('http'))) return undefined;
+	return beforeCall === undefined ? http : {
+		fetch: (request, options) => Effect.andThen(beforeCall, () => http.fetch(request, options))
+	};
+};
+
 export const readsOnly = (http: Http['Service']): Http['Service'] => ({
 	fetch: (request, options) =>
 		['GET', 'HEAD'].includes(request.method.toUpperCase())

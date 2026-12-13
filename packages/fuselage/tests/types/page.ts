@@ -135,6 +135,13 @@ ctx.act({ 'orders.update': [{ target: order, set: { note: 'x' } }] });
 // @ts-expect-error P10 a field the update allowlist leaves out
 ctx.act({ 'orders.update': [{ target: order, set: { number: 'x' } }] });
 ctx.run('nightly', {});
+ctx.run('nightly', [{}, {}]);
+declare const nightlyInputs: readonly Record<string, never>[];
+ctx.run('nightly', nightlyInputs);
+// @ts-expect-error a literal empty batch can never start a job
+ctx.run('nightly', []);
+// @ts-expect-error each batch member must be a valid input
+ctx.run('orders_renote', [{ ids: [order.id], note: 5 }]);
 // a file sync's export input, one or a batch (`to` selects the export format)
 ctx.sync_control('orders', 'sheet', { mode: 'export', to: 'json' });
 ctx.sync_control('orders', 'sheet', { mode: 'export', to: 'csv' });

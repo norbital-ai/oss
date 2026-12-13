@@ -46,12 +46,12 @@ export const TERMINAL: ReadonlySet<string> = new Set([
 	'complained',
 	'skipped'
 ]);
-// `sending` and `uncertain` are the queue's: a report after them advances as from `queued` / `sent`.
+// Only a receipt establishes acceptance. A timeout can still be resolved by a late `sent`.
 export const RANK: { readonly [status: string]: number } = {
 	queued: 0,
 	sending: 0,
+	uncertain: 0,
 	sent: 1,
-	uncertain: 1,
 	deferred: 2,
 	delivered: 3,
 	read: 4,
@@ -61,7 +61,7 @@ export const RANK: { readonly [status: string]: number } = {
 
 /** Accepted outbound messages remain context when later delivery and reply reports advance them. */
 export const confirmed_send = (status: string | null | undefined): boolean =>
-	status != null && status !== 'uncertain' && !TERMINAL.has(status) && (RANK[status] ?? 0) >= 1;
+	status != null && (RANK[status] ?? 0) >= 1;
 
 /**
  * The status after `kind` is reported on a message at `current`:

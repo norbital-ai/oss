@@ -15,11 +15,12 @@
 	import Attachments from './Attachments.svelte';
 	import { background, callableWords, childStatus, ORB, runState } from './view.ts';
 	import { context_meter, token_count as k } from './usage.ts';
-	let { ctx, rail, rail_el = $bindable(null), focus = $bindable(null), navigating = $bindable(false), conversation, rows, inputs, outputs,
+	let { ctx, rail, modelPicker, rail_el = $bindable(null), focus = $bindable(null), navigating = $bindable(false), conversation, rows, inputs, outputs,
 		thread, automation, attached_count, meter, model, model_label, connectors, fuselage, api,
 		control, dispatch, on_close, on_attach, on_create_file, motion, file_href, t }: {
 		ctx: UiContext;
 		rail: boolean;
+		modelPicker: Snippet | null;
 		rail_el?: HTMLElement | null;
 		focus?: string | null;
 		navigating?: boolean;
@@ -206,6 +207,12 @@
 				in:motion={{ x: -4, duration: navigating ? 120 : 0 }}
 				data-rail-view="overview"
 			>
+				{#if modelPicker}
+					<section class="flex min-w-0 items-center justify-between gap-2">
+						<h3 class="text-sm text-muted-foreground">{t('Model')}</h3>
+						{@render modelPicker()}
+					</section>
+				{/if}
 				{#each [['Input', inputs], ['Outputs', outputs]] as const as [title, files] (title)}
 					<section class="min-w-0" data-rail={title === 'Input' ? 'inputs' : 'outputs'}>
 						<div class="mb-2 flex min-h-8 items-center justify-between gap-2">
@@ -361,7 +368,7 @@
 							/>
 						</div>
 						<dl class="grid gap-1 tabular-nums">
-							{#if model !== null}<div class="flex justify-between gap-2">
+							{#if model !== null && !modelPicker}<div class="flex justify-between gap-2">
 									<dt class="text-muted-foreground">{t('Model')}</dt>
 									<dd class="min-w-0 truncate" data-context-model>{model_label}</dd>
 								</div>{/if}

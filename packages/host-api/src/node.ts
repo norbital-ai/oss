@@ -22,7 +22,7 @@ export {
 	type GuestSaid,
 	type ImportDeclaration
 } from './node/guest-hooks.ts';
-export { bundler } from './node/bundler/index.ts';
+export { bundler, local_bundler } from './node/bundler/index.ts';
 export { artifact_port } from './node/artifact.ts';
 export { images_port } from './node/images.ts';
 export { keys_port } from './node/keys.ts';

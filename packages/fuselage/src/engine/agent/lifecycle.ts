@@ -40,15 +40,16 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 		}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 
 	/**
-	 * A generation's start resumes, once, each approved call a switch-over restarted (its card settled by the old generation,
-	 * no reply after it): the new generation runs the turn that reports it. One statement at start, none while idle.
+	 * Report interrupted confirmations once. A crash can leave the claim with no receipt, while a graceful
+	 * interruption records the same unknown outcome before shutdown. Never submit the saved call on startup.
 	 */
 	const resumeSettled = Effect.gen(function* () {
 		const rows = yield* store.changed(
 			sql(
-				`UPDATE sys_message m SET content = content || '{"resumed":true}'::jsonb
-				WHERE m.role = 'tool' AND m.state IS NULL AND m.meta->>'tag' = 'confirm' AND NOT m.content ? 'resumed'
-				AND m.content->'result'->>'error' = $1
+				`UPDATE sys_message m SET state = NULL, content = content ||
+					jsonb_build_object('resumed', true, 'result', jsonb_build_object('error', $1::text))
+				WHERE m.role = 'tool' AND m.copied_from IS NULL AND m.meta->>'tag' = 'confirm' AND NOT m.content ? 'resumed'
+				AND (m.state = 'approved' OR (m.state IS NULL AND m.content->'result'->>'error' = $1))
 				AND NOT EXISTS (SELECT 1 FROM sys_message a WHERE a.conversation = m.conversation AND a.seq > m.seq AND a.role = 'assistant')`,
 				FIXED.unreported
 			)

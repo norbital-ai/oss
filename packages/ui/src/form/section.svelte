@@ -395,7 +395,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	>
 		<div
 			class={cn(
-				'grid min-w-0 [overflow-wrap:break-word] max-md:has-[>[data-field]]:[grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))] max-md:has-[>[data-field]]:[&>*:not([data-field])]:col-span-full',
+				'grid min-w-0 [overflow-wrap:break-word] max-md:has-[>[data-field-control]]:[grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))] max-md:has-[>[data-field-control]]:[&>*:not([data-field-control])]:col-span-full',
 				editing ? 'gap-3 md:gap-4' : 'gap-2 md:gap-3',
 				// the space under the heading moves with the body, so closing ends without a jump
 				titled && 'md:pt-3'

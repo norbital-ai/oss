@@ -6,6 +6,9 @@ import { describe, expect, it } from '@effect/vitest';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { JobResult, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import type { Json } from '../src/decl/values.ts';
+import { Chain, digestOf } from '../src/engine/write/sql.ts';
+import { scheduleChanges, scheduleConflict, scheduleKey, scheduleWrite } from '../src/engine/runs/schedules.ts';
+import { reconcileTimers } from '../src/engine/runs/timers.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 
 const manifest = {
@@ -134,6 +137,43 @@ const guestSource = `export default {
 			return yield* ctx.refuse('boom');
 		} },
 		keyed: { body: function* (input, ctx) {
+			if (input.op === 'fan') {
+				for (let i = 0; i < Number(input.label); i++)
+					yield* ctx.schedule('horizon', {}, { key: 'next:' + i, at: input.at });
+				return;
+			}
+			if (input.op === 'group') {
+				const keys = Array.from({ length: Number(input.label) }, (_, i) => 'next:' + i);
+				yield* ctx.schedule('keyed', { label: JSON.stringify(keys) }, { key: 'group', at: input.at });
+				return;
+			}
+			if (input.op === 'reset') {
+				yield* ctx.unschedule('keyed', input.key);
+				yield* ctx.schedule('keyed', { label: 'reset' }, { key: input.key, at: input.at, conflict: 'keep' });
+				return;
+			}
+			if (input.op === 'mixed') {
+				yield* ctx.schedule('keyed', { label: 'first' }, { key: input.key, at: input.at, conflict: 'keep' });
+				yield* ctx.schedule('keyed', { label: 'second' }, {
+					key: input.key, at: '2026-09-25T10:04:00.000Z', conflict: 'earliest'
+				});
+				return;
+			}
+			if (input.op === 'repeat' && Number(input.label) > 0) {
+				yield* ctx.schedule('keyed', { op: 'repeat', label: String(Number(input.label) - 1) }, {
+					key: 'repeat', at: new Date(Date.parse(ctx.now) + 60000).toISOString()
+				});
+				return;
+			}
+			if (input.op === 'pair') {
+				yield* ctx.schedule('horizon', {}, { key: input.key, at: input.at });
+				yield* ctx.schedule('keyed', { label: 'second' }, { key: input.key, at: input.at });
+				return;
+			}
+			if (input.op === 'cancel_refuse') {
+				yield* ctx.unschedule('keyed', input.key);
+				return yield* ctx.refuse('boom');
+			}
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'schedule') {
 				yield* ctx.act({ 'logs.create': [{ note: 'keyed:' + ctx.trigger.key + ':' + (input.label ?? '') + ':' + ctx.trigger.at }] });
 				return;
@@ -189,12 +229,152 @@ const fixture = (now = '2026-09-25T10:00:00.000Z') =>
 			t.db.rows(Queued, {
 				text:
 					automation === undefined
-						? `SELECT automation, key, cause, due_at::text AS due_at FROM sys_run WHERE state = 'queued' ORDER BY due_at, key`
-						: `SELECT automation, key, cause, due_at::text AS due_at FROM sys_run WHERE state = 'queued' AND automation = $1 ORDER BY due_at, key`,
+						? `SELECT automation, trigger->>'key' AS key, cause, due_at::text AS due_at FROM sys_run WHERE state = 'queued' ORDER BY due_at, key`
+						: `SELECT automation, trigger->>'key' AS key, cause, due_at::text AS due_at FROM sys_run WHERE state = 'queued' AND automation = $1 ORDER BY due_at, key`,
 				params: automation === undefined ? [] : [automation]
 			});
 		return { t, ops, start, notes, queued };
 	});
+
+describe('keyed schedule contract', () => {
+	it.live('rejects a computed schedule if its source query changed before settlement', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, ops, queued } = yield* fixture();
+			const sql = { text: 'SELECT name FROM settings ORDER BY id', params: [] };
+			const digest = yield* t.db.value(Schema.String, { text: 'SELECT ' + digestOf(sql.text), params: [] });
+			const c = new Chain();
+			const next = scheduleChanges(c, [{
+				kind: 'schedule', automation: 'keyed', input: {}, key: 'computed', conflict: 'replace',
+				actor: 'system:test', depth: 1, starter: null, self: false, grainSeconds: 0,
+				at: Date.parse('2026-09-25T10:05:00.000Z'),
+				trigger: { kind: 'system', cause: 'schedule', key: 'computed', at: '2026-09-25T10:05:00.000Z',
+					by: { automation: 'keyed', run: 'test' } }
+			}], Date.parse('2026-09-25T10:00:00.000Z'), 'true');
+			const write = scheduleWrite(c, t.db, {
+				tables: ['settings'], fingerprints: [{ sql, digest }], sourceEpoch: 'test'
+			}, 'true');
+			const changed = yield* ops.act(untyped({ 'settings.create': [{ name: 'later' }] }));
+			expect(changed.kind).toBe('committed');
+			expect(scheduleConflict(yield* Effect.flip(write(c.sql(next + ' AS next'))))).toBe(true);
+			expect(yield* queued('keyed')).toEqual([]);
+		}))
+	);
+
+	it.live('preserves a replacement committed after cancellation observed the original row', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, notes } = yield* fixture();
+			const at = '2026-09-25T10:03:00.000Z';
+			yield* start('keyed', { key: 'x', at, label: 'original' });
+			yield* t.run_due();
+			const version = yield* t.db.value(Schema.String, {
+				text: "SELECT id || ':' || xmin::text FROM sys_run WHERE key=$1", params: [scheduleKey('keyed', 'x')]
+			});
+			const cancel = new Chain();
+			const next = scheduleChanges(cancel, [{ kind: 'cancel', automation: 'keyed', key: 'x', version }], Date.parse(at), 'true');
+			yield* start('keyed', { key: 'x', at, label: 'replacement' });
+			yield* t.run_due();
+			yield* t.db.write(cancel.sql(next + ' AS next'));
+			t.clock.advance('180s');
+			yield* t.run_due();
+			expect(yield* notes()).toEqual(['keyed:x:replacement:' + at]);
+		}))
+	);
+
+	it.live('scopes already queued keys on upgrade exactly once', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, queued } = yield* fixture();
+			yield* start('keyed', { key: 'next', at: '2026-09-25T10:03:00.000Z' });
+			yield* t.run_due();
+			yield* t.db.write({ text: "UPDATE sys_run SET key='next' WHERE state='queued'", params: [] });
+			for (let pass = 0; pass < 2; pass++)
+				yield* reconcileTimers(t.manifest, t.db, '2026-09-25T10:00:00.000Z');
+			yield* start('keyed', { key: 'next', op: 'cancel' });
+			yield* t.run_due();
+			expect(yield* queued('keyed')).toEqual([]);
+		}))
+	);
+
+	it.live('can cancel then keep a fresh request on the same key in one settlement', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, notes } = yield* fixture();
+			const at = '2026-09-25T10:03:00.000Z';
+			yield* start('keyed', { key: 'x', at, label: 'original' });
+			yield* t.run_due();
+			yield* start('keyed', { key: 'x', at, op: 'reset' });
+			yield* t.run_due();
+			t.clock.advance('180s');
+			yield* t.run_due();
+			expect(yield* notes()).toEqual(['keyed:x:reset:' + at]);
+		}))
+	);
+
+	it.live('applies keep then earliest in order against both an empty and an occupied key', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, notes } = yield* fixture();
+			yield* start('keyed', { key: 'busy', at: '2026-09-25T10:05:00.000Z', label: 'later' });
+			yield* t.run_due();
+			for (const key of ['busy', 'free'])
+				yield* start('keyed', { op: 'mixed', key, at: '2026-09-25T10:03:00.000Z' });
+			yield* t.run_due();
+			t.clock.advance('300s');
+			yield* t.run_due();
+			expect((yield* notes()).sort()).toEqual([
+				'keyed:busy:second:2026-09-25T10:04:00.000Z',
+				'keyed:free:first:2026-09-25T10:03:00.000Z'
+			]);
+		}))
+	);
+
+	it.live('allows one keyed future wake per pass across more than eight short intervals', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, notes } = yield* fixture();
+			yield* start('keyed', { op: 'repeat', label: '10' });
+			for (let i = 0; i <= 10; i++) {
+				yield* t.run_due();
+				t.clock.advance('60s');
+			}
+			expect(yield* notes()).toEqual(['keyed:repeat:0:2026-09-25T10:10:00.000Z']);
+		}))
+	);
+
+	it.live('preserves the winning payload and trigger when an earlier run already exists', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, notes } = yield* fixture();
+			yield* start('keyed', { key: 'k', at: '2026-09-25T10:03:00.000Z', label: 'alpha' });
+			yield* t.run_due();
+			yield* start('keyed', {
+				key: 'k', at: '2026-09-25T10:10:00.000Z', label: 'beta', conflict: 'earliest'
+			});
+			yield* t.run_due();
+			t.clock.advance('181s');
+			yield* t.run_due();
+			expect(yield* notes()).toContain('keyed:k:alpha:2026-09-25T10:03:00.000Z');
+		}))
+	);
+
+	it.live('keeps the same local key for two different target automations', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, queued } = yield* fixture();
+			yield* start('keyed', { op: 'pair', key: 'next', at: '2026-09-25T10:03:00.000Z' });
+			yield* t.run_due();
+			expect((yield* queued()).filter((q) => q.key === 'next').map((q) => q.automation).sort())
+				.toEqual(['horizon', 'keyed']);
+		}))
+	);
+
+	it.live('leaves an existing schedule intact when the cancelling run refuses', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, queued } = yield* fixture();
+			yield* start('keyed', { key: 'x', at: '2026-09-25T10:03:00.000Z', label: 'alpha' });
+			yield* t.run_due();
+			const before = yield* queued('keyed');
+			expect(before).toHaveLength(1);
+			yield* start('keyed', { op: 'cancel_refuse', key: 'x' });
+			yield* t.run_due();
+			expect(yield* queued('keyed')).toEqual(before);
+		}))
+	);
+});
 
 describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 	it.live('chains exact 1s horizon schedules across closely spaced deadlines and clears to idle', () =>
@@ -340,3 +520,43 @@ describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 		)
 	);
 });
+
+if (process.env['MEASURE_AUTOMATIONS'] === '1')
+	it.live('measure automation fan-out', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, start, queued } = yield* fixture();
+			for (const size of [1, 10, 100, 250, 500, 'group'] as const) {
+				const grouped = size === 'group';
+				for (let round = 0; round < 4; round++) {
+					yield* start('keyed', {
+						op: grouped ? 'group' : 'fan',
+						label: grouped ? '500' : String(size),
+						at: '2026-09-25T11:03:00.000Z'
+					});
+					const finish = beginSample();
+					yield* t.run_due();
+					const sample = finish();
+					const rows = yield* queued(grouped ? 'keyed' : 'horizon');
+					expect(rows.length).toBe(grouped ? 1 : size);
+					console.log(JSON.stringify({ size, round, runs: rows.length, ...sample }));
+					yield* t.db.write({
+						text: "DELETE FROM sys_run WHERE state='queued' AND automation IN ('horizon','keyed')",
+						params: []
+					});
+				}
+			}
+		})), 120_000
+	);
+
+function beginSample() {
+	global.gc?.();
+	const mem = process.memoryUsage();
+	const start = performance.now();
+	const cpu = process.cpuUsage();
+	return () => {
+		const ms = performance.now() - start;
+		const used = process.cpuUsage(cpu);
+		const after = process.memoryUsage();
+		return { ms, cpuMs: (used.user + used.system) / 1000, heapDeltaMiB: (after.heapUsed - mem.heapUsed) / 1048576 };
+	};
+}

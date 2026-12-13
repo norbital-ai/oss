@@ -527,6 +527,7 @@ describe('code-mode static script & result linter', () => {
 		expect(permissionScopeOf('settings', { op: 'assign_team', input: { id: 'u', team: null } })).toBe('settings:assign_team');
 		for (const scope of [
 			'settings:assign_team',
+			'http:send',
 			'act:sys_team.update',
 			'act:sys_envoy.create',
 			'act:sys_envoy_channel.delete',
@@ -771,6 +772,8 @@ describe('code-mode static script & result linter', () => {
 		// each rule has one home: the read grammar and the ledger filters in `read`'s declaration, crops in `read_file`'s
 		expect(api).toContain('each root once');
 		expect(api).toContain('type CodeModeLedgerRuns = {');
+		expect(api).not.toContain('CodeModeLedgerRows');
+		expect(checkerDts).toContain('interface CodeModeLedgerRows {');
 		expect(api).toContain('state?: never');
 		expect(api).toContain('crops');
 	});
@@ -1083,12 +1086,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 						TestWorkspace.layer({
 							manifest,
 							ports: aiLayer,
-							now: new Date().toISOString(),
-							host: {
-								agent: {
-									codeModeLinter: linter
-								}
-							}
+							now: new Date().toISOString()
 						})
 					);
 					const t = Context.get(context, TestWorkspace);
@@ -1225,7 +1223,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								input: {
 									code: `
 										const existing = await tools.read({ request: { quotes: { fields: ['id', 'title'], limit: 5 } } });
-										const dynamicTitle = 'Quote-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+										const dynamicTitle: string = 'Quote-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
 										const res = await tools.act({
 											acts: {
 												'quotes.create': [
@@ -1259,8 +1257,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 						TestWorkspace.layer({
 							manifest,
 							ports: aiLayer,
-							now: new Date().toISOString(),
-							host: { agent: { codeModeLinter: linter } }
+							now: new Date().toISOString()
 						})
 					);
 					const t = Context.get(context, TestWorkspace);
@@ -1402,8 +1399,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 						TestWorkspace.layer({
 							manifest: rbacManifest,
 							ports: aiLayer,
-							now: new Date().toISOString(),
-							host: { agent: { codeModeLinter: linter } }
+							now: new Date().toISOString()
 						})
 					);
 					const t = Context.get(context, TestWorkspace);

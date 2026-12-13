@@ -274,15 +274,20 @@ Object.defineProperty(G, Symbol.for('norbital.node'), { value: Object.freeze({
 	builtin,
 	run: async (input, load) => {
 		const mounted = await call('mounts', []);
-		mounted.paths.forEach((p, i) => files.set(p, mounted.bytes[i]));
+		if (!('module' in input)) mounted.paths.forEach((p, i) => files.set(p, mounted.bytes[i]));
 		process.argv = ['node', input.entry, ...input.args];
 		if (input.http === true) Object.defineProperty(G, 'fetch', { value: fetch, writable: true, configurable: true });
 		let exitCode = 0;
 		try {
-			await load();
+			const entry = await load();
+			if ('module' in input) {
+				if (typeof entry.default !== 'function') throw new TypeError('Export a default function accepting input.');
+				if (mounted.length) input.module.files = mounted;
+				return await entry.default(input.module);
+			}
 			exitCode = process.exitCode ?? 0;
 		} catch (e) {
-			if (!(e instanceof Exit)) throw e;
+			if ('module' in input || !(e instanceof Exit)) throw e;
 			exitCode = Number(e.code) || 0;
 		} finally {
 			stdout.end();

@@ -50,15 +50,15 @@ import { Ai, Browser, Drivers, Files, GuestIsolates, Logs, Render, RunUnits } fr
 import { ReadDeps } from '../query/engine.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { Activation, AgentHost, Automations, Callables, Facilities, Guest, Identity, Live, Manifest, Reads, Turns, Wake,
- type AutomationExecution, type AutomationJob, type AutomationRequest, type CrossCall, type FacilityCall, type StagedSchedule, acts_json } from '../services.ts';
+ type AutomationExecution, type AutomationJob, type AutomationRequest, type CrossCall, type FacilityCall, type ScheduleIntent, acts_json } from '../services.ts';
 
-import { Chain, GATED, makeReadGuards, noticeInsert } from '../write/sql.ts';
+import { Chain, makeReadGuards, noticeInsert } from '../write/sql.ts';
 import { chunked } from '../write/commit.ts';
-import { cancelKeyed, effectOf, enqueue, next_due } from './queue.ts';
+import { effectOf, next_due } from './queue.ts';
 import { effectImages, loadInputRows } from './input.ts';
-import { parseGrainSeconds } from './timers.ts';
-import { coalesceStagedSchedules } from './executor.ts';
-import { BUCKET_MS, iso, schedule_due_at } from './time.ts';
+import { parseGrainSeconds, timerCurrent } from './timers.ts';
+import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
+import { BUCKET_MS, iso } from './time.ts';
 type Starter = Holder;
 const EFFECTS = new Set(['act', 'schedule', 'unschedule', 'notify', 'send', 'request', 'progress']);
 /** External host I/O facilities whose batch loops step their CPU unit per crossing (pure JS loops still hit 3 s). */
@@ -293,6 +293,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		) =>
 			Effect.gen(function* () {
 				const modelEffect = effectOf(m, run.automation);
+				const timer = run.trigger?.kind === 'system' && run.trigger.cause === 'time'
+					? { id: run.id, attempt: run.attempts, records: run.trigger.records } : undefined;
 				const starter = run.trigger?.kind === 'person' ? run.trigger.actor : undefined;
 				const identityModels = new Set(['sys_user', 'sys_team', ...membershipModels(m.workspace)]);
 				let verifiedStarter:
@@ -338,7 +340,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					job !== undefined && Predicate.isObject(run.progress) && !EffectArray.isArray(run.progress)
 						? (run.progress['$scan'] ?? undefined)
 						: undefined;
-				const stagedSchedules: StagedSchedule[] = [];
+				const stagedSchedules: ScheduleIntent[] = job?.schedules ?? [];
 				const now = yield* Clock.currentTimeMillis,
 					b = bindingsAt(now, m.workspace.tz),
 					// the run's writes queue model effects and write triggers one deeper, chained back to this run (`writerOf`)
@@ -350,6 +352,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							id: run.id,
 							automation: run.automation,
 							durable: job !== undefined,
+							...(timer === undefined ? {} : { timer }),
 							...(run.caller === undefined ? {} : { caller: run.caller })
 						}
 					};
@@ -431,6 +434,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					Effect.gen(function* () {
 						const c = new Chain();
 						c.cte('idem', 'SELECT 1 AS active');
+						if (timer) c.assert(timerCurrent(c, timer), 'fingerprint');
 						pieces(c);
 						const result = yield* nativeCommit(db.write, live.publish, c,
 							Schema.Struct({
@@ -939,18 +943,23 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										);
 									schedInput = decoded.value ?? {};
 								}
-								// At most one self-continuation a bucket or more ahead keeps its depth (a periodic pass);
-								// any second self-schedule or immediate schedule increments depth so fan-out loops end at writeDepth.
+								// A single future wake on a stable key can continue even at sub-bucket intervals.
+								// Extra children and immediate loops consume depth.
 								const isSelf = call.automation === run.automation;
-								const isSingleSelfContinuation =
-									selfScheduled === 0 && isSelf && at - now >= BUCKET_MS;
+								const sameKey = run.trigger?.kind === 'system' && run.trigger.cause === 'schedule'
+									&& run.trigger.key === call.key;
+								const keyedWake = at > now && call.key !== undefined && (run.cause !== 'schedule' || sameKey);
+								const isSingleSelfContinuation = selfScheduled === 0 && isSelf && (keyedWake || at - now >= BUCKET_MS);
 								if (isSelf) selfScheduled++;
 								const depth = isSingleSelfContinuation ? run.depth : run.depth + 1;
 								if (depth > LIMITS.writeDepth)
 									return cross_failure('depth', `Runs chain at most ${LIMITS.writeDepth} deep.`);
 								const runKey = call.key;
 								const conflict = call.conflict ?? 'replace';
-								const staged: StagedSchedule = {
+								if (runKey === undefined && call.conflict !== undefined)
+									return cross_failure('invalid_input', 'schedule: conflict requires a key');
+								stagedSchedules.push({
+									kind: 'schedule',
 									automation: call.automation,
 									input: schedInput,
 									at,
@@ -962,48 +971,23 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									starter: starterOf(run, holder),
 									trigger: scheduledBy(m, run, job !== undefined, runKey ?? null, iso(at)),
 									self: isSelf
-								};
-								if (job !== undefined) job.schedules.push(staged);
-								else stagedSchedules.push(staged);
+								});
 								return { ok: true, value: null };
 							}
 							case 'unschedule': {
 								const target = m.automations[call.automation];
 								if (target === undefined || target.mode === 'call')
 									return cross_failure('invalid_input', `no automation '${call.automation}'`);
-								const bucket = job !== undefined ? job.schedules : stagedSchedules;
-								let removedStaged = false;
-								for (let i = bucket.length - 1; i >= 0; i--) {
-									const item = bucket[i];
-									if (item !== undefined && item.automation === call.automation && item.key === call.key) {
-										bucket.splice(i, 1);
-										removedStaged = true;
-									}
-								}
-								const c = new Chain();
-								c.cte('idem', 'SELECT 1 AS active');
-								const gone = cancelKeyed(c, call.automation, call.key, GATED);
-								c.cte('cancelled', `SELECT id FROM ${gone}`);
-								const result = yield* nativeCommit(
-									db.write,
-									live.publish,
-									c,
-									Schema.Struct({
-										...CapturedResult.fields,
-										cancelled: Schema.Boolean,
-										settled_due: Schema.NullOr(Schema.String)
-									}),
-									`EXISTS (SELECT 1 FROM cancelled) AS cancelled,
-									least(
-										(SELECT min(due_at) FROM sys_run WHERE state = 'queued' AND id NOT IN (SELECT id FROM cancelled)),
-										(SELECT min(due_at) FROM fus_timer)
-									)::text AS settled_due`
-								);
-								if (result.cancelled) {
-									if (job !== undefined) job.cancelled = true;
-									else yield* wake.settle(result.settled_due);
-								}
-								return { ok: true, value: { cancelled: result.cancelled || removedStaged } };
+								const prior = stagedSchedules.findLast((s) => s.automation === call.automation && s.key === call.key);
+								if (prior?.kind === 'cancel') return { ok: true, value: { cancelled: false } };
+								// Match the precise version we observed. A later replacement must survive our settlement.
+								const version = yield* db.value(Schema.NullOr(Schema.String), {
+									text: `SELECT (SELECT id || ':' || xmin::text FROM sys_run
+										WHERE key=$1 AND state='queued' AND attempts=0)`,
+									params: [scheduleKey(call.automation, call.key)]
+								});
+								stagedSchedules.push({ kind: 'cancel', automation: call.automation, key: call.key, version });
+								return { ok: true, value: { cancelled: version !== null || prior !== undefined } };
 							}
 							case 'notify': {
 								const key = keyOf('notify', '', call.notices);
@@ -1039,6 +1023,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									chunked(rows).map((chunk) => {
 										const c = new Chain();
 										c.cte('idem', 'SELECT 1 AS active');
+										if (timer) c.assert(timerCurrent(c, timer), 'fingerprint');
 										noticeInsert(c, 'n', chunk, b.now, undefined, teams, m.workspace.signup?.policies, m.workspace);
 										return c;
 									}),
@@ -1066,13 +1051,10 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								const message = yield* hold(call.message, call.bins ?? [], DELIVER);
 								const prepared = yield* prepareSend(m, db, call.to, message, crypto);
 								if ('error' in prepared) return cross_failure('invalid_input', prepared.error);
-								const id = yield* newId;
+								const id = job === undefined ? yield* newId : stableId('send', keyOf('send', call.to, call.message));
 								const value = yield* effect(
-									(c) => {
-										const sent = sendPiece(c, { ...prepared, id }, b.now, true);
-										c.cte('sent', `SELECT id FROM ${sent}`);
-									},
-									() => 'to_jsonb((SELECT id FROM sent))'
+									(c) => { sendPiece(c, { ...prepared, id }, b.now, true); },
+									(c) => `to_jsonb(${c.p(id)}::text)`
 								);
 								return { ok: true, value };
 							}
@@ -1181,44 +1163,27 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								)
 						}
 					);
-				// For `mode: 'call'` automations (`job === undefined`), flush staged `ctx.schedule` calls atomically on success.
-				if (job === undefined && outcome.kind === 'ok' && stagedSchedules.length > 0) {
-					const flushAt = yield* Clock.currentTimeMillis;
-					const c = new Chain();
-					c.cte('idem', 'SELECT 1 AS active');
-					for (const s of coalesceStagedSchedules(stagedSchedules)) {
-						const due = iso(schedule_due_at(flushAt, s.at, s.grainSeconds));
-						enqueue(
-							c,
-							[
-								{
-									automation: s.automation,
-									input: s.input,
-									due_at: due,
-									...(s.key === undefined ? {} : { key: s.key }),
-									cause: 'schedule',
-									depth: s.depth,
-									actor: s.actor,
-									starter: s.starter,
-									trigger: s.trigger
-								}
-							],
-							{ when: GATED, conflict: s.conflict }
-						);
-					}
-					const flushed = yield* nativeCommit(
-						db.write,
-						live.publish,
-						c,
-						Schema.Struct({
-							...CapturedResult.fields,
-							next_due: Schema.NullOr(Schema.String)
-						}),
-						`(${next_due(c)})::text AS next_due`
-					);
-					if (flushed.next_due !== null) yield* wake.at(flushed.next_due);
+				if (outcome.kind !== 'ok') return outcome;
+				const retained = stagedSchedules.length > 0 ? priorReads.snapshot().guards : undefined;
+				if (job !== undefined) {
+					if (retained) job.scheduleReads = retained;
+					return outcome;
 				}
-				return outcome;
+				const output = yield* decodeOutput(m, m.automations[run.automation]?.output, outcome.output);
+				if (stagedSchedules.length > 0) {
+					const c = new Chain();
+					const next = scheduleChanges(c, stagedSchedules, yield* Clock.currentTimeMillis, 'true');
+					const write = scheduleWrite(c, db, retained, 'true');
+					const flushed = yield* nativeCommit(write, live.publish, c,
+						Schema.Struct({ ...CapturedResult.fields, next_due: Schema.NullOr(Schema.String) }),
+						`${next}::text AS next_due`).pipe(
+							Effect.catchIf(scheduleConflict, () => Effect.succeed(undefined))
+						);
+					if (!flushed) return staleSchedule;
+					if (flushed.next_due === null || stagedSchedules.some((s) => s.kind === 'cancel')) yield* wake.settle(flushed.next_due);
+					else yield* wake.at(flushed.next_due);
+				}
+				return { kind: 'ok' as const, output };
 			}).pipe(Effect.scoped);
 	const execute = Effect.fn('Automations.callBody')(function* (automation: string, input: Json, caller: Authority, trigger: RunTrigger): Effect.fn.Return<Outcome, EngineError> {
 		const spec = m.automations[automation];
@@ -1238,7 +1203,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					? { ...outcome, kind: outcome.code }
 					: { ...outcome, code: outcome.code ?? 'refused' }
 			).pipe(Effect.mapError((error) => FuselageError.make('corrupt', 'guest', error.message, error)));
-		return { kind: 'committed' as const, output: yield* decodeOutput(m, spec.output, outcome.output), records: [] };
+		return { kind: 'committed' as const, output: outcome.output, records: [] };
 	});
 	const callBody = Effect.fn('Automations.callBodyAdmission')(function* (request: AutomationRequest): Effect.fn.Return<Outcome, EngineError> {
 		const spec = m.automations[request.automation];

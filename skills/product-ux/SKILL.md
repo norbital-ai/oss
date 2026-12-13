@@ -22,9 +22,9 @@ Read this skill’s `references/ui-standard.md` before UI work. Use `workspace-e
 8. **One scroll per axis, flat navigation.** One `Table` or `Board` per view, tabs two deep at most, inline toggles for modes and light filters.
 9. **Linked views share selection.** Selecting in a list or its map, model, schedule or chart focuses both; clearing restores the whole; opening the record stays explicit.
 10. **Control fits data.** `Map`, `DateMatrix` or `Timeline` where place or time is the work; a variant switch on polymorphic records; pickers, never raw ids; compact multi-column forms, scalars first; sync internals hidden, routine codes automatic; charts only for decisions.
-11. **Stable views, one path.** State, progress and one primary action in place (badges, `RunStatus`); nothing transient shifts the page; secondary forms open in sheets; each action has one control. Never hand-roll interaction primitives; compose `@norbital-ai/ui/behaviors`.
+11. **Stable views.** Keep progress with its action. Let unrelated work continue. Use one dismissible result without moving content. Never hand-roll interaction primitives. Compose `@norbital-ai/ui/behaviors`.
 12. **Editable outputs.** A formal document is a versioned template, its inputs on the record, its preview in place.
 13. **Simplest layout wins.** Check scroll, media, console, forms and narrow widths in every theme and language. Delete what nothing uses.
-14. **Phone first.** Lead with identity, exception and one labelled verb at 320px. Group standalone fields at the top. Keep rare actions one tap away. Preserve drafts and selection.
-15. **Kit defaults.** Let toolbars and boards adapt. Keep 44px touch targets and visible tap and keyboard paths for drag and hover.
-16. **Hierarchy.** Group by space, omit duplicates, keep counts legible. Make repeated actions instant. Test reduced motion.
+14. **Phone first.** Lead with identity, exception and one labelled verb. Group standalone fields at the top. Keep rare actions one tap away. Preserve drafts and selection.
+15. **Kit defaults.** Let the kit adapt to available space. Preserve touch targets and visible tap and keyboard paths for drag and hover.
+16. **Hierarchy.** Group by space, omit duplicates and keep counts legible. Verify time to useful content, delayed outcomes and reduced motion.

@@ -372,13 +372,21 @@ export const host: (
 		converter === undefined
 			? undefined
 			: ((): NonNullable<Serving['convert']> => {
-					const documents = document_converter({ url: converter.endpoint, key: converter.credential });
+					const endpoint = { url: converter.endpoint, key: converter.credential };
+					const documents = document_converter(endpoint);
+					const { ingest } = document_ingester(endpoint);
 					return {
 						targets: documents.targets,
 						convert: (source, to, o, signal) => run(documents.convert(source, to, o), { signal }),
 						preview_pdf: (source, options, signal) =>
 							run(documents.previewPdf(source, options), { signal }),
-						...document_ingester({ url: converter.endpoint, key: converter.credential })
+						ingest: async (file, options, signal) => {
+							if (file.bytes !== undefined) return ingest(file, options, signal);
+							const { key, ...meta } = file;
+							// Match the agent's 256 MiB limit for in-memory ingestion.
+							const bytes = await filesPort.get(key, 256 * 1024 * 1024, signal);
+							return ingest({ ...meta, bytes }, options, signal);
+						}
 					};
 				})();
 	const geo =

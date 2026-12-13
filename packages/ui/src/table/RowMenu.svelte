@@ -61,7 +61,7 @@ A row's actions: one shows as its button; two or more fold into one menu, so a r
 	{#each actions as a, i (i)}
 		<Button
 			variant="ghost"
-			class="max-w-48 max-md:max-w-28 max-md:relative max-md:px-2.5 max-md:text-xs max-md:before:absolute max-md:before:inset-x-0 max-md:before:inset-y-1.5 max-md:before:rounded-control max-md:before:border max-md:before:border-border-control"
+			class="max-w-48 max-md:max-w-32 max-md:relative max-md:px-2.5 max-md:text-xs max-md:before:absolute max-md:before:inset-x-0 max-md:before:inset-y-1.5 max-md:before:rounded-control max-md:before:border max-md:before:border-border-control"
 			onclick={(e: MouseEvent) => {
 				e.stopPropagation();
 				a.run();

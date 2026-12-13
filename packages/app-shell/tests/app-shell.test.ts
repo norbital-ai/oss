@@ -30,7 +30,8 @@ const sample = define_app({
 	capabilities: {
 		location: { background: true, purpose: 'Share your route while on a job.' },
 		notifications: true,
-		camera: { purpose: 'Photograph completed work.' }
+		camera: { purpose: 'Photograph completed work.' },
+		microphone: { purpose: 'Record a voice note.' }
 	},
 	ios: { team_id: 'ABCDE12345', aps_environment: 'production' },
 	android: {}
@@ -97,7 +98,10 @@ test('the host trusts its origin and its subdomains on the same scheme and port 
 });
 
 test('an unpinned app opens its configured start path while admitting separate workspace origins', () => {
-	const config = { ...unpinned({ host: 'https://example.test' }), start: 'https://launch.example.test/choose/site' };
+	const config = {
+		...unpinned({ host: 'https://example.test' }),
+		start: 'https://launch.example.test/choose/site'
+	};
 	strictEqual(Result.isSuccess(decode(config)), true);
 	strictEqual(capacitorConfig(config).server?.url, config.start);
 	ok(capacitorConfig(config).server?.allowNavigation?.includes('*.example.test'));
@@ -105,7 +109,10 @@ test('an unpinned app opens its configured start path while admitting separate w
 	strictEqual(androidCapacitorConfig(config).server?.appStartPath, '/choose/site');
 	strictEqual(capacitorConfig(config).plugins?.NorbitalShell?.pinned, false);
 	strictEqual(Result.isFailure(decode({ ...config, start: 'https://untrusted.test/' })), true);
-	strictEqual(Result.isFailure(decode({ ...config, workspace: 'https://acme.example.test/' })), true);
+	strictEqual(
+		Result.isFailure(decode({ ...config, workspace: 'https://acme.example.test/' })),
+		true
+	);
 });
 
 test('config refuses malformed identities, versions and hosts', () => {
@@ -124,7 +131,16 @@ test('capacitor config loads the workspace and keeps navigation on its host and 
 		webDir: 'www',
 		backgroundColor: '#0a7cff',
 		appendUserAgent: 'NorbitalApp/1',
-		android: { path: 'android', useLegacyBridge: false },
+		android: {
+			path: 'android',
+			useLegacyBridge: false,
+			includePlugins: [
+				'@capacitor/app',
+				'@capacitor/browser',
+				'@capacitor/keyboard',
+				'@capacitor/local-notifications'
+			]
+		},
 		ios: { path: 'ios' },
 		server: {
 			url: 'https://apps.example.test/mericlean/apps/cleaner',
@@ -204,10 +220,26 @@ test('every template placeholder renders and capabilities shape the native decla
 	strictEqual(values.APP_NAME_ANDROID, "Mericlean Cleaner\\'s App");
 	ok(values.IOS_INFO?.includes('<string>location</string>'));
 	ok(values.IOS_INFO?.includes('NSCameraUsageDescription'));
+	ok(values.IOS_INFO?.includes('NSMicrophoneUsageDescription'));
+	ok(values.IOS_INFO?.includes('Record a voice note.'));
+	ok(values.ANDROID_PERMISSIONS?.includes('RECORD_AUDIO'));
+	ok(values.ANDROID_PERMISSIONS?.includes('MODIFY_AUDIO_SETTINGS'));
 	ok(values.IOS_ENTITLEMENTS?.includes('<string>production</string>'));
 	ok(values.ANDROID_PERMISSIONS?.includes('ACCESS_BACKGROUND_LOCATION'));
 	strictEqual(values.ANDROID_PERMISSIONS?.match(/POST_NOTIFICATIONS/g)?.length, 1);
 	ok(values.ANDROID_COMPONENTS?.includes('.NoticesService'));
+	ok(values.ANDROID_COMPONENTS?.includes('.LocationSharingService'));
+	ok(
+		!androidCapacitorConfig(app()).android.includePlugins.includes(
+			'@capacitor-community/background-geolocation'
+		)
+	);
+	strictEqual(androidCapacitorConfig(app()).plugins.NorbitalShell.teamId, undefined);
+	ok(
+		!templateValues(app({ capabilities: { notifications: true } })).ANDROID_COMPONENTS?.includes(
+			'LocationSharingService'
+		)
+	);
 
 	const bare = templateValues(app({ capabilities: {} }));
 	strictEqual(bare.IOS_INFO, '');

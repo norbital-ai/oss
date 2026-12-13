@@ -87,7 +87,7 @@ form fields stay two to a row down to 20rem: a field that needs the row spans it
 		}
 	}
 	@container (min-width: 20rem) {
-		.columns[data-columns='2'] > :global([data-field]:not([data-field-large])) {
+		.columns[data-columns='2'] > :global([data-field-control]:not([data-field-large])) {
 			grid-column: auto;
 		}
 	}

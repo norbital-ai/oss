@@ -225,13 +225,14 @@ export const messageQueue = Effect.fn('MessageQueue.make')(function* (cfg: Queue
 		 * The turn would end here: the oldest message scheduled for the finish becomes its next input, once nothing else
 		 * is at work. Answers whether one did. The verifier ran before this and a sent-back plan left a queued note.
 		 */
-		finished: Effect.fn('MessageQueue.finished')(function* (conversation: string) {
+		finished: Effect.fn('MessageQueue.finished')(function* (conversation: string, turn: string) {
 			const chain = new Chain();
 			chain.params.push(conversation);
 			const source = messagePiece(
 				chain,
 				`UPDATE sys_message m SET state = 'queued', meta = NULL WHERE id = (SELECT id FROM sys_message WHERE conversation = $1 AND state = 'scheduled' AND meta->>'at' IS NULL ORDER BY seq LIMIT 1)
 				AND NOT EXISTS (SELECT 1 FROM sys_message WHERE conversation = $1 AND state IN ('queued', 'confirm', 'approved'))
+				AND EXISTS (SELECT 1 FROM sys_conversation WHERE id = $1 AND status = 'running' AND lease_turn = ${chain.p(turn)})
 				AND NOT EXISTS (SELECT 1 FROM sys_conversation WHERE parent = $1 AND status = 'running')`
 			);
 			return (yield* commit(chain, source)).length > 0;

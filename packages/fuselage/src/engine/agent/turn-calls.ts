@@ -26,6 +26,7 @@ import {
 	type TurnState
 } from './shared.ts';
 import type { catalogue } from './tools.ts';
+import { CallOrigin } from './tools/types.ts';
 import type { TurnIo } from './turn-io.ts';
 
 const PARALLEL_CONCURRENCY = 6;
@@ -93,7 +94,7 @@ export type TurnCallsDeps = {
 	readonly store: AgentStore;
 	readonly io: TurnIo;
 	readonly current: TurnState;
-	readonly settle: (id: string) => Effect.Effect<boolean, EngineError>;
+	readonly settle: () => Effect.Effect<boolean, EngineError>;
 };
 
 export const makeExecuteCalls = (deps: TurnCallsDeps) => {
@@ -106,7 +107,8 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 		tools: readonly { readonly name: string }[],
 		row: MessageRow,
 		calls: readonly ToolCall[],
-		window: number
+		window: number,
+		origin: string
 	) {
 		let waiting = false,
 			failed = 0;
@@ -147,7 +149,7 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 				replayed && operation.behavior.pure !== true
 					? NUDGE.replayed
 					: (current.failures.get(key) ?? 0) >= AGENT_LIMITS.sameFailure
-						? 'Not run: this exact call already failed several times this turn.'
+						? 'Not run: this call hit a limit or already failed several times this turn.'
 						: undefined;
 			const skip = tool === undefined || skipped !== undefined;
 			return { call, invalid, started, args, operation, role, step, tool, key, skipped, skip };
@@ -167,7 +169,9 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 				};
 			if (invalid !== undefined) return { result: invalid };
 			if (skipped !== undefined) return { result: { error: skipped } };
-			return yield* toolset.run(call.name, call.input, call.id);
+			return yield* toolset.run(call.name, call.input, call.id).pipe(
+				Effect.provideService(CallOrigin, { turn: origin, message: entry.step.id })
+			);
 		});
 
 		const finishEntry = Effect.fn('Agents.finishCall')(function* (entry: Prepared, answer: ToolAnswer) {
@@ -224,6 +228,7 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 					{
 						tag: 'confirm',
 						call: storedCall,
+						...(answer.revision === undefined ? {} : { revision: answer.revision }),
 						...(answer.inner === undefined ? {} : { inner: answer.inner }),
 						scope
 					},
@@ -241,7 +246,11 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 						));
 				if (failedResult(result)) {
 					// Progress-check tools (diagnose/test) are governed by per-tool `recordCheckProgress` rather than `sameFailure`.
-					if (!isProgressCheck) {
+					if (call.name === 'run_js' && typeof result['limit'] === 'string') {
+						// Success on another tool cannot make this same workload fit.
+						current.failures.set(key, AGENT_LIMITS.sameFailure);
+						current.failureTools.delete(key);
+					} else if (!isProgressCheck) {
 						current.failures.set(key, (current.failures.get(key) ?? 0) + 1);
 						if (call.name === 'run_js' && (answer.trace?.length ?? 0) > 0) {
 							current.failureTools.set(
@@ -294,26 +303,15 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 		});
 
 		for (const batch of batchCalls(calls)) {
-			if (batch.length === 1) {
-				const [single] = batch;
-				if (single === undefined) continue;
-				const entry = yield* prepare(single);
-				const answer = yield* invoke(entry);
-				yield* finishEntry(entry, answer);
-			} else {
-				const prepared: Prepared[] = [];
-				for (const call of batch) prepared.push(yield* prepare(call));
-				const answers = yield* Effect.forEach(prepared, invoke, {
-					concurrency: PARALLEL_CONCURRENCY
-				});
-				for (let index = 0; index < prepared.length; index++) {
-					const entry = prepared[index],
-						answer = answers[index];
-					if (entry !== undefined && answer !== undefined) yield* finishEntry(entry, answer);
-				}
+			const prepared = yield* Effect.forEach(batch, prepare);
+			const answers = yield* Effect.forEach(prepared, invoke, { concurrency: PARALLEL_CONCURRENCY });
+			for (const [index, entry] of prepared.entries()) {
+				const answer = answers[index];
+				if (answer !== undefined) yield* finishEntry(entry, answer);
 			}
 		}
 		if (waiting) {
+			if (!(yield* store.active(id, turn))) yield* store.declinePending(id, turn);
 			current.phase = { _tag: 'Idle' };
 			return true;
 		}
@@ -349,7 +347,7 @@ export const makeExecuteCalls = (deps: TurnCallsDeps) => {
 				})
 			};
 			current.receipts.length = 0;
-			return yield* settle(id);
+			return yield* settle();
 		}
 		const guard = turnGuard(current, calls.length, failed);
 		if (guard !== undefined) {

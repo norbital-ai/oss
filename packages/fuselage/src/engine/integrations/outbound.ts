@@ -191,11 +191,13 @@ export function delivery_piece(
 		`SELECT id, status FROM sys_message WHERE ${where} AND direction = 'outbound'
 		AND NOT coalesce(delivery, '[]'::jsonb) @> ${c.p(same)}::jsonb ${reach === 'newest' ? 'ORDER BY seq DESC LIMIT 1' : ''} FOR UPDATE`);
 	const kind = c.p(event.kind);
+	const accepted = `${kind} IN ('sent', 'delivered', 'read', 'opened', 'replied')`;
 	const changed = msg(c,
 		`UPDATE sys_message s SET delivery = coalesce(s.delivery, '[]'::jsonb) || jsonb_build_array(${c.p(entry(event))}::jsonb),
 		status = ${AFTER('s.status', `${kind}::text`, c.p(TERMINALS), c.p(RANKS))},
-		sent_at = CASE WHEN ${kind} IN ('sent', 'delivered', 'read', 'opened', 'replied') THEN coalesce(s.sent_at, ${c.p(event.at)}::timestamptz) ELSE s.sent_at END,
-		error = CASE WHEN ${kind} IN ('bounced', 'failed', 'complained', 'deferred') THEN coalesce(${c.p(reason)}, s.error) ELSE s.error END,
+		sent_at = CASE WHEN ${accepted} THEN coalesce(s.sent_at, ${c.p(event.at)}::timestamptz) ELSE s.sent_at END,
+		error = CASE WHEN s.status IN ('queued', 'sending', 'uncertain') AND ${accepted} THEN NULL
+			WHEN ${kind} IN ('bounced', 'failed', 'complained', 'deferred') THEN coalesce(${c.p(reason)}, s.error) ELSE s.error END,
 		presume_at = CASE WHEN ${kind} IN ('sent', 'deferred', 'auto_replied') THEN s.presume_at END
 		FROM ${current} WHERE s.id = ${current}.id`,
 		`s.id, s.integration, ${current}.status AS before, s.status`

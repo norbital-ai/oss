@@ -2,12 +2,13 @@ import { FACILITY_KINDS } from '@norbital-ai/host-api';
 import { actor_id, actor_ref } from '../access/actor.ts';
 import { Cause, Clock, Effect, Exit, Schedule, Schema, Semaphore } from 'effect';
 import { canonical, q, sha256_hex, sync_state, sync_visible, SYNC_STATUS, SYSTEM_COLUMNS, type SyncStatus } from '@norbital-ai/store';
+import type { Json } from '../../decl/values.ts';
 import type { EngineActor, RowData } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { storedField, storedImageSql } from '../db/stored.ts';
-import { msg as messagePiece } from '../conversations/store.ts';
+import { msg as messagePiece, stableId } from '../conversations/store.ts';
 import { catalog_of } from '../access/pred.ts';
 import { LocalizedMessagePayload } from '../../protocol/schema.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -18,7 +19,7 @@ import { rollbackPlan } from '../approvals/rollback.ts';
 import { enqueue, enqueueDrain, next_due } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
 import { ClaimToken, claimSql, LEASE_MS, leaseExpiry, leaseInterval, leaseUntil, renewClaims, retryDelay } from '../queue.ts';
-import { instancesOf, integrationBody, retryAfterOf, type Instance } from '../integrations/instances.ts';
+import { instancesOf, integrationBody, requestKind, retryAfterOf, type Instance } from '../integrations/instances.ts';
 import { syncActor, sync_fault, syncs_of, type SyncEngine } from './index.ts';
 import { deliverRun } from '../integrations/outbound.ts';
 import { enqueueBackfills } from './backfill.ts';
@@ -29,7 +30,8 @@ const ATTEMPTS = 8;
 const REFUSED = 'Your change was refused';
 const NOT_SENT = 'Your change could not be sent';
 const IDENTITY_CONFLICT = 'The remote identity changed while this delivery was in flight.';
-const DELIVERY_BATCH = 32;
+// A prior build may have dispatched up to 500 rows together even if today's sync writes one at a time.
+const DELIVERY_BATCH = 500;
 const DELIVERY_CONNECTIONS = 4;
 const queues = new WeakMap<Chain, number>();
 const BACKOFF = [60_000, 300_000, 900_000, 1_800_000, 3_600_000];
@@ -129,6 +131,10 @@ const Outbox = Schema.Struct({
 	image: Schema.Record(Schema.String, Schema.Json),
 	writer: Schema.NullOr(Schema.String),
 	key: Schema.String,
+	unverified: Schema.Boolean,
+	retry: Schema.NullOr(Schema.String),
+	batch: Schema.NullOr(Schema.String),
+	requests: Schema.NullOr(Schema.Array(Schema.String)),
 	attempts: Schema.Number,
 	claimed_at: Schema.String,
 	replica_id: Schema.NullOr(Schema.String),
@@ -146,11 +152,30 @@ const replicaUnchanged = (c: Pick<Chain, 'p'>, row: Outbox): string => {
 			AND remote_version IS NOT DISTINCT FROM ${c.p(row.remote_version)}::text
 			AND acked_revision IS NOT DISTINCT FROM ${c.p(row.acked_revision)}::int)`;
 };
+// Only an authoritative GET can witness a receipt. Field names and business checks belong to the connector.
+// A key repeated on two provider records is ambiguous, even if the connector picked one of them.
+function observeReceipts(value: Json, receipts: Map<string, Set<string> | null>) {
+	const stack = [value];
+	while (stack.length) {
+		const item = stack.pop();
+		if (!item || typeof item !== 'object') continue;
+		const fields = Object.values(item);
+		for (const field of fields) if (typeof field === 'object') stack.push(field);
+		if (Array.isArray(item)) continue;
+		const strings = fields.filter((field): field is string => typeof field === 'string');
+		for (const field of strings) if (receipts.has(field)) {
+			const prior = receipts.get(field);
+			if (prior === null) receipts.set(field, new Set(strings));
+			else prior?.clear();
+		}
+	}
+}
 const Ack = Schema.NullOr(
 	Schema.Struct({
 		id: Schema.optionalKey(Schema.String),
 		$id: Schema.optionalKey(Schema.String),
 		$version: Schema.optionalKey(Schema.String),
+		$receipt: Schema.optionalKey(Schema.String),
 		/** This change alone was refused, or waits: the batch's others stand. */
 		failed: Schema.optionalKey(Schema.Struct({
 			kind: Schema.Literals(FACILITY_KINDS),
@@ -161,8 +186,29 @@ const Ack = Schema.NullOr(
 );
 const BatchWriteResult = Schema.Union([Schema.Undefined, Schema.Null, Schema.Array(Ack)]);
 
+const decodeAcks = Effect.fnUntraced(function* (name: string, rows: readonly Outbox[], value: unknown) {
+	const bad = (detail: string, cause?: unknown) => FuselageError.make('bad_answer', 'guest', `${name}: ${detail}`, cause);
+	const acks = yield* Schema.decodeUnknownEffect(BatchWriteResult)(value).pipe(
+		Effect.mapError((error) => bad('write returns an array of acknowledgements or nulls, or void.', error))
+	);
+	if (!acks?.length) return rows.map(() => null);
+	if (!acks.some((ack) => ack?.id !== undefined)) {
+		if (acks.length === rows.length) return acks;
+		return yield* bad(`write returned ${acks.length} results for ${rows.length} changes.`);
+	}
+	const remaining = new Set(rows.map((r) => r.record));
+	const byRecord = new Map<string, typeof Ack.Type>();
+	for (const ack of acks) {
+		if (ack === null) continue;
+		if (ack.id === undefined) return yield* bad('keyed write acknowledgements must each include id.');
+		if (!remaining.delete(ack.id)) return yield* bad(`write acknowledged unknown or duplicate record id '${ack.id}'.`);
+		byRecord.set(ack.id, ack);
+	}
+	return rows.map((r) => byRecord.get(r.record) ?? null);
+});
+
 /** A connection flushes ordinary answers together; refusals retain their atomic rollback path. */
-type DeliverySettlement = { readonly row: Outbox } & (
+type DeliverySettlement = { readonly row: Outbox; readonly refusedItem?: boolean } & (
 	| { readonly status: 'acked'; readonly result: typeof Ack.Type }
 	| { readonly status: 'queued'; readonly at: string; readonly message: string }
 	| {
@@ -198,7 +244,7 @@ export function makeDeliver(e: SyncEngine) {
 		c.cte('answers', `SELECT * FROM jsonb_to_recordset(${c.p(results.map((result) => ({
 			id: result.row.id, attempts: result.row.attempts, claimed_at: result.row.claimed_at,
 			replica_id: result.row.replica_id, observed_id: result.row.remote_id, observed_version: result.row.remote_version,
-			status: result.status,
+			status: result.status, refused_item: result.refusedItem === true,
 			next_attempt_at: result.status === 'queued' ? result.at : null,
 			error: result.status === 'acked' ? null : { message: result.message },
 			result: result.status === 'acked' ? result.result : null,
@@ -206,19 +252,26 @@ export function makeDeliver(e: SyncEngine) {
 			remote_version: result.status === 'acked' ? result.result?.$version ?? null : null
 		})))}::jsonb) AS s(id uuid, attempts int, claimed_at timestamptz, status text,
 			replica_id text, observed_id text, observed_version text,
-			next_attempt_at timestamptz, error jsonb, result jsonb, remote_id text, remote_version text)`);
+			next_attempt_at timestamptz, error jsonb, result jsonb, remote_id text, remote_version text, refused_item boolean)`);
 		c.cte('settlements', `SELECT a.*, a.status = 'acked' AND o.op <> 'delete'
-			AND a.remote_id IS NOT NULL AND r.remote_id IS NOT NULL AND a.remote_id <> r.remote_id
-			AND (r.id::text IS DISTINCT FROM a.replica_id OR r.remote_id IS DISTINCT FROM a.observed_id
-				OR o.error ->> 'code' = 'identity_conflict') AS identity_conflict
+			AND a.remote_id IS NOT NULL AND (
+				(r.remote_id IS NOT NULL AND a.remote_id <> r.remote_id
+					AND (r.id::text IS DISTINCT FROM a.replica_id OR r.remote_id IS DISTINCT FROM a.observed_id
+						OR coalesce(o.error ->> 'code' = 'identity_conflict', false)))
+				OR EXISTS (SELECT 1 FROM sys_sync_row other WHERE other.sync=o.sync AND other.instance=o.instance
+					AND other.remote_id=a.remote_id AND other.record<>o.record)
+				OR count(*) FILTER (WHERE a.status='acked' AND o.op <> 'delete')
+					OVER (PARTITION BY o.sync, o.instance, a.remote_id) > 1
+			) AS identity_conflict
 			FROM answers a JOIN sys_outbox o ON o.id = a.id
 			LEFT JOIN sys_sync_row r ON r.sync = o.sync AND r.instance = o.instance AND r.record = o.record`);
 		capturePiece(c, 'settled', 'sys_outbox', `UPDATE sys_outbox o
 			SET status = CASE WHEN s.identity_conflict THEN 'dead' ELSE s.status END,
 			error = CASE WHEN s.identity_conflict THEN jsonb_build_object('code', 'identity_conflict', 'message', ${c.p(IDENTITY_CONFLICT)}::text) ELSE s.error END,
 			next_attempt_at = coalesce(s.next_attempt_at, o.next_attempt_at),
-			acked_at = CASE WHEN s.status = 'acked' THEN ${c.shared('now', now)}::timestamptz ELSE o.acked_at END,
-			result = CASE WHEN s.status = 'acked' THEN s.result ELSE o.result END
+			acked_at = CASE WHEN s.status = 'acked' AND NOT s.identity_conflict THEN ${c.shared('now', now)}::timestamptz ELSE o.acked_at END,
+			result = CASE WHEN s.status = 'acked' AND NOT s.identity_conflict THEN s.result
+				WHEN s.refused_item THEN jsonb_build_object('retry', uuidv7()) ELSE o.result END
 			FROM settlements s WHERE o.id = s.id AND o.status = 'sending'
 			AND o.attempts = s.attempts AND o.claimed_at = s.claimed_at`, { returning: 'o.*' });
 		capturePiece(c, 'superseded', 'sys_outbox', `UPDATE sys_outbox older SET status = 'skipped',
@@ -483,12 +536,12 @@ export function makeDeliver(e: SyncEngine) {
 		 * lease ran out it lets go; one whose instance left `definition` waits; one a newer acknowledged change superseded
 		 * settles as skipped.
 		 */
-		const admitted = (rows: readonly Outbox[], definition?: string) => gate.withPermit(Effect.gen(function* () {
+		const admitted = (rows: readonly Outbox[], definition?: string, intent?: { batch: string; digest: string }) => gate.withPermit(Effect.gen(function* () {
 			const held = rows.flatMap((row) => owned.get(row.id) ?? []);
-			if (held.length === 0) return [];
+			const leader = rows[0];
+			if (leader === undefined || held.length === 0) return [];
 			const c = new Chain(), now = iso(yield* Clock.currentTimeMillis);
-			const states = yield* db.rows(Schema.Struct({ id: Schema.String, active: Schema.Boolean, connected: Schema.Boolean, superseded: Schema.Boolean }), {
-				text: `SELECT t.id::text AS id,
+			const check = `SELECT t.id,
 				coalesce(o.status = 'sending' AND o.attempts = t.attempts AND o.claimed_at = t.claimed_at
 					AND o.claimed_at >= ${c.p(now)}::timestamptz - ${leaseInterval('sync')}, false) AS active,
 				${definition === undefined ? 'true' : `EXISTS (SELECT 1 FROM sys_integration i WHERE i.id = o.instance AND i.active AND i.integration = ${c.p(definition)})`} AS connected,
@@ -496,9 +549,20 @@ export function makeDeliver(e: SyncEngine) {
 					AND newer.record = o.record AND newer.seq > o.seq AND newer.status = 'acked') AS superseded
 				FROM jsonb_to_recordset(${c.p(held.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })))}::jsonb)
 					AS t(id uuid, attempts int, claimed_at timestamptz)
-				LEFT JOIN sys_outbox o ON o.id = t.id`,
-				params: c.params
-			});
+				JOIN sys_outbox o ON o.id = t.id`;
+			// Pin membership before dispatch. Only the first row needs the ordered request digests.
+			const text = intent === undefined ? check : `WITH checked AS MATERIALIZED (${check} FOR UPDATE OF o),
+				saved AS (UPDATE sys_outbox o SET result = coalesce(o.result, '{}'::jsonb) || jsonb_build_object('batch', ${c.p(intent.batch)}::text)
+					|| CASE WHEN o.id = ${c.shared('leader', leader.id)}::uuid THEN jsonb_build_object('requests',
+						coalesce(o.result->'requests', '[]'::jsonb) || to_jsonb(${c.p(intent.digest)}::text)) ELSE '{}'::jsonb END
+				FROM checked t WHERE o.id = t.id
+					AND (SELECT count(*) FROM checked WHERE active AND connected AND NOT superseded) = ${c.p(rows.length)}
+					AND (o.result->>'batch' IS NULL OR o.id = ${c.shared('leader', leader.id)}::uuid))
+				SELECT * FROM checked`;
+			const states = yield* (intent === undefined ? db.rows : db.returning)(
+				Schema.Struct({ id: Schema.String, active: Schema.Boolean, connected: Schema.Boolean, superseded: Schema.Boolean }),
+				{ text, params: c.params }
+			);
 			const byId = new Map(states.map((state) => [state.id, state]));
 			const ready: Outbox[] = [];
 			for (const r of held) {
@@ -583,8 +647,36 @@ export function makeDeliver(e: SyncEngine) {
 				instance: r.instance,
 				...syncChange(m, r.model, r.image, r.changed),
 				$id: r.remote_id,
-				$version: r.remote_version
+				$version: r.remote_version,
+				$key: r.retry ?? r.id
 			}));
+			const repeatable = inst.definition.http?.idempotent_writes === true;
+			const http = requestKind(inst.definition) === 'http';
+			const lookup = !repeatable && first.batch !== null;
+			// A read-only recovery cannot compare a re-issued mutation. Pin the input and connection instead.
+			const batch = sha256_hex(canonical(!http || repeatable ? readyRows.map((r) => r.id) :
+				[inst.integration, inst.configuration, inst.definition.driver, inst.definition.http, changes]));
+			const hold = () => {
+				for (const row of readyRows) pending.set(row.id, { row, status: 'dead',
+					message: 'Delivery is uncertain. Reconcile the records with the provider before retrying or retiring this write.' });
+			};
+			if (http ? first.unverified : first.batch !== null) return hold();
+			if (first.batch !== null && first.batch !== batch) {
+				// Another member may still be waiting for its backoff or lease. Never retry just the due subset.
+				const [rest] = yield* db.rows(Schema.Struct({ at: Schema.NullOr(Schema.String) }), {
+					text: `SELECT max(CASE WHEN status='sending' THEN ${leaseExpiry('sync', '')} ELSE next_attempt_at END)::text AS at
+						FROM sys_outbox WHERE instance=$1 AND sync=$2 AND result->>'batch'=$3 AND status IN ('queued','sending')
+						AND id NOT IN (SELECT jsonb_array_elements_text($4::jsonb)::uuid)`,
+					params: [first.instance, first.sync, first.batch, JSON.stringify(readyRows.map((r) => r.id))]
+				});
+				if (rest?.at == null || first.attempts >= ATTEMPTS) return hold();
+				const at = iso(Math.max(Date.parse(rest.at), (yield* Clock.currentTimeMillis) + 1000));
+				for (const row of readyRows) pending.set(row.id, { row, status: 'queued', at, message: 'Waiting for the rest of the original delivery.' });
+				return;
+			}
+			const saved = first.requests ?? [];
+			let writes = 0, changed = false;
+			const receipts = lookup ? new Map<string, Set<string> | null>(changes.map(({ $key }) => [$key, null])) : undefined;
 			const result = yield* integrationBody(e, {
 				id: `${first.id}:${first.attempts}:batch`,
 				kind: 'syncWrite',
@@ -593,100 +685,61 @@ export function makeDeliver(e: SyncEngine) {
 				instance: first.instance,
 				key: first.key,
 				configuration: inst.configuration,
-				fence: admitted(readyRows, s.definition).pipe(
-					Effect.flatMap((ready) =>
-						ready.length === readyRows.length
-							? Effect.void
-							: Effect.fail(FuselageError.make('fenced', 'admission', 'A delivery claim in this batch expired.'))
-					)
-				),
-				args: [changes, { $ctx: true }]
-			}).pipe(
-				Effect.flatMap((value) =>
-					Schema.decodeUnknownEffect(BatchWriteResult)(value).pipe(
-						Effect.mapError((error) =>
-							FuselageError.make(
-								'bad_answer',
-								'guest',
-								`${s.name}: write returns an array of { id?, $id?, $version? } | null, or void.`,
-								error
-							)
-						),
-						Effect.flatMap((rawAcks) => {
-							if (rawAcks === undefined || rawAcks === null)
-								return Effect.succeed<readonly (typeof Ack.Type)[]>(readyRows.map(() => null));
-							const keyed = rawAcks.some((a) => a !== null && a.id !== undefined);
-							if (keyed) {
-								const byRecord = new Map<string, typeof Ack.Type>();
-								const known = new Set(readyRows.map((r) => r.record));
-								for (const ack of rawAcks) {
-									if (ack === null) continue;
-									if (ack.id === undefined)
-										return Effect.fail(
-											FuselageError.make(
-												'bad_answer',
-												'guest',
-												`${s.name}: keyed write acknowledgements must each include id.`
-											)
-										);
-									if (!known.has(ack.id))
-										return Effect.fail(
-											FuselageError.make(
-												'bad_answer',
-												'guest',
-												`${s.name}: write acknowledged unknown record id '${ack.id}'.`
-											)
-										);
-									byRecord.set(ack.id, ack);
-								}
-								return Effect.succeed(readyRows.map((r) => byRecord.get(r.record) ?? null));
-							}
-							if (rawAcks.length === readyRows.length) return Effect.succeed(rawAcks);
-							if (rawAcks.length === 0)
-								return Effect.succeed<readonly (typeof Ack.Type)[]>(readyRows.map(() => null));
-							return Effect.fail(
-								FuselageError.make(
-									'bad_answer',
-									'guest',
-									`${s.name}: write returned ${rawAcks.length} results for ${readyRows.length} changes.`
-								)
-							);
-						})
-					)
-				),
-				Effect.result
-			);
+				...(receipts && { observe: (value: Json) => observeReceipts(value, receipts) }),
+				fence: (op) => Effect.gen(function* () {
+					if (lookup && op?.method !== 'GET') changed = true;
+					const index = op !== undefined && op.method !== 'GET' ? writes++ : -1;
+					const request = canonical(op ?? null);
+					const digest = index < 0 ? undefined : sha256_hex(canonical([inst.integration, inst.configuration, inst.definition.http, request]));
+					if (saved[index] !== undefined && saved[index] !== digest) changed = true;
+					if (changed) return yield* FuselageError.make('fenced', 'admission', 'The original delivery changed.');
+					const intent = digest !== undefined && index >= saved.length && (repeatable || index === 0) ? { batch, digest } : undefined;
+					const ready = yield* admitted(readyRows, s.definition, intent);
+					if (ready.length !== readyRows.length)
+						return yield* FuselageError.make('fenced', 'admission', 'A delivery claim in this batch expired.');
+					const root = first.retry ?? first.key;
+					return index === 0 ? root : stableId('sync.request', root, String(index), request);
+				}),
+				args: [lookup ? changes.map((item) => ({ ...item, reconcile: true })) : changes, { $ctx: true }]
+			}).pipe(Effect.flatMap((value) => decodeAcks(s.name, readyRows, value)), Effect.result);
+			if (changed) return hold();
 			if (result._tag === 'Success') {
+				if (receipts) {
+					for (const [i, { $key, $id }] of changes.entries()) {
+						const ack = result.success[i], proof = receipts.get($key);
+						if (!ack?.$id || ack.id !== readyRows[i]?.record || ack.failed || ack.$receipt !== $key ||
+							($id !== null && ack.$id !== $id) || !proof?.has(ack.$id) ||
+							(ack.$version !== undefined && !proof.has(ack.$version))) return hold();
+					}
+				} else if (writes < saved.length) return hold();
 				const failed: { readonly row: Outbox; readonly error: EngineError; readonly i18n: LocalizedMessagePayload | undefined }[] = [];
 				for (const [i, r] of readyRows.entries()) {
 					const ack = result.success[i] ?? null;
 					if (ack?.failed === undefined) pending.set(r.id, { row: r, status: 'acked', result: ack });
 					else failed.push({ row: r, i18n: ack.failed.i18n, error: FuselageError.make('guest_error', 'guest', ack.failed.message, ack.failed) });
 				}
-				for (const { row, error, i18n } of failed)
+				for (const { row, error, i18n } of failed) {
 					yield* failGroup(yield* admitted([row], s.definition), inst, error, i18n);
+					// An explicit negative acknowledgement releases just that item from its HTTP batch.
+					const settlement = pending.get(row.id);
+					if (settlement !== undefined && writes > 0 && is_transient(error))
+						pending.set(row.id, { ...settlement, refusedItem: true });
+				}
 				return;
+			}
+			// A refusal on a later call cannot prove that earlier writes did not land.
+			if (writes > 0 || first.batch !== null) {
+				const transient = is_transient(result.failure);
+				if (transient ? !repeatable && first.attempts >= ATTEMPTS : writes > 1 || first.batch !== null ||
+					(result.failure._tag === 'FuselageError' && result.failure.code === 'bad_answer')) return hold();
 			}
 			yield* failGroup(yield* admitted(readyRows, s.definition), inst, result.failure);
 		});
 		const runUnits = Effect.gen(function* () {
-			let i = 0;
-			while (i < rows.length) {
-				const row = rows[i];
-				if (row === undefined) break;
-				const s = syncs_of(m).get(row.sync);
-				const size = s?.batch ?? 100;
-				const group: Outbox[] = [row];
-				const seenRecords = new Set<string>([row.record]);
-				i++;
-				while (i < rows.length && group.length < size) {
-					const next = rows[i];
-					if (next === undefined || next.sync !== row.sync || seenRecords.has(next.record)) break;
-					seenRecords.add(next.record);
-					group.push(next);
-					i++;
-				}
-				yield* attemptBatch(group);
+			// Claim admission already selects a single head per replica. A retry keeps its original boundaries.
+			for (const [key, members] of Map.groupBy(rows, (r) => r.unverified ? r.id : r.batch ?? r.sync)) {
+				const size = syncs_of(m).get(key)?.batch ?? members.length;
+				for (let i = 0; i < members.length; i += size) yield* attemptBatch(members.slice(i, i + size));
 			}
 		});
 		yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
@@ -707,13 +760,6 @@ export function makeDeliver(e: SyncEngine) {
 				error = '{"message":"Queued in another environment epoch"}'::jsonb
 				WHERE status IN ('queued', 'sending') AND coalesce(epoch, '') <> ${skipped.p(e.epoch)}`);
 			yield* nativeCommit(db.write, e.live.publish, skipped, CapturedResult);
-			const maxBatch = Math.min(
-				500,
-				Math.max(
-					DELIVERY_BATCH,
-					...[...syncs_of(m).values()].map((s) => s.batch)
-				)
-			);
 			let delivered = 0,
 				guarded = false;
 			for (let left = 1000; left > 0;) {
@@ -723,7 +769,9 @@ export function makeDeliver(e: SyncEngine) {
 					WHERE r.sync = q.sync AND r.instance = q.instance AND r.record = q.record)`;
 				capturePiece(claims, 'claimed', 'sys_outbox', claimSql('sync', {
 						at,
-						set: `delivery_op = coalesce(q.delivery_op, CASE WHEN q.op = 'delete' THEN 'delete'
+						// An empty object marks a new claim before any dispatch. Older builds left no such evidence.
+						set: `result = CASE WHEN q.delivery_op IS NULL THEN '{}'::jsonb ELSE q.result END,
+							delivery_op = coalesce(q.delivery_op, CASE WHEN q.op = 'delete' THEN 'delete'
 							WHEN ${missing} THEN 'create' ELSE 'update' END),
 							preserve_local = q.preserve_local OR (q.op <> 'create' AND ${missing})
 								OR (q.op = 'create' AND NOT (${missing}))`,
@@ -734,13 +782,14 @@ export function makeDeliver(e: SyncEngine) {
 							AND NOT EXISTS (SELECT 1 FROM sys_outbox p WHERE p.sync = q.sync AND p.instance = q.instance AND p.record = q.record
 								AND p.id <> q.id AND p.status = 'sending' AND ${leaseExpiry('sync', 'p')} >= ${at}::timestamptz)`,
 						order: 'q.seq',
-						limit: Math.min(maxBatch, left)
+						limit: Math.min(DELIVERY_BATCH, left)
 					}), { returning: 'q.*' });
 				const { rows } = yield* nativeCommit(db.write, e.live.publish, claims,
 					Schema.Struct({ ...CapturedResult.fields, rows: Schema.Array(Outbox) }),
 					`(SELECT coalesce(jsonb_agg(to_jsonb(row) ORDER BY row.seq), '[]'::jsonb) FROM (
 				SELECT o.seq, o.id::text, o.sync, o.instance::text, o.model, o.record, o.op, o.delivery_op, o.record_revision, o.changed, o.image,
-					o.writer::text, o.key, o.attempts, o.preserve_local, o.claimed_at::text, r.id::text AS replica_id, r.remote_id, r.remote_version, r.acked_revision
+					o.writer::text, o.key, o.result IS NULL AS unverified, o.result->>'retry' AS retry, o.result->>'batch' AS batch,
+					o.result->'requests' AS requests, o.attempts, o.preserve_local, o.claimed_at::text, r.id::text AS replica_id, r.remote_id, r.remote_version, r.acked_revision
 				FROM claimed o LEFT JOIN sys_sync_row r ON r.sync = o.sync AND r.instance = o.instance AND r.record = o.record) row) AS rows`);
 				if (rows.length === 0) break;
 				left -= rows.length;

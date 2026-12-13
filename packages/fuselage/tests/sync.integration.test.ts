@@ -39,7 +39,7 @@ const manifest: EngineManifest = {
 		}
 	},
 	integrations: {
-		crm: { description: 'CRM', driver: 'http', http: { base_url: 'https://crm.example' } }
+		crm: { description: 'CRM', driver: 'http', http: { base_url: 'https://crm.example', idempotent_writes: true } }
 	},
 
 	policies: {
@@ -221,6 +221,81 @@ const setupFor = Effect.fnUntraced(function* (
 			mode = value;
 		}
 	};
+});
+const replaceWorker = (f: Effect.Success<ReturnType<typeof setupFor>>, fixture: EngineManifest, guest: string, run = 'sync.deliver') => Effect.scoped(Effect.gen(function* () {
+	f.t.clock.advance('6min');
+	const context = yield* Layer.build(TestWorkspace.layer({
+		manifest: fixture, guest: yield* program(guest), now: f.t.clock.now(),
+		db: Layer.succeed(TenantDb, Context.get(f.context, TenantDb))
+	}));
+	Context.get(context, TestWorkspace).fakes.links.answer = f.t.fakes.links.answer;
+	const handler = yield* Context.get(context, RunHandlers).handler(run);
+	if (Option.isNone(handler)) throw new Error(`Missing handler ${run}`);
+	yield* handler.value({}, { id: randomUUID(), starter: null }).pipe(Effect.provide(context));
+}));
+// A dispatch service that ignores Idempotency-Key. Its paged journal of consignment references
+// returns a different shape from a write. Only the connector knows what 'booked' means.
+const dispatch = { ...manifest, integrations: {
+	crm: {
+		description: 'Dispatch journal', driver: 'http' as const, http: { base_url: 'https://dispatch.example' },
+		webhook: { verify: { scheme: 'standard', secret: 'token' } }
+	}
+} };
+const dispatchSource = `export default {model:{contacts:{bodies:{syncs:{crm:{
+	read:function* ({cursor}, ctx) {
+		const page = yield* ctx.request({method:'GET',path:'/movements',query:{from:cursor ?? 'start'}});
+		return {cursor:page.resume,more:page.more,rows:page.moves.map(m=>({
+			$id:m.waybill,$version:m.stamp,...(m.voided ? {$deleted:true} : {name:m.consignee})
+		}))};
+	},
+	write:function* (changes, ctx) {
+		if (!changes[0].reconcile)
+			return yield* ctx.request({method:'POST',path:'/loads',
+				body:changes.map(({row,$key})=>({consignee:row.name,ticket:$key}))});
+		const entries = [];
+		let page = 'start';
+		while(page) {
+			const part = yield* ctx.request({method:'GET',path:'/journal',query:{page}});
+			entries.push(...part.events);
+			page = part.next;
+		}
+		return changes.map(({row,$key})=>{
+			const entry = entries.find(e=>e.ticket === $key);
+			if (!entry || entry.state !== 'booked' || row.name !== entry.consignee) return null;
+			return {id:row.id,$id:entry.waybill,$version:entry.stamp,$receipt:entry.ticket};
+		});
+	}
+}}}}}};`;
+const dispatchFixture = Effect.fnUntraced(function* (body = dispatchSource) {
+	const f = yield* setupFor(dispatch, body);
+	const log: string[] = [];
+	const loads: { consignee: string; ticket: string; waybill: string; state: string; stamp: string }[] = [];
+	const request = Schema.Struct({
+		method: Schema.String, path: Schema.String,
+		body: Schema.optionalKey(Schema.Array(Schema.Struct({ consignee: Schema.String, ticket: Schema.optionalKey(Schema.String) }))),
+		query: Schema.optionalKey(Schema.Struct({ page: Schema.String }))
+	});
+	let status = 200;
+	f.t.fakes.links.answer = (_instance, input) => Effect.gen(function* () {
+		const op = yield* Schema.decodeUnknownEffect(request)(input).pipe(
+			Effect.mapError(() => new FacilityFailure({ kind: 'invalid', message: 'Bad dispatch request' })));
+		log.push(op.method + ' ' + op.path + (op.query ? '/' + op.query.page : ''));
+		if (op.method === 'POST' && op.path === '/loads') {
+			for (const entry of op.body ?? []) loads.push({
+				consignee: entry.consignee, ticket: entry.ticket ?? '', waybill: 'W-' + loads.length, state: 'booked', stamp: '7'
+			});
+			return yield* new FacilityFailure({ kind: 'timeout', message: 'Dispatch accepted, connection lost' });
+		}
+		if (op.method !== 'GET' || op.path !== '/journal') return { status: 400 };
+		if (status >= 400) return { status, retryAfter: 600 };
+		const page = Number(op.query?.page) || 0;
+		return { status, body: { events: loads.slice(page, page + 1), next: page + 1 < loads.length ? String(page + 1) : null } };
+	});
+	yield* f.act('create', [{ name: 'Dover' }, { name: 'York' }]);
+	yield* f.handler('sync.deliver');
+	expect(log).toEqual(['POST /loads']);
+	expect(loads).toHaveLength(2);
+	return { ...f, loads, log, respond: (code: number) => { status = code; } };
 });
 const setup = setupFor(manifest, source).pipe(
 	Scope.provide(fileScope),
@@ -589,6 +664,386 @@ describe('durable model sync', () => {
 				})
 			)
 	);
+	it.live('keeps distinct HTTP writes in one sync batch separate after a lost acknowledgement', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(manifest, source);
+			f.mode('timeout');
+			yield* f.act('create', [{ name: 'A' }, { name: 'B' }]);
+			yield* f.handler('sync.deliver');
+			expect(f.calls).toHaveLength(1);
+			expect(f.accepted.size).toBe(1);
+			// The second attempt recovers A, then loses the acknowledgement for B too.
+			f.mode('timeout');
+			f.t.clock.advance('2min');
+			yield* f.handler('sync.deliver');
+			expect(f.accepted.size).toBe(2);
+			f.t.clock.advance('6min');
+			yield* f.handler('sync.deliver');
+			yield* f.handler('sync.deliver');
+			const keys = f.calls.map((op) => op.headers?.['idempotency-key']);
+			expect(keys).toHaveLength(5);
+			expect(keys.slice(3)).toEqual(keys.slice(1, 3));
+			expect(keys[0]).toEqual(expect.any(String));
+			expect(keys[1]).toBe(keys[0]);
+			expect(keys[2]).toEqual(expect.any(String));
+			expect(keys[2]).not.toBe(keys[1]);
+			expect(f.accepted.size).toBe(2);
+			const acks = yield* f.t.db.rows(Schema.Struct({ name: Schema.String, remote_id: Schema.String }), {
+				text: `SELECT c.name,r.remote_id FROM contacts c JOIN sys_sync_row r ON r.record=c.id::text
+					WHERE r.acked_revision=c.revision ORDER BY c.name`, params: []
+			});
+			expect(acks).toEqual(f.calls.slice(3).map((op) => ({
+				name: op.body?.name, remote_id: f.accepted.get(String(op.headers?.['idempotency-key']))?.$id
+			})).sort((a, b) => String(a.name).localeCompare(String(b.name))));
+		}))
+	);
+	it.live('reassembles a split retry without adding unrelated writes or duplicating a remote record', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(manifest, source);
+			yield* f.act('create', [{ name: 'A' }, { name: 'B' }]);
+			for (const wait of ['2min', '6min']) {
+				f.mode('timeout');
+				yield* f.handler('sync.deliver');
+				f.t.clock.advance(wait);
+			}
+			const original = f.calls.slice(1);
+			expect(original).toHaveLength(2);
+			// Only the second write is due when another record joins the queue.
+			yield* f.t.db.write({
+				text: `UPDATE sys_outbox SET next_attempt_at=$1::timestamptz + interval '1 minute'
+					WHERE seq=(SELECT min(seq) FROM sys_outbox)`,
+				params: [f.t.clock.now()]
+			});
+			yield* f.act('create', [{ name: 'C' }]);
+			yield* f.handler('sync.deliver');
+			expect(f.calls.slice(3).map((r) => r.body?.name)).toEqual(['C']);
+			f.t.clock.advance('2min');
+			yield* f.handler('sync.deliver');
+			yield* f.handler('sync.deliver');
+			expect(f.calls.slice(4)).toEqual(original);
+			expect(f.accepted.size).toBe(3);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 0 });
+			expect(yield* f.t.db.value(Schema.Int, {
+				text: 'SELECT count(DISTINCT remote_id)::int FROM sys_sync_row WHERE acked_revision IS NOT NULL', params: []
+			})).toBe(3);
+		}))
+	);
+	it.live('holds a changed replay for reconciliation before reusing a key or reporting success', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(manifest, source);
+			yield* f.act('create', [{ name: 'Original' }]);
+			f.mode('timeout');
+			yield* f.handler('sync.deliver');
+			expect(f.accepted.size).toBe(1);
+			yield* f.t.db.write({
+				text: `UPDATE sys_outbox SET image=image || '{"name":"Different"}'::jsonb`, params: []
+			});
+			f.t.clock.advance('2min');
+			yield* f.handler('sync.deliver');
+			expect(f.calls).toHaveLength(1);
+			expect(yield* f.syncs.dead_letters('crm')).toMatchObject([{ message: expect.stringMatching(/reconcile/i) }]);
+			expect(yield* f.rows()).toMatchObject([{ name: 'Original' }]);
+			expect(yield* f.t.db.value(Schema.Int, { text: 'SELECT count(*)::int FROM sys_sync_row', params: [] })).toBe(0);
+			yield* f.t.db.write({ text: `UPDATE sys_outbox SET image=image || '{"name":"Original"}'::jsonb`, params: [] });
+			yield* f.syncs.replay('crm').pipe(Effect.provide(f.context));
+			yield* f.handler('sync.deliver');
+			expect(f.calls).toHaveLength(2);
+			expect(f.calls[1]).toEqual(f.calls[0]);
+			expect(f.accepted.size).toBe(1);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 0 });
+		}))
+	);
+	it.live('two replacement workers recover a batch accepted before a local crash, even after a batch size change', () =>
+		Effect.scoped(Effect.gen(function* () {
+			let interruptions = 0, fingerprints = 0;
+			const f = yield* setupFor(manifest, source, (db) => ({
+				...db,
+				write: (statement, lock) => {
+					if (statement.text.includes('UPDATE sys_outbox o SET result'))
+						fingerprints += JSON.stringify(statement.params).match(/[0-9a-f]{64}/g)?.length ?? 0;
+					if (statement.text.includes('CASE WHEN s.identity_conflict') && interruptions < 2) {
+						interruptions++;
+						return Effect.interrupt;
+					}
+					return db.write(statement, lock);
+				}
+			}));
+			const contacts = manifest.exposures.contacts, crm = contacts?.syncs?.crm;
+			if (!contacts || !crm) throw new Error('Missing contact sync');
+			const reduced = { ...manifest, exposures: { contacts: {
+				...contacts, syncs: { crm: { ...crm, batch: 1 } }
+			} } };
+			const boot = () => replaceWorker(f, reduced, source);
+			// Even the old 32-row claim floor would split this replay after reducing the declared batch size.
+			const input = Array.from({ length: 33 }, (_, index) => ({ name: 'Contact-' + index }));
+			yield* f.act('create', input);
+			expect(Exit.isFailure(yield* Effect.exit(f.handler('sync.deliver')))).toBe(true);
+			expect(interruptions).toBe(1);
+			expect(f.accepted.size).toBe(input.length);
+			const attempts = f.calls.slice();
+			const pending = () => f.t.db.rows(Schema.Struct({ status: Schema.String, result: Schema.Json }), {
+				text: 'SELECT status,result FROM sys_outbox ORDER BY seq', params: []
+			});
+			const held = yield* pending();
+			expect(held.map((row) => row.status)).toEqual(input.map(() => 'sending'));
+			expect(JSON.stringify(held)).not.toMatch(/Contact-/);
+			expect(Exit.isFailure(yield* Effect.exit(boot()))).toBe(true);
+			expect(interruptions).toBe(2);
+			expect(yield* pending()).toEqual(held);
+			yield* boot();
+			expect(f.calls).toEqual([...attempts, ...attempts, ...attempts]);
+			expect(f.accepted.size).toBe(input.length);
+			expect(yield* pending()).toEqual([...f.accepted.values()].map((result) => ({ status: 'acked', result })));
+			// One batch identifier and one new digest per mutation, including across both restarts.
+			expect(fingerprints).toBe(2 * input.length);
+		}))
+	);
+	it.live('retries only the explicitly refused item from a bulk HTTP answer under a fresh key', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(manifest, `export default {model:{contacts:{bodies:{syncs:{crm:{
+				write:function* (changes, ctx) {
+					return yield* ctx.request({method:'POST',path:'/bulk',body:changes.map(({row})=>row.name)});
+				}
+			}}}}}};`);
+			const ledger = new Map<string, Json>();
+			const requests: (readonly string[])[] = [];
+			const bulk = Schema.Struct({ headers: Schema.Struct({ 'idempotency-key': Schema.String }), body: Schema.Array(Schema.String) });
+			f.t.fakes.links.answer = (_instance, input) => Effect.gen(function* () {
+				const { headers, body } = yield* Schema.decodeUnknownEffect(bulk)(input).pipe(
+					Effect.mapError(() => new FacilityFailure({ kind: 'invalid', message: 'Invalid request' })));
+				requests.push(body);
+				const key = headers['idempotency-key'];
+				const result = ledger.get(key) ?? body.map((name) => name === 'Later' && requests.length === 1
+					? { failed: { kind: 'upstream', message: 'Try later' } }
+					: { $id: name });
+				ledger.set(key, result);
+				return { status: 200, body: result };
+			});
+			yield* f.act('create', [{ name: 'Now' }, { name: 'Later' }]);
+			yield* f.handler('sync.deliver');
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 1, dead: 0 });
+			f.t.clock.advance('2min');
+			yield* f.handler('sync.deliver');
+			expect(requests[1]).toEqual(['Later']);
+			expect(ledger.size).toBe(2);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 0 });
+			expect(yield* f.t.db.rows(Schema.Struct({ remote_id: Schema.String }), {
+				text: 'SELECT remote_id FROM sys_sync_row ORDER BY remote_id', params: []
+			})).toEqual([{ remote_id: 'Later' }, { remote_id: 'Now' }]);
+		}))
+	);
+	it.live('keeps both local records when only the second provider call is refused', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(manifest, source);
+			yield* f.act('create', [{ name: 'First' }, { name: 'Second' }]);
+			f.mode('timeout');
+			yield* f.handler('sync.deliver');
+			f.mode('refuse');
+			f.t.clock.advance('2min');
+			yield* f.handler('sync.deliver');
+			expect(f.accepted.size).toBe(1);
+			expect(yield* f.rows()).toHaveLength(2);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 2 });
+		}))
+	);
+	it.live('recovers dispatch receipts using paged GETs after a timeout, throttling and two replacements', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* dispatchFixture();
+			f.respond(429);
+			yield* replaceWorker(f, dispatch, dispatchSource);
+			expect(f.log).toEqual(['POST /loads', 'GET /journal/start']);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 2, dead: 0 });
+			f.respond(200);
+			f.t.clock.advance('7min');
+			yield* f.handler('sync.deliver');
+			expect(f.log).toHaveLength(2);
+			yield* replaceWorker(f, dispatch, dispatchSource);
+			yield* f.handler('sync.deliver');
+			expect(f.log).toEqual(['POST /loads', 'GET /journal/start', 'GET /journal/start', 'GET /journal/1']);
+			expect(new Set(f.loads.map((item) => item.ticket)).size).toBe(2);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 0 });
+			const actual = yield* f.t.db.rows(Schema.Struct({ name: Schema.String, remote_id: Schema.String, version: Schema.String }), {
+				text: 'SELECT name, remote_id, remote_version AS version FROM contacts c JOIN sys_sync_row s ON c.id::text = s.record WHERE s.acked_revision = c.revision ORDER BY name', params: []
+			});
+			expect(actual).toEqual(f.loads.map((row) => ({ name: row.consignee, remote_id: row.waybill, version: row.stamp }))
+				.sort((a, b) => a.name.localeCompare(b.name)));
+		}))
+	);
+	for (const fault of ['missing', 'ambiguous', 'pending', 'wrong identity', 'revoked', 'no read', 'changed payload',
+		'wrong version', 'shared identity', 'changed consignee', 'uncorroborated reference', 'accepted only'] as const)
+		it.live(`holds uncertain dispatch receipts on ${fault} without reissuing the mutation`, () =>
+			Effect.scoped(Effect.gen(function* () {
+				let body = dispatchSource;
+				if (fault === 'wrong identity') body = body.replace('$id:entry.waybill', '$id:"invented"');
+				if (fault === 'wrong version') body = body.replace('$version:entry.stamp', '$version:"invented"');
+				if (fault === 'uncorroborated reference') body = body.replace('$receipt:entry.ticket', '$receipt:"invented"');
+				if (fault === 'no read') body = body.replace('const entries = [];', 'return changes.map(({row,$key})=>({id:row.id,$id:"invented",$receipt:$key}));');
+				const f = yield* dispatchFixture(body);
+				const first = f.loads[0];
+				if (!first) throw new Error('Missing load');
+				if (fault === 'missing') f.loads.pop();
+				if (fault === 'ambiguous') f.loads.push({ ...first, waybill: 'W-copy' });
+				if (fault === 'pending') first.state = 'pending';
+				if (fault === 'revoked') f.respond(403);
+				if (fault === 'accepted only') f.respond(202);
+				if (fault === 'changed consignee') first.consignee = 'Changed';
+				if (fault === 'shared identity') for (const row of f.loads) row.waybill = first.waybill;
+				if (fault === 'changed payload') yield* f.t.db.write({ text: `UPDATE sys_outbox SET image=image || '{"name":"Changed"}'::jsonb`, params: [] });
+				f.t.clock.advance('2min');
+				yield* f.handler('sync.deliver');
+				expect(f.log.filter((op) => op.startsWith('POST'))).toHaveLength(1);
+				if (fault !== 'changed payload' && fault !== 'no read') expect(f.log[1]).toEqual('GET /journal/start');
+				else expect(f.log).toHaveLength(1);
+				expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 2 });
+				expect(yield* f.rows()).toHaveLength(2);
+				expect(yield* f.t.db.value(Schema.Int, { text: 'SELECT count(*)::int FROM sys_sync_row', params: [] })).toBe(0);
+			}))
+		);
+	it.live('resumes the dispatch cursor after revocation, duplicate hints, a deletion and late data', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* dispatchFixture();
+			f.t.clock.advance('2min');
+			yield* f.handler('sync.deliver');
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 0 });
+			const hint = { kind: 'webhook' as const, id: 'dispatch-move', at: Instant.unsafe(f.t.clock.now()), headers: {}, body: {} };
+			const hints = () => f.t.db.rows(Schema.Struct({ consumed: Schema.Boolean }), {
+				text: 'SELECT consumed_at IS NOT NULL AS consumed FROM sys_inbox', params: []
+			});
+			yield* f.syncs.hint('crm', hint);
+			yield* f.syncs.hint('crm', hint);
+			expect(yield* hints()).toEqual([{ consumed: false }]);
+			const reads: string[] = [];
+			const movement = Schema.Struct({ method: Schema.Literal('GET'), path: Schema.Literal('/movements'), query: Schema.Struct({ from: Schema.String }) });
+			let paused = true;
+			f.t.fakes.links.answer = (_instance, input) => Effect.gen(function* () {
+				const { query: { from } } = yield* Schema.decodeUnknownEffect(movement)(input).pipe(
+					Effect.mapError(() => new FacilityFailure({ kind: 'invalid', message: 'Unexpected operation' })));
+				reads.push(from);
+				if (from === 'start') return { status: 200, body: {
+					moves: [{ waybill: 'W-0', stamp: '8', consignee: 'Exeter' }], resume: 'next', more: true
+				} };
+				if (paused) return { status: 403 };
+				if (from === 'next') return { status: 200, body: {
+					moves: [{ waybill: 'W-1', stamp: '9', voided: true }], resume: 'late', more: true
+				} };
+				return { status: 200, body: {
+					moves: [{ waybill: 'W-1', stamp: '8', consignee: 'Stale' }, { waybill: 'W-0', stamp: '7', voided: true }],
+					resume: 'done', more: false
+				} };
+			});
+			const cursor = () => f.t.db.value(Schema.String, { text: "SELECT cursor FROM sys_sync WHERE instance='crm'", params: [] });
+			yield* f.t.syncs.read('contacts.sync.crm').pipe(Effect.flip);
+			expect(yield* cursor()).toBe('next');
+			expect((yield* f.rows()).map((r) => r.name).sort()).toEqual(['Exeter', f.loads[1]?.consignee].sort());
+			yield* f.syncs.hint('crm', hint);
+			expect(yield* hints()).toEqual([{ consumed: true }]);
+			paused = false;
+			yield* replaceWorker(f, dispatch, dispatchSource, 'contacts.sync.crm');
+			expect(reads).toEqual(['start', 'next', 'next', 'late']);
+			expect(yield* cursor()).toBe('done');
+			expect(yield* f.rows()).toMatchObject([{ name: 'Exeter' }]);
+			expect(yield* f.t.db.rows(Schema.Struct({ remote_id: Schema.String, remote_version: Schema.String }), {
+				text: 'SELECT remote_id,remote_version FROM sys_sync_row ORDER BY remote_id', params: []
+			})).toEqual([{ remote_id: 'W-0', remote_version: '8' }, { remote_id: 'W-1', remote_version: '9' }]);
+			expect(yield* f.t.db.value(Schema.Int, { text: 'SELECT count(*)::int FROM sys_outbox', params: [] })).toBe(2);
+		}))
+	);
+	it.live('preserves a prior remote identity on dispatch recovery and replay without a second POST', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* dispatchFixture();
+			const earlier = randomUUID();
+			yield* f.t.db.write({
+				text: `INSERT INTO sys_sync_row (id,sync,instance,partition,record,remote_id,cycle)
+					VALUES (gen_random_uuid(),'contacts.sync.crm','crm','',$1,'W-0',1)`,
+				params: [earlier]
+			});
+			for (const replay of [false, true]) {
+				if (replay) yield* f.syncs.replay('crm').pipe(Effect.provide(f.context));
+				f.t.clock.advance('2min');
+				yield* f.handler('sync.deliver');
+				expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 1 });
+				expect(yield* f.t.db.value(Schema.String, {
+					text: "SELECT record FROM sys_sync_row WHERE remote_id = 'W-0'", params: []
+				})).toBe(earlier);
+				expect(yield* f.t.db.value(Schema.Int, {
+					text: "SELECT count(*)::int FROM sys_outbox WHERE status='acked' AND result->>'$id'='W-1'", params: []
+				})).toBe(1);
+				expect(f.log.filter((op) => op.startsWith('POST'))).toHaveLength(1);
+			}
+		}))
+	);
+	it.live('reconciles a late dispatch receipt on manual replay by reading the ledger again', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* dispatchFixture();
+			const late = f.loads.pop();
+			if (!late) throw new Error('Missing late receipt');
+			f.t.clock.advance('2min');
+			yield* f.handler('sync.deliver');
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 2 });
+			f.loads.push(late);
+			yield* f.syncs.replay('crm').pipe(Effect.provide(f.context));
+			yield* f.handler('sync.deliver');
+			expect(f.log).toEqual(['POST /loads', 'GET /journal/start', 'GET /journal/start', 'GET /journal/1']);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 0 });
+			expect(yield* f.t.db.value(Schema.Int, {
+				text: 'SELECT count(DISTINCT remote_id)::int FROM sys_sync_row WHERE acked_revision IS NOT NULL', params: []
+			})).toBe(2);
+		}))
+	);
+	it.live('requires reconciliation after a lost HTTP receipt when the provider ignores retry keys', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const noDedup = { ...manifest, integrations: {
+				crm: { description: 'Single delivery', driver: 'http' as const, http: { base_url: 'https://single.example' } }
+			} };
+			const f = yield* setupFor(noDedup, source);
+			let accepted = 0;
+			f.t.fakes.links.answer = () => Effect.suspend(() => {
+				accepted++;
+				return Effect.fail(new FacilityFailure({ kind: 'timeout', message: 'Response lost after acceptance' }));
+			});
+			yield* f.act('create', [{ name: 'Only once' }]);
+			yield* f.handler('sync.deliver');
+			f.t.clock.advance('1h');
+			yield* f.handler('sync.deliver');
+			expect(accepted).toBe(1);
+			const [letter] = yield* f.syncs.dead_letters('crm');
+			if (letter === undefined) throw new Error('Missing reconciliation item');
+			expect(letter.message).toMatch(/reconcile/i);
+			yield* f.syncs.replay('crm').pipe(Effect.provide(f.context));
+			yield* f.handler('sync.deliver');
+			expect(accepted).toBe(1);
+			expect(yield* f.rows()).toMatchObject([{ name: 'Only once' }]);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 1 });
+			const actor = f.t.admin.actor;
+			if (actor.kind !== 'member') throw new Error('Missing operator');
+			expect(yield* f.syncs.retire('crm', letter.id, actor.id).pipe(Effect.provide(f.context))).toEqual({ retired: 1 });
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 0 });
+			expect(accepted).toBe(1);
+		}))
+	);
+	for (const driver of ['http', 'calendar'] as const)
+		it.live(`quarantines a pre-upgrade HTTP handoff with no fingerprint while sending fresh work via ${driver}`, () =>
+			Effect.scoped(Effect.gen(function* () {
+				const fixture = driver === 'http' ? manifest : {
+					...manifest, integrations: { crm: { description: 'Personal calendar', driver } }
+				};
+				const f = yield* setupFor(fixture, source);
+				yield* f.act('create', [{ name: 'Legacy' }]);
+				yield* f.t.db.write({
+					text: `UPDATE sys_outbox SET status='sending', attempts=1, claimed_at=$1::timestamptz,
+						delivery_op='create', result=NULL`, params: [f.t.clock.now()]
+				});
+				f.t.clock.advance('6min');
+				yield* f.act('create', [{ name: 'New' }]);
+				yield* f.handler('sync.deliver');
+				expect(f.calls.map((op) => op.body?.name)).toEqual(['New']);
+				expect(yield* f.syncs.dead_letters('crm')).toMatchObject([{ message: expect.stringMatching(/reconcile/i) }]);
+				yield* f.syncs.replay('crm').pipe(Effect.provide(f.context));
+				yield* f.handler('sync.deliver');
+				expect(f.calls).toHaveLength(1);
+				expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 1 });
+			}))
+		);
 	it.live('advances an opted-in observation after a successful quiet read, independently of row changes', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const contacts = manifest.exposures.contacts;
@@ -1267,11 +1722,8 @@ describe('durable model sync', () => {
 		const names = () => f.rows().pipe(Effect.map((rows) => rows.map((row) => row.name).sort()));
 		/** Three contacts the remote acknowledged, then one act renaming them all, which it refuses as a whole. */
 		const refusedBatch = Effect.gen(function* () {
-			// one delivery each: the fake remote dedupes by the batch's one idempotency key
-			for (const name of ['Batch A', 'Batch B', 'Batch C']) {
-				yield* f.act('create', [{ name }]);
-				yield* f.handler('sync.deliver');
-			}
+			yield* f.act('create', ['Batch A', 'Batch B', 'Batch C'].map((name) => ({ name })));
+			yield* f.handler('sync.deliver');
 			const created = yield* f.rows();
 			f.mode('refuse');
 			yield* f.act('update', created.map((row) => ({ target: row.id, set: { name: `${row.name} renamed` } })));

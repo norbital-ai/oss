@@ -270,6 +270,7 @@ export const ToolAnswer = Schema.Union([
 		confirm: Schema.Literal(true),
 		input: Schema.optionalKey(Schema.Json),
 		inner: Schema.optionalKey(Schema.Struct({ name: Schema.String, input: Schema.Json })),
+		revision: Schema.optionalKey(Schema.String),
 		scope: Schema.optionalKey(Schema.String),
 		trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
 	})

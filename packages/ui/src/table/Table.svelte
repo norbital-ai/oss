@@ -236,7 +236,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import type { ViewFuselage } from '../client/contract.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
-	import { adjacentCell, editKey, matrixEditor, matrixInput } from '../behaviors/matrix.js';
+	import { adjacentCell, editKey, matrixEditor } from '../behaviors/matrix.js';
 	import ColumnMenu from './ColumnMenu.svelte';
 	import ColumnResizeHandle from './ColumnResizeHandle.svelte';
 	import RowCard from './RowCard.svelte';
@@ -1324,7 +1324,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		const c = ordered[cell.col];
 		return r !== undefined && c !== undefined ? fullText(r, colOf(c).field) : '';
 	};
-	let activeCell = $state<GridCell | null>(null);
 	type DragMode =
 		| { readonly kind: 'none' }
 		| { readonly kind: 'pending_range'; readonly anchor: GridCell }
@@ -1338,29 +1337,29 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	});
 	const matrix = $derived(embedded || on_change !== undefined);
 	const editor = matrixEditor();
+	// The range owns the cursor. Move it before focusing a cell so the resulting
+	// focusin cannot replace a Shift selection with a new anchor.
+	const activeCell = $derived(cellRange.range?.end ?? null);
+	const multiple = $derived.by(() => {
+		const bounds = cellRange.bounds;
+		return bounds !== null && (bounds.top !== bounds.bottom || bounds.left !== bounds.right);
+	});
 	const gridFocus = create_grid_focus({
 		rows: () => shownRows.length,
 		cols: () => ordered.length,
 		active: () => activeCell,
 		on_move: (cell, { shift, from }) => {
-			activeCell = cell;
-			if (shift) {
-				if (cellRange.range === null) cellRange.start(from ?? cell);
-				cellRange.extend(cell);
-			} else {
-				cellRange.start(cell);
-			}
+			if (shift) cellRange.extend(cell, from ?? cell);
+			else cellRange.start(cell);
 		}
 	});
 	const focusInput = (el: HTMLInputElement) => {
-		const apply = () => {
+		queueMicrotask(() => {
 			if (!el.isConnected) return;
 			el.focus({ preventScroll: true });
 			const len = el.value.length;
 			el.setSelectionRange(len, len);
-		};
-		queueMicrotask(apply);
-		if (typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
+		});
 	};
 	type EditWidget = 'text' | 'bool' | 'state' | 'enum' | 'relation' | 'editor';
 	const TEXT_INLINE_KINDS = new Set(['text', 'int', 'decimal', 'money']);
@@ -1861,14 +1860,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	});
 	const singleColSelection = $derived.by(() => {
 		const b = cellRange.bounds;
-		if (b !== null) {
-			if (b.left !== b.right) return null;
-			const cells: GridCell[] = [];
-			for (let r = b.top; r <= b.bottom; r++) cells.push({ row: r, col: b.left });
-			return { col: b.left, cells };
-		}
-		if (activeCell !== null) return { col: activeCell.col, cells: [activeCell] };
-		return null;
+		if (b === null || b.left !== b.right) return null;
+		const cells: GridCell[] = [];
+		for (let r = b.top; r <= b.bottom; r++) cells.push({ row: r, col: b.left });
+		return { col: b.left, cells };
 	});
 	let popoverPanelEl = $state<HTMLElement | null>(null);
 	let stagedRefLabels = $state<ReadonlyMap<string, string>>(new Map());
@@ -2069,11 +2064,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	}
 	function editActiveSelection(initialChar?: string) {
 		const sel = singleColSelection;
-		if (sel === null || sel.cells.length === 0) return;
-		const first = sel.cells[0];
-		if (first === undefined) return;
-		activeCell = first;
-		startInlineEdit(first.row, first.col, initialChar, sel.cells);
+		if (sel === null || activeCell === null) return;
+		startInlineEdit(activeCell.row, activeCell.col, initialChar, sel.cells);
 	}
 	function startFillDrag(e: PointerEvent, cell: GridCell) {
 		e.stopPropagation();
@@ -2086,7 +2078,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				: cell;
 		cellRange.start(anchor);
 		cellRange.extend(cell);
-		activeCell = anchor;
 	}
 	function finishPointerDrag() {
 		if (dragMode.kind === 'fill') {
@@ -2105,7 +2096,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		}
 	}
 	function cellSelectionPayload(): { readonly payload: string; readonly message: string } | null {
-		const tsv = cellRange.to_text(cellTextAt) || (activeCell !== null ? cellTextAt(activeCell) : '');
+		const tsv = cellRange.to_text(cellTextAt);
 		if (tsv === '') return null;
 		const b = cellRange.bounds;
 		const n = b === null ? 1 : (b.bottom - b.top + 1) * (b.right - b.left + 1);
@@ -2120,7 +2111,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (inlineEdit.editing !== null || popoverEdit !== null || isEditableTarget(event.target)) return;
 		if (typeof getSelection === 'function' && (getSelection()?.toString() ?? '') !== '') return;
 		const res =
-			cellRange.range !== null || activeCell !== null
+			activeCell !== null
 				? cellSelectionPayload()
 				: selected.size > 0
 					? selectedRowsPayload()
@@ -2186,18 +2177,15 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		);
 	}
 	function applyPastedText(raw: string): boolean {
-		const origin =
-			cellRange.bounds !== null
-				? { row: cellRange.bounds.top, col: cellRange.bounds.left }
-				: activeCell;
-		if (origin === null || kind !== 'model' || raw === '') return false;
+		const b = cellRange.bounds;
+		if (b === null || kind !== 'model' || raw === '') return false;
+		const origin = { row: b.top, col: b.left };
 		const matrix = text_to_cells(raw);
 		const mRows = matrix.length;
 		const mCols = matrix.reduce((acc, rowVals) => Math.max(acc, rowVals.length), 0);
 		if (mRows === 0 || mCols === 0) return false;
-		const b = cellRange.bounds;
-		const selRows = b !== null ? b.bottom - b.top + 1 : 1;
-		const selCols = b !== null ? b.right - b.left + 1 : 1;
+		const selRows = b.bottom - b.top + 1;
+		const selCols = b.right - b.left + 1;
 		// Excel-style matrix fitting: 1x1 fills the whole selection; larger selection tiles M x N; single anchor or smaller slot expands to fit M x N.
 		const tileIntoSelection =
 			(mRows === 1 && mCols === 1) ||
@@ -2219,17 +2207,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (result.applied > 0 && maxRows > 0 && maxCols > 0) {
 			cellRange.start(origin);
 			cellRange.extend({ row: origin.row + maxRows - 1, col: origin.col + maxCols - 1 });
-			activeCell = origin;
 		}
 		return result.applied > 0;
 	}
 	function pasteIntoCells(event: ClipboardEvent) {
 		if (inlineEdit.editing !== null || popoverEdit !== null || isEditableTarget(event.target)) return;
-		const origin =
-			cellRange.bounds !== null
-				? { row: cellRange.bounds.top, col: cellRange.bounds.left }
-				: activeCell;
-		if (origin === null || kind !== 'model') return;
+		if (activeCell === null || kind !== 'model') return;
 		const osRaw = event.clipboardData?.getData('text/plain') ?? '';
 		const raw =
 			lastCopiedPayload !== null && !lastCopiedPayload.osWritten
@@ -2293,11 +2276,22 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		return { count, metrics };
 	});
 	const clearCellSelection = () => {
-		activeCell = null;
 		cellRange.clear();
-		inlineEdit.cancel();
+		inlineEdit.commit('focus-out');
 		editSession = { kind: 'idle' };
 	};
+	function leaveGrid(event: PointerEvent | FocusEvent) {
+		if (!tableEl || activeCell === null) return;
+		const target = event.target;
+		if (target instanceof Element) {
+			if (target.closest('td[data-column-cell]')?.closest('table') === tableEl) return;
+			if (target.closest('[data-table-footer]')?.closest('[data-view=table]') === tableEl.closest('[data-view=table]')) return;
+			// Picker panels are portalled out of the table.
+			const panel = target.closest('[data-slot=popover-content]');
+			if (panel && !panel.contains(tableEl)) return;
+		}
+		clearCellSelection();
+	}
 	const isEditableTarget = (target: EventTarget | null) =>
 		target instanceof Element &&
 		target.closest('input, textarea, select, [contenteditable]') !== null;
@@ -2881,12 +2875,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						</Button>
 					{/snippet}
 				</SelectionBar>{:else}<span class="px-1 whitespace-nowrap tabular-nums" data-range>{range}</span>{/if}
-			{#if selected.size === 0 && (cellRangeSummary !== null || activeCell !== null)}
-				{@const cellCount = cellRangeSummary?.count ?? 1}
-				{@const metrics = cellRangeSummary?.metrics ?? []}
-				{@const editCell = singleColSelection?.cells[0]}
-				{@const editCol = editCell !== undefined ? ordered[editCell.col] : undefined}
-				{@const editRow = editCell !== undefined ? shownRows[editCell.row] : undefined}
+			{#if selected.size === 0 && cellRangeSummary !== null}
+				{@const cellCount = cellRangeSummary.count}
+				{@const metrics = cellRangeSummary.metrics}
+				{@const editCol = activeCell !== null ? ordered[activeCell.col] : undefined}
+				{@const editRow = activeCell !== null ? shownRows[activeCell.row] : undefined}
 				{@const editBlock =
 					editRow !== undefined && editCol !== undefined
 						? inlineEditReason(editRow, colOf(editCol).field)
@@ -3108,24 +3101,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 <svelte:window
 	onpointerup={finishPointerDrag}
 	onpointercancel={finishPointerDrag}
-	onpointerdown={(e) => {
-		if (activeCell === null && cellRange.range === null) return;
-		const target = e.target instanceof Element ? e.target : null;
-		if (target !== null) {
-			if (
-				tableEl !== null &&
-				tableEl !== undefined &&
-				tableEl.contains(target) &&
-				target.closest('tbody td[data-column-cell]') !== null
-			) {
-				return;
-			}
-			if (target.closest('[data-table-footer], [data-cell-popover], [data-slot="popover-content"]') !== null) {
-				return;
-			}
-		}
-		clearCellSelection();
-	}}
+	onpointerdown={leaveGrid}
+	onfocusin={leaveGrid}
 />
 
 <!-- the view fills a bounded parent (a flex column or a definite height) and scrolls inside its card; it never grows the
@@ -3264,9 +3241,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								if (e.target.closest('button, a, [role=combobox], [role=checkbox], [role=spinbutton]')) return;
 							}
 							if (e.key === 'Escape') {
-								if (cellRange.range !== null || activeCell !== null) {
+								if (activeCell !== null) {
 									e.preventDefault();
-									clearCellSelection();
+									if (multiple && cellRange.range) gridFocus.focus(cellRange.range.anchor);
+									else clearCellSelection();
 									return;
 								}
 								if (selected.size > 0) {
@@ -3277,7 +3255,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							}
 							if (isEditableTarget(e.target)) return;
 							if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
-								if ((activeCell !== null || cellRange.range !== null) && selected.size === 0 && shownRows.length > 0 && ordered.length > 0) {
+								if (activeCell !== null && selected.size === 0 && shownRows.length > 0 && ordered.length > 0) {
 									e.preventDefault();
 									cellRange.start({ row: 0, col: 0 });
 									cellRange.extend({ row: shownRows.length - 1, col: ordered.length - 1 });
@@ -3299,7 +3277,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								!e.isTrusted &&
 								(typeof getSelection !== 'function' || (getSelection()?.toString() ?? '') === '')
 							) {
-								if (cellRange.range !== null || activeCell !== null) {
+								if (activeCell !== null) {
 									e.preventDefault();
 									copyCellSelection();
 									return;
@@ -3314,7 +3292,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								(e.metaKey || e.ctrlKey) &&
 								e.key.toLowerCase() === 'v' &&
 								!e.isTrusted &&
-								(cellRange.range !== null || activeCell !== null) &&
+								activeCell !== null &&
 								lastCopiedPayload !== null
 							) {
 								e.preventDefault();
@@ -3377,7 +3355,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										gridFocus.focus(next);
 									} else {
 										gridFocus.grid_attrs().onkeydown(e);
-										if (gridFocus.active !== null) activeCell = gridFocus.active;
 									}
 								}
 							}
@@ -3758,22 +3735,21 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														isPinned && ci === pinCount - 1
 															? 'inset -1px 0 0 0 var(--color-border)'
 															: '',
-														isCellInRange && rangeBounds !== null && i === rangeBounds.top
+														isCellInRange && multiple && rangeBounds !== null && i === rangeBounds.top
 															? 'inset 0 2px 0 0 var(--color-brand)'
 															: '',
-														isCellInRange && rangeBounds !== null && i === rangeBounds.bottom
+														isCellInRange && multiple && rangeBounds !== null && i === rangeBounds.bottom
 															? 'inset 0 -2px 0 0 var(--color-brand)'
 															: '',
-														isCellInRange && rangeBounds !== null && ci === rangeBounds.left
+														isCellInRange && multiple && rangeBounds !== null && ci === rangeBounds.left
 															? 'inset 2px 0 0 0 var(--color-brand)'
 															: '',
-														isCellInRange && rangeBounds !== null && ci === rangeBounds.right
+														isCellInRange && multiple && rangeBounds !== null && ci === rangeBounds.right
 															? 'inset -2px 0 0 0 var(--color-brand)'
 															: ''
 													]
 														.filter(Boolean)
 														.join(', ')}
-											{@const rangeAttrs = cellRange.cell_attrs(gridCoord)}
 											{@const fileDropEnabled = isFileDropWritable(row, col.field)}
 											{@const isFileDropActive =
 												fileDropEnabled &&
@@ -3784,13 +3760,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											<td
 												tabindex={isCellFocused || ((matrix || inlineEditEnabled) && activeCell === null && i === 0 && ci === 0) ? 0 : -1}
 												onfocusin={(e) => {
-													if (!matrix && !inlineEditEnabled) return;
+													if ((!matrix && !inlineEditEnabled) || !(e.target instanceof Element) ||
+														e.target.closest('td[data-column-cell]') !== e.currentTarget) return;
 													if (e.target instanceof HTMLInputElement && matrix) editor.enter(e.target);
-													if (e.target !== e.currentTarget && !(e.target instanceof HTMLInputElement)) return;
-													if (!isCellFocused && dragMode.kind === 'none' && !cellRange.dragging) {
-														activeCell = gridCoord;
-														cellRange.start(gridCoord);
-													}
+													if (!isCellFocused && dragMode.kind === 'none') cellRange.start(gridCoord);
 												}}
 												data-column-cell={col.field}
 												data-column-slot={isSlot || undefined}
@@ -3813,6 +3786,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												data-cell-skipped={isRangeSkipped || undefined}
 												data-cell-focused={isCellFocused || undefined}
 												data-cell-selected={isCellInRange || undefined}
+												data-cell-range={(isCellInRange && multiple) || undefined}
 												data-cell-editing={(isCellEditing || isPopoverOpen) || undefined}
 												title={cellErr !== null
 													? `Invalid: ${cellErr}`
@@ -3847,33 +3821,39 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												ondrop={(e) => handleFileDrop(e, row, col.field)}
 												onmousedown={(e) => {
 													if (e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
-													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover], [data-row-reorder]')) return;
+													if (e.target instanceof Element && e.target.closest('button, a, label, [role=spinbutton], [data-cell-popover], [data-row-reorder]')) return;
 													if (!selecting && !e.metaKey && !e.ctrlKey) e.preventDefault();
 												}}
+												onclickcapture={(e) => {
+													if (e.shiftKey && cellClickSelects && !selecting && !isCellEditing && !isPopoverOpen) {
+														e.preventDefault();
+														e.stopPropagation();
+													}
+												}}
 												onpointerdown={(e) => {
-													if (e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
-													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover], [data-row-reorder]')) return;
-													if (selecting || e.metaKey || e.ctrlKey) return;
-													if (cellClickSelects) {
+													if (e.button !== 0 || isCellEditing || isPopoverOpen || selecting || e.metaKey || e.ctrlKey) return;
+													if (!(e.target instanceof Element) || e.target.closest('td[data-column-cell]') !== e.currentTarget ||
+														e.target.closest('[data-cell-popover], [data-row-reorder], [data-row-open]')) return;
+													const widget = isEditableTarget(e.target) || e.target.closest('button, a, label, [role=spinbutton]') !== null;
+													if (widget && !cellClickSelects) return;
+													if (canReorderRows) e.stopPropagation();
+													suppressNextCellClick = false;
+													if (e.shiftKey && (cellClickSelects || activeCell !== null)) {
 														e.preventDefault();
-														if (canReorderRows) e.stopPropagation();
-														e.currentTarget.focus({ preventScroll: true });
-														suppressNextCellClick = false;
-														dragMode = e.shiftKey ? { kind: 'none' } : { kind: 'range', moved: false };
-														rangeAttrs.onpointerdown(e);
-														activeCell = gridCoord;
-													} else if (e.shiftKey && (activeCell !== null || cellRange.range !== null)) {
-														e.preventDefault();
-														if (canReorderRows) e.stopPropagation();
 														suppressNextCellClick = true;
-														const anchor = cellRange.range?.anchor ?? activeCell ?? gridCoord;
-														cellRange.start(anchor);
 														cellRange.extend(gridCoord);
-														activeCell = anchor;
+														e.currentTarget.focus({ preventScroll: true });
+													} else if (cellClickSelects) {
+														cellRange.start(gridCoord);
+														// Native controls keep their click, caret and keyboard handling.
+														if (widget) {
+															if (e.pointerType === 'mouse') dragMode = { kind: 'pending_range', anchor: gridCoord };
+															return;
+														}
+														e.preventDefault();
+														dragMode = { kind: 'range', moved: false };
 														e.currentTarget.focus({ preventScroll: true });
 													} else if (!e.shiftKey) {
-														if (canReorderRows) e.stopPropagation();
-														suppressNextCellClick = false;
 														dragMode = { kind: 'pending_range', anchor: gridCoord };
 													}
 												}}
@@ -3887,12 +3867,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 															dragMode = { kind: 'range', moved: true };
 															cellRange.start(anchor);
 															cellRange.extend(gridCoord);
-															activeCell = anchor;
 															e.currentTarget.focus({ preventScroll: true });
 														}
-													} else if (cellRange.dragging || dragMode.kind === 'range' || dragMode.kind === 'fill') {
-														if (dragMode.kind === 'range') dragMode = { kind: 'range', moved: true };
+													} else if (dragMode.kind === 'range' || dragMode.kind === 'fill') {
 														cellRange.extend(gridCoord);
+														if (dragMode.kind === 'range') {
+															dragMode = { kind: 'range', moved: true };
+															e.currentTarget.focus({ preventScroll: true });
+														}
 													}
 												}}
 												onclick={(e) => {
@@ -3906,25 +3888,21 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														suppressNextCellClick = false;
 														return;
 													}
-													if (matrix && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
-														const input = matrixInput(e.currentTarget);
-														if (input) {
-															e.stopPropagation();
-															input.focus();
-															return;
-														}
+													if (matrix && !e.shiftKey && !e.metaKey && !e.ctrlKey && e.target instanceof Element &&
+														!e.target.closest('label, [role=spinbutton], [data-segment]') && editor.activate(e.currentTarget)) {
+														e.stopPropagation();
+														return;
 													}
 													if (cellClickSelects) {
 														if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
 															e.stopPropagation();
-															if (activeCell?.row !== i || activeCell?.col !== ci) {
-																activeCell = gridCoord;
+															if (!isCellFocused || multiple) {
 																cellRange.start(gridCoord);
 																e.currentTarget.focus({ preventScroll: true });
 															}
 														}
 													} else if (!selecting && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-														if (activeCell !== null || cellRange.range !== null) clearCellSelection();
+														if (activeCell !== null) clearCellSelection();
 													}
 												}}
 												ondblclick={(e) => {
@@ -3932,7 +3910,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													if (e.target instanceof Element && e.target.closest('button, a, [data-cell-popover]')) return;
 													if (kind === 'model' && !col.cell) {
 														e.stopPropagation();
-														activeCell = gridCoord;
+														cellRange.start(gridCoord);
 														startInlineEdit(i, ci);
 													}
 												}}
@@ -3989,7 +3967,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													isCellFocused &&
 														!matrix &&
 														!isSlot &&
-														!isRangeMulti &&
+														!multiple &&
 														(cellErr !== null
 															? 'ring-destructive z-[2] ring-2 ring-inset'
 															: isCellReadonly

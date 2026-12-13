@@ -20,7 +20,10 @@ export function message_outbox() {
 		get rows() { return rows; },
 		get direct(): ReadonlySet<string> { return direct; },
 		add(row: OutboxRow): void { rows.push(row); },
-		remove(id: string): void { cancelled.delete(id); rows = rows.filter((row) => row.id !== id); },
+		withdraw(id: string): boolean {
+			rows = rows.filter((row) => row.id !== id);
+			return !cancelled.delete(id);
+		},
 		clear(): void { rows = []; direct.clear(); },
 		arrived(stored: readonly AgentRow[]): void {
 			const taken = new Set<string>();

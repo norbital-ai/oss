@@ -196,6 +196,7 @@ export type Authority = {
 		readonly id?: string;
 		readonly automation?: string;
 		readonly durable?: boolean;
+		readonly timer?: import('./runs/timers.ts').TimerGuard;
 		/** Who made a `mode: 'call'` run: the audit names them for its writes, as it keeps no run row to. */
 		readonly caller?: Authority;
 	};

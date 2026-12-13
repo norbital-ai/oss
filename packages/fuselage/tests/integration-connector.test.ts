@@ -163,6 +163,21 @@ const cta = (el: HTMLElement) =>
 const phase = (el: HTMLElement) =>
 	required(el.querySelector<HTMLElement>('[data-connector-phase]')).getAttribute('data-connector-phase');
 const dialog = () => document.querySelector<HTMLElement>('[data-confirm-dialog]');
+const answerDialog = async (answer: 'accept' | 'cancel') => {
+	const button = await vi.waitFor(() => required(document.querySelector<HTMLButtonElement>(
+		`[data-confirm-dialog][data-state=open] [data-confirm-${answer}]`
+	)));
+	// The confirmation owns a separate Svelte root. Finish its close before happy-dom tears down.
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	try {
+		button.click();
+		await vi.runOnlyPendingTimersAsync();
+		await settle();
+		expect(dialog()).toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+};
 
 it('resolves every connection FSM phase and CTA label deterministically', () => {
 	expect(resolveConnectionState({ installed: false })).toMatchObject({
@@ -292,19 +307,12 @@ it('Disconnect confirms in-app, unpairs, and transitions Connected → Disconnec
 	await vi.waitFor(() => expect(phase(el)).toBe('connected'));
 	expect(cta(el).textContent?.trim()).toBe('Disconnect');
 	cta(el).click();
-	await vi.waitFor(() => expect(dialog()).not.toBeNull());
-	required(required(dialog()).querySelector<HTMLButtonElement>('[data-confirm-cancel]')).click();
-	await settle();
+	await answerDialog('cancel');
 	expect(calls).toEqual([]);
 	expect(phase(el)).toBe('connected');
 
 	cta(el).click();
-	await vi.waitFor(() =>
-		expect(document.querySelector('[data-confirm-dialog][data-state=open]')).not.toBeNull()
-	);
-	required(
-		document.querySelector<HTMLElement>('[data-confirm-dialog][data-state=open] [data-confirm-accept]')
-	).click();
+	await answerDialog('accept');
 	await vi.waitFor(() => expect(calls).toEqual(['unpair phone']));
 	await vi.waitFor(() => expect(phase(el)).toBe('disconnected'));
 	expect(cta(el).textContent?.trim()).toBe('Reconnect');
@@ -340,12 +348,7 @@ it('Uninstall confirms in-app and deletes the record, returning to Not yet insta
 	required(el.querySelector<HTMLButtonElement>('[data-manage]')).click();
 	await settle();
 	required(el.querySelector<HTMLButtonElement>('[data-uninstall]')).click();
-	await vi.waitFor(() =>
-		expect(document.querySelector('[data-confirm-dialog][data-state=open]')).not.toBeNull()
-	);
-	required(
-		document.querySelector<HTMLElement>('[data-confirm-dialog][data-state=open] [data-confirm-accept]')
-	).click();
+	await answerDialog('accept');
 	await vi.waitFor(() => expect(calls).toEqual(['delete']));
 });
 

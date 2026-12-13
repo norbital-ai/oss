@@ -335,7 +335,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 						>{/if}
 					{@render badge?.()}
 				</span>
-				<Icon name="lucide:chevrons-up-down" class={CONTROL_ICON} />
+				<Icon name="lucide:chevrons-up-down" class="{CONTROL_ICON} selector-chevron" />
 			{/if}
 		</Popover.Trigger>
 		<Popover.Content

@@ -209,12 +209,13 @@ export const RunsLive = Layer.effect(
 						for (;;) {
 							yield* pulseGate.withPermit(Effect.sync(() => { requested = false; }));
 							const tickNow = yield* Clock.currentTimeMillis;
-							yield* dispatchTimers(m, db, live.publish, tickNow);
+							const timers = yield* dispatchTimers(m, db, live.publish, tickNow);
 							const claimed = yield* claim(yield* Clock.currentTimeMillis, pruned);
 							lastNext = claimed.runs.length === 0 ? claimed.next : undefined;
 							yield* start(claimed.runs);
 							// a claim that reached its input bound left due runs with room: they start now, not when these end
 							if (claimed.more && claimed.runs.length > 0) continue;
+							if (timers.full) continue;
 							const again = yield* pulseGate.withPermit(Effect.sync(() => {
 								if (requested) return true;
 								claiming = undefined;

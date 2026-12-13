@@ -13,3 +13,9 @@ description: General engineering practice for a workspace change.
 6. Tests prove this workspace's own flows: which write its policies hold, for whom, and who approves. Never test what the platform already guarantees.
 7. Finish the source, then verify in the primer's order: diagnosis and tests on the working tree, commit, preview. Report what failed and what you fixed.
 8. When feedback says the result is wrong, remove or merge before adding. A larger diff is not progress.
+
+## Long-running or destructive changes
+
+9. Match execution to the required lifetime. Use the platform’s tracked work mechanism when completion must survive leaving the view or a restart. Preserve authorization and confirmation. Distinguish acceptance from completion and reconcile an unknown result before retrying. Test interruption and repeated submission against isolated data.
+10. For removal, distinguish recoverable deletion from permanent erasure. Trace ownership across durable records, source, files, incomplete uploads, retained copies, running work and caches where applicable. Respect retention and permission boundaries. Retire stale readers and writers before removing data. A reused name must never inherit the previous identity’s access or state.
+11. Keep shared resources while other owners depend on them. Check references safely against concurrent publication. Preserve enough state to retry partial failures without repeating completed effects. Verify each affected store independently and confirm another owner still works. State what was tested locally, observed live or remains unknown. A vanished row alone cannot establish erasure.

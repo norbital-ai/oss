@@ -2,6 +2,7 @@
 import { Clock, Effect, type FiberSet, type PubSub } from 'effect';
 import type { PortFailure } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
+import { sessionScoped } from '../../protocol/schema.ts';
 import type { Authority } from '../contracts.ts';
 import { MSG } from '../conversations/store.ts';
 import { sql } from '../db/sql.ts';
@@ -9,7 +10,7 @@ import type { EngineError } from '../errors.ts';
 import { type Logs, Mcp } from '../ports.ts';
 import { bound, wholeResult } from './context.ts';
 import { isObj } from './json.ts';
-import { expandPermissionScope, scopeMatches } from './code-mode-lint.ts';
+import { canonical } from '@norbital-ai/store';
 import { clipTraceArgs, executeFrozenHttp, summarizeCrossing } from './run-js.ts';
 import { mcpSessions } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
@@ -24,7 +25,6 @@ import {
 } from './schema.ts';
 import {
 	ANSWERED,
-	callKey,
 	FIXED,
 	j,
 	type AgentConfig,
@@ -35,12 +35,10 @@ import {
 	catalogue,
 	connectionFact,
 	jobs,
-	perform,
-	performed,
-	runJob,
 	type ToolContext,
 	type Validators
 } from './tools.ts';
+import { scriptHttp } from './tools/helpers.ts';
 import type { JobLine } from './tools/jobs.ts';
 import { isOutward, makeBuildToolContext } from './turn-context.ts';
 
@@ -125,7 +123,8 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 						? 'only a workspace administrator can confirm a system task write'
 						: 'only the person this turn serves can confirm it'
 			});
-		const allowSession = !isAdminTask && options?.session === true;
+		const allowSession = !isAdminTask && options?.session === true &&
+			r.meta.scope !== undefined && sessionScoped(r.meta.scope);
 		const as = r.as;
 		const confirmation = r.meta;
 		const settled = yield* store.withConfirmation(
@@ -134,16 +133,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 				const receipts: Receipt[] = [];
 				const files: ToolContext['files'] = [];
 				const startedAt = yield* Clock.currentTimeMillis;
-				// one answer per card: the claim moves it out of `confirm` first, so a second press never runs the call again
-				if (
-					(yield* store.changed(
-						sql(
-							`UPDATE sys_message m SET state = 'approved' WHERE id = $1 AND state = 'confirm' `,
-							messageId
-						)
-					)).length === 0
-				)
-					return yield* new AgentRefusal({ message: ANSWERED });
+				let claimed = false;
 				const call = confirmation.call;
 				const settle = Effect.fnUntraced(function* (
 					whole: Json,
@@ -171,12 +161,13 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 							) - 'full'
 								|| CASE WHEN $5::boolean THEN jsonb_build_object('session', true) ELSE '{}'::jsonb END
 								|| CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('full', $3::jsonb) END
-							WHERE id = $1 AND state = 'approved' `,
+							WHERE id = $1 AND state = $6 `,
 							messageId,
 							j(content),
 							j(full),
 							approved,
-							approved && session
+							approved && session,
+							claimed ? 'approved' : 'confirm'
 						)
 					);
 				});
@@ -203,44 +194,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 					const authority = isAdminTask ? by : yield* resolve(as);
 					if (authority === null)
 						return { whole: { error: FIXED.stale } };
-					if (performed(call.name)) {
-						const started = yield* perform(
-							{
-								engine: e,
-								authority,
-								bindings: yield* config.bindings,
-								turn: r.turn ?? r.id,
-								conv: { id: r.conversation },
-								receipts,
-								// a confirmation card is the in-app agent's: a start records the conversation it came from
-								agent: { conversation: r.conversation }
-							},
-							call.name,
-							call.input,
-							call.id
-						);
-						// a confirmed start is a job too: no turn holds it, so its end is queued and wakes the conversation
-						const result = yield* Effect.scoped(
-							Effect.flatMap(
-								jobs({ detached, watched, late: (lines) => steer(r.conversation, as, lines) }),
-								(once) =>
-									runJob(
-										once,
-										e,
-										authority,
-										call.name === 'run' &&
-											isObj(call.input) &&
-											typeof call.input['automation'] === 'string'
-											? `automation.${call.input['automation']}`
-											: call.name,
-										started
-									)
-							)
-						);
-						return { whole: result };
-					}
-					// Direct execution for held tool calls (run_js, host tools):
-					// execute once with stored arguments and settle the real result directly, avoiding an extra LLM echo round-trip.
+					// Resolve every held call against the current catalogue and its normal validation.
 					return yield* Effect.scoped(
 						Effect.gen(function* () {
 							const conv = yield* store.conversation(r.conversation);
@@ -314,35 +268,32 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 								stop
 							});
 							const { ctx } = yield* buildContext(conv, authority, as, rows, 'agent', external);
-							const granted = new Set<string>([callKey(call.name, call.input)]);
-							if (confirmation.inner !== undefined) {
-								granted.add(callKey(confirmation.inner.name, confirmation.inner.input));
-							}
-							const grantedScopes = new Set<string>(
-								allowSession && confirmation.scope !== undefined
-									? expandPermissionScope(confirmation.scope)
-									: []
-							);
-							const approvedCtx: ToolContext = {
+							// Match only the exact saved request. Repeat detection normalizes text and cannot authorize a write.
+							const target = confirmation.inner ?? call;
+							const granted = new Set([canonical([target.name, target.input])]);
+							const toolset = yield* catalogue({
 								...ctx,
-								approved: (name, input) =>
-									scopeMatches(grantedScopes, name, input) ||
-									granted.delete(callKey(name, input)) ||
-									ctx.approved(name, input)
-							};
-							const toolset = yield* catalogue(approvedCtx);
-							// Deterministic frozen-payload settlement for paused Code Mode scripts:
-							// execute the exact approved `confirmation.inner` payload directly without re-running
-							// pre-write script logic (eliminates timestamp drift / Math.random() / TOCTOU mismatches).
+								reviewedRevision: confirmation.revision,
+								approved: (name, input) => granted.delete(canonical([name, input]))
+							});
+							// Preparation is read-only. Stop or another answer can win until this dispatch claim.
+							const won = yield* store.changed(sql(
+								`UPDATE sys_message m SET state = 'approved' WHERE id = $1 AND state = 'confirm'
+								 AND EXISTS (SELECT 1 FROM sys_conversation c WHERE c.id = m.conversation AND c.status <> 'stopped')`,
+								messageId
+							));
+							if (won.length === 0) return yield* new AgentRefusal({ message: ANSWERED });
+							claimed = true;
+							// Settle the paused call alone, without replaying its surrounding script.
 							if (call.name === 'run_js' && confirmation.inner !== undefined) {
 								const inner = confirmation.inner;
 								const innerStarted = yield* Clock.currentTimeMillis;
 								// Deterministic frozen HTTP send settlement (exact URL/method/headers/body displayed on card)
 								if (inner.name === 'http') {
-									const httpPort = e.http;
+									const httpPort = ctx.child ? undefined : scriptHttp(ctx);
 									if (httpPort === undefined) {
 										return {
-											whole: { error: 'This workspace has no HTTP egress.' },
+											whole: { error: FIXED.stale },
 											...(preTrace.length === 0 ? {} : { trace: preTrace })
 										};
 									}
@@ -413,18 +364,19 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 					Effect.catch((failure) => Effect.succeed({ whole: { error: failure.message } })),
 					// the call can outlive this generation: the card still gets its answer
 					Effect.onInterrupt(() =>
-						settle({ error: FIXED.unreported }).pipe(
+						!claimed ? Effect.void : settle({ error: FIXED.unreported }).pipe(
 							Effect.tapCause(Effect.logWarning),
 							Effect.ignore
 						)
 					)
 				);
-				yield* settle(
+				const saved = yield* settle(
 					outcome.whole,
 					approve,
 					allowSession,
 					'trace' in outcome ? outcome.trace : undefined
 				);
+				if (saved.length === 0) return yield* new AgentRefusal({ message: ANSWERED });
 				return { receipts, files };
 			})
 		);

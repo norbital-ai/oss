@@ -4,7 +4,7 @@
 	runs after it, and everything it writes (the reply growing flush by flush, each tool call running then finished) is
 	rows of the conversation's live transcript, patched in over the page's one live stream; the conversation list, each
 	one's status and plan are a live read too. These reads share one stream. Enter sends (under a coarse
-	pointer it is a new line and the Send button sends), Shift+Enter is a new line, Cmd/Ctrl+Enter sends now; the timer beside send schedules the message for a time or for when the agent finishes,
+	pointer it is a new line and the Send button sends), Shift+Enter is a new line, Cmd/Ctrl+Enter sends now; the timer schedules a time and Send after task waits for completion,
 	and what is scheduled lists above the composer (edit, remove). With triage each triaged row carries its state: "reading…"
 	while pending (with respond-now), "responding" once admitted and its turn runs; every message that came in is
 	shown, and consecutive ones not for the agent fold into one quiet block, collapsed to its count and last message; on a
@@ -20,7 +20,7 @@
 	checkpoint one line across the transcript, opening to its summary. The session rail (the
 	header's panel button, or the context meter) shows input, outputs, sub-agents and disclosures for the context, what the conversation changed,
 	the work it left running in the background (its sub-agents and automation runs, each stoppable while it runs), and the connected MCP servers. The composer has no box: one top border.
-	While a turn runs the accretion disc is the orb and an empty reply counts its seconds; plain Tab toggles plan mode;
+	While a turn runs the accretion disc is the orb and an empty reply counts its seconds;
 	what the model no longer reads (summarized into the latest checkpoint, or before an executed plan) is dimmed; the orb names the conversation's state; reasoning streams above the reply and stays on it, folded; a
 	cut reply that no turn continues is marked interrupted; a divider names the model where it changed. Consecutive
 	tool calls, sub-agent messages and reasoning fold into one "Worked for Ns" group whose rows (each event's own icon, what it did, on what,
@@ -71,7 +71,7 @@
 	import { messageFrame } from './decisions.ts';
 	import type { AgentRequest, ShellFuselage } from '../runtime.ts';
 	import { ConversationsReadAnswer, TranscriptReadAnswer, type ShellError } from '../api-types.ts';
-	import { agent_drafts } from './drafts.ts';
+	import { agent_drafts, type AgentDraft } from './drafts.ts';
 	import { message_outbox, type OutboxRow } from './outbox.svelte.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import SessionRail from './SessionRail.svelte';
@@ -186,7 +186,7 @@
 	// svelte-ignore state_referenced_locally
 	let draft = $state(initial_draft?.text ?? request.prompt ?? '');
 	// svelte-ignore state_referenced_locally
-	let selectionContext = $state<AgentSelection | null>(request.selection ?? null);
+	let selectionContext = $state<AgentSelection | null>(request.selection ?? initial_draft?.selection ?? null);
 	watch(
 		() => request.selection,
 		(next) => {
@@ -196,7 +196,7 @@
 	);
 	let error = $state<string | null>(null);
 	/**
-	 * The composer's `/plan` (or Tab) or `/compact`, lifted out of the draft into a chip. `/compact` lasts one send; plan
+	 * The composer's `/plan` or `/compact`, lifted out of the draft into a chip. `/compact` lasts one send; plan
 	 * mode stays until it is removed or its plan executes, and a draft plan holds it (the engine plans until it runs).
 	 */
 	let mode = $state<'plan' | 'compact' | null>(initial_draft?.mode ?? null);
@@ -204,6 +204,7 @@
 	let stored_files = $state<NonNullable<AgentRow['files']>>([...(initial_draft?.stored_files ?? [])]);
 	let revision_pending = $state(false);
 	let picker = $state<HTMLInputElement | null>(null);
+	let editor = $state<HTMLTextAreaElement | null>(null);
 	/** Browsers often report no type for these, so the extension names it (the host checks the type again). */
 	const BY_EXTENSION: { readonly [ext: string]: string } = {
 		heic: 'image/heic',
@@ -594,6 +595,7 @@
 			error = t('Remove the unavailable attachment before sending.');
 			return;
 		}
+		const sentDraft = currentDraft();
 		const files = attached,
 			sentMode = mode === 'compact' ? 'compact' : planning ? 'plan' : undefined;
 		// on screen before any round trip: the conversation's creation and the post follow behind it
@@ -616,13 +618,18 @@
 		if (mode === 'compact') mode = null;
 		let target = conversation;
 		const failed = (message: string) => {
-			if (conversation !== target) return;
-			outbox.remove(local);
-			draft = text;
-			attached = files;
-			stored_files = originals;
-			selectionContext = sentSelection;
-			error = message;
+			if (!outbox.withdraw(local)) return;
+			if (conversation === target) {
+				lastSend = { _tag: 'failed' };
+				error = message;
+				if (draft === '' && empty && revising === null && selectionContext === null && mode === (sentDraft.mode === 'compact' ? null : sentDraft.mode)) {
+					loadDraft(sentDraft);
+					editor?.focus({ preventScroll: true });
+					return;
+				}
+			}
+			// A late reply belongs to the original conversation. Never merge files or replace new work.
+			drafts.saved.set(target, [...(drafts.saved.get(target) ?? []), sentDraft]);
 		};
 		const existing = target,
 			model = picked;
@@ -652,8 +659,8 @@
 					id = decoded.success.id;
 					const startedId = id;
 					yield* Effect.sync(() => {
-						drafts.delete(null);
 						if (conversation === target) {
+							drafts.delete(null);
 							freshWalkthroughConv = startedId;
 							conversation = startedId;
 							picked = null;
@@ -668,15 +675,9 @@
 					api.agent.post(id, prefix + text, now, [...originals, ...refs], sentMode, schedule)
 				);
 				yield* Effect.sync(() => {
+					if (answer._tag === 'Failure') return failed(answer.failure.message);
+					if (answer.success.kind === 'refused') return failed(answer.success.message);
 					if (conversation !== target) return;
-					if (answer._tag === 'Failure') {
-						lastSend = { _tag: 'failed' };
-						return failed(answer.failure.message);
-					}
-					if (answer.success.kind === 'refused') {
-						lastSend = { _tag: 'failed' };
-						return failed(answer.success.message);
-					}
 					const output = answer.success.kind === 'committed' ? answer.success.output : null;
 					const posted = Predicate.isObject(output) ? output['id'] : undefined;
 					const stored = typeof posted === 'string' ? posted : null;
@@ -708,12 +709,7 @@
 		edge = null;
 		outbox.clear();
 		lastSend = { _tag: 'idle' };
-		const saved = drafts.get(id);
-		draft = saved?.text ?? '';
-		revising = saved?.revising ?? null;
-		stored_files = [...(saved?.stored_files ?? [])];
-		attached = [...(saved?.files ?? [])];
-		mode = saved?.mode ?? null;
+		loadDraft(drafts.get(id));
 		latest();
 	}
 	function fresh(): void {
@@ -820,6 +816,19 @@
 				? modelDefault
 				: null;
 	});
+	const modelOptions = $derived(
+		[...models]
+			.sort(
+				(a, b) =>
+					(a.provider ?? '').localeCompare(b.provider ?? '') || a.label.localeCompare(b.label)
+			)
+			.map((m) => ({
+				value: m.id,
+				label: m.label,
+				keywords: m.id,
+				...(m.provider === undefined ? {} : { group: m.provider })
+			}))
+	);
 	const modelLabel = (id: string) => models.find((m) => m.id === id)?.label ?? id;
 	function pickModel(model: string | null): void {
 		if (model === null) return;
@@ -948,11 +957,37 @@
 		rows.filter((r) => r.role === 'user' && r.state === 'queued' && r.report === undefined && !outbox.direct.has(r.id))
 	);
 	let revising = $state<AgentRow | null>(initial_draft?.revising ?? null);
-	function save_draft(): void {
-		if (draft === '' && attached.length === 0 && stored_files.length === 0 && revising === null && mode === null) drafts.delete(conversation);
-		else drafts.set(conversation, $state.snapshot({ text: draft, files: attached, stored_files, revising, mode }));
+	const saved = $derived(drafts.saved.get(conversation) ?? []);
+	function currentDraft(): AgentDraft {
+		// Keep each File identity so an already uploaded attachment can reuse its receipt.
+		return { ...$state.snapshot({ text: draft, stored_files, revising, mode, selection: selectionContext }), files: [...attached] };
 	}
-	watch(() => [draft, attached, stored_files, revising, mode], save_draft);
+	function loadDraft(saved: AgentDraft | undefined): void {
+		draft = saved?.text ?? '';
+		revising = saved?.revising ?? null;
+		stored_files = [...(saved?.stored_files ?? [])];
+		attached = [...(saved?.files ?? [])];
+		mode = saved?.mode ?? null;
+		selectionContext = saved?.selection ?? null;
+	}
+	function recover(index: number, action: 'restore' | 'discard'): void {
+		const item = saved[index];
+		if (!item || revision_pending) return;
+		const rest = saved.filter((_, i) => i !== index);
+		if (action === 'restore') {
+			if (draft !== '' || !empty || revising || mode || selectionContext) rest.push(currentDraft());
+			loadDraft(item);
+			editor?.focus({ preventScroll: true });
+		}
+		if (rest.length) drafts.saved.set(conversation, rest);
+		else drafts.saved.delete(conversation);
+		error = null;
+	}
+	function save_draft(): void {
+		if (draft === '' && attached.length === 0 && stored_files.length === 0 && revising === null && mode === null && selectionContext === null) drafts.delete(conversation);
+		else drafts.set(conversation, currentDraft());
+	}
+	watch(() => [draft, attached, stored_files, revising, mode, selectionContext], save_draft);
 	let restart = $state<
 		| { readonly status: 'idle' }
 		| { readonly status: 'pending'; readonly row: AgentRow }
@@ -1163,6 +1198,7 @@
 	const showingPreview = $derived(previewing && (shownPreview !== null || hasTestStep) && !thread);
 	// The host is usually a 40rem sheet; keep the transcript intact beneath its session view.
 	const railOverlay = $derived(panelRemWidth < 64);
+	const narrow = $derived(panelRemWidth < 32);
 	const previewOverlay = $derived(panelRemWidth < 88);
 	const approvalIds = $derived(
 		read_only ? '' : rows.flatMap((row) => row.tool?.approval ?? []).join(',')
@@ -1331,12 +1367,27 @@
 			]}
 		/>{/if}
 {/snippet}
+{#snippet modelPicker()}
+	{#if models.length > 1}
+		<Combobox
+			variant="ghost"
+			searchable
+			class="w-auto min-w-0 max-w-[50%] text-xs text-muted-foreground"
+			options={modelOptions}
+			value={chosenModel}
+			placeholder={t('Model')}
+			aria-label={t('Model')}
+			on_change={pickModel}
+		/>
+	{/if}
+{/snippet}
+
 {#snippet head()}
 	<!-- Panel header: the mark, the name, the conversation picker as plain text, then new (the sheet adds full screen and close) -->
 	<Inline gap="sm" class="w-full min-w-0" data-agent-head>
 		<!-- the mark says the conversation's state; while a turn runs it is the accretion disc. In the shell's sheet the slot is
 		     the header's leading action on a phone, so the name starts where the top bar's title does -->
-		<span class="grid size-5 shrink-0 place-items-center {toSheet === undefined ? '' : 'max-md:size-11'}">
+		<span class="grid size-5 shrink-0 place-items-center text-foreground {toSheet === undefined ? '' : 'max-md:size-11'}">
 			{#if orb === 'working'}<AccretionDisc
 					size={20}
 					label={t(ORB.working.label)}
@@ -1356,7 +1407,7 @@
 			<Combobox
 				variant="ghost"
 				searchable
-				class="w-auto min-w-0 max-w-full gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+				class="w-auto min-w-0 max-w-full gap-1.5 text-sm font-medium text-foreground"
 				{options}
 				value={conversation}
 				{...current === undefined ? {} : { display: nameOf(current) }}
@@ -1552,20 +1603,20 @@
 								)}
 				</p>
 			{:else}
-				<Composer {t} {unconfigured} {status} {rows} bind:draft bind:mode bind:attached bind:stored_files bind:revising bind:picker
-					bind:dock_height={dockHeight}
+				<Composer {t} {conversation} {unconfigured} {status} {rows} bind:draft bind:mode bind:attached bind:stored_files bind:revising bind:picker
+					bind:dock_height={dockHeight} bind:editor {saved} on_recover={recover}
 					selection={selectionContext}
 					on_clear_selection={() => (selectionContext = null)}
 					plan={drafting ? current?.plan ?? null : null} plan_starting={starting}
 					on_plan_revise={() => (mode = 'plan')} on_plan_execute={() => plan(true)} on_plan_discard={() => plan(false)}
 					{notify} {notify_pending} on_toggle_notify={conversation === null ? undefined : toggleNotify}
-					{revision_pending} {drafting} {empty} {error} {models} chosen_model={chosenModel} on_pick_model={pickModel}
+					{revision_pending} {drafting} {empty} {error} {narrow} {modelPicker}
 					{meter} {catalog} {read} {nav} {entries} file_href={fileHref}
 					on_attach={attach} on_send={send} on_revise_inline={reviseInline} on_dequeue={dequeue} on_cancel_local={cancelLocal}
 					on_open_rail={openRail} on_stop={() => (confirming = { kind: 'stop' })} on_resume={() => control(false)} on_export={exportConversation} />
 			{/if}
 		</div>
-		<SessionRail {ctx} {rail} bind:rail_el={railEl} bind:focus bind:navigating {conversation} {rows} {inputs} {outputs} {thread} {automation}
+		<SessionRail {ctx} {rail} modelPicker={narrow && !read_only && models.length > 1 ? modelPicker : null} bind:rail_el={railEl} bind:focus bind:navigating {conversation} {rows} {inputs} {outputs} {thread} {automation}
 			attached_count={attached.length} {meter} model={chosenModel} model_label={chosenModel === null ? '' : modelLabel(chosenModel)} {connectors} {fuselage} {api}
 			control={childControl} {dispatch} on_close={closeRail} on_attach={() => picker?.click()} on_create_file={createFile}
 			motion={sessionMotion} file_href={fileHref} {t} />

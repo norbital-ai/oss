@@ -1,6 +1,7 @@
 import './dom.ts';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
+import { reset_hover_group } from '../src/behaviors/hover-intent.svelte.js';
 import Button from '../src/primitives/button/button.svelte';
 import { noHover } from '../src/primitives/utils.ts';
 import TooltipHarness from './tooltip-harness.svelte';
@@ -53,6 +54,7 @@ it('a hovering pointer never gets the popover', async () => {
 
 it('hover tooltip caps width, uses anchor-origin spring pop without sliding, and hands off warmly to siblings', async () => {
 	vi.spyOn(noHover, 'current', 'get').mockReturnValue(false);
+	reset_hover_group('tooltip');
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(TooltipHarness, { target });

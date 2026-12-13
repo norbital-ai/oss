@@ -10,9 +10,9 @@ export function adjacentCell(cell: GridCell, rows: number, cols: number, reverse
 // Only ordinary single-line editors participate. A picker, multiline field or segmented
 // date already has keyboard semantics and must keep its own keys.
 const plain = 'input:is(:not([type]),[type=text],[type=email],[type=tel],[type=url],[type=number]):not(:disabled,[readonly],[role],[aria-expanded],[data-inline-editor])';
-export function matrixInput(cell: HTMLElement) {
+function matrixInput(cell: HTMLElement) {
 	const input = cell.querySelector<HTMLInputElement>(plain);
-	return input?.closest('td') === cell && !input.closest('[data-date-input],[data-period-input],[data-time-range],[data-code-box]') ? input : null;
+	return input?.closest('td') === cell && !input.closest('[data-date-input],[data-period-input],[data-time-range],[data-code-box],[data-tags-input]') ? input : null;
 }
 
 /** Editing a mounted field keeps its native text selection, shortcuts and IME. */
@@ -21,16 +21,34 @@ export function matrixEditor() {
 	function enter(input: HTMLInputElement) {
 		initial.set(input, input.value);
 	}
+	// Clicking the inset or pressing F2 acts on the same control as clicking its face.
+	// Never guess between multiple choices (e.g. a group of checkboxes).
+	function activate(cell: HTMLTableCellElement, select = false) {
+		const input = matrixInput(cell);
+		if (input) {
+			input.focus();
+			if (select) input.select();
+			return true;
+		}
+		const controls = cell.querySelectorAll<HTMLElement>(
+			'button:is([data-unit-picker],[data-period-input],[data-point-picker],[data-selector-trigger],[data-structured-expand],[data-file-collection],[role=checkbox]), textarea, [data-tags-input] input, [role=spinbutton], [contenteditable=true]'
+		);
+		const control = controls[0];
+		if (!control || control.closest('td') !== cell || control.matches(':disabled,[aria-disabled=true]')) return false;
+		if (control instanceof HTMLButtonElement && controls.length !== 1) return false;
+		control.focus();
+		if (control instanceof HTMLButtonElement) control.click();
+		return true;
+	}
 	function key(event: KeyboardEvent, cell: HTMLTableCellElement) {
+		if (event.target === cell && (event.key === 'F2' || event.key === 'Enter')) {
+			if (!activate(cell, true)) return false;
+			event.preventDefault();
+			return true;
+		}
 		const input = matrixInput(cell);
 		if (!input) return false;
 		if (event.target === cell) {
-			if (event.key === 'F2' || event.key === 'Enter') {
-				event.preventDefault();
-				input.focus();
-				input.select();
-				return true;
-			}
 			// Let the browser insert the character, respecting maxlength, locale and input listeners.
 			if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
 				input.focus();
@@ -80,7 +98,7 @@ export function matrixEditor() {
 		} else if (enter) cell.focus();
 		return true;
 	}
-	return { enter, key };
+	return { enter, key, activate };
 }
 
 /** A staged editor gives the focus back to its grid exactly once, after the commit. */

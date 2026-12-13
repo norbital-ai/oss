@@ -78,7 +78,7 @@ const fixture = (
 it.effect('shares one session per server and closes it once across concurrent shutdowns', () =>
 	Effect.gen(function* () {
 		const f = yield* fixture();
-		yield* Effect.all([f.sessions.call('good', 'echo', {}), f.sessions.call('good', 'echo', {})], {
+		yield* Effect.all([f.sessions.call('good', 'echo', {}, discoveryAuthority), f.sessions.call('good', 'echo', {}, discoveryAuthority)], {
 			concurrency: 'unbounded'
 		});
 		expect(f.seen.connects).toEqual([{ url: URL_OF, headers: {} }]);
@@ -107,8 +107,8 @@ it.effect('resolves the URL and credentials from secrets into the server the por
 			},
 			host: { secret: (name) => Effect.succeed(secrets[name]) }
 		});
-		yield* f.sessions.call('bearer', 'echo', {});
-		yield* f.sessions.call('client', 'echo', {});
+		yield* f.sessions.call('bearer', 'echo', {}, discoveryAuthority);
+		yield* f.sessions.call('client', 'echo', {}, discoveryAuthority);
 		expect(f.seen.connects).toEqual([
 			{ url: URL_OF, headers: {}, auth: { bearer: 'token' } },
 			{
@@ -124,9 +124,9 @@ it.effect('keeps a secret provider failure for the turn and closes the sessions 
 		const error = new FacilityFailure({ kind: 'upstream', message: 'secret unavailable' });
 		const secret = vi.fn(() => Effect.fail(error)),
 			f = yield* fixture({ host: host(secret) });
-		yield* f.sessions.call('good', 'echo', {});
+		yield* f.sessions.call('good', 'echo', {}, discoveryAuthority);
 		for (let i = 0; i < 2; i++)
-			expect(yield* f.sessions.call('bad', 'echo', {}).pipe(Effect.flip)).toBe(error);
+			expect(yield* f.sessions.call('bad', 'echo', {}, discoveryAuthority).pipe(Effect.flip)).toBe(error);
 		expect(secret).toHaveBeenCalledTimes(1);
 		yield* f.close;
 		expect(f.seen.closes).toBe(1);
@@ -137,11 +137,11 @@ it.effect('answers an unconfigured server Unavailable, kept for the turn, withou
 		const f = yield* fixture({ host: null }),
 			absent = ConfigProvider.layer(ConfigProvider.fromUnknown({}));
 		const first = yield* f.sessions
-			.call('good', 'echo', {})
+			.call('good', 'echo', {}, discoveryAuthority)
 			.pipe(Effect.provide(absent), Effect.flip);
 		expect(first).toMatchObject({ _tag: 'Unavailable', reason: 'URL is not set' });
 		expect(
-			yield* f.sessions.call('good', 'echo', {}).pipe(Effect.provide(absent), Effect.flip)
+			yield* f.sessions.call('good', 'echo', {}, discoveryAuthority).pipe(Effect.provide(absent), Effect.flip)
 		).toBe(first);
 		expect(f.seen.connects).toEqual([]);
 	})
@@ -149,9 +149,9 @@ it.effect('answers an unconfigured server Unavailable, kept for the turn, withou
 it.effect('refuses every call once the turn scope closed', () =>
 	Effect.gen(function* () {
 		const f = yield* fixture();
-		yield* f.sessions.call('good', 'echo', {});
+		yield* f.sessions.call('good', 'echo', {}, discoveryAuthority);
 		yield* f.close;
-		expect(yield* f.sessions.call('good', 'echo', {}).pipe(Effect.flip)).toMatchObject({
+		expect(yield* f.sessions.call('good', 'echo', {}, discoveryAuthority).pipe(Effect.flip)).toMatchObject({
 			_tag: 'Unavailable',
 			reason: 'the session scope is closed'
 		});
@@ -167,7 +167,7 @@ it.effect('closes at once a session that connected after the turn scope closed',
 					Deferred.succeed(connecting, undefined).pipe(Effect.andThen(Deferred.await(gate)))
 			}
 		});
-		const call = yield* Effect.forkChild(f.sessions.call('good', 'echo', {}));
+		const call = yield* Effect.forkChild(f.sessions.call('good', 'echo', {}, discoveryAuthority));
 		yield* Deferred.await(connecting);
 		yield* f.close;
 		expect(f.seen.closes).toBe(0);
@@ -204,6 +204,39 @@ const info = (name: string): McpToolInfo => ({
 	description: name,
 	input_schema: { type: 'object' }
 });
+it.effect('checks the current grant before a cold call and before reusing a discovered connection', () =>
+	Effect.gen(function* () {
+		const called: string[] = [];
+		const f = yield* fixture({
+			fake: {
+				tools: () => Effect.succeed([info('read')]),
+				call: (name) => Effect.sync(() => {
+					called.push(name);
+					return { content: [] };
+				})
+			}
+		});
+		const denied: Authority = {
+			...discoveryAuthority,
+			admin: false,
+			actor: { kind: 'system', run: 'fixture', by: { automation: 'triage' } }
+		};
+		const allowed = {
+			...denied,
+			capabilities: { ...denied.capabilities, mcp: ['good'] }
+		};
+		const read = (actor: Authority) => f.sessions.call('good', 'read', {}, actor);
+		const refusal = { _tag: 'Unavailable', reason: 'no access to this MCP server' };
+		expect(yield* read(denied).pipe(Effect.flip)).toMatchObject(refusal);
+		expect(f.seen.connects).toEqual([]);
+		expect(yield* f.sessions.tools(allowed)).toMatchObject([{ server: 'good', name: 'read' }]);
+		yield* read(allowed);
+		expect(yield* f.sessions.tools(denied)).toEqual([]);
+		expect(yield* read(denied).pipe(Effect.flip)).toMatchObject(refusal);
+		expect(f.seen.connects).toHaveLength(1);
+		expect(called).toEqual(['read']);
+	})
+);
 it.effect('keeps declaration order and allowlists when server lists finish out of order', () =>
 	Effect.gen(function* () {
 		const first = yield* Deferred.make<readonly McpToolInfo[]>(),
@@ -310,7 +343,7 @@ it.effect('omits from discovery a server that does not connect or whose list fai
 		expect((yield* f.sessions.tools(discoveryAuthority)).map((tool) => tool.server)).toEqual([
 			'up'
 		]);
-		expect(yield* f.sessions.call('down', 'ok', {}).pipe(Effect.flip)).toBe(down);
+		expect(yield* f.sessions.call('down', 'ok', {}, discoveryAuthority).pipe(Effect.flip)).toBe(down);
 	})
 );
 it.effect('refuses a disallowed tool or non-object arguments before connecting', () =>
@@ -318,11 +351,11 @@ it.effect('refuses a disallowed tool or non-object arguments before connecting',
 		const f = yield* fixture({
 			m: { mcp: { good: { description: '', url: 'URL', tools: ['allowed'] } } }
 		});
-		expect(yield* f.sessions.call('good', 'blocked', {}).pipe(Effect.flip)).toMatchObject({
+		expect(yield* f.sessions.call('good', 'blocked', {}, discoveryAuthority).pipe(Effect.flip)).toMatchObject({
 			_tag: 'Unavailable',
 			reason: "blocked is not in the server's allowlist"
 		});
-		expect(yield* f.sessions.call('good', 'allowed', [1]).pipe(Effect.flip)).toMatchObject({
+		expect(yield* f.sessions.call('good', 'allowed', [1], discoveryAuthority).pipe(Effect.flip)).toMatchObject({
 			_tag: 'Unavailable',
 			reason: 'tool arguments must be an object'
 		});
@@ -344,8 +377,8 @@ it.effect("passes the port's result and failure through", () =>
 						: Effect.fail(new FacilityFailure({ kind: 'upstream', message: 'remote failed' }))
 			}
 		});
-		expect(yield* f.sessions.call('good', 'echo', { value: 1 })).toEqual(answer);
-		expect(yield* f.sessions.call('good', 'other', {}).pipe(Effect.flip)).toMatchObject({
+		expect(yield* f.sessions.call('good', 'echo', { value: 1 }, discoveryAuthority)).toEqual(answer);
+		expect(yield* f.sessions.call('good', 'other', {}, discoveryAuthority).pipe(Effect.flip)).toMatchObject({
 			kind: 'upstream',
 			message: 'remote failed'
 		});
@@ -369,7 +402,7 @@ it.effect('ends a call past its wall as a timeout and interrupts the port call',
 					)
 			}
 		});
-		const result = yield* Effect.forkChild(f.sessions.call('good', 'echo', {}).pipe(Effect.flip));
+		const result = yield* Effect.forkChild(f.sessions.call('good', 'echo', {}, discoveryAuthority).pipe(Effect.flip));
 		yield* Deferred.await(called);
 		yield* TestClock.adjust('26 millis');
 		expect(yield* Fiber.join(result)).toMatchObject({
@@ -402,7 +435,7 @@ it.effect(
 				Scope.provide(scope),
 				Effect.provide(Mcp.fromAbi(port))
 			);
-			const call = yield* Effect.forkChild(sessions.call('good', 'echo', {}));
+			const call = yield* Effect.forkChild(sessions.call('good', 'echo', {}, discoveryAuthority));
 			yield* Port.attempt('fixture.connect', () => started.promise);
 			yield* Fiber.interrupt(call);
 			expect(signal?.aborted).toBe(true);

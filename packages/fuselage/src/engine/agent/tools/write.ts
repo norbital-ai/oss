@@ -9,23 +9,22 @@ import { decode_acts } from '../../callables/parse.ts';
 import type { Authority } from '../../contracts.ts';
 import { layers } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
-import { retentionState } from '../../runs/retention.ts';
+import { DbError } from '@norbital-ai/host-api';
+import { SIGNUP_KEY } from '../../identity/session.ts';
+import { RETENTION_KEY, retentionState } from '../../runs/retention.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import { iso, schedule_due_at } from '../../runs/time.ts';
 import { isList, isObj } from '../json.ts';
-import { agentSettings } from '../settings.ts';
+import { AGENT_KEY, agentSettings } from '../settings.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { outputLayers, readOutputs, receipt, requestId } from './helpers.ts';
 import type { Jobs } from './jobs.ts';
 import { readAs, StoredReadBack } from './read.ts';
 import {
-	AdminSettingsInput,
 	AUTOMATION,
 	CLOSED,
-	Decide,
-	RunInput,
+	type RunInput,
 	WHOLE_ROWS,
-	WriteInput,
 	type AdminSetting,
 	type ToolContext
 } from './types.ts';
@@ -268,90 +267,108 @@ export const settingsOp = Effect.fn('AgentTool.settingsOp')(function* (
 	);
 });
 
-const PERFORMED = ['act', 'run', 'decide', 'settings'] as const;
+// Rebuild the target from the validated operation. The card stores only the revision, never SQL.
+export function settingsTarget(change: WorkspaceSettingsOp) {
+	const row = (table: 'sys_invitation' | 'sys_user', id: string) =>
+		({ id, table, version: `SELECT revision::text FROM ${table} WHERE id = $1` });
+	const config = (id: string) =>
+		({ id, table: 'sys_config', version: 'SELECT xmin::text FROM sys_config WHERE key = $1' });
+	switch (change.op) {
+		case 'set_agent': return config(AGENT_KEY);
+		case 'set_retention': return config(RETENTION_KEY);
+		case 'setSignup': return config(SIGNUP_KEY);
+		case 'deactivate':
+		case 'reactivate':
+		case 'setAdmin':
+		case 'assign_team':
+			return row('sys_user', change.input.id);
+		case 'revokeInvitation':
+		case 'resendInvitation':
+			return row('sys_invitation', change.input.id);
+		default: return undefined;
+	}
+}
 
-export const performed = (name: string): name is (typeof PERFORMED)[number] =>
-	PERFORMED.some((operation) => operation === name);
+const STALE = 'The target changed while approval was pending. Review the current settings and request a new confirmation.';
 
-/** Native operations use the same execution path before and after a confirmation card. */
-export const perform = Effect.fn('AgentTool.perform')(function* (
-	x: Pick<ToolContext, 'engine' | 'authority' | 'bindings' | 'turn' | 'receipts'> & {
-		readonly conv: { readonly id: string };
-		/** The in-app agent's conversation: a start it makes for its member records it on the run's trigger. */
-		readonly agent?: { readonly conversation: string };
-	},
-	operation: (typeof PERFORMED)[number],
-	payload: Json,
+export const commitSettings = Effect.fn('AgentTool.commitSettings')(function* (
+	x: ToolContext,
+	change: WorkspaceSettingsOp,
+	target: ReturnType<typeof settingsTarget>
+) {
+	const identity = x.engine.identity;
+	if (identity === undefined || !x.authority.admin || x.authority.actor.kind !== 'member' || x.authority.actor.external)
+		return { error: 'Only an active workspace administrator changes workspace settings.' };
+	const db = identity.db, revision = x.reviewedRevision;
+	if (target !== undefined && (revision === undefined || (revision === '-' && target.table !== 'sys_config')))
+		return { error: STALE };
+	// Lock the reviewed row until the audited write commits. Only a missing config row needs a table lock.
+	const guarded = target === undefined ? identity : {
+		...identity,
+		db: {
+			...db,
+			write: (statement, lock) => db.transaction({
+				...(revision === '-' ? { lock: { ...lock, tables: [...(lock?.tables ?? []), target.table] } }
+					: lock === undefined ? {} : { lock }),
+				statements: [{
+					text: `SELECT fus_assert(coalesce((${target.version} FOR UPDATE), '-') = $2, 'stale_settings', NULL)`,
+					params: [target.id, revision ?? null]
+				}, statement]
+			}).pipe(Effect.flatMap(([, row]) => row === undefined
+				? Effect.fail(DbError.make('08P01', 'Missing settings write result.'))
+				: Effect.succeed(row)))
+		}
+	} satisfies typeof identity;
+	const authority = { ...x.authority, agent: { conversation: x.conv.id } };
+	// audited as the Settings page's own operation (`POST /settings`): one event, the identity writes inside it
+	const output = yield* audited(
+		identity.db,
+		{ category: 'identity', action: change.op, ...auditContext(authority, change) },
+		applyWorkspaceSettings(guarded, x.engine.manifest, authority, change).pipe(
+			Effect.mapError((error) => error instanceof DbError && error.sqlstate === 'BA001' && error.message.startsWith('stale_settings')
+				? FuselageError.make('conflict', 'commit', STALE) : error)
+		)
+	).pipe(Effect.provideService(Audit, identity.audit ?? (yield* Audit)));
+	if (output === null || !('ids' in output)) return { kind: 'committed', output };
+	const records = output.ids.map((id) => ({ model: 'sys_invitation', id }));
+	x.receipts.push({ outcome: 'committed', callable: 'sys_invitation.create', records });
+	return { kind: 'committed', records, output };
+});
+
+export const startAutomation = Effect.fn('AgentTool.startAutomation')(function* (
+	x: ToolContext,
+	input: typeof RunInput.Type,
 	callId: string
 ) {
-	const decode = <A>(schema: Schema.Decoder<A>) =>
-		Schema.decodeUnknownEffect(
-			schema,
-			CLOSED
-		)(payload).pipe(
-			Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', error.message))
-		);
-	if (operation === 'settings') {
-		const identity = x.engine.identity;
-		if (
-			identity === undefined ||
-			!x.authority.admin ||
-			x.authority.actor.kind !== 'member' ||
-			x.authority.actor.external
-		)
-			return { error: 'Only an active workspace administrator changes workspace settings.' };
-		const { op, input } = yield* decode(AdminSettingsInput);
-		const change = yield* settingsOp(x.engine.db, op, input);
-		const authority = { ...x.authority, agent: { conversation: x.conv.id } };
-		// audited as the Settings page's own operation (`POST /settings`): one event, the identity writes inside it
-		const output = yield* audited(
-			identity.db,
-			{ category: 'identity', action: change.op, ...auditContext(authority, change) },
-			applyWorkspaceSettings(identity, x.engine.manifest, authority, change)
-		).pipe(Effect.provideService(Audit, identity.audit ?? (yield* Audit)));
-		if (output === null || !('ids' in output)) return { kind: 'committed', output };
-		const records = output.ids.map((id) => ({ model: 'sys_invitation', id }));
-		x.receipts.push({ outcome: 'committed', callable: 'sys_invitation.create', records });
-		return { kind: 'committed', records, output };
-	}
-	if (operation === 'decide') {
-		const d = yield* decode(Decide);
-		return yield* x.engine.approvals.decide({
-			...d,
-			authority: { ...x.authority, agent: { conversation: x.conv.id } },
-			now: x.bindings.now
-		});
-	}
-	if (operation === 'run') {
-		const input = yield* decode(RunInput);
-		const automation = input.automation,
-			callable = `${AUTOMATION}.${automation}`,
-			args = input.input ?? {},
-			agent = x.agent === undefined ? {} : { agent: x.agent };
-		if (x.engine.manifest.automations[automation]?.agent === 'never')
-			return { error: `You may not run '${callable}'.` };
-		if (x.engine.manifest.automations[automation]?.mode === 'call')
-			return yield* x.engine.automations.call({
-				automation,
-				input: args,
-				authority: x.authority,
-				bindings: x.bindings,
-				...agent
-			});
-		const run = requestId(x, callId, input.key);
-		const outcome = yield* x.engine.calls.start({
+	const automation = input.automation,
+		callable = `${AUTOMATION}.${automation}`,
+		args = input.input ?? {},
+		agent = x.inApp ? { agent: { conversation: x.conv.id } } : {};
+	if (x.engine.manifest.automations[automation]?.mode === 'call')
+		return yield* x.engine.automations.call({
 			automation,
-			runs: [{ id: run, input: args }],
+			input: args,
 			authority: x.authority,
 			bindings: x.bindings,
 			...agent
 		});
-		receipt(x.receipts, callable, outcome);
-		return { run, outcome };
-	}
-	const write = yield* decode(WriteInput);
-	if (write.acts === undefined || Object.keys(write.acts).length === 0)
-		return { error: 'An act needs a non-empty map of generated writes.' };
+	const run = requestId(x, callId, input.key);
+	const outcome = yield* x.engine.calls.start({
+		automation,
+		runs: [{ id: run, input: args }],
+		authority: x.authority,
+		bindings: x.bindings,
+		...agent
+	});
+	receipt(x.receipts, callable, outcome);
+	return { run, outcome };
+});
+
+export const commitActs = Effect.fn('AgentTool.commitActs')(function* (
+	x: ToolContext,
+	write: { readonly acts: Readonly<Record<string, Json>>; readonly key?: string },
+	callId: string
+) {
 	const common = {
 		authority: { ...x.authority, agent: { conversation: x.conv.id } },
 		bindings: x.bindings,

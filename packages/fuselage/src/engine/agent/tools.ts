@@ -21,7 +21,6 @@ import {
 	agentReadTool,
 	connectTool,
 	decideTool,
-	fixedTools,
 	geocodeTool,
 	historyTool,
 	notifyMeTool,
@@ -73,7 +72,7 @@ import {
 	type HostGives,
 	type ToolContext
 } from './tools/types.ts';
-import { connectionOf, connectionRow, perform, runJob, settingsOp } from './tools/write.ts';
+import { commitActs, commitSettings, connectionOf, connectionRow, runJob, settingsOp, settingsTarget, startAutomation } from './tools/write.ts';
 
 export { ToolAnswer } from './ai.ts';
 export { JOBS, jobs } from './tools/jobs.ts';
@@ -107,7 +106,7 @@ export {
 	readInferTool,
 	readTool
 } from './tools/read.ts';
-export { connectionFact, perform, performed, runJob } from './tools/write.ts';
+export { connectionFact, runJob } from './tools/write.ts';
 
 const InstanceRow = systemRow('sys_integration', ['id']);
 
@@ -124,8 +123,10 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const entries = new Map<string, BoundTool>(),
 		mcpEntries = new Map<string, BoundTool>();
 
+	const hiddenEdit = hiddenEditToolsForModel(x.model);
 	const add: AddTool = (definition, handler, meta = {}, destination = entries) => {
-		if (!offers(definition, x.audience, x.child, has)) return;
+		if (!offers(definition, x.audience, x.child, has) || hiddenEdit.has(definition.name)) return;
+		if (definition.caller === 'script' && e.guest === undefined) return;
 		const { name, description, input, output, behavior } = definition;
 		const { view, ...shown } = meta;
 		destination.set(name, {
@@ -353,7 +354,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				!x.approved('act', prepared)
 			)
 				return { confirm: true, input: prepared } as const;
-			return ok(yield* perform(x, 'act', prepared, id));
+			return ok(yield* commitActs(x, prepared, id));
 		});
 
 	if (agent && automations.length > 0)
@@ -378,20 +379,24 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			if (unattended) return noCard('start an automation');
 			if ((x.inApp || adminTask) && !x.approved('run', i)) return { confirm: true, input: i } as const;
 			// a start from a script records the conversation that made it, so the run nests under it
-			const answer = yield* perform(x.inApp ? { ...x, agent: { conversation: x.conv.id } } : x, 'run', i, id);
+			const answer = yield* startAutomation(x, i, id);
 			return ok(yield* runJob(x.jobs, e, a, `${AUTOMATION}.${i.automation}`, answer));
 		});
 
 	if (agent && acts.has(APPROVE))
-		add(decideTool, function* (i, id) {
+		add(decideTool, function* (i) {
 			if (unattended) return noCard('decide an approval');
 			if ((x.inApp || adminTask) && !x.approved('decide', i)) return { confirm: true, input: i } as const;
-			return ok(yield* perform(x, 'decide', i, id));
+			return ok(yield* e.approvals.decide({
+				...i,
+				authority: { ...a, agent: { conversation: x.conv.id } },
+				now: x.bindings.now
+			}));
 		});
 
 	// one's own notices change at once; an administrator's workspace settings each wait for the person's card
 	if (agent && !x.child && ((x.inApp && staff && me !== null) || adminTask))
-		add(settingsTool, function* (i, id) {
+		add(settingsTool, function* (i) {
 			if (i.op === 'notifications') {
 				if (me === null) return err('Personal notification settings apply to a signed-in member.');
 				return ok(
@@ -442,8 +447,14 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 						`The host lists no model ${unlisted.map((model) => `'${model}'`).join(', ')}: describe_workspace 'system' lists them.`
 					);
 			}
-			if (!x.approved('settings', i)) return { confirm: true, input: i } as const;
-			return ok(yield* perform(x, 'settings', i, id));
+			const target = settingsTarget(change);
+			if (!x.approved('settings', i)) {
+				const revision = target === undefined ? {} : {
+					revision: yield* e.db.value(Schema.String, { text: `SELECT coalesce((${target.version}), '-')`, params: [target.id] })
+				};
+				return { confirm: true, input: i, ...revision } as const;
+			}
+			return ok(yield* commitSettings(x, change, target));
 		});
 
 	if (agent && x.inApp && !x.child && me !== null)
@@ -475,9 +486,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				return err(
 					`No integration '${i.integration}'. Integrations: ${Object.keys(definitions).join(', ')}`
 				);
-			const answer = yield* perform(
+			const answer = yield* commitActs(
 				x,
-				'act',
 				{
 					acts: {
 						'sys_integration.create': [
@@ -493,24 +503,23 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				id
 			);
 			const made =
-				isObj(answer) && answer['kind'] === 'committed' && isList(answer['records'])
-					? answer['records'].find((r) => isObj(r) && r['model'] === 'sys_integration')
+				answer.kind === 'committed'
+					? answer.records.find((r) => r.model === 'sys_integration')
 					: undefined;
-			if (isObj(made) && typeof made['id'] === 'string') {
+			if (made !== undefined) {
 				if (i.envoy !== undefined) {
-					const bindAnswer = yield* perform(
+					const bindAnswer = yield* commitActs(
 						x,
-						'act',
 						{
 							acts: {
-								'sys_envoy_channel.create': [{ envoy: i.envoy, integration: made['id'] }]
+								'sys_envoy_channel.create': [{ envoy: i.envoy, integration: made.id }]
 							}
 						},
 						`${id}:bind`
 					);
-					if (!isObj(bindAnswer) || bindAnswer['kind'] !== 'committed') return ok(bindAnswer);
+					if (bindAnswer.kind !== 'committed') return ok(bindAnswer);
 				}
-				return held(made['id'], i.integration);
+				return held(made.id, i.integration);
 			}
 			return ok(answer);
 		});
@@ -752,7 +761,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	let self: Catalogue['run'] | undefined;
 	let sdkDts = '';
-	bindRuntimeTools(x, add, hold, {
+	const httpGranted = bindRuntimeTools(x, add, hold, {
 		agent,
 		staff,
 		skills: Object.entries(x.skills),
@@ -777,7 +786,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 					`Tool '${name}' is not available in this step. Available tools: ${[...registry.keys()].join(', ') || 'none'}`
 				)
 			);
-		return entry.run(input, callId).pipe(
+		return Effect.andThen(x.beforeCall ?? Effect.void, () => entry.run(input, callId)).pipe(
 			Effect.flatMap((answer) =>
 				encodeAnswer(answer).pipe(
 					Effect.mapError(
@@ -793,14 +802,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const runMcp: Catalogue['run'] = (name, input, callId) =>
 		execute(mcpEntries, name, input, callId);
 
-	const { hostOffered, mcpTools } = yield* bindContributedTools(
-		x,
-		add,
-		hold,
-		mcpEntries,
-		agent,
-		staff
-	);
+	yield* bindContributedTools(x, add, hold, mcpEntries, agent, staff);
 
 	const run: Catalogue['run'] = (name, input, callId) =>
 		entries.has(name) || !mcpEntries.has(name)
@@ -808,14 +810,11 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			: runMcp(name, input, callId);
 	self = run;
 
-	// the audience's tools and the host's, each in its one place: `tools[]`, or the Code Mode API
-	const fixed = fixedTools(x.audience, x.child, has);
-	const hiddenEdit = hiddenEditToolsForModel(x.model);
-	const offered = [...fixed, ...hostOffered.filter((tool) => !hiddenEdit.has(tool.name))];
+	// Expose each bound operation once. MCP declarations are discovered by name.
+	const offered = Array.from(entries.values(), (entry) => entry.tool);
+	const mcpTools = Array.from(mcpEntries.values(), (entry) => entry.tool);
 	const scripted = offered.filter((tool) => tool.caller === 'script');
 	const types = workspaceTypes(e.manifest, workspaceScope(e.manifest, a, acts, file_syncs));
-	const httpGranted =
-		x.inApp && staff && (a.admin || a.capabilities.tools.includes('http')) && e.http !== undefined;
 	sdkDts = checkerDts([...scripted, ...mcpTools], types, { http: httpGranted, files: true });
 	declarations = new Map([...types.slices, ...mcpTools.map((tool) => [tool.name, toolDeclaration(tool)] as const)]);
 	signatures = types.signatures;
@@ -838,8 +837,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	return {
 		direct: offered.filter((tool) => tool.caller === 'direct'),
-		api: codeModeApi(scripted, { http: httpGranted }),
-		available: [...entries.values(), ...mcpEntries.values()].map((entry) => entry.tool),
+		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted }),
+		available: [...offered, ...mcpTools],
 		index,
 		presentation: (name, input) => {
 			const bound = entries.get(name) ?? mcpEntries.get(name);

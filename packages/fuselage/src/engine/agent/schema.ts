@@ -41,6 +41,7 @@ export const Conversation = Schema.Struct({
 	kind: Schema.NullOr(Schema.String),
 	parent: Schema.NullOr(Schema.String),
 	status: Schema.Literals(['idle', 'running', 'stopped']),
+	lease_turn: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	model: Schema.String,
 	plan: Schema.NullOr(PlanSchema),
 	/** The automation run whose inference this is (its transcript, read-only). */
@@ -127,6 +128,7 @@ const MetaSchema = Schema.Union([
 		tag: Schema.Literal('confirm'),
 		call: AiToolCallSchema,
 		inner: Schema.optionalKey(Schema.Struct({ name: Schema.String, input: Schema.Json })),
+		revision: Schema.optionalKey(Schema.String),
 		scope: Schema.optionalKey(Schema.String),
 		full: Schema.optionalKey(Schema.Json),
 		approved: Schema.optionalKey(Schema.Literal(true)),

@@ -137,17 +137,18 @@ type JobName = { [A in AutomationName]: AutomationSpecOf<A> extends { mode: 'cal
 /** Options for `ctx.schedule`: target instant (or local day/time/zone), deduplication key, conflict mode, and grain. */
 export type ScheduleOptions<G extends string = Grain, T extends string = TimeOfDay> = {
 	readonly at?: Instant | LocalTime<T>;
-	readonly key?: string;
-	/** How to resolve an existing queued run with the same `key` (default `'replace'`). */
-	readonly conflict?: 'replace' | 'earliest' | 'keep';
 	/** May run up to this late so nearby timers share one wake of a sleeping database; exact when omitted. */
 	readonly grain?: CheckGrain<G>;
-};
+} & (
+	| { readonly key?: never; readonly conflict?: never }
+	| { readonly key: string; readonly conflict?: 'replace' | 'earliest' | 'keep' }
+);
 /**
  * `ctx.schedule`: the one way server code schedules a run. Timers stage during the run and commit atomically on
  * success (dropped on failure or refusal); the run executes under its own automation's `policies`, never the caller's.
  * Due at once when `at` is omitted; `at` takes a branded `Instant` or `{ day: PlainDate, time?, zone? }`. With `key`,
- * an existing queued run under the same key is resolved by `conflict` (default `'replace'`).
+ * the key is local to the target automation. `replace` replaces the whole request, `keep` preserves it, and
+ * `earliest` keeps the request with the earliest effective deadline (first wins ties).
  * @example
  * yield* ctx.schedule('invoice_remind', { invoice: row.id }, {
  * 	at: row.due_at,
@@ -164,8 +165,8 @@ export interface Schedule {
 	): Eff<void>;
 }
 /**
- * `ctx.unschedule`: cancels a queued, unstarted run of `automation` identified by `key`. Already-running attempts are
- * never aborted.
+ * `ctx.unschedule`: stages cancellation of an unstarted schedule. `cancelled` reports a match at the time of the
+ * request. A refusal, failure, intervening claim or replacement leaves the persisted schedule alone.
  * @example
  * yield* ctx.unschedule('invoice_remind', `invoice:${row.id}`);
  */

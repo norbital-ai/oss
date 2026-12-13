@@ -23,10 +23,16 @@ describe('the file-run resolver', () => {
 				...REPORT,
 				...RENDER,
 				'scripts/addon.node': 'x',
+				'scripts/math.ts': 'export const n: number = 42;',
+				'scripts/lib/index.ts': 'export {};',
+				'scripts/lib/summarize.ts': 'export {};',
 				'scripts/data/index.json': '{}'
 			})
 		);
 		const from = '/app/scripts/report.js';
+		expect(resolve('./math', from, 'import')).toEqual({ path: '/app/scripts/math.ts' });
+		expect(resolve('./lib', from, 'import')).toEqual({ path: '/app/scripts/lib/index.ts' });
+		expect(resolve('./lib/summarize', from, 'import')).toEqual({ path: '/app/scripts/lib/summarize.js' });
 		expect(resolve('./lib/summarize', from, 'require')).toEqual({
 			path: '/app/scripts/lib/summarize.js'
 		});

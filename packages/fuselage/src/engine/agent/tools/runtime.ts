@@ -1,13 +1,14 @@
-import { Effect, Option, Predicate, PubSub } from 'effect';
+import { tree_digest } from '@norbital-ai/host-api';
+import { Effect, Option, PubSub } from 'effect';
 import type { AgentQuestionItem } from '../../../protocol/schema.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import type { ToolAnswer } from '../ai.ts';
 import { isObj } from '../json.ts';
-import { hiddenEditToolsForModel } from '../model-policy.ts';
-import { RUN_JS, runFile, runJs } from '../run-js.ts';
+import { MODULE_SOURCES } from '../skills.generated.ts';
+import { runFile, runJs } from '../run-js.ts';
 import { askTool, runJsTool, taskTool, waitTool } from './definitions.ts';
-import { conversationFiles, referenceTree, storeFile } from './files.ts';
-import { err, ok, readsOnly } from './helpers.ts';
+import { conversationFiles, fileId, referenceHandle, referenceTree, storeFile } from './files.ts';
+import { err, ok, readsOnly, scriptHttp } from './helpers.ts';
 import { JOBS } from './jobs.ts';
 import type {
 	AddTool,
@@ -17,6 +18,8 @@ import type {
 	Skill,
 	ToolContext
 } from './types.ts';
+
+const modules = MODULE_SOURCES.map(([path, text]) => [path, new TextEncoder().encode(text)] as const);
 
 export function bindRuntimeTools(
 	x: ToolContext,
@@ -32,10 +35,9 @@ export function bindRuntimeTools(
 		readonly getSdkDts: () => string;
 		readonly declarationOf: (name: string) => string | undefined;
 	}
-): void {
+): boolean {
 	const { agent, staff, skills, entries, mcpEntries, getSelf, getSdkDts, declarationOf } = options;
-	const e = x.engine,
-		a = x.authority;
+	const e = x.engine;
 
 	if (agent) {
 		add(taskTool, function* (i) {
@@ -90,27 +92,36 @@ export function bindRuntimeTools(
 	const store = e.files,
 		guest = e.guest,
 		bundler = e.bundler,
-		http =
-			x.inApp && staff && (a.admin || a.capabilities.tools.includes('http')) ? e.http : undefined;
+		http = scriptHttp(x);
 
-	const hiddenEdit = hiddenEditToolsForModel(x.model);
 	const inner = (call: string) => {
 		let used = 0;
 		return (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
 			const self = getSelf();
 			const entry = entries.get(name) ?? mcpEntries.get(name);
-			if (self === undefined || entry === undefined || hiddenEdit.has(name))
+			if (self === undefined || entry === undefined)
 				return Effect.succeed(err(`A script cannot call '${name}': it calls your other tools by name.`));
 			if (entry.tool.caller === 'direct')
 				return Effect.succeed(err(`A script cannot call '${name}': call it directly as its own tool call.`));
-			if (++used > RUN_JS.toolCalls)
-				return Effect.succeed(err(`A run makes at most ${RUN_JS.toolCalls} tool calls.`));
-			return self(name, input, `${call}:${used}`);
+			return self(name, input, `${call}:${++used}`);
 		};
 	};
 
 	if (guest !== undefined) {
-		add(runJsTool, function* (i, callId) {
+		const privateFiles = bundler !== undefined && staff && x.inApp && store !== undefined;
+		const script = runJsTool({
+			bundler: bundler === undefined ? 'off' : privateFiles ? 'module' : 'tree',
+			http: http === undefined ? 'off' : agent && !x.child ? 'send' : 'read',
+			files: agent && store !== undefined
+		});
+		add(script, function* (i, callId) {
+			if (i.file !== undefined && i.code !== undefined) return err('Omit code to run a file. Omit file to run inline code.');
+			if (i.file !== undefined && bundler === undefined) return err('This workspace runs no files: give code.');
+			const entryId = i.file && fileId(i.file) ? i.file : undefined;
+			if (entryId !== undefined) {
+				if (!privateFiles) return err('Private scripts run only for staff in the app.');
+				if (i.http) return err('Private scripts run without HTTP.');
+			}
 			if (i.http !== undefined && i.http !== false && http === undefined)
 				return err('Your policies do not grant scripts HTTP: run it without http.');
 			if (!agent && i.http === 'send')
@@ -126,7 +137,7 @@ export function bindRuntimeTools(
 					// confirmation card displays the concrete resolved URL, method, headers, and body.
 					httpSendNeedsConfirm = x.inApp && !x.approved('http', {});
 				} else {
-					const held = hold(runJsTool.name, i, 'run a script that sends HTTP');
+					const held = hold(script.name, i, 'run a script that sends HTTP');
 					if (held !== undefined) return held;
 				}
 			}
@@ -134,7 +145,7 @@ export function bindRuntimeTools(
 				!agent || store === undefined
 					? undefined
 					: (file: { name: string; mime: string; bytes: Uint8Array }) =>
-							storeFile(x, store, file);
+							Effect.andThen(x.beforeCall ?? Effect.void, () => storeFile(x, store, file));
 			const granted =
 				http === undefined
 					? undefined
@@ -143,26 +154,32 @@ export function bindRuntimeTools(
 						: i.http === true
 							? readsOnly(http)
 							: undefined;
-			if (i.file === undefined) {
-				if (i.code === undefined) return err('Give code, or a file to run.');
-				const named = yield* conversationFiles(x, i.files ?? []);
-				if (typeof named === 'string') return err(named);
-				const given = i.input ?? null;
-				if (named.length > 0 && given !== null && !Predicate.isObject(given))
-					return err('With files, input is an object: the files join it as input.files.');
+			const program = i.file === undefined ? 'inline' : entryId === undefined ? undefined : { entry: entryId };
+			const named = yield* conversationFiles(x, i.files ?? [], program);
+			if (typeof named === 'string') return err(named);
+			const given = i.input ?? null;
+			const { inputs = [], sources = [] } = Object.groupBy(named, (file) =>
+				entryId !== undefined && file.name.endsWith('.ts') ? 'sources' : 'inputs'
+			);
+			if (inputs.length && given !== null && !isObj(given))
+				return err('With files, input is an object: the files join it as input.files.');
+			const input = inputs.length ? given ?? {} : given;
+			if (i.file === undefined || bundler === undefined) {
+				if (i.code === undefined) return err(bundler ? 'Give code, or a file to run.' : 'Give inline TypeScript in code.');
 				const outcome = yield* runJs({
 					code: i.code,
-					input: named.length === 0 ? given : Predicate.isObject(given) ? given : {},
+					input,
 					guest,
 					http: granted,
 					tool: inner(callId),
-					files: named,
+					files: inputs,
 					invocation: callId,
 					keep,
 					sdkDts: getSdkDts(),
 					declarationOf,
 					direct: (name) => (entries.get(name) ?? mcpEntries.get(name))?.tool.caller === 'direct',
 					linter: x.codeModeLinter,
+					canSaveModule: privateFiles && agent,
 					httpSendNeedsConfirm
 				});
 				if (outcome.kind === 'confirm') {
@@ -170,6 +187,7 @@ export function bindRuntimeTools(
 						confirm: true,
 						inner: { name: outcome.inner.name, input: outcome.inner.input },
 						scope: outcome.inner.scope,
+						...(outcome.inner.revision === undefined ? {} : { revision: outcome.inner.revision }),
 						...(outcome.trace.length === 0 ? {} : { trace: outcome.trace })
 					} as const;
 				}
@@ -178,12 +196,19 @@ export function bindRuntimeTools(
 					...(outcome.trace.length > 0 ? { trace: outcome.trace } : {})
 				};
 			}
-			if (i.code !== undefined) return err('Give code or file, not both.');
-			if (bundler === undefined) return err('This workspace runs no files: give code.');
+			const common = { guest, bundler, inputs, args: i.args ?? [], invocation: callId, keep };
+			if (entryId !== undefined) {
+				const entry = sources[0]?.name;
+				if (!entry) return err('Give a TypeScript file id.');
+				const tree = [...sources.map((f) => [f.name, f.bytes] as const), ...modules];
+				return ok(yield* runFile({
+					...common, entry, tree, digest: tree_digest(tree), module: input, http: undefined
+				}));
+			}
 			const slash = i.file.indexOf('/'),
 				name = i.file.slice(0, Math.max(slash, 0)),
 				entry = i.file.slice(slash + 1);
-			const reference = name.includes('@');
+			const reference = referenceHandle(name);
 			if (reference && granted !== undefined)
 				return err("A repository reference's file runs without fetch: run it without http.");
 			const skill = reference ? undefined : skills.find(([n]) => n === name)?.[1];
@@ -191,8 +216,6 @@ export function bindRuntimeTools(
 				return err(`No skill '${name}' is available: file is '<skill>/<path>'.`);
 			if (skill !== undefined && !skill.files.includes(entry))
 				return err(`The skill ${name} has no file '${entry}'.`);
-			const inputs = yield* conversationFiles(x, i.files ?? []);
-			if (typeof inputs === 'string') return err(inputs);
 			const fileSource =
 				skill === undefined
 					? yield* referenceTree(x, name, entry)
@@ -209,20 +232,7 @@ export function bindRuntimeTools(
 							)
 						};
 			if (typeof fileSource === 'string') return err(fileSource);
-			return ok(
-				yield* runFile({
-					entry,
-					digest: fileSource.digest,
-					tree: fileSource.tree,
-					args: i.args ?? [],
-					inputs: inputs.map((file) => [file.name, file.bytes] as const),
-					guest,
-					bundler,
-					http: granted,
-					invocation: callId,
-					keep
-				})
-			);
+			return ok(yield* runFile({ ...common, ...fileSource, entry, http: granted }));
 		});
 	}
 
@@ -276,7 +286,7 @@ export function bindRuntimeTools(
 						.pipe(
 							Effect.map((rows) =>
 								rows.flatMap((row) => {
-									const view = run_view(a, row);
+									const view = run_view(x.authority, row);
 									return view === null ? [] : [view];
 								})
 							)
@@ -342,4 +352,5 @@ export function bindRuntimeTools(
 			})
 		);
 	});
+	return guest !== undefined && http !== undefined;
 }

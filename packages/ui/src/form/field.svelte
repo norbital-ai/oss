@@ -152,10 +152,8 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		{wide}
 		readonly
 		dirty={false}
-		class={wide ? 'col-span-full' : undefined}
 		data-field={name}
 		data-field-redacted="true"
-		data-field-large={wide || undefined}
 	>
 		<span
 			id={`${id}-${name}`}
@@ -177,9 +175,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		{wide}
 		readonly
 		dirty={false}
-		class={wide ? 'col-span-full' : undefined}
 		data-field={name}
-		data-field-large={wide || undefined}
 	>
 		{#if view}
 			{@render view({ value: form.get(name), kind: field.kind, name, id: `${id}-${name}` })}
@@ -235,9 +231,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		{wide}
 		required={mandatory}
 		dirty={form.field_dirty(name)}
-		class={wide ? 'col-span-full' : undefined}
 		data-field={name}
-		data-field-large={wide || undefined}
 	>
 		{#if editor}
 			{@render editor({

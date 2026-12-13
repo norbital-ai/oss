@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="location_title">与工作区共享位置</string>
+    <string name="location_status">工作区正在接收您的位置。点按返回。</string>
+    <string name="location_consent">%1$s 会收集您的位置并与工作区共享，以便安排外勤服务及估算到达时间。即使应用在后台运行或手机已锁屏，也会继续共享。您可以关闭工作区，或在系统设置中撤销位置权限以停止共享。</string>
+</resources>

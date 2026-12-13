@@ -34,6 +34,10 @@
 	data-state={active ? 'active' : 'inactive'}
 	class={cn(
 		'min-h-0 min-w-0 overflow-x-clip overflow-y-auto data-[state=active]:animate-[norbital-fade-in_var(--motion-fast)_var(--ease-out)] motion-reduce:animate-none',
+		// The strip already separates the panel from the first scrollport. Keep its side and bottom insets.
+		vertical
+			? '@max-2xl:[&>:first-child:is([data-scroll-inset],[data-bound-inset])]:pt-0'
+			: '[&>:first-child:is([data-scroll-inset],[data-bound-inset])]:pt-0',
 		inset.padded && [INSET_X_CLASS, vertical && '@2xl:ps-0'],
 		className
 	)}

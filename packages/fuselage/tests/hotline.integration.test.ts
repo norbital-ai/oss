@@ -124,9 +124,9 @@ function scriptedAi() {
 	const text = (c: Json) =>
 		typeof c === 'string' ? c : String(Predicate.isObject(c) ? (c['text'] ?? '') : '');
 	const usage = { input: 10, output: 5 };
-	const call = (name: string, input: Json) => ({
+	const call = (name: string, input: Json, dynamic = false) => ({
 		content: '',
-		tool_calls: [{ id: `c${++n}`, name: 'run_js', input: { code: `return await tools.${name}(${JSON.stringify(input)});` } }],
+		tool_calls: [{ id: `c${++n}`, name: 'run_js', input: { code: `return await ${dynamic ? '(tools as any)' : 'tools'}.${name}(${JSON.stringify(input)});` } }],
 		finish: 'tool' as const,
 		usage
 	});
@@ -159,11 +159,11 @@ function scriptedAi() {
 					const said = text(last.content);
 					if (/^(?:\[[^\]\n]*\] )?slips$/m.test(said))
 						return call('read', { request: { payslips: {} } });
-					const pay = /^(?:\[[^\]\n]*\] )?pay (\S+)$/m.exec(said);
+					const pay = /^(?:\[[^\]\n]*\] )?(pay|dynamic-pay) (\S+)$/m.exec(said);
 					if (pay !== null)
 						return call('act', {
-							acts: { 'payslips.update': [{ target: present(pay[1]), set: { status: 'paid' } }] }
-						});
+							acts: { 'payslips.update': [{ target: present(pay[2]), set: { status: 'paid' } }] }
+						}, pay[1] === 'dynamic-pay');
 					const find = /^(?:\[[^\]\n]*\] )?find (\S+)$/m.exec(said);
 					if (find !== null) return call('history', { query: present(find[1]), scope: 'mine' });
 					return { content: `echo: ${said}`, tool_calls: [], finish: 'stop', usage };
@@ -291,6 +291,12 @@ describe("an entity hotline ({ var: 'actor.instance' }, dm: 'envoy')", () => {
 
 					// the envoy's policies grant no write, and without the bypass her turn has no write tool at all
 					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `pay ${slip.ada_a}`);
+					expect(yield* lastResult()).toMatchObject({
+						error: expect.stringContaining('script was not executed'),
+						diagnostics: [{ code: 'TS2339', message: expect.stringContaining("Property 'act'") }]
+					});
+					// Also exercise runtime authorization when static typing cannot see the method.
+					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `dynamic-pay ${slip.ada_a}`);
 					expect(yield* lastResult()).toEqual({
 						error: expect.stringMatching(/A script cannot call 'act'/)
 					});

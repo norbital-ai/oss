@@ -276,6 +276,10 @@ type RemoteReadResult<M> = {
  * is frozen on the first attempt, so retrying a create keeps the same operation and idempotency key.
  */
 export type SyncChange<M, D = IntegrationName> = {
+	/** Opaque reference for this replica change. Send it as the provider's client reference when supported. */
+	readonly $key: string;
+	/** A prior HTTP mutation may have landed. Only GET is allowed. Verify the exact committed change before acknowledging. */
+	readonly reconcile?: true;
 	readonly op: 'create' | 'update' | 'delete';
 	readonly row: Row<M>;
 	readonly changed: readonly FieldName<M>[];
@@ -290,7 +294,7 @@ export type SyncChange<M, D = IntegrationName> = {
  * translated inbox reason. Keep `message` readable for logs and for clients without the catalogue.
  */
 export type SyncWriteAck<M = string> =
-	| { readonly id: Id<M & string>; readonly $id?: string; readonly $version?: string }
+	| { readonly id: Id<M & string>; readonly $id?: string; readonly $version?: string; readonly $receipt?: string }
 	| { readonly id: Id<M & string>; readonly failed: Pick<FacilityFailure, 'kind' | 'message'> & { readonly i18n?: LocalizedMessage } }
 	| { readonly id?: Id<M & string>; readonly $id: string; readonly $version?: string }
 	| null;
@@ -328,16 +332,21 @@ export type SyncWriteAck<M = string> =
  * | A webhook is lost | The next `read` runs by cursor on `every` and catches up; webhooks only make it sooner. |
  * | Webhooks arrive twice | Stored by delivery id; a duplicate is acknowledged and dropped. |
  * | Changes arrive out of order | `$version`: an older version never overwrites a newer one. |
- * | A read or a write is cut off mid-batch | A page's rows and cursor commit in one statement; a write's result is stamped when acknowledged. Either side resumes where it stopped. |
+ * | A read or a write is cut off mid-batch | The page cursor commits with its rows. An HTTP retry checks the original batch and request fingerprints before sending. |
  * | Our system is down | Their retries, then our cursor catches up; queued writes wait in the outbox, inside the database. |
- * | Their system is down or slow | `write` retries with backoff (8 attempts over about 6 h), then dead letter with Replay on the integration page; `read` resumes from its cursor. |
+ * | Their system is down or slow | Safe writes retry with backoff up to eight attempts. Check unresolved writes on the integration page. Reads resume from their cursor. |
  * | Their rate limit | The connection's `rate` paces every request; a `429` with `Retry-After` is honoured. |
  * | A burst on our side | The outbox queues it, FIFO per row; edits to a row while its write is in flight coalesce into one write of the latest state. |
- * | A duplicate call after a timeout | `Idempotency-Key` on every write request; `$id` and `$version` dedupe on our side. |
+ * | A timeout after an HTTP write | Set `http.idempotent_writes: true` only if the provider honours `Idempotency-Key` for every mutation throughout the retry window. Otherwise the next attempt is read-only. See reconciliation below. |
  * | Both sides edited the same record | Send `If-Match: $version`: the conflict rolls the local change back to the last acknowledged revision, and the row shows the failure. |
- * | The other side refuses a change | Rolled back the same way (a refused create deletes the row), the row marked failed with their message, the writer notified. |
- * | One change of a batch is refused | `write` answers it `{ id, failed: { kind, message } }` and it alone rolls back or is retried. A `write` that fails takes its whole batch with it. |
+ * | The other side refuses a change | A definite refusal rolls back the local change. A refusal after another request may have succeeded preserves the rows for reconciliation. |
+ * | One change of a batch is refused | `write` answers it `{ id, failed: { kind, message } }` and only that item rolls back or retries with a new HTTP key. |
  * | A webhook subscription silently dies | Health raises "webhooks quiet while reads find changes", beside last read, lag, pending and dead counts. |
+ *
+ * **Reconciliation.** For a provider without retry protection, include the change's `$key` in the write. When
+ * `reconcile` is true, GET the receipt through the same connection. Check its terminal status and the committed
+ * payload. Return `{ id: row.id, $id, $receipt, $version }` using the remote ID and echoed key from one response
+ * object. An ambiguous, missing or unconfirmed outcome stays unresolved. Never resubmit on a lookup miss.
  *
  * A dead letter keeps the locally committed record (a `sqlserver` write retries transient failures while the connection
  * is active). Whoever may update the instance replays it (always the saved payload) or retires it: retiring marks only

@@ -21,7 +21,7 @@ import { is_transient } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { makeParking } from '../parking.ts';
 import { Logs, RunUnits } from '../ports.ts';
-import { Automations, Deadlines, Identity, Live, Manifest, RunEnds, RunHandlers, type AutomationJob, type RunHandler, type StagedSchedule } from '../services.ts';
+import { Automations, Deadlines, Identity, Live, Manifest, RunEnds, RunHandlers, type AutomationJob, type RunHandler } from '../services.ts';
 import { retryDelay } from '../queue.ts';
 import { Chain } from '../write/sql.ts';
 import type { RunAttempt, RunError } from './attempt.ts';
@@ -29,9 +29,11 @@ import type { makeRunsFailed } from './failed.ts';
 import { effectImages, EffectInput } from './input.ts';
 import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
-import { effectOf, enqueue, next_due } from './queue.ts';
+import { effectOf } from './queue.ts';
+import { liveTimerRecords, timerCurrent } from './timers.ts';
+import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
 import { runPiece, type Row } from './rows.ts';
-import { duration, due_at, iso, schedule_due_at, self_schedule_due_at } from './time.ts';
+import { duration, due_at, iso, self_schedule_due_at } from './time.ts';
 import { LIMITS } from '../contracts.ts';
 
 /**
@@ -111,32 +113,6 @@ const SettledWithNext = Schema.Struct({
 	next_queued: Schema.NullOr(Schema.String)
 });
 
-/** Coalesces staged schedules with identical keys so one SQL statement never hits intra-statement unique conflicts. */
-export function coalesceStagedSchedules(schedules: readonly StagedSchedule[]): readonly StagedSchedule[] {
-	const out: StagedSchedule[] = [];
-	const byKey = new Map<string, number>();
-	for (const s of schedules) {
-		if (s.key === undefined) {
-			out.push(s);
-			continue;
-		}
-		const prevIdx = byKey.get(s.key);
-		if (prevIdx === undefined) {
-			byKey.set(s.key, out.length);
-			out.push(s);
-			continue;
-		}
-		const prev = out[prevIdx];
-		if (prev === undefined) continue;
-		if (s.conflict === 'keep') continue;
-		if (s.conflict === 'earliest') {
-			out[prevIdx] = prev.at <= s.at ? prev : { ...s, conflict: 'earliest' };
-		} else {
-			out[prevIdx] = s;
-		}
-	}
-	return out;
-}
 export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	parking: ReturnType<typeof makeParking>,
 	halts: Map<string, Deferred.Deferred<void>>,
@@ -148,6 +124,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	const identity = yield* Identity, automations = yield* Automations, registry = yield* RunHandlers, ends = yield* RunEnds, logs = yield* Logs;
 	/** Per-key rapid-wake timestamps for the spin-loop breaker (`LIMITS.wakeSpin`). */
 	const wakeSpins = new Map<string, number[]>();
+	let pruneSpinsAt = 0;
 	const interrupted = Effect.fn('Runs.interrupted')(function* (rows: readonly Row[], message: string) {
 			const c = new Chain();
 			runPiece(c, 'interrupted', `UPDATE sys_run s SET error = ${c.p({ code: 'interrupted', message })}::jsonb
@@ -237,19 +214,22 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			`UPDATE sys_run s SET state = ${c.p(state)}, output = ${c.p(outcome.kind === 'ok' ? JSON.stringify(outcome.output) : null)}::jsonb, error = ${c.p(error)}::jsonb, finished_at = ${state === 'queued' ? 'NULL' : `${c.p(iso(at))}::timestamptz`}, due_at = coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at), results = s.results || jsonb_build_array(${c.p(result)}::jsonb) WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
 			{ returning: 's.id, s.state, s.due_at' }
 		);
-		let schedMinDue: number | null = null;
-		const needsSettle = job?.cancelled === true;
 		let spinClamped = false;
-		const enqueuedCtes: string[] = [];
-		if (state === 'succeeded' && job !== undefined && job.schedules.length > 0) {
-			for (const s of coalesceStagedSchedules(job.schedules)) {
+		const schedules = state === 'succeeded' ? job?.schedules : undefined;
+		const admitted = 'EXISTS (SELECT 1 FROM done)';
+		if (schedules?.length && head.trigger?.kind === 'system' && head.trigger.cause === 'time')
+			c.assert(timerCurrent(c, { id: head.id, attempt: head.attempts, records: head.trigger.records }), 'fingerprint', null, admitted);
+		const next = schedules?.length
+			? scheduleChanges(c, schedules, at, admitted, (s, due) => {
 				const spinKey = `${s.automation}:${s.key ?? ''}`;
-				// the floor holds a run that reschedules itself under its own key; a fan-out to other keys is due when asked
-				let schedDue =
-					s.self && s.key !== undefined && s.key === head.run_key
-						? self_schedule_due_at(at, s.at, s.grainSeconds)
-						: schedule_due_at(at, s.at, s.grainSeconds);
+				let schedDue = s.self && s.key !== undefined && scheduleKey(s.automation, s.key) === head.run_key
+					? self_schedule_due_at(at, s.at, s.grainSeconds) : due;
 				if (s.self && head.cause === 'schedule' && schedDue - at < LIMITS.wakeSpin.gapMs) {
+					if (at >= pruneSpinsAt) {
+						for (const [key, times] of wakeSpins)
+							if ((times.at(-1) ?? 0) < at - LIMITS.wakeSpin.windowMs) wakeSpins.delete(key);
+						pruneSpinsAt = at + LIMITS.wakeSpin.windowMs;
+					}
 					const recent = (wakeSpins.get(spinKey) ?? []).filter(
 						(ts) => ts >= at - LIMITS.wakeSpin.windowMs
 					);
@@ -262,28 +242,9 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				} else if (s.self) {
 					wakeSpins.delete(spinKey);
 				}
-				enqueuedCtes.push(
-					enqueue(
-						c,
-						[
-							{
-								automation: s.automation,
-								input: s.input,
-								due_at: iso(schedDue),
-								...(s.key === undefined ? {} : { key: s.key }),
-								cause: 'schedule',
-								depth: s.depth,
-								actor: s.actor,
-								starter: s.starter,
-								trigger: s.trigger
-							}
-						],
-						{ when: 'EXISTS (SELECT 1 FROM done)', conflict: s.conflict }
-					)
-				);
-				schedMinDue = schedMinDue === null ? schedDue : Math.min(schedMinDue, schedDue);
-			}
-		}
+				return schedDue;
+			})
+			: undefined;
 		if (spinClamped) {
 			logs.write({
 				at: iso(at),
@@ -299,43 +260,13 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				}
 			});
 		}
-		const excludedSql =
-			enqueuedCtes.length === 0
-				? ''
-				: ` AND id NOT IN (${enqueuedCtes.map((name) => `SELECT id FROM ${name}`).join(' UNION ALL ')})`;
-		type SettleOutcome =
-			| {
-					readonly _tag: 'WithNext';
-					readonly captured: (typeof CapturedResult.Type)['captured'];
-					readonly next_queued: string | null;
-			  }
-			| {
-					readonly _tag: 'Plain';
-					readonly captured: (typeof CapturedResult.Type)['captured'];
-			  };
-		const rawCommit: Effect.Effect<SettleOutcome, FuselageError | DbError> = needsSettle
-			? nativeCommit(
-					db.write,
-					live.publish,
-					c,
-					SettledWithNext,
-					`least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'${excludedSql}), (SELECT min(due_at) FROM fus_timer), (SELECT min(due_at) FROM done WHERE state = 'queued'), ${next_due(c)})::text AS next_queued`
-				).pipe(
-					Effect.map(
-						(value): SettleOutcome => ({
-							_tag: 'WithNext',
-							captured: value.captured,
-							next_queued: value.next_queued
-						})
-					)
-				)
-			: nativeCommit(db.write, live.publish, c, CapturedResult).pipe(
-					Effect.map((value): SettleOutcome => ({ _tag: 'Plain', captured: value.captured }))
-				);
+		const rawCommit: Effect.Effect<typeof CapturedResult.Type & { readonly next_queued: string | null | undefined }, DbError | FuselageError> = next === undefined
+			? nativeCommit(db.write, live.publish, c, CapturedResult).pipe(Effect.map((r) => ({ ...r, next_queued: undefined })))
+			: nativeCommit(scheduleWrite(c, db, job?.scheduleReads, admitted), live.publish, c, SettledWithNext, `${next}::text AS next_queued`);
 		const commit = rawCommit.pipe(
 			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 4, while: is_transient })
 		);
-		const settledEffect: Effect.Effect<SettleOutcome, FuselageError | DbError> =
+		const settledEffect =
 			spec === undefined
 				? commit
 				: audited(
@@ -354,13 +285,17 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 						commit
 					).pipe(Effect.provideService(Audit, audit));
 		const settled = yield* settledEffect.pipe(
+			Effect.catchIf(scheduleConflict, () => Effect.succeed('conflict' as const)),
 			// the row stays running: its lease hands it to a later attempt
 			Effect.catch((cause) => Effect.logError('A run did not settle; its lease will reclaim it.', { run: head.id, cause }).pipe(Effect.as(undefined)))
 		);
+		if (settled === 'conflict') return settled;
 		if (settled === undefined) return null;
 		const committed = settled.captured.map((row) => row.id);
-		if (settled._tag === 'WithNext') yield* deadlines.settle(settled.next_queued);
-		else if (schedMinDue !== null) yield* deadlines.announce(iso(schedMinDue));
+		if (settled.next_queued !== undefined) {
+			if (settled.next_queued === null || schedules?.some((s) => s.kind === 'cancel')) yield* deadlines.settle(settled.next_queued);
+			else yield* deadlines.announce(settled.next_queued);
+		}
 		if (state !== 'queued')
 			yield* PubSub.publish(
 				ends,
@@ -368,9 +303,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			);
 		// a run stopped while it ran, or handed to a later attempt, did not end here
 		if (!retry && outcome.kind !== 'ok' && committed.includes(head.id)) yield* failed.settled(head, outcome);
-		return due !== null && schedMinDue !== null
-			? Math.min(due, schedMinDue)
-			: (due ?? schedMinDue);
+		return settled.next_queued == null ? due : Date.parse(settled.next_queued);
 	});
 	/**
 	 * A long 2-arg `ctx.query(req, onBatch)` yielded a durable continuation slice: requeue immediately with
@@ -397,9 +330,23 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		return answer === undefined ? null : at;
 	});
 	const execute = Effect.fn('Runs.execute')(function* (rows: readonly Row[], ledger: Ledger = QUEUED) {
-			const head = rows[0];
-			if (head === undefined) return [];
+			const first = rows[0];
+			if (first === undefined) return [];
 			yield* (yield* RunUnits).next();
+			let head = first;
+			if (first.trigger?.kind === 'system' && first.trigger.cause === 'time') {
+				const records = yield* liveTimerRecords(db, first.id, first.attempts);
+				if (records.length === 0) {
+					const c = new Chain();
+					runPiece(c, 'skipped', `UPDATE sys_run s SET state='skipped',
+						finished_at=${c.p(iso(yield* Clock.currentTimeMillis))}::timestamptz
+						WHERE state='running' AND ${attemptOf(c, rows)}`);
+					const skipped = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
+					if (skipped.captured.length) yield* PubSub.publish(ends, [first.id]);
+					return [];
+				}
+				head = { ...first, trigger: { ...first.trigger, records } };
+			}
 			const now = yield* Clock.currentTimeMillis,
 				effect = effectOf(m, head.automation),
 				spec = m.automations[head.automation] ?? (effect === undefined ? undefined : EFFECT),
@@ -515,7 +462,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			}
 			if (!ledger.written()) {
 				// An authored cron that only read (and staged no schedules) writes nothing, nor an idempotent handler's slot that wrote nothing.
-				const hasScheduledWork = activeJob !== undefined && (activeJob.schedules.length > 0 || activeJob.cancelled === true);
+				const hasScheduledWork = activeJob !== undefined && activeJob.schedules.length > 0;
 				const idle =
 					outcome.kind === 'ok' &&
 					!hasScheduledWork &&
@@ -523,8 +470,9 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 						(Predicate.isObject(outcome.output) && outcome.output['pages'] === 0));
 				if (idle || !(yield* ledger.record)) return dues;
 			}
-			const due = yield* settle(rows, head, spec, outcome, now, warnings, activeJob);
-			if (due !== null) dues.push(due);
+			let due = yield* settle(rows, head, spec, outcome, now, warnings, activeJob);
+			if (due === 'conflict') due = yield* settle(rows, head, spec, staleSchedule, now, warnings);
+			if (typeof due === 'number') dues.push(due);
 			return dues;
 		}, (effect, rows, _ledger?: Ledger) => effect.pipe(
 			Effect.onInterrupt(() =>

@@ -65,6 +65,12 @@ export const conversationOf = (
 /** Whether a definition carries a conversation. */
 export const conversational = (def: IntegrationSpec): boolean => conversationOf(def) !== undefined;
 
+/** Both direct HTTP requests and calls through a standing link use the same dispatch rules. */
+export const requestKind = (def: IntegrationSpec) => {
+	const driver = driver_of(def);
+	return driver.request ?? driver.call;
+};
+
 type Refused = Extract<Outcome, { kind: 'refused' }>;
 const refuse = (path: InputPath, field: string, message: string): Refused => {
 	const row = path.find((p) => typeof p === 'number');
@@ -460,6 +466,7 @@ const HttpOp = Schema.Struct({
 	body: Schema.optionalKey(Schema.Json),
 	output: Schema.optionalKey(KindSchema)
 });
+type Dispatch = (op?: typeof HttpOp.Type) => Effect.Effect<string, EngineError>;
 const HttpResponse = Schema.Struct({
 	status: Schema.Number,
 	body: Schema.optionalKey(Schema.Json),
@@ -496,16 +503,15 @@ export const instanceRequest = (
 	to: string,
 	op: Json,
 	known?: Effect.Effect<Instance | undefined, EngineError>,
-	/** A sync write's `Idempotency-Key`, set on every http request it makes. */
-	key?: string,
-	fence?: Effect.Effect<void, EngineError>
+	/** A sync write rechecks its claim and assigns the retry key immediately before I/O. */
+	fence?: Dispatch,
+	observe?: (value: Json) => void
 ): Effect.Effect<CrossAnswer, EngineError> =>
 	Effect.gen(function* (): Effect.fn.Return<CrossAnswer, EngineError> {
 		const instance = yield* known ??
 			instancesOf(cfg.manifest, cfg.db, { ids: [to] }).pipe(Effect.map(([first]) => first));
 		if (instance === undefined) return cross_failure('invalid_input', `No integration instance '${to}'.`);
-		const driver = driver_of(instance.definition),
-			kind = driver.request ?? driver.call;
+		const kind = requestKind(instance.definition);
 		if (kind === undefined)
 			return cross_failure(
 				'invalid_input',
@@ -537,20 +543,6 @@ export const instanceRequest = (
 		const wire = yield* decode.pipe(Effect.catch((error) => Effect.succeed(error)));
 		if (wire instanceof FuselageError) return cross_failure(wire.code, wire.message);
 		const { output, ...plain } = 'output' in wire ? wire : { ...wire, output: undefined };
-		const http =
-			key === undefined || !('method' in plain)
-				? plain
-				: {
-						...plain,
-						headers: {
-							...Object.fromEntries(
-								Object.entries(plain.headers ?? {}).filter(
-									([h]) => h.toLowerCase() !== 'idempotency-key'
-								)
-							),
-							'idempotency-key': key
-						}
-					};
 		// every request waits its turn under the definition's `rate`, and after a provider's `Retry-After`
 		const pace = paceOf(cfg.db, to),
 			rate = cfg.links.unpaced === true ? undefined : instance.definition.rate,
@@ -567,7 +559,16 @@ export const instanceRequest = (
 			yield* Effect.sleep(start - current);
 			return false;
 		}).pipe(Effect.repeat({ until: (ready) => ready }));
-		if (fence !== undefined) yield* fence;
+		let http: Json = plain;
+		if (fence !== undefined) {
+			if ('method' in plain) {
+				const headers = Object.fromEntries(Object.entries(plain.headers ?? {}).filter(
+					([h]) => h.toLowerCase() !== 'idempotency-key'
+				));
+				const key = yield* fence({ ...plain, headers });
+				http = { ...plain, headers: { ...headers, 'idempotency-key': key } };
+			} else yield* fence();
+		}
 		const got = yield* cfg.links
 			.request(to, http)
 			.pipe(
@@ -648,6 +649,7 @@ export const instanceRequest = (
 					}
 				};
 		}
+		if (res.status === 200 && 'method' in plain && plain.method === 'GET') observe?.(res.body ?? null);
 		return { ok: true, value: res.body ?? null };
 	});
 type BodyConfig = RequestConfig & {
@@ -661,7 +663,7 @@ type BodyConfig = RequestConfig & {
 };
 /**
  * One sync body (`syncRead`, `syncWrite`, target `'<model>.<sync>'`) or a definition's `test` (`integration`) in the guest,
- * for `instance`: workspace reads, `request` through the instance (`key` its `Idempotency-Key`) and, for a conversation
+ * for `instance`: workspace reads, `request` through the instance (`key` scopes its HTTP requests) and, for a conversation
  * definition, `send` through it (a retried write with the same `key` queues the same message once).
  */
 export const integrationBody = (
@@ -676,7 +678,9 @@ export const integrationBody = (
 		key?: string;
 		configuration: Json;
 		/** Recheck a sync delivery's claim after pacing and before every external operation. */
-		fence?: Effect.Effect<void, EngineError>;
+		fence?: Dispatch;
+		/** A read-only reconciliation sees only successful provider GETs after output validation. */
+		observe?: (value: Json) => void;
 		/** The instance as the caller just read it: its requests check it instead of reading it again. */
 		held?: Instance;
 	}
@@ -707,7 +711,7 @@ export const integrationBody = (
 					{ ...prepared, id, ...(options.key === undefined ? {} : { syncWrite: options.key }) },
 					bindings.now
 				);
-				if (options.fence !== undefined) yield* options.fence;
+				if (options.fence !== undefined) yield* options.fence();
 				yield* nativeCommit(cfg.db.write, cfg.live.publish, c, CapturedResult);
 				yield* cfg.announce(bindings.now);
 				return { ok: true, value: id };
@@ -744,8 +748,8 @@ export const integrationBody = (
 											options.instance,
 											call.operation,
 											known,
-											options.key,
-											options.fence
+											options.fence,
+											options.observe
 										)
 									: call._tag === 'send' && options.kind === 'syncWrite'
 										? send(call.message)

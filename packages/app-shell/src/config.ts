@@ -81,7 +81,8 @@ const Fields = Schema.Struct({
 	capabilities: Schema.Struct({
 		location: Schema.optionalKey(Schema.Struct({ background: Schema.Boolean, purpose: Purpose })),
 		notifications: Schema.optionalKey(Schema.Boolean),
-		camera: Schema.optionalKey(Schema.Struct({ purpose: Purpose }))
+		camera: Schema.optionalKey(Schema.Struct({ purpose: Purpose })),
+		microphone: Schema.optionalKey(Schema.Struct({ purpose: Purpose }))
 	}),
 	ios: Schema.Struct({
 		team_id: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{10}$/)),

@@ -37,6 +37,8 @@ export default bind_system_model('sys_conversation')({
 		outputs: { kind: 'json', default: [] },
 		status: { kind: 'enum', values: ['idle', 'running', 'stopped'], default: 'idle' },
 		lease_until: { kind: 'instant', optional: true },
+		/** Only this turn can renew or release a running conversation. */
+		lease_turn: { kind: 'text', optional: true },
 		/** Archived by its owner: off the conversation list until unarchived; nothing else about it changes. */
 		archived_at: { kind: 'instant', optional: true },
 		model: { kind: 'text', default: 'default' },

@@ -1,4 +1,4 @@
-import { Clock, Deferred, Effect, Option, Predicate, Schema } from 'effect';
+import { Clock, Deferred, Effect, Option, Predicate, Result, Schema } from 'effect';
 import {
 	CONVERT_MIME,
 	type Downloaded,
@@ -7,11 +7,12 @@ import {
 	Port,
 	REFERENCE,
 	ReferenceIndex,
-	uuidv7
+	SKILL_BYTES
 } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
+import { actor_ref } from '../../access/actor.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../../db/captured.ts';
 import { readableFile } from '../../decision.ts';
 import { imageCrop, image_jpeg } from '../../files/image.ts';
@@ -20,6 +21,7 @@ import { row as systemRow } from '../../system/rows.ts';
 import { Chain } from '../../write/sql.ts';
 import { MODEL_FILES } from '../ai.ts';
 import { isObj } from '../json.ts';
+import { viaConnection } from './connection.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import {
 	cached,
@@ -38,6 +40,7 @@ import {
 	stash,
 	StoredFile,
 	summary,
+	TEXT_MIME,
 	TEXT_SNIFF_BYTES,
 	textIngest,
 	transcriptOf,
@@ -55,6 +58,7 @@ import {
 import { attach, ATTACHED, err, linePage, ok } from './helpers.ts';
 import { jobFailed, JOBS } from './jobs.ts';
 import {
+	CallOrigin,
 	READ_LINES,
 	TILED_PAGES,
 	TILES,
@@ -146,7 +150,7 @@ export const sourceFile = (x: ToolContext, id: string) =>
 export const canRead = Effect.fn('AgentTool.canRead')(function* (x: ToolContext, id: string) {
 	const [r] = yield* x.engine.db.read([
 		{
-			text: `SELECT f.field, f.created_by, EXISTS (
+			text: `SELECT f.field, f.created_by, f.mime, EXISTS (
 					SELECT 1 FROM sys_conversation c, LATERAL jsonb_array_elements(c.outputs) o
 					WHERE c.id = $2 AND (o->>'id' = f.id OR o->'files' @> jsonb_build_array(jsonb_build_object('id', f.id)))
 				) AS own, EXISTS (
@@ -159,6 +163,7 @@ export const canRead = Effect.fn('AgentTool.canRead')(function* (x: ToolContext,
 	const row = r?.rows[0],
 		field = row?.['field'],
 		member = x.authority.actor.kind === 'member' ? x.authority.actor.id : undefined;
+	if (row?.['mime'] === REFERENCE.mime) return false;
 	if (row?.['own'] === true || row?.['here'] === true) return true;
 	if (
 		field === 'sys_conversation.inputs' &&
@@ -186,8 +191,8 @@ export const inputOfFile = Effect.fn('AgentTool.inputOfFile')(function* (
 	if (files === undefined || member === null)
 		return { error: 'This host stores no files; give input.' };
 	const [f] = yield* e.db.rows(ReferenceFile, {
-		text: 'SELECT key, size FROM sys_file WHERE id = $1 AND created_by = $2',
-		params: [fileId, member]
+		text: 'SELECT key, size FROM sys_file WHERE id = $1 AND created_by = $2 AND mime <> $3',
+		params: [fileId, member, REFERENCE.mime]
 	});
 	if (f === undefined)
 		return {
@@ -204,27 +209,61 @@ export const inputOfFile = Effect.fn('AgentTool.inputOfFile')(function* (
 	);
 });
 
+type Output = Omit<Downloaded, 'key'>;
+
+const outputRef = (x: ToolContext, turn: string, file: Output) => {
+	const h = sha256_hex(JSON.stringify([
+		'sys_conversation.outputs', x.conv.id, turn, actor_ref(x.authority.actor),
+		file.name, file.mime, file.bytes, file.sha256
+	]));
+	const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+	return { id, name: file.name, mime: file.mime, size: file.bytes };
+};
+
+const registered = Effect.fnUntraced(function* (x: ToolContext, id: string, file: Output) {
+	const row = yield* x.engine.db.one(Schema.Struct({ saved: Schema.Boolean }), {
+		text: `SELECT EXISTS (SELECT 1 FROM sys_file f WHERE f.id = $1 AND f.field = 'sys_conversation.outputs'
+			AND f.created_by IS NOT DISTINCT FROM $2 AND f.name = $3 AND f.mime = $4 AND f.size = $5 AND f.sha256 = $6
+			AND c.outputs @> jsonb_build_array(jsonb_build_object('id', f.id))) AS saved
+			FROM sys_conversation c WHERE c.id = $7`,
+		params: [id, x.authority.actor.kind === 'member' ? x.authority.actor.id : null,
+			file.name, file.mime, file.bytes, file.sha256, x.conv.id]
+	});
+	if (Option.isNone(row)) return yield* FuselageError.make('invalid_input', 'admission', 'This conversation is gone.');
+	return row.value.saved;
+});
+
 export const recordFile = Effect.fn('Agents.recordFile')(function* (x: ToolContext, file: Downloaded) {
+	const origin = yield* CallOrigin;
 	const member = x.authority.actor.kind === 'member' ? x.authority.actor.id : null;
-	const id = uuidv7(Date.parse(x.bindings.now));
-	const ref = { id, name: file.name, mime: file.mime, size: file.bytes };
+	const ref = outputRef(x, origin?.turn ?? x.turn, file);
+	const listed = origin === undefined ? ref : { ...ref, message: origin.message };
 	const chain = new Chain();
 	capturePiece(
 		chain,
 		'filed',
 		'sys_file',
 		`INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by)
-		VALUES (${chain.p(id)}, ${chain.p(file.name)}, ${chain.p(file.mime)}, ${chain.p(file.bytes)}, ${chain.p(file.key)}, ${chain.p(file.sha256)},
-			'sys_conversation.outputs', ${chain.p(x.bindings.now)}::timestamptz, ${chain.p(member)})`
+		SELECT ${chain.p(ref.id)}, ${chain.p(file.name)}, ${chain.p(file.mime)}, ${chain.p(file.bytes)}, ${chain.p(file.key)}, ${chain.p(file.sha256)},
+			'sys_conversation.outputs', ${chain.p(x.bindings.now)}::timestamptz, ${chain.p(member)}
+		FROM sys_conversation WHERE id = ${chain.p(x.conv.id)} FOR KEY SHARE
+		ON CONFLICT (id) DO NOTHING`
 	);
 	capturePiece(
 		chain,
 		'listed',
 		'sys_conversation',
-		`UPDATE sys_conversation SET outputs = outputs || ${chain.p(JSON.stringify([ref]))}::jsonb WHERE id = ${chain.p(x.conv.id)}`
+		`UPDATE sys_conversation SET outputs = outputs || ${chain.p([listed])}::jsonb WHERE id = ${chain.p(x.conv.id)}
+			AND EXISTS (SELECT 1 FROM filed)`
 	);
-	yield* nativeCommit(x.engine.db.write, x.engine.live.publish, chain, CapturedResult);
-	return ref;
+	const commit = yield* Effect.result(nativeCommit(x.engine.db.write, x.engine.live.publish, chain, CapturedResult));
+	if (Result.isFailure(commit)) {
+		if (commit.failure._tag !== 'DbError' || !commit.failure.outcome_unknown) return yield* commit.failure;
+	} else if (commit.success.captured.length > 0) return ref;
+	// A competing registration and an uncertain commit need the same durable proof.
+	if (yield* registered(x, ref.id, file)) return ref;
+	return yield* Result.isFailure(commit) ? commit.failure
+		: FuselageError.make('corrupt', 'commit', 'export conflicts with an existing file');
 });
 
 export const storeFile = Effect.fn('Agents.storeFile')(function* (
@@ -232,18 +271,30 @@ export const storeFile = Effect.fn('Agents.storeFile')(function* (
 	files: NonNullable<Engine['files']>,
 	f: { name: string; mime: string; bytes: Uint8Array }
 ) {
-	const blob = yield* files.put(f.bytes, { name: f.name, mime: f.mime });
-	return yield* recordFile(x, { ...blob, name: f.name, mime: f.mime });
+	const origin = yield* CallOrigin;
+	const file = { ...f, bytes: f.bytes.byteLength, sha256: sha256_hex(f.bytes) };
+	const ref = outputRef(x, origin?.turn ?? x.turn, file);
+	// Share the in-process upload. Across workers, the committed listing is the source of truth.
+	const leader = flight(x.engine.live, ref.id);
+	return yield* Effect.gen(function* () {
+		if (leader.wait !== undefined) yield* Deferred.await(leader.wait);
+		if (yield* registered(x, ref.id, file)) return ref;
+		const blob = yield* files.put(f.bytes, { name: f.name, mime: f.mime });
+		return yield* recordFile(x, { ...blob, name: f.name, mime: f.mime });
+	}).pipe(Effect.ensuring(leader.done));
 });
 
 export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 	x: ToolContext,
-	refs: readonly { readonly id: string }[]
+	refs: readonly { readonly id: string }[],
+	program?: 'inline' | { readonly entry: string }
 ) {
-	if (refs.length === 0) return [];
+	const entry = program === 'inline' ? undefined : program?.entry;
+	if (refs.length === 0 && entry === undefined) return [];
 	const member = x.authority.actor.kind === 'member' ? x.authority.actor.id : null,
 		files = x.engine.files,
 		ids = refs.map((ref) => ref.id);
+	if (entry !== undefined) ids.unshift(entry);
 	if (member === null || files === undefined) return 'This run can be handed no files.';
 	const rows = yield* x.engine.db.rows(InputFile, {
 		text: `SELECT id, name, mime, key, size FROM sys_file f WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))
@@ -251,47 +302,79 @@ export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 				SELECT 1 FROM sys_conversation c, LATERAL jsonb_array_elements(c.outputs) o
 				WHERE c.id = $3 AND (o->>'id' = f.id OR o->'files' @> jsonb_build_array(jsonb_build_object('id', f.id)))
 			))`,
-		params: [JSON.stringify(ids), member, x.conv.id]
+		// Running source is private to its owner, including every supplied dependency.
+		params: [JSON.stringify(ids), member, entry === undefined ? x.conv.id : null]
 	});
 	const byId = new Map(rows.map((file) => [file.id, file]));
-	const named: {
-		readonly id: string;
-		readonly name: string;
-		readonly type: string;
-		readonly bytes: Uint8Array;
-	}[] = [];
-	let bytes = 0;
-	for (const [n, id] of ids.entries()) {
+	const named: (readonly [string, typeof rows[number]])[] = [];
+	const paths = new Set<string>();
+	let bytes = 0, sourceBytes = 0;
+	for (const id of ids) {
 		const file = byId.get(id);
 		if (file === undefined) return `File ${id} is not one of your files in this conversation.`;
+		if (file.mime === REFERENCE.mime) return 'Read repository files with read_file and a path.';
 		const name = file.name.replaceAll('/', '_');
-		if (named.some((taken) => taken.name === name)) return `Two files are named ${name}.`;
+		if (entry !== undefined) {
+			if (id === entry && !name.endsWith('.ts')) return 'Use the id of your TypeScript (.ts) file.';
+			if (name.endsWith('.ts')) {
+				sourceBytes += file.size;
+				if (sourceBytes > SKILL_BYTES) return 'The TypeScript files exceed the skill size limit.';
+			}
+		}
+		// Only imports and path-based consumers need unique names. Data travels by position and id.
+		if (program === undefined || (entry !== undefined && name.endsWith('.ts'))) {
+			if (paths.has(name)) return `Two files are named ${name}.`;
+			paths.add(name);
+		}
 		bytes += file.size;
 		if (bytes > RUN_JS.inBytes) return `The files are over ${RUN_JS.inBytes / 1024 / 1024} MiB.`;
-		named.push({
-			id: refs[n]?.id ?? id,
-			name,
-			type: file.mime,
-			bytes: yield* files.get(file.key, file.size)
-		});
+		named.push([name, file]);
 	}
-	return named;
+	return yield* Effect.forEach(named, ([name, file]) =>
+		Effect.map(files.get(file.key, file.size), (bytes) => ({ id: file.id, name, type: file.mime, bytes }))
+	);
 });
+
+export const fileId = Schema.is(Schema.String.check(Schema.isUUID()));
+export const referenceHandle = (name: string) => name.includes('@') || fileId(name);
 
 const referenceIndex = Effect.fn('Agents.referenceIndex')(function* (x: ToolContext, name: string) {
 	const member = x.authority.actor.kind === 'member' ? x.authority.actor.id : null,
 		files = x.engine.files;
 	if (member === null || files === undefined) return 'This run reads no repository references.';
-	const [row] = yield* x.engine.db.rows(ReferenceFile, {
-		text: `SELECT key, size FROM sys_file WHERE name = $1 AND mime = $2 AND field = 'sys_conversation.outputs' AND created_by = $3 ORDER BY created_at DESC LIMIT 1`,
+	// A file id pins one snapshot. Repeated imports of the same index are equivalent.
+	const [row, other] = yield* x.engine.db.rows(ReferenceFile, {
+		text: `SELECT DISTINCT ON (sha256) key, size FROM sys_file
+			WHERE ${fileId(name) ? 'id' : 'name'} = $1 AND mime = $2 AND field = 'sys_conversation.outputs' AND created_by = $3
+			ORDER BY sha256, created_at DESC LIMIT 2`,
 		params: [name, REFERENCE.mime, member]
 	});
 	if (row === undefined)
 		return `No repository reference '${name}' is yours: bring it in with reference first.`;
+	if (other !== undefined)
+		return `Several references match '${name}'. Use the reference file id in place of its name.`;
 	const index = decodeReferenceJson(
 		new TextDecoder().decode(yield* files.get(row.key, row.size))
 	);
-	return Option.isNone(index) ? `The reference ${name} cannot be read.` : index.value;
+	if (Option.isNone(index)) return 'This reference has no valid source information. Fetch it again.';
+	const { access, commit } = index.value;
+	if (access !== 'public') {
+		const denied = 'Cannot verify access to this reference. Check the original connection.';
+		if (commit === null || !x.inApp || x.authority.actor.kind !== 'member' || x.authority.actor.external)
+			return denied;
+		const check = yield* viaConnection(x, access.integration, {
+			instance: access.instance,
+			epoch: access.epoch,
+			method: 'GET',
+			path: access.path,
+			accept: access.accept,
+			max_bytes: 256
+		}).pipe(Effect.option);
+		if (Option.isNone(check) || check.value?.status !== 200) return denied;
+		if (new TextDecoder().decode(check.value.body).trim() !== commit)
+			return 'The source revision changed. Fetch the reference again before using it.';
+	}
+	return index.value;
 });
 
 const readReference = Effect.fn('Agents.readReference')(function* (
@@ -672,12 +755,8 @@ export function bindFileTools(
 		path?: string
 	) {
 		const port = x.ingest;
-		const cacheKey =
-			password === undefined && path === undefined
-				? file.sha256
-				: sha256_hex(
-						[file.sha256, password ?? '', ...(path === undefined ? [] : [path])].join('\0')
-					);
+		// The same bytes may be read as source lines or converted to a typed document.
+		const cacheKey = sha256_hex(JSON.stringify([file.sha256, how, file.mime, password, path]));
 		const name = path === undefined ? file.name : `${file.name}/${path}`;
 		const chain = new Chain();
 		const entry = JSON.stringify({
@@ -885,7 +964,9 @@ export function bindFileTools(
 		readonly password?: string | undefined;
 		readonly path?: string | undefined;
 	}) {
-		if (i.id.includes('@')) return yield* readReference(x, i.id, i);
+		const slash = i.id.indexOf('/');
+		if (i.id.includes('@') || (slash >= 0 && fileId(i.id.slice(0, slash))))
+			return yield* readReference(x, i.id, i);
 		const given = i.id,
 			all = yield* ingests(),
 			path = i.path?.replace(/^\/+|\/+$/g, '') || undefined;
@@ -912,7 +993,7 @@ export function bindFileTools(
 		if (found !== undefined && (found.ingest.status !== 'failed' || found.ingest.output === id))
 			return yield* readIngest(found, i);
 		const [indexed] = yield* sourceFile(x, id);
-		if (indexed?.mime === REFERENCE.mime) return yield* readReference(x, indexed.name, i);
+		if (indexed?.mime === REFERENCE.mime) return yield* readReference(x, indexed.id, i);
 		const attachments = x.attachments;
 		if (attachments === undefined) return err('This host reads no files.');
 		const [attached] = yield* x.engine.db.read([
@@ -951,7 +1032,7 @@ export function bindFileTools(
 			return err(`${file.name} is not an archive: path names a file inside a zip, tar or tar.gz.`);
 		const typed = route(file.mime, file.name);
 		const how =
-			typed === 'unsupported' &&
+			(typed === 'unsupported' || (typed === 'convert' && x.ingest === undefined && TEXT_MIME.test(file.mime))) &&
 			!/^(audio|video|image)\//.test(file.mime) &&
 			file.size <= TEXT_SNIFF_BYTES &&
 			e.files !== undefined &&
@@ -994,7 +1075,7 @@ export function bindFileTools(
 		}
 		const detail =
 			path !== undefined ||
-			typed === 'unsupported' ||
+			how !== typed ||
 			i.offset !== undefined ||
 			i.limit !== undefined ||
 			i.text !== undefined ||

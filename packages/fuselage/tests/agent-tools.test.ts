@@ -2,7 +2,7 @@
 import { memberCap, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { SYSTEM } from '../src/system/index.ts';
 import { createHash } from 'node:crypto';
-import { encode as encodePng } from 'fast-png';
+import { decode as decodePng, encode as encodePng } from 'fast-png';
 import { getEventListeners } from 'node:events';
 import { describe, expect, it } from '@effect/vitest';
 import { afterAll } from 'vitest';
@@ -42,7 +42,8 @@ import {
 import type { Authority } from '../src/engine/contracts.ts';
 import { FuselageError } from '../src/protocol/errors.ts';
 import { sessionScoped } from '../src/protocol/schema.ts';
-import { RESULT_BYTES } from '../src/engine/agent/context.ts';
+import { conversationFiles, storeFile } from '../src/engine/agent/tools/files.ts';
+import { RESULT_BYTES, system } from '../src/engine/agent/context.ts';
 import { HIT_CHARS } from '../src/engine/agent/tools/types.ts';
 import type { AgentEngine } from '../src/engine/agent/index.ts';
 import {
@@ -66,11 +67,12 @@ import { Secrets } from '../src/engine/secrets.ts';
 import { layered, type EngineManifest } from '../src/engine/manifest.ts';
 import { Browser, Bundler, Files, GuestIsolates, Http, Images, Logs } from '../src/engine/ports.ts';
 import { browserTools } from '../src/engine/agent/browser.ts';
-import { files_of, skill_of } from './support/run-file-trees.ts';
+import { CONTACT, files_of, skill_of, TRIM } from './support/run-file-trees.ts';
 import { workspaceTypes } from '../src/engine/agent/code-mode-lint.ts';
 import { callablesFor, fileSyncs, workspaceScope } from '../src/engine/agent/tools/helpers.ts';
 import type { Declarations } from '../src/engine/agent/tools/read.ts';
 import { tree_digest } from '@norbital-ai/host-api';
+import { bundler } from '@norbital-ai/host-api/node';
 import { Approvals, Automations, Callables, Live, Reads } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
@@ -169,7 +171,12 @@ type EngineOverrides = Omit<Partial<AgentEngine>, 'db' | 'calls' | 'approvals' |
 const fileScope = Effect.runSync(Scope.make());
 afterAll(() => Effect.runPromise(Scope.close(fileScope, Exit.void)));
 const workspace = Effect.runSync(
-	Effect.cached(Layer.build(TestWorkspace.layer({ manifest })).pipe(Scope.provide(fileScope)))
+	Effect.cached(Layer.build(TestWorkspace.layer({ manifest })).pipe(
+		Scope.provide(fileScope),
+		Effect.tap((native) => Context.get(native, TenantDb).write({
+			text: "INSERT INTO sys_conversation (id, owner) VALUES ('c1', 'ann')", params: []
+		}))
+	))
 );
 /** Each context's kit host runtime log: its rows (oldest first). */
 const kitLogs = new WeakMap<ToolContext, LogRow[]>();
@@ -540,6 +547,37 @@ it.effect('a host without source or delegation never advertises those tools', ()
 	const offered = (yield* catalogue(plain)).direct.map(tool => tool.name);
 	for (const name of ['workspace_read', 'workspace_grep', 'workspace_glob', 'workspace_list_dir', 'task']) expect(offered).not.toContain(name);
 }));
+
+it.effect('omits the script API and instructions when the host has no guest runtime', () =>
+	Effect.gen(function* () {
+		const x = yield* ctx();
+		const c = yield* catalogue({ ...x, engine: { ...x.engine, guest: undefined } });
+		expect(c.direct.map(t => t.name)).not.toContain('run_js');
+		expect(c.available.some(t => t.caller === 'script')).toBe(false);
+		expect(system({ api: c.api, authors: false })).not.toContain('# Code Mode');
+	})
+);
+
+it.effect('advertises only executable bindings and explains inline file results where they are used', () =>
+	Effect.gen(function* () {
+		for (const audience of ['staff', 'member', 'channel', 'system'] as const)
+			for (const mode of ['agent', 'plan'] as const)
+				for (const child of [false, true]) {
+					const c = yield* catalogue(yield* ctx({ audience, child, mode }));
+					const direct = c.direct.map(t => t.name).sort();
+					expect(direct).toEqual(c.available.filter(t => t.caller === 'direct').map(t => t.name).sort());
+					for (const tool of c.available.filter(t => t.caller === 'script'))
+						expect(c.api).toContain('readonly ' + tool.name + ':');
+					const script = c.direct.find(t => t.name === 'run_js');
+					expect(script?.input).not.toHaveProperty('properties.file');
+					expect(script?.input).not.toHaveProperty('properties.args');
+					expect(script?.input).not.toHaveProperty('properties.http');
+					expect(script?.description).toContain('input.files[0].bytes');
+					if (mode === 'agent') expect(script?.description).toContain('return { files:');
+					else expect(script?.description).not.toContain('return { files:');
+				}
+	})
+);
 
 describe('job steering lines', () => {
 	it.effect('a finished job leaves one line for the next step; wait collects it instead', () =>
@@ -1945,6 +1983,12 @@ describe('describe_workspace', () => {
 	const matcher = Effect.runSync(
 		compile_authority(lab, { actor: member().actor, admin: false, policies: ['matcher'] }, 'm')
 	);
+	it('reports the declared owner even when two integrations use the same driver', () => {
+		const catalog = describeWorkspace(lab, matcher, messages, declared(lab, matcher), ['email', 'personal_email', 'github']);
+		expect(catalog).toMatch(/^email .* · owner workspace$/m);
+		expect(catalog).toMatch(/^personal_email .* · owner me$/m);
+		expect(catalog).toMatch(/^github .*Contents read.*No issues or pull requests\..* · owner workspace$/m);
+	});
 	it.effect('maps what the caller reaches, and nothing it cannot', () =>
 		Effect.gen(function* () {
 			const map = describeWorkspace(lab, matcher, messages, declared(lab, matcher));
@@ -2194,6 +2238,7 @@ it.effect(
 			// the Assistant's and retention's current values, and the models a setting may name
 			expect(system).toContain('assistant: {"system1":null,"system2":null,"models":[],"system":{"automations":true}}');
 			expect(system).toContain("System 1 models: fast-a\nSystem 2 and members' models: model-a");
+			expect(system).toContain('Retention cleanup (workspace time)');
 			expect(system).toContain('retention: {"every_days":1,"hour":3,"notifications_days":30,"runs_days":90}');
 			yield* x.engine.db.write({ text: 'DELETE FROM sys_envoy WHERE id = $1', params: [envoy] });
 			yield* x.engine.db.write({ text: 'DELETE FROM sys_integration WHERE id = $1', params: [instance] });
@@ -2275,6 +2320,24 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 			]),
 			([r]) => r?.rows[0]?.['outputs']
 		);
+	it.effect('reads convertible UTF-8 text without a converter and never substitutes it for parsed data', () =>
+		Effect.gen(function* () {
+			const sample = randomUUID();
+			const file = { name: 'items.csv', mime: 'text/csv', bytes: new TextEncoder().encode(`order,qty\n${sample},75\n`) };
+			const raw = yield* holding(randomUUID(), file);
+			expect(yield* result(raw.x, 'read_file', { id: raw.id, text: sample })).toMatchObject({
+				result: { total: 1, hits: [{ from: 2, text: `${sample},75` }] }
+			});
+			const converted = yield* holding(randomUUID(), file, { ingest: () => Effect.succeed(tender) });
+			expect(yield* result(converted.x, 'read_file', { id: converted.id, offset: 1 })).toMatchObject({
+				result: expect.stringContaining('Tender for site works')
+			});
+			const invalid = yield* holding(randomUUID(), { ...file, bytes: new Uint8Array([0, 255]) });
+			expect(yield* result(invalid.x, 'read_file', { id: invalid.id })).toMatchObject({
+				result: { error: expect.stringContaining('cannot parse') }
+			});
+		})
+	);
 	it.effect('repeated attachments keep their exact file identity for reads and scripts', () =>
 		Effect.gen(function* () {
 			const text = `observation ${randomUUID()}`;
@@ -3640,6 +3703,323 @@ describe('run_js', () => {
 		};
 		return { asked, http };
 	};
+	it.live('checks the whole batch before dispatch and bounds concurrent requests', () =>
+		Effect.gen(function* () {
+			const { asked, http } = origin();
+			let active = 0, peak = 0;
+			const x = yield* ctx({}, { http: {
+				fetch: (request, options) => Effect.gen(function* () {
+					peak = Math.max(peak, ++active);
+					yield* Effect.yieldNow;
+					active--;
+					return yield* http.fetch(request, options);
+				})
+			} });
+			const batch = (n: number) => run(x, {
+				http: true,
+				code: `return (await Promise.all(Array.from({ length: ${n} }, (_, i) => http({ url: 'https://api.test/' + i })))).length`
+			});
+			expect(yield* batch(17)).toMatchObject({ result: { limit: 'calls', error: expect.stringContaining('16') } });
+			expect(asked).toHaveLength(0);
+			expect(yield* batch(16)).toMatchObject({ result: '16' });
+			expect(asked).toHaveLength(16);
+			expect(peak).toBeLessThanOrEqual(4);
+			expect(peak).toBeGreaterThan(0);
+		})
+	);
+	it.live('counts HTTP against the same total as tool calls and stops before the extra request', () =>
+		Effect.gen(function* () {
+			const { asked, http } = origin();
+			const x = yield* ctx({}, { http });
+			expect(yield* run(x, { http: true,
+				code: "for(let i=0;i<201;i++) await http({url:'https://api.test/'+i}); return 'unbounded';"
+			})).toMatchObject({ result: { limit: 'calls', error: expect.stringContaining('200') } });
+			expect(asked).toHaveLength(200);
+		})
+	);
+	it.live('reports the host resource limit without allocating an oversized workload', () =>
+		Effect.gen(function* () {
+			for (const code of ['cpu_budget', 'memory'] as const) {
+				const x = yield* ctx({}, { guest: { open: () => Effect.fail(FuselageError.make(code, 'guest', 'limit')) } });
+				expect(yield* run(x, { code: 'return 1;' })).toMatchObject({
+					result: { limit: code, error: expect.stringContaining('Reduce') }
+				});
+			}
+		})
+	);
+	it.live('rejects malformed binary output before keeping any files', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx();
+			const files = [
+				{ name: 'incomplete.txt', text: 'must not persist' },
+				{ name: 'bad.png', base64: '%%%not-base64%%%' }
+			];
+			expect(yield* run(x, { code: 'return ' + JSON.stringify({ files }) })).toMatchObject({
+				result: { error: expect.stringContaining('base64') }
+			});
+			expect(yield* x.engine.db.rows(Schema.Struct({ name: Schema.String }), {
+				text: "SELECT name FROM sys_file WHERE name IN ('incomplete.txt', 'bad.png')", params: []
+			})).toEqual([]);
+		})
+	);
+	const programs = Effect.fnUntraced(function* () {
+		const host = yield* bundler();
+		const service = Context.get(yield* Layer.build(Bundler.fromAbi(host.port('test'))), Bundler);
+		const { http, asked } = origin();
+		const base = yield* ctx();
+		const conversation = () => ctx({ conv: { ...base.conv, id: randomUUID() } }, { bundler: service, http });
+		const x = yield* conversation(), next = yield* conversation();
+		yield* x.engine.db.write({
+			text: "INSERT INTO sys_conversation (id, owner) VALUES ($1, 'ann'), ($2, 'ann')",
+			params: [x.conv.id, next.conv.id]
+		});
+		const saved = Schema.decodeUnknownSync(Schema.Struct({
+			result: Schema.fromJsonString(Schema.Struct({
+				files: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))
+			}))
+		}));
+		const save = Effect.fnUntraced(function* (name: string, text: string, key = 'text') {
+			const code = 'return { files: ' + JSON.stringify([{ name, [key]: text }]) + ' };';
+			return first(saved(yield* run(x, { code })).result.files).id;
+		});
+		return { x, next, save, saved, host, asked };
+	});
+	it.live('makes file and code exclusive and tells the caller which field to omit', () =>
+		Effect.gen(function* () {
+			const { x, save } = yield* programs();
+			const tool = yield* requiredTool(x, 'run_js');
+			expect(tool.description).toContain('Choose code or file.');
+			expect((yield* requiredTool(yield* ctx(), 'run_js')).description).not.toContain('Choose code or file.');
+			const file = yield* save('answer.ts', 'export default () => 42;');
+			for (const code of ['', 'return 0;'])
+				expect(yield* run(x, { code, file })).toMatchObject({
+					result: { error: expect.stringMatching(/omit code.*omit file/i) }
+				});
+			expect(yield* run(x, { file })).toEqual({ result: '42' });
+			expect(yield* run(x, { code: 'return 0;' })).toEqual({ result: '0' });
+		})
+	);
+	it.live('directs inline imports to private TypeScript only where the caller can save and run it', () =>
+		Effect.gen(function* () {
+			const { x } = yield* programs();
+			expect((yield* requiredTool(x, 'run_js')).description).toContain('export default input => value');
+			expect((yield* requiredTool(yield* ctx(), 'run_js')).description).not.toContain('export default');
+			const codeModeLinter = createTsCodeModeLinter();
+			for (const code of ["import { zlibSync } from 'fflate';", "return await import('fflate');"]) {
+				const answer = yield* run({ ...x, codeModeLinter }, { code });
+				expect(answer).toMatchObject({ result: { error: expect.stringContaining('export default') } });
+				expect(JSON.stringify(yield* run(yield* ctx({ codeModeLinter }), { code }))).not.toContain('export default');
+			}
+		})
+	);
+	it.live('preserves ordered same-name data by id while imports still require unique paths', () =>
+		Effect.gen(function* () {
+			const { next, save } = yield* programs();
+			const file = yield* save('compare.ts', 'export default input => input.files.map(f => [f.name, f.bytes[0]]);');
+			const files = [{ id: yield* save('same.txt', 'a') }, { id: yield* save('same.txt', 'b') }];
+			for (const program of [{ file }, { code: 'return input.files.map(f => [f.name, f.bytes[0]])' }])
+				expect(yield* run(next, { ...program, files })).toEqual({ result: '[["same.txt",97],["same.txt",98]]' });
+			const other = yield* save('compare.ts', 'export default () => 42;');
+			expect(yield* run(next, { file, files: [{ id: other }] })).toMatchObject({
+				result: { error: expect.stringContaining('Two files') }
+			});
+		})
+	);
+	it.live('never registers an export without its conversation', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx();
+			const missing = { ...x, conv: { ...x.conv, id: randomUUID() } };
+			const name = randomUUID() + '.txt';
+			const saved = yield* Effect.exit(storeFile(missing, required(x.engine.files), {
+				name, mime: 'text/plain', bytes: new TextEncoder().encode('example')
+			}));
+			expect(Exit.isFailure(saved)).toBe(true);
+			expect(yield* x.engine.db.value(Schema.Number, {
+				text: 'SELECT count(*)::int FROM sys_file WHERE name = $1', params: [name]
+			})).toBe(0);
+		})
+	);
+	it.live('reconciles an uncertain export commit only against the exact listed file', () =>
+		Effect.gen(function* () {
+			const { x, saved } = yield* programs();
+			const db = x.engine.db;
+			const outage = DbError.make({ sqlstate: '08006', message: 'Export acknowledgement lost.', outcome_unknown: true });
+			const publish = (commit: boolean) => run({
+				...x,
+				engine: {
+					...x.engine,
+					db: TenantDb.typed({
+						...db,
+						write: (statement, lock) => !statement.text.includes('INSERT INTO sys_file')
+							? db.write(statement, lock)
+							: commit
+								? db.write(statement, lock).pipe(Effect.andThen(Effect.fail(outage)))
+								: Effect.fail(outage)
+					})
+				}
+			}, { code: 'return { files: [{ name: "reconcile.txt", text: "saved" }] };' });
+			expect(yield* publish(false)).toMatchObject({ result: { error: expect.any(String) } });
+			const id = first(saved(yield* publish(true)).result.files).id;
+			expect(first(saved(yield* publish(false)).result.files).id).toBe(id);
+			yield* db.write({ text: "UPDATE sys_conversation SET outputs = '[]' WHERE id = $1", params: [x.conv.id] });
+			expect(yield* publish(false)).toMatchObject({ result: { error: expect.any(String) } });
+		})
+	);
+	it.live('publishes identical exports only once per actor, conversation and turn', () =>
+		Effect.gen(function* () {
+			const { x: base, next, saved } = yield* programs();
+			const files = required(base.engine.files), uploads: string[] = [];
+			const x: ToolContext = { ...base, engine: { ...base.engine, files: {
+				...files,
+				put: (bytes, meta) => files.put(bytes, meta).pipe(Effect.tap((blob) =>
+					Effect.sync(() => { uploads.push(blob.key); })))
+			} } };
+			const publish = Effect.fnUntraced(function* (context: ToolContext, text = 'first', name = 'example.txt') {
+				const code = 'return { files: ' + JSON.stringify([{ name, text }]) + ' };';
+				return first(saved(yield* run(context, { code })).result.files).id;
+			});
+			const [id, concurrent] = yield* Effect.all([publish(x), publish(x)], { concurrency: 2 });
+			expect(concurrent).toBe(id);
+			expect(yield* publish(x)).toBe(id);
+			expect(uploads).toHaveLength(1);
+			expect(yield* x.engine.db.value(Schema.Number, {
+				text: 'SELECT jsonb_array_length(outputs) FROM sys_conversation WHERE id = $1', params: [x.conv.id]
+			})).toBe(1);
+			const changed = yield* publish(x, 'edited');
+			const renamed = yield* publish(x, 'first', 'another.txt');
+			const retry = yield* publish({ ...x, turn: randomUUID() });
+			const separate = yield* publish(next);
+			const other = yield* publish({ ...x, authority: member({ id: 'other' }) });
+			expect(new Set([id, changed, renamed, retry, separate, other]).size).toBe(6);
+			yield* x.engine.db.write({
+				text: "UPDATE sys_file SET created_by = 'other' WHERE id = $1", params: [id]
+			});
+			const conflict = yield* Effect.exit(publish(x));
+			expect(conflict._tag).toBe('Failure');
+		})
+	);
+	it.live('runs a private oscillator against the analytic solution and converges on smaller steps', () =>
+		Effect.gen(function* () {
+			const { next, save } = yield* programs();
+			const file = yield* save('oscillator.ts', [
+				'export default function solve({ steps }: { steps: number }) {',
+				'  const h = 1 / steps;',
+				'  let x = 1, v = 0;',
+				'  for (let i = 0; i < steps; i++) {',
+				'    const dx = v - 0.5 * h * x, dv = -x - 0.5 * h * v;',
+				'    x += h * dx; v += h * dv;',
+				'  }',
+				'  return { x, v };',
+				'}'
+			].join('\n'));
+			const decoded = Schema.decodeUnknownSync(Schema.Struct({
+				result: Schema.fromJsonString(Schema.Struct({ x: Schema.Number, v: Schema.Number }))
+			}));
+			let previous = Infinity;
+			for (const steps of [10, 20, 40, 80]) {
+				const { x, v } = decoded(yield* run(next, { file, input: { steps } })).result;
+				const error = Math.hypot(x - Math.cos(1), v + Math.sin(1));
+				expect(error).toBeLessThan(previous / 3.9);
+				previous = error;
+			}
+			expect(previous).toBeLessThan(0.000027);
+		})
+	);
+	it.live('reuses a tested TypeScript crop in a new contact sheet and checks every reopened pixel', () =>
+		Effect.gen(function* () {
+			const { x, next, save, saved } = yield* programs();
+			const trim = yield* save('trim.ts', TRIM);
+			const data = new Uint8Array(4 * 4 * 4);
+			const red = [255, 0, 0, 255], blue = [0, 0, 255, 128], clear = [0, 0, 0, 0];
+			data.set(red, 20);
+			data.set(blue, 40);
+			const photo = (name: string, pixels: Uint8Array) => save(name,
+				Buffer.from(encodePng({ width: 4, height: 4, channels: 4, depth: 8, data: pixels })).toString('base64'),
+				'base64');
+			const original = yield* photo('source.png', data);
+			const output = Effect.fnUntraced(function* (context: ToolContext, file: string, ids: string[]) {
+				const response = yield* run(context, { file, files: ids.map((id) => ({ id })) });
+				expect(response).toMatchObject({ result: expect.stringContaining('output.png') });
+				const { id } = first(saved(response).result.files);
+				const opened = yield* conversationFiles(context, [{ id }]);
+				if (typeof opened === 'string') return yield* Effect.die(new Error(opened));
+				const image = decodePng(first(opened).bytes);
+				return [image.width, image.height, [...image.data]];
+			});
+			expect(yield* output(x, trim, [original])).toEqual([2, 2, [...red, ...clear, ...clear, ...blue]]);
+			data.fill(0);
+			const empty = yield* photo('empty.png', data);
+			expect(yield* output(x, trim, [empty])).toEqual([4, 4, [...data]]);
+			data.set(blue, 60);
+			const point = yield* photo('point.png', data);
+			expect(yield* output(x, trim, [point])).toEqual([1, 1, blue]);
+			const sheet = yield* save('contact.ts', CONTACT);
+			expect(yield* output(next, sheet, [trim, original, point])).toEqual([
+				3, 2, [...red, ...clear, ...blue, ...clear, ...blue, ...clear]
+			]);
+			const huge = encodePng({ width: 4, height: 4, channels: 4, depth: 8, data });
+			new DataView(huge.buffer, huge.byteOffset).setUint32(16, 0xffffffff);
+			const id = yield* save('oversized.png', Buffer.from(huge).toString('base64'), 'base64');
+			expect(yield* run(next, { file: trim, files: [{ id }] })).toMatchObject({
+				result: { error: expect.stringContaining('pixel budget exceeded') }
+			});
+		})
+	);
+	it.live('reopens private TypeScript by id in a fresh conversation and pins each imported version', () =>
+		Effect.gen(function* () {
+			const { x, next, save, saved, host, asked } = yield* programs();
+			const file = yield* save('report.ts', [
+				"import { scale } from './math';",
+				'export default ({ n, files }: { n: number, files: { bytes: Uint8Array }[] }) => ({',
+				"  files: [{ name: 'result.txt', text: String(scale(n + files[0].bytes[0])) }],",
+				'  count: files.length, tools: typeof tools, network: typeof fetch',
+				'});'
+			].join('\n'));
+			const factor = yield* save('math.ts', 'export const scale = (x: number) => x * 2;');
+			const broken = yield* save('math.ts', "import './missing'; export const scale = () => 0;");
+			const data = yield* save('input.txt', 'A');
+			const execute = (id: string) => ({ file, input: { n: 4 }, files: [{ id }, { id: data }] });
+			const before = host.counts().built;
+			const system: Authority = { ...member(), actor: { kind: 'system', run: 'r1', by: { automation: 'triage' } } };
+			for (const authority of [member({ id: 'other', admin: true }), member({ external: true }), system]) {
+				expect(yield* run({ ...x, authority }, execute(factor))).toMatchObject({
+					result: { error: expect.any(String) }
+				});
+			}
+			for (const http of [true, 'send']) {
+				expect(yield* run(next, { ...execute(factor), http })).toMatchObject({
+					result: { error: expect.stringContaining('without') }
+				});
+			}
+			expect(host.counts().built).toBe(before);
+			const success = yield* run(next, execute(factor));
+			expect(success).toMatchObject({ result: expect.stringContaining('"count":1') });
+			expect(success).toMatchObject({ result: expect.stringContaining('"tools":"undefined","network":"undefined"') });
+			const output = first(saved(success).result.files);
+			expect(output.name).toBe('result.txt');
+			expect(yield* next.engine.db.rows(Schema.Struct({ id: Schema.String }), {
+				text: "SELECT id FROM sys_conversation WHERE outputs @> $1::jsonb",
+				params: [JSON.stringify([{ id: output.id }])]
+			})).toEqual([{ id: next.conv.id }]);
+			expect(yield* run(next, { code: 'return new TextDecoder().decode(input.files[0].bytes)', files: [{ id: output.id }] }))
+				.toEqual({ result: '138' });
+			const failure = yield* run(next, execute(broken));
+			expect(failure).toMatchObject({ result: { error: expect.stringMatching(/math\.ts:1:.*missing/) } });
+			const recovered = yield* run({ ...next, turn: randomUUID() }, execute(factor));
+			expect(first(saved(recovered).result.files).id).not.toBe(output.id);
+			expect(host.counts().built).toBe(before + 2);
+			const packed = yield* save('codec.ts', [
+				"import { zlibSync, unzlibSync } from 'fflate';",
+				'export default ({ files }) => Array.from(unzlibSync(zlibSync(files[0].bytes)));'
+			].join('\n'));
+			expect(yield* run(next, { file: packed, files: [{ id: data }] })).toEqual({ result: '[65]' });
+			const missing = yield* save('unknown.ts', "import 'nonexistent-package'; export default () => 1;");
+			expect(yield* run(next, { file: missing })).toMatchObject({
+				result: { error: expect.stringMatching(/unknown\.ts:1:.*nonexistent-package/) }
+			});
+			expect(asked).toEqual([]);
+		})
+	);
 	it.live('calls an API through the engine over http: no redirects, at most 4 MiB', () =>
 		Effect.gen(function* () {
 			const { asked, http } = origin();
@@ -3705,6 +4085,30 @@ describe('run_js', () => {
 						'return by;'
 				})
 			).toEqual({ result: `${JSON.stringify(totals)}\n\nLogs:\n3 rows` });
+		})
+	);
+	it.live('reopens a returned CSV by id, derives another and preserves the original', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx({ codeModeLinter: createTsCodeModeLinter() });
+			const file = Schema.decodeUnknownSync(Schema.Struct({
+				result: Schema.fromJsonString(Schema.Struct({
+					files: Schema.Tuple([Schema.Struct({ id: Schema.String })])
+				}))
+			}));
+			const original = file(yield* run(x, {
+				code: "return { files: [{ name: 'items.csv', text: 'qty,price\\n75,5\\n' }] };"
+			})).result.files[0];
+			const derived = file(yield* run(x, {
+				files: [original],
+				code: `const csv = new TextDecoder().decode(input.files[0].bytes);
+const [qty, price] = csv.trim().split('\\n')[1].split(',').map(Number);
+return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] };`
+			})).result.files[0];
+			expect(derived.id).not.toBe(original.id);
+			expect(yield* run(x, {
+				files: [original, derived],
+				code: 'return input.files.map(f => new TextDecoder().decode(f.bytes));'
+			})).toEqual({ result: JSON.stringify(['qty,price\n75,5\n', 'total\n375\n']) });
 		})
 	);
 	it.live("keeps a returned CSV and PNG as the person's outputs and refuses an ELF", () =>
@@ -3792,6 +4196,12 @@ describe('run_js', () => {
 		Effect.gen(function* () {
 			const { asked, http } = origin();
 			const x = yield* ctx({}, { http });
+			expect(JSON.stringify((yield* requiredTool(x, 'run_js')).input)).toContain('send');
+			for (const restricted of [{ ...x, child: true }, { ...x, mode: 'plan' as const }]) {
+				const readOnly = yield* requiredTool(restricted, 'run_js');
+				expect(readOnly.input).toHaveProperty('properties.http.type', 'boolean');
+				expect(JSON.stringify(readOnly.input)).not.toContain('send');
+			}
 			const post = "const r = await http({ method: 'POST', url: 'https://api.test/stock', body: 'x' }); return r.status;";
 			expect(yield* run(x, { http: true, code: post })).toMatchObject({
 				result: { error: expect.stringContaining("needs http: 'send'") }
@@ -3969,6 +4379,160 @@ describe('run_js over a repository reference', () => {
 			"const { add } = require('./lib/add');\nconsole.log(JSON.stringify({ sum: add(2, 3), fetch: typeof fetch }));\n",
 		'src/lib/add.js': 'module.exports.add = (a, b) => a + b;\n'
 	});
+	it.effect('rechecks the exact grant and revision before reading or bundling a private reference', () =>
+		Effect.gen(function* () {
+			const native = yield* workspace;
+			const db = Context.get(native, TenantDb);
+			const sealed = yield* credentials(db, Context.get(native, Secrets)).pipe(Effect.provide(NodeCrypto.layer));
+			const instance = randomUUID();
+			yield* db.write({
+				text: "INSERT INTO sys_integration (id, integration, name, active) VALUES ($1, 'github', 'source', true)",
+				params: [instance]
+			});
+			yield* sealed.write(instance, null, new Map([['credential', { token: 'source' }]]));
+			let remote = COMMIT;
+			const asked: HttpRequest[] = [];
+			const bundled: string[] = [];
+			const x = yield* ctx({}, {
+				credentials: sealed,
+				http: {
+					fetch: (request) => Effect.sync(() => {
+						asked.push(request);
+						return {
+							status: remote ? 200 : 404,
+							headers: [],
+							body: new TextEncoder().encode(remote + '\n')
+						};
+					})
+				},
+				bundler: {
+					bundle: (request) => Effect.sync(() => {
+						bundled.push(request.entry);
+						return { errors: [] };
+					})
+				}
+			});
+			const files = x.engine.files;
+			if (!files) return yield* Effect.die(new Error('No file store'));
+			const source = yield* files.put(new TextEncoder().encode('private result'), { name: 'main.ts', mime: 'text/plain' });
+			const access = { integration: 'github', instance, epoch: null, path: '/repos/east/private/commits/main', accept: 'application/vnd.github.sha' };
+			const snapshot = {
+				repository: 'https://github.com/east/private', commit: COMMIT, digest: 'private',
+				files: [{ path: 'main.ts', key: source.key, bytes: source.bytes }]
+			};
+			const save = (index: Json) => storeFile(x, files, {
+				name: 'private@' + COMMIT.slice(0, 12), mime: REFERENCE.mime,
+				bytes: new TextEncoder().encode(JSON.stringify(index))
+			});
+			const { id } = yield* save({ ...snapshot, access });
+			const system: Authority = {
+				...member({ admin: true }),
+				actor: { kind: 'system', run: 'r1', by: { automation: 'triage' } }
+			};
+			for (const authority of [system, member({ id: 'bob', admin: true }), member({ external: true })]) {
+				const other = { ...x, authority };
+				expect(yield* result(other, 'read_file', { id, text: 'private' })).toMatchObject({
+					result: { error: expect.any(String) }
+				});
+				expect(yield* result(other, 'run_js', { file: id + '/main.ts' })).toMatchObject({
+					result: { error: expect.any(String) }
+				});
+			}
+			expect(asked).toEqual([]);
+			const read = () => result(x, 'read_file', { id, path: 'main.ts' });
+			const run = () => result(x, 'run_js', { file: id + '/main.ts' });
+			expect(yield* read()).toMatchObject({ result: expect.stringContaining('private result') });
+			expect(asked.map(r => r.url)).toEqual(['https://api.github.com/repos/east/private/commits/main']);
+			expect(Object.fromEntries(first(asked).headers)['accept']).toBe(access.accept);
+			remote = 'b'.repeat(40);
+			const stale = { result: { error: expect.stringContaining('changed') } };
+			expect(yield* read()).toMatchObject(stale);
+			expect(yield* run()).toMatchObject(stale);
+			remote = '';
+			const denied = { result: { error: expect.stringContaining('access') } };
+			expect(yield* read()).toMatchObject(denied);
+			expect(yield* run()).toMatchObject(denied);
+			expect(asked).toHaveLength(5);
+			yield* db.write({ text: 'UPDATE sys_integration SET active = false WHERE id = $1', params: [instance] });
+			remote = COMMIT;
+			expect(yield* read()).toMatchObject(denied);
+			expect(yield* run()).toMatchObject(denied);
+			expect(asked).toHaveLength(5);
+			yield* db.write({ text: 'UPDATE sys_integration SET active = true WHERE id = $1', params: [instance] });
+			yield* sealed.write(instance, null, new Map([['credential', { token: 'replacement' }]]), true);
+			expect(yield* read()).toMatchObject(denied);
+			expect(yield* run()).toMatchObject(denied);
+			expect(asked).toHaveLength(5);
+			expect(bundled).toEqual([]);
+			const raw = yield* result(x, 'run_js', { files: [{ id }], code: 'return input.files[0].size;' });
+			expect(raw).toMatchObject({ result: { error: expect.any(String) } });
+			const unscoped = yield* save(snapshot);
+			expect(yield* result(x, 'read_file', { id: unscoped.id })).toMatchObject({
+				result: { error: expect.stringContaining('reference') }
+			});
+			yield* db.write({ text: 'DELETE FROM sys_integration WHERE id = $1', params: [instance] });
+		})
+	);
+	it.effect('pins a reference by its file id when two repositories use the same short name', () =>
+		Effect.gen(function* () {
+			const bundled: string[] = [];
+			const x = yield* ctx({}, {
+				bundler: {
+					bundle: (request) => Effect.sync(() => {
+						bundled.push(request.digest);
+						return { errors: [] };
+					})
+				}
+			});
+			const files = x.engine.files;
+			if (!files) return yield* Effect.die(new Error('No file store'));
+			const name = 'mirror@aaaaaaaaaaaa';
+			const make = Effect.fnUntraced(function* (owner: string) {
+				const path = 'calc.ts';
+				const bytes = new TextEncoder().encode('export const value = "' + owner + '";');
+				const file = yield* files.put(bytes, { name: path, mime: 'text/plain' });
+				const digest = tree_digest([[path, bytes]]);
+				const index = {
+					access: 'public',
+					repository: 'https://github.com/' + owner + '/mirror',
+					commit: 'a'.repeat(40),
+					digest,
+					files: [{ path, key: file.key, bytes: file.bytes }]
+				};
+				const snapshot = { name, mime: REFERENCE.mime, bytes: new TextEncoder().encode(JSON.stringify(index)) };
+				const ref = yield* storeFile(x, files, snapshot);
+				return { id: ref.id, digest, owner, snapshot };
+			});
+			const east = yield* make('east');
+			yield* storeFile(x, files, east.snapshot);
+			const read = (id: string) => result(x, 'read_file', { id, path: 'calc.ts' });
+			expect(yield* read(name)).toMatchObject({ result: expect.stringContaining('"east"') });
+			const west = yield* make('west');
+			const ambiguity = { result: { error: expect.stringContaining('file id') } };
+			expect(yield* read(name)).toMatchObject(ambiguity);
+			expect(yield* result(x, 'run_js', { file: name + '/calc.ts' })).toMatchObject(ambiguity);
+			expect(bundled).toEqual([]);
+			for (const ref of [east, west]) {
+				expect(yield* read(ref.id)).toMatchObject({ result: expect.stringContaining('"' + ref.owner + '"') });
+				expect(yield* result(x, 'read_file', { id: ref.id + '/calc.ts' })).toMatchObject({
+					result: expect.stringContaining('"' + ref.owner + '"')
+				});
+				yield* result(x, 'run_js', { file: ref.id + '/calc.ts' });
+				expect(yield* result(x, 'run_js', { file: ref.id + '/calc.ts', http: true })).toMatchObject({
+					result: { error: expect.any(String) }
+				});
+			}
+			expect(bundled).toEqual([east.digest, west.digest]);
+			const other = { ...x, authority: member({ id: 'other', admin: true }) };
+			expect(yield* result(other, 'read_file', { id: east.id })).toMatchObject({
+				result: { error: expect.stringContaining('No repository reference') }
+			});
+			expect(yield* result(other, 'run_js', { file: east.id + '/calc.ts' })).toMatchObject({
+				result: { error: expect.stringContaining('No repository reference') }
+			});
+			expect(bundled).toHaveLength(2);
+		})
+	);
 	it.live("runs a reference's file from its index's tree: no fetch, http refused", () =>
 		Effect.gen(function* () {
 			const asked: HttpRequest[] = [];
@@ -4001,6 +4565,7 @@ describe('run_js over a repository reference', () => {
 								}))
 							);
 							const index = {
+								access: 'public',
 								repository: 'https://github.com/acme/calc',
 								commit: COMMIT,
 								digest: tree_digest(tree),
@@ -4025,6 +4590,9 @@ describe('run_js over a repository reference', () => {
 					})
 			};
 			const x = yield* ctx({ host_tools: [reference], inlineMs: 1 }, { bundler: service, http });
+			const script = yield* requiredTool(x, 'run_js');
+			expect(script.input).toHaveProperty('properties.file');
+			expect(script.input).toHaveProperty('properties.args');
 			store = x.engine.files;
 			yield* result(x, 'reference', {});
 			// past the inline wall the file is still recorded, and `wait` hands it over
@@ -4065,10 +4633,10 @@ describe('run_js over a repository reference', () => {
 			// Attachments and repository references share the id + path form.
 			for (const id of [NAME, first(kept.result.settled.result.files).id]) {
 				expect(yield* listing({ id, path: 'src/main.js', text: 'console.log' })).toMatchObject({
-					result: expect.stringMatching(new RegExp(`^${NAME}/src/main\\.js:2: console\\.log`))
+					result: expect.stringMatching(new RegExp(`^${id}/src/main\\.js:2: console\\.log`))
 				});
 				expect(yield* listing({ id, path: 'absent.txt' })).toEqual({
-					result: { error: `${NAME} has no file 'absent.txt'.` }
+					result: { error: `${id} has no file 'absent.txt'.` }
 				});
 			}
 			// The same paging and filtering controls apply to a repository's folders and individual files.
@@ -4545,6 +5113,71 @@ describe('host web search', () => {
 			expect(seen.map((c) => c.question)).toEqual(['who won?']);
 		})
 	);
+	it.effect('never picks between two connections by row order or retries an unavailable grant', () =>
+		Effect.gen(function* () {
+			const native = yield* workspace;
+			const db = Context.get(native, TenantDb);
+			const sealed = yield* credentials(db, Context.get(native, Secrets)).pipe(Effect.provide(NodeCrypto.layer));
+			const east = 'a-' + randomUUID(), west = 'b-' + randomUUID();
+			const sent: string[] = [];
+			const http: Http['Service'] = {
+				fetch: (request) => Effect.sync(() => {
+					sent.push(Object.fromEntries(request.headers)['authorization'] ?? '');
+					return { status: 404, headers: [], body: new Uint8Array() };
+				})
+			};
+			const probe: HostTool = {
+				...host('lookup'),
+				call: async (input, context, signal) => {
+					const request = {
+						method: 'GET', path: '/repos/acme/calc', max_bytes: 4096,
+						...Schema.decodeUnknownSync(Schema.Struct({ instance: Schema.optionalKey(Schema.String) }))(input)
+					};
+					expect(context.scoped_requests).toBe(true);
+					const answer = await context.request?.('github', request, signal);
+					return { status: answer?.status ?? null };
+				},
+				input: { type: 'object', properties: { instance: { type: 'string' } } }
+			};
+			const x = yield* ctx({ host_tools: [probe] }, { credentials: sealed, http });
+			const lookup = (instance?: string) => result(x, 'lookup', instance === undefined ? {} : { instance });
+			for (const [id, name] of [[west, 'west'], [east, 'east']] as const) {
+				yield* db.write({
+					text: "INSERT INTO sys_integration (id, integration, name, active) VALUES ($1, 'github', $2, true)",
+					params: [id, name]
+				});
+				yield* sealed.write(id, null, new Map([['credential', { token: name }]]));
+			}
+			expect(yield* lookup()).toMatchObject({ result: { error: expect.stringContaining('instance') } });
+			expect(sent).toEqual([]);
+			for (const id of [west, east])
+				expect(yield* lookup(id)).toMatchObject({ result: { status: 404 } });
+			expect(sent).toEqual(['Bearer west', 'Bearer east']);
+			yield* db.write({ text: 'UPDATE sys_integration SET active = false WHERE id = $1', params: [west] });
+			expect(yield* lookup(west)).toMatchObject({ result: { error: expect.stringContaining('unavailable') } });
+			const plain = { ...x, authority: member({ tools: ['lookup'] }) };
+			expect(yield* result(plain, 'lookup', { instance: east })).toMatchObject({
+				result: { error: expect.stringContaining('unavailable') }
+			});
+			// Revoked between the database lookup and the credential read.
+			const revoked = yield* ctx({ host_tools: [probe] }, {
+				credentials: {
+					...sealed,
+					read: (id) => sealed.read(id).pipe(
+						Effect.map((saved) => ({ ...saved, row: { ...saved.row, active: false } }))
+					)
+				},
+				http
+			});
+			expect(yield* result(revoked, 'lookup', { instance: east })).toMatchObject({
+				result: { error: expect.stringContaining('unavailable') }
+			});
+			expect(sent).toHaveLength(2);
+			expect(yield* lookup()).toMatchObject({ result: { status: 404 } });
+			expect(sent).toEqual(['Bearer west', 'Bearer east', 'Bearer east']);
+			yield* db.write({ text: 'DELETE FROM sys_integration WHERE id IN ($1, $2)', params: [east, west] });
+		})
+	);
 	it.effect(
 		"a host tool requests through the actor's connection, signed host-side: it never reads the token, and the connection's allow binds it",
 		() =>
@@ -4844,9 +5477,11 @@ describe('the catalogue', () => {
 				expect(listed(offered)).toEqual(expect.arrayContaining(['run_js', 'describe_workspace']));
 				expect(listed(offered)).not.toContain('search__web_search');
 				expect(offered.available.map((t) => t.name)).toContain('search__web_search');
-				// planning binds only read-only host tools, yet the list stays the same
-				const planning = yield* catalogue(yield* ctx({ host_tools: [{ ...operation, read_only: false }], mode: 'plan' }));
-				expect(listed(planning)).toContain('workspace_lang');
+				// A plan cannot call a writing host tool or use the approved MCP operation.
+				const planning = yield* catalogue(yield* ctx({ host_tools: [{ ...operation, read_only: false }], mcpTools: [external], mode: 'plan' }));
+				expect(listed(planning)).not.toContain('workspace_lang');
+				expect(planning.index['mcp:search__web_search']).toBeUndefined();
+				expect(planning.available.map(t => t.name)).not.toContain('search__web_search');
 				// the catalogue names the MCP tool on one line; its schema is its declaration's
 				expect(offered.index['mcp:search__web_search']).toBe('search__web_search — Search');
 				expect(offered.api).not.toContain('search__web_search');
@@ -4886,13 +5521,18 @@ describe('the catalogue', () => {
 				])
 					expect(channel).not.toContain(hidden);
 				expect(channel).toContain('run_js');
-				expect(staff).toEqual(expect.arrayContaining(['workspace_read', 'update_plan', 'run_js']));
+				expect(staff).toEqual(expect.arrayContaining(['workspace_read', 'run_js']));
 				expect(staff).not.toContain('page');
+				expect(staff).not.toContain('update_plan');
 				expect(external).not.toContain('workspace_read');
-				// the list and the Code Mode API are the audience's, whatever the step's mode or authority
-				expect((yield* catalogue(yield* ctx({ mode: 'plan' }))).direct).toEqual((yield* catalogue(yield* ctx())).direct);
-				expect((yield* catalogue(yield* ctx({ authority: member() }))).direct).toEqual((yield* catalogue(yield* ctx())).direct);
-				expect((yield* catalogue(yield* ctx({ authority: member() }))).api).toBe((yield* catalogue(yield* ctx())).api);
+				const plan = yield* catalogue(yield* ctx({ mode: 'plan' }));
+				expect(plan.direct.map(t => t.name)).toContain('update_plan');
+				expect(plan.api).not.toContain('readonly act:');
+				expect(plan.api).not.toContain('readonly settings:');
+				const first = yield* catalogue(yield* ctx());
+				const again = yield* catalogue(yield* ctx());
+				expect(again.direct).toEqual(first.direct);
+				expect(again.api).toBe(first.api);
 			})
 	);
 	it('a merge appends only what changed: added or changed lines and removed names, counts past ten', () => {

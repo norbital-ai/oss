@@ -4,4 +4,7 @@
     <string name="title_activity_main">{{APP_NAME_ANDROID}}</string>
     <string name="package_name">{{APP_ID}}</string>
     <string name="custom_url_scheme">{{APP_ID}}</string>
+    <string name="location_title">Share location with your workspace</string>
+    <string name="location_status">Your workspace is receiving your location. Tap to return.</string>
+    <string name="location_consent">%1$s collects and shares your location with your workspace for field visits and arrival estimates, even when the app is in the background or your phone is locked. You can stop sharing by closing the workspace or revoking location access in Settings.</string>
 </resources>

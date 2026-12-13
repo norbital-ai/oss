@@ -1,6 +1,6 @@
 // fuselage-server serves a built release through HOST_API: a fixture workspace's kit release checkpoint on the oss
 // checkout's own (`build/host-api.js`), and on modules that speak each version a host still serves.
-import { symlinkSync } from 'node:fs';
+import { existsSync, symlinkSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
@@ -152,7 +152,9 @@ export const HOST_API = {
 	guest_execution: 'source',
 	codeModeLinter,
 	activate: (ports, options) =>
-		expect(ports.agent.codeModeLinter === codeModeLinter, 'no linter came back') ?? current.activate(ports, options),
+		expect(ports.agent.codeModeLinter === codeModeLinter, 'no linter came back') ??
+		expect((typeof ports.bundler.bundle === 'function') === ${process.platform === 'darwin' ? existsSync('/usr/bin/sandbox-exec') : process.platform === 'linux' && existsSync('/usr/bin/bwrap')}, 'unexpected file-run capability') ??
+		current.activate(ports, options),
 	branch: (ports, options) =>
 		expect(!('scope' in ports), 'a scope came') ?? current.branch({ ...ports, scope: 'start' }, options)
 };

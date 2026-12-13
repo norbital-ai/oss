@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it, vi } from '@effect/vitest';
 import { Context, Effect, Layer, Option, Schema } from 'effect';
 import { HttpServerRequest } from 'effect/http';
+import { REFERENCE } from '@norbital-ai/host-api';
 import { Agents } from '../src/engine/services.ts';
 import { Files } from '../src/engine/ports.ts';
 import { act_reply, json, route_fixture } from './support/route-fixture.ts';
@@ -168,6 +169,19 @@ it.live('message attachments download for the conversation, not for every member
 			const files: Effect.Success<typeof Files> = Context.get(context, Files);
 			const get = vi.spyOn(files, 'get');
 			yield* Effect.addFinalizer(() => Effect.sync(() => get.mockRestore()));
+			// Even its owner cannot download a reference index or inspect it with HEAD.
+			const index = yield* call('ann', 'PUT', 'sys_conversation.inputs', new Uint8Array([4])).pipe(
+				Effect.flatMap(json),
+				Effect.flatMap(Schema.decodeUnknownEffect(File))
+			);
+			expect(index.id).not.toBe(panel.id);
+			yield* t.db.write({
+				text: 'UPDATE sys_file SET mime = $1 WHERE id = $2',
+				params: [REFERENCE.mime, index.id]
+			});
+			for (const method of ['GET', 'HEAD'])
+				expect((yield* call('ann', method, index.id)).status).toBe(404);
+			expect(get).not.toHaveBeenCalled();
 			const preview = yield* call('ann', 'GET', `${heic.id}?preview=512`);
 			expect(preview.headers.get('content-type')).toBe('image/jpeg');
 			expect(preview.headers.get('cache-control')).toBe('private, max-age=3600');

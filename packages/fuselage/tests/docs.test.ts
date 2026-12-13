@@ -333,6 +333,16 @@ it.effect('documents the optional snapshot host bridge from its public source ty
 	expect(bridge.docs ?? bridge.summary).toContain('snapshot');
 }));
 
+it.effect('ships the same authoring instructions and references through docs and the agent', () => Effect.gen(function* () {
+	const docs = yield* cached;
+	const { AUTHORING_SKILLS, platformFile } = yield* Effect.promise(() => import('../src/engine/agent/skills.ts'));
+	for (const name of AUTHORING_SKILLS) {
+		const skill = required(docs.skill(name));
+		for (const { path, text } of skill.files)
+			expect(platformFile(name, path), `${name}/${path}`).toBe(text);
+	}
+}));
+
 it.effect('exposes the complete UI behaviors catalog and anti-hand-rolling rules across Norbius skills and docs', () => Effect.gen(function* () {
 	const docs = yield* cached;
 	const { PLATFORM_SKILLS } = yield* Effect.promise(() => import('../src/engine/agent/skills.ts'));

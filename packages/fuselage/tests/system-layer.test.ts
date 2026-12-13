@@ -251,6 +251,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			outputs: 'jsonb not null default []',
 			status: 'text not null default idle',
 			lease_until: 'timestamptz',
+			lease_turn: 'text',
 			model: 'text not null default default',
 			plan: 'jsonb',
 			revision: 'int not null default 1',

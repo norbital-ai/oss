@@ -1,7 +1,43 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from '@effect/vitest';
 import type { AiRequest } from '@norbital-ai/host-api';
+import { codeModeApi } from '../src/engine/agent/code-mode-lint.ts';
+import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
 import { requestEvidence, sequenceRanges } from '../src/engine/agent/request.ts';
+
+// Measured ceilings for the fixed model surface. Shrinking it should not require a snapshot update.
+// Exercise source and delegation independently. Host tools and MCP are measured at the AI port.
+it('bounds fixed operations and serialized context across audiences', () => {
+	const names = new Set<string>();
+	for (const [audience, parent, child] of [
+		['staff', [13491, 14250, 15539, 16298], [9553, 9553, 11601, 11601]],
+		['member', [12197, 12956, 12197, 12956], [9235, 9235, 9235, 9235]],
+		['channel', [11353, 12112, 11353, 12112], [9553, 9553, 9553, 9553]],
+		['system', [9724, 10483, 11772, 12531], [7682, 7682, 9730, 9730]]
+	] as const) {
+		for (const nested of [false, true]) {
+			for (const [index, limit] of (nested ? child : parent).entries()) {
+				const source = index >= 2;
+				const delegation = index % 2 === 1;
+				const list = fixedTools(audience, nested, { source, delegation });
+				for (const tool of list) names.add(tool.name);
+				expect(new Set(list.map((t) => t.name)).size).toBe(list.length);
+				const direct = list
+					.filter((t) => t.caller === 'direct')
+					.map(({ name, description, input }) => ({ name, description, input }));
+				const api = codeModeApi(
+					list.filter((t) => t.caller === 'script'),
+					{ http: false }
+				);
+				expect(
+					Buffer.byteLength(JSON.stringify(direct) + api),
+					JSON.stringify({ audience, nested, source, delegation })
+				).toBeLessThanOrEqual(limit);
+			}
+		}
+	}
+	expect(names.size).toBeLessThanOrEqual(27);
+});
 
 const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 

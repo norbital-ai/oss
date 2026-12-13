@@ -28,9 +28,7 @@ import {
 } from './schema.ts';
 import {
 	AGENT_LIMITS,
-	approvedCalls,
 	approvedSessionScopes,
-	callKey,
 	j,
 	modelListings,
 	writesOf,
@@ -302,7 +300,6 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			tz = typeof said === 'object' ? said?.tz : undefined;
 		const b = yield* config.bindings,
 			ingester = e.convert?.ingest,
-			approved = approvedCalls(rows),
 			sessionScopes = approvedSessionScopes(rows);
 		const ctx: ToolContext = {
 			engine: e,
@@ -312,8 +309,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			turn,
 			mode,
 			inApp: inApp(conv),
-			approved: (name, input) =>
-				scopeMatches(sessionScopes, name, input) || approved.delete(callKey(name, input)),
+			approved: (name, input) => scopeMatches(sessionScopes, name, input),
 			tz,
 			question: who?.text ?? undefined,
 			child: conv.parent !== null,

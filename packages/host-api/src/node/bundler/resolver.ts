@@ -48,10 +48,10 @@ const target = (value: unknown, mode: Mode): string | undefined => {
 /** A resolver over `files` (mount path → bytes): `(specifier, importer, mode)` → a built-in, a path, or why not. */
 export function resolver(files: ReadonlyMap<string, Uint8Array>) {
 	const has = (p: string) => files.has(p);
+	const extensions = ['.js', '.mjs', '.cjs', '.json', '.ts'];
 	const asFile = (p: string) =>
-		[p, `${p}.js`, `${p}.mjs`, `${p}.cjs`, `${p}.json`, `${p}.node`].find(has);
-	const asIndex = (p: string) =>
-		[`${p}/index.js`, `${p}/index.mjs`, `${p}/index.cjs`, `${p}/index.json`].find(has);
+		[p, ...extensions.map((ext) => p + ext), p + '.node'].find(has);
+	const asIndex = (p: string) => extensions.map((ext) => p + '/index' + ext).find(has);
 	type ManifestResult =
 		| { readonly kind: 'ok'; readonly json: { readonly [key: string]: unknown } }
 		| { readonly kind: 'missing' }

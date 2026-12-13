@@ -415,6 +415,9 @@ test('the date matrix advances once, wraps rows and keeps its geometry during ed
 		expect(document.activeElement).toBe(cell(1, 1));
 		await userEvent.keyboard('{Tab}');
 		expect(document.activeElement).not.toBe(cell(1, 1));
+		// Footer controls still act on the selection. Moving beyond them releases it.
+		target.appendChild(document.createElement('button')).focus();
+		await expect.poll(() => target.querySelector('[data-cell-focused]')).toBeNull();
 		await page.viewport(320, 720);
 		const narrow = target.querySelectorAll<HTMLInputElement>('[data-matrix-mobile] input');
 		await expect.poll(() => required(narrow[0]).offsetHeight).toBeGreaterThan(0);
@@ -452,5 +455,195 @@ test('an inline table commits to the next cell without stealing focus back', asy
 		await userEvent.keyboard('{Enter}Other{Escape}');
 		expect(document.activeElement).toBe(cells[3]);
 		expect(target.querySelector('[data-inline-editor]')).toBeNull();
+		await userEvent.keyboard('{Shift>}{ArrowLeft}{ArrowUp}{/Shift}');
+		expect(target.querySelectorAll('[data-cell-selected]')).toHaveLength(4);
+		await userEvent.click(required(cells[1]));
+		expect(target.querySelectorAll('[data-cell-selected]')).toHaveLength(1);
+		expect(document.activeElement).toBe(cells[1]);
+		await userEvent.keyboard('{F2}Keep');
+		const editor = required(target.querySelector('input[data-inline-editor]'));
+		expect(getComputedStyle(editor).borderLeftWidth).toBe('0px');
+		expect(getComputedStyle(editor).boxShadow).toBe('none');
+		const outside = target.appendChild(document.createElement('button'));
+		outside.textContent = 'Outside';
+		await userEvent.click(outside);
+		expect(document.activeElement).toBe(outside);
+		expect(target.querySelector('[data-cell-focused]')).toBeNull();
+		expect(cells[1]?.textContent).toContain('Keep');
 	});
 });
+
+for (const touch of [false, true]) {
+	test(`matrix widgets share one frame and move selection on ${touch ? 'tap' : 'click'}`, async () => {
+		const browser = cdp();
+		if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+		try {
+			await withPage(touch ? 350 : 1100, async (target, dispose) => {
+				const { default: Matrix } = await import('./support/matrix-editors.svelte');
+				const view = mount(Matrix, { target });
+				dispose.push(() => unmount(view));
+				const get = (selector: string) => required(target.querySelector<HTMLElement>(selector));
+				if (touch && !document.documentElement.classList.contains('dark')) {
+					document.documentElement.classList.add('dark');
+					dispose.push(async () => document.documentElement.classList.remove('dark'));
+				}
+				const amount = get('[data-money-input] input');
+				const month = get('[data-unit-picker=month]');
+				const press = async (el: HTMLElement) => {
+					if (!touch) return userEvent.click(el);
+					el.scrollIntoView({ block: 'center', inline: 'nearest' });
+					const rect = box(el);
+					const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+					await browser.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+					await browser.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+				};
+				await press(amount);
+				await expect.poll(() => get('[data-cell-focused]').dataset.columnCell).toBe('amount');
+				await press(month);
+				await expect.poll(() => month.getAttribute('aria-expanded')).toBe('true');
+				expect(get('[data-cell-focused]')).toBe(month.closest('td'));
+				expect(target.querySelectorAll('[data-cell-selected]')).toHaveLength(1);
+				expect(getComputedStyle(required(amount.closest('td'))).boxShadow).toBe('none');
+				await userEvent.keyboard('{Escape}');
+				for (const selector of ['[data-money-input]', '[data-unit-picker]', '[data-selector-trigger]',
+					'[data-date-input]', '[data-period-input]', '[data-phone-input]', '[data-point-picker]',
+					'[data-tags-input]', '[data-file-field]', 'textarea']) {
+					const widget = get(selector);
+					const style = getComputedStyle(widget);
+					expect(style.borderLeftWidth, selector).toBe('0px');
+					expect(style.paddingLeft, selector).toBe('0px');
+					expect(style.boxShadow, selector).toBe('none');
+					const td = required(widget.closest('td'));
+					expect(box(widget).left, selector).toBeCloseTo(box(get(`[data-column="${td.dataset.columnCell}"] [data-column-label]`)).left, 0);
+				}
+				const prefix = get('[data-phone-input] [role=combobox]');
+				const number = get('[data-phone-input] input');
+				const location = get('[data-point-picker]');
+				expect(box(number).left - box(prefix).right).toBeGreaterThanOrEqual(16);
+				for (const trigger of [prefix, location]) {
+					expect(box(required(trigger.querySelector(':scope > span'))).right).toBeCloseTo(box(trigger).right, 0);
+				}
+				if (typeof SHOTS === 'string') {
+					const grid = get('[data-view=table]');
+					await page.screenshot({ element: grid, path: `${SHOTS}/grid-${touch}.png` });
+					required(prefix.closest('td')).scrollIntoView({ inline: 'start', block: 'nearest' });
+					await page.screenshot({ element: grid, path: `${SHOTS}/contact-${touch}.png` });
+				}
+				await press(get('[role=checkbox]'));
+				expect(get('[data-cell-focused]').dataset.columnCell).toBe('done');
+				expect(get('[role=checkbox]').getAttribute('aria-checked')).toBe('true');
+				get('[data-after-grid]').focus();
+				await expect.poll(() => target.querySelector('[data-cell-selected]')).toBeNull();
+			});
+		} finally {
+			if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		}
+	});
+}
+
+test('matrix selection extends from its anchor across widgets and collapses on a plain click', async () => {
+	await withPage(1100, async (target, dispose) => {
+		const { default: Matrix } = await import('./support/matrix-editors.svelte');
+		const view = mount(Matrix, { target });
+		dispose.push(() => unmount(view));
+		const get = (selector: string) => required(target.querySelector<HTMLElement>(selector));
+		const first = get('td[data-column-cell=amount]');
+		const month = get('[data-unit-picker]');
+		const selected = () => target.querySelectorAll('[data-cell-selected]');
+		first.focus();
+		await userEvent.keyboard('{Shift>}{ArrowRight}{ArrowDown}{/Shift}');
+		expect(selected()).toHaveLength(4);
+		expect(target.querySelectorAll('[data-cell-focused]')).toHaveLength(1);
+		for (const td of selected()) expect(getComputedStyle(td).outlineStyle).toBe('none');
+		await userEvent.keyboard('{Shift>}{ArrowUp}{/Shift}');
+		expect(selected()).toHaveLength(2);
+		await userEvent.click(required(first.querySelector('input')));
+		expect(selected()).toHaveLength(1);
+		await userEvent.keyboard('{Shift>}');
+		await userEvent.click(month);
+		await userEvent.keyboard('{/Shift}');
+		expect(month.getAttribute('aria-expanded')).toBe('false');
+		expect(selected()).toHaveLength(2);
+		await userEvent.keyboard('{ArrowLeft}');
+		expect(document.activeElement).toBe(first);
+		expect(selected()).toHaveLength(1);
+		await userEvent.keyboard('{ArrowRight}{F2}');
+		expect(month.getAttribute('aria-expanded')).toBe('true');
+	});
+});
+
+const geometry = (target: HTMLElement, selector: string) =>
+	[...target.querySelectorAll(selector)].map((node) => {
+		const { x, y, width, height } = box(node);
+		return [x, y, width, height];
+	});
+
+for (const touch of [false, true]) {
+	test(`form and matrix geometry stays fixed on Edit and Cancel (${touch ? 'touch' : 'desktop'})`, async () => {
+		const browser = cdp();
+		if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+		try {
+			await withPage(touch ? 350 : 640, async (target, dispose) => {
+				if (!document.documentElement.classList.contains('dark')) {
+					document.documentElement.classList.add('dark');
+					dispose.push(async () => document.documentElement.classList.remove('dark'));
+				}
+				const { default: MatrixForm } = await import('./support/matrix-form.svelte');
+				const view = mount(MatrixForm, { target });
+				dispose.push(() => unmount(view));
+				const toggle = required(target.querySelector<HTMLElement>('[data-toggle]'));
+				const measure = () => geometry(target, '[data-field-body], h3, th[data-column], td[data-column-cell]');
+				const capture = async (mode: string) => {
+					if (typeof SHOTS === 'string')
+						await page.screenshot({ element: required(target.firstElementChild), path: `${SHOTS}/form-${touch}-${mode}.png` });
+				};
+				await expect.poll(() => target.querySelectorAll('td[data-column-cell]').length).toBe(12);
+				const textPosition = () => {
+					const month = required(target.querySelector('[data-column-cell=month] :is([data-calendar-value], [data-unit-picker]) span.truncate:not(:has(*))'));
+					const range = document.createRange();
+					range.selectNodeContents(month);
+					const { x, y } = range.getBoundingClientRect();
+					return [x, y];
+				};
+				await capture('view');
+				const before = measure();
+				const position = textPosition();
+				await userEvent.click(toggle);
+				await expect.poll(() => target.querySelector('[data-unit-picker]')).not.toBeNull();
+				await capture('edit');
+				expect(textPosition()).toEqual(position);
+				expect(measure()).toEqual(before);
+				await userEvent.click(toggle);
+				expect(measure()).toEqual(before);
+			});
+		} finally {
+			if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		}
+	});
+}
+
+for (const width of [350, 1100]) {
+	test(`record keeps its fields and child matrix in place on Edit (${width}px)`, async () => {
+		await withPage(width, async (target, dispose) => {
+			if (width === 350) {
+				const browser = cdp();
+				await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+				dispose.push(async () => {
+					await browser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+				});
+			}
+			const value = 'Materials';
+			const fixture = await client(value);
+			dispose.push(fixture.dispose);
+			const view = mount(Record, { target, props: { fuselage: fixture.fuselage, catalog, value, width, mode: 'view' } });
+			dispose.push(() => unmount(view));
+			await expect.poll(() => target.querySelectorAll('[data-child-grid] tbody tr').length).toBe(2);
+			const measure = () => geometry(target, '[data-field-body], [data-child-grid], td[data-column-cell]');
+			const edit = required([...target.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Edit') ?? null);
+			const before = measure();
+			await userEvent.click(edit);
+			await expect.poll(() => target.querySelector('[data-child-grid] input')).not.toBeNull();
+			expect(measure()).toEqual(before);
+		});
+	});
+}

@@ -220,7 +220,7 @@ bun install --frozen-lockfile
 bun run test                                     # offline worker, queue and scripted extraction
 bun run test:parsers                             # include native parsers on a provisioned machine
 docker build --target test -t convert-test .
-docker run --rm --network none \
+docker run --rm --network none --security-opt seccomp=seccomp.json \
   -v "$PWD/../../packages/fuselage-cli/test-offline.mjs:/app/test-offline.mjs:ro" \
   -e NODE_OPTIONS=--import=/app/test-offline.mjs convert-test
 ```

@@ -3,6 +3,7 @@
 // bound to a row its uploader no longer reads is not re-bound elsewhere.
 import { Context, Effect, Layer, Schema } from 'effect';
 import { describe, expect, it } from '@effect/vitest';
+import { REFERENCE } from '@norbital-ai/host-api';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { JobResult, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
@@ -99,6 +100,16 @@ describe('a written file ref', () => {
 				expect(yield* Effect.flip(bob.act({ [docsUpdate]: [{ target: yield* bobsDoc(), set: { file: anns } }] }))).toMatchObject({
 					code: 'not_found'
 				});
+				// A snapshot index stays internal, even when its owner names it as a record or automation input.
+				const index = yield* upload(ann, 'docs.file', 'index.pdf');
+				yield* t.db.write({
+					text: "UPDATE sys_file SET field = 'sys_conversation.outputs', mime = $1 WHERE id = $2",
+					params: [REFERENCE.mime, index.id]
+				});
+				expect(yield* Effect.flip(ann.act({ [docsCreate]: [{ title: 'Reference', file: index }] }))).toMatchObject({
+					code: 'not_found'
+				});
+				expect(yield* Effect.flip(ann.run(ingest, { file: index }, JobResult))).toMatchObject({ code: 'not_found' });
 				// an automation start's file input: another starter's upload for it is refused, one's own starts
 				const input = yield* upload(ann, 'ingest.$input.file', 'input.pdf');
 				expect(yield* Effect.flip(bob.run(ingest, { file: input }, JobResult))).toMatchObject({ code: 'not_found' });

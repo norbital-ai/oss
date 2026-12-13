@@ -1,5 +1,5 @@
 // Turn lifecycle and step loop: claim, heartbeat, MCP session, step advancement, model streaming, recovery and exit cleanup.
-import { type AiRequest, Port, Unavailable, uuidv7 } from '@norbital-ai/host-api';
+import { type AiRequest, FacilityFailure, Port, Unavailable } from '@norbital-ai/host-api';
 import { Cause, Clock, Effect, Exit, type FiberSet, type PubSub, Schedule, type Scope } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { Authority } from '../contracts.ts';
@@ -8,7 +8,6 @@ import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
 import type { makeParking } from '../parking.ts';
 import { type Logs, Mcp, RunUnits } from '../ports.ts';
-import { leaseUntil } from '../queue.ts';
 import { Chain } from '../write/sql.ts';
 import { isFacilityError, modelCall, overflow, stalled } from './ai.ts';
 import {
@@ -66,7 +65,6 @@ export type TurnRunnerDeps = {
 	readonly reading: Set<string>;
 	readonly validators: Validators;
 	readonly reports: PubSub.PubSub<string>;
-	readonly settle: (id: string) => Effect.Effect<boolean, EngineError>;
 	readonly steer: (
 		conversation: string,
 		as: As | null,
@@ -96,7 +94,6 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 		reading,
 		validators,
 		reports,
-		settle,
 		steer,
 		kick,
 		drain,
@@ -108,6 +105,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 
 	return Effect.fn('Agents.drain')(function* (
 		id: string,
+		turn: string,
 		options: DrainOptions = {}
 	): Effect.fn.Return<{ ran: boolean; reply: MessageRow | null }, EngineError, Scope.Scope> {
 		// a card (native confirm or held Studio approval) waits for the person: only their own message — or, for Studio,
@@ -156,9 +154,13 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			)
 		]);
 		if ((held?.rows.length ?? 0) > 0) return { ran: false, reply: null };
-		const admitted = yield* store.claim(id);
+		const admitted = yield* store.claim(id, turn);
 		if (admitted === null) return { ran: false, reply: null };
-		const turn = uuidv7();
+		const active = store.active(id, turn);
+		const settle = Effect.fn('Agents.settle')(function* () {
+			if (yield* queue.finished(id, turn)) return false;
+			return (yield* store.idle(id, turn, true)) === 1;
+		});
 		const started = yield* Clock.currentTimeMillis;
 		const declined = { declined: true, reason: 'A new turn started before approval.' };
 		yield* store.declinePending(id);
@@ -184,16 +186,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				);
 			}
 		}
-		yield* Effect.gen(function* () {
-			const now = (yield* config.bindings).now;
-			yield* store.convChanged(
-				sql(
-					`UPDATE sys_conversation c SET lease_until = $2::timestamptz WHERE id = $1 AND status = 'running'`,
-					id,
-					leaseUntil(now, AGENT_LIMITS.leaseMs)
-				)
-			);
-		}).pipe(
+		yield* store.heartbeat(id, turn).pipe(
 			Effect.tapCause(Effect.logWarning),
 			Effect.ignore,
 			Effect.repeat(Schedule.spaced(AGENT_LIMITS.heartbeatMs)),
@@ -308,7 +301,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			const stored = yield* store.conversation(id);
 			const conv = { ...stored, model: allowedModel(settings, stored.model) };
 			current.model = conv.model;
-			if (conv.status === 'stopped') return true;
+			if (conv.status !== 'running' || conv.lease_turn !== turn) return true;
 			// `delivered_turn` marks each row new input at most once
 			// one sender's inputs per step, oldest first; a later sender's steer is claimed at the next step under its own authority
 			const claimChain = new Chain();
@@ -326,7 +319,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				if (current.mode === 'agent' && conv.plan?.status === 'draft' && conv.parent === null)
 					current.mode = 'plan';
 			} else if (current.steps === 0 && !current.force) {
-				return yield* settle(id);
+				return yield* settle();
 			}
 			current.force = false;
 			// each job that finished since the last step says so once, at the end of the context (the cached
@@ -353,7 +346,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					authority === null ? FIXED.stale : FIXED.unavailable,
 					authority === null ? 'noAuthority' : 'noAgent'
 				);
-				return yield* settle(id);
+				return yield* settle();
 			}
 			// workspace events since the conversation last heard one (or began): each once, never a turn of their own
 			if (io.inApp(conv))
@@ -417,7 +410,12 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				external,
 				concrete ?? undefined
 			);
-			const toolset = yield* catalogue(ctx);
+			// A different worker can stop a turn during inference or between two calls in one script.
+			const beforeCall = active.pipe(
+				Effect.mapError((error) => new FacilityFailure({ kind: 'upstream', message: error.message })),
+				Effect.flatMap((owned) => owned ? Effect.void : Effect.fail(FacilityFailure.invalid('This turn stopped.')))
+			);
+			const toolset = yield* catalogue({ ...ctx, beforeCall });
 			// the catalogue as of the conversation's start (or its last checkpoint) holds its native MCP tools; a merge since
 			// is one appended note of what changed, written when the conversation next runs
 			const notes = projection(rows, conv).flatMap((row) =>
@@ -455,7 +453,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				// `/compact`: a checkpoint now, then the turn ends
 				if (current.compaction.count < AGENT_LIMITS.compactions)
 					yield* io.compact(conv, rows, [], 'manual', prefix);
-				return yield* settle(id);
+				return yield* settle();
 			}
 			// the model's own window, never a smaller host budget: compaction starts at 80% of what the model provides
 			const window =
@@ -535,6 +533,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			).pipe(Effect.catch((error) => Effect.succeed(error)));
 			const partial: MessageRow | null = yield* live.end();
 			current.phase = cut !== null ? { _tag: 'Cut', cut } : { _tag: 'Idle' };
+			if (!(yield* active)) return true;
 			if (isFacilityError(stepped)) {
 				const r = stepped;
 				// a failed step leaves no half reply: a continuation's row goes back to its cut, a fresh one goes
@@ -567,7 +566,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					contextOverflow ? 'overflow' : r instanceof Unavailable ? 'unavailable' : r.kind,
 					r instanceof Unavailable ? r.reason : r.message
 				);
-				return yield* settle(id);
+				return yield* settle();
 			}
 			const { response: r, text, reasoning, calls } = stepped;
 			// a model step is progress: compaction may run again as often as a long turn needs
@@ -584,7 +583,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					yield* io.reply(partial, { text: '', toolCalls: [], reasoning }, '', null);
 				else if (partial !== null) yield* store.discard(partial);
 				yield* io.fail(conv, FIXED.empty, 'emptyReply');
-				return yield* settle(id);
+				return yield* settle();
 			}
 			// The reply is the model's own words: a receipt's record ids live in the row's `meta`, where the transcript
 			// shows them as tool cards, and never in the text — an envoy turn is read on a phone by a person the
@@ -650,9 +649,10 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 							: {}
 					);
 				}
-				return yield* settle(id);
+				return yield* settle();
 			}
-			return yield* executeCalls(conv, sender, toolset, offered, row, calls, window);
+			const origin = rows.findLast((r) => r.state === 'consumed' && r.delivered_turn != null);
+			return yield* executeCalls(conv, sender, toolset, offered, row, calls, window, origin?.delivered_turn ?? turn);
 		});
 
 		yield* Effect.gen(function* () {
@@ -715,7 +715,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					if (current.steps > 0 || replied !== null)
 						yield* io.summary(stopped, (yield* Clock.currentTimeMillis) - started);
 					if (Exit.isFailure(exit)) return;
-					yield* store.idle(id, false);
+					yield* store.idle(id, turn, false);
 				}).pipe(Effect.tapCause(Effect.logWarning))
 			)
 		);

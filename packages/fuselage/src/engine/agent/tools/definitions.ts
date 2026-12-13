@@ -6,7 +6,8 @@ import {
 	type ToolBehavior
 } from '@norbital-ai/host-api';
 import { LIMITS } from '../../contracts.ts';
-import { FILE_SHAPE } from '../run-js.ts';
+import { FILE_SHAPE, RUN_JS } from '../run-js.ts';
+import { MODULE_NAMES } from '../skills.generated.ts';
 import { JOBS } from './jobs.ts';
 import {
 	CLOSED,
@@ -71,7 +72,7 @@ export const agentReadTool = defineTool('read', {
 	behavior: recordsTool.behavior,
 	description: `${READ_TEXT}
 On a root, history: true adds $history (each row's revisions), approvals: true adds $approvals (steps, deciders, moves).
-Ledger roots answer { rows, next } newest first, filtered by their flat keys: "$runs" automation runs (automation: a name or prefix*; id: one in full with input, result, attempts and log); "$approvals": { model, ids, all } approval requests you see (a merge waits on its card), open unless all, the newest 200 (no limit or after); "$logs" live's runtime log; "$audit" the audit trail.`,
+Operational history only. Ledger roots take flat filters and answer { rows, next } newest first. "$runs" automation runs (automation: a name or prefix*; id: one in full with input, result, attempts and log); "$approvals": { model, ids, all } approval requests you see (a merge waits on its card), open unless all, the newest 200 (no limit or after); "$logs" live's runtime log; "$audit" the audit trail.`,
 	parameters: ReadInput
 });
 
@@ -79,7 +80,7 @@ export const describeTool = defineTool('describe_workspace', {
 	caller: 'direct',
 	behavior: { data: true },
 	description:
-		"Apps, models, automations and row counts. names gives each name's facts and its exact TypeScript declaration (read request, rows, writes, run input); 'system' lists native setup: connections, envoys, Assistant, retention, secret names.",
+		"Apps, models, automations and row counts. Pass names for facts and exact TypeScript declarations, 'system' for connections, envoys, Assistant, retention and secret names.",
 	parameters: Schema.Struct({ names: Schema.optionalKey(Schema.Array(Schema.String)) })
 });
 
@@ -98,7 +99,7 @@ export const runAutomationTool = defineTool('run', {
 	policy: { audiences: [...PEOPLE, 'system'], child: false },
 	behavior: { data: true },
 	description:
-		'Run an automation from describe_workspace; the person confirms each start. Calls return output; a job ends after the runs it schedules at once. Reuse key only to retry the same job.',
+		'Start a listed automation after confirmation. Calls return output. Jobs include immediate follow-up runs. Reuse key only for retries.',
 	parameters: RunInput
 });
 
@@ -116,7 +117,7 @@ export const settingsTool = defineTool('settings', {
 	policy: { audiences: ['staff', 'system'], child: false },
 	behavior: { data: true },
 	description:
-		"Change a setting by op (the catalogue lists yours): your own notifications at once; an administrator's members, invitations, sign-up, Assistant and retention, each confirmed by the person.",
+		'Use listed ops. Own notifications apply immediately. Admin changes to members, invitations, sign-up, Assistant or retention need confirmation.',
 	parameters: SettingsInput
 });
 
@@ -125,7 +126,7 @@ export const connectTool = defineTool('connect', {
 	policy: { audiences: ['staff', 'member'], child: false },
 	behavior: { data: true },
 	description:
-		'Create a connection with non-secret configuration, or pair one by instance or envoy + integration. owner is me or workspace; envoy deploys it. The person supplies credentials privately on a card. Answers its state after pairing.',
+		'Before advice or pairing, use describe_workspace by integration name for limits and owner. Create with non-secret config or pair by instance or envoy + integration. Private credential card. Returns state.',
 	parameters: Schema.Struct({
 		integration: Schema.optionalKey(Schema.String),
 		owner: Schema.optionalKey(Schema.Literals(['me', 'workspace'])),
@@ -140,7 +141,7 @@ export const walkthroughTool = defineTool('walkthrough', {
 	caller: 'direct',
 	policy: { audiences: ['staff'], child: false },
 	description:
-		"Opens the 'Show me around' walkthrough in the person's app tab: with goal, through that task; without, a tour of the workspace's main areas.",
+		"Open 'Show me around' in the app for a goal or a general tour.",
 	parameters: Schema.Struct({ goal: Schema.optionalKey(Schema.NonEmptyString) })
 });
 
@@ -148,7 +149,7 @@ export const notifyMeTool = defineTool('notify_me', {
 	caller: 'direct',
 	policy: { audiences: ['staff'], child: false },
 	description:
-		"Email or text (SMS) the person, at their own address or number, once this conversation's work and its jobs are done or need them; via defaults to their preferred channel.",
+		'Notify the person when this work and its jobs finish or need them. Defaults to their preferred channel.',
 	parameters: Schema.Struct({
 		via: Schema.optionalKey(Schema.Literals(['email', 'sms']))
 	})
@@ -159,7 +160,7 @@ export const syncTool = defineTool('sync', {
 	policy: { audiences: PEOPLE },
 	behavior: { data: true },
 	description:
-		"Run a model's file sync from the catalogue: import reads a file in; template or export writes one. It reads and writes as you and ends at your next step.",
+		'Run a listed sync as you. Import reads a file. Template or export produces one. Ends at your next step.',
 	parameters: Schema.Struct({
 		model: Schema.String,
 		sync: Schema.String,
@@ -250,7 +251,7 @@ export const readOutputTool = defineTool('read_output', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
-		'The whole result the transcript cut of a call (by call id) or host notice or job (by the id its cut names).',
+		'Recover a cut result by call id or the notice or job id shown.',
 	parameters: Schema.Struct({ call: Schema.String })
 });
 
@@ -364,33 +365,56 @@ export const downloadTool = defineTool('download', {
 	parameters: Schema.Struct({ url: Schema.String })
 });
 
-export const runJsTool = defineTool('run_js', {
+const inline = {
+	code: Schema.optionalKey(Schema.String),
+	input: Schema.optionalKey(ToolJson),
+	files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))).annotate({
+		description: `Ordered ${FILE_SHAPE}.`
+	})
+};
+const bundled = (modules: boolean) => ({
+	file: Schema.optionalKey(Schema.String).annotate({
+		description: (modules ? `Private .ts id. Imports: .ts files, ${MODULE_NAMES}. No HTTP/tools. Or ` : '') +
+			"'<skill or reference>/<path>' with args, /in and /out."
+	}),
+	args: Schema.optionalKey(Schema.Array(Schema.String))
+});
+const httpAccess = Schema.Union([Schema.Boolean, Schema.Literal('send')]).annotate({
+	description: 'Use true for GET/HEAD or "send" for other methods with confirmation.'
+});
+// Keep decoding the full contract for precise refusals on replay. Show only this step's options.
+const Script = Schema.Struct({ ...inline, ...bundled(true), http: Schema.optionalKey(httpAccess) });
+const decodeScript = Schema.decodeUnknownEffect(Script, CLOSED);
+export const runJsTool = (grant: {
+	bundler: 'off' | 'tree' | 'module';
+	http: 'off' | 'read' | 'send';
+	files: boolean;
+}): ToolDefinition<typeof Script.Type> => ({
+	name: 'run_js',
 	caller: 'direct',
 	behavior: { data: true },
 	description: [
-		'Run JavaScript or TypeScript in a confined V8 runtime that calls the Code Mode API (`tools.<name>(input)`) and HTTP; only what the script returns comes back.',
-		'Write plain JavaScript/TypeScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.',
-		'Each call is a fresh program; nothing carries over. No imports, filesystem or timers (no `setTimeout` or sleep).',
-		"file '<skill>/<path>' runs that skill's script instead, with args, the files at /in/<name> and the skill at /app; what it writes to /out becomes the person's files.",
-		'Prefer an explicit `return`; else the last top-level expression is the result.',
-		"Put multi-line markdown or text for structured calls in an input block and read it as `inputs.<name>`; nothing in it needs escaping. Pick a tag that doesn't appear in the text. To end the text with a newline, leave an empty line before the closing tag.",
+		...(grant.bundler === 'off' ? [] : ['Choose code or file.']),
+		'code: TypeScript. No imports, fences, disk or timers. await tools.<name>(input). Return value or final expression.',
+		'Read input.files[0].bytes.',
+		...(grant.files ? ['Export via return { files: [{ name, text }] } or { files: [{ name, base64 }] }.'] : []),
+		...(grant.bundler === 'module' && grant.files
+			? ['For imports return a .ts file with export default input => value. Run its id as file.']
+			: []),
+		'Literal input (unique end tag)',
 		"// @input: report <<'END'",
 		'# Q3 Summary',
-		'Revenue: `$120k` (C:\\reports\\q3)',
 		'END',
-		'await tools.document({ to: "pdf", name: "q3-summary.pdf", markdown: inputs.report })',
-		"A write not yet allowed (`tools.act`, `tools.run`…) ends the script there and asks the person; approved, only it runs and its answer is the result, so put writes last. Only similar `tools.act` writes may be allowed for the session. Limits: 3 s CPU, 256 MiB, 60 s wall, ≤200 tool calls."
+		'return inputs.report',
+		'Write last. A hold stops the script. Approval runs only that write. Only similar `tools.act` writes may be allowed for the session.',
+		`${LIMITS.guestCpuMs / 1000} s CPU, ${LIMITS.guestMemoryMiB} MiB, ${RUN_JS.wallMs / 1000} s wall, ${RUN_JS.toolCalls} host calls, ${RUN_JS.batch} per batch.`
 	].join('\n'),
-	parameters: Schema.Struct({
-		code: Schema.optionalKey(Schema.String),
-		input: Schema.optionalKey(ToolJson),
-		file: Schema.optionalKey(Schema.String),
-		args: Schema.optionalKey(Schema.Array(Schema.String)),
-		files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))).annotate({
-			description: `conversation files: input.files is an array of ${FILE_SHAPE}, in this order`
-		}),
-		http: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal('send')]))
-	})
+	input: model_schema(Schema.Struct({
+		...inline,
+		...(grant.bundler === 'off' ? {} : bundled(grant.bundler === 'module')),
+		...(grant.http === 'off' ? {} : { http: Schema.optionalKey(grant.http === 'send' ? httpAccess : Schema.Boolean) })
+	})),
+	decode: decodeScript
 });
 
 export const askTool = defineTool('ask', {
@@ -471,7 +495,7 @@ const ALL_TOOLS = [
 	taskTool,
 	documentTool,
 	downloadTool,
-	runJsTool,
+	runJsTool({ bundler: 'module', http: 'send', files: true }),
 	askTool,
 	waitTool
 ];

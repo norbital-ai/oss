@@ -969,7 +969,13 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	function clearSelection() {
 		activeCell = null;
 		cellRange.clear();
-		inlineEdit.cancel();
+		inlineEdit.commit('focus-out');
+	}
+	function leaveGrid(event: PointerEvent | FocusEvent) {
+		if (!gridEl || activeCell === null) return;
+		const target = event.target;
+		if (target instanceof Element && gridEl.contains(target) && target.closest('td[data-cell-row], [data-matrix-footer]')) return;
+		clearSelection();
 	}
 </script>
 
@@ -977,20 +983,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	onbeforeunload={pendingUnload(() => stagedCount > 0)}
 	onpointerup={finishPointerDrag}
 	onpointercancel={finishPointerDrag}
-	onpointerdown={(e) => {
-		if (activeCell === null && cellRange.range === null) return;
-		const target = e.target instanceof Element ? e.target : null;
-		if (
-			target !== null &&
-			gridEl !== null &&
-			gridEl.contains(target) &&
-			(target.closest('tbody td[data-cell-row]') !== null ||
-				target.closest('[data-matrix-footer]') !== null)
-		) {
-			return;
-		}
-		clearSelection();
-	}}
+	onpointerdown={leaveGrid}
+	onfocusin={leaveGrid}
 />
 
 <section
@@ -1199,17 +1193,17 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 									? r === bounds.bottom && c === bounds.right && lockReasonAt(bounds.top, bounds.left) === null
 									: isFocused && !isLocked)}
 							{@const shadows = [
-								inRange && bounds !== null && r === bounds.top ? 'inset 0 2px 0 0 var(--color-brand)' : '',
-								inRange && bounds !== null && r === bounds.bottom ? 'inset 0 -2px 0 0 var(--color-brand)' : '',
-								inRange && bounds !== null && c === bounds.left ? 'inset 2px 0 0 0 var(--color-brand)' : '',
-								inRange && bounds !== null && c === bounds.right ? 'inset -2px 0 0 0 var(--color-brand)' : ''
+								isMulti && bounds !== null && r === bounds.top ? 'inset 0 2px 0 0 var(--color-brand)' : '',
+								isMulti && bounds !== null && r === bounds.bottom ? 'inset 0 -2px 0 0 var(--color-brand)' : '',
+								isMulti && bounds !== null && c === bounds.left ? 'inset 2px 0 0 0 var(--color-brand)' : '',
+								isMulti && bounds !== null && c === bounds.right ? 'inset -2px 0 0 0 var(--color-brand)' : ''
 							]
 								.filter(Boolean)
 								.join(', ')}
 							<td
 								tabindex={isFocused || (activeCell === null && r === 0 && c === 0) ? 0 : -1}
 								onfocus={() => {
-									if (activeCell === null) {
+									if (!isFocused) {
 										activeCell = coord;
 										cellRange.start(coord);
 									}
@@ -1232,9 +1226,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 								onpointerdown={(e) => {
 									if (e.button !== 0 || isEditing) return;
 									e.preventDefault();
-									e.currentTarget.focus({ preventScroll: true });
 									activeCell = coord;
 									cellRange.cell_attrs(coord).onpointerdown(e);
+									e.currentTarget.focus({ preventScroll: true });
 								}}
 								onpointerenter={() => {
 									if (cellRange.dragging || dragMode === 'fill') cellRange.extend(coord);

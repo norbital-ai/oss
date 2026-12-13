@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { Duration, Effect, Stream } from 'effect';
 	import { observe as liveEdge } from '@norbital-ai/ui/effect';
-	import { Badge, Button, Icon, ReadonlyMarkdown, StructuredData, virtual_list, type UiContext } from '@norbital-ai/ui';
+	import { Badge, Button, Icon, RowMenu, ReadonlyMarkdown, StructuredData, virtual_list, type UiContext } from '@norbital-ai/ui';
+	import { NorbiusStrip } from '@norbital-ai/ui/brand';
 	import { Inline, Scroll } from '@norbital-ai/ui/layout';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -138,10 +139,8 @@
 	 * message arrives or is consumed (`decision_frame`); steps and streaming tokens do not reread the log.
 	 */
 	let log = $state<LogRow[]>([]);
-	/** The decisions (by event) and steps (by row) a reader opened. */
+	/** Open decisions, tool rows and step groups. A new conversation clears them together. */
 	const expanded = new SvelteSet<string>();
-	/** Step groups (by item key) the reader opened or closed: their choice outlasts the next step's re-render. */
-	const folded = new SvelteMap<string, boolean>();
 	const decisions = liveEdge(() => {
 		const frame = decision_frame;
 		return !admin || !thread || conversation === null || frame === undefined
@@ -473,7 +472,7 @@
 						data-agent-transcript
 					>
 					<ol
-						class="min-h-full w-full shrink-0 space-y-5 agent-transcript text-sm leading-6 {has_top_plan
+						class="min-h-full w-full shrink-0 space-y-4 agent-transcript text-sm leading-6 pointer-coarse:space-y-2 {has_top_plan
 							? 'pt-14'
 							: 'pt-4'}"
 						style:padding-bottom={dock_height > 0 ? `${dock_height + 24}px` : '1.5rem'}
@@ -482,14 +481,12 @@
 					>
 						{#if conversation === null && rows.length === 0 && status !== 'running' && sent === null}
 							<li
-								class="flex min-h-56 items-center justify-center text-center text-muted-foreground"
+								class="flex min-h-[min(45dvh,25rem)] flex-col items-center justify-center gap-2 text-center"
 								data-agent-empty
 							>
-								<p class="max-w-sm">
-									{t(
-										'Start a conversation. Ask for help or switch to Plan to work through an approach.'
-									)}
-								</p>
+								<NorbiusStrip size={48} label={t('Norbius')} />
+								<h2 class="text-xl font-medium tracking-tight text-balance">{t('What would you like to work on?')}</h2>
+								<p class="max-w-xs text-sm text-balance text-muted-foreground">{t('Ask a question, attach a file or type @ to reference a record.')}</p>
 							</li>
 						{/if}
 						{#if conversation !== null && rows.length === 0 && load_failed}
@@ -526,7 +523,7 @@
 						{#each turns.slice(items) as item, j (itemKey(turns.start + j))}
 							{@const at = turns.start + j}
 							{#if 'steps' in item}
-								<!-- the work between two messages: open while actively streaming (capped with max-h scroll), settling to a compact inline summary when done -->
+								<!-- the work between two messages: show one current action, mount details only on request -->
 								{@const working =
 									status === 'running' && (at === items.length - 1 || item.steps.some(active))}
 								{@const took = worked(item.steps)}
@@ -534,7 +531,7 @@
 								<!-- what it did: its reasoning opens with the steps but is no step of its own -->
 								{@const calls = item.steps.filter((step) => step.tool !== undefined).length}
 								{@const key = itemKey(at)}
-								{@const open = folded.get(key) ?? working}
+								{@const open = expanded.has(key)}
 								{@const deliverables = item.steps.flatMap((st) =>
 									st.tool?.name === 'browser' || st.tool?.studio === 'preview'
 										? []
@@ -549,10 +546,7 @@
 									<details
 										class="group/work min-w-0 w-full"
 										{open}
-										ontoggle={(event) => {
-											if (event.currentTarget.open !== open)
-												folded.set(key, event.currentTarget.open);
-										}}
+										ontoggle={(event) => event.currentTarget.open ? expanded.add(key) : expanded.delete(key)}
 									>
 										<summary
 											class="inline-flex min-h-7 w-fit max-w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-md -ml-1 px-1 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden"
@@ -582,7 +576,7 @@
 												class="size-3 shrink-0 opacity-60 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/work:rotate-90 motion-reduce:transition-none"
 											/>
 										</summary>
-										<Steps {ctx} steps={item.steps} {t} {working} {file_href} opened={expanded} {on_open_subagent} />
+										{#if open}<Steps {ctx} steps={item.steps} {t} {working} {file_href} opened={expanded} {on_open_subagent} />{/if}
 									</details>
 									{#each item.steps.filter((step) => !read_only && approval_cards.has(step.id)) as st (st.id)}
 										<!-- a live change the host holds for the person: at the call that asked for it -->
@@ -715,7 +709,7 @@
 											<div
 												class="min-w-0 max-w-full rounded-2xl border px-3.5 py-2 break-words transition-colors {steering || classifying
 													? 'border-dashed border-brand/55 bg-brand-muted/35'
-													: 'border-border/80 bg-muted'}"
+													: 'border-transparent bg-muted'}"
 												class:line-through={superseded(row)}
 											>
 												<!-- a person's message and an automation's prompt are Markdown: fences render as code blocks; a person's newlines stay line breaks -->
@@ -727,7 +721,7 @@
 														<ReadonlyMarkdown
 															value={row.text}
 															breaks={!automation}
-															class="prose-pre:bg-background prose-pre:text-foreground"
+															class="pointer-coarse:text-base pointer-coarse:leading-6 prose-pre:bg-background prose-pre:text-foreground"
 														/>
 													</div>{/if}{@render attachments(
 													row
@@ -824,33 +818,41 @@
 													>{/if}
 												{#if superseded(row)}<span class="mr-1 text-muted-foreground">{t('Replaced by an edit')}</span>
 												{:else if row.supersedes !== undefined}<span class="mr-1 text-muted-foreground">{t('Edited')}</span>{/if}
-												{#if !thread && (row.text ?? '') !== ''}<Button
-														variant="ghost"
-														size="icon"
-														class="size-6"
-														aria-label={t('Copy')}
-														title={copiedMessage === row.id ? t('Copied') : t('Copy')}
-														onclick={() => copyMessage(row)}
-														><Icon
-															name={copiedMessage === row.id ? 'lucide:check' : 'lucide:copy'}
-															class="size-3.5"
-														/></Button
-													>{/if}
-												{#if writable && revisable(row) && !superseded(row)}<Button
-														variant="ghost"
-														size="icon"
-														class="size-6"
-														aria-label={t('Edit message')}
-														title={t('Edit message')}
-														onclick={() => inlineEdit.begin(row.id, 'imperative', row.text ?? '')}
-														><Icon name="lucide:pencil" class="size-3.5" /></Button
-													>{/if}
-												{#if writable && revisable(row)}<Button
-													variant="ghost" size="icon" class="size-7 pointer-coarse:size-11"
-													aria-label={t('Restart in a new chat from this message')} title={t('Restart in a new chat from this message')}
-													disabled={restart.pending || revision_pending}
-													onclick={() => on_restart(row)}
-												><Icon name={restart.pending && restart.from === row.id ? 'lucide:loader-circle' : 'lucide:git-branch'} class="size-3.5 {restart.pending && restart.from === row.id ? 'animate-spin motion-reduce:animate-none' : ''}" /></Button>{/if}
+												{#if touch.current && writable && revisable(row)}
+													<RowMenu {ctx} actions={[
+														...((row.text ?? '') === '' ? [] : [{ label: t('Copy'), run: () => copyMessage(row) }]),
+														...(superseded(row) ? [] : [{ label: t('Edit message'), run: () => inlineEdit.begin(row.id, 'imperative', row.text ?? '') }]),
+														...(restart.pending || revision_pending ? [] : [{ label: t('Restart in a new chat from this message'), run: () => on_restart(row) }])
+													]} />
+												{:else}
+													{#if !thread && (row.text ?? '') !== ''}<Button
+															variant="ghost"
+															size="icon"
+															class="size-6"
+															aria-label={t('Copy')}
+															title={copiedMessage === row.id ? t('Copied') : t('Copy')}
+															onclick={() => copyMessage(row)}
+															><Icon
+																name={copiedMessage === row.id ? 'lucide:check' : 'lucide:copy'}
+																class="size-3.5"
+															/></Button
+														>{/if}
+													{#if writable && revisable(row) && !superseded(row)}<Button
+															variant="ghost"
+															size="icon"
+															class="size-6"
+															aria-label={t('Edit message')}
+															title={t('Edit message')}
+															onclick={() => inlineEdit.begin(row.id, 'imperative', row.text ?? '')}
+															><Icon name="lucide:pencil" class="size-3.5" /></Button
+														>{/if}
+													{#if writable && revisable(row)}<Button
+														variant="ghost" size="icon" class="size-7 pointer-coarse:size-11"
+														aria-label={t('Restart in a new chat from this message')} title={t('Restart in a new chat from this message')}
+														disabled={restart.pending || revision_pending}
+														onclick={() => on_restart(row)}
+													><Icon name={restart.pending && restart.from === row.id ? 'lucide:loader-circle' : 'lucide:git-branch'} class="size-3.5 {restart.pending && restart.from === row.id ? 'animate-spin motion-reduce:animate-none' : ''}" /></Button>{/if}
+												{/if}
 											{/if}
 										</div>
 										{#if restart.from === row.id && restart.error !== null}<p role="alert" class="max-w-full text-xs text-destructive">{restart.error}</p>{/if}
@@ -1006,7 +1008,7 @@
 										<div {@attach copyable} class="agent-reply">
 											<ReadonlyMarkdown
 												value={row.text}
-												class="prose-pre:bg-muted prose-pre:text-foreground"
+												class="pointer-coarse:text-base pointer-coarse:leading-6 prose-pre:bg-muted prose-pre:text-foreground"
 											/>
 										</div>
 										{#if interrupted(row)}<Badge variant="outline" class="mt-1.5 gap-1 font-normal" data-interrupted

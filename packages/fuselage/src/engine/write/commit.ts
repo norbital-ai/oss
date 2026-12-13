@@ -23,7 +23,7 @@ import { toOwnSql } from '../access/pred.ts';
 import type { Where } from '@norbital-ai/store/kind';
 import { q, cells, null_row_sql, type Catalog } from '@norbital-ai/store';
 import { enqueue, next_due, PARTS, PARTS_TABLE, queue_effects, type Writer } from '../runs/queue.ts';
-import { compileTimers, settledTimerDueSql, timerDisarmedSql } from '../runs/timers.ts';
+import { compileTimers, settledTimerDueSql, timerDisarmedSql, timerCurrent } from '../runs/timers.ts';
 import { is_zone } from '../../decl/zones.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
 import { purgeProposals } from '../approvals/erase.ts';
@@ -415,6 +415,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		rate(c, x.rate);
 		if (mode.kind === 'approvalDecision' || mode.kind === 'rollback') mode.before?.(c);
 		if (x.readGuards?.inconsistent === true) c.assert('false', 'fingerprint');
+		if (x.writer.timer) c.assert(timerCurrent(c, x.writer.timer), 'fingerprint');
 	}
 	if (audit !== undefined && first) {
 		c.cte('__fuselage_audit_receipt', auditReceipt(audit, (role, value) => c.shared(role, value)));

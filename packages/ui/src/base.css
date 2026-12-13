@@ -1464,9 +1464,14 @@ table[data-matrix] {
 }
 table[data-matrix] > :is(thead, tbody) > tr > :is(th[data-column], td[data-column-cell]) {
 	padding-inline: var(--cell-inset);
+}
+table[data-matrix] > thead > tr > th[data-column] {
 	height: var(--cell-height);
 }
-table[data-matrix] > tbody > tr > td[data-column-cell] {
+/* Allow for the row rule beneath a full-height touch control. Filler and
+   action cells share this floor even when their controls are absent. */
+table[data-matrix] > tbody > tr > td {
+	height: max(2.25rem, calc(var(--cell-height) + 1px));
 	vertical-align: middle;
 }
 table[data-inline-grid] > tbody > tr > td[data-column-cell] {
@@ -1478,16 +1483,49 @@ table[data-inline-grid] [data-inline-editor] {
 table[data-matrix] > tbody > tr > td[data-column-cell] [data-field] {
 	padding-block: 0;
 }
-table[data-matrix] > tbody > tr > td[data-column-cell] :is(
-	input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=color],[role=combobox]),
-	[data-date-input], [data-time-range], [data-period-input], [data-money-input], button[role=combobox]
-) {
+/* Only field surfaces lose their frame. Keep the marks of checkboxes, chips and
+   action buttons, and the controls inside a picker panel, distinct. */
+table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] :is(
+	input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=color]), textarea, select,
+	.field-frame, [role=combobox], [data-slot=input-group], [data-slot=input-group-addon],
+	[data-file-field], [data-file-add], [data-file-collection], [data-code-editor],
+	[data-rich-markdown-editor], [data-structured-expand]
+):not(td[data-column-cell] [data-slot=popover-content] *) {
 	border: 0;
 	border-radius: 0;
 	background: transparent;
 	padding-inline: 0;
 	box-shadow: none;
 	outline: none;
+}
+/* The country flag and location pin already identify these pickers. Leave the
+   address the full remaining width and give the dial code its own hit area. */
+table:is([data-matrix], [data-inline-grid]) td[data-column-cell] :is([data-phone-input], [data-point-picker]) .selector-chevron {
+	display: none;
+}
+table:is([data-matrix], [data-inline-grid]) td[data-column-cell] [data-phone-input] [data-slot=input-group-control] {
+	column-gap: 0.5rem;
+}
+table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [data-phone-input] input[type=tel] {
+	inline-size: 14ch;
+}
+table:is([data-matrix], [data-inline-grid]) td[data-column-cell] [data-phone-input] [role=combobox] {
+	min-inline-size: var(--hit-target);
+	justify-content: start;
+}
+table:is([data-matrix], [data-inline-grid]) td[data-column-cell] :is([data-phone-input] [role=combobox], [data-point-picker]):is(:hover, :focus-visible, [aria-expanded=true]) {
+	color: var(--primary);
+	cursor: pointer;
+}
+table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [data-field-body]::before {
+	content: none;
+}
+table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [role=checkbox]:only-child {
+	box-shadow: none;
+}
+table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [data-money-input] > span {
+	padding-inline-start: 0;
+	border: 0;
 }
 table[data-matrix] > tbody > tr > td[data-column-cell] :is(input[data-slot=input], input[data-matrix-input]) {
 	height: var(--cell-height);
@@ -1518,11 +1556,18 @@ table[data-matrix] [data-column-label] {
 table[data-matrix] [data-column-resize]:not(:focus-visible):not(:hover) > span {
 	opacity: 0;
 }
-table[data-matrix] > tbody > tr > td[data-column-cell]:focus-within {
+/* Center status icons in the reserved action space without covering the cell edge. */
+table[data-matrix] [data-row-trailing]:has(> [role=img]) {
+	width: max(2.25rem, var(--hit-target));
+	display: grid;
+	place-items: center;
+	background: transparent;
+}
+table[data-matrix] > tbody > tr > td[data-cell-focused]:not([data-cell-range]) {
 	outline: 2px solid var(--ring);
 	outline-offset: -2px;
 }
-table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:has([aria-invalid=true]) {
+table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:has([aria-invalid=true], [data-invalid=true]) {
 	outline: 2px solid var(--destructive);
 	outline-offset: -2px;
 }
@@ -1530,24 +1575,37 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 [data-child-grid] > div > [data-embedded] [data-table-card] {
 	border-block: 1px solid var(--border-subtle);
 }
+/* Give the value and its editor the same preferred width while still letting
+   longer labels size the column as related records arrive. Reserve the remove
+   action's inset even when the view has no interactive row overlay. */
+[data-child-grid] table[data-matrix] td[data-column-cell] [data-field] {
+	min-inline-size: 10rem;
+}
 [data-child-grid] table[data-matrix] > tbody > tr > td[data-column-cell] input[data-slot=input] {
-	inline-size: 10rem;
+	inline-size: 0;
 	min-inline-size: 100%;
 }
-@media (width < 48rem) {
-	[data-child-grid] table[data-matrix] > tbody > tr > td[data-column-cell] input[data-slot=input] {
-		inline-size: 7.25rem;
+[data-child-grid][data-save-scope=parent] table[data-matrix] td[data-column-cell]:not(:has(~ td[data-column-cell])) {
+	padding-inline-end: 2.25rem;
+}
+@media (pointer: coarse) {
+	[data-child-grid][data-save-scope=parent] table[data-matrix] td[data-column-cell]:not(:has(~ td[data-column-cell])) {
+		padding-inline-end: 3rem;
 	}
-	[data-layout=grid][data-grid-minimum=compact]:has(> [data-field]),
-	[data-generated-fields]:has(> [data-field]) {
+}
+@media (width < 48rem) {
+	[data-child-grid] table[data-matrix] td[data-column-cell] [data-field] {
+		min-inline-size: 7.25rem;
+	}
+	[data-layout=grid][data-grid-minimum=compact]:has(> [data-field-control]) {
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
 		column-gap: 0.75rem;
 	}
 	/* The calendar trigger must fit beside all the date and time segments. */
-	:is([data-generated-fields], [data-grid-minimum], [data-section] [data-layout=grid]) > [data-field]:has([data-date-input=instant]) {
+	:is([data-generated-fields], [data-grid-minimum], [data-section] [data-layout=grid]) > [data-field-control]:has([data-date-input=instant]) {
 		grid-column: 1 / -1;
 	}
-	[data-field]:has(> [data-field-body]):not([data-field-large]) {
+	[data-field-control]:has(> [data-field-body]):not([data-field-large]) {
 		grid-template-rows: 1fr auto;
 	}
 	[data-field-description] {
@@ -1575,9 +1633,6 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[data-view-controls] > :is([data-layout=cluster], [data-layout=inline]) {
 		max-width: 100%;
 		flex-wrap: wrap;
-	}
-	[data-form-overview] > [data-readonly] > [data-field-body] {
-		min-height: 1.5rem;
 	}
 }
 @media (pointer: coarse) {
@@ -1655,11 +1710,23 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	border-block-start: 0;
 	padding-block-start: 0;
 }
-[data-form-overview] > [data-readonly]:not([data-field-large]) {
-	display: flex;
-	flex-wrap: wrap;
+/* Keep the label, value and following rows on the same tracks on Edit. */
+[data-field-body] {
+	min-height: max(2rem, var(--hit-target));
+}
+[data-field-body] > :is([data-readonly].tabular-nums, [data-calendar-value]) {
+	padding-inline: calc(0.625rem + 1px);
+}
+[data-field-body] > [data-readonly].tabular-nums {
 	align-items: center;
-	column-gap: 0.625rem;
+	font-size: 0.75rem;
+}
+@media (pointer: coarse) {
+	[data-field-body] > [data-readonly].tabular-nums {
+		font-size: 1rem;
+		line-height: normal;
+		padding-inline: 0.625rem;
+	}
 }
 /* A thumb needs 44px. Tokens, so a component that must stay dense can zero `--hit-target`.
    Text entry under 16px makes iOS zoom the page on focus; the floor is unlayered so it wins

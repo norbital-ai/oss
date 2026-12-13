@@ -281,9 +281,15 @@ const withComposer = async (
 							await expect
 								.element(page.getByRole('textbox', { name: 'Message', exact: true }))
 								.toBeVisible();
+							await expect.poll(() => target.querySelector('[data-role="steps"] summary')).not.toBeNull();
+							const summary = element<HTMLElement>(target, '[data-role="steps"] summary');
+							expect(target.querySelector('[data-steps-list]')).toBeNull();
+							summary.click();
 							await expect
 								.poll(() => target.querySelectorAll('[data-step][data-tool^="task"]').length)
 								.toBe(10);
+							summary.click();
+							await expect.poll(() => target.querySelector('[data-steps-list]')).toBeNull();
 							await document.fonts.ready;
 							await settleMotion(target);
 							await check(target);

@@ -2,7 +2,7 @@ import { Effect, Option, Predicate, Result, Schema } from 'effect';
 import { AuditQuery, Port, SKILL_FILE, type PortFailure } from '@norbital-ai/host-api';
 import { describe_kind, kind_label } from '@norbital-ai/store/kind';
 import { EFFECT_VERBS } from '../../../decl/model.ts';
-import { driver_of } from '../../../decl/runtime/integration.ts';
+import { scope_of } from '../../../decl/runtime/integration.ts';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import type { ReadRequestJson } from '../../../protocol/read-request.ts';
@@ -400,7 +400,7 @@ export function describeWorkspace(
 				const spec = definitions[name];
 				return spec === undefined
 					? name
-					: `${name} "${before(t(spec.description), '\n').trim()}"${driver_of(spec).personal === true ? ' · personal' : ''}`;
+					: `${name} "${before(t(spec.description), '\n').trim()}" · owner ${scope_of(spec) === 'personal' ? 'me' : 'workspace'}`;
 			}
 		}
 	};
@@ -985,7 +985,7 @@ export function catalogueIndex(
 				: ` Notices: settings { op: 'notifications', input: { channel?: 'email' | 'sms', approvals?: boolean${a.admin ? ', alerts?: boolean' : ''} } } sets where the person's notices go and whether approval requests${a.admin ? ' and workspace alerts (a failed automation or sync, the AI limit)' : ''} reach them there.`);
 	if (settings === 'workspace')
 		index['native:settings'] =
-			"Workspace settings: settings { op, input } with the Settings page's input, each on the person's card: inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id } (sys_invitation); deactivate, reactivate { id }; setAdmin { id, admin }; assign_team { id, team: sys_team id | null } (sys_user); setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } } (System 1 and 2, the models members may pick, system agents on or off); set_retention { every_days?, hour?, notifications_days?, runs_days? }. describe_workspace 'system' gives the current values and model ids. Spending limits, secrets, API keys and billing the administrator sets in Settings; walkthrough shows the way.";
+			"Workspace settings { op, input } require confirmation. inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id } (sys_invitation); deactivate, reactivate { id }; setAdmin { id, admin }; assign_team { id, team: sys_team id | null } (sys_user); setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } } (System 1 and 2, the models members may pick, system agents on or off); set_retention { every_days?, hour?, notifications_days?, runs_days? }. describe_workspace 'system' lists values and model ids. Use Settings for spending limits, secrets, API keys and billing.";
 	for (const tool of mcp) index[`mcp:${tool.name}`] = `${tool.name} — ${before(tool.description, '\n').trim()}`;
 	return index;
 }
@@ -1088,7 +1088,7 @@ export function bindDescribeWorkspaceTool(
 							`assistant: ${JSON.stringify({ system1: agent.system1, system2: agent.system2, models: agent.models, system: { automations: agent.system.automations } })}`,
 							`System 1 models: ${ids(offered.deciders)}`,
 							`System 2 and members' models: ${ids(offered.models)}`,
-							`retention: ${JSON.stringify(retention)}`,
+							`Retention cleanup (workspace time) · retention: ${JSON.stringify(retention)}`,
 							`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
 							`mcp: ${Object.keys(e.manifest.mcp).join(', ') || 'none'}`
 						].join('\n');

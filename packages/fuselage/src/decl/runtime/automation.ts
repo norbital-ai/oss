@@ -221,6 +221,7 @@ export type AutomationSpec =
 	| (AutomationSpecBase & {
 			mode?: 'job';
 			/**
+			 * Automatic starts receive an empty input. Every declared field must be optional or have a default.
 			 * What starts it besides an explicit start or `ctx.schedule`:
 			 * - Write trigger `{ model, verbs?, changed?, where?, enters? }` (with optional top-level `batch` to coalesce bursts).
 			 * - Time trigger `{ model, at, offset?, every?, time?, zone?, grain?, where? }` armed/disarmed inside writes (`fus_timer`).
@@ -276,7 +277,11 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 			input?: S extends { input: infer I } ? ValidAutomationInputs<I> : AutomationInputFields;
 			output?: S extends { output: infer O } ? ValidOutput<O> : OutputKind;
 			on?: S extends { on: infer O extends readonly Trigger[] }
-				? { [I in keyof O]: ValidTrigger<O[I]> }
+				? S extends { input: infer I }
+					? {} extends AutomationInputOf<I, false>
+						? { [K in keyof O]: ValidTrigger<O[K]> }
+						: readonly []
+					: { [K in keyof O]: ValidTrigger<O[K]> }
 				: never;
 			batch?: HasWriteTrigger<S> extends true
 				? Duration
@@ -323,6 +328,7 @@ type TriggerOf<S> = S extends { mode: 'call' }
 	:
 			| Extract<RunTrigger, { kind: 'person' }>
 			| ScheduleTrigger
+			| Extract<RunTrigger, { cause: 'effect' }>
 			| (S extends { on: readonly (infer T)[] } ? DeclaredTriggerOf<T> : never);
 
 type RunCtx<A, Tools extends boolean, To> = Omit<Clock, 'actor'> &

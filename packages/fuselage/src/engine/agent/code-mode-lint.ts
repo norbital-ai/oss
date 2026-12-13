@@ -419,7 +419,7 @@ function inputKindToTs(
 }
 
 /**
- * The read types every Code Mode API shares: a layer's request and sort keys, the ledger roots' filters and rows, and the
+ * The read types every Code Mode API shares: a layer's request and sort keys, the ledger roots' filters, and the
  * started run and stored file other tools answer.
  */
 const READ_TYPES = [
@@ -432,21 +432,21 @@ const READ_TYPES = [
 	'type CodeModeLedgerAudit = { id?: string; text?: string; actor_id?: string; category?: string; action?: string; status?: string; model?: string; record?: string; run?: string; since?: string; until?: string; limit?: number; after?: string };',
 	'type CodeModeRead = CodeModeReadBase & { [relation: string]: unknown };',
 	'type CodeModeReadRoots = { [model: string]: CodeModeRead } & { "$runs"?: CodeModeLedgerRuns; "$approvals"?: CodeModeLedgerApprovals; "$logs"?: CodeModeLedgerLogs; "$audit"?: CodeModeLedgerAudit };',
+	'type CodeModeStarted = { job?: string; run: string; outcome: { kind: "committed" | "pending_approval" | "refused"; [k: string]: any }; note?: string };',
+	'type CodeModeFile = { id: string; name: string; mime: string; size: number };'
+].join('\n');
+
+/**
+ * The read types only the checker declares: ledger rows, the `where` arms it types by kind (`CodeModeWhere`: a period's operators, a
+ * link's `is`) and a root's answer by its request. The API states them in `read`'s description instead.
+ */
+const CHECKER_TYPES = [
 	'interface CodeModeLedgerRows {',
 	'  "$logs": { at: string; level: string; event: string; attributes?: Record<string, any>; run?: string | null; conversation?: string | null; [k: string]: any };',
 	'  "$runs": { id: string; automation: string; status: string; cause: string; due: string; alive_at: string | null; finished: string | null; attempt_count: number; error: { code: string; message?: string } | null; progress: any; input?: any; result?: any; attempts?: any[]; logs?: any };',
 	'  "$approvals": { id: string; model: string; status: string; at: string; [k: string]: any };',
 	'  "$audit": { id: string; at: string; category: string; action: string; status: string; model?: string | null; record?: string | null; summary?: string; [k: string]: any };',
 	'}',
-	'type CodeModeStarted = { job?: string; run: string; outcome: { kind: "committed" | "pending_approval" | "refused"; [k: string]: any }; note?: string };',
-	'type CodeModeFile = { id: string; name: string; mime: string; size: number };'
-].join('\n');
-
-/**
- * The read types only the checker declares: the `where` arms it types by kind (`CodeModeWhere`: a period's operators, a
- * link's `is`) and a root's answer by its request. The API states them in `read`'s description instead.
- */
-const CHECKER_TYPES = [
 	'type CodeModeOperand = { var: string } | { field: string };',
 	'type CodeModeSpan<P extends "date" | "instant"> = P extends "date" ? { from: string | CodeModeOperand; to: string | CodeModeOperand | null } : { start: string | CodeModeOperand; end: string | CodeModeOperand | null };',
 	'type CodeModePeriodWhere<P extends "date" | "instant"> = null | { contains?: string | CodeModeOperand; overlaps?: CodeModeSpan<P>; contained_by?: CodeModeSpan<P>; starts_within?: CodeModeSpan<P>; ends_within?: CodeModeSpan<P>; is_null?: boolean };',
@@ -765,7 +765,7 @@ const documented = (t: Declared, declaration = signature(t)): string[] => {
 };
 
 const HTTP_DECL = [
-	'/** Present only in a run_js call that passes `http: true` (GET and HEAD) or `http: "send"` (any method; each send asks the person). */',
+	'/** Enable GET and HEAD with run_js http: true. See the http parameter for allowed modes. */',
 	'declare function http(request: { method?: string; url: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; text: string }>;'
 ].join('\n');
 

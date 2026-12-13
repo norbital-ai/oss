@@ -1,11 +1,12 @@
 /// <reference types="@vitest/browser-playwright" />
 // The composer's queue against a fake host: a message always goes at once and waits in the queue only until the step ends;
-// only the timer holds one back, for a time or for when the agent finishes; held messages stay editable and removable.
+// a timer or Send after task holds one back; held messages stay editable and removable.
 import { expect, it } from '@effect/vitest';
 import { Effect, Layer, ManagedRuntime, Schema } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { cdp, page, userEvent } from 'vitest/browser';
 import { mount, unmount } from 'svelte';
+import { SHELL_ZH } from '../src/shell/i18n-zh.ts';
 import Agent from '../src/shell/agent/Agent.svelte';
 import { create_fuselage } from '../src/page/fuselage.ts';
 import { AgentQuestion, QBody, type AgentConversation, type AgentRow } from '../src/protocol/schema.ts';
@@ -20,12 +21,15 @@ type Host = {
 	acts: Act[];
 	forks: { conversation: AgentConversation; rows: AgentRow[] }[];
 	post_gate?: Promise<void>;
+	reject_post?: boolean;
+	uploads?: number;
+	multiple_models?: boolean;
 	read_only?: true;
 };
 const ID = 'composer';
 const conversation = (status: AgentConversation['status'], id = ID): AgentConversation => ({
 	id,
-	title: 'Composer',
+	title: 'Contract renewals',
 	at: new Date().toISOString(),
 	status,
 	model: 'default',
@@ -46,9 +50,15 @@ const fake = (host: Host): typeof globalThis.fetch => {
 	return async (input, init) => {
 		const request = new Request(input, init);
 		const path = new URL(request.url).pathname;
+		if (path.endsWith('/files/sys_conversation.inputs')) {
+			host.uploads = (host.uploads ?? 0) + 1;
+			if (host.uploads === 1)
+				return Response.json({ error: { code: 'refused', message: 'Upload interrupted' } }, { status: 409 });
+			return Response.json({ id: '019f6f10-3000-7000-8000-000000000022', name: 'evidence.txt', bytes: 5, mime: 'text/plain' });
+		}
 		if (path.endsWith('/models'))
 			return Response.json({
-				value: { models: [{ id: 'default', label: 'Default' }], default: 'default', mcp: [] }
+				value: { models: [{ id: 'default', label: 'Default' }, ...(host.multiple_models ? [{ id: 'extra', label: 'Another model' }] : [])], default: 'default', mcp: [] }
 			});
 		if (path.endsWith('/act')) {
 			const act = Schema.decodeUnknownSync(Body)(await request.json());
@@ -62,7 +72,10 @@ const fake = (host: Host): typeof globalThis.fetch => {
 				return Response.json({ outcome: { kind: 'committed', output: { conversation: id, message: selected, mode: null }, records: [] }, v: 1 });
 			}
 			if (act.callable === 'sys_message.post') {
+				const rejected = host.reject_post;
 				if (host.post_gate !== undefined) await host.post_gate;
+				if (rejected)
+					return Response.json({ error: { code: 'refused', message: 'Send declined' } }, { status: 409 });
 				const schedule = act.input['schedule'];
 				host.rows.push({
 					id,
@@ -114,14 +127,16 @@ const withPanel = async (
 	start: Partial<Host>,
 	check: (host: Host, controls: { target: HTMLElement; refresh: () => Promise<void>; remount: () => Promise<void> }) => Promise<void>,
 	request: { readonly conversation?: string | null | undefined; readonly prompt?: string; readonly send?: string } = {},
-	options: { readonly storage_key?: string } = {}
+	options: { readonly storage_key?: string; readonly zh?: boolean } = {}
 ) => {
+	const t = (key: string) => options.zh ? SHELL_ZH[key] ?? key : key;
 	const host: Host = { status: 'idle', rows: [], acts: [], forks: [], ...start };
 	const previous = { width: innerWidth, height: innerHeight };
 	await page.viewport(1100, 800);
 	sessionStorage.clear();
 	const target = document.createElement('div');
-	target.style.cssText = 'height:100dvh';
+	// Match the sheet body. Agent cancels its 1rem inset on all four sides.
+	target.style.cssText = 'height:100dvh;padding:1rem;overflow:hidden';
 	document.body.replaceChildren(target);
 	const runtime = ManagedRuntime.make(Layer.empty);
 	const dispose = mount_edge(runtime);
@@ -134,7 +149,7 @@ const withPanel = async (
 						actor: null,
 						policies: [],
 						operation_outputs: { automations: {} },
-						locale: 'en',
+						locale: options.zh ? 'zh' : 'en',
 						base: location.origin,
 						fetch,
 						live: 'snapshot'
@@ -144,7 +159,7 @@ const withPanel = async (
 							envoys: {},
 							ctx: { ui: { kinds: {} } },
 							api: shell_api(fetch, { base: location.origin, after_mutation: () => fuselage.refresh() }), fuselage,
-							t: (key: string) => key,
+							t,
 							...(options.storage_key === undefined ? {} : { storage_key: options.storage_key }),
 							request: 'conversation' in request ? request : { conversation: ID, ...request }
 						};
@@ -152,7 +167,7 @@ const withPanel = async (
 						try {
 							if (host.read_only) await expect.element(page.getByText("Read-only — another member's conversation.")).toBeVisible();
 							else await expect
-								.element(page.getByRole('textbox', { name: 'Message', exact: true }))
+								.element(page.getByRole('textbox', { name: t('Message'), exact: true }))
 								.toBeVisible();
 							await check(host, { target, refresh: () => runtime.runPromise(fuselage.refresh()), remount: async () => {
 								await unmount(view);
@@ -254,7 +269,7 @@ it('a message sent during a turn steers inline in the transcript with zero compo
 		const composer = () => target.querySelector<HTMLElement>('[data-agent-composer]');
 		const composerBefore = composer()?.getBoundingClientRect().top;
 		await message().fill('steer this');
-		await expect.element(page.getByRole('button', { name: 'Send at the next step' })).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Change current task' })).toBeVisible();
 		await userEvent.keyboard('{Enter}');
 		await expect.poll(() => list('queue')?.textContent).toContain('steer this');
 		await expect.poll(() => target.querySelector('[data-steering]')?.textContent).toContain('Steering · next step');
@@ -361,7 +376,7 @@ it('under a coarse pointer Return is a new line, Send sends, and a queued messag
 				await userEvent.keyboard('{Enter}');
 				await expect.element(message()).toHaveValue('steer\n');
 				expect(host.acts).toHaveLength(acts);
-				await page.getByRole('button', { name: 'Send at the next step' }).click();
+				await page.getByRole('button', { name: 'Change current task' }).click();
 				await expect
 					.poll(() => host.acts.at(-1))
 					.toMatchObject({
@@ -386,7 +401,7 @@ it('the queue offers no separate steer: every message already steers', async () 
 		},
 		async (_host, { target }) => {
 			await expect.poll(() => target.querySelector('[data-queued="q2"]')?.textContent).toContain('second');
-			await expect.element(page.getByRole('button', { name: 'Steer' })).not.toBeInTheDocument();
+			await expect.element(page.getByRole('button', { name: 'Change current task' })).not.toBeInTheDocument();
 		}
 	);
 });
@@ -407,8 +422,7 @@ it('the timer shows only with something to send', async () => {
 it('when the agent finishes: offered during a turn, listed, not in the transcript', async () => {
 	await withPanel({ status: 'running' }, async (host) => {
 		await type('next task');
-		await openSchedule();
-		await page.getByRole('button', { name: 'When Norbius finishes' }).click();
+		await page.getByRole('button', { name: 'Send after task' }).click();
 		await expect.poll(() => list('scheduled')?.textContent).toContain('next task');
 		expect(list('scheduled')?.textContent).toContain('When Norbius finishes');
 		expect(host.acts.at(-1)?.input).toMatchObject({ text: 'next task', schedule: 'finish' });
@@ -422,7 +436,7 @@ it('a time: only the future, sent as an instant; nothing to finish when idle', a
 		await type('at noon');
 		await openSchedule();
 		await expect
-			.element(page.getByRole('button', { name: 'When Norbius finishes' }))
+			.element(page.getByRole('button', { name: 'Send after task' }))
 			.not.toBeInTheDocument();
 		const schedule = page.getByRole('button', { name: 'Schedule', exact: true });
 		await expect.element(schedule).toBeDisabled();
@@ -678,7 +692,7 @@ it('renders multi-question MCQ, MRQ, and free-text forms and submits structured 
 	);
 });
 
-it('auto-opens active tool steps with a bounded scrollable max-height and exposes Agent/Plan + Queue/Steer controls', async () => {
+it('shows the current action and mounts the bounded technical list only on request', async () => {
 	const steps = Array.from({ length: 18 }, (_, index) => ({
 		id: `step-${index + 1}`,
 		seq: index + 2,
@@ -710,11 +724,21 @@ it('auto-opens active tool steps with a bounded scrollable max-height and expose
 					.poll(() => target.querySelector<HTMLDetailsElement>('[data-role="steps"] > details') !== null)
 					.toBe(true);
 				const group = target.querySelector<HTMLDetailsElement>('[data-role="steps"] > details');
-				const listEl = target.querySelector<HTMLElement>('[data-steps-list]');
-				if (group === null || listEl === null) throw new Error('Missing running step group');
-				expect(group.open).toBe(true);
+				const summary = group?.querySelector('summary');
+				if (!group || !summary) throw new Error('Missing running step group');
+				expect(group.open).toBe(false);
+				expect(summary.textContent).toContain('18 steps');
+				expect(summary.hasAttribute('data-working')).toBe(true);
+				expect(group.querySelector('[data-steps-list]')).toBeNull();
+				summary.focus();
+				await userEvent.keyboard('{Enter}');
+				await expect.poll(() => group.querySelector('[data-steps-list]')).not.toBeNull();
+				const listEl = group.querySelector<HTMLElement>('[data-steps-list]');
+				if (!listEl) throw new Error('No expanded steps');
 				await expect.poll(() => listEl.scrollHeight > listEl.clientHeight).toBe(true);
 				expect(listEl.getBoundingClientRect().height).toBeLessThanOrEqual(300);
+				summary.click();
+				await expect.poll(() => group.querySelector('[data-steps-list]')).toBeNull();
 
 				const modeToggle = target.querySelector<HTMLButtonElement>('[data-agent-mode-toggle]');
 				if (modeToggle === null) throw new Error('Missing Agent/Plan mode toggle');
@@ -725,9 +749,9 @@ it('auto-opens active tool steps with a bounded scrollable max-height and expose
 				await expect.poll(() => modeToggle.textContent?.trim()).toBe('Agent');
 
 				await type('also include inactive sites');
-				await expect.element(page.getByRole('button', { name: 'Queue', exact: true })).toBeVisible();
-				await expect.element(page.getByRole('button', { name: 'Send at the next step' })).toBeVisible();
-				await page.getByRole('button', { name: 'Queue', exact: true }).click();
+				await expect.element(page.getByRole('button', { name: 'Send after task', exact: true })).toBeVisible();
+				await expect.element(page.getByRole('button', { name: 'Change current task' })).toBeVisible();
+				await page.getByRole('button', { name: 'Send after task', exact: true }).click();
 				await expect.poll(() => host.acts.at(-1)?.input).toMatchObject({
 					text: 'also include inactive sites',
 					schedule: 'finish'
@@ -887,26 +911,221 @@ it('shows the per-run notification bell beside Stop only while running and toggl
 	});
 });
 
-it('keeps composer toolbar controls compact and uniform at narrow mobile widths', async () => {
-	await page.viewport(375, 760);
+it.each([320, 375, 390])('keeps composer controls reachable at %i px', async (width) => {
+	await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: true });
 	try {
-		await withPanel({ status: 'running' }, async (_host, { target }) => {
-			await type('check narrow layout');
+		await withPanel({ status: 'running', multiple_models: true }, async (_host, { target }) => {
+			await page.viewport(width, 760);
+			await expect.poll(() => target.clientHeight).toBe(760);
+			expect(innerWidth).toBe(width);
+			expect(matchMedia('(pointer: coarse)').matches).toBe(true);
+			await type('Also include upcoming renewals');
 			const form = target.querySelector<HTMLFormElement>('[data-agent-composer] form');
 			const modeToggle = target.querySelector<HTMLButtonElement>('[data-agent-mode-toggle]');
-			const meter = target.querySelector<HTMLButtonElement>('[data-context-meter]');
+			const session = target.querySelector<HTMLButtonElement>('[data-rail-toggle]');
 			const schedule = target.querySelector<HTMLButtonElement>('[data-agent-schedule]');
 			const notify = target.querySelector<HTMLButtonElement>('[data-agent-notify]');
-			if (!form || !modeToggle || !meter || !schedule || !notify) throw new Error('Missing composer controls');
+			if (!form || !modeToggle || !session || !schedule || !notify) throw new Error('Missing composer controls');
 			const formRect = form.getBoundingClientRect();
-			for (const el of [modeToggle, meter, schedule, notify]) {
+			expect(formRect.left).toBeGreaterThanOrEqual(0);
+			expect(formRect.right).toBeLessThanOrEqual(width);
+			for (const el of form.querySelectorAll('button')) {
 				const rect = el.getBoundingClientRect();
-				expect(Math.round(rect.height)).toBeLessThanOrEqual(30);
+				expect(rect.left).toBeGreaterThanOrEqual(formRect.left - 1);
 				expect(rect.right).toBeLessThanOrEqual(formRect.right + 1);
+				expect(rect.bottom).toBeLessThanOrEqual(innerHeight);
+				expect(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('button')).toBe(el);
+			}
+			for (const el of [modeToggle, session, schedule, notify]) {
+				const rect = el.getBoundingClientRect();
+				expect(rect.height).toBeGreaterThanOrEqual(44);
+				expect(rect.width).toBeGreaterThanOrEqual(44);
 			}
 			expect(modeToggle.getBoundingClientRect().width).toBeGreaterThan(modeToggle.getBoundingClientRect().height);
+			await page.getByRole('button', { name: 'Session', exact: true }).click();
+			await expect.element(page.getByRole('combobox', { name: /Model/ })).toBeVisible();
+			await expect.poll(() => target.querySelector('[data-agent-rail]')?.textContent).toContain('Context');
+			await userEvent.keyboard('{Escape}');
+			await expect.element(message()).toHaveValue('Also include upcoming renewals');
 		});
 	} finally {
-		await page.viewport(1280, 760);
+		await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: false });
+	}
+});
+
+it('Tab leaves the message for the attachment control without changing how the task runs', async () => {
+	await withPanel({}, async (host, { target }) => {
+		await message().fill('Review my draft');
+		await userEvent.keyboard('{Tab}');
+		expect(document.activeElement?.getAttribute('aria-label')).toBe('Attach media or files');
+		expect(target.querySelector('[data-agent-mode-toggle]')?.getAttribute('aria-pressed')).toBe('false');
+		await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+		await expect.element(message()).toHaveFocus();
+		expect(host.acts).toHaveLength(0);
+	});
+});
+
+it('keeps a newer draft separate from a late rejection and recovers both without resending', async () => {
+	const pending = Promise.withResolvers<void>();
+	await withPanel({ post_gate: pending.promise, reject_post: true }, async (host, { remount }) => {
+		try {
+			await message().fill('first request');
+			await userEvent.keyboard('{Enter}');
+			await expect.poll(() => host.acts.length).toBe(1);
+			await message().fill('a different request');
+			pending.resolve();
+			await expect.element(page.getByText('Send declined', { exact: false })).toBeVisible();
+			await expect.element(message()).toHaveValue('a different request');
+			await remount();
+			await expect.element(message()).toHaveValue('a different request');
+			await page.getByRole('button', { name: 'Restore draft' }).click();
+			await expect.element(message()).toHaveValue('first request');
+			await expect.element(message()).toHaveFocus();
+			await page.getByRole('button', { name: 'Restore draft' }).click();
+			await expect.element(message()).toHaveValue('a different request');
+			await page.getByRole('button', { name: 'Discard draft' }).click();
+			await expect.element(page.getByRole('button', { name: 'Restore draft' })).not.toBeInTheDocument();
+			await expect.element(message()).toHaveValue('a different request');
+			expect(host.acts).toHaveLength(1);
+			expect(host.rows).toHaveLength(0);
+		} finally {
+			pending.resolve();
+		}
+	});
+});
+
+it('keeps the file and returns focus on upload refusal, then posts once on explicit retry', async () => {
+	await withPanel({}, async (host, { target }) => {
+		await message().fill('Check evidence');
+		const input = target.querySelector<HTMLInputElement>('input[type=file]');
+		if (!input) throw new Error('No file input');
+		const files = new DataTransfer();
+		files.items.add(new File(['hello'], 'evidence.txt', { type: 'text/plain' }));
+		input.files = files.files;
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+		await expect.poll(() => host.uploads).toBe(1);
+		await page.getByRole('button', { name: 'Send', exact: true }).click();
+		await expect.element(page.getByText('evidence.txt: Upload interrupted')).toBeVisible();
+		await expect.element(message()).toHaveValue('Check evidence');
+		expect(host.acts).toHaveLength(0);
+		await expect.element(message()).toHaveFocus();
+		await userEvent.keyboard('{Enter}');
+		await expect.poll(() => host.rows.length).toBe(1);
+		expect(host.uploads).toBe(2);
+		expect(host.acts).toHaveLength(1);
+		expect(host.acts[0]?.input).toMatchObject({ text: 'Check evidence', attachments: [{ id: '019f6f10-3000-7000-8000-000000000022' }] });
+	});
+});
+
+it.each([320, 375, 390, 1100])('offers both task actions together and keeps a deferred request readable at %i px', async (width) => {
+	const touch = width < 1000;
+	const zh = width === 375;
+	const dark = width === 390 || width === 375;
+	await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: touch });
+	document.documentElement.classList.toggle('dark', dark);
+	try {
+		await withPanel({ status: 'running', multiple_models: true, rows: [
+			{ id: 'u1', seq: 1, role: 'user', text: zh ? '请核对即将续订的合同' : 'Check upcoming contract renewals', state: 'consumed', tag: null },
+			{ id: 's1', seq: 2, role: 'user', text: (zh ? '导出待审核的合同' : 'Export contracts for review') + ' — ' + 'A'.repeat(160), state: 'scheduled', tag: 'scheduled' }
+		] }, async (_host, { target }) => {
+			await page.viewport(width, 760);
+			await expect.poll(() => target.clientHeight).toBe(760);
+			expect(innerWidth).toBe(width);
+			expect(matchMedia('(pointer: coarse)').matches).toBe(touch);
+			await page.getByRole('textbox', { name: zh ? '消息' : 'Message', exact: true }).fill(zh ? '仅包括本季度的合同' : 'Only include this quarter');
+			const later = target.querySelector<HTMLElement>('[data-agent-queue-after]');
+			const change = target.querySelector<HTMLElement>('[data-agent-composer] button[type=submit]');
+			const text = target.querySelector<HTMLElement>('[data-scheduled] [title]');
+			if (!later || !change || !text) throw new Error('Missing task controls');
+			expect(later.innerText.trim()).toBe(zh ? '完成后发送' : 'Send after task');
+			expect(change.innerText.trim()).toBe(zh ? '修改当前任务' : 'Change current task');
+			expect(change.scrollWidth).toBeLessThanOrEqual(change.clientWidth);
+			expect(later.scrollWidth).toBeLessThanOrEqual(later.clientWidth);
+			expect(later.getBoundingClientRect().y).toBe(change.getBoundingClientRect().y);
+			expect(text.getBoundingClientRect().width).toBeGreaterThan(80);
+			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+			for (const button of target.querySelectorAll<HTMLElement>('[data-agent-composer] button')) {
+				const rect = button.getBoundingClientRect();
+				if (touch) {
+					expect(rect.height, button.outerHTML).toBeGreaterThanOrEqual(44);
+					expect(rect.width, button.outerHTML).toBeGreaterThanOrEqual(44);
+				}
+				expect(rect.right).toBeLessThanOrEqual(width);
+				expect(rect.left).toBeGreaterThanOrEqual(0);
+				expect(rect.bottom).toBeLessThanOrEqual(innerHeight);
+				expect(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('button')).toBe(button);
+			}
+		}, {}, { zh });
+	} finally {
+		document.documentElement.classList.remove('dark');
+		await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: false });
+	}
+});
+
+it('does not restore a cancelled message after a delayed rejection', async () => {
+	const pending = Promise.withResolvers<void>();
+	await withPanel({ status: 'running', post_gate: pending.promise, reject_post: true }, async (host, { target }) => {
+		try {
+			await type('Do not restore this request');
+			await page.getByRole('button', { name: 'Send after task' }).click();
+			await expect.poll(() => host.acts.length).toBe(1);
+			await page.getByRole('button', { name: 'Remove', exact: true }).click();
+			await expect.poll(() => list('scheduled')).toBeNull();
+			await message().fill('Keep only this draft');
+			pending.resolve();
+			host.reject_post = false;
+			await userEvent.keyboard('{Enter}');
+			await expect.poll(() => host.rows[0]?.text).toBe('Keep only this draft');
+			expect(host.acts).toHaveLength(2);
+			expect(target.querySelector('[role=alert]')).toBeNull();
+			expect(target.querySelector('[data-composer-dock]')).toBeNull();
+		} finally {
+			pending.resolve();
+		}
+	});
+});
+
+it.each([320, 390])('opens message actions on a phone and keeps the active draft at %i px', async (width) => {
+	await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: true });
+	await cdp().send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+	document.documentElement.classList.toggle('dark', width === 390);
+	try {
+		await withPanel({ rows: [
+			{ id: 'm1', seq: 1, role: 'user', at: '2026-12-13T09:22:00Z', text: 'Which contracts need a decision before Friday?', state: 'consumed', tag: null },
+			{ id: 'm2', seq: 2, role: 'assistant', text: '**Two renewals need review.** Both are waiting for your approval.\n\n**Atlas Supply** · Wednesday\nThe new quote is 4% higher. The notice period stays at 30 days.\n\n**North Pier** · Thursday\nThe supplier removed the price cap. The revised agreement is missing a signature.', state: null, tag: null }
+		] }, async (host, { target }) => {
+			await page.viewport(width, 720);
+			await expect.poll(() => target.clientHeight).toBe(720);
+			expect(innerWidth).toBe(width);
+			expect(matchMedia('(prefers-reduced-motion: reduce)').matches).toBe(true);
+			await type('Draft a reply for each one');
+			const menu = target.querySelector<HTMLButtonElement>('[data-role=user] [data-row-menu]');
+			if (!menu) throw new Error('No message menu');
+			expect(menu.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+			menu.click();
+			await expect.element(page.getByRole('menuitem', { name: 'Edit message' })).toBeVisible();
+			await userEvent.keyboard('{Escape}');
+			await expect.element(message()).toHaveValue('Draft a reply for each one');
+			expect(host.acts).toHaveLength(0);
+			await page.viewport(width, 410);
+			await expect.poll(() => target.clientHeight).toBe(410);
+			await message().fill('Please review\n' + 'A'.repeat(140));
+			const send = target.querySelector('[data-agent-composer] button[type=submit]');
+			if (!send) throw new Error('No send button');
+			expect(innerHeight).toBe(410);
+			expect(send.getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight);
+			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+		});
+		await withPanel({}, async (_host, { target }) => {
+			await page.viewport(width, 720);
+			await expect.poll(() => target.clientHeight).toBe(720);
+			await expect.element(page.getByRole('heading', { name: 'What would you like to work on?' })).toBeVisible();
+			expect(target.querySelector('[data-agent-empty]')?.textContent).toContain('type @');
+			await expect.element(message()).toHaveValue('');
+		}, { conversation: null });
+	} finally {
+		document.documentElement.classList.remove('dark');
+		await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		await cdp().send('Emulation.setEmulatedMedia', { features: [] });
 	}
 });

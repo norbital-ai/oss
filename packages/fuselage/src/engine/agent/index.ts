@@ -6,7 +6,7 @@
 // child conversation run under the delegating turn's `as`, never wider. Hosts drive `drain`; nothing here names a host.
 // A claimed turn holds a three-minute lease its heartbeat renews and queues the platform run `agent.turn`, so a turn
 // whose process died is taken over once the lease lapses, and never runs twice at once.
-import { Port } from '@norbital-ai/host-api';
+import { Port, uuidv7 } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
 import {
 	Clock,
@@ -107,7 +107,6 @@ export {
 	AGENT_LIMITS,
 	AgentDrains,
 	ANSWERED,
-	approvedCalls,
 	callKey,
 	checkRounds,
 	FIXED,
@@ -180,12 +179,6 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		start: kickDetached
 	});
 
-	/** Idle only when nothing is queued; otherwise the turn continues. */
-	const settle = Effect.fn('Agents.settle')(function* (id: string) {
-		if (yield* queue.finished(id)) return false;
-		return (yield* store.idle(id, true)) === 1;
-	});
-
 	/** Turns running here, told to the host as each starts and ends: one works on past the request that started it. */
 	let turning = 0;
 	const counted = <A, E, R>(turn: Effect.Effect<A, E, R>) =>
@@ -206,11 +199,12 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 			yield* queue.ring(id);
 			return { ran: false, reply: null };
 		}
+		const turn = uuidv7();
 		const fiber = yield* FiberMap.run(
 			running,
 			id,
-			counted(Effect.scoped(drainTurn(id, options))).pipe(
-				Effect.onInterrupt(() => store.release(id))
+			counted(Effect.scoped(drainTurn(id, turn, options))).pipe(
+				Effect.onInterrupt(() => store.release(id, turn))
 			),
 			{
 				onlyIfMissing: true
@@ -242,17 +236,9 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 
 	// a turn running in any generation reads the stop at its next step; stopping it here tells its parent, once
 	const stop = Effect.fn('Agents.stop')(function* (id: string) {
-		const was = yield* store.convChanged(
-			sql(
-				`UPDATE sys_conversation AS c SET status = 'stopped', lease_until = NULL, revision = revision + 1, updated_at = now() WHERE id = $1 AND status = 'running'`,
-				id
-			)
-		);
-		if (was.length === 0) yield* store.setConv(id, `status = 'stopped', lease_until = NULL`);
-		yield* db.write({ text: 'DELETE FROM fus_conversation_notify WHERE conversation = $1', params: [id] });
-		yield* store.cancelQueued(id);
+		const runningBeforeStop = yield* store.stop(id);
 		yield* FiberMap.remove(running, id);
-		if (was.length > 0)
+		if (runningBeforeStop)
 			yield* lifecycle
 				.reportUp(id, null, true)
 				.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
@@ -273,7 +259,6 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		reading,
 		validators,
 		reports,
-		settle,
 		steer: lifecycle.steer,
 		kick,
 		drain,

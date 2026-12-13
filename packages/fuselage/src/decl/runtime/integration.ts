@@ -391,6 +391,8 @@ export const IntegrationSpec = Schema.Struct({
 	 */
 	http: Schema.optionalKey(Schema.Struct({
 		base_url: Schema.String,
+		/** Set only when the provider deduplicates every sync mutation by Idempotency-Key across the retry window. */
+		idempotent_writes: Schema.optionalKey(Schema.Literal(true)),
 		auth: Schema.optionalKey(Schema.Union([
 			Schema.Struct({ bearer: Schema.String }),
 			Schema.Struct({ header: Schema.Struct({ name: Schema.String, value: Schema.String }) }),
@@ -451,13 +453,11 @@ type TextField<F> = {
 	string;
 type HttpFor<S> =
 	DriverIn<S> extends 'http'
-		? {
+		? Pick<NonNullable<IntegrationSpec['http']>, 'allow' | 'lend' | 'idempotent_writes'> & {
 				base_url: `https://${string}` | TextField<Part<S, 'configuration'>>;
 				auth?: S extends { oauth: unknown }
 					? 'error: an oauth integration authenticates with its token; drop auth'
 					: HttpAuth<keyof Part<S, 'credential'> & string>;
-				allow?: NonNullable<NonNullable<IntegrationSpec['http']>['allow']>;
-				lend?: true;
 			}
 		: 'error: only an http integration declares http';
 /** An http definition names the endpoints of its grant; another oauth driver's provider knows them. */

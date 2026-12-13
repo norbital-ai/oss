@@ -723,6 +723,8 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 					`policies: '${p}' scopes by actor.*; an automation runs as the system identity; actor.* matches nothing`
 				);
 		for (const [field, kind] of Object.entries(a.input ?? {})) {
+			if (a.on?.length && !kind.optional && (kind.kind === 'rows' || kind.default === undefined))
+				at('automation/input', 'automation', name, `input.${field} needs a default or optional: true for automatic starts`);
 			if (kind.kind !== 'rows') continue;
 			const model = m.exposures[kind.of] ?? SYSTEM.exposures[kind.of];
 			if (kind.of === 'sys_run' || model === undefined)

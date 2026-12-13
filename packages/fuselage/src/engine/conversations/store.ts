@@ -131,7 +131,8 @@ export function post(
 	return row;
 }
 export function claim(c: Chain, conversation: string, turn: string): string {
-	const waiting = `q.conversation = ${c.p(conversation)} AND q.state = 'queued' AND q.delivered_turn IS NULL AND q.addressed IS DISTINCT FROM false`;
+	const waiting = `q.conversation = ${c.p(conversation)} AND q.state = 'queued' AND q.delivered_turn IS NULL AND q.addressed IS DISTINCT FROM false
+		AND EXISTS (SELECT 1 FROM sys_conversation WHERE id = q.conversation AND status = 'running' AND lease_turn = ${c.p(turn)})`;
 	// a message joins the transcript where it is heard, the tail, oldest first: what the model already read never moves
 	return msg(
 		c,

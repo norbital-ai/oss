@@ -1,5 +1,5 @@
 // The example host accepts a local PGlite workspace with the optional model providers off.
-import { describe, expect, it } from '@effect/vitest';
+import { describe, expect, it, vi } from '@effect/vitest';
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { Effect, FileSystem, Path } from 'effect';
 import { randomBytes } from 'node:crypto';
@@ -27,6 +27,7 @@ describe('example/norbital.host.ts', () => {
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
 					process.env = saved;
+					vi.unstubAllGlobals();
 				})
 			);
 			Object.assign(process.env, {
@@ -36,11 +37,46 @@ describe('example/norbital.host.ts', () => {
 				FUSELAGE_MASTER_KEY: randomBytes(32).toString('hex'),
 				FUSELAGE_FILES_PROVIDER: 'local',
 				FUSELAGE_FILES_ENDPOINT: path.join(dir, 'files'),
-				FUSELAGE_TRANSACTIONAL_EMAIL: 'log'
+				FUSELAGE_TRANSACTIONAL_EMAIL: 'log',
+				FUSELAGE_CONVERT_PROVIDER: 'norbital',
+				FUSELAGE_CONVERT_ENDPOINT: 'http://127.0.0.1:8090',
+				FUSELAGE_CONVERT_CREDENTIAL: 'fixture'
 			});
 			// the server's own loading: the module's shape is validated and `serving.close` runs with the scope
-			const { facilities } = yield* load_host(copied);
+			const { facilities, serving } = yield* load_host(copied);
 			expect(is_off(facilities.intelligence.system2)).toBe(true);
+
+			const ingest = serving.convert?.ingest;
+			if (!ingest) return yield* Effect.fail(new Error('Missing document ingestion'));
+			const requests: Request[] = [];
+			vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+				requests.push(new Request(input, init));
+				return Response.json({ error: 'unsupported', message: 'no parser' }, { status: 415 });
+			});
+			const meta = { name: 'scan.pdf', mime: 'application/pdf' };
+			const bytes = new Uint8Array([0, 10, 254, 255]);
+			const files = facilities.storage.files;
+			const { key, sha256 } = yield* Effect.promise((signal) => files.put(bytes, meta, signal));
+			const file = { ...meta, sha256, lane: 'test' };
+			for (const source of [
+				{ ...file, key },
+				{ ...file, bytes }
+			]) {
+				const result = yield* Effect.tryPromise((signal) => ingest(source, {}, signal));
+				expect(result).toEqual({ unsupported: 'no parser' });
+			}
+			yield* Effect.promise((signal) => files.remove(key, signal));
+			const missing = yield* Effect.tryPromise((signal) =>
+				ingest({ ...file, key }, {}, signal)
+			).pipe(Effect.flip);
+			expect(missing).toBeDefined();
+			expect(requests).toHaveLength(2);
+			for (const request of requests) {
+				const url = new URL(request.url);
+				expect(url.searchParams.get('lane')).toBe('test');
+				expect(url.searchParams.has('key')).toBe(false);
+				expect(new Uint8Array(yield* Effect.promise(() => request.arrayBuffer()))).toEqual(bytes);
+			}
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 	);
 });

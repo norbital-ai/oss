@@ -197,13 +197,11 @@ export interface PageFuselage {
 	 * recover a refusal with `Effect.catchTag('ActRefused', …)`. A public page's visitor makes only the calls its
 	 * public policies name, each counted against its `act` limit; any other start is refused `forbidden`.
 	 */
-	run<const A extends string>(
+	run<const A extends string, const Batch extends readonly StartInput<NoInfer<A>>[] = readonly StartInput<A>[]>(
 		automation: Is<A, AutomationName>,
-		input: NoInfer<
-			AutomationSpecOf<A> extends { mode: 'call' }
-				? StartInput<A>
-				: StartInput<A> | readonly StartInput<A>[]
-		>
+		input: NoInfer<StartInput<A>> | (AutomationSpecOf<A> extends { mode: 'call' }
+			? never
+			: Batch & (Batch extends readonly [] ? never : unknown))
 	): AutomationSpecOf<A> extends { mode: 'call' }
 		? PageCall<StartOutput<A>, ActRefused | ActConflict | ActUnknown | ProtocolFailed> & {
 				readonly mode: 'call';

@@ -120,6 +120,8 @@ sync('orders', 'ledger', {
 	batch: 50,
 	write: function* (changes, ctx) {
 		expectTypeOf(ctx.configuration.max_lag_minutes).toEqualTypeOf<number>();
+		expectTypeOf(changes[0]?.$key).toEqualTypeOf<string | undefined>();
+		expectTypeOf(changes[0]?.reconcile).toEqualTypeOf<true | undefined>();
 		yield* ctx.request({ op: 'values', values: { n: changes.length } });
 		return changes.map(({ row, $id, $version, instance }) => {
 			expectTypeOf(instance).toEqualTypeOf<InstanceId<'kingdee'>>();
@@ -198,7 +200,7 @@ integration('erpp', { description: 'x', driver: 'http' });
 integration('erp', {
 	description: 'x',
 	driver: 'http',
-	http: { base_url: 'https://erp' },
+	http: { base_url: 'https://erp', idempotent_writes: true },
 	oauth: {
 		client: 'CALENDAR_CLIENT',
 		secret: 'CALENDAR_SECRET',

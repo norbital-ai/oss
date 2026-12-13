@@ -27,7 +27,9 @@ export function enqueue(
 	rows: readonly QueuedRun[] | { readonly select: string },
 	options: {
 		readonly when?: string | undefined;
-		readonly conflict?: 'replace' | 'keep' | 'earliest' | 'batch_write' | undefined;
+		readonly conflict?: 'replace' | 'keep' | 'earliest' | 'batch_write' | 'schedule_replace' | 'schedule_earliest' | undefined;
+		readonly alternate?: Readonly<Record<string, QueuedRun>>;
+		readonly versions?: Readonly<Record<string, string>>;
 	} = {}
 ): string {
 	const names = pieces.get(c) ?? [];
@@ -39,8 +41,21 @@ export function enqueue(
 			? rows.select
 			: `SELECT * FROM jsonb_array_elements(${c.p(rows)}::jsonb) AS v(j)`;
 	const json = 'select' in rows ? 'to_jsonb(v)' : 'v.j';
+	const alt = options.alternate && Object.keys(options.alternate).length
+		? `(${c.p(options.alternate)}::jsonb -> excluded.key)` : undefined;
+	const version = options.versions && Object.keys(options.versions).length
+		? `(${c.p(options.versions)}::jsonb ->> excluded.key)` : undefined;
+	const winner = alt === undefined ? 'excluded.due_at' : `coalesce((${alt}->>'due_at')::timestamptz, excluded.due_at)`;
 	const conflict =
-		options.conflict === 'replace' || options.conflict === 'earliest'
+		options.conflict === 'schedule_replace' || options.conflict === 'schedule_earliest'
+			? `ON CONFLICT (key) DO UPDATE SET (input, due_at, trigger, starter, actor, depth) = ${alt === undefined
+				? '(excluded.input, excluded.due_at, excluded.trigger, excluded.starter, excluded.actor, excluded.depth)'
+				: `(SELECT j->'input', (j->>'due_at')::timestamptz, j->'trigger', j->'starter', j->>'actor', (j->>'depth')::int
+					FROM (SELECT coalesce(${alt},to_jsonb(excluded)) AS j) chosen)`}
+			WHERE sys_run.automation = excluded.automation AND sys_run.state = 'queued' AND sys_run.attempts = 0
+			${version === undefined ? '' : `AND fus_assert(${version} IS NULL OR sys_run.id || ':' || sys_run.xmin::text=${version}, 'fingerprint', NULL)`}
+			${options.conflict === 'schedule_earliest' ? `AND ${winner} < sys_run.due_at` : ''}`
+		: options.conflict === 'replace' || options.conflict === 'earliest'
 			? `ON CONFLICT (key) DO UPDATE SET input = excluded.input, due_at = ${options.conflict === 'earliest' ? 'least(sys_run.due_at, excluded.due_at)' : 'excluded.due_at'}, trigger = coalesce(excluded.trigger, sys_run.trigger)
 		WHERE sys_run.automation = excluded.automation AND sys_run.state = 'queued' AND sys_run.attempts = 0`
 			: options.conflict === 'batch_write'
@@ -119,16 +134,6 @@ export const DRAIN_KEY_PREFIX = 'fuselage.drain:';
 /** Batched write-trigger keys collapse burst writes for one automation into a single queued run. */
 const WRITE_KEY_PREFIX = 'fuselage.write:';
 const writeKey = (automation: string): string => `${WRITE_KEY_PREFIX}${automation}`;
-/** Deletes an unstarted queued run by exact key; never aborts a running attempt. */
-export function cancelKeyed(c: Chain, automation: string, key: string, when?: string): string {
-	const name = `cancel_${c.params.length}`;
-	return runPiece(
-		c,
-		name,
-		`DELETE FROM sys_run WHERE automation = ${c.p(automation)} AND key = ${c.p(key)} AND state = 'queued' AND attempts = 0${when === undefined ? '' : ` AND ${when}`}`,
-		{ returning: 'id' }
-	);
-}
 const drains = new WeakMap<Chain, Map<string, string[]>>();
 /** One queued drain per operation, brought forward by earlier work. `due` and `when` are SQL expressions. */
 export const enqueueDrain = (c: Chain, automation: string, due: string, when?: string): string => {
@@ -193,6 +198,11 @@ export const boot_triggers = Effect.fn('Runs.bootTriggers')(function* (manifest:
 		const bad = (message: string) => badTrigger(automation, message);
 		const ms = (name: string, value: string) =>
 			Effect.fromResult(duration(value)).pipe(Effect.mapError((error) => bad(`${name}: ${error.message}`)));
+		if (spec.on?.length) {
+			for (const [field, kind] of Object.entries(spec.input ?? {}))
+				if (!kind.optional && (kind.kind === 'rows' || kind.default === undefined))
+					return yield* bad(`input.${field} needs a default or optional: true for automatic starts`);
+		}
 		const batch = spec.batch === undefined ? undefined : yield* ms('batch', spec.batch);
 		for (const x of spec.on ?? []) {
 			if ('cron' in x) {
@@ -251,6 +261,7 @@ export type Writer = {
 	readonly actor: string;
 	readonly depth: number;
 	readonly by?: TriggerBy;
+	readonly timer?: import('./timers.ts').TimerGuard;
 };
 /**
  * The holder an authority is compiled from. A platform or sync actor stays the platform.
@@ -280,6 +291,7 @@ export const writerOf = (a: Authority): Writer => {
 		starter: holder,
 		actor: actor_ref(holder.actor),
 		depth: a.run === undefined ? 0 : a.run.depth + 1,
+		...(a.run?.timer === undefined ? {} : { timer: a.run.timer }),
 		...(by === undefined ? {} : { by })
 	};
 };

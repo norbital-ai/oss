@@ -2,7 +2,7 @@
 // - `armTimers`: runs inside each write statement; enforces local `where` at arm time so inactive/closed/deleted
 //   rows hold zero timers (zero spurious wakes), resolves up to 2-hop zone paths with workspace fallback,
 //   handles `every`, `grain`, Postgres `daterange`/`tstzrange` bounds, and tracks disarms for `deadlines.settle`.
-// - `dispatchTimers`: one atomic statement at wake time; takes every due timer, re-verifies `where`, queues
+// - `dispatchTimers`: one atomic statement at wake time; takes a bounded page of due timers, re-verifies `where`, queues
 //   `sys_run` rows (splitting at `LIMITS.triggerRecords`), and re-arms `every` and dynamic-zone crons.
 // - `reconcileTimers`: idempotent pass on migration/seed; drops removed trigger hashes and arms future instants
 //   (no history catch-up) over matching rows.
@@ -630,6 +630,17 @@ function emitArmPieces(
 		);
 	}
 
+	// Keep the generation after dispatch. A move, a close/reopen or a zone change invalidates queued
+	// work even if the same wall time comes back. Unrelated writes never enter changedCte.
+	c.cte(`${prefix}_expire`,
+		`DELETE FROM fus_timer_epoch e USING ${changedCte} c WHERE e.trigger=${hashParam}::text AND e.row_id=c.id
+		AND (c.op='delete' OR c.n_match IS NOT TRUE OR c.n_due IS NULL) AND ${when}`);
+	c.cte(`${prefix}_epoch`,
+		`INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
+		SELECT ${hashParam}::text,c.id,pg_current_xact_id()::text::bigint FROM ${changedCte} c
+		WHERE c.op<>'delete' AND c.n_match AND c.n_due IS NOT NULL AND ${when}
+		ON CONFLICT (trigger,row_id) DO UPDATE SET epoch=excluded.epoch`);
+
 	const dropped = c.cte(
 		`${prefix}_drop`,
 		`DELETE FROM fus_timer t USING ${changedCte} c WHERE t.kind='time' AND t.automation=${autoParam}::text AND t.trigger=${hashParam}::text AND t.row_id=c.id AND NOT EXISTS (SELECT 1 FROM ${armedCte} a WHERE a.id=t.row_id AND a.rung=t.rung) AND ${when} RETURNING ${T_COLS},t.due_at`
@@ -759,24 +770,42 @@ export function armTimers(
 
 // ── Dispatch at wake time ──
 
-const DueTimerRow = Schema.Struct({
+// Only group identities and dynamic zones cross into JS. The individual time keys stay in SQL.
+const DueGroup = Schema.Struct({
 	kind: Schema.Literals(['time', 'cron']),
 	automation: Schema.String,
 	trigger: Schema.String,
-	row_id: Schema.String,
-	rung: Schema.Number,
-	step: Schema.NullOr(Schema.Number),
-	instant: Schema.String,
-	due_at: Schema.String
+	zone: Schema.NullOr(Schema.String)
 });
+
+export type TimerGuard = { readonly id: string; readonly attempt: number; readonly records: readonly string[] };
+
+/** The private epoch map stays on the stored trigger. The guest only sees the still-live record IDs. */
+const currentOccurrences = (run: string, attempt: string) =>
+	`SELECT e.row_id FROM sys_run s CROSS JOIN LATERAL jsonb_each_text(s.trigger->'_epochs') v
+	JOIN fus_timer_epoch e ON e.trigger=s.trigger->>'_source' AND e.row_id=v.key AND e.epoch=v.value::bigint
+	WHERE s.id=${run} AND s.state='running' AND s.attempts=${attempt}`;
+
+export const liveTimerRecords = (db: TenantDbShape, id: string, attempt: number) =>
+	db.rows(Schema.Struct({ row_id: Schema.String }), {
+		text: `${currentOccurrences('$1', '$2')} ORDER BY e.row_id`, params: [id, attempt]
+	}).pipe(Effect.map((rows) => rows.map((row) => row.row_id)));
+
+/** Share-lock exactly the generations a side effect relies on until its statement commits. */
+export function timerCurrent(c: Chain, guard: TimerGuard): string {
+	const rows = currentOccurrences(c.p(guard.id), c.p(guard.attempt));
+	return `(SELECT count(*) FROM (${rows} AND e.row_id IN (SELECT jsonb_array_elements_text(${c.p(guard.records)}::jsonb))
+		ORDER BY e.row_id FOR SHARE OF e) valid) = ${guard.records.length}`;
+}
 
 const DispatchResult = Schema.Struct({
 	...CapturedResult.fields,
-	next_timer: Schema.NullOr(Schema.String)
+	dispatched: Schema.Number,
+	taken: Schema.Number
 });
 
 /**
- * Dispatches every due `fus_timer` row (`due_at <= now`) in one atomic transaction:
+ * Dispatches a bounded page of due `fus_timer` rows in one atomic statement:
  * deletes due timers, verifies live `where` as defense-in-depth, queues `sys_run` rows (splitting at
  * `LIMITS.triggerRecords`), and re-arms `every` and dynamic-zone crons to their next occurrence.
  */
@@ -786,48 +815,42 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 	publish: Live['Service']['publish'],
 	nowMs: number
 ) {
-	const empty: { readonly dispatched: number; readonly next: string | null } = { dispatched: 0, next: null };
+	const empty = { dispatched: 0, full: false };
 	const compiled = compileTimers(m);
 	if (compiled.time.length === 0 && compiled.dynamicCrons.length === 0) return empty;
 
 	const nowIso = iso(nowMs);
-	// Quick read-only check? No — we are already inside a wake tick on an awake DB!
-	// Read due timers first only if any exist, or atomically take & queue in one transaction.
-	const timeByKey = new Map(compiled.time.map((t) => [`${t.automation}\u0000${t.hash}`, t]));
-	const cronByKey = new Map(compiled.dynamicCrons.map((d) => [`${d.automation}\u0000${d.hash}`, d]));
-
-	const candidates = yield* db.rows(DueTimerRow, {
-		text: `SELECT kind,automation,trigger,row_id,rung,step,instant::text AS instant,due_at::text AS due_at FROM fus_timer WHERE due_at<=$1::timestamptz`,
+	const timeByKey = new Map(compiled.time.map((t) => [t.hash, t]));
+	const cronByKey = new Map(compiled.dynamicCrons.map((d) => [d.hash, d]));
+	const candidates = yield* db.rows(DueGroup, {
+		text: `SELECT DISTINCT kind,automation,trigger,CASE WHEN kind='cron' THEN row_id END AS zone
+			FROM (SELECT kind,automation,trigger,row_id FROM fus_timer WHERE due_at<=$1::timestamptz
+				ORDER BY due_at LIMIT ${LIMITS.triggerRecords}) due`,
 		params: [nowIso]
 	});
 	if (candidates.length === 0) return empty;
 
 	const c = new Chain();
-	const candidateKeys = candidates.map((row) => ({
-		kind: row.kind,
-		automation: row.automation,
-		trigger: row.trigger,
-		row_id: row.row_id,
-		rung: row.rung,
-		due_at: row.due_at
-	}));
-	const deletedCte = c.cte(
-		'due_deleted',
-		`DELETE FROM fus_timer t USING jsonb_to_recordset(${c.p(candidateKeys)}::jsonb) AS k(kind text,automation text,trigger text,row_id text,rung int,due_at timestamptz) WHERE ${keyMatch('t', 'k')} AND t.due_at<=${c.p(nowIso)}::timestamptz RETURNING ${T_ALL}`
-	);
+	// Only take rows whose group was compiled above. Lock and consume the same tuple in one statement.
+	const take = c.cte('due_page', `SELECT t.ctid FROM fus_timer t
+		WHERE t.due_at<=${c.p(nowIso)}::timestamptz AND EXISTS (
+			SELECT 1 FROM jsonb_to_recordset(${c.p(candidates)}::jsonb) g(kind text,automation text,trigger text,zone text)
+			WHERE t.kind=g.kind AND t.automation=g.automation AND t.trigger=g.trigger AND (t.kind='time' OR t.row_id=g.zone))
+		ORDER BY t.due_at LIMIT ${LIMITS.triggerRecords} FOR UPDATE OF t SKIP LOCKED`);
+	const deletedCte = c.cte('due_deleted',
+		`DELETE FROM fus_timer t USING ${take} k WHERE t.ctid=k.ctid RETURNING ${T_ALL}`);
 
 	// Group candidate time timers by trigger to build atomic verify+queue+rearm SQL over `due_deleted`
 	const timeTriggersSeen = new Map<string, CompiledTimeTrigger>();
 	for (const row of candidates) {
 		if (row.kind !== 'time') continue;
 		const key = `${row.automation}:${row.trigger}`;
-		const tr = timeByKey.get(`${row.automation}\u0000${row.trigger}`);
+		const tr = timeByKey.get(row.trigger);
 		if (tr !== undefined) timeTriggersSeen.set(key, tr);
 	}
 
 	const wsTz = () => c.shared('ws_tz', m.workspace.tz);
 	const queuedCtes: string[] = [];
-	const rearmCtes: string[] = [];
 	let tIdx = 0;
 
 	for (const tr of timeTriggersSeen.values()) {
@@ -838,11 +861,11 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 		const offsetMap = tr.offsets.map((o, i) => ({ rung: i + 1, raw: o.raw, pg: o.pgInterval }));
 		const matchedCte = c.cte(
 			`${pfx}_matched`,
-			`SELECT d.row_id,d.rung,d.step,d.instant,d.due_at,row_number() OVER (PARTITION BY d.rung,d.instant ORDER BY d.row_id) AS rn FROM ${deletedCte} d JOIN ${q(tr.model)} r ON r.id::text=d.row_id WHERE d.kind='time' AND d.automation=${autoParam}::text AND d.trigger=${hashParam}::text AND (${liveWhere}) AND ${atExpr(tr, 'r')} IS NOT NULL`
+			`SELECT d.row_id,d.rung,d.step,d.instant,d.due_at,e.epoch FROM ${deletedCte} d JOIN fus_timer_epoch e ON e.trigger=d.trigger AND e.row_id=d.row_id JOIN ${q(tr.model)} r ON r.id::text=d.row_id WHERE d.kind='time' AND d.automation=${autoParam}::text AND d.trigger=${hashParam}::text AND (${liveWhere}) AND ${atExpr(tr, 'r')} IS NOT NULL`
 		);
 		const groupedCte = c.cte(
 			`${pfx}_runs`,
-			`SELECT ${autoParam}::text AS automation,'{}'::jsonb AS input,${c.p(nowIso)}::timestamptz AS due_at,'time'::text AS cause,jsonb_build_object('kind','system','cause','time','model',${c.p(tr.model)}::text,'field',${c.p(tr.at)}::text,'records',jsonb_agg(m.row_id ORDER BY m.row_id),'offset',coalesce(o.raw,'0'),'at',to_char(m.instant AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) AS trigger FROM ${matchedCte} m LEFT JOIN jsonb_to_recordset(${c.p(offsetMap)}::jsonb) AS o(rung int,raw text,pg text) ON o.rung=m.rung GROUP BY m.rung,o.raw,m.instant,((m.rn-1)/${LIMITS.triggerRecords})`
+			`SELECT ${autoParam}::text AS automation,'{}'::jsonb AS input,${c.p(nowIso)}::timestamptz AS due_at,'time'::text AS cause,jsonb_build_object('kind','system','cause','time','model',${c.p(tr.model)}::text,'field',${c.p(tr.at)}::text,'_source',${hashParam}::text,'_epochs',jsonb_object_agg(m.row_id,m.epoch::text),'records',jsonb_agg(m.row_id ORDER BY m.row_id),'offset',coalesce(o.raw,'0'),'at',to_char(m.instant AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) AS trigger FROM ${matchedCte} m LEFT JOIN jsonb_to_recordset(${c.p(offsetMap)}::jsonb) AS o(rung int,raw text,pg text) ON o.rung=m.rung GROUP BY m.rung,o.raw,m.instant`
 		);
 		queuedCtes.push(groupedCte);
 
@@ -854,11 +877,9 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 				zoneLookupExpr(tr, 'r', c),
 				wsTz
 			);
-			rearmCtes.push(
-				c.cte(
-					`${pfx}_rearm`,
-					`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${hashParam}::text,r.id::text,m.rung,m.step+1,nxt.at,nxt.at FROM ${matchedCte} m JOIN ${q(tr.model)} r ON r.id::text=m.row_id JOIN jsonb_to_recordset(${c.p(offsetMap)}::jsonb) AS o(rung int,raw text,pg text) ON o.rung=m.rung CROSS JOIN LATERAL (SELECT ${nextAt} AS at) nxt WHERE m.step IS NOT NULL ON CONFLICT (${TIMER_COLS}) DO UPDATE SET step=excluded.step,instant=excluded.instant,due_at=excluded.due_at RETURNING due_at`
-				)
+			c.cte(
+				`${pfx}_rearm`,
+				`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${hashParam}::text,r.id::text,m.rung,m.step+1,nxt.at,nxt.at FROM ${matchedCte} m JOIN ${q(tr.model)} r ON r.id::text=m.row_id JOIN jsonb_to_recordset(${c.p(offsetMap)}::jsonb) AS o(rung int,raw text,pg text) ON o.rung=m.rung CROSS JOIN LATERAL (SELECT ${nextAt} AS at) nxt WHERE m.step IS NOT NULL ON CONFLICT (${TIMER_COLS}) DO UPDATE SET step=excluded.step,instant=excluded.instant,due_at=excluded.due_at`
 			);
 		}
 	}
@@ -873,16 +894,16 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 		readonly next: string | null;
 	}[] = [];
 	for (const row of candidates) {
-		if (row.kind !== 'cron') continue;
-		const dc = cronByKey.get(`${row.automation}\u0000${row.trigger}`);
+		if (row.kind !== 'cron' || row.zone === null) continue;
+		const dc = cronByKey.get(row.trigger);
 		if (dc === undefined) continue;
-		const nextSlot = nextCronSlot(dc.cron, row.row_id, Math.max(Date.parse(row.instant), nowMs));
+		const nextSlot = nextCronSlot(dc.cron, row.zone, nowMs);
 		cronPlans.push({
 			automation: dc.automation,
 			trigger: dc.hash,
 			model: dc.model,
 			column: dc.column,
-			zone: row.row_id,
+			zone: row.zone,
 			next: nextSlot
 		});
 	}
@@ -902,11 +923,9 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 					`SELECT m.automation,'{}'::jsonb AS input,${c.p(nowIso)}::timestamptz AS due_at,'cron'::text AS cause,jsonb_build_object('kind','system','cause','cron','zone',m.zone,'at',to_char(m.instant AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) AS trigger FROM ${matchedCron} m`
 				)
 			);
-			rearmCtes.push(
-				c.cte(
-					`${pfx}_rearm`,
-					`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'cron',m.automation,m.trigger,m.zone,0,NULL,m.next::timestamptz,m.next::timestamptz FROM ${matchedCron} m WHERE m.next IS NOT NULL ON CONFLICT (${TIMER_COLS}) DO UPDATE SET instant=excluded.instant,due_at=excluded.due_at RETURNING due_at`
-				)
+			c.cte(
+				`${pfx}_rearm`,
+				`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'cron',m.automation,m.trigger,m.zone,0,NULL,m.next::timestamptz,m.next::timestamptz FROM ${matchedCron} m WHERE m.next IS NOT NULL ON CONFLICT (${TIMER_COLS}) DO UPDATE SET instant=excluded.instant,due_at=excluded.due_at`
 			);
 		}
 	}
@@ -921,27 +940,51 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 					{ returning: 'id' }
 				);
 
-	const remainingTimers = `(SELECT min(t.due_at) FROM fus_timer t WHERE NOT EXISTS (SELECT 1 FROM ${deletedCte} d WHERE ${keyMatch('d', 't')}))`;
-	const rearmMins = rearmCtes.map((name) => `(SELECT min(due_at) FROM ${name})`);
-	const nextTimerExpr =
-		rearmMins.length === 0
-			? `${remainingTimers}::text`
-			: `least(${remainingTimers}, ${rearmMins.join(', ')})::text`;
-
-	const result = yield* nativeCommit(
-		db.write,
-		publish,
-		c,
-		Schema.Struct({
-			...DispatchResult.fields,
-			dispatched: Schema.Number
-		}),
-		`${nextTimerExpr} AS next_timer, ${insertedRunCte === undefined ? '0' : `(SELECT count(*)::int FROM ${insertedRunCte})`} AS dispatched`
+	// The subsequent queue claim already reads the exact next timer, including re-arms.
+	const result = yield* nativeCommit(db.write, publish, c, DispatchResult,
+		`(SELECT count(*)::int FROM ${deletedCte}) AS taken,
+		${insertedRunCte === undefined ? '0' : `(SELECT count(*)::int FROM ${insertedRunCte})`} AS dispatched`
 	);
-	return { dispatched: result.dispatched, next: result.next_timer };
+	return { dispatched: result.dispatched, full: result.taken === LIMITS.triggerRecords };
 });
 
 // ── Reconcile at release cutover / migration / seed ──
+
+// A pre-generation run can survive cutover only for records that still produce that exact occurrence.
+// Recover it from the current source, including final offsets that have no future timer left.
+function recoverPending(tr: CompiledTimeTrigger, tz: string): Sql {
+	const c = new Chain();
+	const source = c.p(tr.hash);
+	const at = "(s.trigger->>'at')::timestamptz";
+	const anchor = `(${atExpr(tr, 'r')}+o.step::interval)`;
+	const zone = zoneLookupExpr(tr, 'r', c);
+	const fallback = () => c.shared('ws_tz', tz);
+	const occurrence = tr.every
+		? everyLateral(tr, tr.every, anchor, zone, at, fallback)
+		: `CROSS JOIN LATERAL (SELECT ${instantExpr(tr, anchor, "'0 days'::interval", zone, fallback)} AS instant) occ`;
+	const offsets = c.p(tr.offsets.map((o) => ({ raw: o.raw, step: o.pgInterval })));
+	return {
+		text: `WITH valid AS (
+			SELECT s.id, r.id::text AS row_id FROM sys_run s
+			CROSS JOIN LATERAL jsonb_array_elements_text(s.trigger->'records') v(row_id)
+			JOIN ${q(tr.model)} r ON r.id::text=v.row_id
+			JOIN jsonb_to_recordset(${offsets}::jsonb) o(raw text,step text) ON o.raw=s.trigger->>'offset'
+			${occurrence}
+			WHERE s.state IN ('queued','running') AND s.cause='time' AND NOT s.trigger ? '_epochs'
+			AND s.automation=${c.p(tr.automation)} AND s.trigger->>'model'=${c.p(tr.model)}
+			AND s.trigger->>'field'=${c.p(tr.at)} AND (${whereSql(tr, 'r', c)}) AND occ.instant=${at}
+		), added AS (
+			INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
+			SELECT DISTINCT ${source}::text,row_id,pg_current_xact_id()::text::bigint FROM valid
+			ON CONFLICT DO NOTHING RETURNING row_id,epoch
+		), recovered AS (
+			SELECT v.id, jsonb_object_agg(v.row_id,coalesce(a.epoch,e.epoch)::text) AS epochs
+			FROM valid v LEFT JOIN added a USING(row_id)
+			LEFT JOIN fus_timer_epoch e ON e.trigger=${source} AND e.row_id=v.row_id GROUP BY v.id
+		) UPDATE sys_run s SET trigger=s.trigger || jsonb_build_object('_source',${source}::text,'_epochs',r.epochs)
+		FROM recovered r WHERE s.id=r.id`, params: c.params
+	};
+}
 
 /**
  * Reconciles `fus_timer` to the manifest's current time triggers and dynamic-zone crons, in one transaction:
@@ -971,12 +1014,19 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 		)
 	);
 
-	// Drop timers belonging to removed or changed trigger hashes
+	// Retire removed trigger hashes and scope pending keys from releases before target-local schedules.
+	// Keep this a single statement for workspaces with no timers to arm.
 	const drop: Sql = {
-		text: `DELETE FROM fus_timer
+		text: `WITH expired AS (
+			DELETE FROM fus_timer_epoch WHERE trigger NOT IN (SELECT jsonb_array_elements_text($3::jsonb))
+		), scoped AS (
+			UPDATE sys_run SET key='fuselage.schedule:' || automation || ':' || encode(sha256(convert_to(key,'UTF8')),'hex')
+			WHERE state='queued' AND cause='schedule' AND key IS NOT NULL AND attempts=0
+			AND (trigger->>'key'=key OR (trigger->>'cause'='effect' AND NOT starts_with(key,'fuselage.schedule:' || automation || ':')))
+		) DELETE FROM fus_timer
 			WHERE (kind = 'time' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($1::jsonb))))
 			   OR (kind = 'cron' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($2::jsonb))))`,
-		params: [JSON.stringify(activeTimeKeys), JSON.stringify(activeCronKeys)]
+		params: [JSON.stringify(activeTimeKeys), JSON.stringify(activeCronKeys), JSON.stringify(compiled.time.map((tr) => tr.hash))]
 	};
 	const arms: Sql[] = [];
 
@@ -1020,7 +1070,16 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 			});
 	}
 
-	// the drop and every arm commit together: a failure part-way never leaves a trigger disarmed (a lone drop is atomic as is)
+	// Keep existing generations on an idempotent reconcile, including already dispatched work.
+	if (compiled.time.length > 0) {
+		arms.push({
+			text: `INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
+				SELECT DISTINCT trigger,row_id,pg_current_xact_id()::text::bigint FROM fus_timer WHERE kind='time'
+				ON CONFLICT (trigger,row_id) DO NOTHING`, params: []
+		});
+		for (const tr of compiled.time) arms.push(recoverPending(tr, m.workspace.tz));
+	}
+	// the drop and every arm commit together: a failure part-way never leaves a trigger disarmed
 	if (arms.length === 0) yield* db.write(drop);
 	else yield* db.transaction({ statements: [drop, ...arms] });
 

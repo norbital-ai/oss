@@ -23,7 +23,8 @@ export default define_app({
 	capabilities: {
 		location: { background: true, purpose: '…' }, // usage strings, background mode, Android permissions
 		notifications: true, // APNs entitlement (iOS), notices service (Android)
-		camera: { purpose: '…' }
+		camera: { purpose: '…' },
+		microphone: { purpose: 'Record a voice note when you tap the microphone.' }
 	},
 	ios: { team_id: 'ABCDE12345', aps_environment: 'production' },
 	android: {} // optional `debug_ca: './ca.pem'`: a local HTTPS host's CA, trusted by debug builds only
@@ -91,6 +92,11 @@ Only that origin may receive a tap. Before initial subscription the most recent 
 earlier one, and the first subscriber consumes it once. Unsubscribing the last listener discards taps
 until another subscriber attaches. Closing the page releases native listeners and location watchers,
 including registrations that finish during teardown.
+
+Android uses the system GPS and network providers through `LocationManager`, including on devices
+without Google Play Services. Continuous background watches show a disclosure before the Android
+permission request and keep a foreground service visible until the last watch is cleared. The
+community background geolocation plugin is registered on iOS only.
 
 ## Native plugin `NorbitalShell`
 

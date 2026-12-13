@@ -64,18 +64,29 @@ export type HostToolContext = {
 	keep?(file: Downloaded): void;
 	/** The conversation files the call named in `files`, by name, for a `files` tool. */
 	files?: readonly (readonly [name: string, bytes: Uint8Array])[];
+	/** The signer enforces instance selection before sending and identifies the grant in its response. */
+	readonly scoped_requests?: true;
 	/**
-	 * One request through the actor's active connection of `integration` (their own, else the workspace's when its
-	 * definition lends it (`http.lend`) or the actor is an administrator): `path` under
+	 * One request through an active connection of `integration` (the actor's own, or a workspace connection
+	 * granted by `http.lend` or administration). With several, the caller must select an eligible `instance`.
+	 * The answer identifies the signing instance so a later request can require the same grant. `path` under
 	 * its definition's base URL, refused outside its `allow`, signed host-side and fetched under the public-network policy
 	 * (redirects followed, a cross-origin hop unsigned; the body at most `max_bytes`). `undefined` when nothing is
 	 * connected. The tool never holds the credential.
 	 */
 	request?(
 		integration: string,
-		request: { readonly method: string; readonly path: string; readonly max_bytes: number },
+		request: {
+			readonly method: string;
+			readonly path: string;
+			readonly max_bytes: number;
+			readonly instance?: string;
+			/** Required to reuse a snapshot after pairing. A changed epoch invalidates it. */
+			readonly epoch?: string | null;
+			readonly accept?: string;
+		},
 		signal: AbortSignal
-	): Promise<HttpResponse | undefined>;
+	): Promise<(HttpResponse & { readonly instance: string; readonly epoch: string | null }) | undefined>;
 };
 /**
  * A host capability (`capabilities.tools`): offered to staff members in the app only; `read_only` ones also while planning.
@@ -210,6 +221,17 @@ export const REFERENCE = {
 } as const;
 /** Schema of a repository reference file: repository, commit, tree digest and each file's path, blob key and size. */
 export const ReferenceIndex = Schema.Struct({
+	/** A private snapshot requires a successful, same-instance revision check on every use. */
+	access: Schema.Union([
+		Schema.Literal('public'),
+		Schema.Struct({
+			integration: Schema.NonEmptyString,
+			instance: Schema.NonEmptyString,
+			epoch: Schema.NullOr(Schema.NonEmptyString),
+			path: Schema.NonEmptyString,
+			accept: Schema.NonEmptyString
+		})
+	]),
 	repository: Schema.String,
 	commit: Schema.NullOr(Schema.String),
 	/** `tree_digest` of the tree: the bundler's cache key. */

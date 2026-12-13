@@ -6,7 +6,8 @@ import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { JobResult, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { PlainDate, type Json } from '../src/decl/values.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
-import { reconcileTimers } from '../src/engine/runs/timers.ts';
+import { Chain } from '../src/engine/write/sql.ts';
+import { dispatchTimers, reconcileTimers, timerCurrent } from '../src/engine/runs/timers.ts';
 
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 
@@ -365,6 +366,7 @@ const guestSource = `export default {
 		call_schedule: { body: function* (input, ctx) {
 			yield* ctx.schedule('schedule_local', { label: input.label }, { key: 'call:' + input.label });
 			if (input.refuse) return yield* ctx.refuse('call_refused');
+			if (input.label === 'invalid_output') return 17;
 			return 'ok:' + input.label;
 		} },
 		spin_self: { body: function* (input, ctx) {
@@ -383,10 +385,10 @@ const guestSource = `export default {
 	}
 };`;
 
-const setup = (now = '2026-01-20T00:00:00.000Z') =>
+const setup = (now = '2026-01-20T00:00:00.000Z', source = guestSource) =>
 	Effect.gen(function* () {
 		const context = yield* Layer.build(
-			TestWorkspace.layer({ manifest, guest: yield* program(guestSource), now })
+			TestWorkspace.layer({ manifest, guest: yield* program(source), now })
 		);
 		const t = Context.get(context, TestWorkspace);
 		const ops = yield* t.as(t.member(['ops']));
@@ -411,6 +413,120 @@ const setup = (now = '2026-01-20T00:00:00.000Z') =>
 				.pipe(Effect.map((rows) => rows[0]?.n ?? 0));
 		return { t, ops, run, logs, timerCount };
 	});
+
+describe('automation delivery contract', () => {
+	it.live('drops a stale occurrence when an open task moves between dispatch and claim', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, ops, logs, timerCount } = yield* setup('2026-03-04T00:59:00.000Z');
+			const created = yield* ops.act(untyped({
+				'tasks.create': [{ title: 'Moved', due_on: '2026-03-05', status: 'open' }]
+			}));
+			if (created.kind !== 'committed' || created.records[0] === undefined) throw new Error('missing task');
+			const id = created.records[0].id;
+			t.clock.advance('61s');
+			yield* dispatchTimers(t.manifest, t.db, () => 0, Date.parse('2026-03-04T01:00:01Z'));
+			const moved = yield* ops.act(untyped({
+				'tasks.update': [{ target: { id, revision: 1 }, set: { due_on: '2026-04-05' } }]
+			}));
+			expect(moved.kind).toBe('committed');
+			expect(yield* timerCount('task_ladder')).toBe(4);
+			yield* t.run_due();
+			expect(yield* logs('task_ladder')).toEqual([]);
+		}))
+	);
+
+	it.live('can complete its own source and log the delivery in one act', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, ops, logs, timerCount } = yield* setup('2026-03-04T00:59:00.000Z', `export default {
+				automation: { task_ladder: { body: function* (_, ctx) {
+					const id = ctx.trigger.records[0];
+					yield* ctx.act({
+						'tasks.update': [{ target: { id, revision: 1 }, set: { status: 'done' } }],
+						'events_log.create': [{ kind: 'done', detail: id, at: ctx.trigger.at }]
+					});
+				} } }
+			}`);
+			const created = yield* ops.act(untyped({
+				'tasks.create': [{ title: 'Complete', due_on: '2026-03-05', status: 'open' }]
+			}));
+			if (created.kind !== 'committed' || !created.records[0]) throw new Error('missing task');
+			t.clock.advance('61s');
+			yield* t.run_due();
+			expect((yield* logs('done')).map((row) => row.detail)).toEqual([created.records[0].id]);
+			expect(yield* timerCount('task_ladder')).toBe(0);
+		}))
+	);
+
+	it.live('retains a pending reminder through cutover and fences its effects after a move during execution', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, ops } = yield* setup('2026-03-04T00:59:00.000Z');
+			const created = yield* ops.act(untyped({
+				'tasks.create': [{ title: 'Moved', due_on: '2026-03-05', status: 'open' }]
+			}));
+			if (created.kind !== 'committed' || !created.records[0]) throw new Error('missing task');
+			const task = created.records[0].id;
+			const at = '2026-03-04T01:00:01.000Z';
+			t.clock.advance('61s');
+			yield* dispatchTimers(t.manifest, t.db, () => 0, Date.parse(at));
+			yield* t.db.write({
+				text: "UPDATE sys_run SET trigger=trigger-'_epochs'-'_source' WHERE cause='time'", params: []
+			});
+			yield* t.db.write({ text: 'DELETE FROM fus_timer_epoch', params: [] });
+			yield* reconcileTimers(t.manifest, t.db, at);
+			const id = yield* t.db.value(Schema.String, { text: "SELECT id FROM sys_run WHERE cause='time'", params: [] });
+			yield* t.db.write({
+				text: "UPDATE sys_run SET state='running', attempts=1, started_at=$2 WHERE id=$1", params: [id, at]
+			});
+			const c = new Chain();
+			const guard = timerCurrent(c, { id, attempt: 1, records: [task] });
+			const valid = () => t.db.write({ text: 'SELECT ' + guard + ' AS valid', params: c.params })
+				.pipe(Effect.map((answer) => answer.rows[0]?.valid));
+			expect(yield* valid()).toBe(true);
+			const moved = yield* ops.act(untyped({
+				'tasks.update': [{ target: { id: task, revision: 1 }, set: { due_on: '2026-04-05' } }]
+			}));
+			expect(moved.kind).toBe('committed');
+			expect(yield* valid()).toBe(false);
+		}))
+	);
+
+	it.live('keeps the other record when one member of a dispatched batch moves away and back', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, ops, logs } = yield* setup('2026-03-04T00:59:00.000Z');
+			const created = yield* ops.act(untyped({
+				'tasks.create': ['Move', 'Stay'].map((title) => ({ title, due_on: '2026-03-05', status: 'open' }))
+			}));
+			if (created.kind !== 'committed') throw new Error('missing tasks');
+			const [move, stay] = created.records;
+			if (!move || !stay) throw new Error('missing task');
+			t.clock.advance('61s');
+			yield* dispatchTimers(t.manifest, t.db, () => 0, Date.parse('2026-03-04T01:00:01Z'));
+			for (const [revision, due_on] of [[1, '2026-04-05'], [2, '2026-03-05']] as const) {
+				const moved = yield* ops.act(untyped({
+					'tasks.update': [{ target: { id: move.id, revision }, set: { due_on } }]
+				}));
+				expect(moved.kind).toBe('committed');
+			}
+			yield* t.run_due();
+			// Moving back arms a fresh catch-up. The old batch must contain only the untouched member.
+			expect((yield* logs('task_ladder')).map((log) => log.detail).sort()).toEqual(
+				[stay.id, move.id].map((id) => 'due_on:-1d:' + id).sort()
+			);
+		}))
+	);
+
+	it.live('rejects an invalid call result before committing staged schedules', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, run, logs } = yield* setup('2026-03-01T00:00:00.000Z');
+			const result = yield* Effect.exit(run('call_schedule', {
+				label: 'invalid_output', refuse: false
+			}, Schema.String));
+			expect(result._tag).toBe('Failure');
+			yield* t.run_due();
+			expect(yield* logs('scheduled')).toEqual([]);
+		}))
+	);
+});
 
 describe('time triggers, write filters, dynamic crons, and staged schedules', () => {
 	it.live('reconciles timers in one transaction: an arm that fails keeps the timers its pass would drop', () =>
@@ -850,3 +966,80 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 		)
 	);
 });
+
+if (process.env['MEASURE_AUTOMATIONS'] === '1')
+	it.live('measure automation timer dispatch', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { t, ops, timerCount } = yield* setup('2026-03-04T00:59:00.000Z');
+			const now = Date.parse('2026-03-04T01:00:00.000Z');
+			const dispatch = (when: number) => dispatchTimers(t.manifest, t.db, () => 0, when);
+			let count = 0;
+			for (const n of [100, 1000, 5000, 10000]) {
+				while (count < n) {
+					const size = Math.min(250, n - count);
+					const res = yield* ops.act(untyped({
+						'tasks.create': Array.from({ length: size }, (_, i) => ({
+							title: 'Task ' + (i + count), due_on: '2026-03-05', status: 'open'
+						}))
+					}));
+					expect(res.kind).toBe('committed');
+					count += size;
+				}
+				expect(yield* timerCount('task_ladder')).toBe(4 * n);
+				yield* t.db.write({
+					text: 'CREATE TEMP TABLE held_' + n + ' AS SELECT * FROM fus_timer WHERE due_at<=$1::timestamptz',
+					params: [new Date(now).toISOString()]
+				});
+				yield* dispatch(now - 1);
+				const before = performance.now();
+				for (let i = 0; i < 25; i++) yield* dispatch(now - 1);
+				console.log(JSON.stringify({ n, idleMs: (performance.now() - before) / 25 }));
+				// Simulate a delayed wake with 10,000 distinct past instants, keeping the same number of armed rows.
+				for (const distinct of n === 10000 ? [false, true] : [false]) {
+					if (distinct) {
+						yield* t.db.write({
+							text: `WITH prior AS (
+								SELECT row_id,rung,instant - row_number() OVER (ORDER BY row_id) * interval '1 second' AS at
+								FROM held_10000
+							) UPDATE fus_timer t SET due_at=p.at,instant=p.at FROM prior p
+							WHERE t.automation='task_ladder' AND t.row_id=p.row_id AND t.rung=p.rung`,
+							params: []
+						});
+						yield* t.db.write({
+							text: "CREATE TEMP TABLE staggered AS SELECT * FROM fus_timer WHERE due_at<=$1::timestamptz",
+							params: [new Date(now).toISOString()]
+						});
+					}
+					for (let round = 0; round < 4; round++) {
+						const finish = beginSample();
+						let runs = 0;
+						for (;;) {
+							const page = yield* dispatch(now);
+							runs += page.dispatched;
+							if (!page.full) break;
+						}
+						console.log(JSON.stringify({ n, distinct, round, runs, ...finish() }));
+						expect(runs).toBe(distinct ? n : Math.ceil(n / 2000));
+						expect(yield* timerCount('task_ladder')).toBe(3 * n);
+						yield* t.db.write({ text: "DELETE FROM sys_run WHERE automation='task_ladder'", params: [] });
+						yield* t.db.write({
+							text: 'INSERT INTO fus_timer SELECT * FROM ' + (distinct ? 'staggered' : 'held_' + n), params: []
+						});
+					}
+				}
+			}
+		})), 180_000
+	);
+
+function beginSample() {
+	global.gc?.();
+	const mem = process.memoryUsage();
+	const start = performance.now();
+	const cpu = process.cpuUsage();
+	return () => {
+		const ms = performance.now() - start;
+		const used = process.cpuUsage(cpu);
+		const after = process.memoryUsage();
+		return { ms, cpuMs: (used.user + used.system) / 1000, heapDeltaMiB: (after.heapUsed - mem.heapUsed) / 1048576 };
+	};
+}

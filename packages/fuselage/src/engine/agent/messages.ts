@@ -85,6 +85,7 @@ export type InsertMessageRow = {
 	addressed?: false;
 };
 
+const OWNER = "id = $1 AND lease_turn = $2 AND status = 'running'";
 const UNTURN = `DELETE FROM sys_run WHERE automation = '${TURN_RUN}' AND state = 'queued' AND input->>'conversation' = $1`;
 const JOB_RECORD = `m.conversation IS NULL AND m.state = 'job'`;
 
@@ -145,7 +146,11 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		changed(
 			sql(
 				`UPDATE sys_message m SET state = NULL, meta = CASE WHEN role = 'assistant' THEN coalesce(meta, '{"tag":"cut"}'::jsonb) ELSE meta END,
-				content = CASE WHEN role = 'tool' THEN content || '{"result":{"error":"The turn ended before this call finished."}}'::jsonb ELSE content END
+				content = CASE WHEN role = 'tool' THEN content || jsonb_build_object('result', jsonb_strip_nulls(jsonb_build_object(
+					'error', 'The turn ended before this call finished.',
+					'files', (SELECT jsonb_agg(f - 'message') FROM sys_conversation c, jsonb_array_elements(c.outputs) f
+						WHERE c.id = m.conversation AND f->>'message' = m.id)
+				))) ELSE content END
 				WHERE conversation = $1 AND state IN ('streaming', 'running') ${of === undefined ? '' : 'AND turn = $2'}`,
 				...(of === undefined ? [conversation] : [conversation, of])
 			)
@@ -265,7 +270,7 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		return (yield* maybeConversation(child))?.parent === parent;
 	});
 
-	const claim = Effect.fn('Agents.claim')(function* (id: string) {
+	const claim = Effect.fn('Agents.claim')(function* (id: string, turn: string) {
 		const now = (yield* bindings).now,
 			due = leaseUntil(now, AGENT_LIMITS.leaseMs),
 			chain = new Chain();
@@ -273,7 +278,7 @@ export const makeAgentStore = (deps: StoreDeps) => {
 			chain,
 			'c',
 			'sys_conversation',
-			`UPDATE sys_conversation SET status = 'running', updated_at = ${chain.p(now)}::timestamptz, lease_until = ${chain.p(due)}::timestamptz
+			`UPDATE sys_conversation SET status = 'running', lease_turn = ${chain.p(turn)}, updated_at = ${chain.p(now)}::timestamptz, lease_until = ${chain.p(due)}::timestamptz
 			WHERE id = ${chain.p(id)} AND (status = 'idle' OR (status = 'running' AND lease_until < ${chain.p(now)}::timestamptz))`
 		);
 		enqueueTurn(chain, id, due, 'EXISTS (SELECT 1 FROM c)');
@@ -294,21 +299,31 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		return result.claimed !== 1 ? null : result.taken ? 'takeover' : 'claimed';
 	});
 
-	const release = (id: string) =>
+	const active = (id: string, turn: string) =>
+		db.value(Schema.Boolean, sql(`SELECT EXISTS (SELECT 1 FROM sys_conversation WHERE ${OWNER})`, id, turn));
+
+	const heartbeat = Effect.fn('Agents.heartbeat')(function* (id: string, turn: string) {
+		yield* convChanged(sql(
+			`UPDATE sys_conversation c SET lease_until = $3::timestamptz WHERE ${OWNER}`,
+			id, turn, leaseUntil((yield* bindings).now, AGENT_LIMITS.leaseMs)
+		));
+	});
+
+	const release = (id: string, turn: string) =>
 		Effect.gen(function* () {
 			const now = (yield* bindings).now,
 				chain = new Chain();
-			chain.params.push(id, now);
+			chain.params.push(id, turn, now);
 			capturePiece(
 				chain,
 				'released',
 				'sys_conversation',
-				"UPDATE sys_conversation SET lease_until = $2::timestamptz WHERE id = $1 AND status = 'running'"
+				`UPDATE sys_conversation SET lease_until = $3::timestamptz, lease_turn = NULL WHERE ${OWNER}`
 			);
 			runPiece(
 				chain,
 				'moved',
-				`UPDATE sys_run SET due_at = $2::timestamptz
+				`UPDATE sys_run SET due_at = $3::timestamptz
 			WHERE automation = '${TURN_RUN}' AND state = 'queued' AND input->>'conversation' = $1 AND EXISTS (SELECT 1 FROM released)`
 			);
 			const result = yield* nativeCommit(
@@ -321,15 +336,15 @@ export const makeAgentStore = (deps: StoreDeps) => {
 			if (result.moved > 0) yield* announce?.(now) ?? Effect.void;
 		}).pipe(Effect.timeout(2000), Effect.tapCause(Effect.logWarning), Effect.ignore);
 
-	const idle = Effect.fn('Agents.idle')(function* (id: string, onlyEmpty: boolean) {
+	const idle = Effect.fn('Agents.idle')(function* (id: string, turn: string, onlyEmpty: boolean) {
 		const chain = new Chain();
-		chain.params.push(id);
+		chain.params.push(id, turn);
 		capturePiece(
 			chain,
 			'settled',
 			'sys_conversation',
-			`UPDATE sys_conversation SET status = 'idle', lease_until = NULL
-			WHERE id = $1 AND status = 'running'${onlyEmpty ? " AND NOT EXISTS (SELECT 1 FROM sys_message WHERE conversation = $1 AND state = 'queued')" : ''}`
+			`UPDATE sys_conversation SET status = 'idle', lease_until = NULL, lease_turn = NULL
+			WHERE ${OWNER}${onlyEmpty ? " AND NOT EXISTS (SELECT 1 FROM sys_message WHERE conversation = $1 AND state = 'queued')" : ''}`
 		);
 		runPiece(chain, 'unqueued', `${UNTURN} AND EXISTS (SELECT 1 FROM settled)`);
 		const result = yield* nativeCommit(
@@ -492,15 +507,33 @@ ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, cre
 				})
 		);
 
-	const declinePending = (id: string) =>
-		changed(
-			sql(
-				`UPDATE sys_message m SET state = NULL, content = content || jsonb_build_object('result', $2::jsonb, 'resumed', true)
-		 WHERE conversation = $1 AND role = 'tool' AND state = 'confirm' AND meta->>'tag' = 'confirm'`,
-				id,
-				j({ declined: true, reason: 'A new turn started before approval.' })
-			)
+	const decline = (chain: Chain, id: string, reason: string, turn?: string) =>
+		messagePiece(chain,
+			`UPDATE sys_message m SET state = NULL, content = content || jsonb_build_object('result', ${chain.p(j({ declined: true, reason }))}::jsonb, 'resumed', true)
+			 WHERE conversation = ${chain.p(id)} AND role = 'tool' AND state = 'confirm' AND meta->>'tag' = 'confirm'
+			 ${turn === undefined ? '' : `AND turn = ${chain.p(turn)}`}`
 		);
+
+	const declinePending = (id: string, turn?: string) => {
+		const chain = new Chain();
+		return messageStatement(chain, decline(chain, id,
+			turn === undefined ? 'A new turn started before approval.' : 'Stopped before approval.', turn));
+	};
+
+	// Compete with dispatch on the card itself. An already claimed action still owes its receipt.
+	const stop = Effect.fn('Agents.stopConversation')(function* (id: string) {
+		const chain = new Chain();
+		chain.params.push(id);
+		capturePiece(chain, 'stopped', 'sys_conversation',
+			`UPDATE sys_conversation SET status = 'stopped', lease_until = NULL, lease_turn = NULL, revision = revision + 1, updated_at = now() WHERE id = $1`
+		);
+		chain.cte('unsubscribed', 'DELETE FROM fus_conversation_notify WHERE conversation = $1');
+		runPiece(chain, 'unqueued', UNTURN);
+		cancelMessage(chain, id, null);
+		decline(chain, id, 'Stopped before approval.');
+		const { captured } = yield* nativeCommit(db.write, publish, chain, CapturedResult);
+		return captured.some((row) => row.model === 'sys_conversation' && row.old?.['status'] === 'running');
+	});
 
 	const modelRows = Effect.fn('Agents.modelRows')(function* (
 		id: string,
@@ -591,6 +624,7 @@ ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, cre
 		messageStatement,
 		changed,
 		cancelQueued,
+		stop,
 		convChanged,
 		discard,
 		unfinished,
@@ -604,6 +638,8 @@ ON CONFLICT (conversation, member) DO UPDATE SET channel = excluded.channel, cre
 		runningChildren,
 		ownChild,
 		claim,
+		active,
+		heartbeat,
 		release,
 		idle,
 		queuedNote,

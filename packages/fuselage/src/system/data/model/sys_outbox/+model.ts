@@ -1,7 +1,7 @@
 // A sync's pending write: one row per record change a read+write sync sends, queued in the statement that wrote
 // the record. Delivered in order per record (`seq`), coalesced while queued, sent with its `key` as the Idempotency-Key;
-// retried 8 times over about 6 hours (`attempts`, `next_attempt_at`), then `dead`. A later acknowledged change retires older dead rows. `result` is the remote's
-// acknowledgement (`$id`, `$version`). Engine only: not exposed (the integration page reads it through the engine).
+// transient failures safe to retry get up to 8 attempts. A later acknowledgement retires older dead rows.
+// Engine only. The integration page reads delivery health through the engine.
 import { bind_system_model } from '../../../../decl/model.ts';
 
 export default bind_system_model('sys_outbox')({
@@ -41,6 +41,8 @@ export default bind_system_model('sys_outbox')({
 		/** The environment epoch that queued it: another epoch's rows are skipped. */
 		epoch: { kind: 'text', optional: true },
 		acked_at: { kind: 'instant', optional: true },
+		/** Until acknowledged, the HTTP batch fingerprint, ordered request digests on the first row and any retry key.
+		 * The provider acknowledgement replaces these on success. */
 		result: { kind: 'json', optional: true },
 		at: { kind: 'instant' }
 	},

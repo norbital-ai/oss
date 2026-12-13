@@ -4,8 +4,8 @@ import type { AppConfig } from './config.ts';
 type ShellPluginConfig = {
 	readonly host: string;
 	readonly allowNavigation: ReadonlyArray<string>;
-	readonly teamId: string;
-	readonly apsEnvironment: 'development' | 'production';
+	readonly teamId?: string;
+	readonly apsEnvironment?: 'development' | 'production';
 } & ({ readonly pinned: true; readonly workspace: string } | { readonly pinned: false });
 
 /** The subset of Capacitor's `CapacitorConfig` this shell writes as `capacitor.config.json`. */
@@ -15,7 +15,11 @@ type CapacitorConfig = {
 	readonly webDir: string;
 	readonly backgroundColor?: string;
 	readonly appendUserAgent: string;
-	readonly android: { readonly path: string; readonly useLegacyBridge: false };
+	readonly android: {
+		readonly path: string;
+		readonly useLegacyBridge: false;
+		readonly includePlugins: ReadonlyArray<string>;
+	};
 	readonly ios: { readonly path: string };
 	readonly server: {
 		readonly url: string;
@@ -77,7 +81,17 @@ export const capacitorConfig = (config: AppConfig): CapacitorConfig => {
 		webDir: 'www',
 		...(background === undefined ? {} : { backgroundColor: background }),
 		appendUserAgent: USER_AGENT,
-		android: { path: 'android', useLegacyBridge: false },
+		// Android uses the system LocationManager. Keep the community tracker on iOS only.
+		android: {
+			path: 'android',
+			useLegacyBridge: false,
+			includePlugins: [
+				'@capacitor/app',
+				'@capacitor/browser',
+				'@capacitor/keyboard',
+				'@capacitor/local-notifications'
+			]
+		},
 		ios: { path: 'ios' },
 		server: {
 			url: config.start ?? config.workspace ?? config.host,
@@ -112,6 +126,16 @@ export const androidCapacitorConfig = (config: AppConfig): CapacitorConfig => {
 	const origin = start(config);
 	return {
 		...base,
+		plugins: {
+			...base.plugins,
+			NorbitalShell: {
+				host: config.host,
+				allowNavigation: config.allow_navigation ?? [],
+				...(config.workspace === undefined
+					? { pinned: false as const }
+					: { pinned: true as const, workspace: config.workspace })
+			}
+		},
 		server: {
 			...base.server,
 			url: origin.origin,

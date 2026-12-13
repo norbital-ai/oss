@@ -36,6 +36,18 @@ const declaring = (on: NonNullable<Job['on']>, batch?: Job['batch']): EngineMani
 });
 
 describe('declared triggers', () => {
+	it.effect('rejects trigger inputs a system start cannot supply', () =>
+		Effect.gen(function* () {
+			const m = declaring([{ model: 'tasks' }]);
+			const job: Job = { description: 'Test', policies: ['ops'], on: [{ model: 'tasks' }] };
+			const boot = (input: NonNullable<Job['input']>) => boot_triggers({
+				...m, automations: { remind: { ...job, input } }
+			});
+			expect((yield* Effect.flip(boot({ id: { kind: 'text' } }))).message).toContain('input.id');
+			yield* boot({ id: { kind: 'text', default: 'all' } });
+		})
+	);
+
 	it.effect.each([
 		['an unknown field in a write where', { model: 'tasks', where: { stauts: { eq: 'open' } } }, 'on.where'],
 		['a time-trigger where that reaches a variable', { model: 'tasks', at: 'due_on', where: { title: { eq: { var: 'actor.id' } } } }, 'on.where'],

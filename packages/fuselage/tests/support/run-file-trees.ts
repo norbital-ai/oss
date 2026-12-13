@@ -142,3 +142,52 @@ export const skill_of = (tree: Tree): Skill => {
 		}
 	};
 };
+
+// Synthetic private programs for the file-id route. No image or simulation operation is registered.
+export const TRIM = `
+import { decode, encode } from 'fast-png';
+export function crop(bytes: Uint8Array) {
+	const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	const w = header.getUint32(16), h = header.getUint32(20);
+	if (!w || !h || w > 4_000_000 / h) throw Error('pixel budget exceeded');
+	const { data, channels, depth } = decode(bytes);
+	if (channels !== 4 || depth !== 8) throw Error('expected RGBA8');
+	let left = w, top = h, right = -1, bottom = -1;
+	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+		if (data[(y * w + x) * 4 + 3] === 0) continue;
+		left = Math.min(left,x); top = Math.min(top,y);
+		right = Math.max(right,x); bottom = Math.max(bottom,y);
+	}
+	if (right < left) return { width: w, height: h, data };
+	const width = right - left + 1, height = bottom - top + 1;
+	const pixels = new Uint8Array(width * height * 4);
+	for (let y = 0; y < height; y++) {
+		const start = ((top + y) * w + left) * 4;
+		pixels.set(data.subarray(start, start + width * 4), y * width * 4);
+	}
+	return { width, height, data: pixels };
+}
+export function png(image) {
+	return { files: [{ name: 'output.png', base64: Buffer.from(encode({ ...image, channels: 4, depth: 8 })).toString('base64') }] };
+}
+export default input => png(crop(input.files[0].bytes));
+`;
+
+export const CONTACT = `
+import { crop, png } from './trim';
+export default ({ files }) => {
+	const images = files.map(f => crop(f.bytes));
+	const width = images.reduce((n, im) => n + im.width, 0), height = Math.max(...images.map(im => im.height));
+	if (width > 4_000_000 / height) throw Error('sheet too large');
+	const data = new Uint8Array(width * height * 4);
+	let x = 0;
+	for (const im of images) {
+		for (let y = 0; y < im.height; y++) {
+			const stride = im.width * 4;
+			data.set(im.data.subarray(y * stride, (y+1) * stride), (y * width + x) * 4);
+		}
+		x += im.width;
+	}
+	return png({ width, height, data });
+};
+`;

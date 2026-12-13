@@ -1,7 +1,7 @@
 import { integration } from '../../../decl/runtime/integration.ts';
 
 export default integration('github', {
-	description: "GitHub: an account's repositories, private ones included, read-only through its fine-grained access token.",
+	description: 'GitHub repository references for admins, including private repos. Fine-grained token with Contents read on selected repos. Read files and revisions only. No issues or pull requests.',
 	driver: 'http',
 	credential: { token: { kind: 'text' } },
 	http: {
@@ -14,6 +14,7 @@ export default integration('github', {
 				'/user',
 				'/repos/{owner}/{repo}',
 				'/repos/{owner}/{repo}/tarball/{ref}',
+				'/repos/{owner}/{repo}/commits/{ref}',
 				'/repos/{owner}/{repo}/zipball/{ref}',
 				'/repos/{owner}/{repo}/contents/**',
 				'/repos/{owner}/{repo}/git/trees/**',
