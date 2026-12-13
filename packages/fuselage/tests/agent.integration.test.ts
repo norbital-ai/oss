@@ -349,7 +349,9 @@ const mcpFixture = Effect.gen(function* () {
 						}
 					: message.method === 'tools/call'
 						? (calls.push(Schema.decodeUnknownSync(Schema.Json)(message.params)),
-							{ content: [{ type: 'text', text: `echo: ${message.params?.arguments?.text}` }] })
+							message.params?.arguments?.text === 'denied'
+								? { isError: true, content: [{ type: 'text', text: 'Access denied' }] }
+								: { content: [{ type: 'text', text: `echo: ${message.params?.arguments?.text}` }] })
 						: undefined;
 		response
 			.writeHead(200, { 'content-type': 'application/json' })
@@ -2106,6 +2108,28 @@ describe('in-app turns', () => {
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
+	);
+
+	it.live('an approved MCP tool failure reaches the model as an error without a successful answer', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fixture = yield* setup([useJs('hq__echo', { text: 'denied' }), say('Cannot read it.')]);
+				yield* Effect.gen(function* () {
+					const { ai, agent, user, authority, hq } = fixture;
+					const owner = yield* user('mcp-denied', { team: 'rep' });
+					const conversation = yield* agent.start({ owner });
+					yield* agent.post({ conversation, as: { member: owner }, text: 'ask hq' });
+					yield* agent.drain(conversation);
+					const held = required((yield* agent.transcript(conversation)).find((row) => row.state === 'confirm'));
+					const count = hq.calls.length;
+					yield* agent.confirm(held.id, true, yield* authority(owner));
+					expect(hq.calls).toHaveLength(count + 1);
+					const result = toolResults(required(ai.requests[1])).at(-1);
+					expect(result).toMatchObject({ error: expect.stringContaining('Access denied') });
+					expect(result).not.toHaveProperty('answer');
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
 	);
 
 	it.live(

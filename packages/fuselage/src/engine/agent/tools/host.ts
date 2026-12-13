@@ -1,6 +1,7 @@
 import { Effect, Predicate } from 'effect';
 import { type Downloaded, type HostTool, type HostToolContext, Port } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
+import { isList, isObj } from '../json.ts';
 import { viaConnection } from './connection.ts';
 import { FIXED_NAMES } from './definitions.ts';
 import { conversationFiles, namedFiles, recordFile, storeFile } from './files.ts';
@@ -97,10 +98,19 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 			function* (given) {
 				const input = validatorFor(x.validators, schema)(given);
 				if (typeof input === 'string') return err(input);
-				return (
-					hold(definition.name, input, 'call an MCP tool') ??
-					ok(yield* x.mcp.call(tool.server, tool.name, input, a))
-				);
+				const held = hold(definition.name, input, 'call an MCP tool');
+				if (held) return held;
+				const reply = yield* x.mcp.call(tool.server, tool.name, input, a);
+				if (!isObj(reply) || reply['isError'] !== true) return ok(reply);
+				// MCP may report a tool failure inside a successful transport response.
+				const content = reply['content'];
+				if (isList(content))
+					for (const part of content)
+						if (isObj(part) && part['type'] === 'text' && typeof part['text'] === 'string') {
+							const reason = part['text'].slice(0, 512).trim();
+							if (reason) return err(reason);
+						}
+				return err('The MCP tool reported failure. Check its effects before retrying.');
 			},
 			{},
 			mcpEntries

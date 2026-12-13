@@ -223,7 +223,7 @@ export const readFileTool = defineTool('read_file', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
-		"Read or view a conversation or record file by id or '<reference>/<path>': images ({ id }), documents, PDFs, sheets ({ name, columns, row_count, first_rows } each), recordings, archives and references. offset/limit/text page or search lines; image n, page n (PDF), or crops (≤8 [l,t,r,b] 0..1 regions, ≤3 zooms/doc/turn) show images; password unlocks a document.",
+		"Read files by id or reference/path. Cite repository, revision and lines. offset/limit/text page or search documents, recordings and archives. Sheets give name, columns, row_count, first_rows. View images by id, PDF page n or image n. crops: ≤8 [l,t,r,b] 0..1 regions, ≤3 zooms/doc/turn.",
 	parameters: Schema.Struct({
 		id: Schema.String,
 		path: Schema.optionalKey(Schema.String).annotate({

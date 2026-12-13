@@ -400,15 +400,17 @@ const readReference = Effect.fn('Agents.readReference')(function* (
 		Effect.map(files.get(file.key, file.bytes), (bytes) => new TextDecoder().decode(bytes));
 	const file = index.files.find((one) => one.path === path);
 	if (file !== undefined && !i.text) {
+		const revision = index.commit ?? `tree ${index.digest}`;
+		const source = `Read ${JSON.stringify(id)} (${index.repository} @ ${revision})`;
 		const page = linePage(yield* read(file), i.offset, i.limit, 'text');
 		if ('error' in page) {
-			if (file.bytes === 0 && (i.offset ?? 1) === 1) return ok(`Read ${id}, 0 lines`);
+			if (file.bytes === 0 && (i.offset ?? 1) === 1) return ok(`${source}, 0 lines`);
 			return err(`${page.error} in ${id}`);
 		}
 		const w = page.window;
 		return ok(
 			[
-				`Read ${id}, lines ${w.from}-${w.to} of ${w.total}`,
+				`${source}, lines ${w.from}-${w.to} of ${w.total}`,
 				...w.lines,
 				...(w.to === w.total ? [] : [`[Output truncated. Continue reading with offset: ${w.to + 1}]`])
 			].join('\n')

@@ -4348,6 +4348,29 @@ describe('confirmation coverage', () => {
 			expect(calls).toEqual([{ q: 'x' }]);
 		})
 	);
+	it.effect('MCP failures use one bounded text reason and never return a partial payload as success', () =>
+		Effect.gen(function* () {
+			const run = Effect.fnUntraced(function* (reply: Json) {
+				const x = yield* ctx({
+					mcpTools,
+					mcp: { tools: () => Effect.succeed([]), call: () => Effect.succeed(reply) },
+					approved: () => true
+				});
+				return yield* result(x, 'kagi__web_search', {});
+			});
+			const structured = { isError: true, field: 'domain data' };
+			const image = { type: 'image', data: 'hidden' };
+			const ok = { isError: false, structured };
+			expect(yield* run(ok)).toEqual({ result: ok });
+			expect(yield* run({ isError: true, structured, content: [image] })).toEqual({
+				result: { error: expect.stringContaining('before retrying') }
+			});
+			const text = 'x'.repeat(600);
+			expect(yield* run({ isError: true, structured, content: [image, { type: 'text', text }] })).toEqual({
+				result: { error: text.slice(0, 512) }
+			});
+		})
+	);
 	it.effect('a host tool that declares confirm holds; download holds too', () =>
 		Effect.gen(function* () {
 			let ran = 0;
@@ -4513,7 +4536,11 @@ describe('run_js over a repository reference', () => {
 			expect(yield* result(x, 'run_js', { file: name + '/calc.ts' })).toMatchObject(ambiguity);
 			expect(bundled).toEqual([]);
 			for (const ref of [east, west]) {
-				expect(yield* read(ref.id)).toMatchObject({ result: expect.stringContaining('"' + ref.owner + '"') });
+				const page = yield* read(ref.id);
+				expect(page).toMatchObject({ result: expect.stringContaining('"' + ref.owner + '"') });
+				expect(page).toMatchObject({
+					result: expect.stringContaining(`${ref.id}/calc.ts" (https://github.com/${ref.owner}/mirror @ ${'a'.repeat(40)}), lines 1-1`)
+				});
 				expect(yield* result(x, 'read_file', { id: ref.id + '/calc.ts' })).toMatchObject({
 					result: expect.stringContaining('"' + ref.owner + '"')
 				});
