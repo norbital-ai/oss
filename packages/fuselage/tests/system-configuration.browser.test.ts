@@ -10,7 +10,8 @@ import Configuration from './support/system-configuration.svelte';
 import ConfigurationTab from './support/configuration-tab.svelte';
 import type { Settings } from '../src/shell/settings/data.ts';
 import type { Json } from '../src/decl/values.ts';
-import type { SystemUiIntent } from '../src/protocol/system-ui.ts';
+import ConnectCard from '../src/shell/agent/ConnectCard.svelte';
+import { systemUiIntent, type SystemUiIntent } from '../src/protocol/system-ui.ts';
 import type { InstanceStatus } from '@norbital-ai/host-api';
 import type { ReadCatalog } from '../src/protocol/read-answer.ts';
 import type { ShellBoot } from '../src/shell/nav.ts';
@@ -165,7 +166,7 @@ it.each(['secret', 'key', 'mcp', 'integration'] as const)(
 				}
 			).pipe(Effect.provideService(Scope.Scope, scope))
 		);
-		const configuration: SystemUiIntent = {
+		const intent: SystemUiIntent = {
 			key: kind,
 			request:
 				kind === 'key'
@@ -177,7 +178,30 @@ it.each(['secret', 'key', 'mcp', 'integration'] as const)(
 							: { capability: 'secret.set', record: 'TOKEN' }
 		};
 		const target = document.createElement('div');
+		target.style.width = '280px';
 		document.body.replaceChildren(target);
+		const { request } = intent;
+		const answers: boolean[] = [];
+		const card = mount(ConnectCard, {
+			target,
+			props: {
+				api, t: (x: string) => x, busy: false, problem: null,
+				input: { setup: request.capability, ...('record' in request ? { record: request.record } : {}) },
+				answer: (done: boolean) => answers.push(done)
+			}
+		});
+		const link = required(target.querySelector('a'));
+		const url = new URL(link.href);
+		expect(url.origin).toBe(location.origin);
+		const configuration = required(systemUiIntent(url));
+		expect(configuration.request).toEqual(request);
+		expect(target.scrollWidth).toBeLessThanOrEqual(target.clientWidth);
+		expect(answers).toEqual([]);
+		expect(writes).toEqual([]);
+		await page.getByRole('button', { name: 'Decline' }).click();
+		expect(answers).toEqual([false]);
+		await unmount(card);
+		target.style.width = '';
 		const view = mount(Configuration, {
 			target,
 			props: {
@@ -789,7 +813,7 @@ it("a definition's configuration tab receives the page context", async () => {
 	}
 });
 
-it('envoys render as plugin cards with the shared FSM and channel-card creation sheet', async () => {
+it.each(['manual', 'envoy.create', 'channel.create'] as const)('opens the right channel picker via %s', async (entry) => {
 	const runtime = ManagedRuntime.make(Layer.empty),
 		dispose = mount_edge(runtime);
 	const scope = Effect.runSync(Scope.make());
@@ -1012,10 +1036,24 @@ it('envoys render as plugin cards with the shared FSM and channel-card creation 
 			fuselage,
 			t: (x: string) => x,
 			tab: 'integrations',
+			configuration: entry === 'manual' ? null : {
+				key: entry,
+				request: entry === 'envoy.create' ? { capability: entry } : { capability: entry, record: 'envoy-1' }
+			},
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' }
 		}
 	});
 	try {
+		if (entry === 'channel.create') {
+			await expect.element(page.getByText('Site Desk · Install channel', { exact: true })).toBeVisible();
+			await expect.element(page.getByRole('radiogroup')).toBeVisible();
+			return;
+		}
+		if (entry === 'envoy.create') {
+			await expect.element(page.getByText('Choose a channel', { exact: true })).toBeVisible();
+			await expect.element(page.getByRole('radio', { name: /Main WhatsApp/ })).toBeVisible();
+			return;
+		}
 		await page.getByRole('tab', { name: 'Connections', exact: true }).click();
 		await expect.element(page.getByText('Installed', { exact: true })).toBeVisible();
 		await expect.element(page.getByText('Main WhatsApp', { exact: true })).toBeVisible();

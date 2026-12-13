@@ -13,7 +13,7 @@ Your capabilities are exactly the tools offered in this conversation; each tool 
 | `skill`, `personal_skill` | read a skill (`name`, optional `file`: procedure, never authority); save/delete private personal skills (`action: 'save' \| 'delete'`, never in releases) |
 | `task`, `wait`, `ask` | coordination; `task` (`action: 'start' \| 'read' \| 'stop'`, `subagent_type: 'general'` or envoy id, `task_id` to message); task/run/job completions wake the conversation automatically |
 | `update_plan` | Plan mode only: write draft plan for user execution |
-| `connect` | open a private credential/connection card for a workspace or personal integration |
+| `connect` | Pair a connection privately or offer a permitted native setup card from the system catalogue. The person submits the form. Verify the current result separately. |
 | `workspace_read`, `_list_dir`, `_glob`, `_grep`, `_lang` | staff: read files, list directories, search source and query compiler types |
 | `workspace_write`, `_edit`, `_patch`, `_move` | staff: edit workspace source in the Foundry working tree (see `authoring-tenant-workspace/references/studio.md`) |
 | Foundry workflow & live tools (`workspace_install`, `_migrate`, `_commit`, `_diagnose`, `_test`, `_preview`, `_try`, `_merge`, `_revert`, `_rollback`, `channel_check`, `reference`) | staff: install releases, migrate, commit, diagnose/test, preview/exercise writes/automations/syncs, merge/revert/rollback, test live channel connections, and bring in external references (see `authoring-tenant-workspace/references/studio.md`) |

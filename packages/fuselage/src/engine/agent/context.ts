@@ -67,8 +67,9 @@ const KERNEL = `In Fuselage, source defines models (tables), policies govern acc
 - Reply briefly in the person's words with outcomes, using visible page and record names. Omit methods and technical identifiers unless asked.`;
 /** What a Studio author's turn adds: what source is to this workspace. */
 const SOURCE = `# Source
-This workspace's source is yours to change. Edits stay in your working tree until you commit them; a merge takes commits live once the person approves it. Data a merge depends on travels as a migration in your commits, never as a write on live.
-For UI changes, read the product-ux skill and its references/ui-standard.md before designing the flow. Use workspace-eval to verify the changed task on phone and desktop. State which interactions and layouts you could not verify.`;
+Commit edits and migrations together. A person approves the merge to live. Never prepare it with live writes.
+Use authoring-test-suites. Fuzz the invariant with small reproducible inputs. Check actual outcomes and refusals. Prove a broken rule fails.
+For UI, read product-ux and references/ui-standard.md first. Use workspace-eval on phone and desktop. Report unverified interactions and layouts.`;
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */
 const codeMode = (api: string) => `# Code Mode

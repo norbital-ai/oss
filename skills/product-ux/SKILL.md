@@ -27,4 +27,4 @@ Read this skill’s `references/ui-standard.md` before UI work. Use `workspace-e
 13. **Simplest layout wins.** Check scroll, media, console, forms and narrow widths in every theme and language. Delete what nothing uses.
 14. **Phone first.** Lead with identity, exception and one labelled verb. Group standalone fields at the top. Keep rare actions one tap away. Preserve drafts and selection.
 15. **Kit defaults.** Let the kit adapt to available space. Preserve touch targets and visible tap and keyboard paths for drag and hover.
-16. **Hierarchy.** Group by space, omit duplicates and keep counts legible. Verify time to useful content, delayed outcomes and reduced motion.
+16. **Hierarchy.** Use shared typography tokens. Reserve tabular figures for comparable data and monospace for literal code. Keep help with its field, one primary action, and secondary links in a wrapping footer. Test errors, long translations, keyboard focus and touch at narrow widths.

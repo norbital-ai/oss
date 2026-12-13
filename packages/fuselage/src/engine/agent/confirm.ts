@@ -180,6 +180,10 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 				> {
 					// a held `connect` answers the connection's state as it stands, whatever the card claimed
 					if (call.name === 'connect') {
+						if (isObj(call.input) && typeof call.input['setup'] === 'string') {
+							// The person may have closed the form or lost access. Only a fresh read can prove success.
+							return { whole: approve ? { resumed: true, verified: false } : { declined: true } };
+						}
 						const fact = yield* connectionFact(e, call.input);
 						const out: Json = approve ? fact : { declined: true, ...fact };
 						return { whole: out };

@@ -3,7 +3,7 @@ name: fuselage-primer
 description: Build a Fuselage workspace - source roles, contract queries, authoring order, pitfalls.
 ---
 
-Use this page and `workspace_lang` for source. For UI, follow `product-ux` and its `references/ui-standard.md` from planning through visual review. Open references only for what this page leaves open, several `skill({ name, file })` calls in one step. Ask for several types in one `workspace_lang` call. Emit **4–8 independent `workspace_read`, `workspace_write` or `workspace_edit` calls in the same turn** — they execute concurrently.
+Inspect existing source and ask workspace_lang for the pinned types. Batch independent reads within the available budget. Choose only the roles needed for this change. For UI use product-ux and its references/ui-standard.md. For tests use authoring-test-suites.
 
 ## Roles
 
@@ -31,7 +31,7 @@ Start each role from its starter below; consult `fuselage-contract` cards (`mode
 
 ## Foundry protocol
 
-1. Author in order: model, access, automation/sync, page, tests. Add a page only when the model's table and record sheet do not cover the task.
+1. Start from the governing rule. Reuse existing models, policies, automations and views. Add a page only when the model's table and record sheet cannot serve the task. Exercise the rule with generated boundary cases.
 2. Edit with direct source tools `workspace_write`, `workspace_edit`, `workspace_patch` (multi-file/multi-hunk unified patch), `workspace_move` (omit `to` to delete). Edits stay in your working tree without checking. Workflow, check, test, preview, install and merge tools are direct tools too: run `workspace_diagnose` before `workspace_migrate` so model/schema errors are caught immediately (pass `{ path }` when fixing localized TS errors in 1–2 files; run full `{}` once before migrate/commit). After a schema change, run `workspace_migrate` to generate pending migrations into the working tree and test them on your preview database (with SQL checks before/after). Only `workspace_merge` migrates live.
 3. After EVERY final edit (including `tests/*.test.ts` — Vitest does not run `tsc`), run BOTH full `workspace_diagnose({})` AND `workspace_test({})` (long runs report when finished) on the final working tree. Fix every failure; every automation and refused state needs a test.
 4. Checkpoint with `workspace_commit` in any state; inspect history/diffs/versions with `tools.workspace_history` (in `run_js`).

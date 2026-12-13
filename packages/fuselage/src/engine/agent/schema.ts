@@ -137,6 +137,10 @@ const MetaSchema = Schema.Union([
 	Schema.Struct({
 		tag: Schema.Literal('reply'),
 		receipts: Schema.Array(ReceiptSchema),
+		learned: Schema.optionalKey(Schema.Struct({
+			scope: Schema.String,
+			keys: Schema.Array(Schema.String)
+		})),
 		question: Schema.optionalKey(AgentQuestion),
 		answered: Schema.optionalKey(Schema.Literal(true)),
 		/** A question to the person, or to the sub-agent's delegating agent. */

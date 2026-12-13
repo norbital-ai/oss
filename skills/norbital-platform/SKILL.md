@@ -8,7 +8,7 @@ metadata:
 
 # The Norbital platform
 
-This platform is in no model's training data: read the reference, then answer.
+Use the current catalogue, actor grants and pinned reference. Recent work suggests where to look. Read current facts before answering or acting.
 
 A workspace is tenant source compiled by Fuselage into a running app with an isolated Postgres database (asleep when idle, monotonic UUIDv7 record IDs). Source declares shapes and behaviour. Runtime records hold member identities, integration instances, envoy rows and business catalogues. On Colony each author works in a worktree of the tenant's repository.
 

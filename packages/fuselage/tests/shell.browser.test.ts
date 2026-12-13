@@ -249,3 +249,38 @@ it.each(['failure', 'success'] as const)(
 		}
 	}
 );
+
+it('keeps the address, primary action and workspace switch readable and reachable as space changes', async () => {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const previous = { width: innerWidth, height: innerHeight };
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const view = mount(AccessCard, { target, props: { api } });
+	try {
+		await expect.element(page.getByLabelText('Email address')).toBeEnabled();
+		const input = required(target.querySelector('input'));
+		const send = required(target.querySelector('button[type=submit]'));
+		const change = required(target.querySelector('.access-switch a'));
+		for (const [width, height] of [[320, 568], [390, 844], [639, 600], [640, 600], [1064, 768]] as const) {
+			await page.viewport(width, height);
+			await tick();
+			expect(innerWidth).toBe(width);
+			for (const control of [input, send, change]) {
+				const box = control.getBoundingClientRect();
+				expect(box.left).toBeGreaterThanOrEqual(0);
+				expect(box.right).toBeLessThanOrEqual(width);
+				expect(box.height).toBeGreaterThanOrEqual(44);
+				expect(box.bottom).toBeLessThanOrEqual(height);
+				expect(parseFloat(getComputedStyle(control).fontSize)).toBeGreaterThanOrEqual(14);
+			}
+			const gap = send.getBoundingClientRect().top - input.getBoundingClientRect().bottom;
+			expect(gap).toBeGreaterThanOrEqual(0);
+			expect(gap).toBeLessThanOrEqual(24);
+		}
+	} finally {
+		await unmount(view);
+		target.remove();
+		await dispose();
+		await page.viewport(previous.width, previous.height);
+	}
+});

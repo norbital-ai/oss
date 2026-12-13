@@ -5,7 +5,7 @@ description: Index of Fuselage authoring references - models, access, apps, them
 
 # Authoring index
 
-Start with `fuselage-primer`. Read one file under `references/` only when the task needs it. Exact API: `workspace_lang`.
+Read fuselage-primer for the source workflow. Choose the relevant reference below. Verify the API with workspace_lang against this release. Follow authoring-test-suites for a reproducible check of the governing rule.
 
 | Task                                                            | File                                    |
 | --------------------------------------------------------------- | --------------------------------------- |

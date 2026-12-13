@@ -5,7 +5,7 @@ authoring: true
 description: How to grade a workspace against its brief before merge.
 ---
 
-1. Read the brief, the design note, the source, the preview report and the tests. The question is requirement fit, not taste.
+1. Compare the brief with the running revision, source and tests. Identify the core rule behind each task. Look for a reproducible counterexample that would fail if the rule broke. Require independent outcome checks across allowed and refused cases.
 2. For every requirement, name the page, section, model or automation that serves it and the evidence that it works. A surface with no requirement is a finding.
 3. Ask what could be deleted or inlined: a model that only arranges a screen, a page that repeats another, a section that could be a field. Then run the five tests of `product-ux`; each yes is a finding:
    - **Table mirror:** does a page or tab exist because a table does, not for a job, cadence or audience of its own?

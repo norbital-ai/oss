@@ -207,7 +207,7 @@
 				</Inline>
 			</Inline>
 		</Imposter>
-		<Stack as="main" gap="none" style={`--access-footer-space: ${footer ? '2.5rem' : '0px'}`}>
+		<Stack as="main" gap="none" style={`--access-footer-space: ${footer ? '3.25rem' : '0px'}`}>
 			<section class="access-panel">
 				<div class="access-panel-body" {@attach accessHeight}>
 					{@render children()}

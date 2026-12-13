@@ -383,9 +383,17 @@
 	watch(
 		() => configuration?.key,
 		() => {
-			if (configuration?.request.capability !== 'envoy.create') return;
-			chosenCreateKey = undefined;
-			sheet = { kind: 'create', name: '' };
+			const request = configuration?.request;
+			if (request?.capability === 'envoy.create') {
+				chosenCreateKey = undefined;
+				sheet = { kind: 'create', name: '' };
+			} else if (request?.capability === 'channel.create') {
+				const envoy = settings.envoys.find((e) => e.id === request.record);
+				if (envoy) {
+					chosenAttachKey = undefined;
+					sheet = { kind: 'attach', envoy };
+				}
+			}
 		}
 	);
 

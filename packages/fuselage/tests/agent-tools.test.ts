@@ -62,6 +62,8 @@ import {
 import { compile_authority } from '../src/engine/access/authority.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { setNotificationPreferences } from '../src/engine/notifications/preferences.ts';
+import { learnedWork, workScope } from '../src/engine/agent/learning.ts';
+import { setupRequest, systemUiIntent, systemUiPath } from '../src/protocol/system-ui.ts';
 import { credentials } from '../src/engine/integrations/credentials.ts';
 import { Secrets } from '../src/engine/secrets.ts';
 import { layered, type EngineManifest } from '../src/engine/manifest.ts';
@@ -5615,7 +5617,64 @@ describe('the catalogue', () => {
 	);
 });
 
+it.effect('keys work hints to the effective authority, release and committed visible operations', () =>
+	Effect.gen(function* () {
+		const x = yield* ctx({ authority: member() });
+		const own = { ...x, conv: { ...x.conv, owner: 'ann' } };
+		const scope = required(workScope(own, 'v1'));
+		expect(workScope(own, 'v2')).not.toBe(scope);
+		for (const authority of [member({ external: true }), member({ id: 'ben' })])
+			expect(workScope({ ...own, authority }, 'v1')).toBeUndefined();
+		for (const patch of [{ child: true }, { inApp: false }, { authority: { ...own.authority, preview: { by: 'admin', team: null } } }])
+			expect(workScope({ ...own, ...patch }, 'v1')).toBeUndefined();
+		for (let mask = 0; mask < 16; mask++) {
+			const visible = (mask & 1) !== 0, committed = (mask & 2) !== 0;
+			const model = 'item' + (mask >> 2);
+			const key = 'model:' + model;
+			const receipt = { callable: model + '.create', records: [{ model, id: 'private' }] };
+			expect(learnedWork({ ...own, receipts: [{
+				...receipt, outcome: committed ? 'committed' : 'pending_approval'
+			}] }, scope, visible ? { [key]: model } : {})).toEqual(
+				visible && committed ? { learned: { scope, keys: [key] } } : {}
+			);
+		}
+	})
+);
+
+it('round trips setup identities without interpreting them as navigation or a second action', () => {
+	for (const suffix of ['?', '#', '&setup=secret.set', '/../../', '文', '+', '%26', 'a'.repeat(511)]) {
+		const record = 'a' + suffix;
+		const request = required(setupRequest('mcp.configure', record));
+		const url = new URL(systemUiPath(request), 'https://workspace.example');
+		expect(url.pathname).toBe('/settings/integrations');
+		expect(systemUiIntent(url)?.request).toEqual({ capability: 'mcp.configure', record });
+		url.pathname = '/settings/secrets';
+		expect(systemUiIntent(url)).toBeNull();
+	}
+	for (const record of [undefined, '', 'a'.repeat(513), 123])
+		expect(setupRequest('mcp.configure', record)).toBeUndefined();
+});
+
 describe('connect: the agent makes the connection, the person pairs it on a card', () => {
+	it.effect('offers native setup only to the managing actor and never creates a record on offer', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx({ turn: 'setup-offer' }, { manifest: layered(manifest) });
+			const count = () => x.engine.db.read([{ text: 'SELECT id FROM sys_envoy', params: [] }]);
+			const before = yield* count();
+			const request = { setup: 'envoy.create' };
+			expect(yield* result(x, 'connect', request)).toEqual({ confirm: true, input: request });
+			for (const invalid of [
+				{ setup: 'mcp.configure', record: 'absent' },
+				{ setup: 'channel.create', record: 'absent' },
+				{ setup: 'envoy.create', record: 'bogus' },
+				{ setup: 'envoy.create', owner: 'workspace', integration: 'github' },
+				{ setup: 'constructor' }
+			]) expect(yield* result(x, 'connect', invalid)).toMatchObject({ result: { error: expect.any(String) } });
+			for (const authority of [member(), member({ external: true })])
+				expect(yield* result({ ...x, authority }, 'connect', request)).toMatchObject({ result: { error: expect.any(String) } });
+			expect(yield* count()).toEqual(before);
+		})
+	);
 	const Held = Schema.Struct({
 		confirm: Schema.Literal(true),
 		input: Schema.Struct({ instance: Schema.String, integration: Schema.String })

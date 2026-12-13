@@ -16,9 +16,9 @@ The output is a plan a non-technical person can read, correct and sign, with imp
 
 1. **Elicit.** Resolve missing facts that change the result: people, transitions, numbers, triggers, outside systems and outputs. Read the workspace and supplied context first; ask only consequential questions, not a fixed questionnaire. Questions: `references/elicitation-questions.md`.
 2. **Decompose.** List sub-functions by verb, each one sentence with a named person. Classify with `fuselage-feasibility`. Keep native and mediated rows; not-appropriate rows become explicit exclusions.
-3. **Map.** Convert each accepted sub-function to primitives: `references/primitive-mapping.md`. Refuse its anti-patterns.
+3. **Map.** Match each outcome to a declared operation, a reusable combination or a missing boundary. Check references/primitive-mapping.md against the pinned types and current grants.
 4. **Draw the boundary.** State what the plan excludes, in business terms. External systems of record stay external. Certified outputs go through certified channels. Version-1 cuts are written down. Each not-appropriate function names its alternative. Each mediated row names what Fuselage does, what the third party does, where they meet, and what survives an outage.
-5. **Write.** Emit the plan from `references/plan-template.md`. Sections 1 to 8 use the stakeholder's vocabulary with no platform jargon outside build notes. Request confirmation only for unresolved scope or a decision the person must make; otherwise proceed within their instruction. A change to sections 1 to 8 is a plan change.
+5. **Write.** Use the relevant parts of references/plan-template.md. Express acceptance in the person's words, including recovery and refusal. Ask only for consequential unresolved choices.
 
 ## Trap words
 

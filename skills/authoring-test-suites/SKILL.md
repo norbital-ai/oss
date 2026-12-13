@@ -1,6 +1,6 @@
 ---
 name: authoring-test-suites
-description: Choose, write and review Fuselage tests that fail for a named production defect.
+description: Test a workspace rule with reproducible inputs, a failure that proves sensitivity and independent checks of the result.
 license: MIT
 metadata:
   package: '@norbital-ai/fuselage'
@@ -8,18 +8,18 @@ metadata:
 
 # Authoring test suites
 
-A test fails for a named production defect. Choose the smallest level that can observe the behaviour and assert its result. Define the invariant separately from the code under test. For example, create two fictional rows, hold their edit for approval and reject it. Both original values must return. Generate repeated keys, boundary sizes and operation order. Compare each step against a simple map, record the seed and keep a minimal counterexample.
+Start from the rule that must hold for a class of inputs. Pick the smallest real boundary that can disprove it. Use a separate oracle such as a conservation law, a state machine or a round trip. A regression example can seed the test. A missing string, retired API, snapshot or green build alone proves no behaviour.
 
-Use a fresh TestWorkspace layer with invented grants and data. Supply scripted providers and a test clock. When available, `yield* t.fail_next_read(['items'], 'unavailable')` targets one model read. Check that a failed read produces no false finding and that a retry produces exactly one result. Exercise permission refusal and cancellation. Keep real accounts, external databases, live models and other templates outside the suite.
+Use synthetic records and grants, a test clock and scripted providers. Restrict network traffic to loopback. Keep the test independent of external workspaces.
 
 ## Protocol
 
-1. Name the mechanism and the edit that would break it.
+1. State what changes, what stays true and a plausible implementation mistake.
 2. Pick the boundary: `references/coverage-rules.md`.
 3. Discover the kit: `keyof typeof import('@norbital-ai/fuselage-cli/test')`, then its types through `workspace_lang`. Do not read `node_modules` or copy a remembered harness.
-4. Use small synthetic fixtures from the template's `seed/test/` or inline rows.
-5. Include one valid operation and one relevant refusal; assert persisted state, and that a refusal left data unchanged.
-6. Run through `workspace_test` (in Foundry) or `fuselage test`. Trust the exit code and the tested source.
+4. Fuzz the governing dimensions with a small deterministic generator or exhaustive boundary set. Vary one factor across the boundary and combine it with another. Include a normal case. Record the seed and smallest failing sequence.
+5. Compare outcomes and stored state after each operation. For access rules, vary owner or team while keeping the role fixed, then change access mid-flow. Check allowed effects and unchanged state on refusal. For retries, interrupt delivery and check exactly one effect.
+6. Reproduce the defect or temporarily break the rule on isolated source. Confirm the intended assertion fails. Restore the implementation, rerun the same suite via workspace_test or fuselage test and verify the tested revision.
 7. Fix a failure's cause; never raise a timeout or weaken an assertion to reach green.
 
 ## Routing
@@ -34,6 +34,6 @@ Use a fresh TestWorkspace layer with invented grants and data. Supply scripted p
 ## Limits
 
 - One mechanism, once, in the package owning it. Templates do not retest Fuselage; Fuselage does not retest ui.
-- A file costs about 2 s CPU; the realm about 60 s. A slow file is cut, never given a timeout.
+- Keep generators bounded by the suite’s CPU and memory budget. Prefer shrinking to adding fixtures.
 - No sleeps, spawns, builds or network beyond loopback in a test.
 - Probes are uncommitted scratch, deleted when done.

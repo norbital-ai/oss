@@ -23,6 +23,7 @@ import { size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
 import { agentSettings } from '../settings.ts';
 import type { ModelListing } from '../shared.ts';
+import { SYSTEM_UI } from '../../../protocol/system-ui.ts';
 import { describeTool, HistoryRevisions, recordsTool, skillTool } from './definitions.ts';
 import {
 	before,
@@ -1082,6 +1083,8 @@ export function bindDescribeWorkspaceTool(
 									: listing.models.map((model) => model.id).join(', ') || 'none';
 						return [
 							'# System',
+							'connect({setup, record?}) offers a form. Verify the result separately. Use the envoy id for channel.create, MCP name for mcp.configure. Omit record for other create and invite forms.',
+							...Object.entries(SYSTEM_UI).map(([key, ui]) => key + ': ' + ui.followUp),
 							`connections: ${JSON.stringify(connected?.rows ?? [])}`,
 							`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
 							`envoy channels: ${JSON.stringify(channels?.rows ?? [])}`,

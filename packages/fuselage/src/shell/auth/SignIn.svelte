@@ -137,7 +137,7 @@
 			<Stack gap="sm">
 				{#if sent}
 					<Stack gap="xs">
-						<Label for="fuselage-code" class="text-foreground">{t('Six-digit code')}</Label>
+						<Label for="fuselage-code">{t('Six-digit code')}</Label>
 						<!-- the sixth digit submits, on completion -->
 						<PinInput
 							id="fuselage-code"
@@ -148,7 +148,7 @@
 					</Stack>
 				{:else if current === 'phone'}
 					<Stack gap="xs">
-						<Label for="fuselage-phone" class="text-foreground">{t('Mobile number')}</Label>
+						<Label for="fuselage-phone">{t('Mobile number')}</Label>
 						{#key methods.current?.locale ?? navigator.language}
 							<PhoneInput
 								ctx={phoneCtx}
@@ -163,7 +163,7 @@
 					</Stack>
 				{:else}
 					<Stack gap="xs">
-						<Label for="fuselage-email" class="text-foreground">{t('Email address')}</Label>
+						<Label for="fuselage-email">{t('Email address')}</Label>
 						<Input
 							id="fuselage-email"
 							name="email"

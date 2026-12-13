@@ -1966,6 +1966,49 @@ describe('in-app turns', () => {
 			})
 		)
 	);
+	it.live('learns from committed work across chats and forgets on expiry, withdrawal or a different actor', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, ai, t, user } = yield* setup([
+				useJs('act', { acts: { 'quotes.create': [{ title: 'Private desk' }] } }),
+				say('Done.')
+			]);
+			const ann = yield* user('ann', { team: 'rep' });
+			const bob = yield* user('bob', { team: 'rep' });
+			const run = (member: string) => Effect.gen(function* () {
+				const conversation = yield* agent.start({ owner: member });
+				yield* agent.post({ conversation, as: { member }, text: 'Continue', author: 'Member' });
+				yield* agent.drain(conversation);
+				return conversation;
+			});
+			const original = yield* run(ann);
+			const sees = (member: string) => Effect.gen(function* () {
+				ai.arm([say('Ready.')]);
+				yield* run(member);
+				const text = JSON.stringify(required(ai.requests[0]).messages);
+				expect(text).not.toContain('Private desk');
+				return text.includes('Recent committed work: model:quotes');
+			});
+			expect(yield* sees(ann)).toBe(true);
+			expect(yield* sees(bob)).toBe(false);
+			for (const [age, visible] of [[1, true], [7, false], [-1, false], [3, true]] as const) {
+				yield* t.db.write({
+					text: "UPDATE sys_message SET created_at = now() - $2::int * interval '1 day' WHERE conversation = $1 AND role = 'assistant'",
+					params: [original, age]
+				});
+				expect(yield* sees(ann)).toBe(visible);
+			}
+			for (const archived of [true, false]) {
+				yield* t.db.write({
+					text: 'UPDATE sys_conversation SET archived_at = CASE WHEN $2 THEN now() END WHERE id = $1',
+					params: [original, archived]
+				});
+				expect(yield* sees(ann)).toBe(!archived);
+			}
+			yield* t.db.write({ text: "UPDATE sys_user SET team = 'reader', revision = revision + 1 WHERE id = $1", params: [ann] });
+			expect(yield* sees(ann)).toBe(false);
+		}))
+	);
+
 	it.live('acts as the member, records tool rows, and ends on a reply carrying its receipts', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

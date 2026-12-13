@@ -99,7 +99,6 @@
 	display: flex;
 	flex-direction: column;
 	gap: 0.25rem;
-	min-block-size: 3rem;
 }
 /* The card (`AccessCard`): a non-wide card keeps the narrow measure inside a wide frame. */
 .access-panel:has(.access-card[data-access-wide='false']) {
@@ -139,9 +138,11 @@
 .access-panel-body:has([data-access-scroll]) [data-access-scroll] > [data-layout='scroll'] {
 	flex: 0 1 auto;
 }
+.access-card .access-error:empty {
+	position: absolute; /* Keep the live region mounted without reserving a row. */
+}
 .access-card-description,
 .access-card .access-error {
-	min-block-size: 1.5em;
 	overflow-wrap: anywhere;
 }
 .access-card-hint {
@@ -151,6 +152,7 @@
 .access-card input,
 .access-card .access-action {
 	min-block-size: 2.75rem;
+	font-size: var(--text-sm, 0.875rem);
 }
 .access-card .access-action {
 	position: relative;
@@ -163,12 +165,16 @@
 }
 .access-switch {
 	box-sizing: border-box;
-	min-block-size: 2.5rem;
 	margin: 0;
-	padding-top: 1rem;
+	padding-top: 0.5rem;
 	text-align: center;
 	font-size: 0.875rem;
 	line-height: 1.25rem;
+}
+.access-switch a {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 2.75rem;
 }
 .access-loading-content {
 	box-sizing: border-box;
@@ -276,9 +282,6 @@
 	.access-panel-body {
 		padding: 1.25rem;
 	}
-	.access-identity {
-		min-block-size: 2rem;
-	}
 	.access-card-hint {
 		min-block-size: 1.5em;
 	}
@@ -345,10 +348,6 @@
 	}
 	.access-card-content > header {
 		grid-column: 1;
-	}
-	.access-card-content > header h1 {
-		font-size: 1.5rem;
-		line-height: 1.2;
 	}
 	.access-card-content > [data-layout='stack'] {
 		grid-column: 2;

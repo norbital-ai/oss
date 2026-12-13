@@ -18,6 +18,7 @@ import {
 	system,
 	withStateNote
 } from './context.ts';
+import { learnedWork, recentWork, workScope } from './learning.ts';
 import { mcpSessions } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue as AgentMessageQueue } from './queue.ts';
@@ -416,6 +417,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 				Effect.flatMap((owned) => owned ? Effect.void : Effect.fail(FacilityFailure.invalid('This turn stopped.')))
 			);
 			const toolset = yield* catalogue({ ...ctx, beforeCall });
+			const scope = external ? undefined : workScope(ctx, manifestHash);
 			// the catalogue as of the conversation's start (or its last checkpoint) holds its native MCP tools; a merge since
 			// is one appended note of what changed, written when the conversation next runs
 			const notes = projection(rows, conv).flatMap((row) =>
@@ -483,7 +485,12 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 					: state(
 							conv,
 							current.mode === 'plan' ? 'plan' : 'agent',
-							[turnFacts(e, authority, ctx.bindings, ctx.tz)]
+							[
+								turnFacts(e, authority, ctx.bindings, ctx.tz),
+								current.steps === 0 && scope !== undefined
+									? yield* recentWork(ctx, scope, toolset.index)
+									: undefined
+							]
 								.filter((p): p is string => p !== undefined)
 								.join('\n')
 						);
@@ -604,6 +611,9 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 						? {
 								tag: 'reply',
 								receipts: [...current.receipts],
+								...(scope !== undefined && current.tool_errors === 0
+									? learnedWork(ctx, scope, toolset.index)
+									: {}),
 								usage: { ...current.usage, context: current.lastInput, window, model: conv.model }
 							}
 						: null;

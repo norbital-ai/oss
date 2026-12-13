@@ -99,7 +99,7 @@ export const runAutomationTool = defineTool('run', {
 	policy: { audiences: [...PEOPLE, 'system'], child: false },
 	behavior: { data: true },
 	description:
-		'Start a listed automation after confirmation. Calls return output. Jobs include immediate follow-up runs. Reuse key only for retries.',
+		'Confirm to run. Calls return output. Jobs include immediate follow-ups. Reuse key only for retries.',
 	parameters: RunInput
 });
 
@@ -108,7 +108,7 @@ export const decideTool = defineTool('decide', {
 	policy: { audiences: [...PEOPLE, 'system'], child: false },
 	behavior: { data: true },
 	description:
-		'Decide an approval request as its authorized approver; the person confirms in the app.',
+		'Decide as authorized approver with in-app confirmation.',
 	parameters: Decide
 });
 
@@ -126,8 +126,10 @@ export const connectTool = defineTool('connect', {
 	policy: { audiences: ['staff', 'member'], child: false },
 	behavior: { data: true },
 	description:
-		'Before advice or pairing, use describe_workspace by integration name for limits and owner. Create with non-secret config or pair by instance or envoy + integration. Private credential card. Returns state.',
+		'Native form: setup + optional record from describe_workspace(system). Pair privately by instance or integration + owner. No secrets.',
 	parameters: Schema.Struct({
+		setup: Schema.optionalKey(Schema.String),
+		record: Schema.optionalKey(Schema.String),
 		integration: Schema.optionalKey(Schema.String),
 		owner: Schema.optionalKey(Schema.Literals(['me', 'workspace'])),
 		name: Schema.optionalKey(Schema.String),

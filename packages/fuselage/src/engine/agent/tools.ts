@@ -4,6 +4,7 @@ import { Effect, Option, Result, Schema } from 'effect';
 import { Port } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
+import { setupRequest } from '../../protocol/system-ui.ts';
 import { SetNotificationPreferences } from '../../protocol/schema.ts';
 import { confirmed_send } from '../conversations/status.ts';
 import type { EngineError } from '../errors.ts';
@@ -459,6 +460,22 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	if (agent && x.inApp && !x.child && me !== null)
 		add(connectTool, function* (i, id) {
+			if (i.setup !== undefined || i.record !== undefined) {
+				if (!staff || !a.admin) return err('Only workspace administrators can open these forms.');
+				const request = setupRequest(i.setup, i.record);
+				if (!request || Object.keys(i).some((key) => key !== 'setup' && key !== 'record'))
+					return err('Use only setup and its record from describe_workspace(system).');
+				if (request.capability === 'mcp.configure' && !Object.hasOwn(e.manifest.mcp, request.record))
+					return err('Choose a declared MCP server.');
+				if (request.capability === 'channel.create') {
+					const rows = yield* e.db.rows(systemRow('sys_envoy', ['id']), {
+						text: 'SELECT id FROM sys_envoy WHERE id::text = $1',
+						params: [request.record]
+					});
+					if (!rows.length) return err('Choose an existing envoy.');
+				}
+				return { confirm: true, input: { ...i } } as const;
+			}
 			const held = (instance: string, integration: string) =>
 				({ confirm: true, input: { instance, integration } }) as const;
 			const existing =
