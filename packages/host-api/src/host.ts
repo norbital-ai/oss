@@ -49,6 +49,13 @@ import type {
 // ── what the host hands over ──
 /** A host banner above every page; `link` is its one optional action link. */
 export type ShellNotice = {
+	/** Localize a rename in the viewer's language. The deadline is UTC epoch milliseconds. */
+	readonly rename?: {
+		readonly from: string;
+		readonly to: string;
+		readonly url: string;
+		readonly expiresAt: number;
+	};
 	readonly text: string;
 	readonly tone?: 'info' | 'warning';
 	readonly link?: {

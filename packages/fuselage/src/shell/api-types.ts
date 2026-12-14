@@ -192,6 +192,14 @@ const NavNodeAnswer: Schema.Decoder<NavNode> = Schema.Union([
 	})
 ]);
 export const ShellNoticeSchema = Schema.Struct({
+	rename: Schema.optionalKey(
+		Schema.Struct({
+			from: Schema.String,
+			to: Schema.String,
+			url: Schema.String,
+			expiresAt: Schema.Number
+		})
+	),
 	text: Schema.String,
 	tone: Schema.optionalKey(Schema.Literals(['info', 'warning'])),
 	link: Schema.optionalKey(

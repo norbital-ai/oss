@@ -26,6 +26,7 @@
 	import { Frame, Imposter, Inline, Stack } from '@norbital-ai/ui/layout';
 	import type { SyncStatus } from '../page/fuselage.ts';
 	import { NORBIUS, type NavItem, type NavModel, type Translate } from './model.ts';
+	import RenameNotice from './RenameNotice.svelte';
 	import Awaiting from './agent/Awaiting.svelte';
 	import type { Awaiting as AwaitingKind } from './agent/chime.ts';
 	import type { ShellNotice } from '@norbital-ai/host-api';
@@ -63,6 +64,7 @@
 		on_navigate,
 		on_sign_out,
 		bell,
+		member,
 		notice
 	}: {
 		model: NavModel;
@@ -100,7 +102,9 @@
 		on_sign_out: () => Effect.Effect<void>;
 		/** The notification bell (it reads the live inbox the shell owns). */
 		bell?: Snippet<[boolean]>;
-		/** The host's notice (a billing reminder): a footer line here, so it never takes the page's height. */
+		/** Scopes rename dismissals to the signed-in member on this device. */
+		member?: string | undefined;
+		/** The host's sidebar notice. */
 		notice?: ShellNotice | undefined;
 	} = $props();
 
@@ -548,7 +552,13 @@
 		gap="sm"
 		class="shrink-0 border-t border-border bg-muted/30 px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"
 	>
-		{#if notice !== undefined}
+		{#if notice?.rename !== undefined}
+			{@const rename = notice.rename}
+			{@const preference = member && `fuselage.rename:${model.workspace.handle}:${member}`}
+			{#key JSON.stringify([preference, rename])}
+				<RenameNotice {rename} {preference} {expanded} {t} />
+			{/key}
+		{:else if notice !== undefined}
 			<a
 				href={notice.link === undefined ? undefined : based(notice.link.href)}
 				target="_self"

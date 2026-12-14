@@ -1,6 +1,9 @@
 import { expect, it } from '@effect/vitest';
-import { Effect } from 'effect';
-import { page } from 'vitest/browser';
+import { Effect, Layer, ManagedRuntime, Schema } from 'effect';
+import { page, userEvent } from 'vitest/browser';
+import { framework_text, load_framework_zh } from '../src/shell/i18n.ts';
+import { ShellNoticeSchema } from '../src/shell/api-types.ts';
+import { mount_edge } from '@norbital-ai/ui/effect';
 import { mount, unmount } from 'svelte';
 import Nav from '../src/shell/Nav.svelte';
 import type { NavModel } from '../src/shell/model.ts';
@@ -204,4 +207,86 @@ it('account menu names a build on the local Fuselage as the local build, and a p
 	};
 	expect(await shown(true)).toBe('Workspace 0.0.1 · Fuselage local build');
 	expect(await shown(false)).toBe('Workspace 0.0.1 · Fuselage 0.0.22');
+});
+
+it('localizes the rename, remembers dismissal per member and revision, and expires in an open sidebar', async () => {
+	await load_framework_zh();
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.body.appendChild(document.createElement('div'));
+	target.style.cssText = 'width: min(100%, 260px); height: 640px';
+	const expiresAt = Date.now() + 600_000;
+	const show = (language: string, member: string, end = expiresAt) => {
+		const copy = framework_text(language);
+		const notice = Schema.decodeUnknownSync(ShellNoticeSchema)({
+			text: 'fallback',
+			tone: 'warning',
+			rename: {
+				from: 'old-name',
+				to: 'sales',
+				url: 'https://sales.staging.example.com',
+				expiresAt: end
+			}
+		});
+		return mount(Nav, {
+			target,
+			props: {
+				model: {
+					workspace: { name: 'Sales', handle: 'sales', logo: null, others: [] },
+					user: { name: 'Ada', email: 'ada@example.test', role: 'Administrator' },
+					sections: [],
+					utilities: []
+				},
+				t: (key: string) => copy[key] ?? key,
+				mobile: language === 'zh-SG',
+				member,
+				notice,
+				on_navigate: () => {},
+				on_sign_out: () => Effect.void
+			}
+		});
+	};
+	const banner = () => target.querySelector<HTMLElement>('[data-shell-notice]');
+	await page.viewport(320, 700);
+	target.classList.add('dark');
+	let view = show('zh-SG', 'one');
+	try {
+		await expect
+			.element(
+				page.getByText(
+					'工作区已从“old-name”更名为“sales”。请将书签更新为 https://sales.staging.example.com。'
+				)
+			)
+			.toBeVisible();
+		expect(banner()?.textContent).not.toContain('Workspace renamed');
+		expect(target.scrollWidth).toBeLessThanOrEqual(target.clientWidth);
+		await page.getByRole('button', { name: '关闭' }).click();
+		expect(banner()).toBeNull();
+		await unmount(view);
+		await page.viewport(1280, 800);
+		target.classList.remove('dark');
+		view = show('en', 'one');
+		expect(banner()).toBeNull();
+		await unmount(view);
+		view = show('en', 'two');
+		await expect
+			.element(
+				page.getByText(
+					'Workspace renamed from old-name to sales. Update your bookmark to https://sales.staging.example.com.'
+				)
+			)
+			.toBeVisible();
+		target.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')?.focus();
+		await userEvent.keyboard('{Enter}');
+		expect(banner()).toBeNull();
+		await unmount(view);
+		view = show('en', 'one', Date.now() + 600);
+		expect(banner()).not.toBeNull();
+		await expect.poll(banner).toBeNull();
+	} finally {
+		await unmount(view);
+		target.remove();
+		for (const id of ['one', 'two']) localStorage.removeItem(`fuselage.rename:sales:${id}`);
+		await dispose();
+		await page.viewport(1200, 900);
+	}
 });

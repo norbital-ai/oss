@@ -1713,6 +1713,7 @@
 					on_navigate={go}
 					on_sign_out={sign_out}
 					notice={(refreshed ?? boot)?.notice}
+					member={boot?.actor?.kind === 'member' ? boot.actor.id : undefined}
 					{...narrow.current ? {} : { on_toggle: () => (expanded.current = !expanded.current) }}
 				>
 					{#snippet bell(wide)}{@render tourLauncher(false)}{#if fuselage !== null && !narrow.current && boot?.surfaces.inbox}<Bell

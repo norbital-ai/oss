@@ -5,6 +5,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Your input': '请提供信息',
 	'Question details': '问题详情',
 	Dismiss: '关闭',
+	'Workspace renamed from {from} to {to}. Update your bookmark to {url}.':
+		'工作区已从“{from}”更名为“{to}”。请将书签更新为 {url}。',
 	'Auto-fix': '自动修复',
 	mo: '月',
 	Configure: '配置',
