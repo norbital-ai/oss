@@ -1,10 +1,10 @@
 <!--
-	The inbox: open requests the viewer may decide (a superseder's Approve supersedes),
-	and their own requests that ask for changes, in ui's `Table`. Decisions are `fuselage.approvals.decide`; the host decides
-	eligibility. Opening a request shows its committed record or native create proposal; saving that record resubmits a
-	request that asks for changes. A request holding many rows of its model ("Import · 60 Person-days") opens as itself
-	(`?request=<id>`): its steps, every row it holds and the decision that takes them all. Notices are the bell's
-	(`Bell.svelte`), not listed here a second time.
+	The inbox, in two tabs of ui's `Table`: Ongoing holds the open requests the viewer may decide (a superseder's Approve
+	supersedes) or made, and Completed the closed requests they made or decided. Decisions are `fuselage.approvals.decide`;
+	the host decides eligibility. Opening a request shows its committed record or native create proposal; saving that
+	record resubmits a request that asks for changes. A request holding many rows of its model ("Import · 60 Person-days")
+	opens as itself (`?request=<id>`): its steps, every row it holds and the decision that takes them all, which closes
+	it. Notices are the bell's (`Bell.svelte`), not listed here a second time.
 -->
 <script lang="ts">
 	import { observe, observe_once, fork } from '@norbital-ai/ui/effect';
@@ -19,9 +19,12 @@
 		Sheet,
 		Table,
 		TableSkeleton,
+		Tabs,
 		Textarea,
 		heldRows,
 		label,
+		moveText,
+		notify_outcome,
 		open_record,
 		requestTitle,
 		singular,
@@ -186,28 +189,37 @@
 		return s !== a ? s : humanise_word(a);
 	};
 	const requestRows = $derived(
-		(requests ?? []).map((r) => ({
-			...r,
-			named: requestTitle(fuselage, r.model, r.action, r.rows),
-			of: label(fuselage, r.model),
-			verb: verb(r.action),
-			// an automation asks under its run's id
-			by: r.by.startsWith('system:') ? t('Automation') : r.by,
-			progress:
-				r.status === 'ChangesRequested'
-					? t(
-							r.mine
-								? 'Changes requested · Your changes are needed'
-								: 'Changes requested · Awaiting the requester'
-						)
-					: r.status === 'Pending'
-						? t('Pending · {name} (step {step} of {total})')
-								.replace('{name}', r.steps[r.step]?.name ?? '')
-								.replace('{step}', String(r.step + 1))
-								.replace('{total}', String(r.steps.length))
-						: t(CLOSED[r.status])
-		}))
+		(requests ?? []).map((r) => {
+			const stepName = r.steps[r.step]?.name;
+			return {
+				...r,
+				named: requestTitle(fuselage, r.model, r.action, r.rows),
+				of: label(fuselage, r.model),
+				verb: verb(r.action),
+				// an automation asks under its run's id
+				by: r.by.startsWith('system:') ? t('Automation') : r.by,
+				progress:
+					r.status === 'ChangesRequested'
+						? t(
+								r.mine
+									? 'Changes requested · Your changes are needed'
+									: 'Changes requested · Awaiting the requester'
+							)
+						: r.status === 'Pending'
+							? t('Pending · {name} (step {step} of {total})')
+									.replace('{name}', stepName ? fuselage.t(stepName) : '')
+									.replace('{step}', String(r.step + 1))
+									.replace('{total}', String(r.steps.length))
+							: t(CLOSED[r.status])
+			};
+		})
 	);
+
+	type RequestRow = (typeof requestRows)[number];
+	const undecided = (r: RequestRow) => r.status === 'Pending' || r.status === 'ChangesRequested';
+	const ongoing = $derived(requestRows.filter(undecided));
+	const completed = $derived(requestRows.filter((r) => !undecided(r)));
+	let tab = $state('ongoing');
 
 	const waiting = $derived(requests === null ? null : requests.filter((r) => r.canDecide).length);
 	watch(
@@ -220,7 +232,7 @@
 
 <!-- which record: the label its request left (a held delete or a rolled-back create has no row to read), else its own
      label through the reviewer's read grant, never an id -->
-{#snippet record_({ row }: { row: (typeof requestRows)[number]; value: unknown })}
+{#snippet record_({ row }: { row: RequestRow; value: unknown })}
 	{#if row.named !== null}<span data-held-rows={row.rows}
 			>{row.summary ? `${row.named} · ${row.summary}` : row.named}</span
 		>
@@ -233,6 +245,58 @@
 {#snippet decide_({ row }: { row: InboxRequest; value: unknown })}<Acts
 		acts={decisions(row)}
 	/>{/snippet}
+{#snippet ongoingTab()}
+	<Table {ctx}
+		of={ongoing}
+		key="approvals"
+		toolbar={{ title: t('Ongoing'), export: true }}
+		on_open={(r) => (r.named === null ? open_record(r.model, r.record) : on_request(r.id))}
+		columns={[
+			{ field: 'record', label: t('Record'), cell: record_ },
+			{ field: 'of', label: t('Record type') },
+			{ field: 'verb', label: t('Action') },
+			{ field: 'progress', label: t('Status') },
+			{ field: 'by', label: t('Requested by') },
+			{ field: 'at', label: t('When'), kind: { kind: 'instant' } },
+			{ field: 'id', label: t('Actions'), hide: 'narrow', cell: decide_ }
+		]}
+	>
+		{#snippet empty()}
+			<EmptyState
+				variant="inset"
+				icon="shield"
+				title={completed.length > 0 ? t('No ongoing approvals') : t('No approvals yet')}
+				hint={t('Requests you make and requests awaiting your decision appear here.')}
+			/>
+		{/snippet}
+	</Table>
+{/snippet}
+<!-- a closed request takes no decision: no Actions column -->
+{#snippet completedTab()}
+	<Table {ctx}
+		of={completed}
+		key="approvals_completed"
+		toolbar={{ title: t('Completed'), export: true }}
+		on_open={(r) => (r.named === null ? open_record(r.model, r.record) : on_request(r.id))}
+		columns={[
+			{ field: 'record', label: t('Record'), cell: record_ },
+			{ field: 'of', label: t('Record type') },
+			{ field: 'verb', label: t('Action') },
+			{ field: 'progress', label: t('Status') },
+			{ field: 'by', label: t('Requested by') },
+			{ field: 'at', label: t('When'), kind: { kind: 'instant' } }
+		]}
+	>
+		{#snippet empty()}
+			<EmptyState
+				variant="inset"
+				icon="shield"
+				title={t('No completed approvals')}
+				hint={t('Requests that were approved, rejected or withdrawn appear here.')}
+			/>
+		{/snippet}
+	</Table>
+{/snippet}
 
 <SystemPage
 	name="inbox"
@@ -245,30 +309,19 @@
 	{#if requests === null}
 		<TableSkeleton />
 	{:else}
-		<Table {ctx}
-			of={requestRows}
-			key="approvals"
-			toolbar={{ title: t('All approvals'), export: true }}
-			on_open={(r) => (r.named === null ? open_record(r.model, r.record) : on_request(r.id))}
-			columns={[
-				{ field: 'record', label: t('Record'), cell: record_ },
-				{ field: 'of', label: t('Record type') },
-				{ field: 'verb', label: t('Action') },
-				{ field: 'progress', label: t('Status') },
-				{ field: 'by', label: t('Requested by') },
-				{ field: 'at', label: t('When'), kind: { kind: 'instant' } },
-				{ field: 'id', label: t('Actions'), hide: 'narrow', cell: decide_ }
+		<Tabs
+			bind:value={tab}
+			tabs={[
+				{
+					name: 'ongoing',
+					title: t('Ongoing'),
+					icon: 'lucide:hourglass',
+					...(ongoing.length > 0 ? { count: ongoing.length } : {}),
+					body: ongoingTab
+				},
+				{ name: 'completed', title: t('Completed'), icon: 'lucide:circle-check', body: completedTab }
 			]}
-		>
-			{#snippet empty()}
-				<EmptyState
-					variant="inset"
-					icon="shield"
-					title={t('No approvals yet')}
-					hint={t('Requests you make and requests awaiting your decision appear here.')}
-				/>
-			{/snippet}
-		</Table>
+		/>
 	{/if}
 </SystemPage>
 
@@ -286,8 +339,11 @@
 		{:else if opened.current !== undefined}<ApprovalPanel
 				{ctx}
 				requests={[opened.current]}
-				on_outcome={() => {
-					fork(opened.refetch());
+				on_outcome={(outcome, decision) => {
+					// a decision ends the reviewer's task on this request: its sheet closes, saying what was decided
+					if (outcome.kind !== 'committed') return void fork(opened.refetch());
+					notify_outcome(fuselage, outcome, moveText(fuselage, decision));
+					on_request(null);
 				}}
 			/>{/if}
 	</Sheet>

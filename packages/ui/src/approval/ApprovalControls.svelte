@@ -6,7 +6,7 @@ approval request; a request holding many rows says a decision takes them all. Sh
 -->
 <script lang="ts">
 	import { Effect } from 'effect';
-	import type { ApprovalView, Outcome, UiContext } from '../client/contract.js';
+	import type { ApprovalDecision, ApprovalView, Outcome, UiContext } from '../client/contract.js';
 	import { actOutcome, outcomeText } from '../actions/outcome.js';
 	import { fuselage_of } from '../client/context.js';
 	import { Button } from '../primitives/button/index.js';
@@ -24,7 +24,7 @@ approval request; a request holding many rows says a decision takes them all. Sh
 		ctx: UiContext;
 		request: ApprovalView;
 		inline?: boolean;
-		on_outcome?: (outcome: Outcome) => void;
+		on_outcome?: (outcome: Outcome, decision: ApprovalDecision) => void;
 	} = $props();
 
 	const fuselage = $derived(fuselage_of(ctx));
@@ -83,7 +83,7 @@ approval request; a request holding many rows says a decision takes them all. Sh
 						if (outcome.kind === 'committed') {
 							phase = { kind: 'idle' };
 						}
-						on_outcome?.(outcome);
+						on_outcome?.(outcome, move.decision);
 					})
 				),
 				Effect.ensuring(

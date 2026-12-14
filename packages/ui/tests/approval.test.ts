@@ -745,3 +745,42 @@ it.live('a bulk approval panel includes relation columns even when the catalog l
 		assert.ok(rowsText.includes('Siti · EMP-002'), `expected second employee name in held rows, got: ${rowsText}`);
 	})
 );
+
+it.live('translates approval step names from message keys in panel nodes and row summaries', () =>
+	Effect.gen(function* () {
+		const { approvalText, lockText } = yield* browser(() => import('../src/approval/row.ts'));
+		const { fuselage: base } = yield* browser(() => viewFixture({}));
+		const dict: Readonly<Record<string, string>> = {
+			'approvals.manager_review': 'Commercial manager review'
+		};
+		const fuselage = { ...base, t: (key: string) => dict[key] ?? base.t(key) };
+		const keyedStep = { name: 'approvals.manager_review', teams: ['commercial_managers'], users: [], required: 1 };
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog: {},
+				part: 'approval',
+				view: ApprovalPanel,
+				props: { requests: [{ ...request, steps: [keyedStep] }] }
+			}
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		yield* browser(() => settle());
+		assert.equal(textOf(element(target, '[data-step="step-0"] [data-label]')).trim(), 'Commercial manager review');
+		const rowApproval = {
+			request_id: 'r1',
+			status: 'Pending' as const,
+			step: 0,
+			steps: [keyedStep],
+			requester: 'Ada'
+		};
+		assert.match(approvalText(fuselage, rowApproval), /Commercial manager review/);
+		assert.doesNotMatch(approvalText(fuselage, rowApproval), /approvals\.manager_review/);
+		assert.match(lockText(fuselage, rowApproval), /Commercial manager review/);
+	})
+);

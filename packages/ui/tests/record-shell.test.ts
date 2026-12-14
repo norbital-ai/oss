@@ -1339,7 +1339,7 @@ it.live('a view that creates its own way owns the footer: one button, ⌘S too, 
 	})
 );
 
-it.live('a record its rejected create removed keeps its label, its outcome and no approval badge', () =>
+it.live('a record its rejected create removed keeps its label, its outcome, history trigger and no separate approval panel', () =>
 	browser(async () => {
 		const { target } = await show(null, catalog, undefined, undefined, [
 			{
@@ -1356,8 +1356,10 @@ it.live('a record its rejected create removed keeps its label, its outcome and n
 		]);
 		assert.match(textOf(element<HTMLElement>(target, '[data-record-head] h2')), /Duplicate buyer/);
 		assert.equal(target.querySelector('[data-view=approval-badge]'), null);
+		assert.equal(target.querySelector('[data-view=approval]'), null, 'no separate approval panel UI');
+		assert.ok(target.querySelector('[data-timeline-trigger]'), 'history timeline stays available');
 		assert.match(
-			textOf(element<HTMLElement>(target, '[data-view=approval-history] [data-action=reject]')),
+			textOf(element<HTMLElement>(target, '[data-view=approval-outcome][data-action=reject]')),
 			/Rejected · Sam.*Already on file/s
 		);
 		// one its request never named reads as its model, never as its id
@@ -1444,7 +1446,8 @@ it.live('Withdraw clears the header badge at once, in a represented record too, 
 			status = 'Withdrawn';
 			return committed(body);
 		};
-		const target = await showFooter(fixture);
+		// a page keeps the record on screen after the decision; a sheet closes
+		const target = await showFooter(fixture, { layout: 'page' });
 		await represented(target);
 		assert.ok(target.querySelector('[data-view=approval-badge]'));
 		element<HTMLButtonElement>(nativeFooter(target), 'button[data-decision=withdraw]').click();
@@ -1452,6 +1455,25 @@ it.live('Withdraw clears the header badge at once, in a represented record too, 
 		element<HTMLButtonElement>(target, '[data-confirm]').click();
 		// a boolean: a failing assert would format the whole DOM node on every poll
 		await vi.waitFor(() => assert.ok(target.querySelector('[data-view=approval-badge]') === null, 'the badge is gone'));
+	})
+);
+
+it.live('a committed decision closes the record’s sheet and says what was decided', () =>
+	browser(async () => {
+		const fixture = await fake(LIVE, [{ id: 'open', moves: [{ decision: 'approve', reason: 'optional' }] }]);
+		fixture.script.act = committed;
+		const said = vi.spyOn(toast, 'success');
+		let closed = 0;
+		try {
+			const target = await showFooter(fixture, { representation: 'generated', on_close: () => closed++ });
+			element<HTMLButtonElement>(nativeFooter(target), 'button[data-decision=approve]').click();
+			await settle();
+			element<HTMLButtonElement>(target, '[data-confirm]').click();
+			await vi.waitFor(() => assert.equal(closed, 1));
+			assert.deepEqual(said.mock.calls.map(([text]) => text), ['Approved']);
+		} finally {
+			said.mockRestore();
+		}
 	})
 );
 

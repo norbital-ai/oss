@@ -282,7 +282,7 @@ revision returns to the live record.
 								moveText(fuselage, e.move),
 								e.by.name ?? e.by.ref.replace(/^[a-z]+:/i, ''),
 								stamp(e.at),
-								...(stepName === undefined ? [] : [catalogText(fuselage, stepName, stepName)])
+								...(stepName === undefined ? [] : [fuselage.t(stepName)])
 							],
 							quote: e.reason,
 							data: { 'data-history-decision': `${request.id}:${i}` }
@@ -325,7 +325,7 @@ revision returns to the live record.
 				key: `step:${openRequest.id}:${i}`,
 				action: status === 'changes' ? 'request_changes' : 'step',
 				status,
-				line: [catalogText(fuselage, step.name, step.name), look],
+				line: [fuselage.t(step.name), look],
 				...(assignees.length > 0
 					? { notes: [{ kind: 'assignees', text: assignees.join(', ') }] }
 					: {}),
@@ -340,7 +340,7 @@ revision returns to the live record.
 	/** One revision as a timeline entry: what it did · who · when, its fields and request state quietly below. */
 	function revisionEntry(event: Event, names: ReadonlyMap<string, string>): TimelineEntry {
 		const c = event.checkpoint;
-		const current = event.own && c.revision >= latest;
+		const current = latest > 0 && event.own && c.revision >= latest;
 		const action = revisionAction(c, states(event.of));
 		const what =
 			action === 'restore'
@@ -386,7 +386,7 @@ revision returns to the live record.
 		const out: TimelineEntry[] = [];
 		let next = 0;
 		for (const event of result.list) {
-			const at = event.own && event.checkpoint.revision >= latest ? null : event.checkpoint.at;
+			const at = latest > 0 && event.own && event.checkpoint.revision >= latest ? null : event.checkpoint.at;
 			for (; at !== null && next < decisions.length && (decisions[next]?.at ?? '') > at; next++) {
 				const d = decisions[next];
 				if (d !== undefined) out.push(d);
@@ -397,7 +397,7 @@ revision returns to the live record.
 	};
 	const pick = (event: Event) =>
 		onpick(
-			event.checkpoint.revision >= latest ? null : event.checkpoint.revision,
+			latest > 0 && event.checkpoint.revision >= latest ? null : event.checkpoint.revision,
 			event.checkpoint.at
 		);
 </script>
@@ -414,10 +414,12 @@ revision returns to the live record.
 	<Popover.Trigger
 		class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 relative grid size-8 @max-sm:size-11 shrink-0 place-items-center rounded-md outline-none focus-visible:ring-2"
 		aria-label={msg(fuselage, 'record.history')}
-		title={msg(fuselage, 'record.revisionOf', {
-			n: viewing ?? latest,
-			total: latest
-		})}
+		title={latest > 0
+			? msg(fuselage, 'record.revisionOf', {
+					n: viewing ?? latest,
+					total: latest
+				})
+			: msg(fuselage, 'record.history')}
 		data-timeline-trigger
 	>
 		<Glyph name="history" class="size-4" />
@@ -441,7 +443,7 @@ revision returns to the live record.
 					>{msg(fuselage, 'record.backToCurrent')}</button
 				>{/if}
 		</div>
-		{#if open && history !== null}
+		{#if open && (history !== null || decisions.length > 0)}
 			{#if rootHistory.loading || loaded.loading}<p
 					role="status"
 					class="text-muted-foreground px-3 py-4 text-sm"

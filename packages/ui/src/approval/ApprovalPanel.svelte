@@ -10,15 +10,15 @@ reason and confirm.
 -->
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
-	import type { ApprovalView, Outcome } from '../client/contract.js';
+	import type { ApprovalDecision, ApprovalView, Outcome } from '../client/contract.js';
 	/** Every request of one record (or one request), and what to do after a decision settles. */
 	export type ApprovalPanelProps = {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;
 		/** The record's requests; the open one is shown first, else the latest. */
 		requests: readonly ApprovalView[];
-		/** Each decision's outcome once it settles (the panel also shows it). */
-		on_outcome?: (outcome: Outcome) => void;
+		/** Each decision and its outcome once it settles (the panel also shows it). */
+		on_outcome?: (outcome: Outcome, decision: ApprovalDecision) => void;
 	};
 </script>
 
@@ -122,7 +122,7 @@ reason and confirm.
 				const last = [...entries].reverse().find((e) => DECISIVE.has(e.move));
 				return {
 					key: `step-${i}`,
-					label: s.name,
+					label: fuselage.t(s.name),
 					caption:
 						look === 'active' || look === 'later'
 							? lookText(look)

@@ -15,7 +15,8 @@ const nativeApi = shell_api(async () => Response.json({ value: [] }));
 /** The workspace catalog: the shell's `t` and the page client both read it. */
 const MESSAGES: Readonly<Record<string, string>> = {
 	'models.orders.label': 'Sales orders',
-	'models.orders.singular': 'Sales order'
+	'models.orders.singular': 'Sales order',
+	'approvals.manager_review': 'Commercial manager review'
 };
 const t = (key: string) => MESSAGES[key] ?? key;
 let close: (() => Promise<void>) | undefined;
@@ -182,7 +183,7 @@ it('the approvals table heads its record kind in words and shows the model’s l
 				by: 'Ada',
 				label: 'TR-1',
 				status: 'Pending',
-				steps: [{ name: 'Commercial review', teams: ['commercial_managers'], users: [] }],
+				steps: [{ name: 'approvals.manager_review', teams: ['commercial_managers'], users: [] }],
 				mine: false,
 				canDecide: true,
 				canSupersede: false,
@@ -195,6 +196,44 @@ it('the approvals table heads its record kind in words and shows the model’s l
 	expect(heads).not.toContain('Model');
 	expect(heads).toContain('Record type');
 	expect(cells(target)).toContain('Sales orders');
+	expect(cells(target).some((c) => c.includes('Commercial manager review'))).toBe(true);
+	expect(cells(target).some((c) => c.includes('approvals.manager_review'))).toBe(false);
+});
+
+it('the approvals inbox keeps open requests under Ongoing and decided ones under Completed', async () => {
+	const request = (id: string, label: string, status: 'Pending' | 'Approved') => ({
+		id,
+		model: 'orders',
+		record: id,
+		action: 'update',
+		rows: 1,
+		requester: 'member:u1',
+		step: 0,
+		at: '2026-11-13T00:00:00Z',
+		by: 'Ada',
+		label,
+		status,
+		steps: [{ name: 'Commercial review', teams: ['commercial_managers'], users: [] }],
+		mine: false,
+		canDecide: status === 'Pending',
+		canSupersede: false,
+		moves: []
+	});
+	const target = await show('inbox', {
+		rows: [],
+		unread: 0,
+		requests: [request('r1', 'TR-1', 'Pending'), request('r2', 'TR-2', 'Approved')]
+	});
+	const heads = () => [...target.querySelectorAll('thead th')].map((th) => th.textContent?.trim() ?? '');
+	await expect.element(page.getByText('TR-1', { exact: true }).first()).toBeVisible();
+	expect(cells(target)).not.toContain('TR-2');
+	expect(heads()).toContain('Actions');
+	await page.getByRole('tab', { name: 'Completed' }).click();
+	await expect.element(page.getByText('TR-2', { exact: true }).first()).toBeVisible();
+	expect(cells(target)).not.toContain('TR-1');
+	expect(cells(target)).toContain('Approved');
+	// a closed request takes no decision
+	expect(heads()).not.toContain('Actions');
 });
 
 it('a request holding many rows is listed as its verb and count, and opens as itself', async () => {

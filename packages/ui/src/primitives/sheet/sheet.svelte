@@ -126,6 +126,8 @@ and goes full screen from its header.
 		pendingNotify = true;
 		open = false;
 	};
+	// a record view inside closes the sheet once its task ends (an approval decision)
+	setContext(Symbol.for('ui.sheet.close'), close);
 	function cancelLeaving() {
 		leaveGen += 1;
 		if (presence.kind === 'leaving') {

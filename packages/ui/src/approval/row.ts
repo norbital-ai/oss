@@ -29,9 +29,12 @@ const decodeApproval = Schema.decodeUnknownSync(RowApprovalSchema);
 export const approvalOf = (row: unknown): RowApproval | null =>
 	Predicate.hasProperty(row, '$approval') && row.$approval != null ? decodeApproval(row.$approval) : null;
 
-/** Who the request waits on: the current step's name, or the requester while changes are requested. */
-const waiting = (a: RowApproval): string =>
-	a.status === 'Pending' ? (a.steps[a.step]?.name ?? '') : a.requester;
+/** Who the request waits on: the current step's translated name, or the requester while changes are requested. */
+const waiting = (fuselage: Pick<ViewFuselage, 't'>, a: RowApproval): string => {
+	if (a.status !== 'Pending') return a.requester;
+	const name = a.steps[a.step]?.name ?? '';
+	return name === '' ? '' : fuselage.t(name);
+};
 
 /** "Requested by Ada · Pending step 1/2 · waiting on Controller review" (or "Changes requested · waiting on Ada"). */
 export function approvalText(fuselage: Pick<ViewFuselage, 't'>, a: RowApproval): string {
@@ -46,7 +49,7 @@ export function approvalText(fuselage: Pick<ViewFuselage, 't'>, a: RowApproval):
 		...(a.pending_delete === true ? [msg(fuselage, 'table.pendingDelete')] : []),
 		msg(fuselage, 'approval.requested_by', { who: a.requester }),
 		status,
-		msg(fuselage, 'approval.waitingOn', { who: waiting(a) })
+		msg(fuselage, 'approval.waitingOn', { who: waiting(fuselage, a) })
 	].join(' · ');
 }
 
@@ -56,9 +59,9 @@ export const lockText = (fuselage: Pick<ViewFuselage, 't'>, a: RowApproval | nul
 		? msg(fuselage, 'approval.locked')
 		: a.status === 'Pending'
 			? msg(fuselage, 'approval.lockedStep', {
-					step: waiting(a)
+					step: waiting(fuselage, a)
 				})
-			: msg(fuselage, 'approval.lockedBy', { who: waiting(a) });
+			: msg(fuselage, 'approval.lockedBy', { who: waiting(fuselage, a) });
 
 /** A record the viewer may edit while its request asks for changes: saving it resubmits the request. */
 export const resubmits = (row: unknown): boolean => approvalOf(row)?.status === 'ChangesRequested';

@@ -610,8 +610,12 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Not found or no access': '未找到或无权访问',
 	'Nothing found.': '未找到任何结果。',
 	'Requests awaiting your decision and requests you made.': '等待您决定的请求，以及您发起的请求。',
-	'All approvals': '全部审批',
+	Ongoing: '进行中',
 	'No approvals yet': '暂无审批',
+	'No ongoing approvals': '暂无进行中的审批',
+	'No completed approvals': '暂无已完成的审批',
+	'Requests that were approved, rejected or withdrawn appear here.':
+		'已批准、已拒绝或已撤回的请求会显示在此处。',
 	'Requests you make and requests awaiting your decision appear here.':
 		'您发起的请求和等待您决定的请求会显示在此处。',
 	Sounds: '声音',

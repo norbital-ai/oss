@@ -31,6 +31,7 @@
 		on_native_action?: () => void;
 		on_form_action?: () => void;
 		on_done?: (outcome: Outcome) => void;
+		on_close?: () => void;
 	};
 </script>
 
@@ -57,7 +58,8 @@
 		create,
 		on_native_action,
 		on_form_action,
-		on_done
+		on_done,
+		on_close
 	}: RecordFooterHarnessProps = $props();
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 	const ctx: UiContext = { ui: { get fuselage() { return fuselage; }, kinds: {
@@ -101,7 +103,12 @@
 {/snippet}
 
 {#if layout === 'sheet'}
-	<Sheet open>{@render record()}</Sheet>
+	<Sheet
+		open
+		on_open_change={(open) => {
+			if (!open) on_close?.();
+		}}>{@render record()}</Sheet
+	>
 {:else}
 	<div style="height:100dvh;min-height:0" data-footer-page>{@render record()}</div>
 {/if}
