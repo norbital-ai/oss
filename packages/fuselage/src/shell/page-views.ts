@@ -33,6 +33,8 @@ export const route_pattern = (r: Route): string => {
 			return '/sign-in';
 		case 'invite':
 			return '/invite/:id';
+		case 'verify_email':
+			return '/verify-email/:token';
 		case 'not_found':
 			return '/*';
 	}

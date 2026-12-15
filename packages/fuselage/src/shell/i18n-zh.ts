@@ -416,7 +416,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Allow Norbius to do this?': '允许 Norbius 执行此操作？',
 	'Open setup': '打开设置',
 	'Resume chat': '继续对话',
-	'Complete setup in the new tab, then return here. Keep credentials out of chat.': '请在新标签页完成设置后返回此处。请勿在对话中输入凭据。',
+	'Complete setup in the new tab, then return here. Keep credentials out of chat.':
+		'请在新标签页完成设置后返回此处。请勿在对话中输入凭据。',
 	'Manage connection': '管理连接',
 	'Invite member': '邀请成员',
 	'Member details': '成员详情',
@@ -549,6 +550,22 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Due: '到期',
 	Edit: '编辑',
 	Email: '邮箱',
+	'Set email': '设置邮箱',
+	'New email address': '新邮箱地址',
+	'Send verification': '发送验证邮件',
+	'Pending verification': '待验证',
+	'Verification email sent to {email}.': '验证邮件已发送至 {email}。',
+	'Changing a member’s email sends a verification link to the new address.':
+		'更改成员邮箱后会向新地址发送验证链接。',
+	'We will send a verification link to the new email address. The change takes effect after it is confirmed.':
+		'我们将向新邮箱地址发送验证链接，确认后更改即生效。',
+	'Verify email for': '验证邮箱',
+	'Verify your new email': '验证新邮箱',
+	'Confirm email change': '确认更改邮箱',
+	'Confirm updating your account email to {email}.': '确认将您的账号邮箱更新为 {email}。',
+	'Your email address has been updated to {email}.': '您的邮箱地址已更新为 {email}。',
+	'This verification link has expired.': '此验证链接已过期。',
+	'Open workspace': '打开工作区',
 	'End preview': '结束预览',
 	Error: '错误',
 	'Execute plan': '执行计划',
@@ -799,7 +816,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Approval: '审批',
 	'Approval needed · {item}': '待审批 · {item}',
 	'Approval needed · {verb} · {count} {model}': '待审批 · {verb} · {count} 条{model}',
-	'{step}: {verb} · {count} {model} awaits your decision.': '{step}：{verb} · {count} 条{model} 等待您审批。',
+	'{step}: {verb} · {count} {model} awaits your decision.':
+		'{step}：{verb} · {count} 条{model} 等待您审批。',
 	'{step}: {verb} on {item} awaits your decision.': '{step}：{item} 的{verb}操作等待您审批。',
 	'Review approval': '查看审批',
 	'Approved · {item}': '已批准 · {item}',
@@ -807,7 +825,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Changes requested · {item}': '已要求修改 · {item}',
 	'Your change was refused': '您的修改被拒绝',
 	'Your change could not be sent': '您的修改未能发送',
-	'The remote identity changed while this delivery was in flight.': '同步发送期间远端记录标识已变更。',
+	'The remote identity changed while this delivery was in flight.':
+		'同步发送期间远端记录标识已变更。',
 	expired: '已过期',
 	external: '外部',
 	failed: '失败',
@@ -886,8 +905,10 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Build my first app: ': '为我构建第一个应用：',
 	'No applications available': '暂无可用应用',
 	'Open Foundry': '打开 Foundry',
-	'Ask a workspace administrator for access to an application.': '请联系工作区管理员获取应用访问权限。',
-	'Add an application in the workspace source and publish the update.': '请在工作区源码中添加应用并发布更新。',
+	'Ask a workspace administrator for access to an application.':
+		'请联系工作区管理员获取应用访问权限。',
+	'Add an application in the workspace source and publish the update.':
+		'请在工作区源码中添加应用并发布更新。',
 	Connected: '已连接',
 	Reconnecting: '重新连接中',
 	'Connection closed': '连接已关闭',
@@ -954,7 +975,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'终止重试这次已保存的写入，让该记录的后续更改继续同步。请确认已核对远端状态。',
 	'Review {count} matching updates': '查看 {count} 条同批更新',
 	'Retire {count} failed updates?': '终止 {count} 条失败的更新？',
-	'Stop retries for the listed {model} updates from {time} with this same error. Check their remote state first. The audit history is kept.': '停止重试列表中于 {time} 发生相同错误的 {model} 更新。请先核对远端状态。系统会保留审计记录。',
+	'Stop retries for the listed {model} updates from {time} with this same error. Check their remote state first. The audit history is kept.':
+		'停止重试列表中于 {time} 发生相同错误的 {model} 更新。请先核对远端状态。系统会保留审计记录。',
 	'Retire updates': '终止这批更新',
 	'Retire write': '终止写入',
 	'Retiring…': '正在终止…',
@@ -988,7 +1010,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	// the agent panel
 	'No conversations yet': '暂无对话',
 	'What would you like to work on?': '今天想处理什么？',
-	'Ask a question, attach a file or type @ to reference a record.': '提出问题、添加附件或输入 @ 引用记录。',
+	'Ask a question, attach a file or type @ to reference a record.':
+		'提出问题、添加附件或输入 @ 引用记录。',
 	'The assistant is not set up yet. Ask an administrator to connect an AI provider.':
 		'助手尚未设置。请管理员连接 AI 服务。',
 	'Attach media or files': '附加媒体或文件',

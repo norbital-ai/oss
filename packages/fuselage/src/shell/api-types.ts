@@ -110,6 +110,15 @@ export const Invitation = Schema.Struct({
 	status: Schema.Literals(['open', 'accepted', 'revoked', 'expired'])
 });
 export type Invitation = typeof Invitation.Type;
+/** A pending email change as its verification link shows it. */
+export const EmailChange = Schema.Struct({
+	email: Schema.String,
+	name: Schema.NullOr(Schema.String),
+	status: Schema.Literals(['open', 'expired'])
+});
+export type EmailChange = typeof EmailChange.Type;
+export const EmailChangeConfirmed = Schema.Struct({ email: Schema.String });
+export type EmailChangeConfirmed = typeof EmailChangeConfirmed.Type;
 export { WorkspaceAlerts, WorkspaceAlertsState };
 export { InstanceMessage };
 /** Durable sync progress and outbox counts for one integration instance. */
@@ -124,9 +133,14 @@ const Strings = Schema.Array(Schema.String);
 const True = Schema.optionalKey(Schema.Literal(true));
 const NullableString = Schema.NullOr(Schema.String);
 // ── the settings rows (`settings/data.ts` reads them; client-safe here) ──
+export const PendingEmail = Schema.Struct({
+	email: Schema.String,
+	expires_at: Schema.String
+});
 export const Member = Schema.Struct({
 	id: Schema.String,
 	email: NullableString,
+	pending_email: Schema.optionalKey(Schema.NullOr(PendingEmail)),
 	phone: NullableString,
 	telegram: NullableString,
 	slack: NullableString,
@@ -223,7 +237,11 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 	admin: Schema.Boolean,
 	preview: Schema.NullOr(
 		Schema.Union([
-			Schema.Struct({ user: Schema.String, by: Schema.String, impersonate: Schema.optionalKey(Schema.Literal(true)) }),
+			Schema.Struct({
+				user: Schema.String,
+				by: Schema.String,
+				impersonate: Schema.optionalKey(Schema.Literal(true))
+			}),
 			Schema.Struct({ team: Schema.String, name: Schema.String, by: Schema.String })
 		])
 	),
@@ -507,9 +525,16 @@ export const TranscriptReadAnswer = Schema.Struct({
 	inputs: Schema.optionalKey(Schema.Array(ConversationFile)),
 	outputs: Schema.optionalKey(Schema.Array(ConversationFile))
 });
-export const RunsReadAnswer = Schema.Struct({ rows: Schema.Array(RunViewAnswer), next: Schema.Null });
-export const NoticesReadAnswer = Schema.Struct({ rows: Schema.Array(NoticeRow), unread: Schema.Number });
+export const RunsReadAnswer = Schema.Struct({
+	rows: Schema.Array(RunViewAnswer),
+	next: Schema.Null
+});
+export const NoticesReadAnswer = Schema.Struct({
+	rows: Schema.Array(NoticeRow),
+	unread: Schema.Number
+});
 export const InboxRequestAnswer: Schema.Decoder<InboxRequest> = Schema.Struct({
+	revision: Schema.Int,
 	id: Schema.String,
 	model: Schema.String,
 	record: Schema.String,
@@ -559,6 +584,8 @@ export type ShellApi = {
 	sign_out(): Call<void>;
 	invitation(id: string): Call<Invitation>;
 	accept(id: string): Call<void>;
+	email_change(token: string): Call<EmailChange>;
+	confirm_email_change(token: string): Call<EmailChangeConfirmed>;
 	mark_notices_read(ids: readonly string[]): Call<ActOutcome>;
 	mark_all_notices_read(): Call<ActOutcome>;
 	set_notification_preferences(input: {
@@ -582,16 +609,26 @@ export type ShellApi = {
 	/** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL), an administrator's. */
 	organization(logo: string | null): Call<void>;
 	/** The Feedback dialog's words and images (panel uploads) for the host (`ShellPorts.feedback`), from `route`'s page. */
-	feedback(text: string, attachments: readonly { readonly id: string }[], route: string): Call<void>;
+	feedback(
+		text: string,
+		attachments: readonly { readonly id: string }[],
+		route: string
+	): Call<void>;
 	/** What this person sent before and what became of each, newest first (`ShellPorts.feedback.sent`). */
 	feedback_sent(): Call<readonly SentFeedback[]>;
 	/** An instance's raw messages, both directions, newest first (an administrator's). */
 	instance_messages(instance: string, before?: string): Call<readonly InstanceMessage[]>;
 	/** Sync health and dead-letter replay require update permission on this instance. */
 	instance_sync_health(instance: string): Call<InstanceSyncHealth>;
-	replay_instance_sync(instance: string, ids?: readonly string[]): Call<typeof SyncReplayAnswer.Type>;
+	replay_instance_sync(
+		instance: string,
+		ids?: readonly string[]
+	): Call<typeof SyncReplayAnswer.Type>;
 	instance_sync_dead_letters(instance: string): Call<readonly SyncDeadLetter[]>;
-	retire_instance_sync(instance: string, id: string | readonly string[]): Call<typeof SyncRetireAnswer.Type>;
+	retire_instance_sync(
+		instance: string,
+		id: string | readonly string[]
+	): Call<typeof SyncRetireAnswer.Type>;
 	logs(query: LogQuery): Call<readonly LogRow[]>;
 	/** Administrator-only server filtering over the host's separate audit store. */
 	audit(query: AuditQuery): Call<AuditPage>;
@@ -602,7 +639,9 @@ export type ShellApi = {
 	/** Host-provided workspace metrics, telemetry and activity (`GET /__fuselage/shell/studio/inspect`). */
 	studio_inspect(input: StudioInspectInput): Call<StudioInspection>;
 	/** A member id, `{ team }`, or `null` to end the preview. */
-	preview(target: string | { team: string } | { user: string; impersonate: true } | null): Call<void>;
+	preview(
+		target: string | { team: string } | { user: string; impersonate: true } | null
+	): Call<void>;
 	/** `access.explain`: the caller's own Authority, or (administrators) a member's or team's. */
 	explain(target?: { user: string } | { team: string }): Call<Json>;
 	push(body: PushBody): Call<void>;

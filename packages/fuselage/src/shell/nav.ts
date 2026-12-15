@@ -53,24 +53,43 @@ export const nav_apps = (nodes: readonly NavNode[]): string[] =>
 
 type NavigationVisibility = NonNullable<EngineManifest['workspace']['navigation_visibility']>;
 /** Required switches accumulate from the containing app to its page. */
-export const route_keys = (rule: NavigationVisibility, app: string, page: string) =>
-	[...(rule.apps?.[app] ?? []), ...(rule.pages?.[`${app}/${page}`] ?? [])];
+export const route_keys = (rule: NavigationVisibility, app: string, page: string) => [
+	...(rule.apps?.[app] ?? []),
+	...(rule.pages?.[`${app}/${page}`] ?? [])
+];
 
-export function visible_navigation(nodes: readonly NavNode[], rule: NavigationVisibility, visible: ReadonlySet<string>): NavNode[] {
+export function visible_navigation(
+	nodes: readonly NavNode[],
+	rule: NavigationVisibility,
+	visible: ReadonlySet<string>
+): NavNode[] {
 	return nodes.flatMap((node): NavNode[] => {
 		if (node.kind === 'group') {
 			const children = visible_navigation(node.children, rule, visible);
 			const first = children[0];
-			return first ? [{ ...node, children, href: children.some(c => c.href === node.href) ? node.href : first.href }] : [];
+			return first
+				? [
+						{
+							...node,
+							children,
+							href: children.some((c) => c.href === node.href) ? node.href : first.href
+						}
+					]
+				: [];
 		}
-		const pages = node.pages.filter(p => route_keys(rule, node.name, p.name).every(key => visible.has(key)));
+		const pages = node.pages.filter((p) =>
+			route_keys(rule, node.name, p.name).every((key) => visible.has(key))
+		);
 		const first = pages[0];
 		return first ? [{ ...node, pages, href: first.href }] : [];
 	});
 }
 export const has_nav_page = (nodes: readonly NavNode[], app: string, page: string): boolean =>
-	nodes.some(node => node.kind === 'group' ? has_nav_page(node.children, app, page) :
-		node.name === app && node.pages.some(p => p.name === page));
+	nodes.some((node) =>
+		node.kind === 'group'
+			? has_nav_page(node.children, app, page)
+			: node.name === app && node.pages.some((p) => p.name === page)
+	);
 
 /** Exact workspace pages the in-app assistant may request; never URLs, API routes or sign-in actions. */
 export function navigation_paths(
@@ -131,8 +150,7 @@ export const cookie_site = (secure: boolean): string =>
 const readHeader = (
 	headers: Headers | Readonly<Record<string, string | undefined>>,
 	name: string
-): string | null =>
-	headers instanceof Headers ? headers.get(name) : (headers[name] ?? null);
+): string | null => (headers instanceof Headers ? headers.get(name) : (headers[name] ?? null));
 /**
  * A browser write another site started (a forged form post or fetch): refused before it reaches a handler. A request from
  * a page of this workspace, framed or not, is `same-origin`; a server calling a webhook sends neither header.
@@ -205,7 +223,10 @@ export type ShellBoot = {
 	name: string | null;
 	admin: boolean;
 	/** The member or team being previewed and the administrator previewing. */
-	preview: { user: string; by: string; impersonate?: true } | { team: string; name: string; by: string } | null;
+	preview:
+		| { user: string; by: string; impersonate?: true }
+		| { team: string; name: string; by: string }
+		| null;
 	/** The host's banner for this member (`ShellHost.notice`: a billing notice). */
 	notice?: ShellNotice;
 	/** The release's client hash: the document's first boot names the graph it runs (`adopt_release`). */
@@ -545,11 +566,15 @@ export type Route =
 	| { kind: 'studio'; surface: string; path: string }
 	| { kind: 'sign_in'; next?: string }
 	| { kind: 'invite'; id: string }
+	| { kind: 'verify_email'; token: string }
 	| { kind: 'not_found' };
 /** The compiled page module a page or kiosk route names. */
 export const page_chunk_key = (r: Route): string | null =>
-	r.kind === 'page' ? `${r.app}/${r.page}`
-		: r.kind === 'kiosk' ? `kiosk/${r.kiosk}/${r.page}` : null;
+	r.kind === 'page'
+		? `${r.app}/${r.page}`
+		: r.kind === 'kiosk'
+			? `kiosk/${r.kiosk}/${r.page}`
+			: null;
 /** Settings proper (organization), then the System pages (integrations, secrets). */
 const SETTINGS_TABS = ['organization', 'integrations', 'secrets'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
@@ -613,11 +638,7 @@ export function command_center_tabs(
  * The route a URL names, at its one canonical spelling only: any other is `not_found` (the server already redirects
  * doubled and trailing slashes). An app name is a folder path, so the longest declared app prefix wins.
  */
-export function route(
-	m: ShellManifest,
-	url: URL,
-	hostSurfaces?: readonly HostSurface[]
-): Route {
+export function route(m: ShellManifest, url: URL, hostSurfaces?: readonly HostSurface[]): Route {
 	const seg = url.pathname.split('/').slice(1).map(decodeURIComponent);
 	if (seg[0] === 'kiosk') {
 		for (let n = seg.length; n > 1; n--) {
@@ -666,11 +687,17 @@ export function route(
 				target = next?.startsWith('/') ? new URL(next, url) : undefined;
 			return {
 				kind: 'sign_in',
-				...(target?.origin === url.origin ? { next: `${target.pathname}${target.search}${target.hash}` } : {})
+				...(target?.origin === url.origin
+					? { next: `${target.pathname}${target.search}${target.hash}` }
+					: {})
 			};
 		}
 		case 'invite':
 			return seg.length === 2 && seg[1] ? { kind: 'invite', id: seg[1] } : { kind: 'not_found' };
+		case 'verify-email':
+			return seg.length === 2 && seg[1]
+				? { kind: 'verify_email', token: seg[1] }
+				: { kind: 'not_found' };
 		case 'app':
 			break;
 		default:
@@ -720,6 +747,7 @@ export function is_open_route(m: ShellManifest, r: Route): boolean {
 	return (
 		r.kind === 'sign_in' ||
 		r.kind === 'invite' ||
+		r.kind === 'verify_email' ||
 		(r.kind === 'page' && audience_of(appOf(m, r.app)) === 'public') ||
 		(r.kind === 'kiosk' && audience_of(kiosk_of(m, r.kiosk)) === 'public')
 	);

@@ -22,6 +22,8 @@ import {
 	SyncReplayAnswer,
 	SyncRetireAnswer,
 	SyncDeadLetter,
+	EmailChange,
+	EmailChangeConfirmed,
 	Invitation,
 	LogRowAnswer,
 	OlderPage,
@@ -112,7 +114,8 @@ export function shell_api(
 	});
 	const wireError = (body: Json, status: number): ShellError => {
 		const refused = Schema.decodeUnknownOption(failureSchema)(body);
-		if (status === 402 && Option.getOrUndefined(refused)?.error.code === 'paymentRequired') options.billing_paused?.();
+		if (status === 402 && Option.getOrUndefined(refused)?.error.code === 'paymentRequired')
+			options.billing_paused?.();
 		return Option.isNone(refused) || (status >= 500 && refused.value.error.code === 'internal')
 			? requestFailure(status, Option.getOrUndefined(refused)?.error.workspace)
 			: refused.value.error.code === 'rate_limited'
@@ -267,6 +270,10 @@ export function shell_api(
 		invitation: (id: string) =>
 			call(Invitation, 'GET', `${PATHS.session.invitation}/${encodeURIComponent(id)}`),
 		accept: (id: string) => done('POST', PATHS.session.invitation, { id }),
+		email_change: (token: string) =>
+			call(EmailChange, 'GET', `${PATHS.session.email_change}/${encodeURIComponent(token)}`),
+		confirm_email_change: (token: string) =>
+			call(EmailChangeConfirmed, 'POST', PATHS.session.email_change, { token }),
 		mark_notices_read: (ids: readonly string[]) =>
 			act('sys_notification.mark_read', { ids: [...ids] }),
 		mark_all_notices_read: () => act('sys_notification.mark_read', { all: true }),
@@ -678,14 +685,13 @@ export function shell_fuselage(
 			catalog: boot.catalog,
 			read_catalog: boot.read_catalog,
 			operation_outputs: boot.operation_outputs,
-			describe:
-				boot.visitor === null && boot.ai_unconfigured !== true,
-			...(options.messages === undefined
-				? {}
-				: { messages: options.messages }),
+			describe: boot.visitor === null && boot.ai_unconfigured !== true,
+			...(options.messages === undefined ? {} : { messages: options.messages }),
 			...(f === undefined ? {} : { fetch: f }),
 			...(open_stream === undefined ? {} : { open_stream }),
-			...(options.billing_paused === undefined ? {} : { on_billing_paused: options.billing_paused }),
+			...(options.billing_paused === undefined
+				? {}
+				: { on_billing_paused: options.billing_paused }),
 			contract: boot.contract
 		});
 		const agent = options.agent ?? agent_panel();

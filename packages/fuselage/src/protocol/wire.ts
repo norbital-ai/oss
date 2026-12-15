@@ -39,6 +39,7 @@ export const PATHS = {
 		verify: `${FUSELAGE}/session/verify`,
 		signout: `${FUSELAGE}/session/signout`,
 		invitation: `${FUSELAGE}/session/invitation`,
+		email_change: `${FUSELAGE}/session/email-change`,
 		/** `GET`: how this workspace signs people in — by email, by mobile number — and whether newcomers may sign up. */
 		methods: `${FUSELAGE}/session/methods`
 	},

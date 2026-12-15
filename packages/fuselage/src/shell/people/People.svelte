@@ -71,7 +71,9 @@
 		});
 	/** A member id, or `{ team }`. */
 	const preview = Effect.fn('People.preview')(function* (target: string, impersonate = false) {
-		const r = yield* Effect.result(api.preview(impersonate ? { user: target, impersonate: true } : target));
+		const r = yield* Effect.result(
+			api.preview(impersonate ? { user: target, impersonate: true } : target)
+		);
 		if (r._tag === 'Success') location.assign(based('/'));
 		else mutationError = r.failure.message;
 	});
@@ -85,11 +87,13 @@
 			id: u.id,
 			name: u.name ?? '',
 			email: u.email ?? '',
+			pending_email: u.pending_email ?? null,
 			phone: u.phone ?? '',
 			telegram: u.telegram ?? '',
 			slack: u.slack ?? '',
 			discord: u.discord ?? '',
 			kind: u.kind === 'external' ? t('External') : t('Staff'),
+			kind_value: u.kind,
 			external: u.kind === 'external',
 			team: teamName(u.team),
 			team_id: u.team || null,
@@ -123,6 +127,7 @@
 	// ── the open row (one sheet at a time) and the invite dialog ──
 	/** The open member's draft while Edit is on; Save applies only what changed. */
 	type Draft = {
+		kind: 'staff' | 'external';
 		team: string | null;
 		admin: boolean;
 		active: boolean;
@@ -132,16 +137,35 @@
 		discord: string;
 	};
 	type MemberMode =
-		| { readonly _tag: 'view' }
-		| { readonly _tag: 'edit'; draft: Draft; saving: boolean };
+		{ readonly _tag: 'view' } | { readonly _tag: 'edit'; draft: Draft; saving: boolean };
 	type DetailState =
 		| { readonly kind: 'member'; readonly id: string; mode: MemberMode }
 		| { readonly kind: 'invitation'; readonly id: string };
+	type EmailDialogState = null | {
+		readonly memberId: string;
+		readonly memberName: string;
+		readonly currentEmail: string;
+		email: string;
+		submitting: boolean;
+		error: string | null;
+	};
 	let open = $state<DetailState | null>(null);
+	let emailDialog = $state<EmailDialogState>(null);
+	let emailNotice = $state<{ readonly memberId: string; readonly text: string } | null>(null);
+	const memberKinds = $derived([
+		{ value: 'staff', label: t('Staff') },
+		{ value: 'external', label: t('External') }
+	]);
 	const saveMember = Effect.fn('People.saveMember')(function* (u: Member, d: Draft) {
+		const nextAdmin = d.kind === 'external' ? false : d.admin;
+		// When moving from external to staff and also granting admin, setKind must run before setAdmin.
+		// When moving from staff to external, setKind clears admin atomically (checking last_admin).
 		const steps: { name: string; input: { [key: string]: Json | undefined } }[] = [
+			...(d.kind !== u.kind_value ? [{ name: 'setKind', input: { id: u.id, kind: d.kind } }] : []),
 			...(d.team !== u.team_id ? [{ name: 'assign_team', input: { id: u.id, team: d.team } }] : []),
-			...(d.admin !== u.admin ? [{ name: 'setAdmin', input: { id: u.id, admin: d.admin } }] : []),
+			...(nextAdmin !== u.admin && !(d.kind === 'external' && u.kind_value === 'staff')
+				? [{ name: 'setAdmin', input: { id: u.id, admin: nextAdmin } }]
+				: []),
 			...(d.active !== u.active
 				? [{ name: d.active ? 'reactivate' : 'deactivate', input: { id: u.id } }]
 				: []),
@@ -166,6 +190,35 @@
 		];
 		for (const step of steps) if ((yield* op(step.name, step.input)) === undefined) return;
 		if (open?.kind === 'member' && open.id === u.id) open.mode = { _tag: 'view' };
+	});
+	const submitEmailChange = Effect.fn('People.submitEmailChange')(function* (
+		memberId: string,
+		email: string
+	) {
+		const trimmed = email.trim();
+		if (trimmed === '') return;
+		const res = yield* Effect.result(
+			api.settings_op('requestEmailChange', { id: memberId, email: trimmed })
+		);
+		yield* read.refetch();
+		if (res._tag === 'Failure') {
+			if (emailDialog !== null && emailDialog.memberId === memberId) {
+				emailDialog.error = res.failure.message;
+			} else {
+				mutationError = res.failure.message;
+			}
+			return;
+		}
+		emailDialog = null;
+		emailNotice = {
+			memberId,
+			text: t('Verification email sent to {email}.').replace('{email}', trimmed)
+		};
+	});
+	const cancelEmail = Effect.fn('People.cancelEmail')(function* (memberId: string) {
+		if ((yield* op('cancelEmailChange', { id: memberId })) !== undefined) {
+			emailNotice = null;
+		}
 	});
 	let tab = $state('members');
 	let inviteDialog = $state<{ tab: 'one' | 'bulk'; submitting: boolean } | null>(null);
@@ -313,9 +366,9 @@
 	});
 </script>
 
-{#snippet at({ value }: { row: object; value: unknown })}<time class="tabular-nums"
-		>{when(typeof value === 'string' ? value : null)}</time
-	>{/snippet}
+{#snippet at({ value }: { row: object; value: unknown })}<time class="tabular-nums">
+		{when(typeof value === 'string' ? value : null)}
+	</time>{/snippet}
 <!-- a live `sys_user` row carries its team's handle; the table shows the team's declared name -->
 {#snippet teamCell({ value }: { row: object; value: unknown })}{teamName(
 		typeof value === 'string' ? value : null
@@ -326,7 +379,8 @@
 
 {#snippet membersTab()}
 	{#key s}
-		<Table {ctx}
+		<Table
+			{ctx}
 			of="sys_user"
 			key="members"
 			on_open={(row) => {
@@ -356,16 +410,17 @@
 {#snippet invitationsTab()}
 	{#if s?.signup}
 		<Cluster gap="sm" justify="end">
-			<label class="flex items-center gap-2 text-sm"
-				><Checkbox
+			<label class="flex items-center gap-2 text-sm">
+				<Checkbox
 					checked={s.signup.open}
 					on_checked_change={(v) => fork(op('setSignup', { open: v === true }))}
 				/>
-				{t('Newcomers may sign up')}</label
-			>
+				{t('Newcomers may sign up')}
+			</label>
 		</Cluster>
 	{/if}
-	<Table {ctx}
+	<Table
+		{ctx}
 		of={invitations}
 		key="invitations"
 		on_open={(row) => (open = { kind: 'invitation', id: row.id })}
@@ -425,10 +480,12 @@
 		{#if u !== undefined}
 			{#snippet memberFoot()}
 				{#if memberSheet.mode._tag === 'view'}
-					{#if u.active}<Button variant="outline" onclick={() => fork(preview(u.id, true))}>{t('Act as member')}</Button>{/if}
-					{#if u.active && !u.admin}<Button variant="outline" onclick={() => fork(preview(u.id))}
-							>{t('Preview as')}</Button
-						>{/if}
+					{#if u.active}<Button variant="outline" onclick={() => fork(preview(u.id, true))}>
+							{t('Act as member')}
+						</Button>{/if}
+					{#if u.active && !u.admin}<Button variant="outline" onclick={() => fork(preview(u.id))}>
+							{t('Preview as')}
+						</Button>{/if}
 					<Button
 						variant="outline"
 						class="min-w-[4.25rem] justify-center"
@@ -437,6 +494,7 @@
 								_tag: 'edit',
 								saving: false,
 								draft: {
+									kind: u.kind_value,
 									team: u.team_id,
 									admin: u.admin,
 									active: u.active,
@@ -445,16 +503,19 @@
 									slack: u.slack,
 									discord: u.discord
 								}
-							})}>{t('Edit')}</Button
+							})}
 					>
+						{t('Edit')}
+					</Button>
 				{:else}
 					{@const editMode = memberSheet.mode}
 					<Button
 						variant="ghost"
 						disabled={editMode.saving}
 						onclick={() => (memberSheet.mode = { _tag: 'view' })}
-						><Icon name="lucide:undo-2" class="size-3.5" />{t('Cancel')}</Button
 					>
+						<Icon name="lucide:undo-2" class="size-3.5" />{t('Cancel')}
+					</Button>
 					<Button
 						disabled={editMode.saving}
 						onclick={() => {
@@ -469,21 +530,25 @@
 								)
 							);
 						}}
-						data-member-save>{t('Save')}</Button
+						data-member-save
 					>
+						{t('Save')}
+					</Button>
 				{/if}
 			{/snippet}
-			<DetailSheet {ctx} memory="person"
+			<DetailSheet
+				{ctx}
+				memory="person"
 				title={u.name || u.email}
 				on_close={close}
 				footer={memberFoot}
 				fields={[
 					{ label: t('Email'), value: u.email },
-					{ label: t('Mobile number'), value: u.phone },
-					{ label: t('Kind'), value: u.kind },
-					{ label: t('Last seen'), value: when(u.last_seen) },
 					...(memberSheet.mode._tag === 'view'
 						? [
+								{ label: t('Mobile number'), value: u.phone },
+								{ label: t('Kind'), value: u.kind },
+								{ label: t('Last seen'), value: when(u.last_seen) },
 								{ label: t('Team'), value: u.team },
 								{ label: t('Admin'), value: u.admin ? t('Yes') : t('No') },
 								{ label: t('Active'), value: u.active ? t('Yes') : t('No') },
@@ -491,14 +556,95 @@
 								{ label: t('Slack'), value: u.slack },
 								{ label: t('Discord'), value: u.discord }
 							]
-						: [])
+						: [{ label: t('Last seen'), value: when(u.last_seen) }])
 				]}
 			>
-				{#if memberSheet.mode._tag === 'edit'}
+				{#if memberSheet.mode._tag === 'view'}
+					<div class="flex flex-col gap-2 border-t pt-3 text-sm" data-member-email-widget>
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex flex-col gap-0.5">
+								<span class="font-medium">{t('Email address')}</span>
+								<span class="text-meta">
+									{t('Changing a member’s email sends a verification link to the new address.')}
+								</span>
+							</div>
+							<Button
+								variant="outline"
+								onclick={() => {
+									emailDialog = {
+										memberId: u.id,
+										memberName: u.name || u.email,
+										currentEmail: u.email,
+										email: u.pending_email?.email ?? '',
+										submitting: false,
+										error: null
+									};
+								}}
+								data-change-email
+							>
+								{u.email ? t('Change email') : t('Set email')}
+							</Button>
+						</div>
+						{#if emailNotice !== null && emailNotice.memberId === u.id}
+							<p
+								role="status"
+								class="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs"
+							>
+								{emailNotice.text}
+							</p>
+						{/if}
+						{#if u.pending_email !== null}
+							{@const pendingEmail = u.pending_email}
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2"
+								data-pending-email
+							>
+								<div class="flex flex-col gap-0.5">
+									<span class="text-xs font-medium">
+										{t('Pending verification')}: {pendingEmail.email}
+									</span>
+									<span class="text-meta">
+										{t('Expires')}: {when(pendingEmail.expires_at)}
+									</span>
+								</div>
+								<div class="flex items-center gap-1.5">
+									<Button
+										variant="outline"
+										onclick={() => fork(submitEmailChange(u.id, pendingEmail.email))}
+										data-resend-email-change
+									>
+										{t('Resend')}
+									</Button>
+									<Button
+										variant="ghost"
+										onclick={() => fork(cancelEmail(u.id))}
+										data-cancel-email-change
+									>
+										{t('Cancel')}
+									</Button>
+								</div>
+							</div>
+						{/if}
+					</div>
+				{:else}
 					{@const editDraft = memberSheet.mode.draft}
 					<div class="flex flex-col gap-3 border-t pt-3 text-sm" data-member-edit>
-						<label class="flex flex-col gap-1"
-							><span class="text-meta">{t('Team')}</span>
+						<label class="flex flex-col gap-1">
+							<span class="text-meta">{t('Kind')}</span>
+							<Combobox
+								options={memberKinds}
+								value={editDraft.kind}
+								on_change={(next) => {
+									if (next === 'staff' || next === 'external') {
+										editDraft.kind = next;
+										if (next === 'external') editDraft.admin = false;
+									}
+								}}
+								aria-label={t('Kind')}
+							/>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-meta">{t('Team')}</span>
 							<Combobox
 								clearable
 								placeholder={t('No team')}
@@ -508,52 +654,53 @@
 									editDraft.team = team;
 								}}
 								aria-label={t('Team')}
-							/></label
-						>
-						<label class="flex items-center gap-2"
-							><Checkbox bind:checked={editDraft.admin} disabled={u.external} />
-							{t('Admin')}</label
-						>
-						<label class="flex items-center gap-2"
-							><Checkbox bind:checked={editDraft.active} />
-							{t('Active')}</label
-						>
-						<label class="flex flex-col gap-1"
-							><span class="text-meta">{t('Mobile number')}</span>
-							<PhoneInput {ctx}
+							/>
+						</label>
+						<label class="flex items-center gap-2">
+							<Checkbox bind:checked={editDraft.admin} disabled={editDraft.kind === 'external'} />
+							{t('Admin')}
+						</label>
+						<label class="flex items-center gap-2">
+							<Checkbox bind:checked={editDraft.active} />
+							{t('Active')}
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-meta">{t('Mobile number')}</span>
+							<PhoneInput
+								{ctx}
 								value={editDraft.phone}
 								on_change={(v) => {
 									editDraft.phone = typeof v === 'string' ? v : null;
 								}}
-							/></label
-						>
-						<label class="flex flex-col gap-1"
-							><span class="text-meta">{t('Telegram')}</span>
+							/>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-meta">{t('Telegram')}</span>
 							<Input
 								class="h-8"
 								placeholder="@handle"
 								aria-label={t('Telegram')}
 								bind:value={editDraft.telegram}
-							/></label
-						>
-						<label class="flex flex-col gap-1"
-							><span class="text-meta">{t('Slack')}</span>
+							/>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-meta">{t('Slack')}</span>
 							<Input
 								class="h-8"
 								placeholder="U0123ABCD"
 								aria-label={t('Slack')}
 								bind:value={editDraft.slack}
-							/></label
-						>
-						<label class="flex flex-col gap-1"
-							><span class="text-meta">{t('Discord')}</span>
+							/>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-meta">{t('Discord')}</span>
 							<Input
 								class="h-8"
 								placeholder="123456789012345678"
 								aria-label={t('Discord')}
 								bind:value={editDraft.discord}
-							/></label
-						>
+							/>
+						</label>
 					</div>
 				{/if}
 			</DetailSheet>
@@ -561,7 +708,9 @@
 	{:else}
 		{@const i = invitations.find((x) => x.id === open?.id)}
 		{#if i !== undefined}
-			<DetailSheet {ctx} memory="person"
+			<DetailSheet
+				{ctx}
+				memory="person"
 				title={i.email}
 				acts={invitationActs(i)}
 				on_close={close}
@@ -585,7 +734,8 @@
 			aria-label={t('Email')}
 			bind:value={form.email}
 		/>
-		<PhoneInput {ctx}
+		<PhoneInput
+			{ctx}
 			value={form.phone}
 			on_change={(v) => (form.phone = typeof v === 'string' ? v : null)}
 		/>
@@ -598,9 +748,10 @@
 			value={form.team || null}
 			on_change={(v) => (form.team = v ?? '')}
 		/>
-		<label class="flex items-center gap-2 text-sm"
-			><Checkbox bind:checked={form.external} /> {t('External')}</label
-		>
+		<label class="flex items-center gap-2 text-sm">
+			<Checkbox bind:checked={form.external} />
+			{t('External')}
+		</label>
 	</div>
 {/snippet}
 {#snippet bulk()}
@@ -615,11 +766,7 @@
 		>
 			<Icon name="lucide:upload" class="size-5 text-muted-foreground" />
 			<span>{csv?.name ?? t('Drop a CSV file here, or click to choose one.')}</span>
-			<input
-				{@attach csvDrop.input}
-				{...csvDrop.input_attrs()}
-				class="sr-only"
-			/>
+			<input {@attach csvDrop.input} {...csvDrop.input_attrs()} class="sr-only" />
 		</label>
 		<p class="text-meta">
 			{t(
@@ -672,6 +819,77 @@
 				<Dialog.Footer>
 					<Button variant="outline" onclick={closeDialog}>{t('Cancel')}</Button>
 					<Button type="submit" disabled={dialog.submitting || !ready}>{t('Invite')}</Button>
+				</Dialog.Footer>
+			</form>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root
+	open={emailDialog !== null}
+	on_open_change={(o) => {
+		if (!o) emailDialog = null;
+	}}
+>
+	<Dialog.Content class="max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>
+				{emailDialog?.currentEmail ? t('Change email') : t('Set email')}
+			</Dialog.Title>
+		</Dialog.Header>
+		{#if emailDialog !== null}
+			{@const dialog = emailDialog}
+			<form
+				class="flex flex-col gap-3"
+				onsubmit={(e) => {
+					e.preventDefault();
+					if (dialog.submitting || dialog.email.trim() === '') return;
+					dialog.submitting = true;
+					dialog.error = null;
+					fork(
+						submitEmailChange(dialog.memberId, dialog.email).pipe(
+							Effect.ensuring(
+								Effect.sync(() => {
+									if (emailDialog !== null) emailDialog.submitting = false;
+								})
+							)
+						)
+					);
+				}}
+			>
+				<p class="text-meta">
+					{t(
+						'We will send a verification link to the new email address. The change takes effect after it is confirmed.'
+					)}
+				</p>
+				<label class="flex flex-col gap-1 text-sm">
+					<span class="text-meta">{t('New email address')}</span>
+					<Input
+						class="h-8"
+						type="email"
+						placeholder="name@example.com"
+						aria-label={t('New email address')}
+						bind:value={dialog.email}
+					/>
+				</label>
+				{#if dialog.error !== null}
+					<p role="alert" class="text-sm text-destructive">{dialog.error}</p>
+				{/if}
+				<Dialog.Footer>
+					<Button
+						variant="outline"
+						disabled={dialog.submitting}
+						onclick={() => (emailDialog = null)}
+					>
+						{t('Cancel')}
+					</Button>
+					<Button
+						type="submit"
+						disabled={dialog.submitting || dialog.email.trim() === ''}
+						data-email-change-submit
+					>
+						{t('Send verification')}
+					</Button>
 				</Dialog.Footer>
 			</form>
 		{/if}

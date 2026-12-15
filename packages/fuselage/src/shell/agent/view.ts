@@ -18,9 +18,21 @@ export const ORB: { readonly [o in Orb]: { label: string; icon: string } } = {
 	stopped: { label: 'Stopped', icon: 'lucide:circle-stop' }
 };
 /** A later input continues the conversation even when it came from the ordinary composer. */
-export const waiting_question = (rows: readonly AgentRow[]) => rows.findLast((row) =>
-	row.question !== undefined && row.answered !== true && !rows.some((later) =>
-		later.seq > row.seq && later.role === 'user' && later.report === undefined && later.tag !== 'ambient' && later.state !== 'cancelled' && later.state !== 'scheduled'));
+export const waiting_question = (rows: readonly AgentRow[]) =>
+	rows.findLast(
+		(row) =>
+			row.question !== undefined &&
+			row.answered !== true &&
+			!rows.some(
+				(later) =>
+					later.seq > row.seq &&
+					later.role === 'user' &&
+					later.report === undefined &&
+					later.tag !== 'ambient' &&
+					later.state !== 'cancelled' &&
+					later.state !== 'scheduled'
+			)
+	);
 /**
  * The conversation's mark. A caller's own knowledge wins: `failed` (a send it saw fail) over everything, `pending` (a
  * turn it just dispatched, before any status arrived) over the rows.
@@ -57,7 +69,9 @@ export function contextView(
 	const latest = rows.findLast((r) => r.compact !== undefined);
 	const planAt =
 		plan !== null && plan !== undefined && plan.status !== 'draft' ? plan.checkpoint : undefined;
-	const superseded = new Set(rows.flatMap((r) => (r.supersedes === undefined ? [] : [r.supersedes])));
+	const superseded = new Set(
+		rows.flatMap((r) => (r.supersedes === undefined ? [] : [r.supersedes]))
+	);
 	const outside = new Set<string>(superseded);
 	for (const r of rows) {
 		if (r.state === 'queued' || r.state === 'scheduled' || r.state === 'pending') continue;
@@ -85,7 +99,10 @@ export function checkpointSections(text: string): string {
 		)
 		.flatMap((c): [string, string][] => {
 			const [section, body] = c;
-			return c.length === 2 && section !== undefined && body !== undefined && !/^[-:\s]+$/.test(section)
+			return c.length === 2 &&
+				section !== undefined &&
+				body !== undefined &&
+				!/^[-:\s]+$/.test(section)
 				? [[section, body]]
 				: [];
 		});
@@ -214,7 +231,9 @@ export const readsOf = (a: Args): readonly (readonly [string, unknown])[] =>
 const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 	read: (a) => ({
 		icon: 'lucide:database',
-		verb: readsOf(a).some(([, layer]) => obj(layer)['aggregate'] !== undefined) ? 'Counted' : 'Read',
+		verb: readsOf(a).some(([, layer]) => obj(layer)['aggregate'] !== undefined)
+			? 'Counted'
+			: 'Read',
 		target: readsOf(a)
 			.map(([key]) => key)
 			.filter((key) => !key.includes('.'))
@@ -284,7 +303,8 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 				? { icon: 'lucide:circle-stop', verb: 'Stopped a subagent', target: '' }
 				: {
 						icon: a['task_id'] === undefined ? 'lucide:bot' : 'lucide:send',
-						verb: a['task_id'] === undefined ? 'Started a subagent' : 'Sent a message to a subagent',
+						verb:
+							a['task_id'] === undefined ? 'Started a subagent' : 'Sent a message to a subagent',
 						target: str(a['description'])
 					},
 	wait: () => ({ icon: 'lucide:hourglass', verb: 'Waited for background work', target: '' }),
@@ -455,6 +475,9 @@ const SETTINGS_WORDS: { readonly [op: string]: string } = {
 	deactivate: 'Deactivate a member',
 	reactivate: 'Reactivate a member',
 	setAdmin: "Change a member's administrator access",
+	setKind: "Change a member's kind",
+	requestEmailChange: 'Request a member email change',
+	cancelEmailChange: 'Cancel a pending member email change',
 	assign_team: "Change a member's team",
 	setSignup: 'Open or close sign-up',
 	set_agent: 'Change Assistant settings',
@@ -476,7 +499,8 @@ export function scopeWords(scope: string | undefined): string {
 	if (scope.startsWith('run:')) return `Run ${handle_words(scope.slice(4))}`;
 	if (scope.startsWith('decide:')) return `${humanise(scope.slice(7))} approval`;
 	if (scope === 'http:send') return 'Send HTTP requests';
-	if (scope.startsWith('settings:')) return SETTINGS_WORDS[scope.slice(9)] ?? `Change ${handle_words(scope.slice(9))}`;
+	if (scope.startsWith('settings:'))
+		return SETTINGS_WORDS[scope.slice(9)] ?? `Change ${handle_words(scope.slice(9))}`;
 	if (scope.startsWith('mcp:')) return `${humanise(scope.slice(4))} tools`;
 	if (scope.startsWith('tool:')) return handle_words(scope.slice(5));
 	return handle_words(scope);
@@ -670,8 +694,8 @@ export const stepArgs = (text: string | undefined): unknown => {
 	const callable = parsed(first);
 	return {
 		...Object.fromEntries(
-		[...(text ?? '').matchAll(/"(\w+)":"((?:[^"\\]|\\.)*)"/g)].reverse().map((m) => [m[1], m[2]])
-	),
+			[...(text ?? '').matchAll(/"(\w+)":"((?:[^"\\]|\\.)*)"/g)].reverse().map((m) => [m[1], m[2]])
+		),
 		...(typeof callable === 'string' ? { acts: { [callable]: null } } : {})
 	};
 };

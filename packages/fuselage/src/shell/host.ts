@@ -85,6 +85,8 @@ import { teamGraph } from '../engine/identity/graph.ts';
 import {
 	acceptInvitation,
 	authenticateKey,
+	confirmEmailChange,
+	inspectEmailChange,
 	keyUsed,
 	inspectInvitation
 } from '../engine/identity/members.ts';
@@ -100,7 +102,15 @@ import {
 	type IdentityHost,
 	keysOf
 } from '../engine/identity/session.ts';
-import { FUSELAGE, HEADERS, PATHS, SW, base_path, canonical_path, under } from '../protocol/wire.ts';
+import {
+	FUSELAGE,
+	HEADERS,
+	PATHS,
+	SW,
+	base_path,
+	canonical_path,
+	under
+} from '../protocol/wire.ts';
 import { inbox, inboxOf, inboxReads } from './inbox/data.ts';
 import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
@@ -198,7 +208,9 @@ export class Turnstile extends Context.Service<Turnstile, TurnstileShape>()('fus
 						site_key: challenge.site_key,
 						verify: (token, ip) =>
 							Effect.tryPromise((signal) => challenge.verify(token, ip, signal)).pipe(
-								Effect.tapError((cause) => Effect.logWarning('Turnstile verification failed', cause)),
+								Effect.tapError((cause) =>
+									Effect.logWarning('Turnstile verification failed', cause)
+								),
 								Effect.mapError(
 									(cause) =>
 										new Unavailable({
@@ -257,7 +269,13 @@ const SyncReplay = Schema.Struct({
 	instance: Schema.NonEmptyString,
 	ids: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
 });
-const SyncRetire = Schema.Struct({ instance: Schema.NonEmptyString, id: Schema.Union([Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isMaxLength(250))]) });
+const SyncRetire = Schema.Struct({
+	instance: Schema.NonEmptyString,
+	id: Schema.Union([
+		Schema.NonEmptyString,
+		Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isMaxLength(250))
+	])
+});
 const SyncReset = Schema.Struct({
 	instance: Schema.NonEmptyString,
 	sync: Schema.optionalKey(Schema.NonEmptyString)
@@ -365,7 +383,12 @@ const personalConnectionsFor = (
 	authority: Authority,
 	preview: boolean
 ): readonly string[] => {
-	if (preview || authority.render === true || authority.actor.kind !== 'member' || authority.actor.external)
+	if (
+		preview ||
+		authority.render === true ||
+		authority.actor.kind !== 'member' ||
+		authority.actor.external
+	)
 		return [];
 	if (!authority.admin) return authority.capabilities.personal_connections;
 	const names = new Set<string>();
@@ -443,26 +466,45 @@ const makeShell = Effect.gen(function* () {
 	const background = yield* FiberSet.make();
 	const visibility = m.workspace.navigation_visibility;
 	const source = visibility ? catalog_of(m) : null;
-	const visibleKeys = Effect.fn('shell.visibleNavigationKeys')(function* (auth: Authority, keys: readonly string[]): Effect.fn.Return<Set<string>,EngineError> {
+	const visibleKeys = Effect.fn('shell.visibleNavigationKeys')(function* (
+		auth: Authority,
+		keys: readonly string[]
+	): Effect.fn.Return<Set<string>, EngineError> {
 		const result = new Set<string>();
-		if (!visibility || !source || !keys.length ||
-			(!auth.admin && !auth.models[visibility.model]?.read[visibility.output])) return result;
-		const {model, output, field} = visibility;
+		if (
+			!visibility ||
+			!source ||
+			!keys.length ||
+			(!auth.admin && !auth.models[visibility.model]?.read[visibility.output])
+		)
+			return result;
+		const { model, output, field } = visibility;
 		const wanted = [...new Set(keys)];
 		const bindings = bindingsAt(yield* Clock.currentTimeMillis, m.workspace.tz);
-		const reply = Schema.Record(Schema.String, Schema.Struct({
-			rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)), next: Schema.NullOr(Schema.String)
-		}));
+		const reply = Schema.Record(
+			Schema.String,
+			Schema.Struct({
+				rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)),
+				next: Schema.NullOr(Schema.String)
+			})
+		);
 		let after: string | null = null;
 		do {
-			const ir: ReadIR = yield* read_request(source, {[model]: {output,fields:[field],
-				where:{[field]:{in:wanted}},limit:100,...(after ? {after} : {})}});
-			const [answer] = yield* reads.run([ir], {as:'caller',authority:auth}, bindings);
+			const ir: ReadIR = yield* read_request(source, {
+				[model]: {
+					output,
+					fields: [field],
+					where: { [field]: { in: wanted } },
+					limit: 100,
+					...(after ? { after } : {})
+				}
+			});
+			const [answer] = yield* reads.run([ir], { as: 'caller', authority: auth }, bindings);
 			const decoded: typeof reply.Type = yield* Schema.decodeUnknownEffect(reply)(answer).pipe(
-				Effect.mapError(e=>FuselageError.make('internal','decode',e.message))
+				Effect.mapError((e) => FuselageError.make('internal', 'decode', e.message))
 			);
 			const group = decoded[model];
-			for(const row of group?.rows ?? []) {
+			for (const row of group?.rows ?? []) {
 				const value = row[field];
 				if (typeof value === 'string') result.add(value);
 			}
@@ -473,23 +515,30 @@ const makeShell = Effect.gen(function* () {
 	const memberNav = Effect.fn('shell.memberNavigation')(function* (auth: Authority) {
 		const nodes = nav(m, auth);
 		if (!visibility) return nodes;
-		const keys = [...Object.values(visibility.apps ?? {}), ...Object.values(visibility.pages ?? {})].flat();
+		const keys = [
+			...Object.values(visibility.apps ?? {}),
+			...Object.values(visibility.pages ?? {})
+		].flat();
 		return visible_navigation(nodes, visibility, yield* visibleKeys(auth, keys));
 	});
 
 	/** The host's own surfaces a member sees (`StudioPort.surfaces`), each with what waits on them there. */
 	const hostSurfaces = (auth: Authority) => {
 		const port = c.studio?.surfaces?.bind(c.studio);
-		return port !== undefined && surfaces(m, auth.actor, auth.admin, true, c.live !== undefined).studio
+		return port !== undefined &&
+			surfaces(m, auth.actor, auth.admin, true, c.live !== undefined).studio
 			? hostCall(() => port(auth))
 			: Effect.succeed([]);
 	};
 	const release = (yield* Activation).release;
 	const authorities = new Authorities(m, release, { remember: true });
 	// Run reader columns are immutable. A grant is usable only under the same release and current authority.
-	const runLogAccess = (auth: Authority, id: string) => keysOf(h).pipe(
-		Effect.map((keys) => macKey(keys.ipMac, `run-log:${canonical({ release, id, authority: auth })}`))
-	);
+	const runLogAccess = (auth: Authority, id: string) =>
+		keysOf(h).pipe(
+			Effect.map((keys) =>
+				macKey(keys.ipMac, `run-log:${canonical({ release, id, authority: auth })}`)
+			)
+		);
 
 	const secure = c.secure ?? true;
 	const names = cookie_names(secure, base_path(c.public_url));
@@ -540,7 +589,11 @@ const makeShell = Effect.gen(function* () {
 		}
 		if (kiosk !== undefined) {
 			const spec = kiosk_of(m, kiosk);
-			if (!KIOSK_PATH.test(kiosk) || spec === undefined || (file && audience_of(spec) === 'members'))
+			if (
+				!KIOSK_PATH.test(kiosk) ||
+				spec === undefined ||
+				(file && audience_of(spec) === 'members')
+			)
 				return yield* Effect.fail(
 					FuselageError.make('forbidden', 'admission', 'This public kiosk is not declared.')
 				);
@@ -658,7 +711,10 @@ const makeShell = Effect.gen(function* () {
 		if (bearer !== undefined) {
 			const key = yield* authenticateKey(h, bearer);
 			if (key?.due === true)
-				yield* FiberSet.run(background, keyUsed(h, key.id).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore));
+				yield* FiberSet.run(
+					background,
+					keyUsed(h, key.id).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+				);
 			const a = key === null ? null : yield* authorities.api_key(h.db, key.id);
 			return { authority: a, real: a, token: null, preview: null };
 		}
@@ -673,22 +729,43 @@ const makeShell = Effect.gen(function* () {
 				const team = target.startsWith(TEAM) ? target.slice(TEAM.length) : null;
 				const impersonate = target.startsWith(IMPERSONATE);
 				const user = impersonate ? target.slice(IMPERSONATE.length) : target;
-				const p = yield* preview_as(real, authorities, h.db, h.publication, team !== null ? { team } : impersonate ? { member: user } : user).pipe(
+				const p = yield* preview_as(
+					real,
+					authorities,
+					h.db,
+					h.publication,
+					team !== null ? { team } : impersonate ? { member: user } : user
+				).pipe(
 					Effect.catchTag('FuselageError', (error) =>
 						error.code === 'forbidden' || error.code === 'not_found'
 							? Effect.succeed(null)
 							: Effect.fail(error)
 					)
 				);
-				if (p === null) return { authority: real.agent === undefined ? real : null, real, token, preview: null, ...expiresAt };
+				if (p === null)
+					return {
+						authority: real.agent === undefined ? real : null,
+						real,
+						token,
+						preview: null,
+						...expiresAt
+					};
 				return {
 					authority: s === null ? p.authority : marked(s, p.authority),
 					real,
 					token,
 					preview:
 						team === null
-							? { user, by: p.impersonatedBy, ...(impersonate ? { impersonate: true as const } : {}) }
-							: { team, name: (yield* teamGraph(h.db)).teams[team]?.name ?? team, by: p.impersonatedBy },
+							? {
+									user,
+									by: p.impersonatedBy,
+									...(impersonate ? { impersonate: true as const } : {})
+								}
+							: {
+									team,
+									name: (yield* teamGraph(h.db)).teams[team]?.name ?? team,
+									by: p.impersonatedBy
+								},
 					...expiresAt
 				};
 			}
@@ -733,9 +810,11 @@ const makeShell = Effect.gen(function* () {
 				return refused('unavailable', 'This host verifies no challenge.', 503);
 			return token !== null &&
 				token !== '' &&
-				(yield* turnstile.verify(token, ip).pipe(
-					Effect.mapError((error) => FuselageError.make('unavailable', 'facility', error.reason))
-				))
+				(yield* turnstile
+					.verify(token, ip)
+					.pipe(
+						Effect.mapError((error) => FuselageError.make('unavailable', 'facility', error.reason))
+					))
 				? null
 				: refused('forbidden', 'forbidden', 403);
 		});
@@ -766,7 +845,9 @@ const makeShell = Effect.gen(function* () {
 			if (!('acts' in body)) {
 				// a call its public policies name; the engine decodes its input and answers its declared output
 				const automation =
-					body.callable === 'run' && Predicate.isObject(body.input) ? body.input['automation'] : undefined;
+					body.callable === 'run' && Predicate.isObject(body.input)
+						? body.input['automation']
+						: undefined;
 				return typeof automation === 'string' && admit_visitor(auth, { run: automation }) === null
 					? null
 					: forbidden;
@@ -858,7 +939,13 @@ const makeShell = Effect.gen(function* () {
 			if (me !== null) {
 				const kioskAuth = opened.authority;
 				const b = {
-					...(yield* bootFor(m, ws, me.auth, c.studio !== undefined, visibility ? yield* memberNav(me.auth) : undefined)),
+					...(yield* bootFor(
+						m,
+						ws,
+						me.auth,
+						c.studio !== undefined,
+						visibility ? yield* memberNav(me.auth) : undefined
+					)),
 					name:
 						Option.getOrNull(
 							yield* db.one(Schema.Struct({ name: Schema.NullOr(Schema.String) }), {
@@ -938,7 +1025,9 @@ WHERE u.id = $1`,
 					x.preview === null && workspacePort !== undefined
 						? hostCall(() => workspacePort(auth))
 						: Effect.succeed([]),
-					s.studio && bundlePort !== undefined ? hostCall(() => bundlePort()) : Effect.succeed(null),
+					s.studio && bundlePort !== undefined
+						? hostCall(() => bundlePort())
+						: Effect.succeed(null),
 					hostSurfaces(auth)
 				],
 				{ concurrency: 'unbounded' }
@@ -969,7 +1058,13 @@ WHERE u.id = $1`,
 		const box = s.inbox ? yield* inboxOf(db, auth, inboxRows, readNotice) : null;
 		const runtimeEnvoys = envoys === undefined ? [] : yield* activeEnvoysOf(envoys);
 		const b: ShellBoot = {
-			...(yield* bootFor(m, ws, auth, c.studio !== undefined, visibility ? yield* memberNav(auth) : undefined)),
+			...(yield* bootFor(
+				m,
+				ws,
+				auth,
+				c.studio !== undefined,
+				visibility ? yield* memberNav(auth) : undefined
+			)),
 			name: memberRow?.name ?? null,
 			preview: x.preview,
 			surfaces: s,
@@ -980,7 +1075,11 @@ WHERE u.id = $1`,
 						notifications: {
 							channel:
 								memberRow?.channel ??
-								(deliverableEmail !== null ? 'email' : smsAvailable && deliverablePhone !== null ? 'sms' : 'email'),
+								(deliverableEmail !== null
+									? 'email'
+									: smsAvailable && deliverablePhone !== null
+										? 'sms'
+										: 'email'),
 							approvals: memberRow?.approvals ?? true,
 							...(auth.admin ? { alerts: memberRow?.alerts ?? true } : {}),
 							email: deliverableEmail,
@@ -1266,6 +1365,29 @@ WHERE u.id = $1`,
 				return json({
 					value: yield* acceptInvitation(h, { user: caller.real.actor.id }, body['id'])
 				});
+			}),
+		[`GET ${PATHS.session.email_change}/:token`]: (request) =>
+			Effect.gen(function* () {
+				const token = yield* Effect.try({
+					try: () =>
+						decodeURIComponent(
+							requestUrl(request).pathname.slice(PATHS.session.email_change.length + 1)
+						),
+					catch: () => invalid('Malformed verification path.')
+				});
+				const view = yield* inspectEmailChange(h, token);
+				return view === null
+					? refused('not_found', 'This verification link is invalid or already used.', 404)
+					: json({ value: view });
+			}),
+		[`POST ${PATHS.session.email_change}`]: (request) =>
+			Effect.gen(function* () {
+				const body = yield* requestBody(request, Body);
+				if (typeof body['token'] !== 'string')
+					return yield* Effect.fail(invalid('The body is { token }.'));
+				return json({
+					value: yield* confirmEmailChange(h, body['token'])
+				});
 			})
 	};
 	const session = (
@@ -1276,7 +1398,9 @@ WHERE u.id = $1`,
 		const key =
 			request.method === 'GET' && path.startsWith(`${PATHS.session.invitation}/`)
 				? `GET ${PATHS.session.invitation}/:id`
-				: `${request.method} ${path}`;
+				: request.method === 'GET' && path.startsWith(`${PATHS.session.email_change}/`)
+					? `GET ${PATHS.session.email_change}/:token`
+					: `${request.method} ${path}`;
 		const route = sessionRoutes[key];
 		return route === undefined ? Effect.succeed(null) : route(request, current);
 	};
@@ -1429,7 +1553,8 @@ WHERE u.id = $1`,
 					);
 				}
 				// a goal is Norbius's to plan
-				if (c.ai === false || !s.agent) return refused('unavailable', 'Norbius is unavailable.', 503);
+				if (c.ai === false || !s.agent)
+					return refused('unavailable', 'Norbius is unavailable.', 503);
 				const budget = yield* rateLimits.charge(
 					charges_for(current, ['agent'], {
 						actor: auth.actor.id,
@@ -1513,28 +1638,44 @@ WHERE u.id = $1`,
 													detail = readDetail(event.input, 'names');
 													break;
 												case 'workspace_grep':
-													runningLabel = labelOf('Searching workspace source…', '正在搜索工作区源码…');
+													runningLabel = labelOf(
+														'Searching workspace source…',
+														'正在搜索工作区源码…'
+													);
 													doneLabel = labelOf('Searched workspace source', '已搜索工作区源码');
 													detail = readDetail(event.input, 'pattern');
 													break;
 												case 'workspace_read':
-													runningLabel = labelOf('Reading workspace source…', '正在查看工作区源码…');
+													runningLabel = labelOf(
+														'Reading workspace source…',
+														'正在查看工作区源码…'
+													);
 													doneLabel = labelOf('Read workspace source', '已查看工作区源码');
 													detail = readDetail(event.input, 'path');
 													break;
 												case 'workspace_glob':
 												case 'workspace_list_dir':
-													runningLabel = labelOf('Listing workspace source…', '正在查看工作区文件…');
+													runningLabel = labelOf(
+														'Listing workspace source…',
+														'正在查看工作区文件…'
+													);
 													doneLabel = labelOf('Listed workspace source', '已查看工作区文件');
-													detail = readDetail(event.input, 'path') ?? readDetail(event.input, 'pattern');
+													detail =
+														readDetail(event.input, 'path') ?? readDetail(event.input, 'pattern');
 													break;
 												case 'skill':
-													runningLabel = labelOf('Reading workspace guidance…', '正在查阅工作区说明…');
+													runningLabel = labelOf(
+														'Reading workspace guidance…',
+														'正在查阅工作区说明…'
+													);
 													doneLabel = labelOf('Read workspace guidance', '已查阅工作区说明');
 													detail = readDetail(event.input, 'name');
 													break;
 												case 'submit': {
-													runningLabel = labelOf('Drafting walkthrough steps…', '正在生成引导步骤…');
+													runningLabel = labelOf(
+														'Drafting walkthrough steps…',
+														'正在生成引导步骤…'
+													);
 													doneLabel = labelOf('Drafted walkthrough steps', '已生成引导步骤');
 													const matched = matchedStreamTargets(
 														JSON.stringify(event.input),
@@ -1767,7 +1908,11 @@ WHERE u.id = $1`,
 				const id = url.searchParams.get('id') ?? '';
 				const access = url.searchParams.get('access') ?? '';
 				if (!same_secret(access, yield* runLogAccess(auth, id)))
-					return refused('forbidden', 'Reopen the run to read its logs under your current access.', 403);
+					return refused(
+						'forbidden',
+						'Reopen the run to read its logs under your current access.',
+						403
+					);
 				return json({ value: yield* runLog(logs, id, url.searchParams.get('after') ?? undefined) });
 			}
 			case 'POST /runs/stop': {
@@ -1865,7 +2010,8 @@ WHERE u.id = $1`,
 						{
 							category: 'identity',
 							action: op.op,
-							...auditContext(auth,
+							...auditContext(
+								auth,
 								op.op === 'setSecret'
 									? { op: op.op, input: { name: op.input.name, value: '[credential redacted]' } }
 									: op
@@ -1893,17 +2039,36 @@ WHERE u.id = $1`,
 			case 'GET /feedback':
 			case 'POST /feedback': {
 				const feedback = c.feedback;
-				if (!s.inbox || auth.preview !== undefined || x.preview || c.live !== undefined || auth.actor.external || auth.agent || auth.kiosk || auth.render)
+				if (
+					!s.inbox ||
+					auth.preview !== undefined ||
+					x.preview ||
+					c.live !== undefined ||
+					auth.actor.external ||
+					auth.agent ||
+					auth.kiosk ||
+					auth.render
+				)
 					return refused('forbidden', 'Feedback is available to workspace staff only.', 403);
 				if (request.method === 'GET')
-					return json({ value: feedback ? yield* hostCall(() => feedback.sent(auth)) : yield* bulletin.sent(auth.actor.id) });
+					return json({
+						value: feedback
+							? yield* hostCall(() => feedback.sent(auth))
+							: yield* bulletin.sent(auth.actor.id)
+					});
 				const b = yield* requestBody(request, FeedbackBody);
 				const files = yield* attachmentsFor(h.db, auth.actor.id, b.attachments ?? []);
 				if (b.text.trim() === '' && files.length === 0)
 					return yield* Effect.fail(invalid('Feedback needs text or an image.'));
 				const input = { text: b.text, files, route: b.route };
 				if (feedback) yield* hostCall(() => feedback.send(auth, input));
-				else yield* bulletin.create(auth.actor.id, auth.actor.email ?? auth.actor.id, 'feedback', input);
+				else
+					yield* bulletin.create(
+						auth.actor.id,
+						auth.actor.email ?? auth.actor.id,
+						'feedback',
+						input
+					);
 				return json({ value: null });
 			}
 			case 'POST /usage': {
@@ -1929,7 +2094,9 @@ WHERE u.id = $1`,
 					return yield* Effect.fail(
 						FuselageError.make('invalid_input', 'decode', 'before and after cannot be combined')
 					);
-				const bad = [since, until].find((v) => v !== null && v !== '' && Number.isNaN(Date.parse(v)));
+				const bad = [since, until].find(
+					(v) => v !== null && v !== '' && Number.isNaN(Date.parse(v))
+				);
 				if (bad !== undefined)
 					return yield* Effect.fail(
 						FuselageError.make('invalid_input', 'decode', `'${bad}' is not an instant`)
@@ -1951,7 +2118,11 @@ WHERE u.id = $1`,
 			case 'GET /studio':
 			case 'POST /studio': {
 				if (!s.studio || c.studio === undefined)
-					return refused('forbidden', 'Foundry is for staff members on a host that serves it.', 403);
+					return refused(
+						'forbidden',
+						'Foundry is for staff members on a host that serves it.',
+						403
+					);
 				const studio = c.studio;
 				if (request.method === 'GET')
 					return json({ value: studio_view(yield* hostCall(() => studio.state(auth))) });
@@ -2009,7 +2180,11 @@ WHERE u.id = $1`,
 					commit = url.searchParams.get('commit'),
 					path = url.searchParams.get('path');
 				if (!s.studio || studio === undefined)
-					return refused('forbidden', 'Foundry is for staff members on a host that serves it.', 403);
+					return refused(
+						'forbidden',
+						'Foundry is for staff members on a host that serves it.',
+						403
+					);
 				if (commit === null || commit === '' || path === null || path === '')
 					return refused('check', 'Give commit and path.', 422);
 				return json({ value: yield* hostCall(() => studio.file(auth, commit, path)) });
@@ -2077,10 +2252,18 @@ WHERE u.id = $1`,
 						FuselageError.make('invalid', 'decode', 'the body is { user } or { team }')
 					);
 				const impersonate = b['impersonate'] === true;
-				yield* preview_as(x.real, authorities, h.db, h.publication, impersonate ? { member: user } : user);
+				yield* preview_as(
+					x.real,
+					authorities,
+					h.db,
+					h.publication,
+					impersonate ? { member: user } : user
+				);
 				return HttpServerResponse.empty({
 					status: 204,
-					headers: { 'set-cookie': cookie(names.preview, impersonate ? `${IMPERSONATE}${user}` : user, null) }
+					headers: {
+						'set-cookie': cookie(names.preview, impersonate ? `${IMPERSONATE}${user}` : user, null)
+					}
 				});
 			}
 			case 'GET /explain': {
@@ -2095,8 +2278,13 @@ WHERE u.id = $1`,
 							'Only an administrator can explain another member or team.',
 							403
 						);
-					a = (yield* preview_as(x.real, authorities, h.db, h.publication, team !== null ? { team } : (user ?? '')))
-						.authority;
+					a = (yield* preview_as(
+						x.real,
+						authorities,
+						h.db,
+						h.publication,
+						team !== null ? { team } : (user ?? '')
+					)).authority;
 				}
 				const { key: _key, ...explained } = a;
 				return json({ value: explained });
@@ -2104,16 +2292,36 @@ WHERE u.id = $1`,
 		}
 		const suffix = path.slice(SHELL.length);
 		if (suffix.startsWith('/bulletin/')) {
-			if (!s.inbox || x.preview || auth.preview !== undefined || auth.agent || auth.kiosk || auth.render)
+			if (
+				!s.inbox ||
+				x.preview ||
+				auth.preview !== undefined ||
+				auth.agent ||
+				auth.kiosk ||
+				auth.render
+			)
 				return refused('forbidden', 'Bulletin is available to workspace staff only.', 403);
-			if (c.feedback && (yield* hostSurfaces(auth)).some((surface) => surface.segment === 'improvements' && surface.feedback))
+			if (
+				c.feedback &&
+				(yield* hostSurfaces(auth)).some(
+					(surface) => surface.segment === 'improvements' && surface.feedback
+				)
+			)
 				return refused('forbidden', 'Use the managed Bulletin.', 403);
 			const body = request.method === 'GET' ? {} : yield* requestBody(request, Body);
-			const agents = c.ai === false ? undefined : Option.getOrUndefined(yield* Effect.serviceOption(Agents));
-			return json({ value: yield* bulletin.handle(
-				auth.actor.id, auth.actor.email ?? auth.actor.id, auth.admin, request.method,
-				suffix.slice('/bulletin/'.length), body, agents
-			) });
+			const agents =
+				c.ai === false ? undefined : Option.getOrUndefined(yield* Effect.serviceOption(Agents));
+			return json({
+				value: yield* bulletin.handle(
+					auth.actor.id,
+					auth.actor.email ?? auth.actor.id,
+					auth.admin,
+					request.method,
+					suffix.slice('/bulletin/'.length),
+					body,
+					agents
+				)
+			});
 		}
 		if (suffix === '/studio/ext' || suffix.startsWith('/studio/ext/')) {
 			const handleExt = c.studio?.handle?.bind(c.studio);
@@ -2209,15 +2417,21 @@ WHERE u.id = $1`,
 			if (path.startsWith(`${FUSELAGE}/session/`))
 				return Option.fromNullishOr(yield* session(request, path, x));
 			if (!path.startsWith(`${FUSELAGE}/`)) {
-				if (visibility && path.startsWith('/app/') && (request.method === 'GET' || request.method === 'HEAD')) {
+				if (
+					visibility &&
+					path.startsWith('/app/') &&
+					(request.method === 'GET' || request.method === 'HEAD')
+				) {
 					const target = route(m, requestUrl(request));
 					if (target.kind === 'page') {
 						const keys = route_keys(visibility, target.app, target.page);
 						if (keys.length) {
 							const auth = (yield* x).authority;
 							if (auth?.actor.kind === 'member') {
-								const visible = can_open(m, auth, target.app) ? yield* visibleKeys(auth, keys) : new Set<string>();
-								if (!keys.every(key => visible.has(key)))
+								const visible = can_open(m, auth, target.app)
+									? yield* visibleKeys(auth, keys)
+									: new Set<string>();
+								if (!keys.every((key) => visible.has(key)))
 									return Option.some(refused('not_found', 'No such page.', 404));
 							}
 						}

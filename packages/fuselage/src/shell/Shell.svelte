@@ -28,9 +28,7 @@
 			total: Schema.Number
 		}),
 		sys_workspace: Schema.Struct({
-			rows: Schema.Array(
-				Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) })
-			),
+			rows: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) })),
 			next: Schema.NullOr(Schema.String),
 			total: Schema.Number
 		})
@@ -49,16 +47,7 @@
 	import { ReadFailed } from '../decl/errors.ts';
 	import { view_client } from '../page/view-client.ts';
 	import { attach, fork, run } from '@norbital-ai/ui/effect';
-	import {
-		Effect,
-		Exit,
-		FiberHandle,
-		Option,
-		Queue,
-		Scope,
-		Stream,
-		SubscriptionRef
-	} from 'effect';
+	import { Effect, Exit, FiberHandle, Option, Queue, Scope, Stream, SubscriptionRef } from 'effect';
 	import { updating } from '../protocol/client.ts';
 	import { flushSync, onMount, setContext, tick, type Component } from 'svelte';
 	import {
@@ -107,7 +96,8 @@
 		command_center_tabs,
 		is_open_route,
 		logical,
-		has_nav_page, nav_apps,
+		has_nav_page,
+		nav_apps,
 		navigation_paths,
 		page_chunk_key,
 		preview_route,
@@ -124,7 +114,14 @@
 		workspace_text
 	} from './i18n.ts';
 	import type { SyncStatus } from '../page/fuselage.ts';
-	import { active_app, first_app, media, navigation_model, workspace_landing, NORBIUS } from './model.ts';
+	import {
+		active_app,
+		first_app,
+		media,
+		navigation_model,
+		workspace_landing,
+		NORBIUS
+	} from './model.ts';
 	import { applyTheme, storedTheme, storeTheme, type Theme } from './theme.ts';
 	import {
 		agent_panel,
@@ -143,6 +140,7 @@
 	import { AccessCard } from '@norbital-ai/ui/brand';
 	import SignIn from './auth/SignIn.svelte';
 	import Invite from './auth/Invite.svelte';
+	import VerifyEmail from './auth/VerifyEmail.svelte';
 	import Attention from './agent/Attention.svelte';
 	import Awaiting from './agent/Awaiting.svelte';
 	import Waiting from './inbox/Waiting.svelte';
@@ -166,7 +164,9 @@
 	let billingPaused = $state(false);
 	// svelte-ignore state_referenced_locally
 	const api = shell_api(config.fetch, {
-		billing_paused: () => { billingPaused = true; },
+		billing_paused: () => {
+			billingPaused = true;
+		},
 		after_mutation: () =>
 			page_live_mode() === 'snapshot' && fuselage !== null ? fuselage.refresh() : Effect.void
 	});
@@ -298,8 +298,7 @@
 		bootState.status === 'ready'
 			? {
 					...bootState.boot.workspace,
-					name:
-						personalRead?.current?.sys_workspace.rows[0]?.name ?? bootState.boot.workspace.name
+					name: personalRead?.current?.sys_workspace.rows[0]?.name ?? bootState.boot.workspace.name
 				}
 			: bootState.guest
 	);
@@ -402,7 +401,9 @@
 	let soundStatus = $state<SoundStatus>(
 		typeof AudioContext === 'undefined' ? 'unavailable' : 'needs-gesture'
 	);
-	const chimeKey = $derived(boot?.actor?.kind === 'member' ? `fuselage.sounds:${boot.actor.id}` : null);
+	const chimeKey = $derived(
+		boot?.actor?.kind === 'member' ? `fuselage.sounds:${boot.actor.id}` : null
+	);
 	const chimeStore = $derived(
 		chimeKey === null
 			? null
@@ -637,7 +638,8 @@
 					pageKey === null ||
 					config.pages[pageKey] === undefined)) ||
 			current.kind === 'sign_in' ||
-			current.kind === 'invite',
+			current.kind === 'invite' ||
+			current.kind === 'verify_email',
 		(ready) => {
 			if (ready)
 				void (config.ready ?? Promise.resolve())
@@ -747,17 +749,21 @@
 			if (result._tag === 'Failure') {
 				// a failure that names no workspace keeps the one the last boot named
 				const nextGuest = result.failure.workspace ?? lastGuest();
-				if (result.failure.status === 401 && !printing && !is_open_route(config.manifest, current)) {
+				if (
+					result.failure.status === 401 &&
+					!printing &&
+					!is_open_route(config.manifest, current)
+				) {
 					bootState = { status: 'booting', guest: nextGuest };
 					navigate(`/sign-in?next=${encodeURIComponent(url.pathname + url.search)}`, true);
-				} else if (
-					!(
-						(result.failure.status === 401 &&
-							(current.kind === 'sign_in' || current.kind === 'invite')) ||
-						((result.failure.status === 402 || result.failure.status === 403) &&
-							current.kind === 'sign_in')
-					)
-				) {
+				} else if (!(
+					(result.failure.status === 401 &&
+						(current.kind === 'sign_in' ||
+							current.kind === 'invite' ||
+							current.kind === 'verify_email')) ||
+					((result.failure.status === 402 || result.failure.status === 403) &&
+						current.kind === 'sign_in')
+				)) {
 					bootState = {
 						status: 'failed',
 						failure: {
@@ -788,7 +794,9 @@
 					const next = route(config.manifest, url, boot?.host_surfaces);
 					return next.kind === 'kiosk' ? next.kiosk : null;
 				},
-				billing_paused: () => { billingPaused = true; },
+				billing_paused: () => {
+					billingPaused = true;
+				},
 				...(config.fetch === undefined ? {} : { fetch: config.fetch }),
 				...(config.open_stream === undefined ? {} : { open_stream: config.open_stream })
 			}).pipe(Effect.provideService(Scope.Scope, scope));
@@ -803,12 +811,12 @@
 			environment =
 				result.success.surfaces.inbox && !embeddedCommandCenter
 					? yield* deviceSession(client.device, {
-						inbox: client.observe({ read: { m: 'inbox', a: [] } }, NoticesReadAnswer),
-						vapid: result.success.push,
-						navigate,
-						store: (body) => api.push(body)
-					}).pipe(Effect.provideService(Scope.Scope, scope))
-				: null;
+							inbox: client.observe({ read: { m: 'inbox', a: [] } }, NoticesReadAnswer),
+							vapid: result.success.push,
+							navigate,
+							store: (body) => api.push(body)
+						}).pipe(Effect.provideService(Scope.Scope, scope))
+					: null;
 			yield* client.sync.pipe(
 				Stream.runForEach((state) =>
 					Effect.sync(() => {
@@ -915,7 +923,12 @@
 	);
 	// what a person did on a host's surface may settle what waited there
 	watch(
-		() => (current.kind === 'studio' ? current.surface : current.kind === 'bulletin' ? 'improvements' : null),
+		() =>
+			current.kind === 'studio'
+				? current.surface
+				: current.kind === 'bulletin'
+					? 'improvements'
+					: null,
 		(_, left) => {
 			if (typeof left === 'string' && boot?.host_surfaces !== undefined) fork(refreshMeta);
 		},
@@ -1054,7 +1067,10 @@
 	const expanded = new PersistedState('workspace-shell.sidebar-expanded', true);
 	let navOpen = $state(false);
 	type TourPresentation = {
-		readonly menu: { readonly open: 'more' | 'account' | null; readonly groups?: readonly string[] };
+		readonly menu: {
+			readonly open: 'more' | 'account' | null;
+			readonly groups?: readonly string[];
+		};
 		readonly panel: { readonly panel: 'envoys' | 'connections' } | null;
 		readonly scope: { readonly open: boolean };
 		readonly nav: boolean;
@@ -1068,10 +1084,17 @@
 	>({ state: 'idle' });
 	let tour = $state<{ start(initialGoal?: string): void } | null>(null);
 	const tourAvailable = $derived(
-		!billingPaused && !embeddedCommandCenter && canShowTour(viewerBoot) && nav_apps(viewerBoot?.nav ?? []).length > 0 && sync !== 'closed'
+		!billingPaused &&
+			!embeddedCommandCenter &&
+			canShowTour(viewerBoot) &&
+			nav_apps(viewerBoot?.nav ?? []).length > 0 &&
+			sync !== 'closed'
 	);
 	const tourStorageKey = $derived(
-		boot?.actor?.kind === 'member' && !boot.actor.external && boot.preview === null && boot.visitor === null
+		boot?.actor?.kind === 'member' &&
+			!boot.actor.external &&
+			boot.preview === null &&
+			boot.visitor === null
 			? `fuselage.tour.state:${boot.workspace.handle ?? boot.workspace.name}:${boot.actor.id}`
 			: undefined
 	);
@@ -1093,12 +1116,10 @@
 			}
 		);
 	};
-	watch(
-		[() => tourAvailable, () => tourStorageKey],
-		([available, key]) => {
-			if (available && key !== undefined && tourLoad.state === 'idle' && hasSavedTour(key)) loadTour();
-		}
-	);
+	watch([() => tourAvailable, () => tourStorageKey], ([available, key]) => {
+		if (available && key !== undefined && tourLoad.state === 'idle' && hasSavedTour(key))
+			loadTour();
+	});
 	const openTour = (initialGoal?: string) => {
 		if (!tourAvailable) return;
 		if (tour !== null) {
@@ -1127,8 +1148,7 @@
 			panel: target?.panel ? { panel: target.panel } : null
 		};
 		const destination = target?.path ?? navigateTo;
-		if (destination && url.pathname + url.search + url.hash !== destination)
-			navigate(destination);
+		if (destination && url.pathname + url.search + url.hash !== destination) navigate(destination);
 	}
 	/** What waits on the viewer, as the inbox last counted it (boot's count until then). */
 	let waiting = $state<number | null>(null);
@@ -1187,12 +1207,12 @@
 		current.kind === 'connections'
 			? t('My connections')
 			: (pageIdentity?.title ??
-				app?.label ??
-				[...(model?.sections.flatMap((s) => s.items) ?? []), ...(model?.utilities ?? [])].find(
-					(i) => i.active
-				)?.label ??
-				boot?.workspace.name ??
-				'')
+					app?.label ??
+					[...(model?.sections.flatMap((s) => s.items) ?? []), ...(model?.utilities ?? [])].find(
+						(i) => i.active
+					)?.label ??
+					boot?.workspace.name ??
+					'')
 	);
 	const mobileDescription = $derived(pageIdentity?.description ?? app?.description ?? null);
 	// the open app's identity (its AppShell's once published, the registry's until then): the desktop hero, the phone's bar
@@ -1236,9 +1256,9 @@
 	const closeRecord = (depth: number) => navigate(with_records(url, depth).href);
 </script>
 
-<svelte:head
-	>{#if workspace !== null}<title>{workspace.name}</title>{/if}</svelte:head
->
+<svelte:head>
+	{#if workspace !== null}<title>{workspace.name}</title>{/if}
+</svelte:head>
 
 {#if fuselage !== null}
 	{#key fuselage}
@@ -1297,8 +1317,10 @@
 
 {#snippet content()}
 	{#if current.kind === 'home' && model !== null}
-		{@const landing = viewerBoot?.actor?.kind === 'member' && !viewerBoot.actor.external
-			? workspace_landing(model, config.manifest.workspace.landing, viewerBoot.admin) : null}
+		{@const landing =
+			viewerBoot?.actor?.kind === 'member' && !viewerBoot.actor.external
+				? workspace_landing(model, config.manifest.workspace.landing, viewerBoot.admin)
+				: null}
 		{#if landing !== null}
 			<span hidden {@attach () => navigate(landing + url.search + url.hash, true)}></span>
 		{:else}
@@ -1342,12 +1364,12 @@
 			{@const cause = unloadable.get(pageKey)}
 			<span hidden {@attach initialPageMounted}></span>
 			<!-- a page chunk that fails to load says which page and why -->
-			<Center
-				><p role="alert">
+			<Center>
+				<p role="alert">
 					{t('The page {page} could not be loaded:').replace('{page}', pageKey)}
 					{cause instanceof Error ? cause.message : String(cause)}
-				</p></Center
-			>
+				</p>
+			</Center>
 		{:else if Page === undefined}
 			<div
 				class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
@@ -1376,12 +1398,12 @@
 				{/if}
 				{#snippet failed(error)}
 					<span hidden {@attach initialPageMounted}></span>
-					<Center
-						><p role="alert">
+					<Center>
+						<p role="alert">
 							{t('The page could not be rendered.')}
 							{error instanceof Error ? error.message : String(error)}
-						</p></Center
-					>
+						</p>
+					</Center>
 				{/snippet}
 			</svelte:boundary>
 		{/if}
@@ -1452,8 +1474,7 @@
 						embeddedCommandCenter
 							? `/command-center/${x}?embed=command-center`
 							: `/command-center/${x}`
-					)
-				}
+					)}
 				embedded={embeddedCommandCenter}
 				admin={boot.admin}
 				startable={boot.startable}
@@ -1484,33 +1505,33 @@
 		{/await}
 	{:else if current.kind === 'studio' && boot?.surfaces.studio}
 		<div class="contents" {@attach tourAnchor('studio', '[role="tab"][id$="-tab-sandbox"]')}>
-		<StudioSlot
-			bundle={boot.studio_bundle === undefined
-				? undefined
-				: new URL(based(boot.studio_bundle), location.origin).href}
-			props={{
-				t,
-				locale,
-				ui_text,
-				file: url.searchParams.get('file'),
-				on_file: (path) => {
-					const next = new URL(url);
-					next.pathname = '/studio';
-					next.searchParams.set('file', path);
-					navigate(next.href);
-				},
-				admin: boot.admin,
-				surface: current.surface,
-				path: current.path,
-				on_navigate: (href) => navigate(href),
-				on_ask: boot.surfaces.agent
-					? (prompt) => agent.open({ conversation: null, prompt, send: crypto.randomUUID() })
-					: null,
-				on_conversation: boot.surfaces.agent
-					? (conversation) => agent.open({ conversation })
-					: null
-			}}
-		/>
+			<StudioSlot
+				bundle={boot.studio_bundle === undefined
+					? undefined
+					: new URL(based(boot.studio_bundle), location.origin).href}
+				props={{
+					t,
+					locale,
+					ui_text,
+					file: url.searchParams.get('file'),
+					on_file: (path) => {
+						const next = new URL(url);
+						next.pathname = '/studio';
+						next.searchParams.set('file', path);
+						navigate(next.href);
+					},
+					admin: boot.admin,
+					surface: current.surface,
+					path: current.path,
+					on_navigate: (href) => navigate(href),
+					on_ask: boot.surfaces.agent
+						? (prompt) => agent.open({ conversation: null, prompt, send: crypto.randomUUID() })
+						: null,
+					on_conversation: boot.surfaces.agent
+						? (conversation) => agent.open({ conversation })
+						: null
+				}}
+			/>
 		</div>
 	{:else}
 		<Center><p>{t('Not found or no access')}</p></Center>
@@ -1518,7 +1539,12 @@
 	{#if fuselage !== null && records.length > 0}
 		{#await import('./RecordSheet.svelte') then { default: RecordSheet }}
 			{#each records as r, i (`${i}:${r.model}/${r.id}`)}
-				<RecordSheet ctx={pageContext()} model={r.model} id={r.id} on_close={() => closeRecord(i)} />
+				<RecordSheet
+					ctx={pageContext()}
+					model={r.model}
+					id={r.id}
+					on_close={() => closeRecord(i)}
+				/>
 			{/each}
 		{:catch error}
 			{@render failedFeature(error)}
@@ -1547,7 +1573,9 @@
 	{#if printing}
 		{@const printed = records.at(-1)}
 		{#if failure !== null || printed === undefined}
-			<span hidden {@attach () => void (document.documentElement.dataset['fuselagePrint'] = 'failed')}
+			<span
+				hidden
+				{@attach () => void (document.documentElement.dataset['fuselagePrint'] = 'failed')}
 			></span>
 		{:else if boot !== null && fuselage !== null}
 			{#await import('./RecordPrint.svelte') then { default: RecordPrint }}
@@ -1577,17 +1605,25 @@
 			<AccessCard
 				eyebrow={t('Opening')}
 				name={workspace?.name ?? config.workspace_name}
-				title={billingPaused ? (locale.startsWith('zh') ? '工作区因账单问题已暂停' : 'Workspace paused for billing') : t('Unable to open the workspace')}
+				title={billingPaused
+					? locale.startsWith('zh')
+						? '工作区因账单问题已暂停'
+						: 'Workspace paused for billing'
+					: t('Unable to open the workspace')}
 				description={t(failure.message)}
 				hint={`${failure.status === 0 ? t('Connection error') : `HTTP ${failure.status}`} · ${failure.code}`}
 			>
 				<span class="sr-only" role="alert">{t(failure.message)}</span>
-				<Button class="access-action w-full" onclick={() => location.reload()}
-					>{billingPaused ? (locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps') : t('Try again')}</Button
-				>
+				<Button class="access-action w-full" onclick={() => location.reload()}>
+					{billingPaused
+						? locale.startsWith('zh')
+							? '查看恢复步骤'
+							: 'View recovery steps'
+						: t('Try again')}
+				</Button>
 			</AccessCard>
 		</Access>
-	{:else if current.kind === 'sign_in' || current.kind === 'invite'}
+	{:else if current.kind === 'sign_in' || current.kind === 'invite' || current.kind === 'verify_email'}
 		<Access
 			{t}
 			environment={workspace?.environment}
@@ -1606,11 +1642,19 @@
 					workspace={workspace?.name ?? config.workspace_name}
 					handle={workspace?.handle}
 				/>
-			{:else}
+			{:else if current.kind === 'invite'}
 				<Invite
 					{api}
 					{t}
 					id={current.id}
+					signed_in={boot?.actor?.kind === 'member'}
+					workspace={workspace?.name ?? config.workspace_name}
+				/>
+			{:else}
+				<VerifyEmail
+					{api}
+					{t}
+					token={current.token}
 					signed_in={boot?.actor?.kind === 'member'}
 					workspace={workspace?.name ?? config.workspace_name}
 				/>
@@ -1713,10 +1757,11 @@
 					on_navigate={go}
 					on_sign_out={sign_out}
 					notice={(refreshed ?? boot)?.notice}
-					member={boot?.actor?.kind === 'member' ? boot.actor.id : undefined}
 					{...narrow.current ? {} : { on_toggle: () => (expanded.current = !expanded.current) }}
 				>
-					{#snippet bell(wide)}{@render tourLauncher(false)}{#if fuselage !== null && !narrow.current && boot?.surfaces.inbox}<Bell
+					{#snippet bell(wide)}{@render tourLauncher(
+							false
+						)}{#if fuselage !== null && !narrow.current && boot?.surfaces.inbox}<Bell
 								{api}
 								{fuselage}
 								{t}
@@ -1747,8 +1792,9 @@
 						'grid size-8 place-items-center rounded-md p-0 hover:bg-accent',
 						header && 'hidden size-11 min-[480px]:grid'
 					)}
-				><Icon name="lucide:compass" class="size-3.5 shrink-0" /></button
-				>{/if}{/snippet}
+				>
+					<Icon name="lucide:compass" class="size-3.5 shrink-0" />
+				</button>{/if}{/snippet}
 		<!-- relative: an out-of-flow descendant without a positioned ancestor (an sr-only label deep in a scroll port) is
 		     clipped here instead of growing the document past the viewport -->
 		<div class="relative flex h-dvh min-h-0 overflow-clip">
@@ -1830,9 +1876,18 @@
 					</div>
 				{/if}
 				{#if billingPaused}
-					<div role="alert" class="flex flex-wrap items-center justify-between gap-2 border-b bg-muted px-4 py-2 text-sm">
-						<span>{locale.startsWith('zh') ? '工作区因账单问题已暂停。' : 'Workspace access is paused for billing.'}</span>
-						<Button variant="outline" onclick={() => location.reload()}>{locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps'}</Button>
+					<div
+						role="alert"
+						class="flex flex-wrap items-center justify-between gap-2 border-b bg-muted px-4 py-2 text-sm"
+					>
+						<span>
+							{locale.startsWith('zh')
+								? '工作区因账单问题已暂停。'
+								: 'Workspace access is paused for billing.'}
+						</span>
+						<Button variant="outline" onclick={() => location.reload()}>
+							{locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps'}
+						</Button>
 					</div>
 				{/if}
 				{#if tourAvailable && tourLoad.state === 'ready'}
@@ -1878,16 +1933,16 @@
 				<Stack gap="none" size="fill" class="pb-[env(safe-area-inset-bottom)] md:pb-0">
 					{#if sync === 'closed'}
 						<Inline role="alert" justify="between" class="bg-warning/15 px-4 py-2 text-xs">
-							<span
-								>{t('This workspace was updated. Reload to continue with the new version.')}</span
-							>
+							<span>
+								{t('This workspace was updated. Reload to continue with the new version.')}
+							</span>
 							<Button variant="outline" onclick={() => location.reload()}>{t('Reload')}</Button>
 						</Inline>
 					{/if}
 					{#if boot.preview !== null}
 						<Inline role="status" justify="between" class="bg-warning/15 px-4 py-2 text-xs">
-							<span
-								>{'team' in boot.preview
+							<span>
+								{'team' in boot.preview
 									? t(
 											'Previewing as the {team} team. Its grants apply; you are recorded as the previewer.'
 										).replace('{team}', boot.preview.name)
@@ -1898,24 +1953,24 @@
 											)
 										: t(
 												'Previewing as another member. Their grants apply; you are recorded as the previewer.'
-											)}</span
-							>
-							<Button variant="outline" onclick={() => fork(endPreview())}
-								>{t(
+											)}
+							</span>
+							<Button variant="outline" onclick={() => fork(endPreview())}>
+								{t(
 									'user' in boot.preview && boot.preview.impersonate
 										? 'Return to my account'
 										: 'End preview'
-								)}</Button
-							>
+								)}
+							</Button>
 						</Inline>
 					{/if}
 					{@render content()}
 				</Stack>
 			</main>
 			{#if narrow.current && !embeddedCommandCenter}
-				<Drawer bind:open={navOpen} path={url.pathname + url.search} title={boot.workspace.name}
-					>{@render navigation(true)}</Drawer
-				>
+				<Drawer bind:open={navOpen} path={url.pathname + url.search} title={boot.workspace.name}>
+					{@render navigation(true)}
+				</Drawer>
 			{/if}
 		</div>
 		{#if fuselage !== null && !previewEnv && finder !== 'unmounted'}
@@ -1937,7 +1992,9 @@
 					{t}
 					on_navigate={navigate}
 					on_open_record={(c, id) => open_record(c, id)}
-					on_ask={boot.surfaces.agent ? (prompt) => agent.open({ conversation: null, prompt }) : null}
+					on_ask={boot.surfaces.agent
+						? (prompt) => agent.open({ conversation: null, prompt })
+						: null}
 				/>
 			{:catch error}
 				<span
@@ -1997,7 +2054,11 @@
 				{/if}
 			</Sheet>
 		{/if}
-		<Sheet open={soundsOpen} title={t('Notifications')} on_open_change={(open) => (soundsOpen = open)}>
+		<Sheet
+			open={soundsOpen}
+			title={t('Notifications')}
+			on_open_change={(open) => (soundsOpen = open)}
+		>
 			{#if soundsOpen}
 				{#await import('./settings/Sounds.svelte') then { default: SoundSettings }}
 					<SoundSettings
