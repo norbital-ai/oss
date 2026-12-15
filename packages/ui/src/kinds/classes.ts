@@ -6,9 +6,10 @@ export const CONTROL_SIZE = 'h-8 min-w-0 gap-1.5 px-2.5 text-xs pointer-coarse:m
 export const CONTROL_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 // The native-control look shared by field triggers (Combobox) and a bare box (the Input primitive's recipe).
 export const CONTROL = `field-frame ${CONTROL_SIZE} w-full rounded-control border border-border-control bg-surface-input font-medium outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset aria-invalid:border-destructive disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-50`;
-// The same field frame for a changeable selection and its read-only value.
+// Editable selection triggers share the input frame; read-only values render frameless text aligned with plain fields.
 export const SELECT_TRIGGER = cn(CONTROL, 'flex items-center justify-between text-left font-normal');
-export const SELECT_VALUE = cn(SELECT_TRIGGER, 'justify-start select-text');
+export const SELECT_VALUE =
+	'inline-flex min-h-8 max-w-full min-w-0 items-center justify-start gap-1.5 rounded-sm text-left text-sm font-normal text-foreground select-text outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11';
 // A segmented date/time field (bits' DateField, TimeField and their range forms): the box, and one typed segment.
 export const SEGMENTS = cn(CONTROL, 'flex items-center gap-0 tabular-nums');
 export const SEGMENT =

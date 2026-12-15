@@ -1369,6 +1369,56 @@ it.live('a record its rejected create removed keeps its label, its outcome, hist
 		assert.equal(textOf(element<HTMLElement>(unnamed.target, '[data-record-head] h2')).trim(), 'Job');
 	})
 );
+it.live('a rejected create with no schema drift renders inside the current decorated representation', () =>
+	browser(async () => {
+		const fixture = await fake(null, [
+			{
+				id: 'gone-valid',
+				action: 'create',
+				status: 'Rejected',
+				label: 'Paint v3',
+				records: [{ model: 'jobs', id: 'j1', op: 'create' }],
+				log: [
+					{ move: 'reject', by: { ref: 'member:sam', name: 'Sam' }, at: '2026-09-02T00:00:00Z', from: 'Pending', to: 'Rejected', step: 0, reason: 'Below floor' }
+				]
+			}
+		]);
+		fixture.script.history = (_model, _id, options) => {
+			if (options?.view === true) {
+				return {
+					model: 'jobs',
+					record: 'j1',
+					revision: 1,
+					at: '2026-09-01T00:00:00Z',
+					schema_version: 'v1',
+					fields: catalog.jobs.fields,
+					values: { ...LIVE, revision: 1 },
+					compatible: { ...LIVE, revision: 1 },
+					incompatible: []
+				};
+			}
+			return [
+				{
+					revision: 1,
+					at: '2026-09-01T00:00:00Z',
+					actor: { kind: 'member', id: 'ada' },
+					cause: 'direct',
+					restored_from: null,
+					approval: { request: 'gone-valid', status: 'Rejected' },
+					changed: { title: 'Paint v3', crew: 'B' },
+					schema_version: 'v1',
+					incompatible: [],
+					valid: true
+				}
+			];
+		};
+		const target = await showFooter(fixture, { representation: 'decorated' });
+		assert.equal(target.querySelector('[data-read=not_found]'), null);
+		assert.equal(target.querySelector('[data-history-invalid]'), null);
+		assert.ok(target.querySelector('[data-view=approval-outcome][data-action=reject]'));
+		assert.match(textOf(target), /Paint v3/);
+	})
+);
 it.live('the approval badge says "Changes requested" in words and follows the live row, not stale capabilities', () =>
 	browser(async () => {
 		const asked = await show(LIVE, catalog, undefined, undefined, [{ id: 'asked', status: 'ChangesRequested' }]);

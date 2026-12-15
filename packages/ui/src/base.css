@@ -1641,11 +1641,11 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		grid-template-rows: auto minmax(0, 1fr);
 	}
 	/* The field body paints a compact frame within the full-size native hit area. */
-	[data-field-body]:has(> :is(input[data-slot=input]:not([type=file]), [data-selector-trigger], [data-selector-value]):only-child, > div:only-child > input[data-slot=input]:not([type=file])) {
+	[data-field-body]:has(> :is(input[data-slot=input]:not([type=file]), [data-selector-trigger]):only-child, > div:only-child > input[data-slot=input]:not([type=file])) {
 		position: relative;
 		isolation: isolate;
 	}
-	[data-field-body]:has(> :is(input[data-slot=input]:not([type=file]), [data-selector-trigger], [data-selector-value]):only-child, > div:only-child > input[data-slot=input]:not([type=file]))::before {
+	[data-field-body]:has(> :is(input[data-slot=input]:not([type=file]), [data-selector-trigger]):only-child, > div:only-child > input[data-slot=input]:not([type=file]))::before {
 		content: '';
 		position: absolute;
 		inset: 4px 0;
@@ -1660,7 +1660,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[data-field-body]:has([aria-invalid=true])::before {
 		box-shadow: inset 0 0 0 1px var(--destructive);
 	}
-	[data-field-body] > :is(input[data-slot=input]:not([type=file]), [data-selector-trigger], [data-selector-value]):only-child,
+	[data-field-body] > :is(input[data-slot=input]:not([type=file]), [data-selector-trigger]):only-child,
 	[data-field-body] > div:only-child > input[data-slot=input]:not([type=file]) {
 		background: transparent;
 		border: 0;
@@ -1738,8 +1738,8 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[contenteditable='true'] {
 		font-size: max(1rem, 1em);
 	}
-	/* Ordinary selectors share the text editor's frame and baseline. Other pickers paint their own. */
-	[data-field-body] > :is([data-selector-trigger], [data-selector-value]) {
+	/* Ordinary editable selectors share the text editor's frame and baseline. */
+	[data-field-body] > [data-selector-trigger] {
 		font-size: max(1rem, 1em);
 	}
 	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox]:not([data-field-body] > [data-selector-trigger]:only-child), [data-date-input], [data-money-input]):not([data-slot=input-group] *, table *, [data-date-input] button) {

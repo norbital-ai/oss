@@ -157,8 +157,11 @@ test('readonly picker renders a relationship icon and opens the target record wh
 			assert.match(target.textContent ?? '', /Ada Tan/);
 		});
 		assert.equal(target.querySelectorAll('button').length, 1);
-		assert.ok(target.querySelector('[data-selector-value][data-ref-open="u1"]'));
-		element<HTMLButtonElement>(target, '[data-ref-open="u1"]').click();
+		const valueEl = element<HTMLButtonElement>(target, '[data-selector-value][data-ref-open="u1"]');
+		assert.ok(!valueEl.className.includes('field-frame'), 'readonly picker has no input frame');
+		assert.ok(!valueEl.className.includes('border-border-control'), 'readonly picker has no control border');
+		assert.ok(!valueEl.className.includes('bg-surface-input'), 'readonly picker has no input fill');
+		valueEl.click();
 		assert.equal(new URL(location.href).searchParams.get('record'), 'sys_user/u1');
 	} finally {
 		history.replaceState(null, '', before);

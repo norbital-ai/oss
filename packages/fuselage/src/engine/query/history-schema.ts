@@ -53,19 +53,19 @@ const ComputedHistoryKind = Schema.Struct({
 const computedHistoryKind = (spec: typeof ComputedHistoryKind.Type): FieldSpec => {
 	switch (spec.kind) {
 		case 'decimal':
-			return { kind: 'decimal', scale: spec.scale ?? 2 };
+			return { kind: 'decimal', scale: spec.scale ?? 2, optional: true };
 		case 'text':
-			return { kind: 'text' };
+			return { kind: 'text', optional: true };
 		case 'int':
-			return { kind: 'int' };
+			return { kind: 'int', optional: true };
 		case 'money':
-			return { kind: 'money' };
+			return { kind: 'money', optional: true };
 		case 'bool':
-			return { kind: 'bool' };
+			return { kind: 'bool', optional: true };
 		case 'date':
-			return { kind: 'date' };
+			return { kind: 'date', optional: true };
 		case 'instant':
-			return { kind: 'instant' };
+			return { kind: 'instant', optional: true };
 	}
 };
 const kindsOf = new WeakMap<HistorySchema, Readonly<Record<string, FieldSpec>>>();

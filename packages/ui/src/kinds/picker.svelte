@@ -192,7 +192,10 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		<button
 			{id}
 			type="button"
-			class={cn(SELECT_VALUE, 'cursor-pointer select-none hover:text-brand-text hover:underline underline-offset-2')}
+			class={cn(
+				SELECT_VALUE,
+				'cursor-pointer select-none hover:text-brand-text hover:underline focus-visible:text-brand-text underline-offset-2'
+			)}
 			data-selector-value
 			data-ref="one"
 			data-ref-open={value}

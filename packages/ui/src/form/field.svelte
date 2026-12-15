@@ -60,8 +60,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 </script>
 
 <script lang="ts">
-	import { SELECT_VALUE } from '../kinds/classes.js';
-	import { cn, provideControls, provideFieldControl, ui_text } from '../primitives/utils.js';
+	import { provideControls, provideFieldControl, ui_text } from '../primitives/utils.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Editor from '../kinds/editor.svelte';
 	import FieldControl from './field-control.svelte';
@@ -69,7 +68,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 	import { use_form, use_record_controller, type FormState } from './form-state.svelte.js';
 	import { claimSectionField } from './section.svelte';
 	import { fuselage_of } from '../client/context.js';
-	import { use_enum_text, use_field_label, use_field_help } from '../model/context.js';
+	import { use_field_label, use_field_help } from '../model/context.js';
 
 	let {
 		ctx,
@@ -93,7 +92,6 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 	claimSectionField(name);
 	const t = ui_text();
 	const fuselage = $derived(fuselage_of(ctx));
-	const words = use_enum_text(() => ctx);
 	const fieldLabel = use_field_label(() => ctx);
 	const field_help = use_field_help(() => ctx);
 	const errors = $derived(form?.field_errors);
@@ -179,14 +177,6 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 	>
 		{#if view}
 			{@render view({ value: form.get(name), kind: field.kind, name, id: `${id}-${name}` })}
-		{:else if field.kind.kind === 'enum' && !field.kind.many && !field.relation}
-			{@const current = form.get(name)}
-			{@const selected = typeof current === 'string' && current.trim() ? current : null}
-			<span id={`${id}-${name}`} data-selector-value class={cn(SELECT_VALUE, selected === null && 'text-muted-foreground')}>
-				<span data-enum-value={selected} class="truncate">{selected === null ? t('none') : words(selected, name)}</span>
-			</span>
-		{:else if (field.relation || field.kind.kind === 'ref') && !form.get(name) && !field.kind.many}
-			<span id={`${id}-${name}`} data-selector-value class={cn(SELECT_VALUE, 'text-muted-foreground')}>{t('none')}</span>
 		{:else if field.kind.kind === 'text' && field.kind.format === 'markdown'}
 			<div class="min-h-24">
 				<Show {ctx}

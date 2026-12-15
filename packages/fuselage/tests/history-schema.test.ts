@@ -1,7 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { canonical, type HistoryTableMetadata, type SchemaSpec } from '@norbital-ai/store';
-import { compatibleHistoryValue } from '../src/engine/query/history-schema.ts';
+import { compatibleHistoryValue, historyKinds } from '../src/engine/query/history-schema.ts';
 import { history_schema_objects } from '../src/engine/schema/history.ts';
 
 it.effect('retains archived descriptors and JSON predicates when fixing the effective money currency', () => Effect.gen(function* () {
@@ -133,4 +133,31 @@ it('keeps finite numbers and converts reference cardinalities without changing t
 			{ kind: 'ref', to: 'people' }
 		)
 	).toBe('id');
+});
+
+it('treats computed history columns as nullable so null computed values stay schema-compatible', () => {
+	const kinds = historyKinds({
+		id: 'v1',
+		lineage: 'lin-1',
+		model: 'orders',
+		definition: {
+			fields: { title: { kind: 'text' } },
+			computed: {
+				kingdee_fid: { kind: 'text', expr: { json_text: [{ field: 'kingdee' }, 'fid'] } },
+				margin: { kind: 'decimal', scale: 2, expr: 0 }
+			}
+		},
+		fields: {
+			title: '11111111-1111-4111-8111-111111111111',
+			kingdee_fid: '22222222-2222-4222-8222-222222222222',
+			margin: '33333333-3333-4333-8333-333333333333'
+		}
+	});
+	const fid = kinds.kingdee_fid;
+	const margin = kinds.margin;
+	expect(fid).toEqual({ kind: 'text', optional: true });
+	expect(margin).toEqual({ kind: 'decimal', scale: 2, optional: true });
+	if (fid === undefined || margin === undefined) throw new Error('Expected computed history kinds');
+	expect(compatibleHistoryValue(null, fid, fid)).toBeNull();
+	expect(compatibleHistoryValue(null, margin, margin)).toBeNull();
 });

@@ -1712,7 +1712,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		{@const status = approvalStatus(fuselage, goneRequest.status)}
 		{@const by = goneDecision === null ? null : goneActor(goneDecision.by)}
 		<div
-			class="border-border bg-muted/40 mb-4 flex flex-none flex-col gap-0.5 rounded-control border px-3 py-2 text-sm"
+			class="border-border bg-muted/40 mb-4 flex flex-none flex-col gap-0.5 rounded-control border px-3 py-2.5 text-sm"
 			role="status"
 			data-view="approval-outcome"
 			data-status={goneRequest.status}
@@ -1796,39 +1796,54 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 {/snippet}
 
 {#snippet historicalRecord(snapshot: HistorySnapshot)}
-	{#if snapshot.incompatible.length > 0}<Alert data-history-invalid>
-			{msg(fuselage, 'record.historyInvalidRaw')}
-		</Alert>{/if}
-	<section
-		class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
-		aria-label={msg(fuselage, 'record.historicalRecord')}
-		data-history-schema={snapshot.schema_version}
-	>
-		{#each historicalFields(snapshot) as [field, value] (field)}
-			{@const archived = historicalValue(snapshot.fields[field], value)}
-			<div class="flex min-w-0 flex-col gap-1" data-history-field={field} data-field={field}>
-				<div class="flex flex-wrap items-center gap-2">
-					<span class="text-muted-foreground text-xs">
-						{snapshot.fields[field]?.label ?? humanize(field)}
-					</span>
-					{#if snapshot.incompatible.includes(field)}<Badge
-							variant="warning"
-							data-history-incompatible={field}
-						>
-							{msg(fuselage, 'record.historyUncompatible')}
-						</Badge>{/if}
+	<div class="flex min-w-0 flex-col gap-4 pb-4">
+		{#if snapshot.incompatible.length > 0}<Alert variant="warning" size="sm" data-history-invalid>
+				<p class="text-sm">{msg(fuselage, 'record.historyInvalidRaw')}</p>
+			</Alert>{/if}
+		<section
+			class="grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2"
+			aria-label={msg(fuselage, 'record.historicalRecord')}
+			data-history-schema={snapshot.schema_version}
+		>
+			{#each historicalFields(snapshot) as [field, value] (field)}
+				{@const archived = historicalValue(snapshot.fields[field], value)}
+				{@const wideField =
+					archived.kind.many === true ||
+					archived.kind.kind === 'object' ||
+					archived.kind.kind === 'record' ||
+					archived.kind.kind === 'union' ||
+					archived.kind.kind === 'json' ||
+					(archived.value !== null && typeof archived.value === 'object')}
+				<div
+					class={['flex min-w-0 flex-col gap-1.5', wideField && 'sm:col-span-2']}
+					data-history-field={field}
+					data-field={field}
+				>
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-label">
+							{snapshot.fields[field]?.label ?? humanize(field)}
+						</span>
+						{#if snapshot.incompatible.includes(field)}<Badge
+								variant="warning"
+								data-history-incompatible={field}
+							>
+								{msg(fuselage, 'record.historyUncompatible')}
+							</Badge>{/if}
+					</div>
+					<div class="min-w-0 text-sm">
+						<Value
+							{ctx}
+							value={archived.value}
+							kind={archived.kind}
+							row={snapshot.values}
+							name={field}
+							link={false}
+						/>
+					</div>
 				</div>
-				<Value
-					{ctx}
-					value={archived.value}
-					kind={archived.kind}
-					row={snapshot.values}
-					name={field}
-					link={false}
-				/>
-			</div>
-		{/each}
-	</section>
+			{/each}
+		</section>
+	</div>
 {/snippet}
 
 {#snippet restorePreview(p: RestorePreview)}
@@ -1985,11 +2000,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					cause: e instanceof Error ? e.message : String(e)
 				})
 			)}{/await}
-	{:else if mode !== 'create' && loaded.kind === 'loading'}
+	{:else if mode !== 'create' && shown === null && loaded.kind === 'loading'}
 		{@render skeleton()}
-	{:else if (mode !== 'create' && loaded.kind === 'ready' && row === null) || loaded.kind === 'noAccess'}
+	{:else if shown === null && ((mode !== 'create' && loaded.kind === 'ready') || loaded.kind === 'noAccess')}
 		<EmptyState icon="lock" read="not_found" title={msg(fuselage, 'record.not_found')} />
-	{:else if loaded.kind === 'error'}
+	{:else if shown === null && loaded.kind === 'error'}
 		{@render failure(loaded.message)}
 	{:else}
 		{#if mode === 'create' || tabItems.length === 1}{@render body()}
