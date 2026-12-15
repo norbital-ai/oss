@@ -534,7 +534,6 @@ export const NoticesReadAnswer = Schema.Struct({
 	unread: Schema.Number
 });
 export const InboxRequestAnswer: Schema.Decoder<InboxRequest> = Schema.Struct({
-	revision: Schema.Int,
 	id: Schema.String,
 	model: Schema.String,
 	record: Schema.String,
