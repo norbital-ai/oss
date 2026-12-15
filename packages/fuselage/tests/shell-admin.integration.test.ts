@@ -223,28 +223,44 @@ layer(workspace)('shell administration', (it) => {
 	);
 
 	it.effect(
-		"an administrator sets a member's mobile number (international form) and Telegram handle; audited; nobody else may",
+		"an administrator sets a member's mobile number (international form) and handles via sys_user.update; audited; nobody else may",
 		() =>
 			Effect.gen(function* () {
+				const t = yield* TestWorkspace;
+				const bossSession = yield* t.as(yield* t.sign_in('boss@acme.example'));
+				const repSession = yield* t.as(yield* t.sign_in('rep@acme.example'));
+				const updateUser = (
+					actor: typeof bossSession,
+					id: string,
+					set: Readonly<Record<string, Json>>
+				) =>
+					Effect.gen(function* () {
+						const member = (yield* settings(admin)).members.find((u) => u.id === id);
+						if (!member) throw new Error(`member ${id} missing`);
+						const act: Readonly<Record<string, Json>> = {
+							'sys_user.update': [{ target: { id, revision: member.revision }, set }]
+						};
+						return yield* Effect.result(actor.act(act));
+					});
 				const id = (yield* settings(admin)).members.find(
 					(u) => u['email'] === 'rep@acme.example'
 				)?.['id'];
 				if (typeof id !== 'string') throw new Error('representative member missing');
 				repId = id;
-				expect((yield* op(rep, 'setHandles', { id, phone: '+6581234567' })).status).toBe(403);
-				expect((yield* op(admin, 'setHandles', { id, phone: '81234567' })).body?.error?.code).toBe(
-					'check'
-				);
+				expect((yield* updateUser(repSession, id, { phone: '+6581234567' }))._tag).toBe('Failure');
+				expect((yield* updateUser(bossSession, id, { phone: '81234567' }))).toMatchObject({
+					_tag: 'Failure',
+					failure: { code: 'check' }
+				});
 				expect(
-					(yield* op(admin, 'setHandles', { id, phone: '+65 8123 4567', telegram: '@Rep_Tg' }))
-						.status
-				).toBe(200);
+					(yield* updateUser(bossSession, id, { phone: '+65 8123 4567', telegram: '@Rep_Tg' }))._tag
+				).toBe('Success');
 				const s = yield* settings(admin);
 				expect(s.members.find((u) => u['id'] === id)).toMatchObject({
 					phone: '+6581234567',
 					telegram: 'Rep_Tg'
 				});
-				const history = yield* (yield* TestWorkspace).db.read([
+				const history = yield* t.db.read([
 					{
 						text: "SELECT collection AS model, record::text AS record, op FROM fus_history WHERE collection = 'sys_user'",
 						params: []
@@ -256,27 +272,30 @@ layer(workspace)('shell administration', (it) => {
 				const boss = s.members.find((u) => u['email'] === 'boss@acme.example')?.['id'];
 				if (typeof boss !== 'string') throw new Error('founder member missing');
 				expect(
-					(yield* op(admin, 'setHandles', { id: boss, phone: '+6581234567' })).body?.error?.code
-				).toBe('check'); // another member's number
-				expect((yield* op(admin, 'setHandles', { id, telegram: null })).status).toBe(200); // a key left out keeps its value
+					(yield* updateUser(bossSession, boss, { phone: '+6581234567' }))._tag
+				).toBe('Failure'); // another member's number
+				expect((yield* updateUser(bossSession, id, { telegram: null }))._tag).toBe('Success'); // a key left out keeps its value
 				expect((yield* settings(admin)).members.find((u) => u['id'] === id)).toMatchObject({
 					phone: '+6581234567',
 					telegram: null
 				});
 				// Slack and Discord ids: a direct message's address, checked for their shape
-				expect((yield* op(admin, 'setHandles', { id, slack: 'not an id' })).body?.error?.code).toBe(
-					'check'
-				);
-				expect((yield* op(admin, 'setHandles', { id, discord: '@rep' })).body?.error?.code).toBe(
-					'check'
-				);
+				expect(yield* updateUser(bossSession, id, { slack: 'not an id' })).toMatchObject({
+					_tag: 'Failure',
+					failure: { code: 'check' }
+				});
+				expect(yield* updateUser(bossSession, id, { discord: '@rep' })).toMatchObject({
+					_tag: 'Failure',
+					failure: { code: 'check' }
+				});
 				expect(
-					(yield* op(admin, 'setHandles', {
-						id,
-						slack: '@u07abc123',
-						discord: '123456789012345678'
-					})).status
-				).toBe(200);
+					(
+						yield* updateUser(bossSession, id, {
+							slack: '@u07abc123',
+							discord: '123456789012345678'
+						})
+					)._tag
+				).toBe('Success');
 				expect((yield* settings(admin)).members.find((u) => u['id'] === id)).toMatchObject({
 					telegram: null,
 					slack: 'U07ABC123',
@@ -340,17 +359,26 @@ layer(workspace)('shell administration', (it) => {
 	);
 
 	it.effect(
-		'administrators change member membership only among authored teams; access follows the current source assignment',
+		'administrators change member membership only among authored teams via sys_user.update; access follows the current source assignment',
 		() =>
 			Effect.gen(function* () {
-				const id = repId;
-				expect((yield* op(rep, 'assign_team', { id, team: null })).status).toBe(403);
-				expect(
-					(yield* op(admin, 'assign_team', { id, team: 'undeclared' })).body?.error?.code
-				).toBe('not_found');
-				expect((yield* op(admin, 'assign_team', { id, team: null })).status).toBe(200);
+				const t = yield* TestWorkspace;
+				const bossSession = yield* t.as(yield* t.sign_in('boss@acme.example'));
+				const repSession = yield* t.as(yield* t.sign_in('rep@acme.example'));
+				const setTeam = (actor: typeof bossSession, team: string | null) =>
+					Effect.gen(function* () {
+						const member = (yield* settings(admin)).members.find((u) => u.id === repId);
+						if (!member) throw new Error('rep missing');
+						const act: Readonly<Record<string, Json>> = {
+							'sys_user.update': [{ target: { id: repId, revision: member.revision }, set: { team } }]
+						};
+						return yield* Effect.result(actor.act(act));
+					});
+				expect((yield* setTeam(repSession, null))._tag).toBe('Failure');
+				expect((yield* setTeam(bossSession, 'undeclared'))._tag).toBe('Failure');
+				expect((yield* setTeam(bossSession, null))._tag).toBe('Success');
 				expect((yield* boot(rep)).nav).toEqual([]);
-				expect((yield* op(admin, 'assign_team', { id, team: teamId })).status).toBe(200);
+				expect((yield* setTeam(bossSession, teamId))._tag).toBe('Success');
 				expect((yield* boot(rep)).nav.map((node) => node.name)).toEqual(['sales']);
 			})
 	);
@@ -419,37 +447,50 @@ layer(workspace)('shell administration', (it) => {
 	);
 
 	it.effect(
-		'an administrator changes member kind (guarding last_admin) and verifies member email changes via emailed link',
+		'an administrator updates member kind (guarding last_admin) and email (with automatic verification link) via sys_user.update',
 		() =>
 			Effect.gen(function* () {
 				const t = yield* TestWorkspace;
+				const bossSession = yield* t.as(yield* t.sign_in('boss@acme.example'));
+				const updateUser = (id: string, set: Readonly<Record<string, Json>>) =>
+					Effect.gen(function* () {
+						const member = (yield* settings(admin)).members.find((u) => u.id === id);
+						if (!member) throw new Error(`member ${id} missing`);
+						const act: Readonly<Record<string, Json>> = {
+							'sys_user.update': [{ target: { id, revision: member.revision }, set }]
+						};
+						return yield* Effect.result(bossSession.act(act));
+					});
 				const before = yield* settings(admin);
 				const boss = before.members.find((m) => m.email === 'boss@acme.example');
 				const rep = before.members.find((m) => m.email === 'rep@acme.example');
 				if (!boss || !rep) throw new Error('expected boss and rep members');
 
-				// Sole active administrator cannot become external
-				const blocked = yield* op(admin, 'setKind', { id: boss.id, kind: 'external' });
-				expect(blocked.status).toBe(409);
-				expect(blocked.body?.error?.code).toBe('last_admin');
-
-				// Switching a staff member to external and back works; switching an admin to external clears admin
-				expect((yield* op(admin, 'setAdmin', { id: rep.id, admin: true })).status).toBe(200);
-				expect((yield* op(admin, 'setKind', { id: rep.id, kind: 'external' })).status).toBe(200);
-				const asExternal = (yield* settings(admin)).members.find((m) => m.id === rep.id);
-				expect(asExternal).toMatchObject({ kind: 'external', admin: false });
-				expect((yield* op(admin, 'setKind', { id: rep.id, kind: 'staff' })).status).toBe(200);
-				expect((yield* settings(admin)).members.find((m) => m.id === rep.id)).toMatchObject({
-					kind: 'staff',
-					admin: false
+				// Sole active administrator cannot become external or be deactivated
+				expect(yield* updateUser(boss.id, { kind: 'external' })).toMatchObject({
+					_tag: 'Failure',
+					failure: { code: 'check' }
+				});
+				expect(yield* updateUser(boss.id, { active: false })).toMatchObject({
+					_tag: 'Failure',
+					failure: { code: 'check' }
 				});
 
-				// Requesting an email change records pending state and sends a /verify-email/<token> link
+				// Switching a staff member to external and back works; switching an admin to external clears admin
+				expect((yield* updateUser(rep.id, { admin: true }))._tag).toBe('Success');
+				expect((yield* updateUser(rep.id, { kind: 'external' }))._tag).toBe('Success');
+				const asExternal = (yield* settings(admin)).members.find((m) => m.id === rep.id);
+				expect(asExternal).toMatchObject({ kind: 'external', admin: false });
+				expect((yield* updateUser(rep.id, { kind: 'staff', name: 'Rep Renamed' }))._tag).toBe('Success');
+				expect((yield* settings(admin)).members.find((m) => m.id === rep.id)).toMatchObject({
+					kind: 'staff',
+					admin: false,
+					name: 'Rep Renamed'
+				});
+
+				// Updating email via sys_user.update records pending state and automatically sends /verify-email/<token>
 				const sentBefore = t.fakes.sent.length;
-				expect(
-					(yield* op(admin, 'requestEmailChange', { id: rep.id, email: 'rep-new@acme.example' }))
-						.status
-				).toBe(200);
+				expect((yield* updateUser(rep.id, { email: 'rep-new@acme.example' }))._tag).toBe('Success');
 				const pending = (yield* settings(admin)).members.find((m) => m.id === rep.id);
 				expect(pending?.email).toBe('rep@acme.example');
 				expect(pending?.pending_email?.email).toBe('rep-new@acme.example');
@@ -490,15 +531,12 @@ layer(workspace)('shell administration', (it) => {
 				});
 				expect(replay.status).toBe(404);
 
-				// Canceling a pending email change clears it
-				expect(
-					(yield* op(admin, 'requestEmailChange', { id: rep.id, email: 'rep-cancel@acme.example' }))
-						.status
-				).toBe(200);
+				// Canceling a pending email change via `email: null` clears it
+				expect((yield* updateUser(rep.id, { email: 'rep-cancel@acme.example' }))._tag).toBe('Success');
 				expect(
 					(yield* settings(admin)).members.find((m) => m.id === rep.id)?.pending_email?.email
 				).toBe('rep-cancel@acme.example');
-				expect((yield* op(admin, 'cancelEmailChange', { id: rep.id })).status).toBe(200);
+				expect((yield* updateUser(rep.id, { email: null }))._tag).toBe('Success');
 				expect(
 					(yield* settings(admin)).members.find((m) => m.id === rep.id)?.pending_email
 				).toBeUndefined();

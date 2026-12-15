@@ -1052,18 +1052,22 @@ describe('in-app turns', () => {
 			})
 		)
 	);
-	it.live('a settings change or a team write is never allowed for the session: each waits for its own card', () =>
+	it.live('a member update or a team write is never allowed for the session: each waits for its own card', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const bob = { id: '' };
 				const setAdmin =
-					(admin: boolean): Step =>
+					(admin: boolean, revision: number): Step =>
 					(request) =>
-						useJs('settings', { op: 'setAdmin', input: { id: bob.id, admin } })(request);
+						useJs('act', {
+							acts: {
+								'sys_user.update': [{ target: { id: bob.id, revision }, set: { admin } }]
+							}
+						})(request);
 				const { agent, user, authority, t } = yield* setup([
-					setAdmin(true),
+					setAdmin(true, 1),
 					say('Bob administers.'),
-					setAdmin(false),
+					setAdmin(false, 2),
 					say('Asked.'),
 					useJs('act', { acts: { 'sys_team.create': [{ name: 'Night crew' }] } }),
 					say('Team made.'),
@@ -1084,13 +1088,13 @@ describe('in-app turns', () => {
 					params: [bob.id]
 				});
 				const first = required(yield* card('Make Bob an administrator'));
-				expect(first.meta).toMatchObject({ tag: 'confirm', scope: 'settings:setAdmin' });
+				expect(first.meta).toMatchObject({ tag: 'confirm', scope: 'act:sys_user.update' });
 				yield* agent.confirm(first.id, true, yield* authority(ann), { session: true });
 				yield* agent.drain(c);
 				expect(yield* admin).toEqual([{ admin: true }]);
 				// "Allow similar" granted nothing: the next change waits for its own card
 				const again = required(yield* card('Undo that'));
-				expect(again.meta).toMatchObject({ scope: 'settings:setAdmin' });
+				expect(again.meta).toMatchObject({ scope: 'act:sys_user.update' });
 				yield* agent.confirm(again.id, false, yield* authority(ann));
 				yield* agent.drain(c);
 				expect(yield* admin).toEqual([{ admin: true }]);
@@ -1108,14 +1112,12 @@ describe('in-app turns', () => {
 			})
 		)
 	);
-	for (const target of ['setAdmin', 'set_agent', 'set_retention'] as const)
+	for (const target of ['set_agent', 'set_retention'] as const)
 		it.live(`rejects stale settings approvals and requires a fresh card (${target})`, () =>
 			Effect.scoped(Effect.gen(function* () {
 				const { agent, user, authority, t, context, ai } = yield* setup([]);
 				const ann = yield* user('reviewer', { admin: true });
-				const bob = yield* user('reviewed');
-				const change = target === 'setAdmin' ? { id: bob, admin: true } :
-					target === 'set_agent' ? { system2: 'default' } : { runs_days: 120 };
+				const change = target === 'set_agent' ? { system2: 'default' } : { runs_days: 120 };
 				const step = useJs('settings', { op: target, input: change });
 				ai.arm([step, say('Review again.'), step, say('Done.')]);
 				const c = yield* agent.start({ owner: ann });
@@ -1132,19 +1134,18 @@ describe('in-app turns', () => {
 					yield* Effect.addFinalizer(() => clean.pipe(Effect.orDie));
 				}
 				const held = yield* card;
-				if (target === 'setAdmin')
-					yield* t.db.write({ text: 'UPDATE sys_user SET revision = revision + 1 WHERE id = $1', params: [bob] });
-				else if (target === 'set_agent')
+				if (target === 'set_agent')
 					yield* saveAgentSettings(t.db, { ...original, monthly: 72, system2: null });
 				else yield* t.db.write({
 					text: "INSERT INTO sys_config (key, value) VALUES ('retention', $1)",
 					params: [JSON.stringify({ runs_days: 60, notifications_days: 30, hour: 3 })]
 				});
-				const changed = t.db.value(Schema.Boolean, target === 'setAdmin'
-					? { text: 'SELECT admin FROM sys_user WHERE id = $1', params: [bob] }
-					: { text: target === 'set_agent'
+				const changed = t.db.value(Schema.Boolean, {
+					text: target === 'set_agent'
 						? "SELECT (value::jsonb->>'system2') IS NOT DISTINCT FROM 'default' FROM sys_config WHERE key='agent'"
-						: "SELECT value::jsonb->>'runs_days' = '120' FROM sys_config WHERE key='retention'", params: [] });
+						: "SELECT value::jsonb->>'runs_days' = '120' FROM sys_config WHERE key='retention'",
+					params: []
+				});
 				const actor = yield* authority(ann);
 				yield* agent.confirm(held.id, true, actor);
 				expect(yield* changed).toBe(false);

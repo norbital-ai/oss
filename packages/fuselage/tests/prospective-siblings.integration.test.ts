@@ -28,7 +28,7 @@ const manifest: EngineManifest = {
 					'orders.tags': { fields: 'all' }
 				}
 			},
-			create: { columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols } },
+			create: { columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols }, transform: true },
 			update: { columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols }, transform: true },
 			delete: {}
 		},
@@ -169,6 +169,26 @@ describe('an as_of act read across the keys of one act', () => {
 			expect(seen).toHaveLength(1);
 			const [act] = seen;
 			expect(act?.orders.rows).toEqual([{ id: minted, title: 'Minted' }]);
+			expect(act?.lines.rows.map((row) => ({ label: row.label, order: row.order }))).toEqual([
+				{ label: 'child', order: minted }
+			]);
+		})
+	);
+
+	it.effect('sees an earlier key’s post-transform values when planned in order after a writer-minted create', () =>
+		Effect.gen(function* () {
+			const { seen, acts } = yield* fixture;
+			const minted = '0199a000-0000-7000-8000-0000000000f2';
+			// `orders.create` runs first and upper-cases `title`; the later sibling `tags.create` reads that post-transform value
+			const { outcome } = yield* acts([
+				{ model: 'orders', verb: 'create', input: [{ id: minted, title: 'Minted' }] },
+				{ model: 'lines', verb: 'create', input: [{ order: minted, label: 'child', amount: '4' }] },
+				{ model: 'tags', verb: 'create', input: [{ name: 'reader-after' }] }
+			]);
+			expect(outcome.kind).toBe('committed');
+			expect(seen).toHaveLength(1);
+			const [act] = seen;
+			expect(act?.orders.rows).toEqual([{ id: minted, title: 'MINTED' }]);
 			expect(act?.lines.rows.map((row) => ({ label: row.label, order: row.order }))).toEqual([
 				{ label: 'child', order: minted }
 			]);

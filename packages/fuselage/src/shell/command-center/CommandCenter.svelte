@@ -223,7 +223,7 @@
 				{on_automation_close}
 			/>
 		{:else if active === 'people'}
-			<People {ctx} {api} {t} locale={fuselage.locale} {configuration} />
+			<People {ctx} {api} {fuselage} {t} locale={fuselage.locale} {configuration} />
 		{:else if active === 'alerts'}
 			<Alerts {api} {t} locale={fuselage.locale} />
 		{/if}

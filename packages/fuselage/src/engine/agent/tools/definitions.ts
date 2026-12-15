@@ -88,7 +88,7 @@ export const actTool = defineTool('act', {
 	caller: 'script',
 	policy: { child: false },
 	behavior: { data: true },
-	description: `Commit acts { "<model>.<verb>": input } atomically; input_file can hold that map. Reuse key only for the same operation. Mint UUIDs to link new rows across entries.
+	description: `Commit acts { "<model>.<verb>": input } atomically; input_file can hold that map. Reuse key only for the same operation. Nest children inline on create when listed, else mint UUIDs.
 create: [{ column: value, relation: [new row | { id, revision }] }]; update: [{ target, set: { column, relation: { create, update, delete, link, unlink } } }]; delete: [{ target }]; import (keyed models): { rows, on_conflict: "update"|"keep"|"refuse", on_missing?: "create"|"skip", prune?, dry_run? } upserts by key. Targets and existing relation links need { id, revision }. Ref fields take a scalar id string, never a label or { id }; file fields take file ids. Read current ids, revisions and needed rows before a batch.
 One act: ≤${LIMITS.act.rows.toLocaleString('en-US')} rows, ≤${LIMITS.act.inputBytes / 1_048_576} MiB input, one approval.`,
 	parameters: WriteInput
@@ -117,7 +117,7 @@ export const settingsTool = defineTool('settings', {
 	policy: { audiences: ['staff', 'system'], child: false },
 	behavior: { data: true },
 	description:
-		'Use listed ops. Own notifications apply immediately. Admin changes to members, invitations, sign-up, Assistant or retention need confirmation.',
+		'Use listed ops. Own notifications apply immediately. Admin ops need confirmation (member edits use act sys_user.update).',
 	parameters: SettingsInput
 });
 

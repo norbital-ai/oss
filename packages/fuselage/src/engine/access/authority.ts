@@ -308,7 +308,7 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		});
 		col('sys_user').update.push({
 			policy: personal,
-			columns: SYSTEM.exposures['sys_user']?.update?.columns ?? {},
+			columns: { sys_user: ['name', 'preferences', 'time_zone'] },
 			check: false
 		});
 		addRead('sys_workspace', 'default', { sys_workspace: { policy: KERNEL, where: TRUE } });

@@ -980,13 +980,14 @@ export function catalogueIndex(
 			'Workspace display settings: read sys_workspace, then act sys_workspace.update with its id and revision to change name. Administrator only; no source change. Private sys_config is not an editable model.';
 	if (a.actor.kind === 'member' && readOutputs(m, a, 'sys_user').includes('personal'))
 		index['native:personal'] =
-			`Personal settings: read sys_user output personal (your id is actor.id), then act sys_user.update with its id and revision to change name, time_zone (IANA, e.g. Asia/Singapore; null follows the workspace's) or preferences, merging the existing ones: appearance light, dark or system; locale one of ${(m.workspace.languages ?? ['en']).join(', ')}; sounds a boolean. Email and mobile number change only on the account page, which verifies them.` +
+			`Personal settings: read sys_user output personal (your id is actor.id), then act sys_user.update with its id and revision to change name, time_zone (IANA, e.g. Asia/Singapore; null follows the workspace's) or preferences, merging the existing ones: appearance light, dark or system; locale one of ${(m.workspace.languages ?? ['en']).join(', ')}; sounds a boolean.` +
+			(a.admin ? '' : ' Email and mobile number change only on the account page, which verifies them.') +
 			(settings === 'none'
 				? ''
 				: ` Notices: settings { op: 'notifications', input: { channel?: 'email' | 'sms', approvals?: boolean${a.admin ? ', alerts?: boolean' : ''} } } sets where the person's notices go and whether approval requests${a.admin ? ' and workspace alerts (a failed automation or sync, the AI limit)' : ''} reach them there.`);
 	if (settings === 'workspace')
 		index['native:settings'] =
-			"Workspace settings { op, input } require confirmation. inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id } (sys_invitation); deactivate, reactivate { id }; setAdmin { id, admin }; assign_team { id, team: sys_team id | null } (sys_user); setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } } (System 1 and 2, the models members may pick, system agents on or off); set_retention { every_days?, hour?, notifications_days?, runs_days? }. describe_workspace 'system' lists values and model ids. Use Settings for spending limits, secrets, API keys and billing.";
+			"Workspace settings { op, input } (confirmed): inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id }; setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } }; set_retention { every_days?, hour?, notifications_days?, runs_days? }. Member edits (name, email auto-verifies / null cancels, kind, active, admin, team, handles) use confirmed act sys_user.update. describe_workspace 'system' lists values/models. Settings owns spending limits, secrets, keys, billing.";
 	for (const tool of mcp) index[`mcp:${tool.name}`] = `${tool.name} — ${before(tool.description, '\n').trim()}`;
 	return index;
 }

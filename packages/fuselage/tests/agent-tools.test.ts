@@ -1857,7 +1857,7 @@ describe('settings: one\'s own notices at once, workspace settings an in-app adm
 			});
 			expect(yield* stored).toEqual([{ member: me, channel: 'email', approvals: true, alerts: false }]);
 			// a member changes no workspace setting
-			expect(yield* result(x, 'settings', { op: 'assign_team', input: { id: other, team: null } })).toEqual({
+			expect(yield* result(x, 'settings', { op: 'setSignup', input: { open: false } })).toEqual({
 				result: { error: 'Only a workspace administrator changes workspace settings.' }
 			});
 			yield* x.engine.db.write({ text: 'DELETE FROM sys_user WHERE id IN ($1, $2)', params: [me, other] });

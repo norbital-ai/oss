@@ -8,7 +8,9 @@ import { randomBytes } from 'node:crypto';
 import { same_secret } from '../crypto.ts';
 import { under } from '../../protocol/wire.ts';
 import { Effect, Result, Schema } from 'effect';
-import { LIMITS, type Authority } from '../contracts.ts';
+import { LIMITS, type Authority, type Outcome, type RowData } from '../contracts.ts';
+import type { Item } from '../write/flatten.ts';
+import { refused } from '../write/shared.ts';
 import { IdentityRefusal, type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
@@ -511,50 +513,6 @@ export const deactivate = (h: IdentityHost, auth: Authority, user: string) =>
 	setFlag(h, auth, user, 'active', false);
 export const reactivate = (h: IdentityHost, auth: Authority, user: string) =>
 	setFlag(h, auth, user, 'active', true);
-/**
- * Changes whether a member is staff or external. Moving an administrator to `external` also clears `admin`
- * (since only staff can be administrators) and still respects the `last_admin` guard.
- */
-export const setKind = Effect.fn('Fuselage.setKind')(function* (
-	h: IdentityHost,
-	auth: Authority,
-	user: string,
-	kind: 'staff' | 'external'
-) {
-	yield* requireAdmin(auth);
-	const s = new IdentityStatement(),
-		u = s.p(user),
-		now = yield* h.now;
-	const keep =
-		kind === 'staff'
-			? 'true'
-			: `EXISTS (SELECT 1 FROM sys_user WHERE admin AND active AND id <> ${u})`;
-	const setClause =
-		kind === 'external'
-			? `kind = ${s.p(kind)}, admin = false, revision = revision + 1`
-			: `kind = ${s.p(kind)}, revision = revision + 1`;
-	identityPiece(
-		s,
-		'changed',
-		'sys_user',
-		`UPDATE sys_user SET ${setClause}
-	WHERE id = ${u} AND kind <> 'anonymous' AND (NOT (admin AND active) OR ${keep})`
-	);
-	identityHistory(s, 'sys_user', 'changed', now, by(auth), h.writes, writerOf(auth).depth);
-	const result = yield* write(
-		h,
-		s,
-		Schema.Struct({ ...CapturedResult.fields, found: Schema.Boolean }),
-		`EXISTS (SELECT 1 FROM sys_user WHERE id = ${u} AND kind <> 'anonymous') AS found`,
-		ADMINS
-	);
-	if (result.captured.some((row) => row.model === 'sys_user')) return null;
-	return yield* Effect.fail(
-		result.found
-			? refuse('last_admin', 'The workspace must keep an active administrator.')
-			: refuse('not_found', 'No such member.')
-	);
-});
 // ── verified email change: stored in `sys_config` under `email_change:<userId>`, confirmed via emailed link ──
 export const EMAIL_CHANGE_PREFIX = 'email_change:';
 export const PendingEmailChangeSchema = Schema.Struct({
@@ -566,6 +524,21 @@ const decodePendingEmailChange = Schema.decodeUnknownOption(
 	Schema.fromJsonString(PendingEmailChangeSchema)
 );
 const EMAIL_CHANGE_MS = 7 * 24 * 3600000;
+export type SysUserEmailChange =
+	| {
+			readonly kind: 'request';
+			readonly userId: string;
+			readonly email: string;
+			readonly expiresAt: string;
+			readonly tokenSecret: string;
+			readonly payload: string;
+	  }
+	| { readonly kind: 'cancel'; readonly userId: string };
+export type SysUserUpdateHooks = {
+	readonly needsAdminGuard: boolean;
+	readonly deactivatedIds: readonly string[];
+	readonly emailChanges: readonly SysUserEmailChange[];
+};
 const parseEmailChangeToken = (token: string): { user: string; secret: string } | null => {
 	const dot = token.lastIndexOf('.');
 	if (dot <= 0 || dot >= token.length - 1) return null;
@@ -575,66 +548,151 @@ const parseEmailChangeToken = (token: string): { user: string; secret: string } 
 	return { user, secret };
 };
 /**
- * Records a pending email change for a member and emails a verification link to the new address.
- * The member's `sys_user.email` is updated only once the link is confirmed.
+ * Engine transform for `sys_user.update`: enforces member invariants (non-anonymous, display name, staff-only admin,
+ * handle normalization/validation) and turns `email` updates into verified email-change requests (keeping
+ * `sys_user.email` unchanged until the emailed verification link is confirmed; `email: null` cancels any pending one).
  */
-export const requestEmailChange = Effect.fn('Fuselage.requestEmailChange')(function* (
-	h: IdentityHost,
-	auth: Authority,
-	user: string,
-	typed: string
-) {
-	yield* requireAdmin(auth);
-	const parsed = parse_address(typed.trim());
-	if (parsed === null || parsed.kind !== 'email')
-		return yield* Effect.fail(refuse('check', 'Enter a valid email address.'));
-	const [users, taken] = yield* h.db.read([
-		{
-			text: `SELECT id, email, name FROM sys_user WHERE id = $1 AND kind <> 'anonymous'`,
-			params: [user]
-		},
-		{
-			text: `SELECT id FROM sys_user WHERE lower(email) = $1 AND id <> $2 LIMIT 1`,
-			params: [parsed.value.toLowerCase(), user]
+export function prepareSysUserUpdates(
+	items: readonly Item[],
+	lookup: (model: string, id: string) => RowData | undefined,
+	nowIso: string
+): { readonly items: readonly Item[]; readonly hooks: SysUserUpdateHooks } | Outcome {
+	const changed: Item[] = [];
+	let needsAdminGuard = false;
+	const deactivatedIds: string[] = [];
+	const emailChanges: SysUserEmailChange[] = [];
+	const nowMs = Date.parse(nowIso);
+	for (const item of items) {
+		const c = item.change;
+		if (c.model !== 'sys_user' || c.op !== 'update') {
+			changed.push(item);
+			continue;
 		}
-	]);
-	const member = yield* identityRow(
-		Schema.UndefinedOr(
-			Schema.Struct({
-				id: Schema.String,
-				email: Schema.NullOr(Schema.String),
-				name: Schema.NullOr(Schema.String)
-			})
-		),
-		users?.rows[0]
-	);
-	if (member === undefined) return yield* Effect.fail(refuse('not_found', 'No such member.'));
-	if (member.email !== null && member.email.toLowerCase() === parsed.value.toLowerCase())
-		return yield* Effect.fail(refuse('check', 'This member already uses that email address.'));
-	if ((taken?.rows.length ?? 0) > 0)
-		return yield* Effect.fail(refuse('check', 'Another member already uses this email address.'));
-	const now = yield* h.now;
-	const tokenSecret = randomBytes(32).toString('base64url');
-	const expiresAt = new Date(now.getTime() + EMAIL_CHANGE_MS).toISOString();
-	const payload = JSON.stringify({
-		email: parsed.value,
-		hash: sha256(tokenSecret),
-		expires_at: expiresAt
-	});
-	const key = `${EMAIL_CHANGE_PREFIX}${user}`;
-	const s = new IdentityStatement(auth.actor);
-	s.cte(
-		'pending',
-		`INSERT INTO sys_config (key, value) VALUES (${s.p(key)}, ${s.p(payload)})
-		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value RETURNING key`
-	);
-	yield* write(h, s, CapturedResult);
+		const before = lookup('sys_user', c.id);
+		if (before?.['kind'] === 'anonymous') return refused('not_found', 'No such member.', c.path);
+		const set: Record<string, Json> = { ...c.set };
+		if (Object.hasOwn(set, 'name')) {
+			if (typeof set['name'] !== 'string')
+				return refused('check', 'A display name must have 1–120 characters.', [...c.path, 'set', 'name']);
+			const name = set['name'].trim();
+			if (name.length === 0 || name.length > 120)
+				return refused('check', 'A display name must have 1–120 characters.', [...c.path, 'set', 'name']);
+			set['name'] = name;
+		}
+		if (Object.hasOwn(set, 'kind')) {
+			if (set['kind'] !== 'staff' && set['kind'] !== 'external')
+				return refused('check', 'A member must be staff or external.', [...c.path, 'set', 'kind']);
+			if (set['kind'] === 'external') {
+				if (set['admin'] === true)
+					return refused('check', 'Only staff members can be administrators.', [...c.path, 'set', 'admin']);
+				set['admin'] = false;
+				needsAdminGuard = true;
+			}
+		}
+		const effectiveKind = (Object.hasOwn(set, 'kind') ? set['kind'] : before?.['kind']) ?? 'staff';
+		if (set['admin'] === true && effectiveKind !== 'staff')
+			return refused('check', 'Only staff members can be administrators.', [...c.path, 'set', 'admin']);
+		if (set['admin'] === false) needsAdminGuard = true;
+		if (set['active'] === false) {
+			needsAdminGuard = true;
+			if (before?.['active'] !== false) deactivatedIds.push(c.id);
+		}
+		if (Object.hasOwn(set, 'phone')) {
+			const raw = set['phone'];
+			const typed = typeof raw === 'string' ? raw.trim() : '';
+			if (typed === '') set['phone'] = null;
+			else {
+				const parsed = parse_address(typed);
+				if (parsed === null || parsed.kind !== 'phone')
+					return refused('check', 'Enter a mobile number with its country code (+65 8123 4567).', [
+						...c.path,
+						'set',
+						'phone'
+					]);
+				set['phone'] = parsed.value;
+			}
+		}
+		if (Object.hasOwn(set, 'telegram')) {
+			const raw = set['telegram'];
+			set['telegram'] = typeof raw === 'string' ? raw.trim().replace(/^@/, '') || null : null;
+		}
+		if (Object.hasOwn(set, 'slack')) {
+			const raw = set['slack'];
+			const slack = typeof raw === 'string' ? raw.trim().replace(/^@/, '').toUpperCase() || null : null;
+			if (slack !== null && !/^[UW][A-Z0-9]{2,}$/.test(slack))
+				return refused(
+					'check',
+					'Enter a Slack member id (U…), from their profile’s “Copy member ID”.',
+					[...c.path, 'set', 'slack']
+				);
+			set['slack'] = slack;
+		}
+		if (Object.hasOwn(set, 'discord')) {
+			const raw = set['discord'];
+			const discord = typeof raw === 'string' ? raw.trim().replace(/^@/, '') || null : null;
+			if (discord !== null && !/^\d{15,25}$/.test(discord))
+				return refused('check', 'Enter a Discord user id (its digits), from “Copy User ID”.', [
+					...c.path,
+					'set',
+					'discord'
+				]);
+			set['discord'] = discord;
+		}
+		if (Object.hasOwn(set, 'email')) {
+			const raw = set['email'];
+			delete set['email'];
+			const typed = typeof raw === 'string' ? raw.trim() : '';
+			if (raw === null || typed === '') {
+				emailChanges.push({ kind: 'cancel', userId: c.id });
+			} else {
+				const parsed = parse_address(typed);
+				if (parsed === null || parsed.kind !== 'email')
+					return refused('check', 'Enter a valid email address.', [...c.path, 'set', 'email']);
+				if (
+					typeof before?.['email'] === 'string' &&
+					before['email'].toLowerCase() === parsed.value.toLowerCase()
+				)
+					return refused('check', 'This member already uses that email address.', [
+						...c.path,
+						'set',
+						'email'
+					]);
+				const tokenSecret = randomBytes(32).toString('base64url');
+				const expiresAt = new Date(
+					(Number.isFinite(nowMs) ? nowMs : Date.now()) + EMAIL_CHANGE_MS
+				).toISOString();
+				const payload = JSON.stringify({
+					email: parsed.value,
+					hash: sha256(tokenSecret),
+					expires_at: expiresAt
+				});
+				emailChanges.push({
+					kind: 'request',
+					userId: c.id,
+					email: parsed.value,
+					expiresAt,
+					tokenSecret,
+					payload
+				});
+			}
+		}
+		changed.push({ ...item, change: { ...c, set } });
+	}
+	return { items: changed, hooks: { needsAdminGuard, deactivatedIds, emailChanges } };
+}
+/** Delivers the verification email for a pending email change committed by `sys_user.update`. */
+export const deliverEmailChange = Effect.fn('Fuselage.deliverEmailChange')(function* (
+	h: IdentityHost,
+	user: string,
+	email: string,
+	tokenSecret: string
+) {
 	const link = under(h.public_url, `/verify-email/${encodeURIComponent(`${user}.${tokenSecret}`)}`);
 	const sent = yield* identityPort('email', h.mail, LIMITS.callMs.other, (mail, signal) =>
 		mail.send(
 			'email',
 			{
-				to: parsed.value,
+				to: email,
 				subject: 'Verify your new email address',
 				text: `Confirm your email address change: ${link}`,
 				link
@@ -642,31 +700,11 @@ export const requestEmailChange = Effect.fn('Fuselage.requestEmailChange')(funct
 			signal
 		)
 	);
-	if (Result.isFailure(sent)) {
+	if (Result.isFailure(sent))
 		yield* Effect.logWarning('Email change verification delivery failed', {
 			user,
 			reason: sent.failure
 		});
-		return yield* Effect.fail(
-			refuse(
-				'upstream',
-				'The pending email change was saved, but the verification email could not be delivered. Try resending it.'
-			)
-		);
-	}
-	return { email: parsed.value, expires_at: expiresAt };
-});
-export const cancelEmailChange = Effect.fn('Fuselage.cancelEmailChange')(function* (
-	h: IdentityHost,
-	auth: Authority,
-	user: string
-) {
-	yield* requireAdmin(auth);
-	const key = `${EMAIL_CHANGE_PREFIX}${user}`;
-	const s = new IdentityStatement(auth.actor);
-	s.cte('removed', `DELETE FROM sys_config WHERE key = ${s.p(key)} RETURNING key`);
-	yield* write(h, s, CapturedResult);
-	return null;
 });
 /** Inspecting an email-change link never consumes or changes it. */
 export const inspectEmailChange = Effect.fn('Fuselage.inspectEmailChange')(function* (

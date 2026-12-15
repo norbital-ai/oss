@@ -10,9 +10,13 @@ import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { Transport } from '../ports.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { storedRow } from '../db/stored.ts';
+import type { Lock } from '@norbital-ai/host-api';
+import { deliverEmailChange } from '../identity/members.ts';
+import type { IdentityHost } from '../identity/session.ts';
 import {
 	Callables,
 	Guest,
+	HostIdentity,
 	Live,
 	Manifest,
 	Reads,
@@ -74,6 +78,7 @@ type CallablesConfig = {
 	wake: ShapeOf<typeof Wake>;
 	links: ShapeOf<typeof Links>;
 	telemetry: ShapeOf<typeof Telemetry>;
+	identity?: IdentityHost | undefined;
 };
 
 type Refused = Extract<Outcome, { kind: 'refused' }>;
@@ -145,6 +150,7 @@ export const startCharge = (automation: string, authority: Authority): Charge =>
 export type BatchEngine = WriteEngine & {
 	readonly v: Effect.Effect<number>;
 	readonly publish: (answer: CommitAnswer) => Effect.Effect<number>;
+	readonly identity?: IdentityHost | undefined;
 };
 /**
  * The one act pipeline: every generated verb, however it is called, is a batch planned by `stage` and committed here.
@@ -225,7 +231,12 @@ export const commitActs = (
 					created_by: actor_id(c.authority.actor)
 				});
 		return {
-			rows: staged.rows,
+			get rows() {
+				return staged.rows;
+			},
+			set rows(value) {
+				staged.rows = value;
+			},
 			plan: (siblings) =>
 				Effect.map(staged.plan(siblings), (outcome): Outcome =>
 					// The recorder already simulates successful writes until its outer statement; a routed one too (it commits there).
@@ -387,7 +398,17 @@ export const commitActs = (
 					...(pieces.length === 0 ? {} : { pieces: (c, rows) => pieces.forEach((piece) => piece(c, rows)) }),
 					...(mode === undefined ? {} : { mode })
 				};
-				const lock = tables.length > 0 ? { tables, mode: 'SHARE ROW EXCLUSIVE' as const } : undefined;
+				const advisory = [...new Set(rec.commits.flatMap((x) => x.lock?.advisory ?? []))].sort();
+				const lock: Lock | undefined =
+					tables.length > 0
+						? {
+								tables,
+								mode: 'SHARE ROW EXCLUSIVE' as const,
+								...(advisory.length === 0 ? {} : { advisory })
+							}
+						: advisory.length > 0
+							? { advisory }
+							: undefined;
 				if (p.preview === true)
 					return none(yield* dry_run(e.db, [...checked(commit), yield* compileCommit(m, cat, commit)], lock, yield* constraintIndex(m)));
 				if (log !== undefined) yield* log.emit('info', 'act.settled', { callable, writes: writes.length });
@@ -411,7 +432,17 @@ export const commitActs = (
 					if (decision.replay || lost) return yield* replay(settle);
 					return yield* settle;
 				}
-				return yield* settleCommit(result.success[0], stored, e.publish, {
+				const answer = result.success[0];
+				const emailChanges = rec.commits.flatMap((x) => x.emailChanges ?? []);
+				if (answer?.outcome?.kind === 'committed' && emailChanges.length > 0 && e.identity !== undefined) {
+					const identity = e.identity;
+					yield* Effect.forEach(
+						emailChanges,
+						(ch) => deliverEmailChange(identity, ch.userId, ch.email, ch.tokenSecret),
+						{ concurrency: 'unbounded' }
+					);
+				}
+				return yield* settleCommit(answer, stored, e.publish, {
 					code: 'internal',
 					message: 'the commit returned no answer'
 				});
@@ -737,7 +768,17 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 					),
 					digest: sha256_hex(canonical({ callable: request.name, input: request.outputs === undefined ? request.acts : { acts: request.acts, outputs: request.outputs } }))
 				},
-				commitActs({ ...e, db: tracked, v: config.live.v, publish }, request, log),
+				commitActs(
+					{
+						...e,
+						db: tracked,
+						v: config.live.v,
+						publish,
+						...(config.identity === undefined ? {} : { identity: config.identity })
+					},
+					request,
+					log
+				),
 				() => issued
 			);
 			})),
@@ -800,7 +841,8 @@ export const CallablesLive = Layer.effect(
 			wake = yield* Wake,
 			links = yield* Links,
 			telemetry = yield* Telemetry,
-			transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
+			transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport)),
+			identity = Option.getOrUndefined(yield* Effect.serviceOption(HostIdentity));
 		const native: WriteEngine & { read: ReadsShape['run'] } = {
 			manifest,
 			db,
@@ -814,7 +856,8 @@ export const CallablesLive = Layer.effect(
 			live,
 			wake,
 			links,
-			telemetry
+			telemetry,
+			identity
 		});
 		return Callables.of({
 			admitAutomation: callables.admitAutomation,

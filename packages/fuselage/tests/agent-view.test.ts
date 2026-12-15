@@ -797,7 +797,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		);
 		expect(scopeWords('run:recalculate_totals')).toBe('Run recalculate totals');
 		expect(scopeWords('http:send')).toBe('Send HTTP requests');
-		expect(scopeWords('settings:assign_team')).toBe("Change a member's team");
+		expect(scopeWords('settings:set_agent')).toBe('Change Assistant settings');
 		expect(scopeWords('mcp:github')).toBe('Github tools');
 		expect(scopeWords(undefined)).toBe('');
 	});

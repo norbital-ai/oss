@@ -189,7 +189,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 		pendingEmailChanges
 	] = yield* h.db.read([
 		// administrators first, then staff, then external members; by name, else address. Anonymous visitors are no members.
-		sql(`SELECT u.id, u.email, u.phone, u.telegram, u.slack, u.discord, u.name, u.kind, u.active, u.admin, u.team, u.last_seen::text AS last_seen
+		sql(`SELECT u.id, u.revision::int AS revision, u.email, u.phone, u.telegram, u.slack, u.discord, u.name, u.kind, u.active, u.admin, u.team, u.last_seen::text AS last_seen
 			FROM sys_user u WHERE u.kind <> 'anonymous' ORDER BY u.admin DESC, u.kind = 'external', lower(coalesce(nullif(u.name, ''), u.email, u.phone, '')), u.id`),
 		sql(
 			`SELECT id, email, phone, team, external, CASE WHEN accepted_at IS NOT NULL THEN 'accepted' WHEN revoked_at IS NOT NULL THEN 'revoked'
@@ -383,45 +383,8 @@ export const WorkspaceSettingsOp = Schema.Union([
 		})
 	}),
 	Schema.Struct({
-		op: Schema.Literals([
-			'revokeInvitation',
-			'resendInvitation',
-			'deactivate',
-			'reactivate',
-			'rotateKey',
-			'revokeKey'
-		]),
+		op: Schema.Literals(['revokeInvitation', 'resendInvitation', 'rotateKey', 'revokeKey']),
 		input: Schema.Struct(id)
-	}),
-	Schema.Struct({
-		op: Schema.Literal('setAdmin'),
-		input: Schema.Struct({ ...id, admin: Schema.Boolean })
-	}),
-	Schema.Struct({
-		op: Schema.Literal('setKind'),
-		input: Schema.Struct({ ...id, kind: Schema.Literals(['staff', 'external']) })
-	}),
-	Schema.Struct({
-		op: Schema.Literal('requestEmailChange'),
-		input: Schema.Struct({ ...id, email: Schema.NonEmptyString })
-	}),
-	Schema.Struct({
-		op: Schema.Literal('cancelEmailChange'),
-		input: Schema.Struct(id)
-	}),
-	Schema.Struct({
-		op: Schema.Literal('assign_team'),
-		input: Schema.Struct({ ...id, team: Schema.NullOr(Schema.NonEmptyString) })
-	}),
-	Schema.Struct({
-		op: Schema.Literal('setHandles'),
-		input: Schema.Struct({
-			...id,
-			phone: Schema.optionalKey(Schema.NullOr(Schema.String)),
-			telegram: Schema.optionalKey(Schema.NullOr(Schema.String)),
-			slack: Schema.optionalKey(Schema.NullOr(Schema.String)),
-			discord: Schema.optionalKey(Schema.NullOr(Schema.String))
-		})
 	}),
 	Schema.Struct({
 		op: Schema.Literal('issueKey'),
@@ -494,22 +457,6 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 			return yield* members.revokeInvitation(h, auth, op.input.id);
 		case 'resendInvitation':
 			return yield* members.resendInvitation(h, auth, op.input.id);
-		case 'setAdmin':
-			return yield* members.setAdmin(h, auth, op.input.id, op.input.admin);
-		case 'setKind':
-			return yield* members.setKind(h, auth, op.input.id, op.input.kind);
-		case 'requestEmailChange':
-			return yield* members.requestEmailChange(h, auth, op.input.id, op.input.email);
-		case 'cancelEmailChange':
-			return yield* members.cancelEmailChange(h, auth, op.input.id);
-		case 'deactivate':
-			return yield* members.deactivate(h, auth, op.input.id);
-		case 'reactivate':
-			return yield* members.reactivate(h, auth, op.input.id);
-		case 'assign_team':
-			return yield* members.assign_team(h, auth, op.input.id, op.input.team);
-		case 'setHandles':
-			return yield* members.setHandles(h, auth, op.input.id, op.input);
 		case 'issueKey':
 			return yield* members.issueKey(h, auth, op.input.name, op.input.team);
 		case 'rotateKey':

@@ -169,6 +169,7 @@ const settings = {
 	members: [
 		{
 			id: 'u1',
+			revision: 1,
 			email: 'a@example.test',
 			phone: null,
 			telegram: null,

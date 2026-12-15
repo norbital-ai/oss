@@ -472,13 +472,6 @@ const SETTINGS_WORDS: { readonly [op: string]: string } = {
 	inviteMany: 'Invite members',
 	revokeInvitation: 'Revoke an invitation',
 	resendInvitation: 'Resend an invitation',
-	deactivate: 'Deactivate a member',
-	reactivate: 'Reactivate a member',
-	setAdmin: "Change a member's administrator access",
-	setKind: "Change a member's kind",
-	requestEmailChange: 'Request a member email change',
-	cancelEmailChange: 'Cancel a pending member email change',
-	assign_team: "Change a member's team",
 	setSignup: 'Open or close sign-up',
 	set_agent: 'Change Assistant settings',
 	set_retention: 'Change data retention'

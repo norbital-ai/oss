@@ -139,6 +139,7 @@ export const PendingEmail = Schema.Struct({
 });
 export const Member = Schema.Struct({
 	id: Schema.String,
+	revision: Schema.Int,
 	email: NullableString,
 	pending_email: Schema.optionalKey(Schema.NullOr(PendingEmail)),
 	phone: NullableString,

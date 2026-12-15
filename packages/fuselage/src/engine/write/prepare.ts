@@ -6,6 +6,7 @@ import { LIMITS, type Invocation, type Outcome, type RowData } from '../contract
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import { envoyChannelTransform, instanceTransform } from '../integrations/instances.ts';
+import { prepareSysUserUpdates, type SysUserUpdateHooks } from '../identity/members.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { changeInputs, judgeSubmitted } from './admit.ts';
 import { Flattener, type Item } from './flatten.ts';
@@ -77,7 +78,6 @@ const ENGINE_TRANSFORMS: {
 		pre: ReadonlyMap<string, RowData>
 	) => Effect.Effect<readonly Item[] | Outcome, EngineError>;
 } = {
-	sys_user: displayNameTransform('sys_user'),
 	sys_workspace: displayNameTransform('sys_workspace'),
 	sys_integration: (_db, m, items, pre) =>
 		Effect.succeed(instanceTransform(m, items, (id) => pre.get(k('sys_integration', id)))),
@@ -381,6 +381,13 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 				}
 			}
 		}
+		let sysUser: SysUserUpdateHooks | undefined;
+		if (items.some((item) => item.change.model === 'sys_user')) {
+			const prepared = prepareSysUserUpdates(items, (target, id) => pre.get(k(target, id)), b.now);
+			if ('kind' in prepared) return { guest: runs, outcome: prepared };
+			items = [...prepared.items];
+			sysUser = prepared.hooks;
+		}
 		for (const [model, transform] of Object.entries(ENGINE_TRANSFORMS)) {
 			if (!items.some((item) => item.change.model === model)) continue;
 			const t = yield* transform(e.db, m, items, pre);
@@ -389,6 +396,7 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 		}
 		const owned = syncOwnership(m, r, items);
 		if (owned !== null) return { guest: runs, outcome: owned };
+		staged.rows = stagedRows(items, pre);
 		return {
 			guest: runs,
 			items,
@@ -397,8 +405,10 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 			upsertOutput,
 			readTables,
 			guestTables,
-			fingerprints
+			fingerprints,
+			...(sysUser === undefined ? {} : { sysUser })
 		};
 	});
-	return { rows: stagedRows(items, pre), plan };
+	const staged: Staging<PreparedPlan | StoppedPlan> = { rows: stagedRows(items, pre), plan };
+	return staged;
 });

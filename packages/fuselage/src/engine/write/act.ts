@@ -48,7 +48,8 @@ import {
 	type Taker,
 	type WriteEngine
 } from './shared.ts';
-import { minter, type Fingerprint } from './sql.ts';
+import { EMAIL_CHANGE_PREFIX } from '../identity/members.ts';
+import { type Chain, GATED, minter, type Fingerprint } from './sql.ts';
 import { indexChanges, materializeChanges } from './validate.ts';
 
 export type { ActRequest } from '../services.ts';
@@ -104,7 +105,15 @@ export const stage = Effect.fn('Fuselage.stage')(function* (
 	});
 	const staged = yield* r.verb === 'erase' ? erase(e, r, take) : pipeline(e, r);
 	if ('kind' in staged) return yield* settled(staged);
-	return { rows: staged.rows, plan: (siblings) => Effect.flatMap(staged.plan(siblings), settled) };
+	return {
+		get rows() {
+			return staged.rows;
+		},
+		set rows(value) {
+			staged.rows = value;
+		},
+		plan: (siblings) => Effect.flatMap(staged.plan(siblings), settled)
+	};
 });
 
 /** Plans one act alone into its mode's sink, or answers the outcome that stops it. */
@@ -560,7 +569,12 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	);
 	if ('outcome' in staged) return staged.outcome;
 	return {
-		rows: staged.rows,
+		get rows() {
+			return staged.rows;
+		},
+		set rows(value) {
+			staged.rows = value;
+		},
 		plan: Effect.fn('Fuselage.planStaged')(function* (
 			siblings: readonly ActRows[]
 		): Effect.fn.Return<Outcome, EngineError> {
@@ -636,7 +650,7 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 		const { unchanged, report } = draft,
 			{ mode } = routed;
 		const writes = mode?.kind === 'approval' && r.verb === 'delete' ? [] : draft.writes;
-		const { importRows, upsertOutput, readTables, guestTables, fingerprints } = prepared,
+		const { importRows, upsertOutput, readTables, guestTables, fingerprints, sysUser } = prepared,
 			{ sync } = r.mode;
 		const resolvedImportIndices = new Set(importRows.map((row) => row.index));
 		const stop = (outcome: Outcome): StoppedPlan => ({ guest, outcome });
@@ -653,6 +667,79 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 		// concurrent reader's SHARE ROW EXCLUSIVE). Because plain writers do not unconditionally take
 		// per-record advisory locks, fingerprinted tables keep SHARE ROW EXCLUSIVE for full phantom safety.
 		const tables = [...new Set([...readTables, ...seenTables])].sort();
+		const emailChangedIds = new Set((sysUser?.emailChanges ?? []).map((ch) => ch.userId));
+		const effectiveUnchanged =
+			emailChangedIds.size === 0
+				? unchanged
+				: unchanged.filter((u) => !(u.model === 'sys_user' && emailChangedIds.has(u.id)));
+		const sysUserPieces =
+			sysUser === undefined ||
+			(!sysUser.needsAdminGuard &&
+				sysUser.deactivatedIds.length === 0 &&
+				sysUser.emailChanges.length === 0)
+				? undefined
+				: (c: Chain) => {
+						if (sysUser.needsAdminGuard)
+							c.assert(
+								`NOT ${GATED} OR EXISTS (SELECT 1 FROM sys_user u LEFT JOIN allp a ON a.c = 'sys_user' AND a.id = u.id WHERE coalesce((a.n->>'admin')::boolean, u.admin) AND coalesce((a.n->>'active')::boolean, u.active))`,
+								'last_admin',
+								'The workspace must keep an active administrator.'
+							);
+						for (const [i, id] of sysUser.deactivatedIds.entries()) {
+							c.cte(
+								`sys_user_push_${i}`,
+								`DELETE FROM fus_push_subscriptions WHERE ${GATED} AND "user" = ${c.p(id)}`
+							);
+							c.cte(
+								`sys_user_notify_${i}`,
+								`DELETE FROM fus_conversation_notify WHERE ${GATED} AND member = ${c.p(id)}`
+							);
+						}
+						for (const [i, ch] of sysUser.emailChanges.entries()) {
+							const key = `${EMAIL_CHANGE_PREFIX}${ch.userId}`;
+							if (ch.kind === 'cancel') {
+								c.cte(
+									`sys_user_email_${i}`,
+									`DELETE FROM sys_config WHERE ${GATED} AND key = ${c.p(key)} RETURNING key`
+								);
+							} else {
+								c.assert(
+									`NOT ${GATED} OR NOT EXISTS (SELECT 1 FROM sys_user WHERE lower(email) = ${c.p(ch.email.toLowerCase())} AND id <> ${c.p(ch.userId)})`,
+									'email_taken',
+									'Another member already uses this email address.'
+								);
+								c.cte(
+									`sys_user_email_${i}`,
+									`INSERT INTO sys_config (key, value) SELECT ${c.p(key)}, ${c.p(ch.payload)} WHERE ${GATED} ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value RETURNING key`
+								);
+							}
+						}
+					};
+		const pieces =
+			sync !== undefined && sysUserPieces !== undefined
+				? (c: Chain, rows: string) => {
+						sync.pieces(c, rows);
+						sysUserPieces(c);
+					}
+				: sync !== undefined
+					? sync.pieces
+					: sysUserPieces;
+		const advisory = sysUser?.needsAdminGuard ? (['sys_user.admins'] as const) : undefined;
+		const emailDeliveries = (sysUser?.emailChanges ?? []).flatMap((ch) =>
+			ch.kind === 'request'
+				? [{ userId: ch.userId, email: ch.email, tokenSecret: ch.tokenSecret }]
+				: []
+		);
+		const lock =
+			tables.length > 0
+				? {
+						tables,
+						mode: 'SHARE ROW EXCLUSIVE' as const,
+						...(advisory === undefined ? {} : { advisory })
+					}
+				: advisory !== undefined
+					? { advisory }
+					: undefined;
 		return {
 			guest,
 			commit: {
@@ -677,7 +764,9 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 									].sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity))
 								}
 							: null),
-				...(plain.length === 0 && unchanged.length > 0 ? { unchanged } : {}),
+				...(plain.length === 0 && effectiveUnchanged.length > 0
+					? { unchanged: effectiveUnchanged }
+					: {}),
 				...(mode === undefined ? {} : { mode }),
 				...((r.on_conflict === 'keep' || imp?.on_conflict === 'keep') &&
 				plain.some((w) => w.op === 'create')
@@ -687,13 +776,20 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 				...(fingerprints.length > 0 || seen.length > 0
 					? { fingerprints: [...fingerprints, ...seen] }
 					: {}),
-				...(sync === undefined ? {} : { pieces: sync.pieces })
+				...(pieces === undefined ? {} : { pieces })
 			},
-			...(tables.length > 0
-				? { lock: { tables, mode: 'SHARE ROW EXCLUSIVE' as const } }
-				: {}),
-			...(guestTables.size === 0 ? {} : { reads: [...guestTables] })
+			...(lock === undefined ? {} : { lock }),
+			...(guestTables.size === 0 ? {} : { reads: [...guestTables] }),
+			...(emailDeliveries.length === 0 ? {} : { emailChanges: emailDeliveries })
 		};
 	});
-	return { rows: staged.rows, plan: finish };
+	return {
+		get rows() {
+			return staged.rows;
+		},
+		set rows(value) {
+			staged.rows = value;
+		},
+		plan: finish
+	};
 });

@@ -319,16 +319,12 @@ export const RunInput = Schema.Struct({
 
 /**
  * The Settings page's operations (`SettingsOp`) an administrator's Norbius may make, each on a card: never a secret, an
- * API key, a member's handles or a spending limit.
+ * API key, or a spending limit. Member updates use `act` `sys_user.update`.
  */
 export const ADMIN_SETTINGS = [
 	'inviteMany',
 	'revokeInvitation',
 	'resendInvitation',
-	'deactivate',
-	'reactivate',
-	'setAdmin',
-	'assign_team',
 	'setSignup',
 	'set_agent',
 	'set_retention'

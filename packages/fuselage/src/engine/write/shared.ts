@@ -137,7 +137,7 @@ export type ActRows = { readonly items: readonly Item[]; readonly pre: ReadonlyM
  * staged rows) beside its own.
  */
 export type Staging<A> = {
-	readonly rows: ActRows;
+	rows: ActRows;
 	readonly plan: (siblings: readonly ActRows[]) => Effect.Effect<A, EngineError>;
 };
 /** An item with its own change: planning replaces a change, never edits one in place. */
@@ -194,6 +194,8 @@ export type PreparedPlan = {
 	/** The tables the callbacks' own reads (`ctx.query`) touched, whole: a moved field of one is read. */
 	guestTables: Set<string>;
 	fingerprints: Fingerprint[];
+	/** Engine-enforced `sys_user.update` hooks (last-admin guard, deactivation cleanup, verified email changes). */
+	sysUser?: import('../identity/members.ts').SysUserUpdateHooks;
 };
 export type DraftPlan = {
 	writes: DraftWrite[];

@@ -550,8 +550,8 @@ layer(workspace)('shell routes', (it) => {
 					expect((yield* call(rep, 'GET', '/__fuselage/shell/settings')).status).toBe(403);
 					expect(
 						(yield* call(rep, 'POST', '/__fuselage/shell/settings', {
-							op: 'setAdmin',
-							input: { id: repId, admin: true }
+							op: 'setSignup',
+							input: { open: false }
 						})).status
 					).toBe(403);
 				})

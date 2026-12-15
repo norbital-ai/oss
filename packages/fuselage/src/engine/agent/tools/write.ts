@@ -269,7 +269,7 @@ export const settingsOp = Effect.fn('AgentTool.settingsOp')(function* (
 
 // Rebuild the target from the validated operation. The card stores only the revision, never SQL.
 export function settingsTarget(change: WorkspaceSettingsOp) {
-	const row = (table: 'sys_invitation' | 'sys_user', id: string) =>
+	const row = (table: 'sys_invitation', id: string) =>
 		({ id, table, version: `SELECT revision::text FROM ${table} WHERE id = $1` });
 	const config = (id: string) =>
 		({ id, table: 'sys_config', version: 'SELECT xmin::text FROM sys_config WHERE key = $1' });
@@ -277,11 +277,6 @@ export function settingsTarget(change: WorkspaceSettingsOp) {
 		case 'set_agent': return config(AGENT_KEY);
 		case 'set_retention': return config(RETENTION_KEY);
 		case 'setSignup': return config(SIGNUP_KEY);
-		case 'deactivate':
-		case 'reactivate':
-		case 'setAdmin':
-		case 'assign_team':
-			return row('sys_user', change.input.id);
 		case 'revokeInvitation':
 		case 'resendInvitation':
 			return row('sys_invitation', change.input.id);

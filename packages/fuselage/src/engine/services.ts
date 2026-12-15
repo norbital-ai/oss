@@ -129,7 +129,12 @@ export class Reads extends Context.Service<Reads, ReadsShape>()('fuselage/Reads'
 export type PlannedCommit = {
 	readonly commit: Omit<Commit, 'key' | 'digest' | 'issuedAt' | 'rate'>;
 	readonly lock?:
-		{ readonly tables: readonly string[]; readonly mode: 'SHARE ROW EXCLUSIVE' } | undefined;
+		| {
+				readonly tables?: readonly string[];
+				readonly mode?: 'SHARE ROW EXCLUSIVE';
+				readonly advisory?: readonly string[];
+		  }
+		| undefined;
 	/** Records the caller observed at an older revision, and the fields updates have moved since (`moved`). */
 	readonly moved?: readonly {
 		readonly model: string;
@@ -138,6 +143,12 @@ export type PlannedCommit = {
 	}[];
 	/** The tables the act's callbacks read (`ctx.query`): a moved record of one is read, whichever fields. */
 	readonly reads?: readonly string[];
+	/** Verified email changes persisted by `sys_user.update` to mail once the commit succeeds. */
+	readonly emailChanges?: readonly {
+		readonly userId: string;
+		readonly email: string;
+		readonly tokenSecret: string;
+	}[];
 };
 /**
  * A remote sync's read page: one act on the sync's own model, judged by no grant. The input is `verb: 'upsert'`,

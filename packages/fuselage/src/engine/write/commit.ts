@@ -626,15 +626,25 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 				: hit === null
 					? 'NULL::uuid'
 					: `(SELECT id FROM ${hit} LIMIT 1)`;
-	// history for every row piece of a model keyed by uuid (other keys keep none)
-	const historied = pieces.filter((piece) => cat.models.get(piece.table)?.fields.get('id')?.pg === 'uuid');
+	// history for every row piece of a model keyed by uuid, plus `sys_user` (text column storing member uuids)
+	const historied = pieces.filter(
+		(piece) =>
+			cat.models.get(piece.table)?.fields.get('id')?.pg === 'uuid' || piece.table === 'sys_user'
+	);
 	if (historied.length > 0) {
 		c.cte(
 			'history_source',
 			`SELECT x.*, ${now} AS at, ${c.shared('actor', actor_ref(x.actor))}::text AS actor FROM (${union(historied)}) x
 	${erasures.some((spec) => spec.mode === 'remove') ? "WHERE NOT x.erased OR x.op <> 'delete' OR x.cause = 'erased'" : ''}`
 		);
-		history_piece(c, 'history_source', { restored: x.restored ?? [], request: request(), operation: operation(), uuid: true });
+		history_piece(c, 'history_source', {
+			restored: x.restored ?? [],
+			request: request(),
+			operation: operation(),
+			...(historied.every((piece) => cat.models.get(piece.table)?.fields.get('id')?.pg === 'uuid')
+				? { uuid: true as const }
+				: {})
+		});
 	}
 	if (mode.kind === 'approval' || mode.kind === 'resubmit') mode.pieces(c, hit);
 	if (erasures.length > 0 && hasWrites) erasePieces(c, erasures, audit === undefined ? null : operation());

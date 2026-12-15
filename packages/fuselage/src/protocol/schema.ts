@@ -566,7 +566,7 @@ export const ScriptTraceEntry = Schema.Struct({
 });
 export type ScriptTraceEntry = typeof ScriptTraceEntry.Type;
 /** The built-in models whose writes set the workspace up: a card for one is never allowed for the session. */
-const SETUP_MODELS = ['sys_team', 'sys_envoy', 'sys_envoy_channel', 'sys_integration', 'sys_workspace'];
+const SETUP_MODELS = ['sys_user', 'sys_team', 'sys_envoy', 'sys_envoy_channel', 'sys_integration', 'sys_workspace'];
 /**
  * Whether a card's "Allow similar" may grant its permission scope (`act:a.create,b.update`, `run:…`, `settings:…`) for
  * the rest of the session: never a raw HTTP send, a host system task write (`task:…`), an automation start, an administrator's settings

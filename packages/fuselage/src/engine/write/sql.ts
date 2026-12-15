@@ -280,6 +280,8 @@ export function decided(e: unknown, constraints: ReadonlyMap<string, RuleMeta>):
 			};
 		// a write whose effects would run past the chain depth (runs/queue.ts `refuseDeep`)
 		if (code === 'depth') return { outcome: { kind: 'refused', code: 'refused', message: detail }, record: true, replay: false };
+		if (code === 'last_admin' || code === 'email_taken')
+			return { outcome: { kind: 'refused', code: 'check', message: detail }, record: true, replay: false };
 		throw FuselageError.make('bug', 'commit', `unexpected statement assert ${code}: ${detail}`, e);
 	}
 	const r = refusalOf(e, constraints);

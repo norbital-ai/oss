@@ -22,6 +22,7 @@
 	import type { Json } from '../../decl/values.ts';
 	import { based } from '../nav.ts';
 	import type { ShellApi } from '../api-types.ts';
+	import type { ShellFuselage } from '../runtime.ts';
 	import type { Act } from '../Acts.svelte';
 	import Acts from '../Acts.svelte';
 	import DetailSheet from '../DetailSheet.svelte';
@@ -30,12 +31,14 @@
 	let {
 		ctx,
 		api,
+		fuselage,
 		t,
 		locale,
 		configuration = null
 	}: {
 		ctx: UiContext;
 		api: Pick<ShellApi, 'settings' | 'settings_op' | 'preview'>;
+		fuselage: ShellFuselage;
 		t: (key: string) => string;
 		locale: string;
 		configuration?: SystemUiIntent | null;
@@ -85,6 +88,7 @@
 	const members = $derived(
 		(s?.members ?? []).map((u) => ({
 			id: u.id,
+			revision: u.revision,
 			name: u.name ?? '',
 			email: u.email ?? '',
 			pending_email: u.pending_email ?? null,
@@ -125,8 +129,9 @@
 	];
 
 	// ── the open row (one sheet at a time) and the invite dialog ──
-	/** The open member's draft while Edit is on; Save applies only what changed. */
+	/** The open member's draft while Edit is on; Save applies only what changed in one `sys_user.update`. */
 	type Draft = {
+		name: string;
 		kind: 'staff' | 'external';
 		team: string | null;
 		admin: boolean;
@@ -143,6 +148,7 @@
 		| { readonly kind: 'invitation'; readonly id: string };
 	type EmailDialogState = null | {
 		readonly memberId: string;
+		readonly memberRevision: number;
 		readonly memberName: string;
 		readonly currentEmail: string;
 		email: string;
@@ -156,56 +162,61 @@
 		{ value: 'staff', label: t('Staff') },
 		{ value: 'external', label: t('External') }
 	]);
+	const updateUser = Effect.fn('People.updateUser')(function* (
+		id: string,
+		revision: number,
+		set: { [key: string]: Json }
+	) {
+		mutationError = null;
+		const res = yield* Effect.result(
+			fuselage.act({ 'sys_user.update': [{ target: { id, revision }, set }] })
+		);
+		yield* read.refetch();
+		if (res._tag === 'Failure') return { ok: false as const, message: res.failure.message };
+		if (res.success.kind !== 'committed')
+			return {
+				ok: false as const,
+				message: t('The member changed while you were editing. Please try again.')
+			};
+		return { ok: true as const };
+	});
 	const saveMember = Effect.fn('People.saveMember')(function* (u: Member, d: Draft) {
 		const nextAdmin = d.kind === 'external' ? false : d.admin;
-		// When moving from external to staff and also granting admin, setKind must run before setAdmin.
-		// When moving from staff to external, setKind clears admin atomically (checking last_admin).
-		const steps: { name: string; input: { [key: string]: Json | undefined } }[] = [
-			...(d.kind !== u.kind_value ? [{ name: 'setKind', input: { id: u.id, kind: d.kind } }] : []),
-			...(d.team !== u.team_id ? [{ name: 'assign_team', input: { id: u.id, team: d.team } }] : []),
+		const set: { [key: string]: Json } = {
+			...(d.name.trim() !== u.name ? { name: d.name.trim() } : {}),
+			...(d.kind !== u.kind_value ? { kind: d.kind } : {}),
+			...(d.team !== u.team_id ? { team: d.team } : {}),
 			...(nextAdmin !== u.admin && !(d.kind === 'external' && u.kind_value === 'staff')
-				? [{ name: 'setAdmin', input: { id: u.id, admin: nextAdmin } }]
-				: []),
-			...(d.active !== u.active
-				? [{ name: d.active ? 'reactivate' : 'deactivate', input: { id: u.id } }]
-				: []),
-			// what a private envoy knows them by; a key left out is unchanged
-			...((d.phone ?? '') !== u.phone ||
-			d.telegram !== u.telegram ||
-			d.slack !== u.slack ||
-			d.discord !== u.discord
-				? [
-						{
-							name: 'setHandles',
-							input: {
-								id: u.id,
-								...((d.phone ?? '') !== u.phone ? { phone: d.phone } : {}),
-								...(d.telegram !== u.telegram ? { telegram: d.telegram } : {}),
-								...(d.slack !== u.slack ? { slack: d.slack } : {}),
-								...(d.discord !== u.discord ? { discord: d.discord } : {})
-							}
-						}
-					]
-				: [])
-		];
-		for (const step of steps) if ((yield* op(step.name, step.input)) === undefined) return;
+				? { admin: nextAdmin }
+				: {}),
+			...(d.active !== u.active ? { active: d.active } : {}),
+			...((d.phone ?? '') !== u.phone ? { phone: d.phone } : {}),
+			...(d.telegram !== u.telegram ? { telegram: d.telegram } : {}),
+			...(d.slack !== u.slack ? { slack: d.slack } : {}),
+			...(d.discord !== u.discord ? { discord: d.discord } : {})
+		};
+		if (Object.keys(set).length > 0) {
+			const res = yield* updateUser(u.id, u.revision, set);
+			if (!res.ok) {
+				mutationError = res.message;
+				return;
+			}
+		}
 		if (open?.kind === 'member' && open.id === u.id) open.mode = { _tag: 'view' };
 	});
 	const submitEmailChange = Effect.fn('People.submitEmailChange')(function* (
 		memberId: string,
+		revision: number,
 		email: string
 	) {
 		const trimmed = email.trim();
 		if (trimmed === '') return;
-		const res = yield* Effect.result(
-			api.settings_op('requestEmailChange', { id: memberId, email: trimmed })
-		);
-		yield* read.refetch();
-		if (res._tag === 'Failure') {
+		const res = yield* updateUser(memberId, revision, { email: trimmed });
+		if (!res.ok) {
 			if (emailDialog !== null && emailDialog.memberId === memberId) {
-				emailDialog.error = res.failure.message;
+				emailDialog.error = res.message;
 			} else {
-				mutationError = res.failure.message;
+				mutationError = res.message;
 			}
 			return;
 		}
@@ -215,10 +226,13 @@
 			text: t('Verification email sent to {email}.').replace('{email}', trimmed)
 		};
 	});
-	const cancelEmail = Effect.fn('People.cancelEmail')(function* (memberId: string) {
-		if ((yield* op('cancelEmailChange', { id: memberId })) !== undefined) {
-			emailNotice = null;
+	const cancelEmail = Effect.fn('People.cancelEmail')(function* (memberId: string, revision: number) {
+		const res = yield* updateUser(memberId, revision, { email: null });
+		if (!res.ok) {
+			mutationError = res.message;
+			return;
 		}
+		emailNotice = null;
 	});
 	let tab = $state('members');
 	let inviteDialog = $state<{ tab: 'one' | 'bulk'; submitting: boolean } | null>(null);
@@ -494,6 +508,7 @@
 								_tag: 'edit',
 								saving: false,
 								draft: {
+									name: u.name,
 									kind: u.kind_value,
 									team: u.team_id,
 									admin: u.admin,
@@ -573,6 +588,7 @@
 								onclick={() => {
 									emailDialog = {
 										memberId: u.id,
+										memberRevision: u.revision,
 										memberName: u.name || u.email,
 										currentEmail: u.email,
 										email: u.pending_email?.email ?? '',
@@ -610,14 +626,14 @@
 								<div class="flex items-center gap-1.5">
 									<Button
 										variant="outline"
-										onclick={() => fork(submitEmailChange(u.id, pendingEmail.email))}
+										onclick={() => fork(submitEmailChange(u.id, u.revision, pendingEmail.email))}
 										data-resend-email-change
 									>
 										{t('Resend')}
 									</Button>
 									<Button
 										variant="ghost"
-										onclick={() => fork(cancelEmail(u.id))}
+										onclick={() => fork(cancelEmail(u.id, u.revision))}
 										data-cancel-email-change
 									>
 										{t('Cancel')}
@@ -629,6 +645,10 @@
 				{:else}
 					{@const editDraft = memberSheet.mode.draft}
 					<div class="flex flex-col gap-3 border-t pt-3 text-sm" data-member-edit>
+						<label class="flex flex-col gap-1">
+							<span class="text-meta">{t('Name')}</span>
+							<Input class="h-8" aria-label={t('Name')} bind:value={editDraft.name} />
+						</label>
 						<label class="flex flex-col gap-1">
 							<span class="text-meta">{t('Kind')}</span>
 							<Combobox
@@ -847,7 +867,7 @@
 					dialog.submitting = true;
 					dialog.error = null;
 					fork(
-						submitEmailChange(dialog.memberId, dialog.email).pipe(
+						submitEmailChange(dialog.memberId, dialog.memberRevision, dialog.email).pipe(
 							Effect.ensuring(
 								Effect.sync(() => {
 									if (emailDialog !== null) emailDialog.submitting = false;

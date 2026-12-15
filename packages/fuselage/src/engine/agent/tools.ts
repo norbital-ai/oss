@@ -346,7 +346,23 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			);
 			const sweep =
 				mutations.length > 1 || mutations.some(([callable, input]) => sweeping(callable, input));
-			const setup = list.some(([callable]) => acts.get(callable)?.confirm === true);
+			const personalUserFields = new Set(['name', 'preferences', 'time_zone']);
+			const adminUserUpdate = (callable: string, input: Json): boolean => {
+				if (callable !== 'sys_user.update') return false;
+				if (!Array.isArray(input)) return true;
+				const selfId = a.actor.kind === 'member' ? a.actor.id : null;
+				return input.some((row) => {
+					if (!isObj(row)) return true;
+					const target = isObj(row['target']) ? row['target'] : null;
+					const set = isObj(row['set']) ? row['set'] : null;
+					if (target?.['id'] !== selfId) return true;
+					if (set === null) return false;
+					return Object.keys(set).some((key) => !personalUserFields.has(key));
+				});
+			};
+			const setup = list.some(
+				([callable, input]) => acts.get(callable)?.confirm === true || adminUserUpdate(callable, input)
+			);
 			if (unattended && sweep) return noCard('delete or write a batch');
 			if (a.actor.kind === 'system' && !adminTask && setup) return noCard("change the workspace's setup");
 			if (
