@@ -523,11 +523,12 @@ describe('code-mode static script & result linter', () => {
 		// "allow similar" never covers an automation start: the person confirms every one
 		expect(expandPermissionScope('run:recalc')).toEqual([]);
 		expect(scopeMatches(new Set(expandPermissionScope('run:recalc')), 'run', { automation: 'recalc' })).toBe(false);
-		// nor a settings change or a write to teams, envoys, their channels, connections or the workspace, alone or in a batch
-		expect(permissionScopeOf('settings', { op: 'assign_team', input: { id: 'u', team: null } })).toBe('settings:assign_team');
+		// nor a settings change or a write to users, teams, envoys, their channels, connections or the workspace, alone or in a batch
+		expect(permissionScopeOf('settings', { op: 'set_agent', input: { system2: 'default' } })).toBe('settings:set_agent');
 		for (const scope of [
-			'settings:assign_team',
+			'settings:set_agent',
 			'http:send',
+			'act:sys_user.update',
 			'act:sys_team.update',
 			'act:sys_envoy.create',
 			'act:sys_envoy_channel.delete',
@@ -540,7 +541,6 @@ describe('code-mode static script & result linter', () => {
 		}
 		expect(scopeMatches(new Set(expandPermissionScope('act:sys_team.update')), 'act', { acts: { 'sys_team.update': [] } })).toBe(false);
 		expect(sessionScoped('act:quotes.create')).toBe(true);
-		expect(sessionScoped('act:sys_user.update')).toBe(true);
 	});
 
 	it('enforces manifest-strict model names, field names, and callable shapes at static lint time', () => {
