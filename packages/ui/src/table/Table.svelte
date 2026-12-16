@@ -127,6 +127,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		row_class?: (row: R) => string | undefined;
 		/** An overlay at the row's right edge, sticky while scrolling; revealed on hover or keyboard focus. */
 		row_trailing?: Snippet<[R]>;
+		/** Optional detail band rendered directly beneath each row (e.g. nested child lines). */
+		row_detail?: Snippet<[R]>;
+		/** Predicate controlling which rows render `row_detail`; defaults to every row when `row_detail` is supplied. */
+		has_row_detail?: (row: R) => boolean;
 		/** Per-row actions, in a menu at the row's end when there is more than one. */
 		actions?: readonly RowAction<R>[];
 		/** The URL parameter prefix; defaults to the source's name. */
@@ -286,6 +290,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		embedded: rawEmbedded,
 		row_class,
 		row_trailing,
+		row_detail,
+		has_row_detail,
 		actions = [],
 		key,
 		landmark,
@@ -2451,6 +2457,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				readonly kind: 'row';
 				readonly row: ReadRow;
 				readonly index: number;
+		  }
+		| {
+				readonly kind: 'detail';
+				readonly row: ReadRow;
+				readonly index: number;
 		  };
 	function groupDescriptor(row: ReadRow, groupField: string): { readonly key: string; readonly label: string } {
 		const displayed = presentRow(row);
@@ -2497,8 +2508,20 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	}
 	const displayItems = $derived.by((): readonly DisplayItem[] => {
 		const groupField = activeGroupBy;
+		const includeDetail = (row: ReadRow) =>
+			row_detail !== undefined && (has_row_detail === undefined || has_row_detail(row));
 		if (groupField === null) {
-			return shownRows.map((row, index): DisplayItem => ({ kind: 'row', row, index }));
+			if (row_detail === undefined) {
+				return shownRows.map((row, index): DisplayItem => ({ kind: 'row', row, index }));
+			}
+			const flat: DisplayItem[] = [];
+			for (let index = 0; index < shownRows.length; index++) {
+				const row = shownRows[index];
+				if (row === undefined) continue;
+				flat.push({ kind: 'row', row, index });
+				if (includeDetail(row)) flat.push({ kind: 'detail', row, index });
+			}
+			return flat;
 		}
 		const buckets = new Map<
 			string,
@@ -2521,6 +2544,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			if (!collapsedGroups.has(bucket.key)) {
 				for (const entry of bucket.rows) {
 					flat.push({ kind: 'row', row: entry.row, index: entry.index });
+					if (includeDetail(entry.row)) {
+						flat.push({ kind: 'detail', row: entry.row, index: entry.index });
+					}
 				}
 			}
 		}
@@ -2533,7 +2559,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (item === undefined) return `${prefix}${i}`;
 		if (item.kind === 'group') return `${prefix}group:${item.key}`;
 		const id = item.row['id'];
-		return `${prefix}${typeof id === 'string' ? id : String(item.index)}`;
+		const rowId = typeof id === 'string' ? id : String(item.index);
+		if (item.kind === 'detail') return `${prefix}detail:${rowId}`;
+		return `${prefix}${rowId}`;
 	};
 	const win = virtual_list({
 		count: () => displayItems.length,
@@ -3550,7 +3578,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											style:height="{win.before}px"
 										></td>
 									</tr>{/if}
-								{#each win.slice(displayItems) as item, j (item.kind === 'group' ? `group:${item.key}` : (item.row['id'] ?? item.index))}
+								{#each win.slice(displayItems) as item, j (item.kind === 'group' ? `group:${item.key}` : item.kind === 'detail' ? `detail:${item.row['id'] ?? item.index}` : (item.row['id'] ?? item.index))}
 									{@const displayIndex = win.start + j}
 									{#if item.kind === 'group'}
 										{@const collapsed = collapsedGroups.has(item.key)}
@@ -3582,6 +3610,18 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														data-group-count>{item.count}</span
 													>
 												</button>
+											</td>
+										</tr>
+									{:else if item.kind === 'detail' && row_detail}
+										<tr
+											class="bg-muted/15"
+											data-row-detail={item.row['id'] ?? item.index}
+											{@attach win.measure(winKey(displayIndex))}
+										>
+											<td colspan={span} class="h-auto! p-0! align-top whitespace-normal!">
+												<div class="w-0 min-w-full">
+													{@render row_detail(item.row)}
+												</div>
 											</td>
 										</tr>
 									{:else}
@@ -4384,7 +4424,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								style="height:{win.before}px"
 								{@attach win.anchor}
 							></li>{/if}
-						{#each win.slice(displayItems) as item, j (item.kind === 'group' ? `group:${item.key}` : (item.row['id'] ?? item.index))}
+						{#each win.slice(displayItems) as item, j (item.kind === 'group' ? `group:${item.key}` : item.kind === 'detail' ? `detail:${item.row['id'] ?? item.index}` : (item.row['id'] ?? item.index))}
 							{@const displayIndex = win.start + j}
 							{#if item.kind === 'group'}
 								{@const collapsed = collapsedGroups.has(item.key)}
@@ -4413,6 +4453,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											data-group-count>{item.count}</span
 										>
 									</button>
+								</li>
+							{:else if item.kind === 'detail' && row_detail}
+								<li
+									class="bg-muted/15 min-w-0 px-3 py-2"
+									data-row-detail={item.row['id'] ?? item.index}
+									{@attach win.measure(winKey(displayIndex))}
+								>
+									{@render row_detail(item.row)}
 								</li>
 							{:else}
 							{@const row = item.row}
