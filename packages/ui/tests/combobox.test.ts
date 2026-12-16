@@ -201,9 +201,8 @@ it('truncates long option labels to uniform single-line height with full text on
 	const listbox = document.querySelector('[role=listbox]');
 	expect(listbox?.classList.contains('overflow-x-hidden')).toBe(true);
 	const row = option('annual');
-	const button = row.querySelector('button');
-	expect(button?.classList.contains('h-8')).toBe(true);
-	expect(button?.getAttribute('title')).toBe(
+	expect(row.classList.contains('h-8')).toBe(true);
+	expect(row.getAttribute('title')).toBe(
 		'Annual leave with a long descriptive name · 14 days available'
 	);
 	expect(row.querySelector('.truncate')?.textContent).toBe(
@@ -212,9 +211,9 @@ it('truncates long option labels to uniform single-line height with full text on
 	expect(
 		[...row.querySelectorAll('.shrink-0')].some((node) => node.textContent === '14 days available')
 	).toBe(true);
-	const coded = option('coded').querySelector('button');
-	expect(coded?.classList.contains('h-8')).toBe(true);
-	expect(coded?.getAttribute('title')).toBe('01.513 | M17 resin pellets');
+	const coded = option('coded');
+	expect(coded.classList.contains('h-8')).toBe(true);
+	expect(coded.getAttribute('title')).toBe('01.513 | M17 resin pellets');
 	await unmount(view);
 });
 
