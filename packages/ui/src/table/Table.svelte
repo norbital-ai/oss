@@ -128,10 +128,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		row_class?: (row: R) => string | undefined;
 		/** An overlay at the row's right edge, sticky while scrolling; revealed on hover or keyboard focus. */
 		row_trailing?: Snippet<[R]>;
-		/** Detail band rendered beneath each row. */
+		/** Detail band per row. */
 		row_detail?: Snippet<[R]>;
-		/** Predicate selecting which rows render `row_detail`. */
+		/** Rows with `row_detail`. */
 		has_row_detail?: (row: R) => boolean;
+		/** Collapsible detail toggles. */
+		collapsible_detail?: boolean;
 		/** Extra relation layers read inline with each model page. */
 		include?: { readonly [path: string]: Layer };
 		/** Called when the settled page rows change. */
@@ -156,10 +158,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		/** Local arrays with `on_change`: each row gets a Remove action. */
 		remove?: S extends readonly Values[] ? boolean : never;
 		/**
-		 * Opt-in spreadsheet-style inline cell editing, fill-handle drag, and Excel TSV paste.
-		 * Default `false` keeps `<Table>` browse-first (1-click row opens the record; checkboxes handle row bulk actions;
-		 * pointer-drag and Shift-extended 2D cell-matrix selection + TSV copy remain available on every table).
-		 * Pass `true` (explicit Save/⌘S) or `{ save: 'auto', auto_save_ms?: number }` for high-frequency tabular entry.
+		 * Opt-in inline cell editing, fill drag and TSV paste.
+		 * Default `false` keeps browse-first 1-click open; pass `true` (Save/⌘S) or `{ save: 'auto', auto_save_ms?: number }`.
 		 */
 		inline_edit?:
 			| boolean
@@ -252,6 +252,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import RowMenu from './RowMenu.svelte';
 	import SelectionBar from './SelectionBar.svelte';
 	import TablePager from './TablePager.svelte';
+	import {
+		create_nested_table_coordinator,
+		provide_nested_table_coordinator
+	} from './nested-context.svelte.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import { localExposure, matches, sortRows } from '../filter/local.js';
 	import { orderOf, sortable } from '../filter/order.js';
@@ -297,6 +301,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		row_trailing,
 		row_detail,
 		has_row_detail,
+		collapsible_detail = false,
 		include,
 		on_rows,
 		actions = [],
@@ -677,7 +682,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			const deltaX = before - th.getBoundingClientRect().left;
 			if (Math.abs(deltaX) < 0.5) continue;
 			const cells = tableEl.querySelectorAll<HTMLElement>(
-				`tbody td[data-column-cell="${CSS.escape(field)}"]`
+				`:scope > tbody > tr > td[data-column-cell="${CSS.escape(field)}"]`
 			);
 			const targets: HTMLElement[] = [th, ...cells];
 			const anims: Animation[] = [];
@@ -734,7 +739,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		overlay.append(head);
 
 		const cells = tableEl.querySelectorAll<HTMLElement>(
-			`tbody td[data-column-cell="${CSS.escape(state.key)}"]`
+			`:scope > tbody > tr > td[data-column-cell="${CSS.escape(state.key)}"]`
 		);
 		let added = 0;
 		for (const cellEl of cells) {
@@ -2151,6 +2156,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	}
 	function handleTableCopy(event: ClipboardEvent) {
 		if (inlineEdit.editing !== null || popoverEdit !== null || isEditableTarget(event.target)) return;
+		if (event.target instanceof Element && event.target.closest('[data-row-detail]') !== null) return;
 		if (typeof getSelection === 'function' && (getSelection()?.toString() ?? '') !== '') return;
 		const res =
 			activeCell !== null
@@ -2254,6 +2260,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	}
 	function pasteIntoCells(event: ClipboardEvent) {
 		if (inlineEdit.editing !== null || popoverEdit !== null || isEditableTarget(event.target)) return;
+		if (event.target instanceof Element && event.target.closest('[data-row-detail]') !== null) return;
 		if (activeCell === null || kind !== 'model') return;
 		const osRaw = event.clipboardData?.getData('text/plain') ?? '';
 		const raw =
@@ -2542,10 +2549,66 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					: show(rawVal, client?.locale);
 		return { key, label: labelText || key };
 	}
+	const nestedCoordinator = create_nested_table_coordinator();
+	provide_nested_table_coordinator(nestedCoordinator);
+	onDestroy(() => nestedCoordinator.destroy());
+
+	const collapsedDetails = new SvelteSet<string>();
+	const detailKeyOf = (row: ReadRow, index: number): string =>
+		typeof row['id'] === 'string' ? row['id'] : String(index);
+	const rowHasDetail = (row: ReadRow): boolean =>
+		row_detail !== undefined && (has_row_detail === undefined || has_row_detail(row));
+	const isDetailOpen = (row: ReadRow, index: number): boolean =>
+		rowHasDetail(row) && (!collapsible_detail || !collapsedDetails.has(detailKeyOf(row, index)));
+	function toggleDetail(key: string) {
+		if (collapsedDetails.has(key)) collapsedDetails.delete(key);
+		else collapsedDetails.add(key);
+	}
+	const anyDetailEligible = $derived(
+		row_detail !== undefined && shownRows.some((row) => rowHasDetail(row))
+	);
+	const anyDetailExpanded = $derived(
+		row_detail !== undefined && shownRows.some((row, index) => isDetailOpen(row, index))
+	);
+	function toggleAllDetails() {
+		if (anyDetailExpanded) {
+			for (let index = 0; index < shownRows.length; index++) {
+				const row = shownRows[index];
+				if (row !== undefined && rowHasDetail(row)) {
+					collapsedDetails.add(detailKeyOf(row, index));
+				}
+			}
+		} else {
+			collapsedDetails.clear();
+		}
+	}
+	const shownRowSignature = $derived(
+		shownRows.map((row, index) => detailKeyOf(row, index)).join('\0')
+	);
+	onChange_(
+		() => shownRowSignature,
+		() => {
+			nestedCoordinator.reset_widths();
+		},
+		{ lazy: true }
+	);
+	const syncDetailViewportWidth = (el: HTMLElement) => {
+		const sync = () => {
+			const w = el.clientWidth;
+			if (w > 0) el.style.setProperty('--table-detail-width', `${w}px`);
+			else el.style.removeProperty('--table-detail-width');
+		};
+		sync();
+		const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+		ro?.observe(el);
+		return () => {
+			ro?.disconnect();
+			el.style.removeProperty('--table-detail-width');
+		};
+	};
+
 	const displayItems = $derived.by((): readonly DisplayItem[] => {
 		const groupField = activeGroupBy;
-		const includeDetail = (row: ReadRow) =>
-			row_detail !== undefined && (has_row_detail === undefined || has_row_detail(row));
 		if (groupField === null) {
 			if (row_detail === undefined) {
 				return shownRows.map((row, index): DisplayItem => ({ kind: 'row', row, index }));
@@ -2555,7 +2618,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				const row = shownRows[index];
 				if (row === undefined) continue;
 				flat.push({ kind: 'row', row, index });
-				if (includeDetail(row)) flat.push({ kind: 'detail', row, index });
+				if (isDetailOpen(row, index)) flat.push({ kind: 'detail', row, index });
 			}
 			return flat;
 		}
@@ -2580,7 +2643,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			if (!collapsedGroups.has(bucket.key)) {
 				for (const entry of bucket.rows) {
 					flat.push({ kind: 'row', row: entry.row, index: entry.index });
-					if (includeDetail(entry.row)) {
+					if (isDetailOpen(entry.row, entry.index)) {
 						flat.push({ kind: 'detail', row: entry.row, index: entry.index });
 					}
 				}
@@ -3290,6 +3353,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					<div
 						bind:this={scrollPortEl}
 						{@attach cols.scroll_port}
+						{@attach row_detail !== undefined ? syncDetailViewportWidth : undefined}
 						class={embedded
 							? 'min-w-0 overflow-x-auto [overflow-anchor:none]'
 							: 'min-h-0 flex-1 overflow-auto rounded-t-md [overflow-anchor:none]'}
@@ -3300,6 +3364,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						onkeydown={(e) => {
 							if (e.defaultPrevented || e.isComposing || inlineEdit.editing !== null || popoverEdit !== null) return;
 							if (e.target instanceof Element) {
+								if (e.target.closest('[data-row-detail]') !== null) return;
 								const cell = e.target.closest('td[data-column-cell]');
 								if (cell && cell.closest('table') !== tableEl) return;
 								if (matrix && cell instanceof HTMLTableCellElement && editor.key(e, cell)) return;
@@ -3431,7 +3496,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							data-inline-grid={inlineEditEnabled || undefined}
 							{@attach cols.table_node}
 							class={[
-								'group/table min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&_td]:h-9 [&_td]:border-b [&_td]:border-border/70 [&_tbody>tr:last-child>td]:border-b-0 [&_td]:px-3 [&_td]:py-0 [&_td]:whitespace-nowrap [&_th]:h-8 [&_th]:border-b [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:text-muted-foreground [&_th]:font-medium',
+								'group/table min-w-full border-separate border-spacing-0 text-xs [overflow-wrap:normal] [&>tbody>tr>td]:h-9 [&>tbody>tr>td]:border-b [&>tbody>tr:not([data-row-detail])>td]:border-border/70 [&>tbody>tr[data-row-detail]>td]:border-border [&>tbody>tr:last-child>td]:border-b-0 [&>tbody>tr>td]:px-3 [&>tbody>tr>td]:py-0 [&>tbody>tr>td]:whitespace-nowrap [&>thead>tr>th]:h-8 [&>thead>tr>th]:border-b [&>thead>tr>th]:px-3 [&>thead>tr>th]:text-left [&>thead>tr>th]:text-xs [&>thead>tr>th]:text-muted-foreground [&>thead>tr>th]:font-medium',
 								cols.locked ? 'table-fixed' : 'w-max'
 							]}
 							style={cols.locked ? `width:${cols.total_width}px` : undefined}
@@ -3499,6 +3564,40 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											<span
 												class={['flex min-w-0 items-center gap-1', numeric(f) && 'justify-end']}
 											>
+												{#if ci === 0 && collapsible_detail && row_detail !== undefined}
+													{#if anyDetailEligible}
+														<button
+															type="button"
+															data-row-detail-toggle="all"
+															aria-expanded={anyDetailExpanded}
+															aria-label={msg(
+																text,
+																anyDetailExpanded ? 'table.collapseAllRows' : 'table.expandAllRows'
+															)}
+															title={msg(
+																text,
+																anyDetailExpanded ? 'table.collapseAllRows' : 'table.expandAllRows'
+															)}
+															class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2"
+															onclick={(e) => {
+																e.stopPropagation();
+																toggleAllDetails();
+															}}
+														>
+															<Glyph
+																name="right"
+																class={[
+																	'size-3 transition-transform duration-150 motion-reduce:transition-none',
+																	anyDetailExpanded && 'rotate-90'
+																]
+																	.filter(Boolean)
+																	.join(' ')}
+															/>
+														</button>
+													{:else}
+														<span class="-ml-1 inline-block size-4 shrink-0" aria-hidden="true"></span>
+													{/if}
+												{/if}
 												<span
 													data-column-label
 													class={[
@@ -3650,13 +3749,23 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											</td>
 										</tr>
 									{:else if item.kind === 'detail' && row_detail}
+										{@const parentSelected = recordRow(item.row) && selected.has(item.row.id)}
 										<tr
-											class="bg-muted/15"
+											class={parentSelected
+												? 'bg-[color-mix(in_oklab,var(--color-brand)_5%,color-mix(in_oklab,var(--color-background)_62%,var(--color-card)))]'
+												: 'bg-[color-mix(in_oklab,var(--color-background)_62%,var(--color-card))]'}
 											data-row-detail={item.row['id'] ?? item.index}
+											data-parent-selected={parentSelected || undefined}
 											{@attach win.measure(winKey(displayIndex))}
 										>
 											<td colspan={span} class="h-auto! p-0! align-top whitespace-normal!">
-												<div class="w-0 min-w-full">
+												<div
+													data-row-detail-pin
+													class={[
+														'sticky left-0 w-0 min-w-[min(100%,var(--table-detail-width,100%))] max-w-[var(--table-detail-width,100%)] overflow-x-clip',
+														parentSelected && 'shadow-[inset_2.5px_0_0_0_var(--color-brand)]'
+													]}
+												>
 													{@render row_detail(item.row)}
 												</div>
 											</td>
@@ -3669,6 +3778,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 									{@const held = approvalOf(row)}
 									{@const isSelected = recordRow(row) && selected.has(row.id)}
+									{@const hasOpenDetail = isDetailOpen(row, i)}
 									{@const isRowLocked =
 										hasAnyEditableColumn &&
 										!allRowsLocked &&
@@ -3676,6 +3786,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									<tr
 										class={[
 											'group/row [&>td]:bg-[var(--row-bg)] [&>td]:transition-colors',
+											hasOpenDetail && '[&>td]:border-border/35!',
 											isSelected
 												? '[--row-bg:color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] hover:[--row-bg:color-mix(in_oklab,var(--color-brand)_14%,var(--color-card))]'
 												: isRowLocked
@@ -3740,7 +3851,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 													const rowEls = [
 														...(tableEl?.querySelectorAll<HTMLTableRowElement>(
-															'tbody tr[tabindex="0"]'
+															':scope > tbody > tr[tabindex="0"]'
 														) ?? [])
 													];
 													const pos = rowEls.indexOf(e.currentTarget);
@@ -3898,7 +4009,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												ondrop={(e) => handleFileDrop(e, row, col.field)}
 												onmousedown={(e) => {
 													if (e.button !== 0 || isCellEditing || isPopoverOpen || isEditableTarget(e.target)) return;
-													if (e.target instanceof Element && e.target.closest('button, a, label, [role=spinbutton], [data-cell-popover], [data-row-reorder]')) return;
+													if (e.target instanceof Element && e.target.closest('button, a, label, [role=spinbutton], [data-cell-popover], [data-row-reorder], [data-row-detail-toggle]')) return;
 													if (!selecting && !e.metaKey && !e.ctrlKey) e.preventDefault();
 												}}
 												onclickcapture={(e) => {
@@ -3910,7 +4021,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												onpointerdown={(e) => {
 													if (e.button !== 0 || isCellEditing || isPopoverOpen || selecting || e.metaKey || e.ctrlKey) return;
 													if (!(e.target instanceof Element) || e.target.closest('td[data-column-cell]') !== e.currentTarget ||
-														e.target.closest('[data-cell-popover], [data-row-reorder], [data-row-open]')) return;
+														e.target.closest('[data-cell-popover], [data-row-reorder], [data-row-open], [data-row-detail-toggle]')) return;
 													const widget = isEditableTarget(e.target) || e.target.closest('button, a, label, [role=spinbutton]') !== null;
 													if (widget && !cellClickSelects) return;
 													if (canReorderRows) e.stopPropagation();
@@ -4277,6 +4388,79 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														</div>
 													{:else}
 														<!-- one line: every row keeps its height, a long value truncates, its full text appears only when truncated -->
+														{#if ci === 0 && collapsible_detail && row_detail !== undefined && !isSlot}
+															<div class="flex min-w-0 items-center gap-1">
+																{#if rowHasDetail(row)}
+																	{@const dKey = detailKeyOf(row, i)}
+																	{@const dOpen = isDetailOpen(row, i)}
+																	<button
+																		type="button"
+																		data-row-detail-toggle={dKey}
+																		aria-expanded={dOpen}
+																		aria-label={msg(
+																			text,
+																			dOpen ? 'table.collapseRow' : 'table.expandRow'
+																		)}
+																		class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2"
+																		onclick={(e) => {
+																			e.stopPropagation();
+																			toggleDetail(dKey);
+																		}}
+																	>
+																		<Glyph
+																			name="right"
+																			class={[
+																				'size-3 transition-transform duration-150 motion-reduce:transition-none',
+																				dOpen && 'rotate-90'
+																			]
+																				.filter(Boolean)
+																				.join(' ')}
+																		/>
+																	</button>
+																{:else}
+																	<span
+																		class="-ml-1 inline-block size-4 shrink-0"
+																		aria-hidden="true"
+																	></span>
+																{/if}
+																<div
+																	class={[
+																		'min-w-0 flex-1 truncate [&_[data-enum-list]]:flex-nowrap [&_*:not(textarea)]:whitespace-nowrap [&_[data-readonly]>span:first-child]:truncate [&_[data-copy-value]>span:first-child]:truncate',
+																		!cols.locked && w === undefined && 'max-w-80'
+																	]}
+																	onmouseenter={(e) => {
+																		if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field));
+																	}}
+																>
+																	{#if canReorderRows && recordRow(row) && !isRowReorderDisabled(row.id)}
+																		<button
+																			type="button"
+																			data-row-reorder={row.id}
+																			aria-label={msg(text, 'table.reorderRow')}
+																			title="Drag or Alt+↑/↓ to reorder"
+																			class="text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+																			onclick={(e) => e.stopPropagation()}
+																			onkeydown={(e) => {
+																				if (reorderAttrs !== null) {
+																					reorderAttrs.onkeydown(e);
+																					if (e.defaultPrevented) e.stopPropagation();
+																				}
+																			}}
+																		>
+																			<Glyph name="grip" class="size-3" />
+																		</button>
+																	{/if}
+																	{#if held?.pending_delete === true}<Badge
+																			variant="destructive"
+																			class="mr-1.5 align-middle"
+																			data-pending-delete-badge
+																		>
+																			{msg(text, 'table.pendingDelete')}
+																		</Badge>{/if}
+																	{@render cell(row, col)}
+																</div>
+															</div>
+														{:else}
 														<div
 															class={[
 																// whatever draws the cell (a read-only field wraps by default) keeps that line
@@ -4314,6 +4498,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																</Badge>{/if}
 															{@render cell(row, col)}
 														</div>
+														{/if}
 													{/if}
 													{#if ci === 0 && isRowLocked && !isSlot}
 														<span
@@ -4492,9 +4677,16 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									</button>
 								</li>
 							{:else if item.kind === 'detail' && row_detail}
+								{@const parentSelected = recordRow(item.row) && selected.has(item.row.id)}
 								<li
-									class="bg-muted/15 min-w-0 px-3 py-2"
+									class={[
+										'min-w-0 p-0',
+										parentSelected
+											? 'bg-[color-mix(in_oklab,var(--color-brand)_5%,color-mix(in_oklab,var(--color-background)_62%,var(--color-card)))] shadow-[inset_2.5px_0_0_0_var(--color-brand)]'
+											: 'bg-[color-mix(in_oklab,var(--color-background)_62%,var(--color-card))]'
+									]}
 									data-row-detail={item.row['id'] ?? item.index}
+									data-parent-selected={parentSelected || undefined}
 									{@attach win.measure(winKey(displayIndex))}
 								>
 									{@render row_detail(item.row)}
@@ -4520,6 +4712,31 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								{@attach win.measure(winKey(displayIndex))}
 							>
 								<ApprovalAccent {ctx} {row} />
+								{#if collapsible_detail && rowHasDetail(row)}
+									{@const dKey = detailKeyOf(row, i)}
+									{@const dOpen = isDetailOpen(row, i)}
+									<button
+										type="button"
+										data-row-detail-toggle={dKey}
+										aria-expanded={dOpen}
+										aria-label={msg(text, dOpen ? 'table.collapseRow' : 'table.expandRow')}
+										class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2"
+										onclick={(e) => {
+											e.stopPropagation();
+											toggleDetail(dKey);
+										}}
+									>
+										<Glyph
+											name="right"
+											class={[
+												'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
+												dOpen && 'rotate-90'
+											]
+												.filter(Boolean)
+												.join(' ')}
+										/>
+									</button>
+								{/if}
 								{#if selectable && recordRow(row)}
 									<input
 										class="sr-only"

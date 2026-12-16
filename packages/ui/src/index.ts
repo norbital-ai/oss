@@ -18,6 +18,12 @@ export { default as RecordShell } from './record/RecordShell.svelte';
 export { default as RecordForm } from './record/RecordForm.svelte';
 /** A typed table over model rows, a query or local values, with kind-aware cells, paging, filters, sorting and permitted row actions. */
 export { default as Table } from './table/Table.svelte';
+/** Flush indented nested table for `<Table>` `row_detail` bands with sibling column alignment and synced horizontal scroll. */
+export {
+	default as NestedTable,
+	type NestedTableColumn,
+	type NestedTableProps
+} from './table/NestedTable.svelte';
 /** An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards, schedules) with 2D range fill, Excel TSV paste, locks, grants and mobile day-strip reflow. */
 export { default as DateMatrix } from './date-matrix/DateMatrix.svelte';
 export type {
