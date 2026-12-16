@@ -146,7 +146,9 @@ export function label_read(cat: Catalog, of: string, options: Layer & { output?:
 	const fields = cat?.[of]?.label_paths ?? cat?.[of]?.label ?? [];
 	const request = listRequest(cat, of, options, fields);
 	// a nested path is a relation layer or a JSON member; the root reads its first segment
-	const roots = [...new Set(fields.map((path) => path.split('.')[0] ?? path))];
+	const roots = [
+		...new Set([...(options.fields ?? []), ...fields.map((path) => path.split('.')[0] ?? path)])
+	];
 	return request_json({ ...request, [of]: { ...options, fields: roots } });
 }
 

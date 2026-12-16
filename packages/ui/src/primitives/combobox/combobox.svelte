@@ -33,6 +33,8 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		display?: string;
 		/** Show the search box; defaults to true. Pass `false` to opt out on fixed short selectors. */
 		searchable?: boolean;
+		/** Placeholder inside the search input. */
+		search_placeholder?: string;
 		/** Each keystroke's query (and `''` on open) instead of local filtering; the caller supplies matching `options`. */
 		on_search?(query: string): void;
 		/** Called as the list opens or closes. */
@@ -115,6 +117,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		placeholder,
 		display,
 		searchable,
+		search_placeholder,
 		on_search,
 		on_open_change,
 		status = 'idle',
@@ -341,7 +344,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		<Popover.Content
 			align="start"
 			same_width
-			min_width={variant === 'ghost' ? 256 : 192}
+			min_width={variant === 'ghost' ? 256 : lead !== undefined ? 280 : 192}
 			class="gap-1 p-1"
 			onkeydown={keydown}
 			on_escape_keydown={() => triggerEl?.focus({ preventScroll: true })}
@@ -358,7 +361,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 					aria-controls={lb.id}
 					aria-activedescendant={activeOptionId}
 					class="h-8 w-full rounded-sm border-b bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
-					placeholder={t('search')}
+					placeholder={search_placeholder ?? t('search')}
 					value={query}
 					oninput={(e) => {
 						query = e.currentTarget.value;

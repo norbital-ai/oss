@@ -40,6 +40,8 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	explore: '展开',
 	back: '返回',
 	search: '搜索…',
+	searchBy: '按{fields}搜索…',
+	listSeparator: '、',
 	noResults: '无结果',
 	optionsUnavailable: '无法加载选项',
 	required: '必填',

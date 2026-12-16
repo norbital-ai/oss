@@ -61,6 +61,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	import { currencyOf, format, picker_read } from './kind.js';
 	import { by_id } from '../read/request.js';
 	import { label_read } from '../relations/select.js';
+	import { label as fieldLabel } from '../text/messages.js';
 	import { optional_fuselage_of, withOutputs } from '../client/context.js';
 	import { open_record } from '../record/navigation.js';
 
@@ -84,7 +85,59 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	const host = $derived(ctx.ui.kinds);
 	const target = $derived(host.catalog?.[of]);
 	const labels = $derived(label ?? target?.label ?? []);
-	type Hit = { id: string; text: string; found?: boolean };
+	const searchFields = $derived.by((): readonly string[] => {
+		if (!target) return [];
+		if ((target.search?.length ?? 0) > 0) {
+			return (target.search ?? []).filter((f) => target.fields[f] !== undefined);
+		}
+		return labels.filter((f) => {
+			const k = target.fields[f];
+			return k !== undefined && (k.kind === 'text' || k.kind === 'seq');
+		});
+	});
+	const shownLabelFields = $derived(new Set(label === undefined ? (target?.label ?? []) : labels));
+	const extraSearchFields = $derived(searchFields.filter((f) => !shownLabelFields.has(f)));
+	const readFields = $derived([...new Set([...labels, ...extraSearchFields])]);
+	const searchPlaceholder = $derived.by((): string | undefined => {
+		if (searchFields.length === 0) return undefined;
+		const names = searchFields.map((f) => (fuselage !== undefined ? fieldLabel(fuselage, of, f) : f));
+		return t('searchBy').replace('{fields}', names.join(t('listSeparator')));
+	});
+	type Hit = { id: string; text: string; codes: readonly string[]; found?: boolean };
+	const PREFERRED_CODES = new Set(['source_number', 'code', 'number', 'sku', 'reference']);
+	const codesOf = (
+		row: { readonly [f: string]: Value },
+		text: string,
+		q: string
+	): readonly string[] => {
+		if (extraSearchFields.length === 0) return [];
+		const needle = q.trim().toLowerCase();
+		const entries: { readonly field: string; readonly text: string }[] = [];
+		const seen = new Set<string>([text.trim().toLowerCase()]);
+		for (const f of extraSearchFields) {
+			const v = row[f];
+			if (typeof v !== 'string' && typeof v !== 'number') continue;
+			const s = String(v).trim();
+			if (s === '' || seen.has(s.toLowerCase())) continue;
+			seen.add(s.toLowerCase());
+			entries.push({ field: f, text: s });
+		}
+		if (entries.length === 0) return [];
+		const sorted = [...entries].sort((a, b) => {
+			const aMatch = needle !== '' && a.text.toLowerCase().includes(needle) ? 0 : 1;
+			const bMatch = needle !== '' && b.text.toLowerCase().includes(needle) ? 0 : 1;
+			if (aMatch !== bMatch) return aMatch - bMatch;
+			const aPref = PREFERRED_CODES.has(a.field) ? 0 : 1;
+			const bPref = PREFERRED_CODES.has(b.field) ? 0 : 1;
+			return aPref - bPref;
+		});
+		if (needle !== '') {
+			const matched = sorted.filter((e) => e.text.toLowerCase().includes(needle));
+			if (matched.length > 0) return matched.slice(0, 2).map((e) => e.text);
+		}
+		const first = sorted[0];
+		return first === undefined ? [] : [first.text];
+	};
 	const t = ui_text();
 	// The shared record identifier: declared label, otherwise its stable id.
 	const textOf = (row: { readonly [f: string]: Value }) =>
@@ -113,15 +166,18 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 						? label_read(
 								host.catalog,
 								of,
-								picker_read(target, labels, { where: filter, order_by, limit }, q)
+								picker_read(target, readFields, { where: filter, order_by, limit }, q)
 							)
-						: { [of]: picker_read(target, labels, { where: filter, order_by, limit }, q) },
+						: { [of]: picker_read(target, readFields, { where: filter, order_by, limit }, q) },
 					host.catalog
 				)
 			);
 		}).pipe(
 			Effect.map((answer) =>
-				(answer[of]?.rows ?? []).map((row) => ({ id: row.id, text: textOf(row), found: true }))
+				(answer[of]?.rows ?? []).map((row) => {
+					const text = textOf(row);
+					return { id: row.id, text, codes: codesOf(row, text, q), found: true };
+				})
 			)
 		);
 	});
@@ -139,11 +195,19 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		).pipe(
 			Effect.map((answer): Hit => {
 				const row = answer[of]?.rows[0];
-				return { id, text: row === undefined ? t('not_found') : textOf(row), found: row !== undefined };
+				const text = row === undefined ? t('not_found') : textOf(row);
+				return {
+					id,
+					text,
+					codes: row === undefined ? [] : codesOf(row, text, ''),
+					found: row !== undefined
+				};
 			})
 		);
 	});
 	const hits = $derived(options.current ?? []);
+	const hitById = $derived(new Map(hits.map((h) => [h.id, h])));
+	const hasBadges = $derived(hits.some((h) => h.codes.length > 0));
 	const status = $derived<'idle' | 'loading' | 'failed'>(
 		options.loading ? 'loading' : options.error !== undefined ? 'failed' : 'idle'
 	);
@@ -156,7 +220,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 				: selected.error === undefined || value === null
 					? null
 					: // a failed read is no answer: it never claims the row is gone or hidden
-						{ id: value, text: t('recordUnavailable'), found: false }
+						{ id: value, text: t('recordUnavailable'), codes: [], found: false }
 	);
 	const type = (q: string) => {
 		query = q;
@@ -229,6 +293,21 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	/>
 {:else}
 	<!-- the list floats in a portal: a picker in a clipped header or a scroller still opens over the page -->
+	{#snippet optionLead(option: { readonly value: string })}
+		{@const codes = hitById.get(option.value)?.codes ?? []}
+		{#if codes.length > 0}
+			<span class="inline-flex shrink-0 items-center gap-1.5" data-picker-codes>
+				{#each codes as code (code)}
+					<span
+						class="rounded bg-muted px-1.5 py-0.5 font-mono text-micro tabular-nums text-muted-foreground"
+					>
+						{code}
+					</span>
+				{/each}
+				<span class="text-border select-none" aria-hidden="true">|</span>
+			</span>
+		{/if}
+	{/snippet}
 	<Combobox
 		{id}
 		{readonly}
@@ -236,6 +315,8 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		{invalid}
 		{status}
 		clearable
+		search_placeholder={searchPlaceholder}
+		lead={hasBadges ? optionLead : undefined}
 		options={hits.map((h) => ({ value: h.id, label: h.text }))}
 		{value}
 		display={current?.text}

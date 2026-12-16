@@ -38,6 +38,8 @@ export const UI_TEXT = {
 	explore: 'Explore',
 	back: 'Back',
 	search: 'Search…',
+	searchBy: 'Search by {fields}…',
+	listSeparator: ', ',
 	noResults: 'No results',
 	optionsUnavailable: 'Could not load options',
 	required: 'Required',
