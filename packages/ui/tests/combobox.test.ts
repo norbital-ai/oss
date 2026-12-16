@@ -170,7 +170,7 @@ it('single selection answers a scalar and closes', async () => {
 	await unmount(view);
 });
 
-it('wraps long option labels while keeping suffixes separate and visible on the trigger', async () => {
+it('truncates long option labels to uniform single-line height with full text on hover', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(Combobox, {
 		target,
@@ -180,6 +180,11 @@ it('wraps long option labels while keeping suffixes separate and visible on the 
 					value: 'annual',
 					label: 'Annual leave with a long descriptive name',
 					suffix: '14 days available'
+				},
+				{
+					value: 'coded',
+					label: 'M17 resin pellets',
+					title: '01.513 | M17 resin pellets'
 				}
 			],
 			value: 'annual',
@@ -193,13 +198,23 @@ it('wraps long option labels while keeping suffixes separate and visible on the 
 	expect(trigger.querySelector('.truncate')?.textContent).not.toContain('available');
 	trigger.click();
 	await settle();
+	const listbox = document.querySelector('[role=listbox]');
+	expect(listbox?.classList.contains('overflow-x-hidden')).toBe(true);
 	const row = option('annual');
-	expect(row.querySelector('.whitespace-normal')?.textContent).toBe(
+	const button = row.querySelector('button');
+	expect(button?.classList.contains('h-8')).toBe(true);
+	expect(button?.getAttribute('title')).toBe(
+		'Annual leave with a long descriptive name · 14 days available'
+	);
+	expect(row.querySelector('.truncate')?.textContent).toBe(
 		'Annual leave with a long descriptive name'
 	);
 	expect(
 		[...row.querySelectorAll('.shrink-0')].some((node) => node.textContent === '14 days available')
 	).toBe(true);
+	const coded = option('coded').querySelector('button');
+	expect(coded?.classList.contains('h-8')).toBe(true);
+	expect(coded?.getAttribute('title')).toBe('01.513 | M17 resin pellets');
 	await unmount(view);
 });
 

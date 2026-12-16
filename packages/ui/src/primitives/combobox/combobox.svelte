@@ -17,6 +17,8 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		icon?: string;
 		group?: string;
 		keywords?: string;
+		/** Full hover tooltip; defaults to the label. */
+		title?: string;
 	};
 	/**
 	 * The kit's only select (no native `<select>` anywhere): a trigger that reads like a field and a searchable list in
@@ -344,8 +346,8 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		<Popover.Content
 			align="start"
 			same_width
-			min_width={variant === 'ghost' ? 256 : lead !== undefined ? 280 : 192}
-			class="gap-1 p-1"
+			min_width={variant === 'ghost' ? 256 : lead !== undefined ? 320 : 192}
+			class="gap-1 overflow-hidden p-1"
 			onkeydown={keydown}
 			on_escape_keydown={() => triggerEl?.focus({ preventScroll: true })}
 			on_open_auto_focus={(e: Event) => {
@@ -375,7 +377,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			<ul
 				bind:this={list}
 				id={lb.id}
-				class="max-h-64 overflow-auto overscroll-contain outline-none"
+				class="max-h-64 overflow-x-hidden overflow-y-auto overscroll-contain outline-none"
 				role="listbox"
 				aria-multiselectable={props.multiple ? true : undefined}
 				tabindex="-1"
@@ -390,7 +392,8 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 					{#if 'head' in e}
 						<li
 							role="presentation"
-							class="px-2 pt-2 pb-1 text-overline text-muted-foreground"
+							class="truncate px-2 pt-2 pb-1 text-overline text-muted-foreground"
+							title={e.head}
 							{@attach win.measure(entryKey(win.start + j))}
 						>
 							{e.head}
@@ -405,6 +408,10 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 								: isMultiple(props)
 									? props.value.includes(row.value)
 									: row.value === props.value}
+						{@const optionTitle =
+							row === null
+								? undefined
+								: (row.title ?? [row.label, row.description, row.suffix].filter(Boolean).join(' · '))}
 						<li
 							id={opt.id}
 							role="option"
@@ -412,29 +419,31 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 							data-highlighted={opt['data-highlighted']}
 							data-index={i}
 							data-value={row?.value ?? ''}
-							class={actions && row !== null ? 'flex items-center gap-1' : undefined}
+							class={cn('min-w-0', actions && row !== null && 'flex items-center gap-1')}
 							{@attach win.measure(entryKey(win.start + j))}
 						>
 							<button
 								type="button"
 								tabindex="-1"
+								title={optionTitle}
 								class={cn(
-									'flex w-full min-w-0 flex-1 items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
+									'flex w-full min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-sm px-2 text-left text-sm',
+									row?.description ? 'h-12' : 'h-8',
 									i === active && 'bg-accent text-accent-foreground'
 								)}
 								onmousemove={() => lb.highlight(key)}
 								onclick={() => choose(row)}
 							>
 								{#if row === null}
-									<span class="flex-1 text-muted-foreground">{t('none')}</span>
+									<span class="min-w-0 flex-1 truncate text-muted-foreground">{t('none')}</span>
 								{:else}
 									{#if lead}{@render lead(row)}{:else if row.icon}<Icon
 											name={row.icon}
 											class="size-4 shrink-0 text-muted-foreground"
 										/>{/if}
-									<span class="min-w-0 flex-1">
-										<span class="block whitespace-normal wrap-anywhere">{row.label}</span>
-										{#if row.description}<span class="block whitespace-normal wrap-anywhere text-xs text-muted-foreground"
+									<span class="min-w-0 flex-1 overflow-hidden">
+										<span class="block truncate">{row.label}</span>
+										{#if row.description}<span class="block truncate text-xs text-muted-foreground"
 												>{row.description}</span
 											>{/if}
 									</span>

@@ -296,15 +296,18 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	{#snippet optionLead(option: { readonly value: string })}
 		{@const codes = hitById.get(option.value)?.codes ?? []}
 		{#if codes.length > 0}
-			<span class="inline-flex shrink-0 items-center gap-1.5" data-picker-codes>
+			<span
+				class="inline-flex max-w-[45%] shrink-0 items-center gap-1.5 overflow-hidden"
+				data-picker-codes
+			>
 				{#each codes as code (code)}
 					<span
-						class="rounded bg-muted px-1.5 py-0.5 font-mono text-micro tabular-nums text-muted-foreground"
+						class="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-micro tabular-nums text-muted-foreground"
 					>
 						{code}
 					</span>
 				{/each}
-				<span class="text-border select-none" aria-hidden="true">|</span>
+				<span class="shrink-0 text-border select-none" aria-hidden="true">|</span>
 			</span>
 		{/if}
 	{/snippet}
@@ -317,7 +320,11 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		clearable
 		search_placeholder={searchPlaceholder}
 		lead={hasBadges ? optionLead : undefined}
-		options={hits.map((h) => ({ value: h.id, label: h.text }))}
+		options={hits.map((h) => ({
+			value: h.id,
+			label: h.text,
+			title: h.codes.length > 0 ? `${h.codes.join(' / ')} | ${h.text}` : h.text
+		}))}
 		{value}
 		display={current?.text}
 		on_search={type}
