@@ -128,13 +128,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		row_class?: (row: R) => string | undefined;
 		/** An overlay at the row's right edge, sticky while scrolling; revealed on hover or keyboard focus. */
 		row_trailing?: Snippet<[R]>;
-		/** Optional detail band rendered directly beneath each row (e.g. nested child lines). */
+		/** Detail band rendered beneath each row. */
 		row_detail?: Snippet<[R]>;
-		/** Predicate controlling which rows render `row_detail`; defaults to every row when `row_detail` is supplied. */
+		/** Predicate selecting which rows render `row_detail`. */
 		has_row_detail?: (row: R) => boolean;
-		/** Extra relation layers read inline with each model page (e.g. `{ lines: { fields: [...] } }`), avoiding N+1 queries in `row_detail`. */
+		/** Extra relation layers read inline with each model page. */
 		include?: { readonly [path: string]: Layer };
-		/** Called whenever the table's settled page rows change (full page, not the virtual slice). */
+		/** Called when the settled page rows change. */
 		on_rows?: (rows: readonly R[]) => void;
 		/** Per-row actions, in a menu at the row's end when there is more than one. */
 		actions?: readonly RowAction<R>[];
