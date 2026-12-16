@@ -19,6 +19,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		WhereOf
 	} from '../model/types.js';
 	import type { Json } from '../client/contract.js';
+	import type { Layer, Request } from '../read/request.js';
 	import type { OrderBy } from '../filter/order.js';
 	import type { Where } from '@norbital-ai/store/kind';
 	import type { Toolbar, ToolbarItem } from '../model/ViewToolbar.svelte';
@@ -131,6 +132,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		row_detail?: Snippet<[R]>;
 		/** Predicate controlling which rows render `row_detail`; defaults to every row when `row_detail` is supplied. */
 		has_row_detail?: (row: R) => boolean;
+		/** Extra relation layers read inline with each model page (e.g. `{ lines: { fields: [...] } }`), avoiding N+1 queries in `row_detail`. */
+		include?: { readonly [path: string]: Layer };
+		/** Called whenever the table's settled page rows change (full page, not the virtual slice). */
+		on_rows?: (rows: readonly R[]) => void;
 		/** Per-row actions, in a menu at the row's end when there is more than one. */
 		actions?: readonly RowAction<R>[];
 		/** The URL parameter prefix; defaults to the source's name. */
@@ -292,6 +297,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		row_trailing,
 		row_detail,
 		has_row_detail,
+		include,
+		on_rows,
 		actions = [],
 		key,
 		landmark,
@@ -890,6 +897,28 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			? { where: scope, search: st.q || undefined }
 			: { where: and(scope, byLabel(st.q)), search: undefined }
 	);
+	const withInclude = (req: Request): Request => {
+		if (include === undefined) return req;
+		const declared = kinds.catalog?.[name]?.layers ?? [];
+		const merged: { [path: string]: Layer } = { ...req };
+		for (const [relPath, layer] of Object.entries(include)) {
+			if (!declared.includes(relPath)) continue;
+			const fullPath = `${name}.${relPath}`;
+			const existing = merged[fullPath];
+			merged[fullPath] =
+				existing === undefined
+					? layer
+					: {
+							...existing,
+							...layer,
+							fields:
+								existing.fields !== undefined && layer.fields !== undefined
+									? [...new Set([...existing.fields, ...layer.fields])]
+									: (layer.fields ?? existing.fields)
+						};
+		}
+		return merged;
+	};
 	const page = $derived.by((): Reading<TableData<ReadRow>> | null => {
 		const after = st.after ?? undefined;
 		if (kind === 'model' && probe !== null)
@@ -897,17 +926,19 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				host().source_query(
 					input,
 					request_json(
-						listRequest(
-							kinds.catalog,
-							name,
-							{
-								search: { [probe.index]: probe.input },
-								where: scope,
-								limit: size,
-								fields: queryProjection
-							},
-							queryFields,
-							queryRefs
+						withInclude(
+							listRequest(
+								kinds.catalog,
+								name,
+								{
+									search: { [probe.index]: probe.input },
+									where: scope,
+									limit: size,
+									fields: queryProjection
+								},
+								queryFields,
+								queryRefs
+							)
 						)
 					)
 				),
@@ -919,12 +950,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				host().source_query(
 					input,
 					request_json(
-						listRequest(
-							kinds.catalog,
-							name,
-							{ ...searched, order_by: order, limit: size, after, fields: queryProjection },
-							queryFields,
-							queryRefs
+						withInclude(
+							listRequest(
+								kinds.catalog,
+								name,
+								{ ...searched, order_by: order, limit: size, after, fields: queryProjection },
+								queryFields,
+								queryRefs
+							)
 						)
 					)
 				),
@@ -1010,6 +1043,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const next = $derived(refreshing && settled !== null ? settled.next : rawNext);
 	// a long page (page_size 50/100/200, a local grid) renders a window of rows, measured and keyed by id
 	const shownRows = $derived(displayView.kind === 'ready' ? displayView.value : []);
+	$effect(() => {
+		if (on_rows !== undefined) on_rows(shownRows);
+	});
 	// a relation its output reads as no layer (a `sys_user` owner) labels its targets in one read after the page
 	const labelRequest = $derived(
 		kind === 'model' ? label_wave(kinds.catalog, model, queryRefs, shownRows) : null
@@ -2563,12 +2599,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (item.kind === 'detail') return `${prefix}detail:${rowId}`;
 		return `${prefix}${rowId}`;
 	};
+	const hasDetail = untrack(() => row_detail !== undefined);
 	const win = virtual_list({
 		count: () => displayItems.length,
 		key: winKey,
-		estimate: () => (grid ? 36 : 54),
+		estimate: () => (hasDetail ? 80 : grid ? 36 : 54),
 		gap: 0,
-		threshold: 40,
+		threshold: hasDetail ? 120 : 40,
 		overscan: 10
 	});
 

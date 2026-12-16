@@ -563,6 +563,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Verify your new email': '验证新邮箱',
 	'Confirm email change': '确认更改邮箱',
 	'Confirm updating your account email to {email}.': '确认将您的账号邮箱更新为 {email}。',
+	'The member changed while you were editing. Please try again.':
+		'你编辑期间该成员已被更新，请重试。',
 	'Your email address has been updated to {email}.': '您的邮箱地址已更新为 {email}。',
 	'This verification link has expired.': '此验证链接已过期。',
 	'Open workspace': '打开工作区',
