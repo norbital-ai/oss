@@ -107,7 +107,7 @@ for (const [index, value] of HOSTILE.entries())
 	});
 
 for (const value of [HOSTILE[2], HOSTILE[3], HOSTILE[7]])
-	test(`a select wraps long labels and keeps the last choice reachable (${JSON.stringify(value?.slice(0, 12))})`, async () => {
+	test(`a select truncates long labels to uniform height with full text on hover and keeps the last choice reachable (${JSON.stringify(value?.slice(0, 12))})`, async () => {
 		const target = document.createElement('div');
 		document.body.replaceChildren(target);
 		const view = mount(Primitives, { target, props: { value: value ?? '', widths: [320] } });
@@ -121,12 +121,14 @@ for (const value of [HOSTILE[2], HOSTILE[3], HOSTILE[7]])
 			await expect.poll(() => list.querySelectorAll('[role=option]').length).toBe(3);
 			expect(misrendered(panel)).toEqual([]);
 			expect(box(panel).width).toBeLessThanOrEqual(window.innerWidth);
-			// The distinguishing suffix must be visible without horizontal panning.
+			// Options stay a uniform single-line height with ellipsis, zero horizontal overflow, and full text on hover.
 			const options = list.querySelectorAll<HTMLElement>('[role=option]');
 			const long = options[1], last = options[2];
 			if (!long || !last) throw new Error('Missing select options');
 			expect(long.textContent).toContain(`${value} two`);
-			expect(box(long).height).toBeGreaterThan(box(last).height);
+			expect(long.querySelector('button')?.getAttribute('title')).toContain(`${value} two`);
+			expect(Math.abs(box(long).height - box(last).height)).toBeLessThanOrEqual(1);
+			expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth + 1);
 			for (const option of options) {
 				expect(option.scrollWidth).toBeLessThanOrEqual(option.clientWidth + 1);
 				expect(option.scrollHeight).toBeLessThanOrEqual(option.clientHeight + 1);
