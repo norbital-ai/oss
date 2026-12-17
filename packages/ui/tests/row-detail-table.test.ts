@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { it } from '@effect/vitest';
 import { browser } from './view-fixture.ts';
 import { mount, flushSync, tick, unmount } from 'svelte';
+import { Layer, ManagedRuntime } from 'effect';
+import { mount_edge } from '../src/effect/index.ts';
 import Harness from './row-detail-table-harness.svelte';
 import NestedHarness, { type OrderItem } from './nested-table-harness.svelte';
 
@@ -152,4 +154,37 @@ it.live(
 				localStorage.clear();
 			}
 		})
+);
+
+it.live('the toolbar opens and closes every row detail at once', () =>
+	browser(async () => {
+		const target = document.body.appendChild(document.createElement('div'));
+		const rows: OrderItem[] = [
+			{
+				id: 'o1',
+				number: 'ORD-1001',
+				party: 'Northwind Materials',
+				lines: [{ id: 'l1', product: 'Polymer Grade A', qty: '5', unit: 'MT', price: 'USD 20' }]
+			}
+		];
+		const close = mount_edge(ManagedRuntime.make(Layer.empty));
+		const app = mount(NestedHarness, { target, props: { rows, embedded: false } });
+		try {
+			flushSync();
+			await tick();
+			const details = target.querySelector<HTMLButtonElement>('button[data-view-details]');
+			if (details === null) assert.fail('Expected the toolbar to open and close every detail');
+			assert.equal(target.querySelectorAll('tr[data-row-detail]').length, 1);
+			details.click();
+			flushSync();
+			await tick();
+			assert.equal(target.querySelectorAll('tr[data-row-detail]').length, 0);
+			assert.equal(details.getAttribute('data-view-details'), 'closed');
+		} finally {
+			await unmount(app);
+			await close();
+			target.remove();
+			localStorage.clear();
+		}
+	})
 );

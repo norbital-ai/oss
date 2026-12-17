@@ -62,7 +62,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		selected?: string | null;
 		/** With `on_select`, a button per category above the chart. Default `true`; `false` for a dense time series, whose plot is clicked. */
 		bucket_buttons?: boolean;
-		/** Guide lines on a line chart, each at a `y` or an `x`. */
+		/** Labelled guide lines on a line chart, at a `y` or an `x`. */
 		reference_lines?: readonly ChartReferenceLine[];
 		/** Each series' label, colour and dash, by `y` field. */
 		series_styles?: Readonly<Record<string, ChartSeriesStyle>>;
@@ -305,7 +305,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 			{:else}
 				{#await loadPlots()}
 					<div class="min-h-0 flex-1" aria-busy="true"></div>
-				{:then { AreaChart, BarChart, LineChart, PieChart, Rule, ScatterChart, Spline }}
+				{:then { AreaChart, BarChart, LineChart, PieChart, Rule, ScatterChart, Spline, Text }}
 					{#if kind === 'donut'}
 						<div
 							class="relative min-h-60 min-w-0 flex-1 overflow-clip"
@@ -397,9 +397,22 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 														: { x: rule.value as unknown as number })}
 													stroke={ruleStroke(rule.tone)}
 													stroke-width={1}
-													stroke-opacity={rule.tone === 'muted' ? 0.55 : 0.8}
+													stroke-opacity={0.8}
 													stroke-dasharray={rule.dashed === false ? undefined : '4 4'}
 												/>
+												{#if rule.label && (rule.axis === 'y' || context.xDomain.includes(rule.value))}
+													<Text
+														value={rule.label}
+														x={rule.axis === 'y' ? context.xRange[1] : context.xScale(rule.value)}
+														y={rule.axis === 'y' ? context.yScale(rule.value) : context.yRange[1]}
+														dx={rule.axis === 'y' ? -4 : 0}
+														dy={-2}
+														textAnchor={rule.axis === 'y' ? 'end' : 'middle'}
+														verticalAnchor="end"
+														fill={ruleStroke(rule.tone)}
+														class="text-micro"
+													/>
+												{/if}
 											{/each}
 										{/if}
 										{#each context.series.visibleSeries as s (s.key)}

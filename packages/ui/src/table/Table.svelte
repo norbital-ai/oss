@@ -3262,6 +3262,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			searchable={canSearch}
 			selected={selectable ? [...selected] : undefined}
 			on_settled={clearSelection}
+			details={collapsible_detail && anyDetailEligible
+				? { open: anyDetailExpanded, toggle: toggleAllDetails }
+				: undefined}
 			{exporter}
 			on_add={kind === 'local' && on_change && add
 				? () => on_change([...(tableSource._tag === 'local' ? tableSource.rows : []), add()])
@@ -3578,7 +3581,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																text,
 																anyDetailExpanded ? 'table.collapseAllRows' : 'table.expandAllRows'
 															)}
-															class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2"
+															class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
 															onclick={(e) => {
 																e.stopPropagation();
 																toggleAllDetails();
@@ -3587,7 +3590,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 															<Glyph
 																name="right"
 																class={[
-																	'size-3 transition-transform duration-150 motion-reduce:transition-none',
+																	'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
 																	anyDetailExpanded && 'rotate-90'
 																]
 																	.filter(Boolean)
@@ -3595,7 +3598,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 															/>
 														</button>
 													{:else}
-														<span class="-ml-1 inline-block size-4 shrink-0" aria-hidden="true"></span>
+														<span class="-ml-1 inline-block size-5 shrink-0" aria-hidden="true"></span>
 													{/if}
 												{/if}
 												<span
@@ -4401,7 +4404,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																			text,
 																			dOpen ? 'table.collapseRow' : 'table.expandRow'
 																		)}
-																		class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2"
+																		class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors after:absolute after:inset-y-0 after:left-0 after:w-9 after:content-[''] focus-visible:ring-2"
 																		onclick={(e) => {
 																			e.stopPropagation();
 																			toggleDetail(dKey);
@@ -4410,7 +4413,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																		<Glyph
 																			name="right"
 																			class={[
-																				'size-3 transition-transform duration-150 motion-reduce:transition-none',
+																				'size-3.5 transition-transform duration-150 motion-reduce:transition-none',
 																				dOpen && 'rotate-90'
 																			]
 																				.filter(Boolean)
@@ -4419,7 +4422,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																	</button>
 																{:else}
 																	<span
-																		class="-ml-1 inline-block size-4 shrink-0"
+																		class="-ml-1 inline-block size-5 shrink-0"
 																		aria-hidden="true"
 																	></span>
 																{/if}

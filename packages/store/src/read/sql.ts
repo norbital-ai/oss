@@ -199,6 +199,10 @@ export class Build {
 		// A caller-supplied SQL extension cannot be proven by this compiler.
 		return { models: this.reads, complete: this.root === undefined };
 	}
+	/** Reads rows a write has yet to commit. */
+	get staged(): boolean {
+		return this.options.sources !== undefined;
+	}
 	from(model: string): string {
 		this.touch(model);
 		return q(this.options.sources?.get(model) ?? model);
@@ -1023,7 +1027,8 @@ export const items: (
 	];
 	for (const [rel, r] of Object.entries(s.relations))
 		out.push(`${yield* arm(b, c, a, rel, r, lv)} AS ${q(rel)}`);
-	if (c.model.record_label?.stored === false) {
+	// a label across records reads what the commit has yet to generate on the other one, and a callback reads no label
+	if (c.model.record_label?.stored === false && !b.staged) {
 		const label = yield* recordLabel(b, c, a, lv);
 		const fallback = key.length === 1 ? `${keyAt(b, c, a)}::text` : 'NULL::text';
 		out.push(`coalesce(${label ?? 'NULL::text'}, ${fallback}) AS "$label"`);

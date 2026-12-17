@@ -210,6 +210,7 @@
 		exporter,
 		on_add,
 		on_probe,
+		details,
 		locked = false
 	}: {
 		ctx: UiContext;
@@ -243,6 +244,8 @@
 		on_add?: () => void;
 		/** A search index's search (`/<index>` and its input, `/semantic` and its text), or `null` back to the box's text; absent: the view shows no ranked rows. */
 		on_probe?: (probe: { index: string; input: Json } | null) => void;
+		/** The rows' collapsible details: whether any is open, and opening or closing them all. */
+		details?: { readonly open: boolean; readonly toggle: () => void };
 		/** Optional table-level read-only/locked badge shown beside the title. */
 		locked?: string | false;
 	} = $props();
@@ -1360,6 +1363,23 @@
 						{/each}
 					</Popover.Content>
 				</Popover.Root>
+			{/if}
+			{#if details}
+				{@const name = msg(words, details.open ? 'table.collapseAllRows' : 'table.expandAllRows')}
+				<Tooltip text={name}>
+					{#snippet trigger({ props })}
+						<Button
+							{...props}
+							variant="ghost"
+							size="icon"
+							aria-label={name}
+							data-view-details={details.open ? 'open' : 'closed'}
+							onclick={details.toggle}
+						>
+							<Icon name={details.open ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down'} class="size-4" />
+						</Button>
+					{/snippet}
+				</Tooltip>
 			{/if}
 			{#if cfg.trailing}<div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1" data-view-trailing>
 					{@render cfg.trailing()}

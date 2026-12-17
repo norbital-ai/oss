@@ -18,6 +18,15 @@ const lineCols = ['label', 'amount'];
 // `tags.create` and `lines.create` read the act; `orders` upper-cases the title it is written with and a create fills its note
 const manifest: EngineManifest = {
 	...base,
+	// a line is named by its order's number, which only the commit generates: a read of the act's lines leaves the name out
+	models: {
+		...base.models,
+		lines: {
+			description: 'A line',
+			record_label: "record.order.number + ' · ' + record.label",
+			fields: { label: { kind: 'text' }, amount: { kind: 'decimal', scale: 2 } }
+		}
+	},
 	exposures: {
 		...base.exposures,
 		orders: {

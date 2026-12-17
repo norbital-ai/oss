@@ -20,12 +20,14 @@
 		rows,
 		on_open,
 		on_line_click,
-		on_product_click
+		on_product_click,
+		embedded = true
 	}: {
 		rows: readonly OrderItem[];
 		on_open?: (row: OrderItem) => void;
 		on_line_click?: (line: LineItem, orderId: string) => void;
 		on_product_click?: (line: LineItem) => void;
+		embedded?: boolean;
 	} = $props();
 
 	const lineColumns: readonly NestedTableColumn<LineItem>[] = [
@@ -73,7 +75,7 @@
 		{ field: 'party', label: 'Party', width: 200 }
 	]}
 	key="nested-detail-unit"
-	embedded
+	{embedded}
 	controlled
 	toolbar={{ title: false, new: false, export: false, search: false, filter: false, select: true }}
 	{on_open}
