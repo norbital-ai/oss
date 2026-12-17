@@ -3262,9 +3262,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			searchable={canSearch}
 			selected={selectable ? [...selected] : undefined}
 			on_settled={clearSelection}
-			details={collapsible_detail && anyDetailEligible
-				? { open: anyDetailExpanded, toggle: toggleAllDetails }
-				: undefined}
 			{exporter}
 			on_add={kind === 'local' && on_change && add
 				? () => on_change([...(tableSource._tag === 'local' ? tableSource.rows : []), add()])
