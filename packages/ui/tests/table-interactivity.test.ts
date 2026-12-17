@@ -518,6 +518,33 @@ describe('Table universal cell-matrix selection and explicit selection_matrix_ag
 		{ id: 'e3', revision: 1, title: 'Travel', currency: 'EUR', amount: '400.00', qty: 3, rate: '2.00' }
 	];
 
+	it.live('preserves selected text in the clicked row and still opens other records', () =>
+		Effect.gen(function* () {
+			const opened: string[] = [];
+			const { target } = yield* browser(() =>
+				mountModelTable({
+					model: 'expenses', catalog, rows,
+					props: { columns: ['title'], on_open: (row) => opened.push(String(row['id'])) }
+				})
+			);
+			const cells = target.querySelectorAll<HTMLTableCellElement>('tbody td[data-column-cell="title"]');
+			const selection = required(document.getSelection());
+			const range = document.createRange();
+			range.selectNodeContents(required(cells[1]));
+			selection.removeAllRanges();
+			selection.addRange(range);
+			try {
+				expect(selection.toString()).toContain('Tools');
+				required(cells[1]).click();
+				expect(opened).toEqual([]);
+				required(cells[0]).click();
+				expect(opened).toEqual(['e1']);
+			} finally {
+				selection.removeAllRanges();
+			}
+		})
+	);
+
 	it.live('enables 2D matrix selection on browse-first tables without inline edit and runs only explicit selection_matrix_aggregation in the footer', () =>
 		Effect.gen(function* () {
 			const opened: string[] = [];

@@ -44,7 +44,8 @@ const readGraph = (db: TenantDb) =>
 	});
 
 /** The graph, from memory while no statement writing `sys_team` has finished since it was read. */
-export const teamGraph = Effect.fn('Fuselage.teamGraph')(function* (db: TenantDb) {
+export const teamGraph = Effect.fn('Fuselage.teamGraph')(function* (db: TenantDb, fresh: boolean = false) {
+	if (fresh) return (yield* readGraph(db)).graph;
 	const memo =
 		remembered.get(db) ??
 		(yield* Effect.cachedInvalidateWithTTL(readGraph(db), (exit) =>

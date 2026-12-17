@@ -26,6 +26,7 @@ import {
 	configuration_defaults,
 	driver_name,
 	driver_of,
+	scope_of,
 	type DriverContract,
 	type IntegrationSpec
 } from '../../decl/runtime/integration.ts';
@@ -64,6 +65,23 @@ export const conversationOf = (
 ): DriverContract['conversation'] => driver_of(def).conversation;
 /** Whether a definition carries a conversation. */
 export const conversational = (def: IntegrationSpec): boolean => conversationOf(def) !== undefined;
+
+/** The same account scope and declaration shape for the setup picker and agent. */
+export function integrationChoices(m: EngineManifest) {
+	const declarations = new Map((m.workspace.connections ?? []).map((entry) => [entry.type, entry]));
+	return Object.entries({ ...SYSTEM.integrations, ...m.integrations }).map(([integration, definition]) => {
+		const custom = !Object.hasOwn(SYSTEM.integrations, integration);
+		const entry = declarations.get(integration);
+		const scope = scope_of(definition);
+		return {
+			integration, definition, custom, scope,
+			...(entry === undefined ? {} : { title: entry.title }),
+			description: entry?.description ?? definition.description,
+			declared: scope === 'workspace' && (custom || entry !== undefined),
+			conversation: conversational(definition)
+		};
+	});
+}
 
 /** Both direct HTTP requests and calls through a standing link use the same dispatch rules. */
 export const requestKind = (def: IntegrationSpec) => {
@@ -204,8 +222,7 @@ export function instanceTransform(
 export function envoyChannelTransform(
 	m: EngineManifest,
 	items: readonly Item[],
-	envoys: ReadonlySet<string>,
-	instances: ReadonlyMap<string, { readonly integration: string; readonly owner: string | null }>
+	lookup: (model: string, id: string) => RowData | undefined
 ): readonly Item[] | Refused {
 	const out: Item[] = [];
 	for (const it of items) {
@@ -217,20 +234,22 @@ export function envoyChannelTransform(
 		const values = c.op === 'update' ? c.set : c.values;
 		if (c.op !== 'update') {
 			const envoy = values['envoy'];
-			if (typeof envoy !== 'string' || !envoys.has(envoy))
+			const desk = typeof envoy === 'string' ? lookup('sys_envoy', envoy) : undefined;
+			// A pending create may omit the default active flag.
+			if (!desk || desk['active'] === false)
 				return refuse(c.path, 'envoy', `No active envoy '${String(envoy ?? '')}' exists.`);
 			const integration = values['integration'];
-			const inst = typeof integration === 'string' ? instances.get(integration) : undefined;
-			if (inst === undefined)
+			const inst = typeof integration === 'string' ? lookup('sys_integration', integration) : undefined;
+			if (typeof inst?.['integration'] !== 'string')
 				return refuse(c.path, 'integration', `No integration instance '${String(integration ?? '')}' exists.`);
-			if (inst.owner !== null)
+			if (inst['owner'] != null)
 				return refuse(c.path, 'integration', 'A personal instance takes no envoy.');
-			const def = definitionOf(m, inst.integration);
+			const def = definitionOf(m, inst['integration']);
 			if (def === undefined || !conversational(def))
 				return refuse(
 					c.path,
 					'integration',
-					`An envoy answers only on a conversation integration; '${inst.integration}' is not one.`
+					`An envoy answers only on a conversation integration; '${inst['integration']}' is not one.`
 				);
 		}
 		if (values['scope'] !== undefined) {

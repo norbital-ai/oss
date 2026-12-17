@@ -56,16 +56,24 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		disabled?: boolean;
 		/** A table cell keeps its accessible field name while the column heading supplies its visible label. */
 		dense?: true;
+		/** Reactive derived (watcher) rule for this field; prefer `<Form derive={{ ... }} />` if the field may unmount inside a collapsed section. */
+		derive?: FieldDerive<Value>;
 	};
 </script>
 
 <script lang="ts">
+	import { equal_json } from '@norbital-ai/store/kind';
 	import { provideControls, provideFieldControl, ui_text } from '../primitives/utils.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Editor from '../kinds/editor.svelte';
 	import FieldControl from './field-control.svelte';
 	import Show from '../kinds/show.svelte';
-	import { use_form, use_record_controller, type FormState } from './form-state.svelte.js';
+	import {
+		use_form,
+		use_record_controller,
+		type FieldDerive,
+		type FormState
+	} from './form-state.svelte.js';
 	import { claimSectionField } from './section.svelte';
 	import { fuselage_of } from '../client/context.js';
 	import { use_field_label, use_field_help } from '../model/context.js';
@@ -81,7 +89,8 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		wide: askedWide,
 		readonly,
 		disabled,
-		dense
+		dense,
+		derive
 	}: FieldProps = $props();
 	const form = use_form();
 	const recordScope = use_record_controller();
@@ -136,6 +145,28 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 				: readonly,
 		disabled: form?.pending === true && !backgroundSaving ? true : disabled
 	}));
+	$effect(() => {
+		if (form === undefined || derive === undefined) return;
+		return form.register_derive(name, derive);
+	});
+	const deriveState = $derived(form?.derive_state(name));
+	const tracking = $derived(
+		deriveState?.status === 'tracking'
+			? { ...(deriveState.source === undefined ? {} : { tooltip: deriveState.source }) }
+			: undefined
+	);
+	const reattach = $derived(
+		form !== undefined &&
+			deriveState?.status === 'overridden' &&
+			!equal_json(form.get(name), deriveState.latest)
+			? {
+					tooltip: deriveState.source
+						? `${t('reattachDerived')} (${deriveState.source})`
+						: t('reattachDerived'),
+					run: () => form.reattach_derive(name)
+				}
+			: undefined
+	);
 </script>
 
 {#if form === undefined}
@@ -221,6 +252,8 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		{wide}
 		required={mandatory}
 		dirty={form.field_dirty(name)}
+		{tracking}
+		{reattach}
 		data-field={name}
 	>
 		{#if editor}

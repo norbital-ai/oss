@@ -503,7 +503,7 @@
 				<div class="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
 					<Icon name={choice.icon ?? driverIcon(c?.driver ?? '')} class="size-7 text-muted-foreground" />
 					<p class="max-w-sm text-meta">
-						{t('Click Connect below to generate a QR code to scan with your phone.')}
+						{busy ? t('Connecting…') : choice.setup.steps[0]?.text ? say(choice.setup.steps[0].text) : t('Click Connect below to generate a QR code to scan with your phone.')}
 					</p>
 				</div>
 			{/if}

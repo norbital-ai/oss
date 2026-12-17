@@ -17,7 +17,7 @@ Every field is required unless `optional: true`. Exact shape: `import('@norbital
 
 - Common keys: `optional`, `default`, `hidden`, `many`, `was` (rename-safe). System columns (`id`, `revision`, `created_at`, `created_by`, `updated_at`, `updated_by`) are reserved. No inline `label`/`help` (use message catalog).
 - Date/instant defaults accept `{ var }` clocks; ref defaults accept `{ var: 'actor.id' | 'actor.party' }`.
-- `record_label`: pure CEL over own fields and one-hop default-output `ref`s (no clocks; use conditionals for optionals and `string()` for numbers). Materialized and indexed automatically; outputs must expose its dependencies or UI falls back to UUID.
+- `record_label`: pure CEL over own fields (materialized as `fus_record_label` and text-indexed automatically) or one-hop single-target `ref` fields (unstored, resolved at read time from the selected output; no clocks; use conditionals for optionals and `string()` for numbers); outputs must expose its dependencies or UI falls back to UUID.
 
 ## Relations, constraints & layers
 
@@ -28,8 +28,8 @@ Every field is required unless `optional: true`. Exact shape: `import('@norbital
 ## Write callbacks, operations & search
 
 - Create/update `transform(changes, ctx)` receives `{ before, set, after, changed }` (`after` has `set` applied; read `c.after.x`, never `c.set.x ?? c.before.x`). Return sets in order or `{ sets, with, on_approved }`; delete transforms receive `before` and return void or `{ with, on_approved }`.
-- `with`/`on_approved` carry storage writes `{ [model]: { create?, update?: [{ target, set }] } }` (no target transforms/verdicts/effects/triggers; native constraints/locks/history apply). `with` holds/rolls back with root; `on_approved` commits on final approval (`ctx.approving` re-runs transform — return only `on_approved`).
-- Prefetch batch lookups in ≤2 `ctx.query` reads (`as_of: 'act'` sees prospective writes; `as_of: 'approved'` leaves out what waits for approval), never per row. 1000-row chunk cap: 3s CPU, one transaction across chunks. Co-locate model-specific services, calculations and pure validators near `+model.ts` (e.g. structured under `src/data/model/.../<model>/service/`); place helpers under `src/lib/` only when shared across multiple models or apps.
+- `with`/`on_approved` carry storage writes `{ [model]: { create?, update?: [{ target, set }] } }` (no target transforms/verdicts/effects/triggers; native constraints/locks/history apply). Final approval reruns the transform as the reviewer (`ctx.approving`). Updates replay with an empty `set` and identical `before` and `after`. Recompute lookups from the held row even when nothing changed. Compare current evidence with the reviewed proposal. Refuse a changed basis and require fresh review. Preserve the return shape. The replay does not apply replacement sets. Only `on_approved` writes then, plus `with` for held deletes.
+- Batch lookups in ≤2 `ctx.query` reads per chunk. `as_of: 'act'` includes prospective writes. `as_of: 'approved'` excludes held writes. Chunks of up to 1,000 rows share one transaction. Budget 3s CPU per callback. Keep model logic near `+model.ts` and shared helpers in `src/lib/`.
 - Business operations are automations (`+<model>_<op>.automation.ts`) taking `{ kind: 'rows', of: '<model>' }` inputs; no named model actions or public upserts.
 - `indexes`: `{ text: [...] }`, `{ semantic: { fields, model, dim } }`, `{ on: [...] }`, or custom vector (`description`, `dim`, `metric`, pure `vector`, `input`, `probe`, optional `rerank`, `candidates` 1–16).
 

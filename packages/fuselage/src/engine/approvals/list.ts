@@ -30,6 +30,7 @@ export const LogEntry = Schema.Struct({
 });
 export type LogEntry = typeof LogEntry.Type;
 export const StoredRow = Schema.Struct({
+	revision: Schema.Int,
 	id: Schema.String,
 	status: ApprovalStatus,
 	step: Schema.Number,
@@ -55,7 +56,8 @@ export const toStored = ({ at_text, ...stored }: typeof StoredRow.Type): Stored 
  * Selects stored requests (`StoredRow`). `fus_approvals` is a ledger no migration may write, so its columns keep the
  * names they were created with (`state`, `collection`, `requestor`); every read of it gives them the engine's.
  */
-export const STORED = `SELECT id::text AS id, state AS status, step, requestor AS requester, requestor_user AS "user", route, collection AS model, record,
+export const STORED = `SELECT id::text AS id,
+		(SELECT revision FROM approval_request WHERE id = fus_approvals.id) AS revision, state AS status, step, requestor AS requester, requestor_user AS "user", route, collection AS model, record,
 		${record_op_sql('fus_approvals')} AS action, action AS verb, records, log, to_json(at)#>>'{}' AS at_text FROM fus_approvals`;
 
 /** Each request of `filter` the caller may see: their own, one they decide or decided, or one whose record they read. */
@@ -229,6 +231,7 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		const graph = yield* teamGraph(db);
 		return seen.map((a): ApprovalView => ({
 			id: a.id,
+			revision: a.revision,
 			model: a.model,
 			record: a.record,
 			action: a.verb,

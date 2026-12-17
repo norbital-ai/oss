@@ -46,25 +46,26 @@ approval request; a request holding many rows says a decision takes them all. Sh
 
 	type Phase =
 		| { readonly kind: 'idle' }
-		| { readonly kind: 'confirming'; readonly request: string; readonly move: Move; readonly reason: string }
-		| { readonly kind: 'submitting'; readonly request: string; readonly move: Move; readonly reason: string };
+		| { readonly kind: 'confirming'; readonly request: string; readonly revision: number; readonly move: Move; readonly reason: string }
+		| { readonly kind: 'submitting'; readonly request: string; readonly revision: number; readonly move: Move; readonly reason: string };
 
 	let phase = $state<Phase>({ kind: 'idle' });
 	let notice = $state<{ readonly request: string; readonly text: string; readonly tone: 'status' | 'error' } | null>(null);
 
-	const active = $derived(phase.kind !== 'idle' && phase.request === request.id ? phase : null);
+	const active = $derived(phase.kind !== 'idle' && phase.request === request.id && phase.revision === request.revision ? phase : null);
 	const busy = $derived(phase.kind === 'submitting');
 	const currentNotice = $derived(notice !== null && notice.request === request.id ? notice : null);
 
 	function decide(v: ApprovalView) {
-		if (phase.kind !== 'confirming' || phase.request !== v.id) return;
+		if (phase.kind !== 'confirming' || phase.request !== v.id || phase.revision !== v.revision) return;
 		const { move, reason } = phase;
 		const note = reason.trim();
 		if (move.reason === 'required' && note === '') return;
-		phase = { kind: 'submitting', request: v.id, move, reason };
+		phase = { kind: 'submitting', request: v.id, revision: v.revision, move, reason };
 		fork(
 			actOutcome(
 				fuselage.approvals.decide(v.id, {
+					revision: v.revision,
 					decision: move.decision,
 					...(note === '' ? {} : { reason: note })
 				})
@@ -89,7 +90,7 @@ approval request; a request holding many rows says a decision takes them all. Sh
 				Effect.ensuring(
 					Effect.sync(() => {
 						if (phase.kind === 'submitting' && phase.request === v.id) {
-							phase = { kind: 'confirming', request: v.id, move, reason };
+							phase = { kind: 'confirming', request: v.id, revision: v.revision, move, reason };
 						}
 					})
 				)
@@ -124,7 +125,7 @@ approval request; a request holding many rows says a decision takes them all. Sh
 							disabled={busy}
 							data-decision={move.decision}
 							onclick={() => {
-								phase = { kind: 'confirming', request: request.id, move, reason: '' };
+								phase = { kind: 'confirming', request: request.id, revision: request.revision, move, reason: '' };
 								notice = null;
 							}}>{decisionText(move.decision)}</Button
 						>

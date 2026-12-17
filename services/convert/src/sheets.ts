@@ -3,8 +3,17 @@ export type Value = string | number | boolean | null;
 export type Merge = { row: number; col: number; rows: number; cols: number };
 /** A picture drawn on the sheet: its image file, anchored at its top-left cell (indexed like `rows`). */
 export type Anchor = { name: string; row: number; col: number };
-export type Sheet = { name: string; columns: string[]; rows: Value[][]; hidden?: true; merges?: Merge[]; images?: Anchor[] };
+export type Formula = { cell: string; formula: string };
+export type Sheet = { name: string; columns: string[]; rows: Value[][]; hidden?: true; formulas?: Formula[]; merges?: Merge[]; images?: Anchor[] };
 export type Sheets = { sheets: Sheet[] };
+
+/** Limit dense output, including holes. Empty rows or columns still cost space. */
+export const MAX_CELLS = 2_000_000;
+export function cellCount(height: number, width: number, remaining = MAX_CELLS): number {
+	const cells = height || width ? Math.max(height, 1) * Math.max(width, 1) : 0;
+	if (cells > remaining) throw new Error('The spreadsheet exceeds the cell limit. Split it into smaller ranges.');
+	return cells;
+}
 
 /** A, B, … Z, AA, AB, … */
 export const letters = (i: number): string => (i < 26 ? '' : letters(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
@@ -15,8 +24,9 @@ export const letters = (i: number): string => (i < 26 ? '' : letters(Math.floor(
  * anchors index `rows`.
  */
 export function sheet(name: string, grid: Value[][], merges: Merge[] = [], images: Anchor[] = []): Sheet {
-	const width = Math.max(0, ...grid.map((r) => r.length), ...merges.map((m) => m.col + m.cols));
-	const rows = grid.map((r) => Array.from({ length: width }, (_, c) => r[c] ?? null));
+	const width = merges.reduce((n, m) => Math.max(n, m.col + m.cols), grid.reduce((n, row) => Math.max(n, row.length), 0));
+	cellCount(grid.length, width);
+	const rows = grid.map((row) => row.length === width ? row : Array.from({ length: width }, (_, c) => row[c] ?? null));
 	const first = rows[0] ?? [];
 	const header =
 		rows.length > 1 &&

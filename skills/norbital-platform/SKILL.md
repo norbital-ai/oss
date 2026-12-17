@@ -1,6 +1,6 @@
 ---
 name: norbital-platform
-description: How Norbital behaves at runtime - approvals, policies, history, audit, agent limits. Read before answering.
+description: Explain platform rules for approvals, access, history, audit and agent limits.
 license: MIT
 metadata:
   package: '@norbital-ai/fuselage'
@@ -8,7 +8,7 @@ metadata:
 
 # The Norbital platform
 
-Use the current catalogue, actor grants and pinned reference. Recent work suggests where to look. Read current facts before answering or acting.
+Use the current catalogue, actor grants and pinned reference. Recent work suggests where to look. Reuse current results until the underlying state or authority changes.
 
 A workspace is tenant source compiled by Fuselage into a running app with an isolated Postgres database (asleep when idle, monotonic UUIDv7 record IDs). Source declares shapes and behaviour. Runtime records hold member identities, integration instances, envoy rows and business catalogues. On Colony each author works in a worktree of the tenant's repository.
 
@@ -27,7 +27,7 @@ Authoring these files: `fuselage-primer`, `authoring-tenant-workspace`.
 
 - Ground every claim in something read this turn.
 - Read the manifest (`describe_workspace`) before describing a schema: two fields for one concept can differ.
-- Read records before stating a count, total or status.
+- Use current records or returned status for counts, totals and state.
 - When you cannot do something, inspect its home first. A model enum or policy needs a source change; a team is a `sys_team` row an administrator edits; a supported catalogue entry is an authorized runtime write. Never invent a configuration screen or insist on a release for a value in records.
 - Do not guess which model or vendor you are.
 - When the platform contradicts its documentation (these references, a skill, a `workspace_lang` doc comment), name the documented rule and what you observed, and report it as a suspected platform fault. Do not change source to work around it unless asked.

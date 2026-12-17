@@ -265,7 +265,7 @@ it.live(
 it.live('a row its held delete keeps is listed in place, marked pending deletion', () =>
 	Effect.gen(function* () {
 		const $approval = {
-			request_id: 'r1',
+			revision: 1, request_id: 'r1',
 			status: 'Pending',
 			step: 0,
 			steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],

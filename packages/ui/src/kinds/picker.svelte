@@ -249,7 +249,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	{:else}
 		<Glyph name={refGlyph} class={CONTROL_ICON} />
 	{/if}
-	<span class="truncate">{readonlyText}</span>
+	<span class="truncate" title={readonlyText}>{readonlyText}</span>
 {/snippet}
 {#if locked}
 	{#if isLinked && value !== null}

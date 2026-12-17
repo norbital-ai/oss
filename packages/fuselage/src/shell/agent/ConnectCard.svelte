@@ -18,6 +18,7 @@
 	import { Cluster } from '@norbital-ai/ui/layout';
 	import type { Json } from '../../decl/values.ts';
 	import type { ShellApi } from '../api-types.ts';
+	import type { ShellFuselage } from '../runtime.ts';
 	import IntegrationSetup from '../../page/IntegrationSetup.svelte';
 	import { based } from '../nav.ts';
 	import { driverLabel } from '../integration/setup.ts';
@@ -28,7 +29,9 @@
 		busy,
 		problem,
 		answer,
-		t
+		t,
+		integration_setup,
+		locale
 	}: {
 		api: Pick<ShellApi, 'integration'>;
 		/** A native setup request or the instance awaiting private pairing. */
@@ -38,16 +41,23 @@
 		/** Resume after setup or decline. Only a server read proves connection. */
 		answer: (done: boolean) => void;
 		t: (key: string) => string;
+		/** The definition's own `+integration.svelte`, drawn here as Settings draws it. */
+		integration_setup?: ShellFuselage['integration_setup'] | undefined;
+		locale?: string | undefined;
 	} = $props();
-	const request = $derived(Predicate.isObject(input) ? setupRequest(input['setup'], input['record']) : undefined);
+	const request = $derived(Predicate.isObject(input) ? setupRequest(input['setup'], input['record'], input['integration']) : undefined);
 	const held = $derived(Option.getOrUndefined(decodeHeldConnect(input)));
 	const client = $derived(held === undefined ? undefined : api.integration(held.instance));
+	const load = $derived(held === undefined ? undefined : integration_setup?.(held.integration));
 </script>
 
 {#if request}
 	<p class="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
 		{t(SYSTEM_UI[request.capability].label)}
-		{#if 'record' in request}<bdi class="text-muted-foreground">{request.record}</bdi>{/if}
+		{#if 'integration' in request}<bdi>{driverLabel(request.integration)}</bdi>{/if}
+		{#if 'record' in request}
+			<bdi class="text-muted-foreground">{Predicate.isObject(input) && typeof input['target'] === 'string' ? input['target'] : request.record}</bdi>
+		{/if}
 	</p>
 	<p class="mt-1 text-sm text-muted-foreground">{t('Complete setup in the new tab, then return here. Keep credentials out of chat.')}</p>
 {:else if client !== undefined}
@@ -58,6 +68,8 @@
 		<IntegrationSetup
 			{client}
 			{t}
+			setup={load === undefined ? undefined : { load }}
+			{...locale === undefined ? {} : { locale }}
 			on_state_change={(state) => {
 				if (state === 'connected' && !busy) answer(true);
 			}}

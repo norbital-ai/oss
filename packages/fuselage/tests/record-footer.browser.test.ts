@@ -2,7 +2,7 @@
 import { expect, it } from '@effect/vitest';
 import { Layer, ManagedRuntime, Schema } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
-import { page } from 'vitest/browser';
+import { cdp, page, userEvent } from 'vitest/browser';
 import { mount, unmount } from 'svelte';
 import type { Json } from '@norbital-ai/store';
 import type { KindsHost } from '../../ui/src/kinds/context.ts';
@@ -38,6 +38,7 @@ const longRow = { ...ROW, ...Object.fromEntries(extraFields.map((name) => [name,
 type Act = { callable: string; input: Json };
 // the harness's props, but `fuselage` (tsgo reads no `<script module>` exports)
 type Options = {
+	rows?: Record<string, Json[]>;
 	catalog?: NonNullable<KindsHost['catalog']>;
 	layout?: 'sheet' | 'page';
 	representation?: 'generated' | 'raw' | 'decorated';
@@ -67,14 +68,17 @@ const withRecord = async (
 	let formActions = 0;
 	// the fuselage build reads through the package edge; the source harness mounts its own
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const { width: _width, height: _height, rows: records, ...props } = options;
+	const data: Record<string, Json[]> = records ?? { jobs: [options.catalog === readonlyCatalog ? longRow : ROW] };
 	const fixture = await scriptedFuselage({
 		catalog: options.catalog ?? catalog,
 		answer: (read) => {
 			if (read.m === 'history') return [];
 			if (read.m !== 'query') throw new Error(`Unexpected footer fixture read ${read.m}`);
-			return Object.fromEntries(Object.keys(readObject(read.a[0])).map((root) => [root, {
-				rows: root === 'jobs' ? [options.catalog === readonlyCatalog ? longRow : ROW] : [], next: null, total: root === 'jobs' ? 1 : 0
-			}]));
+			return Object.fromEntries(Object.keys(readObject(read.a[0])).map((root) => {
+				const rows = data[root] ?? [];
+				return [root, { rows, next: null, total: rows.length }];
+			}));
 		},
 		act: (body) => {
 			const entries = 'callable' in body
@@ -90,7 +94,6 @@ const withRecord = async (
 	});
 	const target = document.createElement('div');
 	document.body.replaceChildren(target);
-	const { width: _width, height: _height, ...props } = options;
 	const view = mount(Harness, {
 		target,
 		props: { fuselage: fixture.fuselage, catalog, on_done: () => {}, on_form_action: () => formActions++, ...props }
@@ -155,6 +158,74 @@ const checkScroll = async (target: HTMLElement, content: HTMLElement) => {
 	expect(window.scrollY).toBe(0);
 	expect(required(document.scrollingElement).scrollHeight).toBeLessThanOrEqual(innerHeight + 1);
 };
+
+it.each([393, 1200])('read-only references show a link or an unframed dash at %i px', async (width) => {
+	const crews = { label: ['name'], record_label: 'record.name', fields: { name: { kind: 'text' } } } as const;
+	const jobs = {
+		...catalog.jobs,
+		fields: {
+			title: catalog.jobs.fields.title,
+			crew: { kind: 'ref', to: 'crews' },
+			backup: { kind: 'ref', to: 'crews', optional: true }
+		}
+	} as const;
+	const previous = location.href;
+	const browser = cdp();
+	await browser.send('Emulation.setTouchEmulationEnabled', { enabled: width === 393 });
+	try {
+		await withRecord({
+			width, representation: 'generated', catalog: { jobs, crews },
+			rows: { jobs: [{ ...ROW, backup: null }], crews: [{ id: 'B', name: 'Blue team' }] }
+		}, async (target) => {
+			const link = '[data-field=crew] [data-ref-open]';
+			await expect.poll(() => target.querySelector(link)?.textContent?.trim()).toBe('Blue team');
+			for (const name of ['crew', 'backup']) {
+				const body = required(target.querySelector(`[data-field=${name}] [data-field-body]`));
+				const value = required(body.firstElementChild);
+				expect(getComputedStyle(value).borderTopWidth).toBe('0px');
+				expect(getComputedStyle(value).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+				expect(getComputedStyle(body, '::before').content).toBe('none');
+				if (name === 'backup') expect(body.textContent?.trim()).toBe('—');
+			}
+			const button = required(target.querySelector<HTMLElement>(link));
+			const title = required(target.querySelector('[data-field=title] [data-readonly]'));
+			expect(getComputedStyle(button).fontSize).toBe(getComputedStyle(title).fontSize);
+			const normal = getComputedStyle(title).color;
+			expect(getComputedStyle(button).color).toBe(normal);
+			if (width === 1200) {
+				await userEvent.hover(button);
+				expect(getComputedStyle(button).color).not.toBe(normal);
+				await userEvent.hover(title);
+				expect(getComputedStyle(button).color).toBe(normal);
+			}
+			button.focus();
+			await userEvent.keyboard('{Enter}');
+			expect(new URL(location.href).searchParams.get('record')).toBe('crews/B');
+		});
+	} finally {
+		history.replaceState(null, '', previous);
+		await browser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+	}
+});
+
+it.each([393, 1200])('a single enum is a compact badge until Edit at %i px', async (width) => {
+	const jobs = {
+		...catalog.jobs,
+		fields: { ...catalog.jobs.fields, crew: { kind: 'enum', values: ['A', 'B'] } }
+	} satisfies NonNullable<KindsHost['catalog']>[string];
+	await withRecord({
+		width, layout: 'sheet', representation: 'generated', mode: 'view', catalog: { jobs }
+	}, async (target) => {
+		const field = '[data-field=crew]';
+		await expect.poll(() => target.querySelector(field + ' [data-enum-value]')?.textContent?.trim()).toBe('B');
+		const body = required(target.querySelector(field + ' [data-field-body]'));
+		expect(body.querySelector('[data-selector-value], [role=combobox]')).toBeNull();
+		const badge = required(body.querySelector('[data-enum-list] [data-enum-value]'));
+		expect(badge.getBoundingClientRect().width).toBeLessThan(body.clientWidth);
+		await page.getByRole('button', { name: 'Edit', exact: true }).click();
+		await expect.poll(() => target.querySelector(field + ' [role=combobox]')).not.toBeNull();
+	});
+});
 
 it.each([
 	{ layout: 'sheet', representation: 'generated', width: 1200, height: 850 },

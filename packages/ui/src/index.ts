@@ -33,7 +33,11 @@ export type {
 	DateMatrixRow
 } from './date-matrix/DateMatrix.svelte';
 export { default as ChildGrid } from './relations/ChildGrid.svelte';
-export { default as Chart } from './chart/Chart.svelte';
+export {
+	default as Chart,
+	type ChartReferenceLine,
+	type ChartSeriesStyle
+} from './chart/Chart.svelte';
 /** A workspace metric's measured trend, with shared units and optional capacity lines. */
 export { default as UsageChart, format_metric_value } from './chart/UsageChart.svelte';
 export { default as CustomView } from './model/CustomView.svelte';
@@ -202,6 +206,8 @@ export {
 	Form,
 	type FormProps,
 	FormState,
+	type FieldDerive,
+	type FieldDeriveState,
 	use_form,
 	use_record_controller,
 	type Row

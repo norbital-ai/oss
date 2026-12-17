@@ -8,6 +8,8 @@ export {
 	FormState,
 	use_form,
 	use_record_controller,
+	type FieldDerive,
+	type FieldDeriveState,
 	type RecordControllerScope,
 	type SemanticIssue
 } from './form-state.svelte.js';

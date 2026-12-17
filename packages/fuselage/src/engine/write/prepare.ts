@@ -3,7 +3,6 @@ import { Effect } from 'effect';
 import { canonical } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
 import { LIMITS, type Invocation, type Outcome, type RowData } from '../contracts.ts';
-import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import { envoyChannelTransform, instanceTransform } from '../integrations/instances.ts';
 import { prepareSysUserUpdates, type SysUserUpdateHooks } from '../identity/members.ts';
@@ -48,11 +47,7 @@ type ResolutionState = {
 
 const displayNameTransform =
 	(model: string) =>
-	(
-		_db: TenantDb,
-		_m: EngineManifest,
-		items: readonly Item[]
-	): Effect.Effect<readonly Item[] | Outcome> => {
+	(_m: EngineManifest, items: readonly Item[]): readonly Item[] | Outcome => {
 		const changed: Item[] = [];
 		for (const item of items) {
 			const c = item.change;
@@ -62,59 +57,24 @@ const displayNameTransform =
 			}
 			const name = c.set['name'].trim();
 			if (name.length === 0 || name.length > 120)
-				return Effect.succeed(
-					refused('check', 'A display name must have 1–120 characters.', [...c.path, 'set', 'name'])
-				);
+				return refused('check', 'A display name must have 1–120 characters.', [...c.path, 'set', 'name']);
 			changed.push({ ...item, change: { ...c, set: { ...c.set, name } } });
 		}
-		return Effect.succeed(changed);
+		return changed;
 	};
 
+// Resolved references include earlier creates in the act, even before the batch commits.
 const ENGINE_TRANSFORMS: {
 	readonly [model: string]: (
-		db: TenantDb,
 		m: EngineManifest,
 		items: readonly Item[],
-		pre: ReadonlyMap<string, RowData>
-	) => Effect.Effect<readonly Item[] | Outcome, EngineError>;
+		lookup: (model: string, id: string) => RowData | undefined
+	) => readonly Item[] | Outcome;
 } = {
 	sys_workspace: displayNameTransform('sys_workspace'),
-	sys_integration: (_db, m, items, pre) =>
-		Effect.succeed(instanceTransform(m, items, (id) => pre.get(k('sys_integration', id)))),
-	sys_envoy_channel: Effect.fnUntraced(function* (
-		db: TenantDb,
-		m: EngineManifest,
-		items: readonly Item[]
-	) {
-		const needsLookup = items.some(
-			({ change: c }) => c.model === 'sys_envoy_channel' && c.op !== 'delete' && c.op !== 'update'
-		);
-		const [envoysRes, instancesRes] = needsLookup
-			? yield* db.read([
-					{ text: 'SELECT id::text AS id FROM sys_envoy WHERE active', params: [] },
-					{ text: 'SELECT id, integration, owner FROM sys_integration', params: [] }
-				])
-			: [undefined, undefined];
-		const activeEnvoys = new Set(
-			(envoysRes?.rows ?? []).flatMap((row) => (typeof row['id'] === 'string' ? [row['id']] : []))
-		);
-		const knownInstances = new Map(
-			(instancesRes?.rows ?? []).flatMap((row) =>
-				typeof row['id'] === 'string' && typeof row['integration'] === 'string'
-					? [
-							[
-								row['id'],
-								{
-									integration: row['integration'],
-									owner: typeof row['owner'] === 'string' ? row['owner'] : null
-								}
-							] as const
-						]
-					: []
-			)
-		);
-		return envoyChannelTransform(m, items, activeEnvoys, knownInstances);
-	})
+	sys_integration: (m, items, lookup) =>
+		instanceTransform(m, items, (id) => lookup('sys_integration', id)),
+	sys_envoy_channel: envoyChannelTransform
 };
 
 const resolveLevel = Effect.fn('Fuselage.resolveLevel')(function* (
@@ -228,6 +188,7 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 	const rooted = yield* resolveLevel(context, items, 0, state);
 	if ('kind' in rooted) return { guest: runs, outcome: rooted };
 	items = rooted;
+	let preparedRows: ActRows | undefined;
 	const plan = Effect.fn('Fuselage.prepareStaged')(function* (
 		siblings: readonly ActRows[]
 	): Effect.fn.Return<PreparedPlan | StoppedPlan, EngineError> {
@@ -390,13 +351,13 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 		}
 		for (const [model, transform] of Object.entries(ENGINE_TRANSFORMS)) {
 			if (!items.some((item) => item.change.model === model)) continue;
-			const t = yield* transform(e.db, m, items, pre);
+			const t = transform(m, items, (target, id) => pre.get(k(target, id)));
 			if ('kind' in t) return { guest: runs, outcome: t };
 			items = [...t];
 		}
 		const owned = syncOwnership(m, r, items);
 		if (owned !== null) return { guest: runs, outcome: owned };
-		staged.rows = stagedRows(items, pre);
+		preparedRows = stagedRows(items, pre);
 		return {
 			guest: runs,
 			items,
@@ -409,6 +370,5 @@ export const prepareChanges = Effect.fn('Fuselage.prepareChanges')(function* (
 			...(sysUser === undefined ? {} : { sysUser })
 		};
 	});
-	const staged: Staging<PreparedPlan | StoppedPlan> = { rows: stagedRows(items, pre), plan };
-	return staged;
+	return { rows: stagedRows(items, pre), plannedRows: () => preparedRows, plan };
 });

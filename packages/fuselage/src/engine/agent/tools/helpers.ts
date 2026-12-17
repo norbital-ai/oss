@@ -357,32 +357,40 @@ export const fileSyncs = (m: EngineManifest, a: Authority): FileSync[] =>
 				})
 			);
 
-/** What the actor reaches of the workspace, as its Code Mode types and declarations show it (`workspaceTypes`). */
+/** What the actor reaches of the workspace, as its Code Mode types and declarations show it. */
 export const workspaceScope = (
 	m: EngineManifest,
 	a: Authority,
 	acts: ReadonlyMap<string, Spec>,
-	syncs: readonly FileSync[]
-): WorkspaceScope => ({
-	outputs: (model) => readOutputs(m, a, model),
-	writable: (model, verb) => {
+	syncs: readonly FileSync[],
+	settings: 'none' | 'own' | 'workspace' = a.admin ? 'workspace' : 'own'
+): WorkspaceScope => {
+	const writableAt = (model: string, verb: 'create' | 'update', path: string) => {
 		const arms = a.admin
 			? [layered(m).exposures[model]?.[verb]?.columns ?? {}]
 			: (a.models[model]?.[verb] ?? []).map((arm) => arm.columns);
 		return new Set(
 			arms.flatMap((columns) => [
-				...(columns[model] ?? []),
-				...Object.keys(columns).flatMap((path) => {
-					const relation = path.startsWith(`${model}.`) ? path.slice(model.length + 1) : '';
+				...(columns[path] ?? []),
+				...Object.keys(columns).flatMap((p) => {
+					const relation = p.startsWith(`${path}.`) ? p.slice(path.length + 1) : '';
 					return relation === '' || relation.includes('.') ? [] : [relation];
 				})
 			])
 		);
-	},
-	acts: new Set(acts.keys()),
-	automations: new Set(a.automations),
-	syncs: new Set(syncs.map((one) => `${one.model}.${one.sync}`))
-});
+	};
+	return {
+		outputs: (model) => readOutputs(m, a, model),
+		writable: (model, verb) => writableAt(model, verb, model),
+		writableAt,
+		acts: new Set(acts.keys()),
+		automations: new Set(a.automations),
+		syncs: new Set(syncs.map((one) => `${one.model}.${one.sync}`)),
+		syncModes: new Map(syncs.map((one) => [`${one.model}.${one.sync}`, one.modes] as const)),
+		admin: a.admin,
+		settings
+	};
+};
 
 export function callablesFor(m: EngineManifest, a: Authority): Map<string, Spec> {
 	const acts = new Map<string, Spec>();

@@ -2,8 +2,9 @@
 // (`build/host-api.js`) driven only through HOST_API — verify, branch and migrate, links, activate — over the facilities
 // of its host file (`norbital.host.ts`). This process owns admission, the deadline and cron clocks, the static pages and
 // the HTTP listener around the `ActiveWorkspace` the release answers.
+import { existsSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -35,6 +36,7 @@ import {
 	type HostApi,
 	type HostApiV2,
 	type HostApiV3,
+	type HostApiV4,
 	HOST_LIMITS,
 	HostApiFailure,
 	type HostProtocolRegistry,
@@ -52,14 +54,18 @@ import {
 	host_api_v2,
 	host_api_v3,
 	host_api_v4,
+	host_api_v5,
 	host_api_version,
 	host_file_of,
 	images_port,
+	type LangWorkspace,
 	load_host,
 	local_bundler,
+	makeTypeService,
 	mcp_port,
 	node_guests,
-	public_fetch
+	public_fetch,
+	typing_port
 } from '@norbital-ai/host-api/node';
 import { envelope } from './envelope.ts';
 
@@ -92,20 +98,30 @@ export class ServerError extends Schema.TaggedError<ServerError>()('ServerError'
 }) {}
 const refuse = (message: string) => new ServerError({ code: 'invalid_spec', message });
 
-/** A release before v4 checks its agent's scripts with its own linter, which its host hands back, and takes no `scope`. */
+/** A release before v4 checks its agent's scripts with its own linter, which its host hands back, and takes no `scope` or `typing`. */
 const before_v4 = (api: HostApiV2 | HostApiV3): HostApi => {
 	const linter = api.codeModeLinter === undefined ? {} : { codeModeLinter: api.codeModeLinter };
 	return {
 		...api,
-		activate: (ports, options) => api.activate({ ...ports, agent: { ...ports.agent, ...linter } }, options),
+		activate: (ports, options) =>
+			api.activate(
+				{ ...Struct.omit(ports, ['typing']), agent: { ...ports.agent, ...linter } },
+				options
+			),
 		branch: (ports, options) => api.branch(Struct.omit(ports, ['scope']), options)
 	};
 };
+/** A v4 release takes no `typing` port. */
+const adapt_v4 = (api: HostApiV4): HostApi => ({
+	...api,
+	activate: (ports, options) => api.activate(Struct.omit(ports, ['typing']), options)
+});
 /** Exhaustive compile-time-checked protocol dispatch across all supported HOST_API major versions. */
 const HOST_PROTOCOLS = {
 	2: { version: 2, decode: host_api_v2, adapt: before_v4 },
 	3: { version: 3, decode: host_api_v3, adapt: before_v4 },
-	4: { version: 4, decode: host_api_v4, adapt: (api) => api }
+	4: { version: 4, decode: host_api_v4, adapt: adapt_v4 },
+	5: { version: 5, decode: host_api_v5, adapt: (api) => api }
 } as const satisfies HostProtocolRegistry;
 
 const dispatchProtocol = (raw: unknown, supported: string): HostApi => {
@@ -125,6 +141,8 @@ const dispatchProtocol = (raw: unknown, supported: string): HostApi => {
 			return HOST_PROTOCOLS[3].adapt(HOST_PROTOCOLS[3].decode(raw));
 		case 4:
 			return HOST_PROTOCOLS[4].adapt(HOST_PROTOCOLS[4].decode(raw));
+		case 5:
+			return HOST_PROTOCOLS[5].adapt(HOST_PROTOCOLS[5].decode(raw));
 	}
 };
 
@@ -353,6 +371,46 @@ export const ServerLive = (options: ServeOptions) =>
 			});
 			const mcp = yield* mcp_port;
 			const bundler = yield* local_bundler(SCOPE);
+			const typeService = yield* makeTypeService();
+			const typingWorkspace = (() => {
+				const TREE_SKIP = new Set(['node_modules', '.git', 'assets', 'build', 'dist']);
+				const TREE_GENERATED = new Set([
+					'.norbital/names.ts',
+					'.norbital/tsconfig.json',
+					'.norbital/fuselage.d.ts'
+				]);
+				const isGenerated = (p: string) =>
+					TREE_GENERATED.has(p) || /^\.norbital\/(models|integrations)(\/[^/]+\.ts)?$/.test(p);
+				const TREE_TEXT = /\.(ts|svelte|json|js|mjs)$/;
+				let held: Promise<LangWorkspace> | undefined;
+				return (): Promise<LangWorkspace> =>
+					(held ??= (async () => {
+						const root = existsSync(join(options.artifact, 'workspace', '.norbital', 'names.ts'))
+							? join(options.artifact, 'workspace')
+							: options.workspace;
+						const files = new Map<string, string>();
+						const walk = async (rel: string): Promise<void> => {
+							for (const entry of await readdir(join(root, rel), { withFileTypes: true })) {
+								const p = rel === '' ? entry.name : `${rel}/${entry.name}`;
+								if (TREE_SKIP.has(entry.name) || (p.startsWith('.norbital/') && !isGenerated(p)))
+									continue;
+								if (entry.isDirectory()) await walk(p);
+								else if (TREE_TEXT.test(entry.name)) {
+									const { size } = await stat(join(root, p));
+									if (size <= 1_048_576) files.set(p, await readFile(join(root, p), 'utf8'));
+								}
+							}
+						};
+						if (existsSync(root)) await walk('');
+						const modules = join(options.workspace, 'node_modules');
+						return {
+							tenant: header.handle || SCOPE,
+							files,
+							...(existsSync(modules) ? { modules } : {})
+						};
+					})());
+			})();
+			const typing = typing_port(typeService, typingWorkspace, { run });
 			const draftDir = options.draftDir?.trim();
 			const draftPort: import('@norbital-ai/host-api').WorkspacePort | undefined =
 				draftDir !== undefined && draftDir !== ''
@@ -411,6 +469,7 @@ export const ServerLive = (options: ServeOptions) =>
 							images: images_port,
 							mcp,
 							bundler,
+							typing,
 							convert: serving.convert ?? off,
 							render: serving.render ?? off,
 							geocoder: serving.geocoder ?? off,

@@ -674,6 +674,11 @@ describe('Studio outcomes outside the folded steps', () => {
 	);
 });
 
+it('names every operation in a shared approval without internal model prefixes', () => {
+	expect(stepView('act', { acts: { 'sys_envoy.create': [], 'sys_envoy_channel.create': [], 'jobs.update': [] } }).verb)
+		.toBe('Create envoy, Create envoy channel, Update jobs');
+});
+
 it('a clipped atomic act still names its first write', () => {
 	const clipped = '{"acts":{"trials.create":[{"project_id":"p1","sample_label":"8A","compo';
 	expect(stepView('act', stepArgs(clipped)).verb).toBe('Create trials');

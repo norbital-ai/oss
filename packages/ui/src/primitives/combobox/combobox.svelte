@@ -298,7 +298,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		? selectionText
 		: (current?.label ?? display ?? (isSingle(props) ? (props.value ?? '') : ''))}
 	<span {id} data-selector-value class={cn(SELECT_VALUE, !label && 'text-muted-foreground', className)}>
-		<span class="truncate">{label || t('none')}</span>
+		<span class="line-clamp-3 min-w-0 break-words" title={label || undefined}>{label || t('none')}</span>
 	</span>
 {:else}
 	<Popover.Root {open} on_open_change={toggle}>

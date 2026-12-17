@@ -111,6 +111,10 @@ export default bind_system_model('sys_message')({
 	},
 	outputs: { default: { fields: 'all' } },
 	indexes: {
+		by_work_hint_age: {
+			on: ['created_at'],
+			where: { role: { eq: 'assistant' }, meta: { contains: { tag: 'reply', learned: {} } } }
+		},
 		by_conversation_seq: { on: ['conversation', 'seq'] },
 		by_integration_provider_id: { on: ['integration', 'provider_id'] },
 		by_conversation: { on: ['conversation'], where: { state: { eq: 'queued' } } },

@@ -15,7 +15,7 @@ import { acts_on } from './support/act-one.ts';
 import { with_each } from './support/guest-each.ts';
 
 const lineCols = ['label', 'amount'];
-// `tags.create` reads the act; `orders.update` upper-cases the title it is written with
+// `tags.create` and `lines.create` read the act; `orders` upper-cases the title it is written with and a create fills its note
 const manifest: EngineManifest = {
 	...base,
 	exposures: {
@@ -30,6 +30,13 @@ const manifest: EngineManifest = {
 			},
 			create: { columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols }, transform: true },
 			update: { columns: { orders: ['title', 'note', 'status'], 'orders.lines': lineCols }, transform: true },
+			delete: {}
+		},
+		lines: {
+			...base.exposures.lines,
+			outputs: { default: { lines: { fields: 'all' } } },
+			create: { columns: { lines: ['order', ...lineCols] }, transform: true },
+			update: { columns: { lines: lineCols } },
 			delete: {}
 		},
 		tags: {
@@ -53,7 +60,7 @@ type Seen = typeof Seen.Type;
 const fixture = Effect.gen(function* () {
 	const { db } = yield* open(manifest);
 	const seen: Seen[] = [];
-	/** `tags.create` reads orders and lines as the act leaves them, in one request; `orders.update` upper-cases. */
+	/** `tags.create` reads orders and lines as the act leaves them, in one request; `orders` upper-cases its title and a create fills its note. */
 	const invoke = (inv: Invocation, bridge: Bridge): Effect.Effect<GuestOutcome> =>
 		Effect.gen(function* () {
 			const changes = yield* Schema.decodeUnknownEffect(Changes)(inv.input).pipe(Effect.orDie);
@@ -62,9 +69,40 @@ const fixture = Effect.gen(function* () {
 				return {
 					kind: 'ok' as const,
 					output: sets.map((set) =>
-						typeof set['title'] === 'string' ? { ...set, title: set['title'].toUpperCase() } : set
+						typeof set['title'] === 'string'
+							? {
+									...set,
+									title: set['title'].toUpperCase(),
+									...(inv.kind === 'create' ? { note: set['note'] ?? `filled:${set['title']}` } : {})
+								}
+							: set
 					)
 				};
+			if (inv.target === 'lines') {
+				const orders = yield* read(cat, 'orders', { all: true, select: { title: true, note: true } }).pipe(
+					Effect.mapError(from_store),
+					Effect.orDie
+				);
+				const [answer] = yield* bridge.cross([
+					{ _tag: 'read', read: { kind: 'request', roots: [{ root: 'orders', read: orders, prospective: true }] } }
+				]);
+				if (answer?.ok !== true || !Predicate.isObject(answer.value))
+					return { kind: 'refused' as const, message: JSON.stringify(answer) };
+				const ParentOrders = Schema.Struct({
+					orders: Schema.Struct({
+						rows: Schema.Array(Schema.Struct({ id: Schema.String, note: Schema.NullOr(Schema.String) }))
+					})
+				});
+				const { orders: parentOrders } = yield* Schema.decodeUnknownEffect(ParentOrders)(answer.value).pipe(
+					Effect.orDie
+				);
+				for (const set of sets) {
+					const parent = parentOrders.rows.find((r) => r.id === set['order']);
+					if (set['label'] === 'needs-filled' && parent?.note !== 'filled:FilledParent')
+						return { kind: 'refused' as const, message: `missing filled note: ${String(parent?.note)}` };
+				}
+				return { kind: 'ok' as const, output: sets };
+			}
 			const orders = yield* read(cat, 'orders', { all: true, select: { title: true } }).pipe(
 				Effect.mapError(from_store),
 				Effect.orDie
@@ -192,6 +230,20 @@ describe('an as_of act read across the keys of one act', () => {
 			expect(act?.lines.rows.map((row) => ({ label: row.label, order: row.order }))).toEqual([
 				{ label: 'child', order: minted }
 			]);
+		})
+	);
+
+	it.effect('in an ordered batch, a later key sees columns filled by an earlier key transform', () =>
+		Effect.gen(function* () {
+			const { db, acts } = yield* fixture;
+			const minted = '0199a000-0000-7000-8000-0000000000f2';
+			const { outcome } = yield* acts([
+				{ model: 'orders', verb: 'create', input: [{ id: minted, title: 'FilledParent' }] },
+				{ model: 'lines', verb: 'create', input: [{ order: minted, label: 'needs-filled', amount: '9' }] }
+			]);
+			expect(outcome.kind).toBe('committed');
+			const [orders] = yield* db.read([{ text: 'SELECT note FROM orders WHERE id = $1', params: [minted] }]);
+			expect(orders?.rows).toEqual([{ note: 'filled:FilledParent' }]);
 		})
 	);
 });

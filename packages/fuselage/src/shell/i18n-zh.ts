@@ -335,8 +335,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Approvals: '审批',
 	Approve: '批准',
 	'Ask Norbius': '询问 Norbius',
-	'Attach a nonempty image, document, spreadsheet, slides, recording or text file.':
-		'请附加非空的图片、文档、电子表格、演示文稿、录音或文本文件。',
+	'Attach a nonempty document, image, recording, archive, 3D model or text file.':
+		'请附加非空的文档、图片、录音、压缩包、三维模型或文本文件。',
 	'Attach at most 8 files.': '最多附加 8 个文件。',
 	'A file is at most {size} MiB.': '单个文件最大 {size} MiB。',
 	'Attached message': '附加的消息',
@@ -739,7 +739,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'The walkthrough could not be loaded.': '无法加载导览。',
 	'The text could not be copied.': '无法复制文本。',
 	'The workspace declares no secrets.': '工作区未声明任何密钥。',
-	'This request is no longer pending.': '此请求已不再待处理。',
+	'This request changed. Review it again before deciding.': '此请求已更改。请重新查看后再决定。',
 	'Some records were left as they are. The request says which and why.':
 		'部分记录保持原样。申请中说明了是哪些记录及原因。',
 	'This workspace was updated. Reload to continue with the new version.':

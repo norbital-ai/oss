@@ -8,7 +8,7 @@
 	import { Effect } from 'effect';
 	import { untrack, type Snippet } from 'svelte';
 	import { create_radio_group, watch } from '@norbital-ai/ui/behaviors';
-	import type { SystemUiIntent } from '../../protocol/system-ui.ts';
+	import { envoyPolicyHint, type SystemUiIntent } from '../../protocol/system-ui.ts';
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
 	import {
 		Badge,
@@ -37,7 +37,7 @@
 	import EnvoyFields from './EnvoyFields.svelte';
 	import ListeningScopeEditor from './ListeningScopeEditor.svelte';
 	import Setup from './Setup.svelte';
-	import { driverIcon, driverLabel, instanceMade } from './setup.ts';
+	import { driverIcon, driverLabel } from './setup.ts';
 
 	let {
 		ctx,
@@ -384,7 +384,7 @@
 		() => configuration?.key,
 		() => {
 			const request = configuration?.request;
-			if (request?.capability === 'envoy.create') {
+			if (request?.capability === 'envoy.create' && settings.policies.length) {
 				chosenCreateKey = undefined;
 				sheet = { kind: 'create', name: '' };
 			} else if (request?.capability === 'channel.create') {
@@ -399,30 +399,13 @@
 
 	const bindChannel = (envoy: Pick<Envoy, 'id' | 'name'>, option: ChannelOption) =>
 		Effect.gen(function* () {
-			const integrationId =
-				option.kind === 'existing'
-					? option.instance.id
-					: yield* fuselage
-							.act({
-								'sys_integration.create': [
-									{
-										integration: option.integration,
-										name: envoy.name || option.label
-									}
-								]
-							})
-							.pipe(
-								Effect.flatMap((outcome) =>
-									instanceMade(outcome, t('This connection could not be made.'))
-								)
-							);
+			const integrationId = option.kind === 'existing' ? option.instance.id : crypto.randomUUID();
+			const name = option.kind === 'existing' ? option.instance.name : envoy.name || option.label;
 			const linkOutcome = yield* fuselage.act({
-				'sys_envoy_channel.create': [
-					{
-						envoy: envoy.id,
-						integration: integrationId
-					}
-				]
+				...(option.kind === 'existing' ? {} : {
+					'sys_integration.create': [{ id: integrationId, integration: option.integration, name }]
+				}),
+				'sys_envoy_channel.create': [{ envoy: envoy.id, integration: integrationId }]
 			});
 			if (linkOutcome.kind !== 'committed') {
 				return yield* Effect.fail({
@@ -435,7 +418,7 @@
 			return {
 				instanceId: integrationId,
 				connected,
-				name: option.kind === 'existing' ? option.instance.name : envoy.name || option.label,
+				name,
 				driver: option.driver,
 				icon: option.icon
 			};
@@ -537,7 +520,7 @@
 				</p>
 			{/if}
 		</Stack>
-		<Button {@attach tourAnchor('envoys')} onclick={openCreate} data-new-envoy>
+		<Button {@attach tourAnchor('envoys')} onclick={openCreate} disabled={!settings.policies.length} data-new-envoy>
 			<Icon name="lucide:plus" class="size-4" />{t('New envoy')}
 		</Button>
 	</div>
@@ -546,7 +529,11 @@
 		<p class="text-sm text-destructive" role="alert">{offers.error.message}</p>
 	{/if}
 
-	{#if settings.envoys.length === 0}
+	{#if !settings.policies.length}
+		<p class="text-sm text-muted-foreground" role="status">{t(envoyPolicyHint)}</p>
+	{/if}
+
+	{#if settings.envoys.length === 0 && settings.policies.length}
 		<EmptyState
 			variant="inset"
 			icon="link"

@@ -679,6 +679,8 @@ export type TurnResult = { readonly ran: boolean; readonly reply: MessageRow | n
 export type AgentsShape = {
 	/** A planned close: every turn holds at its next step; answers once none is inside one. */
 	readonly park: Effect.Effect<void>;
+	/** Answers once every running agent turn fiber in this engine has finished. */
+	readonly settled: Effect.Effect<void>;
 	readonly start: (o: {
 		/** Its id when the caller derives one (a task's, from its run); a fresh one otherwise. */
 		readonly id?: string | undefined;

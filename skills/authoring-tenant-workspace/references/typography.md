@@ -13,7 +13,7 @@ Use semantic roles first; each token sets its own weight, leading and tracking. 
 
 ## Rules
 
-- Never pair a role/token with `font-*`, `leading-*`, `tracking-*`, `uppercase` or colour (a size + colour like `text-sm text-muted-foreground` is fine). Never restate roles built into `FieldControl`, `Label`, `Card.Title`, `Dialog.Title`, `Sheet.Title`.
+- Never pair a role/token with `font-*`, `leading-*`, `tracking-*`, `uppercase` or colour (a size + colour like `text-sm text-muted-foreground` is fine). Never restate roles built into `FieldControl`, `Label`, `Dialog.Title`, `Alert.Title`, or `Sheet` `title`.
 - Banned outside prose/markdown: `font-semibold`, `font-bold`, `<b>`/`<strong>`, `text-lg`/`xl`/`2xl`–`9xl`, marketing display tokens (`text-marketing-*`), arbitrary `text-[...]` (min 10px), text opacity (`text-foreground/70`), and literal palette shades (`text-brand-700`, `bg-brand-100`).
 - Use semantic tokens: `text-brand-text`, `bg-brand-muted`, `text-brand` (theme overrides live in `+workspace.ts`).
 - Geist Mono (11–13px) is for code, JSON, logs, IDs and technical data only.

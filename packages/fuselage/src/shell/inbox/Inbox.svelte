@@ -129,6 +129,7 @@
 		yield* Effect.gen(function* () {
 			const result = yield* Effect.result(
 				fuselage.approvals.decide(r.id, {
+					revision: r.revision,
 					decision: move.decision,
 					...(note.trim() ? { reason: note.trim() } : {})
 				})
@@ -145,7 +146,7 @@
 				result.failure._tag === 'ActRefused'
 					? t(result.failure.message)
 					: result.failure._tag === 'ActConflict'
-						? t('This request is no longer pending.')
+						? t('This request changed. Review it again before deciding.')
 						: t('The outcome is unknown; refresh to see it.');
 			flow = fromPrompt
 				? { status: 'prompt', request: r, move, reason: note, error }

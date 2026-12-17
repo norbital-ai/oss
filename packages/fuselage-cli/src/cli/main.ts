@@ -54,7 +54,11 @@ const json = Flag.Boolean('json').pipe(
 	Flag.withDefault(false)
 );
 const noTypes = Flag.Boolean('no-types').pipe(
-	Flag.withDescription('skip the whole-program type check; a warm host type service answers it instead'),
+	Flag.withDescription('skip the entire type stage (TS/Svelte types, Svelte warnings, assertion lint)'),
+	Flag.withDefault(false)
+);
+const noTsTypes = Flag.Boolean('no-ts-types').pipe(
+	Flag.withDescription('skip the cold TS/Svelte whole-program type check; a warm host TypeService answers it while keeping Svelte warnings and assertion lint'),
 	Flag.withDefault(false)
 );
 /** A job reads a failed run's errors from the last stderr line, `{"errors":[…]}`. */
@@ -70,20 +74,20 @@ const reported = (json: boolean) => (error: AuthorErrors) =>
  * `node_modules`. Runs `fuselage sync`, then discover → names → bundle → evaluate → manifest → seed decode → schema and
  * migration history → types. Run it before a commit and in CI. Exit 0 ok, 1 author errors, 2 tool failure.
  */
-const checkCommand = Command.make('check', { dir, json, noTypes }, ({ dir, json, noTypes }) =>
+const checkCommand = Command.make('check', { dir, json, noTypes, noTsTypes }, ({ dir, json, noTypes, noTsTypes }) =>
 	Effect.gen(function* () {
 		const { diagnose } = yield* Effect.tryPromise({
 			try: () => import('./check.ts'),
 			catch: (cause) => new ToolFailure({ message: 'The workspace checker could not load.', cause })
 		});
-		const result = yield* diagnose(resolve(dir), { types: !noTypes });
+		const result = yield* diagnose(resolve(dir), { types: !noTypes, tsTypes: !noTsTypes });
 		if (result.errors.length > 0)
 			return yield* Effect.fail(
 				authorErrors(result.errors)
 			);
 		for (const advice of result.advice) yield* Console.log(`note ${advice.code} ${advice.message}`);
 		yield* Console.log(
-			`ok (${result.stages.join(' → ')}${noTypes ? '' : ' → types'})`
+			`ok (${result.stages.join(' → ')}${noTypes || noTsTypes ? '' : ' → types'})`
 		);
 	}).pipe(Effect.catchTag('AuthorErrors', reported(json)))
 );

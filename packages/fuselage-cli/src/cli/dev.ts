@@ -10,7 +10,7 @@ import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 import { createServer } from 'node:http';
 import { clientDevServer } from '../compiler/artifact/client.ts';
 import { fileURLToPath } from 'node:url';
-import { artifact_port, load_host, node_guests } from '@norbital-ai/host-api/node';
+import { artifact_port, load_host, makeTypeService, node_guests, typing_port } from '@norbital-ai/host-api/node';
 import { DOCS_DIR } from '@norbital-ai/fuselage/docs';
 import {
 	call,
@@ -21,6 +21,7 @@ import {
 import { HOST_API } from '@norbital-ai/fuselage/host-api';
 import { client_page } from '@norbital-ai/host-api';
 import { buildWorkspace, ToolFailure, watchWorkspace, type Built, type Log } from './build.ts';
+import { workspaceFiles } from './check.ts';
 
 /**
  * `fuselage dev` tethered (no host file), the process `env start` runs per template: the realm's watcher hands each build to
@@ -105,10 +106,17 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 	options: { readonly port: number; readonly log: Log }
 ) {
 	const path = yield* Path.Path;
+	const io = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 	const { facilities, serving } = yield* load_host(hostFile);
 	const public_url = `http://127.0.0.1:${options.port}`;
 	const native = yield* node_ports();
 	const guests = node_guests();
+	const typeService = yield* makeTypeService();
+	const typing = typing_port(typeService, async () => ({
+		tenant: SCOPE,
+		files: await Effect.runPromise(workspaceFiles(root).pipe(Effect.provide(io))),
+		modules: path.join(root, 'node_modules')
+	}));
 	const watching = {
 		log: options.log,
 		spaServed: true
@@ -141,6 +149,7 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 				// the untethered loop runs guest code as fuselage-server does: `node:vm` contexts in this process
 				guests,
 				native,
+				typing,
 				workspace: { name: built.artifact.artifact.name, handle: built.artifact.artifact.handle },
 				admit: (work) => work,
 				log: options.log
@@ -215,7 +224,6 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 			})
 	);
 	options.log(`dev ready (untethered, ${hostFile}): ${public_url}`);
-	const io = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 	yield* watchWorkspace(
 		root,
 		watching,

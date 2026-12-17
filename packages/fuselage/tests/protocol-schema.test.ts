@@ -293,16 +293,18 @@ describe('the own callables', () => {
 		expect(
 			decode({
 				callable: 'approvals.decide',
-				input: { request_id: 'r', decision: 'approve', reason: 'Reviewed.' }
+				input: { request_id: 'r', revision: 3, decision: 'approve', reason: 'Reviewed.' }
 			})
 		).toMatchObject({
-			value: { input: { request_id: 'r', decision: 'approve', reason: 'Reviewed.' } }
+			value: { input: { request_id: 'r', revision: 3, decision: 'approve', reason: 'Reviewed.' } }
 		});
 		expect(
-			decode({ callable: 'approvals.decide', input: { request_id: 'r', decision: 'maybe' } })._tag
+			decode({ callable: 'approvals.decide', input: { request_id: 'r', revision: 1, decision: 'maybe' } })._tag
 		).toBe('None');
-		expect(decode({ callable: 'approvals.decide', input: { request_id: 'r', decision: 'request_changes' } })._tag).toBe('Some');
+		expect(decode({ callable: 'approvals.decide', input: { request_id: 'r', revision: 2, decision: 'request_changes' } })._tag).toBe('Some');
 		expect(decode({ callable: 'approvals.decide', input: { requestId: 'r', decision: 'approve' } })._tag).toBe('None');
+		for (const revision of [undefined, '1', 1.5, null])
+			expect(decode({ callable: 'approvals.decide', input: { request_id: 'r', revision, decision: 'approve' } })._tag).toBe('None');
 		// a post needs text or an attachment
 		expect(
 			decode({ callable: 'sys_message.post', input: { conversation: 'c', text: '  ' } })._tag

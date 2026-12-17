@@ -21,7 +21,7 @@ const SKIPPED = new Set(['node_modules', '.norbital', '.git', '.svelte-kit', 'di
 const GENERATED = ['.norbital/tsconfig.json', '.norbital/names.ts', '.norbital/fuselage.d.ts'];
 const TEXT = /\.(ts|mts|cts|svelte|json|js|mjs)$/;
 /** Every text file the checker reads, by workspace-relative path: the authored tree and the generated type setup. */
-const workspaceFiles = Effect.fn('fuselage.workspaceFiles')(function* (root: string) {
+export const workspaceFiles = Effect.fn('fuselage.workspaceFiles')(function* (root: string) {
 	const fs = yield* FileSystem.FileSystem,
 		path = yield* Path.Path;
 	// the heavy and derived folders sit at the root; everything else is the workspace's own
@@ -174,7 +174,7 @@ export const typeKey = Effect.fn('fuselage.typeKey')(function* (
 /** The type stage: unchanged sources and judging packages answer from the cache. */
 export const types = Effect.fn('fuselage.types')(function* (
 	root: string,
-	options: { readonly types?: boolean } = {}
+	options: { readonly types?: boolean; readonly tsTypes?: boolean } = {}
 ) {
 	const fs = yield* FileSystem.FileSystem,
 		path = yield* Path.Path,
@@ -182,9 +182,13 @@ export const types = Effect.fn('fuselage.types')(function* (
 		file = path.join(dir, 'types.json');
 	if (!(yield* fs.exists(path.join(root, 'tsconfig.json')))) return [];
 	yield* writeTypeSetup(root);
-	// the host LSP owns the whole-program TS and Svelte type pass; the sandbox checks the compiler and seed/schema
+	// when the caller skips the whole type stage (`--no-types`), return after writing type setup
 	if (options.types === false) return [];
 	const files = yield* workspaceFiles(root);
+	// when the warm host TS 7 service owns whole-program TS/Svelte type checking (`--no-ts-types`),
+	// still run Svelte compiler warnings and type-assertion lint in the sandbox without spawning a cold TS 7 process
+	if (options.tsTypes === false)
+		return [...(yield* svelteWarnings(root, files)), ...(yield* assertionDiagnostics(files))];
 	const key = yield* typeKey(root, files);
 	const hit = yield* fs
 		.readFileString(file)
@@ -206,7 +210,7 @@ export const types = Effect.fn('fuselage.types')(function* (
 /** Every diagnostic of `root`: the compiler's checks, then (once they pass far enough to read a manifest) the types. */
 export const diagnose = Effect.fn('fuselage.diagnose')(function* (
 	root: string,
-	options: { readonly types?: boolean } = {}
+	options: { readonly types?: boolean; readonly tsTypes?: boolean } = {}
 ) {
 	const result = yield* check(root);
 	return {

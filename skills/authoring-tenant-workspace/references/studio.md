@@ -1,22 +1,21 @@
 # Authoring in Foundry
 
-Each person edits source on a linear line of commits on top of live, reviewed on a copy of live's data. Each tool's description is its contract.
+Use the operations offered for this workspace. The current tool schemas define accepted arguments. Keep live changes behind human approval.
 
-## Loop
+## Working tree
 
-1. **Read (direct tools):** `workspace_read` (reads files), `workspace_list_dir` (lists directories), `workspace_glob`, `workspace_grep`, `workspace_lang`.
-2. **Edit (direct tools):** `workspace_write` (whole file), `workspace_edit` (targeted single replacement), `workspace_patch` (multi-file/multi-hunk patch), `workspace_move` (omit `to` to delete). Edits stay in your working tree without building, checking or touching preview. Finish the source, then diagnose before migrating. The workflow tools below are direct tools too; only `workspace_logs` and `workspace_history` run inside `run_js`.
-3. **Dependencies:** `workspace_install` adds one exact release to the working tree.
-4. **Migrate:** after a schema change, `workspace_migrate` generates the pending migration into the working tree (rewriting in place until committed), refreshes generated types, and runs migrations on the preview database with optional before/after SQL checks. Review destructive steps requiring `-- accept:`. Resolve type-refresh errors before querying new names with `workspace_lang`.
-5. **Commit:** `workspace_commit` checkpoints the working tree in any state (no diagnosis or test required).
-6. **Diagnose & test:** `workspace_diagnose` runs compiler, type and Svelte checks on the working tree; `workspace_test` runs the workspace suite (long runs report back asynchronously — Vitest does not run `tsc`). After EVERY final edit (including `tests/*.test.ts`), run BOTH full `workspace_diagnose({})` and `workspace_test({})` before committing and merging.
-7. **Preview:** `workspace_preview` builds the last commit (refuses uncommitted edits), serves it and opens every page. `force` rebuilds; `squash` collapses migration history. Use `workspace_try` to exercise writes/automations on preview and `tools.workspace_logs` (in `run_js`) for runtime logs.
-8. **Inspect (`run_js`):** `tools.workspace_history` shows commits, diffs, merges, builds and Versions.
-9. **Merge:** `workspace_merge` requires clean working tree, preview of the last commit, and passing full `workspace_diagnose({})` + `workspace_test({})` on that exact commit (never skip either after a final edit). The queue replays commits onto live as it stands (renumbering migrations on top), runs any missing checks, and switches live over atomically. If replay hits conflicts, fix marked files with `workspace_edit` and `workspace_commit`, then re-diagnose, test and preview.
+1. Read the affected files and consult `workspace_lang` for pinned types. Start with the smallest rule, its allowed and refused cases, and a check of the stored result.
+2. Use `workspace_write` for a whole file, `workspace_edit` for an exact replacement, `workspace_patch` across files or `workspace_move` to rename. Omitting `to` deletes the file. Only install an exact dependency when needed.
+3. Diagnose the affected files. For schema edits call `workspace_migrate({ generate: true })`, inspect the generated migration and fix any type refresh error. A separate `workspace_migrate({ checks })` runs migrations on a copy of live with SQL reads before and after. Keep migration and source changes together.
+4. Run full `workspace_diagnose({})` and `workspace_test({})` after the final edit, including test changes. Wait for actual results. Reproduce the first failure, fix its cause, then repeat both checks. `workspace_commit` checkpoints any state. Verify the committed head.
 
-## Rules
+## Review
 
-- Live changes only via `workspace_merge` and `workspace_rollback` (both require person approval; write `summary` in user terms). Merge `ledger` lists every capability and what implements it (or `skip: reason`).
-- `workspace_revert` drops a commit and everything after it (irreversible; commit IDs are in `tools.workspace_history`). Reverting the whole line removes preview and data, leaving live untouched.
-- `workspace_rollback` restores live source and data together to a Version from `tools.workspace_history`. Schema rollbacks discard newer data and require the exact `discard_data_since` instant from the preview.
-- No shell or Git; never copy live by hand. Visually check normal and narrow widths in browser when available.
+- `workspace_preview` builds committed edits on a copy. The smoke check covers up to 12 pages, or 60 with `full: true`. Inspect remaining paths, conditional controls and narrow layouts separately. Exercise preview effects with `workspace_try`. Simulate external links in tests.
+- Inspect `tools.workspace_history` and preview `tools.workspace_logs` inside `run_js`. Use only ledgers offered for the current actor. Reconcile unknown outcomes before retrying.
+- With a clean tree and passing checks on the current head, ask for a merge via `workspace_merge({ commit, summary })`. Explain impact, risk and any uncovered behavior. Only pass destructive step IDs in `accept` after informed consent. A preview is optional for an ordinary merge. A repair agent must show its preview for independent review and cannot merge itself.
+- `workspace_merge({ rebase: true })` replays commits without queuing a merge. Resolve conflicts, repeat verification, and seek review of the updated change. Confirm the live version after approval.
+
+## Recovery
+
+`workspace_revert` drops the named commit and its successors. Reverting the entire line also removes its preview data. For live rollback, select the full Version commit from history and request `workspace_rollback({ commit, summary })`. If the operation reports data loss, show the cutoff and wait for explicit acceptance before passing `discardData: true`. Verify restored data and source after the decision.

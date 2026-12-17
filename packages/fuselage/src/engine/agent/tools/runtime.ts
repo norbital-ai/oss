@@ -1,11 +1,12 @@
-import { tree_digest } from '@norbital-ai/host-api';
+import { Port, tree_digest } from '@norbital-ai/host-api';
 import { Effect, Option, PubSub } from 'effect';
 import type { AgentQuestionItem } from '../../../protocol/schema.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import type { ToolAnswer } from '../ai.ts';
 import { isObj } from '../json.ts';
-import { MODULE_SOURCES } from '../skills.generated.ts';
-import { runFile, runJs } from '../run-js.ts';
+import { SCRIPT_GLOBALS } from '../code-mode-lint.ts';
+import { MODULE_NAMES, MODULE_SOURCES } from '../skills.generated.ts';
+import { RUN_JS, runFile, runJs } from '../run-js.ts';
 import { askTool, runJsTool, taskTool, waitTool } from './definitions.ts';
 import { conversationFiles, fileId, referenceHandle, referenceTree, storeFile } from './files.ts';
 import { err, ok, readsOnly, scriptHttp } from './helpers.ts';
@@ -19,6 +20,19 @@ import type {
 	ToolContext
 } from './types.ts';
 
+const MODULE_BUFFER = `declare class Buffer extends Uint8Array {
+	static from(value: string, encoding?: string): Buffer;
+	static from(value: ArrayBuffer | ArrayBufferView | readonly number[]): Buffer;
+	static alloc(size: number, fill?: number | string, encoding?: string): Buffer;
+	static allocUnsafe(size: number): Buffer;
+	static concat(list: readonly Uint8Array[], totalLength?: number): Buffer;
+	static isBuffer(value: object | string | number | boolean | null | undefined): value is Buffer;
+	toString(encoding?: string, start?: number, end?: number): string;
+}`;
+
+const moduleGlobals = [SCRIPT_GLOBALS, MODULE_BUFFER, ...MODULE_NAMES.split(', ').map((name) =>
+	'declare module ' + JSON.stringify(name) + ';'
+)].join('\n');
 const modules = MODULE_SOURCES.map(([path, text]) => [path, new TextEncoder().encode(text)] as const);
 
 export function bindRuntimeTools(
@@ -32,11 +46,12 @@ export function bindRuntimeTools(
 		readonly entries: ReadonlyMap<string, BoundTool>;
 		readonly mcpEntries: ReadonlyMap<string, BoundTool>;
 		readonly getSelf: () => Catalogue['run'] | undefined;
-		readonly getSdkDts: () => string;
-		readonly declarationOf: (name: string) => string | undefined;
+		readonly getScopeDts: () => string;
+		readonly fallbackNames: string;
+		readonly declarationOf: (name: string) => Effect.Effect<string | undefined>;
 	}
 ): boolean {
-	const { agent, staff, skills, entries, mcpEntries, getSelf, getSdkDts, declarationOf } = options;
+	const { agent, staff, skills, entries, mcpEntries, getSelf, getScopeDts, fallbackNames, declarationOf } = options;
 	const e = x.engine;
 
 	if (agent) {
@@ -117,6 +132,9 @@ export function bindRuntimeTools(
 		add(script, function* (i, callId) {
 			if (i.file !== undefined && i.code !== undefined) return err('Omit code to run a file. Omit file to run inline code.');
 			if (i.file !== undefined && bundler === undefined) return err('This workspace runs no files: give code.');
+			if (i.code !== undefined && (i.code.length > RUN_JS.sourceBytes ||
+				new TextEncoder().encode(i.code).length > RUN_JS.sourceBytes))
+				return err('Use at most ' + RUN_JS.sourceBytes / 1024 + ' KiB of source. Pass data as separate input files.');
 			const entryId = i.file && fileId(i.file) ? i.file : undefined;
 			if (entryId !== undefined) {
 				if (!privateFiles) return err('Private scripts run only for staff in the app.');
@@ -175,10 +193,11 @@ export function bindRuntimeTools(
 					files: inputs,
 					invocation: callId,
 					keep,
-					sdkDts: getSdkDts(),
+					scopeDts: getScopeDts(),
+					fallbackNames,
 					declarationOf,
 					direct: (name) => (entries.get(name) ?? mcpEntries.get(name))?.tool.caller === 'direct',
-					linter: x.codeModeLinter,
+					typeService: x.typeService,
 					canSaveModule: privateFiles && agent,
 					httpSendNeedsConfirm
 				});
@@ -200,6 +219,24 @@ export function bindRuntimeTools(
 			if (entryId !== undefined) {
 				const entry = sources[0]?.name;
 				if (!entry) return err('Give a TypeScript file id.');
+				const typeService = x.typeService;
+				if (typeService !== undefined) {
+					const decoder = new TextDecoder();
+					const moduleFiles = sources.map((f) => [f.name, decoder.decode(f.bytes)] as const);
+					const checked = yield* Port.attempt('typing', (signal) =>
+						typeService.check_script(
+							{
+								code: '',
+								scopeDts: moduleGlobals,
+								http: false,
+								moduleFiles
+							},
+							signal
+						)
+					);
+					if (!checked.ok)
+						return err(checked.diagnostics.map((d) => d.message + ' (' + d.code + ')').join('\n'));
+				}
 				const tree = [...sources.map((f) => [f.name, f.bytes] as const), ...modules];
 				return ok(yield* runFile({
 					...common, entry, tree, digest: tree_digest(tree), module: input, http: undefined

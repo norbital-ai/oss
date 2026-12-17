@@ -15,7 +15,7 @@ import { Chain, GATED, gate, answer, storedOutcome, rate } from '../write/sql.ts
 import { actor_ref } from '../access/actor.ts';
 import { stableId } from '../conversations/store.ts';
 import { WriteOutcome } from '../../protocol/schema.ts';
-import { ATTACHMENT_MIME } from '../agent/ai.ts';
+import { acceptsAttachment } from '../../protocol/attachments.ts';
 import { acceptOf, parserFor, parsersOf } from '../files/parse.ts';
 
 /** The `Fuselage-Stored` header: an upload's blob as the host stored it. */
@@ -135,7 +135,7 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 		return refuse('invalid_input', 'An upload request key is a client-minted uuid.');
 	if (
 		panel
-			? !ATTACHMENT_MIME.test(u.mime) || size === 0
+			? !acceptsAttachment(u.mime) || size === 0
 			: parsers !== null
 				? parserFor(parsers, u.name, u.mime) === undefined
 				: !accepts(kind.accept, u.mime)
@@ -143,7 +143,7 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 		return refuse(
 			'invalid_input',
 			panel
-				? 'Attach a nonempty image, document, spreadsheet, slides, recording or text file.'
+				? 'Attach a nonempty document, image, recording, archive, 3D model or text file.'
 				: `${u.field} accepts ${parsers !== null ? acceptOf(parsers) : kind.accept.join(', ')}.`
 		);
 	// bytes the host stored never entered the engine, so only the field's own cap applies to them

@@ -1887,6 +1887,21 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 .dark .maplibregl-ctrl-attrib-button {
 	filter: invert(1);
 }
+/* A group around a read-only selection must not put the editor frame back. */
+[data-slot='input-group']:has(> [data-slot='input-group-control'] > [data-selector-value]:only-child) {
+	height: auto;
+	align-items: center;
+	gap: 0.375rem;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	& > [data-slot='input-group-addon'] {
+		border: 0;
+		padding: 0;
+		background: transparent;
+		cursor: default;
+	}
+}
 /* InputGroup: strip the inner control's own frame so the group carries one border, radius and focus ring. */
 [data-slot='input-group-control'] > :is(input, button, [role='group']) {
 	height: 100%;
@@ -1902,7 +1917,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		background-color: var(--color-surface-hover);
 	}
 }
-[data-slot='input-group-control'] > :is(input, button, [role='group']):focus-visible {
+[data-slot='input-group-control'] > :is(input, button, [role='group']):not([data-selector-value]):focus-visible {
 	border-color: transparent;
 	box-shadow: none;
 	--tw-ring-shadow: 0 0 #0000;

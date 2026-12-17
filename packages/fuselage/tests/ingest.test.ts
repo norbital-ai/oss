@@ -8,6 +8,7 @@ import {
 	grep,
 	imagesIn,
 	indexOf,
+	isWorkbook,
 	outlineMap,
 	route,
 	summary,
@@ -20,6 +21,13 @@ import {
 
 const OOXML = 'application/vnd.openxmlformats-officedocument.';
 describe('route', () => {
+	it('versions just the workbook cache by type or member name', () => {
+		expect(isWorkbook(OOXML + 'spreadsheetml.sheet', 'rates')).toBe(true);
+		expect(isWorkbook('application/zip', 'archive/rates.XLS')).toBe(true);
+		expect(isWorkbook('', 'rates.ods')).toBe(true);
+		expect(isWorkbook('text/csv', 'rates.csv')).toBe(false);
+		expect(isWorkbook('application/pdf', 'rates.xlsx.pdf')).toBe(false);
+	});
 	it('sends documents to Convert, keeps images and text here, audio to Convert as a transcript, and refuses the rest', () => {
 		for (const mime of [
 			'application/pdf',
@@ -49,6 +57,11 @@ describe('route', () => {
 		// an unnamed type goes by its extension
 		expect(route('application/octet-stream', 'rates.xls')).toBe('convert');
 		expect(route('', 'meeting.m4a')).toBe('audio');
+		expect(route('', 'records.CSV')).toBe('convert');
+		expect(route('application/octet-stream', 'readings.tsv')).toBe('convert');
+		expect(route('', 'shape.glb')).toBe('unsupported');
+		expect(route('video/mp4', 'notes.csv')).toBe('unsupported');
+		expect(route('', 'constructor')).toBe('unsupported');
 		expect(route('application/octet-stream', 'plan.dwg')).toBe('unsupported');
 		// what happened, never which tool to reach for
 		expect(unparsed('plan.dwg', 'application/acad', 2048)).toBe(
@@ -193,6 +206,16 @@ describe('what the HTML holds', () => {
 		});
 		expect(transcriptOf(html)).toBeUndefined();
 	});
+	it('flags saved formula values and previews only five original addresses', () => {
+		const formulas = Array.from({ length: 6 }, (_, i) => ({ cell: 'B' + (i + 2), formula: '1+1' }));
+		const input = { sheets: [{ name: 'Rates', hidden: true, columns: ['A', 'B'], rows: [[1, null]], formulas }] };
+		expect(dataSummary(input)).toEqual([{
+			name: 'Rates', hidden: true, columns: ['A', 'B'], row_count: 1, first_rows: [[1, null]],
+			formula_count: 6, first_formula_cells: ['B2', 'B3', 'B4', 'B5', 'B6'],
+			formula_values: 'cached or missing, never recalculated. See formulas in data.json'
+		}]);
+		expect(dataLine(input)).toBe('Rates (hidden, 1 row, 6 formulas)');
+	});
 	it("summarises a data ingest's sheets, and any other JSON by its start", () => {
 		const json = {
 			sheets: [
@@ -202,7 +225,7 @@ describe('what the HTML holds', () => {
 					rows: Array.from({ length: 7 }, (_, i) => [`Item ${i}`, i]),
 					images: [{ name: 'image-1.png', row: 0, col: 1 }]
 				},
-				{ name: 'Notes', columns: [], rows: [['one']] }
+				{ name: 'Notes', hidden: true, columns: [], rows: [['one']] }
 			]
 		};
 		expect(dataSummary(json)).toEqual([
@@ -213,9 +236,9 @@ describe('what the HTML holds', () => {
 				first_rows: json.sheets[0]?.rows.slice(0, 5),
 				images: [{ name: 'image-1.png', row: 0, col: 1 }]
 			},
-			{ name: 'Notes', columns: [], row_count: 1, first_rows: [['one']] }
+			{ name: 'Notes', hidden: true, columns: [], row_count: 1, first_rows: [['one']] }
 		]);
-		expect(dataLine(json)).toBe('Rates (7 rows) · Notes (1 row)');
+		expect(dataLine(json)).toBe('Rates (7 rows) · Notes (hidden, 1 row)');
 		expect(dataSummary({ a: [1, 2] })).toEqual({ json: '{"a":[1,2]}', bytes: 11 });
 		expect(dataLine([1, 2])).toBe('a JSON value (5 bytes)');
 	});

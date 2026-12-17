@@ -265,6 +265,8 @@ export interface PageFuselage {
 		decide(
 			id: RequestId,
 			decision: {
+				/** Revision of the approval the person reviewed, independent of the held record revision. */
+				revision: number;
 				decision: 'approve' | 'reject' | 'request_changes' | 'withdraw';
 				reason?: string;
 			}

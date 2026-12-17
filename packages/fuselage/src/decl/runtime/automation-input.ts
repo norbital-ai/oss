@@ -1,7 +1,7 @@
 // Automation selection fields cross as ids and reach the body as rows loaded under its declared policies.
 import { Schema } from 'effect';
 import { type Fields, type Kind } from '@norbital-ai/store/kind';
-import type { InputKind, InputOf, ValidInput } from '../fields.ts';
+import type { InputKind, InputOf, ValidInput, WireMode } from '../fields.ts';
 import { FieldData } from '../field-data.ts';
 import type { ReadableName } from '../names.ts';
 
@@ -28,7 +28,10 @@ type InputFieldsFor<F, Loaded extends boolean> = {
 				: F[K]
 			: F[K];
 };
-export type AutomationInputOf<F, Loaded extends boolean = true> = InputOf<InputFieldsFor<F, Loaded>>;
+export type AutomationInputOf<F, Loaded extends boolean = true, W extends WireMode = false> = InputOf<
+	InputFieldsFor<F, Loaded>,
+	W
+>;
 const RowsInputSchema = Schema.Struct({
 	kind: Schema.Literal('rows'),
 	of: Schema.NonEmptyString,

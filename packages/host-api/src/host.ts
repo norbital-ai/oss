@@ -34,6 +34,7 @@ import type { MigrationImpact } from './migration-impact.ts';
 import type { Off } from './off.ts';
 import type { Release, Signal } from './ports.ts';
 import type { StudioPort } from './studio.ts';
+import type { TypingPort } from './typing.ts';
 import type { SupportedHostApiVersion } from './version.ts';
 import type {
 	HostSkill,
@@ -239,6 +240,8 @@ export type HostPorts = {
 	readonly images: ImagesPort;
 	/** The confined bundler for the agent's file runs; `off`, `run_js` runs inline code only. */
 	readonly bundler: BundlerPort | Off;
+	/** The host's unified TypeScript 7 typing service for Code Mode script checks and pre-code SDK type inspection; `off` disables it. */
+	readonly typing: TypingPort | Off;
 	readonly convert: ConvertPort | Off;
 	/** The host's headless browser printing a record's print route (`ctx.convert.record`); `off`, that call is unavailable. */
 	readonly render: RenderPort | Off;
@@ -554,11 +557,13 @@ export const CarriedMigration = Schema.Union([
 ]);
 export type CarriedMigration = typeof CarriedMigration.Type;
 /**
- * HOST_API v4, the contract a release built on this package answers: the boundary a host drives it through, Promise +
+ * HOST_API v5, the contract a release built on this package answers: the boundary a host drives it through, Promise +
  * AbortSignal calls with Schema JSON answers, so hosts and releases on different module graphs interoperate.
+ * v5 adds `HostPorts.typing`, unifying Code Mode linting, pre-code SDK type inspection, workspace LSP and diagnosis
+ * on the host's single TypeScript 7 service.
  */
-export type HostApiV4 = {
-	readonly version: 4;
+export type HostApiV5 = {
+	readonly version: 5;
 	/** The artifact contract this release implements. */
 	readonly contract: string;
 	readonly cookies: { readonly session: string; readonly preview: string };
@@ -597,7 +602,12 @@ export type HostApiV4 = {
 	links(host: LinkHost, options: Signal): Promise<WorkspaceLinks>;
 };
 
-// ── the earlier versions a host still serves, as each differs from v4 ──
+// ── the earlier versions a host still serves, as each differs from v5 ──
+/** HOST_API v4: checks scripts internally and takes no `HostPorts.typing`. */
+export type HostApiV4 = Omit<HostApiV5, 'version' | 'activate'> & {
+	readonly version: 4;
+	activate(ports: Omit<HostPorts, 'typing'>, options: Signal): Promise<ActiveWorkspace>;
+};
 /** A release's own script linter, opaque to its host. */
 export type CodeModeLinter = (code: string, options: object) => unknown;
 /**
@@ -610,7 +620,7 @@ export type HostApiV3 = Omit<HostApiV4, 'version' | 'activate' | 'branch'> & {
 	readonly guest_execution: 'source';
 	readonly codeModeLinter?: CodeModeLinter;
 	activate(
-		ports: Omit<HostPorts, 'agent'> & {
+		ports: Omit<HostPorts, 'agent' | 'typing'> & {
 			readonly agent: AgentPorts & { readonly codeModeLinter?: CodeModeLinter };
 		},
 		options: Signal
@@ -620,4 +630,4 @@ export type HostApiV3 = Omit<HostApiV4, 'version' | 'activate' | 'branch'> & {
 /** HOST_API v2: v3's, from a release that reads no `HostTool.caller`. */
 export type HostApiV2 = Omit<HostApiV3, 'version'> & { readonly version: 2 };
 /** A release as a host drives it: the current contract, whichever version it speaks (an earlier one past its adapter). */
-export type HostApi = Omit<HostApiV4, 'version'> & { readonly version: SupportedHostApiVersion };
+export type HostApi = Omit<HostApiV5, 'version'> & { readonly version: SupportedHostApiVersion };

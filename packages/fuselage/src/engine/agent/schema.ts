@@ -132,7 +132,8 @@ const MetaSchema = Schema.Union([
 		scope: Schema.optionalKey(Schema.String),
 		full: Schema.optionalKey(Schema.Json),
 		approved: Schema.optionalKey(Schema.Literal(true)),
-		session: Schema.optionalKey(Schema.Literal(true))
+		session: Schema.optionalKey(Schema.Literal(true)),
+		sessionAuthority: Schema.optionalKey(Schema.String)
 	}),
 	Schema.Struct({
 		tag: Schema.Literal('reply'),

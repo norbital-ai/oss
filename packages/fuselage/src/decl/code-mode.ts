@@ -1,0 +1,971 @@
+// Code Mode SDK types: derived directly from `@norbital-ai/fuselage`'s real workspace types (`Row`, `QueryWhere`,
+// `OrderBy`, `ReadRequest`, `ReadAnswer`, `CreateInput`, `UpdateInput`, `ImportInput`, `ActInput`, `WireStartInput`,
+// `StartOutput`) and narrowed to an actor's `CodeModeScope`. Zero `any`, zero `unknown`.
+import type { AuditEvent, AuditQuery, ConvertTarget, GeoHit, PaperSize } from '@norbital-ai/host-api';
+import type { ApprovalDecided, ApprovalView } from '../protocol/approval-view.ts';
+import type {
+	AggRow,
+	Bucket,
+	ImportReport,
+	IndexSearch,
+	LayerAggregate,
+	LayerAggRow,
+	LayerOrderBy,
+	Measures,
+	Page,
+	Revision
+} from './ctx.ts';
+import type { Checked, Exact, Simplify } from './fields.ts';
+import type {
+	AutomationName,
+	Columns,
+	ColumnValue,
+	LayerColumn,
+	LayerField,
+	LayerFilled,
+	ManyRels,
+	ModelName,
+	OmittableOnInsert,
+	OneRels,
+	OutputName,
+	OwnedInverse,
+	PathModel,
+	ReadableName,
+	ReadField,
+	ReadPath,
+	RootOf,
+	RowState,
+	SubLayer,
+	SystemModelName,
+	WireWriteColumnValue,
+	WritePath
+} from './names.ts';
+import type { StartOutput, WireStartInput } from './runtime/facilities.ts';
+import type { AutomationSpecOf } from './runtime/names.ts';
+import type {
+	Id,
+	Json,
+	Point,
+	WireCursor,
+	WireFileObject,
+	WireId
+} from './values.ts';
+import type { OrderBy, QueryLayerWhere, QueryWhere } from './where.ts';
+
+// ── actor scope: pure literal names generated from `Authority` ──
+
+/** The ledger roots a Code Mode `tools.read` request may query when granted to the actor. */
+export type CodeModeLedgerName = '$runs' | '$approvals' | '$logs' | '$audit';
+
+/**
+ * The writable columns allowed for one write callable: `'all'` admits the model's full declared exposure, `true`
+ * admits a columnless verb (`delete`), or a path map narrows each write layer to the actor's granted columns.
+ */
+export type CodeModeWriteGrant = true | 'all' | { readonly [path: string]: string };
+
+/**
+ * The actor's permitted Code Mode surface: pure literal names of readable outputs, writable callables/columns,
+ * automations, file syncs, ledgers, settings scope and native script tools. All field, filter, write and return shapes
+ * are derived from `Names` and `@norbital-ai/fuselage`'s real declarations.
+ */
+export type CodeModeScope = {
+	readonly reads: { readonly [model: string]: string };
+	readonly acts: { readonly [callable: string]: CodeModeWriteGrant };
+	readonly automations: string;
+	readonly syncs: {
+		readonly [model: string]: {
+			readonly [sync: string]: 'import' | 'template' | 'export';
+		};
+	};
+	readonly ledgers: CodeModeLedgerName;
+	readonly settings: 'none' | 'own' | 'workspace';
+	readonly tools: string;
+};
+
+// ── wire helpers ──
+
+/** A JSON tree that allows optional keys (`undefined`), used as a concrete constraint without `unknown`. */
+export type CodeModeJsonNode =
+	| null
+	| boolean
+	| number
+	| string
+	| readonly CodeModeJsonNode[]
+	| { readonly [key: string]: CodeModeJsonNode | undefined };
+
+/** A target record in Code Mode writes (`update`, `delete`, non-owned child link/unlink). */
+export type CodeModeWriteTarget<C extends string> = { readonly id: WireId<C> } & (C extends SystemModelName
+	? { readonly revision?: number }
+	: { readonly revision: number });
+
+// ── ledgers (`$runs`, `$approvals`, `$logs`, `$audit`) ──
+
+/** Request filters for the `$runs` ledger in `tools.read`. */
+export type RunsLedgerRequest = {
+	readonly id?: string;
+	readonly automation?: string;
+	readonly status?: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped';
+	readonly cause?: string;
+	readonly since?: string;
+	readonly until?: string;
+	readonly limit?: number;
+	readonly after?: string;
+};
+
+type RunLedgerBase = {
+	readonly id: string;
+	readonly automation: string;
+	readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped';
+	readonly cause: string;
+	readonly due: string;
+	readonly alive_at: string | null;
+	readonly finished: string | null;
+	readonly attempt_count: number;
+	readonly error: Json | null;
+};
+
+/** One row returned by the `$runs` ledger (list summary, redacted detail, or full detail when queried by `id`). */
+export type RunLedgerRow =
+	| RunLedgerBase
+	| (RunLedgerBase & {
+			readonly progress: Json;
+			readonly input?: never;
+			readonly result?: never;
+			readonly attempts?: never;
+			readonly logs?: never;
+	  })
+	| (RunLedgerBase & {
+			readonly progress: Json;
+			readonly input: Json;
+			readonly result: Json;
+			readonly attempts: readonly Json[];
+			readonly logs: string | readonly Json[];
+	  });
+
+/** Request filters for the `$approvals` ledger in `tools.read`. */
+export type ApprovalsLedgerRequest = {
+	readonly model?: string;
+	readonly ids?: readonly string[];
+	readonly all?: boolean;
+};
+
+/** Request filters for the `$logs` ledger in `tools.read`. */
+export type LogsLedgerRequest = {
+	readonly level?: 'info' | 'warn' | 'error';
+	readonly text?: string;
+	readonly run?: string;
+	readonly automation?: string;
+	readonly conversation?: string;
+	readonly since?: string;
+	readonly until?: string;
+	readonly limit?: number;
+	readonly after?: string;
+};
+
+/** One row returned by the `$logs` ledger. */
+export type LogLedgerRow = {
+	readonly id: string;
+	readonly at: string;
+	readonly level: 'info' | 'warn' | 'error';
+	readonly event: string;
+	readonly invocation: string | null;
+	readonly run: string | null;
+	readonly conversation: string | null;
+	readonly attributes: { readonly [key: string]: Json };
+};
+
+/** Request filters for the `$audit` ledger in `tools.read`. */
+export type AuditLedgerRequest = Omit<AuditQuery, 'actor_kind' | 'invocation' | 'order' | 'after'> & {
+	readonly id?: string;
+	readonly after?: string;
+};
+
+/** Request shape for each Code Mode ledger root. */
+export type CodeModeLedgerRequestMap = {
+	readonly $runs: RunsLedgerRequest;
+	readonly $approvals: ApprovalsLedgerRequest;
+	readonly $logs: LogsLedgerRequest;
+	readonly $audit: AuditLedgerRequest;
+};
+
+/** Answer shape for each Code Mode ledger root. */
+export type CodeModeLedgerAnswerMap = {
+	readonly $runs: { readonly rows: readonly RunLedgerRow[]; readonly next: string | null };
+	readonly $approvals: { readonly rows: readonly ApprovalView[]; readonly next: null };
+	readonly $logs: { readonly rows: readonly LogLedgerRow[]; readonly next: string | null };
+	readonly $audit: { readonly rows: readonly AuditEvent[]; readonly next: string | null };
+};
+
+// ── scoped reads (`tools.read`) ──
+
+/** A revision returned on a root row when `history: true` is passed to `tools.read`. */
+export type CodeModeHistoryRevision = Omit<Revision, 'actor'> & {
+	readonly by: string | null;
+};
+
+type CodeModeReadOption =
+	| 'output'
+	| 'where'
+	| 'fields'
+	| 'order_by'
+	| 'limit'
+	| 'after'
+	| 'search'
+	| 'aggregate'
+	| 'as_of'
+	| 'history'
+	| 'approvals';
+
+type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}> = Node extends {
+	readonly aggregate: CodeModeJsonNode;
+}
+	? {
+			readonly output?: AllowedOutputs;
+			readonly where?: QueryWhere<C, O>;
+			readonly aggregate: Omit<Measures<C, O>, 'where'> & {
+				readonly by?: Bucket<C, O> | readonly Bucket<C, O>[];
+			};
+			readonly fields?: never;
+			readonly search?: never;
+			readonly order_by?: never;
+			readonly limit?: number;
+			readonly after?: WireCursor;
+			readonly as_of?: string;
+			readonly history?: never;
+			readonly approvals?: never;
+	  }
+	: {
+			readonly output?: AllowedOutputs;
+			readonly where?: QueryWhere<C, O>;
+			readonly fields?: readonly ReadField<C, O>[];
+			readonly order_by?: OrderBy<C, O>;
+			readonly limit?: number;
+			readonly after?: WireCursor;
+			readonly search?: string | IndexSearch<C>;
+			readonly aggregate?: never;
+			readonly as_of?: string;
+			readonly history?: boolean;
+			readonly approvals?: boolean;
+	  };
+
+type CodeModeLayerRequest<C, P, O, Node = {}> = Node extends {
+	readonly aggregate: CodeModeJsonNode;
+}
+	? {
+			readonly where?: QueryLayerWhere<C, P, O>;
+			readonly aggregate: LayerAggregate<C, P, O>;
+			readonly fields?: never;
+			readonly search?: never;
+			readonly order_by?: never;
+			readonly limit?: number;
+	  }
+	: {
+			readonly where?: QueryLayerWhere<C, P, O>;
+			readonly fields?: readonly LayerField<C, P, O>[];
+			readonly order_by?: LayerOrderBy<LayerField<C, P, O> & string>;
+			readonly limit?: number;
+			readonly search?: string;
+			readonly aggregate?: never;
+	  };
+
+type CodeModeRequestChildren<C, P extends string, Node, O> = {
+	readonly [Relation in Exclude<keyof Node, CodeModeReadOption>]: Relation extends string
+		? `${P}.${Relation}` extends ReadPath<C, O>
+			? CodeModeLayerRequest<C, `${P}.${Relation}`, O, Node[Relation]> &
+					CodeModeRequestChildren<C, `${P}.${Relation}`, Node[Relation], O>
+			: `error: '${P}.${Relation}' is not a read layer this output declares`
+		: never;
+};
+
+type AllowedOutputOf<Scope extends CodeModeScope, C> = C extends keyof Scope['reads']
+	? Scope['reads'][C] & OutputName<C>
+	: never;
+
+type ResolvedOutput<Scope extends CodeModeScope, R, C> = C extends keyof R
+	? R[C] extends { readonly output: infer O extends string }
+		? O
+		: 'default' extends AllowedOutputOf<Scope, C>
+			? 'default'
+			: AllowedOutputOf<Scope, C>
+	: 'default';
+
+type CodeModeRequestSpec<Scope extends CodeModeScope, R> = {
+	readonly [K in keyof R]: K extends Scope['ledgers']
+		? CodeModeLedgerRequestMap[K]
+		: K extends keyof Scope['reads'] & ReadableName
+			? CodeModeRootRequest<K, ResolvedOutput<Scope, R, K>, AllowedOutputOf<Scope, K>, R[K]> &
+					CodeModeRequestChildren<K, K, R[K], ResolvedOutput<Scope, R, K>>
+			: `error: '${K & string}' is not a model or ledger you may read`;
+};
+
+/** The concrete constraint for a Code Mode `tools.read` request map (uses `CodeModeJsonNode`, never `unknown`). */
+export type CodeModeReadBase = { readonly [root: string]: { readonly [key: string]: CodeModeJsonNode | undefined } };
+
+/**
+ * A scoped Code Mode `tools.read` request map, checked strictly against the actor's allowed models, outputs,
+ * declared layers, `QueryWhere`, `OrderBy`, aggregates and ledgers.
+ */
+export type CodeModeReadRequest<Scope extends CodeModeScope, R> = R &
+	NoInfer<Checked<CodeModeReadBase, R, Exact<R, CodeModeRequestSpec<Scope, R>>>>;
+
+type AtPath<R, P> = P extends `${infer Head}.${infer Tail}`
+	? Head extends keyof R
+		? AtPath<R[Head], Tail>
+		: {}
+	: P extends keyof R
+		? R[P]
+		: {};
+
+type CodeModeLayerPick<Scope extends CodeModeScope, C, P, R> = AtPath<R, P> extends {
+	readonly fields: readonly (infer F)[];
+}
+	? F & string
+	: LayerField<C, P, ResolvedOutput<Scope, R, RootOf<P>>>;
+
+type CodeModeSubAnswer<Scope extends CodeModeScope, C, Q extends string, R, T, S> = S extends keyof OneRels<T>
+	? CodeModeLayerRow<Scope, C, Q, R> | null
+	: AtPath<R, Q> extends { readonly aggregate: infer A }
+		? A extends { readonly by: infer By }
+			? readonly LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>, By>[]
+			: LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>>
+		: readonly CodeModeLayerRow<Scope, C, Q, R>[];
+
+type CodeModeLayerRow<
+	Scope extends CodeModeScope,
+	C,
+	P extends string,
+	R,
+	T = PathModel<C, P>,
+	S extends string = Exclude<keyof AtPath<R, P>, CodeModeReadOption> & string
+> = Simplify<
+	{ readonly id: Id<T & string> } & {
+		readonly [
+			F in Exclude<CodeModeLayerPick<Scope, C, P, R>, S | 'id'> & (keyof Columns<T> | keyof OneRels<T>)
+		]: ColumnValue<T, F>;
+	} & { readonly [Q in S]: CodeModeSubAnswer<Scope, C, `${P}.${Q}`, R, T, Q> }
+>;
+
+type CodeModeRootExtras<Node> = (Node extends { readonly history: true }
+	? { readonly $history: readonly CodeModeHistoryRevision[] }
+	: {}) &
+	(Node extends { readonly approvals: true }
+		? { readonly $approvals: readonly ApprovalView[] }
+		: {});
+
+type CodeModeRootRow<Scope extends CodeModeScope, C extends string, R> = Simplify<
+	CodeModeLayerRow<Scope, C, C, R> & RowState & CodeModeRootExtras<AtPath<R, C>>
+>;
+
+type CodeModeRootAnswer<Scope extends CodeModeScope, C extends string, R> = AtPath<R, C> extends {
+	readonly aggregate: infer A;
+}
+	? A extends { readonly by: infer B }
+		? Page<AggRow<C, B, ResolvedOutput<Scope, R, C>>>
+		: AggRow<C, never, ResolvedOutput<Scope, R, C>>
+	: AtPath<R, C> extends { readonly search: object }
+		? Page<CodeModeRootRow<Scope, C, R> & { readonly $distance: number }>
+		: Page<CodeModeRootRow<Scope, C, R>> & { readonly total: number };
+
+/** The strongly-typed answer returned by Code Mode `tools.read({ request })`, per requested root or ledger. */
+export type CodeModeReadAnswer<Scope extends CodeModeScope, R> = {
+	readonly [K in keyof R & string]: K extends CodeModeLedgerName
+		? CodeModeLedgerAnswerMap[K]
+		: CodeModeRootAnswer<Scope, K, R>;
+};
+
+// ── scoped writes (`tools.act`) ──
+
+type AllowedColumnsAt<Grant extends CodeModeWriteGrant, P extends string, Declared extends string> = Grant extends 'all'
+	? Declared
+	: Grant extends { readonly [path: string]: string }
+		? P extends keyof Grant
+			? Declared & Grant[P]
+			: never
+		: never;
+
+type AllowedSubLayers<Grant extends CodeModeWriteGrant, P extends string, Sub extends string> = Grant extends 'all'
+	? Sub
+	: Grant extends { readonly [path: string]: string }
+		? { [S in Sub]: `${P}.${S}` extends keyof Grant ? S : never }[Sub]
+		: never;
+
+type OptionalWireOf<T, Cols extends string> = {
+	[F in Cols]: OmittableOnInsert<T, F> extends true ? F : never;
+}[Cols];
+
+type WireValues<T, Cols extends string, Opt> = {
+	readonly [F in Exclude<Cols, Opt>]: WireWriteColumnValue<T, F>;
+} & {
+	readonly [F in Cols & Opt]?: WireWriteColumnValue<T, F>;
+};
+
+type CodeModeCreateLayer<
+	C,
+	P extends string,
+	Grant extends CodeModeWriteGrant,
+	T = PathModel<C, P>,
+	Cols extends string = AllowedColumnsAt<Grant, P, LayerColumn<C, 'create', P>>
+> = WireValues<T, Cols, OptionalWireOf<T, Cols> | LayerFilled<C, P>> & {
+	readonly [S in AllowedSubLayers<Grant, P, SubLayer<WritePath<C, 'create'>, P>>]?: readonly (
+		| CodeModeCreateLayer<C, `${P}.${S}`, Grant>
+		| (S extends OwnedInverse<T> ? never : CodeModeWriteTarget<ManyRels<T>[S & keyof ManyRels<T>] & string>)
+	)[];
+};
+
+type CodeModeChildCreate<
+	C,
+	Q extends string,
+	Grant extends CodeModeWriteGrant,
+	T = PathModel<C, Q>,
+	Cols extends string = AllowedColumnsAt<Grant, Q, LayerColumn<C, 'update', Q>>
+> = WireValues<T, Cols, OptionalWireOf<T, Cols>> & {
+	readonly [S in AllowedSubLayers<Grant, Q, SubLayer<WritePath<C, 'update'>, Q>>]?: readonly CodeModeChildCreate<
+		C,
+		`${Q}.${S}`,
+		Grant
+	>[];
+};
+
+type CodeModeChildChanges<
+	C,
+	Q extends string,
+	Grant extends CodeModeWriteGrant,
+	T,
+	S,
+	Child extends string = PathModel<C, Q> & string
+> = {
+	readonly create?: readonly CodeModeChildCreate<C, Q, Grant>[];
+	readonly update?: readonly {
+		readonly target: CodeModeWriteTarget<Child>;
+		readonly set: CodeModeUpdateLayer<C, Q, Grant>;
+	}[];
+	readonly delete?: readonly CodeModeWriteTarget<Child>[];
+} & (S extends OwnedInverse<T>
+	? {}
+	: {
+			readonly link?: readonly CodeModeWriteTarget<Child>[];
+			readonly unlink?: readonly CodeModeWriteTarget<Child>[];
+		});
+
+type CodeModeUpdateLayer<
+	C,
+	P extends string,
+	Grant extends CodeModeWriteGrant,
+	T = PathModel<C, P>,
+	Cols extends string = AllowedColumnsAt<Grant, P, LayerColumn<C, 'update', P>>,
+	Subs extends string = AllowedSubLayers<Grant, P, SubLayer<WritePath<C, 'update'>, P>>
+> = {
+	readonly [K in Cols | Subs]?: K extends Cols
+		? WireWriteColumnValue<T, K>
+		: K extends Subs
+			? CodeModeChildChanges<C, `${P}.${K}`, Grant, T, K>
+			: never;
+};
+
+/** Wire import payload for `<model>.import` in Code Mode `tools.act`. */
+export type CodeModeImportInput<C, Grant extends CodeModeWriteGrant = 'all'> = {
+	readonly rows: readonly CodeModeCreateLayer<C, C & string, Grant>[];
+	readonly on_conflict: 'update' | 'keep' | 'refuse';
+	readonly on_missing?: 'create' | 'skip';
+	readonly prune?: QueryWhere<C>;
+	readonly dry_run?: true;
+};
+
+/** Wire input for one generated write callable (`'<model>.create' | '.update' | '.delete' | '.import'`) under `Grant`. */
+export type CodeModeActInput<N, Grant extends CodeModeWriteGrant = 'all'> = N extends `${infer C}.${infer V}`
+	? V extends 'create'
+		? readonly (CodeModeCreateLayer<C, C, Grant> & { readonly id?: WireId<C> })[]
+		: V extends 'import'
+			? CodeModeImportInput<C, Grant>
+			: V extends 'update'
+				? readonly {
+						readonly target: CodeModeWriteTarget<C>;
+						readonly set: {
+							readonly [K in
+								| AllowedColumnsAt<Grant, C, LayerColumn<C, 'update', C>>
+								| AllowedSubLayers<Grant, C, SubLayer<WritePath<C, 'update'>, C>>]?: K extends AllowedColumnsAt<
+								Grant,
+								C,
+								LayerColumn<C, 'update', C>
+							>
+								? WireWriteColumnValue<C, K>
+								: K extends AllowedSubLayers<Grant, C, SubLayer<WritePath<C, 'update'>, C>>
+									? {
+											readonly create?: readonly CodeModeChildCreate<C, `${C}.${K}`, Grant>[];
+											readonly update?: readonly {
+												readonly target: CodeModeWriteTarget<PathModel<C, `${C}.${K}`> & string>;
+												readonly set: CodeModeUpdateLayer<C, `${C}.${K}`, Grant>;
+											}[];
+											readonly delete?: readonly CodeModeWriteTarget<PathModel<C, `${C}.${K}`> & string>[];
+										} & (K extends OwnedInverse<C>
+											? {}
+											: {
+													readonly link?: readonly CodeModeWriteTarget<PathModel<C, `${C}.${K}`> & string>[];
+													readonly unlink?: readonly CodeModeWriteTarget<PathModel<C, `${C}.${K}`> & string>[];
+												})
+									: never;
+						};
+					}[]
+				: V extends 'delete'
+					? readonly { readonly target: CodeModeWriteTarget<C> }[]
+					: never
+	: never;
+
+/** The scoped `acts` map accepted by `tools.act({ acts })`. */
+export type CodeModeActs<Scope extends CodeModeScope> = {
+	readonly [N in keyof Scope['acts'] & string]?: CodeModeActInput<N, Scope['acts'][N]>;
+};
+
+/** Input accepted by Code Mode `tools.act`: either an atomic `acts` map or an `input_file` id. */
+export type CodeModeActRequest<Scope extends CodeModeScope> =
+	| { readonly acts: CodeModeActs<Scope>; readonly key?: string; readonly input_file?: never }
+	| { readonly input_file: WireId<'sys_file'>; readonly key?: string; readonly acts?: never };
+
+/** A record reference returned in a `tools.act` receipt. */
+export type CodeModeWrittenRecord = {
+	readonly model: ModelName | string;
+	readonly id: string;
+	readonly revision: number;
+};
+
+/** A resolved foreign-key link summary returned by `tools.act`. */
+export type CodeModeFieldLink = {
+	readonly model: string;
+	readonly row: string;
+	readonly field: string;
+	readonly targetModel: string | readonly string[];
+	readonly value: string;
+	readonly decision: 'LINK' | 'CREATE' | 'UPDATE';
+};
+
+/** Discriminated outcome returned by Code Mode `tools.act`. */
+export type CodeModeActResult =
+	| {
+			readonly kind: 'committed';
+			readonly output: { readonly [callable: string]: null | ImportReport<string> | Json };
+			readonly records: readonly CodeModeWrittenRecord[];
+			readonly unchanged?: readonly { readonly model: string; readonly id: string }[];
+			readonly fieldMap?: readonly CodeModeFieldLink[];
+			readonly stored?: {
+				readonly [model: string]: {
+					readonly rows: readonly { readonly id: string; readonly [field: string]: Json }[];
+				};
+			};
+			readonly runs?: readonly { readonly run: string; readonly automation: string }[];
+			readonly note?: string;
+			readonly read_back_error?: string;
+			readonly runs_lookup_error?: string;
+	  }
+	| {
+			readonly kind: 'pending_approval';
+			readonly request_id: string;
+			readonly records: readonly CodeModeWrittenRecord[];
+	  };
+
+// ── scoped automations (`tools.run`) & file syncs (`tools.sync`) ──
+
+/** Outcome of starting a background automation or file sync job. */
+export type CodeModeStartOutcome =
+	| { readonly kind: 'committed'; readonly records: readonly CodeModeWrittenRecord[] }
+	| {
+			readonly kind: 'pending_approval';
+			readonly request_id: string;
+			readonly records: readonly CodeModeWrittenRecord[];
+	  };
+
+/** Answer returned when `tools.run` (non-call automation) or `tools.sync` enqueues a background job. */
+export type CodeModeStarted = {
+	readonly job: string;
+	readonly run: Id<'sys_run'>;
+	readonly outcome: CodeModeStartOutcome;
+	readonly note: string;
+};
+
+type HasRequiredKeys<T> = {
+	[K in keyof T]-?: {} extends Pick<T, K> ? never : K;
+}[keyof T] extends never
+	? false
+	: true;
+
+type RunArm<A extends AutomationName> = keyof WireStartInput<A> extends never
+	?
+			| {
+					readonly automation: A;
+					readonly input?: { readonly [k: string]: never };
+					readonly input_file?: never;
+					readonly key?: string;
+			  }
+			| {
+					readonly automation: A;
+					readonly input_file: WireId<'sys_file'>;
+					readonly input?: never;
+					readonly key?: string;
+			  }
+	: HasRequiredKeys<WireStartInput<A>> extends true
+	?
+			| {
+					readonly automation: A;
+					readonly input: WireStartInput<A>;
+					readonly input_file?: never;
+					readonly key?: string;
+			  }
+			| {
+					readonly automation: A;
+					readonly input_file: WireId<'sys_file'>;
+					readonly input?: never;
+					readonly key?: string;
+			  }
+	:
+			| {
+					readonly automation: A;
+					readonly input?: WireStartInput<A>;
+					readonly input_file?: never;
+					readonly key?: string;
+			  }
+			| {
+					readonly automation: A;
+					readonly input_file: WireId<'sys_file'>;
+					readonly input?: never;
+					readonly key?: string;
+			  };
+
+/** Discriminated input union for `tools.run` across the actor's permitted automations. */
+export type CodeModeRunInput<Scope extends CodeModeScope> =
+	Scope['automations'] extends infer A extends AutomationName ? (A extends AutomationName ? RunArm<A> : never) : never;
+
+/** Return type of `tools.run` for automation `A`: direct `StartOutput<A>` for `mode: 'call'`, else `CodeModeStarted`. */
+export type CodeModeRunResult<A> = A extends AutomationName
+	? AutomationSpecOf<A> extends { readonly mode: 'call' }
+		? StartOutput<A>
+		: CodeModeStarted
+	: CodeModeStarted;
+
+/** Discriminated input union for `tools.sync` across the actor's permitted file syncs. */
+export type CodeModeSyncInput<Scope extends CodeModeScope> = {
+	[M in keyof Scope['syncs'] & string]: {
+		[S in keyof Scope['syncs'][M] & string]: {
+			readonly model: M;
+			readonly sync: S;
+			readonly input:
+				| ('import' extends Scope['syncs'][M][S]
+						? {
+								readonly mode: 'import';
+								readonly file: WireId<'sys_file'>;
+								readonly context?: { readonly [key: string]: Json };
+						  }
+						: never)
+				| ('template' extends Scope['syncs'][M][S]
+						? {
+								readonly mode: 'template';
+								readonly to?: string;
+								readonly context?: { readonly [key: string]: Json };
+						  }
+						: never)
+				| ('export' extends Scope['syncs'][M][S]
+						? {
+								readonly mode: 'export';
+								readonly to?: string;
+								readonly where?: QueryWhere<M>;
+								readonly context?: { readonly [key: string]: Json };
+						  }
+						: never);
+			readonly key?: string;
+		};
+	}[keyof Scope['syncs'][M] & string];
+}[keyof Scope['syncs'] & string];
+
+// ── native script tools (`decide`, `settings`, `read_file`, `document`, `download`, `history`, `read_messages`, `geocode`) ──
+
+/** Input for `tools.decide`. */
+export type CodeModeDecideInput = {
+	readonly request_id: string;
+	readonly revision: number;
+	readonly decision: 'approve' | 'reject' | 'request_changes' | 'withdraw';
+	readonly reason?: string;
+};
+
+/** Result of `tools.decide`. */
+export type CodeModeDecideResult = { readonly kind: 'decided' } & ApprovalDecided;
+
+/** Input for personal notification preferences via `tools.settings`. */
+export type CodeModeNotificationSettingsOp = {
+	readonly op: 'notifications';
+	readonly input: {
+		readonly channel?: 'email' | 'sms';
+		readonly approvals?: boolean;
+		readonly alerts?: boolean;
+	};
+};
+
+/** Input for administrator workspace settings via `tools.settings`. */
+export type CodeModeAdminSettingsOp =
+	| {
+			readonly op: 'inviteMany';
+			readonly input: {
+				readonly invitations: readonly {
+					readonly email?: string;
+					readonly phone?: string;
+					readonly team?: WireId<'sys_team'> | null;
+					readonly external?: boolean;
+				}[];
+			};
+	  }
+	| {
+			readonly op: 'revokeInvitation' | 'resendInvitation' | 'deactivate' | 'reactivate';
+			readonly input: { readonly id: string };
+	  }
+	| {
+			readonly op: 'setAdmin';
+			readonly input: { readonly id: WireId<'sys_user'>; readonly admin: boolean };
+	  }
+	| {
+			readonly op: 'assign_team';
+			readonly input: { readonly id: WireId<'sys_user'>; readonly team: WireId<'sys_team'> | null };
+	  }
+	| {
+			readonly op: 'setSignup';
+			readonly input: { readonly open: boolean };
+	  }
+	| {
+			readonly op: 'set_agent';
+			readonly input: {
+				readonly system1?: string;
+				readonly system2?: string;
+				readonly strong?: string;
+				readonly models?: readonly string[];
+				readonly system?: { readonly automations?: boolean };
+			};
+	  }
+	| {
+			readonly op: 'set_retention';
+			readonly input: {
+				readonly every_days?: number;
+				readonly hour?: number;
+				readonly notifications_days?: number;
+				readonly runs_days?: number;
+			};
+	  };
+
+/** Input for `tools.settings`, narrowed to the actor's settings scope (`'own'` or `'workspace'`). */
+export type CodeModeSettingsInput<Level extends 'none' | 'own' | 'workspace'> = Level extends 'workspace'
+	? CodeModeNotificationSettingsOp | CodeModeAdminSettingsOp
+	: Level extends 'own'
+		? CodeModeNotificationSettingsOp
+		: never;
+
+/** Result of `tools.settings`. */
+export type CodeModeSettingsResult =
+	| { readonly channel: 'email' | 'sms'; readonly approvals: boolean; readonly alerts: boolean }
+	| {
+			readonly kind: 'committed';
+			readonly records?: readonly { readonly model: 'sys_invitation'; readonly id: string }[];
+			readonly output: Json;
+	  };
+
+/** Stored file metadata returned by `tools.document` and `tools.download`. */
+export type CodeModeFileRef = {
+	readonly id: Id<'sys_file'>;
+	readonly name: string;
+	readonly mime: string;
+	readonly size: number;
+};
+
+/** One file version entry returned by `tools.read_file({ name })`. */
+export type CodeModeFileVersion = {
+	readonly id: Id<'sys_file'>;
+	readonly size: number;
+	readonly sha256: string;
+	readonly created_at: string;
+};
+
+/** Input for reading a stored file, archive entry, PDF/image or reference by id via `tools.read_file`. */
+export type CodeModeReadFileById = {
+	readonly id: WireId<'sys_file'>;
+	readonly path?: string;
+	readonly offset?: number;
+	readonly limit?: number;
+	readonly text?: string;
+	readonly image?: number;
+	readonly page?: number;
+	readonly crops?: readonly (readonly [number, number, number, number])[];
+	readonly password?: string;
+};
+
+/** Result of reading a file by id via `tools.read_file`. */
+export type CodeModeReadFileAnswer =
+	| string
+	| {
+			readonly attached?: string;
+			readonly image?: string;
+			readonly crops?: number;
+			readonly zoomsLeft?: number;
+			readonly reading?: string;
+			readonly job?: string;
+			readonly note?: string;
+			readonly id?: string;
+			readonly name?: string;
+			readonly mime?: string;
+			readonly size?: number;
+			readonly text?: string;
+			readonly pages?: number;
+			readonly page?: number;
+			readonly lines?: readonly string[];
+			readonly about?: readonly string[];
+			readonly sheets?: readonly {
+				readonly name: string;
+				readonly rows: number;
+				readonly columns: readonly string[];
+				readonly sample?: readonly Json[];
+			}[];
+			readonly entries?: readonly string[];
+	  };
+
+/** Input for `tools.document`. */
+export type CodeModeDocumentInput = {
+	readonly to: ConvertTarget;
+	readonly name: string;
+	readonly markdown: string;
+	readonly page?: PaperSize;
+	readonly landscape?: boolean;
+};
+
+/** Result of `tools.history`. */
+export type CodeModeHistoryResult = {
+	readonly hits: readonly {
+		readonly conversation: string;
+		readonly seq: number;
+		readonly role: 'user' | 'assistant';
+		readonly author: string | null;
+		readonly text: string | null;
+		readonly at: string;
+	}[];
+};
+
+/** Input for `tools.read_messages`. */
+export type CodeModeReadMessagesInput = {
+	readonly conversation?: string;
+	readonly integration?: string;
+	readonly sender?: string;
+	readonly query?: string;
+	readonly before?: number;
+	readonly limit?: number;
+};
+
+/** One message entry returned by `tools.read_messages`. */
+export type CodeModeMessageItem = {
+	readonly id: string;
+	readonly seq: number | null;
+	readonly conversation?: string | null;
+	readonly integration?: string | null;
+	readonly direction?: string | null;
+	readonly from: string | null;
+	readonly sender: string | null;
+	readonly message: string | null;
+	readonly subject?: string;
+	readonly status: string | null;
+	readonly sent: string | null;
+	readonly created: string | null;
+	readonly text: string | null;
+	readonly files: readonly WireFileObject[];
+	readonly addressed: boolean;
+};
+
+/** Result of `tools.read_messages`. */
+export type CodeModeMessagesResult = {
+	readonly messages: readonly CodeModeMessageItem[];
+};
+
+/** Input for `tools.geocode`. */
+export type CodeModeGeocodeInput =
+	| { readonly query: string; readonly reverse?: never }
+	| { readonly reverse: { readonly lat: number; readonly lng: number }; readonly query?: never };
+
+/** Result entry of `tools.geocode`. */
+export type CodeModeGeocodeHit = {
+	readonly label: GeoHit['label'];
+	readonly address?: GeoHit['address'];
+	readonly location: Point;
+};
+
+// ── http & script `input` ──
+
+/** HTTP request shape for `http(...)` inside a `run_js` script when HTTP access is granted. */
+export type CodeModeHttpRequest = {
+	readonly url: string;
+	readonly method?: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+	readonly headers?: { readonly [name: string]: string };
+	readonly body?: string;
+};
+
+/** HTTP response shape returned by `http(...)` inside a `run_js` script. */
+export type CodeModeHttpResponse = {
+	readonly status: number;
+	readonly headers: { readonly [name: string]: string };
+	readonly text: string;
+};
+
+/** One conversation attachment entry in `input.files` inside a `run_js` script. */
+export type CodeModeInputFile = {
+	readonly id: Id<'sys_file'>;
+	readonly name: string;
+	readonly type: string;
+	readonly size: number;
+	readonly bytes: Uint8Array;
+};
+
+/** The `input` object passed to a `run_js` script. */
+export type CodeModeScriptInput<HasFiles extends boolean = true> = HasFiles extends true
+	? Omit<{ readonly [key: string]: Json }, 'files'> & {
+			readonly files: readonly CodeModeInputFile[];
+	  }
+	: {
+			readonly [key: string]: Json;
+	  };
+
+// ── unified `CodeModeTools<Scope, Extra>` ──
+
+type NativeCodeModeTools<Scope extends CodeModeScope> = {
+	readonly read: <const R extends CodeModeReadBase>(input: {
+		readonly request: CodeModeReadRequest<Scope, R>;
+	}) => Promise<CodeModeReadAnswer<Scope, R>>;
+	readonly act: (input: CodeModeActRequest<Scope>) => Promise<CodeModeActResult>;
+	readonly run: <const A extends Scope['automations'] & AutomationName>(
+		input: RunArm<A>
+	) => Promise<CodeModeRunResult<A>>;
+	readonly sync: (input: CodeModeSyncInput<Scope>) => Promise<CodeModeStarted>;
+	readonly decide: (input: CodeModeDecideInput) => Promise<CodeModeDecideResult>;
+	readonly settings: (
+		input: CodeModeSettingsInput<Scope['settings']>
+	) => Promise<CodeModeSettingsResult>;
+	readonly read_file: {
+		(input: { readonly name: string }): Promise<{ readonly versions: readonly CodeModeFileVersion[] }>;
+		(input: CodeModeReadFileById): Promise<CodeModeReadFileAnswer>;
+	};
+	readonly read_output: (input: { readonly call: string }) => Promise<string>;
+	readonly document: (
+		input: CodeModeDocumentInput
+	) => Promise<{ readonly files: readonly CodeModeFileRef[] }>;
+	readonly download: (input: { readonly url: string }) => Promise<{
+		readonly saved: string;
+		readonly mime: string;
+		readonly bytes: number;
+		readonly file: CodeModeFileRef;
+	}>;
+	readonly history: (input: {
+		readonly query: string;
+		readonly scope?: 'this' | 'mine';
+		readonly limit?: number;
+	}) => Promise<CodeModeHistoryResult>;
+	readonly read_messages: (input?: CodeModeReadMessagesInput) => Promise<CodeModeMessagesResult>;
+	readonly geocode: (input: CodeModeGeocodeInput) => Promise<readonly CodeModeGeocodeHit[]>;
+};
+
+/**
+ * The complete, strongly-typed Code Mode `tools` SDK available inside `run_js` and inspectable before coding via
+ * `workspace_lang` / `describe_workspace`. Built directly on `@norbital-ai/fuselage`'s real workspace types and
+ * narrowed to the actor's `Scope`.
+ */
+export type CodeModeTools<
+	Scope extends CodeModeScope,
+	Extra extends { readonly [name: string]: (...args: never[]) => Promise<Json> } = {}
+> = Pick<NativeCodeModeTools<Scope>, Scope['tools'] & keyof NativeCodeModeTools<Scope>> & Extra;

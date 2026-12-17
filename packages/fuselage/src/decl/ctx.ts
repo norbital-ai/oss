@@ -113,9 +113,30 @@ export type IndexSearch<C> =
 			: never);
 // ── aggregates ──
 type Unit = 'day' | 'week' | 'month' | 'quarter' | 'year';
-/** What `aggregate` buckets by: a readable field, or a date or instant field truncated to a calendar unit. */
+/** One-hop `one` relation keys declared by output `O` on root `C`. */
+type OneLayerRel<C, O> = SubLayer<ReadPath<C, O>, C & string> & keyof OneRels<C> & string;
+/** Dotted `rel.field` paths through one-hop `one` relations declared in output `O`. */
+type HopReadField<C, O> = {
+	[R in OneLayerRel<C, O>]: `${R}.${LayerField<C, `${C & string}.${R}`, O> & string}`;
+}[OneLayerRel<C, O>];
+/** Dotted numeric `rel.field` paths through one-hop `one` relations declared in output `O`. */
+type HopNumericField<C, O> = {
+	[R in OneLayerRel<C, O>]: `${R}.${NumericColumns<
+		PathModel<C, `${C & string}.${R}`>,
+		LayerField<C, `${C & string}.${R}`, O> & string
+	>}`;
+}[OneLayerRel<C, O>];
+/** Resolves a root field or one-hop `rel.field` column value on `C`. */
+type AggColumnValue<C, K> = K extends `${infer R}.${infer F}`
+	? R extends keyof OneRels<C>
+		? ColumnValue<PathModel<C, `${C & string}.${R}`>, F> | null
+		: never
+	: ColumnValue<C, K>;
+/** What `aggregate` buckets by: a readable field (or one-hop `rel.field`), or a date/instant field truncated to a calendar unit. */
 export type Bucket<C, O = 'default'> =
-	ReadField<C, O> | { [U in Unit]: { readonly [P in U]: ReadField<C, O> } }[Unit];
+	| ReadField<C, O>
+	| HopReadField<C, O>
+	| { [U in Unit]: { readonly [P in U]: ReadField<C, O> | HopReadField<C, O> } }[Unit];
 type BucketOf<B> = B extends string
 	? B
 	: B extends { readonly [unit: string]: infer F }
@@ -132,15 +153,15 @@ type NumericColumns<C, F extends string> = {
 		: never;
 }[F & keyof Columns<C>] &
 	string;
-/** Readable fields `sum` and `avg` measure. */
-type NumericField<C, O = 'default'> = NumericColumns<C, ReadField<C, O> & string>;
+/** Readable fields `sum` and `avg` measure (root fields and declared one-hop `rel.field` paths). */
+type NumericField<C, O = 'default'> = NumericColumns<C, ReadField<C, O> & string> | HopNumericField<C, O>;
 /** What an `aggregate` measures over its scope (`where`): a `count`, sums and averages of numbers, minimums and maximums. */
 export type Measures<C, O = 'default'> = {
 	count?: true;
 	sum?: readonly NoInfer<NumericField<C, O>>[];
 	avg?: readonly NoInfer<NumericField<C, O>>[];
-	min?: readonly NoInfer<ReadField<C, O>>[];
-	max?: readonly NoInfer<ReadField<C, O>>[];
+	min?: readonly NoInfer<ReadField<C, O> | HopReadField<C, O>>[];
+	max?: readonly NoInfer<ReadField<C, O> | HopReadField<C, O>>[];
 	where?: NoInfer<Where<C, O>>;
 };
 /**
@@ -148,17 +169,22 @@ export type Measures<C, O = 'default'> = {
  * (always); then each measure asked for: `count`, a `sum` or `avg` per numeric field (a `Decimal`, `null` over no rows),
  * a `min` or `max` per field.
  */
-export type AggRow<C, By = never, O = 'default'> = AggregateRow<C, ReadField<C, O> & string, By>;
+export type AggRow<C, By = never, O = 'default'> = AggregateRow<
+	C,
+	(ReadField<C, O> | HopReadField<C, O>) & string,
+	By,
+	NumericField<C, O> & string
+>;
 type BucketValue<C, B, K> = B extends readonly (infer Item)[] ? BucketValue<C, Item, K>
-	: B extends { readonly [unit: string]: K } ? PlainDate | Extract<ColumnValue<C, K>, null>
-		: B extends K ? ColumnValue<C, K> : never;
-type AggregateRow<C, F extends string, By = never> = ([By] extends [never]
+	: B extends { readonly [unit: string]: K } ? PlainDate | Extract<AggColumnValue<C, K>, null>
+		: B extends K ? AggColumnValue<C, K> : never;
+type AggregateRow<C, F extends string, By = never, N extends string = NumericColumns<C, F>> = ([By] extends [never]
 	? { readonly count?: number }
 	: { readonly key: { readonly [K in BucketField<By> & F]: BucketValue<C, By, K> }; readonly count: number }) & {
-	readonly sum?: { readonly [K in NumericColumns<C, F>]?: Decimal | null };
-	readonly avg?: { readonly [K in NumericColumns<C, F>]?: Decimal | null };
-	readonly min?: { readonly [K in F]?: ColumnValue<C, K> | null };
-	readonly max?: { readonly [K in F]?: ColumnValue<C, K> | null };
+	readonly sum?: { readonly [K in N]?: Decimal | null };
+	readonly avg?: { readonly [K in N]?: Decimal | null };
+	readonly min?: { readonly [K in F]?: AggColumnValue<C, K> | null };
+	readonly max?: { readonly [K in F]?: AggColumnValue<C, K> | null };
 };
 /** Where a record's `history` ends: an instant, a revision, or just before an approval request. */
 export type HistoryOptions<C = string> = {
@@ -173,10 +199,10 @@ export type HistoryOptions<C = string> = {
 // JSON only: the same value crosses the page wire, `ctx.query` and the agent tool (`protocol/read-request.ts`).
 type Dir = 'asc' | 'desc';
 /** A deeper layer's order: its exposed fields, ascending, or `{ field: dir }`; up to four keys, then `id`. */
-type LayerOrderBy<F extends string> =
+export type LayerOrderBy<F extends string> =
 	F | { readonly [K in F]?: Dir } | readonly (F | { readonly [K in F]?: Dir })[];
 /** What a layer `aggregate` measures over the layer's rows (per parent row on a nested layer), bucketed `by` fields. */
-type LayerAggregate<C, P, O = 'default'> = {
+export type LayerAggregate<C, P, O = 'default'> = {
 	count?: true;
 	sum?: readonly NoInfer<NumericColumns<PathModel<C, P>, LayerField<C, P, O> & string>>[];
 	avg?: readonly NoInfer<NumericColumns<PathModel<C, P>, LayerField<C, P, O> & string>>[];
@@ -270,7 +296,7 @@ type LayerPick<C, P, R> =
 		? F & string
 		: LayerField<C, P, OutputOf<R, RootOf<P>>>;
 /** A layer aggregate row; grouped (`by`), each bucket carries its `key` and row `count`. */
-type LayerAggRow<C, P, O, By = never> = AggregateRow<PathModel<C, P>, LayerField<C, P, O> & string, By>;
+export type LayerAggRow<C, P, O, By = never> = AggregateRow<PathModel<C, P>, LayerField<C, P, O> & string, By>;
 type SubAnswer<C, Q extends string, R, T, S> = S extends keyof OneRels<T>
 	? LayerRow<C, Q, R> | null
 	: At<R, Q> extends { aggregate: infer A }
@@ -283,7 +309,7 @@ type SubAnswer<C, Q extends string, R, T, S> = S extends keyof OneRels<T>
  * and each named sub-layer under its relation name in place of the FK (a ref: the row or `null`; a many-relation: its
  * rows).
  */
-type LayerRow<
+export type LayerRow<
 	C,
 	P extends string,
 	R,
@@ -296,7 +322,7 @@ type LayerRow<
 		]: ColumnValue<T, F>;
 	} & { readonly [Q in S]: SubAnswer<C, `${P}.${Q}`, R, T, Q> }
 >;
-type RootRow<C extends string, R> = LayerRow<C, C, R> & RowState;
+export type RootRow<C extends string, R> = LayerRow<C, C, R> & RowState;
 /**
  * A root's answer: its aggregate, its index or semantic search's nearest rows (each with `$distance`), or its page with
  * `total`, every row the read matches (scope, `where`, text search), its `limit` and `after` aside.

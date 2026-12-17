@@ -5,13 +5,15 @@ import { expect, it } from '@effect/vitest';
 import { Effect, Layer, ManagedRuntime, Schema } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { cdp, page, userEvent } from 'vitest/browser';
-import { mount, unmount } from 'svelte';
+import { mount, tick, unmount } from 'svelte';
 import { SHELL_ZH } from '../src/shell/i18n-zh.ts';
 import Agent from '../src/shell/agent/Agent.svelte';
 import { create_fuselage } from '../src/page/fuselage.ts';
-import { AgentQuestion, QBody, type AgentConversation, type AgentRow } from '../src/protocol/schema.ts';
+import { AgentQuestion, LiveBody, QBody, type AgentConversation, type AgentRow, type WireRead } from '../src/protocol/schema.ts';
+import type { EventSourceLike } from '../src/page/stream.ts';
 import { shell_api } from '../src/shell/runtime.ts';
 import { message_outbox } from '../src/shell/agent/outbox.svelte.ts';
+import { alpha, contrast, painted_background } from './support/contrast.ts';
 import './support/shell.css';
 
 type Act = { readonly callable: string; readonly input: { readonly [key: string]: unknown } };
@@ -25,6 +27,13 @@ type Host = {
 	uploads?: number;
 	multiple_models?: boolean;
 	read_only?: true;
+	/** The network is down: an act never reaches the host. */
+	offline?: boolean;
+	/** The transcript read is refused; `loads` counts the transcript reads answered. */
+	unreadable?: boolean;
+	loads?: number;
+	/** The live stream's wire, for a panel on one: each registered view's answer goes out on it. */
+	stream?: (data: string) => void;
 };
 const ID = 'composer';
 const conversation = (status: AgentConversation['status'], id = ID): AgentConversation => ({
@@ -47,6 +56,14 @@ const Body = Schema.Struct({
 /** The host: answers reads from `host` and applies each act the way the engine does. */
 const fake = (host: Host): typeof globalThis.fetch => {
 	let seq = 100;
+	/** One read's answer: the conversation list, else a conversation's transcript. */
+	const answer = (read: WireRead | undefined) => {
+		if (read?.m === 'conversations')
+			return { rows: [conversation(host.status), ...host.forks.map((fork) => fork.conversation)] };
+		host.loads = (host.loads ?? 0) + 1;
+		const fork = host.forks.find((fork) => fork.conversation.id === read?.a[0]);
+		return { rows: fork?.rows ?? host.rows, status: fork === undefined ? host.status : 'idle', inputs: [], outputs: [], access: host.read_only ? 'inspecting' : 'writable' };
+	};
 	return async (input, init) => {
 		const request = new Request(input, init);
 		const path = new URL(request.url).pathname;
@@ -61,6 +78,7 @@ const fake = (host: Host): typeof globalThis.fetch => {
 				value: { models: [{ id: 'default', label: 'Default' }, ...(host.multiple_models ? [{ id: 'extra', label: 'Another model' }] : [])], default: 'default', mcp: [] }
 			});
 		if (path.endsWith('/act')) {
+			if (host.offline) throw new TypeError('Failed to fetch');
 			const act = Schema.decodeUnknownSync(Body)(await request.json());
 			host.acts.push(act);
 			const id = `stored-${++seq}`;
@@ -95,6 +113,7 @@ const fake = (host: Host): typeof globalThis.fetch => {
 				host.rows = host.rows.map((row) =>
 					row.id === act.input['message'] ? { ...row, text: String(act.input['text']) } : row
 				);
+			if (act.callable === 'sys_conversation.resume') host.status = 'running';
 			if (act.callable === 'sys_conversation.set_notify') {
 				const subscribed = act.input['notify'] === true;
 				return Response.json({
@@ -113,21 +132,23 @@ const fake = (host: Host): typeof globalThis.fetch => {
 				v: 1
 			});
 		}
-		const { reads } = Schema.decodeUnknownSync(QBody)(await request.json());
-		const read = reads[0];
-		if (read?.m === 'conversations')
-			return Response.json({ answers: [{ rows: [conversation(host.status), ...host.forks.map((fork) => fork.conversation)] }] });
-		const fork = host.forks.find((fork) => fork.conversation.id === read?.a[0]);
-		return Response.json({
-			answers: [{ rows: fork?.rows ?? host.rows, status: fork === undefined ? host.status : 'idle', inputs: [], outputs: [], access: host.read_only ? 'inspecting' : 'writable' }]
-		});
+		if (path.endsWith('/live')) {
+			// a registered view answers whole on the stream, as the host does
+			for (const { view, read } of Schema.decodeUnknownSync(LiveBody)(await request.json()).add ?? [])
+				host.stream?.(JSON.stringify({ t: 'answer', view, v: host.acts.length, value: answer(read) }));
+			return Response.json({ errors: [] });
+		}
+		const read = Schema.decodeUnknownSync(QBody)(await request.json()).reads[0];
+		if (host.unreadable && read?.m === 'transcript')
+			return Response.json({ error: { code: 'internal', message: 'The transcript could not be read.' } }, { status: 500 });
+		return Response.json({ answers: [answer(read)] });
 	};
 };
 const withPanel = async (
 	start: Partial<Host>,
 	check: (host: Host, controls: { target: HTMLElement; refresh: () => Promise<void>; remount: () => Promise<void> }) => Promise<void>,
 	request: { readonly conversation?: string | null | undefined; readonly prompt?: string; readonly send?: string } = {},
-	options: { readonly storage_key?: string; readonly zh?: boolean } = {}
+	options: { readonly storage_key?: string; readonly zh?: boolean; readonly open_stream?: (url: string) => EventSourceLike } = {}
 ) => {
 	const t = (key: string) => options.zh ? SHELL_ZH[key] ?? key : key;
 	const host: Host = { status: 'idle', rows: [], acts: [], forks: [], ...start };
@@ -152,7 +173,9 @@ const withPanel = async (
 						locale: options.zh ? 'zh' : 'en',
 						base: location.origin,
 						fetch,
-						live: 'snapshot'
+						// a panel reads once and on refresh, unless its test hands it a stream to live on
+						live: options.open_stream === undefined ? 'snapshot' : 'stream',
+						...(options.open_stream === undefined ? {} : { open_stream: options.open_stream })
 					});
 					yield* Effect.promise(async () => {
 						const props = {
@@ -763,6 +786,30 @@ it('shows the current action and mounts the bounded technical list only on reque
 	}
 });
 
+it('shows a saved decision only after the server claims the call, including after a reload', async () => {
+	const card: AgentRow = {
+		id: 'held', seq: 1, role: 'tool', text: null, state: 'confirm', tag: 'confirm',
+		call: { name: 'http', input: { method: 'POST', url: 'https://example.test/' } }
+	};
+	await withPanel({ rows: [card] }, async (host, { target, refresh, remount }) => {
+		const status = () => target.querySelector('[data-role="confirm"] [role="status"]')?.textContent;
+		await page.getByRole('button', { name: 'Approve', exact: true }).click();
+		await expect.poll(status).toContain('Saving…');
+		expect(host.acts.filter((act) => act.callable === 'sys_message.confirm')).toMatchObject([
+			{ input: { message: card.id, approve: true } }
+		]);
+		host.rows = [{ ...card, state: 'approved' }];
+		await refresh();
+		for (const reload of [false, true]) {
+			if (reload) await remount();
+			await expect.element(page.getByText('Approved', { exact: true })).toBeVisible();
+			await expect.poll(status).toContain('Working on it');
+			expect(target.querySelectorAll('[data-role="confirm"] button')).toHaveLength(0);
+		}
+		expect(host.acts.filter((act) => act.callable === 'sys_message.confirm')).toHaveLength(1);
+	});
+});
+
 it('keeps approval ReadTable column widths locked at 0px shift when opening nested structured cells', async () => {
 	await withPanel(
 		{
@@ -1127,5 +1174,271 @@ it.each([320, 390])('opens message actions on a phone and keeps the active draft
 		document.documentElement.classList.remove('dark');
 		await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: false });
 		await cdp().send('Emulation.setEmulatedMedia', { features: [] });
+	}
+});
+
+it('includes 3D and archive inputs in the picker and recognizes files without a browser media type', async () => {
+	await withPanel({}, async (host, { target }) => {
+		const input = target.querySelector<HTMLInputElement>('input[type=file]');
+		if (!input) throw new Error('No file input');
+		const data = new DataTransfer();
+		for (const ext of ['glb', 'gltf', 'zip', 'csv']) {
+			expect(input.accept.split(',')).toContain('.' + ext);
+			data.items.add(new File(['fixture'], 'sample.' + ext));
+		}
+		input.files = data.files;
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+		await expect.poll(() => host.uploads).toBe(4);
+		expect(host.acts).toHaveLength(0);
+	});
+});
+
+it('keeps the draft and the caret when the network drops a send, then posts once when it is sent again', async () => {
+	await withPanel({ offline: true }, async (host, { target }) => {
+		await message().fill('Summarize the open renewals');
+		await userEvent.keyboard('{Enter}');
+		await expect.element(page.getByRole('alert')).toHaveTextContent('The workspace could not be reached.');
+		await expect.element(message()).toHaveValue('Summarize the open renewals');
+		await expect.element(message()).toHaveFocus();
+		expect(target.querySelector('[data-role="user"]')).toBeNull();
+		expect(host.acts).toEqual([]);
+		expect(host.rows).toEqual([]);
+		host.offline = false;
+		await userEvent.keyboard('{Enter}');
+		await expect.poll(() => host.rows.map((row) => row.text)).toEqual(['Summarize the open renewals']);
+		// the stored message takes the optimistic row's place
+		await expect.poll(() => target.querySelector('[data-role="user"]')?.getAttribute('aria-busy')).toBeNull();
+		expect(target.querySelectorAll('[data-role="user"]')).toHaveLength(1);
+		expect(target.querySelector('[role=alert]')).toBeNull();
+		await expect.element(message()).toHaveValue('');
+		expect(host.acts).toMatchObject([{ callable: 'sys_message.post', input: { text: 'Summarize the open renewals' } }]);
+	});
+});
+
+it('a reply cut off by a dropped stream finishes in its own row when the stream reopens, and nothing is sent twice', async () => {
+	const sources: Source[] = [];
+	/** The live stream's transport: each connection greets once the client listens, as the host does. */
+	class Source implements EventSourceLike {
+		#listener: EventSourceLike['onmessage'] = null;
+		onerror: EventSourceLike['onerror'] = null;
+		closed = false;
+		constructor() {
+			sources.push(this);
+		}
+		get onmessage(): EventSourceLike['onmessage'] {
+			return this.#listener;
+		}
+		set onmessage(listener: EventSourceLike['onmessage']) {
+			this.#listener = listener;
+			this.send(JSON.stringify({ t: 'hello', conn: `connection-${sources.length}`, v: 0 }));
+		}
+		send(data: string) {
+			this.#listener?.(new MessageEvent('message', { data }));
+		}
+		close() {
+			this.closed = true;
+		}
+	}
+	await withPanel(
+		{ stream: (data) => sources.at(-1)?.send(data) },
+		async (host, { target, refresh }) => {
+			// the stream is up once the transcript's view has answered on it
+			await expect.poll(() => host.loads ?? 0).toBeGreaterThan(0);
+			await message().fill('Which contracts renew this month?');
+			await userEvent.keyboard('{Enter}');
+			await expect.poll(() => host.rows[0]?.state).toBe('queued');
+			await expect.poll(() => target.querySelector('[data-role="user"]')?.getAttribute('aria-busy')).toBeNull();
+			// the turn takes the message and starts its reply
+			host.status = 'running';
+			host.rows = host.rows.map((row) => ({ ...row, state: 'consumed', at: new Date().toISOString() }));
+			host.rows.push({ id: 'reply', seq: 200, role: 'assistant', text: 'Two contracts renew', state: 'streaming', tag: 'reply' });
+			await refresh();
+			await expect.element(page.getByText('Two contracts renew', { exact: true })).toBeVisible();
+			const reply = target.querySelector('[data-role="assistant"]');
+			if (reply === null) throw new Error('Missing streaming reply');
+			expect(reply.hasAttribute('data-streaming')).toBe(true);
+			// the connection drops, and the host finishes the reply while it is down
+			sources[0]?.onerror?.(new Event('error'));
+			host.status = 'idle';
+			host.rows = host.rows.map((row) =>
+				row.id === 'reply' ? { ...row, text: 'Two contracts renew this month: Atlas Supply and North Pier.', state: null } : row
+			);
+			// the browser reports the network back: the client reopens its stream, and its views register again
+			await expect
+				.poll(() => {
+					window.dispatchEvent(new Event('online'));
+					return sources.length;
+				})
+				.toBe(2);
+			await expect
+				.element(page.getByText('Two contracts renew this month: Atlas Supply and North Pier.', { exact: true }))
+				.toBeVisible();
+			expect(sources[0]?.closed).toBe(true);
+			// one reply, in the element that was streaming: the finished row is the same row
+			expect(target.querySelectorAll('[data-role="assistant"]')).toHaveLength(1);
+			expect(target.querySelector('[data-role="assistant"]')).toBe(reply);
+			expect(reply.hasAttribute('data-streaming')).toBe(false);
+			expect(target.querySelectorAll('[data-role="user"]')).toHaveLength(1);
+			expect(host.acts).toMatchObject([{ callable: 'sys_message.post', input: { text: 'Which contracts renew this month?' } }]);
+		},
+		{},
+		{ open_stream: () => new Source() }
+	);
+});
+
+it('Resume restarts a stopped turn once and hands the caret back to the message', async () => {
+	await withPanel(
+		{
+			status: 'stopped',
+			rows: [
+				{ id: 'u1', seq: 1, role: 'user', text: 'Check upcoming contract renewals', state: 'consumed', tag: null },
+				{ id: 'a1', seq: 2, role: 'assistant', text: 'Two renewals so far', state: null, tag: 'cut' }
+			]
+		},
+		async (host, { target }) => {
+			await expect.poll(() => target.querySelector('[data-stopped]')?.textContent).toContain('Stopped.');
+			await page.getByRole('button', { name: 'Resume', exact: true }).click();
+			await expect.poll(() => host.acts).toMatchObject([{ callable: 'sys_conversation.resume', input: { conversation: ID } }]);
+			// Resume is Stop once the turn runs: the caret is in the message, never left on that button
+			await expect.element(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+			await expect.element(message()).toHaveFocus();
+			expect(target.querySelector('[data-stopped]')).toBeNull();
+			expect(host.acts).toHaveLength(1);
+		}
+	);
+});
+
+it('offers Retry when a conversation cannot load, reads it once more and shows its messages', async () => {
+	await withPanel(
+		{
+			unreadable: true,
+			rows: [
+				{ id: 'u1', seq: 1, role: 'user', text: 'Check upcoming contract renewals', state: 'consumed', tag: null },
+				{ id: 'a1', seq: 2, role: 'assistant', text: 'Two renewals need review.', state: null, tag: 'reply' }
+			]
+		},
+		async (host, { target }) => {
+			await expect.element(page.getByRole('alert')).toHaveTextContent('The conversation could not load. Retry');
+			expect(host.loads).toBeUndefined();
+			host.unreadable = false;
+			await page.getByRole('button', { name: 'Retry', exact: true }).click();
+			await expect.element(page.getByText('Two renewals need review.', { exact: true })).toBeVisible();
+			await expect.element(page.getByText('Check upcoming contract renewals', { exact: true })).toBeVisible();
+			expect(target.querySelector('[role=alert]')).toBeNull();
+			expect(host.loads).toBe(1);
+			expect(host.acts).toEqual([]);
+		}
+	);
+});
+
+it('on a keyboard Shift+Enter is a new line, the Enter that confirms an IME composition sends nothing, and Enter sends once', async () => {
+	await withPanel({}, async (host) => {
+		await message().fill('Draft the renewal notice');
+		await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
+		await expect.element(message()).toHaveValue('Draft the renewal notice\n');
+		// Chromium marks the confirming key as composing; Safari reports it after the composition ended, as key code 229
+		for (const composing of [true, false]) {
+			const confirm = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: composing, bubbles: true, cancelable: true });
+			message().element().dispatchEvent(confirm);
+			expect(confirm.defaultPrevented).toBe(false);
+		}
+		await expect.element(message()).toHaveValue('Draft the renewal notice\n');
+		expect(host.acts).toEqual([]);
+		await userEvent.keyboard('{Enter}');
+		await expect.poll(() => host.acts).toMatchObject([{ callable: 'sys_message.post', input: { text: 'Draft the renewal notice' } }]);
+		await expect.element(message()).toHaveValue('');
+		expect(host.acts).toHaveLength(1);
+	});
+});
+
+it.each([390, 1100])('reaches Approve on a confirmation card from the message by keyboard and reports its status at %i px', async (width) => {
+	await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: width < 1000 });
+	try {
+		await withPanel(
+			{
+				rows: [
+					{
+						id: 'held', seq: 1, role: 'tool', text: null, state: 'confirm', tag: 'confirm',
+						call: { name: 'http', input: { method: 'POST', url: 'https://example.test/' } }
+					}
+				]
+			},
+			async (host, { target }) => {
+				await page.viewport(width, 760);
+				await expect.poll(() => target.clientHeight).toBe(760);
+				expect(innerWidth).toBe(width);
+				const approve = page.getByRole('button', { name: 'Approve', exact: true });
+				await expect.element(approve).toBeVisible();
+				expect(target.querySelector('[data-role="confirm"] [role="status"]')).toBeNull();
+				// a touch screen leaves the caret out of the message until the person puts it there
+				message().element().focus();
+				await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+				await expect.element(approve).toHaveFocus();
+				await userEvent.keyboard('{Enter}');
+				await expect.poll(() => target.querySelector('[data-role="confirm"] [role="status"]')?.textContent).toContain('Saving…');
+				await expect.poll(() => host.acts).toMatchObject([{ callable: 'sys_message.confirm', input: { message: 'held', approve: true } }]);
+			}
+		);
+	} finally {
+		await cdp().send('Emulation.setTouchEmulationEnabled', { enabled: false });
+	}
+});
+
+it('keeps composer messages, confirmation actions and draft text at AA contrast in light and dark', async () => {
+	try {
+		for (const dark of [false, true]) {
+			document.documentElement.classList.toggle('dark', dark);
+			await withPanel(
+				{
+					rows: [
+						{ id: 'u1', seq: 1, role: 'user', text: 'Send the supplier notice', state: 'consumed', tag: null },
+						{ id: 'a1', seq: 2, role: 'assistant', text: 'Ready to send once you approve.', state: null, tag: 'reply' },
+						{
+							id: 'held',
+							seq: 3,
+							role: 'tool',
+							text: null,
+							state: 'confirm',
+							tag: 'confirm',
+							call: { name: 'http', input: { method: 'POST', url: 'https://example.test/notice' } }
+						}
+					]
+				},
+				async (_host, { target }) => {
+					await expect.element(page.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+					await message().fill('Confirm recipient before sending');
+					for (const animation of document.getAnimations()) animation.finish();
+					await tick();
+					const page_color = getComputedStyle(document.documentElement).backgroundColor;
+					const canvas = alpha(page_color) === 255 ? page_color : dark ? 'black' : 'white';
+					const texts = [
+						...target.querySelectorAll<HTMLElement>('p, a, button, textarea, span, code, strong, h1, h2, h3')
+					].filter(
+						(element) =>
+							element.checkVisibility() &&
+							!element.matches(':disabled, [aria-disabled="true"]') &&
+							!element.closest('.sr-only') &&
+							(element instanceof HTMLTextAreaElement
+								? element.value !== ''
+								: [...element.childNodes].some(
+										(node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() !== ''
+									))
+					);
+					expect(texts.length).toBeGreaterThanOrEqual(5);
+					for (const element of texts) {
+						const style = getComputedStyle(element);
+						const background = painted_background(element, canvas);
+						const size = parseFloat(style.fontSize);
+						const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+						expect(
+							contrast(style.color, background, canvas),
+							`${dark ? 'dark' : 'light'} <${element.localName}> ${element instanceof HTMLTextAreaElement ? element.value : element.textContent?.trim().slice(0, 40)} (${style.color} on ${background})`
+						).toBeGreaterThanOrEqual(large ? 3 : 4.5);
+					}
+				}
+			);
+		}
+	} finally {
+		document.documentElement.classList.remove('dark');
 	}
 });

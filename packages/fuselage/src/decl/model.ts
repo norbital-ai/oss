@@ -232,6 +232,7 @@ type KindGroup<K> = K extends { kind: 'int' | 'decimal' | 'money' | 'sum' | 'cou
 		? X
 		: never;
 type OwnOps<F, K> = {
+	contains?: K extends { kind: 'json' } ? Json : never;
 	eq?: OwnVal<F, K>;
 	ne?: OwnVal<F, K>;
 	in?: readonly Literal<K>[];

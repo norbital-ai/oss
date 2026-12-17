@@ -25,7 +25,7 @@ A verdict applies to one sub-function, never a whole request.
 3. Classify each with the decision tree in `references/classification-rules.md`. One mediated or excluded row does not sink the others.
 4. For each mediated row state: what Fuselage does, what the third party does, where they meet (model sync, automation request, signed webhook, conversation send, MCP server, browser library), and what survives an outage.
 5. Separate implementing a process from being certified to produce the output. Promise the workflow, computation, audit trail and handoff; never certified payroll, valid e-signature or approved filing.
-6. State the evidence and limit for each verdict. Bound CPU, memory, storage and lifetime before promising a workload. Decline a step that cannot fit. Only propose offload with an authorized service and a verified resource budget.
+6. Compare peak live memory, total operations and saved bytes separately to their limits. Count only retained output as storage. Decline on the first decisive bound. Offload requires permission and a verified budget.
 
 ## Routing
 

@@ -12,7 +12,7 @@ import { isObj } from './json.ts';
 import { SpendActor } from './settings.ts';
 import { DEFAULT_MODEL, modelListings, type AgentConfig } from './shared.ts';
 import { AUTHORING_SKILLS } from './skills.ts';
-import { workspaceTypes } from './code-mode-lint.ts';
+import { automationSignatures } from './code-mode-lint.ts';
 import { callablesFor, workspaceScope } from './tools/helpers.ts';
 import { bindDescribeWorkspaceTool, bindSkillTool, readTool } from './tools/read.ts';
 import { bindSourceTools, visibleSource } from './tools/source.ts';
@@ -291,7 +291,7 @@ export function makeGuidePlanner(
 		});
 		const search = config.search;
 		const read = readTool({ engine: e, authority, bindings });
-		const types = workspaceTypes(
+		const signatures = automationSignatures(
 			e.manifest,
 			workspaceScope(e.manifest, authority, callablesFor(e.manifest, authority), [])
 		);
@@ -309,7 +309,7 @@ export function makeGuidePlanner(
 				},
 				read,
 				add,
-				() => ({ signatures: types.signatures, of: (name) => types.slices.get(name) })
+				() => ({ signatures, resolve: () => Effect.succeed(new Map()) })
 			);
 			bindSourceTools(
 				{

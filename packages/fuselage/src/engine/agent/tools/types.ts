@@ -8,6 +8,7 @@ import {
 	type StudioRole,
 	type ToolBehavior,
 	type ToolView,
+	type TypingPort,
 	type WorkspacePort
 } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
@@ -18,7 +19,6 @@ import type { SkillSpec } from '../../manifest.ts';
 import type { Geo, LogsShape } from '../../ports.ts';
 import { LayerRequestSchema } from '../../../protocol/read-request.ts';
 import type { ToolAnswer } from '../ai.ts';
-import type { CodeModeScriptLinter } from '../code-mode-lint.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import type { McpSessions, McpTool } from '../mcp.ts';
 import type { NotifyChannel, NotifySubscription } from '../messages.ts';
@@ -56,7 +56,6 @@ export const APPROVE = 'approvals.decide';
 export const AUTOMATION = 'automation';
 export const READ_LINES = 2000;
 export const WHOLE_ROWS = 5;
-export const TILED_PAGES = 3;
 export const ZOOMS = 3;
 export const HIT_CHARS = 240;
 export const LINE_CHARS = 2000;
@@ -64,13 +63,6 @@ export const PAGE_BYTES = 50 * 1024;
 export const TAIL_LINES = 100;
 export const GENERATED = /^migrations\/(?:snapshot|migrations\.lock|physical)\.json$/;
 export const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
-
-export const TILES = [
-	{ left: 0, top: 0, right: 0.55, bottom: 0.55 },
-	{ left: 0.45, top: 0, right: 1, bottom: 0.55 },
-	{ left: 0, top: 0.45, right: 0.55, bottom: 1 },
-	{ left: 0.45, top: 0.45, right: 1, bottom: 1 }
-] as const;
 
 export const REJECTED = {
 	unsupported: 'providers take 1 to 64 of A-Z, a-z, 0-9, _ and -',
@@ -171,8 +163,8 @@ export type ToolContext = {
 	inlineMs?: number | undefined;
 	/** Resolved concrete model ID for OpenCode model-policy tool routing (`workspace_patch` vs `workspace_edit`+`workspace_write`). */
 	model?: string | undefined;
-	/** The release's TypeScript + AST static linter for Code Mode scripts. */
-	codeModeLinter?: CodeModeScriptLinter | undefined;
+	/** The host's unified TypeScript 7 typing port for Code Mode linting and pre-code type queries. */
+	typeService?: TypingPort | undefined;
 	setPlan(body: string): Effect.Effect<void, EngineError>;
 	/** A sub-agent's question for its delegating agent: its turn ends on it, and the delegating agent's `task` with its `task_id` resumes it. */
 	ask(question: AgentQuestion): boolean;
@@ -339,6 +331,7 @@ export const SettingsInput = Schema.Struct({
 export type AdminSetting = (typeof ADMIN_SETTINGS)[number];
 
 export const Decide = Schema.Struct({
+	revision: Schema.Int,
 	request_id: Schema.String,
 	decision: Schema.Literals(['approve', 'reject', 'request_changes', 'withdraw']),
 	reason: Schema.optionalKey(Schema.String)

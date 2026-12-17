@@ -767,6 +767,7 @@ const Run = Schema.Union([
 	Schema.Struct({ automation: Schema.String, input: Schema.optionalKey(Schema.Json) })
 ]);
 export const Decide = Schema.Struct({
+	revision: Schema.Int,
 	request_id: Schema.String,
 	decision: Schema.Literals(['approve', 'reject', 'request_changes', 'withdraw']),
 	reason: tolerant(Schema.String)

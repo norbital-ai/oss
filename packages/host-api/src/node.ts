@@ -58,7 +58,37 @@ export {
 	type LangDiagnostic,
 	type LangPosition
 } from './node/typing/workspace.ts';
-export { host_api_v2, host_api_v3, host_api_v4, host_api_version } from './node/host-api.ts';
+export {
+	FORBIDDEN_GLOBALS,
+	MUTATING_SDK_METHODS,
+	lintScriptAst,
+	namesAtOffset,
+	scriptLineCol,
+	stripScriptToJs,
+	type AstLintOutcome
+} from './node/typing/script.ts';
+export {
+	TypeService,
+	TypeServiceError,
+	TypeServiceLive,
+	makeTypeService,
+	typing_port,
+	type LangCompletion,
+	type LangHover,
+	type LangOutline,
+	type LangType,
+	type LangWorkspace,
+	type Metered,
+	type TypeServiceOptions,
+	type TypeServiceShape
+} from './node/typing/service.ts';
+export {
+	host_api_v2,
+	host_api_v3,
+	host_api_v4,
+	host_api_v5,
+	host_api_version
+} from './node/host-api.ts';
 export { cron_clock } from './node/cron-clock.ts';
 export { node_guests, type NodeGuestsOptions } from './node/guests.ts';
 export { HOST_FILE, host_file_of, host_module, load_host } from './node/host-file.ts';

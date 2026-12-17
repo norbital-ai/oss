@@ -6,8 +6,7 @@ import {
 	type Ingested,
 	Port,
 	REFERENCE,
-	ReferenceIndex,
-	SKILL_BYTES
+	ReferenceIndex
 } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
 import type { Json } from '../../../decl/values.ts';
@@ -15,7 +14,7 @@ import { FuselageError } from '../../../protocol/errors.ts';
 import { actor_ref } from '../../access/actor.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../../db/captured.ts';
 import { readableFile } from '../../decision.ts';
-import { imageCrop, image_jpeg } from '../../files/image.ts';
+import { imageCrop } from '../../files/image.ts';
 import { Images } from '../../ports.ts';
 import { row as systemRow } from '../../system/rows.ts';
 import { Chain } from '../../write/sql.ts';
@@ -34,6 +33,7 @@ import {
 	imagesIn,
 	INGEST_BYTES,
 	isArchive,
+	isWorkbook,
 	isUtf8Text,
 	outlineMap,
 	route,
@@ -60,8 +60,6 @@ import { jobFailed, JOBS } from './jobs.ts';
 import {
 	CallOrigin,
 	READ_LINES,
-	TILED_PAGES,
-	TILES,
 	ZOOMS,
 	type AddTool,
 	type HoldTool,
@@ -70,6 +68,7 @@ import {
 
 const InputFile = systemRow('sys_file', ['id', 'name', 'mime', 'key', 'size']);
 const SourceFile = systemRow('sys_file', ['id', 'name', 'mime', 'size', 'key', 'sha256']);
+const Version = systemRow('sys_file', ['id', 'size', 'sha256', 'created_at']);
 const ReferenceFile = systemRow('sys_file', ['key', 'size']);
 const ReferenceJson = Schema.fromJsonString(ReferenceIndex);
 const decodeReferenceJson = Schema.decodeUnknownOption(ReferenceJson);
@@ -318,7 +317,9 @@ export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 			if (id === entry && !name.endsWith('.ts')) return 'Use the id of your TypeScript (.ts) file.';
 			if (name.endsWith('.ts')) {
 				sourceBytes += file.size;
-				if (sourceBytes > SKILL_BYTES) return 'The TypeScript files exceed the skill size limit.';
+				if (sourceBytes > RUN_JS.sourceBytes || paths.size >= RUN_JS.sourceFiles)
+					return 'Use at most ' + RUN_JS.sourceFiles + ' TypeScript files and ' +
+						RUN_JS.sourceBytes / 1024 + ' KiB of source. Pass data as separate input files.';
 			}
 		}
 		// Only imports and path-based consumers need unique names. Data travels by position and id.
@@ -503,27 +504,6 @@ export function bindFileTools(
 		return whole === undefined ? err(`The transcript took call '${call}' whole: nothing was cut.`) : ok(whole);
 	});
 
-	const tileCache = new Map<string, readonly Uint8Array[]>();
-	const tiled = Effect.fn('AgentTool.tiled')(function* (bytes: Uint8Array, id: string) {
-		const images = x.engine.images;
-		if (images === undefined) return;
-		const cachedTiles = tileCache.get(id);
-		const tiles =
-			cachedTiles ??
-			(yield* Effect.forEach(
-				TILES,
-				(tile) =>
-					imageCrop(bytes, tile).pipe(
-						Effect.flatMap((crop) => image_jpeg(crop, 2048)),
-						Effect.provideService(Images, images)
-					),
-				{ concurrency: TILES.length }
-			));
-		if (cachedTiles === undefined) tileCache.set(id, tiles);
-		for (const [n, tile] of tiles.entries())
-			attach(x.files, { mime: 'image/jpeg', bytes: tile, id: `${id}#tile:${n}` });
-	});
-
 	const readStored = Effect.fn('AgentTool.readStored')(function* (
 		port: NonNullable<typeof x.attachments>,
 		file: Json
@@ -542,7 +522,6 @@ export function bindFileTools(
 				bytes: got.bytes,
 				...(fileId === undefined ? {} : { id: fileId })
 			});
-			if (seen === 'shown') yield* tiled(got.bytes, fileId ?? got.mime);
 			return ok({ attached: ATTACHED[seen] });
 		}
 		const answer = yield* decodeJsonEffect(got).pipe(
@@ -624,9 +603,7 @@ export function bindFileTools(
 				const f = images.get(name);
 				if (f === undefined) continue;
 				const bytes = yield* files.get(f.key, f.size);
-				const seen = attach(x.files, { mime: f.mime, bytes, id: `${entry.id}#${name}` });
-				if (names.length <= TILED_PAGES && seen === 'shown')
-					yield* tiled(bytes, `${entry.id}#${name}`);
+				attach(x.files, { mime: f.mime, bytes, id: `${entry.id}#${name}` });
 			}
 		});
 		if (i.page !== undefined) {
@@ -641,7 +618,6 @@ export function bindFileTools(
 			if (picture === undefined) return err(`${entry.name} has no page ${i.page} to show.`);
 			const id = `${entry.id}#page-${i.page}`;
 			const seen = attach(x.files, { mime: picture.mime, bytes: picture.bytes, id });
-			if (seen === 'shown') yield* tiled(picture.bytes, id);
 			return ok({ page: i.page, attached: ATTACHED[seen] });
 		}
 		const crops = i.crops ?? [],
@@ -739,9 +715,7 @@ export function bindFileTools(
 					: [`[Output truncated. Continue reading with offset: ${w.next}]`]),
 				...(shown.length === 0
 					? []
-					: [
-							`Shown on your next step only (extract all visible fields/values now before unrelated lookups): ${shown.join(', ')}${shown.length > TILED_PAGES ? '; whole pages without their quarters: read_file { id, image: n } adds them' : ''}`
-						]),
+					: [`Shown on your next step only: ${shown.join(', ')}`]),
 				...(refs.length > shown.length
 					? [`${refs.length - shown.length} more images: read_file { id: ${o}, image: n }`]
 					: [])
@@ -757,8 +731,9 @@ export function bindFileTools(
 		path?: string
 	) {
 		const port = x.ingest;
-		// The same bytes may be read as source lines or converted to a typed document.
-		const cacheKey = sha256_hex(JSON.stringify([file.sha256, how, file.mime, password, path]));
+		// Both the converter (e.g. sheet labels) and the stored paths depend on the original name.
+		const reader = how === 'convert' && isWorkbook(file.mime, path ?? file.name) ? 'workbook-v2' : how;
+		const cacheKey = sha256_hex(JSON.stringify([file.sha256, reader, file.mime, file.name, password, path]));
 		const name = path === undefined ? file.name : `${file.name}/${path}`;
 		const chain = new Chain();
 		const entry = JSON.stringify({
@@ -1115,7 +1090,23 @@ export function bindFileTools(
 	});
 
 	add(readFileTool, function* (i) {
-		return yield* readFile(i);
+		if (i.name !== undefined) {
+			if (!i.name.trim() || Object.keys(i).length !== 1) return err('Give the exact file name alone.');
+			const a = x.authority;
+			if (!staff || !x.inApp || x.child || a.actor.kind !== 'member' || a.preview || a.kiosk ||
+				x.conv.owner !== a.actor.id || x.conv.parent || x.conv.integration || x.conv.envoy || x.conv.run)
+				return err('Look up versions in your own workspace chat.');
+			const versions = yield* e.db.rows(Version, {
+				text: `SELECT id, size, sha256, created_at FROM sys_file
+					WHERE created_by = $1 AND name = $2 AND mime <> $3
+					AND field IN ('sys_conversation.inputs', 'sys_conversation.outputs')
+					ORDER BY created_at DESC, id DESC LIMIT 16`,
+				params: [a.actor.id, i.name, REFERENCE.mime]
+			});
+			return ok({ versions: [...versions] });
+		}
+		if (!i.id) return err('Give a file id or an exact name.');
+		return yield* readFile({ ...i, id: i.id });
 	});
 	add(readOutputTool, function* (i) {
 		return yield* readOutput(i.call);

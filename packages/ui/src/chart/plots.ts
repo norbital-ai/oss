@@ -1,1 +1,1 @@
-export { AreaChart, BarChart, LineChart, PieChart, ScatterChart } from 'layerchart';
+export { AreaChart, BarChart, LineChart, PieChart, Rule, ScatterChart, Spline } from 'layerchart';

@@ -285,7 +285,7 @@ layer(PhoneFixtureLive)((it) => {
 						params: []
 					});
 					const old = yield* signUp('+6597771111');
-					const remembering = new Authorities(m, 'r3', { remember: true });
+					const remembering = new Authorities(m, 'r3', { cache: 'session' });
 					expect((yield* remembering.member(db, 'bootstrap', old))?.actor).toMatchObject({
 						party: { model: 'customers', id: 'c-dee' }
 					});

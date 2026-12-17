@@ -13,6 +13,7 @@
 	import type { OutboxRow } from './outbox.svelte.ts';
 	import type { LogRow, StudioView } from '@norbital-ai/host-api';
 	import type { ShellApi } from '../api-types.ts';
+	import type { ShellFuselage } from '../runtime.ts';
 	import { everySecond } from '../seconds.ts';
 	import { date_time } from '../i18n.ts';
 	import { untrack } from 'svelte';
@@ -32,9 +33,13 @@
 		loading_older, load_older, port = $bindable(null), pinned = $bindable(true), latest,
 		dock_height = 0, has_top_plan = false,
 		load_failed, on_retry, decision_frame, dispatch, on_error, file_href, model_label,
-		on_revise_inline, on_dequeue, on_cancel_local, on_move, on_open_subagent, revision_pending, on_restart, restart }: {
+		on_revise_inline, on_dequeue, on_cancel_local, on_move, on_open_subagent, revision_pending, on_restart, restart,
+		integration_setup, locale }: {
 		ctx: UiContext;
 		api: ShellApi;
+		/** A held connect card draws the definition's own setup, in the viewer's locale. */
+		integration_setup?: ShellFuselage['integration_setup'] | undefined;
+		locale?: string | undefined;
 		studio: StudioView | undefined;
 		t: (key: string) => string;
 		zone: string | undefined;
@@ -875,11 +880,14 @@
 											problem={confirmFailed.get(row.id) ?? null}
 											answer={(done) => confirm(row, done)}
 											{t}
+											{integration_setup}
+											{locale}
 										/>
 									</li>
 								{:else if writable && (row.state === 'confirm' || row.state === 'approved') && row.call}
 									{@const call = row.call}
-									{@const busy = answering.has(row.id) || row.state === 'approved'}
+									{@const approved = row.state === 'approved'}
+									{@const busy = answering.has(row.id) || approved}
 									<!-- Flat single-surface approval card: header actions + hairline-divided details (zero card-in-card). -->
 									<li
 										{@attach turns.measure(itemKey(at))}
@@ -888,34 +896,31 @@
 									>
 										<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
 											<p class="text-xs font-medium text-foreground">
-												{t('Allow Norbius to do this?')}
+												{approved ? t('Approved') : t('Allow Norbius to do this?')}
 											</p>
 											<Inline gap="xs" align="center">
-												{#if row.state === 'confirm'}
+												{#if !busy}
 													{@const scopeLabel = scopeWords(call.scope)}
 													<Button
 														variant="ghost"
 														class="h-7 px-2 text-xs"
-														disabled={busy}
 														onclick={() => confirm(row, false)}>{t('Decline')}</Button
 													>
 													{#if call.scope === undefined || sessionScoped(call.scope)}
 														<Button
 															variant="outline"
 															class="h-7 px-2.5 text-xs"
-															disabled={busy}
 															title={scopeLabel !== '' ? `${t('Allow')} ${scopeLabel} ${t('for this session')}` : undefined}
 															onclick={() => confirm(row, true, true)}>{t('Allow similar')}</Button
 														>
 													{/if}
 													<Button
 														class="h-7 px-2.5 text-xs"
-														disabled={busy}
 														onclick={() => confirm(row, true)}>{t('Approve')}</Button
 													>
 												{/if}
 												{#if busy}<span class="text-xs text-muted-foreground" role="status"
-														>{t('Working on it… you can keep using the app.')}</span
+														>{approved ? t('Working on it… you can keep using the app.') : t('Saving…')}</span
 													>{/if}
 											</Inline>
 										</div>

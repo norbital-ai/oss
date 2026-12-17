@@ -512,8 +512,15 @@ describe('read_engine parameterized & cross-user SQL plan cache', () => {
 				yield* Effect.tryPromise({
 					try: () =>
 						pg.query(
-							`INSERT INTO "fus_approvals" ("id", "state", "step", "collection", "record", "action", "requestor", "requestor_user", "route", "records", "log", "at")
-							VALUES ($1::uuid, 'Pending', 0, 'invoices', $2, 'update', $3, NULL, $4::jsonb, $5::jsonb, '[]'::jsonb, $6::timestamptz)`,
+							`WITH held AS (
+								INSERT INTO "fus_approvals" ("id", "state", "step", "collection", "record", "action", "requestor", "requestor_user", "route", "records", "log", "at")
+								VALUES ($1::uuid, 'Pending', 0, 'invoices', $2, 'update', $3, NULL, $4::jsonb, $5::jsonb, '[]'::jsonb, $6::timestamptz)
+								RETURNING *
+							)
+							INSERT INTO approval_request (id,model,record,action,requester,status,step,steps,step_names,
+								approver_teams,approver_users,superseder_teams,created_at,revision)
+							SELECT id,collection,record,action,requestor,state,step,1,'["Review"]',
+								'[]',route->'steps'->0->'users','[]',at,7 FROM held`,
 							[
 								approvalId,
 								UUID_1,
@@ -546,7 +553,7 @@ describe('read_engine parameterized & cross-user SQL plan cache', () => {
 				);
 				expect(Predicate.isObject(res1) && Predicate.isObject(res1['$approval'])).toBe(true);
 				if (Predicate.isObject(res1) && Predicate.isObject(res1['$approval'])) {
-					expect(res1['$approval']['request_id']).toBe(approvalId);
+					expect(res1['$approval']).toMatchObject({ request_id: approvalId, revision: 7 });
 				}
 				expect(Predicate.isObject(res2) && res2['$approval']).toBeUndefined();
 			})

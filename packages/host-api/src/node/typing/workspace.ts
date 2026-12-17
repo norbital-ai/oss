@@ -29,9 +29,28 @@ export type LangDiagnostic = LangPosition & {
 const ROOTS = '/__norbital_lang';
 const SHIMS = 'node_modules/.svelte2tsx-language-server-files';
 const CONFIG = 'tsconfig.lang.json';
+const SCRIPT_CONFIG = 'tsconfig.script.json';
+const MODULES_CONFIG = 'tsconfig.modules.json';
 export const PROBE = '.norbital/lang-probe.ts';
+export const SCRIPT = '.norbital/code-mode-script.ts';
+export const SCOPE_DTS = '.norbital/code-mode-scope.d.ts';
+export const PRIVATE_PREFIX = '.norbital/private/';
 const EMPTY = 'export {};\n';
 const DIAGNOSTICS = 500;
+const SYNTHETIC_FILES = new Set([PROBE, SCRIPT, SCOPE_DTS]);
+const isSyntheticRel = (rel: string): boolean =>
+	SYNTHETIC_FILES.has(rel) || rel.startsWith(PRIVATE_PREFIX);
+
+const DEFAULT_TSCONFIG = JSON.stringify({
+	compilerOptions: {
+		target: 'ES2024',
+		module: 'ESNext',
+		moduleResolution: 'bundler',
+		strict: true,
+		skipLibCheck: true,
+		noEmit: true
+	}
+});
 
 // ── a workspace held in a process: its virtual root ──
 
@@ -41,17 +60,21 @@ export type Held = {
 	readonly key: string;
 	readonly root: string;
 	readonly config: string;
+	readonly scriptConfig: string;
+	readonly modulesConfig: string;
 	files: ReadonlyMap<string, string>;
 	modules: string | undefined;
 	/** Component path → its shadow. */
 	shadows: Map<string, Shadow>;
-	/** Absolute path → text: shadows, redirects, shims, the config and the probe. */
+	/** Absolute path → text: shadows, redirects, shims, the configs, probe and script files. */
 	virtual: Map<string, string>;
 	/** Directory → its entries, as the server lists them (components as their shadows). */
 	entries: Map<string, { files: Set<string>; directories: Set<string> }>;
 	/** Lowercased absolute path → as served: a case-insensitive host hands back canonical (lowercased) paths. */
 	lower: Map<string, string>;
 	open: boolean;
+	scriptOpen: boolean;
+	modulesOpen: boolean;
 	usedAt: number;
 };
 
@@ -69,7 +92,8 @@ export function refresh(
 	held: Held,
 	files: ReadonlyMap<string, string>,
 	modules: string | undefined,
-	probe: string | undefined
+	probe: string | undefined,
+	extraVirtual?: ReadonlyMap<string, string>
 ): { changed: string[]; created: string[]; deleted: string[] } | { invalidateAll: true } {
 	const abs = (rel: string) => `${held.root}/${rel}`;
 	const before = held.virtual,
@@ -89,16 +113,79 @@ export function refresh(
 	const shimFiles = shadows.size === 0 ? new Map<string, string>() : shims(html);
 	for (const [name, text] of shimFiles) virtual.set(abs(`${SHIMS}/${name}`), text);
 	virtual.set(abs(PROBE), probe ?? before.get(abs(PROBE)) ?? EMPTY);
+	const prevScope = before.get(abs(SCOPE_DTS));
+	if (prevScope !== undefined) virtual.set(abs(SCOPE_DTS), prevScope);
+	const prevScript = before.get(abs(SCRIPT));
+	if (prevScript !== undefined) virtual.set(abs(SCRIPT), prevScript);
+	if (!files.has('tsconfig.json')) virtual.set(abs('tsconfig.json'), DEFAULT_TSCONFIG);
+	const privateFiles: string[] = [];
+	if (extraVirtual !== undefined) {
+		for (const [rel, text] of extraVirtual) {
+			virtual.set(abs(rel), text);
+			if (rel.startsWith(PRIVATE_PREFIX)) privateFiles.push(abs(rel));
+		}
+	}
+	const hasNames = files.has('.norbital/names.ts') || virtual.has(abs('.norbital/names.ts'));
+	const hasFuselageDts =
+		files.has('.norbital/fuselage.d.ts') || virtual.has(abs('.norbital/fuselage.d.ts'));
+	const hasScopeDts = virtual.has(abs(SCOPE_DTS));
+	const hasScript = virtual.has(abs(SCRIPT));
 	virtual.set(
 		held.config,
 		JSON.stringify({
 			extends: './tsconfig.json',
 			compilerOptions: { allowArbitraryExtensions: true, noEmit: true },
 			files: [
+				...(hasNames ? [abs('.norbital/names.ts')] : []),
 				...(shadows.size > 0 && html ? [abs('node_modules/svelte/svelte-html.d.ts')] : []),
 				...[...shimFiles.keys()].map((name) => abs(`${SHIMS}/${name}`)),
 				abs(PROBE)
 			]
+		})
+	);
+	virtual.set(
+		held.scriptConfig,
+		JSON.stringify({
+			compilerOptions: {
+				target: 'ES2024',
+				module: 'ESNext',
+				moduleResolution: 'bundler',
+				strict: true,
+				strictNullChecks: true,
+				noImplicitAny: false,
+				exactOptionalPropertyTypes: false,
+				noUncheckedIndexedAccess: false,
+				skipLibCheck: true,
+				noEmit: true,
+				lib: ['ES2024'],
+				types: []
+			},
+			files: [
+				...(hasNames ? [abs('.norbital/names.ts')] : []),
+				...(hasFuselageDts ? [abs('.norbital/fuselage.d.ts')] : []),
+				...(hasScopeDts ? [abs(SCOPE_DTS)] : []),
+				...(hasScript ? [abs(SCRIPT)] : [])
+			]
+		})
+	);
+	virtual.set(
+		held.modulesConfig,
+		JSON.stringify({
+			compilerOptions: {
+				target: 'ES2024',
+				module: 'ESNext',
+				moduleResolution: 'bundler',
+				allowImportingTsExtensions: true,
+				noUncheckedSideEffectImports: true,
+				strict: false,
+				noImplicitAny: false,
+				strictNullChecks: false,
+				skipLibCheck: true,
+				noEmit: true,
+				lib: ['ES2024'],
+				types: []
+			},
+			files: [...(hasScopeDts ? [abs(SCOPE_DTS)] : []), ...privateFiles]
 		})
 	);
 	const entries = new Map<string, { files: Set<string>; directories: Set<string> }>();
@@ -122,7 +209,8 @@ export function refresh(
 
 	const wasModules = held.modules;
 	Object.assign(held, { files, modules, shadows, virtual, entries, lower });
-	if (wasModules !== modules && held.open) return { invalidateAll: true };
+	if (wasModules !== modules && (held.open || held.scriptOpen || held.modulesOpen))
+		return { invalidateAll: true };
 	const changed: string[] = [],
 		created: string[] = [],
 		deleted: string[] = [];
@@ -143,12 +231,50 @@ const ABSENT_PATHS = 200_000;
 /** Only virtual source, admitted package graphs and the compiler's standard library are readable. */
 export function filesystem(roots: ReadonlyMap<string, Held>) {
 	const packages = new Set<string>();
+	const scannedModules = new Set<string>();
 	const canonical = new Map<string, string>();
 	/**
 	 * Paths the package store does not hold. Module resolution asks after the same ones on every edit, and each answer
 	 * blocks the host's serving thread.
 	 */
 	const absent = new Set<string>();
+	const registerModules = (modulesDir: string): void => {
+		const resolved = resolve(modulesDir);
+		if (scannedModules.has(resolved)) return;
+		scannedModules.add(resolved);
+		packages.add(resolved);
+		const addPackageDir = (entry: string) => {
+			if (!existsSync(entry)) return;
+			try {
+				const real = realpathSync.native(entry);
+				if (real.includes('/node_modules/')) return;
+				if (existsSync(join(real, 'package.json'))) packages.add(real);
+			} catch {
+				// fuselage-check:allow empty-catch -- broken or unreadable package symlink under node_modules is skipped
+			}
+		};
+		if (!existsSync(resolved)) return;
+		try {
+			for (const entry of readdirSync(resolved, { withFileTypes: true })) {
+				if (entry.name.startsWith('.')) continue;
+				const full = join(resolved, entry.name);
+				if (entry.name.startsWith('@') && (entry.isDirectory() || entry.isSymbolicLink())) {
+					if (!existsSync(full)) continue;
+					try {
+						for (const sub of readdirSync(full, { withFileTypes: true })) {
+							if (sub.isSymbolicLink()) addPackageDir(join(full, sub.name));
+						}
+					} catch {
+						// fuselage-check:allow empty-catch -- unreadable scope directory under node_modules is skipped
+					}
+				} else if (entry.isSymbolicLink()) {
+					addPackageDir(full);
+				}
+			}
+		} catch {
+			// fuselage-check:allow empty-catch -- unreadable node_modules root is skipped
+		}
+	};
 	const native = import.meta.resolve('@typescript/native/package.json');
 	const compiler = [
 		dirname(fileURLToPath(native)),
@@ -171,7 +297,7 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 		if (cached !== undefined) return cached;
 		if (absent.has(path)) return undefined;
 		for (const held of roots.values())
-			if (held.modules !== undefined) packages.add(resolve(held.modules));
+			if (held.modules !== undefined) registerModules(held.modules);
 		if (![...compiler, ...packages].some((root) => inside(path, root))) return;
 		try {
 			const real = realpathSync.native(path);
@@ -300,6 +426,8 @@ export const holder = (tenant: string, key: string): Held => {
 		key,
 		root,
 		config: `${root}/${CONFIG}`,
+		scriptConfig: `${root}/${SCRIPT_CONFIG}`,
+		modulesConfig: `${root}/${MODULES_CONFIG}`,
 		files: new Map(),
 		modules: undefined,
 		shadows: new Map(),
@@ -307,6 +435,8 @@ export const holder = (tenant: string, key: string): Held => {
 		entries: new Map(),
 		lower: new Map(),
 		open: false,
+		scriptOpen: false,
+		modulesOpen: false,
 		usedAt: Date.now()
 	};
 };
@@ -414,8 +544,14 @@ export function view(project: Project, held: Held) {
 				d.fileName === undefined
 					? { path: 'tsconfig.json', line: 1, column: 1 }
 					: await position(d.fileName, d.pos, !SCAFFOLD_ONLY.has(d.code));
-			// outside the workspace (a dependency, with skipLibCheck off) or before any mapped markup
-			if (at === undefined || at.path.startsWith('node_modules/')) continue;
+			// outside the workspace (a dependency, with skipLibCheck off) or before any mapped markup;
+			// whole-program checks also ignore synthetic probe/script files.
+			if (
+				at === undefined ||
+				at.path.startsWith('node_modules/') ||
+				(files.includes(undefined) && isSyntheticRel(at.path))
+			)
+				continue;
 			out.push({ ...at, code: d.code, category: categoryOf(categories, d.category), message: messageOf(d) });
 		}
 		for (const [path, sh] of held.shadows)
@@ -490,6 +626,9 @@ export const check_workspace = Effect.fn('fuselage.check_workspace')(function* (
  */
 export const type_service = {
 	PROBE,
+	SCRIPT,
+	SCOPE_DTS,
+	PRIVATE_PREFIX,
 	root_of,
 	refresh,
 	filesystem,

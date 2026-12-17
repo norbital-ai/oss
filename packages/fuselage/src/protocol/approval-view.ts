@@ -60,6 +60,7 @@ export const ApprovalVerbSchema = Schema.Literals(['create', 'update', 'delete',
 const Names = Schema.Record(Schema.String, Schema.String);
 /** The request and its history as the viewer is allowed to read them. */
 export const ApprovalViewSchema = Schema.Struct({
+	revision: Schema.Int,
 	id: Schema.String,
 	model: Schema.String,
 	record: Schema.String,
@@ -118,6 +119,7 @@ export type ApprovalDecided = typeof ApprovalDecided.Type;
 
 /** A row's `$approval`: the open request holding it. */
 export const RowApprovalSchema = Schema.Struct({
+	revision: Schema.Int,
 	request_id: Schema.String,
 	status: ApprovalStatus.pick(['Pending', 'ChangesRequested']),
 	/** The step it waits on (from 0), of `steps`. */

@@ -21,6 +21,14 @@ import type {
 	PlainTime,
 	Point,
 	Vector,
+	WireDate,
+	WireDecimal,
+	WireFileInput,
+	WireFileObject,
+	WireId,
+	WireInstant,
+	WireRecordRef,
+	WireTime,
 	Zone,
 	ZoneValue
 } from './values.ts';
@@ -183,38 +191,47 @@ type ScalarKind = Flat<
 export type Value<K> = Literal<K>;
 type DerivedKind = 'seq' | 'sum' | 'count';
 
+/** Value representation mode: server/page branded values (`false`), or JSON-wire Code Mode values for `act` or `run`. */
+export type WireMode = false | 'act' | 'run';
+
 // ── values ──
-type Base<K> = K extends { kind: never }
-	? FieldValue<K>
+type Base<K, W extends WireMode = false> = K extends { kind: never }
+	? FieldValue<K, W>
 	: K extends { kind: 'row'; of: infer C extends string }
 		? Row<C>
 		: K extends { kind: 'ref'; to: infer C }
 			? C extends string
-				? Id<C>
+				? W extends false
+					? Id<C>
+					: WireId<C>
 				: C extends readonly string[]
-					? { [M in C[number]]: { readonly model: M; readonly id: Id<M> } }[C[number]]
+					? W extends false
+						? { [M in C[number]]: { readonly model: M; readonly id: Id<M> } }[C[number]]
+						: WireRecordRef<C[number]>
 					: never
-			: FieldValue<K>;
+			: FieldValue<K, W>;
 // Unchecked descriptors and unchecked kind properties follow different original branches.
-type FieldValue<K> = K extends { kind: 'object' | 'union' | 'record' }
+type FieldValue<K, W extends WireMode = false> = K extends { kind: 'object' | 'union' | 'record' }
 	? K extends { kind: never }
-		? PlainFieldValue<K>
+		? PlainFieldValue<K, W>
 		: (unknown extends K ? false : string extends KindKey<K> ? true : false) extends true
-			? PlainFieldValue<K>
+			? PlainFieldValue<K, W>
 			: K extends { kind: 'object'; fields: infer F }
 				? K extends { rest: infer R }
-					? InputOf<F> & { readonly [key: string]: ValueOf<R> | ValueOf<F[keyof F]> }
-					: InputOf<F>
+					? InputOf<F, W> & { readonly [key: string]: ValueOf<R, W> | ValueOf<F[keyof F], W> }
+					: InputOf<F, W>
 				: K extends { kind: 'union'; of: readonly (infer O)[] }
-					? ValueOf<O>
+					? ValueOf<O, W>
 					: K extends { kind: 'union'; by: infer B extends string; arms: infer A }
-						? { [T in keyof A]: Simplify<{ readonly [P in B]: T } & InputOf<A[T]>> }[keyof A]
+						? { [T in keyof A]: Simplify<{ readonly [P in B]: T } & InputOf<A[T], W>> }[keyof A]
 						: K extends { kind: 'record'; of: infer O }
-							? { readonly [key: string]: ValueOf<O> }
+							? { readonly [key: string]: ValueOf<O, W> }
 							: never
-	: PlainFieldValue<K>;
-type PlainFieldValue<K> = K extends { kind: 'text'; format: 'zone' }
-	? ZoneValue
+	: PlainFieldValue<K, W>;
+type PlainFieldValue<K, W extends WireMode = false> = K extends { kind: 'text'; format: 'zone' }
+	? W extends false
+		? ZoneValue
+		: Zone
 	: K extends { kind: 'text' }
 		? string
 	: K extends { kind: 'state'; states: infer S }
@@ -222,21 +239,33 @@ type PlainFieldValue<K> = K extends { kind: 'text'; format: 'zone' }
 		: K extends { kind: 'int' | 'count' | 'number' }
 			? number
 			: K extends { kind: 'decimal' | 'money' | 'sum' }
-				? Decimal
+				? W extends false
+					? Decimal
+					: WireDecimal
 				: K extends { kind: 'currency' }
 					? CurrencyCode
 					: K extends { kind: 'bool' }
 						? boolean
 						: K extends { kind: 'date' }
-							? PlainDate
+							? W extends false
+								? PlainDate
+								: WireDate
 							: K extends { kind: 'instant' }
-								? Instant
+								? W extends false
+									? Instant
+									: WireInstant
 								: K extends { kind: 'time' }
-									? PlainTime
+									? W extends false
+										? PlainTime
+										: WireTime
 									: K extends { kind: 'period'; of: 'date' }
-										? DatePeriod
+										? W extends false
+											? DatePeriod
+											: { readonly from: WireDate; readonly to: WireDate | null }
 										: K extends { kind: 'period' }
-											? InstantPeriod
+											? W extends false
+												? InstantPeriod
+												: { readonly start: WireInstant; readonly end: WireInstant | null }
 											: K extends { kind: 'enum'; values: readonly (infer V)[] }
 												? V
 												: K extends { kind: 'seq'; pattern: string }
@@ -244,19 +273,23 @@ type PlainFieldValue<K> = K extends { kind: 'text'; format: 'zone' }
 													: K extends { kind: 'seq' }
 														? number
 														: K extends { kind: 'json'; shape: infer S }
-															? ValueOf<S>
+															? ValueOf<S, W>
 															: K extends { kind: 'json' }
 																? Json
 																: K extends { kind: 'file' }
-																	? FileRef
+																	? W extends false
+																		? FileRef
+																		: W extends 'act'
+																			? WireFileInput
+																			: WireFileObject
 																	: K extends { kind: 'point' }
 																		? Point
 																		: K extends { kind: 'vector' }
 																			? Vector
 																			: K extends { kind: 'custom'; of: infer F }
-																				? ValueOf<CustomShape<F>>
+																				? ValueOf<CustomShape<F>, W>
 																				: never;
-type ManyValue<K> = K extends { many: true } ? readonly Base<K>[] : Base<K>;
+type ManyValue<K, W extends WireMode = false> = K extends { many: true } ? readonly Base<K, W>[] : Base<K, W>;
 /**
  * The runtime value type of a field-kind declaration. `optional: true` adds `null`; it does not make an object key
  * optional. Numeric, date and id kinds retain their Fuselage value types rather than accepting arbitrary wire strings.
@@ -264,7 +297,9 @@ type ManyValue<K> = K extends { many: true } ? readonly Base<K>[] : Base<K>;
  * type Notes = ValueOf<{ kind: 'text'; optional: true }>; // string | null
  * @see InputOf
  */
-export type ValueOf<K> = K extends { optional: true } ? ManyValue<K> | null : ManyValue<K>;
+export type ValueOf<K, W extends WireMode = false> = K extends { optional: true }
+	? ManyValue<K, W> | null
+	: ManyValue<K, W>;
 type OptionalKeys<F> = {
 	[P in keyof F]-?: F[P] extends { optional: true }
 		? P
@@ -280,17 +315,17 @@ type OptionalKeys<F> = {
  * type Input = InputOf<{ title: { kind: 'text' }; notes: { kind: 'text'; optional: true } }>;
  * @see ValueOf
  */
-export type InputOf<F> = InputOfFields<F>;
-type InputOfFields<F, Optional extends keyof F = OptionalKeys<F>> = Simplify<
-	{ readonly [P in Exclude<keyof F, Optional>]: ValueOf<F[P]> } & {
-		readonly [P in Optional]?: ValueOf<F[P]>;
+export type InputOf<F, W extends WireMode = false> = InputOfFields<F, W>;
+type InputOfFields<F, W extends WireMode = false, Optional extends keyof F = OptionalKeys<F>> = Simplify<
+	{ readonly [P in Exclude<keyof F, Optional>]: ValueOf<F[P], W> } & {
+		readonly [P in Optional]?: ValueOf<F[P], W>;
 	}
 >;
 export type Simplify<T> = { [K in keyof T]: T[K] } & {};
 
 // ── literals a declaration may write for a kind (defaults, Where values): no runtime value is needed ──
 export type DateLiteral = `${number}-${number}-${number}`;
-export type Literal<K> = K extends { kind: 'decimal' | 'money' | 'sum' }
+export type Literal<K, W extends WireMode = false> = K extends { kind: 'decimal' | 'money' | 'sum' }
 	? Decimal | number | `${number}`
 	: K extends { kind: 'date' }
 		? PlainDate | DateLiteral
@@ -300,7 +335,7 @@ export type Literal<K> = K extends { kind: 'decimal' | 'money' | 'sum' }
 				? PlainTime | `${number}:${number}`
 				: K extends { kind: 'text'; format: 'zone' }
 					? Zone
-					: Base<K>;
+					: Base<K, W>;
 /** A clock default's shift: one span, whole days or weeks of `today`, also minutes or hours of `now`. */
 type Shift<U extends string> = '' | ` ${'+' | '-'} ${U}(${number})`;
 type DefaultOf<K> = K extends { kind: 'date' }

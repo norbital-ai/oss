@@ -7,10 +7,12 @@
 		create_inline_edit,
 		create_input_history,
 		disclosure_slide,
+		is_composing,
 		watch
 	} from '@norbital-ai/ui/behaviors';
 	import { Button, Icon, Input, MarkdownEditor, Popover, type AgentSelection, type CommandItem, type ModelExposure } from '@norbital-ai/ui';
 	import { Inline } from '@norbital-ai/ui/layout';
+	import { attachmentAccept } from '../../protocol/attachments.ts';
 	import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
 	import type { Snippet } from 'svelte';
 	import type { ManifestItem } from '../finder/manifest.ts';
@@ -158,11 +160,16 @@
 	function keydown(event: KeyboardEvent): void {
 		history.onkeydown(event);
 		if (event.defaultPrevented) return;
-		if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+		if (event.key !== 'Enter' || event.shiftKey || is_composing(event)) return;
 		// a soft keyboard has no Shift+Enter: its Return is the new line, and Send sends
 		if (touch.current && !commandKey(event)) return;
 		history.reset();
 		on_send(event, commandKey(event));
+	}
+	// Resume becomes Stop under the same focus: the caret returns to the message, as on open
+	function resume(): void {
+		on_resume();
+		if (!touch.current) editor?.focus({ preventScroll: true });
 	}
 	/** The schedule popover, and the time picked in it (`datetime-local`: the person's clock). */
 	let scheduling = $state(false),
@@ -446,7 +453,7 @@
 									class="sr-only"
 									aria-hidden="true"
 									tabindex="-1"
-									accept="image/*,audio/*,text/*,application/pdf,application/json,application/xml,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.md,.csv,.tsv,.log,.yaml,.yml"
+									accept={attachmentAccept}
 								/>
 								<Inline gap="xs" class="flex-wrap pt-1">
 									<!-- the attach glyph lines up with the text above it -->
@@ -560,7 +567,7 @@
 											class="shrink-0 rounded-full pointer-coarse:rounded-full"
 											aria-label={label}
 											title={label}
-											onclick={running ? on_stop : on_resume}
+											onclick={running ? on_stop : resume}
 											data-agent-stop={running || undefined}
 											data-agent-resume={!running || undefined}
 										>

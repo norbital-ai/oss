@@ -180,7 +180,7 @@
 											{...langRadio.item_attrs(item.code)}
 											{@attach langRadio.item(item.code)}
 											class={cn(
-												'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs outline-hidden transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring',
+												'flex min-h-11 w-full items-center gap-2 rounded-sm px-2 text-left text-sm outline-hidden transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring',
 												active && 'font-medium text-foreground'
 											)}
 										>

@@ -23,8 +23,9 @@ import { size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
 import { agentSettings } from '../settings.ts';
 import type { ModelListing } from '../shared.ts';
-import { SYSTEM_UI } from '../../../protocol/system-ui.ts';
-import { describeTool, HistoryRevisions, recordsTool, skillTool } from './definitions.ts';
+import { integrationChoices } from '../../integrations/instances.ts';
+import { SYSTEM_UI, envoyPolicyHint, workspaceChoice } from '../../../protocol/system-ui.ts';
+import { connectTool, describeTool, grepSource, HistoryRevisions, recordsTool, skillTool } from './definitions.ts';
 import {
 	before,
 	callablesFor,
@@ -239,13 +240,15 @@ function factsOf(m: EngineManifest, a: Authority, path: string, output = 'defaul
 					writes: Object.fromEntries(
 						writes.map((c) => {
 							const verb = c.slice(root.length + 1);
-							const arms = (
-								verb === 'import'
-									? (['create', 'update'] as const)
-									: verb === 'create' || verb === 'update' || verb === 'delete'
-										? ([verb] as const)
-										: []
-							).flatMap((v) => a.models[root]?.[v] ?? []);
+							const arms = a.admin
+								? []
+								: (
+										verb === 'import'
+											? (['create', 'update'] as const)
+											: verb === 'create' || verb === 'update' || verb === 'delete'
+												? ([verb] as const)
+												: []
+									).flatMap((v) => a.models[root]?.[v] ?? []);
 							const judges =
 								arms.length > 0 && arms.every((arm) => arm.check)
 									? [...new Set(arms.map((arm) => arm.policy))]
@@ -258,10 +261,36 @@ function factsOf(m: EngineManifest, a: Authority, path: string, output = 'defaul
 								allowed === 'all'
 									? cols
 									: { ...cols, [root]: (cols[root] ?? []).filter((f) => allowed.has(f)) };
-							const required = verb === 'create' ? (cols[root] ?? []).filter(requiredOf(root)) : [];
+							const filledSpec = verb === 'create' ? all.exposures[root]?.create?.filled : undefined;
+							const initialStamps = Object.values(all.models[root]?.fields ?? {}).flatMap((f) => {
+								if (f.kind !== 'state') return [];
+								const stamp = f.states[f.initial]?.stamp;
+								return stamp === undefined ? [] : [stamp];
+							});
+							const rootFilled =
+								verb === 'create'
+									? new Set([...(filledSpec?.[root] ?? []), ...initialStamps])
+									: new Set<string>();
+							const required =
+								verb === 'create'
+									? (own[root] ?? []).filter((f) => requiredOf(root)(f) && !rootFilled.has(f))
+									: [];
+							const filledOut =
+								verb === 'create' && filledSpec !== undefined
+									? Object.fromEntries(
+											Object.entries(filledSpec)
+												.map(([p, fs]) => [p, fs.filter((f) => (own[p] ?? []).includes(f))] as const)
+												.filter(([, fs]) => fs.length > 0)
+										)
+									: {};
 							return [
 								c,
-								{ columns: own, ...(required.length === 0 ? {} : { required }), ...checks }
+								{
+									columns: own,
+									...(required.length === 0 ? {} : { required }),
+									...(Object.keys(filledOut).length === 0 ? {} : { filled: filledOut }),
+									...checks
+								}
 							];
 						})
 					)
@@ -271,10 +300,16 @@ function factsOf(m: EngineManifest, a: Authority, path: string, output = 'defaul
 
 /** The checker's declarations as describe_workspace answers with them. */
 export type Declarations = {
-	/** Each automation's `run` input on one line (`WorkspaceTypes.signatures`). */
+	/** Each automation's `run` input on one line (`automationSignatures`). */
 	readonly signatures: ReadonlyMap<string, string>;
-	/** A name's declaration: a model's, an automation's, a file sync's or an MCP tool's (`declarationOf`). */
+	/** A name's declaration: a model's, an automation's, a file sync's, an SDK tool's or an MCP tool's. */
 	readonly of: (name: string) => string | undefined;
+};
+
+/** Async batched declaration resolver backed by the unified TS 7 `TypingPort`. */
+export type AsyncDeclarations = {
+	readonly signatures: ReadonlyMap<string, string>;
+	readonly resolve: (names: readonly string[]) => Effect.Effect<ReadonlyMap<string, string>>;
 };
 
 /** The base message catalogue's `'key': 'text'` pairs, read from its source. */
@@ -284,6 +319,44 @@ export const messageCatalogue = (source: string | null): ReadonlyMap<string, str
 			([, key, value]) => (key === undefined || value === undefined ? [] : [[key, value] as const])
 		)
 	);
+
+// A settings link must have a usable destination, including in a blank workspace.
+export function setupBlock(m: EngineManifest, setup: string, record?: string) {
+	if (setup === 'envoy.create' && !Object.keys(m.policies).length) return envoyPolicyHint;
+	const entries = setup === 'mcp.configure' ? m.mcp : setup === 'secret.set' ? m.workspace.secrets ?? {} : undefined;
+	if (entries && (record === undefined ? !Object.keys(entries).length : !Object.hasOwn(entries, record)))
+		return setup === 'mcp.configure' ? 'Choose a declared MCP server.' : 'Choose a declared secret.';
+	return undefined;
+}
+
+// A missing account does not mean the provider needs to be authored.
+function forms(m: EngineManifest, hasEnvoys: boolean, hasConnections: boolean, canSearch: boolean) {
+	// A short list of declared options for an administrator. Grants still come from the access compiler.
+	const names = Object.keys(m.policies);
+	const shown = names.slice(0, 12).map((name) => {
+		const text = m.policies[name]?.description ?? '';
+		return [name, text.length > 160 ? text.slice(0, 159) + '…' : text];
+	});
+	return [
+		'Copy one form into connect. Replace <…> only.',
+		'Use returned account states. Check missing settings here.',
+		...(shown.length ? [`Declared policies (${shown.length}/${names.length}): ${JSON.stringify(Object.fromEntries(shown))}`] : []),
+		...(canSearch ? [`Before choosing settings, check workspace instructions with ${grepSource.name} on "*.md" for the relevant terms.`] : []),
+		...Object.entries(SYSTEM_UI).map(([setup, ui]) => {
+			const reason = setup === 'channel.create' && !hasEnvoys
+				? 'No envoys exist. Channels attach to an existing envoy.'
+				: setup === 'integration.manage' && !hasConnections
+					? 'No shared connection exists.'
+					: setupBlock(m, setup);
+			return reason ? 'BLOCKED ' + ui.label + ': ' + reason
+				: JSON.stringify({ request: { capability: setup, ...('record' in ui ? { record: ui.record } : {}) } }) + ' ' + ui.label;
+		}),
+		'Shared providers. No source edits needed.',
+		...integrationChoices(m).filter(workspaceChoice).map(({ integration, description }) =>
+			JSON.stringify({ request: { capability: 'integration.create', integration } }) + ' ' + description.split('\n', 1)[0]?.slice(0, 240)
+		)
+	];
+}
 
 /**
  * The workspace as a map, scoped to the caller: its basics, the apps they open (group ▸ app ▸ pages), the models they
@@ -348,7 +421,8 @@ export function describeWorkspace(
 			total = totals.get(name);
 		return [
 			`${name} "${before(t(spec.description), '\n').trim()}"${total === undefined ? '' : ` · ${total} ${total === 1 ? 'row' : 'rows'}`}`,
-			...line('reads', outputs),
+			...(outputs.length ? line('reads', outputs) : ['  write-only']),
+			writes.length ? '  writes ' + writes.join(' · ') : '  read-only',
 			...line(
 				'fields',
 				outputs[0] === undefined || names.length > 0
@@ -357,7 +431,6 @@ export function describeWorkspace(
 							([field, kind]) => `${field} ${kind}`
 						)
 			),
-			...line('writes', writes),
 			...line('links', links),
 			...line('state', states),
 			...line('effects', EFFECT_VERBS.filter((verb) => ex?.[verb]?.effect === true)),
@@ -395,7 +468,9 @@ export function describeWorkspace(
 			render: automation
 		},
 		integration: {
-			title: '# Integrations (connections are sys_integration rows)',
+			title: a.admin
+				? "# Integrations (sys_integration). For setup, envoys and their channels inspect names: ['system']."
+				: '# Integrations (connections are sys_integration rows)',
 			names: Object.keys(definitions).sort(),
 			render: (name: string) => {
 				const spec = definitions[name];
@@ -954,7 +1029,7 @@ export function catalogueIndex(
 	for (const callable of acts.keys()) {
 		const dot = callable.lastIndexOf('.'),
 			model = callable.slice(0, dot);
-		if (callable === APPROVE) index['native:decide'] = 'decide(request_id, decision, reason?)';
+		if (callable === APPROVE) index['native:decide'] = 'decide(request_id, revision, decision, reason?)';
 		else if (m.models[model] === undefined) index[`native:${callable}`] = callable;
 		else writes.set(model, [...(writes.get(model) ?? []), callable.slice(dot + 1)]);
 	}
@@ -967,7 +1042,7 @@ export function catalogueIndex(
 			outputs.length === 1 && outputs[0] === 'default'
 				? ''
 				: ` reads ${outputs.join(', ') || 'none'}`,
-			writes.has(model) ? ` writes ${writes.get(model)?.join(', ')}` : ''
+			writes.has(model) ? ` writes ${writes.get(model)?.join(', ')}` : ' read-only'
 		].join('');
 	}
 	const labelOf = (key: string) => m.messages?.[key] ?? key;
@@ -987,14 +1062,14 @@ export function catalogueIndex(
 				: ` Notices: settings { op: 'notifications', input: { channel?: 'email' | 'sms', approvals?: boolean${a.admin ? ', alerts?: boolean' : ''} } } sets where the person's notices go and whether approval requests${a.admin ? ' and workspace alerts (a failed automation or sync, the AI limit)' : ''} reach them there.`);
 	if (settings === 'workspace')
 		index['native:settings'] =
-			"Workspace settings { op, input } (confirmed): inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id }; setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } }; set_retention { every_days?, hour?, notifications_days?, runs_days? }. Member edits (name, email auto-verifies / null cancels, kind, active, admin, team, handles) use confirmed act sys_user.update. describe_workspace 'system' lists values/models. Settings owns spending limits, secrets, keys, billing.";
+			"Workspace settings { op, input } (confirmed): inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id }; setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } }; set_retention { every_days?, hour?, notifications_days?, runs_days? }. Member edits (name, email auto-verifies / null cancels, kind, active, admin, team, handles) use confirmed act sys_user.update. Describe 'system' for settings, 'system.models' for model IDs. Settings owns spending limits, secrets, keys, billing.";
 	for (const tool of mcp) index[`mcp:${tool.name}`] = `${tool.name} — ${before(tool.description, '\n').trim()}`;
 	return index;
 }
 
 const SECTIONS = [
 	['skill:', 'Skills (skill reads one)'],
-	['model:', 'Models (fields, besides id, revision, created_at, updated_at, created_by, updated_by on every model; reads and writes beyond the default)'],
+	['model:', 'Models (all have id, revision, created_at, updated_at, created_by, updated_by. Only listed writes are available.)'],
 	['native:', 'Native operations'],
 	['automation:', 'Automations (tools.run)'],
 	['sync:', 'File syncs (tools.sync)'],
@@ -1034,6 +1109,21 @@ export function catalogueNote(
 	].join('\n');
 }
 
+/** Safe to show a workspace administrator. Personal accounts and provider error payloads stay private. */
+export const sharedConnections = (filter: { provider?: string | undefined; instance?: string; envoy?: string } = {}) => ({
+	text: `SELECT i.id, i.name, i.integration,
+		CASE WHEN NOT i.active THEN 'paused' ELSE coalesce(i.status->>'state','unpaired') END AS state,
+		coalesce((SELECT array_agg(ec.envoy::text ORDER BY ec.envoy) FROM sys_envoy_channel ec
+			WHERE ec.integration = i.id AND ec.active), ARRAY[]::text[]) AS envoys
+		FROM sys_integration i WHERE i.owner IS NULL
+			AND ($1::text IS NULL OR i.integration = $1)
+			AND ($2::text IS NULL OR i.id = $2)
+			AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM sys_envoy_channel ec
+				WHERE ec.integration = i.id AND ec.active AND ec.envoy::text = $3))
+		ORDER BY i.name, i.id`,
+	params: [filter.provider ?? null, filter.instance ?? null, filter.envoy ?? null]
+});
+
 export function bindDescribeWorkspaceTool(
 	x: Pick<ToolContext, 'authority' | 'bindings' | 'inApp' | 'child' | 'workspace' | 'aiModels'> & {
 		readonly engine: Pick<ToolContext['engine'], 'manifest' | 'read'> & {
@@ -1043,13 +1133,15 @@ export function bindDescribeWorkspaceTool(
 	read: ReturnType<typeof readTool>,
 	add: AddTool,
 	/** The catalogue's declarations, read when a call asks (the catalogue binds its tools first). */
-	declarations: () => Declarations
+	declarations: () => AsyncDeclarations,
+	offers: (tool: string) => boolean = () => false
 ): void {
 	const e = x.engine,
 		a = x.authority;
 	add(describeTool, function* (i) {
 		const names = i.names ?? [];
-		const setup = !names.includes('system')
+		const other = names.filter((name) => name !== 'system' && name !== 'system.models');
+		const setup = names.length === other.length
 			? undefined
 			: x.child ||
 				  !a.admin ||
@@ -1059,15 +1151,20 @@ export function bindDescribeWorkspaceTool(
 				  )
 				? 'system: nothing you may set up.'
 				: yield* Effect.gen(function* () {
+						const models: string[] = [];
+						if (names.includes('system.models')) {
+							const offered = yield* x.aiModels;
+							const ids = (listing: ModelListing) =>
+								listing._tag === 'Unavailable'
+									? `unavailable (${listing.reason})`
+									: listing.models.map((model) => model.id).join(', ') || 'none';
+							models.push(`System 1 models: ${ids(offered.deciders)}`, `System 2 and members' models: ${ids(offered.models)}`);
+							if (!names.includes('system')) return models.join('\n');
+						}
 						const [connected, envoys, channels] = yield* e.db.read([
+							sharedConnections(),
 							{
-								text: `SELECT i.id, i.name, i.integration,
-									coalesce((SELECT array_agg(ec.envoy::text ORDER BY ec.envoy) FROM sys_envoy_channel ec WHERE ec.integration = i.id AND ec.active), ARRAY[]::text[]) AS envoys
-									FROM sys_integration i ORDER BY i.name`,
-								params: []
-							},
-							{
-								text: 'SELECT id, name, audience, task, policies, group_messages, delegation, triage, dm, active, revision FROM sys_envoy ORDER BY name',
+								text: 'SELECT id, name, audience, task, policies, group_messages, delegation, triage, triage_scope, dm, active, revision FROM sys_envoy ORDER BY name',
 								params: []
 							},
 							{
@@ -1076,28 +1173,21 @@ export function bindDescribeWorkspaceTool(
 							}
 						]);
 						const agent = yield* agentSettings(e.db),
-							{ settings: retention } = yield* retentionState(e.db),
-							offered = yield* x.aiModels,
-							ids = (listing: ModelListing) =>
-								listing._tag === 'Unavailable'
-									? `unavailable (${listing.reason})`
-									: listing.models.map((model) => model.id).join(', ') || 'none';
+							{ settings: retention } = yield* retentionState(e.db);
 						return [
 							'# System',
-							'connect({setup, record?}) offers a form. Verify the result separately. Use the envoy id for channel.create, MCP name for mcp.configure. Omit record for other create and invite forms.',
-							...Object.entries(SYSTEM_UI).map(([key, ui]) => key + ': ' + ui.followUp),
+							...(offers(connectTool.name) ? forms(e.manifest, !!envoys?.rows.length, !!connected?.rows.length, offers(grepSource.name)) : []),
 							`connections: ${JSON.stringify(connected?.rows ?? [])}`,
 							`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
 							`envoy channels: ${JSON.stringify(channels?.rows ?? [])}`,
 							`assistant: ${JSON.stringify({ system1: agent.system1, system2: agent.system2, models: agent.models, system: { automations: agent.system.automations } })}`,
-							`System 1 models: ${ids(offered.deciders)}`,
-							`System 2 and members' models: ${ids(offered.models)}`,
+							...(models.length ? models : ["Describe 'system.models' for available model IDs."]),
 							`Retention cleanup (workspace time) · retention: ${JSON.stringify(retention)}`,
 							`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
 							`mcp: ${Object.keys(e.manifest.mcp).join(', ') || 'none'}`
 						].join('\n');
 					});
-		if (setup !== undefined && names.length === 1) return ok(setup);
+		if (setup !== undefined && !other.length) return ok(setup);
 		const workspace = x.workspace;
 		const source =
 			workspace === undefined
@@ -1121,12 +1211,25 @@ export function bindDescribeWorkspaceTool(
 				return typeof total === 'number' ? [[root, total] as const] : [];
 			})
 		);
+		const decl = declarations();
+		const paths = other.length === 0 ? [] : readPaths(e.manifest, a);
+		const all = layered(e.manifest);
+		const targetNames = [
+			...new Set(
+				other.map((name) => {
+					const root = before(name, '.');
+					const reached = paths.includes(name) || (a.admin && all.models[name] !== undefined);
+					return reached ? (layers(e.manifest)[root]?.[name] ?? root) : name;
+				})
+			)
+		];
+		const resolved = targetNames.length === 0 ? new Map<string, string>() : yield* decl.resolve(targetNames);
 		const described = describeWorkspace(
 			e.manifest,
 			a,
 			messageCatalogue(source),
-			declarations(),
-			names.filter((name) => name !== 'system'),
+			{ signatures: decl.signatures, of: (name) => resolved.get(name) },
+			other,
 			totals
 		);
 		return ok(setup === undefined ? described : `${described}\n\n${setup}`);

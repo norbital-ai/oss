@@ -1,6 +1,7 @@
 // Personal hints come only from completed work in this tenant. No copied messages, values or record ids.
 import { sha256_hex } from '@norbital-ai/store';
 import { Effect } from 'effect';
+import { LIMITS } from '../contracts.ts';
 import { sql } from '../db/sql.ts';
 import { isObj } from './json.ts';
 import type { CatalogueIndex, ToolContext } from './tools/types.ts';
@@ -14,11 +15,13 @@ export function workScope({ authority: a, conv, inApp, child }: ToolContext, man
 		a.actor.kind !== 'member' ||
 		a.actor.external ||
 		conv.owner !== a.actor.id ||
+		conv.parent !== null ||
+		conv.envoy !== null ||
 		conv.integration !== null ||
 		conv.run != null
 	)
 		return undefined;
-	return sha256_hex(JSON.stringify([manifest, a.key, a.actor.id, a.admin, a.policies]));
+	return sha256_hex(JSON.stringify([manifest, a.key, a.actor.id, a.actor.teams, a.actor.team_path, a.admin, a.policies]));
 }
 
 export function learnedWork(ctx: ToolContext, scope: string, index: CatalogueIndex) {
@@ -46,13 +49,13 @@ export const recentWork = Effect.fn('Agents.recentWork')(function* (
 			`SELECT m.learned FROM (
 			SELECT id FROM sys_conversation
 			WHERE owner = $1 AND parent IS NULL AND integration IS NULL AND envoy IS NULL
-				AND archived_at IS NULL AND run IS NULL AND updated_at > now() - interval '7 days'
+				AND archived_at IS NULL AND run IS NULL AND updated_at > now() - interval '${LIMITS.workHintDays} days'
 			ORDER BY updated_at DESC, id DESC LIMIT 8
 		) c CROSS JOIN LATERAL (
 			SELECT meta->'learned' AS learned, created_at, seq, role, deleted_at, copied_from
 			FROM sys_message WHERE conversation = c.id ORDER BY seq DESC LIMIT 16
 		) m WHERE m.role = 'assistant' AND m.deleted_at IS NULL AND m.copied_from IS NULL
-			AND m.created_at > now() - interval '7 days' AND m.created_at <= now()
+			AND m.created_at > now() - interval '${LIMITS.workHintDays} days' AND m.created_at <= now()
 			AND m.learned->>'scope' = $2 ORDER BY m.created_at DESC, m.seq DESC LIMIT 8`,
 			ctx.conv.owner,
 			scope

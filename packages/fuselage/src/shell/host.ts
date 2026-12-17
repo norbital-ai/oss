@@ -531,7 +531,7 @@ const makeShell = Effect.gen(function* () {
 			: Effect.succeed([]);
 	};
 	const release = (yield* Activation).release;
-	const authorities = new Authorities(m, release, { remember: true });
+	const authorities = new Authorities(m, release, { cache: 'session' });
 	// Run reader columns are immutable. A grant is usable only under the same release and current authority.
 	const runLogAccess = (auth: Authority, id: string) =>
 		keysOf(h).pipe(

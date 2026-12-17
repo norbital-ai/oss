@@ -16,7 +16,8 @@ import {
 	type HttpRequest,
 	media_type,
 	Port,
-	type PortFailure
+	type PortFailure,
+	type TypingPort
 } from '@norbital-ai/host-api';
 import { LIMITS } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
@@ -34,8 +35,7 @@ import {
 	formatCodeModeSuccess,
 	lintCodeModeResult,
 	permissionScopeOf,
-	type CodeModeDiagnostic,
-	type CodeModeScriptLinter
+	type CodeModeDiagnostic
 } from './code-mode-lint.ts';
 import { NODE_SHIM } from './run-js-node.ts';
 
@@ -51,6 +51,9 @@ export const RUN_JS = {
 	/** What a file run writes to /out, and the conversation files it is handed at /in. */
 	outBytes: 64 * MiB,
 	inBytes: 64 * MiB,
+	/** Private TypeScript is parsed on the host. Bound the graph before reading any blobs. */
+	sourceBytes: 128 * 1024,
+	sourceFiles: 32,
 	/** A bundle, a cold bundler included. */
 	bundleMs: 60_000,
 	/** Bound guest requests before dispatch. Sixteen maximum HTTP responses already hold 64 MiB. */
@@ -70,7 +73,7 @@ export const FILE_SHAPE = '{ id, name, type, size, bytes: Uint8Array }';
 const FILES = `const fileShape = '${FILE_SHAPE}'; const strict = (target, what) => new Proxy(target, { get(t, k) { if (typeof k === 'string' && !(k in t) && k !== 'toJSON' && k !== 'then') throw new TypeError(\`\${what} has no '\${k}': \${Array.isArray(t) ? \`it is an array of \${t.length} \${fileShape}\` : \`each file is \${fileShape}\`}\`); return t[k]; } }); input.files = strict((await globalThis[Symbol.for('norbital.fuselage.call')]('files', [])).map((f, i) => strict(f, \`input.files[\${i}]\`)), 'input.files'); `;
 /** A type error at `tools.<direct tool>` says where that tool is called: in the turn, as its own tool call. */
 const directCall = (message: string, direct: ((name: string) => boolean) | undefined): string => {
-	const name = /^Property '([^']+)' does not exist on type 'CodeModeTools'/.exec(message)?.[1];
+	const name = /^Property '([^']+)' does not exist on type '(?:CodeModeTools|Pick<NativeCodeModeTools)/.exec(message)?.[1];
 	return name !== undefined && direct?.(name) === true
 		? `'${name}' is not a script tool: call it directly, as its own tool call in this step.`
 		: message;
@@ -450,8 +453,9 @@ const execute = (
 	}).pipe(
 		Effect.scoped,
 		Effect.catch((error: FuselageError) => Effect.succeed(
-			error.code === 'cpu_budget' ? limited(error.code, `CPU budget exhausted (up to ${LIMITS.guestCpuMs / 1000} s)`)
-			: error.code === 'memory' ? limited(error.code, `Memory budget exhausted (${LIMITS.guestMemoryMiB} MiB)`)
+			// A host can impose a smaller budget than the defaults advertised at the start of a turn.
+			error.code === 'cpu_budget' ? limited(error.code, 'CPU budget exhausted')
+			: error.code === 'memory' ? limited(error.code, 'Memory budget exhausted')
 			: { ok: false, error: failures.session(error) } as const
 		)),
 		Effect.timeoutOrElse({
@@ -558,14 +562,16 @@ export type RunJs = {
 	/** The call id: the guest invocation's. */
 	readonly invocation: string;
 	readonly keep: Keep;
-	/** Generated SDK `.d.ts` declarations for TypeScript static checking. */
-	readonly sdkDts?: string | undefined;
-	/** Each workspace name's declaration (`declarationOf`), attached to a type error at a call that uses the name. */
-	readonly declarationOf?: ((name: string) => string | undefined) | undefined;
+	/** Minimal actor-scoped `.d.ts` declaring `CodeModeTools` over `@norbital-ai/fuselage`. */
+	readonly scopeDts?: string | undefined;
+	/** Manifest-derived `.norbital/names.ts` fallback when a synthetic/legacy workspace has none on disk. */
+	readonly fallbackNames?: string | undefined;
+	/** Each workspace name's TS 7 declaration, attached to a type error at a call that uses the name. */
+	readonly declarationOf?: ((name: string) => Effect.Effect<string | undefined>) | undefined;
 	/** Whether a tool is called directly in the turn, never as `tools.<name>` in a script. */
 	readonly direct?: ((name: string) => boolean) | undefined;
-	/** The release's TypeScript + AST static linter for Code Mode scripts. */
-	readonly linter?: CodeModeScriptLinter | undefined;
+	/** The host's unified TypeScript 7 typing port for Code Mode script checking. */
+	readonly typeService?: TypingPort | undefined;
 	readonly canSaveModule?: boolean;
 	/** When true, non-read HTTP sends pause at the bridge for confirmation. */
 	readonly httpSendNeedsConfirm?: boolean | undefined;
@@ -602,14 +608,23 @@ const keepAll = Effect.fn('Agents.runJsKeep')(function* (
 ) {
 	const kept: Json[] = [],
 		refused: Json[] = [];
+	let failed: string | undefined;
 	for (const file of files) {
 		const type = output_type(file.bytes, file.name);
 		if ('refused' in type) refused.push({ name: file.name, reason: type.refused });
 		else if (keep === undefined)
 			refused.push({ name: file.name, reason: 'this workspace keeps no files' });
-		else kept.push(yield* keep({ name: file.name, mime: type.mime, bytes: file.bytes }));
+		else {
+			// A failed store ends the export. The files already kept stay, so the error names them.
+			const stored = yield* Effect.result(keep({ name: file.name, mime: type.mime, bytes: file.bytes }));
+			if (Result.isFailure(stored)) {
+				failed = `${file.name} was not kept: ${stored.failure.message}`;
+				break;
+			}
+			kept.push(stored.success);
+		}
 	}
-	return { kept, refused: refused.length === 0 ? {} : { refused } };
+	return { kept, refused: refused.length === 0 ? {} : { refused }, failed };
 });
 /**
  * Runs the script and answers what the model sees: `{ answer, refused?, console?, dropped? }` (its returned files
@@ -652,16 +667,19 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 	}
 	let codeToRun = parsedBlocks.code;
 	const blocksOk = parsedBlocks;
-	if (run.linter !== undefined) {
-		const linter = run.linter;
+	if (run.typeService !== undefined) {
+		const typing = run.typeService;
 		const inputNames = blocksOk.inputs === undefined ? undefined : Object.keys(blocksOk.inputs);
-		const linted = yield* Effect.promise(() =>
-			Promise.resolve(
-				linter(codeToRun, {
-					sdkDts: run.sdkDts ?? '',
+		const linted = yield* Port.attempt('typing', (signal) =>
+			typing.check_script(
+				{
+					code: codeToRun,
+					scopeDts: run.scopeDts ?? '',
 					http: run.http !== undefined,
-					...(inputNames === undefined ? {} : { inputNames })
-				})
+					...(inputNames === undefined ? {} : { inputNames }),
+					...(run.fallbackNames === undefined ? {} : { fallbackNames: run.fallbackNames })
+				},
+				signal
 			)
 		);
 		if (!linted.ok) {
@@ -674,14 +692,23 @@ export const runJs = Effect.fn('Agents.runJs')(function* (run: RunJs): Effect.fn
 					? explainInputBlockCollision(blocksOk, d.message)
 					: directCall(d.message, run.direct)
 			}));
-			// a type error at a `tools.*` call carries the exact declaration of every name that call used
+			// a type error at a `tools.*` call carries the exact TS 7 declaration of every name that call used
+			const failingNames = [
+				...new Set(linted.diagnostics.flatMap((d) => (d.severity === 'error' ? (d.names ?? []) : [])))
+			];
+			const declarationOf = run.declarationOf;
+			const resolved =
+				declarationOf === undefined
+					? []
+					: yield* Effect.forEach(failingNames, (name) =>
+							declarationOf(name).pipe(
+								Effect.map((declaration) =>
+									declaration === undefined ? undefined : ([name, declaration] as const)
+								)
+							)
+						);
 			const declarations = Object.fromEntries(
-				[...new Set(linted.diagnostics.flatMap((d) => (d.severity === 'error' ? (d.names ?? []) : [])))].flatMap(
-					(name) => {
-						const declaration = run.declarationOf?.(name);
-						return declaration === undefined ? [] : [[name, declaration] as const];
-					}
-				)
+				resolved.filter((entry): entry is readonly [string, string] => entry !== undefined)
 			);
 			const needsModule = run.canSaveModule && diagnostics.some(({ code }) =>
 				code === 'TS1232' || code === 'TS2307' || code === 'code-mode/no-dynamic-import'
@@ -785,6 +812,11 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 				})),
 				keep
 			);
+			if (keptFiles.failed !== undefined)
+				return {
+					...failure(keptFiles.failed),
+					...(keptFiles.kept.length === 0 ? {} : { files: keptFiles.kept })
+				};
 			answer = { ...answer, files: keptFiles.kept };
 		} else if (
 			EffectArray.isArray(answer['files']) &&
@@ -857,7 +889,7 @@ const mapped = (map: string, name: string, message: string, stack: string) => {
 };
 /**
  * Runs a skill's script as written: one bundle from the host's bundler, one fresh isolate over its mounts. Answers
- * `{ exitCode, files?, refused?, console?, dropped? }` (what it wrote to /out kept as the person's files) or
+ * `{ exitCode, files?, refused?, console?, dropped? }` (only successful exits commit /out) or
  * `{ error, … }`: a bundle's errors at the author's `file:line:column`, a throw mapped back through the source map.
  */
 export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile) {
@@ -952,17 +984,19 @@ export const runFile = Effect.fn('Agents.runFile')(function* (run: RunFile) {
 		}
 	);
 	if (run.module !== undefined) return yield* scriptResult(outcome, run.keep, printed());
-	const { kept, refused } = yield* keepAll(
+	if (!outcome.ok)
+		return { error: outcome.error, ...(outcome.limit && { limit: outcome.limit }), ...printed() } satisfies Json;
+	const exit = decodeExitCode(outcome.answer);
+	if (Option.isNone(exit)) return { error: 'Missing script exit status.', ...printed() } satisfies Json;
+	const { exitCode } = exit.value;
+	if (exitCode !== 0) return { exitCode, ...printed() } satisfies Json;
+	const { kept, refused, failed } = yield* keepAll(
 		[...outputs].map(([name, bytes]) => ({ name, bytes })),
 		run.keep
 	);
-	const files = kept.length === 0 ? {} : { files: kept };
-	if (!outcome.ok)
-		return { error: outcome.error, ...(outcome.limit && { limit: outcome.limit }), ...files, ...refused, ...printed() } satisfies Json;
-	const exit = decodeExitCode(outcome.answer);
 	return {
-		exitCode: Option.isSome(exit) ? exit.value.exitCode : 0,
-		...files,
+		...(failed === undefined ? { exitCode } : { error: failed }),
+		...(kept.length === 0 ? {} : { files: kept }),
 		...refused,
 		...printed()
 	} satisfies Json;

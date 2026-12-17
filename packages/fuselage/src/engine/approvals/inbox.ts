@@ -28,20 +28,21 @@ export type InboxRequest = Omit<typeof Open.Type, 'user' | 'route' | 'decided'> 
 const PAGE = 200;
 // Keep the first page in the caller's batch. Resume only if eligibility left room.
 export const inboxSql = (auth: Authority, before: string | null = null): Sql => ({
-	text: `SELECT a.id::text AS id, a.state AS status, a.collection AS model, a.record, a.action,
+	text: `SELECT a.id::text AS id, p.revision, a.state AS status, a.collection AS model, a.record, a.action,
 	(SELECT count(*) FROM jsonb_array_elements(a.records) r WHERE r ->> 'collection' = a.collection)::int AS rows,
 	a.requestor AS requester, a.requestor_user AS "user", a.step, a.route, a.at::text AS at,
 	coalesce(u.name, u.email, a.requestor) AS by,
 	(SELECT e ->> 'label' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'label' ORDER BY n DESC LIMIT 1) AS label,
 	(SELECT e ->> 'summary' FROM jsonb_array_elements(a.log) WITH ORDINALITY x(e, n) WHERE e ? 'summary' ORDER BY n DESC LIMIT 1) AS summary,
 	a.log @> jsonb_build_array(jsonb_build_object('by', $1::text)) AS decided
-	FROM fus_approvals a LEFT JOIN sys_user u ON u.id = a.requestor_user
+	FROM fus_approvals a JOIN approval_request p ON p.id = a.id LEFT JOIN sys_user u ON u.id = a.requestor_user
 	WHERE (${open_sql('a.state')} OR a.requestor = $1 OR a.log @> jsonb_build_array(jsonb_build_object('by', $1::text)))
 	AND ($2::uuid IS NULL OR (a.at, a.seq) < (SELECT at, seq FROM fus_approvals WHERE id = $2))
 	ORDER BY a.at DESC, a.seq DESC LIMIT ${PAGE}`,
 	params: [actor_ref(auth.actor), before]
 });
 const Open = Schema.Struct({
+	revision: Schema.Int,
 	id: Schema.String,
 	status: ApprovalStatus,
 	model: Schema.String,
@@ -78,6 +79,7 @@ export function inboxRequests(rows: readonly RowData[], auth: Authority): InboxR
 		if (moves.length === 0 && !mine && !row.decided) continue;
 		requests.push({
 			id: row.id,
+			revision: row.revision,
 			model: row.model,
 			record: row.record,
 			action: row.action,

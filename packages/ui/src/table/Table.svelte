@@ -2403,11 +2403,17 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						'a, button, input, select, textarea, label, summary, [contenteditable], [role=dialog]'
 					)
 				: null;
-		if (
-			(own !== null && e.currentTarget instanceof Element && e.currentTarget.contains(own)) ||
-			(getSelection()?.toString() ?? '') !== ''
-		)
-			return;
+		if (e.currentTarget instanceof Element) {
+			if (own !== null && e.currentTarget.contains(own)) return;
+			// Selecting text in this row keeps the click. A selection elsewhere must not swallow it.
+			const selection = e.currentTarget.ownerDocument.getSelection();
+			if (selection && !selection.isCollapsed) {
+				for (let i = 0; i < selection.rangeCount; i++) {
+					const range = selection.getRangeAt(i);
+					if (range.intersectsNode(e.currentTarget) && range.toString()) return;
+				}
+			}
+		}
 		if (
 			selectable &&
 			recordRow(row) &&

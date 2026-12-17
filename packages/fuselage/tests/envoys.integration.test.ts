@@ -18,6 +18,7 @@ import { id_of } from '../src/index.ts';
 import type { Json } from '../src/decl/values.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { NOTICES } from '../src/engine/envoys/index.ts';
+import { sharedConnections } from '../src/engine/agent/tools/read.ts';
 import { simulatedProviders, startSimulator } from '../../providers/src/simulator/index.ts';
 import { hookServer, host } from '../../providers/tests/kit.ts';
 import { TestWorkspace, type Kit, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
@@ -525,6 +526,34 @@ layer(
 			expect(String(refused.message)).toContain("'dsek' is not a policy declared in source");
 		})
 	);
+	it.effect('a channel sees earlier writes in the same act and a refusal leaves neither parent behind', () =>
+		Effect.gen(function* () {
+			const { t } = yield* setup;
+			const admin = yield* t.as(t.admin);
+			const envoy = Schema.decodeUnknownSync(id_of('sys_envoy'))(crypto.randomUUID());
+			const integration = Schema.decodeUnknownSync(id_of('sys_integration'))(crypto.randomUUID());
+			const create = (target = envoy) =>
+				admin.act({
+					'sys_envoy.create': [
+						{ id: envoy, name: 'New desk', policies: ['desk'] }
+					],
+					'sys_integration.create': [{ id: integration, integration: 'whatsapp', name: 'New line' }],
+					'sys_envoy_channel.create': [{ envoy: target, integration }]
+				});
+			const state = () =>
+				t.db.rows(Schema.Struct({ desk: Schema.Boolean, line: Schema.Boolean, bound: Schema.Boolean }), {
+					text: `SELECT EXISTS(SELECT FROM sys_envoy WHERE id=$1) AS desk,
+						EXISTS(SELECT FROM sys_integration WHERE id=$2) AS line,
+						EXISTS(SELECT FROM sys_envoy_channel WHERE envoy=$1 AND integration=$2) AS bound`,
+					params: [envoy, integration]
+				});
+			const missing = Schema.decodeUnknownSync(id_of('sys_envoy'))(crypto.randomUUID());
+			expect(yield* Effect.flip(create(missing))).toMatchObject({ _tag: 'ActRefused' });
+			expect(yield* state()).toEqual([{ desk: false, line: false, bound: false }]);
+			expect((yield* create()).kind).toBe('committed');
+			expect(yield* state()).toEqual([{ desk: true, line: true, bound: true }]);
+		})
+	);
 	it.effect('a tenant-created envoy queues its answer until its new channel is paired', () =>
 		Effect.gen(function* () {
 			const { t, rows, paused, steps } = yield* setup;
@@ -657,6 +686,92 @@ layer(
 					peer: '555',
 					text: expect.stringContaining('through the pipeline')
 				});
+			})
+	);
+	it.effect(
+		'a deactivated envoy or a removed channel binding answers nothing: no model step, nothing outbound; restoring either answers the next message once',
+		() =>
+			Effect.gen(function* () {
+				const { t, say, rows, sent, texts, steps } = yield* setup;
+				const admin = yield* t.as(t.admin);
+				const envoy = Schema.decodeUnknownSync(id_of('sys_envoy'))(fieldOpsEnvoy);
+				const cal = '6598765432@s.whatsapp.net',
+					ada = '6591234567@s.whatsapp.net';
+				// the envoys discovery lists on the connection, checked against its stored active bindings
+				const bound = Effect.gen(function* () {
+					const stored = yield* t.db.rows(Schema.Struct({ envoy: Schema.String }), {
+						text: `SELECT envoy::text AS envoy FROM sys_envoy_channel WHERE integration = 'field_wa' AND active ORDER BY envoy`,
+						params: []
+					});
+					const listed = yield* t.db.rows(
+						Schema.Struct({ id: Schema.String, envoys: Schema.Array(Schema.String) }),
+						sharedConnections({ instance: 'field_wa' })
+					);
+					expect(listed).toEqual([{ id: 'field_wa', envoys: stored.map((row) => row.envoy) }]);
+					return stored.map((row) => row.envoy);
+				});
+				const outbound = t.db.rows(Schema.Struct({ n: Schema.Number }), {
+					text: `SELECT count(*)::int AS n FROM sys_message WHERE integration = 'field_wa' AND direction = 'outbound'`,
+					params: []
+				});
+				const unanswered = (from: string, text: string) =>
+					Effect.gen(function* () {
+						const before = { steps: steps(), sent: sent('field_wa').length, queued: yield* outbound };
+						yield* say('field_wa', from, text);
+						expect(steps()).toBe(before.steps);
+						expect(sent('field_wa')).toHaveLength(before.sent);
+						expect(yield* outbound).toEqual(before.queued);
+						expect(yield* rows(text)).toMatchObject([{ role: null }]);
+					});
+				const answered = (from: string, text: string) =>
+					Effect.gen(function* () {
+						const before = { steps: steps(), sent: sent('field_wa').length };
+						yield* say('field_wa', from, text);
+						expect(steps()).toBe(before.steps + 1);
+						expect(texts('field_wa').slice(before.sent)).toEqual([expect.stringContaining(text)]);
+					});
+				const active = t.db.rows(Schema.Struct({ active: Schema.Boolean }), {
+					text: 'SELECT active FROM sys_envoy WHERE id = $1::uuid',
+					params: [fieldOpsEnvoy]
+				});
+
+				expect(yield* bound).toEqual([fieldOpsEnvoy]);
+				expect(
+					(yield* admin.act({ 'sys_envoy.update': [{ target: { id: envoy }, set: { active: false } }] })).kind
+				).toBe('committed');
+				expect(yield* active).toEqual([{ active: false }]);
+				yield* unanswered(cal, 'is the desk closed?');
+				expect(
+					(yield* admin.act({ 'sys_envoy.update': [{ target: { id: envoy }, set: { active: true } }] })).kind
+				).toBe('committed');
+				expect(yield* active).toEqual([{ active: true }]);
+				yield* answered(ada, 'the desk is open again');
+
+				t.clock.advance('5min');
+				const binding = present(
+					(yield* t.db.rows(Schema.Struct({ id: Schema.String }), {
+						text: `SELECT id::text AS id FROM sys_envoy_channel WHERE envoy = $1::uuid AND integration = 'field_wa'`,
+						params: [fieldOpsEnvoy]
+					}))[0]
+				).id;
+				expect(
+					(yield* admin.act({
+						'sys_envoy_channel.delete': [
+							{ target: { id: Schema.decodeUnknownSync(id_of('sys_envoy_channel'))(binding) } }
+						]
+					})).kind
+				).toBe('committed');
+				expect(yield* bound).toEqual([]);
+				yield* unanswered(cal, 'is the line cut?');
+				expect(
+					(yield* admin.act({
+						'sys_envoy_channel.create': [
+							{ envoy, integration: Schema.decodeUnknownSync(id_of('sys_integration'))('field_wa') }
+						]
+					})).kind
+				).toBe('committed');
+				expect(yield* bound).toEqual([fieldOpsEnvoy]);
+				yield* answered(ada, 'the line is back');
 			})
 	);
 });

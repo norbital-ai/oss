@@ -117,9 +117,10 @@ export const makeAuthorityResolver = (
 				);
 			}
 			const own = yield* authorities.member(db, publish, as.member);
-			return as.team === undefined || own === null || own.actor.kind !== 'member'
-				? own
-				: yield* authorities.team(db, own.actor, as.team);
+			if (as.team === undefined) return own;
+			return own?.admin && own.actor.kind === 'member'
+				? yield* authorities.team(db, own.actor, as.team)
+				: null;
 		}
 		if ('envoy' in as)
 			return yield* authorities.envoy(db, publish, {
@@ -300,7 +301,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			tz = typeof said === 'object' ? said?.tz : undefined;
 		const b = yield* config.bindings,
 			ingester = e.convert?.ingest,
-			sessionScopes = approvedSessionScopes(rows);
+			sessionScopes = approvedSessionScopes(rows, authority);
 		const ctx: ToolContext = {
 			engine: e,
 			conv,
@@ -364,7 +365,7 @@ export const makeBuildToolContext = (deps: BuildToolContextDeps) => {
 			jobs: work,
 			inlineMs: config.host_inline_ms,
 			...(model === undefined ? {} : { model }),
-			...(config.codeModeLinter === undefined ? {} : { codeModeLinter: config.codeModeLinter }),
+			...(config.typeService === undefined ? {} : { typeService: config.typeService }),
 			setPlan: (body) =>
 				store
 					.setConv(

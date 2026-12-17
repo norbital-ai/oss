@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { observe_once, fork } from '@norbital-ai/ui/effect';
 	import { Effect } from 'effect';
+	import { tick } from 'svelte';
 	import { Grid, Stack } from '@norbital-ai/ui/layout';
 	import { Button, Input, Label, PhoneInput, PinInput, Spinner, type UiContext } from '@norbital-ai/ui';
 	import { AccessCard } from '@norbital-ai/ui/brand';
@@ -74,6 +75,20 @@
 		}
 	};
 
+	/** The fieldset was disabled during submission. Keep focus elsewhere if the person has moved on. */
+	function focusField() {
+		void tick().then(() => {
+			if (document.activeElement === document.body || form?.contains(document.activeElement))
+				form?.querySelector<HTMLInputElement>('input:not([type="hidden"])')?.focus();
+		});
+	}
+
+	function changeAddress() {
+		flow = { step: 'address', status: { kind: 'idle' } };
+		code = '';
+		focusField();
+	}
+
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
 		if (methods.loading || flow.status.kind === 'submitting') return;
@@ -102,6 +117,7 @@
 									status: { kind: 'failed', message: r.failure.message }
 								}
 							: { step: 'address', status: { kind: 'failed', message: r.failure.message } };
+					focusField();
 					return;
 				}
 				if (snapshot.step === 'code') {
@@ -133,14 +149,15 @@
 	description={flow.step === 'code' ? t('Sent to {email}').replace('{email}', flow.target) : undefined}
 >
 	<form onsubmit={submit} bind:this={form} aria-busy={methods.loading || busy}>
-		<fieldset disabled={methods.loading || busy}>
+		<fieldset class="min-w-0" disabled={methods.loading || busy}>
 			<Stack gap="sm">
 				{#if sent}
 					<Stack gap="xs">
 						<Label for="fuselage-code">{t('Six-digit code')}</Label>
 						<!-- the sixth digit submits, on completion -->
 						<PinInput
-							id="fuselage-code"
+							input_id="fuselage-code"
+							aria-describedby={error ? 'sign-in-error' : undefined}
 							bind:value={code}
 							aria-invalid={error !== null}
 							on_complete={() => form?.requestSubmit()}
@@ -153,6 +170,7 @@
 							<PhoneInput
 								ctx={phoneCtx}
 								id="fuselage-phone"
+								invalid={error !== null}
 								value={phone}
 								on_change={(v) => {
 									mode = 'phone';
@@ -167,6 +185,8 @@
 						<Input
 							id="fuselage-email"
 							name="email"
+							aria-invalid={error !== null}
+							aria-describedby={error ? 'sign-in-error' : undefined}
 							type="email"
 							autocomplete="email"
 							required
@@ -176,7 +196,7 @@
 						/>
 					</Stack>
 				{/if}
-				<p class="access-error text-sm text-destructive" role="alert">{error ?? ''}</p>
+				<p id="sign-in-error" class="access-error text-sm text-destructive" role="alert">{error ?? ''}</p>
 				<Grid
 					tracks={!sent && current === 'phone' && methods.current?.whatsapp
 						? 'repeat(2, minmax(0, 1fr))'
@@ -226,7 +246,7 @@
 						class="text-sm underline underline-offset-4 text-muted-foreground hover:text-foreground"
 						onclick={() => {
 							mode = current === 'phone' ? 'email' : 'phone';
-							flow = { step: 'address', status: { kind: 'idle' } };
+							changeAddress();
 						}}
 					>
 						{current === 'phone' ? t('Use email instead') : t('Use a mobile number instead')}
@@ -241,11 +261,8 @@
 			<button
 				type="button"
 				disabled={busy}
-				class="underline underline-offset-4 hover:text-foreground"
-				onclick={() => {
-					flow = { step: 'address', status: { kind: 'idle' } };
-					code = '';
-				}}
+				class="min-h-11 underline underline-offset-4 hover:text-foreground"
+				onclick={changeAddress}
 			>
 				{current === 'phone' ? t('Change number') : t('Change email')}
 			</button>

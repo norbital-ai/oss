@@ -195,7 +195,9 @@ export const UI_TEXT = {
 	pdfPreviewError: 'Unable to preview PDF',
 	loadingPdf: 'Loading PDF…',
 	noPdfAvailable: 'No PDF available',
-	noPdfAvailableHint: 'Provide PDF bytes or a document URL to preview.'
+	noPdfAvailableHint: 'Provide PDF bytes or a document URL to preview.',
+	autoTracked: 'Auto',
+	reattachDerived: 'Follow automatic value'
 } as const;
 /** A key of the kit's own chrome strings. */
 export type UiTextKey = keyof typeof UI_TEXT;

@@ -70,7 +70,7 @@ describe('approval flows', () => {
 			at: '2026-10-25T00:00:00.000Z',
 			by: 'Requester',
 			label: null,
-			decided: false
+			revision: 1, decided: false
 		};
 		for (const status of ['Pending', 'ChangesRequested']) {
 			const rows = [{ ...row, status }];
@@ -92,7 +92,7 @@ describe('approval flows', () => {
 	it.effect('decodes held approval steps and fails on malformed stored metadata, never reading it as free', () =>
 		Effect.gen(function* () {
 			const held = {
-				request_id: 'request',
+				request_id: 'request', revision: 1,
 				status: request.status,
 				step: request.step,
 				steps: request.route.steps,
@@ -203,7 +203,7 @@ describe('approval flows', () => {
 				at: '2026-10-25T00:00:00.000Z',
 				by: 'Requester',
 				label: null,
-				decided: false
+				revision: 1, decided: false
 			}
 		];
 		expect(inboxRequests(rows, as('requester', 'finance', true))).toMatchObject([

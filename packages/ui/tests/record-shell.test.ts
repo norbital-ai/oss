@@ -91,6 +91,7 @@ const HISTORY: readonly HistoryEntry[] = [
 	}
 ];
 const approvalView = (request: Partial<ApprovalView> & { id: string }): ApprovalView => ({
+	revision: 1,
 	model: 'jobs',
 	record: 'j1',
 	action: 'update',
@@ -1487,7 +1488,7 @@ it.live('Withdraw clears the header badge at once, in a represented record too, 
 		let status: ApprovalView['status'] = 'Pending';
 		const fixture = await fake({
 			...LIVE,
-			$approval: { request_id: 'mine', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
+			$approval: { revision: 1, request_id: 'mine', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
 		});
 		fixture.script.approval = () => [
 			approvalView({ id: 'mine', status, mine: true, moves: status === 'Pending' ? [{ decision: 'withdraw', reason: 'optional' }] : [] })
@@ -1611,7 +1612,7 @@ it.live('under approval: viewer without approval access sees only the footer sea
 		const sealed = await show(
 			{
 				...LIVE,
-				$approval: { request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
+				$approval: { revision: 1, request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
 			},
 			catalog,
 			undefined,
@@ -1627,7 +1628,7 @@ it.live('under approval: viewer without approval access sees only the footer sea
 		const readonlyViewer = await show(
 			{
 				...LIVE,
-				$approval: { request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
+				$approval: { revision: 1, request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
 			},
 			readonlyCat,
 			undefined,
@@ -1643,7 +1644,7 @@ it.live('under approval: viewer without approval access sees only the footer sea
 		const approver = await show(
 			{
 				...LIVE,
-				$approval: { request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
+				$approval: { revision: 1, request_id: 'r1', status: 'Pending', step: 0, steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }], requester: 'Ada' }
 			},
 			catalog,
 			undefined,
@@ -1738,7 +1739,7 @@ it.live('a live push on the open record updates fields, the Under approval badge
 			...LIVE,
 			revision: 4,
 			title: 'Extracted & held',
-			$approval: { request_id: 'r2', status: 'Pending', step: 0, steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }], requester: 'System' }
+			$approval: { revision: 1, request_id: 'r2', status: 'Pending', step: 0, steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }], requester: 'System' }
 		};
 		approvals = [approvalView({
 			id: 'r2',

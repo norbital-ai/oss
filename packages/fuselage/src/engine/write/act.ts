@@ -106,12 +106,8 @@ export const stage = Effect.fn('Fuselage.stage')(function* (
 	const staged = yield* r.verb === 'erase' ? erase(e, r, take) : pipeline(e, r);
 	if ('kind' in staged) return yield* settled(staged);
 	return {
-		get rows() {
-			return staged.rows;
-		},
-		set rows(value) {
-			staged.rows = value;
-		},
+		rows: staged.rows,
+		...(staged.plannedRows === undefined ? {} : { plannedRows: staged.plannedRows }),
 		plan: (siblings) => Effect.flatMap(staged.plan(siblings), settled)
 	};
 });
@@ -569,12 +565,8 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	);
 	if ('outcome' in staged) return staged.outcome;
 	return {
-		get rows() {
-			return staged.rows;
-		},
-		set rows(value) {
-			staged.rows = value;
-		},
+		rows: staged.rows,
+		...(staged.plannedRows === undefined ? {} : { plannedRows: staged.plannedRows }),
 		plan: Effect.fn('Fuselage.planStaged')(function* (
 			siblings: readonly ActRows[]
 		): Effect.fn.Return<Outcome, EngineError> {
@@ -784,12 +776,8 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 		};
 	});
 	return {
-		get rows() {
-			return staged.rows;
-		},
-		set rows(value) {
-			staged.rows = value;
-		},
+		rows: staged.rows,
+		...(staged.plannedRows === undefined ? {} : { plannedRows: staged.plannedRows }),
 		plan: finish
 	};
 });

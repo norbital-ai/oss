@@ -23,7 +23,7 @@ approval control and repeat no declared default.
 		RecordFieldOf,
 		RecordOf
 	} from '../model/types.js';
-	import type { FormState, SemanticIssue } from './form-state.svelte.js';
+	import type { FieldDerive, FormState, SemanticIssue } from './form-state.svelte.js';
 	import type { RecordSection } from './section.svelte';
 	import type { ConfirmOptions } from '../primitives/dialog/confirm.js';
 	import type { LayoutSize } from '../layout/layout.shared.js';
@@ -49,6 +49,8 @@ approval control and repeat no declared default.
 		mode?: 'view' | 'edit' | 'create' | 'update';
 		/** The row a model update edits. */
 		id?: S extends string ? IdOf<S> : never;
+		/** Optional client-minted id (`new_id(model)`) attached to a create payload so sibling `acts` can reference it. */
+		create_id?: S extends string ? IdOf<S> : never;
 		/** The stored row, when the page already reads it; else the enclosing `RecordShell`'s shown row (the scrubbed revision while one is picked) when it is this record, else the form reads it once. */
 		record?: (S extends string ? RecordOf<S> : never) | null;
 		/** Create and automation forms start from these direct input values over the defaults. */
@@ -82,6 +84,23 @@ approval control and repeat no declared default.
 		confirm?: FormConfirm;
 		/** Pure semantic checks over the draft. Reuse this validator in the server's guarded write. */
 		validate?: (values: Readonly<Record<string, Value>>) => readonly SemanticIssue[];
+		/** Reactive derived (watcher) rules keyed by field name; return values are type-checked per field and survive collapsed sections. */
+		derive?: S extends { automation: infer A }
+			? {
+					readonly [K in keyof AutomationInputOf<A> & string]?: FieldDerive<
+						(Exclude<AutomationInputOf<A>[K], undefined> | null) & Value
+					>;
+				}
+			: {
+					readonly [K in RecordFieldOf<S>]?: FieldDerive<
+						(K extends keyof InsertOf<S>
+							? Exclude<InsertOf<S>[K], undefined> | null
+							: K extends keyof RecordOf<S>
+								? Exclude<RecordOf<S>[K], undefined> | null
+								: Value) &
+							Value
+					>;
+				};
 		/** The page's own layout of `Field`s, given the `FormState`; without it every permitted field renders in order. */
 		children?: Snippet<[FormState]>;
 		/** The generated fields' own editors by field name, in place of their kinds' (`Field editor`). */
@@ -118,6 +137,7 @@ approval control and repeat no declared default.
 		of,
 		mode,
 		id,
+		create_id,
 		record,
 		values,
 		fields,
@@ -129,6 +149,7 @@ approval control and repeat no declared default.
 		on_reset,
 		confirm,
 		validate,
+		derive,
 		children,
 		editors,
 		viewers,
@@ -256,6 +277,8 @@ approval control and repeat no declared default.
 				{on_reset}
 				{confirm}
 				{validate}
+				{create_id}
+				{derive}
 				{children}
 				{editors}
 				{viewers}

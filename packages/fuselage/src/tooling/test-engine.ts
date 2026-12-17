@@ -26,6 +26,8 @@ import type { SecureRandom } from 'effect/crypto';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 import type { PlatformError } from 'effect/PlatformError';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ActInput, ActMap, ActOptions, Callable, Committed, HistoryOptions, PendingApproval, ReadRequest, ReadRequestBase, WriteTarget } from '../decl/ctx.ts';
 import { ActRefused, ActUnknown, act_failure, type ActFailure } from '../decl/errors/act.ts';
@@ -96,6 +98,7 @@ import { layered, layers, type EngineManifest } from '../engine/manifest.ts';
 import {
 	Ai,
 	Browser,
+	type Bundler,
 	Convert,
 	Render,
 	DeadlinePort,
@@ -118,6 +121,7 @@ import { duration } from '../engine/runs/time.ts';
 import {
 	Activation,
 	AgentHost,
+	Agents,
 	Callables,
 	ChannelTriage,
 	Conversations,
@@ -144,9 +148,12 @@ import {
 	loopback_http_port,
 	loopback_mcp_port,
 	loopback_tcp_port,
-	tenant_db_port
+	makeTypeService,
+	tenant_db_port,
+	typing_port,
+	type LangWorkspace
 } from '@norbital-ai/host-api/node';
-import { createTsCodeModeLinter } from '../node/code-mode-ts-lint.ts';
+import { namesFromManifest } from '../engine/agent/code-mode-names.ts';
 import { node_ports } from '../node/ports.ts';
 import { DOCS_DIR } from '../node/docs.ts';
 import { file_ref } from '../page/file-ref.ts';
@@ -237,7 +244,7 @@ interface Caller {
 	readonly approvals: {
 		decide(
 			request_id: string,
-			input: { decision: 'approve' | 'reject' | 'request_changes' | 'withdraw'; reason?: string }
+			input: { revision?: number; decision: 'approve' | 'reject' | 'request_changes' | 'withdraw'; reason?: string }
 		): Effect.Effect<void, ActFailure>;
 	};
 }
@@ -327,8 +334,7 @@ const read_log_rows = (rows: readonly LogRow[], x: LogQuery): readonly LogRow[] 
 		? kept.toReversed().slice(0, limit)
 		: kept.slice(0, limit).toReversed();
 };
-/** Host port service keys a test may replace with native Layers, including file storage, conversion, web, geography, transport, AI, outbound HTTP, images and MCP. */
-type TestPorts =
+type DefaultPorts =
 	| Logs
 	| Files
 	| Http
@@ -343,6 +349,8 @@ type TestPorts =
 	| DeadlinePort
 	| Drivers
 	| Ai;
+/** Tests may also supply the optional file bundler. Only the default ports are always available. */
+type TestPorts = DefaultPorts | Bundler;
 /**
  * A resolved test workspace: the manifest and guest to run (the kit checks source or reads a release first), the database
  * it opens over the layered manifest, its guest runner and audit store, then seed data, time, host configuration and
@@ -478,20 +486,7 @@ type WorkspaceServices =
 	| SecureRandom.SecureRandom
 	| TenantDb
 	| FuselageHost
-	| Files
-	| Convert
-	| Render
-	| WebRead
-	| Browser
-	| Geo
-	| Transport
-	| DeadlinePort
-	| Drivers
-	| Ai
-	| Logs
-	| Http
-	| Images
-	| Mcp
+	| DefaultPorts
 	| Keys
 	| GuestIsolates
 	| Docs
@@ -1278,12 +1273,47 @@ export const test_engine = <P extends TestPorts = never>(
 				writes: triggers_of(m).writes,
 				...(signup_of(m) === undefined ? {} : { signup: signup_of(m) })
 			}).pipe(Effect.provide(NodeCrypto.layer));
+			const findModules = (start: string): string | undefined => {
+				let dir = start;
+				for (;;) {
+					const candidate = join(dir, 'node_modules');
+					if (existsSync(join(candidate, '@norbital-ai', 'fuselage'))) return candidate;
+					const parent = dirname(dir);
+					if (parent === dir) return undefined;
+					dir = parent;
+				}
+			};
+			const defaultTypeService =
+				agentConfig?.typeService !== undefined
+					? agentConfig.typeService
+					: yield* Effect.gen(function* () {
+							const svc = yield* makeTypeService();
+							const modules =
+								(artifact === undefined ? undefined : findModules(artifact.dir)) ??
+								findModules(dirname(fileURLToPath(import.meta.url)));
+							const files = new Map<string, string>();
+							const diskNames =
+								artifact === undefined
+									? undefined
+									: join(artifact.dir, 'workspace', '.norbital', 'names.ts');
+							if (diskNames !== undefined && existsSync(diskNames)) {
+								files.set('.norbital/names.ts', readFileSync(diskNames, 'utf8'));
+							} else {
+								files.set('.norbital/names.ts', namesFromManifest(m));
+							}
+							const ws: LangWorkspace = {
+								tenant: artifact?.artifact.hash ?? 'test',
+								files,
+								modules
+							};
+							return typing_port(svc, () => ws);
+						});
 			const base = Layer.mergeAll(
 				Layer.succeed(HostIdentity, identityHost),
 				node,
 				Layer.succeed(EnvoyConfig, envoyConfig ?? {}),
 				Layer.effect(AgentHost, with_browser({
-					codeModeLinter: createTsCodeModeLinter(),
+					typeService: defaultTypeService,
 					...agentConfig,
 					nativeFeedback: shellConfig.feedback === undefined && shellConfig.live === undefined
 				})).pipe(Layer.provide(hostPorts)),
@@ -1357,6 +1387,7 @@ export const test_engine = <P extends TestPorts = never>(
 				live = Context.get(engineContext, Live),
 				runHandlers = Context.get(engineContext, RunHandlers),
 				envoys = Context.get(engineContext, Envoys),
+				agents = Context.get(engineContext, Agents),
 				channelTriage = Context.get(engineContext, ChannelTriage),
 				throttle = Context.get(engineContext, SmartThrottle),
 				integration = Context.get(engineContext, Conversations),
@@ -1629,12 +1660,21 @@ export const test_engine = <P extends TestPorts = never>(
 						);
 					},
 					approvals: {
-						decide: (request_id, input) =>
-							sendAct({ callable: 'approvals.decide', input: { request_id, ...input } }).pipe(
-								Effect.flatMap((value) =>
-									value.kind === 'committed' ? Effect.void : Effect.die(value)
-								)
-							)
+						decide: (request_id, input) => Effect.gen(function* () {
+							// A test can pin the review it saw or read the current view as this caller.
+							let revision = input.revision;
+							if (revision === undefined) {
+								const [view] = yield* read('approvals', [{ ids: [request_id], all: true }]).pipe(
+									Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ revision: Schema.Int })))),
+									Effect.mapError((e) => new ActRefused({ code: 'invalid_input', message: e.message }))
+								);
+								// An outsider or late caller may only know the original request.
+								// Still exercise the server's decision checks, without reading as another user.
+								revision = view?.revision ?? 1;
+							}
+							const value = yield* sendAct({ callable: 'approvals.decide', input: { request_id, ...input, revision } });
+							if (value.kind !== 'committed') return yield* Effect.die(value);
+						})
 					},
 					upload: (field, file) =>
 						Effect.gen(function* () {
@@ -1911,7 +1951,10 @@ export const test_engine = <P extends TestPorts = never>(
 						quiet,
 						Effect.andThen(
 							throttle.settled,
-							Effect.andThen(channelTriage.settled, Effect.andThen(envoys.settled, host.settled))
+							Effect.andThen(
+								channelTriage.settled,
+								Effect.andThen(envoys.settled, Effect.andThen(agents.settled, host.settled))
+							)
 						)
 					).pipe(Effect.provide(hostContext)),
 				receive: (instance, messages, opts = {}) =>

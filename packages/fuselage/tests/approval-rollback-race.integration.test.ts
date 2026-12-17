@@ -28,13 +28,28 @@ const manifest: EngineManifest = {
 			description: 'Documents',
 			record_label: 'record.title',
 			fields: { title: { kind: 'text' } }
+		},
+		settings: {
+			description: 'Settings',
+			record_label: 'record.label',
+			fields: { label: { kind: 'text' } }
+		},
+		postings: {
+			description: 'Postings',
+			record_label: 'record.label',
+			fields: { label: { kind: 'text' } }
 		}
 	},
 	relationships: {},
 	exposures: {
+		settings: { outputs: { default: { settings: { fields: 'all' } } } },
+		postings: {
+			outputs: { default: { postings: { fields: 'all' } } },
+			create: { columns: { postings: ['label'] } }
+		},
 		documents: {
 			outputs: { default: { documents: { fields: 'all' } } },
-			update: { columns: { documents: ['title'] } }
+			update: { columns: { documents: ['title'] }, transform: true }
 		}
 	},
 	policies: {
@@ -48,7 +63,19 @@ const manifest: EngineManifest = {
 		}
 	}
 };
-const guest = program(`export default { policy: { requester: { grants: { documents: {
+const guest = program(`export default {
+ model: { documents: { bodies: {
+	update: function* (changes, ctx) {
+		const sets = changes.map(({set}) => set);
+		if (!ctx.approving) return sets;
+		const { settings } = yield* ctx.query({ settings: {} });
+		const label = settings.rows[0].label;
+		if (label === 'stop') return yield* ctx.refuse('Paused.');
+		if (label === 'skip') return sets;
+		return { sets, on_approved: { postings: { create: changes.map(({after}) => ({label: after.title + label})) } } };
+	}
+ } } },
+ policy: { requester: { grants: { documents: {
 	update: { verdict: function* (changes, ctx) { return ctx.approve({ steps: [{ name: 'Review', teams: ['reviewers'] }] }); } }
 } } } } };`);
 const member = (id: string, team: string): Extract<EngineActor, { kind: 'member' }> => ({
@@ -63,78 +90,89 @@ const member = (id: string, team: string): Extract<EngineActor, { kind: 'member'
 	party: null
 });
 
+const fixture = Effect.gen(function* () {
+	let paused = yield* Deferred.make<void>(),
+		resume = yield* Deferred.make<void>();
+	const native = TenantDb.typed(
+		PgliteDb.make(yield* PgliteDb.open().pipe(Effect.provide(Pristine.layer)))
+	);
+	let armed = false;
+	// Pause after planning, before the native adapter acquires the decision's locks.
+	const beforeDecision = (statements: readonly Sql[]) =>
+		Effect.suspend(() => {
+			if (!armed || !statements.some((statement) => statement.text.includes('ap_authorize AS')))
+				return Effect.void;
+			armed = false;
+			return Deferred.succeed(paused, undefined).pipe(Effect.andThen(Deferred.await(resume)));
+		});
+	const db = TenantDb.typed({
+		read: native.read,
+		write: (statement, lock) =>
+			beforeDecision([statement]).pipe(Effect.andThen(native.write(statement, lock))),
+		transaction: (batch) =>
+			beforeDecision(batch.statements).pipe(Effect.andThen(native.transaction(batch)))
+	});
+	const context = yield* Layer.build(
+		TestWorkspace.layer({
+			manifest,
+			guest: yield* guest,
+			db: Layer.succeed(TenantDb, db),
+			seed: { documents: [{ id: recordId, title: 'A' }], settings: [{ id: randomUUID(), label: 'skip' }] }
+		})
+	);
+	const t = Context.get(context, TestWorkspace),
+		writes = Context.get(context, Callables),
+		approvals = Context.get(context, Approvals);
+	yield* t.db.write({ text: teams_sql(TEAMS), params: [] });
+	yield* t.db.write({
+		text: `INSERT INTO sys_user (id, name, kind, team) VALUES
+	($1, 'Requester', 'staff', 'requesters'), ($2, 'Reviewer', 'staff', 'reviewers'), ($3, 'Second', 'staff', 'reviewers')`,
+		params: [requesterId, reviewerId, secondId]
+	});
+	const authority = (id: string, team: string, policy: string) =>
+		compile_authority(
+			manifest,
+			{ actor: member(id, team), policies: [policy], admin: false },
+			id
+		);
+	const requester = yield* authority(requesterId, 'requesters', 'requester'),
+		reviewer = yield* authority(reviewerId, 'reviewers', 'reviewer'),
+		second = yield* authority(secondId, 'reviewers', 'reviewer');
+	const update = (title: string, revision: number, as: Authority) => {
+		const key = randomUUID(),
+			now = t.clock.now();
+		return writes.acts(
+			one_act({
+				model: 'documents',
+				verb: 'update',
+				input: [{ target: recordId, set: { title } }],
+				observed: { [recordId]: revision },
+				authority: as,
+				key,
+				issuedAt: now,
+				invocationId: key,
+				bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
+			})
+		);
+	};
+	const row = () =>
+		t.db.rows(Schema.Struct({ title: Schema.String, revision: Schema.Number }), {
+			text: 'SELECT title, revision FROM documents WHERE id = $1::uuid',
+			params: [recordId]
+		});
+	const pause = Effect.gen(function* () {
+		paused = yield* Deferred.make<void>();
+		resume = yield* Deferred.make<void>();
+		armed = true;
+		return { paused, resume };
+	});
+	return { t, approvals, requester, reviewer, second, update, row, pause };
+});
+
 it.live('rejection conflicts when the record or approval changes before the decision', () =>
 	Effect.scoped(
 		Effect.gen(function* () {
-			let paused = yield* Deferred.make<void>(),
-				resume = yield* Deferred.make<void>();
-			const native = TenantDb.typed(
-				PgliteDb.make(yield* PgliteDb.open().pipe(Effect.provide(Pristine.layer)))
-			);
-			let armed = false;
-			// Pause after rollback planning, before the native adapter acquires the decision's locks.
-			const beforeDecision = (statements: readonly Sql[]) =>
-				Effect.suspend(() => {
-					if (!armed || !statements.some((statement) => statement.text.includes('ap_authorize AS')))
-						return Effect.void;
-					armed = false;
-					return Deferred.succeed(paused, undefined).pipe(Effect.andThen(Deferred.await(resume)));
-				});
-			const db = TenantDb.typed({
-				read: native.read,
-				write: (statement, lock) =>
-					beforeDecision([statement]).pipe(Effect.andThen(native.write(statement, lock))),
-				transaction: (batch) =>
-					beforeDecision(batch.statements).pipe(Effect.andThen(native.transaction(batch)))
-			});
-			const context = yield* Layer.build(
-				TestWorkspace.layer({
-					manifest,
-					guest: yield* guest,
-					db: Layer.succeed(TenantDb, db),
-					seed: { documents: [{ id: recordId, title: 'A' }] }
-				})
-			);
-			const t = Context.get(context, TestWorkspace),
-				writes = Context.get(context, Callables),
-				approvals = Context.get(context, Approvals);
-			yield* t.db.write({ text: teams_sql(TEAMS), params: [] });
-			yield* t.db.write({
-				text: `INSERT INTO sys_user (id, name, kind, team) VALUES
-	($1, 'Requester', 'staff', 'requesters'), ($2, 'Reviewer', 'staff', 'reviewers'), ($3, 'Second', 'staff', 'reviewers')`,
-				params: [requesterId, reviewerId, secondId]
-			});
-			const authority = (id: string, team: string, policy: string) =>
-				compile_authority(
-					manifest,
-					{ actor: member(id, team), policies: [policy], admin: false },
-					id
-				);
-			const requester = yield* authority(requesterId, 'requesters', 'requester'),
-				reviewer = yield* authority(reviewerId, 'reviewers', 'reviewer'),
-				second = yield* authority(secondId, 'reviewers', 'reviewer');
-			const update = (title: string, revision: number, as: Authority) => {
-				const key = randomUUID(),
-					now = t.clock.now();
-				return writes.acts(
-					one_act({
-						model: 'documents',
-						verb: 'update',
-						input: [{ target: recordId, set: { title } }],
-						observed: { [recordId]: revision },
-						authority: as,
-						key,
-						issuedAt: now,
-						invocationId: key,
-						bindings: { now, today: now.slice(0, 10), tz: 'UTC' }
-					})
-				);
-			};
-			const row = () =>
-				t.db.rows(Schema.Struct({ title: Schema.String, revision: Schema.Number }), {
-					text: 'SELECT title, revision FROM documents WHERE id = $1::uuid',
-					params: [recordId]
-				});
+			const { t, approvals, requester, reviewer, second, update, row, pause } = yield* fixture;
 			assert.deepEqual(yield* row(), [{ title: 'A', revision: 1 }]);
 			const provisional = yield* update('B', 1, requester);
 			assert.ok(provisional.outcome.kind === 'pending_approval');
@@ -160,7 +198,7 @@ it.live('rejection conflicts when the record or approval changes before the deci
 					authority: reviewer,
 					now: t.clock.now()
 				});
-			armed = true;
+			let { paused, resume } = yield* pause;
 			const rejecting = yield* reject().pipe(Effect.forkScoped);
 			yield* Deferred.await(paused);
 			assert.equal((yield* update('C', 3, reviewer)).outcome.kind, 'committed');
@@ -195,9 +233,7 @@ it.live('rejection conflicts when the record or approval changes before the deci
 					}
 				);
 			const beforeRace = yield* history();
-			paused = yield* Deferred.make<void>();
-			resume = yield* Deferred.make<void>();
-			armed = true;
+			({ paused, resume } = yield* pause);
 			const rejected = yield* approvals
 				.decide({
 					...decision,
@@ -238,6 +274,91 @@ it.live('rejection conflicts when the record or approval changes before the deci
 				),
 				[{ state: 'Approved', status: 'Approved', moves: 2, last_move: 'approve', rejections: 0 }]
 			);
+		})
+	)
+);
+
+it.live('approval rechecks the held update and callback reads even when it planned no writes', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { t, approvals, requester, reviewer, second, update, row, pause } = yield* fixture;
+			const set = (label: string) => t.db.write({ text: 'UPDATE settings SET label = $1', params: [label] });
+			const posted = t.db.rows(Schema.Struct({ label: Schema.String }), {
+				text: 'SELECT label FROM postings',
+				params: []
+			});
+			const submitted = (yield* update('B', 1, requester)).outcome;
+			assert.ok(submitted.kind === 'pending_approval');
+			const approve = approvals.decide({
+				request_id: submitted.request_id, authority: reviewer, now: t.clock.now(), decision: 'approve'
+			});
+			const state = t.db.value(Schema.String, {
+				text: 'SELECT state FROM fus_approvals WHERE id = $1::uuid', params: [submitted.request_id]
+			});
+			assert.equal((yield* update('stale', 1, second)).outcome.kind, 'conflict');
+			assert.deepEqual(yield* row(), [{ title: 'B', revision: 2 }]);
+			for (const change of ['skip', 'post', 'edit']) {
+				const { paused, resume } = yield* pause;
+				const deciding = yield* approve.pipe(Effect.forkScoped);
+				const early = yield* Effect.raceFirst(Deferred.await(paused), Fiber.join(deciding));
+				assert.equal(early, undefined);
+				if (change === 'edit') {
+					assert.equal((yield* update('C', 2, second)).outcome.kind, 'committed');
+				} else yield* set(change === 'skip' ? '1' : '2');
+				yield* Deferred.succeed(resume, undefined);
+				assert.equal((yield* Fiber.join(deciding)).kind, 'conflict', change);
+				assert.equal(yield* state, 'Pending');
+				assert.deepEqual(yield* posted, []);
+			}
+			yield* set('stop');
+			assert.equal((yield* approve).kind, 'refused');
+			assert.equal(yield* state, 'Pending');
+			assert.deepEqual(yield* posted, []);
+			yield* set('3');
+			assert.equal((yield* approve).kind, 'decided');
+			assert.equal(yield* state, 'Approved');
+			yield* approve;
+			assert.deepEqual(yield* posted, [{ label: 'C3' }]);
+		})
+	)
+);
+
+it.live('the decision follows the reviewed version across resubmission and edits by another reviewer', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { t, approvals, requester, reviewer, second, update, row } = yield* fixture;
+			const submitted = (yield* update('First', 1, requester)).outcome;
+			assert.ok(submitted.kind === 'pending_approval');
+			const request_id = submitted.request_id;
+			const read = Effect.gen(function* () {
+				const [view] = yield* approvals.list({ ids: [request_id] }, reviewer,
+					(refs) => Effect.succeed(refs.map(() => true)));
+				assert.ok(view);
+				return view.revision;
+			});
+			const decide = (revision: number, decision: 'approve' | 'reject' | 'request_changes') =>
+				approvals.decide({ request_id, revision, authority: reviewer, now: t.clock.now(), decision, reason: 'Review' });
+			const original = yield* read;
+			assert.equal((yield* decide(original, 'request_changes')).kind, 'decided');
+			const revised = (yield* update('Second', 2, requester)).outcome;
+			assert.ok(revised.kind === 'pending_approval');
+			assert.equal(revised.request_id, request_id);
+			const resubmitted = yield* read;
+			assert.equal(resubmitted, original + 2);
+			assert.equal((yield* update('Third', 3, second)).outcome.kind, 'committed');
+			const current = yield* read;
+			assert.equal(current, resubmitted + 1);
+			yield* t.db.write({ text: "UPDATE settings SET label = '!' ", params: [] });
+			const posted = t.db.rows(Schema.Struct({ label: Schema.String }), { text: 'SELECT label FROM postings', params: [] });
+			for (const stale of [original, resubmitted, current + 1]) {
+				for (const move of ['approve', 'reject', 'request_changes'] as const)
+					assert.equal((yield* decide(stale, move)).kind, 'conflict');
+				assert.equal(yield* read, current);
+				assert.deepEqual(yield* posted, []);
+				assert.deepEqual(yield* row(), [{ title: 'Third', revision: 4 }]);
+			}
+			assert.equal((yield* decide(current, 'approve')).kind, 'decided');
+			assert.deepEqual(yield* posted, [{ label: 'Third!' }]);
 		})
 	)
 );

@@ -263,10 +263,11 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 							.reply.outcome
 					);
 					yield* settled;
-					expect(reviewer.value()).toMatchObject({ requests: [{}, {}] });
+					expect(reviewer.value()).toMatchObject({ requests: [{ revision: 1 }, { revision: 1 }] });
 					expect(
 						(yield* post(finance, 'approvals.decide', {
 							request_id: rejected,
+							revision: 1,
 							decision: 'reject',
 							reason: 'Not accepted.'
 						})).status
@@ -365,6 +366,7 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 					yield* Fiber.interrupt(viewed.fiber);
 					const $approval = {
 						request_id,
+						revision: 2,
 						status: 'ChangesRequested',
 						step: 0,
 						steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }],

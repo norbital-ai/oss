@@ -56,6 +56,7 @@
 	);
 	const who = $derived({ ref: 'member:m1', name: value });
 	const request = $derived<ApprovalView>({
+		revision: 1,
 		id: 'r1',
 		model: 'jobs',
 		record: 'j1',

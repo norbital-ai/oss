@@ -223,7 +223,7 @@ export const callableWords = (callable: string) => {
 	const [scope = '', act = ''] = callable.split('.');
 	return scope === 'automation'
 		? `Run ${handle_words(act)}`
-		: `${humanise(act || scope)} ${act ? handle_words(scope) : ''}`.trim();
+		: `${humanise(act || scope)} ${act ? handle_words(scope.replace(/^sys_/, '')) : ''}`.trim();
 };
 /** A read's keys with their options. */
 export const readsOf = (a: Args): readonly (readonly [string, unknown])[] =>

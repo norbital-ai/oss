@@ -4,7 +4,8 @@ import { Effect, Option, Result, Schema } from 'effect';
 import { Port } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { setupRequest } from '../../protocol/system-ui.ts';
+import { integrationChoices } from '../integrations/instances.ts';
+import { workspaceChoice } from '../../protocol/system-ui.ts';
 import { SetNotificationPreferences } from '../../protocol/schema.ts';
 import { confirmed_send } from '../conversations/status.ts';
 import type { EngineError } from '../errors.ts';
@@ -12,7 +13,16 @@ import { layered } from '../manifest.ts';
 import { lower_read } from '../query/engine.ts';
 import { row as systemRow } from '../system/rows.ts';
 import { ToolAnswer } from './ai.ts';
-import { checkerDts, codeModeApi, toolDeclaration, workspaceTypes } from './code-mode-lint.ts';
+import {
+	automationSignatures,
+	buildCodeModeScopeDts,
+	buildTypeQueryPreamble,
+	codeModeApi,
+	toolDeclaration,
+	typeExpressionsForName,
+	type WorkspaceScope
+} from './code-mode-lint.ts';
+import { namesFromManifest } from './code-mode-names.ts';
 import { hiddenEditToolsForModel } from './model-policy.ts';
 import { filesOf } from './context.ts';
 import { isList, isObj } from './json.ts';
@@ -21,6 +31,7 @@ import {
 	actTool,
 	agentReadTool,
 	connectTool,
+	pairTool,
 	decideTool,
 	geocodeTool,
 	historyTool,
@@ -51,6 +62,7 @@ import { bindContributedTools } from './tools/host.ts';
 import { jobFailed } from './tools/jobs.ts';
 import {
 	bindDescribeWorkspaceTool,
+	setupBlock,
 	bindSkillTool,
 	catalogueIndex,
 	ledgerRoots,
@@ -73,7 +85,7 @@ import {
 	type HostGives,
 	type ToolContext
 } from './tools/types.ts';
-import { commitActs, commitSettings, connectionOf, connectionRow, runJob, settingsOp, settingsTarget, startAutomation } from './tools/write.ts';
+import { commitActs, commitSettings, connectionFact, runJob, settingsOp, settingsTarget, startAutomation } from './tools/write.ts';
 
 export { ToolAnswer } from './ai.ts';
 export { JOBS, jobs } from './tools/jobs.ts';
@@ -166,8 +178,9 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	const read = readTool(x);
 	const ledgers = ledgerRoots(x);
-	if (read !== undefined || Object.keys(ledgers).length > 0)
-		add(agentReadTool, function* ({ request }) {
+	const ledgerNames = Object.keys(ledgers);
+	if (read !== undefined || ledgerNames.length > 0)
+		add(agentReadTool(ledgerNames), function* ({ request }) {
 			const roots = Object.entries(request);
 			const ledger = roots.filter(([root]) => root.startsWith('$'));
 			const asked = Object.fromEntries(
@@ -199,7 +212,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			const unknown = ledger.find(([root]) => ledgers[root] === undefined);
 			if (unknown !== undefined)
 				return err(
-					`No '${unknown[0]}' you may read. Ledgers: ${Object.keys(ledgers).join(', ') || 'none'}`
+					`No '${unknown[0]}' you may read. Ledgers: ${ledgerNames.join(', ') || 'none'}`
 				);
 			const records =
 				Object.keys(asked).length === 0
@@ -226,10 +239,16 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			});
 		});
 
-	// the catalogue's declarations, read when describe_workspace is called (they are set once every tool is bound)
-	let declarations = new Map<string, string>(),
-		signatures: ReadonlyMap<string, string> = new Map();
-	bindDescribeWorkspaceTool(x, read, add, () => ({ signatures, of: (name) => declarations.get(name) }));
+	// the catalogue's declarations, resolved on demand through the unified TS 7 TypeService (set once every tool is bound)
+	let signatures: ReadonlyMap<string, string> = new Map();
+	let resolveDeclarations: (names: readonly string[]) => Effect.Effect<ReadonlyMap<string, string>> =
+		() => Effect.succeed(new Map());
+	const fallbackNames = namesFromManifest(e.manifest);
+	bindDescribeWorkspaceTool(
+		x, read, add,
+		() => ({ signatures, resolve: resolveDeclarations }),
+		(tool) => entries.has(tool)
+	);
 
 	add(walkthroughTool, function* (i) {
 		if (
@@ -461,7 +480,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 				);
 				if (unlisted.length > 0)
 					return err(
-						`The host lists no model ${unlisted.map((model) => `'${model}'`).join(', ')}: describe_workspace 'system' lists them.`
+						`The host lists no model ${unlisted.map((model) => `'${model}'`).join(', ')}: describe_workspace 'system.models' lists them.`
 					);
 			}
 			const target = settingsTarget(change);
@@ -474,85 +493,88 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			return ok(yield* commitSettings(x, change, target));
 		});
 
-	if (agent && x.inApp && !x.child && me !== null)
-		add(connectTool, function* (i, id) {
-			if (i.setup !== undefined || i.record !== undefined) {
-				if (!staff || !a.admin) return err('Only workspace administrators can open these forms.');
-				const request = setupRequest(i.setup, i.record);
-				if (!request || Object.keys(i).some((key) => key !== 'setup' && key !== 'record'))
-					return err('Use only setup and its record from describe_workspace(system).');
-				if (request.capability === 'mcp.configure' && !Object.hasOwn(e.manifest.mcp, request.record))
-					return err('Choose a declared MCP server.');
-				if (request.capability === 'channel.create') {
-					const rows = yield* e.db.rows(systemRow('sys_envoy', ['id']), {
-						text: 'SELECT id FROM sys_envoy WHERE id::text = $1',
-						params: [request.record]
-					});
-					if (!rows.length) return err('Choose an existing envoy.');
+	// the host pairs for internal members only: no other actor could finish a card
+	if (agent && x.inApp && staff && !x.child && me !== null)
+		add(a.admin ? connectTool : pairTool, function* ({ request: i }, id) {
+			if ('capability' in i) {
+				if (!a.admin) return err('Only workspace administrators can open these forms.');
+				// The model uses the native form schema. Held cards retain their existing wire shape.
+				const { capability: setup, ...fields } = i;
+				const input = { setup, ...fields };
+				if ('integration' in i) {
+					const offered = integrationChoices(e.manifest).some((choice) =>
+						choice.integration === i.integration && workspaceChoice(choice)
+					);
+					if (!offered) return err('Choose a listed workspace provider.');
 				}
-				return { confirm: true, input: { ...i } } as const;
+				const blocked = setupBlock(e.manifest, i.capability, 'record' in i ? i.record : undefined);
+				if (blocked) return err(blocked);
+				if (i.capability === 'integration.manage') {
+					const [target] = yield* e.db.rows(systemRow('sys_integration', ['name']), {
+						text: 'SELECT name FROM sys_integration WHERE owner IS NULL AND id::text = $1',
+						params: [i.record]
+					});
+					if (!target) return err('Choose a shared connection.');
+					return { confirm: true, input: { ...input, target: target.name } } as const;
+				}
+				if (i.capability === 'channel.create') {
+					const [target] = yield* e.db.rows(systemRow('sys_envoy', ['name']), {
+						text: 'SELECT name FROM sys_envoy WHERE id::text = $1',
+						params: [i.record]
+					});
+					if (!target) return err('Choose an existing envoy.');
+					return { confirm: true, input: { ...input, target: target.name } } as const;
+				}
+				return { confirm: true, input } as const;
 			}
 			const held = (instance: string, integration: string) =>
 				({ confirm: true, input: { instance, integration } }) as const;
-			const existing =
-				i.instance ??
-				(i.envoy === undefined || i.integration === undefined
+			const existing = 'instance' in i
+				? i.instance
+				: i.envoy === undefined
 					? undefined
 					: (yield* e.db.rows(InstanceRow, {
 							text: 'SELECT i.id FROM sys_envoy_channel ec JOIN sys_integration i ON i.id = ec.integration WHERE ec.envoy::text = $1 AND i.integration = $2 AND ec.active ORDER BY i.id LIMIT 1',
 							params: [i.envoy, i.integration]
-						}))[0]?.id);
+						}))[0]?.id;
 			if (existing !== undefined) {
-				const row = yield* connectionRow(e, existing);
-				if (row === undefined) return err(`No connection '${existing}'.`);
-				if (row.owner !== null && row.owner !== me)
-					return err('Only its owner pairs a personal connection.');
-				if (row.owner === null && !acts.has('sys_integration.update'))
-					return err('You may not manage workspace connections.');
-				const fact = connectionOf(row);
-				return fact.state === 'connected' ? ok(fact) : held(row.id, row.integration);
+				const fact = yield* connectionFact(e, a, existing, i.integration);
+				if (!fact) return err('Connection unavailable.');
+				return fact.state === 'connected' || fact.state === 'reconnecting'
+					? ok(fact) : held(fact.instance, fact.integration);
 			}
-			if (i.integration === undefined || i.owner === undefined)
+			if ('instance' in i || i.owner === undefined)
 				return err('give integration and owner (me or workspace), or instance');
 			const definitions = layered(e.manifest).integrations;
 			if (!Object.hasOwn(definitions, i.integration))
 				return err(
 					`No integration '${i.integration}'. Integrations: ${Object.keys(definitions).join(', ')}`
 				);
+			// Keep the same identity on replay. A failed binding must not strand an installation.
+			const instance = i.envoy === undefined ? undefined : requestId(x, id + ':instance');
 			const answer = yield* commitActs(
 				x,
 				{
 					acts: {
 						'sys_integration.create': [
 							{
+								...(instance === undefined ? {} : { id: instance }),
 								integration: i.integration,
 								name: i.name ?? i.integration,
 								...(i.owner === 'me' ? { owner: me } : {}),
 								...(i.configuration === undefined ? {} : { configuration: i.configuration })
 							}
-						]
+						],
+						...(instance === undefined || i.envoy === undefined ? {} : {
+							'sys_envoy_channel.create': [{ envoy: i.envoy, integration: instance }]
+						})
 					}
 				},
 				id
 			);
-			const made =
-				answer.kind === 'committed'
-					? answer.records.find((r) => r.model === 'sys_integration')
-					: undefined;
-			if (made !== undefined) {
-				if (i.envoy !== undefined) {
-					const bindAnswer = yield* commitActs(
-						x,
-						{
-							acts: {
-								'sys_envoy_channel.create': [{ envoy: i.envoy, integration: made.id }]
-							}
-						},
-						`${id}:bind`
-					);
-					if (bindAnswer.kind !== 'committed') return ok(bindAnswer);
-				}
-				return held(made.id, i.integration);
+			if (answer.kind === 'committed') {
+				const made = answer.records.find((r) => r.model === 'sys_integration');
+				if (made) return held(made.id, i.integration);
 			}
 			return ok(answer);
 		});
@@ -793,7 +815,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	bindSourceTools(x, source, add);
 
 	let self: Catalogue['run'] | undefined;
-	let sdkDts = '';
+	let scopeDts = '';
 	const httpGranted = bindRuntimeTools(x, add, hold, {
 		agent,
 		staff,
@@ -801,8 +823,10 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		entries,
 		mcpEntries,
 		getSelf: () => self,
-		getSdkDts: () => sdkDts,
-		declarationOf: (name) => declarations.get(name)
+		getScopeDts: () => scopeDts,
+		fallbackNames,
+		declarationOf: (name) =>
+			Effect.map(resolveDeclarations([name]), (map) => map.get(name))
 	});
 
 	const encodeAnswer = Schema.encodeUnknownEffect(ToolAnswer);
@@ -843,14 +867,97 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			: runMcp(name, input, callId);
 	self = run;
 
-	// Expose each bound operation once. MCP declarations are discovered by name.
+	// Expose each bound operation once. Exact workspace & SDK types resolve through the unified TS 7 TypeService.
 	const offered = Array.from(entries.values(), (entry) => entry.tool);
 	const mcpTools = Array.from(mcpEntries.values(), (entry) => entry.tool);
 	const scripted = offered.filter((tool) => tool.caller === 'script');
-	const types = workspaceTypes(e.manifest, workspaceScope(e.manifest, a, acts, file_syncs));
-	sdkDts = checkerDts([...scripted, ...mcpTools], types, { http: httpGranted, files: true });
-	declarations = new Map([...types.slices, ...mcpTools.map((tool) => [tool.name, toolDeclaration(tool)] as const)]);
-	signatures = types.signatures;
+	const allScriptTools = [...scripted, ...mcpTools];
+	const scopeSettings: 'none' | 'own' | 'workspace' = entries.has('settings')
+		? a.admin && e.identity !== undefined
+			? 'workspace'
+			: 'own'
+		: 'none';
+	const scope: WorkspaceScope = workspaceScope(e.manifest, a, acts, file_syncs, scopeSettings);
+	scopeDts = buildCodeModeScopeDts(e.manifest, scope, allScriptTools, {
+		http: httpGranted,
+		files: true,
+		ledgers: ledgerNames,
+		target: 'global'
+	});
+	const queryPreamble = buildTypeQueryPreamble(
+		buildCodeModeScopeDts(e.manifest, scope, allScriptTools, {
+			http: httpGranted,
+			files: true,
+			ledgers: ledgerNames,
+			includeGlobals: false,
+			target: 'module'
+		})
+	);
+	const declarationCache = new Map<string, string | undefined>();
+	const fallbackToolDecls = new Map(allScriptTools.map((tool) => [tool.name, toolDeclaration(tool)] as const));
+	resolveDeclarations = (names: readonly string[]) =>
+		Effect.gen(function* () {
+			const missing = [...new Set(names)].filter((name) => !declarationCache.has(name));
+			if (missing.length > 0) {
+				const typeService = x.typeService;
+				if (typeService === undefined) {
+					for (const name of missing) {
+						const bare = name.startsWith('tools.') ? name.slice('tools.'.length) : name;
+						declarationCache.set(name, fallbackToolDecls.get(bare));
+					}
+				} else {
+					const items: { readonly name: string; readonly label: string; readonly expr: string }[] = [];
+					const perName = new Map<string, { readonly label: string; readonly expr: string }[]>();
+					for (const name of missing) {
+						const exprs = typeExpressionsForName(e.manifest, scope, allScriptTools, name);
+						if (exprs.length === 0) {
+							declarationCache.set(name, undefined);
+							continue;
+						}
+						perName.set(name, [...exprs]);
+						for (const item of exprs) items.push({ name, ...item });
+					}
+					if (items.length > 0) {
+						const described = yield* Port.attempt('typing', (signal) =>
+							typeService.describe_types(
+								{
+									preamble: queryPreamble,
+									expressions: items.map((item) => item.expr),
+									fallbackNames
+								},
+								signal
+							)
+						).pipe(
+							Effect.tapCause(Effect.logWarning),
+							Effect.orElseSucceed(() => [])
+						);
+						const byName = new Map<string, string[]>();
+						for (let i = 0; i < items.length; i++) {
+							const item = items[i];
+							const answer = described[i];
+							if (item === undefined || answer === undefined || !answer.ok || answer.type.trim() === '') continue;
+							const list = byName.get(item.name) ?? [];
+							list.push(`// ${item.label}\n${answer.type}`);
+							byName.set(item.name, list);
+						}
+						for (const name of perName.keys()) {
+							const blocks = byName.get(name);
+							declarationCache.set(
+								name,
+								blocks !== undefined && blocks.length > 0 ? blocks.join('\n') : undefined
+							);
+						}
+					}
+				}
+			}
+			const out = new Map<string, string>();
+			for (const name of names) {
+				const hit = declarationCache.get(name);
+				if (hit !== undefined) out.set(name, hit);
+			}
+			return out;
+		});
+	signatures = automationSignatures(e.manifest, scope);
 
 	const index: CatalogueIndex = catalogueIndex(
 		e.manifest,
@@ -860,7 +967,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		acts,
 		new Map(
 			automations.flatMap((name) => {
-				const signature = types.signatures.get(name);
+				const signature = signatures.get(name);
 				return signature === undefined ? [] : [[name, signature] as const];
 			})
 		),
@@ -870,7 +977,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	return {
 		direct: offered.filter((tool) => tool.caller === 'direct'),
-		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted }),
+		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, ledgers: ledgerNames }),
 		available: [...offered, ...mcpTools],
 		index,
 		presentation: (name, input) => {

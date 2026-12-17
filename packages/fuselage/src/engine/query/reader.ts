@@ -35,20 +35,33 @@ export function scopeOf(authority: Authority, outputs: 'named' | 'any' = 'named'
 }
 /** The open request holding a root row of a held model, as `$approval`: every reader sees it, scoped or not, and that it deletes the row. */
 const heldColumns =
-	(approvals: ReadonlySet<string>) =>
-	(c: string, a: string): readonly string[] =>
-		approvals.has(c)
-			? [
-					`(SELECT jsonb_build_object('request_id', ap.id::text, 'status', ap.state, 'step', ap.step,
+	(approvals: ReadonlySet<string>, approval?: string) =>
+	(c: string, a: string): readonly string[] => {
+		if (!approvals.has(c)) return [];
+		// During replay the same request may hold thousands of rows. Let PostgreSQL hash its
+		// ids once per statement. Re-read them at commit too, under the existing read guards.
+		const holds = (deleting: boolean) => {
+			const id = `${a}."id"::text`;
+			const match = `ap.records @> jsonb_build_array(jsonb_build_object('collection', ${lit(c)}::text, 'id', ${id}${deleting ? ", 'op', 'delete'" : ''}))`;
+			if (!approval) return match;
+			const request = `${lit(approval)}::uuid`;
+			return `(CASE WHEN ap.id = ${request} THEN ${id} IN (
+				SELECT h.id FROM fus_approvals active
+				CROSS JOIN LATERAL jsonb_to_recordset(active.records) h(id text, collection text, op text)
+				WHERE active.id = ${request} AND h.collection = ${lit(c)}${deleting ? " AND h.op = 'delete'" : ''}
+			) ELSE ${match} END)`;
+		};
+		return [
+			`(SELECT jsonb_build_object('request_id', ap.id::text, 'revision', pr.revision, 'status', ap.state, 'step', ap.step,
 		'steps', ap.route -> 'steps', 'requester', coalesce(apu.name, apu.email, ap.requestor))
-		|| CASE WHEN ap.records @> jsonb_build_array(jsonb_build_object('collection', ${lit(c)}::text, 'id', ${a}."id"::text, 'op', 'delete'))
+		|| CASE WHEN ${holds(true)}
 			THEN '{"pending_delete":true}'::jsonb ELSE '{}'::jsonb END
-	FROM fus_approvals ap LEFT JOIN sys_user apu ON apu.id::text = ap.requestor_user
+	FROM fus_approvals ap JOIN approval_request pr ON pr.id = ap.id LEFT JOIN sys_user apu ON apu.id::text = ap.requestor_user
 	WHERE ${open_sql('ap.state')}
-		AND ap.records @> jsonb_build_array(jsonb_build_object('collection', ${lit(c)}::text, 'id', ${a}."id"::text))
+		AND ${holds(false)}
 	ORDER BY ap.seq DESC LIMIT 1) AS "$approval"`
-				]
-			: [];
+		];
+	};
 /** The invocation's actor variables (`{ var: 'actor.…' }`), fixed per invocation. */
 export const resolverOf =
 	(bindings: Bindings, authority: Authority | null) =>
@@ -65,13 +78,14 @@ export function readOptions(
 	options: {
 		readonly sources?: ReadonlyMap<string, string> | undefined;
 		readonly approvals?: ReadonlySet<string> | undefined;
+		readonly approval?: string | undefined;
 		readonly allBytes?: number | undefined;
 	} = {}
 ): CompileOptions {
 	const authority = reader.as === 'caller' ? reader.authority : null;
 	return {
 		...(authority === null ? {} : { scope: scopeOf(authority) }),
-		...(options.approvals === undefined ? {} : { root: heldColumns(options.approvals) }),
+		...(options.approvals === undefined ? {} : { root: heldColumns(options.approvals, options.approval) }),
 		resolve: resolverOf(bindings, authority),
 		tz: bindings.tz,
 		sources: options.sources,

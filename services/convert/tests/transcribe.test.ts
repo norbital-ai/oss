@@ -61,6 +61,41 @@ test('an overlap is cut once: labels follow the voice heard in it, a repeated li
 	]);
 });
 
+test('permanent refusals stop the recording without reading or reflecting the provider body', async () => {
+	for (const status of [400, 401, 403, 413, 422]) {
+		let calls = 0, cancelled = 0;
+		const transcribe = transcriber({
+			baseUrl: 'https://example.test', apiKey: 'k', model: 'm',
+			chunkSeconds: 2, overlapSeconds: 0,
+			normalise: () => Effect.succeed(new Uint8Array(120 * FRAME_BYTES)),
+			fetch: async () => {
+				calls++;
+				const body = new ReadableStream<Uint8Array>({
+					start(controller) { controller.enqueue(new TextEncoder().encode('private content')); },
+					cancel() { cancelled++; }
+				});
+				return new Response(body, { status });
+			}
+		});
+		const failure = await Effect.runPromise(Effect.flip(transcribe(new Uint8Array(1), {})));
+		assert.equal(calls, 1);
+		assert.equal(cancelled, 1);
+		assert.equal(failure.retry, false);
+		assert.equal(failure.message, 'Transcription unavailable (HTTP ' + status + ').');
+	}
+});
+
+test('an invalid transcript does not echo the recording in its diagnostic', async () => {
+	const transcribe = transcriber({
+		baseUrl: 'https://example.test', apiKey: 'k', model: 'm',
+		normalise: () => Effect.succeed(new Uint8Array(FRAME_BYTES)),
+		fetch: async () => Response.json({ choices: [{ message: { content: 'private content' } }] })
+	});
+	const failure = await Effect.runPromise(Effect.flip(transcribe(new Uint8Array(1), {})));
+	assert.equal(failure.message, 'The transcription service returned invalid JSON.');
+	assert.equal(failure.retry, false);
+});
+
 test('a recording is heard chunk by chunk over the fake model, merged, sorted, its usage summed', async () => {
 	const calls: string[] = [];
 	const answers = [
@@ -85,6 +120,7 @@ test('a recording is heard chunk by chunk over the fake model, merged, sorted, i
 	const out = await Effect.runPromise(ingest({ name: 'site.m4a', mime: 'audio/mp4', bytes: new Uint8Array([1]) }));
 	if (out.kind !== 'document') throw new Error('a transcript is a document');
 	assert.equal(calls.length, 2);
+	assert.equal('reasoning' in JSON.parse(calls[0] ?? '{}'), false);
 	assert.match(calls[1] ?? '', /Speakers heard so far/);
 	// The transcript rides in the HTML, one section per segment; the model's usage is the job's meta, not the parse.
 	assert.deepEqual(out.html.split('\n'), [

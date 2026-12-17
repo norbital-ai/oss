@@ -263,7 +263,11 @@ const EXPECTED: { [table: string]: Shape } = {
 			fus_search:
 				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_conversation_HASH(title), ''))) stored"
 		},
-		indexes: ['(integration)', 'using gin (fus_search)'],
+		indexes: [
+			'(integration)',
+			'(owner, updated_at, id) where (archived_at is null and envoy is null and integration is null and parent is null and run is null)',
+			'using gin (fus_search)'
+		],
 		fks: ['(integration) references sys_integration (id) on delete cascade on update restrict'],
 		checks: [
 			"((inputs is null or store_json_valid(inputs, '{default:[],kind:json}'::jsonb) is true))",
@@ -504,6 +508,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			"(conversation) where (state = 'pending'::text)",
 			"(conversation) where (state = 'queued'::text)",
 			'(conversation, seq)',
+			"(created_at) where (meta @> '{learned:{},tag:reply}'::jsonb and role = 'assistant'::text)",
 			'(integration)',
 			'(integration, provider_id)',
 			"(seq) where (status in ('queued'::text, 'sending'::text))",

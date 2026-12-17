@@ -26,6 +26,8 @@ export type FacilityError =
 const MiB = 1024 * 1024;
 /** Every wall and cap as one table; each overrun is a typed `FuselageError`, never a clamp. */
 export const LIMITS = {
+	/** Personal work hints are eligible for this many days, independently of the retention job cadence. */
+	workHintDays: 7,
 	runLog: { lines: 100, pollMs: 2_000 },
 	...HOST_LIMITS,
 	/** Read crossings per invocation: `write` for one create/update transform, reading the whole batch;

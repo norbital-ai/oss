@@ -276,6 +276,7 @@ describe("sys_2.infer tools: ['read']", () => {
 					expect(offered.map((tool) => tool.name)).toEqual(['run_js', 'submit', 'refuse']);
 					// Static Code Mode instructions, the read-only tools' API and compact JSON Schema sit in `system` for prompt-cache reuse.
 					expect(required(ai.requests[0]).system).toContain('readonly read:');
+					expect(required(ai.requests[0]).system).not.toContain('CodeModeLedger');
 					// one page of the matcher's `matching` output: the Acme order only, no margin
 					const [pageRaw] = toolResults(required(ai.requests[1]));
 					const rows = Schema.decodeUnknownSync(

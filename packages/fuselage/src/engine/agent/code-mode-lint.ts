@@ -1,18 +1,23 @@
-// Code Mode's pure core: permission-scope derivation, the Code Mode API
-// (`codeModeApi`), the checker's `.d.ts` and each name's declaration (`workspaceTypes`, `checkerDts`), and the result lint.
-import { SORTABLE_SYSTEM, SYSTEM_COLUMN_SET, UNSORTABLE } from '@norbital-ai/store';
+// Code Mode's pure core: permission-scope derivation, compact actor-scoped `CodeModeTools<Scope>` `.d.ts`
+// emission (referencing `@norbital-ai/fuselage`'s real editor types — zero shadow `.d.ts`, zero `any`, zero `unknown`),
+// `codeModeApi`, pre-code type expression helpers, and post-execution result lint.
+import type { ScriptCheckResult, ScriptDiagnostic } from '@norbital-ai/host-api';
 import type { Kind } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import { automation_fields } from '../../decl/runtime/automation-input.ts';
-import { tables_of } from '../../protocol/catalog.ts';
 import { sessionScoped } from '../../protocol/schema.ts';
-import { exposed } from '../access/authority.ts';
-import { layered, layers, type EngineManifest } from '../manifest.ts';
+import { layered, type EngineManifest } from '../manifest.ts';
 import { isObj } from './json.ts';
 import type { AgentTool } from './tools/types.ts';
 
 /** Script methods that write (the no-mutation-in-loop lint rule): record writes, automation starts, decisions, settings, syncs. */
-export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set(['act', 'run', 'decide', 'settings', 'sync']);
+export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set([
+	'act',
+	'run',
+	'decide',
+	'settings',
+	'sync'
+]);
 
 export const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([
 	'require',
@@ -28,15 +33,8 @@ export const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([
 	'__filename'
 ]);
 
-export type CodeModeDiagnostic = {
-	readonly code: string;
-	readonly severity: 'error' | 'warning';
-	readonly line: number;
-	readonly column: number;
-	readonly message: string;
-	/** The names the failing `tools.<method>(…)` call used (its automation, act models, read roots, sync, MCP tool). */
-	readonly names?: readonly string[];
-};
+export type CodeModeDiagnostic = ScriptDiagnostic;
+export type CodeModeScriptLintResult = ScriptCheckResult;
 
 export type ResultLintDiagnostic = {
 	readonly code: string;
@@ -45,20 +43,7 @@ export type ResultLintDiagnostic = {
 	readonly message: string;
 };
 
-export type CodeModeScriptLintResult =
-	| { readonly ok: true; readonly js: string; readonly warnings: readonly CodeModeDiagnostic[] }
-	| { readonly ok: false; readonly diagnostics: readonly CodeModeDiagnostic[] };
-
-/** The static analyzer & TS→JS transpiler of Code Mode scripts (sync, or async where a host runs it elsewhere). */
-export type CodeModeScriptLinter = (
-	code: string,
-	options: {
-		readonly sdkDts: string;
-		readonly http: boolean;
-		readonly allowMultiMutation?: boolean;
-		readonly inputNames?: readonly string[];
-	}
-) => CodeModeScriptLintResult | Promise<CodeModeScriptLintResult>;
+// ── Permission scopes ──
 
 /**
  * Derives the atomic permission-nature scopes required by a confirmable call.
@@ -87,9 +72,7 @@ export function permissionScopesOf(name: string, input: Json): readonly string[]
 	return [`tool:${name}`];
 }
 
-/**
- * Derives a compact display/storage scope key for a confirmable call.
- */
+/** Derives a compact display/storage scope key for a confirmable call. */
 export function permissionScopeOf(name: string, input: Json): string {
 	const scopes = permissionScopesOf(name, input);
 	if (scopes.length > 1 && scopes.every((s) => s.startsWith('act:'))) {
@@ -121,24 +104,42 @@ export function scopeMatches(granted: ReadonlySet<string>, name: string, input: 
 	return permissionScopesOf(name, input).every((s) => granted.has(s));
 }
 
+// ── Ledgers ──
+
+const LEDGERS: readonly {
+	readonly name: '$runs' | '$approvals' | '$logs' | '$audit';
+	readonly description: string;
+}[] = [
+	{ name: '$runs', description: '{ id?, automation?, status?, cause?, since?, until?, limit?, after? }' },
+	{ name: '$approvals', description: '{ model, ids, all } (no limit or after)' },
+	{ name: '$logs', description: '{ level?, text?, run?, automation?, conversation?, since?, until?, limit?, after? }' },
+	{ name: '$audit', description: '{ id?, text?, actor_id?, category?, action?, status?, model?, record?, run?, since?, until?, limit?, after? }' }
+];
+
+/** The ledger specs granted to this turn (in fixed order); `names` undefined means all four (fixed tool catalogue). */
+export const boundLedgers = (names?: readonly string[]) =>
+	names === undefined ? LEDGERS : LEDGERS.filter((ledger) => names.includes(ledger.name));
+
+// ── JSON Schema → strict TS (for host/MCP tools only; uses Json, NEVER any/unknown) ──
+
 function safeKeyOf(name: string): string {
 	return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
 }
 
-/** Converts a JSON Schema object (as emitted by `model_schema`) into a compact TypeScript type string. */
-function jsonSchemaToTs(schema: Json | undefined, depth = 0): string {
-	if (!isObj(schema) || depth > 5) return 'unknown';
+/** Converts a JSON Schema object into a strict TypeScript type string using `Json` (never `any` or `unknown`). */
+export function jsonSchemaToTs(schema: Json | undefined, depth = 0): string {
+	if (!isObj(schema) || depth > 5) return '__Json';
 	if (Array.isArray(schema['enum'])) {
 		return schema['enum'].map((v) => JSON.stringify(v)).join(' | ') || 'never';
 	}
 	if ('const' in schema) return JSON.stringify(schema['const']);
 	if (Array.isArray(schema['anyOf'])) {
 		const parts = schema['anyOf'].map((s) => jsonSchemaToTs(s, depth + 1));
-		return [...new Set(parts)].join(' | ') || 'unknown';
+		return [...new Set(parts)].join(' | ') || '__Json';
 	}
 	if (Array.isArray(schema['oneOf'])) {
 		const parts = schema['oneOf'].map((s) => jsonSchemaToTs(s, depth + 1));
-		return [...new Set(parts)].join(' | ') || 'unknown';
+		return [...new Set(parts)].join(' | ') || '__Json';
 	}
 	const t = schema['type'];
 	if (Array.isArray(t)) {
@@ -160,7 +161,7 @@ function jsonSchemaToTs(schema: Json | undefined, depth = 0): string {
 				return `[${tuple.join(', ')}]`;
 			}
 			const item = jsonSchemaToTs(schema['items'], depth + 1);
-			return `Array<${item}>`;
+			return `readonly (${item})[]`;
 		}
 		case 'object': {
 			const props = isObj(schema['properties']) ? schema['properties'] : undefined;
@@ -173,675 +174,513 @@ function jsonSchemaToTs(schema: Json | undefined, depth = 0): string {
 			if (props !== undefined) {
 				for (const [k, v] of Object.entries(props)) {
 					const opt = required.has(k) ? '' : '?';
-					entries.push(`${safeKeyOf(k)}${opt}: ${jsonSchemaToTs(v, depth + 1)}`);
+					entries.push(`readonly ${safeKeyOf(k)}${opt}: ${jsonSchemaToTs(v, depth + 1)}`);
 				}
 			}
 			const additional = schema['additionalProperties'];
 			if (additional === true) {
-				entries.push('[key: string]: unknown');
+				entries.push('readonly [key: string]: __Json | undefined');
 			} else if (isObj(additional)) {
-				entries.push(`[key: string]: ${jsonSchemaToTs(additional, depth + 1)}`);
+				entries.push(`readonly [key: string]: ${jsonSchemaToTs(additional, depth + 1)} | undefined`);
 			}
-			return entries.length === 0 ? 'Record<string, unknown>' : `{ ${entries.join('; ')} }`;
+			return entries.length === 0 ? '{ readonly [key: string]: __Json }' : `{ ${entries.join('; ')} }`;
 		}
 		default:
-			return 'unknown';
+			return '__Json';
 	}
 }
-
-const KNOWN_RETURNS: Readonly<Record<string, string>> = {
-	act: 'Promise<{ kind: "committed" | "pending_approval" | "refused" | string; records?: Array<{ model: string; id: string; revision?: number; [k: string]: any }>; request_id?: string; [k: string]: any }>',
-	run: 'Promise<CodeModeStarted | { kind: string; [k: string]: any }>',
-	sync: 'Promise<CodeModeStarted>',
-	decide: 'Promise<{ id?: string; state?: string; [k: string]: any }>',
-	document: 'Promise<{ files: Array<CodeModeFile> }>',
-	read_file: 'Promise<Record<string, any> | string>',
-	history: 'Promise<{ hits: Array<Record<string, any>> }>',
-	read_messages: 'Promise<{ messages: Array<Record<string, any>> }>',
-	download: 'Promise<{ saved: string; mime: string; bytes: number; file: CodeModeFile }>'
-};
-
-/**
- * `read` untyped by a workspace: each root answers by its request (`CodeModeAnswer`): an aggregate its measures, grouped
- * by `by` its buckets, else its page of rows.
- */
-const GENERIC_READ =
-	'<A = {}>(input: { request: { [P in keyof A]: CodeModeReadRoots[P & string] & { aggregate?: A[P] } } }) => Promise<{ [P in keyof A]: CodeModeAnswer<A[P], Record<string, any>> }>';
-
-/** The generic inputs of the methods whose schemas are open (`checkerDts` types `read`, `act`, `run` and `sync` by the workspace; `settings` takes an op's own input). */
-const GENERIC_PARAMS: Readonly<Record<string, string>> = {
-	act: 'input: { acts: Record<string, any>; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
-	run: 'input: { automation: string; input?: Record<string, any>; input_file?: never; key?: string } | { automation: string; input_file: string; input?: never; key?: string }',
-	sync: 'input: { model: string; sync: string; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }',
-	settings: 'input: { op: string; input: Record<string, any> }'
-};
 
 const OPTIONAL_ONLY_INPUT = (schema: Json | undefined): boolean =>
 	!isObj(schema) || !Array.isArray(schema['required']) || schema['required'].length === 0;
 
-const SYSTEM_BASE_FIELDS = ['id', 'revision', 'created_at', 'updated_at', 'created_by', 'updated_by'] as const;
-
-function fieldKindToTs(
-	field:
-		| {
-				readonly kind: string;
-				readonly many?: boolean;
-				readonly values?: readonly string[];
-				readonly states?: Record<string, unknown>;
-				readonly pattern?: string;
-				readonly to?: string | readonly string[];
-		  }
-		| undefined,
-	forRow = false
-): string {
-	if (field === undefined) return 'any';
-	switch (field.kind) {
-		case 'text':
-		case 'date':
-		case 'instant':
-		case 'time':
-		case 'currency':
-			return field.many === true ? 'Array<string> | null' : 'string | null';
-		case 'seq': {
-			const base = field.pattern === undefined ? 'number' : 'string';
-			return field.many === true ? `Array<${base}> | null` : `${base} | null`;
-		}
-		case 'ref': {
-			const many = field.many === true;
-			const base = Array.isArray(field.to)
-				? `{ model: ${field.to.map((m) => JSON.stringify(m)).join(' | ')}; id: string }`
-				: 'string';
-			if (forRow) {
-				return many
-					? `Array<${base} | Record<string, any>> | ${base} | null`
-					: `${base} | Record<string, any> | null`;
-			}
-			return many ? `Array<${base}> | ${base} | null` : `${base} | null`;
-		}
-		case 'file': {
-			const many = field.many === true;
-			return many ? 'Array<string> | string | null' : 'string | null';
-		}
-		case 'number':
-		case 'int':
-		case 'count':
-			return field.many === true ? 'Array<number> | null' : 'number | null';
-		case 'sum':
-		case 'decimal':
-		case 'money': {
-			// a read answers exact decimal text; a write takes text or a number
-			const value = forRow ? 'string' : 'string | number';
-			return field.many === true ? `Array<${value}> | null` : `${value} | null`;
-		}
-		case 'bool':
-			return field.many === true ? 'Array<boolean> | null' : 'boolean | null';
-		case 'point':
-			return '{ lat: number; lng: number } | null';
-		case 'enum': {
-			const values = field.values;
-			if (Array.isArray(values) && values.length > 0) {
-				const lit = values.map((v) => JSON.stringify(v)).join(' | ');
-				return field.many === true ? `Array<${lit}> | null` : `${lit} | null`;
-			}
-			return field.many === true ? 'Array<string> | null' : 'string | null';
-		}
-		case 'state': {
-			const keys = field.states === undefined ? [] : Object.keys(field.states);
-			if (keys.length > 0) {
-				const lit = keys.map((v) => JSON.stringify(v)).join(' | ');
-				return field.many === true ? `Array<${lit}> | null` : `${lit} | null`;
-			}
-			return field.many === true ? 'Array<string> | null' : 'string | null';
-		}
-		case 'json':
-		case 'object':
-		case 'record':
-		case 'union':
-		case 'custom':
-		default:
-			return 'any';
-	}
-}
-
-function inputKindToTs(
-	kind: Kind,
-	customFields: EngineManifest['custom_fields'],
-	depth = 0
-): string {
-	if (depth > 5) return 'any';
-	let base: string;
-	switch (kind.kind) {
-		case 'text':
-		case 'date':
-		case 'instant':
-		case 'time':
-		case 'currency':
-			base = 'string';
-			break;
-		case 'seq':
-			base = kind.pattern === undefined ? 'number' : 'string';
-			break;
-		case 'int':
-		case 'number':
-		case 'count':
-			base = 'number';
-			break;
-		case 'sum':
-		case 'decimal':
-		case 'money':
-			base = 'string | number';
-			break;
-		case 'bool':
-			base = 'boolean';
-			break;
-		case 'point':
-			base = '{ lat: number; lng: number }';
-			break;
-		case 'period':
-			base =
-				kind.of === 'date'
-					? '{ from: string; to?: string | null }'
-					: '{ start: string; end?: string | null }';
-			break;
-		case 'enum':
-			base =
-				kind.values.length > 0 ? kind.values.map((v) => JSON.stringify(v)).join(' | ') : 'string';
-			break;
-		case 'state': {
-			const keys = Object.keys(kind.states);
-			base = keys.length > 0 ? keys.map((v) => JSON.stringify(v)).join(' | ') : 'string';
-			break;
-		}
-		case 'ref':
-			base = Array.isArray(kind.to)
-				? `{ model: ${kind.to.map((m) => JSON.stringify(m)).join(' | ')}; id: string }`
-				: 'string';
-			break;
-		case 'file':
-			base = '{ id: string; name: string; mime: string; size?: number }';
-			break;
-		case 'vector':
-			base = 'Array<number>';
-			break;
-		case 'object': {
-			const entries = Object.entries(kind.fields)
-				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([k, f]) => {
-					const opt = f.optional === true || 'default' in f ? '?' : '';
-					const t = inputKindToTs(f, customFields, depth + 1);
-					return `${safeKeyOf(k)}${opt}: ${f.optional === true ? `${t} | null` : t}`;
-				});
-			if (kind.rest !== undefined) {
-				entries.push(`[k: string]: ${inputKindToTs(kind.rest, customFields, depth + 1)}`);
-			}
-			base = entries.length === 0 ? 'Record<string, any>' : `{ ${entries.join('; ')} }`;
-			break;
-		}
-		case 'record':
-			base = `Record<string, ${inputKindToTs(kind.of, customFields, depth + 1)}>`;
-			break;
-		case 'union': {
-			if ('of' in kind) {
-				const parts = kind.of.map((arm) => inputKindToTs(arm, customFields, depth + 1));
-				base = parts.length > 0 ? parts.join(' | ') : 'any';
-			} else {
-				const arms = Object.entries(kind.arms)
-					.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-					.map(([tag, fields]) => {
-						const props = [
-							`${safeKeyOf(kind.by)}: ${JSON.stringify(tag)}`,
-							...Object.entries(fields)
-								.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-								.map(([k, f]) => {
-									const opt = f.optional === true || 'default' in f ? '?' : '';
-									const t = inputKindToTs(f, customFields, depth + 1);
-									return `${safeKeyOf(k)}${opt}: ${f.optional === true ? `${t} | null` : t}`;
-								})
-						];
-						return `{ ${props.join('; ')} }`;
-					});
-				base = arms.length > 0 ? arms.join(' | ') : 'any';
-			}
-			break;
-		}
-		case 'json':
-			base = kind.shape !== undefined ? inputKindToTs(kind.shape, customFields, depth + 1) : 'any';
-			break;
-		case 'custom': {
-			const def = customFields?.[kind.of];
-			base = def !== undefined ? inputKindToTs(def.shape, customFields, depth + 1) : 'any';
-			break;
-		}
-		default:
-			base = 'any';
-	}
-	return 'many' in kind && kind.many === true ? `Array<${base}>` : base;
-}
-
-/**
- * The read types every Code Mode API shares: a layer's request and sort keys, the ledger roots' filters, and the
- * started run and stored file other tools answer.
- */
-const READ_TYPES = [
-	'type CodeModeSortDir = "asc" | "desc";',
-	'type CodeModeSortKey<F extends string> = F | { [K in F]?: CodeModeSortDir | { near: { lat: number; lng: number } } | { [field: string]: CodeModeSortDir | { [field: string]: CodeModeSortDir } } } | { [path: `${string}.${string}`]: CodeModeSortDir };',
-	'type CodeModeReadBase<F extends string = string, S extends string = F, W = Record<string, any>, M = F | `${string}.${string}`> = { where?: W; order_by?: CodeModeSortKey<S> | Array<CodeModeSortKey<S>>; limit?: number; after?: string; search?: string | Record<string, any>; as_of?: string; output?: string; history?: boolean; approvals?: boolean } & ({ fields?: Array<F>; aggregate?: never } | { aggregate: { count?: boolean; sum?: Array<M>; avg?: Array<M>; min?: Array<M>; max?: Array<M>; by?: any }; fields?: never });',
-	'type CodeModeLedgerLogs = { level?: string; text?: string; run?: string; automation?: string; conversation?: string; since?: string; until?: string; limit?: number; after?: string };',
-	'type CodeModeLedgerRuns = { id?: string; automation?: string; status?: string; cause?: string; since?: string; until?: string; limit?: number; after?: string; state?: never };',
-	'type CodeModeLedgerApprovals = { model?: string; ids?: Array<string>; all?: boolean };',
-	'type CodeModeLedgerAudit = { id?: string; text?: string; actor_id?: string; category?: string; action?: string; status?: string; model?: string; record?: string; run?: string; since?: string; until?: string; limit?: number; after?: string };',
-	'type CodeModeRead = CodeModeReadBase & { [relation: string]: unknown };',
-	'type CodeModeReadRoots = { [model: string]: CodeModeRead } & { "$runs"?: CodeModeLedgerRuns; "$approvals"?: CodeModeLedgerApprovals; "$logs"?: CodeModeLedgerLogs; "$audit"?: CodeModeLedgerAudit };',
-	'type CodeModeStarted = { job?: string; run: string; outcome: { kind: "committed" | "pending_approval" | "refused"; [k: string]: any }; note?: string };',
-	'type CodeModeFile = { id: string; name: string; mime: string; size: number };'
-].join('\n');
-
-/**
- * The read types only the checker declares: ledger rows, the `where` arms it types by kind (`CodeModeWhere`: a period's operators, a
- * link's `is`) and a root's answer by its request. The API states them in `read`'s description instead.
- */
-const CHECKER_TYPES = [
-	'interface CodeModeLedgerRows {',
-	'  "$logs": { at: string; level: string; event: string; attributes?: Record<string, any>; run?: string | null; conversation?: string | null; [k: string]: any };',
-	'  "$runs": { id: string; automation: string; status: string; cause: string; due: string; alive_at: string | null; finished: string | null; attempt_count: number; error: { code: string; message?: string } | null; progress: any; input?: any; result?: any; attempts?: any[]; logs?: any };',
-	'  "$approvals": { id: string; model: string; status: string; at: string; [k: string]: any };',
-	'  "$audit": { id: string; at: string; category: string; action: string; status: string; model?: string | null; record?: string | null; summary?: string; [k: string]: any };',
-	'}',
-	'type CodeModeOperand = { var: string } | { field: string };',
-	'type CodeModeSpan<P extends "date" | "instant"> = P extends "date" ? { from: string | CodeModeOperand; to: string | CodeModeOperand | null } : { start: string | CodeModeOperand; end: string | CodeModeOperand | null };',
-	'type CodeModePeriodWhere<P extends "date" | "instant"> = null | { contains?: string | CodeModeOperand; overlaps?: CodeModeSpan<P>; contained_by?: CodeModeSpan<P>; starts_within?: CodeModeSpan<P>; ends_within?: CodeModeSpan<P>; is_null?: boolean };',
-	'type CodeModeLinkWhere<W> = string | null | Array<string> | { is: W } | { is?: never; [op: string]: any };',
-	'type CodeModeMeasures = { count?: number; sum?: Record<string, string | null>; avg?: Record<string, string | null>; min?: Record<string, string | number | null>; max?: Record<string, string | number | null> };',
-	'type CodeModeAnswer<A, Row> = [A] extends [{ by: unknown }] ? { rows: Array<CodeModeMeasures & { key: Record<string, string | number | boolean | null>; count: number }>; next?: string | null } : [A] extends [object] ? CodeModeMeasures : { rows: Array<Row>; next?: string | null; total?: number };'
-].join('\n');
-
-/** A workspace's Code Mode types: the checker's declarations, and each name's slice of them. */
-export type WorkspaceTypes = {
-	/** The workspace's declarations: rows, fields, read requests, acts, and automation and file sync inputs. */
-	readonly decls: string;
-	/** The slice of `decls` a model, an automation or a file sync (`<model>.<sync>`) declares, by that name. */
-	readonly slices: ReadonlyMap<string, string>;
-	/** Each automation's `run` input on one line, `<name>({ field: type, … })`, as the catalogue lists it. */
-	readonly signatures: ReadonlyMap<string, string>;
-	readonly automations: boolean;
-	readonly syncs: boolean;
-};
-
-/**
- * What one actor reaches of the workspace: the outputs it reads per model, its write callables (`<model>.<verb>`), the
- * automations it may start and the file syncs (`<model>.<sync>`) it may run. A declaration shows no more than this.
- */
+/** The actor's access to the workspace, used to build the minimal literal `CodeModeScope` type. */
 export type WorkspaceScope = {
 	readonly outputs: (model: string) => readonly string[];
-	/** What its grants of a verb may send: the model's columns, and the relations whose children they write. */
 	readonly writable: (model: string, verb: 'create' | 'update') => ReadonlySet<string>;
+	readonly writableAt?: (model: string, verb: 'create' | 'update', path: string) => ReadonlySet<string>;
 	readonly acts: ReadonlySet<string>;
 	readonly automations: ReadonlySet<string>;
 	readonly syncs: ReadonlySet<string>;
+	readonly syncModes?: ReadonlyMap<string, readonly ('import' | 'template' | 'export')[]>;
+	readonly admin?: boolean;
+	readonly settings?: 'none' | 'own' | 'workspace';
 };
 
+type DeclaredTool = Pick<AgentTool, 'name' | 'description' | 'input' | 'output'>;
+
+const NATIVE_SCRIPT_TOOLS = new Set([
+	'read',
+	'act',
+	'run',
+	'sync',
+	'decide',
+	'settings',
+	'read_file',
+	'read_output',
+	'document',
+	'download',
+	'history',
+	'read_messages',
+	'geocode'
+]);
+
+const unionLiterals = (items: readonly string[]): string =>
+	items.length === 0 ? 'never' : [...new Set(items)].sort().map((s) => JSON.stringify(s)).join(' | ');
+
+const byName = <T extends { readonly name: string }>(items: readonly T[]): T[] =>
+	[...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
 /**
- * The workspace's Code Mode types as one actor reaches them (`scope`): one generator for the checker, the catalogue's
- * automation lines and `declarationOf`.
+ * Emits the minimal actor-scoped `CodeModeScope` literal type + `CodeModeTools` + `tools` declaration,
+ * referencing `@norbital-ai/fuselage`'s real editor types directly. Zero shadow field/where/act types,
+ * zero `any`, zero `unknown`.
+ *
+ * - `target: 'global'` (default, for `.norbital/code-mode-scope.d.ts` in `check_script`): wraps in
+ *   `declare global { ... }` so top-level `import type` keeps it a valid module while exposing `tools`,
+ *   `http`, `CodeModeInput` and isolate globals to `.norbital/code-mode-script.ts`.
+ * - `target: 'module'` (for `.norbital/lang-probe.ts` in `describe_types` / `workspace_lang`): keeps
+ *   declarations module-local without redeclaring DOM/Node globals.
  */
-export function workspaceTypes(manifest: EngineManifest, scope: WorkspaceScope): WorkspaceTypes {
-	const full = layered(manifest);
-	const layerTargets = layers(manifest);
-	// Single source of truth: `tables_of` + `exposed` match `catalog()` / `describe_workspace` / runtime queries.
-	const tables = tables_of(manifest.models, manifest.relationships);
-	const modelNames = Object.keys(full.models).sort();
-	const rowEntries: string[] = [];
-	const fieldUnionEntries: string[] = [];
-	const readRequestEntries: string[] = [];
-	const actEntries: string[] = [];
-	const slices = new Map<string, string>();
-	const slice = (name: string, text: string) => {
-		const had = slices.get(name);
-		slices.set(name, had === undefined ? text : `${had}\n${text}`);
-	};
-	const block = (head: string, lines: readonly string[]) => [head, ...lines, '}'].join('\n');
-
-	const formatUnion = (items: Iterable<string>): string => {
-		const list = [...new Set(items)].sort();
-		return list.length > 0 ? list.map((f) => JSON.stringify(f)).join(' | ') : 'string';
-	};
-
-	// a where's typed arms, per model the actor reads: its period fields' operators, and each link to another such model's
-	// `is`; the rest of a where is the store's to check
-	const readableOf = (model: string) =>
-		new Set(scope.outputs(model).flatMap((output) => exposed(manifest, model, model, model, output)));
-	const periodsOf = (model: string) => {
-		const readable = readableOf(model);
-		return Object.entries(tables[model]?.fields ?? {}).flatMap(([field, spec]) =>
-			spec.kind === 'period' && spec.many !== true && readable.has(field) ? [[field, spec.of] as const] : []
-		);
-	};
-	const linksOf = (model: string) =>
-		Object.entries(tables[model]?.fields ?? {}).flatMap(([field, spec]) =>
-			spec.kind === 'ref' && typeof spec.to === 'string' && spec.many !== true ? [[field, spec.to] as const] : []
-		);
-	const typedWhere = new Set(modelNames.filter((name) => periodsOf(name).length > 0));
-	for (let grew = true; grew; ) {
-		grew = false;
-		for (const name of modelNames)
-			if (
-				!typedWhere.has(name) &&
-				scope.outputs(name).length > 0 &&
-				linksOf(name).some(([, to]) => typedWhere.has(to))
-			) {
-				typedWhere.add(name);
-				grew = true;
-			}
+export function buildCodeModeScopeDts(
+	manifest: EngineManifest | undefined,
+	scope: WorkspaceScope | undefined,
+	tools: readonly DeclaredTool[],
+	options: {
+		readonly http: boolean;
+		readonly files?: boolean;
+		readonly ledgers?: readonly string[];
+		readonly includeGlobals?: boolean;
+		readonly target?: 'global' | 'module';
 	}
-	const whereOf = (model: string) =>
-		typedWhere.has(model) ? `CodeModeWhere[${JSON.stringify(model)}]` : undefined;
-	const whereEntry = (model: string, self: string) =>
-		`  readonly ${safeKeyOf(model)}: { ${[
-			...periodsOf(model).map(([field, of]) => `${safeKeyOf(field)}?: CodeModePeriodWhere<${JSON.stringify(of)}>`),
-			...linksOf(model).flatMap(([field, to]) => {
-				const target = whereOf(to);
-				return target === undefined ? [] : [`${safeKeyOf(field)}?: CodeModeLinkWhere<${target}>`];
-			}),
-			`and?: Array<${self}>`,
-			`or?: Array<${self}>`,
-			`not?: ${self}`,
-			'[field: string]: any'
-		].join('; ')} };`;
-	const whereEntries: string[] = [];
+): string {
+	const sorted = byName(tools);
+	const toolNames = sorted.map((t) => t.name);
+	const nativeNames = toolNames.filter((n) => NATIVE_SCRIPT_TOOLS.has(n));
+	const extraTools = sorted.filter((t) => !NATIVE_SCRIPT_TOOLS.has(t.name));
+	const ledgers = boundLedgers(options.ledgers).map((l) => l.name);
+	const isGlobal = (options.target ?? 'global') === 'global';
+	const kw = isGlobal ? '' : 'declare ';
 
-	type LayerNode = {
-		/** The model this layer reads. */
-		readonly model: string;
-		readonly fields: Set<string>;
-		/** The fields a read orders this layer by (`order_by`), as the store sorts. */
-		readonly sortable: Set<string>;
-		readonly children: Map<string, LayerNode>;
-	};
-	const makeNode = (model: string): LayerNode => ({
-		model,
-		fields: new Set<string>(),
-		sortable: new Set<string>(),
-		children: new Map()
+	const extraDecls = extraTools.map((t) => {
+		const paramType = jsonSchemaToTs(t.input);
+		const opt = OPTIONAL_ONLY_INPUT(t.input) ? '?' : '';
+		const retType = t.output === undefined ? '__Json' : jsonSchemaToTs(t.output);
+		return `  readonly ${safeKeyOf(t.name)}: (input${opt}: ${paramType}) => Promise<${retType}>;`;
 	});
-	// a field of unknown kind (a computed one) is left to the store's own answer
-	const sortable = (model: string, field: string): boolean => {
-		if (SYSTEM_COLUMN_SET.has(field)) return SORTABLE_SYSTEM.has(field);
-		const spec = tables[model]?.fields[field];
-		return spec === undefined || (spec.many !== true && !UNSORTABLE.has(spec.kind));
+
+	const globalsBlock = isGlobal && options.includeGlobals !== false ? SCRIPT_GLOBAL_MEMBERS : '';
+	const httpBlock = options.http
+		? `${kw}function http(request: __CodeModeHttpRequest): Promise<__CodeModeHttpResponse>;`
+		: '';
+	const inputBlock = `type CodeModeInput = __CodeModeScriptInput<${options.files === true ? 'true' : 'false'}>;`;
+
+	const wrap = (importLine: string, members: readonly string[]): string => {
+		const body = members.filter(Boolean).join('\n');
+		return isGlobal
+			? `${importLine}\nexport {};\ndeclare global {\n${body}\n}`
+			: `${importLine}\n${body}`;
 	};
 
-	const renderLayerNode = (node: LayerNode, fallbackFields: string, depth: number): string => {
-		const fieldUnion = node.fields.size > 0 ? formatUnion(node.fields) : fallbackFields,
-			sortUnion =
-				node.fields.size === 0
-					? fallbackFields
-					: node.sortable.size > 0
-						? formatUnion(node.sortable)
-						: 'never';
-		const where = whereOf(node.model);
-		const base = `CodeModeReadBase<${fieldUnion}, ${sortUnion}${where === undefined ? '' : `, ${where}`}>`;
-		if (node.children.size === 0 || depth > 5) return base;
-		const childProps = [...node.children.entries()]
-			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-			.map(([rel, child]) => `${safeKeyOf(rel)}?: ${renderLayerNode(child, 'string', depth + 1)}`);
-		return `(${base} & { ${childProps.join('; ')} })`;
-	};
-
-	for (const name of modelNames) {
-		const table = tables[name];
-		const outputs = scope.outputs(name);
-		const writes = (verb: string) => scope.acts.has(`${name}.${verb}`);
-		if (table === undefined || (outputs.length === 0 && !['create', 'update', 'delete', 'import'].some(writes)))
-			continue;
-		// the fields this actor reads: what its outputs expose at the root
-		const readable = new Set(outputs.flatMap((output) => exposed(manifest, name, name, name, output)));
-		const fieldNames = Object.keys(table.fields).sort();
-		const computedNames = Object.keys(table.computed ?? {})
-			.filter((f) => readable.has(f))
-			.sort();
-		const safeModel = safeKeyOf(name);
-
-		const rowProps = [
-			'id: string',
-			'revision?: number',
-			'created_at?: string',
-			'updated_at?: string',
-			...fieldNames
-				.filter((f) => readable.has(f))
-				.map((f) => `${safeKeyOf(f)}?: ${fieldKindToTs(table.fields[f], true)}`),
-			...computedNames.map((f) => `${safeKeyOf(f)}?: any`),
-			'[relation: string]: any'
-		];
-		const row = `  readonly ${safeModel}: { ${rowProps.join('; ')} };`;
-		const fields = `  readonly ${safeModel}: ${formatUnion([...SYSTEM_BASE_FIELDS, ...readable])};`;
-
-		const exp = full.exposures[name],
-			where = whereOf(name),
-			whereLine = where === undefined ? undefined : whereEntry(name, where);
-		if (whereLine !== undefined) whereEntries.push(whereLine);
-		let request: string | undefined;
-		if (exp !== undefined && outputs.length > 0) {
-			const rootNode = makeNode(name);
-			const targets = layerTargets[name] ?? {};
-			for (const [outputName, outputLayers] of Object.entries(exp.outputs)) {
-				if (!outputs.includes(outputName)) continue;
-				for (const layerPath of Object.keys(outputLayers)) {
-					const parts = layerPath.split('.');
-					if (parts[0] !== name) continue;
-					let cur = rootNode;
-					for (const [at, seg] of parts.slice(1).entries()) {
-						let next = cur.children.get(seg);
-						if (next === undefined) {
-							next = makeNode(targets[parts.slice(0, at + 2).join('.')] ?? name);
-							cur.children.set(seg, next);
-						}
-						cur = next;
-					}
-					const targetModel = targets[layerPath] ?? name;
-					for (const f of [
-						...SYSTEM_BASE_FIELDS,
-						...exposed(manifest, name, layerPath, targetModel, outputName)
-					]) {
-						cur.fields.add(f);
-						if (sortable(targetModel, f)) cur.sortable.add(f);
-					}
-				}
-			}
-			request = `  readonly ${safeModel}?: ${renderLayerNode(rootNode, `CodeModeModelFields[${JSON.stringify(name)}]`, 0)};`;
-		} else if (outputs.length > 0)
-			request = `  readonly ${safeModel}?: CodeModeReadBase<CodeModeModelFields[${JSON.stringify(name)}]${where === undefined ? '' : `, CodeModeModelFields[${JSON.stringify(name)}], ${where}`}>;`;
-
-		const writeRow = (verb: 'create' | 'update', own: readonly string[] = []) =>
-			`{ ${[
-				...own,
-				...[...scope.writable(name, verb)]
-					.sort()
-					.map((f) => `${safeKeyOf(f)}?: ${fieldKindToTs(table.fields[f])}`)
-			].join('; ')} }`;
-		const target = '{ target: { id: string; revision?: number; [k: string]: any }';
-		const acts = [
-			// a created row may name the uuid it minted
-			...(writes('create')
-				? [`  readonly ${JSON.stringify(`${name}.create`)}?: Array<${writeRow('create', ['id?: string'])}>;`]
-				: []),
-			...(writes('import')
-				? [
-						`  readonly ${JSON.stringify(`${name}.import`)}?: { rows: Array<${writeRow('create')}>; on_conflict: "update" | "keep" | "refuse"; on_missing?: "create" | "skip"; prune?: Record<string, any>; dry_run?: true };`
-					]
-				: []),
-			...(writes('update')
-				? [`  readonly ${JSON.stringify(`${name}.update`)}?: Array<${target}; set: ${writeRow('update')} }>;`]
-				: []),
-			...(writes('delete') ? [`  readonly ${JSON.stringify(`${name}.delete`)}?: Array<${target} }>;`] : [])
-		];
-		rowEntries.push(row);
-		fieldUnionEntries.push(fields);
-		if (request !== undefined) readRequestEntries.push(request);
-		actEntries.push(...acts);
-		slice(
-			name,
-			[
-				block('interface CodeModeModelRows {', [row]),
-				block('interface CodeModeModelFields {', [fields]),
-				...(whereLine === undefined ? [] : [block('interface CodeModeWhere {', [whereLine])]),
-				...(request === undefined ? [] : [block('interface CodeModeReadRequest {', [request])]),
-				...(acts.length === 0 ? [] : [block('interface CodeModeActs {', acts)])
-			].join('\n')
-		);
-	}
-
-	const runArms: string[] = [];
-	const signatures = new Map<string, string>();
-	for (const name of Object.keys(manifest.automations ?? {}).sort()) {
-		const spec = manifest.automations[name];
-		if (spec === undefined || spec.agent === 'never' || !scope.automations.has(name)) continue;
-		const fieldEntries = Object.entries(automation_fields(spec.input)).sort(([a], [b]) =>
-			a < b ? -1 : a > b ? 1 : 0
-		);
-		const props = fieldEntries.map(([k, f]) => {
-			const optional = f.optional === true || 'default' in f;
-			const tsType = inputKindToTs(f, manifest.custom_fields);
-			return `${safeKeyOf(k)}${optional ? '?' : ''}: ${f.optional === true ? `${tsType} | null` : tsType}`;
+	// When no manifest/scope is supplied (e.g. `ai.infer` custom read-only tools), type every offered tool directly from its JSON schema.
+	if (manifest === undefined || scope === undefined) {
+		const allDecls = sorted.map((t) => {
+			const paramType = jsonSchemaToTs(t.input);
+			const opt = OPTIONAL_ONLY_INPUT(t.input) ? '?' : '';
+			const retType = t.output === undefined ? '__Json' : jsonSchemaToTs(t.output);
+			return `  readonly ${safeKeyOf(t.name)}: (input${opt}: ${paramType}) => Promise<${retType}>;`;
 		});
-		const required = fieldEntries.some(([, f]) => f.optional !== true && !('default' in f));
-		const input = props.length === 0 ? 'Record<string, never>' : `{ ${props.join('; ')} }`;
-		const arm = `  | ({ automation: ${JSON.stringify(name)}; key?: string } & ({ input${required ? '' : '?'}: ${input}; input_file?: never } | { input_file: string; input?: never }))`;
-		runArms.push(arm);
-		signatures.set(name, `${name}(${props.length === 0 ? '{}' : input})`);
-		slice(name, ['type CodeModeRunInput =', arm, ';'].join('\n'));
+		return wrap(
+			"import type { CodeModeHttpRequest as __CodeModeHttpRequest, CodeModeHttpResponse as __CodeModeHttpResponse, CodeModeScriptInput as __CodeModeScriptInput, Json as __Json } from '@norbital-ai/fuselage';",
+			[
+				'interface CodeModeTools {',
+				...allDecls,
+				'}',
+				`${kw}const tools: CodeModeTools;`,
+				`${kw}function tool<K extends keyof CodeModeTools>(name: K, input?: __Json): Promise<__Json>;`,
+				httpBlock,
+				inputBlock,
+				globalsBlock
+			]
+		);
 	}
 
-	const syncArms: string[] = [];
-	for (const modelName of Object.keys(manifest.exposures ?? {}).sort()) {
-		const syncs = manifest.exposures[modelName]?.syncs ?? {};
-		for (const syncName of Object.keys(syncs).sort()) {
-			if (syncs[syncName]?.with !== 'file' || !scope.syncs.has(`${modelName}.${syncName}`)) continue;
-			const arm = `  | { model: ${JSON.stringify(modelName)}; sync: ${JSON.stringify(syncName)}; input: { mode: "import"; file: string; context?: Record<string, any> } | { mode: "template" | "export"; to?: string; where?: Record<string, any>; context?: Record<string, any> }; key?: string }`;
-			syncArms.push(arm);
-			slice(`${modelName}.${syncName}`, ['type CodeModeSyncInput =', arm, ';'].join('\n'));
+	const all = layered(manifest);
+	const modelNames = Object.keys(all.models).sort();
+
+	// 1. Readable models -> allowed output literal union
+	const readEntries: string[] = [];
+	for (const model of modelNames) {
+		const outs = scope.outputs(model);
+		if (outs.length === 0) continue;
+		readEntries.push(`    readonly ${safeKeyOf(model)}: ${unionLiterals(outs)};`);
+	}
+
+	// 2. Writable callables -> 'all' | true | { [path]: column union }
+	const actEntries: string[] = [];
+	for (const callable of [...scope.acts].sort()) {
+		const dot = callable.lastIndexOf('.');
+		if (dot <= 0) continue;
+		const model = callable.slice(0, dot);
+		const verb = callable.slice(dot + 1);
+		if (all.models[model] === undefined) continue;
+		if (verb === 'delete') {
+			actEntries.push(`    readonly ${JSON.stringify(callable)}: true;`);
+			continue;
+		}
+		if (verb !== 'create' && verb !== 'update' && verb !== 'import') continue;
+		const effectiveVerb = verb === 'import' ? 'create' : verb;
+		const declaredCols = all.exposures[model]?.[effectiveVerb]?.columns ?? {};
+		if (scope.admin === true) {
+			actEntries.push(`    readonly ${JSON.stringify(callable)}: 'all';`);
+			continue;
+		}
+		const pathEntries: string[] = [];
+		let matchesAll = true;
+		for (const [path, cols] of Object.entries(declaredCols)) {
+			const allowedSet =
+				scope.writableAt !== undefined
+					? scope.writableAt(model, effectiveVerb, path)
+					: path === model
+						? scope.writable(model, effectiveVerb)
+						: new Set(cols);
+			const allowed = cols.filter((c) => allowedSet.has(c));
+			if (allowed.length !== cols.length) matchesAll = false;
+			if (allowed.length > 0) {
+				pathEntries.push(`readonly ${JSON.stringify(path)}: ${unionLiterals(allowed)}`);
+			}
+		}
+		if (matchesAll && pathEntries.length === Object.keys(declaredCols).length) {
+			actEntries.push(`    readonly ${JSON.stringify(callable)}: 'all';`);
+		} else {
+			actEntries.push(`    readonly ${JSON.stringify(callable)}: { ${pathEntries.join('; ')} };`);
 		}
 	}
 
-	const decls = [
-		block('interface CodeModeModelRows {', rowEntries),
-		'type CodeModeAllRows = CodeModeModelRows & CodeModeLedgerRows;',
-		block('interface CodeModeModelFields {', fieldUnionEntries),
-		block('interface CodeModeWhere {', whereEntries),
-		block('interface CodeModeReadRequest {', [
-			...readRequestEntries,
-			'  readonly "$logs"?: CodeModeLedgerLogs;',
-			'  readonly "$runs"?: CodeModeLedgerRuns;',
-			'  readonly "$approvals"?: CodeModeLedgerApprovals;',
-			'  readonly "$audit"?: CodeModeLedgerAudit;'
-		]),
-		block('interface CodeModeActs {', actEntries),
-		...(runArms.length > 0 ? ['type CodeModeRunInput =', ...runArms, ';'] : []),
-		...(syncArms.length > 0 ? ['type CodeModeSyncInput =', ...syncArms, ';'] : [])
-	].join('\n');
+	// 3. Permitted automations (excluding agent: 'never')
+	const allowedAutomations = [...scope.automations]
+		.filter((name) => manifest.automations[name] !== undefined && manifest.automations[name]?.agent !== 'never')
+		.sort();
 
-	return { decls, slices, signatures, automations: runArms.length > 0, syncs: syncArms.length > 0 };
+	// 4. Permitted file syncs -> model -> sync -> allowed mode union
+	const syncsByModel = new Map<string, [string, readonly ('import' | 'template' | 'export')[]][]>();
+	for (const full of [...scope.syncs].sort()) {
+		const dot = full.indexOf('.');
+		if (dot <= 0) continue;
+		const model = full.slice(0, dot),
+			sync = full.slice(dot + 1);
+		if (all.exposures[model]?.syncs?.[sync]?.with !== 'file') continue;
+		const modes = scope.syncModes?.get(full) ?? (['import', 'template', 'export'] as const);
+		if (modes.length === 0) continue;
+		const list = syncsByModel.get(model) ?? [];
+		list.push([sync, modes]);
+		syncsByModel.set(model, list);
+	}
+	const syncEntries = [...syncsByModel.entries()]
+		.sort(([a], [b]) => (a < b ? -1 : 1))
+		.map(
+			([model, list]) =>
+				`    readonly ${safeKeyOf(model)}: { ${list
+					.map(([sync, modes]) => `readonly ${safeKeyOf(sync)}: ${unionLiterals(modes)}`)
+					.join('; ')} };`
+		);
+
+	const settingsLevel = scope.settings ?? (nativeNames.includes('settings') ? 'workspace' : 'none');
+
+	return wrap(
+		"import type { CodeModeHttpRequest as __CodeModeHttpRequest, CodeModeHttpResponse as __CodeModeHttpResponse, CodeModeScriptInput as __CodeModeScriptInput, CodeModeTools as __CodeModeTools, Json as __Json } from '@norbital-ai/fuselage';",
+		[
+			'type __CodeModeScope = {',
+			`  readonly reads: ${readEntries.length === 0 ? '{}' : `{\n${readEntries.join('\n')}\n  }`};`,
+			`  readonly acts: ${actEntries.length === 0 ? '{}' : `{\n${actEntries.join('\n')}\n  }`};`,
+			`  readonly automations: ${unionLiterals(allowedAutomations)};`,
+			`  readonly syncs: ${syncEntries.length === 0 ? '{}' : `{\n${syncEntries.join('\n')}\n  }`};`,
+			`  readonly ledgers: ${unionLiterals(ledgers)};`,
+			`  readonly settings: ${JSON.stringify(settingsLevel)};`,
+			`  readonly tools: ${unionLiterals(nativeNames)};`,
+			'};',
+			`type __CodeModeExtraTools = ${extraDecls.length === 0 ? '{}' : `{\n${extraDecls.join('\n')}\n}`};`,
+			'type CodeModeTools = __CodeModeTools<__CodeModeScope, __CodeModeExtraTools>;',
+			`${kw}const tools: CodeModeTools;`,
+			`${kw}function tool<K extends keyof CodeModeTools>(name: K, input?: __Json): Promise<__Json>;`,
+			httpBlock,
+			inputBlock,
+			globalsBlock
+		]
+	);
 }
 
-type Declared = Pick<AgentTool, 'name' | 'description' | 'input' | 'output'>;
-
-const byName = (tools: readonly Declared[]) =>
-	[...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-
-/** A method's declaration line: its input (`input` when the workspace types it, else its schema's) and its answer. */
-const signature = (t: Declared, input?: string): string =>
-	t.name === 'read' && input === undefined
-		? `  readonly read: ${GENERIC_READ};`
-		: `  readonly ${safeKeyOf(t.name)}: (${input ?? GENERIC_PARAMS[t.name] ?? `input${OPTIONAL_ONLY_INPUT(t.input) ? '?' : ''}: ${jsonSchemaToTs(t.input)}`}) => ${KNOWN_RETURNS[t.name] ?? (t.output === undefined ? 'Promise<any>' : `Promise<${jsonSchemaToTs(t.output)}>`)};`;
-
-/** A method under its description as a doc comment. */
-const documented = (t: Declared, declaration = signature(t)): string[] => {
-	const lines = t.description.replaceAll('*/', '*\\/').split('\n');
+/**
+ * Builds the TS preamble for pre-code type queries (`describe_workspace({ names })` and `workspace_lang`):
+ * exposes `@norbital-ai/fuselage`'s real editor types AND the module-local actor-scoped `tools: CodeModeTools`.
+ */
+export function buildTypeQueryPreamble(moduleScopeDts: string): string {
 	return [
-		...(lines.length === 1
-			? [`  /** ${lines[0]} */`]
-			: ['  /**', ...lines.map((line) => `   * ${line}`), '   */']),
-		declaration
-	];
+		"import type { ActInput, ActOutput, CodeModeActInput, CodeModeActs, CodeModeReadAnswer, CodeModeReadRequest, CodeModeRunInput, CodeModeSyncInput, CreateInput, ImportInput, InputOf, Names, OrderBy, QueryLayerWhere, QueryWhere, ReadAnswer, ReadRequest, Row, StartInput, StartOutput, StoredRow, UpdateInput, ValueOf, Where, WireStartInput } from '@norbital-ai/fuselage';",
+		moduleScopeDts
+	].join('\n');
+}
+
+const kindSignature = (kind: Kind): string => {
+	const base = (() => {
+		switch (kind.kind) {
+			case 'text':
+			case 'date':
+			case 'instant':
+			case 'time':
+			case 'currency':
+			case 'ref':
+				return 'string';
+			case 'int':
+			case 'number':
+			case 'count':
+				return 'number';
+			case 'bool':
+				return 'boolean';
+			case 'decimal':
+			case 'money':
+			case 'sum':
+				return 'string | number';
+			case 'enum':
+				return kind.values.map((v) => JSON.stringify(v)).join(' | ') || 'never';
+			case 'state':
+				return Object.keys(kind.states).map((v) => JSON.stringify(v)).join(' | ') || 'never';
+			case 'seq':
+				return kind.pattern === undefined ? 'number' : 'string';
+			case 'file':
+				return 'FileRef';
+			case 'period':
+				return '{ from: string | null; to: string | null }';
+			case 'point':
+				return '{ lat: number; lng: number }';
+			case 'vector':
+				return 'number[]';
+			case 'object':
+				return `{ ${Object.entries(kind.fields)
+					.map(([f, v]) => `${safeKeyOf(f)}${v.optional === true || v.default !== undefined ? '?' : ''}: ${kindSignature(v)}`)
+					.join('; ')} }`;
+			case 'record':
+				return `Record<string, ${kindSignature(kind.of)}>`;
+			case 'union':
+				return 'arms' in kind
+					? Object.entries(kind.arms)
+							.map(
+								([arm, fields]) =>
+									`{ ${safeKeyOf(kind.by)}: ${JSON.stringify(arm)}${Object.entries(fields)
+										.map(([f, v]) => `; ${safeKeyOf(f)}${v.optional === true || v.default !== undefined ? '?' : ''}: ${kindSignature(v)}`)
+										.join('')} }`
+							)
+							.join(' | ')
+					: 'Json';
+			case 'json':
+			case 'custom':
+				return 'Json';
+		}
+	})();
+	return kind.many === true ? `${base.includes('|') ? `(${base})` : base}[]` : base;
 };
 
-const HTTP_DECL = [
-	'/** Enable GET and HEAD with run_js http: true. See the http parameter for allowed modes. */',
-	'declare function http(request: { method?: string; url: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; text: string }>;'
-].join('\n');
-
-/**
- * The Code Mode API of an audience and host, as the system prompt carries it: the shared read types, then each script
- * tool's declaration under its description. The workspace's own types are the catalogue's lines and `declarationOf`'s.
- */
-export function codeModeApi(tools: readonly Declared[], options: { readonly http: boolean }): string {
-	return [
-		READ_TYPES,
-		'declare const tools: {',
-		// `read`'s answer by its request is in its description: the checker alone types it (`CodeModeAnswer`)
-		...byName(tools).flatMap((t) =>
-			t.name === 'read'
-				? documented(t, '  readonly read: (input: { request: CodeModeReadRoots }) => Promise<Record<string, any>>;')
-				: documented(t)
-		),
-		'};',
-		...(options.http ? [HTTP_DECL] : [])
-	].join('\n');
+/** Compact one-line automation signatures for the catalogue index (pure manifest metadata, zero `any`). */
+export function automationSignatures(
+	manifest: EngineManifest,
+	scope: Pick<WorkspaceScope, 'automations'>
+): ReadonlyMap<string, string> {
+	const out = new Map<string, string>();
+	for (const [name, spec] of Object.entries(manifest.automations)) {
+		if (!scope.automations.has(name) || spec.agent === 'never') continue;
+		const fields = automation_fields(spec.input);
+		const parts = Object.entries(fields).map(([field, kind]) => {
+			const opt = kind.optional === true || kind.default !== undefined ? '?' : '';
+			const sig = kindSignature(kind);
+			const nullable = kind.optional === true && !sig.includes('null') ? `${sig} | null` : sig;
+			return `${safeKeyOf(field)}${opt}: ${nullable}`;
+		});
+		out.set(name, parts.length === 0 ? `${name}()` : `${name}({ ${parts.join(', ')} })`);
+	}
+	return out;
 }
 
-/** One script tool's declaration as `declarationOf` answers it (an MCP tool's, whose schema the catalogue leaves out). */
-export const toolDeclaration = (t: Declared): string =>
-	['interface CodeModeTools {', ...documented(t), '}'].join('\n');
+/**
+ * Resolves a workspace/tool name into the exact TypeScript expressions to evaluate in TS 7 for `describe_workspace`
+ * or `run_js` error recovery (using `@norbital-ai/fuselage`'s real types + actor-scoped `CodeModeTools`).
+ */
+export function typeExpressionsForName(
+	manifest: EngineManifest,
+	scope: WorkspaceScope,
+	tools: readonly DeclaredTool[],
+	name: string
+): readonly { readonly label: string; readonly expr: string }[] {
+	const all = layered(manifest);
+
+	// 1. Direct `tools` or `tools.<name>` query
+	if (name === 'tools' || name === 'CodeModeTools') {
+		return [{ label: 'tools', expr: 'typeof tools' }];
+	}
+	if (name.startsWith('tools.')) {
+		const member = name.slice('tools.'.length);
+		if (tools.some((t) => t.name === member)) {
+			return [{ label: `tools.${member}`, expr: `CodeModeTools[${JSON.stringify(member)}]` }];
+		}
+		return [];
+	}
+
+	// 2. Explicit callable (`<model>.create` | `.update` | `.delete` | `.import`)
+	const dot = name.lastIndexOf('.');
+	if (dot > 0) {
+		const model = name.slice(0, dot),
+			suffix = name.slice(dot + 1);
+		if (
+			(suffix === 'create' || suffix === 'update' || suffix === 'delete' || suffix === 'import') &&
+			scope.acts.has(name) &&
+			all.models[model] !== undefined
+		) {
+			return [
+				{
+					label: `act.${name}`,
+					expr: `NonNullable<CodeModeActs<__CodeModeScope>[${JSON.stringify(name)}]>`
+				}
+			];
+		}
+		if (
+			(suffix === 'where' || suffix === 'read') &&
+			all.models[model] !== undefined
+		) {
+			const outs = scope.outputs(model);
+			if (outs.length > 0) {
+				const primary = outs[0] ?? 'default';
+				return [
+					{
+						label: `QueryWhere<${JSON.stringify(model)}${primary === 'default' ? '' : `, ${JSON.stringify(primary)}`}>`,
+						expr: `QueryWhere<${JSON.stringify(model)}, ${JSON.stringify(primary)}>`
+					}
+				];
+			}
+		}
+		// File sync (`<model>.<sync>`)
+		if (scope.syncs.has(name) && all.exposures[model]?.syncs?.[suffix]?.with === 'file') {
+			return [
+				{
+					label: `sync.${name}`,
+					expr: `Extract<CodeModeSyncInput<__CodeModeScope>, { readonly model: ${JSON.stringify(model)}; readonly sync: ${JSON.stringify(suffix)} }>`
+				}
+			];
+		}
+	}
+
+	// 3. Model name -> exact Row + permitted write inputs (create/update/import) + QueryWhere
+	if (all.models[name] !== undefined) {
+		const outs = scope.outputs(name);
+		const exprs: { readonly label: string; readonly expr: string }[] = [];
+		if (outs.length > 0) {
+			const primary = outs[0] ?? 'default';
+			exprs.push({ label: `Row<${JSON.stringify(name)}${primary === 'default' ? '' : `, ${JSON.stringify(primary)}`}>`, expr: `Row<${JSON.stringify(name)}, ${JSON.stringify(primary)}>` });
+		}
+		for (const verb of ['create', 'update', 'import', 'delete'] as const) {
+			const callable = `${name}.${verb}`;
+			if (scope.acts.has(callable)) {
+				exprs.push({
+					label: `act[${JSON.stringify(callable)}]`,
+					expr: `NonNullable<CodeModeActs<__CodeModeScope>[${JSON.stringify(callable)}]>`
+				});
+			}
+		}
+		return exprs;
+	}
+
+	// 4. Automation name
+	if (scope.automations.has(name) && manifest.automations[name] !== undefined && manifest.automations[name]?.agent !== 'never') {
+		return [
+			{
+				label: `run.${name}`,
+				expr: `Extract<CodeModeRunInput<__CodeModeScope>, { readonly automation: ${JSON.stringify(name)} }>`
+			}
+		];
+	}
+
+	// 5. Any offered script tool by bare name (e.g. `mcp__*`, `read_file`, `act`, `settings`)
+	if (tools.some((t) => t.name === name)) {
+		return [{ label: `tools.${name}`, expr: `CodeModeTools[${JSON.stringify(name)}]` }];
+	}
+
+	return [];
+}
+
+// ── System prompt API reference (zero `any`, zero `unknown`) ──
+
+const PROMPT_SIGNATURES: Readonly<Record<string, string>> = {
+	read: 'readonly read: <R>(input: { readonly request: CodeModeReadRequest<R> }) => Promise<CodeModeReadAnswer<R>>',
+	act: 'readonly act: (input: { readonly acts: CodeModeActs; readonly key?: string } | { readonly input_file: string; readonly key?: string }) => Promise<CodeModeActResult>',
+	run: 'readonly run: (input: CodeModeRunInput) => Promise<CodeModeRunResult>',
+	sync: 'readonly sync: (input: CodeModeSyncInput) => Promise<CodeModeStarted>',
+	decide: 'readonly decide: (input: { readonly request_id: string; readonly revision: number; readonly decision: "approve" | "reject" | "request_changes" | "withdraw"; readonly reason?: string }) => Promise<CodeModeDecideResult>',
+	settings: 'readonly settings: (input: CodeModeSettingsInput) => Promise<CodeModeSettingsResult>',
+	read_file: 'readonly read_file: (input: { readonly id: string; readonly path?: string; readonly offset?: number; readonly limit?: number; readonly text?: string; readonly image?: number; readonly page?: number; readonly crops?: readonly [number, number, number, number][]; readonly password?: string } | { readonly name: string }) => Promise<CodeModeReadFileAnswer>',
+	read_output: 'readonly read_output: (input: { readonly call: string }) => Promise<string>',
+	document: 'readonly document: (input: { readonly to: ConvertTarget; readonly name: string; readonly markdown: string; readonly page?: PaperSize; readonly landscape?: boolean }) => Promise<{ readonly files: readonly CodeModeFileRef[] }>',
+	download: 'readonly download: (input: { readonly url: string }) => Promise<{ readonly saved: string; readonly mime: string; readonly bytes: number; readonly file: CodeModeFileRef }>',
+	history: 'readonly history: (input: { readonly query: string; readonly scope?: "this" | "mine"; readonly limit?: number }) => Promise<CodeModeHistoryResult>',
+	read_messages: 'readonly read_messages: (input?: { readonly conversation?: string; readonly integration?: string; readonly sender?: string; readonly query?: string; readonly before?: number; readonly limit?: number }) => Promise<CodeModeMessagesResult>',
+	geocode: 'readonly geocode: (input: { readonly query: string } | { readonly reverse: { readonly lat: number; readonly lng: number } }) => Promise<readonly CodeModeGeocodeHit[]>'
+};
+
+const HTTP_API = `/** Outbound HTTP when run_js grants http: true (GET/HEAD) or http: "send" (other methods, each asks the person). */
+declare function http(request: { url: string; method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; text: string }>;`;
+
+const SCRIPT_GLOBAL_MEMBERS = `const console: { log(...a: readonly (string | number | boolean | null | object | undefined)[]): void; warn(...a: readonly (string | number | boolean | null | object | undefined)[]): void; error(...a: readonly (string | number | boolean | null | object | undefined)[]): void; info(...a: readonly (string | number | boolean | null | object | undefined)[]): void };
+const crypto: { randomUUID(): string };
+class TextEncoder { encode(input?: string): Uint8Array; }
+class TextDecoder { constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean }); decode(input?: ArrayBufferView | ArrayBuffer, options?: { stream?: boolean }): string; }
+class URL { constructor(url: string, base?: string | URL); href: string; origin: string; protocol: string; host: string; hostname: string; port: string; pathname: string; search: string; hash: string; readonly searchParams: URLSearchParams; toString(): string; }
+class URLSearchParams { constructor(init?: string | readonly (readonly [string, string])[] | Record<string, string>); get(name: string): string | null; getAll(name: string): string[]; has(name: string): boolean; set(name: string, value: string): void; append(name: string, value: string): void; delete(name: string): void; toString(): string; [Symbol.iterator](): IterableIterator<[string, string]>; }
+function atob(data: string): string;
+function btoa(data: string): string;
+function structuredClone<T>(value: T): T;`;
+
+export const SCRIPT_GLOBALS = SCRIPT_GLOBAL_MEMBERS.split('\n')
+	.map((line) => `declare ${line}`)
+	.join('\n');
+
+const comment = (text: string): string => {
+	const lines = text
+		.split('\n')
+		.map((l) => l.trim())
+		.filter((l) => l !== '');
+	if (lines.length === 0) return '';
+	if (lines.length === 1) return `  /** ${lines[0]} */\n`;
+	return `  /**\n${lines.map((l) => `   * ${l}`).join('\n')}\n   */\n`;
+};
+
+const promptSignature = (t: DeclaredTool): string => {
+	const preset = PROMPT_SIGNATURES[t.name];
+	if (preset !== undefined) return `  ${preset};`;
+	const paramType = jsonSchemaToTs(t.input).replaceAll('__Json', 'Json');
+	const opt = OPTIONAL_ONLY_INPUT(t.input) ? '?' : '';
+	const retType = t.output === undefined ? 'Json' : jsonSchemaToTs(t.output).replaceAll('__Json', 'Json');
+	return `  readonly ${safeKeyOf(t.name)}: (input${opt}: ${paramType}) => Promise<${retType}>;`;
+};
 
 /**
- * The checker's `.d.ts`: the shared read types and its own (`CHECKER_TYPES`), the workspace's, every script tool (`read`,
- * `act`, `run` and `sync` typed by the workspace), and the script's globals.
+ * The Code Mode API shown in the system prompt: each script tool's strongly-typed signature under its description.
+ * Zero `any`, zero `unknown`. Exact workspace shapes are queried pre-code via `describe_workspace` or `workspace_lang`.
  */
-export function checkerDts(
-	tools: readonly Declared[],
-	workspace: WorkspaceTypes | undefined,
-	options: { readonly http: boolean; readonly files: boolean }
+export function codeModeApi(
+	tools: readonly DeclaredTool[],
+	options: { readonly http: boolean; readonly ledgers?: readonly string[] }
 ): string {
-	const typed: Readonly<Record<string, string>> =
-		workspace === undefined
-			? {}
-			: {
-					act: 'input: { acts: CodeModeActs; key?: string; input_file?: never } | { input_file: string; key?: string; acts?: never }',
-					...(workspace.automations ? { run: 'input: CodeModeRunInput' } : {}),
-					...(workspace.syncs ? { sync: 'input: CodeModeSyncInput' } : {})
-				};
-	const methods = byName(tools).map((t) =>
-		t.name === 'read' && workspace !== undefined
-			? '  readonly read: <K extends keyof CodeModeReadRequest, A = {}>(input: { request: Pick<CodeModeReadRequest, K> & { [P in keyof A]: P extends keyof CodeModeReadRequest ? { aggregate?: A[P] } : `${P & string} is not a model; each read root names a model` } }) => Promise<{ [P in K]: CodeModeAnswer<P extends keyof A ? A[P] : unknown, CodeModeAllRows[P]> }>;'
-			: signature(t, typed[t.name])
-	);
+	const methods = byName(tools).map((t) => `${comment(t.description)}${promptSignature(t)}`);
 	return [
-		READ_TYPES,
-		CHECKER_TYPES,
-		workspace?.decls ?? '',
-		'interface CodeModeTools {',
+		'declare const tools: {',
 		...methods,
-		'}',
-		'declare const tools: CodeModeTools;',
-		'declare function tool(name: keyof CodeModeTools, input?: unknown): Promise<any>;',
-		options.http ? HTTP_DECL : '',
-		'interface CodeModeInput {',
-		options.files
-			? '  readonly files: ReadonlyArray<{ readonly id: string; readonly name: string; readonly type: string; readonly size: number; readonly bytes: Uint8Array }>;'
-			: '',
-		'  [key: string]: any;',
-		'}',
-		'declare const console: { log(...a: unknown[]): void; info(...a: unknown[]): void; warn(...a: unknown[]): void; error(...a: unknown[]): void };',
-		'declare class TextEncoder { encode(input?: string): Uint8Array; }',
-		'declare class TextDecoder { constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean }); decode(input?: Uint8Array | ArrayBuffer): string; }',
-		'declare function atob(data: string): string;',
-		'declare function btoa(data: string): string;',
-		'declare const crypto: { randomUUID(): string };',
-		'declare class URL { constructor(url: string, base?: string); href: string; origin: string; protocol: string; host: string; hostname: string; port: string; pathname: string; search: string; hash: string; searchParams: URLSearchParams; }',
-		'declare class URLSearchParams { constructor(init?: string | Record<string, string> | Array<[string, string]>); get(name: string): string | null; getAll(name: string): string[]; has(name: string): boolean; set(name: string, value: string): void; append(name: string, value: string): void; delete(name: string): void; toString(): string; entries(): IterableIterator<[string, string]>; }'
+		'};',
+		options.http ? HTTP_API : ''
 	]
 		.filter(Boolean)
 		.join('\n');
 }
+
+/** One script tool's fallback declaration when no TS 7 service is attached (e.g. `typing: off`). */
+export const toolDeclaration = (t: DeclaredTool): string => promptSignature(t).trim();
+
+// ── Result formatting & post-execution result lint ──
 
 /** Formats a Code Mode success result 1-1 with OpenCode `CodeModeTool.formatResult`. */
 export function formatCodeModeSuccess(input: {
@@ -866,7 +705,6 @@ export function formatCodeModeSuccess(input: {
 		logLines.push(`[+${input.dropped} more log lines dropped]`);
 	}
 	const logs = logLines.length > 0 ? `Logs:\n${logLines.join('\n')}` : undefined;
-	// A program that only logs returns undefined (sent as null); a "null" line before its logs says nothing.
 	const value =
 		input.value === null && (warnings !== undefined || logs !== undefined) ? undefined : valueText;
 	return [value, warnings, logs].filter((part) => part !== undefined && part !== '').join('\n\n');
@@ -906,8 +744,6 @@ export function formatCodeModeFailure(input: {
 	const logs = logLines.length > 0 ? `Logs:\n${logLines.join('\n')}` : undefined;
 	return [message, logs].filter((part) => part !== undefined && part !== '').join('\n\n');
 }
-
-// ── Post-Execution Result Lint ──
 
 /**
  * Lints the JSON value a Code Mode script returned: an empty answer with nothing else to show is an error; a

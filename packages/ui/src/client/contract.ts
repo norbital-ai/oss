@@ -171,6 +171,7 @@ export type ApprovalStatus =
 	| 'Withdrawn';
 /** One approval request as its participants and authorized record readers see it; the host decides every move. */
 export type ApprovalView = {
+	revision: number;
 	id: string;
 	model: string;
 	record: string;
@@ -223,6 +224,7 @@ export type ApprovalView = {
 };
 /** A row an open approval request holds carries it as `$approval` (step counts from 0; `steps[step]` decides now). */
 export type RowApproval = {
+	readonly revision: number;
 	readonly request_id: string;
 	readonly status: 'Pending' | 'ChangesRequested';
 	readonly step: number;
@@ -363,7 +365,7 @@ export type ViewFuselage = {
 		/** Decides the request's current step; `reason` is required for `reject` and `request_changes` (and a superseder's approve); the requester may `withdraw`. */
 		decide(
 			request_id: string,
-			decision: { decision: ApprovalDecision; reason?: string }
+			decision: { revision: number; decision: ApprovalDecision; reason?: string }
 		): Effect.Effect<ActSuccess, ActFailure>;
 		/** The approval view: the request, its steps and timeline, and what the viewer may do; `null` when not visible. */
 		get(request_id: string): Effect.Effect<ApprovalView | null, Error>;

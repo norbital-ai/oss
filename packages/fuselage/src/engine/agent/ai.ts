@@ -28,6 +28,7 @@ import {
 	Port,
 	type PortFailure,
 	type ToolBehavior,
+	type TypingPort,
 	Unavailable
 } from '@norbital-ai/host-api';
 import { RunUnits, type Ai, type GuestIsolates } from '../ports.ts';
@@ -42,10 +43,9 @@ import type { Kind } from '@norbital-ai/store/kind';
 import { bound } from './context.ts';
 import { isList, isObj } from './json.ts';
 import {
-	checkerDts,
+	buildCodeModeScopeDts,
 	codeModeApi,
-	MUTATING_SDK_METHODS,
-	type CodeModeScriptLinter
+	MUTATING_SDK_METHODS
 } from './code-mode-lint.ts';
 import { runJs } from './run-js.ts';
 import { Validator } from '@cfworker/json-schema';
@@ -58,8 +58,6 @@ const MiB = 1024 * 1024;
  * request: 24 > 16"); more files are read in batches.
  */
 export const MODEL_FILES = { count: 16, bytes: 20 * MiB, fileBytes: 8 * MiB } as const;
-/** What a message may carry (envoy and panel alike): images, text, recordings and any document, parsed or read by a tool, within `MODEL_FILES`. */
-export const ATTACHMENT_MIME = /^(image|text|audio|application)\/[\w.+-]+$/;
 class ModelIdle extends FacilityFailure {
 	declare readonly cutTool?: true;
 	constructor(message: string, cutTool?: true) {
@@ -554,7 +552,7 @@ type InferMode =
 	| {
 			readonly _tag: 'CodeModeInfer';
 			readonly guest: GuestIsolates['Service'];
-			readonly linter?: CodeModeScriptLinter | undefined;
+			readonly typeService?: TypingPort | undefined;
 	  };
 
 /** Per-tool execution metadata recorded alongside an `infer_facility` transcript row (never sent to the model). */
@@ -569,8 +567,8 @@ export function infer_facility(
 		load?: (fileId: string) => Effect.Effect<{ mime: string; bytes: Uint8Array }, PortFailure>;
 		/** Guest isolate runner for `CodeModeInfer` (automation `ctx.ai.sys_2.infer` in `mode: 'multi'` with tools, `initial`, or multiple file batches). */
 		guest?: GuestIsolates['Service'];
-		/** Optional TypeScript + AST static linter for `CodeModeInfer` scripts. */
-		linter?: CodeModeScriptLinter;
+		/** Optional unified TypeScript 7 typing port for `CodeModeInfer` scripts. */
+		typeService?: TypingPort;
 		wallMs?: number;
 		/** Lower reasoning effort for fast structured utility inferences (e.g. `filter.describe`). */
 		reasoningEffort?: 'low' | 'medium' | 'high';
@@ -727,7 +725,7 @@ export function infer_facility(
 					? {
 							_tag: 'CodeModeInfer',
 							guest: options.guest,
-							...(options.linter === undefined ? {} : { linter: options.linter })
+							...(options.typeService === undefined ? {} : { typeService: options.typeService })
 						}
 					: { _tag: 'DirectInfer' };
 
@@ -772,16 +770,20 @@ export function infer_facility(
 		const sdk =
 			mode._tag === 'CodeModeInfer'
 				? {
-						api: codeModeApi(tools, { http: false }),
-						checkerDts: checkerDts(tools, undefined, { http: false, files: false })
+						api: codeModeApi(tools, { http: false, ledgers: [] }),
+						scopeDts: buildCodeModeScopeDts(undefined, undefined, tools, {
+							http: false,
+							files: false,
+							ledgers: []
+						})
 					}
 				: undefined;
 		const runJsInferTool: Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'> = {
 			name: RUN_JS,
 			behavior: { data: true },
 			description: [
-				'Run read-only JavaScript/TypeScript in a confined Code Mode V8 runtime to query tools, compute aggregates, or transform `input.draft`.',
-				'Write plain JavaScript/TypeScript (no code fence). Prefer an explicit `return` with compact JSON.',
+				'Run read-only TypeScript to query tools, aggregate or transform `input.draft`.',
+				'Omit code fences. Use an explicit `return` with compact JSON.',
 				'Available tools are read-only and called via `await tools.<name>(input)`. No mutations, no network/HTTP, no timers, no imports.',
 				'The current draft (including `initial` or prior file batches) is available as `input.draft`. Returning a JSON value updates the draft for `submit`.'
 			].join('\n'),
@@ -1048,7 +1050,7 @@ export function infer_facility(
 							else if (c.name === RUN_JS && mode._tag === 'CodeModeInfer') {
 								const parsed = Option.getOrUndefined(decodeRunJsInferInput(c.input));
 								if (parsed === undefined) {
-									result = { error: `${RUN_JS} takes { code } with non-empty JS/TS code` };
+									result = { error: `${RUN_JS} takes { code } with non-empty TypeScript` };
 								} else {
 									// Fail-closed Gates 2, 3, 4, 5: virgin isolate, zero HTTP, allowConfirm: false, read-only tools only.
 									const invokeReadOnly = (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
@@ -1079,8 +1081,8 @@ export function infer_facility(
 										tool: invokeReadOnly,
 										invocation: c.id,
 										keep: undefined,
-										sdkDts: sdk?.checkerDts ?? '',
-										linter: mode.linter,
+										scopeDts: sdk?.scopeDts ?? '',
+										typeService: mode.typeService,
 										allowConfirm: false
 									}).pipe(
 										Effect.catch((e) =>

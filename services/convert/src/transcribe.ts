@@ -212,7 +212,7 @@ export const parseHeard = Effect.fn('Convert.parseHeard')(function* (body: unkno
 	const json = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 	const parsed = yield* json(text).pipe(
 		Effect.catch(() => json(text.replace(/,\s*([}\]])/g, '$1'))),
-		Effect.mapError(() => upstream(`the transcription model answered something that is not JSON: ${content.slice(0, 200)}`))
+		Effect.mapError(() => upstream('The transcription service returned invalid JSON.'))
 	);
 	const heard = yield* Schema.decodeUnknownEffect(Heard)(parsed).pipe(
 		Effect.mapError(() => upstream('the transcription model answered segments out of the schema'))
@@ -258,7 +258,6 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 						model: c.model,
 						temperature: 0,
 						usage: { include: true },
-						reasoning: { effort: 'low' },
 						response_format: { type: 'json_schema', json_schema: { name: 'transcript', strict: true, schema: SCHEMA } },
 						messages: [
 							{ role: 'system', content: prompt },
@@ -269,15 +268,20 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 						]
 					})
 				});
-				if (response.status >= 400)
+				if (!response.ok) {
+					// The error becomes part of a conversation. Discard untrusted upstream text without buffering it.
+					await response.body?.cancel().catch(() => undefined);
 					throw upstream(
-						`the transcription model refused the request (HTTP ${response.status}): ${(await response.text()).slice(0, 500)}`,
+						`Transcription unavailable (HTTP ${response.status}).`,
 						response.status === 429 || response.status >= 500
 					);
-				const body: unknown = await response.json();
+				}
+				const body: unknown = await response.json().catch(() => {
+					throw upstream('The transcription service returned invalid JSON.');
+				});
 				return body;
 			},
-			catch: (e) => (e instanceof TranscribeFailed ? e : upstream(`the transcription request failed: ${String(e)}`, true))
+			catch: (e) => (e instanceof TranscribeFailed ? e : upstream('The transcription service could not be reached.', true))
 		}).pipe(
 			Effect.flatMap(parseHeard),
 			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 2, while: (e) => e.retry })

@@ -163,9 +163,12 @@ function observeReceipts(value: Json, receipts: Map<string, Set<string> | null>)
 		for (const field of fields) if (typeof field === 'object') stack.push(field);
 		if (Array.isArray(item)) continue;
 		const strings = fields.filter((field): field is string => typeof field === 'string');
-		for (const field of strings) if (receipts.has(field)) {
+		// Count matching records, not occurrences of the same reference within a record.
+		if (!strings.some((field) => receipts.has(field))) continue;
+		const proof = new Set(strings);
+		for (const field of proof) {
 			const prior = receipts.get(field);
-			if (prior === null) receipts.set(field, new Set(strings));
+			if (prior === null) receipts.set(field, proof);
 			else prior?.clear();
 		}
 	}
@@ -533,18 +536,24 @@ export function makeDeliver(e: SyncEngine) {
 		})));
 		/**
 		 * Which of `rows` this batch still holds and may send, in one statement over them all: a claim it lost or whose
-		 * lease ran out it lets go; one whose instance left `definition` waits; one a newer acknowledged change superseded
-		 * settles as skipped.
+		 * lease ran out it lets go. A paused instance waits. A changed destination requires review.
+		 * A newer acknowledged change supersedes the row.
 		 */
-		const admitted = (rows: readonly Outbox[], definition?: string, intent?: { batch: string; digest: string }) => gate.withPermit(Effect.gen(function* () {
+		const admitted = (rows: readonly Outbox[], instance?: Instance, intent?: { batch: string; digest: string }) => gate.withPermit(Effect.gen(function* () {
 			const held = rows.flatMap((row) => owned.get(row.id) ?? []);
 			const leader = rows[0];
 			if (leader === undefined || held.length === 0) return [];
 			const c = new Chain(), now = iso(yield* Clock.currentTimeMillis);
+			// A batch belongs to one instance. Check its routing inputs once, in the statement that
+			// records intent. A display rename or health update does not invalidate a request.
+			const connection = instance === undefined ? 'true' : `(SELECT integration = ${c.p(instance.integration)}
+				AND owner::text IS NOT DISTINCT FROM ${c.p(instance.owner)}::text
+				AND configuration = ${c.p(instance.configuration)}::jsonb
+				FROM sys_integration WHERE id = ${c.p(instance.id)} AND active)`;
 			const check = `SELECT t.id,
 				coalesce(o.status = 'sending' AND o.attempts = t.attempts AND o.claimed_at = t.claimed_at
 					AND o.claimed_at >= ${c.p(now)}::timestamptz - ${leaseInterval('sync')}, false) AS active,
-				${definition === undefined ? 'true' : `EXISTS (SELECT 1 FROM sys_integration i WHERE i.id = o.instance AND i.active AND i.integration = ${c.p(definition)})`} AS connected,
+				${connection} AS connected,
 				EXISTS (SELECT 1 FROM sys_outbox newer WHERE newer.sync = o.sync AND newer.instance = o.instance
 					AND newer.record = o.record AND newer.seq > o.seq AND newer.status = 'acked') AS superseded
 				FROM jsonb_to_recordset(${c.p(held.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })))}::jsonb)
@@ -560,7 +569,7 @@ export function makeDeliver(e: SyncEngine) {
 					AND (o.result->>'batch' IS NULL OR o.id = ${c.shared('leader', leader.id)}::uuid))
 				SELECT * FROM checked`;
 			const states = yield* (intent === undefined ? db.rows : db.returning)(
-				Schema.Struct({ id: Schema.String, active: Schema.Boolean, connected: Schema.Boolean, superseded: Schema.Boolean }),
+				Schema.Struct({ id: Schema.String, active: Schema.Boolean, connected: Schema.NullOr(Schema.Boolean), superseded: Schema.Boolean }),
 				{ text, params: c.params }
 			);
 			const byId = new Map(states.map((state) => [state.id, state]));
@@ -568,9 +577,11 @@ export function makeDeliver(e: SyncEngine) {
 			for (const r of held) {
 				const state = byId.get(r.id);
 				if (state === undefined || !state.active) owned.delete(r.id);
-				else if (!state.connected) continue;
-				else if (!state.superseded) ready.push(r);
-				else pending.set(r.id, { row: r, status: 'skipped', message: 'A newer change has already been delivered.', notify: false });
+				else if (state.superseded)
+					pending.set(r.id, { row: r, status: 'skipped', message: 'A newer change has already been delivered.', notify: false });
+				else if (state.connected === false)
+					pending.set(r.id, { row: r, status: 'dead', message: 'The integration changed during delivery. Check its destination and provider records before replaying.' });
+				else if (state.connected) ready.push(r);
 			}
 			return ready;
 		}));
@@ -694,7 +705,7 @@ export function makeDeliver(e: SyncEngine) {
 					if (saved[index] !== undefined && saved[index] !== digest) changed = true;
 					if (changed) return yield* FuselageError.make('fenced', 'admission', 'The original delivery changed.');
 					const intent = digest !== undefined && index >= saved.length && (repeatable || index === 0) ? { batch, digest } : undefined;
-					const ready = yield* admitted(readyRows, s.definition, intent);
+					const ready = yield* admitted(readyRows, inst, intent);
 					if (ready.length !== readyRows.length)
 						return yield* FuselageError.make('fenced', 'admission', 'A delivery claim in this batch expired.');
 					const root = first.retry ?? first.key;
@@ -719,7 +730,7 @@ export function makeDeliver(e: SyncEngine) {
 					else failed.push({ row: r, i18n: ack.failed.i18n, error: FuselageError.make('guest_error', 'guest', ack.failed.message, ack.failed) });
 				}
 				for (const { row, error, i18n } of failed) {
-					yield* failGroup(yield* admitted([row], s.definition), inst, error, i18n);
+					yield* failGroup(yield* admitted([row], inst), inst, error, i18n);
 					// An explicit negative acknowledgement releases just that item from its HTTP batch.
 					const settlement = pending.get(row.id);
 					if (settlement !== undefined && writes > 0 && is_transient(error))
@@ -733,7 +744,7 @@ export function makeDeliver(e: SyncEngine) {
 				if (transient ? !repeatable && first.attempts >= ATTEMPTS : writes > 1 || first.batch !== null ||
 					(result.failure._tag === 'FuselageError' && result.failure.code === 'bad_answer')) return hold();
 			}
-			yield* failGroup(yield* admitted(readyRows, s.definition), inst, result.failure);
+			yield* failGroup(yield* admitted(readyRows, inst), inst, result.failure);
 		});
 		const runUnits = Effect.gen(function* () {
 			// Claim admission already selects a single head per replica. A retry keeps its original boundaries.

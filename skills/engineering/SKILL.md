@@ -11,7 +11,7 @@ description: General engineering practice for a workspace change.
 4. src/lib/<domain>/ holds reusable services. Logic a server body and a page both need lives there once and both import it. No lone file: a helper with one caller stays beside that caller.
 5. Keep values in the form the platform already gives them; decode at the boundary once. Do not erase types or fabricate partial data.
 6. Use authoring-test-suites to test the workspace rule. Fuzz inputs around its boundary and show the test detects a broken rule. Include both sides of a permission boundary.
-7. Verify the same source through diagnosis, tests and preview as described in fuselage-primer. Name uncovered paths.
+7. Follow the fuselage-primer verification loop on the current head. Exercise interactive changes in preview and name uncovered paths.
 8. When feedback says the result is wrong, remove or merge before adding. A larger diff is not progress.
 
 ## Long-running or destructive changes

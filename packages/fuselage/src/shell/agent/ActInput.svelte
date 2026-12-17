@@ -42,6 +42,8 @@
 			: object(value) && Array.isArray(value['rows'])
 				? value['rows'].length
 				: null}
+		{@const row = callable.endsWith('.create') && Array.isArray(value) && count === 1 ? value[0] : undefined}
+		{@const name = object(row) && typeof row['name'] === 'string' ? row['name'] : ''}
 		{@const isOpen = opened.has(callable)}
 		<div class="min-w-0" data-act-row={callable}>
 			<button
@@ -51,7 +53,10 @@
 				onclick={() => (isOpen ? opened.delete(callable) : opened.add(callable))}
 			>
 				<Icon name="lucide:square-pen" class="size-3.5 shrink-0 text-brand-text" />
-				<span class="min-w-0 flex-1 font-medium text-foreground">{t(callableWords(callable))}</span>
+				<span class="min-w-0 flex-1 font-medium text-foreground">
+					{t(callableWords(callable))}
+					{#if name}<bdi class="block truncate font-normal text-muted-foreground">{name}</bdi>{/if}
+				</span>
 				{#if count !== null}<span
 						class="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-tiny text-muted-foreground tabular-nums"
 						>{count} {t(count === 1 ? 'row' : 'rows')}</span

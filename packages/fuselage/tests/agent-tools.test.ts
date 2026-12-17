@@ -48,6 +48,7 @@ import { HIT_CHARS } from '../src/engine/agent/tools/types.ts';
 import type { AgentEngine } from '../src/engine/agent/index.ts';
 import {
 	catalogue,
+	connectionFact,
 	jobs,
 	type ToolContext,
 	catalogueNote,
@@ -63,18 +64,25 @@ import { compile_authority } from '../src/engine/access/authority.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { setNotificationPreferences } from '../src/engine/notifications/preferences.ts';
 import { learnedWork, workScope } from '../src/engine/agent/learning.ts';
-import { setupRequest, systemUiIntent, systemUiPath } from '../src/protocol/system-ui.ts';
+import { SYSTEM_UI, SystemUiRequest, setupRequest, systemUiIntent, systemUiPath } from '../src/protocol/system-ui.ts';
 import { credentials } from '../src/engine/integrations/credentials.ts';
 import { Secrets } from '../src/engine/secrets.ts';
 import { layered, type EngineManifest } from '../src/engine/manifest.ts';
 import { Browser, Bundler, Files, GuestIsolates, Http, Images, Logs } from '../src/engine/ports.ts';
 import { browserTools } from '../src/engine/agent/browser.ts';
 import { CONTACT, files_of, skill_of, TRIM } from './support/run-file-trees.ts';
-import { workspaceTypes } from '../src/engine/agent/code-mode-lint.ts';
+import {
+	automationSignatures,
+	buildCodeModeScopeDts,
+	buildTypeQueryPreamble
+} from '../src/engine/agent/code-mode-lint.ts';
+import { namesFromManifest } from '../src/engine/agent/code-mode-names.ts';
 import { callablesFor, fileSyncs, workspaceScope } from '../src/engine/agent/tools/helpers.ts';
 import type { Declarations } from '../src/engine/agent/tools/read.ts';
 import { tree_digest } from '@norbital-ai/host-api';
-import { bundler } from '@norbital-ai/host-api/node';
+import { bundler, makeTypeService, typing_port, type LangWorkspace, type TypeServiceShape } from '@norbital-ai/host-api/node';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Approvals, Automations, Callables, Live, Reads } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
@@ -86,7 +94,46 @@ import { seed_accounts } from './support/accounts.ts';
 import type { ToolAnswer } from '../src/engine/agent/ai.ts';
 import { randomUUID } from 'node:crypto';
 import { actor_ref } from '../src/engine/access/actor.ts';
-import { createTsCodeModeLinter } from '../src/node/code-mode-ts-lint.ts';
+
+const OSS_MODULES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'node_modules');
+let sharedTypingScope: Scope.Closeable | undefined;
+let sharedTypingPromise: Promise<TypeServiceShape> | undefined;
+const getSharedTypeServicePromise = (): Promise<TypeServiceShape> => {
+	if (sharedTypingPromise !== undefined) return sharedTypingPromise;
+	sharedTypingPromise = (async () => {
+		const scope = Effect.runSync(Scope.make());
+		sharedTypingScope = scope;
+		return Effect.runPromise(makeTypeService().pipe(Effect.provideService(Scope.Scope, scope)));
+	})();
+	return sharedTypingPromise;
+};
+const getSharedTypeService = Effect.promise(() => getSharedTypeServicePromise());
+let tenantCounter = 0;
+const manifestTenant = new WeakMap<EngineManifest, string>();
+const typingPortFor = (m: EngineManifest, tenant?: string) =>
+	Effect.map(getSharedTypeService, (svc) => {
+		let key = tenant;
+		if (key === undefined) {
+			key = manifestTenant.get(m);
+			if (key === undefined) {
+				key = `agent-tools-${++tenantCounter}`;
+				manifestTenant.set(m, key);
+			}
+		}
+		const ws: LangWorkspace = {
+			tenant: key,
+			files: new Map([['.norbital/names.ts', namesFromManifest(m)]]),
+			modules: OSS_MODULES
+		};
+		return typing_port(svc, () => ws);
+	});
+afterAll(async () => {
+	if (sharedTypingScope !== undefined) {
+		await Effect.runPromise(Scope.close(sharedTypingScope, Exit.void));
+		sharedTypingScope = undefined;
+		sharedTypingPromise = undefined;
+	}
+});
 
 const required = <A>(value: A | null | undefined): A => {
 	if (value === null || value === undefined) throw new Error('Missing fixture value');
@@ -318,11 +365,41 @@ const described = (x: ToolContext, name: string) =>
 	Effect.map(result(x, 'describe_workspace', { names: [name] }), (answer) =>
 		Schema.decodeUnknownSync(Schema.Struct({ result: Schema.String }))(answer).result
 	);
-/** The declarations describe_workspace answers with, as the catalogue builds them for this actor. */
+/** The declarations describe_workspace answers with (signatures only, for pure overview tests). */
 const declared = (m: EngineManifest, a: Authority): Declarations => {
-	const types = workspaceTypes(m, workspaceScope(m, a, callablesFor(m, a), fileSyncs(m, a)));
-	return { signatures: types.signatures, of: (name) => types.slices.get(name) };
+	const signatures = automationSignatures(
+		m,
+		workspaceScope(m, a, callablesFor(m, a), fileSyncs(m, a))
+	);
+	return { signatures, of: () => undefined };
 };
+/** Resolves an exact TS 7 type expression for a manifest + authority via the unified `TypeService`. */
+const describeViaTs7 = (m: EngineManifest, a: Authority, expr: string, tenant = 'agent-tools-describe') =>
+	Effect.gen(function* () {
+		const svc = yield* getSharedTypeService;
+		const acts = callablesFor(m, a);
+		const syncs = fileSyncs(m, a);
+		const scope = workspaceScope(m, a, acts, syncs);
+		const scripted = fixedTools('staff', false, { source: false, delegation: false }).filter(
+			(t) => t.caller === 'script'
+		);
+		const preamble = buildTypeQueryPreamble(
+			buildCodeModeScopeDts(m, scope, scripted, {
+				http: false,
+				files: true,
+				includeGlobals: false,
+				target: 'module'
+			})
+		);
+		const ws: LangWorkspace = {
+			tenant,
+			files: new Map([['.norbital/names.ts', namesFromManifest(m)]]),
+			modules: OSS_MODULES
+		};
+		const { answer } = yield* svc.describeTypes(ws, { preamble, expressions: [expr] });
+		const first = answer[0];
+		return first !== undefined && first.ok ? first.type : '';
+	});
 const first = <A>(items: readonly A[]): A => {
 	const item = items[0];
 	if (item === undefined) throw new Error('fixture produced no item');
@@ -1030,7 +1107,7 @@ describe('fewer calls for the common paths', () => {
 		Effect.gen(function* () {
 			const reads: Parameters<AgentEngine['read']>[0][number][] = [];
 			const x = yield* ctx(
-				{},
+				{ typeService: yield* typingPortFor(manifest) },
 				{
 					read: (irs) =>
 						Effect.sync(() => {
@@ -1040,7 +1117,10 @@ describe('fewer calls for the common paths', () => {
 				}
 			);
 			expect(yield* shape(x, 'tasks')).toMatchObject({ model: 'tasks' });
-			expect(yield* described(x, 'tasks')).toContain('readonly tasks: { id: string;');
+			const tasksDesc = yield* described(x, 'tasks');
+			expect(tasksDesc).toContain('// Row<"tasks">');
+			expect(tasksDesc).toContain('readonly id: Id<"tasks">');
+			expect(tasksDesc).not.toMatch(/\b(any|unknown)\b/);
 			expect(reads).toHaveLength(0);
 			// read takes no describe: a nested key is a relation, so the read refuses it, and nothing is read
 			expect(yield* result(x, 'read', { request: { tasks: { describe: true } } })).toMatchObject({
@@ -1068,6 +1148,29 @@ describe('fewer calls for the common paths', () => {
 	};
 	const viewer = Effect.runSync(
 		compile_authority(outputs, { actor: member().actor, admin: false, policies: ['viewer'] }, 'v')
+	);
+	it.effect('reports the same actual write grant in onboarding, the model detail and the callable set', () =>
+		Effect.gen(function* () {
+			for (const writable of [false, true]) {
+				const m: EngineManifest = {
+					...outputs,
+					exposures: { tasks: { ...required(outputs.exposures.tasks), create: { columns: { tasks: ['title'] } } } },
+					policies: { viewer: { description: '', grants: { tasks: {
+						outputs: { brief: {} }, ...(writable ? { create: {} } : {})
+					} } } }
+				};
+				const authority = yield* compile_authority(
+					m, { actor: member().actor, admin: false, policies: ['viewer'] }, 'v'
+				);
+				const x = yield* ctx({ authority }, { manifest: m });
+				const expected = writable ? 'writes create' : 'read-only';
+				expect(callablesFor(m, authority).has('tasks.create')).toBe(writable);
+				expect((yield* catalogue(x)).index['model:tasks']).toContain(expected);
+				for (const names of [[], ['tasks']])
+					expect(describeWorkspace(m, authority, new Map(), declared(m, authority), names))
+						.toContain('  reads brief\n  ' + expected);
+			}
+		})
 	);
 	it.effect(
 		'read names one output per root; the schema and describe answer per output the caller holds',
@@ -1103,17 +1206,22 @@ describe('fewer calls for the common paths', () => {
 					{ actor: member({ admin: true }).actor, admin: true, policies: [] },
 					'a'
 				);
-				const y = yield* ctx({ authority: admin }, { manifest: outputs });
+				const y = yield* ctx({ authority: admin, typeService: yield* typingPortFor(outputs) }, { manifest: outputs });
 				expect(yield* shape(y, 'tasks')).toMatchObject({ outputs: ['default', 'brief'] });
-				expect(yield* described(y, 'tasks')).toMatch(/cost\?: number \| null; title\?: string \| null/);
+				const adminDesc = yield* described(y, 'tasks');
+				expect(adminDesc).toContain('readonly cost: number;');
+				expect(adminDesc).toContain('readonly title: string;');
+				expect(adminDesc).not.toMatch(/\b(any|unknown)\b/);
 			})
 	);
 	it.effect("describe of a narrower holder shows the output it holds, never another's fields", () =>
 		Effect.gen(function* () {
-			const x = yield* ctx({ authority: viewer }, { manifest: outputs });
+			const x = yield* ctx({ authority: viewer, typeService: yield* typingPortFor(outputs) }, { manifest: outputs });
 			// its declaration types the output it holds, never another's fields
-			expect(yield* described(x, 'tasks')).toContain('title?: string | null');
-			expect(yield* described(x, 'tasks')).not.toContain('cost');
+			const viewerDesc = yield* described(x, 'tasks');
+			expect(viewerDesc).toContain('readonly title: string;');
+			expect(viewerDesc).not.toContain('cost');
+			expect(viewerDesc).not.toMatch(/\b(any|unknown)\b/);
 		})
 	);
 	it.effect("describe lists only the columns the caller's policies let it write", () =>
@@ -1387,7 +1495,7 @@ describe('approval decisions', () => {
 							return { kind: 'decided', request_id: d.request_id, status: 'Approved', skipped: [] };
 						})
 				};
-				const input = { request_id: 'r1', decision: 'approve', reason: 'ok' };
+				const input = { request_id: 'r1', revision: 7, decision: 'approve', reason: 'ok' };
 				expect(
 					yield* result(
 						yield* ctx({ authority: member({ team: 'Leads' }) }, { approvals }),
@@ -1404,6 +1512,7 @@ describe('approval decisions', () => {
 				).toEqual({ result: { kind: 'decided', request_id: 'r1', status: 'Approved', skipped: [] } });
 				expect(decided[0]).toMatchObject({
 					request_id: 'r1',
+					revision: 7,
 					decision: 'approve',
 					reason: 'ok',
 					authority: { actor: { id: 'ann' } }
@@ -1910,6 +2019,9 @@ describe('settings: one\'s own notices at once, workspace settings an in-app adm
 				)
 			});
 			expect(yield* names(adminSys)).toContain('settings');
+			const discovery = yield* described(adminSys, 'system');
+			expect(discovery).toContain('assistant:');
+			expect(discovery).not.toContain('{"setup":');
 			expect(
 				yield* result(adminSys, 'act', {
 					acts: { 'tasks.create': [{ title: 'Admin system write requires confirmation' }] }
@@ -2022,7 +2134,7 @@ describe('describe_workspace', () => {
 			expect(describeWorkspace(lab, admin, messages, declared(lab, admin))).toContain('secret "hidden"');
 		})
 	);
-	it.effect(
+	it.live(
 		'gives an administrator the native write schema without granting a system data read',
 		() =>
 			Effect.gen(function* () {
@@ -2032,7 +2144,10 @@ describe('describe_workspace', () => {
 					{ actor: member({ admin: true }).actor, admin: true, policies: [] },
 					'a'
 				);
-				const text = describeWorkspace(all, admin, messages, declared(all, admin), ['sys_envoy']);
+				const typeService = yield* typingPortFor(all, 'lab-sys-envoy');
+				const adminX = yield* ctx({ authority: admin, inApp: true, typeService }, { manifest: all });
+				const matcherX = yield* ctx({ authority: matcher, inApp: true, typeService }, { manifest: all });
+				const text = yield* described(adminX, 'sys_envoy');
 				const facts = Schema.decodeUnknownSync(
 					Schema.fromJsonString(
 						Schema.Struct({
@@ -2047,45 +2162,75 @@ describe('describe_workspace', () => {
 				expect(facts.writes['sys_envoy.create'].columns['sys_envoy']).toEqual(
 					expect.arrayContaining(['name', 'policies', 'audience'])
 				);
-				// its write rows as the checker types them, no data read granted
-				expect(text).toContain('interface CodeModeActs {');
-				expect(text).toMatch(/"sys_envoy\.create"\?: Array<\{[^\n]*audience\?:/);
-				expect(text).not.toContain('interface CodeModeReadRequest {');
+				// its write rows as TS 7 resolves them from @norbital-ai/fuselage, no data read granted, zero any/unknown
+				expect(text).toContain('// act["sys_envoy.create"]');
+				expect(text).toContain('audience');
+				expect(text).toContain('write-only');
+				expect(text).not.toContain('Row<"sys_envoy"');
+				expect(text).not.toMatch(/\b(any|unknown)\b/);
 				expect(readPaths(all, admin)).not.toContain('sys_envoy');
-				expect(describeWorkspace(all, matcher, messages, declared(all, matcher), ['sys_envoy'])).toBe(
+				expect(yield* described(matcherX, 'sys_envoy')).toBe(
 					'Nothing named sys_envoy that you can reach.'
 				);
 			})
 	);
-	it.effect("types only the models, columns and writes the engine takes from the actor", () =>
+	it.live("types only the models, columns and writes the engine takes from the actor", () =>
 		Effect.gen(function* () {
 			const all = layered(lab);
-			const types = (a: Authority) => workspaceTypes(all, workspaceScope(all, a, callablesFor(all, a), [])).decls;
-			const admin = types(
-				yield* compile_authority(all, { actor: member({ admin: true }).actor, admin: true, policies: [] }, 'a')
+			const adminAuth = yield* compile_authority(
+				all,
+				{ actor: member({ admin: true }).actor, admin: true, policies: [] },
+				'a'
 			);
-			const person = types(
-				Effect.runSync(compile_authority(all, { actor: member().actor, admin: false, policies: ['matcher'] }, 'm'))
+			const personAuth = yield* compile_authority(
+				all,
+				{ actor: member().actor, admin: false, policies: ['matcher'] },
+				'm'
 			);
-			const named = (decls: string) =>
-				[...decls.matchAll(/^ {2}readonly "?(sys_\w+)/gm)].map((match) => match[1] ?? '');
-			for (const decls of [admin, person]) {
-				// every built-in model named is one of the built-in layer's
-				for (const model of named(decls)) expect(SYSTEM.models).toHaveProperty([model]);
-				expect(decls).not.toContain('$id');
-				// a delete names its row under `target`, as the engine decodes it
-				expect(decls).not.toMatch(/\.delete"\?: Array<[^\n]*\|/);
+			const adminActs = yield* describeViaTs7(all, adminAuth, 'CodeModeActs<__CodeModeScope>', 'lab-acts-admin');
+			const personActs = yield* describeViaTs7(all, personAuth, 'CodeModeActs<__CodeModeScope>', 'lab-acts-person');
+			const personUserUpdate = yield* describeViaTs7(
+				all,
+				personAuth,
+				'NonNullable<CodeModeActs<__CodeModeScope>["sys_user.update"]>',
+				'lab-acts-person'
+			);
+			const adminTeamCreate = yield* describeViaTs7(
+				all,
+				adminAuth,
+				'NonNullable<CodeModeActs<__CodeModeScope>["sys_team.create"]>',
+				'lab-acts-admin'
+			);
+			const adminTeamDelete = yield* describeViaTs7(
+				all,
+				adminAuth,
+				'NonNullable<CodeModeActs<__CodeModeScope>["sys_team.delete"]>',
+				'lab-acts-admin'
+			);
+			const adminIntUpdate = yield* describeViaTs7(
+				all,
+				adminAuth,
+				'NonNullable<CodeModeActs<__CodeModeScope>["sys_integration.update"]>',
+				'lab-acts-admin'
+			);
+			for (const decl of [adminActs, personActs, personUserUpdate, adminTeamCreate, adminTeamDelete, adminIntUpdate]) {
+				expect(decl).not.toContain('$id');
+				expect(decl).not.toMatch(/\b(any|unknown)\b/);
 			}
-			// a member writes no built-in model but their own name and preferences
-			expect(person).not.toMatch(/"sys_(team|envoy|envoy_channel|integration)\./);
-			expect(person).toMatch(/"sys_user\.update"\?: Array<[^\n]*set: \{ name\?: [^\n;]*; preferences\?: [^\n;]*; time_zone\?: [^\n;]* \} \}>;/);
+			// a member writes no built-in model but their own name, time_zone and preferences
+			expect(personActs).not.toMatch(/"sys_(team|envoy|envoy_channel|integration)\./);
+			expect(personUserUpdate).toContain('name?:');
+			expect(personUserUpdate).toContain('preferences?:');
+			expect(personUserUpdate).toContain('time_zone?:');
 			// an administrator's write takes the columns the model declares, and no other
-			expect(admin).toMatch(/"sys_team\.create"\?: Array<\{ id\?: string; name\?: [^\n]*; parent\?: [^\n]*; policies\?: [^\n]* \}>;/);
-			expect(admin).toMatch(/"sys_team\.delete"\?: Array<\{ target: \{ id: string;/);
-			expect(admin).not.toMatch(/"sys_integration\.(create|update)"[^\n]*epoch/);
+			expect(adminTeamCreate).toContain('name:');
+			expect(adminTeamCreate).toContain('parent?:');
+			expect(adminTeamCreate).toContain('policies?:');
+			expect(adminTeamDelete).toContain('target:');
+			expect(adminIntUpdate).not.toContain('epoch');
 		})
 	);
-	it.effect("types the children a grant writes through their parent", () =>
+	it.live("types the children a grant writes through their parent", () =>
 		Effect.gen(function* () {
 			const nested: EngineManifest = {
 				...lab,
@@ -2093,13 +2238,127 @@ describe('describe_workspace', () => {
 					...lab.exposures,
 					trial: {
 						outputs: { default: { trial: { fields: 'all' }, 'trial.lines': { fields: 'all' } } },
-						create: { columns: { trial: ['code'], 'trial.lines': ['value'] } }
+						create: { columns: { trial: ['code'], 'trial.lines': ['value'] } },
+						update: { columns: { trial: ['code'], 'trial.lines': ['value'] } }
+					}
+				},
+				policies: {
+					matcher: {
+						description: '',
+						grants: { trial: { outputs: { default: {} }, create: {}, update: {} } }
 					}
 				}
 			};
 			const a = yield* compile_authority(nested, { actor: member().actor, admin: false, policies: ['matcher'] }, 'm');
-			const { decls } = workspaceTypes(nested, workspaceScope(nested, a, callablesFor(nested, a), []));
-			expect(decls).toContain('readonly "trial.create"?: Array<{ id?: string; code?: string | null; lines?: any }>;');
+			const createType = yield* describeViaTs7(
+				nested,
+				a,
+				'NonNullable<CodeModeActs<__CodeModeScope>["trial.create"]>',
+				'lab-nested'
+			);
+			const updateType = yield* describeViaTs7(
+				nested,
+				a,
+				'NonNullable<CodeModeActs<__CodeModeScope>["trial.update"]>',
+				'lab-nested'
+			);
+			expect(createType).toContain('lines?:');
+			expect(createType).toContain('value');
+			expect(updateType).toContain('lines?:');
+			expect(updateType).toContain('create?:');
+			expect(updateType).toContain('update?:');
+			expect(updateType).toContain('delete?:');
+			expect(createType).not.toMatch(/\b(any|unknown)\b/);
+			expect(updateType).not.toMatch(/\b(any|unknown)\b/);
+		})
+	);
+	it.live("types json.shape unions, excludes create.filled from required, and clears admin checks and identity wording", () =>
+		Effect.gen(function* () {
+			const rich: EngineManifest = {
+				...lab,
+				models: {
+					...lab.models,
+					trial: {
+						description: 'a colour-matching attempt',
+						record_label: 'record.code',
+						fields: {
+							code: { kind: 'text' },
+							ledger: { kind: 'text' },
+							trade: {
+								kind: 'json',
+								shape: {
+									kind: 'union',
+									by: 'kind',
+									arms: {
+										domestic: { delivery_date: { kind: 'date', optional: true } },
+										foreign: { shipping_terms: { kind: 'enum', values: ['FOB', 'CIF'] } }
+									}
+								}
+							}
+						}
+					}
+				},
+				exposures: {
+					...lab.exposures,
+					trial: {
+						outputs: { default: { trial: { fields: 'all' } } },
+						create: {
+							columns: { trial: ['code', 'ledger', 'trade'] },
+							filled: { trial: ['ledger'] }
+						}
+					}
+				},
+				policies: {
+					matcher: {
+						description: '',
+						grants: { trial: { outputs: { default: {} }, create: { verdict: true } } }
+					}
+				}
+			};
+			const adminAuth = yield* compile_authority(
+				rich,
+				{ actor: member({ admin: true }).actor, admin: true, policies: ['matcher'] },
+				'a'
+			);
+			const staffAuth = yield* compile_authority(
+				rich,
+				{ actor: member().actor, admin: false, policies: ['matcher'] },
+				'm'
+			);
+			const typeService = yield* typingPortFor(rich, 'lab-rich');
+			const adminX = yield* ctx({ authority: adminAuth, inApp: true, typeService }, { manifest: rich });
+			const staffX = yield* ctx({ authority: staffAuth, inApp: true, typeService }, { manifest: rich });
+			const adminShape = yield* shape(adminX, 'trial');
+			const staffShape = yield* shape(staffX, 'trial');
+			expect(adminShape).toMatchObject({
+				writes: {
+					'trial.create': {
+						required: ['code', 'trade'],
+						filled: { trial: ['ledger'] }
+					}
+				}
+			});
+			expect(JSON.stringify(adminShape)).not.toContain('"checks"');
+			expect(staffShape).toMatchObject({
+				writes: {
+					'trial.create': {
+						required: ['code', 'trade'],
+						filled: { trial: ['ledger'] },
+						checks: ['matcher']
+					}
+				}
+			});
+			const desc = yield* described(adminX, 'trial');
+			expect(desc).toContain('kind: "domestic"');
+			expect(desc).toContain('delivery_date');
+			expect(desc).toContain('kind: "foreign"');
+			expect(desc).toContain('"CIF" | "FOB"');
+			expect(desc).not.toMatch(/\b(any|unknown)\b/);
+			const adminPrompt = system({ authors: false, authority: adminAuth, api: 'declare const tools: {};' });
+			expect(adminPrompt).toContain('Administrators hold full access across all workspace models and settings regardless of team policies');
+			expect(adminPrompt).toContain('never via `tools.*`');
+			const staffPrompt = system({ authors: false, authority: staffAuth, api: 'declare const tools: {};' });
+			expect(staffPrompt).not.toContain('Administrators hold full access');
 		})
 	);
 	it.effect('stays within the cap, naming the rest for a call with names', () =>
@@ -2147,7 +2406,7 @@ describe('describe_workspace', () => {
 	);
 	it.effect('names answer each item in full, through the tool', () =>
 		Effect.gen(function* () {
-			const x = yield* ctx({ authority: matcher, inApp: false }, { manifest: lab });
+			const x = yield* ctx({ authority: matcher, inApp: false, typeService: yield* typingPortFor(lab) }, { manifest: lab });
 			expect(yield* result(x, 'describe_workspace', { names: ['trial'] })).toEqual({
 				result: expect.stringContaining(
 					[
@@ -2170,22 +2429,32 @@ describe('describe_workspace', () => {
 			expect(yield* result(x, 'describe_workspace', { names: ['secret'] })).toEqual({
 				result: 'Nothing named secret that you can reach.'
 			});
-			expect(yield* result(x, 'describe_workspace', { names: ['close_month'] })).toEqual({
-				result: [
-					'close_month({ month: string }) "closes the month" · cron 0 2 1 * * · agent confirm',
-					'type CodeModeRunInput =',
-					'  | ({ automation: "close_month"; key?: string } & ({ input: { month: string }; input_file?: never } | { input_file: string; input?: never }))',
-					';'
-				].join('\n')
+			const closeDesc = yield* result(x, 'describe_workspace', { names: ['close_month'] });
+			expect(closeDesc).toEqual({
+				result: expect.stringContaining('close_month({ month: string }) "closes the month" · cron 0 2 1 * * · agent confirm')
 			});
-			// a model answers with its facts and the declaration the checker enforces
-			expect(yield* result(x, 'describe_workspace', { names: ['trial'] })).toEqual({
-				result: expect.stringContaining('interface CodeModeReadRequest {\n  readonly trial?:')
+			expect(closeDesc).toEqual({
+				result: expect.stringContaining('automation: "close_month"')
 			});
+			expect(JSON.stringify(closeDesc)).not.toMatch(/\b(any|unknown)\b/);
+			// a model answers with its facts and the exact TS 7 declaration the checker enforces
+			const trialDesc = yield* result(x, 'describe_workspace', { names: ['trial'] });
+			expect(trialDesc).toEqual({
+				result: expect.stringContaining('// Row<"trial">')
+			});
+			expect(trialDesc).toEqual({
+				result: expect.stringContaining('// act["trial.create"]')
+			});
+			expect(JSON.stringify(trialDesc)).not.toMatch(/\b(any|unknown)\b/);
 			// a file sync is named as the catalogue lists it
-			expect(yield* result(x, 'describe_workspace', { names: ['trial.import_csv'] })).toEqual({
-				result: expect.stringContaining('sync: "import_csv"; input: { mode: "import"')
+			const syncDesc = yield* result(x, 'describe_workspace', { names: ['trial.import_csv'] });
+			expect(syncDesc).toEqual({
+				result: expect.stringContaining('sync: "import_csv"')
 			});
+			expect(syncDesc).toEqual({
+				result: expect.stringContaining('mode: "import"')
+			});
+			expect(JSON.stringify(syncDesc)).not.toMatch(/\b(any|unknown)\b/);
 			expect(yield* result(x, 'describe_workspace', { names: ['lab/trials'] })).toEqual({
 				result: expect.stringContaining('lab/trials "app.trials.title"')
 			});
@@ -2201,54 +2470,89 @@ it.effect(
 	() =>
 		Effect.gen(function* () {
 			const x = yield* ctx();
-			// the setup answers as text, like every describe answer
-			expect(yield* result(x, 'describe_workspace', { names: ['system'] })).toEqual({
-				result: expect.stringContaining('connections: []')
-			});
-			expect(yield* result(x, 'describe_workspace', { names: ['system'] })).toEqual({
-				result: expect.stringContaining('envoys: []')
-			});
-			expect(yield* result(x, 'describe_workspace', { names: ['system'] })).toEqual({
-				result: expect.stringContaining('secrets: none')
-			});
-			expect(yield* result(x, 'describe_workspace', { names: ['system'] })).toEqual({
-				result: expect.stringContaining('mcp: none')
-			});
+			const initial = yield* described(x, 'system');
+			for (const line of ['connections: []', 'envoys: []', 'secrets: none', 'mcp: none'])
+				expect(initial).toContain(line);
 			// each envoy with its settings and revision, and each channel binding a card may update or delete
 			const envoy = randomUUID(),
 				instance = randomUUID(),
 				binding = randomUUID();
+			yield* Effect.addFinalizer(() => Effect.gen(function* () {
+				yield* x.engine.db.write({ text: 'DELETE FROM sys_envoy WHERE id = $1', params: [envoy] });
+				yield* x.engine.db.write({ text: 'DELETE FROM sys_integration WHERE id = $1', params: [instance] });
+			}).pipe(Effect.orDie));
 			yield* x.engine.db.write({
 				text: `INSERT INTO sys_integration (id, integration, name) VALUES ($1, 'telegram', 'Desk')`,
 				params: [instance]
 			});
 			yield* x.engine.db.write({
-				text: `INSERT INTO sys_envoy (id, name, task, triage) VALUES ($1, 'Front desk', 'Greet guests', true)`,
+				text: `INSERT INTO sys_envoy (id, name, task, triage, triage_scope) VALUES ($1, 'Front desk', 'Greet guests', true, 'group')`,
 				params: [envoy]
 			});
 			yield* x.engine.db.write({
 				text: `INSERT INTO sys_envoy_channel (id, envoy, integration, group_messages) VALUES ($1, $2, $3, 'all')`,
 				params: [binding, envoy, instance]
 			});
+			for (const [setup, record, target] of [
+				['channel.create', envoy, 'Front desk'], ['integration.manage', instance, 'Desk']
+			] as const) {
+				const form = { request: { capability: setup, record } };
+				expect(yield* result(x, 'connect', form)).toEqual({ confirm: true, input: { setup, record, target } });
+				expect(yield* result(x, 'connect', { ...form, target: 'Misleading' })).toMatchObject({ result: { error: expect.any(String) } });
+			}
 			const system = yield* described(x, 'system');
-			expect(system).toContain(
-				`envoys: [{"id":"${envoy}","name":"Front desk","audience":"private","task":"Greet guests","policies":[],"group_messages":"mention_or_reply","delegation":"disabled","triage":true,"dm":"union","active":true,"revision":1}]`
+			expect(system).toContain(JSON.stringify({ request: { capability: 'integration.create', integration: 'github' } }));
+			const forms = system.split('\n').filter((line) => line.startsWith('{"request":'));
+			const available = new Set<string>();
+			for (const line of forms) {
+				const args = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ request: SystemUiRequest })))(
+					line.slice(0, line.indexOf('}}') + 2)
+				);
+				const { request } = args;
+				available.add(request.capability);
+				const url = new URL(systemUiPath(request), 'https://workspace.example');
+				expect(systemUiIntent(url)?.request).toEqual(request);
+				if (!('record' in request)) expect(yield* result(x, 'connect', args)).toMatchObject({ confirm: true });
+			}
+			expect([...available].sort()).toEqual(
+				Object.keys(SYSTEM_UI).filter((key) => key !== 'mcp.configure' && key !== 'secret.set').sort()
 			);
-			expect(system).toContain(
-				`envoy channels: [{"id":"${binding}","envoy":"${envoy}","integration":"${instance}","scope":null,"group_messages":"all","active":true,"revision":1}]`
+			const rows = (label: string) => Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Json)))(
+				required(system.split('\n').find((line) => line.startsWith(label))).slice(label.length)
 			);
+			expect(rows('envoys: ')).toEqual([{
+				id: envoy, name: 'Front desk', audience: 'private', task: 'Greet guests', policies: [],
+				group_messages: 'mention_or_reply', delegation: 'disabled', triage: true, triage_scope: 'group',
+				dm: 'union', active: true, revision: 1
+			}]);
+			expect(rows('envoy channels: ')).toEqual([{
+				id: binding, envoy, integration: instance, scope: null, group_messages: 'all', active: true, revision: 1
+			}]);
 			// the Assistant's and retention's current values, and the models a setting may name
 			expect(system).toContain('assistant: {"system1":null,"system2":null,"models":[],"system":{"automations":true}}');
-			expect(system).toContain("System 1 models: fast-a\nSystem 2 and members' models: model-a");
+			expect(yield* described(x, 'system.models')).toContain("System 1 models: fast-a\nSystem 2 and members' models: model-a");
 			expect(system).toContain('Retention cleanup (workspace time)');
 			expect(system).toContain('retention: {"every_days":1,"hour":3,"notifications_days":30,"runs_days":90}');
-			yield* x.engine.db.write({ text: 'DELETE FROM sys_envoy WHERE id = $1', params: [envoy] });
-			yield* x.engine.db.write({ text: 'DELETE FROM sys_integration WHERE id = $1', params: [instance] });
 			const ordinary = yield* ctx({ authority: member() });
 			expect(yield* result(ordinary, 'describe_workspace', { names: ['system'] })).toEqual({
 				result: 'system: nothing you may set up.'
 			});
-		})
+		}).pipe(Effect.scoped)
+);
+it.effect('reads the host model catalogue only when requested and authorized', () =>
+	Effect.gen(function* () {
+		let reads = 0;
+		const x = yield* ctx();
+		const aiModels = x.aiModels.pipe(Effect.tap(() => Effect.sync(() => { reads++; })));
+		const admin = { ...x, aiModels };
+		expect(yield* described(admin, 'system')).toContain('system.models');
+		expect(yield* described({ ...admin, authority: member() }, 'system.models')).toBe('system: nothing you may set up.');
+		expect(reads).toBe(0);
+		const both = yield* result(admin, 'describe_workspace', { names: ['system', 'system.models'] });
+		expect(both).toEqual({ result: expect.stringContaining('System 1 models: fast-a') });
+		expect(both).toEqual({ result: expect.stringContaining('connections: []') });
+		expect(reads).toBe(1);
+	})
 );
 it.effect('system discovery names a provider that could not list its models, never "none"', () =>
 	Effect.gen(function* () {
@@ -2258,7 +2562,7 @@ it.effect('system discovery names a provider that could not list its models, nev
 				deciders: { _tag: 'Unavailable', reason: 'provider timed out' }
 			})
 		});
-		const system = yield* described(x, 'system');
+		const system = yield* described(x, 'system.models');
 		expect(system).toContain(
 			"System 1 models: unavailable (provider timed out)\nSystem 2 and members' models: model-a"
 		);
@@ -2469,20 +2773,14 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 				expect(yield* result(x, 'read_file', { id: 'o1', image: 1 })).toMatchObject({
 					result: { image: 'image-1.png' }
 				});
-				// a page image comes with its four overlapping quarters
-				expect(x.files.map((f) => f.mime)).toEqual([
-					'image/png',
-					'image/jpeg',
-					'image/jpeg',
-					'image/jpeg',
-					'image/jpeg'
-				]);
+				// a page image is attached whole without automatic tiling; explicit crops zoom on demand
+				expect(x.files.map((f) => f.mime)).toEqual(['image/png']);
 				const crops = [[0, 0, 0.5, 1]];
 				expect(yield* result(x, 'read_file', { id: 'o1', image: 1, crops })).toMatchObject({
 					result: { image: 'image-1.png', crops: 1 }
 				});
-				expect(x.files).toHaveLength(6);
-				expect(x.files[5]?.id).toContain('#crop:');
+				expect(x.files).toHaveLength(2);
+				expect(x.files[1]?.id).toContain('#crop:');
 				// a lone image needs no number; a document takes three zoom calls a turn
 				expect(yield* result(x, 'read_file', { id: 'o1', crops })).toMatchObject({
 					result: { image: 'image-1.png', crops: 1 }
@@ -2682,16 +2980,10 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 						'Read tender.pdf (ingested) (o1), lines 8-9 of 9',
 						'8: <p><img src="image-1.png" alt="site plan"></p>',
 						'9: End',
-						'Shown on your next step only (extract all visible fields/values now before unrelated lookups): image-1.png'
+						'Shown on your next step only: image-1.png'
 					].join('\n')
 				});
-				expect(x.files.map((f) => f.mime)).toEqual([
-					'image/png',
-					'image/jpeg',
-					'image/jpeg',
-					'image/jpeg',
-					'image/jpeg'
-				]);
+				expect(x.files.map((f) => f.mime)).toEqual(['image/png']);
 				expect(yield* result(x, 'read_file', { id: 'o1', text: '12.50' })).toMatchObject({
 					result: {
 						total: 1,
@@ -2741,7 +3033,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 		})
 	);
 	it.effect(
-		'a cache hit in another conversation converts nothing and still files its own output',
+		'reuses exact uploads across conversations and keeps renamed documents distinct',
 		() =>
 			Effect.gen(function* () {
 				const bytes = new TextEncoder().encode(`%PDF shared ${randomUUID()}`);
@@ -2750,29 +3042,36 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 					...tender,
 					html: tender.html + '\n<section data-page="2">\n<p>No text on this page.</p>\n</section>'
 				};
-				const port = { ingest: () => Effect.sync(() => (calls++, scanned)) };
-				const first = yield* holding(
-					`c-${randomUUID()}`,
-					{ name: 'a.pdf', mime: 'application/pdf', bytes },
-					port
-				);
-				yield* result(first.x, 'read_file', { id: first.id });
-				const other = yield* holding(
-					`c-${randomUUID()}`,
-					{ name: 'b.pdf', mime: 'application/pdf', bytes },
-					port
-				);
-				const answer = yield* result(other.x, 'read_file', { id: other.id, offset: 1, limit: 2 });
+				const read = (name: string) => Effect.gen(function* () {
+					const { x, id } = yield* holding(randomUUID(), { name, mime: 'application/pdf', bytes }, {
+						ingest: (file) => Effect.sync(() => {
+							calls++;
+							return { ...scanned, html: scanned.html.replace('Cover', file.name) };
+						})
+					});
+					const answer = yield* result(x, 'read_file', { id, offset: 1, limit: 2 });
+					expect(answer).toMatchObject({ result: expect.stringContaining('no text on pages 2') });
+					expect(answer).toMatchObject({
+						result: expect.stringContaining(`(o1), lines 1-2 of 12\n1: <h1>${name}</h1>\n2: Tender for site works`)
+					});
+					expect(yield* outputs(x)).toMatchObject([{
+						ingest: { source: id, status: 'ready' },
+						files: expect.arrayContaining([expect.objectContaining({ name: name.replace('.pdf', '.html') })])
+					}]);
+					return x;
+				});
+				yield* read('a.pdf');
+				const other = yield* read('a.pdf');
 				expect(calls).toBe(1);
 				expect(
 					kitLogs
-						.get(other.x)
-						?.filter((r) => r.event === 'ingest.convert' && r.conversation === other.x.conv.id)
+						.get(other)
+						?.filter((r) => r.event === 'ingest.convert' && r.conversation === other.conv.id)
 						.map((r) => r.attributes)
 				).toEqual([expect.objectContaining({ cached: true })]);
-				expect(answer).toMatchObject({
-					result: expect.stringMatching(/no text on pages 2[\s\S]*\(o1\), lines 1-2 of 12\n1: <h1>Cover<\/h1>\n2: Tender for site works\n/)
-				});
+				yield* read('b.pdf');
+				yield* read('b.pdf');
+				expect(calls).toBe(2);
 			})
 	);
 	it.effect(
@@ -3739,13 +4038,22 @@ describe('run_js', () => {
 			expect(asked).toHaveLength(200);
 		})
 	);
-	it.live('reports the host resource limit without allocating an oversized workload', () =>
+	it.live('classifies a host refusal and lets the next smaller run succeed', () =>
 		Effect.gen(function* () {
-			for (const code of ['cpu_budget', 'memory'] as const) {
-				const x = yield* ctx({}, { guest: { open: () => Effect.fail(FuselageError.make(code, 'guest', 'limit')) } });
-				expect(yield* run(x, { code: 'return 1;' })).toMatchObject({
-					result: { limit: code, error: expect.stringContaining('Reduce') }
-				});
+			for (const [code, resource] of [['cpu_budget', 'CPU'], ['memory', 'Memory']] as const) {
+				const guest = Context.get(yield* workspace, GuestIsolates);
+				let attempts = 0;
+				const constrained = yield* ctx({}, { guest: {
+					open: (...args) => ++attempts === 1
+						? Effect.fail(FuselageError.make(code, 'guest', 'host quota'))
+						: guest.open(...args)
+				} });
+				const answer = yield* run(constrained, { code: 'return Array(1000).fill(1);' });
+				expect(answer).toMatchObject({ result: {
+					limit: code, error: expect.stringContaining(resource + ' budget exhausted. Reduce')
+				} });
+				expect(yield* run(constrained, { code: 'return 6 * 7;' })).toEqual({ result: '42' });
+				expect(attempts).toBe(2);
 			}
 		})
 	);
@@ -3761,6 +4069,53 @@ describe('run_js', () => {
 			});
 			expect(yield* x.engine.db.rows(Schema.Struct({ name: Schema.String }), {
 				text: "SELECT name FROM sys_file WHERE name IN ('incomplete.txt', 'bad.png')", params: []
+			})).toEqual([]);
+		})
+	);
+	it.live('a failed store ends the export, names the files already kept and keeps nothing after it', () =>
+		Effect.gen(function* () {
+			const base = yield* ctx();
+			const files = required(base.engine.files);
+			let puts = 0;
+			const x: ToolContext = { ...base, engine: { ...base.engine, files: {
+				...files,
+				put: (bytes, meta) => ++puts === 2
+					? Effect.fail(new FacilityFailure({ kind: 'too_large', message: 'over the file limit' }))
+					: files.put(bytes, meta)
+			} } };
+			const names = ['kept-first.csv', 'lost-second.csv', 'never-third.csv'];
+			const code = 'return { files: ' + JSON.stringify(names.map((name) => ({ name, text: name }))) + ' };';
+			const stored = () => base.engine.db.rows(Schema.Struct({ id: Schema.String, name: Schema.String }), {
+				text: "SELECT id, name FROM sys_file WHERE name IN ('kept-first.csv', 'lost-second.csv', 'never-third.csv') ORDER BY name", params: []
+			});
+			expect(yield* run(x, { code })).toMatchObject({
+				result: {
+					error: expect.stringContaining('lost-second.csv was not kept: over the file limit'),
+					files: [{ id: expect.any(String), name: 'kept-first.csv' }]
+				}
+			});
+			const [kept, ...rest] = yield* stored();
+			expect(kept?.name).toBe('kept-first.csv');
+			expect(rest).toEqual([]);
+			expect(puts).toBe(2);
+			// The same call again in this turn finishes the export without storing the first file twice.
+			const whole = Schema.decodeUnknownSync(Schema.Struct({
+				result: Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) }))
+			}))(yield* run(x, { code }));
+			expect(whole.result.files.map((file) => file.id)).toContain(kept?.id);
+			expect((yield* stored()).map((row) => row.name)).toEqual(names);
+			expect(puts).toBe(4);
+		})
+	);
+	it.live('an answer over the size limit keeps none of its files', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx();
+			const answer = yield* run(x, {
+				code: "return { files: [{ name: 'oversized-answer.txt', text: 'x'.repeat(5 * 1024 * 1024) }] };"
+			});
+			expect(answer).toMatchObject({ result: { error: expect.stringContaining('the answer is over 4 MiB') } });
+			expect(yield* x.engine.db.rows(Schema.Struct({ name: Schema.String }), {
+				text: "SELECT name FROM sys_file WHERE name = 'oversized-answer.txt'", params: []
 			})).toEqual([]);
 		})
 	);
@@ -3786,6 +4141,31 @@ describe('run_js', () => {
 		});
 		return { x, next, save, saved, host, asked };
 	});
+	it.live('file runs commit output only after a successful exit, even if they wrote before failing', () =>
+		Effect.gen(function* () {
+			const { x } = yield* programs();
+			const write = "const fs = require('fs'); fs.writeFileSync('/out/staged.csv', 'order,total\\n1,375'); console.log('written');";
+			const task = skill_of({
+				'SKILL.md': '---\ndescription: Output fixture\n---\n',
+				'index.js': write + " if (process.argv[2] === 'throw') throw Error('unfinished'); process.exit(Number(process.argv[2]));"
+			});
+			const author = { ...x, skills: { fixture: task } };
+			const outputs = () => x.engine.db.rows(Schema.Struct({ name: Schema.String }), {
+				text: "SELECT f.name FROM sys_file f JOIN sys_conversation c ON c.outputs @> jsonb_build_array(jsonb_build_object('id', f.id)) WHERE c.id = $1",
+				params: [x.conv.id]
+			});
+			for (const mode of ['throw', 'invalid', '1', '17', '0']) {
+				const answer = yield* run(author, { file: 'fixture/index.js', args: [mode] });
+				expect(answer).toMatchObject({ result: {
+					console: ['written'],
+					...(mode === 'throw' ? { error: expect.stringContaining('unfinished') }
+						: mode === 'invalid' ? { error: expect.stringContaining('exit code') }
+						: { exitCode: Number(mode) })
+				} });
+				expect(yield* outputs()).toEqual(mode === '0' ? [{ name: 'staged.csv' }] : []);
+			}
+		})
+	);
 	it.live('makes file and code exclusive and tells the caller which field to omit', () =>
 		Effect.gen(function* () {
 			const { x, save } = yield* programs();
@@ -3806,12 +4186,66 @@ describe('run_js', () => {
 			const { x } = yield* programs();
 			expect((yield* requiredTool(x, 'run_js')).description).toContain('export default input => value');
 			expect((yield* requiredTool(yield* ctx(), 'run_js')).description).not.toContain('export default');
-			const codeModeLinter = createTsCodeModeLinter();
+			const typeService = yield* typingPortFor(x.engine.manifest, 'agent-tools-inline');
 			for (const code of ["import { zlibSync } from 'fflate';", "return await import('fflate');"]) {
-				const answer = yield* run({ ...x, codeModeLinter }, { code });
+				const answer = yield* run({ ...x, typeService }, { code });
 				expect(answer).toMatchObject({ result: { error: expect.stringContaining('export default') } });
-				expect(JSON.stringify(yield* run(yield* ctx({ codeModeLinter }), { code }))).not.toContain('export default');
+				expect(JSON.stringify(yield* run(yield* ctx({ typeService }), { code }))).not.toContain('export default');
 			}
+		})
+	);
+	it.live('lists only the owner’s exact-name file versions with content identities', () =>
+		Effect.gen(function* () {
+			const { next, save } = yield* programs();
+			const name = randomUUID() + '.ts';
+			const one = yield* save(name, 'export default () => 1;');
+			const two = yield* save(name, 'export default () => 2;');
+			const list = (x: ToolContext) => result(x, 'read_file', { name });
+			const { result: { versions } } = Schema.decodeUnknownSync(Schema.Struct({
+				result: Schema.Struct({
+					versions: Schema.Array(Schema.Struct({ id: Schema.String, sha256: Schema.String }))
+				})
+			}))(yield* list(next));
+			expect(new Set(versions.map((v) => v.id))).toEqual(new Set([one, two]));
+			expect(new Set(versions.map((v) => v.sha256)).size).toBe(2);
+			const other = { ...next, authority: member({ id: 'bob', admin: true }), conv: { ...next.conv, owner: 'bob' } };
+			expect(yield* list(other)).toEqual({ result: { versions: [] } });
+			expect(yield* result(next, 'read_file', { name: '%.ts' })).toEqual({ result: { versions: [] } });
+			for (const patch of [{ child: true }, { inApp: false }, { authority: other.authority }])
+				expect(yield* list({ ...next, ...patch })).toMatchObject({ result: { error: expect.any(String) } });
+			expect(yield* result(next, 'read_file', { name, id: one })).toMatchObject({
+				result: { error: expect.any(String) }
+			});
+		})
+	);
+	it.live('checks the supplied TypeScript versions before bundling and can roll back', () =>
+		Effect.gen(function* () {
+			const { next, host, save } = yield* programs();
+			const context = { ...next, typeService: yield* typingPortFor(next.engine.manifest, 'agent-tools-modules') };
+			const file = yield* save('entry.ts', "import { value } from './source.ts';\nexport default (): number => value;");
+			const number = yield* save('source.ts', 'export const value = 4;');
+			const string = yield* save('source.ts', "export const value = '4';");
+			const execute = (id: string) => run(context, { file, files: [{ id }] });
+			expect(yield* execute(number)).toEqual({ result: '4' });
+			const built = host.counts().built;
+			expect(yield* execute(string)).toMatchObject({
+				result: { error: expect.stringMatching(/entry\.ts:2:.*TS2322/) }
+			});
+			const invalid = yield* save('source.ts', "export const value: number = '4';");
+			expect(yield* execute(invalid)).toMatchObject({
+				result: { error: expect.stringMatching(/source\.ts:1:.*TS2322/) }
+			});
+			const oversized = 'return 1; //' + '界'.repeat(45000);
+			expect(yield* run(context, { code: oversized })).toMatchObject({
+				result: { error: expect.stringContaining('KiB') }
+			});
+			const large = yield* storeFile(next, required(next.engine.files), {
+				name: 'source.ts', mime: 'text/plain',
+				bytes: new TextEncoder().encode('export const value = 4;' + ' '.repeat(128 * 1024))
+			});
+			expect(yield* execute(large.id)).toMatchObject({ result: { error: expect.stringContaining('KiB') } });
+			expect(host.counts().built).toBe(built);
+			expect(yield* execute(number)).toEqual({ result: '4' });
 		})
 	);
 	it.live('preserves ordered same-name data by id while imports still require unique paths', () =>
@@ -4066,7 +4500,11 @@ describe('run_js', () => {
 					JSON.stringify(yield* run(x, { code: `return await tool('${name}', { path: 'src/example.ts', name: 'x' })` }))
 				).toContain(`A script cannot call '${name}': call it directly as its own tool call.`);
 			// type-checked, the same call is refused before running, naming where the tool is called
-			const checked = yield* ctx({ draft, authority: member({ admin: true }), codeModeLinter: createTsCodeModeLinter() });
+			const checked = yield* ctx({
+				draft,
+				authority: member({ admin: true }),
+				typeService: yield* typingPortFor(manifest, 'agent-tools-direct')
+			});
 			expect(
 				JSON.stringify(yield* run(checked, { code: `return await tools.describe_workspace({ names: ['tasks'] })` }))
 			).toContain("'describe_workspace' is not a script tool: call it directly, as its own tool call in this step.");
@@ -4091,7 +4529,7 @@ describe('run_js', () => {
 	);
 	it.live('reopens a returned CSV by id, derives another and preserves the original', () =>
 		Effect.gen(function* () {
-			const x = yield* ctx({ codeModeLinter: createTsCodeModeLinter() });
+			const x = yield* ctx({ typeService: yield* typingPortFor(manifest, 'agent-tools-csv') });
 			const file = Schema.decodeUnknownSync(Schema.Struct({
 				result: Schema.fromJsonString(Schema.Struct({
 					files: Schema.Tuple([Schema.Struct({ id: Schema.String })])
@@ -5447,6 +5885,27 @@ describe('approvals, record history and the audit trail', () => {
 	);
 });
 
+it.effect('offers only bound ledgers in the read description and the script API', () =>
+	Effect.gen(function* () {
+		const audit = yield* audit_shape(memory_audit().port).pipe(Effect.provide(NodeCrypto.layer));
+		for (const [x, logs, trail] of [
+			[yield* ctx({}, { audit }), true, true],
+			[yield* ctx(), true, false],
+			[yield* ctx({ authority: member() }, { audit }), false, false],
+			[yield* ctx({ authority: member({ admin: true, external: true }) }, { audit }), true, false]
+		] as const) {
+			const c = yield* catalogue(x);
+			const info = (yield* requiredTool(x, 'read')).description;
+			for (const [key, bound] of Object.entries({ $logs: logs, $audit: trail, $runs: true, $approvals: true })) {
+				expect(info.includes('"' + key + '"'), key).toBe(bound);
+				expect(c.api.includes('"' + key + '"'), key).toBe(bound);
+			}
+			expect(c.api).not.toMatch(/\b(any|unknown)\b/);
+		}
+	})
+);
+
+
 describe('a transcript row', () => {
 	it('holds no NUL, and keeps a backslash that only reads like one', () => {
 		expect(storable({ text: 'AC\0\0', code: '\\u0000', [`k\0`]: 1 })).toEqual({
@@ -5486,6 +5945,7 @@ describe('the catalogue', () => {
 					input: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] }
 				};
 				const x = yield* ctx({
+					typeService: yield* typingPortFor(manifest),
 					host_tools: [operation],
 					mcpTools: [external],
 					// each MCP call holds for the person's card; these run as approved
@@ -5514,9 +5974,14 @@ describe('the catalogue', () => {
 				// the catalogue names the MCP tool on one line; its schema is its declaration's
 				expect(offered.index['mcp:search__web_search']).toBe('search__web_search — Search');
 				expect(offered.api).not.toContain('search__web_search');
-				expect(yield* offered.run('describe_workspace', { names: ['search__web_search'] }, 'describe')).toEqual({
-					result: 'interface CodeModeTools {\n  /** Search */\n  readonly search__web_search: (input: { q: string }) => Promise<any>;\n}'
+				const mcpDesc = yield* offered.run('describe_workspace', { names: ['search__web_search'] }, 'describe');
+				expect(mcpDesc).toEqual({
+					result: expect.stringContaining('q: string')
 				});
+				expect(mcpDesc).toEqual({
+					result: expect.stringContaining('Promise<Json>')
+				});
+				expect(JSON.stringify(mcpDesc)).not.toMatch(/\b(any|unknown)\b/);
 				expect(host_calls).toEqual([]);
 				expect(yield* offered.run('workspace_lang', {}, 'host-call')).toEqual({
 					result: { ok: true }
@@ -5572,7 +6037,7 @@ describe('the catalogue', () => {
 		};
 		// the first note lists every line, the MCP tools among them
 		expect(catalogueNote(base, undefined)).toBe(
-			"[Catalogue]\nSkills (skill reads one):\n- pricing — How we price\nModels (fields, besides id, revision, created_at, updated_at, created_by, updated_by on every model; reads and writes beyond the default):\n- tasks(title: text) writes create\nMCP tools (tools.<name>; describe_workspace gives a tool's input):\n- search__web_search — Search"
+			"[Catalogue]\nSkills (skill reads one):\n- pricing — How we price\nModels (all have id, revision, created_at, updated_at, created_by, updated_by. Only listed writes are available.):\n- tasks(title: text) writes create\nMCP tools (tools.<name>; describe_workspace gives a tool's input):\n- search__web_search — Search"
 		);
 		expect(catalogueNote(base, base)).toBeUndefined();
 		const merged = {
@@ -5623,6 +6088,10 @@ it.effect('keys work hints to the effective authority, release and committed vis
 		const own = { ...x, conv: { ...x.conv, owner: 'ann' } };
 		const scope = required(workScope(own, 'v1'));
 		expect(workScope(own, 'v2')).not.toBe(scope);
+		for (const team of ['north', 'south'])
+			expect(workScope({ ...own, authority: member({ team }) }, 'v1')).not.toBe(scope);
+		for (const patch of [{ parent: 'parent' }, { envoy: 'bridge' }, { integration: 'source' }, { run: 'task' }])
+			expect(workScope({ ...own, conv: { ...own.conv, ...patch } }, 'v1')).toBeUndefined();
 		for (const authority of [member({ external: true }), member({ id: 'ben' })])
 			expect(workScope({ ...own, authority }, 'v1')).toBeUndefined();
 		for (const patch of [{ child: true }, { inApp: false }, { authority: { ...own.authority, preview: { by: 'admin', team: null } } }])
@@ -5656,22 +6125,88 @@ it('round trips setup identities without interpreting them as navigation or a se
 });
 
 describe('connect: the agent makes the connection, the person pairs it on a card', () => {
+	it.effect('uses current policy summaries and bound search without scanning a working tree', () =>
+		Effect.gen(function* () {
+			let walks = 0;
+			const source = {
+				files: async () => { walks++; return ['docs/guide.md']; },
+				read: async () => null
+			};
+			const policies = Object.fromEntries(Array.from({ length: 25 }, (_, index) => [
+				'role_' + index, { ...required(manifest.policies['staff']), description: 'desk ' + index + '中'.repeat(200) }
+			]));
+			const x = yield* ctx({ draft: source }, { manifest: layered({ ...manifest, policies }) });
+			const summary = yield* described(x, 'system');
+			const line = required(summary.split('\n').find((s) => s.startsWith('Declared policies')));
+			const listed = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)))(
+				line.slice(line.indexOf('{'))
+			);
+			expect(Object.keys(listed)).toEqual(Object.keys(policies).slice(0, 12));
+			expect(listed['role_0']).toBe('desk 0' + '中'.repeat(153) + '…');
+			expect(summary).toContain('workspace_grep');
+			expect(walks).toBe(0);
+			expect(yield* described({ ...x, draft: undefined, workspace: undefined }, 'system')).not.toContain('workspace_grep');
+			expect(yield* described({ ...x, authority: member() }, 'system')).toBe('system: nothing you may set up.');
+		})
+	);
+	it.effect('offers only usable forms as the workspace gains policies and connections', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx({}, { manifest: layered({ ...manifest, policies: {} }) });
+			const initial = yield* described(x, 'system');
+			expect(initial).toContain('Define a workspace policy');
+			expect(initial).toContain('No envoys exist');
+			const plan = { ...x, mode: 'plan' as const };
+			expect(yield* described(plan, 'system')).toContain('connections: []');
+			expect(yield* described(plan, 'system')).not.toContain('{"request":{"capability":');
+			for (const args of [
+				{ capability: 'envoy.create' },
+				{ capability: 'channel.create', record: 'missing' },
+				{ capability: 'integration.manage', record: 'missing' },
+				{ capability: 'secret.set', record: 'toString' },
+				{ capability: 'mcp.configure', record: 'absent' }
+			]) {
+				expect(initial).not.toContain('{"request":{"capability":"' + args.capability + '"');
+				expect(yield* result(x, 'connect', { request: args })).toMatchObject({ result: { error: expect.any(String) } });
+			}
+			const ready = yield* ctx({}, { manifest: layered(manifest) });
+			expect(yield* described(ready, 'system')).toContain('{"request":{"capability":"envoy.create"}}');
+			expect(yield* result(ready, 'connect', { request: { capability: 'envoy.create' } })).toMatchObject({ confirm: true });
+		})
+	);
 	it.effect('offers native setup only to the managing actor and never creates a record on offer', () =>
 		Effect.gen(function* () {
 			const x = yield* ctx({ turn: 'setup-offer' }, { manifest: layered(manifest) });
 			const count = () => x.engine.db.read([{ text: 'SELECT id FROM sys_envoy', params: [] }]);
 			const before = yield* count();
-			const request = { setup: 'envoy.create' };
-			expect(yield* result(x, 'connect', request)).toEqual({ confirm: true, input: request });
+			const preset = { capability: 'integration.create', integration: 'github' };
+			expect(yield* result(x, 'connect', { request: preset })).toEqual({ confirm: true, input: { setup: preset.capability, integration: preset.integration } });
+			const intent = required(setupRequest(preset.capability, undefined, preset.integration));
+			const url = new URL(systemUiPath(intent), 'https://workspace.example');
+			expect(systemUiIntent(url)?.request).toEqual({ capability: preset.capability, integration: preset.integration });
+			const request = { capability: 'envoy.create' };
+			expect(yield* result(x, 'connect', { request })).toEqual({ confirm: true, input: { setup: request.capability } });
 			for (const invalid of [
-				{ setup: 'mcp.configure', record: 'absent' },
-				{ setup: 'channel.create', record: 'absent' },
-				{ setup: 'envoy.create', record: 'bogus' },
-				{ setup: 'envoy.create', owner: 'workspace', integration: 'github' },
-				{ setup: 'constructor' }
-			]) expect(yield* result(x, 'connect', invalid)).toMatchObject({ result: { error: expect.any(String) } });
-			for (const authority of [member(), member({ external: true })])
-				expect(yield* result({ ...x, authority }, 'connect', request)).toMatchObject({ result: { error: expect.any(String) } });
+				{ capability: 'mcp.configure', record: 'absent' },
+				{ capability: 'integration.create', integration: 'absent' },
+				{ capability: 'integration.create', integration: 'personal_email' },
+				{ capability: 'member.invite', integration: 'github' },
+				{ capability: 'channel.create', record: 'absent' },
+				{ capability: 'envoy.create', record: 'bogus' },
+				{ capability: 'envoy.create', owner: 'workspace', integration: 'github' },
+				{ capability: 'envoy.create', configuration: { name: 'Unexpected' } },
+				{ capability: 'channel.create', record: randomUUID(), owner: 'workspace' },
+				{ instance: randomUUID(), name: 'Ignored' },
+				{ capability: 'constructor' }
+			]) expect(yield* result(x, 'connect', { request: invalid })).toMatchObject({ result: { error: expect.any(String) } });
+			const schema = (context: ToolContext) => catalogue(context).pipe(
+				Effect.map(({ direct }) => JSON.stringify(required(direct.find(tool => tool.name === 'connect')).input))
+			);
+			expect(yield* schema(x)).toContain(request.capability);
+			const restricted = { ...x, authority: member() };
+			const input = yield* schema(restricted);
+			expect(input).toContain('instance');
+			expect(input).not.toContain('capability');
+			expect(yield* result(restricted, 'connect', { request })).toMatchObject({ result: { error: expect.any(String) } });
 			expect(yield* count()).toEqual(before);
 		})
 	);
@@ -5697,11 +6232,11 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 		() =>
 			Effect.gen(function* () {
 				const x = yield* ctx({ turn: 'connect-github' }, { manifest: layered(manifest) });
-				const answer = yield* result(x, 'connect', {
+				const answer = yield* result(x, 'connect', { request: {
 					integration: 'github',
 					owner: 'workspace',
 					name: 'Org GitHub'
-				});
+				} });
 				const held = Schema.decodeUnknownSync(Held)(answer);
 				expect(held.input.integration).toBe('github');
 				expect(yield* row(x, held.input.instance)).toEqual([
@@ -5739,19 +6274,20 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 						}
 					);
 					const held = Schema.decodeUnknownSync(Held)(
-						yield* result(x, 'connect', {
+						yield* result(x, 'connect', { request: {
 							integration: 'crm',
 							owner: 'workspace',
 							configuration: {}
-						})
+						} })
 					);
 					expect(yield* row(x, held.input.instance)).toEqual([
 						{ integration: 'crm', owner: null }
 					]);
+					expect(yield* described(x, 'system')).toContain(JSON.stringify({ request: { capability: 'integration.create', integration: 'crm' } }));
 					expect(yield* result(x, 'describe_workspace', {})).toEqual({
 					result: expect.stringContaining('crm "The CRM account."')
 				});
-					expect(yield* result(x, 'connect', { integration: 'nope', owner: 'workspace' })).toEqual({
+					expect(yield* result(x, 'connect', { request: { integration: 'nope', owner: 'workspace' } })).toEqual({
 					result: { error: expect.stringContaining('crm') }
 				});
 				})
@@ -5762,25 +6298,30 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 			const una = '0199a000-0000-4000-8000-0000000c0a01';
 			const x = yield* ctx({ turn: 'connect-mine', authority: member({ admin: true, id: una }) }, { manifest: layered(manifest) });
 			yield* user(x, una, 'una@example.test', true);
-			const held = Schema.decodeUnknownSync(Held)(yield* result(x, 'connect', { integration: 'personal_email', owner: 'me' }));
+			const held = Schema.decodeUnknownSync(Held)(yield* result(x, 'connect', { request: { integration: 'personal_email', owner: 'me' } }));
 			expect(yield* row(x, held.input.instance)).toEqual([
 				{ integration: 'personal_email', owner: una }
 			]);
 			// there is no way to name someone else as the owner
 			expect(
-				yield* result(x, 'connect', {
+				yield* result(x, 'connect', { request: {
 					integration: 'personal_email',
 					owner: '0199a000-0000-4000-8000-0000000c0a02'
-				})
+				} })
 			).toEqual({
 				result: { error: expect.stringContaining('Invalid parameters') }
 			});
 			// a colleague's personal connection is theirs to pair
 			const colleague = '0199a000-0000-4000-8000-0000000c0a03';
 			const other = yield* ctx({ turn: 'connect-theirs', authority: member({ admin: true, id: colleague }) }, { manifest: layered(manifest) });
-			expect(yield* result(other, 'connect', { instance: held.input.instance })).toEqual({
-				result: { error: 'Only its owner pairs a personal connection.' }
-			});
+			const unavailable = yield* result(other, 'connect', { request: { instance: 'absent' } });
+			expect(unavailable).toMatchObject({ result: { error: expect.any(String) } });
+			expect(yield* result(other, 'connect', { request: { instance: held.input.instance } })).toEqual(unavailable);
+			expect(yield* result(x, 'connect', { request: { instance: held.input.instance, integration: 'github' } })).toEqual(unavailable);
+			expect(yield* result(x, 'connect', { request: { instance: held.input.instance } })).toEqual(held);
+			const system = yield* result(other, 'describe_workspace', { names: ['system'] });
+			expect(system).toMatchObject({ result: expect.stringContaining('# System') });
+			expect(JSON.stringify(system)).not.toContain(held.input.instance);
 		})
 	);
 	it.effect('a caller without the write grant is refused and nothing is created', () =>
@@ -5790,7 +6331,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				text: 'SELECT count(*)::int AS n FROM sys_integration',
 				params: []
 			});
-			const answer = yield* result(x, 'connect', { integration: 'github', owner: 'workspace' });
+			const answer = yield* result(x, 'connect', { request: { integration: 'github', owner: 'workspace' } });
 			expect(Schema.is(Held)(answer)).toBe(false);
 			expect(
 				yield* x.engine.db.rows(Schema.Struct({ n: Schema.Number }), {
@@ -5798,6 +6339,28 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 					params: []
 				})
 			).toEqual(before);
+		})
+	);
+	it.effect('a connection and its binding succeed or fail together and a repeat reuses the pair', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx({ turn: 'connect-atomic' }, { manifest: layered(manifest) });
+			const envoy = crypto.randomUUID();
+			const args = { envoy, integration: 'whatsapp', owner: 'workspace', name: 'Atomic line' };
+			const installed = () => x.engine.db.rows(Schema.Struct({ id: Schema.String, envoy: Schema.NullOr(Schema.String) }), {
+				text: 'SELECT i.id, ec.envoy::text FROM sys_integration i LEFT JOIN sys_envoy_channel ec ON ec.integration=i.id WHERE i.name=$1',
+				params: [args.name]
+			});
+			yield* x.engine.db.write({
+				text: "INSERT INTO sys_envoy (id, name, active) VALUES ($1, 'Atomic desk', false)",
+				params: [envoy]
+			});
+			expect(yield* result(x, 'connect', { request: args })).toMatchObject({ result: { kind: 'refused' } });
+			expect(yield* installed()).toEqual([]);
+			yield* x.engine.db.write({ text: 'UPDATE sys_envoy SET active=true WHERE id=$1', params: [envoy] });
+			const next = { ...x, turn: 'connect-atomic-retry' };
+			const card = Schema.decodeUnknownSync(Held)(yield* result(next, 'connect', { request: args }));
+			expect(yield* result(next, 'connect', { request: args })).toEqual(card);
+			expect(yield* installed()).toEqual([{ id: card.input.instance, envoy }]);
 		})
 	);
 	it.effect("an envoy's unpaired channel is paired in place: a card, no second row", () =>
@@ -5813,7 +6376,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				text: "INSERT INTO sys_envoy_channel (id, envoy, integration) VALUES (gen_random_uuid(), $1::uuid, 'connect-desk')",
 				params: [envoy]
 			});
-			expect(yield* result(x, 'connect', { integration: 'whatsapp', envoy })).toEqual({
+			expect(yield* result(x, 'connect', { request: { integration: 'whatsapp', envoy } })).toEqual({
 				confirm: true,
 				input: { instance: 'connect-desk', integration: 'whatsapp' }
 			});
@@ -5822,7 +6385,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = 'connect-desk'`,
 				params: []
 			});
-			expect(yield* result(x, 'connect', { instance: 'connect-desk' })).toEqual({
+			expect(yield* result(x, 'connect', { request: { instance: 'connect-desk' } })).toEqual({
 				result: {
 					instance: 'connect-desk',
 					integration: 'whatsapp',
@@ -5830,6 +6393,133 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 					state: 'connected'
 				}
 			});
+		})
+	);
+	it.effect('an external member is offered no connect and makes no connection: the host pairs for internal members only', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx(
+				{ turn: 'connect-external', audience: 'member', authority: member({ external: true }) },
+				{ manifest: layered(manifest) }
+			);
+			const accounts = x.engine.db.rows(Schema.Struct({ n: Schema.Number }), {
+				text: 'SELECT count(*)::int AS n FROM sys_integration',
+				params: []
+			});
+			const before = yield* accounts;
+			expect(fixedTools('member', false, { source: true, delegation: true }).map((t) => t.name)).not.toContain('connect');
+			// the binding follows the actor, whatever audience a turn was built for
+			for (const audience of ['member', 'staff'] as const) {
+				const offered = { ...x, audience };
+				expect(yield* names(offered)).not.toContain('connect');
+				for (const request of [
+					{ integration: 'personal_email', owner: 'me' },
+					{ integration: 'github', owner: 'workspace' },
+					{ instance: 'absent' }
+				] as const)
+					expect(yield* result(offered, 'connect', { request })).toEqual({
+						result: { error: expect.stringContaining("Tool 'connect' is not available") }
+					});
+			}
+			expect(yield* accounts).toEqual(before);
+		})
+	);
+	it.effect(
+		'a member holding a personal_connections policy pairs their own account: never one for the workspace, never a colleague\'s',
+		() =>
+			Effect.gen(function* () {
+				const policied: EngineManifest = {
+					...manifest,
+					policies: {
+						connector: {
+							description: 'Connects a personal mailbox',
+							grants: {},
+							capabilities: { personal_connections: ['personal_email'] }
+						}
+					}
+				};
+				const holder = (id: string) =>
+					compile_authority(policied, { actor: member({ id }).actor, admin: false, policies: ['connector'] }, id);
+				const vera = '0199a000-0000-4000-8000-0000000c0b01',
+					wren = '0199a000-0000-4000-8000-0000000c0b02';
+				const x = yield* ctx(
+					{ turn: 'connect-personal-shared', authority: yield* holder(vera) },
+					{ manifest: layered(policied) }
+				);
+				yield* user(x, vera, 'vera@example.test');
+				yield* user(x, wren, 'wren@example.test');
+				const accounts = x.engine.db.rows(Schema.Struct({ n: Schema.Number }), {
+					text: 'SELECT count(*)::int AS n FROM sys_integration',
+					params: []
+				});
+				const before = yield* accounts;
+				expect(
+					yield* result(x, 'connect', { request: { integration: 'personal_email', owner: 'workspace' } })
+				).toMatchObject({ result: { kind: 'refused' } });
+				expect(yield* accounts).toEqual(before);
+				const own = { ...x, turn: 'connect-personal-own' };
+				const held = Schema.decodeUnknownSync(Held)(
+					yield* result(own, 'connect', { request: { integration: 'personal_email', owner: 'me' } })
+				);
+				expect(yield* row(x, held.input.instance)).toEqual([{ integration: 'personal_email', owner: vera }]);
+				const colleague = yield* ctx(
+					{ turn: 'connect-personal-colleague', authority: yield* holder(wren) },
+					{ manifest: layered(policied) }
+				);
+				expect(yield* result(colleague, 'connect', { request: { instance: held.input.instance } })).toEqual({
+					result: { error: 'Connection unavailable.' }
+				});
+				// asking again holds the same account, never a second
+				expect(yield* result(own, 'connect', { request: { instance: held.input.instance } })).toEqual(held);
+				expect(yield* accounts).toEqual([{ n: required(before[0]).n + 1 }]);
+			})
+	);
+	it.effect('a connection its provider failed keeps the stored state name, error, in the connect answer and the system listing', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx({ turn: 'connect-error' }, { manifest: layered(manifest) });
+			yield* seed_accounts(x.engine.db, [
+				{
+					id: 'connect-revoked',
+					integration: 'github',
+					status: { state: 'error', error: 'The grant was revoked.', code: 'loggedOut' }
+				}
+			]);
+			expect(yield* connectionFact(x.engine, x.authority, 'connect-revoked')).toEqual({
+				instance: 'connect-revoked',
+				integration: 'github',
+				owner: 'workspace',
+				state: 'error',
+				error: 'The grant was revoked.'
+			});
+			const listed = required(
+				(yield* described(x, 'system')).split('\n').find((line) => line.startsWith('connections: '))
+			);
+			expect(
+				Schema.decodeUnknownSync(
+					Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, state: Schema.String })))
+				)(listed.slice('connections: '.length))
+			).toContainEqual({ id: 'connect-revoked', state: 'error' });
+		})
+	);
+	it.effect('a declared MCP server is listed with its setup form, and connect holds that form: no secret is stored on offer', () =>
+		Effect.gen(function* () {
+			const hq = { description: 'HQ tools', url: 'HQ_URL', auth: { bearer: 'HQ_TOKEN' } };
+			const x = yield* ctx({ turn: 'mcp-configure' }, { manifest: layered({ ...manifest, mcp: { hq } }) });
+			const secrets = x.engine.db.rows(Schema.Struct({ n: Schema.Number }), {
+				text: "SELECT count(*)::int AS n FROM sys_config WHERE key LIKE 'secret:%'",
+				params: []
+			});
+			const before = yield* secrets;
+			const system = (yield* described(x, 'system')).split('\n');
+			expect(system).toContain('{"request":{"capability":"mcp.configure","record":"<MCP name>"}} MCP server');
+			expect(system).toContain('mcp: hq');
+			expect(yield* result(x, 'connect', { request: { capability: 'mcp.configure', record: 'hq' } })).toEqual({
+				confirm: true,
+				input: { setup: 'mcp.configure', record: 'hq' }
+			});
+			expect(yield* result(x, 'connect', { request: { capability: 'mcp.configure', record: 'down' } })).toEqual({
+				result: { error: 'Choose a declared MCP server.' }
+			});
+			expect(yield* secrets).toEqual(before);
 		})
 	);
 });

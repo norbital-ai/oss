@@ -460,7 +460,7 @@ describe('acts, starts, uploads and the session', () => {
 				Response.json({ error: { code: 'busy', message: busy } }, { status: 503 })
 			);
 			expect(
-				yield* Effect.flip(fuselage.approvals.decide('r1', { decision: 'reject', reason: 'No' }))
+				yield* Effect.flip(fuselage.approvals.decide('r1', { revision: 3, decision: 'reject', reason: 'No' }))
 			).toMatchObject({ _tag: 'ActRefused', code: 'rate_limited', message: busy });
 		})
 	);
@@ -558,6 +558,7 @@ describe('acts, starts, uploads and the session', () => {
 	it.effect('approvals and uploads revive every answer; an upload refusal retains its code', () =>
 		Effect.gen(function* () {
 			const approval: ApprovalView = {
+				revision: 3,
 				id: 'r1',
 				model: 'jobs',
 				record: 'j1',
@@ -634,7 +635,7 @@ describe('acts, starts, uploads and the session', () => {
 			};
 			const answering = (output: typeof decided | null) =>
 				Effect.flatMap(client(outcome({ kind: 'committed', output, records: [] })), ({ fuselage }) =>
-					fuselage.approvals.decide('r1', { decision: 'reject', reason: 'No' })
+					fuselage.approvals.decide('r1', { revision: 3, decision: 'reject', reason: 'No' })
 				);
 			expect(yield* answering(decided)).toMatchObject({ kind: 'committed', output: decided });
 			expect(yield* Effect.flip(answering(null))).toMatchObject({ _tag: 'ProtocolFailed' });

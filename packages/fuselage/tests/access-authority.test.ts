@@ -589,7 +589,7 @@ describe('engine/identity: remembered member rows', () => {
 				write: () => Effect.succeed({ rows: [], affected: 0 }),
 				transaction: () => Effect.die(new Error('unused'))
 			});
-			const as = new Authorities(m, 'r1', { remember: true });
+			const as = new Authorities(m, 'r1', { cache: 'session' });
 			yield* as.member(db, 'bootstrap', 'u1');
 			yield* as.member(db, 'bootstrap', 'u1');
 			expect(reads).toBe(1);

@@ -129,7 +129,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	const manifestHash = sha256_hex(JSON.stringify(m));
 	// a parent's id per finished sub-agent; a subscriber past this many unread drops the oldest, and re-reads the table
 	const reports = yield* PubSub.sliding<string>(256);
-	const authorities = new Authorities(m, 'agent', { remember: true });
+	const authorities = new Authorities(m, manifestHash, { cache: 'compiled' });
 	const workspaceSkills = makeWorkspaceSkills(m, config.skill_files);
 	const resolve = makeAuthorityResolver(config, authorities, db, e.live.publish);
 	const running = yield* FiberMap.make<
@@ -286,6 +286,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 
 	const attachments = (member: string, refs: readonly Json[]) => attachmentsFor(db, member, refs);
 	const api = {
+		settled: FiberMap.awaitEmpty(running).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore),
 		start: store.start,
 		post: queue.post,
 		kick,

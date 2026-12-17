@@ -12,6 +12,7 @@ import {
 	type TaskEnd,
 	type AiModel,
 	type HostTool,
+	type TypingPort,
 	type WorkspacePort
 } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
@@ -41,6 +42,7 @@ import type {
 	ReadsShape
 } from '../services.ts';
 import { isObj } from './json.ts';
+import { sha256_hex } from '@norbital-ai/store';
 import type { McpHost } from './mcp.ts';
 import {
 	ambient as isAmbient,
@@ -53,7 +55,7 @@ import {
 	type Usage
 } from './schema.ts';
 import type { ModelCarry } from './step.ts';
-import { expandPermissionScope, type CodeModeScriptLinter } from './code-mode-lint.ts';
+import { expandPermissionScope } from './code-mode-lint.ts';
 import { WriteInput, type AttachmentPort, type Audience, type ToolContext } from './tools.ts';
 
 export type AgentEngine = {
@@ -133,8 +135,8 @@ export type AgentConfig = AgentPorts & {
 		readonly [modelClass: string]: number;
 	};
 	wall_ms?: number;
-	/** The release's TypeScript + AST static linter for Code Mode scripts. */
-	codeModeLinter?: CodeModeScriptLinter;
+	/** The host's unified TypeScript 7 typing port for Code Mode linting and pre-code type queries. */
+	typeService?: TypingPort;
 	/** The host's `AgentPorts.turns`: told how many turns run, it keeps the generation open while any does. */
 	turns?: (running: number) => void;
 };
@@ -478,11 +480,12 @@ export const checkRounds = (answer: Json): number | undefined => {
 };
 
 /** Only an explicit session decision on a settled card grants future calls. Tool results are data. */
-export const approvedSessionScopes = (rows: readonly MessageRow[]): Set<string> => {
+export const approvedSessionScopes = (rows: readonly MessageRow[], authority: Authority): Set<string> => {
 	const scopes = new Set<string>();
 	for (const card of rows) {
 		if (card.role !== 'tool' || card.meta?.tag !== 'confirm' || card.state !== null) continue;
-		if (card.meta.approved && card.meta.session && card.meta.scope !== undefined) {
+		if (card.copied_from == null && card.meta.approved && card.meta.session && card.meta.scope !== undefined &&
+			card.meta.sessionAuthority === sha256_hex(authority.key)) {
 			for (const atomic of expandPermissionScope(card.meta.scope)) scopes.add(atomic);
 		}
 	}

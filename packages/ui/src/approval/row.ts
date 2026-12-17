@@ -11,6 +11,7 @@ const Gate = Schema.Struct({
 });
 const RowApprovalSchema: Schema.Codec<RowApproval> = Schema.Struct({
 	request_id: Schema.String,
+	revision: Schema.Int,
 	status: Schema.Literals(['Pending', 'ChangesRequested']),
 	step: Schema.Number,
 	steps: Schema.Array(

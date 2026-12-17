@@ -198,7 +198,9 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	pdfPreviewError: '无法预览 PDF',
 	loadingPdf: '正在加载 PDF…',
 	noPdfAvailable: '暂无可预览的 PDF',
-	noPdfAvailableHint: '请提供 PDF 文件数据或文档链接以预览。'
+	noPdfAvailableHint: '请提供 PDF 文件数据或文档链接以预览。',
+	autoTracked: '自动跟随',
+	reattachDerived: '恢复自动跟随'
 };
 
 /** The kit's model-view messages in Chinese. */

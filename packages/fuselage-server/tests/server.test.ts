@@ -21,7 +21,7 @@ import {
 import { conformance, HOST_API_VERSION, SUPPORTED_HOST_API_VERSIONS } from '@norbital-ai/host-api';
 import {
 	artifact_port,
-	host_api_v4,
+	host_api_v5,
 	keys_port,
 	PgliteDb,
 	Pristine,
@@ -152,11 +152,25 @@ export const HOST_API = {
 	guest_execution: 'source',
 	codeModeLinter,
 	activate: (ports, options) =>
+		expect(!('typing' in ports), 'a typing port came to pre-v5') ??
 		expect(ports.agent.codeModeLinter === codeModeLinter, 'no linter came back') ??
 		expect((typeof ports.bundler.bundle === 'function') === ${process.platform === 'darwin' ? existsSync('/usr/bin/sandbox-exec') : process.platform === 'linux' && existsSync('/usr/bin/bwrap')}, 'unexpected file-run capability') ??
-		current.activate(ports, options),
+		current.activate({ ...ports, typing: { _tag: 'Off' } }, options),
 	branch: (ports, options) =>
 		expect(!('scope' in ports), 'a scope came') ?? current.branch({ ...ports, scope: 'start' }, options)
+};
+`;
+const as_v4 = () => `
+import { HOST_API as current } from ${JSON.stringify(pathToFileURL(`${FUSELAGE}/build/host-api.js`).href)};
+const expect = (ok, message) => ok ? undefined : Promise.reject({ _tag: 'HostDefect', message });
+export const HOST_API = {
+	...current,
+	version: 4,
+	activate: (ports, options) =>
+		expect(!('typing' in ports), 'a typing port came to v4') ??
+		current.activate({ ...ports, typing: { _tag: 'Off' } }, options),
+	branch: (ports, options) =>
+		expect('scope' in ports, 'no scope came to v4') ?? current.branch(ports, options)
 };
 `;
 
@@ -176,7 +190,7 @@ describe('a release served through its runtime', () => {
 			const mod: unknown = yield* Effect.promise(
 				() => import(pathToFileURL(path.join(FUSELAGE, 'build', 'host-api.js')).href)
 			);
-			const api = host_api_v4(
+			const api = host_api_v5(
 				typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod
 			);
 			const scope = yield* Scope.Scope;
@@ -258,6 +272,7 @@ describe('a release served through its runtime', () => {
 					expect(
 						yield* name(yield* workspaceOn(dir, `speaks-${version}`, before_v4(version)))
 					).toBe('Release fixture');
+				expect(yield* name(yield* workspaceOn(dir, 'speaks-4', as_v4()))).toBe('Release fixture');
 			}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 	);
 

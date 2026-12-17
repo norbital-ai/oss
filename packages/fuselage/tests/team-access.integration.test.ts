@@ -107,7 +107,7 @@ layer(TestWorkspace.layer({ manifest: source }))('team rows', (it) => {
 			]) yield* t.db.write({ text: query, params: [] });
 			const roles = { model: 'grants', bundles: { assignments: 'role_assignments', levels: 'role_levels' } };
 			const current = { ...source, workspace: { ...source.workspace, tz: 'Asia/Singapore', memberships: roles } };
-			const authorities = new Authorities(current, 'bound', { remember: true });
+			const authorities = new Authorities(current, 'bound', { cache: 'session' });
 			const member = () => authorities.member(t.db, 'bootstrap', reader.id);
 			const write = (text: string, params: string[] = []) => t.db.write({ text, params });
 			yield* write("INSERT INTO grants VALUES ($1,'viewer-id',null)", [reader.id]);

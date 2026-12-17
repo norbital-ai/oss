@@ -1,8 +1,9 @@
 // The draft of one mounted `Form`, shared with its `Field`s by context. A field reads and writes the draft; unmounting
 // a field (a lazy tab, a collapsed section) never drops its value, because the value lives here.
 import { Effect, Fiber, FiberSet, Option, Schema } from 'effect';
-import { flushSync, getContext, setContext } from 'svelte';
+import { flushSync, getContext, setContext, untrack } from 'svelte';
 
+import { equal_json } from '@norbital-ai/store/kind';
 import { value_object, type Value } from '../kinds/kind.js';
 import { randomId } from '../utilities/url.js';
 import type { IdOf } from '../model/types.js';
@@ -87,6 +88,31 @@ export type CapabilitiesState =
 /** One invariant a registered rule finds broken: `field` is any key the rule chooses (`repayments.3.amount`). */
 export type SemanticIssue = { readonly field: string; readonly message: string };
 
+/** Explicit lifecycle of a derived (watcher) field on a `FormState`. */
+export type FieldDeriveState<V extends Value = Value> =
+	| { readonly status: 'inactive' }
+	| { readonly status: 'tracking'; readonly source?: string; readonly value: V }
+	| { readonly status: 'overridden'; readonly source?: string; readonly latest: V };
+
+/**
+ * Reactive derived (watcher) field specification: tracks `fn(form)` until the user manually edits the field,
+ * then locks to the user's input until reattached or reset.
+ */
+export type FieldDerive<V extends Value = Value, F extends FormState = FormState> = {
+	/**
+	 * Reactive derivation function. Returning `undefined` leaves the current value intact
+	 * (e.g. while an async lookup is loading); returning `null` clears an optional field.
+	 */
+	readonly fn: (form: F) => V | undefined;
+	/**
+	 * Whether tracking is enabled. Defaults to `form.mode === 'create'`, so edit forms never
+	 * overwrite existing server values unless explicitly enabled.
+	 */
+	readonly enabled?: boolean | ((form: F) => boolean);
+	/** Localized short label naming what is tracked (shown in tooltip / badge). */
+	readonly source?: string;
+};
+
 /**
  * The draft of one mounted `Form`: values, errors, notice and pending state, shared with its `Field`s; values survive a field unmounting.
  */
@@ -149,6 +175,11 @@ export class FormState {
 	/** `true` once submit/validate has run, so untouched create fields stay clean until interacted with or submitted. */
 	submitted = $state(false);
 	#touched = $state.raw<ReadonlySet<string>>(new Set());
+	#overridden = $state.raw<ReadonlySet<string>>(new Set());
+	#derivations = $state.raw<Readonly<Record<string, FieldDerive<Value>>>>({});
+	#deriveDepth = 0;
+	/** Optional client-minted id (`new_id(model)`) attached to a create payload so sibling `acts` can reference it. */
+	create_id: string | undefined = undefined;
 	/** Every registered rule's current issues; kept apart from `errors` so fixing a value clears its issue at once. */
 	readonly semantic_errors: readonly SemanticIssue[] = $derived(
 		this.#rules.flatMap((rule) => rule())
@@ -254,6 +285,11 @@ export class FormState {
 						([relation]) => this.spec.children?.[relation] !== undefined
 					)
 				);
+			const overrides = saved['overrides'];
+			if (Array.isArray(overrides))
+				this.#overridden = new Set(
+					overrides.filter((name): name is string => typeof name === 'string')
+				);
 			this.restored = true;
 		} catch (cause) {
 			// a draft from an older build or another origin: log and drop the corrupt entry
@@ -276,15 +312,24 @@ export class FormState {
 			const children = Object.fromEntries(
 				Object.entries(this.children).filter(([, operations]) => operations.length > 0)
 			);
+			const overrides = [...this.#overridden].sort();
 			if (
 				Object.keys(values).length === 0 &&
 				Object.keys(children).length === 0 &&
+				overrides.length === 0 &&
 				Object.keys(this.#child_seeds).length === 0
 			) {
 				storage.removeItem(this.#storageKey);
 				return;
 			}
-			storage.setItem(this.#storageKey, JSON.stringify({ values, children }));
+			storage.setItem(
+				this.#storageKey,
+				JSON.stringify({
+					values,
+					children,
+					...(overrides.length > 0 ? { overrides } : {})
+				})
+			);
 		} catch {
 			// fuselage-check:allow empty-catch -- localStorage quota or security denial leaves the form functional without a saved draft
 		}
@@ -475,6 +520,14 @@ export class FormState {
 			this.locked(name)
 		)
 			return;
+		const changedValue = !equal_json(this.values[name] ?? null, value ?? null);
+		if (
+			changedValue &&
+			this.#derivationEnabled(name) &&
+			!this.#overridden.has(name)
+		) {
+			this.#overridden = new Set([...this.#overridden, name]);
+		}
 		if (this.#refused && !Object.is(this.values[name], value)) this.#clearRefusal();
 		this.values[name] = value;
 		if (!this.#touched.has(name)) this.#touched = new Set([...this.#touched, name]);
@@ -483,6 +536,98 @@ export class FormState {
 			this.errors = new Map(
 				[...this.errors].filter(([k]) => k !== name && !k.startsWith(`${name}.`))
 			);
+		this.#persist();
+	}
+	/** Internal/derived write: updates the field value without marking it manually overridden or touched. */
+	set_derived(name: string, value: Value): void {
+		if (
+			this.spec.readonly ||
+			this.spec.fields.find((f) => f.name === name)?.readonly ||
+			this.locked(name)
+		)
+			return;
+		if (equal_json(this.values[name] ?? null, value ?? null)) return;
+		if (this.#refused) this.#clearRefusal();
+		this.values[name] = value;
+		if (this.errors.size > 0)
+			this.errors = new Map(
+				[...this.errors].filter(([k]) => k !== name && !k.startsWith(`${name}.`))
+			);
+		this.#persist();
+	}
+	/** Names of fields with registered derived (watcher) rules on this form. */
+	get derived_fields(): readonly string[] {
+		return Object.keys(this.#derivations);
+	}
+	/** Registers a derived (watcher) rule for `name`; returns an unregister function. */
+	register_derive(name: string, spec: FieldDerive<Value>): () => void {
+		untrack(() => {
+			this.#derivations = { ...this.#derivations, [name]: spec };
+		});
+		return () => {
+			untrack(() => {
+				if (this.#derivations[name] !== spec) return;
+				const next = { ...this.#derivations };
+				delete next[name];
+				this.#derivations = next;
+			});
+		};
+	}
+	#derivationEnabled(name: string): boolean {
+		const spec = this.#derivations[name];
+		if (
+			spec === undefined ||
+			this.mode === 'view' ||
+			this.spec.readonly === true ||
+			this.spec.fields.find((f) => f.name === name)?.readonly === true ||
+			this.locked(name)
+		)
+			return false;
+		if (spec.enabled === undefined) return this.mode === 'create';
+		return typeof spec.enabled === 'function' ? spec.enabled(this) : spec.enabled;
+	}
+	/** Reactive state of a field's derived watcher (`inactive | tracking | overridden`). */
+	derive_state(name: string): FieldDeriveState {
+		const spec = this.#derivations[name];
+		if (spec === undefined || !this.#derivationEnabled(name)) return { status: 'inactive' };
+		const computed = spec.fn(this);
+		const value = computed === undefined ? (this.values[name] ?? null) : computed;
+		if (this.#overridden.has(name))
+			return {
+				status: 'overridden',
+				...(spec.source === undefined ? {} : { source: spec.source }),
+				latest: value
+			};
+		return {
+			status: 'tracking',
+			...(spec.source === undefined ? {} : { source: spec.source }),
+			value
+		};
+	}
+	/** Evaluates and applies currently tracking derived fields (with cycle protection). */
+	sync_derived(targetName?: string): void {
+		if (this.#deriveDepth >= 4) return;
+		this.#deriveDepth++;
+		try {
+			const names = targetName === undefined ? Object.keys(this.#derivations) : [targetName];
+			for (const name of names) {
+				const spec = this.#derivations[name];
+				if (spec === undefined || !this.#derivationEnabled(name) || this.#overridden.has(name))
+					continue;
+				const next = spec.fn(this);
+				if (next !== undefined) untrack(() => this.set_derived(name, next));
+			}
+		} finally {
+			this.#deriveDepth--;
+		}
+	}
+	/** Clears a manual override on `name` and immediately snaps back to live tracking. */
+	reattach_derive(name: string): void {
+		if (!this.#overridden.has(name)) return;
+		const nextSet = new Set(this.#overridden);
+		nextSet.delete(name);
+		this.#overridden = nextSet;
+		this.sync_derived(name);
 		this.#persist();
 	}
 	/** Holds a submit until `work` (an upload writing its ref into the draft) settles. */
@@ -642,10 +787,17 @@ export class FormState {
 			}
 			const nested = childOperations(this.children, target.mode);
 			const hasChildren = Object.keys(nested.set).length > 0;
+			const withCreateId = (row: Value | null) =>
+				target.of === 'model' &&
+				target.mode === 'create' &&
+				this.create_id !== undefined &&
+				value_object(row)
+					? { id: this.create_id, ...row }
+					: row;
 			const input = !hasChildren
-				? scalar
+				? withCreateId(scalar)
 				: target.of === 'model' && target.mode === 'create'
-					? { ...(value_object(scalar) ? scalar : {}), ...nested.set }
+					? withCreateId({ ...(value_object(scalar) ? scalar : {}), ...nested.set })
 					: {
 							target: {
 								id: target.id ?? null,
@@ -687,6 +839,7 @@ export class FormState {
 		this.#refused = false;
 		this.submitted = false;
 		this.#touched = new Set();
+		this.#overridden = new Set();
 		this.notice = null;
 		this.run = null;
 		this.#startAttempt = undefined;
@@ -695,6 +848,7 @@ export class FormState {
 		for (const form of this.child_forms.values()) form.reset();
 		this.child_forms.clear();
 		this.#clearStorage();
+		this.sync_derived();
 		for (const reset of this.#resets) reset();
 	}
 

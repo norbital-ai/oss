@@ -8,10 +8,12 @@ import {
 	type GuestIsolatesPort,
 	HostApiFailure,
 	is_off,
+	type Off,
 	off,
 	type Release,
 	scope_deadlines,
 	type Serving,
+	type TypingPort,
 	type WorkspaceLinks
 } from '@norbital-ai/host-api';
 import { FuselageError, CODES, PHASES } from '../protocol/errors.ts';
@@ -48,6 +50,8 @@ export type ServeOptions = {
 	readonly workspace: { readonly name: string; readonly handle: string };
 	/** Runs guest work under the host's compute envelope: link ingress, deadline wakes and cron fires. */
 	readonly admit: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<A, E | FuselageError>;
+	/** Unified TypeScript 7 typing port for Code Mode linting and pre-code type queries. */
+	readonly typing?: TypingPort | Off;
 	readonly log: (line: string) => void;
 };
 export type Generation = { readonly workspace: ActiveWorkspace; readonly links: WorkspaceLinks };
@@ -128,6 +132,7 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 					images: options.native.images,
 					mcp: options.native.mcp,
 					bundler,
+					typing: options.typing ?? off,
 					convert: serving.convert ?? off,
 					render: serving.render ?? off,
 					geocoder: serving.geocoder ?? off,

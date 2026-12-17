@@ -4,7 +4,7 @@
 // the workspace's own `+integration.svelte` when it has one. Connect and disconnect in a real browser:
 // integration-setup.browser.test.ts.
 import { addIcon, getIcon } from '@iconify/svelte/dist/functions';
-import { driverIcon } from '../src/shell/integration/setup.ts';
+import { connectionLabel, driverIcon, workspaceChoice, workspaceConnection } from '../src/shell/integration/setup.ts';
 import { required } from './support/required.ts';
 import '../../fuselage-cli/src/test/dom.ts';
 import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
@@ -315,4 +315,30 @@ it('masks secret inputs with data-agent-secret, visibility toggle, and CapsLock 
 	token.dispatchEvent(capsOn);
 	await settle();
 	expect(required(el.querySelector('[data-caps-lock]')).textContent?.trim()).toBe('Caps Lock is on');
+});
+
+it('offers shared services on an empty workspace and reserves undeclared channels for envoys', () => {
+	for (const scope of ['workspace', 'personal'] as const) {
+		for (const declared of [false, true]) {
+			for (const conversation of [false, true]) {
+				const offer = { scope, declared, conversation, personal: scope === 'personal' };
+				const choices = [offer].filter(workspaceChoice);
+				if (scope === 'personal') expect(choices).toHaveLength(0);
+				else if (conversation && !declared) expect(choices).toHaveLength(0);
+				else expect(choices).toEqual([offer]);
+				const instance = { owner: offer.personal ? 'member' : null, id: 'account', integration: 'service' };
+				const channels = conversation ? [{ integration: instance.id }] : [];
+				const names = new Set(declared ? [instance.integration] : []);
+				expect(workspaceConnection(instance, channels, names)).toBe(choices.length === 1);
+			}
+		}
+	}
+});
+
+it('distinguishes services sharing a transport while preserving personal provider names', () => {
+	const transport = { driver: 'http' };
+	const names = ['github', 'inventory', 'dispatch'].map((name) => connectionLabel(name, transport));
+	expect(new Set(names).size).toBe(3);
+	expect(names[0]).toBe('GitHub');
+	expect(connectionLabel('personal_whatsapp', { driver: 'whatsapp', scope: 'personal' })).toBe('WhatsApp');
 });

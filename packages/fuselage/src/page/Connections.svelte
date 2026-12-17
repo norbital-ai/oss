@@ -32,8 +32,8 @@
 	import ImportStart from '../shell/integration/ImportStart.svelte';
 	import ListeningScopeEditor from '../shell/integration/ListeningScopeEditor.svelte';
 	import { importStartDraft, toImportStart } from '../shell/integration/import-start.ts';
-	import { humanise_word, shell_zh } from '../shell/i18n.ts';
-	import { driverIcon, driverLabel, type IntegrationSetupProps } from '../shell/integration/setup.ts';
+	import { shell_zh } from '../shell/i18n.ts';
+	import { connectionLabel, driverIcon, type IntegrationSetupProps } from '../shell/integration/setup.ts';
 
 	type ConnectionsContext = UiContext &
 		Pick<
@@ -215,8 +215,7 @@
 		if (fallback !== undefined && fallback !== '') return fallback;
 		const offer = offerOf(integration);
 		if (offer?.title !== undefined && offer.title !== '') return t(offer.title);
-		if (offer !== undefined && offer.custom !== true) return driverLabel(offer.driver);
-		return humanise_word(integration);
+		return connectionLabel(integration, offer);
 	};
 
 	const displayIconOf = (integration: string): string => {

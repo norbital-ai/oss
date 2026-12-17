@@ -269,9 +269,16 @@ layer(workspace, { excludeTestServices: true })('approval pagination', (it) => {
 			if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
 			// The insert order breaks ties. None of these requests belongs to the original requester.
 			yield* f.t.db.write({
-				text: `INSERT INTO fus_approvals (id,state,step,collection,record,action,requestor,requestor_user,route,records,at)
-					SELECT uuidv7(),state,step,collection,record,action,'member:' || $2::text,$2,route,records,at
-					FROM fus_approvals CROSS JOIN generate_series(1,2000) WHERE id=$1::uuid`,
+				text: `WITH requests AS (
+					INSERT INTO fus_approvals (id,state,step,collection,record,action,requestor,requestor_user,route,records,at)
+					SELECT uuidv7(),state,step,collection,uuidv7()::text,action,'member:' || $2::text,$2,route,records,at
+					FROM fus_approvals CROSS JOIN generate_series(1,2000) WHERE id=$1::uuid RETURNING id,record
+				)
+				INSERT INTO approval_request (id,model,record,action,requester,status,step,steps,step_names,
+					approver_teams,approver_users,superseder_teams,created_at)
+				SELECT requests.id,p.model,requests.record,p.action,$2,p.status,p.step,p.steps,p.step_names,
+					p.approver_teams,p.approver_users,p.superseder_teams,p.created_at
+				FROM requests CROSS JOIN approval_request p WHERE p.id=$1::uuid`,
 				params: [outcome.request_id, financeId]
 			});
 			const visible = yield* approvals.list({}, f.requester, (refs) => Effect.succeed(refs.map(() => false)));

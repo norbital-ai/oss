@@ -21,7 +21,6 @@ import { bindingsAt } from '../query/reader.ts';
 import {
 	driver_name,
 	driver_of,
-	scope_of,
 	type IntegrationSpec
 } from '../../decl/runtime/integration.ts';
 import { Instant, type Json } from '../../decl/values.ts';
@@ -72,8 +71,7 @@ import { canonical } from '@norbital-ai/store';
 import type { Credentials, InstanceRow } from './credentials.ts';
 import { oauth_client_of } from './driver.ts';
 import { LINK_DOWN, linkCalls, linkFailure, type LinkCalls } from './abi.ts';
-import { conversational, definitionOf, writeStatus } from './instances.ts';
-import { SYSTEM } from '../../system/index.ts';
+import { conversational, definitionOf, integrationChoices, writeStatus } from './instances.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Syncs, syncs_of } from '../sync/index.ts';
 import { cappedBody, Replays, UNSTAMPED, verifiedWebhook } from './webhook.ts';
@@ -1171,30 +1169,14 @@ export const integration_links = (
 				),
 			state,
 			offers: h.enter(
-				Effect.map(Manifest, (manifest) => {
-					const declaredConnections = new Map(
-						(manifest.workspace.connections ?? []).map((entry) => [entry.type, entry])
-					);
-					return Object.entries({ ...SYSTEM.integrations, ...manifest.integrations }).map(
-						([integration, definition]): IntegrationOffer => {
-							const custom = !Object.hasOwn(SYSTEM.integrations, integration);
-							const declaredEntry = declaredConnections.get(integration);
-							const scope = scope_of(definition);
-							return {
-								integration,
-								driver: driver_name(definition),
-								...(declaredEntry === undefined ? {} : { title: declaredEntry.title }),
-								description: declaredEntry?.description ?? definition.description,
-								scope,
-								custom,
-								declared: scope === 'workspace' && (custom || declaredEntry !== undefined),
-								configuration: definition.configuration ?? {},
-								conversation: conversational(definition),
-								providers: offered(definition, scope === 'personal')
-							};
-						}
-					);
-				})
+				Effect.map(Manifest, (manifest) =>
+					integrationChoices(manifest).map(({ definition, ...choice }): IntegrationOffer => ({
+						...choice,
+						driver: driver_name(definition),
+						configuration: definition.configuration ?? {},
+						providers: offered(definition, choice.scope === 'personal')
+					}))
+				)
 			),
 			watch: (instance) =>
 				Stream.unwrap(

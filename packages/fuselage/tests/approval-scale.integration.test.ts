@@ -11,6 +11,7 @@ import type { Json } from '../src/decl/values.ts';
 import type { EngineManifest, GrantData } from '../src/engine/manifest.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
 import { LIMITS, type Authority, type Outcome } from '../src/engine/contracts.ts';
+import { readOptions } from '../src/engine/query/reader.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
@@ -97,6 +98,8 @@ const guest = program(`export default {
    if (ctx.approving && changes.length === 1 && changes[0].after.person.startsWith('halt-')) return yield* ctx.refuse('Last batch refused.');
    const { shifts } = yield* ctx.query({ shifts: { as_of: 'act', where: { person: { in: [...new Set(changes.map((c)=>c.after.person))] } } } });
    if (shifts.rows.length < changes.length) return yield* ctx.refuse('The act read lost its rows.');
+   if (ctx.approving && shifts.rows.some(row => row.$approval?.status !== 'Pending' || row.$approval.pending_delete))
+    return yield* ctx.refuse('The approval read lost the pending roster or marked it for deletion.');
    return { sets: changes.map(({set})=>set), on_approved: { postings: { create: changes.map((c)=>({ source: c.after.person + ' ' + c.after.day })) } } };
   },
   update: function*(changes){ return { sets: changes.map(({set})=>set) }; },
@@ -267,6 +270,32 @@ it.effect(
 			// the bound is the statement count above; wall time depends on the machine and is only logged
 		}).pipe(Effect.provide(fixture)),
 	600_000
+);
+
+it.effect('callback reads match ordinary reads across held, unrelated and released records', () =>
+	Effect.gen(function* () {
+		const first = held(yield* upload('lookup-a', roster(1, 'lookup-a', 'new', siteA)));
+		const second = held(yield* upload('lookup-b', roster(1, 'lookup-b', 'new', siteA)));
+		const read = (approval?: string) => {
+			const columns = readOptions(
+				{ as: 'workspace' }, { now: NOW, today: TODAY, tz: 'UTC' },
+				{ approvals: new Set(['shifts']), approval }
+			).root?.('shifts', 's');
+			return value(`SELECT jsonb_agg(r."$approval" ORDER BY r.person) n FROM
+				(SELECT s.person, ${columns?.join(', ')} FROM shifts s WHERE s.person LIKE 'lookup-%') r`);
+		};
+		const compare = (expected: unknown[]) => Effect.gen(function* () {
+			const original = yield* read();
+			expect(original).toMatchObject(expected);
+			for (const request of [first, second]) expect(yield* read(request)).toEqual(original);
+		});
+		yield* compare([{ request_id: first }, { request_id: second }]);
+		// Hold a deletion, then close the other request without removing its roster row.
+		yield* exec(`UPDATE fus_approvals SET records = jsonb_set(records, '{0,op}', '"delete"') WHERE id = '${first}'`);
+		yield* compare([{ request_id: first, pending_delete: true }, { request_id: second }]);
+		expect(yield* decide(second, 'approve')).toMatchObject({ status: 'Approved' });
+		yield* compare([{ request_id: first, pending_delete: true }, null]);
+	}).pipe(Effect.provide(fixture))
 );
 
 it.effect('a refusal in the last batch leaves the entire request pending with no postings', () =>

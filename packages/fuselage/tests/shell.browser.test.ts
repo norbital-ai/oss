@@ -1,8 +1,9 @@
 import { expect, it } from '@effect/vitest';
 import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { mount, tick, unmount } from 'svelte';
+import { alpha, contrast, painted_background } from './support/contrast.ts';
 import { required } from './support/required.ts';
 import { shell_api } from '../src/shell/runtime.ts';
 import { ShellError, type Invitation } from '../src/shell/api-types.ts';
@@ -49,6 +50,8 @@ it('keeps an unknown email on the address step and accepts a corrected email', a
 			.element(page.getByRole('alert'))
 			.toHaveTextContent('This address has no invitation to this workspace.');
 		await expect.element(page.getByLabelText('Email address')).toBeEnabled();
+		await expect.element(page.getByLabelText('Email address')).toHaveFocus();
+		await expect.element(page.getByLabelText('Email address')).toHaveAttribute('aria-invalid', 'true');
 		await expect
 			.element(page.getByRole('heading', { name: 'Enter your code' }))
 			.not.toBeInTheDocument();
@@ -229,6 +232,7 @@ it.each(['failure', 'success'] as const)(
 				);
 				await expect.element(page.getByRole('alert')).toHaveTextContent('Retry code');
 				await expect.element(input).toBeEnabled();
+				await expect.element(input).toHaveFocus();
 				await tick();
 				expect(calls).toBe(1);
 				form.requestSubmit();
@@ -261,7 +265,7 @@ it('keeps the address, primary action and workspace switch readable and reachabl
 		const input = required(target.querySelector('input'));
 		const send = required(target.querySelector('button[type=submit]'));
 		const change = required(target.querySelector('.access-switch a'));
-		for (const [width, height] of [[320, 568], [390, 844], [639, 600], [640, 600], [1064, 768]] as const) {
+		for (const [width, height] of [[320, 568], [360, 740], [390, 844], [430, 932], [639, 600], [640, 600], [1064, 768]] as const) {
 			await page.viewport(width, height);
 			await tick();
 			expect(innerWidth).toBe(width);
@@ -277,6 +281,128 @@ it('keeps the address, primary action and workspace switch readable and reachabl
 			expect(gap).toBeGreaterThanOrEqual(0);
 			expect(gap).toBeLessThanOrEqual(24);
 		}
+	} finally {
+		await unmount(view);
+		target.remove();
+		await dispose();
+		await page.viewport(previous.width, previous.height);
+	}
+});
+
+it('keeps sign-in text and actions at AA contrast in light and dark', async () => {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	try {
+		for (const dark of [false, true]) {
+			document.documentElement.classList.toggle('dark', dark);
+			const view = mount(AccessCard, { target, props: { api } });
+			try {
+				const address = page.getByLabelText('Email address');
+				await expect.element(address).toBeEnabled();
+				await address.fill('ada@example.test');
+				for (const animation of document.getAnimations()) animation.finish();
+				await tick();
+				const page_color = getComputedStyle(document.documentElement).backgroundColor;
+				const canvas = alpha(page_color) === 255 ? page_color : dark ? 'black' : 'white';
+				const check_visible_text = (step: string) => {
+					const texts = [
+						...target.querySelectorAll<HTMLElement>('h1, h2, p, label, a, button, input, span, legend')
+					].filter(
+						(element) =>
+							element.checkVisibility() &&
+							!element.matches(':disabled, [aria-disabled="true"]') &&
+							(element instanceof HTMLInputElement
+								? element.value !== ''
+								: [...element.childNodes].some(
+										(node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() !== ''
+									))
+					);
+					expect(texts.length).toBeGreaterThanOrEqual(5);
+					for (const element of texts) {
+						const style = getComputedStyle(element);
+						const background = painted_background(element, canvas);
+						const size = parseFloat(style.fontSize);
+						const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+						expect(
+							contrast(style.color, background, canvas),
+							`${dark ? 'dark' : 'light'} [${step}] <${element.localName}> ${element instanceof HTMLInputElement ? element.value : element.textContent?.trim().slice(0, 40)} (${style.color} on ${background})`
+						).toBeGreaterThanOrEqual(large ? 3 : 4.5);
+					}
+				};
+				check_visible_text('address');
+				await page.getByRole('button', { name: 'Send sign-in code' }).click();
+				await expect.element(page.getByRole('heading', { name: 'Enter your code' })).toBeInTheDocument();
+				for (const animation of document.getAnimations()) animation.finish();
+				await tick();
+				check_visible_text('code');
+			} finally {
+				await unmount(view);
+			}
+		}
+	} finally {
+		document.documentElement.classList.remove('dark');
+		target.remove();
+		await dispose();
+	}
+});
+
+it('keeps the language choices usable with touch, a keyboard and large text', async () => {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const previous = { width: innerWidth, height: innerHeight, size: document.documentElement.style.fontSize };
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const view = mount(AccessCard, { target, props: { api } });
+	try {
+		await page.viewport(320, 568);
+		document.documentElement.style.fontSize = '20px';
+		const toggle = page.getByRole('button', { name: 'Switch language' });
+		await toggle.click();
+		await expect.element(page.getByRole('radiogroup')).toBeVisible();
+		const options = document.querySelectorAll<HTMLElement>('[role=radio]');
+		expect(options.length).toBeGreaterThan(1);
+		for (const option of options) {
+			const box = option.getBoundingClientRect();
+			expect(box.height).toBeGreaterThanOrEqual(44);
+			expect(box.left).toBeGreaterThanOrEqual(0);
+			expect(box.right).toBeLessThanOrEqual(innerWidth);
+		}
+		await userEvent.keyboard('{Escape}');
+		await expect.element(toggle).toHaveFocus();
+		await expect.element(page.getByRole('radiogroup')).not.toBeInTheDocument();
+	} finally {
+		document.documentElement.style.fontSize = previous.size;
+		await unmount(view);
+		target.remove();
+		await dispose();
+		await page.viewport(previous.width, previous.height);
+	}
+});
+
+it('links the code label to the field and returns to the saved address for correction', async () => {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const previous = { width: innerWidth, height: innerHeight };
+	await page.viewport(320, 568);
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const view = mount(AccessCard, { target, props: { api } });
+	try {
+		const address = page.getByLabelText('Email address');
+		await address.fill('ada@x.test');
+		await page.getByRole('button', { name: 'Send sign-in code' }).click();
+		await expect.element(page.getByRole('heading', { name: 'Enter your code' })).toBeInTheDocument();
+		const code = required(target.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'));
+		expect(code.labels?.[0]?.textContent?.trim()).toBe('Six-digit code');
+		await expect.element(code).toHaveFocus();
+		const panel = required(target.querySelector('.access-panel-body'));
+		const cells = target.querySelectorAll('[data-pin-cell]');
+		expect(cells).toHaveLength(6);
+		expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
+		expect(required(cells[5]).getBoundingClientRect().right).toBeLessThanOrEqual(panel.getBoundingClientRect().right + 1);
+		expect(code.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+		await page.getByRole('button', { name: 'Change email' }).click();
+		await expect.element(address).toHaveValue('ada@x.test');
+		await expect.element(address).toHaveFocus();
 	} finally {
 		await unmount(view);
 		target.remove();

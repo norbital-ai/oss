@@ -1,6 +1,8 @@
 import { DateTime, Effect, Schema } from 'effect';
 import { q } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
+import { LIMITS } from '../contracts.ts';
+import { msg } from '../conversations/store.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import type { EngineError } from '../errors.ts';
@@ -20,7 +22,7 @@ import { RETENTION_PASS_KEY, retentionState, type Retention } from './retention.
  * list or assistant can start it. It runs while the database is awake for other work and never wakes it.
  */
 export const PRUNE = 'fuselage.prune';
-const MAX_IDS = 10_000, DAY = 86_400_000;
+const MAX_IDS = 10_000, HINT_BATCH = 32, DAY = 86_400_000;
 
 /** Retention and its continuation belong to the run generation that admits the pass. */
 export const makePruner = Effect.fn('Runs.pruning')(function* () {
@@ -79,9 +81,18 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 				capturePiece(cleanup, `del_${table}`, table, statement, { returning: '1 AS changed' });
 			else cleanup.cte(`del_${table}`, `${statement} RETURNING 1 AS changed`);
 		}
-		const { selected, deleted, more } = yield* nativeCommit(db.write, live.publish, cleanup,
-			Schema.Struct({ ...CapturedResult.fields, selected: Schema.Number, deleted: Schema.Number, more: Schema.Boolean }),
-			`${tables.map((t) => `(SELECT count(*)::int FROM sel_${t})`).join(' + ')} AS selected,
+		// Only remove the derived hint. The reply, other metadata and receipts remain part of the conversation.
+		// Message publication carries both images, so expire a small indexed batch on each pass.
+		cleanup.cte('expired_hints', `SELECT id FROM sys_message
+			WHERE role = 'assistant' AND meta @> '{"tag":"reply","learned":{}}'::jsonb
+				AND created_at <= $1::timestamptz - interval '${LIMITS.workHintDays} days'
+			ORDER BY created_at LIMIT ${HINT_BATCH} FOR UPDATE SKIP LOCKED`);
+		const cleared = msg(cleanup, `UPDATE sys_message m SET meta = m.meta - 'learned'
+			FROM expired_hints h WHERE m.id = h.id`, '1 AS changed');
+		const { selected, deleted, more, expired } = yield* nativeCommit(db.write, live.publish, cleanup,
+			Schema.Struct({ ...CapturedResult.fields, selected: Schema.Number, deleted: Schema.Number, more: Schema.Boolean, expired: Schema.Number }),
+			`(SELECT count(*)::int FROM ${cleared}) AS expired,
+			${tables.map((t) => `(SELECT count(*)::int FROM sel_${t})`).join(' + ')} AS selected,
 			${tables.map((t) => `(SELECT count(*)::int FROM del_${t})`).join(' + ')} AS deleted,
 			${tables.map((t) => `(SELECT count(*) FROM sel_${t}) >= ${MAX_IDS}`).join(' OR ')} AS more`);
 		// the history horizon: 256 revisions per row, never an open restore point or an erased revision; a capped batch of
@@ -95,7 +106,7 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 					`fuselage.prune: a pass selected ${selected} rows and deleted 0; it stops`
 				)
 			);
-		if (!more && !pruned.more)
+		if (!more && !pruned.more && expired < HINT_BATCH)
 			return { deleted: deleted + pruned.deleted };
 		const c = new Chain();
 		enqueue(c, [{ automation: PRUNE, input: {}, due_at: iso(now), cause: 'continue', depth: 0 }], {

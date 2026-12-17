@@ -47,5 +47,17 @@ export default bind_system_model('sys_conversation')({
 		updated_at: { kind: 'instant', default: { var: 'now' } }
 	},
 	table: { primary: 'text' },
+	indexes: {
+		by_personal_activity: {
+			on: ['owner', 'updated_at', 'id'],
+			where: {
+				parent: { is_null: true },
+				integration: { is_null: true },
+				envoy: { is_null: true },
+				archived_at: { is_null: true },
+				run: { is_null: true }
+			}
+		}
+	},
 	outputs: { default: { fields: 'all' } }
 });

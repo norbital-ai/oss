@@ -16,7 +16,7 @@ import { afterAll, onTestFinished, test } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import { ingester, type Ingested } from '../src/ingest.ts';
 import { readTo } from '../src/job.ts';
-import { ARCHIVE } from '../src/readers/archive.ts';
+import { ARCHIVE, find } from '../src/readers/archive.ts';
 import { route } from '../src/route.ts';
 import { service } from '../src/server.ts';
 import { type Converter } from '../src/convert.ts';
@@ -246,15 +246,15 @@ const opensLike = async (name: string, open: string, mime: string) => {
 	const parse = (out: Ingested) => (out.kind === 'data' ? out.json : out.html);
 	assert.deepEqual(parse(await Effect.runPromise(read(name, 'convert'))), parse(await Effect.runPromise(read(open))), name);
 };
-/** A zip of `files`, deflated, as any zip tool writes one. */
-const zip = (files: Record<string, Uint8Array>) => {
+/** A zip of `files`, deflated or stored. */
+const zip = (files: Record<string, Uint8Array>, method: 0 | 8 = 8) => {
 	const u16 = (n: number) => Buffer.from([n & 255, (n >> 8) & 255]);
 	const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b; };
 	const locals: Buffer[] = [], central: Buffer[] = [];
 	let at = 0;
 	for (const [path, bytes] of Object.entries(files)) {
-		const name = Buffer.from(path), packed = deflateRawSync(bytes), crc = crc32(bytes);
-		const common = [u16(8), u16(0), u16(0), u32(crc), u32(packed.length), u32(bytes.length), u16(name.length), u16(0)];
+		const name = Buffer.from(path), packed = method === 0 ? bytes : deflateRawSync(bytes), crc = crc32(bytes);
+		const common = [u16(method), u16(0), u16(0), u32(crc), u32(packed.length), u32(bytes.length), u16(name.length), u16(0)];
 		const local = Buffer.concat([u32(0x04034b50), u16(20), u16(0x800), ...common, name, packed]);
 		central.push(Buffer.concat([u32(0x02014b50), u16(20), u16(20), u16(0x800), ...common, u16(0), u16(0), u16(0), u32(0), u32(at), name]));
 		locals.push(local);
@@ -264,6 +264,57 @@ const zip = (files: Record<string, Uint8Array>) => {
 	const n = Object.keys(files).length;
 	return new Uint8Array(Buffer.concat([...locals, directory, u32(0x06054b50), u16(0), u16(0), u16(n), u16(n), u32(directory.length), u32(at), u16(0)]));
 };
+/** A tiny workbook with no shared strings, styles, drawings or macros. */
+const excel = (rows: string) => {
+	const ns = 'http://schemas.openxmlformats.org';
+	const main = ns + '/spreadsheetml/2006/main';
+	const rel = ns + '/officeDocument/2006/relationships';
+	const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+	const bytes = zip({
+		'[Content_Types].xml': text(`<Types xmlns="${ns}/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="${mime}.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${mime}.worksheet+xml"/></Types>`),
+		'_rels/.rels': text(`<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`),
+		'xl/workbook.xml': text(`<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Audit" sheetId="1" state="veryHidden" r:id="rId1"/></sheets></workbook>`),
+		'xl/_rels/workbook.xml.rels': text(`<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`),
+		'xl/worksheets/sheet1.xml': text(`<worksheet xmlns="${main}"><sheetData>${rows}</sheetData></worksheet>`)
+	});
+	return Effect.runPromise(ingest({ name: 'audit.xlsx', mime, bytes }));
+};
+
+parser('formula coordinates survive offsets, missing values and a stale cache without recalculation', async () => {
+	const out = await excel('<row r="2"><c r="B2"><v>4</v></c><c r="C2"><f>B2*3</f><v>11</v></c></row><row r="3"><c r="D3"><f>B2+1</f></c></row>');
+	assert.equal(out.kind, 'data');
+	assert.deepEqual(out.json, { sheets: [{
+		name: 'Audit', hidden: true, columns: ['A', 'B', 'C', 'D'],
+		rows: [[null, null, null, null], [null, 4, 11, null], [null, null, null, null]],
+		formulas: [{ cell: 'C2', formula: 'B2*3' }, { cell: 'D3', formula: 'B2+1' }]
+	}] });
+});
+
+parser('formula references use original workbook coordinates after removing a header', async () => {
+	const out = await Effect.runPromise(ingest({ name: 'data.xlsx', mime: '', bytes: fixture('data.xlsx') }));
+	assert.equal(out.kind, 'data');
+	const result = Schema.decodeUnknownSync(Schema.Struct({ sheets: Schema.Array(Schema.Struct({
+		formulas: Schema.optionalKey(Schema.Array(Schema.Struct({ cell: Schema.String, formula: Schema.String })))
+	})) }))(out.json);
+	assert.deepEqual(result.sheets[0]?.formulas, [
+		{ cell: 'C2', formula: 'TRUE()' }, { cell: 'E2', formula: 'B2*2' },
+		{ cell: 'C3', formula: 'FALSE()' }, { cell: 'E3', formula: 'B3*2' },
+		{ cell: 'C4', formula: 'TRUE()' }, { cell: 'E4', formula: 'IF(C4,"yes","no")' }
+	]);
+	assert.equal(result.sheets[1]?.formulas, undefined);
+});
+
+parser('sparse workbooks stop before padding distant values or uncached formulas', async () => {
+	for (const cell of ['<v>4</v>', '<f>2+2</f>']) {
+		await assert.rejects(excel(`<row r="1000000"><c r="Z1000000">${cell}</c></row>`), /cell limit/);
+	}
+});
+
+test('ragged CSV stops before expanding its rows to match the widest one', async () => {
+	const bytes = text('x,'.repeat(2000) + 'x\n' + 'y\n'.repeat(1000));
+	await assert.rejects(Effect.runPromise(ingest({ name: 'ragged.csv', mime: 'text/csv', bytes })), /cell limit/);
+});
+
 /** A gzipped tar of one file. */
 const tgz = (path: string, bytes: Uint8Array) => {
 	const header = Buffer.alloc(512);
@@ -326,6 +377,25 @@ test('a listing reads only the directory: an entry whose data is damaged still l
 	assert.ok(listed._tag === 'Success' && listed.success.kind === 'document' && listed.success.html.includes('bad.txt  300 bytes'));
 	const bad = await read('bad.txt');
 	assert.ok(bad._tag === 'Failure' && bad.failure.message === 'bad.txt is damaged');
+});
+
+test('stored entries preserve exact bytes at chunk boundaries and reject inconsistent lengths', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'convert-stored-'));
+	onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+	const path = join(dir, 'sample.zip'), out = join(dir, 'out');
+	const extract = () => find(path, 'zip', 'entry', async () => out);
+	for (const n of [0, 1, 262143, 262144, 262145, 524325]) {
+		const bytes = Buffer.alloc(n);
+		for (let i = 0; i < n; i++) bytes[i] = i % 251;
+		const archive = Buffer.from(zip({ prefix: text('before'), entry: bytes }, 0));
+		writeFileSync(path, archive);
+		await extract();
+		assert.deepEqual(readFileSync(out), bytes);
+		const central = archive.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+		archive.writeUInt32LE(n + 1, central + 24);
+		writeFileSync(path, archive);
+		await assert.rejects(extract(), /inconsistent stored sizes/);
+	}
 });
 
 test('a large archive is read from the disk: memory stays flat whatever its size', async () => {

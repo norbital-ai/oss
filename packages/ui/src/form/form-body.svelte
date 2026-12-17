@@ -19,7 +19,14 @@
 	import { fuselage_of } from '../client/context.js';
 	import { record_reading } from '../record/reading.svelte.js';
 	import { msg } from '../text/messages.js';
-	import { FormState, provideForm, use_record_controller, type Act } from './form-state.svelte.js';
+	import {
+		FormState,
+		provideForm,
+		use_record_controller,
+		type Act,
+		type FieldDerive
+	} from './form-state.svelte.js';
+	import type { Value } from '../kinds/kind.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
 	import type { FormProps } from './form.svelte';
 	import { pendingUnload } from './unload.js';
@@ -40,6 +47,8 @@
 		on_reset,
 		confirm,
 		validate,
+		create_id,
+		derive,
 		children,
 		editors,
 		viewers,
@@ -54,6 +63,8 @@
 		model_fields: Fields;
 		act: Act;
 		fields?: readonly string[];
+		create_id?: string;
+		derive?: Readonly<Record<string, FieldDerive<Value> | undefined>>;
 	} = $props();
 	// an update the viewer may read but not make is readonly whatever the page asked. A form is a boundary: a create
 	// sheet opened from inside a readonly form is not readonly.
@@ -109,9 +120,26 @@
 	if (matching) untrack(() => form.prefill(values));
 	// a shared (RecordShell-owned) form takes this view's acts too: its one footer Save commits them
 	if (!matching || untrack(() => acts) !== undefined) form.extra = () => acts?.() ?? {};
+	$effect(() => {
+		if (create_id !== undefined) form.create_id = create_id;
+	});
 	if (scope?.historical) form.mode = 'view';
 	provideForm(form);
 	onDestroy(form.add_validation(() => (readonly ? [] : (validate?.(form.row) ?? []))));
+	$effect(() => {
+		if (!derive) return;
+		const cleanups: (() => void)[] = [];
+		for (const [name, rule] of Object.entries(derive)) {
+			if (rule !== undefined) cleanups.push(form.register_derive(name, rule));
+		}
+		return () => {
+			for (const off of cleanups) off();
+		};
+	});
+	$effect(() => {
+		if (readonly) return;
+		for (const name of form.derived_fields) form.sync_derived(name);
+	});
 	const needsCapabilities = $derived(
 		!matching &&
 			asked !== true &&

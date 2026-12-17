@@ -241,7 +241,9 @@ it('readonly has no trigger and disabled cannot open, single or multiple', async
 			const trigger = target.querySelector<HTMLButtonElement>('[role=combobox]');
 			if (restriction.readonly) {
 				expect(trigger).toBeNull();
-				expect(target.querySelector('[data-selector-value]')).not.toBeNull();
+				const label = target.querySelector('[data-selector-value]');
+				expect(label?.textContent?.trim()).toBe(multiple ? 'Alice, Bob' : 'Alice');
+				expect(label?.classList.contains('field-frame')).toBe(false);
 				expect(target.querySelector('button')).toBeNull();
 			} else {
 				expect(trigger?.hasAttribute('data-selector-trigger')).toBe(true);

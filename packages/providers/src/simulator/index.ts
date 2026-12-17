@@ -155,24 +155,16 @@ const simulatedChat = (url: string): ChatPlatform => ({
 /** The real providers against `url`. They reach it with the plain fetch: a host's fetch refuses loopback. */
 export const simulatedProviders = (url: string): readonly ProviderDef[] => {
 	const whatsapp = baileys({ open: simulatedSocket(url) }),
-		bot = telegram({ api: url });
+		bot = telegram({ api: url }),
+		pairing = { en: 'Connect to the channel simulator without a phone.', zh: '无需手机即可连接渠道模拟器。' };
 	return [
 		{
 			...whatsapp,
 			id: 'simulated-whatsapp',
 			name: 'Simulated WhatsApp',
 			label: SIMULATED,
-			setup: {
-				kind: 'qr',
-				steps: [
-					{
-						text: {
-							en: 'No phone needed: this connects to the channel simulator.',
-							zh: '无需手机：此连接使用渠道模拟器。'
-						}
-					}
-				]
-			}
+			description: pairing,
+			setup: { kind: 'qr', steps: [{ text: pairing }] }
 		},
 		{
 			...bot,

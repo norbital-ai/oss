@@ -10,13 +10,14 @@ import type { EngineError } from '../errors.ts';
 import { type Logs, Mcp } from '../ports.ts';
 import { bound, wholeResult } from './context.ts';
 import { isObj } from './json.ts';
-import { canonical } from '@norbital-ai/store';
+import { canonical, sha256_hex } from '@norbital-ai/store';
 import { clipTraceArgs, executeFrozenHttp, summarizeCrossing } from './run-js.ts';
 import { mcpSessions } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue as AgentMessageQueue } from './queue.ts';
 import {
 	AgentRefusal,
+	memberAs,
 	rowsOf,
 	storable,
 	type As,
@@ -25,6 +26,7 @@ import {
 } from './schema.ts';
 import {
 	ANSWERED,
+	failedResult,
 	FIXED,
 	j,
 	type AgentConfig,
@@ -38,6 +40,9 @@ import {
 	type ToolContext,
 	type Validators
 } from './tools.ts';
+import { setupRequest } from '../../protocol/system-ui.ts';
+import { sharedConnections } from './tools/read.ts';
+import { FIXED_NAMES } from './tools/definitions.ts';
 import { scriptHttp } from './tools/helpers.ts';
 import type { JobLine } from './tools/jobs.ts';
 import { isOutward, makeBuildToolContext } from './turn-context.ts';
@@ -108,10 +113,11 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 			return yield* new AgentRefusal({ message: 'nothing awaits confirmation here' });
 		if (r.state !== 'confirm') return yield* new AgentRefusal({ message: ANSWERED });
 		const isOwner =
-			by.actor.kind === 'member' && r.as !== null && 'member' in r.as && r.as.member === by.actor.id;
+			by.actor.kind === 'member' && r.as !== null && 'member' in r.as &&
+			canonical(r.as) === canonical(memberAs(by.actor.id, by));
 		const isAdminTask =
 			by.actor.kind === 'member' &&
-			!by.actor.external &&
+			!by.actor.external && by.preview === undefined &&
 			by.admin &&
 			r.as !== null &&
 			'run' in r.as &&
@@ -126,6 +132,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 		const allowSession = !isAdminTask && options?.session === true &&
 			r.meta.scope !== undefined && sessionScoped(r.meta.scope);
 		const as = r.as;
+		const reviewer = { member: by.actor.id };
 		const confirmation = r.meta;
 		const settled = yield* store.withConfirmation(
 			r.conversation,
@@ -138,7 +145,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 				const settle = Effect.fnUntraced(function* (
 					whole: Json,
 					approved = false,
-					session = false,
+					sessionAuthority: string | null = null,
 					trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[]
 				) {
 					const shown = bound(whole, wholeResult(call.id));
@@ -159,14 +166,14 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 							meta = (
 								CASE WHEN $4::boolean THEN jsonb_set(meta, '{approved}', 'true'::jsonb, true) ELSE meta END
 							) - 'full'
-								|| CASE WHEN $5::boolean THEN jsonb_build_object('session', true) ELSE '{}'::jsonb END
+								|| CASE WHEN $5::text IS NOT NULL THEN jsonb_build_object('session', true, 'sessionAuthority', $5::text) ELSE '{}'::jsonb END
 								|| CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('full', $3::jsonb) END
 							WHERE id = $1 AND state = $6 `,
 							messageId,
 							j(content),
 							j(full),
 							approved,
-							approved && session,
+							sessionAuthority,
 							claimed ? 'approved' : 'confirm'
 						)
 					);
@@ -174,19 +181,37 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 				const answer = Effect.gen(function* (): Effect.fn.Return<
 					{
 						readonly whole: Json;
+						readonly sessionAuthority?: string;
 						readonly trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[];
 					},
 					EngineError | PortFailure | AgentRefusal
 				> {
 					// a held `connect` answers the connection's state as it stands, whatever the card claimed
 					if (call.name === 'connect') {
-						if (isObj(call.input) && typeof call.input['setup'] === 'string') {
-							// The person may have closed the form or lost access. Only a fresh read can prove success.
-							return { whole: approve ? { resumed: true, verified: false } : { declined: true } };
+						if (!approve) return {
+							whole: { declined: true, reason: 'The person cancelled setup. Acknowledge briefly and stop. Do not open more UI.' }
+						};
+						const authority = yield* resolve(as);
+						const input = call.input;
+						if (!authority || !isObj(input)) return { whole: { error: FIXED.stale } };
+						if (typeof input['setup'] === 'string') {
+							if (!authority.admin || authority.actor.kind !== 'member' || authority.actor.external)
+								return { whole: { error: FIXED.stale } };
+							const request = setupRequest(input['setup'], input['record'], input['integration']);
+							if (!request) return { whole: { error: FIXED.stale } };
+							const resumed = { resumed: true };
+							const query = request.capability === 'integration.create' ? sharedConnections({ provider: request.integration })
+								: request.capability === 'integration.manage' ? sharedConnections({ instance: request.record })
+								: request.capability === 'channel.create' ? sharedConnections({ envoy: request.record })
+								: undefined;
+							if (!query) return { whole: resumed };
+							const [result] = yield* e.db.read([query]);
+							return { whole: { ...resumed, workspaceConnections: result?.rows ?? [] } };
 						}
-						const fact = yield* connectionFact(e, call.input);
-						const out: Json = approve ? fact : { declined: true, ...fact };
-						return { whole: out };
+						if (typeof input['instance'] !== 'string' || typeof input['integration'] !== 'string')
+							return { whole: { error: FIXED.stale } };
+						const fact = yield* connectionFact(e, authority, input['instance'], input['integration']);
+						return { whole: fact ?? { error: FIXED.stale } };
 					}
 					const preTrace =
 						r.role === 'tool' && Array.isArray(r.content.trace) ? r.content.trace : [];
@@ -195,14 +220,32 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 							whole: { declined: true },
 							...(preTrace.length === 0 ? {} : { trace: preTrace })
 						};
-					const authority = isAdminTask ? by : yield* resolve(as);
-					if (authority === null)
+					const authority = yield* resolve(isAdminTask ? reviewer : as);
+					if (authority === null || authority.actor.kind !== 'member' || authority.actor.id !== reviewer.member ||
+						(isAdminTask && (!authority.admin || authority.actor.external)))
 						return { whole: { error: FIXED.stale } };
 					// Resolve every held call against the current catalogue and its normal validation.
 					return yield* Effect.scoped(
 						Effect.gen(function* () {
 							const conv = yield* store.conversation(r.conversation);
-							const rows = yield* store.transcript(r.conversation);
+							// A saved call gets one exact grant below. Only the latest user prompt supplies context
+							// (question and time zone), never previous messages or session grants.
+							const [prompt] = yield* db.read([sql(
+								`SELECT ${MSG} FROM sys_message m WHERE m.conversation = $1 AND m.role = 'user'
+								 AND m."as" IS NOT NULL AND m."as" <> 'null'::jsonb ORDER BY m.seq DESC LIMIT 1`,
+								r.conversation
+							)]);
+							const rows = yield* rowsOf(prompt?.rows ?? []);
+							const target = confirmation.inner ?? call;
+							// Consent can follow only a successful call under this exact member, preview and grants.
+							const consent = (result: Json) =>
+								allowSession && !failedResult(result) && (target.name !== 'act' || receipts.length > 0)
+									? { sessionAuthority: sha256_hex(authority.key) }
+									: {};
+							// Reserved names cannot collide with contributed tools. Dynamic names still need
+							// fresh discovery, schema checks and collision detection at the point of use.
+							const native = FIXED_NAMES.has(target.name) ||
+								(call.name === 'run_js' && confirmation.inner?.name === 'http');
 							const external = yield* isOutward(db, conv, authority);
 							const mcp = yield* mcpSessions(e.manifest, config.mcp).pipe(
 								Effect.provideService(Mcp, mcpPort)
@@ -247,8 +290,8 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 								failures: new Map(),
 								failureTools: new Map(),
 								replayed: new Set(),
-								mcpTools: null,
-								mcpFor: '',
+								mcpTools: native ? [] : null,
+								mcpFor: authority.key,
 								host_tools: [],
 								hostFor: ''
 							};
@@ -273,7 +316,6 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 							});
 							const { ctx } = yield* buildContext(conv, authority, as, rows, 'agent', external);
 							// Match only the exact saved request. Repeat detection normalizes text and cannot authorize a write.
-							const target = confirmation.inner ?? call;
 							const granted = new Set([canonical([target.name, target.input])]);
 							const toolset = yield* catalogue({
 								...ctx,
@@ -346,6 +388,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 									}
 								];
 								return {
+									...consent(raw),
 									whole:
 										isObj(raw) && failed !== undefined
 											? { ...raw, rest: REST_NOT_RUN }
@@ -358,6 +401,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 							if ('confirm' in executed)
 								return { whole: { error: 'This call could not be executed after approval.' } };
 							return {
+								...consent(executed.result),
 								whole: executed.result,
 								...(executed.trace === undefined ? {} : { trace: executed.trace })
 							};
@@ -377,7 +421,7 @@ export const makeConfirm = (deps: ConfirmDeps) => {
 				const saved = yield* settle(
 					outcome.whole,
 					approve,
-					allowSession,
+					'sessionAuthority' in outcome ? outcome.sessionAuthority : null,
 					'trace' in outcome ? outcome.trace : undefined
 				);
 				if (saved.length === 0) return yield* new AgentRefusal({ message: ANSWERED });

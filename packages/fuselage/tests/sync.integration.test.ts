@@ -5,6 +5,7 @@ import { afterAll } from 'vitest';
 import { DbError, FacilityFailure, type Lock, type RawDb } from '@norbital-ai/host-api';
 import { Instant, type Json } from '../src/decl/values.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
+import { id_of } from '../src/decl/id.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
 import { Approvals, Identity, RunHandlers, Runs, Callables } from '../src/engine/services.ts';
@@ -868,6 +869,22 @@ describe('durable model sync', () => {
 				.sort((a, b) => a.name.localeCompare(b.name)));
 		}))
 	);
+	it.live('counts echoed references once per provider record even when journal pages arrive in reverse order', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* dispatchFixture();
+			for (const row of f.loads.reverse()) Object.assign(row, { clientReference: row.ticket });
+			yield* replaceWorker(f, dispatch, dispatchSource);
+			yield* f.handler('sync.deliver');
+			expect(f.log).toEqual(['POST /loads', 'GET /journal/start', 'GET /journal/1']);
+			expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 0 });
+			const linked = yield* f.t.db.rows(Schema.Struct({ name: Schema.String, waybill: Schema.String }), {
+				text: 'SELECT name, remote_id AS waybill FROM contacts c JOIN sys_sync_row s ON c.id::text = s.record WHERE s.acked_revision = c.revision ORDER BY name',
+				params: []
+			});
+			expect(linked).toEqual(f.loads.map(({ consignee: name, waybill }) => ({ name, waybill }))
+				.sort((a, b) => a.name.localeCompare(b.name)));
+		}))
+	);
 	for (const fault of ['missing', 'ambiguous', 'pending', 'wrong identity', 'revoked', 'no read', 'changed payload',
 		'wrong version', 'shared identity', 'changed consignee', 'uncorroborated reference', 'accepted only'] as const)
 		it.live(`holds uncertain dispatch receipts on ${fault} without reissuing the mutation`, () =>
@@ -1177,45 +1194,50 @@ describe('durable model sync', () => {
 			})
 		)
 	);
+	const duringDelivery = Effect.fnUntraced(function* (fixture: EngineManifest, body: string) {
+		const blocked = yield* Deferred.make<void>(),
+			resume = yield* Deferred.make<void>();
+		let armed = false,
+			delayed = false;
+		const f = yield* setupFor(fixture, body, (db) => ({
+			...db,
+			read: (statements) =>
+				Effect.gen(function* () {
+					const result = yield* db.read(statements);
+					if (
+						armed &&
+						!delayed &&
+						statements.some((statement) =>
+							statement.text.includes('FROM sys_integration WHERE id IN')
+						)
+					) {
+						delayed = true;
+						yield* Deferred.succeed(blocked, undefined);
+						yield* Deferred.await(resume);
+					}
+					return result;
+				})
+		}));
+		yield* f.act('create', [{ name: 'Once' }]);
+		armed = true;
+		const first = yield* f.handler('sync.deliver').pipe(Effect.forkChild);
+		const release = Deferred.succeed(resume, undefined);
+		yield* Deferred.await(blocked);
+		return { ...f, release, finish: Effect.andThen(release, Fiber.join(first)) };
+	});
+
 	it.live('a stale delivery claim makes no external request after a replacement acknowledges', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const blocked = yield* Deferred.make<void>(),
-					resume = yield* Deferred.make<void>();
-				let armed = false,
-					delayed = false;
-				const f = yield* setupFor(manifest, source, (db) => ({
-					...db,
-					read: (statements) =>
-						Effect.gen(function* () {
-							const result = yield* db.read(statements);
-							if (
-								armed &&
-								!delayed &&
-								statements.some((statement) =>
-									statement.text.includes('FROM sys_integration WHERE id IN')
-								)
-							) {
-								delayed = true;
-								yield* Deferred.succeed(blocked, undefined);
-								yield* Deferred.await(resume);
-							}
-							return result;
-						})
-				}));
-				yield* f.act('create', [{ name: 'Once' }]);
-				armed = true;
-				const first = yield* f.handler('sync.deliver').pipe(Effect.forkChild);
+				const f = yield* duringDelivery(manifest, source);
 				yield* Effect.gen(function* () {
-					yield* Deferred.await(blocked);
 					// a live claimer heartbeats its lease as the clock moves; a stuck one's lease lapses unrenewed
 					yield* f.t.db.write({
 						text: "UPDATE sys_outbox SET claimed_at = claimed_at - interval '6 minutes' WHERE status = 'sending'",
 						params: []
 					});
 					yield* f.handler('sync.deliver');
-					yield* Deferred.succeed(resume, undefined);
-					yield* Fiber.join(first);
+					yield* f.finish;
 					expect(f.calls).toHaveLength(1);
 					expect(
 						yield* f.t.db.rows(Schema.Struct({ status: Schema.String, attempts: Schema.Number }), {
@@ -1223,10 +1245,37 @@ describe('durable model sync', () => {
 							params: []
 						})
 					).toEqual([{ status: 'acked', attempts: 2 }]);
-				}).pipe(Effect.ensuring(Deferred.succeed(resume, undefined)));
+				}).pipe(Effect.ensuring(f.release));
 			})
 		)
 	);
+
+	for (const change of ['rename', 'pause', 'reroute'] as const) {
+		it.live(`checks the connection after preparing a write during a ${change}`, () =>
+			Effect.scoped(Effect.gen(function* () {
+				const fixture: EngineManifest = { ...manifest, integrations: {
+					crm: { description: 'CRM', driver: 'http', http: { base_url: 'https://crm.example' },
+						configuration: { route: { kind: 'text', optional: true } } }
+				} };
+				const body = source.replace('name:row.name', 'name:row.name+"@"+(ctx.configuration.route??"initial")');
+				const f = yield* duringDelivery(fixture, body);
+				yield* Effect.gen(function* () {
+					const admin = yield* f.t.as(f.t.admin);
+					const id = Schema.decodeUnknownSync(id_of('sys_integration'))('crm');
+					const set = change === 'pause' ? { active: false } :
+						change === 'rename' ? { name: 'Other label' } : { configuration: { route: 'other' } };
+					expect((yield* admin.act({ 'sys_integration.update': [{ target: { id }, set }] })).kind).toBe('committed');
+					yield* f.finish;
+					yield* replaceWorker(f, fixture, body);
+					expect(f.calls.map((call) => call.body?.name)).toEqual(change === 'rename' ? ['Once@initial'] : []);
+					expect(yield* f.syncs.health('crm')).toMatchObject({
+						pending: change === 'pause' ? 1 : 0,
+						dead: change === 'reroute' ? 1 : 0
+					});
+				}).pipe(Effect.ensuring(f.release));
+			}))
+		);
+	}
 	it.live('a replay waits for a later live claim on the same record', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

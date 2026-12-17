@@ -17,7 +17,7 @@ import { iso, schedule_due_at } from '../../runs/time.ts';
 import { isList, isObj } from '../json.ts';
 import { AGENT_KEY, agentSettings } from '../settings.ts';
 import type { AgentEngine as Engine } from '../index.ts';
-import { outputLayers, readOutputs, receipt, requestId } from './helpers.ts';
+import { callablesFor, outputLayers, readOutputs, receipt, requestId } from './helpers.ts';
 import type { Jobs } from './jobs.ts';
 import { readAs, StoredReadBack } from './read.ts';
 import {
@@ -198,34 +198,31 @@ const ConnectionRow = Schema.Struct({
 	error: Schema.NullOr(Schema.String)
 });
 
-export const connectionRow = (e: Pick<Engine, 'db'>, id: string) =>
-	Effect.map(
-		e.db.rows(ConnectionRow, {
-			text: `SELECT id, integration, owner, active, status->>'state' AS state, status->>'error' AS error FROM sys_integration WHERE id = $1`,
-			params: [id]
-		}),
-		([row]) => row
-	);
-
-export const connectionOf = (row: typeof ConnectionRow.Type) => ({
-	instance: row.id,
-	integration: row.integration,
-	owner: row.owner ?? 'workspace',
-	state: !row.active
-		? 'paused'
-		: row.state === 'error'
-			? 'failed'
-			: row.state === 'reconnecting'
-				? 'connected'
-				: (row.state ?? 'unpaired'),
-	...(row.active && row.state === 'error' && row.error !== null ? { error: row.error } : {})
-});
-
-/** A held `connect` call's connection (`{ instance }`), as it stands now. */
-export const connectionFact = Effect.fnUntraced(function* (e: Pick<Engine, 'db'>, input: Json) {
-	const id = isObj(input) && typeof input['instance'] === 'string' ? input['instance'] : '';
-	const row = yield* connectionRow(e, id);
-	return row === undefined ? { error: `No connection '${id}'.` } : connectionOf(row);
+/**
+ * A pairing card can outlive the actor's grant or the account it named. Resolve both on each use.
+ * An inaccessible account and an absent one have the same result.
+ */
+export const connectionFact = Effect.fnUntraced(function* (
+	e: Pick<Engine, 'db' | 'manifest'>,
+	a: Authority,
+	id: string,
+	integration?: string
+) {
+	if (a.actor.kind !== 'member') return;
+	const [row] = yield* e.db.rows(ConnectionRow, {
+		text: `SELECT id, integration, owner, active, status->>'state' AS state, status->>'error' AS error
+			FROM sys_integration WHERE id = $1 AND (owner = $2 OR (owner IS NULL AND $3))
+			AND ($4::text IS NULL OR integration = $4)`,
+		params: [id, a.actor.id, callablesFor(e.manifest, a).has('sys_integration.update'), integration ?? null]
+	});
+	if (!row) return;
+	return {
+		instance: row.id,
+		integration: row.integration,
+		owner: row.owner ?? 'workspace',
+		state: !row.active ? 'paused' : (row.state ?? 'unpaired'),
+		...(row.active && row.state === 'error' && row.error !== null ? { error: row.error } : {})
+	};
 });
 
 /** Why `set_agent` refuses a spending limit: the administrator alone sets one. */

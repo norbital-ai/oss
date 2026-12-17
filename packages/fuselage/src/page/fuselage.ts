@@ -1648,6 +1648,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 				decide: (
 					request_id: string,
 					decision: {
+						revision: number;
 						decision: 'approve' | 'reject' | 'request_changes' | 'withdraw';
 						reason?: string;
 					}

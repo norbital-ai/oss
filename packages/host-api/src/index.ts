@@ -55,6 +55,7 @@ export * from './media.ts';
 export * from './integrations.ts';
 export * from './facilities.ts';
 export * from './tools.ts';
+export * from './typing.ts';
 export * from './diagnostic.ts';
 export * from './studio.ts';
 export * from './host.ts';

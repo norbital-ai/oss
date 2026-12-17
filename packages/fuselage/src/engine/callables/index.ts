@@ -231,12 +231,8 @@ export const commitActs = (
 					created_by: actor_id(c.authority.actor)
 				});
 		return {
-			get rows() {
-				return staged.rows;
-			},
-			set rows(value) {
-				staged.rows = value;
-			},
+			rows: staged.rows,
+			...(staged.plannedRows === undefined ? {} : { plannedRows: staged.plannedRows }),
 			plan: (siblings) =>
 				Effect.map(staged.plan(siblings), (outcome): Outcome =>
 					// The recorder already simulates successful writes until its outer statement; a routed one too (it commits there).
@@ -513,17 +509,29 @@ export const commitActs = (
 					).pipe(Effect.ensuring(db.done)),
 				{ concurrency }
 			);
-			// every staged act plans the rest, its callbacks reading the other acts' staged rows
+			// every staged act plans the rest, its callbacks reading the other acts' staged rows (and in an ordered batch,
+			// the post-transform rows of earlier acts that already planned)
 			const planning = staged.flatMap((one) => ('kind' in one ? [] : [one]));
+			const current = planning.map((one) => one.rows);
 			yield* db.join(planning.length);
 			const outcomes = yield* Effect.forEach(
 				staged,
-				(one) =>
-					'kind' in one
-						? Effect.succeed(one)
-						: one
-								.plan(planning.flatMap((other) => (other === one ? [] : [other.rows])))
-								.pipe(Effect.ensuring(db.done)),
+				(one) => {
+					if ('kind' in one) return Effect.succeed(one);
+					const at = planning.indexOf(one);
+					return one
+						.plan(current.filter((_, index) => index !== at))
+						.pipe(
+							Effect.tap((outcome) =>
+								Effect.sync(() => {
+									if (!ordered || outcome.kind !== 'committed') return;
+									const after = one.plannedRows?.();
+									if (after !== undefined) current[at] = after;
+								})
+							),
+							Effect.ensuring(db.done)
+						);
+				},
 				{ concurrency }
 			);
 			const bad = outcomes.find((o) => o.kind !== 'committed');

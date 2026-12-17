@@ -3,6 +3,7 @@
 import {
 	Instant,
 	PlainDate,
+	type Cursor,
 	type Decimal,
 	type Duration,
 	type Offset
@@ -20,6 +21,31 @@ export type Id<C extends string> = string & { readonly [brand]: C };
 export type RecordRef<C extends string = string> = {
 	[K in C]: { readonly model: K; readonly id: Id<K> };
 }[C];
+/** A wire row id: accepts a branded `Id<C>` or an unbranded string, while rejecting branded ids of any other model. */
+export type WireId<C extends string = string> = string & { readonly [brand]?: C };
+/** A wire polymorphic reference: model tag plus a `WireId` for that model. */
+export type WireRecordRef<C extends string = string> = {
+	[K in C]: { readonly model: K; readonly id: WireId<K> };
+}[C];
+/** A wire page cursor: accepts a branded `Cursor` or an opaque cursor string. */
+export type WireCursor = Cursor | string;
+/** A wire calendar date (`YYYY-MM-DD`): accepts `PlainDate` or an ISO date literal. */
+export type WireDate = PlainDate | `${number}-${number}-${number}`;
+/** A wire instant: accepts `Instant` or an ISO-8601 timestamp literal. */
+export type WireInstant = Instant | `${number}-${number}-${number}T${string}`;
+/** A wire time-of-day (`HH:MM` or `HH:MM:SS`): accepts `PlainTime` or a time literal. */
+export type WireTime = PlainTime | `${number}:${number}`;
+/** A wire decimal or money value: accepts exact decimal text (`'12.50'`) or a finite number. */
+export type WireDecimal = Decimal | number;
+/** A wire stored-file descriptor accepted by automation `file` inputs. */
+export type WireFileObject = {
+	readonly id: WireId<'sys_file'>;
+	readonly name: string;
+	readonly mime: string;
+	readonly size?: number;
+};
+/** A wire stored-file input accepted by `act` writes: a file id, `{ id }`, or `FileRef`. */
+export type WireFileInput = FileRef | WireId<'sys_file'> | { readonly id: WireId<'sys_file'> };
 
 /** A `period` of dates: `from` and `to` inclusive; `to: null` is open-ended. */
 export type DatePeriod = { readonly from: PlainDate; readonly to: PlainDate | null }; // inclusive

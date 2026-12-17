@@ -75,9 +75,11 @@ one line, a container (`table`, `section`, a cell holding more than one paragrap
 one. A PDF page or a slide is a `<section data-page="n">` / `<section data-slide="n">`; outline and tables are the
 HTML's own headings and tables.
 
-**Data.** Hidden Excel sheets carry `hidden: true`; visible sheets omit the flag. A spreadsheet is `json: { sheets: [{ name, columns, rows, hidden?, merges?, images? }] }`. `rows` are the cells,
+**Data.** Hidden Excel sheets carry `hidden: true`; visible sheets omit the flag. A spreadsheet is `json: { sheets: [{ name, columns, rows, hidden?, formulas?, merges?, images? }] }`. `rows` are the cells,
 row-major, each `string`, `number`, `boolean` or `null` (empty): numbers stay numbers, a date or time is ISO
-(`2026-10-30`, `2026-01-02T13:45:00`, `13:45:00`), a formula is its cached value (none cached: `null`). `columns` are
+(`2026-10-30`, `2026-01-02T13:45:00`, `13:45:00`), a formula is its cached value or `null` when missing.
+`formulas` lists each expression as `{ cell, formula }` using the original A1 address. The reader never evaluates it.
+The workbook or delimited table may contain up to two million cells including padding. `columns` are
 the first row's names when that row is distinct text, no merge touches it and another row follows (it then leaves
 `rows`), else `A`, `B`, …. `merges` are `{ row, col, rows, cols }` and `images` `{ name, row, col }` (a picture drawn on
 the sheet, at its top-left anchor cell; xlsx drawings, ods pictures anchored to a cell), both indexed into `rows`. A csv
@@ -195,7 +197,7 @@ curl -N -H 'authorization: Bearer my-key' -H 'content-type: application/json' \
 | `CONVERT_RETAIN_S`    | 3600               | how long a settled job and its bytes are kept                 |
 | `CONVERT_AI_BASE_URL` | https://openrouter.ai/api/v1 | the transcription model's OpenAI-compatible API     |
 | `CONVERT_AI_API_KEY`  | none               | its key; without it (or the model) audio is `503`             |
-| `CONVERT_TRANSCRIBE_MODEL` | none          | an audio-input chat model, e.g. `google/gemini-3.8-flash`     |
+| `CONVERT_TRANSCRIBE_MODEL` | none          | an audio-input chat model, e.g. `qwen/qwen3.8-omni-flash`    |
 | `CONVERT_DATA`        | `/var/lib/convert` | where the queue (`jobs.db`) lives                             |
 | `PORT`                | 8080               |                                                               |
 

@@ -19,6 +19,8 @@ import type { Files } from '../ports.ts';
 import { row } from '../system/rows.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { size } from './context.ts';
+import { attachmentMime, convertedTypes } from '../../protocol/attachments.ts';
+export { isArchive, isWorkbook } from '../../protocol/attachments.ts';
 
 export const TEXT_MIME = /^(text\/|application\/(json|csv|xml|[\w.-]+\+(json|xml))$)/;
 
@@ -43,78 +45,16 @@ export const isUtf8Text = (bytes: Uint8Array) => {
 	if (bytes.some((b) => b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0c && b !== 0x0d && b !== 0x1b)) return false;
 	return isValidUtf8(bytes);
 };
-const ARCHIVES: ReadonlySet<string> = new Set([
-	'application/zip',
-	'application/x-zip-compressed',
-	'application/x-tar',
-	'application/gzip',
-	'application/x-gzip',
-	'application/x-gtar',
-	'application/x-compressed-tar'
-]);
-/** A zip, tar or tar.gz, by its type or name: Convert lists it and reads a file inside it by path. */
-export const isArchive = (mime: string, name: string) => ARCHIVES.has(mime) || /\.(zip|tar|tgz|gz)$/i.test(name);
-const OOXML = 'application/vnd.openxmlformats-officedocument.';
-const CONVERTS: ReadonlySet<string> = new Set([
-	'application/pdf',
-	'text/html',
-	'text/csv',
-	'text/tab-separated-values',
-	'application/json',
-	'application/rtf',
-	'text/rtf',
-	'application/msword',
-	'application/vnd.ms-excel',
-	'application/vnd.ms-powerpoint',
-	`${OOXML}wordprocessingml.document`,
-	`${OOXML}spreadsheetml.sheet`,
-	`${OOXML}presentationml.presentation`,
-	'application/vnd.oasis.opendocument.text',
-	'application/vnd.oasis.opendocument.spreadsheet',
-	'application/vnd.oasis.opendocument.presentation',
-	...ARCHIVES
-]);
-const BY_EXTENSION: { readonly [ext: string]: Route } = {
-	pdf: 'convert',
-	html: 'convert',
-	htm: 'convert',
-	csv: 'convert',
-	tsv: 'convert',
-	json: 'convert',
-	rtf: 'convert',
-	doc: 'convert',
-	docx: 'convert',
-	ppt: 'convert',
-	pptx: 'convert',
-	xls: 'convert',
-	xlsx: 'convert',
-	odt: 'convert',
-	ods: 'convert',
-	odp: 'convert',
-	zip: 'convert',
-	tar: 'convert',
-	tgz: 'convert',
-	gz: 'convert',
-	txt: 'text',
-	md: 'text',
-	mp3: 'audio',
-	m4a: 'audio',
-	wav: 'audio',
-	ogg: 'audio'
-};
 /** How a file is ingested: Convert (a document; audio as a transcript), here (an image, plain text), or not at all. */
 export type Route = 'convert' | 'image' | 'text' | 'audio' | 'unsupported';
 /** By media type, then (for an unnamed type) by extension. A video track has no parser; `audio/mp4` (m4a) is audio. */
-export function route(mime: string, name: string): Route {
-	if (CONVERTS.has(mime)) return 'convert';
+export function route(type: string, name: string): Route {
+	const mime = attachmentMime(type, name);
+	if (convertedTypes.has(mime)) return 'convert';
 	if (mime.startsWith('image/')) return 'image';
 	if (mime.startsWith('audio/')) return 'audio';
-	if (mime.startsWith('video/')) return 'unsupported';
 	if (TEXT_MIME.test(mime)) return 'text';
-	const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-	return (mime === '' || mime === 'application/octet-stream') && ext !== undefined
-		? (BY_EXTENSION[ext] ?? 'unsupported')
-		: 'unsupported';
+	return 'unsupported';
 }
 
 const esc = (s: string) =>
@@ -570,10 +510,12 @@ export function summary(index: IngestIndex, transcript: Transcript | undefined):
 		.filter((p) => p !== undefined)
 		.join(' · ');
 }
-const Sheets = Schema.Struct({
+const sheets = Schema.decodeUnknownOption(Schema.Struct({
 	sheets: Schema.Array(
 		Schema.Struct({
 			name: Schema.String,
+			hidden: Schema.optionalKey(Schema.Boolean),
+			formulas: Schema.optionalKey(Schema.Array(Schema.Struct({ cell: Schema.String, formula: Schema.String }))),
 			columns: Schema.Array(Schema.String),
 			rows: Schema.Array(Schema.Array(Schema.Json)),
 			images: Schema.optionalKey(
@@ -581,31 +523,37 @@ const Sheets = Schema.Struct({
 			)
 		})
 	)
-});
+}));
 /**
  * A data ingest at a glance: per sheet its name, columns, `row_count` (the count alone) and `first_rows` (the first five,
  * not the data) and image anchors; other JSON, its start.
  */
 export function dataSummary(json: Json): Json {
-	const data = Schema.decodeUnknownOption(Sheets)(json);
+	const data = sheets(json);
 	if (Option.isNone(data)) {
 		const text = JSON.stringify(json);
 		return { json: text.length > 2000 ? `${text.slice(0, 2000)}…` : text, bytes: text.length };
 	}
 	return data.value.sheets.map((sheet) => ({
 		name: sheet.name,
+		...(sheet.hidden ? { hidden: true } : {}),
 		columns: sheet.columns,
 		row_count: sheet.rows.length,
+		...(sheet.formulas?.length ? {
+			formula_count: sheet.formulas.length,
+			first_formula_cells: sheet.formulas.slice(0, 5).map((f) => f.cell),
+			formula_values: 'cached or missing, never recalculated. See formulas in data.json'
+		} : {}),
 		first_rows: sheet.rows.slice(0, 5),
 		...(sheet.images === undefined || sheet.images.length === 0 ? {} : { images: sheet.images })
 	}));
 }
 /** A data ingest in one line: its sheets with their row counts, or a JSON value's size. */
 export function dataLine(json: Json): string {
-	const data = Schema.decodeUnknownOption(Sheets)(json);
+	const data = sheets(json);
 	return Option.isNone(data)
 		? `a JSON value (${n(JSON.stringify(json).length)} bytes)`
-		: data.value.sheets.map((s) => `${s.name} (${plural(s.rows.length, 'row')})`).join(' · ');
+		: data.value.sheets.map((s) => `${s.name} (${s.hidden ? 'hidden, ' : ''}${plural(s.rows.length, 'row')}${s.formulas?.length ? ', ' + plural(s.formulas.length, 'formula') : ''})`).join(' · ');
 }
 /** The outline as a map with line ranges: top sections, their next level in parentheses, within about 1.5 KB. */
 export function outlineMap(index: IngestIndex): string {

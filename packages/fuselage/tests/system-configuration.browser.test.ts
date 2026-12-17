@@ -10,6 +10,7 @@ import Configuration from './support/system-configuration.svelte';
 import ConfigurationTab from './support/configuration-tab.svelte';
 import type { Settings } from '../src/shell/settings/data.ts';
 import type { Json } from '../src/decl/values.ts';
+import { ActRefused } from '../src/decl/errors.ts';
 import ConnectCard from '../src/shell/agent/ConnectCard.svelte';
 import { systemUiIntent, type SystemUiIntent } from '../src/protocol/system-ui.ts';
 import type { InstanceStatus } from '@norbital-ai/host-api';
@@ -186,10 +187,12 @@ it.each(['secret', 'key', 'mcp', 'integration'] as const)(
 			target,
 			props: {
 				api, t: (x: string) => x, busy: false, problem: null,
-				input: { setup: request.capability, ...('record' in request ? { record: request.record } : {}) },
+				input: { setup: request.capability, ...('record' in request ? { record: request.record } : {}),
+					...(kind === 'integration' ? { target: 'Books & orders' } : {}) },
 				answer: (done: boolean) => answers.push(done)
 			}
 		});
+		if (kind === 'integration') expect(target.querySelector('bdi')?.textContent).toBe('Books & orders');
 		const link = required(target.querySelector('a'));
 		const url = new URL(link.href);
 		expect(url.origin).toBe(location.origin);
@@ -251,6 +254,122 @@ it.each(['secret', 'key', 'mcp', 'integration'] as const)(
 		}
 	}
 );
+
+it("a held connect card pairs on the connection's own setup: a refusal stays on the card, a pairing answers once and keeps nothing typed", async () => {
+	const runtime = ManagedRuntime.make(Layer.empty),
+		dispose = mount_edge(runtime);
+	const providers: NonNullable<InstanceStatus['providers']> = [
+		{
+			id: 'http',
+			label: 'HTTP',
+			setup: { kind: 'form', steps: [], fields: [{ name: 'api_key', label: 'API key', secret: true }] }
+		}
+	];
+	const unpaired: InstanceStatus = {
+		instance: 'erp',
+		integration: 'erp',
+		driver: 'http',
+		state: 'unpaired',
+		stored: false,
+		providers
+	};
+	const connected: InstanceStatus = {
+		instance: 'erp',
+		integration: 'erp',
+		driver: 'http',
+		state: 'connected',
+		stored: true,
+		account: 'erp-tenant-7',
+		providers
+	};
+	const pairs: Json[] = [];
+	const api = {
+		integration: (instance: string) => ({
+			...nativeApi.integration(instance),
+			status: () => Effect.succeed(unpaired),
+			watch: () => Stream.never,
+			// the host refuses the first key and pairs on the second
+			pair: (input: Json = {}) =>
+				Effect.suspend(() => {
+					pairs.push(input);
+					return pairs.length === 1
+						? Effect.fail(new ActRefused({ code: 'refused', message: 'That key was refused.' }))
+						: Effect.succeed(connected);
+				})
+		})
+	};
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const answers: boolean[] = [];
+	const card = mount(ConnectCard, {
+		target,
+		props: {
+			api, t: (x: string) => x, busy: false, problem: null,
+			input: { instance: 'erp', integration: 'erp' },
+			answer: (done: boolean) => answers.push(done)
+		}
+	});
+	try {
+		const key = page.getByLabelText('API key');
+		await expect.element(key).toBeVisible();
+		expect(target.querySelectorAll('[data-connect-setup] input[name=api_key]')).toHaveLength(1);
+		await key.fill('refused-key');
+		await page.getByRole('button', { name: 'Connect', exact: true }).click();
+		await expect
+			.poll(() => target.querySelector('[data-connection-error]')?.textContent?.trim())
+			.toBe('That key was refused.');
+		await expect.element(key).toHaveValue('');
+		expect(answers).toEqual([]);
+		await key.fill('working-key');
+		await page.getByRole('button', { name: 'Try again', exact: true }).click();
+		await expect.poll(() => answers).toEqual([true]);
+		expect(pairs).toEqual([{ api_key: 'refused-key' }, { api_key: 'working-key' }]);
+		expect(target.querySelectorAll('input[name=api_key]')).toHaveLength(0);
+		const typed = [...target.querySelectorAll('input')].map((input) => input.value);
+		for (const secret of ['refused-key', 'working-key']) expect(typed).not.toContain(secret);
+		await page.getByRole('button', { name: 'Decline' }).click();
+		expect(answers).toEqual([true, false]);
+	} finally {
+		await unmount(card);
+		await dispose();
+		target.remove();
+	}
+});
+
+it("a held connect card draws the definition's own setup in place of the generic form", async () => {
+	const runtime = ManagedRuntime.make(Layer.empty),
+		dispose = mount_edge(runtime);
+	const status: InstanceStatus = { instance: 'erp', integration: 'erp', driver: 'http', state: 'unpaired', stored: false };
+	const api = {
+		integration: (instance: string) => ({
+			...nativeApi.integration(instance),
+			status: () => Effect.succeed(status),
+			watch: () => Stream.never
+		})
+	};
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const card = mount(ConnectCard, {
+		target,
+		props: {
+			api, t: (x: string) => x, busy: false, problem: null,
+			input: { instance: 'erp', integration: 'erp' },
+			answer: () => undefined,
+			integration_setup: (name: string) =>
+				name === 'erp' ? () => import('./support/own-setup.svelte') : undefined
+		}
+	});
+	try {
+		await expect
+			.poll(() => target.querySelector('[data-connect-setup] [data-own-connect]')?.textContent)
+			.toBe('erp');
+		expect(target.querySelectorAll('input[name=api_key]')).toHaveLength(0);
+	} finally {
+		await unmount(card);
+		await dispose();
+		target.remove();
+	}
+});
 
 it('organization settings are one tab per concern, each saving only its own', async () => {
 	const runtime = ManagedRuntime.make(Layer.empty),
@@ -813,7 +932,7 @@ it("a definition's configuration tab receives the page context", async () => {
 	}
 });
 
-it.each(['manual', 'envoy.create', 'channel.create'] as const)('opens the right channel picker via %s', async (entry) => {
+it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('opens the right channel picker via %s', async (entry) => {
 	const runtime = ManagedRuntime.make(Layer.empty),
 		dispose = mount_edge(runtime);
 	const scope = Effect.runSync(Scope.make());
@@ -880,7 +999,7 @@ it.each(['manual', 'envoy.create', 'channel.create'] as const)('opens the right 
 		settings: () =>
 			Effect.succeed({
 				...settings,
-				policies: ['site_intake'],
+				policies: entry === 'no-policy' ? [] : ['site_intake'],
 				envoys: [
 					{
 						id: 'envoy-1',
@@ -1038,12 +1157,18 @@ it.each(['manual', 'envoy.create', 'channel.create'] as const)('opens the right 
 			tab: 'integrations',
 			configuration: entry === 'manual' ? null : {
 				key: entry,
-				request: entry === 'envoy.create' ? { capability: entry } : { capability: entry, record: 'envoy-1' }
+				request: entry === 'channel.create' ? { capability: entry, record: 'envoy-1' } : { capability: 'envoy.create' }
 			},
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' }
 		}
 	});
 	try {
+		if (entry === 'no-policy') {
+			await expect.element(page.getByText(/Define a workspace policy/)).toBeVisible();
+			await expect.element(page.getByRole('button', { name: 'New envoy', exact: true })).toBeDisabled();
+			expect(document.querySelector('[data-envoy-create]')).toBeNull();
+			return;
+		}
 		if (entry === 'channel.create') {
 			await expect.element(page.getByText('Site Desk · Install channel', { exact: true })).toBeVisible();
 			await expect.element(page.getByRole('radiogroup')).toBeVisible();

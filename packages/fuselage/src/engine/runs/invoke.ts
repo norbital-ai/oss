@@ -778,7 +778,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						return yield* infer_facility(ai, {
 							load: facilities.fileLoader,
 							...(Option.isSome(guestIsolates) ? { guest: guestIsolates.value } : {}),
-							...(agentHost.codeModeLinter === undefined ? {} : { linter: agentHost.codeModeLinter }),
+							...(agentHost.typeService === undefined ? {} : { typeService: agentHost.typeService }),
 							onDraft: recorded,
 							...(job === undefined ? {} : { onMessage: transcribe })
 						})(call, [...records, ...tools].map(traced)).pipe(

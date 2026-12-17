@@ -3,6 +3,7 @@
 // `about` facts once it is connected. Fuselage names no provider, so there is no provider's component here; a
 // definition's own `integration/<name>/+integration.svelte` draws in its place when the workspace has one.
 import { Effect, Schema } from 'effect';
+import { humanise_word } from '../i18n.ts';
 import { ActRefused } from '../../decl/errors.ts';
 import type { ActOutcome } from '../../engine/contracts.ts';
 import type { Component } from 'svelte';
@@ -66,6 +67,8 @@ export type IntegrationSetupLoader = () => Promise<
 >;
 /** The compiled registry's entry for a definition's `+integration.svelte`. */
 export type IntegrationSetupEntry = { load: IntegrationSetupLoader };
+
+export { workspaceChoice } from '../../protocol/system-ui.ts';
 
 /** Workspace-owned accounts shown in Settings → Connections: non-envoy accounts, plus shared channels whose definition is declared as a workspace connection. */
 export const workspaceConnection = (
@@ -138,6 +141,7 @@ const BRANDS: { readonly [driver: string]: string } = {
 	discord: 'Discord',
 	email: 'Email',
 	http: 'HTTP',
+	github: 'GitHub',
 	sqlserver: 'SQL Server',
 	calendar: 'Calendar'
 };
@@ -156,6 +160,14 @@ const DRIVER_ICONS: { readonly [driver: string]: string } = {
 /** A driver as its brand's name (`whatsapp` → `WhatsApp`). */
 export const driverLabel = (driver: string): string =>
 	BRANDS[driver] ?? driver.replace(/^\w/, (x) => x.toUpperCase());
+/** Show an account's service name even when several services share a transport. */
+export const connectionLabel = (
+	name: string,
+	offer?: { readonly driver: string; readonly custom?: boolean; readonly scope?: 'personal' | 'workspace' }
+) => {
+	if (offer === undefined || offer.custom) return humanise_word(name);
+	return offer.scope === 'personal' ? driverLabel(offer.driver) : BRANDS[name] ?? humanise_word(name);
+};
 /** A sensible default Iconify mark for a driver when no provider icon is supplied. */
 export const driverIcon = (driver: string): string => DRIVER_ICONS[driver] ?? 'lucide:plug';
 

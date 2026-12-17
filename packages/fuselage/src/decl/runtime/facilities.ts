@@ -131,6 +131,12 @@ export type StartInput<A> = A extends AutomationName
 		? AutomationInputOf<I, false>
 		: { readonly [key: string]: never }
 	: never;
+/** The JSON-wire input accepted by Code Mode `tools.run` for automation `A`. */
+export type WireStartInput<A> = A extends AutomationName
+	? AutomationSpecOf<A> extends { input: infer I }
+		? AutomationInputOf<I, false, 'run'>
+		: { readonly [key: string]: never }
+	: never;
 /** The result declared by an automation. */
 export type StartOutput<A> = A extends AutomationName ? OutputOf<AutomationSpecOf<A>> : never;
 type JobName = { [A in AutomationName]: AutomationSpecOf<A> extends { mode: 'call' } ? never : A }[AutomationName];

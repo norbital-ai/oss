@@ -9,6 +9,28 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	import type { Json, UiContext } from '../client/contract.js';
 	import type { ModelKey } from '../model/types.js';
 	import type { ViewSource } from './series.js';
+	/** Horizontal (`y`) or vertical (`x`) guide line drawn across a line chart. */
+	export type ChartReferenceLine =
+		| {
+				readonly axis: 'y';
+				readonly value: number;
+				readonly label?: string;
+				readonly tone?: 'muted' | 'danger' | 'brand';
+				readonly dashed?: boolean;
+		  }
+		| {
+				readonly axis: 'x';
+				readonly value: string | number;
+				readonly label?: string;
+				readonly tone?: 'muted' | 'danger' | 'brand';
+				readonly dashed?: boolean;
+		  };
+	/** Per-series label, semantic color and stroke style override (e.g. historical solid vs projected dashed). */
+	export type ChartSeriesStyle = {
+		readonly label?: string;
+		readonly color?: string;
+		readonly dashed?: boolean;
+	};
 	/** `of` is a model, an aggregate's page of buckets, a declared query's rows or page, or rows; `y` names numbers (`count`, `sum.amount`). */
 	type ChartProps = {
 		/** The page context (`ctx`), passed whole. */
@@ -34,10 +56,16 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		stack?: boolean;
 		/** A caption above the chart; also names the data in loading and error states. */
 		title?: string;
-		/** Optional cross-filter callback invoked when the viewer clicks a category bucket. */
+		/** Optional cross-filter callback invoked when the viewer clicks a category bucket or line point. */
 		on_select?: (bucket: { readonly x: string; readonly row: Readonly<Record<string, unknown>> }) => void;
 		/** Currently selected bucket key when cross-filtering (highlights the active bucket). */
 		selected?: string | null;
+		/** Show category bucket pill buttons above the chart when `on_select` is set. Default `true`; set `false` for dense time-series where clicking the plot itself selects. */
+		bucket_buttons?: boolean;
+		/** Optional horizontal (`y`) or vertical (`x`) guide lines on line charts (e.g. zero threshold or Today divider). */
+		reference_lines?: readonly ChartReferenceLine[];
+		/** Optional per-series display label, color, and dashed stroke style, keyed by `y` field name. */
+		series_styles?: Readonly<Record<string, ChartSeriesStyle>>;
 		/** When `true`, reveals a quiet Copy TSV control in the chart header to copy the aggregate data. */
 		copyable?: boolean;
 	};
@@ -75,6 +103,9 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		title,
 		on_select,
 		selected = null,
+		bucket_buttons = true,
+		reference_lines,
+		series_styles,
 		copyable = false
 	}: ChartProps = $props();
 	function copyChartTsv(rows: readonly Readonly<Record<string, unknown>>[]) {
@@ -190,11 +221,29 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 	];
 	const lines = $derived(
 		ys.map((key, i) => {
-			const color = COLORS[i % COLORS.length];
+			const style = series_styles?.[key];
+			const color = style?.color ?? COLORS[i % COLORS.length];
 			if (color === undefined) throw new Error('The chart series has no palette color.');
 			// a measure is named `sum.amount`: read that exact key, never a dotted path (layerchart walks a string accessor)
-			return { key, label: humanize(key), value: (d: Record<string, unknown>) => d[key], color };
+			return {
+				key,
+				label: style?.label ?? humanize(key),
+				value: (d: Record<string, unknown>) => d[key],
+				color
+			};
 		})
+	);
+	const ruleStroke = (tone: ChartReferenceLine['tone']) =>
+		tone === 'danger'
+			? 'var(--destructive)'
+			: tone === 'brand'
+				? 'var(--brand)'
+				: 'var(--muted-foreground)';
+	const useCustomLineMarks = $derived(
+		Boolean(
+			reference_lines?.length ||
+				(series_styles && Object.values(series_styles).some((s) => s.dashed === true))
+		)
 	);
 </script>
 
@@ -224,7 +273,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 					{/if}
 				</div>
 			{/if}
-			{#if on_select && data.length > 0}
+			{#if on_select && bucket_buttons && data.length > 0}
 				<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Filter buckets" data-chart-buckets>
 					{#each data as row (String(row[x]))}
 						{@const key = String(row[x])}
@@ -256,7 +305,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 			{:else}
 				{#await loadPlots()}
 					<div class="min-h-0 flex-1" aria-busy="true"></div>
-				{:then { AreaChart, BarChart, LineChart, PieChart, ScatterChart }}
+				{:then { AreaChart, BarChart, LineChart, PieChart, Rule, ScatterChart, Spline }}
 					{#if kind === 'donut'}
 						<div
 							class="relative min-h-60 min-w-0 flex-1 overflow-clip"
@@ -321,6 +370,16 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									{x}
 									padding={numericPadding}
 									series={lines}
+									onPointClick={on_select
+										? (_event, details) => {
+												const clicked = details.data as unknown as Record<string, unknown> | undefined;
+												const row =
+													clicked && x in clicked
+														? clicked
+														: data.find((r) => String(r[x]) === String(clicked?.[x] ?? ''));
+												if (row) on_select({ x: String(row[x]), row });
+											}
+										: undefined}
 									props={{
 										svg: svgProps,
 										xAxis,
@@ -328,7 +387,31 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 										spline: { curve: interpolation === 'step' ? curveStepAfter : undefined }
 									}}
 									legend
-								/>
+								>
+									{#snippet marks({ context })}
+										{#if useCustomLineMarks}
+											{#each reference_lines ?? [] as rule, idx (`${rule.axis}:${String(rule.value)}:${idx}`)}
+												<Rule
+													{...(rule.axis === 'y'
+														? { y: rule.value }
+														: { x: rule.value as unknown as number })}
+													stroke={ruleStroke(rule.tone)}
+													stroke-width={1}
+													stroke-opacity={rule.tone === 'muted' ? 0.55 : 0.8}
+													stroke-dasharray={rule.dashed === false ? undefined : '4 4'}
+												/>
+											{/each}
+										{/if}
+										{#each context.series.visibleSeries as s (s.key)}
+											{@const style = series_styles?.[s.key]}
+											<Spline
+												seriesKey={s.key}
+												curve={interpolation === 'step' ? curveStepAfter : undefined}
+												stroke-dasharray={style?.dashed ? '6 4' : undefined}
+											/>
+										{/each}
+									{/snippet}
+								</LineChart>
 							{:else}<AreaChart
 									{...chartSize}
 									{data}

@@ -84,6 +84,8 @@ export type IndexBodies = {
 	) => Effect.Effect<readonly (number | undefined)[], EngineError>;
 };
 type ReadEngineConfig = {
+	/** Only this callback reader replays a held request. Plans are local to the reader. */
+	approval?: string | undefined;
 	/** Native write planning only: qualified prospective model sources. Never supplied by a guest. */
 	querySources?: { readonly sources?: ReadonlyMap<string, string> };
 	db: TenantDb;
@@ -466,7 +468,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	cacheStats: () => { readonly hits: number; readonly misses: number };
 } {
 	const options = (reader: Reader, bindings: Bindings) =>
-		readOptions(reader, bindings, { sources: config.querySources?.sources, approvals, allBytes });
+		readOptions(reader, bindings, { sources: config.querySources?.sources, approvals, approval: config.approval, allBytes });
 	const sourcesKey =
 		config.querySources?.sources === undefined || config.querySources.sources.size === 0
 			? ''

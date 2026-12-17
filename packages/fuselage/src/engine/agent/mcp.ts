@@ -5,6 +5,7 @@
 // secret-provider failures still fail discovery.
 import { Cache, Config, Effect, Option, Predicate, Redacted, Ref, Result, Scope } from 'effect';
 import { type McpServer, Port, type PortFailure, Unavailable } from '@norbital-ai/host-api';
+import { sha256_hex } from '@norbital-ai/store';
 import { Mcp, type McpSession } from '../ports.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { Json } from '../../decl/values.ts';
@@ -68,14 +69,14 @@ export const mcpSessions = Effect.fn('Mcp.sessions')(function* (
 		if (spec.auth === undefined) return Result.succeed({ url, headers: {} });
 		if ('bearer' in spec.auth) {
 			const bearer = yield* secret(spec.auth.bearer);
-			return bearer === undefined
+			return !bearer
 				? Result.fail(unavailableError(server, `${spec.auth.bearer} is not set`))
 				: Result.succeed({ url, headers: {}, auth: { bearer } });
 		}
 		const { client_id, client_secret, scopes } = spec.auth.oauth;
 		const id = yield* secret(client_id),
 			sec = client_secret === undefined ? undefined : yield* secret(client_secret);
-		return id === undefined || sec === undefined
+		return !id || !sec
 			? Result.fail(unavailableError(server, 'the OAuth client credentials are not set'))
 			: Result.succeed({
 					url,
@@ -83,19 +84,39 @@ export const mcpSessions = Effect.fn('Mcp.sessions')(function* (
 					auth: { client: { id, secret: sec, ...(scopes === undefined ? {} : { scopes }) } }
 				});
 	});
-	const connect = Effect.fn('Mcp.connect')(function* (
-		server: string
-	): Effect.fn.Return<Result.Result<McpSession, PortFailure>, PortFailure> {
-		const resolved = yield* resolve(server);
-		if (Result.isFailure(resolved)) return Result.fail(resolved.failure);
-		return yield* client
-			.connect(resolved.success)
-			.pipe(Port.call(`mcp:${server}`, wallMs), Scope.provide(resources), Effect.result);
-	});
+	const fingerprint = (spec: McpServer) => sha256_hex(JSON.stringify(spec));
+	const changed = new Set<string>();
+	type Connected = { session: McpSession; identity: string };
 	const cache = yield* Cache.make({
 		capacity: Math.max(1, Object.keys(m.mcp).length),
 		timeToLive: Infinity,
-		lookup: connect
+		lookup: Effect.fn('Mcp.connect')(function* (
+			server: string
+		): Effect.fn.Return<Result.Result<Connected, PortFailure>, PortFailure> {
+			const resolved = yield* resolve(server);
+			if (Result.isFailure(resolved)) return Result.fail(resolved.failure);
+			const identity = fingerprint(resolved.success);
+			return yield* client.connect(resolved.success).pipe(
+				Port.call(`mcp:${server}`, wallMs),
+				Scope.provide(resources),
+				Effect.map((session) => ({ session, identity })),
+				Effect.result
+			);
+		})
+	});
+	// A grant can still exist when the endpoint or its credential changes. Never silently
+	// route an already selected tool to a different connection in the same turn.
+	const current = Effect.fn('Mcp.current')(function* (
+		server: string
+	): Effect.fn.Return<Result.Result<McpSession, PortFailure>, PortFailure> {
+		const cached = yield* Cache.get(cache, server);
+		if (Result.isFailure(cached)) return Result.fail(cached.failure);
+		const config = yield* resolve(server);
+		if (Result.isFailure(config) || fingerprint(config.success) !== cached.success.identity)
+			changed.add(server);
+		if (changed.has(server) || !(yield* open))
+			return Result.fail(unavailableError(server, 'connection changed; start a new turn'));
+		return Result.succeed(cached.success.session);
 	});
 	const allowed = (server: string, tool: string) => {
 		const only = m.mcp[server]?.tools;
@@ -114,7 +135,7 @@ export const mcpSessions = Effect.fn('Mcp.sessions')(function* (
 			return yield* unavailable(server, `${tool} is not in the server's allowlist`);
 		if (!Predicate.isObject(input))
 			return yield* unavailable(server, 'tool arguments must be an object');
-		const session = yield* Effect.fromResult(yield* Cache.get(cache, server));
+		const session = yield* Effect.fromResult(yield* current(server));
 		return yield* session.call(tool, input).pipe(Port.call(`mcp:${server}.${tool}`, wallMs));
 	});
 	const tools = Effect.fn('Mcp.tools')(function* (authority: Authority) {
@@ -123,7 +144,7 @@ export const mcpSessions = Effect.fn('Mcp.sessions')(function* (
 			({ name }) =>
 				Effect.gen(function* () {
 					if (!(yield* open)) return yield* unavailable(name, 'the session scope is closed');
-					const connected = yield* Cache.get(cache, name);
+					const connected = yield* current(name);
 					if (Result.isFailure(connected)) {
 						yield* Effect.logWarning(connected.failure);
 						return [];
@@ -145,7 +166,7 @@ export const mcpSessions = Effect.fn('Mcp.sessions')(function* (
 							input: tool.input_schema
 						}));
 				}),
-			{ concurrency: 'unbounded' }
+			{ concurrency: 4 }
 		);
 		// every allowed tool, the servers in declaration order and each one's tools by name: a server's `tools` allowlist
 		// is what keeps a large server small

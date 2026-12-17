@@ -67,6 +67,7 @@
 	import { AccretionDisc, NorbiusStrip } from '@norbital-ai/ui/brand';
 	import { Button, Combobox, Dialog, format_handle, Icon, PreviewFrame, RowMenu, toast, type AgentSelection, type ModelExposure, type UiContext } from '@norbital-ai/ui';
 	import { studio_events, type AiModel, type StudioView } from '@norbital-ai/host-api';
+	import { acceptsAttachment, attachmentMime } from '../../protocol/attachments.ts';
 	import { ATTACHMENT_BYTES, type AgentConversation, type AgentRow } from '../../protocol/wire.ts';
 	import { messageFrame } from './decisions.ts';
 	import type { AgentRequest, ShellFuselage } from '../runtime.ts';
@@ -114,7 +115,8 @@
 	}: {
 		ctx: UiContext;
 		api: ShellApi;
-		fuselage: Pick<ShellFuselage, 'observe' | 'file_url'>;
+		fuselage: Pick<ShellFuselage, 'observe' | 'file_url'> &
+			Partial<Pick<ShellFuselage, 'integration_setup' | 'locale'>>;
 		/** The finder's record search read (mentions and commands). */
 		read: FinderRead;
 		t: (key: string) => string;
@@ -205,41 +207,15 @@
 	let revision_pending = $state(false);
 	let picker = $state<HTMLInputElement | null>(null);
 	let editor = $state<HTMLTextAreaElement | null>(null);
-	/** Browsers often report no type for these, so the extension names it (the host checks the type again). */
-	const BY_EXTENSION: { readonly [ext: string]: string } = {
-		heic: 'image/heic',
-		heif: 'image/heif',
-		pdf: 'application/pdf',
-		docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-		xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-		pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-		doc: 'application/msword',
-		xls: 'application/vnd.ms-excel',
-		ppt: 'application/vnd.ms-powerpoint',
-		odt: 'application/vnd.oasis.opendocument.text',
-		ods: 'application/vnd.oasis.opendocument.spreadsheet',
-		odp: 'application/vnd.oasis.opendocument.presentation',
-		rtf: 'application/rtf',
-		mp3: 'audio/mpeg',
-		m4a: 'audio/mp4',
-		wav: 'audio/wav',
-		ogg: 'audio/ogg',
-		...Object.fromEntries(
-			['txt', 'md', 'csv', 'tsv', 'json', 'xml', 'log', 'yaml', 'yml'].map((e) => [e, 'text/plain'])
-		)
-	};
 	function attach(files: readonly File[]): void {
-		const typed = files.map((f) =>
-			f.type !== ''
-				? f
-				: new File([f], f.name, {
-						type: BY_EXTENSION[f.name.split('.').at(-1)?.toLowerCase() ?? ''] ?? ''
-					})
-		);
+		const typed = files.map((f) => {
+			const type = attachmentMime(f.type, f.name);
+			return type === f.type ? f : new File([f], f.name, { type, lastModified: f.lastModified });
+		});
 		const all = [...attached, ...typed];
-		if (typed.some((f) => f.type === '' || f.size === 0))
+		if (typed.some((f) => !acceptsAttachment(f.type) || f.size === 0))
 			return void (error = t(
-				'Attach a nonempty image, document, spreadsheet, slides, recording or text file.'
+				'Attach a nonempty document, image, recording, archive, 3D model or text file.'
 			));
 		if (all.length + stored_files.length > 8) return void (error = t('Attach at most 8 files.'));
 		if (typed.some((f) => f.size > ATTACHMENT_BYTES))
@@ -1544,6 +1520,8 @@
 					<Transcript
 						{ctx}
 						{api}
+						integration_setup={fuselage.integration_setup}
+						locale={fuselage.locale}
 						studio={studioView}
 						{t}
 						{zone}

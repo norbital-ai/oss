@@ -35,7 +35,7 @@
 	import type { Act } from '../Acts.svelte';
 	import Acts from '../Acts.svelte';
 	import { chosenLocale, usd } from '../i18n.ts';
-	import { workspaceConnection, type IntegrationSetupEntry } from '../integration/setup.ts';
+	import { workspaceChoice, workspaceConnection, type IntegrationSetupEntry } from '../integration/setup.ts';
 	import { SYSTEM_UI, type SystemUiIntent } from '../../protocol/system-ui.ts';
 	import DetailSheet from '../DetailSheet.svelte';
 	import SecretInput from '../SecretInput.svelte';
@@ -131,7 +131,7 @@
 	);
 	const hasConnections = $derived(
 		s !== null &&
-			(s.integrations.some((d) => d.declared) ||
+			(s.integrations.some(workspaceChoice) ||
 				s.instances.some((i) => workspaceConnection(i, s.envoy_channels, declaredIntegrations)))
 	);
 	let mutationError = $state<string | null>(null);

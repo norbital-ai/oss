@@ -221,7 +221,7 @@ it.live('DateMatrix says in the viewer’s language why a cell is locked, held o
 									floor('f2', '2026-12-08', { sealed: true }),
 									floor('f3', '2026-12-09', {
 										$approval: {
-											request_id: 'r1',
+											revision: 1, request_id: 'r1',
 											status: 'Pending',
 											step: 0,
 											steps: [{ name: '财务', teams: ['finance'], users: [], required: 1 }],

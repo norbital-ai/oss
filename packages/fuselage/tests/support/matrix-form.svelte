@@ -8,6 +8,7 @@
 	import MoneyInput from '../../../ui/src/kinds/money-input.svelte';
 	import TimeInput from '../../../ui/src/kinds/date-input.svelte';
 	import Grid from '../../../ui/src/layout/grid.svelte';
+	import InputGroup from '../../../ui/src/primitives/input-group/input-group.svelte';
 	import Combobox from '../../../ui/src/primitives/combobox/combobox.svelte';
 	import Button from '../../../ui/src/primitives/button/button.svelte';
 	import Icon from '@iconify/svelte';
@@ -44,6 +45,11 @@
 		<FieldControl data-field="file" id="file" label="Attachment" {readonly}>
 			<Editor {ctx} {readonly} id="file" kind={{ kind: 'file', accept: ['*/*'], max: '1MiB' }}
 				value={null} on_change={() => {}} />
+		</FieldControl>
+		<FieldControl data-field="teams" id="teams" label="Teams" {readonly}>
+			<InputGroup prefix="Group">
+				<Combobox id="teams" multiple {readonly} options={[{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }]} value={['a', 'b']} on_change={() => {}} />
+			</InputGroup>
 		</FieldControl>
 	</Grid>
 	<div class="flex min-h-8 items-center justify-between pointer-coarse:min-h-11">

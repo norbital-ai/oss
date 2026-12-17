@@ -161,8 +161,10 @@ it.effect('closes at once a session that connected after the turn scope closed',
 	Effect.gen(function* () {
 		const gate = yield* Deferred.make<void>(),
 			connecting = yield* Deferred.make<void>();
+		const dispatch = vi.fn(() => Effect.succeed({ content: [] }));
 		const f = yield* fixture({
 			fake: {
+				call: dispatch,
 				connect: () =>
 					Deferred.succeed(connecting, undefined).pipe(Effect.andThen(Deferred.await(gate)))
 			}
@@ -172,7 +174,8 @@ it.effect('closes at once a session that connected after the turn scope closed',
 		yield* f.close;
 		expect(f.seen.closes).toBe(0);
 		yield* Deferred.succeed(gate, undefined);
-		yield* Fiber.join(call);
+		expect(yield* Effect.flip(Fiber.join(call))).toMatchObject({ _tag: 'Unavailable' });
+		expect(dispatch).not.toHaveBeenCalled();
 		expect(f.seen.connects).toHaveLength(1);
 		expect(f.seen.closes).toBe(1);
 	})
@@ -236,6 +239,75 @@ it.effect('checks the current grant before a cold call and before reusing a disc
 		expect(f.seen.connects).toHaveLength(1);
 		expect(called).toEqual(['read']);
 	})
+);
+it.effect('a discovered session cannot follow a changed endpoint or use a withdrawn credential', () =>
+	Effect.gen(function* () {
+		for (const field of ['URL', 'TOKEN']) {
+			for (const replacement of [undefined, '', 'replacement']) {
+				const config: Record<string, string | undefined> = { URL: URL_OF, TOKEN: 'original' };
+				const called: string[] = [];
+				const f = yield* fixture({
+					m: { mcp: { source: manifest.mcp.bad } },
+					host: { secret: (name) => Effect.succeed(config[name]) },
+					fake: {
+						tools: () => Effect.succeed([info('read')]),
+						call: (name) => Effect.sync(() => {
+							called.push(name);
+							return { content: [] };
+						})
+					}
+				});
+				const read = () => f.sessions.call('source', 'read', {}, discoveryAuthority);
+				expect(yield* f.sessions.tools(discoveryAuthority)).toHaveLength(1);
+				yield* read();
+				config[field] = replacement;
+				expect(yield* Effect.flip(read())).toMatchObject({ _tag: 'Unavailable' });
+				expect(yield* f.sessions.tools(discoveryAuthority)).toEqual([]);
+				config[field] = field === 'URL' ? URL_OF : 'original';
+				expect(yield* Effect.flip(read())).toMatchObject({ _tag: 'Unavailable' });
+				expect(called).toEqual(['read']);
+				expect(f.seen.connects).toHaveLength(1);
+				yield* f.close;
+				expect(f.seen.closes).toBe(1);
+			}
+		}
+	})
+);
+it.effect(
+	'each turn follows the secrets it starts with: unset connects nothing, set reaches the server, cleared is unavailable again, set again reconnects',
+	() =>
+		Effect.gen(function* () {
+			const config: Record<string, string | undefined> = { URL: URL_OF };
+			const called: string[] = [];
+			for (const token of [undefined, 'first', undefined, 'second']) {
+				config['TOKEN'] = token;
+				const before = called.length;
+				const turn = yield* fixture({
+					m: { mcp: { source: manifest.mcp.bad } },
+					host: { secret: (name) => Effect.succeed(config[name]) },
+					fake: {
+						tools: () => Effect.succeed([info('read')]),
+						call: (name) => Effect.sync(() => {
+							called.push(name);
+							return { content: [] };
+						})
+					}
+				});
+				const read = turn.sessions.call('source', 'read', {}, discoveryAuthority);
+				if (token === undefined) {
+					expect(yield* Effect.flip(read)).toMatchObject({ _tag: 'Unavailable', reason: 'TOKEN is not set' });
+					expect(yield* turn.sessions.tools(discoveryAuthority)).toEqual([]);
+					expect(turn.seen.connects).toEqual([]);
+					expect(called).toHaveLength(before);
+				} else {
+					yield* read;
+					expect(yield* turn.sessions.tools(discoveryAuthority)).toMatchObject([{ server: 'source', name: 'read' }]);
+					expect(turn.seen.connects).toEqual([{ url: URL_OF, headers: {}, auth: { bearer: token } }]);
+					expect(called).toHaveLength(before + 1);
+				}
+				yield* turn.close;
+			}
+		})
 );
 it.effect('keeps declaration order and allowlists when server lists finish out of order', () =>
 	Effect.gen(function* () {

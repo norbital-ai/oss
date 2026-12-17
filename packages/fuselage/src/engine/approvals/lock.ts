@@ -137,6 +137,12 @@ export function lockPieces(
 			`UPDATE fus_approvals a SET records=h.records FROM ap_held h WHERE a.id=h.id
 			${deferCheckpoint === undefined ? '' : `AND a.id<>${c.p(deferCheckpoint)}::uuid`} AND ${GATED}`);
 	} else c.cte('ap_held', 'SELECT * FROM ap_hit WHERE eligible');
+	// A reviewer can edit a held row without moving its step or appending a decision.
+	// Invalidate earlier views once per touched request. Resubmission advances its own revision.
+	if (excludeRequest === undefined)
+		capturePiece(c, 'ap_edited', 'approval_request',
+			`UPDATE approval_request SET revision = revision + 1 WHERE id IN
+			(SELECT id FROM ap_hit WHERE eligible AND state = 'Pending') AND ${GATED}`);
 	return 'ap_held';
 }
 

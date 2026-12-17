@@ -42,7 +42,7 @@ import {
 	tree_hash,
 	type TransportPort
 } from '@norbital-ai/host-api';
-import { PgliteDb, Pristine, type PgliteClient, artifact_port, tenant_db_port, keys_port, module_hash } from '@norbital-ai/host-api/node';
+import { PgliteDb, Pristine, type PgliteClient, artifact_port, tenant_db_port, keys_port, makeTypeService, module_hash, typing_port } from '@norbital-ai/host-api/node';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { DOCS_DIR } from '../src/node/docs.ts';
 import { FuselageError } from '../src/protocol/errors.ts';
@@ -269,6 +269,7 @@ const portsOf = (
 	deadlines: deadlines(calls),
 	images: host.images,
 	bundler: off,
+	typing: off,
 	convert: off,
 	render: off,
 	geocoder: off,
@@ -564,14 +565,18 @@ describe('HOST_API conformance (D10a)', () => {
 			catch: (error) => error
 		})
 	);
-	it.live("checks an agent's script with its own linter: its host hands it none", () =>
+	it.live("checks an agent's script through the host's typing port", () =>
 		Effect.tryPromise({
 			try: async () => {
 				const at = mkdtempSync(join(tmpdir(), 'fuselage-host-api-linter-'));
+				const typingScope = Effect.runSync(Scope.make());
 				try {
 					await built(at, sliceManifest);
 					const release = { id: `${RELEASE_ID}-linter`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
 					const database = tenant_db_port(TenantDb.typed(PgliteDb.make(await freshClient())));
+					const typeService = await Effect.runPromise(makeTypeService().pipe(Scope.provide(typingScope)));
+					const modules = fileURLToPath(new URL('../../../node_modules', import.meta.url));
+					const typing = typing_port(typeService, () => ({ tenant: SCOPE, files: new Map(), modules }));
 					const asked: AiRequest[] = [];
 					const facilities: Facilities = {
 						...facilitiesOf(database, []),
@@ -601,6 +606,7 @@ describe('HOST_API conformance (D10a)', () => {
 					const workspace = await HOST_API.activate(
 						{
 							...portsOf(facilities, release, await hostPorts(), []),
+							typing,
 							agent: { task_ended: async () => ended.resolve() }
 						},
 						{ signal }
@@ -613,6 +619,7 @@ describe('HOST_API conformance (D10a)', () => {
 					expect(JSON.stringify(asked.at(1)?.messages)).toContain('Static analysis failed (1 issue)');
 					await workspace.close();
 				} finally {
+					await Effect.runPromise(Scope.close(typingScope, Exit.void));
 					rmSync(at, { recursive: true, force: true });
 				}
 			},

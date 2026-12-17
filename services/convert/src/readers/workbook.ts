@@ -2,10 +2,10 @@
 // so a picture on a sheet is read from the package's own drawing parts.
 import { readFile } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
-import { read } from 'calamine-node';
+import { openFile, type SheetResult } from 'calamine-node';
 import { Effect, Schema } from 'effect';
 import type { Images } from '../blocks.ts';
-import { sheet, type Anchor, type Sheets, type Value } from '../sheets.ts';
+import { cellCount, letters, MAX_CELLS, sheet, type Anchor, type Formula, type Sheet, type Value } from '../sheets.ts';
 
 const IMAGE: Record<string, string> = {
 	png: 'image/png',
@@ -103,32 +103,54 @@ const value = (cell: unknown): Value => {
 	if (cell.kind === 'datetime' && Schema.is(Calendar)(cell)) return iso(cell.value, cell.calendar);
 	return cell.value;
 };
-/** `bytes` the file's own, `path` where it lies under its format's extension. */
+// Keep the formula addresses in the original sheet's coordinates, even when row 1 becomes column names.
+const formulasOf = (source: SheetResult): Formula[] => {
+	const found: Formula[] = [];
+	const { row, column } = source.origin ?? { row: 0, column: 0 };
+	for (const [r, cells] of source.rows.entries()) {
+		for (const [c, formula] of cells.entries()) {
+			if (typeof formula === 'string' && formula !== '')
+				found.push({ cell: letters(column + c) + (row + r + 1), formula });
+		}
+	}
+	return found;
+};
+
+/** Read saved values and expressions separately. Neither pass runs workbook code or evaluates formulas. */
 export const workbook = (path: string, images: Images) =>
-	Effect.gen(function* () {
-		const book = yield* Effect.tryPromise(() => read(path)),
-			anchored = path.endsWith('.xlsx')
-				? pictures(new Uint8Array(yield* Effect.tryPromise(() => readFile(path))), images)
-				: undefined;
-		const sheets = book.sheets
-			.filter((one) => one.kind === 'worksheet')
-			.map((one) => {
-				const { row, column } = one.origin ?? { row: 0, column: 0 },
-					grid: Value[][] = Array.from({ length: row }, (): Value[] => []);
-				for (const cells of one.rows) grid.push([...Array.from({ length: column }, (): Value => null), ...cells.map(value)]);
-				while (grid.length > 0 && (grid.at(-1) ?? []).every((cell) => cell === null)) grid.pop();
-				const parsed = sheet(
-					one.name,
-					grid,
-					(one.mergedCells ?? []).map((m) => ({
-						row: m.start.row,
-						col: m.start.column,
-						rows: m.end.row - m.start.row + 1,
-						cols: m.end.column - m.start.column + 1
-					})),
-					anchored?.get(one.name) ?? []
-				);
-				return one.visibility === 'hidden' || one.visibility === 'very-hidden' ? { ...parsed, hidden: true as const } : parsed;
-			});
-		return { sheets } satisfies Sheets;
+	Effect.tryPromise({
+		try: async () => {
+			await using book = await openFile(path);
+			const anchored = path.endsWith('.xlsx') ? pictures(await readFile(path), images) : undefined;
+			const sheets: Sheet[] = [];
+			let remaining = MAX_CELLS;
+			for (const info of book.sheets) {
+				if (info.kind !== 'worksheet') continue;
+				const one = await book.readSheet(info.index, { maxCells: remaining });
+				const expressions = await book.readSheet(info.index, { content: 'formulas', includeMergedCells: false, maxCells: remaining });
+				const { row, column } = one.origin ?? { row: 0, column: 0 };
+				const height = Math.max(row + one.rowCount, (expressions.origin?.row ?? 0) + expressions.rowCount);
+				const width = Math.max(column + one.columnCount, (expressions.origin?.column ?? 0) + expressions.columnCount,
+					(one.mergedCells ?? []).reduce((n, m) => Math.max(n, m.end.column + 1), 0));
+				// Calamine bounds the used range. Also count the blanks before its origin and between ranges.
+				remaining -= cellCount(height, width, remaining);
+				const grid = Array.from({ length: height }, (_, r) => {
+					const cells = one.rows[r - row];
+					return Array.from({ length: width }, (_, c) => value(cells?.[c - column]));
+				});
+				const merges = (one.mergedCells ?? []).map((m) => ({
+					row: m.start.row,
+					col: m.start.column,
+					rows: m.end.row - m.start.row + 1,
+					cols: m.end.column - m.start.column + 1
+				}));
+				const parsed = sheet(one.name, grid, merges, anchored?.get(one.name));
+				const formulas = formulasOf(expressions);
+				if (formulas.length) parsed.formulas = formulas;
+				if (one.visibility === 'hidden' || one.visibility === 'very-hidden') parsed.hidden = true;
+				sheets.push(parsed);
+			}
+			return { sheets };
+		},
+		catch: (cause) => cause instanceof Error ? cause : new Error('The workbook could not be read.')
 	});

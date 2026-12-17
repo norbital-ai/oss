@@ -328,11 +328,12 @@ export const dry_run = Effect.fn('Fuselage.dry_run')(function* (
 export function transformBridge(
 	manifest: EngineManifest,
 	db: TenantDb,
-	invocation: Invocation
+	invocation: Invocation,
+	approval?: string
 ): Bridge & { tables(): readonly string[]; fingerprints(): readonly Fingerprint[] } {
 	const tables = new Set<string>();
 	const recorded = fingerprinting(db);
-	const reader = read_engine({ db: recorded.db, manifest });
+	const reader = read_engine({ db: recorded.db, manifest, approval });
 	const bindings: Bindings = {
 		now: invocation.ctx.now,
 		today: invocation.ctx.today,

@@ -49,6 +49,7 @@ const steps = [
 	{ name: 'Commercial', teams: ['commercial'], users: [], required: 1 }
 ];
 const request: ApprovalView = {
+	revision: 7,
 	id: 'r1',
 	model: 'jobs',
 	record: 'j1',
@@ -223,7 +224,7 @@ it.live(
 			assert.deepEqual(sent, [
 				{
 					callable: 'approvals.decide',
-					input: { request_id: 'r1', decision: 'request_changes', reason: 'Add the quote' }
+					input: { request_id: 'r1', revision: 7, decision: 'request_changes', reason: 'Add the quote' }
 				}
 			]);
 			assert.equal(outcomes.length, 1);
@@ -255,7 +256,7 @@ it.live('approve takes an optional reason; a superseder sees the same three deci
 		assert.equal(confirm.disabled, false);
 		confirm.click();
 		yield* browser(() => settle());
-		assert.deepEqual(sent, [{ request_id: 'r1', decision: 'approve' }]);
+		assert.deepEqual(sent, [{ request_id: 'r1', revision: 7, decision: 'approve' }]);
 
 		// a superseder: the host requires the reason for their approve
 		const superseder = yield* panel([
@@ -301,7 +302,7 @@ it.live(
 			assert.equal(confirm.disabled, false);
 			confirm.click();
 			yield* browser(() => settle());
-			assert.deepEqual(sent, [{ request_id: 'r1', decision: 'withdraw' }]);
+			assert.deepEqual(sent, [{ request_id: 'r1', revision: 7, decision: 'withdraw' }]);
 
 			const closed = yield* panel([
 				{
@@ -439,6 +440,7 @@ it.live('a decided request reads as the last entry of its history, its reason on
 it('a row approval decodes once; a malformed `$approval` never reads as free', async () => {
 	const { approvalOf, resubmits } = await import('../src/approval/row.ts');
 	const $approval = {
+		revision: 7,
 		request_id: 'r1',
 		status: 'ChangesRequested',
 		step: 0,
@@ -774,6 +776,7 @@ it.live('translates approval step names from message keys in panel nodes and row
 		assert.equal(textOf(element(target, '[data-step="step-0"] [data-label]')).trim(), 'Commercial manager review');
 		const rowApproval = {
 			request_id: 'r1',
+			revision: 1,
 			status: 'Pending' as const,
 			step: 0,
 			steps: [keyedStep],

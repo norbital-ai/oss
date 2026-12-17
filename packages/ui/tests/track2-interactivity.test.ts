@@ -138,7 +138,7 @@ describe('DateMatrix model-bound mode & Repeat previous', () => {
 									floor_price: 250,
 									locked_flag: false,
 									$approval: {
-										request_id: 'req-9',
+										request_id: 'req-9', revision: 1,
 										status: 'Pending',
 										step: 0,
 										steps: [{ name: 'Finance', teams: ['finance'], users: [], required: 1 }],

@@ -61,7 +61,7 @@ import {
 	type FounderAnswer,
 	HOST_API_VERSION,
 	type HostApiFailure,
-	type HostApiV4,
+	type HostApiV5,
 	type HostCredentials,
 	HostFailure,
 	type HostPorts,
@@ -78,7 +78,6 @@ import {
 	type WorkspaceBranch,
 	type WorkspaceLinks
 } from '@norbital-ai/host-api';
-import { createTsCodeModeLinter } from '../node/code-mode-ts-lint.ts';
 import { unmet } from '../facilities/needs.ts';
 import { TenantDb, type TenantDbShape } from '../engine/db/tenant-db.ts';
 import { Captured } from '../engine/db/captured.ts';
@@ -279,8 +278,6 @@ const artifacts = Effect.runSync(
 	})
 );
 const artifactOf = (release: Release) => inRelease(release, Cache.get(artifacts, release.id));
-/** Checks every agent script before it runs. */
-const codeModeLinter = createTsCodeModeLinter();
 
 const activeRuns = new WeakMap<
 	ActiveWorkspace,
@@ -413,7 +410,7 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 				const agentConfig: AgentHostConfig = {
 					...ports.agent,
 					nativeFeedback: ports.shell.feedback === undefined && ports.shell.live === undefined,
-					codeModeLinter,
+					...(is_off(ports.typing) ? {} : { typeService: ports.typing }),
 					skill_files: skills,
 					...(workspace === undefined ? {} : { workspace })
 				};
@@ -867,8 +864,8 @@ class LinkManagerService extends Context.Service<
 	import('../engine/integrations/links.ts').LinkManager
 >()('fuselage/HostApiLinks') {}
 
-/** This release's `HostApiV4` implementation, the one value a host imports from a release. */
-export const HOST_API: HostApiV4 = {
+/** This release's `HostApiV5` implementation, the one value a host imports from a release. */
+export const HOST_API: HostApiV5 = {
 	version: HOST_API_VERSION,
 	contract: CONTRACT,
 	cookies: { session: COOKIES.session, preview: COOKIES.preview },

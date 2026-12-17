@@ -137,7 +137,9 @@ export type ActRows = { readonly items: readonly Item[]; readonly pre: ReadonlyM
  * staged rows) beside its own.
  */
 export type Staging<A> = {
-	rows: ActRows;
+	readonly rows: ActRows;
+	/** Post-transform rows once `plan` completes, for later acts in an ordered batch (`as_of: 'act'`). */
+	readonly plannedRows?: () => ActRows | undefined;
 	readonly plan: (siblings: readonly ActRows[]) => Effect.Effect<A, EngineError>;
 };
 /** An item with its own change: planning replaces a change, never edits one in place. */

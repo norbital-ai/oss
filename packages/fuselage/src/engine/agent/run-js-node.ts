@@ -288,12 +288,14 @@ Object.defineProperty(G, Symbol.for('norbital.node'), { value: Object.freeze({
 			exitCode = process.exitCode ?? 0;
 		} catch (e) {
 			if ('module' in input || !(e instanceof Exit)) throw e;
-			exitCode = Number(e.code) || 0;
+			exitCode = e.code;
 		} finally {
 			stdout.end();
 			stderr.end();
-			if (out.size > 0) await call('out', [{ files: [...out].map(([p, bytes]) => ({ path: p.slice('/out/'.length), bytes })) }]);
 		}
+		if (!Number.isSafeInteger(exitCode)) throw new TypeError('Expected an integer exit code.');
+		// Only a successful exit publishes outputs. Never transfer a failing script's partial buffers.
+		if (exitCode === 0 && out.size > 0) await call('out', [{ files: [...out].map(([p, bytes]) => ({ path: p.slice('/out/'.length), bytes })) }]);
 		return { exitCode };
 	}
 }) });

@@ -3,7 +3,7 @@ import { with_accounts } from './support/accounts.ts';
 import { with_envoys } from './support/envoys.ts';
 // Native agent turns over scoped PGlite workspaces, provider streams and a local MCP ABI fixture.
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
 import { afterAll } from 'vitest';
 import {
@@ -22,7 +22,9 @@ import {
 	Scope,
 	Stream
 } from 'effect';
+import { HttpClient, HttpClientResponse } from 'effect/http';
 import type { Json } from '../src/decl/values.ts';
+import { RUN_JS } from '../src/engine/agent/run-js.ts';
 import { mcpServers, mcpSessions } from '../src/engine/agent/mcp.ts';
 import {
 	type AiRequest,
@@ -31,23 +33,25 @@ import {
 	type HostTool,
 	type Ingested,
 	DbError,
+	HOST_LIMITS,
 	Port,
 	type PortFailure,
+	type Provider,
 	type ToolBehavior,
 	type WorkspaceNote
 } from '@norbital-ai/host-api';
 import { AGENT_LIMITS, callKey, FIXED, type AgentHostConfig } from '../src/engine/agent/index.ts';
-import { conversationRow, transcriptRow } from '../src/engine/agent/schema.ts';
+import { conversationRow, memberAs, transcriptRow } from '../src/engine/agent/schema.ts';
 import { agentSettings, saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { COMPACT_FORMAT, RESULT_BYTES, STATE_NOTE } from '../src/engine/agent/context.ts';
 import { requestEvidence } from '../src/engine/agent/request.ts';
 import type { MessageRow } from '../src/engine/agent/schema.ts';
-import { Authorities } from '../src/engine/identity/actor.ts';
+import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
-import { Ai, Convert, Files, Mcp, RunUnits } from '../src/engine/ports.ts';
+import { Ai, Bundler, Convert, Files, Mcp, RunUnits } from '../src/engine/ports.ts';
 import type { AiEvent, TaskEnd } from '@norbital-ai/host-api';
 import { open_ai_chat } from '../../providers/src/openai/index.ts';
-import { loopback_mcp_port } from '@norbital-ai/host-api/node';
+import { bundler, loopback_mcp_port, web_search_tool } from '@norbital-ai/host-api/node';
 import { Agents, Live, RunHandlers } from '../src/engine/services.ts';
 import { Audit } from '../src/engine/audit.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
@@ -59,6 +63,7 @@ import {
 	type Kit
 } from '../../fuselage-cli/src/test/effect.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
+import { route_fixture } from './support/route-fixture.ts';
 import { teams_sql } from './support/teams.ts';
 
 const TEAMS = { rep: { policies: ['rep'] }, reader: { policies: ['reader'] }, narrow: { policies: ['narrow'] } };
@@ -261,9 +266,42 @@ const toolResults = (request: AiRequest) =>
 			(message) =>
 				Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Json }))(message.content).result
 		);
+/** The shared connections `describe_workspace 'system'` listed in the request's latest tool result. */
+const connectionsTold = (request: AiRequest) => {
+	const told = toolResults(request).at(-1);
+	return Schema.decodeUnknownSync(
+		Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, state: Schema.String })))
+	)(
+		required(
+			typeof told === 'string' ? told.split('\n').find((line) => line.startsWith('connections: ')) : undefined
+		).slice('connections: '.length)
+	);
+};
+/** Pairs on `{ key }` as a real provider does: seals the credential and reports the account it connected as. */
+const keyed: Provider = {
+	driver: 'whatsapp',
+	id: 'keyed',
+	label: 'Keyed',
+	setup: { kind: 'form', steps: [], fields: [{ name: 'key', label: 'Key', secret: true }] },
+	async open(ctx) {
+		return {
+			async send() {
+				return { provider_id: 'x' };
+			},
+			async pair(input) {
+				const key = Predicate.isObject(input) ? input['key'] : undefined;
+				if (typeof key !== 'string') throw new Error('a key is required');
+				await ctx.credentials.write(new Map([['credential', { key }]]));
+				await ctx.status({ state: 'connected', account: 'front-desk@keyed.test' });
+			},
+			async close() {}
+		};
+	}
+};
 
 // The local Node HTTP server is an explicit ABI edge; its lifetime and callback fibers are scope-owned.
 const mcpFixture = Effect.gen(function* () {
+	let lists = 0;
 	const calls: Json[] = [];
 	const started = yield* Deferred.make<void>(),
 		release = yield* Deferred.make<void>(),
@@ -273,6 +311,16 @@ const mcpFixture = Effect.gen(function* () {
 	const sends: string[] = [];
 	const accepted = yield* Deferred.make<void>(), finish = yield* Deferred.make<void>();
 	const server = createServer(async (request, response) => {
+		if (request.method === 'GET' && request.url === '/latest') {
+			response.writeHead(302, { location: '/terms' }).end();
+			return;
+		}
+		if (request.method === 'GET' && request.url === '/terms') {
+			response
+				.writeHead(200, { 'content-type': 'application/json' })
+				.end(JSON.stringify({ unit: 25, revision: 'r5' }));
+			return;
+		}
 		if (request.url === '/accept' || request.url === '/lost' || request.url === '/paused') {
 			let payload = '';
 			for await (const part of request) payload += String(part);
@@ -316,6 +364,7 @@ const mcpFixture = Effect.gen(function* () {
 				})
 			)
 		)(body);
+		if (message.method === 'tools/list') lists++;
 		if (message.id === undefined) {
 			response.writeHead(202).end();
 			return;
@@ -379,7 +428,7 @@ const mcpFixture = Effect.gen(function* () {
 	const address = server.address();
 	if (address === null || typeof address === 'string')
 		return yield* Effect.fail(new KitInvalid({ message: 'the MCP fixture has no TCP address' }));
-	return { url: `http://127.0.0.1:${address.port}/mcp`, calls, sends, accepted, finish, started, release, closed };
+	return { url: `http://127.0.0.1:${address.port}/mcp`, lists: () => lists, calls, sends, accepted, finish, started, release, closed };
 });
 
 it.live('SDK close aborts an already-running MCP request without a second drain owner', () =>
@@ -437,7 +486,8 @@ const build = (
 	host: Pick<
 		AgentHostConfig,
 		'host_tools' | 'host_inline_ms' | 'on_turn_start' | 'events' | 'skills' | 'task_ended'
-	> = {}
+	> = {},
+	providers: readonly Provider[] = []
 ) =>
 	Effect.gen(function* () {
 		const hq = yield* mcpFixture;
@@ -451,6 +501,7 @@ const build = (
 				with_accounts(TestWorkspace.layer({
 					manifest,
 					guest: yield* guest,
+					providers,
 					ports: Layer.merge(
 						ai.layer,
 						// the host's ingest port (Norbital Convert): every document here is the tender
@@ -660,6 +711,44 @@ const quotes = (t: Kit, title: string) =>
 	});
 
 describe('in-app turns', () => {
+	it.live('a later chat can select either saved version by id and only the owner can execute it', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { user, context } = yield* setup([]);
+			const owner = yield* user('program-owner', { team: 'reader' });
+			const peer = yield* user('program-peer', { team: 'reader' });
+			const ai = cassette(), host = yield* bundler();
+			const agent = Context.get(yield* Layer.build(TestWorkspace.layer({
+				manifest, guest: yield* guest, now: new Date().toISOString(),
+				db: Layer.succeed(TenantDb, Context.get(context, TenantDb)),
+				ports: Layer.mergeAll(ai.layer, Layer.succeed(Files, Context.get(context, Files)), Bundler.fromAbi(host.port('test')))
+			})), Agents);
+			const turn = (member: string, step: Step) => Effect.gen(function* () {
+				ai.arm([step, say('Done.')]);
+				const conversation = yield* agent.start({ owner: member });
+				yield* agent.post({ conversation, as: { member }, text: 'Run the task.' });
+				yield* agent.drain(conversation);
+				return jsonResult(required(toolResults(required(ai.requests.at(-1))).at(-1)));
+			});
+			const name = randomUUID() + '.ts';
+			const saved = Schema.decodeUnknownSync(Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) }));
+			const versions = [];
+			for (const factor of [2, 5]) {
+				const files = [{ name, text: 'export default input => input.n * ' + factor }];
+				const result = yield* turn(owner, use('run_js', { code: 'return ' + JSON.stringify({ files }) }));
+				versions.push({ id: required(saved(result).files[0]).id, factor });
+			}
+			const list = useJs('read_file', { name });
+			expect(yield* turn(owner, list)).toMatchObject({
+				versions: expect.arrayContaining(versions.map(({ id }) => expect.objectContaining({ id })))
+			});
+			expect(yield* turn(peer, list)).toEqual({ versions: [] });
+			for (const { id, factor } of versions.reverse()) {
+				const run = use('run_js', { file: id, input: { n: 7 } });
+				expect(yield* turn(owner, run)).toBe(7 * factor);
+				expect(yield* turn(peer, run)).toMatchObject({ error: expect.stringContaining(id) });
+			}
+		}))
+	);
 	for (const stage of ['pending', 'received'] as const)
 		it.live(`Stop retires unclaimed approvals and preserves accepted HTTP receipts (${stage})`, () =>
 			Effect.scoped(Effect.gen(function* () {
@@ -676,8 +765,12 @@ describe('in-app turns', () => {
 				yield* agent.drain(c);
 				const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
 				if (stage === 'received') {
+					const lists = hq.lists();
+					expect(lists).toBeGreaterThan(0);
 					const sent = yield* Effect.forkChild(agent.confirm(held.id, true, actor));
 					yield* Deferred.await(hq.accepted);
+					// The unrelated MCP server need not answer for a frozen native send.
+					expect(hq.lists()).toBe(lists);
 					yield* agent.stop(c);
 					yield* Deferred.succeed(hq.finish, undefined);
 					yield* Fiber.join(sent);
@@ -706,13 +799,19 @@ describe('in-app turns', () => {
 			const inner = Context.get(context, TenantDb);
 			const loaded = yield* Deferred.make<void>(), gate = yield* Deferred.make<void>();
 			let reviewing = false;
+			let contextRows = 0;
 			const db = TenantDb.typed({
 				...inner,
-				read: (statements) => inner.read(statements).pipe(Effect.tap(() =>
-					reviewing && statements.some(({ text }) => text.includes('FROM sys_message m WHERE conversation = $1 ORDER BY seq'))
-						? Deferred.succeed(loaded, undefined).pipe(Effect.andThen(Deferred.await(gate)))
-						: Effect.void
-				))
+				read: (statements) => inner.read(statements).pipe(Effect.tap((results) => {
+					if (!reviewing) return Effect.void;
+					for (const result of results) {
+						if (!result.rows.some(({ r }) => typeof r === 'object' && r !== null &&
+							'role' in r && r.role === 'user')) continue;
+						contextRows = result.rows.length;
+						return Deferred.succeed(loaded, undefined).pipe(Effect.andThen(Deferred.await(gate)));
+					}
+					return Effect.void;
+				}))
 			});
 			const url = new URL('/accept', hq.url).href, payload = randomUUID();
 			const ai = cassette([use('run_js', {
@@ -731,6 +830,7 @@ describe('in-app turns', () => {
 			yield* agent.stop(c);
 			yield* Deferred.succeed(gate, undefined);
 			const result = yield* Fiber.join(approving);
+			expect(contextRows).toBe(1);
 			expect(hq.sends).not.toContain(payload);
 			expect(Exit.isFailure(result)).toBe(true);
 			expect((yield* agent.transcript(c)).find((row) => row.id === held.id)).toMatchObject({
@@ -842,6 +942,118 @@ describe('in-app turns', () => {
 			expect((yield* agent.transcript(c)).some((row) => row.state === 'running' || row.state === 'confirm')).toBe(false);
 		}))
 	);
+	for (const change of ['local', 'demotion', 'inactive', 'team', 'policy', 'conflict', 'cancel', 'retained'] as const)
+		it.live(`rechecks a held batch across workspace activations and scopes later consent (${change})`, () =>
+			Effect.scoped(Effect.gen(function* () {
+				const { t, context, user, authority, agent: local, ai: localAi } = yield* setup([]);
+				const member = yield* user('reviewer', { admin: true });
+				const team = randomUUID();
+				yield* t.db.write({ text: teams_sql({ [team]: { policies: ['rep'] } }), params: [] });
+				const changeMember = (admin: boolean, active: boolean, group: string | null) =>
+					t.db.write({
+						text: 'UPDATE sys_user SET admin=$2, active=$3, team=$4, revision=revision+1 WHERE id=$1',
+						params: [member, admin, active, group]
+					});
+				if (change === 'team' || change === 'policy') yield* changeMember(false, true, team);
+				const reviewer = yield* authority(member);
+				const ai = change === 'local' ? localAi : cassette();
+				const agent = change === 'local' ? local : Context.get(yield* Layer.build(TestWorkspace.layer({
+					manifest: { ...manifest, mcp: {} }, guest: yield* guest, ports: ai.layer,
+					now: new Date().toISOString(), db: Layer.succeed(TenantDb, Context.get(context, TenantDb))
+				})), Agents);
+				const ids = [randomUUID(), randomUUID()];
+				for (const id of ids) yield* t.db.write({
+					text: "INSERT INTO quotes(id, title, region) VALUES ($1, 'Initial', 'north')", params: [id]
+				});
+				const read = t.db.rows(Schema.Struct({ title: Schema.String, revision: Schema.Number }), {
+					text: 'SELECT title, revision FROM quotes WHERE id IN ($1,$2) ORDER BY id', params: ids
+				});
+				const conversation = yield* agent.start({ owner: member });
+				const propose = Effect.fnUntraced(function* (revision: number) {
+					ai.arm([useJs('act', { acts: { 'quotes.update': ids.map((id) => ({
+						target: { id, revision }, set: { title: 'Reviewed' }
+					})) } }), say('Checked.')]);
+					yield* agent.post({ conversation, as: { member }, text: 'Review both quotes' });
+					yield* agent.drain(conversation);
+					return required((yield* agent.transcript(conversation)).find((r) => r.state === 'confirm'));
+				});
+				const held = yield* propose(1);
+				expect(held.meta).toMatchObject({ scope: 'act:quotes.update' });
+				if (change === 'policy')
+					yield* t.db.write({ text: teams_sql({ [team]: { policies: ['reader'] } }), params: [] });
+				else if (change === 'conflict')
+					yield* t.db.write({ text: "UPDATE quotes SET title='Other', revision=2 WHERE id=$1", params: [required(ids[0])] });
+				else if (change === 'retained') yield* changeMember(false, true, team);
+				else if (change !== 'cancel') yield* changeMember(false, change !== 'inactive', 'reader');
+				const before = yield* read;
+				yield* agent.confirm(held.id, change !== 'cancel', reviewer, { session: true });
+				expect(yield* agent.confirm(held.id, true, reviewer).pipe(Effect.flip)).toMatchObject({ _tag: 'AgentRefusal' });
+				const decision = required((yield* agent.transcript(conversation)).find((r) => r.id === held.id));
+				expect(decision.state).toBeNull();
+				if (change === 'retained') {
+					expect(yield* read).toEqual(ids.map(() => ({ title: 'Reviewed', revision: 2 })));
+					expect(decision.meta).toMatchObject({ approved: true, session: true });
+				} else {
+					expect(yield* read).toEqual(before);
+					expect(decision.meta).not.toHaveProperty('session');
+				}
+				// Even a successful grant belongs to the authority that made it.
+				yield* changeMember(true, true, null);
+				const next = yield* propose(change === 'retained' ? 2 : 1);
+				expect(next.id).not.toBe(held.id);
+				yield* agent.confirm(next.id, false, yield* authority(member));
+			}))
+		);
+	it.live('a preview card needs the same preview and a still-authorized administrator', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const title = randomUUID();
+			const { agent, t, user, authority } = yield* setup([
+				useJs('act', { acts: { 'quotes.create': [{ title }, { title }] } })
+			]);
+			const admin = yield* user('previewer', { admin: true });
+			const rep = yield* user('previewed', { team: 'rep' });
+			const authorities = new Authorities(manifest, 'preview');
+			const preview = (yield* preview_as(yield* authority(admin), authorities, t.db, 'bootstrap', rep)).authority;
+			const conversation = yield* agent.start({ owner: rep });
+			yield* agent.post({ conversation, as: memberAs(rep, preview), text: 'Create both quotes' });
+			yield* agent.drain(conversation);
+			const held = required((yield* agent.transcript(conversation)).find((r) => r.state === 'confirm'));
+			expect(yield* agent.confirm(held.id, true, yield* authority(rep)).pipe(Effect.flip))
+				.toMatchObject({ _tag: 'AgentRefusal' });
+			yield* t.db.write({ text: 'UPDATE sys_user SET admin=false, revision=revision+1 WHERE id=$1', params: [admin] });
+			yield* agent.confirm(held.id, true, preview, { session: true });
+			expect(yield* quotes(t, title)).toEqual([]);
+			const settled = required((yield* agent.transcript(conversation)).find((r) => r.id === held.id));
+			expect(settled.meta).not.toHaveProperty('session');
+			expect(settled.content).toMatchObject({ result: { error: FIXED.stale } });
+		}))
+	);
+	for (const revoke of [false, true])
+		it.live(`a host task rechecks its human reviewer (revoked: ${revoke})`, () =>
+			Effect.scoped(Effect.gen(function* () {
+				const title = randomUUID();
+				const { agent, t, user, authority } = yield* setup([
+					useJs('act', { acts: { 'quotes.create': [{ title }] } }), say('Checked.')
+				]);
+				const member = yield* user('task-reviewer', { admin: true });
+				const reviewer = yield* authority(member);
+				const conversation = yield* agent.start({ kind: 'task' });
+				yield* agent.post({
+					conversation, as: { run: randomUUID(), policies: [], admin: true },
+					author: 'system', text: 'Create one quote'
+				});
+				yield* agent.drain(conversation);
+				const held = required((yield* agent.transcript(conversation)).find((r) => r.state === 'confirm'));
+				expect(held.meta).toMatchObject({ scope: 'task:act:quotes.create' });
+				if (revoke)
+					yield* t.db.write({ text: 'UPDATE sys_user SET admin=false, revision=revision+1 WHERE id=$1', params: [member] });
+				yield* agent.confirm(held.id, true, reviewer, { session: true });
+				expect(yield* quotes(t, title)).toEqual(revoke ? [] : [{ title, created_by: member }]);
+				const settled = required((yield* agent.transcript(conversation)).find((r) => r.id === held.id));
+				expect(settled.meta).not.toHaveProperty('session');
+				if (revoke) expect(settled.content).toMatchObject({ result: { error: FIXED.stale } });
+			}))
+		);
 	for (const scenario of ['accept', 'revoked', 'lost'] as const)
 		it.live(`checks the current grant before a frozen HTTP send and settles once (${scenario})`, () =>
 			Effect.scoped(Effect.gen(function* () {
@@ -957,6 +1169,36 @@ describe('in-app turns', () => {
 			expect((yield* next.drain(c)).reply?.text).toBe('New export.');
 			expect(new Set((yield* inspect(name)).map((row) => row.id)).size).toBe(2);
 			expect(uploads).toHaveLength(5);
+		}))
+	);
+	it.live('an export downloads for its conversation only: owner bytes, a peer 404, signed out 401', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const name = randomUUID() + '.csv', text = 'item,total\nboxes,375\n';
+			const { agent, user, authority, context, t } = yield* setup([
+				use('run_js', { code: 'return { files: ' + JSON.stringify([{ name, text }]) + ' };' }),
+				say('Exported.')
+			]);
+			const ann = yield* user('export-owner', { admin: true });
+			const peer = yield* user('export-peer', { team: 'reader' });
+			const c = yield* agent.start({ owner: ann });
+			yield* agent.post({ conversation: c, as: { member: ann }, text: 'Export the totals' });
+			expect((yield* agent.drain(c)).reply?.text).toBe('Exported.');
+			const file = required((yield* t.db.rows(Schema.Struct({ id: Schema.String, sha256: Schema.String }), {
+				text: `SELECT f.id, f.sha256 FROM sys_conversation c, jsonb_array_elements(c.outputs) o
+					JOIN sys_file f ON f.id = o->>'id' WHERE c.id = $1 AND f.name = $2`,
+				params: [c, name]
+			}))[0]);
+			const route = yield* route_fixture(context);
+			const get = (as: Parameters<typeof route.handle>[0]) =>
+				route.handle(as, new Request(`http://cell/__fuselage/files/${file.id}`));
+			const own = yield* get(yield* authority(ann));
+			expect(own.status).toBe(200);
+			expect(own.headers.get('content-disposition')).toBe(`attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
+			const bytes = new Uint8Array(yield* Effect.promise(() => own.arrayBuffer()));
+			expect(new TextDecoder().decode(bytes)).toBe(text);
+			expect(createHash('sha256').update(bytes).digest('hex')).toBe(file.sha256);
+			expect((yield* get(yield* authority(peer))).status).toBe(404);
+			expect((yield* get(null)).status).toBe(401);
 		}))
 	);
 	it.live('a frozen HTTP send with a lost local receipt survives two restarts without resubmitting', () =>
@@ -1208,11 +1450,17 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user, authority, t } = yield* setup([
-					useJs('settings', { op: 'set_agent', input: { monthly: 1000 } }),
+					use('run_js', {
+						code: 'return await tools.settings(input.call);',
+						input: { call: { op: 'set_agent', input: { monthly: 1000 } } }
+					}),
 					useJs('settings', { op: 'set_agent', input: { system2: 'no-such-model' } }),
 					useJs('settings', { op: 'set_agent', input: { system2: 'default', system: { automations: false } } }),
 					say('Set.'),
-					useJs('settings', { op: 'set_retention', input: { runs_days: 30 } }),
+					use('run_js', {
+						code: 'return await tools.settings(input.call);',
+						input: { call: { op: 'set_retention', input: { runs_days: 30 } } }
+					}),
 					say('Refused.')
 				]);
 				const before = yield* agentSettings(t.db);
@@ -1352,45 +1600,309 @@ describe('in-app turns', () => {
 					})
 				)
 		);
-	it.live(
-		'connect holds a pairing card and resumes the turn once the connection is connected',
+	it.live('resuming channel setup reads just the active bindings of the selected envoy', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const record = randomUUID(), other = randomUUID();
+			const { agent, user, authority, t } = yield* setup([
+				use('connect', { request: { capability: 'channel.create', record } }), say('Checked.')
+			]);
+			const ann = yield* user('channel-admin', { admin: true });
+			yield* t.db.write({ text: "INSERT INTO sys_envoy(id,name) VALUES ($1,'Front desk'),($2,'Other')", params: [record, other] });
+			const c = yield* agent.start({ owner: ann });
+			yield* agent.post({ conversation: c, as: { member: ann }, text: 'Open the form' });
+			yield* agent.drain(c);
+			const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
+			yield* t.db.write({
+				text: `INSERT INTO sys_integration(id,name,integration,status) VALUES
+					('live','Live','telegram','{"state":"connected"}'),('former','Former','telegram',null),('elsewhere','Other','telegram',null)`,
+				params: []
+			});
+			yield* t.db.write({
+				text: `INSERT INTO sys_envoy_channel(id,envoy,integration,active) VALUES
+					(gen_random_uuid(),$1,'live',true),(gen_random_uuid(),$1,'former',false),(gen_random_uuid(),$2,'elsewhere',true)`,
+				params: [record, other]
+			});
+			yield* agent.confirm(held.id, true, yield* authority(ann));
+			const message = required((yield* agent.transcript(c)).find((row) => row.id === held.id));
+			const delivered = toolResults(required(sharedAi.requests.at(-1))).at(-1);
+			expect(delivered).toEqual({
+				resumed: true,
+				workspaceConnections: [{ id: 'live', name: 'Live', integration: 'telegram', state: 'connected', envoys: [record] }]
+			});
+			expect(message.content).toMatchObject({ result: delivered });
+		}))
+	);
+	it.live('resume reports the current shared account separately from successful pairing', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, user, authority, t } = yield* setup([
+				use('connect', { request: { capability: 'integration.create', integration: 'github' } }),
+				say('Checked.')
+			]);
+			const ann = yield* user('form-admin', { admin: true });
+			const c = yield* agent.start({ owner: ann });
+			yield* agent.post({ conversation: c, as: { member: ann }, text: 'Open the form' });
+			yield* agent.drain(c);
+			const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
+			yield* t.db.write({
+				text: `INSERT INTO sys_integration(id, name, integration, owner) VALUES
+					('shared-account','Shared','github',null),('personal-account','Personal','personal_email',$1)`,
+				params: [ann]
+			});
+			yield* agent.confirm(held.id, true, yield* authority(ann));
+			const message = required((yield* agent.transcript(c)).find((row) => row.id === held.id));
+			const delivered = toolResults(required(sharedAi.requests.at(-1))).at(-1);
+			expect(delivered).toEqual({
+				resumed: true,
+				workspaceConnections: [{ id: 'shared-account', name: 'Shared', integration: 'github', state: 'unpaired', envoys: [] }]
+			});
+			expect(message.content).toMatchObject({ result: delivered });
+		}))
+	);
+	for (const scenario of ['connected', 'reconnecting', 'revoked', 'cancelled'] as const) it.live(
+		`connection card resolves current access and state on ${scenario}`,
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
 					const { agent, user, authority, t } = yield* setup([
-					use('connect', { integration: 'github', owner: 'workspace', name: 'Org GitHub' }),
-					say('GitHub is connected.')
-				]);
+						use('connect', { request: { integration: 'github', owner: 'workspace', name: 'Org GitHub' } }),
+						say('Checked.')
+					]);
 					const ann = yield* user('connect-admin', { admin: true });
 					const c = yield* agent.start({ owner: ann });
-					yield* agent.post({
-						conversation: c,
-						as: { member: ann },
-						text: 'Read our private repository'
-					});
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Read our private repository' });
 					yield* agent.drain(c);
-					const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
-					if (held === undefined || held.meta?.tag !== 'confirm') throw new Error('Expected a connect card');
-					const input = Schema.decodeUnknownSync(Schema.Struct({ instance: Schema.String, integration: Schema.Literal('github') }))(
-					held.meta.call.input
-				);
-					// the host pairs it (the person's credential goes to the sealed store, never here)
+					const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
+					if (held.meta?.tag !== 'confirm') throw new Error('Expected a connect card');
+					const input = Schema.decodeUnknownSync(
+						Schema.Struct({ instance: Schema.String, integration: Schema.Literal('github') })
+					)(held.meta.call.input);
+					// Simulate host status independently of the answer on the card.
 					yield* t.db.write({
-					text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = $1`,
-					params: [input.instance]
-				});
-					yield* agent.confirm(held.id, true, yield* authority(ann));
-					const rows = yield* agent.transcript(c);
-					expect(rows.find((row) => row.id === held.id)?.content).toMatchObject({
-						result: {
-							instance: input.instance,
-							integration: 'github',
-							owner: 'workspace',
-							state: 'connected'
-						}
+						text: 'UPDATE sys_integration SET status = $2::jsonb WHERE id = $1',
+						params: [input.instance, JSON.stringify({ state: scenario === 'reconnecting' ? scenario : 'connected' })]
 					});
-					expect(rows.at(-1)).toMatchObject({ role: 'assistant', text: 'GitHub is connected.' });
+					const original = yield* authority(ann);
+					if (scenario === 'revoked')
+						yield* t.db.write({ text: 'UPDATE sys_user SET admin = false, revision = revision + 1 WHERE id = $1', params: [ann] });
+					yield* agent.confirm(held.id, scenario !== 'cancelled', original);
+					const rows = yield* agent.transcript(c);
+					const { result } = Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Unknown }))(
+						required(rows.find((row) => row.id === held.id)).content
+					);
+					if (scenario === 'revoked') expect(result).toEqual({ error: expect.stringContaining('access') });
+					else if (scenario === 'cancelled') expect(result).toEqual({ declined: true, reason: expect.any(String) });
+					else expect(result).toEqual({
+						instance: input.instance, integration: 'github', owner: 'workspace', state: scenario
+					});
+					expect(rows.at(-1)).toMatchObject({ role: 'assistant', text: 'Checked.' });
 					expect(JSON.stringify(rows)).not.toMatch(/"(credential|token)"/);
+				})
+			)
+	);
+	it.live(
+		'a declined connect card answers cancelled and keeps the unpaired account its call made, with no credential; the model reads that same count',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { agent, user, authority, t } = yield* setup([
+						use('connect', { request: { integration: 'github', owner: 'workspace', name: 'Declined GitHub' } }),
+						use('describe_workspace', { names: ['system'] }),
+						say('Cancelled.')
+					]);
+					const ann = yield* user('connect-decline', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Connect GitHub' });
+					yield* agent.drain(c);
+					const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
+					if (held.meta?.tag !== 'confirm') throw new Error('Expected a connect card');
+					const { instance } = Schema.decodeUnknownSync(Schema.Struct({ instance: Schema.String }))(
+						held.meta.call.input
+					);
+					yield* agent.confirm(held.id, false, yield* authority(ann));
+					const rows = yield* agent.transcript(c);
+					expect(required(rows.find((row) => row.id === held.id)).content).toMatchObject({
+						result: { declined: true, reason: expect.any(String) }
+					});
+					const accounts = yield* t.db.rows(
+						Schema.Struct({ id: Schema.String, state: Schema.String, credentials: Schema.Number }),
+						{
+							text: `SELECT i.id, coalesce(i.status->>'state', 'unpaired') AS state,
+								(SELECT count(*)::int FROM fus_credential c WHERE c.instance = i.id) AS credentials
+								FROM sys_integration i WHERE i.owner IS NULL`,
+							params: []
+						}
+					);
+					expect(accounts.filter((row) => row.id === instance)).toEqual([
+						{ id: instance, state: 'unpaired', credentials: 0 }
+					]);
+					const told = connectionsTold(required(sharedAi.requests.at(-1)));
+					expect(told).toHaveLength(accounts.length);
+					expect(told.filter((row) => row.id === instance)).toEqual([{ id: instance, state: 'unpaired' }]);
+					expect(rows.at(-1)).toMatchObject({ role: 'assistant', text: 'Cancelled.' });
+				})
+			)
+	);
+	for (const request of [{ capability: 'envoy.create' }, { capability: 'mcp.configure', record: 'hq' }] as const)
+		it.live(`a declined ${request.capability} card creates no envoy, channel, connection or secret`, () =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { agent, user, authority, t } = yield* setup([use('connect', { request }), say('Stopped.')]);
+					const ann = yield* user('setup-decline', { admin: true });
+					const counts = t.db.rows(
+						Schema.Struct({
+							envoys: Schema.Number,
+							channels: Schema.Number,
+							connections: Schema.Number,
+							secrets: Schema.Number
+						}),
+						{
+							text: `SELECT (SELECT count(*)::int FROM sys_envoy) AS envoys,
+								(SELECT count(*)::int FROM sys_envoy_channel) AS channels,
+								(SELECT count(*)::int FROM sys_integration) AS connections,
+								(SELECT count(*)::int FROM sys_config WHERE key LIKE 'secret:%') AS secrets`,
+							params: []
+						}
+					);
+					const before = yield* counts;
+					const c = yield* agent.start({ owner: ann });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Open the form' });
+					yield* agent.drain(c);
+					const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
+					yield* agent.confirm(held.id, false, yield* authority(ann));
+					expect(toolResults(required(sharedAi.requests.at(-1))).at(-1)).toEqual({
+						declined: true,
+						reason: expect.any(String)
+					});
+					expect(yield* counts).toEqual(before);
+				})
+			)
+		);
+	it.live(
+		'a connection pairs on its card: unpaired without a key, connected as the stored account, paused, unavailable once deleted, connected again; the model reads each count and never the key',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const ai = cassette();
+					const { agent, user, authority, t } = yield* build(ai, {}, [keyed]);
+					const ann = yield* user('pairing-admin', { admin: true });
+					const c = yield* agent.start({ owner: ann });
+					const key = 'k-7f3a-sealed';
+					const line = { integration: 'whatsapp', owner: 'workspace', name: 'Front desk line' };
+					// one turn: the scripted model asks to connect, then reads the system listing
+					const ask = (request: Json, text: string) =>
+						Effect.gen(function* () {
+							ai.arm([
+								use('connect', { request }),
+								use('describe_workspace', { names: ['system'] }),
+								say('Noted.')
+							]);
+							yield* agent.post({ conversation: c, as: { member: ann }, text });
+							yield* agent.drain(c);
+							return (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+						});
+					const resume = (card: MessageRow | undefined) =>
+						Effect.gen(function* () {
+							const held = required(card);
+							yield* agent.confirm(held.id, true, yield* authority(ann));
+							return Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Unknown }))(
+								required((yield* agent.transcript(c)).find((row) => row.id === held.id)).content
+							).result;
+						});
+					const instanceOf = (card: MessageRow | undefined) =>
+						Schema.decodeUnknownSync(
+							Schema.Struct({ meta: Schema.Struct({ call: Schema.Struct({ input: Schema.Struct({ instance: Schema.String }) }) }) })
+						)(card).meta.call.input.instance;
+					const stored = (instance: string) =>
+						t.db.rows(
+							Schema.Struct({
+								state: Schema.String,
+								account: Schema.NullOr(Schema.String),
+								active: Schema.Boolean,
+								credentials: Schema.Number
+							}),
+							{
+								text: `SELECT coalesce(i.status->>'state', 'unpaired') AS state, i.status->>'account' AS account, i.active,
+									(SELECT count(*)::int FROM fus_credential c WHERE c.instance = i.id) AS credentials
+									FROM sys_integration i WHERE i.id = $1`,
+								params: [instance]
+							}
+						);
+					// what the model was told, checked against the shared connections stored
+					const listed = Effect.gen(function* () {
+						const told = connectionsTold(required(ai.requests.at(-1)));
+						const accounts = yield* t.db.rows(Schema.Struct({ id: Schema.String }), {
+							text: 'SELECT id FROM sys_integration WHERE owner IS NULL',
+							params: []
+						});
+						expect(told.map((row) => row.id).toSorted()).toEqual(accounts.map((row) => row.id).toSorted());
+						return told;
+					});
+
+					const first = yield* ask(line, 'Connect the front desk line');
+					const instance = instanceOf(first);
+					expect(yield* Effect.flip(t.integrations.pair(instance, {}))).toMatchObject({
+						message: expect.stringMatching(/key is required/)
+					});
+					const fact = { instance, integration: 'whatsapp', owner: 'workspace' };
+					expect(yield* resume(first)).toEqual({ ...fact, state: 'unpaired' });
+					expect(yield* stored(instance)).toEqual([
+						{ state: 'unpaired', account: null, active: true, credentials: 0 }
+					]);
+					const unpaired = yield* listed;
+					expect(unpaired).toHaveLength(3);
+					expect(unpaired).toContainEqual({ id: instance, state: 'unpaired' });
+
+					const second = yield* ask({ instance }, 'Try the front desk line again');
+					yield* t.integrations.pair(instance, { key });
+					expect(yield* resume(second)).toEqual({ ...fact, state: 'connected' });
+					expect(yield* stored(instance)).toEqual([
+						{ state: 'connected', account: 'front-desk@keyed.test', active: true, credentials: expect.any(Number) }
+					]);
+					expect(required((yield* stored(instance))[0]).credentials).toBeGreaterThan(0);
+					const connected = yield* listed;
+					expect(connected).toHaveLength(3);
+					expect(connected).toContainEqual({ id: instance, state: 'connected' });
+
+					yield* t.db.write({
+						text: 'UPDATE sys_integration SET active = false, revision = revision + 1 WHERE id = $1',
+						params: [instance]
+					});
+					expect(yield* resume(yield* ask({ instance }, 'Is the front desk line up?'))).toEqual({
+						...fact,
+						state: 'paused'
+					});
+					const paused = yield* listed;
+					expect(paused).toHaveLength(3);
+					expect(paused).toContainEqual({ id: instance, state: 'paused' });
+
+					const remove: Record<string, Json> = { 'sys_integration.delete': [{ target: { id: instance } }] };
+					expect((yield* (yield* t.as(yield* authority(ann))).act(remove)).kind).toBe('committed');
+					expect(yield* ask({ instance }, 'And now?')).toBeUndefined();
+					expect(toolResults(required(ai.requests.at(-1))).at(-2)).toEqual({ error: 'Connection unavailable.' });
+					expect(yield* stored(instance)).toEqual([]);
+					const gone = yield* listed;
+					expect(gone).toHaveLength(2);
+					expect(gone.map((row) => row.id)).not.toContain(instance);
+
+					const again = yield* ask(line, 'Connect the front desk line again');
+					const next = instanceOf(again);
+					expect(next).not.toBe(instance);
+					yield* t.integrations.pair(next, { key });
+					expect(yield* resume(again)).toEqual({ ...fact, instance: next, state: 'connected' });
+					expect(yield* stored(next)).toEqual([
+						{ state: 'connected', account: 'front-desk@keyed.test', active: true, credentials: expect.any(Number) }
+					]);
+					const reconnected = yield* listed;
+					expect(reconnected).toHaveLength(3);
+					expect(reconnected).toContainEqual({ id: next, state: 'connected' });
+
+					// the last request carries the whole conversation: neither it nor a stored row holds what was typed on the card
+					const kept = yield* t.db.rows(Schema.Struct({ row: Schema.String }), {
+						text: 'SELECT to_jsonb(m)::text AS row FROM sys_message m WHERE m.conversation = $1',
+						params: [c]
+					});
+					expect(kept.length).toBeGreaterThan(0);
+					expect(JSON.stringify(ai.requests) + kept.map((message) => message.row).join('')).not.toContain(key);
 				})
 			)
 	);
@@ -1685,7 +2197,12 @@ describe('in-app turns', () => {
 				];
 				expect(toolResults(required(ai.requests[3]))[2]).toMatchObject({
 					error: expect.stringContaining('Static analysis failed'),
-					diagnostics: [{ code: 'TS2322' }, { code: 'TS2322' }]
+					diagnostics: [
+						expect.objectContaining({
+							code: 'TS2322',
+							message: expect.stringContaining('ReadField')
+						})
+					]
 				});
 				expect(JSON.stringify(fields)).toContain("no readable fields 'nope', 'nada'");
 				expect(JSON.stringify(roots)).toContain('search cannot be combined with aggregate');
@@ -1696,11 +2213,14 @@ describe('in-app turns', () => {
 	it.live('skips an unchanged over-budget script immediately and allows smaller work', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const batch = { code: 'return await Promise.all(Array.from({length:17}, () => tools.read({request:{quotes:{limit:1}}})));' };
+				const batch = (length: number) => ({
+					code: `return (await Promise.all(Array.from({length:${length}}, () => tools.read({request:{quotes:{limit:1}}})))).length;`
+				});
+				const oversized = batch(RUN_JS.batch + 1);
 				const { agent, user, ai } = yield* setup([
-					use('run_js', batch, 'too-wide'),
-					use('run_js', batch, 'same'),
-					use('run_js', { code: 'return 2 + 3;' }, 'small'),
+					use('run_js', oversized, 'too-wide'),
+					use('run_js', oversized, 'same'),
+					use('run_js', batch(RUN_JS.batch), 'small'),
 					say('Done.')
 				]);
 				const ann = yield* user('limited', { admin: true });
@@ -1710,10 +2230,10 @@ describe('in-app turns', () => {
 				const results = toolResults(required(ai.requests[3]));
 				expect(results[0]).toMatchObject({ limit: 'calls' });
 				expect(results[1]).toMatchObject({ error: expect.stringContaining('Not run') });
-				expect(results[2]).toBe('5');
+				expect(results[2]).toBe(String(RUN_JS.batch));
 				const instructions = required(ai.requests[0]).system;
-				expect(instructions).toContain('CPU, memory and storage');
-				expect(instructions).toContain('Decline');
+				expect(instructions).toContain(HOST_LIMITS.guestCpuMs / 1000 + ' s CPU');
+				expect(instructions).toContain(HOST_LIMITS.guestMemoryMiB + ' MiB');
 			})
 		)
 	);
@@ -2238,6 +2758,39 @@ describe('in-app turns', () => {
 	);
 
 	it.live(
+		'an approved MCP call authorizes with the stored secret; neither the secret nor the server address reaches the model or a stored message',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const fixture = yield* setup([useJs('hq__echo', { text: 'sealed' }), say('HQ answered.')]);
+					return yield* Effect.gen(function* () {
+						const { ai, agent, user, authority, hq, t } = fixture;
+						const owner = yield* user('mcp-sealed', { team: 'rep' });
+						const conversation = yield* agent.start({ owner });
+						yield* agent.post({ conversation, as: { member: owner }, text: 'ask hq' });
+						yield* agent.drain(conversation);
+						const held = required(
+							(yield* agent.transcript(conversation)).find((row) => row.state === 'confirm')
+						);
+						yield* agent.confirm(held.id, true, yield* authority(owner));
+						// the fixture answers 401 without its bearer token: a recorded call is one it authorized
+						expect(hq.calls).toContainEqual({ name: 'echo', arguments: { text: 'sealed' } });
+						expect(toolResults(required(ai.requests[1])).at(-1)).toMatchObject({
+							answer: { content: [{ type: 'text', text: 'echo: sealed' }] }
+						});
+						const kept = yield* t.db.rows(Schema.Struct({ row: Schema.String }), {
+							text: 'SELECT to_jsonb(m)::text AS row FROM sys_message m WHERE m.conversation = $1',
+							params: [conversation]
+						});
+						expect(kept.length).toBeGreaterThan(0);
+						const told = JSON.stringify(ai.requests) + kept.map((message) => message.row).join('');
+						for (const hidden of ['s3cret', hq.url, new URL(hq.url).host]) expect(told).not.toContain(hidden);
+					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+
+	it.live(
 		"compacts past 90% of the catalogue's default model's window; the next call starts from the checkpoint",
 		() =>
 			Effect.scoped(
@@ -2359,10 +2912,377 @@ describe('in-app turns', () => {
 						expect(required(ai.requests[0]).system).toContain('Customer brief.');
 						expect(required(ai.requests[0]).system).not.toContain('Staff brief.');
 						expect(toolNames(ai.requests[0])).not.toContain('workspace_read');
+						// the host pairs for internal members only: no card an external member could finish
+						expect(toolNames(ai.requests[0])).not.toContain('connect');
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
 	);
+
+	describe('compose replay', () => {
+		const COMPOSE_SCENARIOS = [
+			'accept',
+			'cancel',
+			'revoke',
+			'readonly',
+			'stale',
+			'redirect',
+			'restart',
+			'delivery',
+			'lost',
+			'inactive',
+			'disable'
+		] as const;
+		const SIZES = [6, 9] as const;
+		const QuoteRow = Schema.Struct({
+			id: Schema.String,
+			title: Schema.String,
+			revision: Schema.Number
+		});
+		const ExportFile = Schema.Struct({
+			id: Schema.String,
+			name: Schema.String,
+			key: Schema.String,
+			sha256: Schema.String
+		});
+		const WriteReceipt = Schema.Struct({
+			outcome: Schema.String,
+			id: Schema.String
+		});
+		const SearchResult = Schema.Struct({
+			results: Schema.Array(Schema.Struct({ url: Schema.String }))
+		});
+		const ReadQuotesResult = Schema.Struct({
+			quotes: Schema.Struct({ rows: Schema.Array(QuoteRow) })
+		});
+		const FetchResult = Schema.Struct({
+			status: Schema.Number,
+			body: Schema.String
+		});
+		const TermsPayload = Schema.fromJsonString(
+			Schema.Struct({ unit: Schema.Number, revision: Schema.String })
+		);
+		const ErrorResult = Schema.Struct({ error: Schema.String });
+		const ExportResult = Schema.Struct({
+			files: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))
+		});
+		const DeliveryAnswer = Schema.Struct({
+			answer: Schema.Struct({ status: Schema.Number, text: Schema.String })
+		});
+		const DeliveryInput = Schema.Struct({ url: Schema.String });
+		const fingerprint = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+		for (const scenario of COMPOSE_SCENARIOS)
+			it.live(`reads, searches, fetches, confirms writes, exports and delivers cleanly (${scenario})`, () =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const { t, user, authority, context, hq } = yield* setup([]);
+						const store = Context.get(context, Files);
+						const ai = cassette();
+						const searchUrl = new URL(scenario === 'redirect' ? '/latest' : '/terms', hq.url).href;
+						let searchRequests = 0;
+						const searchClient = HttpClient.make((request) =>
+							Effect.sync(() => {
+								searchRequests++;
+								return HttpClientResponse.fromWeb(
+									request,
+									Response.json({
+										results: [{ title: 'Rates', url: searchUrl, snippet: 'check latest terms' }]
+									})
+								);
+							})
+						);
+						const searchTool = web_search_tool({
+							credential: 'fixture',
+							client: searchClient,
+							timeoutMs: 2000,
+							run: yield* FiberSet.makeRuntimePromise()
+						});
+						const composeManifest: EngineManifest = {
+							...manifest,
+							mcp: {},
+							policies: {
+								...manifest.policies,
+								reader: {
+									...required(manifest.policies.reader),
+									capabilities: { tools: ['web_search', 'http'] }
+								}
+							}
+						};
+						const compiledGuest = yield* guest;
+						const activate = Effect.gen(function* () {
+							return Context.get(
+								yield* Layer.build(
+									TestWorkspace.layer({
+										manifest: composeManifest,
+										guest: compiledGuest,
+										ports: Layer.merge(ai.layer, Layer.succeed(Files, store)),
+										now: new Date().toISOString(),
+										db: Layer.succeed(TenantDb, Context.get(context, TenantDb)),
+										host: { agent: { host_tools: [searchTool] } }
+									})
+								),
+								Agents
+							);
+						});
+						const primary = yield* activate;
+						const secondary = yield* activate;
+						const ann = yield* user(`compose-pub-${scenario}`, { admin: true });
+						const actor = yield* authority(ann);
+						const reader = yield* user(`compose-obs-${scenario}`, { team: 'reader' });
+						const member = scenario === 'readonly' ? reader : ann;
+						const ids = [randomUUID(), randomUUID()] as const;
+						const priorSends = hq.sends.length;
+
+						const state = () =>
+							t.db.rows(QuoteRow, {
+								text: 'SELECT id, title, revision FROM quotes WHERE id IN ($1, $2) ORDER BY id',
+								params: [ids[0], ids[1]]
+							});
+						const inspect = (conversation: string) =>
+							t.db.rows(ExportFile, {
+								text: "SELECT f.id, f.name, f.key, f.sha256 FROM sys_conversation c, jsonb_array_elements(c.outputs) o JOIN sys_file f ON f.id = o->>'id' WHERE c.id = $1 AND f.created_by = $2 ORDER BY f.created_at",
+								params: [conversation, member]
+							});
+						const latestTool = (request: AiRequest) => jsonResult(toolResults(request).at(-1));
+
+						for (const [index, id] of ids.entries())
+							yield* t.db.write({
+								text: 'INSERT INTO quotes(id, title, region) VALUES ($1, $2, $3)',
+								params: [id, `Lot ${required(SIZES[index])}`, 'north']
+							});
+						const before = yield* state();
+						expect(before).toHaveLength(2);
+						expect(before.map((row) => row.revision)).toEqual([1, 1]);
+
+						const read = () =>
+							useJs('read', {
+								request: { quotes: { where: { id: { in: [...ids] } }, fields: ['title', 'revision', 'id'] } }
+							});
+						const lookup = useJs('web_search', { query: 'lot terms' });
+						const fetchTerms: Step = (request) => {
+							const source = required(
+								Schema.decodeUnknownSync(SearchResult)(latestTool(request)).results[0]
+							);
+							expect(source.url).toBe(searchUrl);
+							return use('run_js', {
+								http: true,
+								code: 'const q = await http({ url: input.url }); return { status: q.status, body: q.text };',
+								input: { url: source.url }
+							})(request);
+						};
+						const writeQuotes: Step = (request) => {
+							const rows = Schema.decodeUnknownSync(ReadQuotesResult)(
+								jsonResult(toolResults(request).at(-3))
+							).quotes.rows;
+							const fetched = Schema.decodeUnknownSync(FetchResult)(latestTool(request));
+							expect(fetched.status).toBe(200);
+							const rate = Schema.decodeUnknownSync(TermsPayload)(fetched.body);
+							expect(rate.revision).toBe('r5');
+							return useJs('act', {
+								acts: {
+									'quotes.update': rows.map((row) => ({
+										target: { id: row.id, revision: row.revision },
+										set: { title: `${row.title} SGD ${Number(row.title.slice(4)) * rate.unit}` }
+									}))
+								}
+							})(request);
+						};
+						const exportCsv: Step = (request) => {
+							const rows = Schema.decodeUnknownSync(ReadQuotesResult)(latestTool(request)).quotes.rows;
+							return use('run_js', {
+								code: "const lines = input.rows.map(r => [r.id, r.title, r.revision, input.url].join(',')); return { files: [{ name: 'lots.csv', text: 'id,title,revision,source\\n' + lines.sort().join('\\n') + '\\n' }] };",
+								input: {
+									rows: rows.map((row) => ({
+										id: row.id,
+										title: row.title,
+										revision: row.revision
+									})),
+									url: searchUrl
+								}
+							})(request);
+						};
+
+						let agent = primary;
+						const c = yield* agent.start({ owner: member });
+						const successful =
+							scenario === 'accept' ||
+							scenario === 'lost' ||
+							scenario === 'restart' ||
+							scenario === 'delivery';
+						ai.arm([
+							read(),
+							lookup,
+							fetchTerms,
+							...(scenario === 'redirect' ? [] : [writeQuotes]),
+							...(successful ? [read(), exportCsv] : []),
+							say('End')
+						]);
+						yield* agent.post({
+							conversation: c,
+							as: { member },
+							text: 'Check current lot terms, update both quotes, and prepare a CSV.'
+						});
+						yield* agent.drain(c);
+						expect(yield* state()).toEqual(before);
+						expect(yield* inspect(c)).toEqual([]);
+						expect(searchRequests).toBe(1);
+						const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+						if (scenario === 'readonly' || scenario === 'redirect') {
+							const denied = Schema.decodeUnknownSync(ErrorResult)(
+								latestTool(required(ai.requests.at(-1)))
+							);
+							expect(hq.sends).toHaveLength(priorSends);
+							expect(held).toBeUndefined();
+							if (scenario === 'readonly') expect(denied.error.length).toBeGreaterThan(0);
+							else expect(denied.error).toMatch(/redirect/i);
+							return;
+						}
+						const pending = required(held);
+						expect(pending.meta?.tag === 'confirm' ? pending.meta.scope : undefined).toBe(
+							'act:quotes.update'
+						);
+						const oldActor = yield* authority(ann);
+						if (scenario === 'inactive')
+							yield* t.db.write({
+								text: 'UPDATE sys_user SET active = false, revision = revision + 1 WHERE id = $1',
+								params: [ann]
+							});
+						if (scenario === 'restart' || scenario === 'disable') agent = secondary;
+						let original = before;
+						if (scenario === 'stale') {
+							yield* t.db.write({
+								text: 'UPDATE quotes SET revision = revision + 1, title = $1 WHERE id = $2',
+								params: ['Revised', ids[0]]
+							});
+							original = yield* state();
+						}
+						if (scenario === 'revoke' || scenario === 'disable')
+							yield* t.db.write({
+								text: 'UPDATE sys_user SET admin = false, team = $1, revision = revision + 1 WHERE id = $2',
+								params: ['reader', ann]
+							});
+						const reviewer = scenario === 'inactive' ? oldActor : yield* authority(ann);
+						if (scenario === 'revoke' || scenario === 'disable') expect(reviewer.admin).toBe(false);
+						yield* agent.confirm(pending.id, scenario !== 'cancel', reviewer, { session: !successful });
+						const after = yield* state();
+						const decision = required((yield* agent.transcript(c)).find((row) => row.id === pending.id));
+						expect(decision.state).toBeNull();
+						expect(decision.meta?.tag === 'confirm' ? decision.meta.session : undefined).toBeUndefined();
+						const receipts = yield* t.db.rows(WriteReceipt, {
+							text: "SELECT receipt->>'outcome' AS outcome, record->>'id' AS id FROM sys_message m, jsonb_array_elements(m.meta->'receipts') receipt, jsonb_array_elements(receipt->'records') record WHERE m.conversation = $1 ORDER BY 2",
+							params: [c]
+						});
+						expect(receipts).toEqual(
+							successful ? after.map((row) => ({ id: row.id, outcome: 'committed' })) : []
+						);
+						expect(hq.sends).toHaveLength(priorSends);
+						expect(ai.requests).toHaveLength(scenario === 'inactive' ? 4 : successful ? 7 : 5);
+						expect(
+							yield* agent.confirm(pending.id, true, reviewer).pipe(Effect.flip)
+						).toMatchObject({ _tag: 'AgentRefusal' });
+						const files = yield* inspect(c);
+						if (!successful) {
+							const answer = Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Json }))(
+								decision.content
+							).result;
+							if (scenario === 'cancel') expect(answer).toEqual({ declined: true });
+							else if (scenario === 'stale') expect(answer).toMatchObject({ answer: { kind: 'conflict' } });
+							else expect(Schema.decodeUnknownSync(ErrorResult)(answer).error.length).toBeGreaterThan(0);
+							expect(after).toEqual(original);
+							expect(files).toEqual([]);
+							return;
+						}
+						expect(after).toEqual(
+							before.map((row) => ({
+								...row,
+								title: `${row.title} SGD ${Number(row.title.slice(4)) * 25}`,
+								revision: 2
+							}))
+						);
+						expect(after.map((row) => row.title).sort()).toEqual(['Lot 6 SGD 150', 'Lot 9 SGD 225']);
+						expect(files).toHaveLength(1);
+						const file = required(files[0]);
+						expect(
+							Schema.decodeUnknownSync(ExportResult)(latestTool(required(ai.requests.at(-1))))
+						).toMatchObject({ files: [{ id: file.id, name: 'lots.csv' }] });
+						const bytes = yield* store.get(file.key, 4096);
+						expect(fingerprint(bytes)).toBe(file.sha256);
+						const text = new TextDecoder().decode(bytes);
+						expect(text).toBe(
+							`id,title,revision,source\n${after
+								.map((row) => [row.id, row.title, row.revision, searchUrl].join(','))
+								.sort()
+								.join('\n')}\n`
+						);
+						if (scenario === 'restart' || scenario === 'accept') {
+							const revised = text.replaceAll(/SGD (\d+)/g, (_, sum: string) => `SGD ${Number(sum) * 2}`);
+							ai.arm([
+								use('run_js', {
+									code: "return { files: [{ name: 'revised.csv', text: input.text }] };",
+									input: { text: revised }
+								}),
+								say('Revised')
+							]);
+							yield* secondary.post({
+								conversation: c,
+								as: { member },
+								text: 'Prepare a separate file with doubled amounts.'
+							});
+							yield* secondary.drain(c);
+							expect(ai.requests).toHaveLength(2);
+							const both = yield* inspect(c);
+							expect(both).toHaveLength(2);
+							for (const savedFile of both) {
+								const saved = yield* store.get(savedFile.key, 4096);
+								expect(fingerprint(saved)).toBe(savedFile.sha256);
+								expect(new TextDecoder().decode(saved)).toBe(savedFile.id === file.id ? text : revised);
+							}
+							expect(yield* state()).toEqual(after);
+							expect(hq.sends).toHaveLength(priorSends);
+						}
+						if (scenario === 'lost' || scenario === 'delivery') {
+							const initial = hq.sends.length;
+							const deliveryUrl = new URL(scenario === 'lost' ? '/lost' : '/accept', searchUrl).href;
+							ai.arm([
+								use('run_js', {
+									http: 'send',
+									code: "return await http({ url: input.url, method: 'POST', body: input.text });",
+									input: { url: deliveryUrl, text }
+								}),
+								say('End')
+							]);
+							yield* agent.post({ conversation: c, as: { member }, text: 'Send the CSV.' });
+							yield* agent.drain(c);
+							const delivery = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
+							expect(hq.sends).toHaveLength(initial);
+							expect(
+								delivery.meta?.tag === 'confirm' && delivery.meta.inner !== undefined
+									? Schema.decodeUnknownSync(DeliveryInput)(delivery.meta.inner.input).url
+									: undefined
+							).toBe(deliveryUrl);
+							yield* agent.confirm(delivery.id, true, actor);
+							expect(
+								yield* agent.confirm(delivery.id, true, actor).pipe(Effect.flip)
+							).toMatchObject({ _tag: 'AgentRefusal' });
+							expect(
+								yield* secondary.confirm(delivery.id, true, actor).pipe(Effect.flip)
+							).toMatchObject({ _tag: 'AgentRefusal' });
+							expect(hq.sends.slice(initial)).toEqual([text]);
+							const report = latestTool(required(ai.requests.at(-1)));
+							if (scenario === 'lost')
+								expect(Schema.decodeUnknownSync(ErrorResult)(report).error).toMatch(/unknown.*check/i);
+							else
+								expect(Schema.decodeUnknownSync(DeliveryAnswer)(report)).toMatchObject({
+									answer: { status: 201, text: 'received' }
+								});
+							expect(ai.requests).toHaveLength(2);
+							expect(yield* state()).toEqual(after);
+						}
+					})
+				)
+			);
+	});
 });
 
 /** An envoy sender's `as`: the envoy, the instance it arrived on, the linked member if any, and whether it is a DM. */

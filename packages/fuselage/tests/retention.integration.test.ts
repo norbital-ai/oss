@@ -25,6 +25,33 @@ const notices = (rows: readonly (readonly [string, string, string | null])[]) =>
 		.join(', ')}`;
 
 describe('built-in retention', () => {
+	it.live('expires only derived work hints at seven days, in bounded batches, preserving each reply', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, pruner } = yield* workspace;
+				const meta = `'{"tag":"reply","receipts":[{"outcome":"committed"}],"learned":{"scope":"s","keys":["model:tasks"]}}'::jsonb`;
+				const cutoff = `'${NOW}'::timestamptz - interval '7 days'`;
+				yield* write(t, `INSERT INTO sys_message (id, role, created_at, text, meta)
+					SELECT 'old-' || n, 'assistant', ${cutoff} - n * interval '1 second', 'reply-' || n, ${meta}
+					FROM generate_series(0, 32) n`);
+				yield* write(t, `INSERT INTO sys_message (id, role, created_at, meta) VALUES
+					('fresh', 'assistant', ${cutoff} + interval '1 millisecond', ${meta}),
+					('other', 'user', ${cutoff}, ${meta}),
+					('ordinary', 'assistant', ${cutoff}, ${meta} - 'learned')`);
+				const remaining = () => ids(t, "SELECT id FROM sys_message WHERE meta ? 'learned' ORDER BY id");
+				const now = Date.parse(NOW);
+				expect((yield* pruner.prune(now)).continued).toBe(now);
+				expect(yield* remaining()).toEqual(['fresh', 'old-0', 'other']);
+				expect((yield* pruner.prune(now)).continued).toBeUndefined();
+				expect(yield* remaining()).toEqual(['fresh', 'other']);
+				yield* pruner.prune(now + 1);
+				expect(yield* remaining()).toEqual(['other']);
+				expect(yield* ids(t, `SELECT count(*) AS id FROM sys_message
+					WHERE meta = ${meta} - 'learned' AND text = 'reply-' || substr(id, 5)`)).toEqual(['33']);
+				expect(yield* ids(t, 'SELECT count(*) AS id FROM sys_message')).toEqual(['36']);
+			})
+		)
+	);
 	it.live('read notifications past 30 days go; unread and recently read ones stay', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

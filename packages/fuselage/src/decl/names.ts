@@ -5,10 +5,9 @@ import type { InitialStampFields } from '@norbital-ai/store/kind';
 import type { SystemNames } from '../system/names.ts';
 import type { BuiltinFields } from './builtin-fields.ts';
 import type { KeyFor, Simplify, ValueOf } from './fields.ts';
-import type { Zone } from './values.ts';
 import type { ExposureSpec, ModelSpec, NullableOfExpr } from './model.ts';
 import type { RelationshipData } from './model-data.ts';
-import type { CurrencyCode, Id, RecordRef } from './values.ts';
+import type { CurrencyCode, Id, RecordRef, WireId, WireRecordRef, Zone } from './values.ts';
 
 /** Augmented by the generated `.norbital/names.ts`: `declare module '@norbital-ai/fuselage' { interface Names { … } }`. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmentation target
@@ -114,6 +113,10 @@ declare const definition: unique symbol;
 /** A `sys_integration` id known to be an instance of definition `D`: what an FK pinned to `D` holds. */
 export type InstanceId<D extends string = IntegrationName> = Id<'sys_integration'> & {
 	readonly [definition]: D;
+};
+/** A wire integration instance id: accepts `InstanceId<D>`, `Id<'sys_integration'>`, or an unbranded string, rejecting other models or definitions. */
+export type WireInstanceId<D extends string = IntegrationName> = WireId<'sys_integration'> & {
+	readonly [definition]?: D;
 };
 /** The MCP server names (`src/agent/mcp/+<n>.mcp.ts`). */
 export type McpName = keyof NamesPart<'mcp'> & string;
@@ -245,6 +248,19 @@ type FkValue<R, Targets = TargetsOf<R>> =
 					: [T] extends ['sys_integration']
 						? InstanceRef<R>
 						: Id<T>
+				: never
+			: never)
+	| (R extends { optional: true } ? null : never);
+type WireFkValue<R, Targets = TargetsOf<R>> =
+	| ([Targets] extends [infer T extends string]
+			? [T] extends [TargetName]
+				? IsUnion<T> extends true
+					? WireRecordRef<T>
+					: [T] extends ['sys_integration']
+						? R extends { where: { integration: { eq: infer D extends string } } }
+							? WireInstanceId<D>
+							: WireId<'sys_integration'>
+						: WireId<T>
 				: never
 			: never)
 	| (R extends { optional: true } ? null : never);
@@ -507,6 +523,12 @@ export type WriteColumnValue<M, P> = P extends keyof Columns<M>
 				: Zone
 		: ColumnValue<M, P>
 	: ColumnValue<M, P>;
+/** The wire value of one column or FK of `M` when written through Code Mode `act`. */
+export type WireWriteColumnValue<M, P> = P extends keyof OneRels<M>
+	? WireFkValue<OneRels<M>[P]>
+	: P extends keyof Columns<M>
+		? ValueOf<Columns<M>[P], 'act'>
+		: never;
 /** The value of one column or FK of `M`. */
 export type ColumnValue<M, P> = P extends keyof OneRels<M>
 	? FkValue<OneRels<M>[P]>
@@ -522,7 +544,10 @@ export type OmittableOnInsert<M, P> =
 				? true
 				: false
 			: P extends keyof Columns<M>
-				? Columns<M>[P] extends { optional: true } | { default: unknown }
+				? Columns<M>[P] extends
+						| { optional: true }
+						| { default: unknown }
+						| { kind: 'seq' | 'sum' | 'count' | 'state' }
 					? true
 					: false
 				: false;

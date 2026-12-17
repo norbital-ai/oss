@@ -65,23 +65,24 @@ export class Authorities {
 		string,
 		{ records: readonly { readonly collection: string; readonly id: string }[]; stamp: number; at: number }
 	>;
-	/** With `remember`: each database's active member rows, each with the identity writes it was read after and when. */
+	/** With the session cache: each database's active member rows, each with the identity writes it was read after and when. */
 	private readonly rows = new WeakMap<TenantDb, Cache.Cache<string, MemberRead, DbError | FuselageError>>();
 	private readonly m: EngineManifest;
 	private readonly release: string;
 	private readonly max: number;
-	private readonly remember: boolean;
+	/** A deferred action can resume on another activation. Only compiled, revision-keyed grants are reusable there. */
+	private readonly cache: 'session' | 'grants' | 'compiled';
 	constructor(
 		m: EngineManifest,
 		release: string,
-		options: { readonly max?: number; readonly remember?: boolean } = {}
+		options: { readonly max?: number; readonly cache?: 'session' | 'grants' | 'compiled' } = {}
 	) {
 		this.m = m;
 		this.release = release;
 		this.max = options.max ?? 1000;
 		this.compiled = new BoundedLru(this.max);
 		this.holds = new BoundedLru(this.max);
-		this.remember = options.remember ?? false;
+		this.cache = options.cache ?? 'grants';
 	}
 	/** Compiled once per key; the key carries every revision it depends on, so a change is a miss, never a stale hit. */
 	compile(holder: Holder, key: string): Effect.Effect<Authority, FuselageError> {
@@ -222,7 +223,7 @@ export class Authorities {
 		return Effect.gen(
 			function* (this: Authorities) {
 				const { found, at } =
-					this.remember && this.m.workspace.memberships === undefined
+					this.cache === 'session' && this.m.workspace.memberships === undefined
 						? yield* this.remembered(db, userId)
 						: yield* this.read(db, userId);
 				if (found === null || !found.active || found.kind === 'anonymous') return null;
@@ -245,7 +246,7 @@ export class Authorities {
 			function* (this: Authorities) {
 				const u = yield* this.row(db, publication, userId);
 				if (u === null) return null;
-				const graph = yield* teamGraph(db),
+				const graph = yield* teamGraph(db, this.cache === 'compiled'),
 					direct = u.granted_teams ?? (u.team === null ? [] : [u.team]);
 				const actor: EngineActor = {
 					kind: 'member',
@@ -289,7 +290,7 @@ export class Authorities {
 				const now = yield* Clock.currentTimeMillis,
 					stamp = db.writes(),
 					key = `${id}:${direct.join(',')}`,
-					hit = this.holds.get(key);
+					hit = this.cache === 'compiled' ? undefined : this.holds.get(key);
 				if (hit !== undefined && hit.stamp === stamp && now - hit.at < SESSION_MEMO_MS) return hit.records;
 				const records = yield* db.rows(
 					Schema.Struct({ collection: Schema.String, id: Schema.String }),
@@ -304,7 +305,7 @@ export class Authorities {
 						`member:${id}`, id, JSON.stringify(direct)
 					)
 				);
-				this.holds.set(key, { records, stamp, at: now });
+				if (this.cache !== 'compiled') this.holds.set(key, { records, stamp, at: now });
 				return records;
 			}.bind(this)
 		);
@@ -322,7 +323,7 @@ export class Authorities {
 	) {
 		return Effect.gen(
 			function* (this: Authorities) {
-				const graph = yield* teamGraph(db),
+				const graph = yield* teamGraph(db, this.cache === 'compiled'),
 					definition = Object.hasOwn(graph.teams, team) ? graph.teams[team] : undefined;
 				if (definition === undefined) return null;
 				const actor: EngineActor = {
@@ -358,7 +359,7 @@ export class Authorities {
 				const k = yield* decodeApiKeyRow(raw).pipe(
 					Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
 				);
-				const graph = yield* teamGraph(db),
+				const graph = yield* teamGraph(db, this.cache === 'compiled'),
 					policies = k.team === null ? [] : (graph.teams[k.team]?.policies ?? []);
 				return yield* this.compile(
 					{ actor: { kind: 'api_key', key: k.id }, admin: false, policies },

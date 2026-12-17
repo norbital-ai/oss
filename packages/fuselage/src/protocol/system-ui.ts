@@ -1,102 +1,111 @@
-import { Option, Schema } from 'effect';
+import { Option, Schema, Struct } from 'effect';
+
+/** Keep the tab and its creation picker in sync. Undeclared channels belong to envoys. */
+export const workspaceChoice = (definition: {
+	readonly scope?: 'workspace' | 'personal';
+	readonly personal?: boolean;
+	readonly conversation: boolean;
+	readonly declared: boolean;
+}) =>
+	!definition.personal && definition.scope !== 'personal' &&
+	(definition.declared || !definition.conversation);
+
+export const envoyPolicyHint = 'No workspace policies exist. Define a workspace policy to limit what the envoy can access.';
 
 /** Shared by discovery and the native client. Opening a form never submits it. */
-export const SYSTEM_UI = {
+const standalone = {
+	'envoy.create': {
+		label: 'New envoy',
+		path: '/settings/integrations',
+		tab: 'envoys'
+	},
+	'member.invite': {
+		label: 'Invite member',
+		path: '/command-center/people',
+		tab: 'invitations'
+	},
+	'api_key.create': {
+		label: 'New API key',
+		path: '/settings/integrations',
+		tab: 'keys'
+	}
+} as const;
+const provider = {
+	'integration.create': {
+		label: 'Add connection',
+		path: '/settings/integrations',
+		tab: 'connections'
+	}
+} as const;
+const targeted = {
 	'channel.create': {
 		label: 'Add channel',
 		path: '/settings/integrations',
 		tab: 'envoys',
-		followUp: 'native channel picker for an envoy'
-	},
-	'envoy.create': {
-		label: 'New envoy',
-		path: '/settings/integrations',
-		tab: 'envoys',
-		followUp: 'native envoy form'
-	},
-	'integration.create': {
-		label: 'Add connection',
-		path: '/settings/integrations',
-		tab: 'connections',
-		followUp: 'native connection form, then provider pairing'
+		record: '<envoy id>'
 	},
 	'integration.manage': {
 		label: 'Manage connection',
 		path: '/settings/integrations',
 		tab: 'envoys',
-		followUp: 'native connection setup, pairing or configuration'
-	},
-	'member.invite': {
-		label: 'Invite member',
-		path: '/command-center/people',
-		tab: 'invitations',
-		followUp: 'native invitation form'
+		record: '<connection id>'
 	},
 	'member.manage': {
 		label: 'Member details',
 		path: '/command-center/people',
 		tab: 'members',
-		followUp: 'native member details and access controls'
+		record: '<member id>'
 	},
 	'mcp.configure': {
 		label: 'MCP server',
 		path: '/settings/integrations',
 		tab: 'mcp',
-		followUp: 'declared MCP settings and linked secret entry'
+		record: '<MCP name>'
 	},
 	'secret.set': {
 		label: 'Set secret',
 		path: '/settings/secrets',
 		tab: 'secrets',
-		followUp: 'native write-only secret form'
-	},
-	'api_key.create': {
-		label: 'New API key',
-		path: '/settings/integrations',
-		tab: 'keys',
-		followUp: 'native key form; the issued key is shown only to the person'
+		record: '<secret name>'
 	},
 	'api_key.manage': {
 		label: 'API key',
 		path: '/settings/integrations',
 		tab: 'keys',
-		followUp: 'native key details, rotate or revoke'
+		record: '<key id>'
 	}
 } as const;
+export const SYSTEM_UI = { ...standalone, ...provider, ...targeted };
+const identifier = Schema.NonEmptyString.check(Schema.isMaxLength(512));
 export const SystemUiRequest = Schema.Union([
 	Schema.Struct({
-		capability: Schema.Literals([
-			'envoy.create',
-			'integration.create',
-			'member.invite',
-			'api_key.create'
-		])
+		capability: Schema.Literals(Struct.keys(provider)),
+		integration: Schema.optionalKey(identifier)
 	}),
+	Schema.Struct({ capability: Schema.Literals(Struct.keys(standalone)) }),
 	Schema.Struct({
-		capability: Schema.Literals([
-			'channel.create',
-			'integration.manage',
-			'member.manage',
-			'mcp.configure',
-			'secret.set',
-			'api_key.manage'
-		]),
-		record: Schema.NonEmptyString.check(Schema.isMaxLength(512))
+		capability: Schema.Literals(Struct.keys(targeted)),
+		record: identifier
 	})
 ]);
 export type SystemUiRequest = typeof SystemUiRequest.Type;
 export type SystemUiIntent = { readonly key: string; readonly request: SystemUiRequest };
 const decode = Schema.decodeUnknownOption(SystemUiRequest, { onExcessProperty: 'error' });
 
-export function setupRequest(setup: unknown, record: unknown): SystemUiRequest | undefined {
+export function setupRequest(setup: unknown, record: unknown, integration?: unknown): SystemUiRequest | undefined {
 	return Option.getOrUndefined(
-		decode({ capability: setup, ...(record === undefined ? {} : { record }) })
+		decode({
+			capability: setup,
+			...(record === undefined ? {} : { record }),
+			...(integration === undefined ? {} : { integration })
+		})
 	);
 }
 
 export function systemUiPath(request: SystemUiRequest): string {
 	const params = new URLSearchParams({ setup: request.capability });
 	if ('record' in request) params.set('record', request.record);
+	if ('integration' in request) params.set('integration', request.integration);
 	return SYSTEM_UI[request.capability].path + '?' + params.toString();
 }
 
@@ -104,10 +113,11 @@ export function systemUiIntent(url: URL): SystemUiIntent | null {
 	const capability = url.searchParams.get('setup');
 	if (capability === null) return null;
 	const record = url.searchParams.get('record');
-	const request = setupRequest(capability, record ?? undefined);
+	const integration = url.searchParams.get('integration');
+	const request = setupRequest(capability, record ?? undefined, integration ?? undefined);
 	if (request === undefined || SYSTEM_UI[request.capability].path !== url.pathname) return null;
 	return {
-		key: url.searchParams.get('setupRequest') ?? `${capability}:${record ?? ''}`,
+		key: url.searchParams.get('setupRequest') ?? `${capability}:${record ?? integration ?? ''}`,
 		request
 	};
 }

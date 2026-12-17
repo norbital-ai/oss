@@ -72,7 +72,9 @@ import {
 	type Skipped
 } from '../../protocol/approval-view.ts';
 import { checked, compileCommit, committed, runCommit, type Commit, type CommitAnswer, type Write } from '../write/commit.ts';
-import { Chain, GATED, minter, decided } from '../write/sql.ts';
+import { readTargets } from '../query/engine.ts';
+import { treeSelect } from '../write/shared.ts';
+import { Chain, GATED, minter, decided, fingerprinting, fingerprintAsserts, type Fingerprint } from '../write/sql.ts';
 import { EFFECT_DEPTH_MESSAGE, effectRun, enqueue, settleApprovalEffects, writerOf } from '../runs/queue.ts';
 import { compileTimers } from '../runs/timers.ts';
 import { is_zone } from '../../decl/zones.ts';
@@ -121,12 +123,14 @@ type Conflict = Extract<Outcome, { kind: 'conflict' }>;
 export type Decision = ({ kind: 'decided' } & ApprovalDecided) | Refusal | Conflict;
 export type { ApprovalView } from '../../protocol/approval-view.ts';
 export type DecideInput = {
+	revision?: number;
 	request_id: string;
 	decision: ApprovalDecision;
 	reason?: string;
 	authority: Authority;
 	now: string;
 };
+type ApprovalReads = { tables: Set<string>; fingerprints: Fingerprint[] };
 type ApprovalsOptions = {
 	publication: Live['Service']['publish'];
 	/** Whether the host sends texts (`Transport.sms`): an approver's default channel may then be SMS. */
@@ -139,7 +143,8 @@ type ApprovalsOptions = {
 	approved?(
 		request: Stored,
 		authority: Authority,
-		bindings: Bindings
+		bindings: Bindings,
+		reads: ApprovalReads
 	): Effect.Effect<readonly PlannedCommit[] | Refusal | Conflict, EngineError>;
 };
 
@@ -863,6 +868,8 @@ ON CONFLICT (once) DO NOTHING`
 			return t.refused === 'forbidden'
 				? refused('forbidden', t.message)
 				: refused('invalid_input', t.message, t.refused === 'reason' ? 'reason' : undefined);
+		// Compare only after admission. The ID survives a resubmission and the step can be unchanged.
+		if (x.revision !== undefined && x.revision !== a.revision) return conflict(a.id);
 		const readGuards =
 			move === 'approve' || move === 'supersede' ? a.route.__fuselageReadGuards : undefined;
 		// the commit checks that what an automation read to prepare the request still reads the same; a later release may
@@ -944,10 +951,11 @@ ON CONFLICT (once) DO NOTHING`
 			: [];
 		// no read here waits on another: `on_approved` asks the guest while the rest cross as one round trip
 		const own = yield* coalescing(db);
+		const reads: ApprovalReads = { tables: new Set(), fingerprints: [] };
 		const [approved, live, images, zones] = yield* Effect.all(
 			[
 				// what the approved write carries `on_approved` commits in this statement, or the decision does not stand
-				stands && options.approved !== undefined ? options.approved(a, auth, b) : Effect.succeed([]),
+				stands && options.approved !== undefined ? options.approved(a, auth, b, reads) : Effect.succeed([]),
 				stands && deletes.length > 0
 					? readRows(own, cat, deletes.map((r) => [r.model, r.id] as const))
 					: Effect.succeed(new Map<string, RowData>()),
@@ -1051,6 +1059,8 @@ ON CONFLICT (once) DO NOTHING`
 				stands,
 				before: (c) => {
 					refuseDeep(c, runs, GATED);
+					// Even a callback returning no writes may have allowed this decision based on a read.
+					fingerprintAsserts(c, reads.fingerprints);
 					// every record the rollback read still as it read it (null: still absent), one check per model
 					for (const [model, seen] of Map.groupBy(plan.observations, (observation) => observation.model)) {
 						const moved = `SELECT o.id FROM jsonb_to_recordset(${c.p(seen.map(({ id, revision }) => ({ id, revision })))}::jsonb) AS o(id text, revision int)
@@ -1091,7 +1101,7 @@ ON CONFLICT (once) DO NOTHING`
 					'approval_request',
 					`UPDATE approval_request SET status = ${c.p(next.status)}, step = ${c.p(next.step)}::int,
 	approver_teams = ${c.p(shown.teams)}::jsonb, approver_users = ${c.p(shown.users)}::jsonb, superseder_teams = ${c.p(shown.superseders)}::jsonb,
-	closed_at = ${c.p(open ? null : now)}::timestamptz, closed_by = ${c.p(open ? null : by)}, revision = revision + 1 WHERE id IN (SELECT id FROM up)`
+	closed_at = ${c.p(open ? null : now)}::timestamptz, closed_by = ${c.p(open ? null : by)}, revision = revision + 1 WHERE id IN (SELECT id FROM up) AND revision = ${c.p(a.revision)}::int`
 				);
 				if (stands) releasedSyncRows(c, a, auth.actor, now);
 				else if (!open && edge.rollback === true)
@@ -1116,7 +1126,7 @@ ON CONFLICT (once) DO NOTHING`
 						now
 					});
 				c.assert(
-					'(SELECT count(*) FROM up) = 1',
+					'(SELECT count(*) FROM pr) = 1',
 					'conflict',
 					JSON.stringify({ model: 'approval_request', ids: [a.id] })
 				);
@@ -1127,6 +1137,7 @@ ON CONFLICT (once) DO NOTHING`
 			...new Set([
 				...(readGuards?.tables ?? []),
 				...plan.observations.map((observation) => observation.model),
+				...reads.tables,
 				...approvedLockTables
 			])
 		].sort();
@@ -1201,7 +1212,8 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 	guest: GuestShape,
 	a: Stored,
 	auth: Authority,
-	b: Bindings
+	b: Bindings,
+	reads: ApprovalReads
 ): Effect.fn.Return<readonly PlannedCommit[] | Refusal | Conflict, EngineError> {
 	const cat = catalog_of(m);
 	const held = [
@@ -1215,11 +1227,16 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 		records: readonly Checkpoint[]
 	): Effect.fn.Return<readonly CarriedWrite[] | Refusal, EngineError> {
 		const ids = records.map((record) => record.id);
+		const paths = verb === 'delete' ? [] : Object.keys(m.exposures[a.model]?.[verb]?.columns ?? {});
+		const select = treeSelect(cat, paths, a.model, a.model);
+		for (const table of readTargets(cat, { kind: 'get', model: a.model, id: '', select })) reads.tables.add(table);
+		const heldRows = fingerprinting(db);
 		// a held delete's rows still stand: the decision deletes them, asking with each as it now is
 		const rows = verb === 'delete'
-			? (yield* wireRows(db, cat, a.model, ids, b)).flatMap((row) => row === null ? [] : [{ before: row, set: {}, after: null }])
-			: (yield* storedTrees(db, m, cat, a.model, ids, b, Object.keys(m.exposures[a.model]?.[verb]?.columns ?? {}))).flatMap((row) =>
+			? (yield* wireRows(heldRows.db, cat, a.model, ids, b)).flatMap((row) => row === null ? [] : [{ before: row, set: {}, after: null }])
+			: (yield* storedTrees(heldRows.db, m, cat, a.model, ids, b, paths)).flatMap((row) =>
 					row === null ? [] : [{ before: verb === 'create' ? null : row, set: verb === 'create' ? row : {}, after: row }]);
+		reads.fingerprints.push(...heldRows.fingerprints());
 		// A held write can be much larger than a single callback read. Use the same
 		// per-invocation budget as preparation. No carried writes run until every chunk agrees.
 		const writes: CarriedWrite[] = [];
@@ -1245,7 +1262,7 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 				budget: { crossings: LIMITS.crossings.write, readBytes: LIMITS.readBytes }
 			};
 			// the held rows are stored already: an `as_of: 'act'` root reads them as a plain read
-			const bridge = transformBridge(m, db, invocation);
+			const bridge = transformBridge(m, db, invocation, a.id);
 			const g = yield* guest.invoke(invocation, {
 				...bridge,
 				cross: (calls) =>
@@ -1254,6 +1271,8 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 							? { ...call, read: { ...call.read, roots: call.read.roots.map((root) => { if (!('read' in root)) return root; const { prospective: _, ...plain } = root; return plain; }) } }
 							: call))
 			});
+			for (const table of bridge.tables()) reads.tables.add(table);
+			reads.fingerprints.push(...bridge.fingerprints());
 			if (g.kind === 'refused')
 				return {
 					kind: 'refused',
@@ -1353,8 +1372,8 @@ export const ApprovalsLive = Layer.effect(
 			sms: transport?.sms !== false,
 			sourceEpoch: activation.release,
 			bindings: (at) => bindingOf(manifest, at),
-			approved: (request, authority, bindings) =>
-				approvedWrites(manifest, db, guest, request, authority, bindings),
+			approved: (request, authority, bindings, reads) =>
+				approvedWrites(manifest, db, guest, request, authority, bindings, reads),
 			committed: (answer) => committed(answer).pipe(Effect.provideContext(context), Effect.asVoid)
 		});
 		return Approvals.of({

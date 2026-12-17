@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/fuselage",
-	"version": "0.0.64",
+	"version": "0.0.65",
 	"description": "Fuselage: the business OS framework \u2014 declarations, page SDK, protocol and the engine hosts run.",
 	"type": "module",
 	"sideEffects": [
@@ -70,8 +70,7 @@
 		"@norbital-ai/ui": "workspace:*",
 		"@xyflow/svelte": "2.0.3",
 		"fflate": "0.8.3",
-		"tailwindcss": "4.3.5",
-		"typescript": "catalog:"
+		"tailwindcss": "4.3.5"
 	},
 	"peerDependencies": {
 		"effect": "catalog:",
@@ -91,6 +90,7 @@
 		"pg": "^8.23.1",
 		"svelte": "catalog:",
 		"svelte-check": "^4.7.8",
+		"typescript": "catalog:",
 		"vite": "catalog:"
 	},
 	"repository": {

@@ -25,27 +25,43 @@ export class ArchiveError extends Error {}
 const utf8 = new TextDecoder();
 const u16 = (b: Uint8Array, at: number) => (b[at] ?? 0) | ((b[at + 1] ?? 0) << 8);
 const u32 = (b: Uint8Array, at: number) => (u16(b, at) | (u16(b, at + 2) << 16)) >>> 0;
-/** `length` bytes at `position` of the file. */
-const range = (file: string, position: number, length: number): Promise<Uint8Array> =>
-	Effect.runPromise(
-		Effect.acquireUseRelease(
-			Effect.tryPromise({ try: () => open(file, 'r'), catch: (cause) => cause }),
-			(handle) =>
-				Effect.tryPromise({
-					try: async () => {
-						const bytes = new Uint8Array(length);
-						const { bytesRead } = await handle.read(bytes, 0, length, position);
-						return bytes.subarray(0, bytesRead);
-					},
-					catch: (cause) => cause
-				}),
-			(handle) =>
-				Effect.tryPromise({ try: () => handle.close(), catch: (cause) => cause }).pipe(
-					Effect.tapError((cause) => Effect.logWarning('archive file handle close failed', cause)),
-					Effect.ignore
-				)
+const handle = (file: string, mode: 'r' | 'w') =>
+	Effect.acquireRelease(
+		Effect.tryPromise({ try: () => open(file, mode), catch: (cause) => cause }),
+		(fd) => Effect.tryPromise({ try: () => fd.close(), catch: (cause) => cause }).pipe(
+			Effect.tapError((cause) => Effect.logWarning('archive file handle close failed', cause)),
+			Effect.ignore
 		)
 	);
+/** `length` bytes at `position` of the file. */
+const range = (file: string, position: number, length: number): Promise<Uint8Array> =>
+	Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+		const fd = yield* handle(file, 'r');
+		const bytes = new Uint8Array(length);
+		const { bytesRead } = yield* Effect.tryPromise({
+			try: () => fd.read(bytes, 0, length, position),
+			catch: (cause) => cause
+		});
+		return bytes.subarray(0, bytesRead);
+	})));
+/** Stored entries need no inflation. Reuse one buffer and finish each write before reading more. */
+const copyStored = (file: string, start: number, size: number, to: string) =>
+	Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+		const source = yield* handle(file, 'r');
+		const target = yield* handle(to, 'w');
+		const buffer = new Uint8Array(Math.min(size, 256 * 1024));
+		yield* Effect.tryPromise({
+			try: async () => {
+				for (let at = 0; at < size;) {
+					const { bytesRead } = await source.read(buffer, 0, Math.min(size - at, buffer.length), start + at);
+					if (!bytesRead) throw new ArchiveError('truncated stored entry');
+					await target.writeFile(buffer.subarray(0, bytesRead));
+					at += bytesRead;
+				}
+			},
+			catch: (cause) => cause
+		});
+	})));
 /** A stream that passes at most `max` bytes, failing past them. */
 const capped = (max: number, what: string) => {
 	let seen = 0;
@@ -107,11 +123,15 @@ const zipExtract = async (file: string, entry: ZipEntry, to: string) => {
 	const local = await range(file, entry.local, 30);
 	if (u32(local, 0) !== 0x04034b50) throw new ArchiveError(`${entry.path} is damaged`);
 	const start = entry.local + 30 + u16(local, 26) + u16(local, 28);
+	if (entry.method === 0) {
+		if (entry.packed !== entry.size) throw new ArchiveError(`${entry.path} has inconsistent stored sizes`);
+		return copyStored(file, start, entry.size, to);
+	}
 	if (entry.packed === 0) return writeFile(to, '');
 	const source = createReadStream(file, { start, end: start + entry.packed - 1 }),
 		limit = capped(Math.min(entry.size, ARCHIVE.entryBytes), entry.path),
 		out = createWriteStream(to);
-	await (entry.method === 8 ? pipeline(source, createInflateRaw(), limit, out) : pipeline(source, limit, out)).catch(
+	await pipeline(source, createInflateRaw(), limit, out).catch(
 		(cause: unknown) => {
 			throw cause instanceof ArchiveError ? cause : new ArchiveError(`${entry.path} is damaged`);
 		}

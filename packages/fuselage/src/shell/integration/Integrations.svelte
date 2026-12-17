@@ -33,11 +33,12 @@
 	import ListeningScopeEditor from './ListeningScopeEditor.svelte';
 	import { importStartDraft, toImportStart } from './import-start.ts';
 	import { classifierConfigOf, listeningScopeOf } from '../../engine/integrations/scope.ts';
-	import { humanise_word } from '../i18n.ts';
 	import {
+		connectionLabel,
 		driverIcon,
 		driverLabel,
 		instanceMade,
+		workspaceChoice,
 		workspaceConnection,
 		type IntegrationSetupEntry
 	} from './setup.ts';
@@ -97,10 +98,10 @@
 			workspaceConnection(i, settings.envoy_channels, declaredIntegrations)
 		)
 	);
-	/** Predeclared workspace definitions (custom `src/integration/*` + `workspace({ connections })`), custom first. */
+	/** Workspace choices include built-in services, with custom definitions first. */
 	const workspaceDefinitions = $derived(
 		settings.integrations
-			.filter((d) => d.declared)
+			.filter(workspaceChoice)
 			.toSorted((a, b) => Number(b.custom === true) - Number(a.custom === true) || a.name.localeCompare(b.name))
 	);
 	const memberChoices = $derived(
@@ -121,12 +122,7 @@
 		const u = settings.members.find((x) => x['id'] === id);
 		return str(u?.['name']) || str(u?.['email']) || str(id);
 	};
-	const defTitle = (def: Definition) =>
-		def.title !== undefined
-			? t(def.title)
-			: def.custom === true
-				? t(humanise_word(def.name))
-				: driverLabel(def.driver);
+	const defTitle = (def: Definition) => t(def.title || connectionLabel(def.name, def));
 	const hasRequiredConfig = (def: Definition) =>
 		Object.values(def.configuration).some((field) => field.optional !== true && field.default === undefined);
 	let importDrafts = $state<Record<string, ImportStartInput>>({});
@@ -282,7 +278,11 @@
 	watch([() => configuration, () => settings], ([intent, current]) => {
 		if (intent?.request.capability === 'integration.create' && connections && configured !== intent.key) {
 			configured = intent.key;
-			view = { kind: 'create_pick' };
+			const selected = intent.request.integration;
+			pickedNewDef = workspaceDefinitions.find((item) => item.name === selected)?.name;
+			view = pickedNewDef === undefined
+				? { kind: 'create_pick' }
+				: { kind: 'create_configure', definition: pickedNewDef, request: { status: 'idle' } };
 			return;
 		}
 		if (
@@ -559,6 +559,7 @@
 			}}
 			title={t('New connection')}
 			memory="settings-new-connection"
+			class={new_definition && Object.keys(new_definition.configuration).length === 0 ? '[--sheet-h:auto]' : ''}
 			footer={new_definition === undefined && workspaceDefinitions.length > 0
 				? newConnectionFooter
 				: undefined}
@@ -621,6 +622,9 @@
 								}}>{t('Change')}</Button
 							>
 						</Inline>
+						{#if new_definition.description}
+							<p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">{t(new_definition.description)}</p>
+						{/if}
 						{#key new_definition.name}
 							{#await integration_setups?.[new_definition.name]?.load()}
 								<div role="status" aria-busy="true" class="flex items-center gap-2 text-sm text-muted-foreground">
