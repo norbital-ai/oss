@@ -56,17 +56,17 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		stack?: boolean;
 		/** A caption above the chart; also names the data in loading and error states. */
 		title?: string;
-		/** Optional cross-filter callback invoked when the viewer clicks a category bucket or line point. */
+		/** The viewer clicked a category or point: cross-filter by it. */
 		on_select?: (bucket: { readonly x: string; readonly row: Readonly<Record<string, unknown>> }) => void;
-		/** Currently selected bucket key when cross-filtering (highlights the active bucket). */
+		/** The selected category, highlighted. */
 		selected?: string | null;
-		/** Show category bucket pill buttons above the chart when `on_select` is set. Default `true`; set `false` for dense time-series where clicking the plot itself selects. */
+		/** With `on_select`, a button per category above the chart. Default `true`; `false` for a dense time series, whose plot is clicked. */
 		bucket_buttons?: boolean;
-		/** Optional horizontal (`y`) or vertical (`x`) guide lines on line charts (e.g. zero threshold or Today divider). */
+		/** Guide lines on a line chart, each at a `y` or an `x`. */
 		reference_lines?: readonly ChartReferenceLine[];
-		/** Optional per-series display label, color, and dashed stroke style, keyed by `y` field name. */
+		/** Each series' label, colour and dash, by `y` field. */
 		series_styles?: Readonly<Record<string, ChartSeriesStyle>>;
-		/** When `true`, reveals a quiet Copy TSV control in the chart header to copy the aggregate data. */
+		/** Adds a Copy TSV control for the aggregate data. */
 		copyable?: boolean;
 	};
 	/** A model chart's one aggregate: every bucket of `x`, a `count` and each `sum.f`/`avg.f`/`min.f`/`max.f` the series name. */

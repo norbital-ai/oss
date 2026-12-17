@@ -107,10 +107,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		toolbar?: Toolbar<RowOf<C>>;
 		/** The URL parameter prefix; defaults to `of`. */
 		key?: string;
-		/**
-		 * The view's walkthrough landmark, as the page declares it: the view is `<landmark>`, its New button
-		 * `<landmark>:new` and its actions menu `<landmark>:actions`.
-		 */
+		/** The view's walkthrough landmark; its New button is `<landmark>:new` and its actions menu `<landmark>:actions`. */
 		landmark?: string;
 	};
 </script>

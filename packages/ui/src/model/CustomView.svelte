@@ -34,10 +34,7 @@ sort popover over the page's own rows, the actions menu and the page's scope con
 		empty?: Snippet | false;
 		/** The model the view draws (a roster grid of `roster_entry`): its file syncs' import, template and export join the actions menu, scoped by `toolbar.context`. */
 		model?: string;
-		/**
-		 * The view's walkthrough landmark, as the page declares it: the view is `<landmark>`, its New button
-		 * `<landmark>:new` and its actions menu `<landmark>:actions`.
-		 */
+		/** The view's walkthrough landmark; its New button is `<landmark>:new` and its actions menu `<landmark>:actions`. */
 		landmark?: string;
 	};
 </script>

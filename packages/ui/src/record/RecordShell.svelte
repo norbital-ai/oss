@@ -73,10 +73,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		 * record. A `Snippet` replaces the heading on the same single line as the header tools, flushed to the start.
 		 */
 		header?: boolean | Snippet;
-		/**
-		 * Auto-save mode for stored records: stays in edit mode whenever editable and debounces saves automatically,
-		 * showing live save status in the footer (`true` defaults to 700 ms; a number sets the debounce in milliseconds).
-		 */
+		/** A stored record stays in edit mode and saves as it is edited; a number sets the debounce in milliseconds (`true`: 700). The footer shows the save status. */
 		auto_save?: boolean | number;
 		/** A line under the heading: text, or field names shown by kind (`['customer', 'due_on']` → `Acme · Jan 2, 2026`). */
 		subtitle?: string | readonly string[];

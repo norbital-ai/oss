@@ -39,6 +39,23 @@ approval control and repeat no declared default.
 		readonly values: Readonly<Record<string, Value>>;
 		readonly before: Readonly<Record<string, Value>>;
 	}) => ConfirmOptions | null;
+	/** A derived rule per field of the model or automation input `S`. */
+	type FormDerive<S> = S extends { automation: infer A }
+		? {
+				readonly [K in keyof AutomationInputOf<A> & string]?: FieldDerive<
+					(Exclude<AutomationInputOf<A>[K], undefined> | null) & Value
+				>;
+			}
+		: {
+				readonly [K in RecordFieldOf<S>]?: FieldDerive<
+					(K extends keyof InsertOf<S>
+						? Exclude<InsertOf<S>[K], undefined> | null
+						: K extends keyof RecordOf<S>
+							? Exclude<RecordOf<S>[K], undefined> | null
+							: Value) &
+						Value
+				>;
+			};
 	/** The props of `Form`: what it edits (`of`), create or update, the row id, and the layout of its fields. */
 	export type FormProps<S = FormSource> = {
 		/** The page context (`ctx`), passed whole. */
@@ -49,9 +66,9 @@ approval control and repeat no declared default.
 		mode?: 'view' | 'edit' | 'create' | 'update';
 		/** The row a model update edits. */
 		id?: S extends string ? IdOf<S> : never;
-		/** Optional client-minted id (`new_id(model)`) attached to a create payload so sibling `acts` can reference it. */
+		/** A create's own id (`new_id(model)`), for sibling `acts` to name. */
 		create_id?: S extends string ? IdOf<S> : never;
-		/** The stored row, when the page already reads it; else the enclosing `RecordShell`'s shown row (the scrubbed revision while one is picked) when it is this record, else the form reads it once. */
+		/** The stored row, when the page already reads it; else the enclosing `RecordShell`'s shown row for this record, else the form reads it once. */
 		record?: (S extends string ? RecordOf<S> : never) | null;
 		/** Create and automation forms start from these direct input values over the defaults. */
 		values?: S extends { automation: infer A }
@@ -84,23 +101,8 @@ approval control and repeat no declared default.
 		confirm?: FormConfirm;
 		/** Pure semantic checks over the draft. Reuse this validator in the server's guarded write. */
 		validate?: (values: Readonly<Record<string, Value>>) => readonly SemanticIssue[];
-		/** Reactive derived (watcher) rules keyed by field name; return values are type-checked per field and survive collapsed sections. */
-		derive?: S extends { automation: infer A }
-			? {
-					readonly [K in keyof AutomationInputOf<A> & string]?: FieldDerive<
-						(Exclude<AutomationInputOf<A>[K], undefined> | null) & Value
-					>;
-				}
-			: {
-					readonly [K in RecordFieldOf<S>]?: FieldDerive<
-						(K extends keyof InsertOf<S>
-							? Exclude<InsertOf<S>[K], undefined> | null
-							: K extends keyof RecordOf<S>
-								? Exclude<RecordOf<S>[K], undefined> | null
-								: Value) &
-							Value
-					>;
-				};
+		/** Derived values by field name; they keep updating while a section is collapsed. */
+		derive?: FormDerive<S>;
 		/** The page's own layout of `Field`s, given the `FormState`; without it every permitted field renders in order. */
 		children?: Snippet<[FormState]>;
 		/** The generated fields' own editors by field name, in place of their kinds' (`Field editor`). */

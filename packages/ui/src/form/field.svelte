@@ -56,7 +56,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		disabled?: boolean;
 		/** A table cell keeps its accessible field name while the column heading supplies its visible label. */
 		dense?: true;
-		/** Reactive derived (watcher) rule for this field; prefer `<Form derive={{ ... }} />` if the field may unmount inside a collapsed section. */
+		/** This field's derived value. Use the `Form`'s `derive` when the field may unmount inside a collapsed section. */
 		derive?: FieldDerive<Value>;
 	};
 </script>

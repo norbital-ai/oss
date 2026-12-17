@@ -114,15 +114,15 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		page_size?: 10 | 25 | 50 | 100 | 200;
 		/** Financial reports retain a horizontally scrollable grid on narrow screens. */
 		layout?: 'responsive' | 'grid';
-		/** Columns fit the cells they show, as these load or are edited, rather than keep the widths the first rows gave them: a short grid, whose rows all render. */
+		/** Columns keep fitting their cells as these load or are edited: for a short grid, whose rows all render. */
 		fit_content?: boolean;
 		/** The chrome: title, description, search, filter and sort, the actions menu and New (`ViewToolbar`). */
 		toolbar?: Toolbar<R>;
-		/** A host-backed page may supply its own cursor controls in place of the default range and pager. */
+		/** The page's own cursor controls, in place of the range and pager. */
 		footer?: Snippet;
-		/** For a supplied row array, the caller owns filtering, sorting and paging; display those rows verbatim. */
+		/** Local arrays: the caller filters, sorts and pages; the rows show as given. */
 		controlled?: S extends readonly Values[] ? boolean : never;
-		/** A controlled local matrix inside another surface: content height, no card, toolbar or footer. */
+		/** A controlled grid inside another surface: content height, no card, toolbar or footer. */
 		embedded?: S extends readonly Values[] ? boolean : never;
 		/** Semantic row treatment, shared by the grid and narrow layout. */
 		row_class?: (row: R) => string | undefined;
@@ -142,10 +142,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		actions?: readonly RowAction<R>[];
 		/** The URL parameter prefix; defaults to the source's name. */
 		key?: string;
-		/**
-		 * The view's walkthrough landmark, as the page declares it: the view is `<landmark>`, its New button
-		 * `<landmark>:new` and its actions menu `<landmark>:actions`.
-		 */
+		/** The view's walkthrough landmark; its New button is `<landmark>:new` and its actions menu `<landmark>:actions`. */
 		landmark?: string;
 		/** Replaces the default empty state (which offers New when the viewer may create). */
 		empty?: Snippet;
@@ -167,14 +164,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					readonly save?: 'explicit' | 'auto';
 					readonly auto_save_ms?: number;
 			  };
-		/** Initial or default field used to group rows into collapsible sections; a viewer's choice in the URL (`?<key>.group=`) takes precedence. */
+		/** The field rows are first grouped by; the viewer's choice in the URL (`?<key>.group=`) replaces it. */
 		group_by?: string;
-		/** Optional integer or numeric rank field enabling drag-and-keyboard row reordering via atomic updates. */
+		/** A numeric rank field: rows reorder by drag or keyboard, and each move writes it. */
 		reorder_by?: string;
-		/**
-		 * Explicit per-column aggregations for the selected 2D cell matrix, rendered discretely in the pagination footer.
-		 * Columns without an entry do not compute implicit aggregations.
-		 */
+		/** What the footer shows for each column of the selected cells. */
 		selection_matrix_aggregation?: SelectionMatrixAggregation<R, K>;
 	};
 	const localSource = <R extends Values>(value: TableSource<R>): value is readonly R[] =>

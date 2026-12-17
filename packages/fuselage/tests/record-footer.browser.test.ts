@@ -194,9 +194,9 @@ it.each([393, 1200])('read-only references show a link or an unframed dash at %i
 			expect(getComputedStyle(button).color).toBe(normal);
 			if (width === 1200) {
 				await userEvent.hover(button);
-				expect(getComputedStyle(button).color).not.toBe(normal);
+				await expect.poll(() => getComputedStyle(button).color).not.toBe(normal);
 				await userEvent.hover(title);
-				expect(getComputedStyle(button).color).toBe(normal);
+				await expect.poll(() => getComputedStyle(button).color).toBe(normal);
 			}
 			button.focus();
 			await userEvent.keyboard('{Enter}');

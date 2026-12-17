@@ -213,7 +213,7 @@
 		locked = false
 	}: {
 		ctx: UiContext;
-		/** The view's walkthrough landmark: New is `<landmark>:new`, the actions menu `<landmark>:actions`. */
+		/** The view's walkthrough landmark; its New button is `<landmark>:new` and its actions menu `<landmark>:actions`. */
 		landmark?: string | undefined;
 		config?: Toolbar<R> | undefined;
 		/** The model the defaults come from; omitted for a source without one. */
