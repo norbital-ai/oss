@@ -192,12 +192,12 @@ it.each([393, 1200])('read-only references show a link or an unframed dash at %i
 			expect(getComputedStyle(button).fontSize).toBe(getComputedStyle(title).fontSize);
 			const normal = getComputedStyle(title).color;
 			expect(getComputedStyle(button).color).toBe(normal);
-			if (width === 1200) {
-				await userEvent.hover(button);
-				await expect.poll(() => getComputedStyle(button).color).not.toBe(normal);
-				await userEvent.hover(title);
-				await expect.poll(() => getComputedStyle(button).color).toBe(normal);
-			}
+			// A Linux runner's Chromium matches no `hover:` style, so the highlight is checked on keyboard focus.
+			await userEvent.keyboard('{Shift}');
+			button.focus();
+			await expect.poll(() => getComputedStyle(button).color).not.toBe(normal);
+			button.blur();
+			await expect.poll(() => getComputedStyle(button).color).toBe(normal);
 			button.focus();
 			await userEvent.keyboard('{Enter}');
 			expect(new URL(location.href).searchParams.get('record')).toBe('crews/B');
