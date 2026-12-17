@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from 'effect';
 import { afterAll } from 'vitest';
+import { node_guests } from '@norbital-ai/host-api/node';
 import { DbError, FacilityFailure, type Lock, type RawDb } from '@norbital-ai/host-api';
 import { Instant, type Json } from '../src/decl/values.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
+import { GuestIsolates, RunUnits } from '../src/engine/ports.ts';
 import { id_of } from '../src/decl/id.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
@@ -96,7 +98,8 @@ afterAll(() => Effect.runPromise(Scope.close(fileScope, Exit.void)));
 const setupFor = Effect.fnUntraced(function* (
 	fixture: EngineManifest,
 	guestSource: string,
-	adapt: (db: TenantDbShape) => RawDb = (db) => db
+	adapt: (db: TenantDbShape) => RawDb = (db) => db,
+	ports?: Layer.Layer<GuestIsolates>
 ) {
 	const db = Context.get(yield* Layer.build(TestDb.layer(fixture)), TenantDb);
 	const adapter = adapt(db);
@@ -114,11 +117,12 @@ const setupFor = Effect.fnUntraced(function* (
 				)
 	});
 	const context = yield* Layer.build(
-		TestWorkspace.layer({
+		TestWorkspace.layer<GuestIsolates>({
 			manifest: fixture,
 			guest: yield* program(guestSource),
 			db: Layer.succeed(TenantDb, intercepted),
 			now: '2026-10-24T08:00:00.000Z',
+			...(ports === undefined ? {} : { ports }),
 			seed: { sys_integration: [{ id: 'crm', integration: 'crm', name: 'CRM', active: true }] }
 		})
 	);
@@ -1929,5 +1933,113 @@ describe('durable model sync', () => {
 					]);
 				})
 			)
+	);
+});
+
+/**
+ * A host that meters like Colony: a run's guest bodies share one CPU budget, and `RunUnits.next` begins the next. A
+ * write costs each of its changes `cost`, and `answered` for every ctx answer it takes in.
+ */
+const metered = (budget: number, cost: (name: string) => number, answered = 0) => {
+	let left = budget;
+	const port = node_guests();
+	const spend = (amount: number) => {
+		left -= amount;
+		if (left >= 0) return;
+		left = 0;
+		throw { _tag: 'HostFailure', code: 'cpu_budget', message: 'the invocation used its 3000 ms of guest CPU' };
+	};
+	const Changes = Schema.fromJsonString(
+		Schema.Array(Schema.Struct({ row: Schema.Struct({ name: Schema.String }) }))
+	);
+	return Layer.mergeAll(
+		GuestIsolates.fromAbi({
+			...port,
+			start: async (id, start, signal) => {
+				if (start.kind === 'syncWrite')
+					spend(Schema.decodeUnknownSync(Changes)(start.input).reduce((sum, { row }) => sum + cost(row.name), 0));
+				return port.start(id, start, signal);
+			},
+			give: async (id, answers, signal) => {
+				spend(answers.ids.length * answered);
+				return port.give(id, answers, signal);
+			}
+		}),
+		Layer.succeed(RunUnits, { next: () => Effect.sync(() => { left = budget; }) })
+	);
+};
+describe('a delivery past its CPU budget', () => {
+	const contacts = manifest.exposures['contacts'];
+	const crm = contacts?.syncs?.['crm'];
+	if (contacts === undefined || crm === undefined) throw new Error('Missing sync fixture');
+	const database = (batch: number): EngineManifest => ({
+		...manifest,
+		exposures: { contacts: { ...contacts, syncs: { crm: { ...crm, batch } } } },
+		integrations: { crm: { description: 'CRM', driver: 'sqlserver' } }
+	});
+	const acks = `export default { model: { contacts: { bodies: { syncs: { crm: {
+	read: function* () { return { rows: [], cursor: null, more: false }; },
+	write: function* (changes) { return changes.map(({ row }) => ({ id: row.id, $id: 'remote-' + row.id })); }
+} } } } } };`;
+	const names = (count: number) => Array.from({ length: count }, (_, i) => ({ name: `Contact ${i}` }));
+	const statuses = (f: Effect.Success<ReturnType<typeof setupFor>>) =>
+		f.t.db.rows(Schema.Struct({ status: Schema.String, attempts: Schema.Number, count: Schema.Number }), {
+			text: 'SELECT status, attempts, count(*)::int AS count FROM sys_outbox GROUP BY 1, 2 ORDER BY 1, 2',
+			params: []
+		});
+
+	it.live('never fails a send for what the sends before it in the run had used', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(database(3), acks, undefined, metered(10, () => 1));
+			yield* f.act('create', names(60));
+			yield* f.handler('sync.deliver');
+			expect(yield* statuses(f)).toEqual([{ status: 'acked', attempts: 1, count: 60 }]);
+		}))
+	);
+	it.live('splits a send too large for a whole budget, down to the one change that cannot be sent', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(database(100), acks, undefined, metered(10, (name) => (name === 'Contact 17' ? 11 : 1)));
+			yield* f.act('create', names(60));
+			yield* f.handler('sync.deliver');
+			expect(yield* statuses(f)).toEqual([
+				{ status: 'acked', attempts: 1, count: 59 },
+				{ status: 'dead', attempts: 1, count: 1 }
+			]);
+			expect(yield* f.syncs.dead_letters('crm')).toMatchObject([
+				{ message: 'the invocation used its 3000 ms of guest CPU' }
+			]);
+			// it stays for a person, as any change a database did not take
+			expect(yield* f.rows()).toHaveLength(60);
+		}))
+	);
+	it.live('holds a send that had called out before it overran, and never sends it twice', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const one = `export default { model: { contacts: { bodies: { syncs: { crm: {
+	read: function* () { return { rows: [], cursor: null, more: false }; },
+	write: function* (changes, ctx) {
+		yield* ctx.request(changes[0].row.name.startsWith('Sql') ? { op: 'values', values: {} }
+			: { method: 'POST', path: '/contacts', body: { name: String(changes.length) } });
+		return changes.map(({ row }) => ({ id: row.id, $id: 'remote-' + row.id }));
+	}
+} } } } } };`;
+			const sql = yield* setupFor(database(100), one, undefined, metered(10, () => 1, 10));
+			let calls = 0;
+			sql.t.fakes.links.answer = () => Effect.sync(() => { calls++; return { rows: [] }; });
+			yield* sql.act('create', [{ name: 'Sql A' }, { name: 'Sql B' }]);
+			yield* sql.handler('sync.deliver');
+			expect(calls).toBe(1);
+			expect(yield* statuses(sql)).toEqual([{ status: 'dead', attempts: 1, count: 2 }]);
+
+			const http = yield* setupFor(manifest, one, undefined, metered(10, () => 1, 10));
+			yield* http.act('create', [{ name: 'Http A' }, { name: 'Http B' }]);
+			yield* http.handler('sync.deliver');
+			expect(http.calls.map((call) => call.body?.name)).toEqual(['2']);
+			expect(yield* http.syncs.dead_letters('crm')).toMatchObject([
+				{ message: expect.stringMatching(/reconcile/i) },
+				{ message: expect.stringMatching(/reconcile/i) }
+			]);
+			// the provider may have taken them: neither is rolled back here
+			expect((yield* http.rows()).map((row) => row.name).sort()).toEqual(['Http A', 'Http B']);
+		}))
 	);
 });

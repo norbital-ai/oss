@@ -349,8 +349,8 @@ type DefaultPorts =
 	| DeadlinePort
 	| Drivers
 	| Ai;
-/** Tests may also supply the optional file bundler. Only the default ports are always available. */
-type TestPorts = DefaultPorts | Bundler;
+/** Tests may also supply the optional file bundler, or a guest runner of their own. Only the default ports are always available. */
+type TestPorts = DefaultPorts | Bundler | GuestIsolates;
 /**
  * A resolved test workspace: the manifest and guest to run (the kit checks source or reads a release first), the database
  * it opens over the layered manifest, its guest runner and audit store, then seed data, time, host configuration and

@@ -396,7 +396,10 @@ export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = Def
 	report_observation?: boolean;
 	/** During initialization, seed only unmapped rows with 'unbound'. Live local edits still enqueue normally. Default 'all' also catches up mapped rows. */
 	initialize?: 'all' | 'unbound';
-	/** Outbound `write` batch size (`1..500`, default `100`). */
+	/**
+	 * Outbound `write` batch size (`1..500`, default `100`). Each batch runs under a 3 s CPU budget of its own; one that
+	 * overruns it before any request is sent again as two halves.
+	 */
 	batch?: number;
 	read?: (input: RemoteReadInput<D>, ctx: SyncReadCtx<D>) => BodyReturn<RemoteReadResult<M>>;
 	write?: (

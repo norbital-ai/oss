@@ -19,6 +19,7 @@ import { rollbackPlan } from '../approvals/rollback.ts';
 import { enqueue, enqueueDrain, next_due } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
 import { ClaimToken, claimSql, LEASE_MS, leaseExpiry, leaseInterval, leaseUntil, renewClaims, retryDelay } from '../queue.ts';
+import { RunUnits } from '../ports.ts';
 import { instancesOf, integrationBody, requestKind, retryAfterOf, type Instance } from '../integrations/instances.ts';
 import { syncActor, sync_fault, syncs_of, type SyncEngine } from './index.ts';
 import { deliverRun } from '../integrations/outbound.ts';
@@ -626,6 +627,8 @@ export function makeDeliver(e: SyncEngine) {
 						pending.set(r.id, { row: r, status: 'dead', i18n, message: error.message, refused: true });
 			}));
 		});
+		/** The groups still to send, in order. */
+		const waiting: (readonly Outbox[])[] = [];
 		const attemptBatch = Effect.fn('Syncs.writeBatch')(function* (group: readonly Outbox[]) {
 			const readyRows = yield* admitted(group);
 			const first = readyRows[0];
@@ -686,8 +689,10 @@ export function makeDeliver(e: SyncEngine) {
 				return;
 			}
 			const saved = first.requests ?? [];
-			let writes = 0, changed = false;
+			let writes = 0, changed = false, reached = false;
 			const receipts = lookup ? new Map<string, Set<string> | null>(changes.map(({ $key }) => [$key, null])) : undefined;
+			// Each send has a CPU budget of its own: a long queue must not fail the ones at its end.
+			yield* (yield* RunUnits).next();
 			const result = yield* integrationBody(e, {
 				id: `${first.id}:${first.attempts}:batch`,
 				kind: 'syncWrite',
@@ -698,6 +703,7 @@ export function makeDeliver(e: SyncEngine) {
 				configuration: inst.configuration,
 				...(receipts && { observe: (value: Json) => observeReceipts(value, receipts) }),
 				fence: (op) => Effect.gen(function* () {
+					if (op?.method !== 'GET') reached = true;
 					if (lookup && op?.method !== 'GET') changed = true;
 					const index = op !== undefined && op.method !== 'GET' ? writes++ : -1;
 					const request = canonical(op ?? null);
@@ -738,10 +744,17 @@ export function makeDeliver(e: SyncEngine) {
 				}
 				return;
 			}
+			const overran = result.failure._tag === 'FuselageError' && result.failure.code === 'cpu_budget';
+			// Too much work for one budget, and nothing left this host: send it again as two halves.
+			if (overran && !reached && first.batch === null && readyRows.length > 1) {
+				const half = Math.ceil(readyRows.length / 2);
+				waiting.unshift(readyRows.slice(0, half), readyRows.slice(half));
+				return;
+			}
 			// A refusal on a later call cannot prove that earlier writes did not land.
 			if (writes > 0 || first.batch !== null) {
 				const transient = is_transient(result.failure);
-				if (transient ? !repeatable && first.attempts >= ATTEMPTS : writes > 1 || first.batch !== null ||
+				if (transient ? !repeatable && first.attempts >= ATTEMPTS : writes > 1 || first.batch !== null || overran ||
 					(result.failure._tag === 'FuselageError' && result.failure.code === 'bad_answer')) return hold();
 			}
 			yield* failGroup(yield* admitted(readyRows, inst), inst, result.failure);
@@ -750,8 +763,9 @@ export function makeDeliver(e: SyncEngine) {
 			// Claim admission already selects a single head per replica. A retry keeps its original boundaries.
 			for (const [key, members] of Map.groupBy(rows, (r) => r.unverified ? r.id : r.batch ?? r.sync)) {
 				const size = syncs_of(m).get(key)?.batch ?? members.length;
-				for (let i = 0; i < members.length; i += size) yield* attemptBatch(members.slice(i, i + size));
+				for (let i = 0; i < members.length; i += size) waiting.push(members.slice(i, i + size));
 			}
+			for (let group = waiting.shift(); group !== undefined; group = waiting.shift()) yield* attemptBatch(group);
 		});
 		yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
 			yield* renew;
