@@ -695,7 +695,7 @@ export class FormState {
 	validate(): boolean {
 		this.submitted = true;
 		this.#refused = false;
-		this.errors = check(this.spec, this.values);
+		this.errors = check(this.spec, this.values, this.#text.t);
 		return this.errors.size === 0 && this.semantic_errors.length === 0;
 	}
 	prepare(): Effect.Effect<boolean> {

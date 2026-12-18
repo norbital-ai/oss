@@ -6,7 +6,7 @@ import { InstanceStatus, type LocalText } from '@norbital-ai/host-api';
 
 /** `x` in `locale`, English when it has none. */
 export const local_text = (x: LocalText, locale: string): string =>
-	typeof x === 'string' ? x : locale.startsWith('zh') ? (x.zh ?? x.en) : x.en;
+	typeof x === 'string' ? x : locale.toLowerCase().startsWith('zh') ? (x.zh ?? x.en) : x.en;
 
 const decode = Schema.decodeUnknownOption(InstanceStatus);
 /** Decodes a host's answer at the trust boundary. `null` for anything malformed: the host's bug, never a page's. */

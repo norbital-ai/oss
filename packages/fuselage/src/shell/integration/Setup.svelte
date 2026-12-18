@@ -125,7 +125,7 @@
 					aria-atomic={connecting ? 'true' : undefined}
 				>
 					{#if status !== null}<p class="text-sm font-medium">
-							{provider === undefined ? driverLabel(status.driver) : say(provider.label)}
+							{provider === undefined ? driverLabel(status.driver, t) : say(provider.label)}
 						</p>{/if}
 					<p
 						class="text-meta wrap-anywhere"
@@ -155,7 +155,7 @@
 						{statusLabel(status, t)}
 					</p>
 					<p class="text-meta">
-						{provider === undefined ? driverLabel(status.driver) : say(provider.name ?? provider.label)}
+						{provider === undefined ? driverLabel(status.driver, t) : say(provider.name ?? provider.label)}
 					</p>
 					{#if status.detail !== undefined && status.detail.trim() !== ''}
 						<p class="max-w-sm text-meta wrap-anywhere">{formatDetail(status.detail)}</p>
@@ -168,7 +168,7 @@
 				class="text-sm text-destructive"
 				data-connection-error
 			>
-				{error}
+				{t(error)}
 			</p>{/if}
 		{#if !connecting && status !== null && status.state !== 'error' && status.detail !== undefined && status.detail.trim() !== ''}<p
 				class="text-meta"
@@ -180,7 +180,7 @@
 				role="alert"
 				class="text-sm text-destructive"
 			>
-				{status.error}
+				{t(status.error)}
 			</p>{/if}
 		{#if connected && !again}
 			<Connected

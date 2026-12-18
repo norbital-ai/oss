@@ -363,7 +363,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 			).pipe(
 				Effect.tap((outcome) =>
 					Effect.sync(() => {
-						if (outcome.kind === 'committed') toast.success('Reverted pin location');
+						if (outcome.kind === 'committed') toast.success(msg(fuselage, 'map.revertedPin'));
 						else notify(fuselage, outcome);
 					})
 				)
@@ -386,10 +386,10 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 							const nextRev =
 								outcome.records.find((r) => r.id === source.id)?.revision ??
 								(typeof rev === 'number' ? rev + 1 : undefined);
-							toast.success('Updated pin location', {
+							toast.success(msg(fuselage, 'map.updatedPin'), {
 								duration: 5000,
 								action: {
-									label: 'Undo',
+									label: t('undo'),
 									on_click: () => revertPinMove(source.id, nextRev, prevPoint)
 								}
 							});
@@ -450,10 +450,10 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		});
 	}
 
-	register_shortcut_scope('map', 'Map', () => [
-		...(interactive ? [{ keys: 'shift+drag', label: 'Lasso select markers' }] : []),
+	register_shortcut_scope('map', () => msg(fuselage, 'map.shortcuts'), () => [
+		...(interactive ? [{ keys: 'shift+drag', label: msg(fuselage, 'map.keyLasso') }] : []),
 		...(picked.size > 0 || selected !== null || lassoMode
-			? [{ keys: 'Escape', label: 'Clear selection' }]
+			? [{ keys: 'Escape', label: msg(fuselage, 'table.clearSelection') }]
 			: [])
 	]);
 
@@ -711,7 +711,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 								aria-pressed={lassoMode}
 								data-map-lasso-toggle
 							>
-								<Icon icon="lucide:box-select" class="size-4" />Select
+								<Icon icon="lucide:box-select" class="size-4" />{msg(fuselage, 'map.select')}
 							</Button>
 						{/if}
 						<Button

@@ -47,7 +47,7 @@ public class MainActivity extends BridgeActivity {
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             webView.stopLoading();
-            webView.loadData("Update Android System WebView to use this app securely.", "text/plain", "UTF-8");
+            webView.loadDataWithBaseURL(null, getString(R.string.webview_update_required), "text/plain", "UTF-8", null);
             return;
         }
         List<String> rules = origins.originRules();

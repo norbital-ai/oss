@@ -91,7 +91,7 @@
 											{:else if structured(cell)}
 												<details class="min-w-0">
 													<summary class="cursor-pointer select-none text-muted-foreground hover:text-foreground"
-														>{Array.isArray(cell) ? `${cell.length} items` : 'Open'}</summary
+														>{Array.isArray(cell) ? t('{count} items').replace('{count}', String(cell.length)) : t('Open')}</summary
 													>
 													<div class="mt-1.5 max-h-40 min-w-0 overflow-auto">
 														<StructuredData {ctx}

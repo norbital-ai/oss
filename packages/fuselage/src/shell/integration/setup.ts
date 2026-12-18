@@ -157,16 +157,17 @@ const DRIVER_ICONS: { readonly [driver: string]: string } = {
 	http: 'lucide:globe',
 	sqlserver: 'lucide:database'
 };
-/** A driver as its brand's name (`whatsapp` → `WhatsApp`). */
-export const driverLabel = (driver: string): string =>
-	BRANDS[driver] ?? driver.replace(/^\w/, (x) => x.toUpperCase());
+/** A driver as its brand's name (`whatsapp` → `WhatsApp`), localized when `t` is given. */
+export const driverLabel = (driver: string, t: (key: string) => string = (key) => key): string =>
+	t(BRANDS[driver] ?? driver.replace(/^\w/, (x) => x.toUpperCase()));
 /** Show an account's service name even when several services share a transport. */
 export const connectionLabel = (
 	name: string,
-	offer?: { readonly driver: string; readonly custom?: boolean; readonly scope?: 'personal' | 'workspace' }
+	offer?: { readonly driver: string; readonly custom?: boolean; readonly scope?: 'personal' | 'workspace' },
+	t: (key: string) => string = (key) => key
 ) => {
-	if (offer === undefined || offer.custom) return humanise_word(name);
-	return offer.scope === 'personal' ? driverLabel(offer.driver) : BRANDS[name] ?? humanise_word(name);
+	if (offer === undefined || offer.custom) return t(humanise_word(name));
+	return offer.scope === 'personal' ? driverLabel(offer.driver, t) : t(BRANDS[name] ?? humanise_word(name));
 };
 /** A sensible default Iconify mark for a driver when no provider icon is supplied. */
 export const driverIcon = (driver: string): string => DRIVER_ICONS[driver] ?? 'lucide:plug';

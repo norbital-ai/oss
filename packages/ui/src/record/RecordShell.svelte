@@ -889,7 +889,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					pending_approval: formText('pending_approval'),
 					conflict: formText('conflict'),
 					unknown: formText('unknown'),
-					running: formText('running')
+					running: formText('running'),
+					t: formText
 				},
 				(field) => locked(exposure?.fields ?? {}, live, exposure?.locks)(field),
 				undefined,
@@ -1278,7 +1279,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				}
 			}
 		]);
-		register_shortcut_scope('record', 'Record', () => [
+		register_shortcut_scope('record', () => msg(fuselage, 'record.tab.record'), () => [
 			...(creates !== false && controller !== null && !controller.spec.readonly
 				? [{ keys: 'mod+s', label: msg(fuselage, 'record.save') }]
 				: []),
@@ -1818,7 +1819,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				>
 					<div class="flex flex-wrap items-center gap-2">
 						<span class="text-label">
-							{snapshot.fields[field]?.label ?? humanize(field)}
+							{label(fuselage, of, field, snapshot.fields[field]?.label)}
 						</span>
 						{#if snapshot.incompatible.includes(field)}<Badge
 								variant="warning"
@@ -1993,7 +1994,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{/each}
 		{:catch e}{@render failure(
 				msg(fuselage, 'record.viewFailed', {
-					model: of,
+					model: label(fuselage, of),
 					cause: e instanceof Error ? e.message : String(e)
 				})
 			)}{/await}

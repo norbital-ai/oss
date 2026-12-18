@@ -6,5 +6,11 @@
 	</head>
 	<body>
 		Connecting to {{APP_NAME}}…
+		<script>
+			if (/^zh\b/i.test(navigator.language)) {
+				document.documentElement.lang = 'zh';
+				document.body.textContent = '正在连接 ' + document.title + '…';
+			}
+		</script>
 	</body>
 </html>

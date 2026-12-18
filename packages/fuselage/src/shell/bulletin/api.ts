@@ -245,15 +245,19 @@ export type ThreadSheetState =
 	| { readonly status: 'error'; readonly id: string; readonly message: string };
 
 /** An age as a short phrase (`just now`, `5m`, `3h`, `2d`); an unreadable instant answers `''`. */
-export function ageText(since: string | null, now: number): string {
+export function ageText(
+	since: string | null,
+	now: number,
+	t: (key: string) => string = (key) => key
+): string {
 	const at = since === null ? NaN : Date.parse(since);
 	if (!Number.isFinite(at)) return '';
 	const minutes = Math.floor(Math.max(0, now - at) / 60_000);
 	return minutes < 1
-		? 'just now'
+		? t('just now')
 		: minutes < 60
-			? `${minutes}m`
+			? t('{n}m').replace('{n}', String(minutes))
 			: minutes < 1440
-				? `${Math.floor(minutes / 60)}h`
-				: `${Math.floor(minutes / 1440)}d`;
+				? t('{n}h').replace('{n}', String(Math.floor(minutes / 60)))
+				: t('{n}d').replace('{n}', String(Math.floor(minutes / 1440)));
 }

@@ -134,7 +134,7 @@ it.live('DateMatrix speaks the viewer’s language: edits, locks, toasts and sho
 		yield* paste(cell, '250\tx');
 		expect(target.textContent).toContain('1 项未保存');
 		expect(target.textContent).toContain('1 个无效');
-		expect(cellAt(target, 0, 2).title).toBe('无效的值: 请输入数字');
+		expect(cellAt(target, 0, 2).title).toBe('无效值: 请输入数字');
 		expect(english(target)).toEqual([]);
 
 		yield* paste(cell, '250');

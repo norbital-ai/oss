@@ -104,7 +104,8 @@ export type WorkspaceChange = Readonly<{
 	preview: WorkspaceChangePreview | null;
 }>;
 type BuildLine = Readonly<{ at: string; level: 'info' | 'warn' | 'error'; message: string }>;
-export type WorkspaceChart = Omit<UsageChartProps, 'ctx'> & Readonly<{ group?: string }>;
+export type WorkspaceChart = Omit<UsageChartProps, 'ctx'> &
+	Readonly<{ id?: string; group?: string }>;
 /** Plain operational data rendered identically in Foundry and a host's operator console. Host boundaries decode its native schema. */
 export type WorkspaceOperationsData = Readonly<{
 	can_inspect: boolean;

@@ -71,7 +71,7 @@ public class NoticesService extends Service {
         Notification ongoing = new NotificationCompat.Builder(this, SERVICE_CHANNEL)
             .setSmallIcon(getApplicationInfo().icon)
             .setContentTitle(getApplicationInfo().loadLabel(getPackageManager()))
-            .setContentText("Receiving notices")
+            .setContentText(getString(R.string.notices_receiving))
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(opening(null, SERVICE_NOTIFICATION))
@@ -103,8 +103,8 @@ public class NoticesService extends Service {
     private void channels() {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(SERVICE_CHANNEL, "Notice connection", NotificationManager.IMPORTANCE_MIN));
-        manager.createNotificationChannel(new NotificationChannel(NOTICE_CHANNEL, "Notices", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(SERVICE_CHANNEL, getString(R.string.notices_channel_connection), NotificationManager.IMPORTANCE_MIN));
+        manager.createNotificationChannel(new NotificationChannel(NOTICE_CHANNEL, getString(R.string.notices_channel_name), NotificationManager.IMPORTANCE_DEFAULT));
     }
 
     private PendingIntent opening(String path, int request) {

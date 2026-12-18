@@ -30,12 +30,13 @@ export function impact_text(
 		dot = object.indexOf('.'),
 		table = dot < 0 ? object : object.slice(0, dot),
 		name = dot < 0 ? object : object.slice(dot + 1),
+		rowUnit = t(step.rows === 1 ? 'row' : 'rows'),
 		values = {
 			object,
 			table,
 			name,
 			n: step.rows,
-			rows: step.rows === 1 ? '1 row' : `${step.rows} rows`,
+			rows: `${step.rows} ${rowUnit}`,
 			id: step.id
 		};
 	switch (step.hazard) {

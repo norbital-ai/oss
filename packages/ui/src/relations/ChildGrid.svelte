@@ -52,6 +52,7 @@ A related-record grid with explicit child operations, original revisions and par
 	import type { ChildOperation } from '../form/child-operations.js';
 	import { Button } from '../primitives/button/index.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
+	import { ui_text } from '../primitives/utils.js';
 	import Picker from '../kinds/picker.svelte';
 	import { fuselage_of } from '../client/context.js';
 	import { type Outcome } from '../client/contract.js';
@@ -196,11 +197,13 @@ A related-record grid with explicit child operations, original revisions and par
 	const linkedLabels = new SvelteMap<string, string>();
 	let linkBusy = $state(false);
 	let active = true;
+	const uiText = ui_text();
 	const text = $derived({
 		pending_approval: msg(fuselage, 'form.pending_approval'),
 		conflict: msg(fuselage, 'form.conflict'),
 		unknown: msg(fuselage, 'form.unknown'),
-		running: msg(fuselage, 'form.running')
+		running: msg(fuselage, 'form.running'),
+		t: uiText
 	});
 	onDestroy(() => {
 		active = false;
@@ -533,8 +536,10 @@ A related-record grid with explicit child operations, original revisions and par
 			}
 			case 'bool': {
 				const lo = trimmed.toLowerCase();
-				if (lo === 'true' || lo === 'yes' || lo === '1') return { ok: true, value: true };
-				if (lo === 'false' || lo === 'no' || lo === '0') return { ok: true, value: false };
+				if (lo === 'true' || lo === 'yes' || lo === '1' || lo === '是')
+					return { ok: true, value: true };
+				if (lo === 'false' || lo === 'no' || lo === '0' || lo === '否')
+					return { ok: true, value: false };
 				return { ok: false };
 			}
 			case 'enum': {
@@ -598,8 +603,17 @@ A related-record grid with explicit child operations, original revisions and par
 			}
 		}
 		if (applied > 0) {
-			const extra = appended > 0 ? ` (+${appended} new row${appended === 1 ? '' : 's'})` : '';
-			toast.success(`Pasted ${applied} cell${applied === 1 ? '' : 's'}${extra}`);
+			const extra =
+				appended > 0
+					? appended === 1
+						? msg(fuselage, 'child.pastedNewRowOne')
+						: msg(fuselage, 'child.pastedNewRows', { n: appended })
+					: '';
+			toast.success(
+				applied === 1
+					? msg(fuselage, 'child.pastedOne', { extra })
+					: msg(fuselage, 'child.pasted', { n: applied, extra })
+			);
 		}
 	}
 	function remove(key: string, action: 'delete' | 'unlink') {

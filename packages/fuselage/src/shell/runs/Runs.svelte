@@ -128,6 +128,23 @@
 			);
 	});
 
+	const RUN_CAUSE_LABELS: Readonly<Record<string, string>> = {
+		cron: 'Cron',
+		effect: 'Effect trigger',
+		write: 'Write trigger',
+		time: 'Time',
+		schedule: 'Schedule',
+		start: 'Start',
+		retry: 'Retry',
+		handoff: 'Handoff',
+		continue: 'Continue run',
+		provider: 'Provider',
+		platform: 'Platform',
+		manual: 'Manual',
+		direct: 'Direct'
+	};
+	/** A run cause in words through the shell's copy, disambiguating `continue` and `effect`/`write`. */
+	const causeWord = (cause: string) => t(RUN_CAUSE_LABELS[cause] ?? humanise_word(cause));
 	/** A state, cause or namespace handle in words through the shell's copy: `succeeded` → Succeeded, `cron` → Cron. */
 	const words = (handle: string) => t(humanise_word(handle));
 	/** An automation's catalog label, else its handle in words (`source_health` → Source health). */
@@ -183,7 +200,7 @@
 		subagent: 'Subagent',
 		infer: 'Infer',
 		automation: 'Automation',
-		effect: 'Effect',
+		effect: 'Effect trigger',
 		sync: 'Sync',
 		agent: 'Agent',
 		fuselage: 'Fuselage',
@@ -220,7 +237,7 @@
 
 	const causeOf = (node: QueueNode): string =>
 		node.kind === 'run'
-			? words(node.run.cause)
+			? causeWord(node.run.cause)
 			: node.category === 'norbius'
 				? t('Web')
 				: t(CATEGORY_LABELS[node.category]);
@@ -599,7 +616,7 @@
 								onclick={(event) => event.stopPropagation()}
 							>
 								{#if node.kind === 'run'}
-									<Acts acts={acts(node.run)} />
+									<Acts acts={acts(node.run)} more={t('More actions')} />
 								{:else if on_conversation !== null}
 									<Button
 										variant="ghost"
@@ -635,7 +652,7 @@
 		on_close={() => on_run(null)}
 		fields={[
 			{ label: t('Triggered by'), value: triggerOf(one.trigger) },
-			{ label: t('Cause'), value: words(one.cause) },
+			{ label: t('Cause'), value: causeWord(one.cause) },
 			{ label: t('Status'), value: words(one.status) },
 			{ label: t('Due'), value: when(one.due_at) },
 			{ label: t('Last seen running'), value: one.alive_at === null ? undefined : when(one.alive_at) },

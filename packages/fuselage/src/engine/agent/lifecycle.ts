@@ -3,6 +3,7 @@ import { Port, type TaskEnd } from '@norbital-ai/host-api';
 import { Effect, FiberSet, PubSub, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
+import type { LocalizedMessagePayload, NoticeI18n } from '../../protocol/schema.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
@@ -211,37 +212,75 @@ ORDER BY seq DESC LIMIT 1`,
 						)
 					)
 		]);
-		const titleSuffix = consumed[0]?.title ? ` · ${consumed[0].title}` : '';
+		const convTitle = consumed[0]?.title || null;
+		const titleSuffix = convTitle ? ` · ${convTitle}` : '';
 		const hasApprovalReceipt =
 			latest?.meta?.tag === 'reply' &&
 			(latest.meta.receipts ?? []).some((receipt) => receipt.outcome === 'pending_approval');
 		const asked = latest?.meta?.tag === 'reply' && latest.meta.asked === true;
 		const failed = latest === null || latest.meta?.tag === 'failed';
+		const titlePayload = (base: string): LocalizedMessagePayload =>
+			convTitle === null
+				? { key: base }
+				: { key: `${base} · {title}`, values: { title: convTitle } };
 		let title: string;
 		let body: string;
+		let titleI18n: LocalizedMessagePayload;
+		let bodyI18n: LocalizedMessagePayload | undefined;
 		if (pendingConfirm.length > 0) {
 			title = `Norbius needs your confirmation${titleSuffix}`;
 			body = 'Norbius paused and is waiting for your confirmation to continue.';
+			titleI18n = titlePayload('Norbius needs your confirmation');
+			bodyI18n = { key: body };
 		} else if (hasApprovalReceipt) {
 			title = `Norbius needs approval${titleSuffix}`;
-			body = summarizeText(latest?.text) || 'A change proposed by Norbius is awaiting approval.';
+			titleI18n = titlePayload('Norbius needs approval');
+			const summarized = summarizeText(latest?.text);
+			if (summarized) body = summarized;
+			else {
+				body = 'A change proposed by Norbius is awaiting approval.';
+				bodyI18n = { key: body };
+			}
 		} else if (asked) {
 			title = `Norbius has a question${titleSuffix}`;
+			titleI18n = titlePayload('Norbius has a question');
 			const q =
 				latest.meta?.tag === 'reply' && latest.meta.question !== undefined
 					? latest.meta.question.question
 					: latest.text;
-			body = summarizeText(q) || 'Norbius is waiting for your reply.';
+			const summarized = summarizeText(q);
+			if (summarized) body = summarized;
+			else {
+				body = 'Norbius is waiting for your reply.';
+				bodyI18n = { key: body };
+			}
 		} else if (failed) {
 			title = `Norbius ran into a problem${titleSuffix}`;
-			body = summarizeText(latest?.text) || 'The run could not be completed.';
+			titleI18n = titlePayload('Norbius ran into a problem');
+			const summarized = summarizeText(latest?.text);
+			if (summarized) body = summarized;
+			else {
+				body = 'The run could not be completed.';
+				bodyI18n = { key: body };
+			}
 		} else {
 			title = `Norbius finished${titleSuffix}`;
-			body = summarizeText(latest.text) || 'Your request is complete.';
+			titleI18n = titlePayload('Norbius finished');
+			const summarized = summarizeText(latest.text);
+			if (summarized) body = summarized;
+			else {
+				body = 'Your request is complete.';
+				bodyI18n = { key: body };
+			}
 		}
 		const now = (yield* config.bindings).now;
 		const suffix = latest?.id ?? now;
 		const link = { path: `/?agent=${encodeURIComponent(conversationId)}`, label: 'Open conversation' };
+		const i18n: NoticeI18n = {
+			title: titleI18n,
+			...(bodyI18n === undefined ? {} : { body: bodyI18n }),
+			label: { key: 'Open conversation' }
+		};
 		const chain = new Chain();
 		const rows = consumed.map(({ member, channel }) => ({
 			id: `agent-done:${conversationId}:${suffix}:${member}`,
@@ -255,7 +294,7 @@ ORDER BY seq DESC LIMIT 1`,
 			`INSERT INTO sys_notification (id, recipient, member, title, body, link, once, attachments, at)
 SELECT r.id,
 	jsonb_build_object('channel', 'inbox', 'recipients', jsonb_build_array(jsonb_build_object('user', r.member)),
-		'email', r.channel = 'email', 'sms', r.channel = 'sms'),
+		'email', r.channel = 'email', 'sms', r.channel = 'sms', 'i18n', ${chain.p(i18n)}::jsonb),
 	r.member, ${chain.p(title)}, ${chain.p(body)}, ${chain.p(link)}::jsonb, r.once, '[]'::jsonb, ${chain.p(now)}::timestamptz
 FROM jsonb_to_recordset(${chain.p(rows)}::jsonb) AS r(id text, member text, channel text, once text)
 ON CONFLICT (once) DO NOTHING`

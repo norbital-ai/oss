@@ -139,7 +139,7 @@
 				const peers = peerNamesOn(instance.id);
 				const parts = [
 					peers.length > 0 ? t('Share channel') : t('Existing workspace connection'),
-					driverLabel(driver),
+					driverLabel(driver, t),
 					...(account !== null ? [account] : []),
 					...(peers.length > 0
 						? [t('Used by {names}').replace('{names}', peers.join(', '))]
@@ -161,7 +161,7 @@
 			kind: 'new',
 			integration: offer.integration,
 			driver: offer.driver,
-			label: driverLabel(offer.driver),
+			label: driverLabel(offer.driver, t),
 			icon: offer.providers[0]?.icon ?? driverIcon(offer.driver),
 			description: offer.description ? t(offer.description) : '',
 			shared: false
@@ -526,7 +526,7 @@
 	</div>
 
 	{#if offers.error !== undefined}
-		<p class="text-sm text-destructive" role="alert">{offers.error.message}</p>
+		<p class="text-sm text-destructive" role="alert">{t(offers.error.message)}</p>
 	{/if}
 
 	{#if !settings.policies.length}
@@ -552,7 +552,7 @@
 				{@const scopeParts =
 					primaryBinding === undefined
 						? []
-						: scopeSummaryParts(listeningScopeOf(primaryBinding.scope), channelDriver === 'email')}
+						: scopeSummaryParts(listeningScopeOf(primaryBinding.scope), channelDriver === 'email', t)}
 				<div class="min-w-0" data-envoy-channel={envoy.id}>
 					<IntegrationCard
 						driver={channelDriver}
@@ -607,14 +607,14 @@
 								</Badge>
 								{#if channel !== undefined}
 									<Badge variant="outline">
-										{driverLabel(channelDriver)}{shared ? ` · ${t('Shared')}` : ''}
+										{driverLabel(channelDriver, t)}{shared ? ` · ${t('Shared')}` : ''}
 									</Badge>
 								{/if}
 								{#if bindings.length > 1}
 									<Badge variant="outline">+{bindings.length - 1} {t('channels')}</Badge>
 								{/if}
 								{#each scopeParts as part (part)}
-									<Badge variant="outline">{t(part)}</Badge>
+									<Badge variant="outline">{part}</Badge>
 								{/each}
 								{#each envoy.policies.slice(0, 2) as policyName (policyName)}
 									<Badge variant="outline">{policyName}</Badge>
@@ -903,7 +903,7 @@
 												<p class="truncate text-sm font-medium text-foreground">
 													{channel?.name ?? binding.integration}
 												</p>
-												<Badge variant="outline">{driverLabel(driver)}</Badge>
+												<Badge variant="outline">{driverLabel(driver, t)}</Badge>
 												<Badge variant="outline">
 													{connected ? t('Connected') : t('Not connected')}
 												</Badge>

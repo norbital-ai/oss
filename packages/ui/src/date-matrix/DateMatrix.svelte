@@ -487,9 +487,9 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		const custom = validate?.(rowId, colId, raw) ?? null;
 		if (custom !== null) return custom;
 		if (modelProps !== null && valueKind !== undefined && raw !== '') {
-			const parsed = parse(valueKind, raw);
+			const parsed = parse(valueKind, raw, t);
 			if ('error' in parsed) return parsed.error;
-			return problem(valueKind, parsed.value);
+			return problem(valueKind, parsed.value, t);
 		}
 		return null;
 	}
@@ -520,7 +520,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		}
 	});
 
-	register_shortcut_scope('date-matrix', t('matrixShortcuts'), () => [
+	register_shortcut_scope('date-matrix', () => t('matrixShortcuts'), () => [
 		{ keys: 'ArrowUp', label: t('matrixKeyMove') },
 		{ keys: 'mod+c', label: t('matrixKeyCopy') },
 		...(canWrite

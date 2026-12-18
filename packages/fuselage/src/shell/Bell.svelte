@@ -367,7 +367,7 @@
 								>{group.source === 'workspace' ? t('System') : t('Business')}</Badge
 							>
 							<time class="shrink-0 text-tiny text-muted-foreground tabular-nums" datetime={newest.at}
-								>{noticeAge(newest.at, now)}</time
+								>{noticeAge(newest.at, now, t)}</time
 							>
 						</Inline>
 						{#if !isExpanded && detail !== ''}<span
@@ -390,7 +390,7 @@
 											<div class="flex items-baseline justify-between gap-2">
 												<span class="font-medium text-foreground/80 break-words">{older.title}</span>
 												<time class="shrink-0 tabular-nums" datetime={older.at}
-													>{noticeAge(older.at, now)}</time
+													>{noticeAge(older.at, now, t)}</time
 												>
 											</div>
 											{#if older.body}

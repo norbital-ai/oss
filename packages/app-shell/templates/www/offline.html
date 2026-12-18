@@ -10,9 +10,18 @@
 		</style>
 	</head>
 	<body>
-		<main>
+		<main data-app="{{APP_NAME}}">
 			<h1>Cannot reach {{APP_NAME}}</h1>
 			<p>Check your connection, then close and reopen the app.</p>
 		</main>
+		<script>
+			if (/^zh\b/i.test(navigator.language)) {
+				const name = document.querySelector('main').dataset.app;
+				document.documentElement.lang = 'zh';
+				document.title = name + ' 暂时不可用';
+				document.querySelector('h1').textContent = '无法连接到 ' + name;
+				document.querySelector('p').textContent = '请检查网络连接，然后关闭并重新打开应用。';
+			}
+		</script>
 	</body>
 </html>

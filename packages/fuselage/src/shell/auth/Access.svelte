@@ -42,7 +42,7 @@
 </script>
 
 <AccessFrame
-	{environment}
+	environment={environment === undefined ? undefined : t(environment)}
 	languages={languageOptions}
 	{locale}
 	{on_locale}

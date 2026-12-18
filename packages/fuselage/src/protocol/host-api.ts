@@ -345,6 +345,7 @@ const identityLayer = (
 				windows: new RateWindows(),
 				keys: lazyKeys(db),
 				public_url,
+				locale: manifest.workspace.locale,
 				writes: triggers_of(manifest).writes,
 				...(signup_of(manifest) === undefined ? {} : { signup: signup_of(manifest) })
 			});

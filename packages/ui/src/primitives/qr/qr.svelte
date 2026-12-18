@@ -6,10 +6,12 @@ low-contrast code in dark mode is one that simply does not scan.
 -->
 <script lang="ts">
 
+	import { ui_text } from '../utils.js';
+
 	let {
 		value,
 		size = 240,
-		alt = 'Scannable code',
+		alt,
 		class: className
 	}: {
 		/** The payload to encode; `''` draws nothing. */
@@ -21,6 +23,7 @@ low-contrast code in dark mode is one that simply does not scan.
 		/** Classes on the image. */
 		class?: string;
 	} = $props();
+	const t = ui_text();
 
 	// a rotated code is a new promise, so the previous one never paints over the current payload
 	// ponytail: `toDataURL` returns a promise but works synchronously; a synchronous encoder when one is worth it
@@ -38,14 +41,14 @@ low-contrast code in dark mode is one that simply does not scan.
 	{#await src}
 		<span class="inline-block animate-pulse bg-muted" style="width:{size}px;height:{size}px"></span>
 	{:then url}
-		<img src={url} {alt} width={size} height={size} class={className} />
+		<img src={url} alt={alt ?? t('scannableCode')} width={size} height={size} class={className} />
 	{:catch error}
 		<div
 			role="alert"
 			class="inline-flex items-center justify-center rounded-md border border-destructive/40 bg-destructive/5 px-3 text-center text-xs text-destructive"
 			style="width:{size}px;height:{size}px"
 		>
-			{error instanceof Error && error.message !== '' ? error.message : 'Could not render QR code.'}
+			{error instanceof Error && error.message !== '' ? error.message : t('qrRenderError')}
 		</div>
 	{/await}
 {/if}

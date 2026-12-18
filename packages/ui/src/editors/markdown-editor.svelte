@@ -56,10 +56,10 @@ Markdown as plain text with the `/` block menu and `@` mentions, and an optional
 	import { Effect } from 'effect';
 	import Textarea from '../primitives/textarea/textarea.svelte';
 	import TabStrip from '../primitives/tabs/tab-strip.svelte';
-	import { cn } from '../primitives/utils.js';
+	import { cn, ui_text } from '../primitives/utils.js';
 	import CommandMenu from './command-menu.svelte';
 	import { filterItems, type CommandTrigger } from './command-menu.js';
-	import { BLOCKS } from './markdown.js';
+	import { markdownBlocks } from './markdown.js';
 	import ReadonlyMarkdown from './readonly-markdown.svelte';
 
 	let {
@@ -67,7 +67,7 @@ Markdown as plain text with the `/` block menu and `@` mentions, and an optional
 		on_change,
 		readonly = false,
 		preview = false,
-		commands = BLOCKS,
+		commands,
 		command_start = 'line',
 		mentions,
 		placeholder,
@@ -81,17 +81,21 @@ Markdown as plain text with the `/` block menu and `@` mentions, and an optional
 		onpaste,
 		textarea: ta = $bindable(null)
 	}: MarkdownEditorProps = $props();
+	const t = ui_text();
 	let tab = $state<'write' | 'preview'>('write');
+	const resolvedCommands = $derived(commands ?? markdownBlocks(t));
 	const commandItems = (query: string) =>
-		typeof commands === 'function' ? commands(query) : Effect.succeed(filterItems(commands, query));
+		typeof resolvedCommands === 'function'
+			? resolvedCommands(query)
+			: Effect.succeed(filterItems(resolvedCommands, query));
 	const triggers = $derived<CommandTrigger[]>([
-		...(typeof commands !== 'function' && commands.length === 0
+		...(typeof resolvedCommands !== 'function' && resolvedCommands.length === 0
 			? []
 			: [
 					{
 						char: '/',
 						start: command_start,
-						spaces: typeof commands === 'function',
+						spaces: typeof resolvedCommands === 'function',
 						items: commandItems
 					}
 				]),
@@ -110,8 +114,8 @@ Markdown as plain text with the `/` block menu and `@` mentions, and an optional
 				label="Markdown"
 				value={tab}
 				items={[
-					{ name: 'write', title: 'Write' },
-					{ name: 'preview', title: 'Preview' }
+					{ name: 'write', title: t('markdownWrite') },
+					{ name: 'preview', title: t('preview') }
 				]}
 				on_value_change={(next) => (tab = next === 'preview' ? 'preview' : 'write')}
 			/>

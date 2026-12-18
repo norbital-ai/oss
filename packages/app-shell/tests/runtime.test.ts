@@ -6,6 +6,7 @@ import type {
 	Location
 } from '@capacitor-community/background-geolocation';
 import { installLocation, LocationDriver } from '../runtime/location.ts';
+import { isChinese, native } from '../runtime/native.ts';
 import { notifications, NotificationDriver } from '../runtime/notifications.ts';
 
 const a = 'https://first.example.test';
@@ -153,4 +154,173 @@ it.effect('a refused background permission never starts a watcher', () =>
 		expect(yield* Deferred.await(denied)).toBe(1);
 		expect(starts).toBe(0);
 	})
+);
+
+const withGlobals = (overrides: Readonly<Record<string, PropertyDescriptor | undefined>>) =>
+	Effect.acquireRelease(
+		Effect.sync(() => {
+			const previous = new Map<string, PropertyDescriptor | undefined>();
+			for (const [key, descriptor] of Object.entries(overrides)) {
+				previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+				if (descriptor === undefined) Reflect.deleteProperty(globalThis, key);
+				else Object.defineProperty(globalThis, key, descriptor);
+			}
+			return previous;
+		}),
+		(previous) =>
+			Effect.sync(() => {
+				for (const [key, descriptor] of previous) {
+					if (descriptor === undefined) Reflect.deleteProperty(globalThis, key);
+					else Object.defineProperty(globalThis, key, descriptor);
+				}
+			})
+	);
+
+const valueProp = (value: unknown): PropertyDescriptor => ({
+	value,
+	configurable: true,
+	writable: true
+});
+
+it.effect('detects Chinese locale with storage > document > navigator precedence', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			let stored: string | null = null;
+			let throwStorage = false;
+			const storage = {
+				getItem: () => {
+					if (throwStorage) throw new Error('SecurityError');
+					return stored;
+				}
+			};
+			const doc = { documentElement: { lang: '' } };
+			const nav = { language: 'en-US' };
+			yield* withGlobals({
+				localStorage: valueProp(storage),
+				document: valueProp(doc),
+				navigator: valueProp(nav)
+			});
+
+			expect(isChinese()).toBe(false);
+			const enFailure = yield* Effect.flip(native(() => Promise.reject({})));
+			expect(enFailure.message).toBe('The native app could not complete this operation.');
+
+			nav.language = 'zh-CN';
+			expect(isChinese()).toBe(true);
+			const zhFailure = yield* Effect.flip(native(() => Promise.reject({})));
+			expect(zhFailure.message).toBe('原生应用无法完成此操作。');
+
+			doc.documentElement.lang = 'en';
+			expect(isChinese()).toBe(false);
+
+			stored = 'zh-Hans';
+			expect(isChinese()).toBe(true);
+
+			stored = 'en';
+			doc.documentElement.lang = 'zh';
+			expect(isChinese()).toBe(false);
+
+			throwStorage = true;
+			expect(isChinese()).toBe(true);
+		})
+	)
+);
+
+it.effect('localizes location prompts and failure messages for Chinese and English', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			let locale = 'zh';
+			yield* withGlobals({
+				localStorage: valueProp({ getItem: () => locale }),
+				document: undefined,
+				navigator: valueProp({ language: 'en-US' })
+			});
+
+			const runCase = (expected: {
+				readonly title: string;
+				readonly message: string;
+				readonly notifications: string;
+				readonly refused: string;
+				readonly timedOut: string;
+			}) =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						const navigator: Partial<Pick<Navigator, 'geolocation'>> = {};
+						const observedOptions = yield* Deferred.make<{
+							readonly backgroundTitle?: string;
+							readonly backgroundMessage?: string;
+						}>();
+						let allowNotifications = true;
+						let failAddWatcher = false;
+						yield* installLocation(true).pipe(
+							Effect.provideService(LocationDriver, {
+								navigator,
+								events: new EventTarget(),
+								android: true,
+								permission: async () => ({ display: allowNotifications ? 'granted' : 'denied' }),
+								tracker: {
+									addWatcher: async (options) => {
+										if (failAddWatcher) throw { code: 'NOT_AUTHORIZED' };
+										if (options.backgroundTitle !== undefined)
+											Deferred.doneUnsafe(observedOptions, Effect.succeed(options));
+										return 'watch-1';
+									},
+									removeWatcher: async () => {}
+								}
+							})
+						);
+
+						navigator.geolocation?.watchPosition(() => {});
+						const options = yield* Deferred.await(observedOptions);
+						expect(options.backgroundTitle).toBe(expected.title);
+						expect(options.backgroundMessage).toBe(expected.message);
+
+						allowNotifications = false;
+						const notifDenied = yield* Deferred.make<GeolocationPositionError>();
+						navigator.geolocation?.watchPosition(
+							() => {},
+							(problem) => Deferred.doneUnsafe(notifDenied, Effect.succeed(problem))
+						);
+						expect((yield* Deferred.await(notifDenied)).message).toBe(expected.notifications);
+
+						allowNotifications = true;
+						failAddWatcher = true;
+						const refused = yield* Deferred.make<GeolocationPositionError>();
+						navigator.geolocation?.watchPosition(
+							() => {},
+							(problem) => Deferred.doneUnsafe(refused, Effect.succeed(problem))
+						);
+						expect((yield* Deferred.await(refused)).message).toBe(expected.refused);
+
+						failAddWatcher = false;
+						const timedOut = yield* Deferred.make<GeolocationPositionError>();
+						const timedOptions: PositionOptions = { ['timeout']: 100 };
+						navigator.geolocation?.getCurrentPosition(
+							() => {},
+							(problem) => Deferred.doneUnsafe(timedOut, Effect.succeed(problem)),
+							timedOptions
+						);
+						yield* TestClock.adjust(100);
+						expect((yield* Deferred.await(timedOut)).message).toBe(expected.timedOut);
+					})
+				);
+
+			yield* runCase({
+				title: '正在共享位置',
+				message: '登录期间，工作区正在接收您的位置。',
+				notifications: '请允许通知权限以开启后台位置共享。',
+				refused: '位置权限已被拒绝。',
+				timedOut: '获取位置超时。'
+			});
+
+			locale = 'en';
+			yield* runCase({
+				title: 'Location sharing',
+				message: 'Your workspace is receiving your location while you are signed in.',
+				notifications: 'Allow notifications to enable background location sharing.',
+				refused: 'Location permission was refused.',
+				timedOut: 'Location request timed out.'
+			});
+		})
+	)
 );

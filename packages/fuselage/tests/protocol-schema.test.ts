@@ -386,9 +386,11 @@ describe('norbital.template.json', () => {
 		const withCapabilities = {
 			...manifest,
 			capabilities: ['data_modeling', 'complex_files', 'ai_classification'] as const,
+			industry_zh: '建筑工程',
 			tags_zh: ['施工']
 		};
 		expect(trip(TemplateManifest, withCapabilities)).toEqual(withCapabilities);
+		refuses(TemplateManifest, { ...manifest, industry_zh: '' });
 		refuses(TemplateManifest, { ...manifest, capabilities: ['made_up_capability'] });
 		refuses(TemplateManifest, { ...manifest, schema_version: 2 });
 		refuses(TemplateManifest, { ...manifest, key: 'Not A Handle' });

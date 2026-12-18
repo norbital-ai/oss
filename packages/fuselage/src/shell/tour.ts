@@ -124,7 +124,7 @@ export function tourTargets(
 		for (const key of b.personal_connections)
 			targets.push({
 				id: 'personal:' + key,
-				label: 'Personal connection: ' + key,
+				label: translate('Personal connection: {name}').replace('{name}', key),
 				path: '/connections',
 				parent: 'my-connections'
 			});
@@ -202,9 +202,9 @@ export type TourStep = typeof TourStep.Type;
 function unavailableShellGoal(goal: string, catalogue: readonly TourTarget[]): boolean {
 	const requests: readonly [RegExp, string][] = [
 		[/\bworkspace metrics\b|工作区指标/i, 'metrics'],
-		[/\bcommand cent(?:er|re)\b|指挥中心/i, 'command-center'],
-		[/\b(?:new envoy|create an? envoy)\b|新建使者|创建使者/i, 'envoys'],
-		[/\b(?:workspace studio|foundry)\b|工作区工作室/i, 'studio']
+		[/\bcommand cent(?:er|re)\b|控制台|指挥中心/i, 'command-center'],
+		[/\b(?:new envoy|create an? envoy)\b|新建渠道助手|创建渠道助手|新建使者|创建使者/i, 'envoys'],
+		[/\b(?:workspace studio|foundry)\b|构建工坊|工作区工作室/i, 'studio']
 	];
 	return requests.some(
 		([name, id]) => name.test(goal) && !catalogue.some((target) => target.id === id)
@@ -338,7 +338,7 @@ export function preflight(
 		// A shell menu link navigates. Its caption must agree with the real control in both the outline and the player.
 		if (t.menu === 'more' && id.startsWith('link:')) {
 			const language = locale.toLowerCase().split('-')[0];
-			if (language === 'zh') caption = `此链接打开「${shell_zh()[t.label] ?? t.label}」。`;
+			if (language === 'zh') caption = `此链接打开“${shell_zh()[t.label] ?? t.label}”。`;
 			else if (language === 'en') caption = `This link opens ${t.label}.`;
 			else caption = t.label;
 		}
@@ -392,10 +392,10 @@ export function overview(catalogue: readonly TourTarget[], locale = 'en'): TourS
 			caption:
 				t.path === undefined
 					? zh
-						? `侧边栏中的「${t.label}」。`
+						? `侧边栏中的“${t.label}”。`
 						: `${t.label}, in the sidebar.`
 					: zh
-						? `「${t.label}」页面。`
+						? `“${t.label}”页面。`
 						: `The ${t.label} page.`
 		})
 	);

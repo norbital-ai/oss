@@ -1025,6 +1025,7 @@ export const TemplateManifest = Schema.Struct({
 	/** Standardized Fuselage framework capability categories demonstrated by this template. */
 	capabilities: Schema.optionalKey(Schema.Array(TemplateCapability)),
 	name_zh: Schema.optionalKey(Schema.NonEmptyString),
+	industry_zh: Schema.optionalKey(Schema.NonEmptyString),
 	description_zh: Schema.optionalKey(Schema.NonEmptyString),
 	tags_zh: Schema.optionalKey(Schema.Array(Schema.String))
 });

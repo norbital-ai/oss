@@ -117,12 +117,17 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		const write = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
 		if (typeof write === 'function') {
 			void write.call(navigator.clipboard, tsv).then(
-				() => toast.success(`Copied ${rows.length} rows`),
-				() => toast.error('Copy failed')
+				() =>
+					toast.success(
+						rows.length === 1
+							? msg(fuselage, 'table.copiedOne')
+							: msg(fuselage, 'table.copied', { n: rows.length })
+					),
+				() => toast.error(msg(fuselage, 'table.copyFailed'))
 			);
 			return;
 		}
-		toast.error('Copy failed');
+		toast.error(msg(fuselage, 'table.copyFailed'));
 	}
 	const fuselage = $derived(fuselage_of(ctx));
 	// Bottom holds the x tick labels (32) and the legend beneath them (32).
@@ -268,13 +273,13 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 							onclick={() => copyChartTsv(data)}
 						>
 							<Glyph name="copy" class="size-3" />
-							<span>Copy TSV</span>
+							<span>{msg(fuselage, 'chart.copyTsv')}</span>
 						</button>
 					{/if}
 				</div>
 			{/if}
 			{#if on_select && bucket_buttons && data.length > 0}
-				<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Filter buckets" data-chart-buckets>
+				<div class="flex flex-wrap items-center gap-1" role="group" aria-label={msg(fuselage, 'chart.filterBuckets')} data-chart-buckets>
 					{#each data as row (String(row[x]))}
 						{@const key = String(row[x])}
 						{@const active = selected === key}

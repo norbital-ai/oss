@@ -245,6 +245,7 @@
 {/snippet}
 {#snippet decide_({ row }: { row: InboxRequest; value: unknown })}<Acts
 		acts={decisions(row)}
+		more={t('More actions')}
 	/>{/snippet}
 {#snippet ongoingTab()}
 	<Table {ctx}

@@ -62,7 +62,7 @@ it('plans "show me around" from the catalogue alone: each top-level sidebar item
 	]);
 	expect(steps[0]?.caption).toBe('Time, in the sidebar.');
 	expect(steps.at(-1)?.caption).toBe('The HR / Dashboard page.');
-	expect(overview(targets, 'zh-CN')[0]?.caption).toBe('侧边栏中的「Time」。');
+	expect(overview(targets, 'zh-CN')[0]?.caption).toBe('侧边栏中的“Time”。');
 	// as many as one outline walks, and nothing to walk is no overview
 	const many = Array.from({ length: 30 }, (_, i): TourTarget => ({ id: `nav:a${i}`, label: `A${i}`, groups: [] }));
 	expect(overview(many)).toHaveLength(12);
@@ -76,7 +76,7 @@ it('describes shell menu links from the actual control, even when the model inve
 	] satisfies TourTarget[];
 	const reply = [{ id: 'link:organization', caption: 'Expand the Organization submenu.' }];
 	expect(preflight(reply, menu)?.at(-1)?.caption).toBe('This link opens Organization.');
-	expect(preflight(reply, menu, 'zh-CN')?.at(-1)?.caption).toBe('此链接打开「组织」。');
+	expect(preflight(reply, menu, 'zh-CN')?.at(-1)?.caption).toBe('此链接打开“组织”。');
 });
 
 it('finishes a menu reveal on the link named in the goal and the caption', () => {

@@ -122,7 +122,7 @@
 		const u = settings.members.find((x) => x['id'] === id);
 		return str(u?.['name']) || str(u?.['email']) || str(id);
 	};
-	const defTitle = (def: Definition) => t(def.title || connectionLabel(def.name, def));
+	const defTitle = (def: Definition) => (def.title ? t(def.title) : connectionLabel(def.name, def, t));
 	const hasRequiredConfig = (def: Definition) =>
 		Object.values(def.configuration).some((field) => field.optional !== true && field.default === undefined);
 	let importDrafts = $state<Record<string, ImportStartInput>>({});
@@ -440,7 +440,7 @@
 			</div>
 
 			{#if offers.error !== undefined}
-				<p role="alert" class="text-sm text-destructive">{offers.error.message}</p>
+				<p role="alert" class="text-sm text-destructive">{t(offers.error.message)}</p>
 			{/if}
 
 			{#if workspaceInstances.length === 0 && uninstalledDefinitions.length === 0}
@@ -707,7 +707,7 @@
 	{@const channel = boundEnvoys.length > 0}
 	{@const details_fields = [
 		{ label: t('Integration'), value: i.integration === i.name ? undefined : i.integration },
-		{ label: t('Driver'), value: channel ? driverLabel(d?.driver ?? '') : undefined },
+		{ label: t('Driver'), value: channel ? driverLabel(d?.driver ?? '', t) : undefined },
 		{ label: t('Owner'), value: i.owner === null ? undefined : memberName(i.owner) },
 		...(d?.conversation === true && d.sends
 			? [
@@ -762,14 +762,14 @@
 			</details>
 			{#if error !== null}
 				<p role="alert" class="text-sm text-destructive" data-instance-error>
-					{error}
+					{t(error)}
 				</p>
 			{/if}
 			<div class={channel ? 'border-t pt-3' : undefined}>
 				{#snippet connectionTab()}
 					{@const offer = offers.current?.find((item) => item.integration === i.integration)}
 					{#if offers.error !== undefined}
-						<p role="alert" class="text-sm text-destructive">{offers.error.message}</p>
+						<p role="alert" class="text-sm text-destructive">{t(offers.error.message)}</p>
 					{/if}
 					<div class="min-w-0">
 						<IntegrationCard
@@ -809,7 +809,7 @@
 						</div>
 						{#if syncHealth.error !== undefined}
 							<p role="alert" class="text-destructive">
-								{syncHealth.error.message}
+								{t(syncHealth.error.message)}
 							</p>
 						{/if}
 						{#if syncHealth.current}
@@ -909,7 +909,7 @@
 									{/each}
 									{#if dead_letters.error !== undefined}
 										<p role="alert" class="text-destructive">
-											{dead_letters.error.message}
+											{t(dead_letters.error.message)}
 										</p>
 									{/if}
 								</div>

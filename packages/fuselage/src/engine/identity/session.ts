@@ -86,6 +86,8 @@ export type IdentityHost = {
 	phone?: PhoneVerifier | undefined;
 	dev_sink?: boolean | undefined;
 	public_url: string;
+	/** The workspace's default locale (e.g. `'en'`, `'zh'`), used to localize transactional identity emails and SMS. */
+	locale?: string | undefined;
 	/** The workspace's `signup` declaration; absent, only invited members join. */
 	signup?: Signup | undefined;
 	/** The automations listening to `sys_user` and `sys_invitation` writes (`triggers_of(m).writes`); absent, none. */
@@ -266,7 +268,7 @@ export const send_code = Effect.fn('Fuselage.send_code')(function* (
 	const now = yield* h.now;
 	const [users, invitations, config] = yield* h.db.read([
 		{
-			text: `SELECT active FROM sys_user WHERE ${member_column(a, '$1')}`,
+			text: `SELECT active, preferences->>'locale' AS locale FROM sys_user WHERE ${member_column(a, '$1')}`,
 			params: [member_value(a)]
 		},
 		invitationsTo(a, now),
@@ -275,7 +277,12 @@ export const send_code = Effect.fn('Fuselage.send_code')(function* (
 	if (users === undefined || invitations === undefined || config === undefined)
 		return yield* Effect.fail(DbError.make('XX000', 'The database did not answer the sign-in eligibility reads.'));
 	const user = yield* identityRow(
-		Schema.UndefinedOr(Schema.Struct({ active: Schema.Boolean })),
+		Schema.UndefinedOr(
+			Schema.Struct({
+				active: Schema.Boolean,
+				locale: Schema.optionalKey(Schema.NullOr(Schema.String))
+			})
+		),
 		users.rows[0]
 	);
 	if (user !== undefined && !user.active)
@@ -317,6 +324,7 @@ export const send_code = Effect.fn('Fuselage.send_code')(function* (
 		Schema.Struct({ ...CapturedResult.fields, saved: Schema.Number }), '(SELECT count(*)::int FROM ch) AS saved');
 	if (saved.saved !== 1)
 		return yield* Effect.fail(refuse('rate_limited', RATE_LIMITED, retryAfter(now)));
+	const mailLocale = user?.locale ?? h.locale;
 	const sent =
 		a.kind === 'email'
 			? yield* identityPort('email', h.mail, LIMITS.callMs.other, (m, signal) =>
@@ -324,7 +332,7 @@ export const send_code = Effect.fn('Fuselage.send_code')(function* (
 						'email',
 						{
 							to: a.value,
-							...code_mail(code, new URL(h.public_url).host)
+							...code_mail(code, new URL(h.public_url).host, mailLocale)
 						},
 						signal
 					)

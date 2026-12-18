@@ -1,3 +1,4 @@
+import { UI_TEXT, type UiTextKey } from '../i18n.js';
 import { lazy } from '../utilities/lazy.svelte.js';
 import type { CommandItem } from './command-menu.js';
 
@@ -10,33 +11,80 @@ export const markdown_html = (text: string, breaks = false): string | undefined 
 	parser()?.markdown_html(text, breaks);
 
 /** The default `/` blocks of `MarkdownEditor`, each the Markdown that starts it (typed at a line's start). */
-export const BLOCKS: readonly CommandItem[] = [
-	{ id: 'h1', label: 'Heading 1', icon: 'lucide:heading-1', insert: '# ', group: 'Text' },
-	{ id: 'h2', label: 'Heading 2', icon: 'lucide:heading-2', insert: '## ', group: 'Text' },
-	{ id: 'h3', label: 'Heading 3', icon: 'lucide:heading-3', insert: '### ', group: 'Text' },
-	{ id: 'quote', label: 'Quote', icon: 'lucide:quote', insert: '> ', group: 'Text' },
-	{ id: 'bullets', label: 'Bulleted list', icon: 'lucide:list', insert: '- ', group: 'Lists' },
-	{
-		id: 'numbers',
-		label: 'Numbered list',
-		icon: 'lucide:list-ordered',
-		insert: '1. ',
-		group: 'Lists'
-	},
-	{
-		id: 'checklist',
-		label: 'Checklist',
-		icon: 'lucide:list-checks',
-		insert: '- [ ] ',
-		group: 'Lists'
-	},
-	{
-		id: 'table',
-		label: 'Table',
-		icon: 'lucide:table',
-		insert: '| Column | Column |\n| --- | --- |\n|  |  |\n',
-		group: 'Blocks'
-	},
-	{ id: 'code', label: 'Code block', icon: 'lucide:code', insert: '```\n\n```\n', group: 'Blocks' },
-	{ id: 'divider', label: 'Divider', icon: 'lucide:minus', insert: '---\n', group: 'Blocks' }
-];
+export function markdownBlocks(
+	t: (key: UiTextKey) => string = (key) => UI_TEXT[key]
+): readonly CommandItem[] {
+	const col = t('markdownColumn');
+	return [
+		{
+			id: 'h1',
+			label: t('heading1'),
+			icon: 'lucide:heading-1',
+			insert: '# ',
+			group: t('markdownGroupText')
+		},
+		{
+			id: 'h2',
+			label: t('heading2'),
+			icon: 'lucide:heading-2',
+			insert: '## ',
+			group: t('markdownGroupText')
+		},
+		{
+			id: 'h3',
+			label: t('heading3'),
+			icon: 'lucide:heading-3',
+			insert: '### ',
+			group: t('markdownGroupText')
+		},
+		{
+			id: 'quote',
+			label: t('quote'),
+			icon: 'lucide:quote',
+			insert: '> ',
+			group: t('markdownGroupText')
+		},
+		{
+			id: 'bullets',
+			label: t('bulletList'),
+			icon: 'lucide:list',
+			insert: '- ',
+			group: t('markdownGroupLists')
+		},
+		{
+			id: 'numbers',
+			label: t('numberedList'),
+			icon: 'lucide:list-ordered',
+			insert: '1. ',
+			group: t('markdownGroupLists')
+		},
+		{
+			id: 'checklist',
+			label: t('markdownChecklist'),
+			icon: 'lucide:list-checks',
+			insert: '- [ ] ',
+			group: t('markdownGroupLists')
+		},
+		{
+			id: 'table',
+			label: t('markdownTable'),
+			icon: 'lucide:table',
+			insert: `| ${col} | ${col} |\n| --- | --- |\n|  |  |\n`,
+			group: t('markdownGroupBlocks')
+		},
+		{
+			id: 'code',
+			label: t('codeBlock'),
+			icon: 'lucide:code',
+			insert: '```\n\n```\n',
+			group: t('markdownGroupBlocks')
+		},
+		{
+			id: 'divider',
+			label: t('divider'),
+			icon: 'lucide:minus',
+			insert: '---\n',
+			group: t('markdownGroupBlocks')
+		}
+	];
+}

@@ -10,7 +10,7 @@ use_ui_zh(uiZh);
 
 it('owns primitive and model-view translations', () => {
 	expect(ui_text_for('zh-CN').propertyName).toBe('属性名称');
-	expect(ui_messages_for('zh-CN')['ui.table.empty']).toBe('尚无{what}');
+	expect(ui_messages_for('zh-CN')['ui.table.empty']).toBe('暂无{what}');
 	expect(ui_messages_for('en')).toEqual({});
 });
 

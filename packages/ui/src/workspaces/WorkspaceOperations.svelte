@@ -50,6 +50,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import LogView from '../logs/LogView.svelte';
 	import UsageChart, { format_metric_value, type UsageChartProps } from '../chart/UsageChart.svelte';
+	import { ui_text, type UiTextKey } from '../primitives/utils.js';
 	import { memberStatus, newestReleases, release_window } from './filters.js';
 
 	let {
@@ -64,6 +65,11 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 		release = $bindable(),
 		actions
 	}: WorkspaceOperationsProps = $props();
+	const uiText = ui_text();
+	const tr = (key: string, fallbackKey?: UiTextKey): string => {
+		const translated = t(key);
+		return translated !== key ? translated : fallbackKey !== undefined ? uiText(fallbackKey) : key;
+	};
 	let runSearch = $state('');
 	let telemetryGroup = $state<string | undefined>(undefined);
 	const can_inspect = $derived(data.can_inspect);
@@ -138,13 +144,14 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 				at: row.at,
 				level: row.severity,
 				message: `${row.event} ${JSON.stringify(row.attributes)}`,
-				source: row.run === null ? null : `run ${row.run}`
+				source: row.run === null ? null : `${tr('run', 'logSourceRun')} ${row.run}`
 			}));
 	});
 	const host = $derived(ctx.ui.kinds);
 	const when = (value: string | null) =>
 		value === null ? t('Not recorded') : new Date(value).toLocaleString(host.locale);
-	const bytes = (value: number | null) => format_metric_value('bytes', value, host.locale);
+	const bytes = (value: number | null) =>
+		format_metric_value('bytes', value, host.locale, tr('Unavailable', 'unavailable'));
 	const TABS = {
 		bundle: { title: 'Bundle', icon: 'lucide:package' },
 		telemetry: { title: 'Telemetry', icon: 'lucide:activity' },
@@ -202,14 +209,22 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 		value === 'other';
 	const classifyChart = (chart: TelemetryChart): TelemetryBucket => {
 		if (isBucket(chart.group)) return chart.group;
-		const lower = chart.title.toLowerCase();
-		if (chart.unit === 'micro-SGD' || /\bai\b/.test(lower)) return 'ai';
-		if (lower.startsWith('cron')) return 'schedules';
+		const lower = `${chart.id ?? ''} ${chart.title}`.toLowerCase();
+		if (
+			chart.unit === 'micro-SGD' ||
+			/\bai\b/.test(lower) ||
+			lower.includes('ai_') ||
+			lower.includes('decisions')
+		)
+			return 'ai';
+		if (lower.startsWith('cron') || lower.includes('cron') || lower.includes('定时'))
+			return 'schedules';
 		if (
 			chart.unit === 'bytes' ||
 			lower.includes('storage') ||
 			lower.includes('database') ||
 			lower.includes('disk') ||
+			lower.includes('files') ||
 			lower.includes('worktree') ||
 			lower.includes('checkout') ||
 			lower.includes('package store') ||
@@ -226,6 +241,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 			lower.includes('online') ||
 			lower.includes('view') ||
 			lower.includes('waiting') ||
+			lower.includes('queued') ||
 			lower.includes('job') ||
 			lower.includes('log')
 		)
@@ -304,11 +320,11 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 {/snippet}
 {#snippet ranges()}
 	<nav aria-label={t('Trend range')} class="flex shrink-0 gap-1">
-		{#each ['24h', '7d', '30d'] as item (item)}<Button
+		{#each [['24h', 'range24h'], ['7d', 'range7d'], ['30d', 'range30d']] as const as [item, fallbackKey] (item)}<Button
 				variant={range === item ? 'secondary' : 'ghost'}
 				class="h-8 px-2.5 text-xs"
-				onclick={() => on_change({ range: item === '24h' || item === '30d' ? item : '7d' })}
-				>{item}</Button
+				onclick={() => on_change({ range: item })}
+				>{tr(item, fallbackKey)}</Button
 			>{/each}
 	</nav>
 {/snippet}
@@ -435,7 +451,7 @@ for the chosen scope. Every view stays bounded inside its viewport so tables and
 	{#if active !== undefined}
 		<Scroll name={`telemetry-${active.name}`} size="fill">
 			<div class="grid gap-3 pb-2 @2xl:grid-cols-2 @5xl:grid-cols-3">
-				{#each active.charts as chart (chart.title)}<UsageChart
+				{#each active.charts as chart (chart.id ?? chart.title)}<UsageChart
 						{ctx}
 						title={chart.title}
 						description={chart.description}

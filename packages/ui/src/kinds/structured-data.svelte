@@ -116,15 +116,21 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		}
 		return kind;
 	};
-	const visible = (value: Value | undefined, kind: Kind | undefined, host: KindsHost): Value => {
+	const visible = (
+		value: Value | undefined,
+		kind: Kind | undefined,
+		host: KindsHost,
+		fallback = 'Details'
+	): Value => {
 		if (value === undefined) return null;
 		const native = kind ? field_entry(kind, host) : undefined;
-		if (native?.entry.renderer) return native.entry.label ?? kind?.label ?? 'Details';
+		if (native?.entry.renderer) return native.entry.label ?? kind?.label ?? fallback;
 		const planned = shape(native?.entry.shape ?? kind, value);
-		if (planned !== kind && planned?.kind === 'custom') return visible(value, planned, host);
+		if (planned !== kind && planned?.kind === 'custom')
+			return visible(value, planned, host, fallback);
 		if (Array.isArray(value))
 			return value.map((item) =>
-				visible(item, planned?.many === true ? item_kind(planned) : undefined, host)
+				visible(item, planned?.many === true ? item_kind(planned) : undefined, host, fallback)
 			);
 		const entries = dataEntries(value);
 		if (!entries) return value;
@@ -144,7 +150,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 						: planned?.kind === 'record'
 							? planned.of
 							: undefined,
-					host
+					host,
+					fallback
 				)
 			])
 		);
@@ -169,7 +176,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	import { FIELD_TYPES, json_schema_from_rows, json_schema_rows } from './json-schema-rows.js';
 	import { code_height } from './classes.js';
 	import { provideControls, ui_text } from '../primitives/utils.js';
-	import { humanize } from '../text/messages.js';
+	import { fill, humanize } from '../text/messages.js';
 	import {
 		jsonSchemaGroups,
 		jsonSchemaInitial,
@@ -292,7 +299,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	/** One line for a complex cell; its fields open in the bounded editor popover. */
 	const summaryOf = (held: Value | undefined): string => {
 		if (held === undefined || held === null) return '—';
-		if (Array.isArray(held)) return `${held.length} ${held.length === 1 ? 'item' : 'items'}`;
+		if (Array.isArray(held))
+			return held.length === 1 ? t('itemCountOne') : fill(t('itemCount'), { n: held.length });
 		const entries = dataEntries(held);
 		if (entries === undefined) return format_value(held, host.locale);
 		const fields = Object.entries(entries);
@@ -735,11 +743,11 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			}
 		}
 	});
-	const schemaColumns: readonly Col<SchemaRow>[] = [
+	const schemaColumns = $derived<readonly Col<SchemaRow>[]>([
 		{ field: 'field', label: t('schemaField'), width: 260, cell: schemaField },
 		{ field: 'type', label: t('schemaType'), width: 140 },
 		{ field: 'details', label: t('schemaValues'), width: 300 }
-	];
+	]);
 	const isSubObjectCollection = $derived.by(() => {
 		if (layout !== 'object') return false;
 		const props = Object.values(spec.properties ?? {});
@@ -890,7 +898,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			class:structured-cell-end={numericCell}
 		>
 			{#if !complex}<label class="sr-only" for={`${controlId}-${entry.at}-${field}`}
-					>{recordList ? title(field, child, nativeKind) : 'Item'} {index + 1}</label
+					>{recordList ? title(field, child, nativeKind) : t('itemLabel')} {index + 1}</label
 				>{/if}
 			{#if complex}
 				<Popover.Root>
@@ -944,8 +952,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		{#if !recordList}<Button
 				size="icon"
 				variant="ghost"
-				title="Move up"
-				aria-label="Move up"
+				title={t('moveUp')}
+				aria-label={t('moveUp')}
 				disabled={controls.disabled || entry.at === 0}
 				onclick={() => {
 					const index = visiblePairs[entry.at]?.index;
@@ -1184,7 +1192,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					)}
 			>
 				<summary
-					><span class="structured-block-title">{group.title || 'Advanced'}</span><Icon
+					><span class="structured-block-title">{group.title || t('advanced')}</span><Icon
 						icon="lucide:chevron-right"
 						class="structured-caret ml-auto size-3 shrink-0"
 					/></summary
@@ -1200,7 +1208,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			class="structured-empty text-xs text-muted-foreground"
 			class:structured-card={depth === 0 && frame}
 		>
-			{currentMode === 'diff' ? 'No changes' : t('noValuesSet')}
+			{currentMode === 'diff' ? t('noChanges') : t('noValuesSet')}
 		</p>{/if}
 	{#if !locked && !objectKind && spec.additionalProperties !== false}
 		<details
@@ -1286,7 +1294,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					row_trailing={locked ? undefined : trailing}
 				/>
 			{:else}<p class="structured-empty text-xs text-muted-foreground">
-					{currentMode === 'diff' ? (changes_only ? 'No changes' : 'Empty array') : t('noItemsAdded')}
+					{currentMode === 'diff' ? (changes_only ? t('noChanges') : t('emptyArray')) : t('noItemsAdded')}
 				</p>{/if}
 			{@render rest(visiblePairs.length)}
 		</div>
@@ -1300,22 +1308,22 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	{@const field = field_entry(declared, host)}
 	{@const context = previous ? (before_row ?? row) : row}
 	{@const nativeKind = declared}
-	{#if held === undefined}<span class="text-sm text-muted-foreground">Not set</span>
-	{:else if held === null}<span class="text-sm text-muted-foreground">Null</span>
+	{#if held === undefined}<span class="text-sm text-muted-foreground">{t('notSet')}</span>
+	{:else if held === null}<span class="text-sm text-muted-foreground">{t('nullValue')}</span>
 	{:else if field}<Show {ctx} kind={declared} value={held} {name} row={context} readonly />
 	{:else if Array.isArray(held) && held.length === 0}<span class="text-sm text-muted-foreground"
-			>Empty array</span
+			>{t('emptyArray')}</span
 		>
 	{:else if entries !== undefined && Object.keys(entries).length === 0}<span
-			class="text-sm text-muted-foreground">Empty object</span
+			class="text-sm text-muted-foreground">{t('emptyObject')}</span
 		>
-	{:else if held === ''}<span class="text-sm text-muted-foreground">Empty text</span>
+	{:else if held === ''}<span class="text-sm text-muted-foreground">{t('emptyText')}</span>
 	{:else if typeof held === 'boolean'}<span class="structured-boolean"
-			><Checkbox checked={held} readonly={false} disabled aria-label={name || 'Value'} /></span
+			><Checkbox checked={held} readonly={false} disabled aria-label={name || t('schemaValue')} /></span
 		>
 	{:else if (entries || Array.isArray(held)) && (declared.many === true || ['json', 'custom', 'object', 'record', 'union'].includes(declared.kind))}
 		{#if depth >= 24}
-			{@const source = JSON.stringify(visible(held, shape(declaredKind, held), host), null, 2)}
+			{@const source = JSON.stringify(visible(held, shape(declaredKind, held), host, t('details')), null, 2)}
 			<div style:height={code_height(source)} data-code-box>
 				<CodeEditor
 					language="json"
@@ -1324,7 +1332,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					size="fill"
 					min_height="0"
 					value={source}
-					aria-label={name || 'Nested value'}
+					aria-label={name || t('nestedValue')}
 				/>
 			</div>
 		{:else}
@@ -1382,7 +1390,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 				onclick={() => {
 					const fixed = spec.const;
 					if (fixed !== undefined) on_change?.(fixed);
-				}}>Use fixed value</Button
+				}}>{t('useFixedValue')}</Button
 			>{/if}
 	{:else if spec.enum !== undefined && leafKind.kind !== 'enum'}
 		<Combobox
@@ -1410,7 +1418,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 				indeterminate={value === undefined || value === null}
 				readonly={false}
 				disabled={controls.disabled}
-				aria-label={name || 'Value'}
+				aria-label={name || t('schemaValue')}
 				on_checked_change={(next) => on_change?.(next)}
 			/></span
 		>
@@ -1573,8 +1581,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		{/if}
 	{:else if currentMode === 'diff' && changed}
 		<span class="structured-diff"
-			>{#if before !== undefined}<del aria-label="Previous value">{@render shown(before, true)}</del
-				>{/if}{#if value !== undefined}<ins aria-label="New value">{@render shown(value)}</ins
+			>{#if before !== undefined}<del aria-label={t('previousValue')}>{@render shown(before, true)}</del
+				>{/if}{#if value !== undefined}<ins aria-label={t('newValue')}>{@render shown(value)}</ins
 				>{/if}</span
 		>
 	{:else if locked || currentMode === 'diff'}{@render shown(value)}
@@ -1594,8 +1602,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			variant="ghost"
 			size="icon"
 			class="structured-trailing"
-			hint="Clear value"
-			aria-label="Clear value"
+			hint={t('clearValue')}
+			aria-label={t('clearValue')}
 			disabled={controls.disabled}
 			onclick={() => on_change?.(null)}><Icon icon="lucide:x" class="size-3.5" /></Button
 		>{/if}

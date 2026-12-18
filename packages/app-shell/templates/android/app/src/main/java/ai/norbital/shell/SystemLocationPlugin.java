@@ -58,13 +58,13 @@ public final class SystemLocationPlugin extends Plugin {
 
         void deny() {
             if (watches.containsKey(call.getCallbackId())) {
-                call.reject("Location sharing declined.", "NOT_AUTHORIZED");
+                call.reject(getContext().getString(R.string.location_declined), "NOT_AUTHORIZED");
                 remove(call.getCallbackId());
             }
         }
 
         void unavailable() {
-            call.reject("Location unavailable.", "UNAVAILABLE");
+            call.reject(getContext().getString(R.string.location_unavailable), "UNAVAILABLE");
             remove(call.getCallbackId());
         }
 

@@ -346,8 +346,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			let lockedReason: string | undefined = editable
 				? undefined
 				: updateGrant === 'denied'
-					? 'No edit permission'
-					: 'Read-only';
+					? t('calendarNoEditPermission')
+					: t('readOnly');
 			if (editable && exposure?.locks !== undefined) {
 				for (const lock of exposure.locks) {
 					if (
@@ -356,7 +356,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 							!(lock.except?.includes(modelProps.end) ?? false))
 					) {
 						editable = false;
-						lockedReason = 'Locked record';
+						lockedReason = t('calendarLockedRecord');
 						break;
 					}
 				}
@@ -364,7 +364,8 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			const held = approvalOf(source);
 			if (editable && held !== null && (held.pending_delete === true || held.status === 'Pending')) {
 				editable = false;
-				lockedReason = fuselage !== undefined ? lockText(fuselage, held) : 'Held for approval';
+				lockedReason =
+					fuselage !== undefined ? lockText(fuselage, held) : t('calendarHeldForApproval');
 			}
 
 			const allDay = allDayField !== undefined ? row[allDayField] === true : isDateOnly;
@@ -395,7 +396,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		for (const e of events) {
 			const id = e.resource ?? 'unassigned';
 			if (!seen.has(id)) {
-				seen.set(id, { id, label: e.resource ?? 'Unassigned' });
+				seen.set(id, { id, label: e.resource ?? t('calendarUnassigned') });
 			}
 		}
 		return [...seen.values()];
@@ -470,7 +471,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			).pipe(
 				Effect.tap((outcome) =>
 					Effect.sync(() => {
-						if (outcome.kind === 'committed') toast.success('Reverted event move');
+						if (outcome.kind === 'committed') toast.success(t('calendarRevertedMove'));
 						else notify(fuselage, outcome);
 					})
 				)
@@ -511,10 +512,10 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 								(typeof entry.source['revision'] === 'number'
 									? entry.source['revision'] + 1
 									: undefined);
-							toast.success('Event updated', {
+							toast.success(t('calendarEventUpdated'), {
 								duration: 5000,
 								action: {
-									label: 'Undo',
+									label: t('undo'),
 									on_click: () => revertEventMove(ofModel, id, nextRev, prevSet)
 								}
 							});
@@ -571,12 +572,12 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		const parsedStart = inputValue(eventDialog.start);
 		const parsedEnd = inputValue(eventDialog.end);
 		if (parsedStart === undefined || parsedEnd === undefined) {
-			eventDialog = { ...eventDialog, error: 'Enter valid start and end times' };
+			eventDialog = { ...eventDialog, error: t('calendarInvalidTimes') };
 			return;
 		}
 		const order = parsedEnd.compare(parsedStart);
 		if (isDateOnly ? order < 0 : order <= 0) {
-			eventDialog = { ...eventDialog, error: 'End must be after start' };
+			eventDialog = { ...eventDialog, error: t('calendarEndAfterStart') };
 			return;
 		}
 		const ofModel = modelProps.of;
@@ -634,7 +635,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			[modelProps.end]: endWire
 		};
 		if (titleField !== undefined && canWriteField(titleField, 'create')) {
-			record[titleField] = draft.title.trim() || 'Untitled';
+			record[titleField] = draft.title.trim() || t('calendarUntitled');
 		}
 		if (
 			resourceField !== undefined &&
@@ -667,9 +668,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		);
 	}
 
-	register_shortcut_scope('event-calendar', 'Event Calendar', () => [
-		{ keys: 'Enter', label: 'Open focused event' },
-		{ keys: 'Escape', label: 'Close event editor' }
+	register_shortcut_scope('event-calendar', () => t('calendarShortcuts'), () => [
+		{ keys: 'Enter', label: t('calendarKeyOpen') },
+		{ keys: 'Escape', label: t('calendarKeyClose') }
 	]);
 
 	// the calendar reflows by its own width, not the screen's: a narrow pane is a phone to it
@@ -958,7 +959,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 					class="border-border bg-muted/60 text-muted-foreground ml-2 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
 				>
 					<Icon icon="lucide:lock" class="size-3" />
-					Read-only
+					{t('readOnly')}
 				</span>
 			{/if}
 			{#if actions}<div class="ml-2">{@render actions()}</div>{/if}
@@ -966,9 +967,9 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		{#if views.length > 1}
 			<TabStrip
 				class="w-auto max-w-full self-end border-b-0"
-				label="View"
+				label={t('calendarView')}
 				value={shown}
-				items={views.map((v) => ({ name: v, title: v === 'timeline' ? 'Timeline' : t(v) }))}
+				items={views.map((v) => ({ name: v, title: v === 'timeline' ? t('calendarTimeline') : t(v) }))}
 				on_value_change={(v) => {
 					const next = views.find((x) => x === v);
 					if (next !== undefined) pick(next);
@@ -984,7 +985,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		<div class="min-h-0 flex-1 overflow-auto" data-calendar-timeline>
 			<div class="min-w-[680px]">
 				<div class="bg-surface-table-header border-border sticky top-0 z-20 grid grid-cols-[11rem_1fr] border-b text-xs font-medium text-muted-foreground">
-					<div class="border-border border-r px-3 py-2">Resource</div>
+					<div class="border-border border-r px-3 py-2">{t('calendarResource')}</div>
 					<div class="grid grid-cols-7">
 						{#each week as d (d.toString())}
 							<div
@@ -1037,7 +1038,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 											type="button"
 											data-event={e.id}
 											data-event-locked={!editable || undefined}
-											title={editable ? e.title : (e.locked_reason ?? 'Locked')}
+											title={editable ? e.title : (e.locked_reason ?? t('calendarLocked'))}
 											onclick={() => handleEventClick(p)}
 											class={cn(
 												'absolute top-0 flex h-6 items-center gap-1 overflow-hidden rounded border px-2 text-left text-xs transition-colors',
@@ -1261,7 +1262,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 									)}
 									data-event={e.id}
 									data-event-locked={!barEditable || undefined}
-									title={barEditable ? undefined : (e.locked_reason ?? 'Locked — cannot be edited')}
+									title={barEditable ? undefined : (e.locked_reason ?? t('calendarLockedCannotEdit'))}
 									style:left="calc({b.from} * 100% / {n} + 2px)"
 									style:width="calc({b.span} * 100% / {n} - 4px)"
 									style:top="{b.row * 22 + 2}px"
@@ -1341,7 +1342,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 									style:width="calc(100% / {n * l.of} - 4px)"
 									role="button"
 									tabindex="0"
-									title={editable ? undefined : (e.locked_reason ?? 'Locked — cannot be moved or resized')}
+									title={editable ? undefined : (e.locked_reason ?? t('calendarLockedCannotMove'))}
 									data-event={e.id}
 									data-event-locked={!editable || undefined}
 									{@attach dragGesture({ mode: 'move', placed: p })}
@@ -1408,7 +1409,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 		<div
 			{@attach dialogDismiss.surface}
 			role="dialog"
-			aria-label={dialog._tag === 'create' ? 'New event' : 'Edit event'}
+			aria-label={dialog._tag === 'create' ? t('calendarNewEvent') : t('calendarEditEvent')}
 			data-event-popover={dialog._tag}
 			class="bg-popover text-popover-foreground border-border absolute top-14 right-4 z-40 w-80 max-w-[calc(100%-2rem)] rounded-lg border p-3.5 shadow-deep"
 		>
@@ -1421,14 +1422,14 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 			>
 				<div class="flex items-center justify-between gap-2">
 					<h3 class="text-xs font-semibold">
-						{dialog._tag === 'create' ? 'New event' : 'Edit event'}
+						{dialog._tag === 'create' ? t('calendarNewEvent') : t('calendarEditEvent')}
 					</h3>
 					<Button
 						type="button"
 						variant="ghost"
 						size="icon"
 						class="size-6"
-						aria-label="Close"
+						aria-label={t('close')}
 						data-event-popover-close
 						onclick={() => (eventDialog = { _tag: 'closed' })}
 					>
@@ -1445,7 +1446,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 
 				{#if titleField !== undefined}
 					<label class="flex flex-col gap-1 text-xs">
-						<span class="text-muted-foreground">Title</span>
+						<span class="text-muted-foreground">{t('calendarTitle')}</span>
 						<input
 							type="text"
 							value={dialog.title}
@@ -1463,7 +1464,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 
 				<div class="grid grid-cols-1 gap-2">
 					<label class="flex flex-col gap-1 text-xs">
-						<span class="text-muted-foreground">Start</span>
+						<span class="text-muted-foreground">{t('calendarStart')}</span>
 						<input
 							type={isDateOnly ? 'date' : 'datetime-local'}
 							value={dialog.start}
@@ -1478,7 +1479,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 						/>
 					</label>
 					<label class="flex flex-col gap-1 text-xs">
-						<span class="text-muted-foreground">End</span>
+						<span class="text-muted-foreground">{t('calendarEnd')}</span>
 						<input
 							type={isDateOnly ? 'date' : 'datetime-local'}
 							value={dialog.end}
@@ -1496,7 +1497,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 
 				{#if resourceField !== undefined}
 					<label class="flex flex-col gap-1 text-xs">
-						<span class="text-muted-foreground">Resource</span>
+						<span class="text-muted-foreground">{t('calendarResource')}</span>
 						{#if timelineResources.length > 0}
 							<select
 								value={dialog.resource}
@@ -1509,7 +1510,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 								data-event-popover-resource
 								class="bg-background border-input h-8 rounded-md border px-2 text-xs outline-none focus:border-brand disabled:opacity-60"
 							>
-								<option value="">Unassigned</option>
+								<option value="">{t('calendarUnassigned')}</option>
 								{#each timelineResources as res (res.id)}
 									<option value={res.id}>{res.label}</option>
 								{/each}
@@ -1551,7 +1552,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 								open_record(modelName, id);
 							}}
 						>
-							Open record
+							{t('calendarOpenRecord')}
 						</Button>
 					{:else}
 						<span></span>
@@ -1564,7 +1565,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 							data-event-popover-cancel
 							onclick={() => (eventDialog = { _tag: 'closed' })}
 						>
-							Cancel
+							{t('cancel')}
 						</Button>
 						{#if canSubmit}
 							<Button
@@ -1574,7 +1575,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 								disabled={dialog.phase === 'saving'}
 								data-event-popover-save
 							>
-								{dialog.phase === 'saving' ? 'Saving…' : 'Save'}
+								{dialog.phase === 'saving' ? t('saving') : t('save')}
 							</Button>
 						{/if}
 					</div>

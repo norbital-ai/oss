@@ -7,6 +7,7 @@ import {
 	type WorkspaceFault,
 	type WorkspaceNote
 } from '@norbital-ai/host-api';
+import type { NoticeI18n } from '../../protocol/schema.ts';
 import {
 	DEFAULT_WORKSPACE_ALERTS,
 	WorkspaceAlerts,
@@ -76,9 +77,11 @@ const shown = ({ kind, run }: WorkspaceFault): NoteLink =>
 				label: 'Open the run'
 			};
 
+export type LocalizedWorkspaceNote = WorkspaceNote & { readonly i18n?: NoticeI18n | undefined };
+
 export type WorkspaceNoticesShape = {
 	/** Tells each note to the staff its `to` names, once each; an `alert` reaches them by their own email or SMS too. */
-	readonly tell: (notes: readonly WorkspaceNote[]) => Effect.Effect<void, EngineError>;
+	readonly tell: (notes: readonly LocalizedWorkspaceNote[]) => Effect.Effect<void, EngineError>;
 	/** Tells the host of a failure, and administrators of its problem once in the workspace's day. */
 	readonly failed: (fault: WorkspaceFault) => Effect.Effect<void>;
 	/** Tells administrators once a month that AI spend passed their threshold, and once that it reached the limit. */
@@ -105,17 +108,21 @@ export const WorkspaceNoticesLive = Layer.effect(
 			'n.alert IS TRUE AND p.alerts IS NOT FALSE'
 		);
 
-		const tell = Effect.fn('WorkspaceNotices.tell')(function* (notes: readonly WorkspaceNote[]) {
+		const tell = Effect.fn('WorkspaceNotices.tell')(function* (
+			notes: readonly LocalizedWorkspaceNote[]
+		) {
 			if (notes.length === 0) return;
 			const c = new Chain();
 			noticePiece(
 				c,
 				'told',
 				`INSERT INTO sys_notification (id, source, recipient, member, title, body, link, once, attachments, at)
-SELECT 'event:' || n.id || ':' || u.id, 'workspace', ${recipient}, u.id, n.title, n.body, n.link,
+SELECT 'event:' || n.id || ':' || u.id, 'workspace',
+	CASE WHEN n.i18n IS NULL THEN ${recipient} ELSE ${recipient} || jsonb_build_object('i18n', n.i18n) END,
+	u.id, n.title, n.body, n.link,
 	'event:' || n.id || ':' || u.id, '[]'::jsonb, n.at::timestamptz
 FROM jsonb_to_recordset(${c.p(JSON.stringify(notes))}::jsonb)
-	AS n(id text, at text, title text, body text, "to" jsonb, alert boolean, link jsonb)
+	AS n(id text, at text, title text, body text, "to" jsonb, alert boolean, link jsonb, i18n jsonb)
 JOIN sys_user u ON ${HEARS}
 LEFT JOIN fus_notification_preferences p ON p.member = u.id
 ON CONFLICT (once) DO NOTHING`
@@ -152,7 +159,17 @@ ON CONFLICT (once) DO NOTHING`
 					body: fault.error.trim().slice(0, 500) || undefined,
 					to: 'admins',
 					alert: true,
-					link
+					link,
+					i18n: {
+						title: {
+							key:
+								fault.kind === 'automation'
+									? 'Automation failed: {name}'
+									: 'Integration failed: {name}',
+							values: { name: fault.name }
+						},
+						...(link.label ? { label: { key: link.label } } : {})
+					}
 				}
 			]);
 		});
@@ -178,7 +195,25 @@ ON CONFLICT (once) DO NOTHING`
 					body: `Spent in ${month} (UTC): USD ${current.toFixed(2)} of USD ${monthly.toFixed(2)} (${pct}%).`,
 					to: 'admins',
 					alert: true,
-					link: { path: '/settings/organization', label: 'Review the limit' }
+					link: { path: '/settings/organization', label: 'Review the limit' },
+					i18n: {
+						title: reached
+							? { key: 'The monthly AI limit is reached' }
+							: {
+									key: 'AI spend passed {threshold}% of the monthly limit',
+									values: { threshold }
+								},
+						body: {
+							key: 'Spent in {month} (UTC): USD {spent} of USD {limit} ({pct}%).',
+							values: {
+								month,
+								spent: current.toFixed(2),
+								limit: monthly.toFixed(2),
+								pct
+							}
+						},
+						label: { key: 'Review the limit' }
+					}
 				}
 			]);
 		});

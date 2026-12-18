@@ -142,7 +142,11 @@ export function workspaceBulletin(
 					at: row.updated_at,
 					title,
 					to: admins ? 'admins' : { member: row.member },
-					link: { path: cardPath(row.id), label: 'Open ticket' }
+					link: { path: cardPath(row.id), label: 'Open ticket' },
+					i18n: {
+						title: { key: title },
+						label: { key: 'Open ticket' }
+					}
 				}
 			])
 			.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);

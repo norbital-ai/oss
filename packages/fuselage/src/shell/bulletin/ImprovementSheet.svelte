@@ -34,6 +34,7 @@
 	import StructuredQuestions from './StructuredQuestions.svelte';
 
 	let {
+		ctx,
 		sheet,
 		error = null,
 		pendingConfirms = { status: 'idle' },
@@ -57,6 +58,7 @@
 		onConversation,
 		t
 	}: {
+		ctx?: UiContext | undefined;
 		sheet: ThreadSheetState;
 		error?: string | null;
 		pendingConfirms?: PendingConfirmsState;
@@ -158,7 +160,7 @@
 	const confirmError = $derived(
 		pendingConfirms.status === 'error' ? pendingConfirms.message : null
 	);
-	const structuredCtx: UiContext = { ui: { kinds: {} } };
+	const structuredCtx = $derived<UiContext>(ctx ?? { ui: { kinds: {} } });
 
 	const tabs = $derived([
 		{
@@ -329,7 +331,7 @@
 							{#if rep.route !== null}
 								· <code class="font-mono">{rep.route}</code>
 							{/if}
-							· {ageText(rep.created_at, Date.now())}
+							· {ageText(rep.created_at, Date.now(), t)}
 						</span>
 						{#if reports.length > 1 && !closed}
 							<Button
@@ -624,7 +626,7 @@
 					{#if thread.reporters > 0}
 						· {thread.reporters} {t(thread.reporters === 1 ? 'person' : 'people')}
 					{/if}
-					· {ageText(thread.updated_at, Date.now())}
+					· {ageText(thread.updated_at, Date.now(), t)}
 				</p>
 			</Stack>
 
@@ -700,9 +702,9 @@
 													name="lucide:activity"
 													class="size-3 shrink-0 text-muted-foreground"
 												/>
-												<span class="min-w-0 break-words">{ev.entry.text}</span>
+												<span class="min-w-0 break-words">{t(ev.entry.text)}</span>
 											</Inline>
-											<span class="shrink-0 tabular-nums">{ageText(ev.at, Date.now())}</span>
+											<span class="shrink-0 tabular-nums">{ageText(ev.at, Date.now(), t)}</span>
 										</li>
 									{:else if ev.entry._tag === 'Report' || ev.entry._tag === 'Steer' || ev.entry._tag === 'Note' || ev.entry._tag === 'MemberReply'}
 										<li
@@ -758,7 +760,7 @@
 													{/if}
 												</Inline>
 												<span class="shrink-0 text-meta tabular-nums">
-													{ageText(ev.at, Date.now())}
+													{ageText(ev.at, Date.now(), t)}
 												</span>
 											</div>
 											<p class="text-sm break-words whitespace-pre-wrap text-foreground">
@@ -864,7 +866,7 @@
 												<span class="truncate text-xs font-medium text-foreground">{ev.actor}</span>
 											</Inline>
 											<span class="shrink-0 text-meta tabular-nums">
-												{ageText(ev.at, Date.now())}
+												{ageText(ev.at, Date.now(), t)}
 											</span>
 										</div>
 										<p class="pl-7 text-sm break-words whitespace-pre-wrap text-foreground">

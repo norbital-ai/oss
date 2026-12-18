@@ -111,7 +111,8 @@
 						pending_approval: t('pending_approval'),
 						conflict: t('conflict'),
 						unknown: t('unknown'),
-						running: t('running')
+						running: t('running'),
+						t
 					},
 					(field) => locked(model_fields, record, spec.locks)(field),
 					(automation, input) => fuselage.run(automation, input),

@@ -218,7 +218,7 @@
 			case 'seconds':
 				return t('{seconds} s').replace('{seconds}', String(value.seconds));
 			case 'text':
-				return value.text;
+				return t(value.text);
 		}
 	};
 	let made = $state<string | null>(null);
@@ -508,7 +508,7 @@
 	{@const picked = status?.providers?.find((p) => p.id === status.provider)}
 	{@const heading = picked ?? (effectiveProviders.length === 1 ? effectiveProviders[0] : undefined)}
 	{@const displayName =
-		name ?? (heading?.name !== undefined ? say(heading.name) : driverLabel(driver))}
+		name ?? (heading?.name !== undefined ? say(heading.name) : driverLabel(driver, t))}
 	{@const displayIcon = icon ?? heading?.icon ?? driverIcon(driver)}
 	{@const displayDescription =
 		description !== ''
@@ -636,7 +636,7 @@
 									<Spinner class="size-3.5" />{t('Loading…')}
 								</p>
 							{:else if syncRead._tag === 'failed'}
-								<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{syncRead.message}</p>
+								<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{t(syncRead.message)}</p>
 							{/if}
 						</Stack>
 					</Popover.Content>
@@ -649,7 +649,7 @@
 
 			{#if snapshot.phase === 'error' && snapshot.detail !== null && panel === null}
 				<p role="alert" class="line-clamp-2 text-xs text-destructive" data-connector-error>
-					{snapshot.detail}
+					{t(snapshot.detail)}
 				</p>
 			{/if}
 

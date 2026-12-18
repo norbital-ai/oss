@@ -5,6 +5,7 @@
 	import { KINDS } from './registry.js';
 	import { watch } from '../behaviors/index.js';
 	import Input from '../primitives/input/input.svelte';
+	import { ui_text } from '../primitives/utils.js';
 	import { format, parse, type Value, type Kind } from './kind.js';
 
 	let {
@@ -25,6 +26,7 @@
 		placeholder?: string;
 	} = $props();
 
+	const t = ui_text();
 	const shown = (v: Value) => (v === null ? '' : String(v));
 	let text = $state('');
 	let problem = $state<string | null>(null);
@@ -40,7 +42,7 @@
 	const numeric = $derived(KINDS[kind.kind].numeric);
 	function input(next: string) {
 		text = next;
-		const p = parse(kind, next);
+		const p = parse(kind, next, t);
 		problem = 'error' in p ? p.error : null;
 		if ('value' in p) {
 			last = p.value;

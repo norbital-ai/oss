@@ -13,6 +13,7 @@
 	import { fill, humanize } from '../text/messages.js';
 	import type { Kind } from '../kinds/kind.js';
 	import * as Popover from '../primitives/popover/index.js';
+	import { ui_text } from '../primitives/utils.js';
 	import type { Values } from '../model/types.js';
 	import { open_record } from '../record/navigation.js';
 	import { optional_fuselage_of } from '../client/context.js';
@@ -53,6 +54,7 @@
 		link?: boolean;
 	} = $props();
 	const fuselage = $derived(optional_fuselage_of(ctx));
+	const uiText = ui_text();
 	const text = (
 		key: string,
 		fallback: string,
@@ -86,12 +88,12 @@
 		declared?: Kind,
 		depth = 0
 	): string {
-		if (held === undefined) return 'Not set';
-		if (held === null) return 'Null';
+		if (held === undefined) return uiText('notSet');
+		if (held === null) return uiText('nullValue');
 		let shape = declared;
 		const seen = new Set<Kind>();
 		for (let level = 0; shape !== undefined; level++) {
-			if (level >= 24 || seen.has(shape)) return shape.label ?? 'Details';
+			if (level >= 24 || seen.has(shape)) return shape.label ?? uiText('details');
 			seen.add(shape);
 			if (shape.kind === 'json' && shape.shape) {
 				shape = shape.shape;
@@ -106,12 +108,15 @@
 					continue;
 				}
 			}
-			if (shape.kind === 'union') return shape.label ?? 'Details';
+			if (shape.kind === 'union') return shape.label ?? uiText('details');
 			break;
 		}
 		if (Array.isArray(held)) {
-			if (held.length === 0) return 'Empty list';
-			if (depth >= 2) return `${held.length} items`;
+			if (held.length === 0) return uiText('emptyList');
+			if (depth >= 2)
+				return held.length === 1
+					? uiText('itemCountOne')
+					: fill(uiText('itemCount'), { n: held.length });
 			const item = shape?.many === true ? item_kind(shape) : undefined;
 			return (
 				held
@@ -129,8 +134,8 @@
 							key,
 							shape?.kind === 'record' ? shape.of : undefined
 						]);
-			if (fields.length === 0) return 'Empty object';
-			if (depth >= 2) return `${fields.length} fields`;
+			if (fields.length === 0) return uiText('emptyObject');
+			if (depth >= 2) return fill(uiText('fieldCount'), { n: fields.length });
 			return (
 				fields
 					.slice(0, 2)
@@ -142,13 +147,13 @@
 			);
 		}
 		const native = shape && !['json', 'custom'].includes(shape.kind) ? shape : inferKind(held);
-		if (native.kind === 'json') return show(held, host.locale) || 'Empty text';
+		if (native.kind === 'json') return show(held, host.locale) || uiText('emptyText');
 		return (
 			format(native, held, {
 				locale: host.locale,
 				zone: host.zone,
 				currency: native.kind === 'money' ? currencyOf(native, row, host.currency) : host.currency
-			}) || 'Empty text'
+			}) || uiText('emptyText')
 		);
 	}
 </script>
@@ -250,7 +255,7 @@
 	<Popover.Root>
 		<Popover.Trigger
 			class="hover:text-foreground flex max-w-full min-w-0 items-center gap-1 text-left text-muted-foreground"
-			aria-label={text('table.inspectValue', 'Inspect {name}', { name: name ?? 'value' })}
+			aria-label={text('table.inspectValue', 'Inspect {name}', { name: name ?? uiText('schemaValue') })}
 			data-structured-preview
 			onclick={(event: MouseEvent) => event.stopPropagation()}
 		>

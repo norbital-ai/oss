@@ -10,7 +10,11 @@
 <script lang="ts">
 	type Obj = Readonly<Record<string, unknown>>;
 
-	let { value, raw = false }: { value: unknown; raw?: boolean } = $props();
+	let {
+		value,
+		raw = false,
+		t = (key: string) => key
+	}: { value: unknown; raw?: boolean; t?: (key: string) => string } = $props();
 
 	const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 	const isScalar = (v: unknown): boolean =>
@@ -35,7 +39,7 @@
 		if (Array.isArray(v)) {
 			if (v.length === 0) return '[]';
 			if (v.every(isScalar)) return v.map((x) => fmtCell(x)).join(', ');
-			return `${v.length} items`;
+			return t('{count} items').replace('{count}', String(v.length));
 		}
 		const text = JSON.stringify(v);
 		return text.length > 80 ? `${text.slice(0, 77)}…` : text;
@@ -135,7 +139,7 @@
 					}
 					return true;
 				}
-				notes.push({ label: prefix || 'Value', value: fmtCell(obj), numeric: false });
+				notes.push({ label: prefix || t('Value'), value: fmtCell(obj), numeric: false });
 				return false;
 			};
 
@@ -213,7 +217,9 @@
 			</tbody>
 		</table>
 		{#if rows.length > 100}
-			<p class="pt-1 font-mono text-tiny text-muted-foreground">+{rows.length - 100} more rows</p>
+			<p class="pt-1 font-mono text-tiny text-muted-foreground">
+				{t('+{count} more rows').replace('{count}', String(rows.length - 100))}
+			</p>
 		{/if}
 	</div>
 {/snippet}

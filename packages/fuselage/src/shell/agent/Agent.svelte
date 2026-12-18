@@ -1480,7 +1480,7 @@
 		>
 			{#snippet details()}
 				{#if shownPreview?.about !== undefined}<p data-preview-caption>
-						{captionOf(shownPreview.about, zone)}
+						{captionOf(shownPreview.about, zone, t)}
 					</p>{:else}<p>{shownPreview?.url ?? t('No preview yet.')}</p>{/if}
 			{/snippet}
 		</PreviewFrame>

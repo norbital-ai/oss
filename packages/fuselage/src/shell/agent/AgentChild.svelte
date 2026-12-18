@@ -205,7 +205,7 @@
 								name={c.outcome === 'committed' ? 'lucide:square-pen' : 'lucide:clock'}
 								class="size-3.5 shrink-0 text-muted-foreground"
 							/>
-							<span class="min-w-0 flex-1 truncate">{callableWords(c.callable)}</span>
+							<span class="min-w-0 flex-1 truncate">{callableWords(c.callable, t)}</span>
 							{#if c.outcome !== 'committed'}<span class="text-muted-foreground"
 									>{t('Awaiting approval')}</span
 								>{/if}

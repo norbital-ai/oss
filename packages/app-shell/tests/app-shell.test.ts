@@ -3,6 +3,7 @@ import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { Result, Schema } from 'effect';
 import { androidCapacitorConfig, capacitorConfig } from '../src/capacitor.ts';
 import { AppConfig, define_app, onHost } from '../src/config.ts';
@@ -281,4 +282,126 @@ test('the Capacitor set matches the versions the runtime bundle is built with', 
 test('export options select App Store Connect and the requested destination', () => {
 	ok(exportOptions(app(), 'upload').includes('<string>upload</string>'));
 	ok(exportOptions(app(), 'export').includes('<string>ABCDE12345</string>'));
+});
+
+const xmlStrings = (xml: string) =>
+	new Map(
+		[...xml.matchAll(/<string name="([^"]+)">([^<]*)<\/string>/g)].flatMap((match) =>
+			match[1] !== undefined && match[2] !== undefined ? [[match[1], match[2]] as const] : []
+		)
+	);
+
+const iosStrings = (text: string) =>
+	new Map(
+		[...text.matchAll(/^"([^"]+)"\s*=\s*"([^"]*)";$/gm)].flatMap((match) =>
+			match[1] !== undefined && match[2] !== undefined ? [[match[1], match[2]] as const] : []
+		)
+	);
+
+const decodeXml = (value: string) =>
+	value
+		.replaceAll('&apos;', "'")
+		.replaceAll('&quot;', '"')
+		.replaceAll('&lt;', '<')
+		.replaceAll('&gt;', '>')
+		.replaceAll('&amp;', '&');
+
+test('native and web templates ship complete Chinese localizations', () => {
+	const androidEn = xmlStrings(
+		readFileSync(join(templates, 'android/app/src/main/res/values/strings.xml'), 'utf8')
+	);
+	const androidZh = xmlStrings(
+		readFileSync(join(templates, 'android/app/src/main/res/values-zh/strings.xml'), 'utf8')
+	);
+	const identityKeys = new Set([
+		'app_name',
+		'title_activity_main',
+		'package_name',
+		'custom_url_scheme'
+	]);
+	const expectedAndroidZhKeys = [...androidEn.keys()].filter((key) => !identityKeys.has(key));
+	deepStrictEqual([...androidZh.keys()].sort(), expectedAndroidZhKeys.sort());
+	ok(androidZh.get('location_status')?.includes('点击返回'));
+	ok(!androidZh.get('location_status')?.includes('点按'));
+
+	const javaDir = join(templates, 'android/app/src/main/java/ai/norbital/shell');
+	for (const file of files(javaDir).filter((f) => f.endsWith('.java'))) {
+		const source = readFileSync(file, 'utf8');
+		for (const match of source.matchAll(/(?<!android\.)R\.string\.([a-z0-9_]+)/g)) {
+			const key = match[1];
+			if (key === undefined) continue;
+			ok(androidEn.has(key), `${file} references missing English Android string ${key}`);
+			if (!identityKeys.has(key))
+				ok(androidZh.has(key), `${file} references missing Chinese Android string ${key}`);
+		}
+	}
+
+	const values = templateValues(app());
+	const plist = renderTemplate(
+		readFileSync(join(templates, 'ios/App/App/Info.plist'), 'utf8'),
+		values
+	);
+	ok(plist.includes('<key>CFBundleLocalizations</key>'));
+	ok(plist.includes('<string>en</string>'));
+	ok(plist.includes('<string>zh-Hans</string>'));
+
+	const pbxproj = readFileSync(join(templates, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
+	ok(pbxproj.includes('"zh-Hans"'));
+	ok(pbxproj.includes('Localizable.strings in Resources'));
+
+	const iosEn = iosStrings(
+		readFileSync(join(templates, 'ios/App/App/en.lproj/Localizable.strings'), 'utf8')
+	);
+	const iosZh = iosStrings(
+		readFileSync(join(templates, 'ios/App/App/zh-Hans.lproj/Localizable.strings'), 'utf8')
+	);
+	deepStrictEqual([...iosZh.keys()].sort(), [...iosEn.keys()].sort());
+	const swift = readFileSync(join(templates, 'ios/App/App/NorbitalShell.swift'), 'utf8');
+	for (const match of swift.matchAll(/NSLocalizedString\("([^"]+)"/g)) {
+		const key = match[1];
+		if (key === undefined) continue;
+		ok(iosEn.has(key), `NorbitalShell.swift references missing English iOS string ${key}`);
+		ok(iosZh.has(key), `NorbitalShell.swift references missing Chinese iOS string ${key}`);
+	}
+
+	const indexHtml = renderTemplate(readFileSync(join(templates, 'www/index.html'), 'utf8'), values);
+	const indexScript = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+	ok(indexScript !== undefined);
+	const indexTitle = decodeXml(indexHtml.match(/<title>([^<]*)<\/title>/)?.[1] ?? '');
+	const indexDoc = {
+		documentElement: { lang: 'en' },
+		title: indexTitle,
+		body: { textContent: `Connecting to ${indexTitle}…` }
+	};
+	runInNewContext(indexScript, { document: indexDoc, navigator: { language: 'en-US' } });
+	strictEqual(indexDoc.documentElement.lang, 'en');
+	strictEqual(indexDoc.body.textContent, "Connecting to Mericlean Cleaner's App…");
+	runInNewContext(indexScript, { document: indexDoc, navigator: { language: 'zh-CN' } });
+	strictEqual(indexDoc.documentElement.lang, 'zh');
+	strictEqual(indexDoc.body.textContent, "正在连接 Mericlean Cleaner's App…");
+
+	const offlineHtml = renderTemplate(
+		readFileSync(join(templates, 'www/offline.html'), 'utf8'),
+		values
+	);
+	const offlineScript = offlineHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+	ok(offlineScript !== undefined);
+	const offlineApp = decodeXml(offlineHtml.match(/data-app="([^"]*)"/)?.[1] ?? '');
+	const mainEl = { dataset: { app: offlineApp } };
+	const h1El = { textContent: `Cannot reach ${offlineApp}` };
+	const pEl = { textContent: 'Check your connection, then close and reopen the app.' };
+	const offlineDoc = {
+		documentElement: { lang: 'en' },
+		title: `${offlineApp} unavailable`,
+		querySelector: (selector: string) =>
+			selector === 'main' ? mainEl : selector === 'h1' ? h1El : pEl
+	};
+	runInNewContext(offlineScript, { document: offlineDoc, navigator: { language: 'en-US' } });
+	strictEqual(offlineDoc.documentElement.lang, 'en');
+	strictEqual(offlineDoc.title, "Mericlean Cleaner's App unavailable");
+	runInNewContext(offlineScript, { document: offlineDoc, navigator: { language: 'zh-Hans' } });
+	strictEqual(offlineDoc.documentElement.lang, 'zh');
+	strictEqual(offlineDoc.title, "Mericlean Cleaner's App 暂时不可用");
+	strictEqual(h1El.textContent, "无法连接到 Mericlean Cleaner's App");
+	strictEqual(pEl.textContent, '请检查网络连接，然后关闭并重新打开应用。');
 });

@@ -235,7 +235,7 @@
 			class={expanded
 				? 'preview-frame fixed inset-4 z-50 m-0 flex min-h-0 min-w-0 max-w-none flex-col overflow-hidden rounded-lg border border-border bg-popover p-0 shadow-deep'
 				: 'preview-frame flex min-h-0 min-w-0 flex-1 flex-col'}>
-		<Dialog.Title class="sr-only">{title}</Dialog.Title>
+		<Dialog.Title class="sr-only">{t(title)}</Dialog.Title>
 		<Dialog.Description class="sr-only">{t('Interactive preview. Close the expanded view to return to your work.')}</Dialog.Description>
 <Stack gap="none" size="fill">
 	<TabStrip
@@ -384,7 +384,7 @@
 					>
 						{#key loadKey}
 							<iframe
-								{title}
+								title={t(title)}
 								{src}
 								onload={() => {
 									if (loadState.kind === 'loading' && loadState.key === loadKey) {

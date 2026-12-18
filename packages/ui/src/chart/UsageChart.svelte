@@ -5,6 +5,7 @@
 -->
 <script lang="ts" module>
 	import type { UiContext } from '../client/contract.js';
+	import { UI_TEXT, ui_text_for } from '../i18n.js';
 	type UsageChartLine = Readonly<{
 		/** The legend name. */
 		label: string;
@@ -62,8 +63,18 @@
 		statements: 'statement'
 	};
 	/** A reading in its unit, for people. */
-	export function format_metric_value(unit: string, value: number | null, locale?: string): string {
-		if (value === null) return 'Unavailable';
+	export function format_metric_value(
+		unit: string,
+		value: number | null,
+		locale?: string,
+		unavailable?: string
+	): string {
+		if (value === null)
+			return (
+				unavailable ??
+				(locale !== undefined ? ui_text_for(locale).unavailable : undefined) ??
+				UI_TEXT.unavailable
+			);
 		if (unit === 'bytes' || unit === 'MiB') {
 			let scaled = unit === 'MiB' ? value * 1024 * 1024 : value,
 				step = 0;

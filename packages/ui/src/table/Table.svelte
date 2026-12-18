@@ -200,6 +200,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		create_swipe_actions,
 		create_table_columns,
 		Debounced,
+		format_shortcut,
 		register_shortcut_scope,
 		rubber_band,
 		text_to_cells,
@@ -214,7 +215,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import * as Popover from '../primitives/popover/index.js';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
-	import { narrowViewport } from '../primitives/utils.js';
+	import { narrowViewport, ui_text } from '../primitives/utils.js';
 	import {
 		edgesFrom,
 		enum_text,
@@ -319,6 +320,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		return client;
 	};
 	const text: Pick<ViewFuselage, 't'> = $derived(client ?? { t: (key) => key });
+	const uiText = ui_text();
 	const kinds = $derived(ctx.ui.kinds);
 
 	type ReadRow = RowIn<S> & Partial<ColumnsIn<S>>;
@@ -1451,12 +1453,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (grant === 'denied') return msg(text, 'view.grantDeniedEdit');
 		if (grant === 'unsupported') return msg(text, 'view.grantUnsupportedEdit');
 		const ro = exposed?.readonly_fields?.[field];
-		if (ro === 'sync_owned') return 'Synced field · read-only';
-		if (ro === 'owned_parent') return 'Owned parent · read-only';
+		if (ro === 'sync_owned') return msg(text, 'table.readonlySync');
+		if (ro === 'owned_parent') return msg(text, 'table.readonlyParent');
 		const k = kindOf(field);
-		if (k !== undefined && k.kind !== 'state' && presentation(k).derived) return 'Computed field · read-only';
-		if (!(exposed?.update?.columns.includes(field) ?? false)) return 'No edit permission for this field';
-		if (editWidgetOf(field) === null) return 'Edit in record sheet';
+		if (k !== undefined && k.kind !== 'state' && presentation(k).derived)
+			return msg(text, 'table.readonlyComputed');
+		if (!(exposed?.update?.columns.includes(field) ?? false))
+			return msg(text, 'table.readonlyNoPermission');
+		if (editWidgetOf(field) === null) return msg(text, 'table.editInSheet');
 		return null;
 	}
 	function inlineEditReason(row: ReadRow, field: string): string | null {
@@ -1527,7 +1531,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		targetField: string
 	): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
 		if (!sameFieldType(anchorField, targetField)) {
-			return { ok: false, reason: 'Different datatype — won’t be affected' };
+			return { ok: false, reason: msg(text, 'table.differentDatatype') };
 		}
 		const editErr = inlineEditReason(targetRow, targetField);
 		if (editErr !== null) return { ok: false, reason: editErr };
@@ -1537,7 +1541,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			const cur = String(committedValue(targetRow, targetField) ?? k.initial);
 			const legal = [cur, ...allowedStateTargets(targetField, k, cur)];
 			if (!legal.includes(anchorVal)) {
-				return { ok: false, reason: `Cannot transition from ${cur} to ${anchorVal}` };
+				return {
+					ok: false,
+					reason: msg(text, 'table.cannotTransition', { from: cur, to: anchorVal })
+				};
 			}
 		}
 		return { ok: true };
@@ -1675,7 +1682,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		stagedEdits = new Map();
 		stagedUndo = [];
 		cellErrors = new Map();
-		toast.success('Discarded unsaved changes');
+		toast.success(msg(text, 'table.discardedChanges'));
 	}
 	function undoStagedEdit() {
 		const prev = stagedUndo.at(-1);
@@ -1720,20 +1727,20 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	}
 	function parseInlineValue(row: ReadRow, field: string, raw: string): { ok: true; value: KindValue } | { ok: false; reason: string } {
 		const k = kindOf(field);
-		if (k === undefined) return { ok: false, reason: 'Unknown field' };
+		if (k === undefined) return { ok: false, reason: msg(text, 'table.unknownField') };
 		const trimmed = raw.trim();
 		const validateKind = (val: KindValue): { ok: true; value: KindValue } | { ok: false; reason: string } => {
-			const issues = problems(k, val);
+			const issues = problems(k, val, '', uiText);
 			if (issues.size > 0) {
-				const rawMsg = [...issues.values()][0] ?? 'Invalid value';
+				const rawMsg = [...issues.values()][0] ?? msg(text, 'table.invalidValue');
 				if (k.kind === 'int' && k.min !== undefined && k.max !== undefined) {
-					return { ok: false, reason: `Must be between ${k.min} and ${k.max}` };
+					return { ok: false, reason: msg(text, 'table.rangeBetween', { min: k.min, max: k.max }) };
 				}
 				if (k.kind === 'int' && k.min !== undefined && typeof val === 'number' && val < k.min) {
-					return { ok: false, reason: `Must be at least ${k.min}` };
+					return { ok: false, reason: msg(text, 'table.rangeMin', { min: k.min }) };
 				}
 				if (k.kind === 'int' && k.max !== undefined && typeof val === 'number' && val > k.max) {
-					return { ok: false, reason: `Must be at most ${k.max}` };
+					return { ok: false, reason: msg(text, 'table.rangeMax', { max: k.max }) };
 				}
 				return { ok: false, reason: text.t(rawMsg) };
 			}
@@ -1742,7 +1749,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (trimmed === '') {
 			return k.optional === true
 				? { ok: true, value: null }
-				: { ok: false, reason: 'Value is required' };
+				: { ok: false, reason: msg(text, 'table.valueRequired') };
 		}
 		switch (k.kind) {
 			case 'text':
@@ -1750,39 +1757,41 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				return validateKind(trimmed);
 			case 'int': {
 				const n = Number(trimmed.replaceAll(',', ''));
-				if (!Number.isInteger(n)) return { ok: false, reason: 'Expected a whole number' };
+				if (!Number.isInteger(n)) return { ok: false, reason: msg(text, 'table.expectedWholeNumber') };
 				return validateKind(n);
 			}
 			case 'decimal': {
 				const clean = trimmed.replaceAll(',', '');
-				if (!/^-?\d+(\.\d+)?$/.test(clean)) return { ok: false, reason: 'Expected a number' };
+				if (!/^-?\d+(\.\d+)?$/.test(clean)) return { ok: false, reason: msg(text, 'table.expectedNumber') };
 				return validateKind(clean);
 			}
 			case 'money': {
 				const clean = trimmed.replace(/[^0-9.-]/g, '');
-				if (!/^-?\d+(\.\d+)?$/.test(clean)) return { ok: false, reason: 'Expected a monetary amount' };
+				if (!/^-?\d+(\.\d+)?$/.test(clean)) return { ok: false, reason: msg(text, 'table.expectedMoney') };
 				return validateKind(clean);
 			}
 			case 'bool': {
 				const lo = trimmed.toLowerCase();
-				if (lo === 'true' || lo === 'yes' || lo === '1') return { ok: true, value: true };
-				if (lo === 'false' || lo === 'no' || lo === '0') return { ok: true, value: false };
-				return { ok: false, reason: 'Expected true or false' };
+				if (lo === 'true' || lo === 'yes' || lo === '1' || lo === '是') return { ok: true, value: true };
+				if (lo === 'false' || lo === 'no' || lo === '0' || lo === '否') return { ok: true, value: false };
+				return { ok: false, reason: msg(text, 'table.expectedBool') };
 			}
 			case 'enum': {
 				const match = k.values.find((v) => v === trimmed || v.toLowerCase() === trimmed.toLowerCase());
-				if (match === undefined) return { ok: false, reason: `Choose one of: ${k.values.join(', ')}` };
+				if (match === undefined)
+					return { ok: false, reason: msg(text, 'table.chooseOneOf', { values: k.values.join(', ') }) };
 				return { ok: true, value: match };
 			}
 			case 'state': {
 				const cur = String(committedValue(row, field) ?? k.initial);
 				const allowed = [cur, ...allowedStateTargets(field, k, cur)];
 				const match = allowed.find((v) => v === trimmed || v.toLowerCase() === trimmed.toLowerCase());
-				if (match === undefined) return { ok: false, reason: `Cannot move from ${cur} to ${trimmed}` };
+				if (match === undefined)
+					return { ok: false, reason: msg(text, 'table.cannotMove', { from: cur, to: trimmed }) };
 				return { ok: true, value: match };
 			}
 			default:
-				return { ok: false, reason: 'Not inline editable' };
+				return { ok: false, reason: msg(text, 'table.notInlineEditable') };
 		}
 	}
 	function stageCellEdits(
@@ -1844,12 +1853,24 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (options?.label !== undefined) {
 			const suffix =
 				invalidCount > 0
-					? ` (${invalidCount} invalid${skipped > invalidCount ? `, ${skipped - invalidCount} skipped` : ''})`
+					? skipped > invalidCount
+						? msg(text, 'table.cellsInvalidSkipped', {
+								invalid: invalidCount,
+								skipped: skipped - invalidCount
+							})
+						: msg(text, 'table.cellsInvalid', { invalid: invalidCount })
 					: skipped > 0
-						? ` (${skipped} skipped)`
+						? msg(text, 'table.cellsSkipped', { skipped })
 						: '';
-			const tail = save_mode === 'auto' ? ' · Auto-saving…' : ' · Save changes or ⌘S';
-			toast.success(`${options.label} ${applied} cell${applied === 1 ? '' : 's'}${suffix}${tail}`);
+			const tail =
+				save_mode === 'auto'
+					? msg(text, 'table.autoSavingTail')
+					: msg(text, 'table.saveHintTail', { keys: format_shortcut('mod+s') });
+			toast.success(
+				applied === 1
+					? msg(text, 'table.cellsEditedOne', { action: options.label, suffix, tail })
+					: msg(text, 'table.cellsEdited', { action: options.label, n: applied, suffix, tail })
+			);
 		}
 		return { applied, skipped };
 	}
@@ -1888,7 +1909,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			if (!Number.isFinite(r) || !Number.isFinite(c)) return;
 			if (targets.length > 1) {
 				stageCellEdits(targets.map((cell) => ({ row: cell.row, col: cell.col, raw: value })), {
-					label: 'Staged'
+					label: msg(text, 'table.actionStaged')
 				});
 				return;
 			}
@@ -1991,18 +2012,19 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				const cur = String(committedValue(row, field) ?? k.initial);
 				const targetState = typeof e.value === 'string' ? e.value : '';
 				if (![cur, ...allowedStateTargets(field, k, cur)].includes(targetState)) {
+					const moveErr = msg(text, 'table.cannotMove', { from: cur, to: targetState });
 					if (options?.tolerant === true) {
 						skipped++;
-						if (firstError === null) firstError = `${colLabel(col)}: Cannot move from ${cur} to ${targetState}`;
+						if (firstError === null) firstError = `${colLabel(col)}: ${moveErr}`;
 						continue;
 					}
-					toast.error(`${colLabel(col)}: Cannot move from ${cur} to ${targetState}`);
+					toast.error(`${colLabel(col)}: ${moveErr}`);
 					return { applied: 0, skipped };
 				}
 			} else if (k !== undefined && relationOf(field) === undefined) {
-				const issues = problems(k, e.value);
+				const issues = problems(k, e.value, '', uiText);
 				if (issues.size > 0) {
-					const reason = [...issues.values()][0] ?? 'Invalid value';
+					const reason = [...issues.values()][0] ?? msg(text, 'table.invalidValue');
 					if (options?.tolerant === true) {
 						skipped++;
 						if (firstError === null) firstError = `${colLabel(col)}: ${reason}`;
@@ -2034,9 +2056,16 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		stagedEdits = next;
 		cellErrors = nextErrors;
 		if (options?.label !== undefined) {
-			const suffix = skipped > 0 ? ` (${skipped} skipped)` : '';
-			const tail = save_mode === 'auto' ? ' · Auto-saving…' : ' · Save changes or ⌘S';
-			toast.success(`${options.label} ${applied} cell${applied === 1 ? '' : 's'}${suffix}${tail}`);
+			const suffix = skipped > 0 ? msg(text, 'table.cellsSkipped', { skipped }) : '';
+			const tail =
+				save_mode === 'auto'
+					? msg(text, 'table.autoSavingTail')
+					: msg(text, 'table.saveHintTail', { keys: format_shortcut('mod+s') });
+			toast.success(
+				applied === 1
+					? msg(text, 'table.cellsEditedOne', { action: options.label, suffix, tail })
+					: msg(text, 'table.cellsEdited', { action: options.label, n: applied, suffix, tail })
+			);
 		}
 		return { applied, skipped };
 	}
@@ -2055,7 +2084,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		editSession = { kind: 'idle' };
 		stageTypedEdits(
 			pe.targets.map((cell) => ({ row: cell.row, col: cell.col, value: nextValue })),
-			{ tolerant: pe.targets.length > 1, ...(pe.targets.length > 1 ? { label: 'Staged' } : {}) }
+			{
+				tolerant: pe.targets.length > 1,
+				...(pe.targets.length > 1 ? { label: msg(text, 'table.actionStaged') } : {})
+			}
 		);
 		queueMicrotask(() => gridFocus.focus(returnCell));
 	}
@@ -2077,7 +2109,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			const current = valueAt(presentRow(row), field) === true;
 			stageTypedEdits(
 				effectiveTargets.map((cell) => ({ row: cell.row, col: cell.col, value: !current })),
-				{ tolerant: effectiveTargets.length > 1, ...(effectiveTargets.length > 1 ? { label: 'Staged' } : {}) }
+				{
+					tolerant: effectiveTargets.length > 1,
+					...(effectiveTargets.length > 1 ? { label: msg(text, 'table.actionStaged') } : {})
+				}
 			);
 			return;
 		}
@@ -2141,7 +2176,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (tsv === '') return null;
 		const b = cellRange.bounds;
 		const n = b === null ? 1 : (b.bottom - b.top + 1) * (b.right - b.left + 1);
-		return { payload: tsv, message: n === 1 ? 'Copied cell' : `Copied ${n} cells` };
+		return {
+			payload: tsv,
+			message: n === 1 ? msg(text, 'table.copiedCell') : msg(text, 'table.copiedCells', { n })
+		};
 	}
 	function copyCellSelection() {
 		const res = cellSelectionPayload();
@@ -2215,7 +2253,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		const anchorVal = valueAt(presentRow(plan.anchorRow), plan.anchorField) ?? null;
 		stageTypedEdits(
 			plan.targets.map((cell) => ({ row: cell.row, col: cell.col, value: anchorVal })),
-			{ tolerant: true, label: 'Filled' }
+			{ tolerant: true, label: msg(text, 'table.actionFilled') }
 		);
 	}
 	function applyPastedText(raw: string): boolean {
@@ -2245,7 +2283,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				if (cellRaw !== undefined) edits.push({ row: origin.row + dr, col: origin.col + dc, raw: cellRaw });
 			}
 		}
-		const result = stageCellEdits(edits, { tolerant: maxRows * maxCols > 1, label: 'Pasted' });
+		const result = stageCellEdits(edits, {
+			tolerant: maxRows * maxCols > 1,
+			label: msg(text, 'table.actionPasted')
+		});
 		if (result.applied > 0 && maxRows > 0 && maxCols > 0) {
 			cellRange.start(origin);
 			cellRange.extend({ row: origin.row + maxRows - 1, col: origin.col + maxCols - 1 });
@@ -2818,7 +2859,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			Array.isArray(fileKind.accept) &&
 			typeof fileKind.max === 'string'
 		) {
-			const problem = fileProblem(fileKind, file);
+			const problem = fileProblem(fileKind, file, uiText);
 			if (problem !== null) {
 				toast.error(problem);
 				return;
@@ -2857,32 +2898,32 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const selectedIds = $derived<readonly string[]>([...selected].map((id) => String(id)));
 
 	// ── keyboard shortcut discovery (`?`) ──
-	register_shortcut_scope('table', 'Table', () =>
+	register_shortcut_scope('table', () => msg(text, 'table.shortcuts'), () =>
 		embedded
 			? []
 			: [
 					...(selectable
 						? [
-								{ keys: 'mod+a', label: 'Select all rows' },
-								{ keys: 'mod+c', label: 'Copy selected rows or cells' }
+								{ keys: 'mod+a', label: msg(text, 'table.keySelectAll') },
+								{ keys: 'mod+c', label: msg(text, 'table.keyCopyRowsOrCells') }
 							]
-						: [{ keys: 'mod+c', label: 'Copy selected cells' }]),
+						: [{ keys: 'mod+c', label: msg(text, 'table.keyCopyCells') }]),
 					...(hasAnyEditableColumn
 						? [
-								{ keys: 'Enter', label: 'Edit active cell' },
-								{ keys: 'mod+v', label: 'Paste cells' },
-								{ keys: 'mod+d', label: 'Fill selection from top-left' },
-								{ keys: 'mod+s', label: 'Save staged changes' },
-								{ keys: 'mod+z', label: 'Undo staged edit' }
+								{ keys: 'Enter', label: msg(text, 'table.keyEditCell') },
+								{ keys: 'mod+v', label: msg(text, 'table.keyPasteCells') },
+								{ keys: 'mod+d', label: msg(text, 'table.keyFill') },
+								{ keys: 'mod+s', label: msg(text, 'table.keySave') },
+								{ keys: 'mod+z', label: msg(text, 'table.keyUndo') }
 							]
 						: []),
 					...(canReorderRows
 						? [
-								{ keys: 'alt+ArrowUp', label: 'Move row up' },
-								{ keys: 'alt+ArrowDown', label: 'Move row down' }
+								{ keys: 'alt+ArrowUp', label: msg(text, 'table.keyMoveRowUp') },
+								{ keys: 'alt+ArrowDown', label: msg(text, 'table.keyMoveRowDown') }
 							]
 						: []),
-					{ keys: 'Escape', label: 'Clear selection' }
+					{ keys: 'Escape', label: msg(text, 'table.clearSelection') }
 				]
 	);
 </script>
@@ -3042,7 +3083,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									onclick={() => editActiveSelection()}
 								>
 									<Glyph name="pencil" class="size-3" />
-									{cellCount > 1 ? `Edit ${cellCount} cells` : msg(text, 'view.editButton')}
+									{cellCount > 1
+										? msg(text, 'table.editCells', { n: cellCount })
+										: msg(text, 'view.editButton')}
 								</Button>
 							{:else}
 								<span
@@ -3062,11 +3105,19 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									'h-6 px-2 text-xs',
 									isColumnConditional(fillPlan.anchorField) && 'border-dashed'
 								]}
-								title={sourcePreview ? `Fill ${fillPlan.compatible} compatible cells with top-left value "${sourcePreview}"` : undefined}
+								title={sourcePreview
+									? msg(text, 'table.fillPreviewTitle', {
+											n: fillPlan.compatible,
+											value: sourcePreview
+										})
+									: undefined}
 								data-cell-fill-btn
 								onclick={fillCellSelection}
 							>
-								Fill {fillPlan.compatible} from top-left (⌘D)
+								{msg(text, 'table.fillFromTopLeft', {
+									n: fillPlan.compatible,
+									keys: format_shortcut('mod+d')
+								})}
 							</Button>
 						{/if}
 						{#if fillPlan !== null && (fillPlan.mismatched > 0 || fillPlan.locked > 0)}
@@ -3074,13 +3125,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								{#if fillPlan.mismatched > 0}
 									<span class="inline-flex items-center gap-1">
 										<span class="border-brand/70 inline-block size-2.5 rounded-[2px] border border-dotted" aria-hidden="true"></span>
-										{fillPlan.mismatched} type mismatch
+										{msg(text, 'table.typeMismatchCount', { n: fillPlan.mismatched })}
 									</span>
 								{/if}
 								{#if fillPlan.locked > 0}
 									<span class="inline-flex items-center gap-1">
 										<Glyph name="lock" class="size-2.5 opacity-70" />
-										{fillPlan.locked} locked
+										{msg(text, 'table.lockedCount', { n: fillPlan.locked })}
 									</span>
 								{/if}
 							</span>
@@ -3094,16 +3145,22 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					{#if errorCount > 0}
 						<span class="text-destructive inline-flex items-center gap-1 font-medium tabular-nums" data-cell-error-count>
 							<span class="bg-destructive size-1.5 rounded-full" aria-hidden="true"></span>
-							{errorCount === 1 ? '1 invalid cell' : `${errorCount} invalid cells`}
+							{errorCount === 1
+								? msg(text, 'table.invalidCellOne')
+								: msg(text, 'table.invalidCells', { n: errorCount })}
 						</span>
 					{/if}
 					{#if stagedCount > 0}
 						<span class="inline-flex items-center gap-1 font-medium text-warning tabular-nums" data-dirty-count>
 							<span class="bg-warning size-1.5 rounded-full" aria-hidden="true"></span>
 							{#if save_mode === 'auto' && saveState === 'idle'}
-								{stagedCount === 1 ? '1 change · auto-saving…' : `${stagedCount} changes · auto-saving…`}
+								{stagedCount === 1
+									? msg(text, 'table.changeAutoSavingOne')
+									: msg(text, 'table.changesAutoSaving', { n: stagedCount })}
 							{:else}
-								{stagedCount === 1 ? '1 unsaved change' : `${stagedCount} unsaved changes`}
+								{stagedCount === 1
+									? msg(text, 'table.unsavedChangeOne')
+									: msg(text, 'table.unsavedChanges', { n: stagedCount })}
 							{/if}
 						</span>
 					{/if}
@@ -3114,7 +3171,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							data-dirty-undo
 							onclick={undoStagedEdit}
 						>
-							Undo
+							{msg(text, 'table.undo')}
 						</Button>
 					{/if}
 					<Button
@@ -3124,7 +3181,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						disabled={saveState === 'saving'}
 						onclick={discardStagedEdits}
 					>
-						Discard
+						{msg(text, 'table.discard')}
 					</Button>
 					{#if stagedCount > 0}
 						<Button
@@ -3138,10 +3195,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							onclick={saveStagedEdits}
 						>
 							{saveState === 'saving'
-								? 'Saving…'
+								? msg(text, 'table.saving')
 								: stagedNeedsApproval
-									? 'Submit for approval'
-									: 'Save changes'}
+									? msg(text, 'table.submitForApproval')
+									: msg(text, 'table.saveChanges')}
 						</Button>
 					{/if}
 				</span>
@@ -3273,9 +3330,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					}
 				: undefined}
 			locked={modelReadonly || (inlineEditEnabled && !hasAnyEditableColumn)
-				? 'Read-only'
+				? msg(text, 'table.readonly')
 				: allRowsLocked
-					? 'Locked'
+					? msg(text, 'table.locked')
 					: false}
 		/>{/if}
 	{#if notice}<p
@@ -3608,7 +3665,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												{#if hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
 													<span
 														data-column-readonly
-														title={columnReadonlyReason(f) ?? 'Read-only'}
+														title={columnReadonlyReason(f) ?? msg(text, 'table.readonly')}
 														class="text-muted-foreground/50 inline-flex shrink-0 items-center"
 													>
 														<Glyph name="lock" class="size-2.5" />
@@ -3616,7 +3673,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												{:else if hasAnyEditableColumn && !allRowsLocked && exposed?.grants?.update !== 'conditional' && isColumnConditional(f)}
 													<span
 														data-column-conditional
-														title="Conditional — changes require approval or policy check"
+														title={msg(text, 'table.conditionalHeader')}
 														class="border-brand/70 inline-block size-2 shrink-0 rounded-full border border-dashed"
 													></span>
 												{/if}
@@ -3902,7 +3959,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												isRangeMulti && !isRangeAnchor && fillPlan !== null
 													? fillPlan.anchorEditable
 														? canFillTarget(fillPlan.anchorRow, fillPlan.anchorField, row, col.field)
-														: { ok: false as const, reason: 'Anchor cell is read-only' }
+														: { ok: false as const, reason: msg(text, 'table.anchorReadonly') }
 													: { ok: true as const }}
 											{@const isRangeLocked = isRangeMulti && isCellReadonly}
 											{@const isRangeMismatch = isRangeMulti && !isRangeAnchor && !isCellReadonly && !rangeCompat.ok}
@@ -3977,13 +4034,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												data-cell-range={(isCellInRange && multiple) || undefined}
 												data-cell-editing={(isCellEditing || isPopoverOpen) || undefined}
 												title={cellErr !== null
-													? `Invalid: ${cellErr}`
+													? msg(text, 'table.invalidTitle', { reason: cellErr })
 													: isRangeMismatch && !rangeCompat.ok
 														? rangeCompat.reason
 														: isCellReadonly
 															? (cellEditReason ?? undefined)
 															: isCellConditional
-																? 'Conditional — changes may require approval'
+																? msg(text, 'table.conditionalCell')
 																: undefined}
 												{@attach gridFocus.cell(gridCoord)}
 												ondragover={(e) => {
@@ -4260,7 +4317,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																				{@attach focusInput}
 																				type="text"
 																				value={activeEdit.query}
-																				placeholder={`Search ${colLabel(c)}…`}
+																				placeholder={msg(text, 'table.searchField', { field: colLabel(c) })}
 																				data-cell-combobox-search
 																				oninput={(e) => {
 																					if (editSession.kind === 'popover') {
@@ -4295,7 +4352,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																		</div>
 																		<div class="flex max-h-48 flex-col gap-0.5 overflow-y-auto" role="listbox">
 																			{#if activeEdit.widget === 'relation' && relationHits.loading && opts.length === 0}
-																				<p class="text-muted-foreground px-2 py-1.5 text-xs">Searching…</p>
+																				<p class="text-muted-foreground px-2 py-1.5 text-xs">
+																					{msg(text, 'table.searching')}
+																				</p>
 																			{:else}
 																				{#each opts as opt, oi (opt.value)}
 																					{@const isCurrent = String(activeEdit.value ?? '') === opt.value}
@@ -4316,7 +4375,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																						{/if}
 																					</button>
 																				{:else}
-																					<p class="text-muted-foreground px-2 py-1.5 text-xs">No matching options</p>
+																					<p class="text-muted-foreground px-2 py-1.5 text-xs">
+																						{msg(text, 'table.noMatchingOptions')}
+																					</p>
 																				{/each}
 																			{/if}
 																			{#if (activeEdit.widget === 'enum' && kindOf(activeEdit.field)?.optional === true) || (activeEdit.widget === 'relation' && (relationOf(activeEdit.field)?.optional === true || kindOf(activeEdit.field)?.optional === true))}
@@ -4325,22 +4386,22 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																					class="text-muted-foreground hover:bg-accent mt-0.5 border-t px-2 pt-1.5 pb-1 text-left text-xs"
 																					onclick={() => commitPopoverEdit(null)}
 																				>
-																					Clear value
+																					{msg(text, 'view.clearValue')}
 																				</button>
 																			{/if}
 																		</div>
 																		{#if activeEdit.widget === 'state'}
 																			<p class="text-muted-foreground border-t pt-1 text-tiny">
-																				Only legal state transitions shown
+																				{msg(text, 'table.legalTransitionsHint')}
 																			</p>
 																		{/if}
 																	</div>
 																{:else if editorKind !== undefined}
 																	<div class="flex flex-col gap-2">
 																		<div class="text-muted-foreground flex items-center justify-between text-micro font-medium">
-																			<span>{colLabel(c)}{activeEdit.targets.length > 1 ? ` · ${activeEdit.targets.length} cells` : ''}</span>
+																			<span>{colLabel(c)}{activeEdit.targets.length > 1 ? ` · ${msg(text, 'table.popoverCells', { n: activeEdit.targets.length })}` : ''}</span>
 																			{#if isColumnConditional(activeEdit.field)}
-																				<span class="border-brand/60 text-brand-text rounded border border-dashed px-1 text-tiny">Approval</span>
+																				<span class="border-brand/60 text-brand-text rounded border border-dashed px-1 text-tiny">{msg(text, 'table.approvalBadge')}</span>
 																			{/if}
 																		</div>
 																		<Editor
@@ -4361,7 +4422,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																		{#if relSpec === undefined || relSpec.targets.length > 1}
 																			<div class="flex items-center justify-end gap-1.5 border-t pt-2">
 																				<Button variant="ghost" class="h-6 px-2 text-xs" onclick={() => (editSession = { kind: 'idle' })}>
-																					Cancel
+																					{msg(text, 'record.cancel')}
 																				</Button>
 																				<Button
 																					variant="default"
@@ -4369,7 +4430,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																					data-cell-popover-apply
 																					onclick={() => commitPopoverEdit(activeEdit.value)}
 																				>
-																					Apply
+																					{msg(text, 'table.apply')}
 																				</Button>
 																			</div>
 																		{/if}
@@ -4437,7 +4498,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																			type="button"
 																			data-row-reorder={row.id}
 																			aria-label={msg(text, 'table.reorderRow')}
-																			title="Drag or Alt+↑/↓ to reorder"
+																			title={msg(text, 'table.reorderHint')}
 																			class="text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
 																			onclick={(e) => e.stopPropagation()}
 																			onkeydown={(e) => {
@@ -4476,7 +4537,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 																	type="button"
 																	data-row-reorder={row.id}
 																	aria-label={msg(text, 'table.reorderRow')}
-																	title="Drag or Alt+↑/↓ to reorder"
+																	title={msg(text, 'table.reorderHint')}
 																	class="text-muted-foreground/60 hover:text-foreground -ml-1.5 mr-1 inline-flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm align-middle opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
 																	onclick={(e) => e.stopPropagation()}
 																	onkeydown={(e) => {
@@ -4531,13 +4592,15 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													{#if cellErr !== null && !isSlot}
 														<span
 															data-error-mark
-															title={`Invalid: ${cellErr}`}
+															title={msg(text, 'table.invalidTitle', { reason: cellErr })}
 															class="border-t-destructive pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
 														></span>
 													{:else if isDirty && !isSlot}
 														<span
 															data-dirty-mark
-															title={`Modified (was: ${show(committedValue(row, col.field), client?.locale) || '—'})`}
+															title={msg(text, 'table.modifiedTitle', {
+																was: show(committedValue(row, col.field), client?.locale) || '—'
+															})}
 															class="border-t-warning pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
 														></span>
 													{/if}
@@ -4545,7 +4608,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														<!-- svelte-ignore a11y_no_static_element_interactions -->
 														<span
 															data-fill-handle
-															title="Drag to expand selection and fill compatible cells"
+															title={msg(text, 'table.dragFillHint')}
 															class="bg-brand border-card absolute right-[-3px] bottom-[-3px] z-[4] size-2 cursor-crosshair rounded-[1px] border"
 															onpointerdown={(e) => startFillDrag(e, gridCoord)}
 														></span>

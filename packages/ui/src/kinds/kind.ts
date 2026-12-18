@@ -8,8 +8,13 @@ import { Predicate } from 'effect';
 import type { Fields, FileRef, Json, Kind, KindOf, Point, Value } from '@norbital-ai/store/kind';
 import { input_schema } from '@norbital-ai/store/kind';
 import { Schema, Result } from 'effect';
+import { UI_TEXT, type UiTextKey } from '../i18n.js';
+import { fill } from '../text/messages.js';
 import { KINDS, sortable } from './registry.js';
 export type { Fields, FileRef, Json, Kind, KindOf, Point, Value };
+/** Chrome string lookup passed to advisory validators (`ui_text()`). */
+export type UiTextLookup = (key: UiTextKey) => string;
+const defaultUiText: UiTextLookup = (key) => UI_TEXT[key];
 
 /** The custom renderer registered for a built-in or tenant field. */
 export function field_name(kind: Kind): string | undefined {
@@ -103,14 +108,16 @@ function sizeBytes(size: string): number {
 }
 export function fileProblem(
 	kind: KindOf<'file'>,
-	file: { readonly type: string; readonly size: number; readonly name: string }
+	file: { readonly type: string; readonly size: number; readonly name: string },
+	t: UiTextLookup = defaultUiText
 ): string | null {
 	const ok = kind.accept.some(
 		(p) =>
 			p === '*/*' || (p.endsWith('/*') ? file.type.startsWith(p.slice(0, -1)) : file.type === p)
 	);
-	if (!ok) return `${file.name}: expected ${kind.accept.join(', ')}`;
-	if (file.size > sizeBytes(kind.max)) return `${file.name}: over ${kind.max}`;
+	if (!ok) return fill(t('valFileAccept'), { name: file.name, accept: kind.accept.join(', ') });
+	if (file.size > sizeBytes(kind.max))
+		return fill(t('valFileMax'), { name: file.name, max: kind.max });
 	return null;
 }
 /** At most 20 files per field. */
@@ -356,27 +363,27 @@ function dateText(s: string, locale: string): string {
 
 // ── parsing typed text (text-shaped editors) ──
 export type Parsed = { value: Value } | { error: string };
-export function parse(kind: Kind, text: string): Parsed {
+export function parse(kind: Kind, text: string, ui: UiTextLookup = defaultUiText): Parsed {
 	const t = text.trim();
 	if (t === '') return { value: null };
 	switch (kind.kind) {
 		case 'int':
-			return /^-?\d+$/.test(t) ? { value: Number(t) } : { error: 'expected an integer' };
+			return /^-?\d+$/.test(t) ? { value: Number(t) } : { error: ui('valExpectedInt') };
 		case 'number':
-			return Number.isFinite(Number(t)) ? { value: Number(t) } : { error: 'expected a number' };
+			return Number.isFinite(Number(t)) ? { value: Number(t) } : { error: ui('valExpectedNumber') };
 		case 'decimal':
 		case 'money': {
 			// a typed leading point is the same number ('.56' → '0.56'): correct it rather than refusing the entry
 			const s = t.replace(/[,\s_]/g, '').replace(/^(-?)\./, '$10.');
-			if (!/^-?\d+(\.\d+)?$/.test(s)) return { error: 'expected a decimal' };
+			if (!/^-?\d+(\.\d+)?$/.test(s)) return { error: ui('valExpectedDecimal') };
 			const scale = kind.kind === 'decimal' ? kind.scale : undefined;
 			if (scale !== undefined && (s.split('.')[1]?.length ?? 0) > scale)
-				return { error: `at most ${scale} decimal places` };
+				return { error: fill(ui('valMaxDecimals'), { scale }) };
 			return { value: s };
 		}
 		case 'point': {
 			const p = parsePoint(t);
-			return p === null ? { error: 'expected latitude, longitude' } : { value: p };
+			return p === null ? { error: ui('valExpectedPoint') } : { value: p };
 		}
 		default:
 			return { value: t };
@@ -386,13 +393,14 @@ export function parse(kind: Kind, text: string): Parsed {
 export function moneyProblem(
 	amount: string,
 	currency: string | undefined,
-	scale?: number
+	scale?: number,
+	t: UiTextLookup = defaultUiText
 ): string | null {
 	const places = amount.split('.')[1]?.replace(/0+$/, '').length ?? 0;
-	if (scale !== undefined) return places > scale ? `at most ${scale} decimal places` : null;
+	if (scale !== undefined) return places > scale ? fill(t('valMaxDecimals'), { scale }) : null;
 	if (currency === undefined) return null;
 	const d = minorDigits(currency);
-	return places > d ? `${currency} has ${d} decimal places` : null;
+	return places > d ? fill(t('valCurrencyDecimals'), { currency, digits: d }) : null;
 }
 
 // ── advisory validation, same wording as decode ──
@@ -402,7 +410,11 @@ export const required = (kind: Kind): boolean =>
 	kind.default === undefined &&
 	!KINDS[kind.kind].derived &&
 	kind.kind !== 'state';
-export function problem(kind: Kind, value: Value | undefined): string | null {
+export function problem(
+	kind: Kind,
+	value: Value | undefined,
+	t: UiTextLookup = defaultUiText
+): string | null {
 	const v = value ?? null;
 	if (
 		v === null ||
@@ -411,51 +423,54 @@ export function problem(kind: Kind, value: Value | undefined): string | null {
 		if (!required(kind)) return null;
 		return kind.many === true && kind.kind !== 'file' && (kind.min_items ?? 0) === 0 && v !== null
 			? null
-			: 'is required';
+			: t('valRequired');
 	}
 	if (kind.many === true) {
-		if (!Arr.isArray<Value>(v)) return 'expected a list';
+		if (!Arr.isArray<Value>(v)) return t('valExpectedList');
 		if (
 			(kind.min_items !== undefined && v.length < kind.min_items) ||
 			(kind.max_items !== undefined && v.length > kind.max_items)
 		)
-			return 'has the wrong number of items';
+			return t('valWrongItemCount');
 		return null;
 	}
 	const range = (n: number, k: { min?: number; max?: number }) =>
 		(k.min !== undefined && n < k.min) || (k.max !== undefined && n > k.max)
-			? 'is out of range'
+			? t('valOutOfRange')
 			: null;
 	switch (kind.kind) {
 		case 'text':
-			if (typeof v !== 'string') return 'expected text';
-			if (kind.max !== undefined && v.length > kind.max) return `is over ${kind.max} characters`;
-			if (kind.format === 'email' && !/^[^@\s]+@[^@\s]+$/.test(v))
-				return 'expected an email address';
-			if (kind.format === 'url' && !URL.canParse(v)) return 'expected a URL';
-			if (kind.format === 'phone' && !/^\+?[\d\s()-]{5,}$/.test(v))
-				return 'expected a phone number';
+			if (typeof v !== 'string') return t('valExpectedText');
+			if (kind.max !== undefined && v.length > kind.max)
+				return fill(t('valMaxChars'), { max: kind.max });
+			if (kind.format === 'email' && !/^[^@\s]+@[^@\s]+$/.test(v)) return t('valExpectedEmail');
+			if (kind.format === 'url' && !URL.canParse(v)) return t('valExpectedUrl');
+			if (kind.format === 'phone' && !/^\+?[\d\s()-]{5,}$/.test(v)) return t('valExpectedPhone');
 			return null;
 		case 'int':
-			return typeof v !== 'number' || !Number.isInteger(v) ? 'expected an integer' : range(v, kind);
+			return typeof v !== 'number' || !Number.isInteger(v) ? t('valExpectedInt') : range(v, kind);
 		case 'number':
-			return typeof v !== 'number' || !Number.isFinite(v) ? 'expected a number' : range(v, kind);
+			return typeof v !== 'number' || !Number.isFinite(v)
+				? t('valExpectedNumber')
+				: range(v, kind);
 		case 'decimal': {
-			const p = parse(kind, String(v));
+			const p = parse(kind, String(v), t);
 			return 'error' in p ? p.error : range(Number(String(v)), kind);
 		}
 		case 'money':
-			return /^-?\d+(\.\d+)?$/.test(String(v)) ? null : 'expected a decimal';
+			return /^-?\d+(\.\d+)?$/.test(String(v)) ? null : t('valExpectedDecimal');
 		case 'date':
-			return /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? null : 'expected a date (YYYY-MM-DD)';
+			return /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? null : t('valExpectedDate');
 		case 'instant':
-			return Number.isNaN(Date.parse(String(v))) ? 'expected an instant' : null;
+			return Number.isNaN(Date.parse(String(v))) ? t('valExpectedInstant') : null;
 		case 'enum':
-			return kind.values.includes(String(v)) ? null : `expected one of ${kind.values.join(', ')}`;
+			return kind.values.includes(String(v))
+				? null
+				: fill(t('valExpectedOneOf'), { values: kind.values.join(', ') });
 		case 'period': {
-			if (!value_object(v)) return 'expected a period';
+			if (!value_object(v)) return t('valExpectedPeriod');
 			const [a, b] = kind.of === 'date' ? [v['from'], v['to']] : [v['start'], v['end']];
-			if (a === null || a === undefined) return 'needs a start';
+			if (a === null || a === undefined) return t('valPeriodNeedsStart');
 			// empty or inverted periods are refused: a date period is inclusive, an instant one closed-open
 			if (
 				b !== null &&
@@ -464,24 +479,29 @@ export function problem(kind: Kind, value: Value | undefined): string | null {
 					? String(b) < String(a)
 					: Date.parse(String(b)) <= Date.parse(String(a)))
 			)
-				return 'ends before it starts';
+				return t('valPeriodInverted');
 			return null;
 		}
 		case 'point':
-			return isPoint(v) && validPoint(v) ? null : 'expected latitude, longitude';
+			return isPoint(v) && validPoint(v) ? null : t('valExpectedPoint');
 		case 'file':
 			return (Arr.isArray<Value>(v) ? v.length > MAX_FILES : false)
-				? `at most ${MAX_FILES} files`
+				? fill(t('valMaxFiles'), { max: MAX_FILES })
 				: null;
 		default:
 			return null;
 	}
 }
 /** Every problem of a structured value by dotted path (`lines.0.amount`), as decode reports them. */
-export function problems(kind: Kind, value: Value | undefined, at = ''): Map<string, string> {
+export function problems(
+	kind: Kind,
+	value: Value | undefined,
+	at = '',
+	t: UiTextLookup = defaultUiText
+): Map<string, string> {
 	const out = new Map<string, string>();
 	const walk = (k: Kind, v: Value | undefined, path: string) => {
-		const p = problem(k, v);
+		const p = problem(k, v, t);
 		if (p !== null) {
 			out.set(path, p);
 			return;
@@ -500,7 +520,7 @@ export function problems(kind: Kind, value: Value | undefined, at = ''): Map<str
 		else if (k.kind === 'union' && 'arms' in k && object !== null) {
 			const arm = k.arms[String(object[k.by])];
 			if (arm === undefined)
-				out.set(join(k.by), `expected one of ${Object.keys(k.arms).join(', ')}`);
+				out.set(join(k.by), fill(t('valExpectedOneOf'), { values: Object.keys(k.arms).join(', ') }));
 			else for (const [f, fk] of Object.entries(arm)) walk(fk, object[f], join(f));
 		}
 	};

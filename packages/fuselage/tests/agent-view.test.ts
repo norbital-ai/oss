@@ -717,7 +717,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		expect(rail).toHaveLength(3);
 		expect(rail[0]).toMatchObject({
 			tool: 'read',
-			verb: 'Read',
+			verb: 'Read records',
 			target: 'contacts',
 			count: 12,
 			ms: 60,
@@ -734,7 +734,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		});
 		expect(rail[2]).toMatchObject({
 			tool: 'read',
-			verb: 'Read',
+			verb: 'Read records',
 			target: 'contacts',
 			count: 1,
 			ms: 4,
@@ -795,7 +795,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		expect(() => stepView('run_js', { code: longA }, undefined, loopedWithFailure)).not.toThrow();
 	});
 
-	it('formats permission scopes into plain English', () => {
+	it('formats permission scopes into plain English and localized Chinese', () => {
 		expect(scopeWords('act:activities.create')).toBe('Create activities');
 		expect(scopeWords('act:sales_order.create,order_line.create')).toBe(
 			'Create sales order, Create order line'
@@ -805,5 +805,19 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		expect(scopeWords('settings:set_agent')).toBe('Change Assistant settings');
 		expect(scopeWords('mcp:github')).toBe('Github tools');
 		expect(scopeWords(undefined)).toBe('');
+
+		const zh = (key: string) =>
+			({
+				Create: '创建',
+				'Run {name}': '运行 {name}',
+				'Send HTTP requests': '发送 HTTP 请求',
+				'Change Assistant settings': '更改助手设置',
+				'{name} tools': '{name} 工具'
+			})[key] ?? key;
+		expect(scopeWords('act:activities.create', zh)).toBe('创建 activities');
+		expect(scopeWords('run:recalculate_totals', zh)).toBe('运行 recalculate totals');
+		expect(scopeWords('http:send', zh)).toBe('发送 HTTP 请求');
+		expect(scopeWords('settings:set_agent', zh)).toBe('更改助手设置');
+		expect(scopeWords('mcp:github', zh)).toBe('Github 工具');
 	});
 });

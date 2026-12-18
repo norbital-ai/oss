@@ -3,6 +3,7 @@
 // to be wired into a page; interrupting the Effect dismisses it.
 import { Effect } from 'effect';
 import { mount, unmount } from 'svelte';
+import { ui_text_context } from '../utils.js';
 import ConfirmDialog from './confirm-dialog.svelte';
 
 export type ConfirmOptions = {
@@ -27,8 +28,10 @@ export const confirm_action = (options: ConfirmOptions): Effect.Effect<boolean> 
 			view = null;
 			void unmount(closing).then(() => target.remove());
 		};
+		const context = ui_text_context();
 		view = mount(ConfirmDialog, {
 			target,
+			...(context === undefined ? {} : { context }),
 			props: {
 				...options,
 				on_answer: (confirmed: boolean) => resume(Effect.succeed(confirmed)),

@@ -1,7 +1,7 @@
 import { UI_TEXT, type UiTextKey } from '../i18n.js';
 export { ui_text_for, type UiTextKey } from '../i18n.js';
 import { type ClassValue, clsx } from 'clsx';
-import { getContext, setContext } from 'svelte';
+import { getContext, onDestroy, setContext } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
 import { extendTailwindMerge } from 'tailwind-merge';
 
@@ -105,12 +105,37 @@ export const coarsePointer = new MediaQuery('pointer: coarse');
 export const noHover = new MediaQuery('hover: none');
 
 const TEXT = Symbol.for('norbital.ui.text');
+/** Static or reactive provider of the kit's chrome strings. */
+export type UiTextSource =
+	| Partial<Record<UiTextKey, string>>
+	| (() => Partial<Record<UiTextKey, string>>);
+type BrowserTextEntry = { readonly source: UiTextSource };
+const browserUiTextStack: BrowserTextEntry[] = [];
 /** Sets the kit's chrome strings for everything beneath (the shell passes the workspace locale's text once). */
-export const set_ui_text = (text: Partial<Record<UiTextKey, string>>) => setContext(TEXT, text);
+export const set_ui_text = (text: UiTextSource) => {
+	if (typeof document !== 'undefined') {
+		const entry: BrowserTextEntry = { source: text };
+		browserUiTextStack.push(entry);
+		onDestroy(() => {
+			const idx = browserUiTextStack.lastIndexOf(entry);
+			if (idx !== -1) browserUiTextStack.splice(idx, 1);
+		});
+	}
+	return setContext(TEXT, text);
+};
+/** Context map carrying the active browser `ui_text` for overlays mounted directly on `document.body`. */
+export const ui_text_context = (): Map<symbol, unknown> | undefined => {
+	if (typeof document === 'undefined') return undefined;
+	const active = browserUiTextStack.at(-1);
+	return active === undefined ? undefined : new Map([[TEXT, active.source]]);
+};
 /** Resolve once per component (it reads context); returns `t(key)`. */
 export function ui_text(): (key: UiTextKey) => string {
-	const text = getContext<Partial<Record<UiTextKey, string>> | undefined>(TEXT);
-	return (key) => text?.[key] ?? UI_TEXT[key];
+	const source = getContext<UiTextSource | undefined>(TEXT);
+	return (key) => {
+		const text = typeof source === 'function' ? source() : source;
+		return text?.[key] ?? UI_TEXT[key];
+	};
 }
 
 const FIELD_CONTROL = Symbol.for('norbital.ui.field.control');

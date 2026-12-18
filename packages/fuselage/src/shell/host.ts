@@ -146,6 +146,8 @@ import {
 	VISITOR_APP,
 	type ShellBoot
 } from './nav.ts';
+import { workspace_text } from './i18n.ts';
+import { SHELL_ZH } from './i18n-zh.ts';
 import {
 	TourMove,
 	TourSessions,
@@ -1434,11 +1436,17 @@ WHERE u.id = $1`,
 	});
 	// A tour may span a membership change on another host. Re-read the actor before
 	// planning, after inference, on each advance and before acknowledging its render.
-	const guideSurface = Effect.fn('shell.guideSurface')(function* (member: string) {
+	const guideSurface = Effect.fn('shell.guideSurface')(function* (
+		member: string,
+		locale?: string | undefined
+	) {
 		const current = yield* new Authorities(m, release).member(h.db, h.publication, member);
 		if (!current || c.live !== undefined) return { current, catalogue: [] };
 		const workspace = shellWorkspace();
 		const available = yield* memberNav(current);
+		const targetLocale = locale ?? m.workspace.locale;
+		const localizedMessages = workspace_text(m.messages, m.locales, targetLocale);
+		const framework = targetLocale.toLowerCase().startsWith('zh') ? SHELL_ZH : undefined;
 		const catalogue = tourTargets(
 			{
 				workspace,
@@ -1453,7 +1461,7 @@ WHERE u.id = $1`,
 			},
 			(m.workspace.connections?.length ?? 0) > 0 ||
 				Object.values(m.integrations).some((def) => scope_of(def) !== 'personal'),
-			(key) => m.messages?.[key] ?? key
+			(key) => localizedMessages[key] ?? framework?.[key] ?? key
 		);
 		return { current, catalogue };
 	});
@@ -1489,10 +1497,10 @@ WHERE u.id = $1`,
 					getHeader(request, HEADERS.kiosk)
 				)
 					return refused('forbidden', 'A tour requires a signed-in workspace tab.', 403);
-				const { current, catalogue } = yield* guideSurface(auth.actor.id);
 				const now = yield* Clock.currentTimeMillis;
 				const owner = sha256_hex(JSON.stringify([auth.actor.id, x.token]));
 				if (path.endsWith('/move')) {
+					const { catalogue } = yield* guideSurface(auth.actor.id);
 					const move = yield* requestBody(request, TourMove);
 					const position = tours.move(owner, move, catalogue, now);
 					if (!position) yield* Effect.logInfo('tour.step.refused');
@@ -1502,8 +1510,6 @@ WHERE u.id = $1`,
 						? json({ value: position })
 						: refused('forbidden', 'This step is no longer available.', 403);
 				}
-				if (!current || !catalogue.length)
-					return refused('forbidden', 'The tour is unavailable for this session.', 403);
 				const input = yield* requestBody(
 					request,
 					Schema.Struct({
@@ -1521,6 +1527,9 @@ WHERE u.id = $1`,
 					input.locale.length > 40
 				)
 					return refused('invalid', 'Invalid tour request.', 400);
+				const { current, catalogue } = yield* guideSurface(auth.actor.id, input.locale);
+				if (!current || !catalogue.length)
+					return refused('forbidden', 'The tour is unavailable for this session.', 403);
 				// no goal is "show me around": planned from the catalogue alone, with no model and no wait
 				if (input.goal.trim() === '') {
 					const steps = overview(catalogue, input.locale);
@@ -1616,7 +1625,7 @@ WHERE u.id = $1`,
 											const id = `think:${event.turn}`;
 											const runningLabel =
 												event.turn === 1
-													? labelOf('Understanding request…', '正在理解你的目标…')
+													? labelOf('Understanding request…', '正在理解您的目标…')
 													: labelOf('Planning route…', '正在规划路线…');
 											const doneLabel =
 												event.turn === 1
@@ -1756,7 +1765,7 @@ WHERE u.id = $1`,
 							label: labelOf('Verifying permissions and route…', '正在校验权限与路线…'),
 							status: 'running'
 						});
-						const fresh = (yield* guideSurface(actorId)).catalogue;
+						const fresh = (yield* guideSurface(actorId, input.locale)).catalogue;
 						const outline = verifiedOutline(replyResult.success, fresh, input.locale, input.goal);
 						if (!outline) {
 							yield* Effect.logInfo('tour.preflight.refused');
@@ -1768,7 +1777,10 @@ WHERE u.id = $1`,
 							Queue.offerUnsafe(queue, {
 								t: 'error',
 								code: 'invalid',
-								message: 'No verified route to that goal is available.',
+								message: labelOf(
+									'No verified route to that goal is available.',
+									'未找到可到达该目标的已验证路线。'
+								),
 								status: 422
 							});
 							yield* Queue.end(queue);
@@ -1808,7 +1820,7 @@ WHERE u.id = $1`,
 							Queue.offerUnsafe(queue, {
 								t: 'error',
 								code: 'unavailable',
-								message: 'Too many active tours.',
+								message: labelOf('Too many active tours.', '活动导览数量已达上限。'),
 								status: 503
 							});
 							yield* Queue.end(queue);

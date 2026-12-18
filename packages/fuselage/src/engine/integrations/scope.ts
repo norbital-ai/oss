@@ -244,33 +244,41 @@ export function emailRecipientsOf(email: Json | null | undefined): string[] {
 	return out;
 }
 
-/** Concise human-readable scope summary tokens (English keys for `t(...)`). */
+/** Concise human-readable scope summary tokens (localized when `t` is given). */
 export function scopeSummaryParts(
 	scope: ListeningScope | null | undefined,
-	isEmail: boolean
+	isEmail: boolean,
+	t: (key: string) => string = (key) => key
 ): readonly string[] {
 	if (scope === null || scope === undefined) return [];
 	const parts: string[] = [];
 	const dm = scope.dm ?? { mode: 'all' };
-	if (dm.mode === 'off') parts.push(isEmail ? 'No senders' : 'DMs off');
+	if (dm.mode === 'off') parts.push(t(isEmail ? 'No senders' : 'DMs off'));
 	else if (dm.mode === 'selected') {
 		const count = (dm.teams?.length ?? 0) + (dm.members?.length ?? 0) + (dm.handles?.length ?? 0);
 		parts.push(
 			isEmail
 				? count === 0
-					? 'No senders selected'
-					: `${count} sender rule${count === 1 ? '' : 's'}`
+					? t('No senders selected')
+					: t(count === 1 ? '{count} sender rule' : '{count} sender rules').replace(
+							'{count}',
+							String(count)
+						)
 				: count === 0
-					? 'No DMs selected'
-					: `${count} DM rule${count === 1 ? '' : 's'}`
+					? t('No DMs selected')
+					: t(count === 1 ? '{count} DM rule' : '{count} DM rules').replace('{count}', String(count))
 		);
 	}
 	if (!isEmail) {
 		const groups = scope.groups ?? { mode: 'all' };
-		if (groups.mode === 'off') parts.push('Groups off');
+		if (groups.mode === 'off') parts.push(t('Groups off'));
 		else if (groups.mode === 'selected') {
 			const count = groups.threads?.length ?? 0;
-			parts.push(count === 0 ? 'No groups selected' : `${count} group${count === 1 ? '' : 's'}`);
+			parts.push(
+				count === 0
+					? t('No groups selected')
+					: t(count === 1 ? '{count} group' : '{count} groups').replace('{count}', String(count))
+			);
 		}
 	}
 	return parts;

@@ -141,11 +141,11 @@ class NorbitalShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProto
     @objc func openSettings(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let url = URL(string: UIApplication.openSettingsURLString) else {
-                call.reject("Settings unavailable")
+                call.reject(NSLocalizedString("settings_unavailable", value: "Settings unavailable", comment: ""))
                 return
             }
             UIApplication.shared.open(url) { opened in
-                if opened { call.resolve() } else { call.reject("Settings unavailable") }
+                if opened { call.resolve() } else { call.reject(NSLocalizedString("settings_unavailable", value: "Settings unavailable", comment: "")) }
             }
         }
     }
@@ -154,7 +154,7 @@ class NorbitalShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProto
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             DispatchQueue.main.async {
                 guard granted else {
-                    call.reject("Notifications are not allowed", "DENIED")
+                    call.reject(NSLocalizedString("notifications_not_allowed", value: "Notifications are not allowed", comment: ""), "DENIED")
                     return
                 }
                 self.registering.append(call)
@@ -182,7 +182,7 @@ class NorbitalShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProto
     }
 
     @objc private func failed(_ notification: Notification) {
-        let message = (notification.object as? Error)?.localizedDescription ?? "APNs registration failed"
+        let message = (notification.object as? Error)?.localizedDescription ?? NSLocalizedString("apns_registration_failed", value: "APNs registration failed", comment: "")
         DispatchQueue.main.async {
             let calls = self.registering
             self.registering = []

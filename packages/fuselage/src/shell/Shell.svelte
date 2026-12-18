@@ -1492,6 +1492,7 @@
 			<TableSkeleton />
 		{:then { default: Bulletin }}
 			<Bulletin
+				ctx={fuselage === null ? undefined : pageContext()}
 				{t}
 				path={current.path}
 				admin={boot.admin}
@@ -1606,7 +1607,7 @@
 				eyebrow={t('Opening')}
 				name={workspace?.name ?? config.workspace_name}
 				title={billingPaused
-					? locale.startsWith('zh')
+					? locale.toLowerCase().startsWith('zh')
 						? '工作区因账单问题已暂停'
 						: 'Workspace paused for billing'
 					: t('Unable to open the workspace')}
@@ -1616,7 +1617,7 @@
 				<span class="sr-only" role="alert">{t(failure.message)}</span>
 				<Button class="access-action w-full" onclick={() => location.reload()}>
 					{billingPaused
-						? locale.startsWith('zh')
+						? locale.toLowerCase().startsWith('zh')
 							? '查看恢复步骤'
 							: 'View recovery steps'
 						: t('Try again')}
@@ -1882,12 +1883,12 @@
 						class="flex flex-wrap items-center justify-between gap-2 border-b bg-muted px-4 py-2 text-sm"
 					>
 						<span>
-							{locale.startsWith('zh')
+							{locale.toLowerCase().startsWith('zh')
 								? '工作区因账单问题已暂停。'
 								: 'Workspace access is paused for billing.'}
 						</span>
 						<Button variant="outline" onclick={() => location.reload()}>
-							{locale.startsWith('zh') ? '查看恢复步骤' : 'View recovery steps'}
+							{locale.toLowerCase().startsWith('zh') ? '查看恢复步骤' : 'View recovery steps'}
 						</Button>
 					</div>
 				{/if}
@@ -1909,7 +1910,7 @@
 							? (goal) =>
 									agent.open({
 										conversation: null,
-										prompt: locale.startsWith('zh')
+										prompt: locale.toLowerCase().startsWith('zh')
 											? `在工作区中构建：${goal}`
 											: `Build this into the workspace: ${goal}`
 									})

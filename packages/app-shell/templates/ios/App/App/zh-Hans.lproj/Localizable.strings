@@ -1,0 +1,3 @@
+"settings_unavailable" = "无法打开设置";
+"notifications_not_allowed" = "未开启通知权限";
+"apns_registration_failed" = "推送通知注册失败";

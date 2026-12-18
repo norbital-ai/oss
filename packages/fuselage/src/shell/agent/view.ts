@@ -219,11 +219,15 @@ const lineRange = (offset: unknown, limit: unknown) =>
 export const languageOf = (path: string): 'javascript' | 'json' | 'plaintext' =>
 	/\.(m?[jt]sx?|svelte)$/.test(path) ? 'javascript' : /\.json$/.test(path) ? 'json' : 'plaintext';
 /** `model.verb` as a person says it: `invoice.update` → "Update invoice", `automation.close` → "Run close". */
-export const callableWords = (callable: string) => {
+export const callableWords = (
+	callable: string,
+	t: (key: string) => string = (key) => key
+): string => {
 	const [scope = '', act = ''] = callable.split('.');
-	return scope === 'automation'
-		? `Run ${handle_words(act)}`
-		: `${humanise(act || scope)} ${act ? handle_words(scope.replace(/^sys_/, '')) : ''}`.trim();
+	if (scope === 'automation') return t('Run {name}').replace('{name}', handle_words(act));
+	const verb = t(humanise(act || scope));
+	const target = act ? handle_words(scope.replace(/^sys_/, '')) : '';
+	return `${verb} ${target}`.trim();
 };
 /** A read's keys with their options. */
 export const readsOf = (a: Args): readonly (readonly [string, unknown])[] =>
@@ -233,7 +237,7 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 		icon: 'lucide:database',
 		verb: readsOf(a).some(([, layer]) => obj(layer)['aggregate'] !== undefined)
 			? 'Counted'
-			: 'Read',
+			: 'Read records',
 		target: readsOf(a)
 			.map(([key]) => key)
 			.filter((key) => !key.includes('.'))
@@ -243,7 +247,7 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 	submit: () => ({ icon: 'lucide:send', verb: 'Submitted the answer', target: '' }),
 	act: (a) => ({
 		icon: 'lucide:square-pen',
-		verb: Object.keys(obj(a['acts'])).map(callableWords).join(', ') || 'Write records',
+		verb: Object.keys(obj(a['acts'])).map((c) => callableWords(c)).join(', ') || 'Write records',
 		target: ''
 	}),
 	run: (a) => ({ icon: 'lucide:play', verb: 'Run', target: handle_words(str(a['automation'])) }),
@@ -478,7 +482,10 @@ const SETTINGS_WORDS: { readonly [op: string]: string } = {
 };
 
 /** Human-readable permission scope label for confirmation tooltips (e.g. `act:activities.create` → `Create activities`). */
-export function scopeWords(scope: string | undefined): string {
+export function scopeWords(
+	scope: string | undefined,
+	t: (key: string) => string = (key) => key
+): string {
 	if (scope === undefined || scope.trim() === '') return '';
 	if (scope.startsWith('act:')) {
 		return scope
@@ -486,15 +493,20 @@ export function scopeWords(scope: string | undefined): string {
 			.split(',')
 			.map((s) => s.trim())
 			.filter((s) => s !== '')
-			.map(callableWords)
+			.map((item) => callableWords(item, t))
 			.join(', ');
 	}
-	if (scope.startsWith('run:')) return `Run ${handle_words(scope.slice(4))}`;
-	if (scope.startsWith('decide:')) return `${humanise(scope.slice(7))} approval`;
-	if (scope === 'http:send') return 'Send HTTP requests';
-	if (scope.startsWith('settings:'))
-		return SETTINGS_WORDS[scope.slice(9)] ?? `Change ${handle_words(scope.slice(9))}`;
-	if (scope.startsWith('mcp:')) return `${humanise(scope.slice(4))} tools`;
+	if (scope.startsWith('run:')) return t('Run {name}').replace('{name}', handle_words(scope.slice(4)));
+	if (scope.startsWith('decide:'))
+		return t('{decision} approval').replace('{decision}', t(humanise(scope.slice(7))));
+	if (scope === 'http:send') return t('Send HTTP requests');
+	if (scope.startsWith('settings:')) {
+		const known = SETTINGS_WORDS[scope.slice(9)];
+		return known !== undefined
+			? t(known)
+			: t('Change {name}').replace('{name}', handle_words(scope.slice(9)));
+	}
+	if (scope.startsWith('mcp:')) return t('{name} tools').replace('{name}', humanise(scope.slice(4)));
 	if (scope.startsWith('tool:')) return handle_words(scope.slice(5));
 	return handle_words(scope);
 }
@@ -744,7 +756,8 @@ export const doingOf = (steps: readonly AgentRow[], t: (key: string) => string):
 /** What a Studio result shows in one line, in a person's words: "Draft · Rename title · 390×844 · 23:05" (never an id). */
 export function captionOf(
 	about: { readonly [k: string]: string } | undefined,
-	zone?: string
+	zone?: string,
+	t: (key: string) => string = (key) => key
 ): string {
 	if (about === undefined) return '';
 	const commit = about['commit'],
@@ -759,7 +772,7 @@ export function captionOf(
 					...(zone === undefined ? {} : { timeZone: zone })
 				});
 	return [
-		about['environment']?.toLowerCase() === 'live' ? 'Live' : 'Preview',
+		t(about['environment']?.toLowerCase() === 'live' ? 'Live' : 'Preview'),
 		about['message'] ?? commit?.slice(0, 7),
 		about['viewport'],
 		time

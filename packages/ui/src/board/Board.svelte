@@ -582,15 +582,15 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 			(error) => toast.error(fuselage.t(error.message))
 		);
 	}
-	register_shortcut_scope('board', 'Board', () => [
+	register_shortcut_scope('board', () => msg(fuselage, 'board.shortcuts'), () => [
 		...(canMoveLaneField
 			? [
-					{ keys: 'shift+ArrowLeft', label: 'Move card to previous lane' },
-					{ keys: 'shift+ArrowRight', label: 'Move card to next lane' }
+					{ keys: 'shift+ArrowLeft', label: msg(fuselage, 'board.keyMovePrev') },
+					{ keys: 'shift+ArrowRight', label: msg(fuselage, 'board.keyMoveNext') }
 				]
 			: []),
-		...(canQuickAdd ? [{ keys: 'n', label: 'Quick add card in focused lane' }] : []),
-		...(selectable ? [{ keys: 'Escape', label: 'Clear selection' }] : [])
+		...(canQuickAdd ? [{ keys: 'n', label: msg(fuselage, 'board.keyQuickAdd') }] : []),
+		...(selectable ? [{ keys: 'Escape', label: msg(fuselage, 'table.clearSelection') }] : [])
 	]);
 	function laneDropState(
 		fromValue: import('@norbital-ai/store/kind').Value,
@@ -650,7 +650,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		delete copy.dataset['dragging'];
 		if (dragged.ids.length > 1) {
 			const badge = document.createElement('span');
-			badge.textContent = `${dragged.ids.length} cards`;
+			badge.textContent = msg(fuselage, 'board.cardsCount', { n: dragged.ids.length });
 			badge.className =
 				'bg-brand text-brand-foreground pointer-events-none absolute top-2 right-2 rounded-full px-2 py-0.5 text-micro font-medium';
 			copy.append(badge);
@@ -684,7 +684,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 						if (outcome.kind === 'committed') {
 							if (targets.length > 1) {
 								clearSelection();
-								toast.success(`Moved ${targets.length} cards`);
+								toast.success(msg(fuselage, 'board.movedCards', { n: targets.length }));
 							}
 						} else {
 							notify(fuselage, outcome);
@@ -817,7 +817,7 @@ A live kanban board of a model's records in lanes by a state, enum or relation f
 		selected={selectable ? [...selected] : undefined}
 		on_settled={clearSelection}
 		{exporter}
-		locked={boardReadonly ? 'Read-only' : false}
+		locked={boardReadonly ? msg(fuselage, 'table.readonly') : false}
 	/>
 	{#key laneStructure}
 		<ReadGate {ctx} state={found} what={label(fuselage, of)}>

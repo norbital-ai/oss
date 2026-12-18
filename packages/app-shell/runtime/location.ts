@@ -5,6 +5,7 @@ import type {
 	Location
 } from '@capacitor-community/background-geolocation';
 import { Clock, Context, Deferred, Effect, FiberMap, FiberSet, Option, Schema } from 'effect';
+import { localized } from './native.ts';
 import { NorbitalShell } from './plugin.ts';
 
 class LocationFailure extends Schema.TaggedError<LocationFailure>()(
@@ -25,9 +26,12 @@ const native = <A>(work: () => Promise<A>) =>
 			const decoded = Schema.decodeUnknownOption(NativeFailure)(cause);
 			return new LocationFailure({
 				denied: Option.isSome(decoded) && decoded.value.code === 'NOT_AUTHORIZED',
-				message: Option.isSome(decoded)
-					? (decoded.value.message ?? 'Location permission was refused.')
-					: 'Location permission was refused.'
+				message:
+					Option.isSome(decoded) &&
+					decoded.value.message !== undefined &&
+					decoded.value.message !== ''
+						? decoded.value.message
+						: localized('Location permission was refused.', '位置权限已被拒绝。')
 			});
 		}
 	});
@@ -137,7 +141,10 @@ export const installLocation = (background: boolean) =>
 					if (permission.display !== 'granted')
 						return yield* new LocationFailure({
 							denied: true,
-							message: 'Allow notifications to enable background location sharing.'
+							message: localized(
+								'Allow notifications to enable background location sharing.',
+								'请允许通知权限以开启后台位置共享。'
+							)
 						});
 				}
 				yield* Effect.acquireRelease(
@@ -146,9 +153,11 @@ export const installLocation = (background: boolean) =>
 							{
 								...(continuous
 									? {
-											backgroundTitle: 'Location sharing',
-											backgroundMessage:
-												'Your workspace is receiving your location while you are signed in.'
+											backgroundTitle: localized('Location sharing', '正在共享位置'),
+											backgroundMessage: localized(
+												'Your workspace is receiving your location while you are signed in.',
+												'登录期间，工作区正在接收您的位置。'
+											)
 										}
 									: {}),
 								requestPermissions: true,
@@ -231,7 +240,7 @@ export const installLocation = (background: boolean) =>
 									orElse: () =>
 										Effect.fail({
 											code: 3,
-											message: 'Location request timed out.',
+											message: localized('Location request timed out.', '获取位置超时。'),
 											PERMISSION_DENIED: 1,
 											POSITION_UNAVAILABLE: 2,
 											TIMEOUT: 3

@@ -115,10 +115,10 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 		Effect.gen(function* () {
 			const take = files.slice(0, Math.max(room, 0));
 			problems = take
-				.map((file) => fileProblem(kind, file))
+				.map((file) => fileProblem(kind, file, t))
 				.filter((problem): problem is string => problem !== null);
 			const batch = take
-				.filter((file) => fileProblem(kind, file) === null)
+				.filter((file) => fileProblem(kind, file, t) === null)
 				.map((file) => ({ key: seq++, file }));
 			pending = [...pending, ...batch];
 			const done = (yield* Effect.forEach(batch, upload, { concurrency: 'unbounded' })).filter(

@@ -3,17 +3,18 @@
 A loading spinner.
 -->
 <script lang="ts">
-	import { cn } from '../utils.js';
+	import { cn, ui_text } from '../utils.js';
 
 	let {
 		class: className,
-		label = 'Loading'
+		label
 	}: {
 		/** Classes on the svg; default size 1rem. */
 		class?: string;
 		/** Its accessible name (a `status` role); default `Loading`. */
 		label?: string;
 	} = $props();
+	const t = ui_text();
 </script>
 
 <svg
@@ -21,7 +22,7 @@ A loading spinner.
 	fill="none"
 	class={cn('norbital-loader size-4', className)}
 	role="status"
-	aria-label={label}
+	aria-label={label ?? t('loading')}
 >
 	<circle cx="12" cy="12" r="8.25" class="loader-track" />
 	<path d="M12 3.75a8.25 8.25 0 0 1 7.15 4.12" class="loader-sweep" />

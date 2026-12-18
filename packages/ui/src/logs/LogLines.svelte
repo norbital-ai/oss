@@ -7,7 +7,7 @@
 	import { create_stick_to_bottom, virtual_list, watch } from '../behaviors/index.js';
 	import Overflow from '../cell/Overflow.svelte';
 	import { words_of } from '../client/context.js';
-	import { cn, narrowViewport } from '../primitives/utils.js';
+	import { cn, narrowViewport, ui_text } from '../primitives/utils.js';
 	import { ROW_HEIGHT, logPreview, wantsOlder, type LogLevel } from './logs.js';
 
 	let {
@@ -18,6 +18,7 @@
 		follow = $bindable(true)
 	}: Pick<LogViewProps, 'ctx' | 'rows' | 'load_older' | 'has_older' | 'follow'> = $props();
 	let port = $state<HTMLDivElement>();
+	const t = ui_text();
 	let olderRequest = $state.raw<{
 		load: NonNullable<LogViewProps['load_older']>;
 		port: HTMLDivElement;
@@ -85,7 +86,7 @@
 	}
 </script>
 
-{#if loading}<span class="text-muted-foreground text-xs">Loading older…</span>{/if}
+{#if loading}<span class="text-muted-foreground text-xs">{t('loadingOlder')}</span>{/if}
 {#if notice}<span role="alert" class="text-destructive text-xs">{notice}</span>{/if}
 <div
 	bind:this={port}

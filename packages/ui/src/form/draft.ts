@@ -8,7 +8,8 @@ import {
 	value_object,
 	type Fields,
 	type Value,
-	type Kind
+	type Kind,
+	type UiTextLookup
 } from '../kinds/kind.js';
 import { matchesLock } from '../record/lock.js';
 import { equal_json } from '@norbital-ai/store/kind';
@@ -169,12 +170,13 @@ export function payload(spec: FormSpec, base: Row, draft: Row, revision?: number
 }
 
 /** Advisory problems before sending, keyed by dotted path: the host decides, this only saves a refused round trip. */
-export function check(spec: FormSpec, draft: Row): Map<string, string> {
+export function check(spec: FormSpec, draft: Row, t?: UiTextLookup): Map<string, string> {
 	const out = new Map<string, string>();
 	// a hidden field has no editor: the host fills or refuses it, never a problem the viewer cannot see or fix
 	for (const f of spec.fields)
 		if (!f.kind.hidden && !f.readonly)
-			for (const [path, message] of problems(f.kind, draft[f.name], f.name)) out.set(path, message);
+			for (const [path, message] of problems(f.kind, draft[f.name], f.name, t))
+				out.set(path, message);
 	return out;
 }
 
@@ -207,6 +209,7 @@ export type NoticeText = {
 	conflict: string;
 	unknown: string;
 	running: string;
+	t?: UiTextLookup;
 };
 
 /** Settles a draft by the outcome of sending `sent` over `base`. */

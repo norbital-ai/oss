@@ -14,6 +14,7 @@ always-visible content below.
 	import Badge from '../primitives/badge/badge.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
+	import { ui_text } from '../primitives/utils.js';
 	import { virtual_list } from '../primitives/virtual/virtual.svelte.js';
 	import { TIMELINE_ICON, type TimelineEntry, type TimelineTone } from './timeline.js';
 
@@ -122,14 +123,15 @@ always-visible content below.
 		loop: false
 	});
 
-	register_shortcut_scope('timeline', 'Timeline', () =>
+	const t = ui_text();
+	register_shortcut_scope('timeline', () => t('timelineShortcuts'), () =>
 		interactiveKeys.length === 0
 			? []
 			: [
-					{ keys: 'j', label: 'Next entry' },
-					{ keys: 'k', label: 'Previous entry' },
-					{ keys: 'Home', label: 'First entry' },
-					{ keys: 'End', label: 'Last entry' }
+					{ keys: 'j', label: t('timelineKeyNext') },
+					{ keys: 'k', label: t('timelineKeyPrev') },
+					{ keys: 'Home', label: t('timelineKeyFirst') },
+					{ keys: 'End', label: t('timelineKeyLast') }
 				]
 	);
 

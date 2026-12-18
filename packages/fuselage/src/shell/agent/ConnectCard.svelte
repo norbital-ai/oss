@@ -54,7 +54,7 @@
 {#if request}
 	<p class="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
 		{t(SYSTEM_UI[request.capability].label)}
-		{#if 'integration' in request}<bdi>{driverLabel(request.integration)}</bdi>{/if}
+		{#if 'integration' in request}<bdi>{driverLabel(request.integration, t)}</bdi>{/if}
 		{#if 'record' in request}
 			<bdi class="text-muted-foreground">{Predicate.isObject(input) && typeof input['target'] === 'string' ? input['target'] : request.record}</bdi>
 		{/if}
@@ -62,7 +62,7 @@
 	<p class="mt-1 text-sm text-muted-foreground">{t('Complete setup in the new tab, then return here. Keep credentials out of chat.')}</p>
 {:else if client !== undefined}
 	<p class="text-sm font-medium text-foreground">
-		{t('Connect {integration}').replace('{integration}', driverLabel(held?.integration ?? ''))}
+		{t('Connect {integration}').replace('{integration}', driverLabel(held?.integration ?? '', t))}
 	</p>
 	<div class="mt-2" data-connect-setup>
 		<IntegrationSetup

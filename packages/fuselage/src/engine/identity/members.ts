@@ -139,12 +139,15 @@ export const InvitationInput = Schema.Record(Schema.String, Schema.Json)
 			}).check(Schema.makeFilter((input) => input.email !== undefined || input.phone !== undefined))
 		)
 	);
+const isZhLocale = (locale: string | null | undefined): boolean =>
+	locale?.toLowerCase().startsWith('zh') === true;
 const deliver = Effect.fn('Fuselage.deliver')(function* (
 	h: IdentityHost,
 	to: readonly Address[],
 	id: string
 ) {
 	const link = under(h.public_url, `/invite/${id}`);
+	const zh = isZhLocale(h.locale);
 	for (const a of to) {
 		const sent =
 			a.kind === 'email'
@@ -153,8 +156,8 @@ const deliver = Effect.fn('Fuselage.deliver')(function* (
 							'email',
 							{
 								to: a.value,
-								subject: 'You are invited to a workspace',
-								text: `Accept your invitation: ${link}`,
+								subject: zh ? '您受邀加入工作区' : 'You are invited to a workspace',
+								text: zh ? `点击接受邀请：${link}` : `Accept your invitation: ${link}`,
 								link
 							},
 							signal
@@ -165,7 +168,9 @@ const deliver = Effect.fn('Fuselage.deliver')(function* (
 							'sms',
 							{
 								to: a.value,
-								text: `You are invited to a workspace. Accept your invitation: ${link}`
+								text: zh
+									? `您受邀加入工作区。点击接受邀请：${link}`
+									: `You are invited to a workspace. Accept your invitation: ${link}`
 							},
 							signal
 						)
@@ -688,13 +693,34 @@ export const deliverEmailChange = Effect.fn('Fuselage.deliverEmailChange')(funct
 	tokenSecret: string
 ) {
 	const link = under(h.public_url, `/verify-email/${encodeURIComponent(`${user}.${tokenSecret}`)}`);
+	const recipientLocale = yield* h.db
+		.read([
+			{
+				text: `SELECT preferences->>'locale' AS locale FROM sys_user WHERE id = $1`,
+				params: [user]
+			}
+		])
+		.pipe(
+			Effect.flatMap(([rows]) =>
+				identityRow(
+					Schema.UndefinedOr(Schema.Struct({ locale: Schema.NullOr(Schema.String) })),
+					rows?.rows[0]
+				)
+			),
+			Effect.map((row) => row?.locale ?? null),
+			Effect.tapError((cause) =>
+				Effect.logWarning('Failed to read member locale for email change', cause)
+			),
+			Effect.catch(() => Effect.succeed(null))
+		);
+	const zh = isZhLocale(recipientLocale ?? h.locale);
 	const sent = yield* identityPort('email', h.mail, LIMITS.callMs.other, (mail, signal) =>
 		mail.send(
 			'email',
 			{
 				to: email,
-				subject: 'Verify your new email address',
-				text: `Confirm your email address change: ${link}`,
+				subject: zh ? '验证您的新邮箱地址' : 'Verify your new email address',
+				text: zh ? `请确认更改您的邮箱地址：${link}` : `Confirm your email address change: ${link}`,
 				link
 			},
 			signal

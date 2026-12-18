@@ -72,7 +72,7 @@
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import Image from '../primitives/image/image.svelte';
 	import * as Popover from '../primitives/popover/index.js';
-	import { cn } from '../primitives/utils.js';
+	import { cn, ui_text } from '../primitives/utils.js';
 	import { INSET_X_CLASS } from './layout.shared.js';
 	import Cluster from './cluster.svelte';
 	import Frame from './frame.svelte';
@@ -88,11 +88,12 @@
 		actions,
 		compact = false,
 		scope_reveal,
-		actions_label = 'Page scope',
+		actions_label,
 		leading,
 		trailing,
 		class: className
 	}: AppHeaderProps = $props();
+	const t = ui_text();
 
 	// the copy sits on the dark scrim on the desktop hero always, on the phone's bar only over a banner
 	let scopeOpen = $state(false);
@@ -232,7 +233,7 @@
 				<Popover.Root bind:open={scopeOpen}>
 					<Popover.Trigger
 						id={scopeButton}
-						aria-label={actions_label}
+						aria-label={actions_label ?? t('pageScope')}
 						class={cn(
 							'flex size-11 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
 							scrim ? 'text-white' : 'text-foreground'

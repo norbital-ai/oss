@@ -5,6 +5,7 @@ shortcuts registered by currently mounted surfaces via `register_shortcut_scope`
 -->
 <script lang="ts">
 	import * as Dialog from '../dialog/index.js';
+	import { ui_text } from '../utils.js';
 	import {
 		active_shortcut_scopes,
 		create_shortcuts,
@@ -14,9 +15,9 @@ shortcuts registered by currently mounted surfaces via `register_shortcut_scope`
 	let {
 		open = $bindable(false),
 		enabled = true,
-		title = 'Keyboard shortcuts',
-		description = 'Press ? anywhere to toggle this list.',
-		empty = 'No keyboard shortcuts on this view.'
+		title,
+		description,
+		empty
 	}: {
 		/** Controlled open state of the shortcut reference dialog. */
 		open?: boolean;
@@ -29,6 +30,7 @@ shortcuts registered by currently mounted surfaces via `register_shortcut_scope`
 		/** Fallback line when no shortcut scopes are registered. */
 		empty?: string;
 	} = $props();
+	const t = ui_text();
 
 	create_shortcuts(() => [
 		{
@@ -59,11 +61,11 @@ shortcuts registered by currently mounted surfaces via `register_shortcut_scope`
 >
 	<Dialog.Content class="max-w-md gap-4" data-shortcut-help>
 		<Dialog.Header>
-			<Dialog.Title>{title}</Dialog.Title>
-			<Dialog.Description>{description}</Dialog.Description>
+			<Dialog.Title>{title ?? t('shortcutsTitle')}</Dialog.Title>
+			<Dialog.Description>{description ?? t('shortcutsDescription')}</Dialog.Description>
 		</Dialog.Header>
 		{#if scopes.length === 0}
-			<p class="text-muted-foreground text-xs">{empty}</p>
+			<p class="text-muted-foreground text-xs">{empty ?? t('shortcutsEmpty')}</p>
 		{:else}
 			<div class="flex max-h-[60dvh] flex-col gap-4 overflow-y-auto pr-1">
 				{#each scopes as scope (scope.id)}

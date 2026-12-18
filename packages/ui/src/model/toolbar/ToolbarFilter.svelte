@@ -27,18 +27,20 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 
 <script lang="ts">
 	import * as Popover from '../../primitives/popover/index.js';
-	import { cn } from '../../primitives/utils.js';
+	import { cn, ui_text } from '../../primitives/utils.js';
 
 	let {
 		open = $bindable(false),
 		count = 0,
-		label = 'Filter and sort',
+		label,
 		panel_class,
 		on_open_change,
 		trigger_attrs,
 		trigger_attach,
 		children
 	}: ToolbarFilterProps = $props();
+	const t = ui_text();
+	const resolvedLabel = $derived(label ?? t('filterAndSort'));
 	let panelEl = $state<HTMLElement | null>(null);
 </script>
 
@@ -54,8 +56,8 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 					'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring relative inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-sm px-2 focus-visible:ring-2 focus-visible:outline-none',
 					count > 0 && 'bg-accent'
 				)}
-				aria-label={label}
-				title={label}
+				aria-label={resolvedLabel}
+				title={resolvedLabel}
 				data-view-popover
 				data-view-trigger
 			>
@@ -82,7 +84,7 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 		bind:ref={panelEl}
 		align="start"
 		role="dialog"
-		aria-label={label}
+		aria-label={resolvedLabel}
 		class={cn(
 			'flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3',
 			'[&_input:not([type=checkbox])]:min-h-(--hit-target) [&_select]:min-h-(--hit-target)',

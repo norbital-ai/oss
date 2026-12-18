@@ -186,7 +186,16 @@
 	const short_summary = $derived(summary === undefined || summary === null ? '' : summary.length <= 240 ? summary : `${summary.slice(0, 240).replace(/\s+\S*$/, '')}…`);
 	const destructive = $derived([...new Set(held?.destructive ?? [])]);
 	const impact_details = $derived(impact === undefined ? [] : impact_lines(impact, t));
-	const data_details = $derived([...new Set(impact === undefined ? destructive.map(step_name) : impact_details.slice(0, -2))]);
+	const destructiveStep = (stepId: string): string => {
+		const object = step_name(stepId);
+		if (stepId.includes(':column:')) return t('Drops column {object}').replace('{object}', object);
+		if (stepId.includes(':table:')) return t('Drops table {object}').replace('{object}', object);
+		if (stepId.includes(':')) return t('Rebuilds {object}').replace('{object}', object);
+		return object;
+	};
+	const data_details = $derived([
+		...new Set(impact === undefined ? destructive.map(destructiveStep) : impact_details.slice(0, -2))
+	]);
 	const settlePhase = (found: StudioChangeSet | undefined): ApprovalPhase => {
 		if (found?.state === 'merged') return { status: 'merged' };
 		if (found?.merge?.state === 'failed') return { status: 'merge_failed', error: found.merge.error };
@@ -276,7 +285,9 @@
 				</Alert.Root>
 			{/if}
 			{#if checkpoint?.restore.state === 'discards'}
-				<p class="text-sm text-destructive" role="alert">{t('Data written after')} {when(checkpoint.restore.since)} {t('will be discarded.')}</p>
+				<p class="text-sm text-destructive" role="alert">
+					{t('Data written after {when} will be discarded.').replace('{when}', when(checkpoint.restore.since))}
+				</p>
 			{:else if checkpoint !== undefined}
 				<p class="text-xs text-muted-foreground">{t('Your current data will be kept.')}</p>
 			{/if}

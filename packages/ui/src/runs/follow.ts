@@ -3,7 +3,7 @@ import { Array as Arr, Effect, Predicate, Stream } from 'effect';
 import { fuselage_of } from '../client/context.js';
 import type { RunHandle, RunRow, UiContext, ViewFuselage } from '../client/contract.js';
 import { fork } from '../effect/index.js';
-import { msg } from '../text/messages.js';
+import { catalogText, msg } from '../text/messages.js';
 import { toast } from '../toast/toast.svelte.js';
 import { automationLabel } from './facts.js';
 
@@ -42,7 +42,12 @@ function tell(fuselage: ViewFuselage, automation: string, rows: readonly RunRow[
 		toast.success(text, { description: label });
 		return;
 	}
-	const why = fuselage.t(first.error?.message ?? first.error?.code ?? first.status);
+	const why =
+		first.error?.message !== undefined
+			? fuselage.t(first.error.message)
+			: first.error?.code !== undefined
+				? fuselage.t(first.error.code)
+				: catalogText(fuselage, `run.status.${first.status}`, first.status);
 	const [text, description] = many
 		? [
 				msg(fuselage, 'run.done_some', { done: rows.length - unfinished.length, n: rows.length }),

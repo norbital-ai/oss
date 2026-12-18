@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="location_title">与工作区共享位置</string>
-    <string name="location_status">工作区正在接收您的位置。点按返回。</string>
+    <string name="location_status">工作区正在接收您的位置。点击返回。</string>
     <string name="location_consent">%1$s 会收集您的位置并与工作区共享，以便安排外勤服务及估算到达时间。即使应用在后台运行或手机已锁屏，也会继续共享。您可以关闭工作区，或在系统设置中撤销位置权限以停止共享。</string>
+    <string name="location_declined">已拒绝位置共享。</string>
+    <string name="location_unavailable">无法获取位置。</string>
+    <string name="notices_receiving">正在接收通知</string>
+    <string name="notices_channel_connection">通知连接</string>
+    <string name="notices_channel_name">通知</string>
+    <string name="notices_invalid_origin">通知必须来自此应用的工作区。</string>
+    <string name="notices_permission_denied">未开启通知权限</string>
+    <string name="webview_update_required">请更新 Android System WebView 以安全使用此应用。</string>
 </resources>

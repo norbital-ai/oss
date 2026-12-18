@@ -7,4 +7,12 @@
     <string name="location_title">Share location with your workspace</string>
     <string name="location_status">Your workspace is receiving your location. Tap to return.</string>
     <string name="location_consent">%1$s collects and shares your location with your workspace for field visits and arrival estimates, even when the app is in the background or your phone is locked. You can stop sharing by closing the workspace or revoking location access in Settings.</string>
+    <string name="location_declined">Location sharing declined.</string>
+    <string name="location_unavailable">Location unavailable.</string>
+    <string name="notices_receiving">Receiving notices</string>
+    <string name="notices_channel_connection">Notice connection</string>
+    <string name="notices_channel_name">Notices</string>
+    <string name="notices_invalid_origin">Notices must come from a workspace of this app.</string>
+    <string name="notices_permission_denied">Notifications are not allowed</string>
+    <string name="webview_update_required">Update Android System WebView to use this app securely.</string>
 </resources>

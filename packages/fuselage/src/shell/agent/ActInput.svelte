@@ -54,7 +54,7 @@
 			>
 				<Icon name="lucide:square-pen" class="size-3.5 shrink-0 text-brand-text" />
 				<span class="min-w-0 flex-1 font-medium text-foreground">
-					{t(callableWords(callable))}
+					{callableWords(callable, t)}
 					{#if name}<bdi class="block truncate font-normal text-muted-foreground">{name}</bdi>{/if}
 				</span>
 				{#if count !== null}<span
@@ -103,7 +103,7 @@
 						{:else if Array.isArray(value)}
 							<ReadTable {ctx} {t} value={{ [callable]: value }} flat />
 						{:else}
-							<StructuredData {ctx} {value} name={t(callableWords(callable))} frame={false} />
+							<StructuredData {ctx} {value} name={callableWords(callable, t)} frame={false} />
 						{/if}
 					</div>
 				</div>

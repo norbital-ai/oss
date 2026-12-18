@@ -29,6 +29,7 @@
 	import { ageText, type PendingConfirmsState, type ThreadSheetState } from './api.ts';
 
 	let {
+		ctx,
 		api,
 		t,
 		path = '',
@@ -36,6 +37,7 @@
 		eventsUrl,
 		onConversation = null
 	}: {
+		ctx?: UiContext | undefined;
 		api: BulletinApi;
 		t: (key: string) => string;
 		path?: string;
@@ -46,7 +48,7 @@
 
 	const narrow = new MediaQuery('max-width: 47.999rem');
 	const phone = $derived(narrow.current);
-	const boardCtx: UiContext = { ui: { kinds: {} } };
+	const boardCtx = $derived<UiContext>(ctx ?? { ui: { kinds: {} } });
 
 	const openThreadId = $derived(path || null);
 
@@ -300,7 +302,7 @@
 					statusLabel: t(status?.label ?? thread.status),
 					variant: status?.variant ?? ('outline' as const),
 					lane: status?.lane ?? 'open',
-					updated: ageText(thread.updated_at, Date.now())
+					updated: ageText(thread.updated_at, Date.now(), t)
 				};
 			})
 	);
@@ -379,10 +381,11 @@
 					</span>
 					<span class="h-3.5 w-px bg-border" aria-hidden="true"></span>
 					<span class="text-meta tabular-nums">
-						${board.monthly_spent.toFixed(2)}{cfg.monthly_limit !== null
-							? ` / $${cfg.monthly_limit}`
-							: ''}
-						{t('mo')}
+						{cfg.monthly_limit !== null
+							? t('{spent} / {limit} / mo')
+									.replace('{spent}', `$${board.monthly_spent.toFixed(2)}`)
+									.replace('{limit}', `$${cfg.monthly_limit}`)
+							: t('{spent} / mo').replace('{spent}', `$${board.monthly_spent.toFixed(2)}`)}
 					</span>
 				{/snippet}
 				{#if !phone}
@@ -565,6 +568,7 @@
 </Stack>
 
 <ImprovementSheet
+	ctx={boardCtx}
 	{error}
 	sheet={threadSheet}
 	{pendingConfirms}

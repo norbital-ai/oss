@@ -38,7 +38,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 <script lang="ts">
 	import { watch } from '../behaviors/index.js';
 	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/countries.js';
-	import { cn, use_controls } from '../primitives/utils.js';
+	import { cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { CONTROL, PROBLEM } from './classes.js';
 	import CopyText from '../primitives/copy-text/copy-text.svelte';
 	import { format, minorDigits, moneyProblem } from './kind.js';
@@ -59,7 +59,8 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 	const off = $derived(disabled ?? controls.disabled);
 	const minor = $derived(currency === undefined ? undefined : minorDigits(currency));
 	const digits = $derived(scale ?? minor);
-	const problem = $derived(value === null ? null : moneyProblem(String(value), currency, scale));
+	const t = ui_text();
+	const problem = $derived(value === null ? null : moneyProblem(String(value), currency, scale, t));
 	// ISO 4217 codes lead with their country's (EUR's is the EU's)
 	const flag = $derived(
 		currency !== undefined &&

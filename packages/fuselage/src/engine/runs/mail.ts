@@ -49,11 +49,14 @@ const renderNoticeMail = (
 	title: string,
 	body: string | null,
 	link: string,
-	ctaLabel?: string
+	ctaLabel?: string,
+	locale?: string | null
 ) => {
+	const isZh = locale?.toLowerCase().startsWith('zh') === true;
+	const fallbackCta = isZh ? '在工作区中打开' : 'Open in workspace';
 	const brand = cleanLine(workspace) || 'Norbital';
 	const heading = cleanLine(title);
-	const cta = ctaLabel ? cleanLine(ctaLabel) || 'Open in workspace' : 'Open in workspace';
+	const cta = ctaLabel ? cleanLine(ctaLabel) || fallbackCta : fallbackCta;
 	const subject = `[${brand}] ${heading}`;
 	const text = [heading, ...(body ? [body] : []), ...(body?.includes(link) ? [] : [`${cta}: ${link}`])].join('\n\n');
 	const escapedBrand = escapeHtml(brand);
@@ -62,7 +65,7 @@ const renderNoticeMail = (
 	const escapedLink = escapeHtml(link);
 	const escapedCta = escapeHtml(cta);
 	const html = `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="${isZh ? 'zh' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapedTitle}</title></head>
 <body style="margin:0;padding:0;background:#f4f4f5;color:#18181b">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f5"><tr><td align="center" style="padding:32px 16px">
@@ -123,7 +126,8 @@ ORDER BY u.id, n.id`,
 					localized.title,
 					localized.body,
 					link,
-					localized.label
+					localized.label,
+					row.locale ?? manifest.workspace.locale
 				);
 				const result = yield* transport
 					.send({

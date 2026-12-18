@@ -587,7 +587,7 @@
 							variant={environment === 'staging' ? 'warning' : 'outline'}
 							class="shrink-0 px-1.5 py-0 text-tiny leading-4 font-semibold"
 							role="status"
-							data-testid="environment-badge">{environment}</Badge
+							data-testid="environment-badge">{t(environment)}</Badge
 						>
 					{/if}
 					<span
@@ -611,9 +611,9 @@
 							'size-2 rounded-full',
 							environment === 'staging' ? 'bg-warning' : 'bg-muted-foreground/50'
 						)}
-						title={environment}
+						title={t(environment)}
 						role="img"
-						aria-label={environment}
+						aria-label={t(environment)}
 						data-testid="environment-badge"
 					></span>
 				{/if}

@@ -25,7 +25,7 @@ export type ShortcutScope = {
 type RegisteredScope = {
 	readonly token: symbol;
 	readonly id: string;
-	readonly title: string;
+	readonly title: string | (() => string);
 	readonly entries: () => readonly ShortcutDoc[];
 };
 
@@ -37,7 +37,7 @@ let registeredScopes = $state.raw<readonly RegisteredScope[]>([]);
  */
 export function register_shortcut_scope(
 	id: string,
-	title: string,
+	title: string | (() => string),
 	entries: () => readonly ShortcutDoc[]
 ): void {
 	$effect(() => {
@@ -59,7 +59,11 @@ export function active_shortcut_scopes(): readonly ShortcutScope[] {
 	for (const scope of registeredScopes) {
 		const list = scope.entries();
 		if (list.length === 0) continue;
-		byId.set(scope.id, { id: scope.id, title: scope.title, entries: list });
+		byId.set(scope.id, {
+			id: scope.id,
+			title: typeof scope.title === 'function' ? scope.title() : scope.title,
+			entries: list
+		});
 	}
 	return [...byId.values()];
 }

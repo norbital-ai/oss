@@ -451,9 +451,13 @@
 {#snippet at({ value }: { row: object; value: unknown })}<time class="tabular-nums"
 		>{when(typeof value === 'string' ? value : null)}</time
 	>{/snippet}
-{#snippet keyCell({ row }: { row: Key; value: unknown })}<Acts acts={keyActs(row)} />{/snippet}
+{#snippet keyCell({ row }: { row: Key; value: unknown })}<Acts
+		acts={keyActs(row)}
+		more={t('More actions')}
+	/>{/snippet}
 {#snippet secretCell({ row }: { row: Secret; value: unknown })}<Acts
 		acts={secretActs(row)}
+		more={t('More actions')}
 	/>{/snippet}
 {#snippet mono({ value }: { row: object; value: unknown })}<code class="font-mono text-xs"
 		>{String(value ?? '')}</code
@@ -949,7 +953,7 @@
 					{ field: 'team', label: t('Team') },
 					{ field: 'created_at', label: t('Created'), cell: at },
 					{ field: 'last_used_at', label: t('Last used'), cell: at },
-					{ field: 'revoked', label: t('revoked') },
+					{ field: 'revoked', label: t('Revoked') },
 					{ field: 'id', label: t('Actions'), hide: 'narrow', cell: keyCell }
 				]}
 			>

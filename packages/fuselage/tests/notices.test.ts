@@ -2,6 +2,7 @@ import { syncNoticeReader } from '../src/engine/notifications/rows.ts';
 import { renderNoticeForLocale } from '../src/engine/notifications/i18n.ts';
 import { describe, expect, it } from 'vitest';
 import { groupNotices, hasNoticeUrl, noticeAge, noticeSegments } from '../src/shell/notices.ts';
+import { SHELL_ZH } from '../src/shell/i18n-zh.ts';
 import { notice_path, notice_target, notice_url } from '../src/protocol/wire.ts';
 import type { NoticeRow } from '../src/protocol/schema.ts';
 
@@ -108,4 +109,12 @@ describe('a notice’s age', () => {
 		['2026-11-03T12:00:00.000Z', '2d'],
 		['2026-10-15T12:00:00.000Z', '3w']
 	])('%s reads %s', (at, age) => expect(noticeAge(at, now)).toBe(age));
+	const zh = (key: string) => SHELL_ZH[key] ?? key;
+	it.each([
+		['2026-11-05T11:59:30.000Z', '刚刚'],
+		['2026-11-05T11:55:00.000Z', '5 分钟前'],
+		['2026-11-05T09:00:00.000Z', '3 小时前'],
+		['2026-11-03T12:00:00.000Z', '2 天前'],
+		['2026-10-15T12:00:00.000Z', '3 周前']
+	])('%s reads %s in zh', (at, age) => expect(noticeAge(at, now, zh)).toBe(age));
 });

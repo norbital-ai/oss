@@ -900,7 +900,7 @@
 											</p>
 											<Inline gap="xs" align="center">
 												{#if !busy}
-													{@const scopeLabel = scopeWords(call.scope)}
+													{@const scopeLabel = scopeWords(call.scope, t)}
 													<Button
 														variant="ghost"
 														class="h-7 px-2 text-xs"
@@ -910,7 +910,7 @@
 														<Button
 															variant="outline"
 															class="h-7 px-2.5 text-xs"
-															title={scopeLabel !== '' ? `${t('Allow')} ${scopeLabel} ${t('for this session')}` : undefined}
+															title={scopeLabel !== '' ? t('Allow {scope} for this session').replace('{scope}', scopeLabel) : undefined}
 															onclick={() => confirm(row, true, true)}>{t('Allow similar')}</Button
 														>
 													{/if}
@@ -965,10 +965,10 @@
 												<div class="grid gap-1.5 px-3 py-2 text-xs">
 													<div class="flex items-center gap-1.5 text-muted-foreground">
 														<Icon name="lucide:zap" class="size-3.5 shrink-0" />
-														<span class="font-medium text-foreground">{scopeWords(call.scope) || call.name}</span>
+														<span class="font-medium text-foreground">{scopeWords(call.scope, t) || call.name}</span>
 														<span class="font-mono text-tiny opacity-70">{call.name}</span>
 													</div>
-													<ResultView value={call.input} />
+													<ResultView value={call.input} {t} />
 												</div>
 											{/if}
 										</div>

@@ -1,10 +1,12 @@
 <script lang="ts">
+	import type { UiContext } from '@norbital-ai/ui';
 	import { base, based, SHELL } from '../nav.ts';
 	import { bulletin_api } from './api.ts';
 	import ImprovementsSurface from './ImprovementsSurface.svelte';
 	import MemberTicketsSurface from './MemberTicketsSurface.svelte';
 
 	let {
+		ctx,
 		t,
 		admin,
 		hosted,
@@ -13,6 +15,7 @@
 		onNavigate,
 		onConversation
 	}: {
+		ctx?: UiContext | undefined;
 		t: (key: string) => string;
 		admin: boolean;
 		hosted: boolean;
@@ -26,7 +29,7 @@
 </script>
 
 {#if admin}
-	<ImprovementsSurface {api} {t} {path} {eventsUrl} {onNavigate} {onConversation} />
+	<ImprovementsSurface {ctx} {api} {t} {path} {eventsUrl} {onNavigate} {onConversation} />
 {:else}
 	<MemberTicketsSurface {api} {t} {path} {eventsUrl} {onNavigate} />
 {/if}

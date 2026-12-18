@@ -65,8 +65,10 @@
 			{:else if view.current?.status !== 'open'}
 				{view.current ? t(`This invitation is ${view.current.status}.`) : ''}
 			{:else}
-				{t('You are invited to this workspace as')}
-				{view.current.email ?? view.current.phone}.
+				{t('You are invited to this workspace as {email}.').replace(
+					'{email}',
+					view.current.email ?? view.current.phone ?? ''
+				)}
 			{/if}
 		</p>
 		<p role="alert" class="access-error text-sm text-destructive">

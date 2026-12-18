@@ -389,6 +389,7 @@
 	)}{/snippet}
 {#snippet invitationCell({ row }: { row: Invitation; value: unknown })}<Acts
 		acts={invitationActs(row)}
+		more={t('More actions')}
 	/>{/snippet}
 
 {#snippet membersTab()}

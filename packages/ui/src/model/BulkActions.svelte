@@ -29,6 +29,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	import * as Popover from '../primitives/popover/index.js';
 	import Spinner from '../primitives/spinner/spinner.svelte';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
+	import { ui_text } from '../primitives/utils.js';
 	import Editor from '../kinds/editor.svelte';
 	import { toast } from '../toast/toast.svelte.js';
 
@@ -50,6 +51,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 
 	const fuselage = $derived(fuselage_of(ctx));
 	const words = $derived(words_of(ctx));
+	const uiText = ui_text();
 	const kinds = $derived(ctx.ui.kinds);
 	const cfg = $derived(config === false ? null : (config ?? {}));
 	const x = $derived(catalog[model] ?? kinds.catalog?.[model]);
@@ -132,14 +134,14 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 		new Map([
 			...editFields.flatMap((field) =>
 				Object.hasOwn(editSet, field.name)
-					? [...problems(field.kind, editSet[field.name], field.name)]
+					? [...problems(field.kind, editSet[field.name], field.name, uiText)]
 					: []
 			),
 			...editRelations.flatMap(({ name, child }) => {
 				const fields = childFields(kinds.catalog, child);
 				return (editLinks[name]?.create ?? []).flatMap((row, i) =>
 					fields.flatMap((field) => [
-						...problems(field.kind, row[field.name], `${name}.create.${i}.${field.name}`)
+						...problems(field.kind, row[field.name], `${name}.create.${i}.${field.name}`, uiText)
 					])
 				);
 			})
@@ -451,8 +453,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 						<div class="grid gap-0.5">
 							<p class="text-foreground text-sm font-medium">{msg(words, 'view.editSelected')}</p>
 							<p class="text-meta" data-bulk-update-count>
-								{msg(words, 'table.selected', { n: selected.length })}.
-								{msg(words, 'view.editOnlyChosen')}
+								{msg(words, 'view.editSelectedSummary', { n: selected.length })}
 							</p>
 						</div>
 						{#each editFields as field (field.name)}

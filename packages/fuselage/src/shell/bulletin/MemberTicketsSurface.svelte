@@ -321,7 +321,7 @@
 								</p>
 								<Cluster gap="xs" class="shrink-0">
 									<Badge variant={meta.variant}>{t(meta.label)}</Badge>
-									<span class="text-meta tabular-nums">{ageText(item.updated_at, Date.now())}</span>
+									<span class="text-meta tabular-nums">{ageText(item.updated_at, Date.now(), t)}</span>
 								</Cluster>
 							</div>
 							{#if item.last_reply !== null}
@@ -443,7 +443,7 @@
 								/>
 								<span>{t(msg.by === 'administrator' ? 'Administrator' : 'You')}</span>
 							</Inline>
-							<span class="text-meta tabular-nums">{ageText(msg.at, Date.now())}</span>
+							<span class="text-meta tabular-nums">{ageText(msg.at, Date.now(), t)}</span>
 						</div>
 						<p class="text-sm break-words whitespace-pre-wrap text-foreground">{msg.text}</p>
 					</li>

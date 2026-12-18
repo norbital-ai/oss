@@ -1270,6 +1270,7 @@ export const test_engine = <P extends TestPorts = never>(
 				phone,
 				dev_sink: true,
 				public_url,
+				locale: m.workspace.locale,
 				writes: triggers_of(m).writes,
 				...(signup_of(m) === undefined ? {} : { signup: signup_of(m) })
 			}).pipe(Effect.provide(NodeCrypto.layer));

@@ -50,7 +50,11 @@ const renderNoticeSms = (
 	const heading = cleanLine(title);
 	const detail = body === null ? '' : cleanLine(body);
 	const summary = detail === '' || detail === heading ? heading : `${heading}: ${clamp(detail, 140)}`;
-	const base = `[${brand}] ${summary}`.replace(/[·…–—‘’“”]/g, (mark) => PLAIN[mark] ?? mark);
+	const raw = `[${brand}] ${summary}`;
+	// Preserve Chinese/Unicode punctuation when the SMS already requires UCS-2 (e.g. contains Hanzi).
+	const base = /[^\x00-\x7f·…–—‘’“”]/.test(raw)
+		? raw
+		: raw.replace(/[·…–—‘’“”]/g, (mark) => PLAIN[mark] ?? mark);
 	return detail.includes(link) ? base : `${base}\n${link}`;
 };
 

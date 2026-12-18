@@ -63,12 +63,16 @@ export const hasNoticeUrl = (text: string): boolean => INLINE_URL_TEST.test(text
 const MINUTE = 60_000,
 	HOUR = 60 * MINUTE,
 	DAY = 24 * HOUR;
-/** How long ago, in the fewest characters: `now`, `5m`, `3h`, `2d`, `6w`. */
-export const noticeAge = (at: string, now: number): string => {
+/** How long ago, in the fewest characters: `now`, `5m`, `3h`, `2d`, `6w` (localized through `t` when supplied). */
+export const noticeAge = (
+	at: string,
+	now: number,
+	t: (key: string) => string = (key) => key
+): string => {
 	const since = now - Date.parse(at);
-	if (since < MINUTE) return 'now';
-	if (since < HOUR) return `${Math.floor(since / MINUTE)}m`;
-	if (since < DAY) return `${Math.floor(since / HOUR)}h`;
-	if (since < 7 * DAY) return `${Math.floor(since / DAY)}d`;
-	return `${Math.floor(since / (7 * DAY))}w`;
+	if (since < MINUTE) return t('now');
+	if (since < HOUR) return t('{n}m').replace('{n}', String(Math.floor(since / MINUTE)));
+	if (since < DAY) return t('{n}h').replace('{n}', String(Math.floor(since / HOUR)));
+	if (since < 7 * DAY) return t('{n}d').replace('{n}', String(Math.floor(since / DAY)));
+	return t('{n}w').replace('{n}', String(Math.floor(since / (7 * DAY))));
 };

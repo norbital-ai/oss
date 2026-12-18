@@ -53,7 +53,7 @@
 		/** Member-scoped localStorage key for preserving tour state across accidental tab close/reload until End. */
 		storageKey?: string | undefined;
 	} = $props();
-	const cn = $derived(locale.startsWith('zh'));
+	const cn = $derived(locale.toLowerCase().startsWith('zh'));
 	const randomTab = () =>
 		Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
 			byte.toString(16).padStart(2, '0')
@@ -1175,7 +1175,7 @@
 								class="inline-flex h-5 w-fit shrink-0 cursor-pointer items-center gap-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
 								data-tour-progress
 							>
-								<span>{cn ? `步骤 (${planSteps.length})` : `Steps (${planSteps.length})`}</span>
+								<span>{cn ? `步骤（${planSteps.length}）` : `Steps (${planSteps.length})`}</span>
 								<Icon
 									name="lucide:chevron-right"
 									class={planStepsDisclosure.open
@@ -1205,7 +1205,7 @@
 						}}
 					>
 						<label class="font-medium" for="tour-goal">
-							{cn ? '你想做什么？' : 'What would you like to do?'}
+							{cn ? '您想做什么？' : 'What would you like to do?'}
 						</label>
 						<input
 							id="tour-goal"
@@ -1249,7 +1249,7 @@
 						{#if build}
 							<p class="mt-2 text-muted-foreground">
 								{cn
-									? '作为管理员，你可以让 Norbius 在工作区中构建它。'
+									? '作为管理员，您可以让 Norbius 在工作区中构建它。'
 									: 'As an administrator, you can have Norbius build it into the workspace.'}
 							</p>
 						{:else if feedback}
@@ -1320,7 +1320,7 @@
 					<p class="mt-2 h-4 shrink-0 truncate text-xs leading-4 text-muted-foreground">
 						{#if stepIndex === routePlan.steps.length - 1}
 							{cn
-								? '结束导览后，你可以自行操作此控件。'
+								? '结束导览后，您可以自行操作此控件。'
 								: 'Finish the tour to use this control yourself.'}
 						{/if}
 					</p>

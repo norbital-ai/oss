@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import { Icon, Spinner } from '../primitives/index.js';
+	import { ui_text } from '../primitives/utils.js';
 	import type { StudioTestRun } from '@norbital-ai/host-api';
 	let {
 		run,
@@ -16,6 +17,13 @@
 		/** Translates the report's English strings (keys are the English text). Default: identity. */
 		t?: (key: string) => string;
 	} = $props();
+	const uiText = ui_text();
+	const formatDuration = (ms: number): string => {
+		const seconds = (ms / 1000).toFixed(2);
+		const fromT = t('{seconds} s');
+		const template = fromT !== '{seconds} s' ? fromT : uiText('durationSeconds');
+		return template.replace('{seconds}', seconds);
+	};
 	const label = $derived(
 		run?.state === 'running'
 			? 'Running tests'
@@ -71,7 +79,7 @@
 				{/each}
 				<div>
 					<dt class="text-muted-foreground">{t('Duration')}</dt>
-					<dd class="text-base font-semibold">{(run.summary.duration_ms / 1000).toFixed(2)}s</dd>
+					<dd class="text-base font-semibold">{formatDuration(run.summary.duration_ms)}</dd>
 				</div>
 			</dl>
 		{/if}

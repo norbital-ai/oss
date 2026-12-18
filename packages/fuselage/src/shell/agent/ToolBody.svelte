@@ -367,7 +367,7 @@
 					</button>
 				</summary>
 				<div class="mt-1 min-w-0">
-					<ResultView value={runJsView.answer} raw={rawResult} />
+					<ResultView value={runJsView.answer} raw={rawResult} {t} />
 				</div>
 			</details>
 		{/if}
@@ -446,7 +446,7 @@
 						? 'bg-destructive/10 text-destructive'
 						: 'bg-muted text-muted-foreground'}"
 				>
-					{status}
+					{t(status)}
 				</span>
 				{#if id !== ''}
 					<span class="ml-auto shrink-0 font-mono text-tiny text-muted-foreground/70" title={id}>
@@ -468,10 +468,10 @@
 						<Icon name="lucide:clock" class="size-3.5 shrink-0 text-muted-foreground" />
 						<span class="min-w-0 truncate font-medium text-foreground">{itemLabel(item)}</span>
 						<span class="shrink-0 rounded bg-muted px-1.5 py-0 font-mono text-tiny text-muted-foreground">
-							{status}
+							{t(status)}
 						</span>
 						{#if cause !== ''}
-							<span class="shrink-0 text-muted-foreground/75">{cause}</span>
+							<span class="shrink-0 text-muted-foreground/75">{t(cause)}</span>
 						{/if}
 						{#if id !== ''}
 							<span class="ml-auto shrink-0 font-mono text-tiny text-muted-foreground/70" title={id}>

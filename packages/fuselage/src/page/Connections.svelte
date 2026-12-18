@@ -215,7 +215,7 @@
 		if (fallback !== undefined && fallback !== '') return fallback;
 		const offer = offerOf(integration);
 		if (offer?.title !== undefined && offer.title !== '') return t(offer.title);
-		return connectionLabel(integration, offer);
+		return connectionLabel(integration, offer, t);
 	};
 
 	const displayIconOf = (integration: string): string => {
@@ -452,11 +452,11 @@
 		</Inline>
 	{:else if accounts?.error}
 		<Alert.Root variant="destructive">
-			<Alert.Title>{accounts.error.message}</Alert.Title>
+			<Alert.Title>{t(accounts.error.message)}</Alert.Title>
 		</Alert.Root>
 	{:else if offers.error !== undefined}
 		<Alert.Root variant="destructive">
-			<Alert.Title>{offers.error.message}</Alert.Title>
+			<Alert.Title>{t(offers.error.message)}</Alert.Title>
 		</Alert.Root>
 	{/if}
 

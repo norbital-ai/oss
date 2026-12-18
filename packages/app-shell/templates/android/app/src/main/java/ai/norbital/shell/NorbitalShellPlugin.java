@@ -49,7 +49,7 @@ public class NorbitalShellPlugin extends Plugin {
         Origins origins = Origins.from(getConfig());
         String url = call.getString("url");
         if (origins == null || url == null || !origins.isHome(url)) {
-            call.reject("Notices must come from a workspace of this app.");
+            call.reject(getContext().getString(R.string.notices_invalid_origin));
             return;
         }
         if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
@@ -62,7 +62,7 @@ public class NorbitalShellPlugin extends Plugin {
     @PermissionCallback
     private void noticesPermission(PluginCall call) {
         if (getPermissionState("notifications") == PermissionState.GRANTED) start(call, call.getString("url"));
-        else call.reject("Notifications are not allowed", "DENIED");
+        else call.reject(getContext().getString(R.string.notices_permission_denied), "DENIED");
     }
 
     private void start(PluginCall call, String url) {

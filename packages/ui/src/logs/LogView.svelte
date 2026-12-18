@@ -33,7 +33,7 @@ level, message and source). It fills its parent.
 
 <script lang="ts">
 	import CustomView from '../model/CustomView.svelte';
-	import { cn } from '../primitives/utils.js';
+	import { cn, ui_text } from '../primitives/utils.js';
 	import LogLines from './LogLines.svelte';
 
 	let {
@@ -46,6 +46,7 @@ level, message and source). It fills its parent.
 		trailing,
 		empty
 	}: LogViewProps = $props();
+	const t = ui_text();
 </script>
 
 {#snippet tail()}
@@ -55,7 +56,7 @@ level, message and source). It fills its parent.
 		aria-pressed={follow}
 		onclick={() => (follow = !follow)}
 		class={cn('h-8 @max-sm:min-h-11 rounded border px-2 text-xs', follow && 'bg-foreground text-background')}
-		>{follow ? 'Following' : 'Follow'}</button
+		>{follow ? t('following') : t('follow')}</button
 	>
 {/snippet}
 

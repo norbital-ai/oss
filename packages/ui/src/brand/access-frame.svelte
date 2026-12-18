@@ -13,7 +13,7 @@
 	import Badge from '../primitives/badge/badge.svelte';
 	import Icon from '../primitives/icon/icon-wrapper.svelte';
 	import * as Popover from '../primitives/popover/index.js';
-	import { cn } from '../primitives/utils.js';
+	import { cn, ui_text, ui_text_for } from '../primitives/utils.js';
 	import { Bound, Center, Frame, Imposter, Inline, Stack } from '../layout/index.js';
 	import NorbiusField from './norbius-field.svelte';
 
@@ -61,6 +61,7 @@
 
 	let {
 		environment,
+		environment_label,
 		home,
 		languages,
 		locale,
@@ -74,6 +75,8 @@
 	}: {
 		/** The deploy environment: nothing in production, `development` reads `local`, anything else as itself. */
 		environment?: string | null | undefined;
+		/** Optional localized label for the environment badge. */
+		environment_label?: string | undefined;
 		/** Where the mark links, if anywhere. */
 		home?: string | undefined;
 		/** Available languages (`code` + native `label`); the Globe switcher renders when more than one is offered. */
@@ -117,9 +120,22 @@
 		}
 	});
 
+	const t = ui_text();
 	const badge = $derived.by(() => {
 		const e = environment?.trim() ?? '';
-		return e === '' || e === 'production' ? null : e === 'development' ? 'local' : e;
+		if (e === '' || e === 'production') return null;
+		const kind = e === 'development' ? 'local' : e;
+		const localized = ui_text_for(locale);
+		const label =
+			environment_label ??
+			(kind === 'local'
+				? (localized.envLocal ?? t('envLocal'))
+				: kind === 'staging'
+					? (localized.envStaging ?? t('envStaging'))
+					: kind === 'preview'
+						? (localized.envPreview ?? t('envPreview'))
+						: kind);
+		return { kind, label };
 	});
 </script>
 
@@ -147,8 +163,8 @@
 					<span class="text-sm font-semibold">Norbital</span>
 					{#if badge !== null}
 						<Badge
-							variant={badge === 'staging' ? 'warning' : 'outline'}
-							data-testid="environment-badge">{badge}</Badge
+							variant={badge.kind === 'staging' ? 'warning' : 'outline'}
+							data-testid="environment-badge">{badge.label}</Badge
 						>
 					{/if}
 				</Inline>

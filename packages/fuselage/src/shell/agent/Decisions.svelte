@@ -22,14 +22,14 @@
 							><span class="text-muted-foreground">{p.from ?? ''}:</span> {p.text ?? ''}</td
 						>
 						<td class="py-1 pr-2 tabular-nums">{answer_of(d.answers?.[`m${i}`])}</td>
-						<td class="py-1">{d.verdicts?.[i] ?? '—'}</td>
+						<td class="py-1">{d.verdicts?.[i] === undefined ? '—' : t(d.verdicts[i])}</td>
 					</tr>
 				{/each}
 				<tr class="border-t border-border/60" data-decision-row="wait">
 					<td class="py-1 pr-2 text-muted-foreground">{t('Wait')}</td><td
 						class="py-1 pr-2 tabular-nums"
 						>{answer_of(d.answers?.['hold'] ?? d.answers?.['wait'])}</td
-					><td class="py-1">{d.action ?? '—'}</td>
+					><td class="py-1">{d.action === undefined ? '—' : t(d.action)}</td>
 				</tr>
 			</tbody>
 		</table>
