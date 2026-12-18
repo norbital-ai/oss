@@ -120,6 +120,8 @@ it('opens floating slash menu on `/` and floating bubble menu on text selection'
 	flushSync();
 	await vi.waitFor(() => expect(value).toContain('**Pour**'));
 
+	// test files share one document: a selection left behind swallows the next file's row clicks
+	sel?.removeAllRanges();
 	unmount(view);
 	await dispose();
 });

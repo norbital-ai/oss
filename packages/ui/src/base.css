@@ -1925,6 +1925,15 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 [data-slot='input-group-control'] > [data-period-input] {
 	font-size: var(--text-xs);
 }
+/* Several controls in one group (a unit, then its picker) share its frame: a picker keeps the width of what it shows
+   (a text input still fills), a hairline parts neighbours, and none has a frame of its own. */
+[data-slot='input-group-control']:has(> :nth-child(2)) > :is(button, [role='group']) {
+	flex: none;
+	width: auto;
+}
+[data-slot='input-group-control'] > :is(input, button, [role='group']) + :is(input, button, [role='group']) {
+	border-inline-start: 1px solid var(--color-border-control);
+}
 /* Bound a raw action label just as the Button primitive bounds its contents.
    The accessible name stays complete even with imported or translated labels. */
 [data-app-actions] > button {

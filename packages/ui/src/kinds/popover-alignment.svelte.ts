@@ -10,6 +10,10 @@ export function popoverAlignment(
 	return !startFits && endFits ? 'end' : 'start';
 }
 
+/** The frame a picker's panel lines up with: the input group it sits in, else the field itself. */
+export const pickerFrame = (field: HTMLElement | null): HTMLElement | null =>
+	field?.closest<HTMLElement>('[data-slot="input-group"]') ?? field;
+
 /** Date controls anchor their calendar to the full field, including a segmented range's two inputs. */
 export function fieldPopoverAlignment(
 	anchor: () => HTMLElement | null,

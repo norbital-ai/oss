@@ -1,7 +1,8 @@
 <!--
 @component
 A single bordered control frame joining a leading label or prefix and/or trailing suffix onto a primary control
-(`Combobox`, `Input`, `TimeInput`, `TimeRangeInput`).
+(`Combobox`, `Input`, `TimeInput`, `TimeRangeInput`). Several controls placed in it (a unit, then its picker) share that
+one frame, parted by a hairline; a picker's panel hangs from the frame's edge and is never narrower than it.
 
 @example
 <InputGroup label="Region" for="price-book-group">
@@ -26,7 +27,7 @@ A single bordered control frame joining a leading label or prefix and/or trailin
 		prefix?: string | Snippet;
 		/** Trailing affix text or snippet (e.g. a unit or domain suffix). */
 		suffix?: string | Snippet;
-		/** The primary control (`Combobox`, `Input`, `TimeInput`, `TimeRangeInput`). */
+		/** The primary control (`Combobox`, `Input`, `TimeInput`, `TimeRangeInput`), or several that read as one. */
 		children: Snippet;
 		/** Marks the group invalid. */
 		invalid?: boolean;

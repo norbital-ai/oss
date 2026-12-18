@@ -123,7 +123,7 @@ day) to move the end across days.
 	import Show from './show.svelte';
 	import TimeWheel from './time-wheel.svelte';
 	import UnitPicker from './unit-picker.svelte';
-	import { fieldPopoverAlignment } from './popover-alignment.svelte.js';
+	import { fieldPopoverAlignment, pickerFrame } from './popover-alignment.svelte.js';
 
 	let {
 		ctx,
@@ -143,8 +143,10 @@ day) to move the end across days.
 	let fieldAnchor = $state<HTMLElement | null>(null);
 	let calendarContent = $state<HTMLElement | null>(null);
 	let calendarOpen = $state(false);
+	// inside an input group the calendar hangs from the group's frame
+	const calendarFrame = $derived(pickerFrame(fieldAnchor));
 	const calendarAlignment = fieldPopoverAlignment(
-		() => fieldAnchor,
+		() => calendarFrame,
 		() => calendarContent,
 		() => (narrowViewport.current ? 0 : 8)
 	);
@@ -449,7 +451,7 @@ day) to move the end across days.
 		{/if}
 		<Popover.Content
 			bind:ref={calendarContent}
-			custom_anchor={fieldAnchor}
+			custom_anchor={calendarFrame}
 			side_offset={4}
 			collision_padding={narrowViewport.current ? 0 : 8}
 			align={calendarAlignment.current}

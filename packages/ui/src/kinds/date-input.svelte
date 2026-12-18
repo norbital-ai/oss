@@ -106,7 +106,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	import { datePrecision, snapTime, unitStart } from './precision.js';
 	import Show from './show.svelte';
 	import UnitPicker from './unit-picker.svelte';
-	import { fieldPopoverAlignment } from './popover-alignment.svelte.js';
+	import { fieldPopoverAlignment, pickerFrame } from './popover-alignment.svelte.js';
 
 	let {
 		ctx,
@@ -129,8 +129,10 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 	let fieldAnchor = $state<HTMLElement | null>(null);
 	let calendarContent = $state<HTMLElement | null>(null);
 	let calendarOpen = $state(false);
+	// inside an input group the calendar hangs from the group's frame, as the field's own would be nested in it
+	const calendarFrame = $derived(pickerFrame(fieldAnchor));
 	const calendarAlignment = fieldPopoverAlignment(
-		() => fieldAnchor,
+		() => calendarFrame,
 		() => calendarContent,
 		() => (narrowViewport.current ? 0 : 8)
 	);
@@ -288,7 +290,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		</div>
 		<Popover.Content
 			bind:ref={calendarContent}
-			custom_anchor={fieldAnchor}
+			custom_anchor={calendarFrame}
 			align={calendarAlignment.current}
 			side_offset={4}
 			collision_padding={narrowViewport.current ? 0 : 8}

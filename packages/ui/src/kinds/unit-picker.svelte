@@ -10,6 +10,7 @@
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { CONTROL } from './classes.js';
 	import { zoneOf } from './context.js';
+	import { fieldPopoverAlignment, pickerFrame } from './popover-alignment.svelte.js';
 	import { pageStep, unitEnd, unitPage, unitStart, type Unit } from './precision.js';
 
 	type UnitPickerMode =
@@ -46,6 +47,16 @@
 	} = $props();
 	const locale = $derived(ctx.ui.kinds.locale);
 	const t = ui_text();
+	// the panel hangs from the frame people see (the input group, else the trigger): never narrower than it, and
+	// flush with whichever of its edges leaves the panel on screen
+	let trigger = $state<HTMLElement | null>(null);
+	let panel = $state<HTMLElement | null>(null);
+	const frame = $derived(pickerFrame(trigger));
+	const alignment = fieldPopoverAlignment(
+		() => frame,
+		() => panel,
+		() => 8
+	);
 	const now = $derived(today(zoneOf(ctx)).toString());
 	let open = $state(false);
 	let hovered = $state<string | null>(null);
@@ -175,6 +186,7 @@
 {:else}
 	<Popover.Root bind:open>
 		<Popover.Trigger
+			bind:ref={trigger}
 			{id}
 			{disabled}
 			aria-invalid={invalid ? 'true' : undefined}
@@ -189,7 +201,13 @@
 			<Icon icon="lucide:calendar" class="size-4 shrink-0 text-muted-foreground" />
 			<span class="truncate">{value === null ? t('select') : name(value, true)}</span>
 		</Popover.Trigger>
-		<Popover.Content align="start" class="w-auto p-3">
+		<Popover.Content
+			bind:ref={panel}
+			custom_anchor={frame}
+			align={alignment.current}
+			{...open && frame ? { min_width: frame.offsetWidth } : {}}
+			class="w-auto p-3"
+		>
 			{@render grid()}
 		</Popover.Content>
 	</Popover.Root>
