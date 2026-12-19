@@ -1,6 +1,6 @@
 # Norbital Convert behind a Node 26 server: pandoc + Typst (from the pandoc/typst image) write; MuPDF and Poppler read PDFs,
 # office_oxide and LibreOffice documents and slides, Calamine sheets. Ubuntu 26.04: its Poppler and MuPDF are current.
-FROM node:26-bookworm-slim AS node
+FROM node:26.15.1-bookworm-slim@sha256:83b11e2ee6dd5f53333df2d3ac948dc22e66696cc9c9ab2070ec87edda58db4b AS node
 FROM oven/bun:1.4.1-slim AS bun
 
 # bun installs; Node runs. This install serves the build (Chromium's version, the test image), never the runtime.
