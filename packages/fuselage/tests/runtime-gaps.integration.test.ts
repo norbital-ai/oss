@@ -284,7 +284,10 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 				expect(yield* Effect.promise(() => answer.json())).toMatchObject({
 					value: {
 						id,
-						logs: [{ severity: 'info', event: 'console', attributes: { line: 'half way' } }]
+						logs: [
+							{ severity: 'info', event: 'console', attributes: { line: 'half way' } },
+							{ severity: 'info', event: 'run.finished' }
+						]
 					}
 				});
 			})

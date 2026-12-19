@@ -237,6 +237,9 @@ it.live('the record heading evaluates the shared model CEL label', () =>
 			target.remove();
 		});
 		yield* browser(async () => {
+			// while the record is read its head names the model, and never its id
+			flushSync();
+			assert.doesNotMatch(target.querySelector('[data-record-head]')?.textContent ?? '', /j1/);
 			await settle();
 			assert.match(target.textContent ?? '', /Paint v3 · Crew B/);
 			assert.equal(
@@ -1196,6 +1199,20 @@ it.live('loading, readonly, missing and failed records retain one native footer'
 		await vi.waitFor(() => assert.ok(error.querySelector('[data-read=error]')));
 		nativeFooter(error);
 		assert.equal(edit(error), undefined);
+	})
+);
+
+it.live("Edit's place is kept beside a page's own action until whether it may be edited is read", () =>
+	browser(async () => {
+		const asked = Promise.withResolvers<RecordCapabilities>();
+		const fixture = await fake(LIVE);
+		fixture.setCapabilities(() => asked.promise);
+		const target = await showFooter(fixture, { representation: 'decorated' });
+		await represented(target);
+		const kept = () => nativeFooter(target).querySelector('[data-native-action] ~ button[aria-hidden=true]');
+		assert.ok(kept(), 'the place is kept');
+		asked.resolve(nativeCapabilities);
+		await vi.waitFor(() => assert.ok(kept() === null && edit(target) !== undefined, 'Edit takes it'));
 	})
 );
 

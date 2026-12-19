@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from 'effect';
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Predicate, Schema, Scope } from 'effect';
 import { afterAll } from 'vitest';
 import { node_guests } from '@norbital-ai/host-api/node';
 import { DbError, FacilityFailure, type Lock, type RawDb } from '@norbital-ai/host-api';
@@ -1301,6 +1301,80 @@ describe('durable model sync', () => {
 			})
 		)
 	);
+	it.live('a connection logs what it read, wrote and failed at, under its own name, and nothing for a quiet read', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(manifest, source);
+			const said = () =>
+				f.t.fakes.logs.splice(0).flatMap(({ event, severity, attributes }) =>
+					event.startsWith('connection.') ? [{ event, severity, ...(Predicate.isObject(attributes) ? attributes : {}) }] : []
+				);
+			said();
+			const crm = { by: 'connection', connection: 'crm', connection_name: 'CRM', integration: 'crm' };
+			f.page({ rows: [{ $id: 'r1', $version: '1', name: 'Ada' }], cursor: 'one', more: false });
+			yield* f.t.syncs.read('contacts.sync.crm');
+			expect(said()).toMatchObject([
+				{ ...crm, event: 'connection.read', model: 'contacts', changed: 1, removed: 0, automation: 'contacts.sync.crm' }
+			]);
+			f.page({ rows: [], cursor: 'one', more: false });
+			yield* f.t.syncs.read('contacts.sync.crm');
+			expect(said()).toEqual([]);
+
+			const answer = f.t.fakes.links.answer;
+			f.t.fakes.links.answer = () => Effect.fail(new FacilityFailure({ kind: 'upstream', message: 'CRM is down' }));
+			yield* Effect.exit(f.handler('contacts.sync.crm'));
+			expect(said()).toMatchObject([
+				{ ...crm, event: 'connection.read_failed', severity: 'error', model: 'contacts', message: expect.stringContaining('CRM is down') }
+			]);
+			f.t.fakes.links.answer = answer;
+			yield* f.t.syncs.read('contacts.sync.crm');
+			expect(said()).toMatchObject([{ ...crm, event: 'connection.read', changed: 0, recovered: true }]);
+
+			yield* f.act('create', [{ name: 'Bo' }, { name: 'Cy' }]);
+			yield* f.handler('sync.deliver');
+			expect(said()).toMatchObject([
+				{ ...crm, event: 'connection.written', model: 'contacts', op: 'create', count: 2 }
+			]);
+			// the body leaves a note unsent: settled, and no line claims it went out
+			const [bo] = yield* f.rows();
+			yield* f.act('update', [{ target: bo?.id ?? null, set: { note: 'kept here' } }]);
+			yield* f.handler('sync.deliver');
+			expect(said()).toEqual([]);
+			f.mode('refuse');
+			yield* f.act('create', [{ name: 'Di' }]);
+			yield* f.handler('sync.deliver');
+			expect(said()).toMatchObject([
+				{ ...crm, event: 'connection.write_failed', severity: 'error', message: expect.stringContaining('Refused by CRM'), next: 'undone' }
+			]);
+		}))
+	);
+	it.live('a sync the source no longer declares does not hold its connection unhealthy', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const f = yield* setupFor(manifest, source);
+			const status = () =>
+				Effect.map(
+					f.t.db.rows(Schema.Struct({ status: Schema.Unknown }), {
+						text: `SELECT status FROM sys_integration WHERE id = 'crm'`,
+						params: []
+					}),
+					([row]) => row?.status
+				);
+			f.page({ rows: [], cursor: 'one', more: false });
+			const answer = f.t.fakes.links.answer;
+			f.t.fakes.links.answer = () => Effect.fail(new FacilityFailure({ kind: 'upstream', message: 'CRM is down' }));
+			yield* Effect.exit(f.handler('contacts.sync.crm'));
+			expect(yield* status()).toMatchObject({ health: { state: 'attention' } });
+			// another failed with it, and then the source dropped that one
+			yield* f.t.db.write({
+				text: `INSERT INTO sys_sync (id, sync, instance, partition, cursor, cycle, phase, health, digest, version, last_read_at, last_change_at)
+					SELECT gen_random_uuid(), 'contacts.sync.gone', instance, partition, cursor, cycle, phase, $1::jsonb, digest, version, last_read_at, last_change_at
+					FROM sys_sync WHERE sync = 'contacts.sync.crm'`,
+				params: [JSON.stringify({ state: 'attention', message: 'Down', since: '2026-12-01T00:00:00.000Z' })]
+			});
+			f.t.fakes.links.answer = answer;
+			yield* f.t.syncs.read('contacts.sync.crm');
+			expect(yield* status()).toMatchObject({ health: { state: 'ready' }, failing: {} });
+		}))
+	);
 	it.live('a failure before choosing a partition is recorded on connection health', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
@@ -1835,6 +1909,64 @@ describe('durable model sync', () => {
 					{ name: 'Stands', status: 'acked', message: null },
 					{ name: 'Waits', status: 'queued', message: 'Not yet' }
 				]);
+			})
+		)
+	);
+
+	it.live('settles a batch of any size in one statement of the same size, telling only the writers of a clash', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const clash = 'The remote identity changed while this delivery was in flight.';
+				const settlements: { readonly length: number; readonly params: number }[] = [];
+				const f = yield* setupFor(
+					manifest,
+					`export default { model: { contacts: { bodies: { syncs: { crm: {
+						read: function* () { return { rows: [], cursor: null, more: false }; },
+						write: function* (changes) {
+							return changes.map(({ row }) => ({ id: row.id, $id: row.name.startsWith('Twin') ? 'remote-twin' : 'remote-' + row.name, $version: '1' }));
+						}
+					} } } } } };`,
+					(db) => ({
+						...db,
+						write: (statement, lock) => {
+							if (statement.text.includes('CASE WHEN s.identity_conflict'))
+								settlements.push({ length: statement.text.length, params: statement.params.length });
+							return db.write(statement, lock);
+						}
+					})
+				);
+				yield* f.act('create', [{ name: 'Alone' }]);
+				yield* f.handler('sync.deliver');
+				yield* f.act('create', [
+					...Array.from({ length: 200 }, (_, index) => ({ name: `Many ${index}` })),
+					{ name: 'Twin A' },
+					{ name: 'Twin B' }
+				]);
+				yield* f.handler('sync.deliver');
+				const [one, many, ...rest] = settlements;
+				if (one === undefined || many === undefined) throw new Error('Missing settlement');
+				expect(rest).toEqual([]);
+				// the rows travel as data: the statement itself does not grow with them
+				expect(many).toEqual(one);
+				expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 2 });
+				// two records that claim one remote id: the writer is told of each, once, and of no other
+				expect(
+					yield* f.t.db.rows(
+						Schema.Struct({
+							record: Schema.String, member: Schema.String, source: Schema.String, title: Schema.String,
+							body: Schema.String, i18n: NoticeI18n
+						}),
+						{
+							text: `SELECT c.name AS record, n.member, n.source, n.title, n.body, n.recipient -> 'i18n' AS i18n
+								FROM sys_notification n JOIN contacts c ON c.id::text = n.link ->> 'id' ORDER BY c.name`,
+							params: []
+						}
+					)
+				).toEqual(['Twin A', 'Twin B'].map((record) => ({
+					record, member: f.t.admin.actor.kind === 'member' ? f.t.admin.actor.id : '', source: 'workspace',
+					title: 'Your change could not be sent', body: clash,
+					i18n: { title: { key: 'Your change could not be sent' }, body: { key: clash } }
+				})));
 			})
 		)
 	);

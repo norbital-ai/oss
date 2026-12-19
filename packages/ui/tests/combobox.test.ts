@@ -5,6 +5,7 @@ import Combobox from '../src/primitives/combobox/combobox.svelte';
 import { coarsePointer } from '../src/primitives/utils.ts';
 import Chrome from './combobox-chrome.svelte';
 import Multiple from './combobox-harness.svelte';
+import Single from './combobox-single-harness.svelte';
 
 const options = [
 	{ value: 'a', label: 'Alice' },
@@ -308,4 +309,25 @@ it('allows opting out of the search box with searchable=false', async () => {
 	expect(document.querySelector('input')).toBeNull();
 	await unmount(view);
 	target.remove();
+});
+
+it('a pick adds no clearing row to the list it closes; the row is there when the list opens again', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const view = mount(Single, { target });
+	flushSync();
+	const rows = () => [...document.querySelectorAll('[role=option]')].map((row) => row.textContent?.trim());
+	const trigger = () => target.querySelector<HTMLButtonElement>('[role=combobox]')?.click();
+	trigger();
+	await settle();
+	expect(rows()).toEqual(['Alice', 'Bob']);
+	// the list is still on screen while it closes
+	const list = document.querySelector('[role=listbox]');
+	option('b').click();
+	flushSync();
+	expect(list?.querySelectorAll('[role=option]')).toHaveLength(2);
+	await settle();
+	trigger();
+	await settle();
+	expect(rows()).toHaveLength(3);
+	await unmount(view);
 });

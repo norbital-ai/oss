@@ -4,7 +4,7 @@
 import { afterEach, expect, it } from '@effect/vitest';
 import { Effect, Exit, Layer, ManagedRuntime, Queue, Schema, Scope, Stream } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
-import { mount, tick, unmount, type Component } from 'svelte';
+import { createRawSnippet, mount, tick, unmount, type Component } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { page, userEvent } from 'vitest/browser';
 import type { AuditSummary, InstanceStatus, StudioView } from '@norbital-ai/host-api';
@@ -853,7 +853,7 @@ for (const width of WIDTHS)
 							watch: () => Stream.never
 						}),
 						on_delete: () => Effect.void,
-						presentation: 'inline' as const,
+						details: createRawSnippet(() => ({ render: () => `<p class="truncate">details</p>` })),
 						delivery: {
 							sent: 1,
 							pending: 0,

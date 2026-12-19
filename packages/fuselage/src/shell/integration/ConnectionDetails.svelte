@@ -1,0 +1,226 @@
+<!--
+	A connection's inside, the same for every integration: Activity (what it did, what needs attention), Settings (its
+	name, whether it is on, what it does), the definition's own tabs, Messages where it carries conversations, and Account
+	(what it is signed in with, and ending that). A definition adds its own settings or tabs with files (`IntegrationUi`); it never redraws these.
+-->
+<script lang="ts">
+	import { Option, Schema } from 'effect';
+	import { Button, Field, Form, Spinner, Tabs, type FieldEditor, type TabItem, type UiContext } from '@norbital-ai/ui';
+	import { Stack } from '@norbital-ai/ui/layout';
+	import type { Fields } from '@norbital-ai/store/kind';
+	import { ImportStart as ImportStartSchema, type ImportStartInput, type ProviderChoice } from '@norbital-ai/host-api';
+	import type { IntegrationClient } from '../../page/integrations.ts';
+	import { classifierConfigOf, listeningScopeOf } from '../../engine/integrations/scope.ts';
+	import ClassifierEditor from './ClassifierEditor.svelte';
+	import ConfigurationFields from './ConfigurationFields.svelte';
+	import ConnectionActivity, { type ActivitySource } from './ConnectionActivity.svelte';
+	import ConnectionHistory from './ConnectionHistory.svelte';
+	import ImportStart from './ImportStart.svelte';
+	import ListeningScopeEditor from './ListeningScopeEditor.svelte';
+	import Setup from './Setup.svelte';
+	import { importStartDraft, toImportStart } from './import-start.ts';
+	import type { ConnectionContext, ConnectionDetailsProps, IntegrationUi } from './setup.ts';
+
+	let {
+		ctx,
+		page,
+		connection,
+		driver,
+		configuration = {},
+		conversation = false,
+		providers = [],
+		client,
+		activity,
+		ui,
+		can_edit,
+		shared_with = [],
+		teams,
+		members,
+		source,
+		disconnect,
+		uninstall,
+		on_saved,
+		translate,
+		locale,
+		t
+	}: ConnectionDetailsProps & {
+		ctx: UiContext;
+		/** What the definition's own settings and tabs are given. */
+		page: ConnectionContext;
+		connection: { readonly id: string; readonly integration: string; readonly name: string };
+		driver: string;
+		configuration?: Fields | undefined;
+		conversation?: boolean;
+		providers?: readonly ProviderChoice[];
+		client: IntegrationClient;
+		activity: ActivitySource;
+		ui?: IntegrationUi | undefined;
+		can_edit: boolean;
+		/** The envoys that answer on it. */
+		shared_with?: readonly string[];
+		teams: readonly { readonly id: string; readonly name: string }[];
+		members: readonly {
+			readonly id: string;
+			readonly name: string | null;
+			readonly email: string | null;
+			readonly phone: string | null;
+		}[];
+		on_saved?: (() => void) | undefined;
+		/** The workspace's own messages: field labels, the definition's tab titles. */
+		translate: (key: string) => string;
+		locale: string;
+		t: (key: string) => string;
+	} = $props();
+
+	const importProvider = $derived(
+		(source.status?.providers ?? providers).find((provider) => provider.import_start !== undefined)
+	);
+	/** A definition's tab keeps its own name apart from the standard ones. */
+	const VIEW = 'view:';
+	/** An import start being typed, held so a half-written date does not snap back. */
+	let importDraft = $state.raw<ImportStartInput | null>(null);
+	const storedImportStart = (value: unknown) =>
+		Option.getOrNull(Schema.decodeUnknownOption(ImportStartSchema)(value));
+</script>
+
+{#snippet activityTab()}
+	<ConnectionActivity {ctx} instance={connection.id} source={activity} {locale} t={(key) => (translate(key) === key ? t(key) : translate(key))} />
+{/snippet}
+{#snippet importStartEditor(field: FieldEditor)}
+	{#if importProvider !== undefined}
+		<ImportStart
+			provider={importProvider}
+			heading={false}
+			value={importDraft ?? importStartDraft(storedImportStart(field.value), importProvider)}
+			on_change={(next) => {
+				importDraft = next;
+				const resolved = toImportStart(next, importProvider);
+				if (resolved !== null) field.on_change(resolved.kind === 'all' ? null : resolved);
+			}}
+			busy={field.disabled}
+			{t}
+			{locale}
+		/>
+	{/if}
+{/snippet}
+{#snippet configurationEditor(field: FieldEditor)}
+	<ConfigurationFields
+		{ctx}
+		{page}
+		connection={connection.id}
+		integration={connection.integration}
+		fields={configuration}
+		settings={ui?.settings}
+		{field}
+		{t}
+		{translate}
+	/>
+{/snippet}
+{#snippet listenEditor(field: FieldEditor)}
+	<ListeningScopeEditor
+		{driver}
+		instance={connection.id}
+		{client}
+		value={listeningScopeOf(field.value)}
+		on_change={(next) => field.on_change(next)}
+		{teams}
+		{members}
+		disabled={field.disabled}
+		{t}
+	/>
+{/snippet}
+{#snippet classifierEditor(field: FieldEditor)}
+	<ClassifierEditor
+		value={classifierConfigOf(field.value)}
+		on_change={(next) => field.on_change(next)}
+		disabled={field.disabled}
+		{t}
+	/>
+{/snippet}
+{#snippet settingsTab()}
+	<div class="flex h-full min-h-0 min-w-0 flex-col gap-3">
+		{#if shared_with.length > 0}
+			<p class="text-meta">{t('Shared with envoys: {names}').replace('{names}', shared_with.join(', '))}</p>
+		{/if}
+		<Form
+			{ctx}
+			of="sys_integration"
+			mode="update"
+			id={connection.id}
+			readonly={!can_edit}
+			submit={t('Save')}
+			on_outcome={(outcome) => {
+				if (outcome.kind === 'committed') importDraft = null;
+				on_saved?.();
+			}}
+			on_reset={() => (importDraft = null)}
+		>
+			<Stack gap="lg">
+				<div class="grid gap-4 @xl:grid-cols-[minmax(0,1fr)_auto] @xl:gap-8">
+					<Field {ctx} name="name" label={t('Name')} />
+					<Field {ctx} name="active" label={t('Turned on')} />
+				</div>
+				{#if importProvider !== undefined}
+					<Field {ctx} name="import_start" label={t('Import start')} editor={importStartEditor} />
+				{/if}
+				{#if Object.keys(configuration).length > 0}
+					<Field {ctx} name="configuration" label={t('What it does')} editor={configurationEditor} />
+				{/if}
+				{#if conversation}
+					<Field {ctx} name="listen" label={t('Listening scope')} editor={listenEditor} />
+					<Field {ctx} name="classifier" label={t('Auto-processing')} editor={classifierEditor} />
+				{/if}
+			</Stack>
+		</Form>
+	</div>
+{/snippet}
+{#snippet accountTab()}
+	<div class="flex h-full min-w-0 flex-col gap-5 overflow-y-auto">
+		<Setup {...source} {ui} controls={false} />
+		{#if disconnect !== undefined || uninstall !== undefined}
+			<div class="flex flex-wrap gap-2 border-t border-border/60 pt-3">
+				{#if disconnect !== undefined}
+					<Button variant="ghost" class="text-destructive" data-disconnect onclick={disconnect}>{t('Disconnect')}</Button>
+				{/if}
+				{#if uninstall !== undefined}
+					<Button variant="ghost" class="text-destructive" data-uninstall onclick={uninstall}>{t('Delete connection')}</Button>
+				{/if}
+			</div>
+		{/if}
+	</div>
+{/snippet}
+{#snippet messagesTab()}
+	<div class="flex h-full min-h-0 flex-col">
+		<ConnectionHistory {ctx} {driver} instance={connection.id} load={(before) => client.messages(before)} {locale} {t} />
+	</div>
+{/snippet}
+
+{#snippet own({ name }: TabItem)}
+	{#await ui?.views?.[name.slice(VIEW.length)]?.()}
+		<p role="status" aria-busy="true" class="inline-flex items-center gap-2 text-sm text-muted-foreground"><Spinner class="size-4" />{t('Loading…')}</p>
+	{:then module}
+		{#if module !== undefined}
+			<div class="h-full overflow-y-auto"><module.default ctx={page} connection={connection.id} /></div>
+		{/if}
+	{:catch cause}
+		<p role="alert" class="text-sm text-destructive">{cause instanceof Error ? cause.message : String(cause)}</p>
+	{/await}
+{/snippet}
+
+<!-- one height for every tab, so moving between them moves nothing else on the page -->
+<Tabs
+	class="h-[34rem] max-h-[75dvh]"
+	tabs={[
+		{ name: 'activity', title: t('Activity'), icon: 'lucide:activity', body: activityTab },
+		{ name: 'settings', title: t('Settings'), icon: 'lucide:settings-2', body: settingsTab, keep_alive: true },
+		...Object.keys(ui?.views ?? {}).map((name) => ({
+			name: `${VIEW}${name}`,
+			title: translate(`integrations.${connection.integration}.views.${name}`),
+			body: own
+		})),
+		...(conversation
+			? [{ name: 'messages', title: t('Messages'), icon: 'lucide:messages-square', body: messagesTab }]
+			: []),
+		{ name: 'account', title: t('Account'), icon: 'lucide:key-round', body: accountTab }
+	]}
+/>

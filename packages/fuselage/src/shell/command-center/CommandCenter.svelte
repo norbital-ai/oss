@@ -1,16 +1,13 @@
 <!--
 	The workspace's command center: operations across the workspace, one tab each (a deep link `/command-center/<tab>`).
 	Metrics (`telemetry`) and Activity (`activity`) read the host's `StudioPort.inspect` when served (e.g. Colony);
-	Logs reads Fuselage's own `Logs` port directly; Audit is the audit trail; Queue unifies automation runs, platform
+	Logs is the workspace's own log, each line with who or what made it; Audit is the audit trail; Queue unifies automation runs, platform
 	jobs, Norbius sessions, envoy threads and inference transcripts in one root-grouped causation tree; People manages
 	members and invitations; Alerts configures workspace alert notifications.
 -->
 <script lang="ts">
 	import { primaryTabAnchor, tourAnchor } from '../tour-dom.ts';
 	import {
-		Combobox,
-		EmptyState,
-		LogView,
 		TableSkeleton,
 		Tabs,
 		WorkspaceOperations,
@@ -20,14 +17,14 @@
 		type WorkspaceScope
 	} from '@norbital-ai/ui';
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { fork, observe_once } from '@norbital-ai/ui/effect';
+	import { observe_once } from '@norbital-ai/ui/effect';
 	import { AppHeader, Stack } from '@norbital-ai/ui/layout';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { ShellApi } from '../api-types.ts';
 	import type { ShellFuselage } from '../runtime.ts';
 	import type { CommandCenterTab, ShellBoot } from '../nav.ts';
 	import Audit from '../audit/Audit.svelte';
-	import AutoRefresh from '../AutoRefresh.svelte';
+	import Logs from '../logs/Logs.svelte';
 	import Runs from '../runs/Runs.svelte';
 	import People from '../people/People.svelte';
 	import Alerts from './Alerts.svelte';
@@ -97,35 +94,6 @@
 		if (next.range !== undefined) range = next.range;
 	}
 
-	// Runtime logs read Fuselage's own `/__fuselage/shell/logs` endpoint directly — works identically untethered or tethered.
-	let runFilter = $state<string | null>(null);
-	let runSearch = $state('');
-	const logs = observe_once(() =>
-		active === 'logs'
-			? api.logs(runFilter === null ? {} : { run: runFilter })
-			: null
-	);
-	const logRows = $derived(logs.current ?? []);
-	const runOptions = $derived.by(() => {
-		const ids = new Set(logRows.flatMap((row) => (row.run === null ? [] : [row.run])));
-		if (runFilter) ids.add(runFilter);
-		const asked = runSearch.trim().slice(0, 200);
-		if (asked) ids.add(asked);
-		return [
-			{ value: '', label: t('All runs') },
-			...Array.from(ids, (id) => ({ value: id, label: id, keywords: id }))
-		];
-	});
-	const logLines = $derived(
-		[...logRows].reverse().map((row) => ({
-			id: row.id,
-			at: row.at,
-			level: row.severity,
-			message: `${row.event} ${JSON.stringify(row.attributes)}`,
-			source: row.run === null ? null : `run ${row.run}`
-		}))
-	);
-
 	const TITLES: { readonly [k in CommandCenterTab]: string } = {
 		telemetry: 'Metrics',
 		activity: 'Activity',
@@ -146,45 +114,6 @@
 	};
 </script>
 
-{#snippet logsView()}
-	<div class="flex h-full min-h-0 flex-1 flex-col gap-3">
-		{#if logs.error !== undefined}<p role="alert" class="text-xs text-destructive">
-				{logs.error.message}
-			</p>{/if}
-		{#if logs.loading && logs.current === undefined}
-			<TableSkeleton />
-		{:else}
-			<LogView {ctx} rows={logLines} follow={false}>
-				{#snippet controls()}
-					<h2 class="px-1 text-sm font-semibold">{t('Logs')}</h2>
-					<Combobox
-						class="w-64"
-						aria-label={t('Automation run')}
-						searchable
-						value={runFilter ?? ''}
-						options={runOptions}
-						on_search={(query) => {
-							runSearch = query;
-						}}
-						on_change={(next) => next !== null && (runFilter = next || null)}
-					/>
-				{/snippet}
-				{#snippet trailing()}
-					<AutoRefresh {t} on_refresh={() => fork(logs.refetch())} />
-				{/snippet}
-				{#snippet empty()}
-					<EmptyState
-						variant="inset"
-						size="fill"
-						icon="history"
-						title={t('No log lines')}
-						hint={t('Automation runs, assistant turns and envoy messages write here.')}
-					/>
-				{/snippet}
-			</LogView>
-		{/if}
-	</div>
-{/snippet}
 {#snippet body()}
 	<div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 pb-4">
 		{#if active === 'telemetry' || active === 'activity'}
@@ -206,7 +135,17 @@
 				<TableSkeleton />
 			{/if}
 		{:else if active === 'logs'}
-			{@render logsView()}
+			<Logs
+				{ctx}
+				{api}
+				automations={Object.keys(fuselage.automations)}
+				on_run={(id) => {
+					on_tab('automations');
+					on_run(id);
+				}}
+				locale={fuselage.locale}
+				{t}
+			/>
 		{:else if active === 'audit'}
 			<Audit {ctx} {api} {t} locale={fuselage.locale} catalog={fuselage.catalog} {admin} />
 		{:else if active === 'automations'}

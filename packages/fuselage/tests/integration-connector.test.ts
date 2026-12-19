@@ -3,7 +3,7 @@
 // Connected → Disconnected → Error / Paused) renders its status badge and dynamic CTA button; a connected card shows
 // its health (a failing sync, then failed and retrying sends, else what it did) and its details; each connections page
 // lists only its own kind of integration;
-// Install creates the record without dumping raw forms; Connect opens setup in a Sheet (or reserves
+// Install creates the record without dumping raw forms; Connect opens setup in the card (or reserves
 // OAuth for a single one-click OAuth provider); Disconnect confirms in-app and transitions to Disconnected;
 // Uninstall confirms in-app and returns to Not yet installed.
 import { required } from './support/required.ts';
@@ -16,6 +16,7 @@ import type { Json } from '../src/decl/values.ts';
 import type { InstanceStatus, LinkStatus, ProviderChoice } from '@norbital-ai/host-api';
 import type { IntegrationClient } from '../src/page/integrations.ts';
 import IntegrationCard from '../src/page/IntegrationCard.svelte';
+import type { ConnectionDetailsProps } from '../src/shell/integration/setup.ts';
 import {
 	connectionHealth,
 	listedConnections,
@@ -62,9 +63,8 @@ function show(props: {
 	providers: readonly ProviderChoice[];
 	instance?: { id: string; status: Json | null; active?: boolean } | null;
 	connection?: LinkStatus & { readonly stored?: boolean };
-	presentation?: 'sheet' | 'inline';
 	withDelete?: boolean;
-	withTabs?: boolean;
+	withDetails?: boolean;
 	delivery?: Delivery;
 	sync?: SyncHealth;
 }) {
@@ -101,15 +101,14 @@ function show(props: {
 		messages: () => Effect.succeed([]),
 		watch: () => Stream.never
 	});
-	const settingsSnippet: Snippet<[{ source: unknown; close: () => void; uninstall?: () => void }]> | undefined =
-		props.withTabs
-			? createRawSnippet(() => ({
-					render: () => `<div data-test-settings>Settings body</div>`
-				}))
-			: undefined;
-	const historySnippet: Snippet<[{ close: () => void }]> | undefined = props.withTabs
-		? createRawSnippet(() => ({
-				render: () => `<div data-test-history>Empty history</div>`
+	const details: Snippet<[ConnectionDetailsProps]> | undefined = props.withDetails
+		? createRawSnippet((given) => ({
+				render: () =>
+					`<div data-test-details>${['disconnect', 'uninstall'].flatMap((act) => (act in given() ? [`<button data-${act}></button>`] : [])).join('')}</div>`,
+				setup: (element) => {
+					element.querySelector<HTMLButtonElement>('[data-disconnect]')?.addEventListener('click', () => given().disconnect?.());
+					element.querySelector<HTMLButtonElement>('[data-uninstall]')?.addEventListener('click', () => given().uninstall?.());
+				}
 			}))
 		: undefined;
 	const target = document.body.appendChild(document.createElement('div'));
@@ -121,9 +120,7 @@ function show(props: {
 			providers: props.providers,
 			instance: props.instance ?? null,
 			client,
-			presentation: props.presentation ?? 'sheet',
-			...(settingsSnippet === undefined ? {} : { settings: settingsSnippet }),
-			...(historySnippet === undefined ? {} : { history: historySnippet }),
+			...(details === undefined ? {} : { details }),
 			...(props.delivery === undefined ? {} : { delivery: props.delivery }),
 			...(props.sync === undefined
 				? {}
@@ -324,7 +321,6 @@ it('cancelling while pairing unpairs without confirmation', async () => {
 		providers: [LINKED],
 		instance: { id: 'phone', status: { state: 'pairing' } },
 		connection: { state: 'pairing', stored: true },
-		presentation: 'inline'
 	});
 	await vi.waitFor(() => expect(phase(el)).toBe('connecting'));
 	// Open setup panel first, then Cancel
@@ -341,7 +337,7 @@ it('Uninstall confirms in-app and deletes the record, returning to Not yet insta
 		providers: [LINKED],
 		instance: { id: 'phone', status: { state: 'unpaired' } },
 		connection: { state: 'unpaired', stored: false },
-		presentation: 'inline',
+		withDetails: true,
 		withDelete: true
 	});
 	await vi.waitFor(() => expect(phase(el)).toBe('not_connected'));
@@ -352,48 +348,42 @@ it('Uninstall confirms in-app and deletes the record, returning to Not yet insta
 	await vi.waitFor(() => expect(calls).toEqual(['delete']));
 });
 
-it('opens Connection on Connect, Settings on Manage, and pins the sheet footer to Connection only', async () => {
-	const { el } = show({
+it('opens its setup and its details in place, one at a time, and keeps Disconnect at their foot', async () => {
+	const unpaired = show({
 		providers: [GOOGLE, PASSWORD],
 		instance: { id: 'mine', status: { state: 'unpaired' } },
 		connection: { state: 'unpaired', stored: false },
-		withDelete: true,
-		withTabs: true
+		withDetails: true
 	});
 	await settle();
-
-	// Connect opens the Connection tab with the Sheet footer visible
-	cta(el).click();
+	const card = required(unpaired.el.querySelector<HTMLElement>('[data-connector]'));
+	const panel = () => card.querySelector('[data-connector-panel]')?.getAttribute('data-connector-panel');
+	const manage = required(card.querySelector<HTMLButtonElement>('[data-manage]'));
+	expect(panel()).toBeUndefined();
+	cta(unpaired.el).click();
 	await settle();
-	const tab = (name: string) =>
-		required(
-			[...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
-				(button) => button.textContent?.trim() === name
-			)
-		);
-	expect(tab('Connection').getAttribute('aria-selected')).toBe('true');
-	expect(tab('Settings').getAttribute('aria-selected')).toBe('false');
-	expect(tab('History').getAttribute('aria-selected')).toBe('false');
-	expect(document.querySelector('[data-sheet-footer]')).not.toBeNull();
-
-	// Switching to Settings hides the Connection footer so the Settings form owns its own Save bar
-	tab('Settings').click();
+	expect(panel()).toBe('pair');
+	manage.click();
 	await settle();
-	expect(tab('Settings').getAttribute('aria-selected')).toBe('true');
-	expect(document.querySelector('[data-test-settings]')).not.toBeNull();
-	expect(document.querySelector('[data-sheet-footer]')).toBeNull();
-
-	// Switching to History keeps the tablist intact with no Connection footer
-	tab('History').click();
+	expect(panel()).toBe('details');
+	expect(manage.getAttribute('aria-expanded')).toBe('true');
+	expect(card.querySelector('[data-test-details] [data-disconnect]')).toBeNull();
+	manage.click();
 	await settle();
-	expect(tab('History').getAttribute('aria-selected')).toBe('true');
-	expect(document.querySelector('[data-test-history]')).not.toBeNull();
-	expect(document.querySelector('[data-sheet-footer]')).toBeNull();
+	expect(panel()).toBeUndefined();
+	expect(document.querySelector('[role=dialog]')).toBeNull();
 
-	// Clicking Manage directly opens the Settings tab
-	required(el.querySelector<HTMLButtonElement>('[data-manage]')).click();
+	const connected = show({
+		providers: [PASSWORD],
+		instance: { id: 'mine', status: { state: 'connected' } },
+		connection: { state: 'connected', stored: true },
+		withDetails: true
+	});
+	await vi.waitFor(() => expect(phase(connected.el)).toBe('connected'));
+	expect(connected.el.querySelector('[data-connector-action]')).toBeNull();
+	required(connected.el.querySelector<HTMLButtonElement>('[data-manage]')).click();
 	await settle();
-	expect(tab('Settings').getAttribute('aria-selected')).toBe('true');
+	expect(connected.el.querySelector('[data-test-details] [data-disconnect]')).not.toBeNull();
 });
 
 const offer = (integration: string, scope: 'workspace' | 'personal', declared = false) => ({

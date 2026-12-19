@@ -78,6 +78,21 @@ export const Retention = Schema.Struct({
 export type Retention = typeof Retention.Type;
 export const RETENTION_DEFAULTS: Retention = Schema.decodeUnknownSync(Retention)({});
 
+// ── Access settings ──────────────────────────────────────────────────────────────────────────────────────────
+
+const AccessDays = Schema.Int.check(
+	Schema.isGreaterThanOrEqualTo(1),
+	Schema.isLessThanOrEqualTo(365)
+);
+const accessDays = (n: number) =>
+	AccessDays.pipe(Schema.withDecodingDefaultKey(Effect.succeed(n)));
+export const AccessSettings = Schema.Struct({
+	invitation_days: accessDays(7),
+	session_days: accessDays(7)
+});
+export type AccessSettings = typeof AccessSettings.Type;
+export const ACCESS_DEFAULTS: AccessSettings = Schema.decodeUnknownSync(AccessSettings)({});
+
 // ── Run cause & state ────────────────────────────────────────────────────────────────────────────────────────
 
 export const RunCause = Schema.Literals([

@@ -85,7 +85,7 @@ Events on a day, week, month or horizontal resource timeline grid: timed boxes, 
 </script>
 
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import {
 		fromDate,
 		isSameDay,

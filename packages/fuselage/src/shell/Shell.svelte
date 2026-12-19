@@ -784,9 +784,9 @@
 			const client = yield* shell_fuselage(result.success, {
 				locale,
 				messages: { ...framework, ...workspace_messages },
-				...(config.integration_setups === undefined
+				...(config.integration_uis === undefined
 					? {}
-					: { integration_setups: config.integration_setups }),
+					: { integration_uis: config.integration_uis }),
 				...(config.device === undefined ? {} : { device: config.device }),
 				...(challenge === null ? {} : { challenge }),
 				agent,
@@ -1444,7 +1444,7 @@
 				tab={current.tab}
 				workspace={boot.workspace}
 				read_catalog={boot.read_catalog}
-				integration_setups={config.integration_setups}
+				integration_uis={config.integration_uis}
 			/>
 		{:catch error}
 			{@render failedFeature(error)}

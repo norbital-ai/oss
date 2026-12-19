@@ -1,6 +1,7 @@
 // Turn lifecycle and step loop: claim, heartbeat, MCP session, step advancement, model streaming, recovery and exit cleanup.
 import { type AiRequest, FacilityFailure, Port, Unavailable } from '@norbital-ai/host-api';
 import { Cause, Clock, Effect, Exit, type FiberSet, type PubSub, Schedule, type Scope } from 'effect';
+import { madeBy, originOfConversation } from '../log.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { Authority } from '../contracts.ts';
 import { claim as claimMessage } from '../conversations/store.ts';
@@ -104,59 +105,13 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 		m = e.manifest,
 		db = e.db;
 
-	return Effect.fn('Agents.drain')(function* (
+	/** The claimed turn, to its close: every line it logs is its conversation's (`originOfConversation`). */
+	const attend = Effect.fn('Agents.attend')(function* (
 		id: string,
 		turn: string,
-		options: DrainOptions = {}
+		options: DrainOptions,
+		takeover: boolean
 	): Effect.fn.Return<{ ran: boolean; reply: MessageRow | null }, EngineError, Scope.Scope> {
-		// a card (native confirm or held Studio approval) waits for the person: only their own message — or, for Studio,
-		// the host's decision/merge notice — starts the next turn; never a sibling's answer, background job or sub-agent
-		const [held] = yield* db.read([
-			sql(
-				`SELECT 1 FROM sys_message m
-				WHERE m.conversation = $1 AND m.role = 'tool' AND (
-					(
-						m.state = 'confirm'
-						AND NOT EXISTS (
-							SELECT 1 FROM sys_message u
-							WHERE u.conversation = $1 AND u.role = 'user' AND u.state = 'queued'
-							AND u.meta->>'tag' IS DISTINCT FROM 'report'
-						)
-					)
-					OR (
-						m.copied_from IS NULL
-						AND (
-							jsonb_typeof(m.content->'result'->'approval'->'id') = 'string'
-							OR jsonb_typeof(m.content->'approval_id') = 'string'
-						)
-						AND NOT (m.content ? 'approval_result')
-						AND NOT EXISTS (SELECT 1 FROM sys_conversation c WHERE c.id = $1 AND c.parent IS NOT NULL)
-						AND NOT EXISTS (
-							SELECT 1 FROM sys_message after
-							WHERE after.conversation = $1 AND after.seq > m.seq
-							AND after.state IS DISTINCT FROM 'cancelled'
-							AND (
-								after.role = 'assistant'
-								OR (after.role = 'user' AND after.state = 'consumed' AND after.meta->>'tag' IS DISTINCT FROM 'report')
-								OR (after.role = 'system' AND after.state = 'consumed' AND after.meta->>'notice' IS NOT NULL)
-							)
-						)
-						AND NOT EXISTS (
-							SELECT 1 FROM sys_message w
-							WHERE w.conversation = $1 AND w.state = 'queued'
-							AND (
-								(w.role = 'user' AND w.meta->>'tag' IS DISTINCT FROM 'report')
-								OR (w.role = 'system' AND w.meta->>'notice' IS NOT NULL)
-							)
-						)
-					)
-				) LIMIT 1`,
-				id
-			)
-		]);
-		if ((held?.rows.length ?? 0) > 0) return { ran: false, reply: null };
-		const admitted = yield* store.claim(id, turn);
-		if (admitted === null) return { ran: false, reply: null };
 		const active = store.active(id, turn);
 		const settle = Effect.fn('Agents.settle')(function* () {
 			if (yield* queue.finished(id, turn)) return false;
@@ -668,7 +623,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 		yield* Effect.gen(function* () {
 			// a turn taken over mid-work (its generation closed, its process died) goes on from its transcript and
 			// answers; its input was already consumed, so only a turn that had replied or was waiting on a card settles
-			if (admitted === 'takeover') {
+			if (takeover) {
 				yield* Effect.logWarning(`Agents: conversation ${id} was taken over after its turn's lease lapsed`);
 				for (const row of yield* store.unfinished(id))
 					if (row.role === 'tool')
@@ -730,5 +685,63 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			)
 		);
 		return { ran: true, reply: current.phase._tag === 'Replied' ? current.phase.row : null };
+	});
+
+	return Effect.fn('Agents.drain')(function* (
+		id: string,
+		turn: string,
+		options: DrainOptions = {}
+	): Effect.fn.Return<{ ran: boolean; reply: MessageRow | null }, EngineError, Scope.Scope> {
+		// a card (native confirm or held Studio approval) waits for the person: only their own message — or, for Studio,
+		// the host's decision/merge notice — starts the next turn; never a sibling's answer, background job or sub-agent
+		const [held] = yield* db.read([
+			sql(
+				`SELECT 1 FROM sys_message m
+				WHERE m.conversation = $1 AND m.role = 'tool' AND (
+					(
+						m.state = 'confirm'
+						AND NOT EXISTS (
+							SELECT 1 FROM sys_message u
+							WHERE u.conversation = $1 AND u.role = 'user' AND u.state = 'queued'
+							AND u.meta->>'tag' IS DISTINCT FROM 'report'
+						)
+					)
+					OR (
+						m.copied_from IS NULL
+						AND (
+							jsonb_typeof(m.content->'result'->'approval'->'id') = 'string'
+							OR jsonb_typeof(m.content->'approval_id') = 'string'
+						)
+						AND NOT (m.content ? 'approval_result')
+						AND NOT EXISTS (SELECT 1 FROM sys_conversation c WHERE c.id = $1 AND c.parent IS NOT NULL)
+						AND NOT EXISTS (
+							SELECT 1 FROM sys_message after
+							WHERE after.conversation = $1 AND after.seq > m.seq
+							AND after.state IS DISTINCT FROM 'cancelled'
+							AND (
+								after.role = 'assistant'
+								OR (after.role = 'user' AND after.state = 'consumed' AND after.meta->>'tag' IS DISTINCT FROM 'report')
+								OR (after.role = 'system' AND after.state = 'consumed' AND after.meta->>'notice' IS NOT NULL)
+							)
+						)
+						AND NOT EXISTS (
+							SELECT 1 FROM sys_message w
+							WHERE w.conversation = $1 AND w.state = 'queued'
+							AND (
+								(w.role = 'user' AND w.meta->>'tag' IS DISTINCT FROM 'report')
+								OR (w.role = 'system' AND w.meta->>'notice' IS NOT NULL)
+							)
+						)
+					)
+				) LIMIT 1`,
+				id
+			)
+		]);
+		if ((held?.rows.length ?? 0) > 0) return { ran: false, reply: null };
+		const admitted = yield* store.claim(id, turn);
+		if (admitted === null) return { ran: false, reply: null };
+		return yield* attend(id, turn, options, admitted.takeover).pipe(
+			madeBy({ ...originOfConversation(admitted.conversation), invocation: turn, turn })
+		);
 	});
 };

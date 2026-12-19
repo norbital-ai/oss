@@ -1,3 +1,4 @@
+import { connectionChanges } from '../integrations/instances.ts';
 import { actor_id, actor_ref } from '../access/actor.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 // Generated-verb batches and queued run starts are reachable only by policy. A batch plans guarded generated verbs and
@@ -100,6 +101,8 @@ const refused = (code: Refused['code'], message: string, field?: string): Refuse
 	...(field === undefined ? {} : { field })
 });
 const HOUR = 3_600_000;
+/** A batch named after its writes, each distinct model and verb once: `orders.update, parties.create`. */
+const acted = (acts: ActsRequest['acts']) => [...new Set(acts.map((act) => `${act.model}.${act.verb}`))].join(', ');
 const problems = (d: Decoded) => d.problems.map((p) => `${p.path}: ${p.message}`).join('; ');
 /** The `Holder` a started run records (`sys_run.starter`): a sync's authority, who may read an automation run's result. */
 const starterOf = (a: Authority): Json => holderOf(a);
@@ -259,6 +262,8 @@ export const commitActs = (
 			retry?: boolean | undefined;
 			rate?: readonly RateCharge[] | undefined;
 			input: Json;
+			/** What it writes, for the log: `orders.update`. */
+			wrote?: string;
 		},
 		callable: string,
 		input: Json,
@@ -407,7 +412,6 @@ export const commitActs = (
 							: undefined;
 				if (p.preview === true)
 					return none(yield* dry_run(e.db, [...checked(commit), yield* compileCommit(m, cat, commit)], lock, yield* constraintIndex(m)));
-				if (log !== undefined) yield* log.emit('info', 'act.settled', { callable, writes: writes.length });
 				const result = yield* Effect.result(
 					executeCommit(
 						e.db,
@@ -429,6 +433,14 @@ export const commitActs = (
 					return yield* settle;
 				}
 				const answer = result.success[0];
+				if (log !== undefined) {
+					const by = r.authority.actor;
+					for (const line of connectionChanges(answer?.captured ?? []))
+						yield* log.emit('info', 'connection.changed', line);
+					// a sync page is its connection's line (`connection.read`), and a change to a connection the one above
+					if (!(by.kind === 'system' && 'sync' in by.by) && writes.some(({ model }) => model !== 'sys_integration'))
+						yield* log.emit('info', 'act.settled', { callable: r.wrote ?? callable, writes: writes.length });
+				}
 				const emailChanges = rec.commits.flatMap((x) => x.emailChanges ?? []);
 				if (answer?.outcome?.kind === 'committed' && emailChanges.length > 0 && e.identity !== undefined) {
 					const identity = e.identity;
@@ -450,7 +462,7 @@ export const commitActs = (
 	if (r.acts.length !== 1 && (r.restored !== undefined || r.sync !== undefined))
 		return Effect.fail(FuselageError.make('invalid', 'decode', 'A restore or sync page is one act.'));
 	return atomic(
-		{ ...r, input },
+		{ ...r, input, wrote: acted(r.acts) },
 		r.name,
 		input,
 		Effect.fn('Callables.body')(function* (rec) {
@@ -748,7 +760,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		),
 		acts: (request: ActsRequest) =>
 			Effect.scoped(Effect.gen(function* () {
-				const log = yield* config.telemetry.open({ invocation: request.invocationId });
+				const log = config.telemetry.open(request.invocationId, request.authority);
 				// whether the batch sent a statement that may carry its audit receipt: a refusal decided before any
 				// statement settles its audit operation without reading the tenant
 				let issued = false;
@@ -767,8 +779,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 				e.db,
 				{
 					category: 'write',
-					// named after its writes (`orders.update`), each distinct model and verb once
-					action: [...new Set(request.acts.map((a) => `${a.model}.${a.verb}`))].join(', '),
+					action: acted(request.acts),
 					invocation: request.invocationId,
 					...auditContext(request.authority, acts_json(request.acts)),
 					outcomeKey: sha256_hex(

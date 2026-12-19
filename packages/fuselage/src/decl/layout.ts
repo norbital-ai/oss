@@ -49,7 +49,19 @@ export const ROLES = [
 		role: 'integration_setup',
 		dir: 'integration/*',
 		file: '+integration.svelte',
-		note: 'setup screen'
+		note: 'its own pairing steps'
+	},
+	{
+		role: 'integration_settings',
+		dir: 'integration/*',
+		file: '+settings.svelte',
+		note: 'its own settings, in place of the generated fields'
+	},
+	{
+		role: 'integration_view',
+		dir: 'integration/*',
+		file: '+*.view.svelte',
+		note: 'a tab of its own on the connection'
 	},
 	{
 		role: 'policy',

@@ -18,12 +18,16 @@ import {
 	resendInvitation
 } from '../src/engine/identity/members.ts';
 import {
+	authenticate,
 	founder_bootstrap,
 	load_keys,
 	make_identity_host,
+	mint,
 	send_code,
 	verify_code
 } from '../src/engine/identity/session.ts';
+import { ACCESS_DEFAULTS, accessSettings, saveAccessSettings } from '../src/engine/identity/settings.ts';
+import { applyWorkspaceSettings, settings, WorkspaceSettingsOp } from '../src/shell/settings/data.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { memory_audit_layer } from './support/audit.ts';
 import { teams_sql } from './support/teams.ts';
@@ -373,6 +377,93 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 						)
 					).toMatchObject({ _tag: 'IdentityRefusal' });
 				})
+		);
+	});
+
+	describe('access settings', () => {
+		const DAY = 24 * 3600000;
+		const HOUR = 3600000;
+
+		it.effect('configures invitation expiry and session duration via org settings and enforces bounds', () =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { db, h, founder, as, one, lastCode } = yield* AdministrationFixture;
+					const auth = yield* as(founder);
+					yield* Effect.addFinalizer(() => saveAccessSettings(db, ACCESS_DEFAULTS).pipe(Effect.orDie));
+
+					// defaults are 7 days each
+					expect(yield* accessSettings(db)).toEqual({ invitation_days: 7, session_days: 7 });
+					expect((yield* settings(h, m, auth)).access).toEqual({ invitation_days: 7, session_days: 7 });
+
+					// out-of-range and non-integer inputs fail schema decode
+					for (const bad of [
+						{ invitation_days: 0, session_days: 7 },
+						{ invitation_days: 366, session_days: 7 },
+						{ invitation_days: 7, session_days: 0 },
+						{ invitation_days: 7, session_days: 366 },
+						{ invitation_days: 1.5, session_days: 7 }
+					]) {
+						expect(
+							yield* Effect.isFailure(
+								Schema.decodeUnknownEffect(WorkspaceSettingsOp)({ op: 'set_access', input: bad })
+							)
+						).toBe(true);
+					}
+
+					// non-administrators cannot save access settings
+					expect(
+						yield* Effect.flip(
+							applyWorkspaceSettings(h, m, { ...auth, admin: false }, {
+								op: 'set_access',
+								input: { invitation_days: 30, session_days: 14 }
+							})
+						)
+					).toMatchObject({ _tag: 'IdentityRefusal', code: 'forbidden' });
+
+					// administrator updates to 30-day invitations and 14-day sessions
+					yield* applyWorkspaceSettings(h, m, auth, {
+						op: 'set_access',
+						input: { invitation_days: 30, session_days: 14 }
+					});
+					expect((yield* settings(h, m, auth)).access).toEqual({
+						invitation_days: 30,
+						session_days: 14
+					});
+
+					const t0 = yield* Clock.currentTimeMillis;
+					const { id: invId } = yield* invite(h, auth, { email: 'access-test@acme.example', team: 'Sales' });
+					const invited = (yield* one('SELECT expires_at FROM sys_invitation WHERE id = $1', invId))[0];
+					expect(Date.parse(String(invited?.['expires_at']))).toBe(t0 + 30 * DAY);
+
+					// resend also applies configured invitation_days
+					yield* TestClock.adjust('2 days');
+					const t1 = yield* Clock.currentTimeMillis;
+					yield* resendInvitation(h, auth, invId);
+					const resent = (yield* one('SELECT expires_at FROM sys_invitation WHERE id = $1', invId))[0];
+					expect(Date.parse(String(resent?.['expires_at']))).toBe(t1 + 30 * DAY);
+
+					// verify_code creates a 14-day session
+					yield* send_code(h, 'access-test@acme.example', '10.0.0.1');
+					const verified = yield* verify_code(h, 'access-test@acme.example', lastCode(), '10.0.0.1');
+					expect(Date.parse(verified.expiresAt)).toBe(t1 + 14 * DAY);
+
+					// mint also honors session_days
+					const minted = yield* mint(h, verified.user);
+					expect(Date.parse(minted.expiresAt)).toBe(t1 + 14 * DAY);
+
+					// 1-day sessions slide after 12 hours so daily users are not logged out at hour 24
+					yield* applyWorkspaceSettings(h, m, auth, {
+						op: 'set_access',
+						input: { invitation_days: 1, session_days: 1 }
+					});
+					const shortSession = yield* mint(h, verified.user);
+					expect(Date.parse(shortSession.expiresAt)).toBe(t1 + DAY);
+					yield* TestClock.adjust('12 hours');
+					const t2 = yield* Clock.currentTimeMillis;
+					const authed = yield* authenticate(h, shortSession.token);
+					expect(authed.expiresAt).toBe(t2 + DAY);
+				})
+			)
 		);
 	});
 });

@@ -33,7 +33,8 @@ import {
 	IdentityStatement,
 	type IdentityHost
 } from './session.ts';
-const INVITE_MS = 7 * 24 * 3600000;
+import { accessSettings } from './settings.ts';
+const DAY = 24 * 3600000;
 /** Serializes every change to who is an active admin, so the count assert sees the other writer. */
 const ADMINS: Lock = { advisory: ['sys_user.admins'] };
 function write<A extends typeof CapturedResult.Type>(
@@ -245,7 +246,8 @@ export const inviteMany = Effect.fn('Fuselage.inviteMany')(function* (
 		prepared.push({ input, to, id: yield* h.crypto.uuidV7() });
 	}
 	const now = yield* h.now,
-		s = new IdentityStatement();
+		s = new IdentityStatement(),
+		inviteMs = (yield* accessSettings(h.db)).invitation_days * DAY;
 	const values = prepared.map(
 		({
 			input,
@@ -253,7 +255,7 @@ export const inviteMany = Effect.fn('Fuselage.inviteMany')(function* (
 			id
 		}) => `(${s.p(id)}, ${s.p(to.find((a) => a.kind === 'email')?.value ?? null)}, ${s.p(to.find((a) => a.kind === 'phone')?.value ?? null)},
 		${s.p(input.team ?? null)}, ${s.p(input.external === true)}, ${s.p(jsonb(input.party))}::jsonb,
-		${s.p(auth.actor.kind === 'member' ? auth.actor.id : null)}, ${s.p(new Date(now.getTime() + INVITE_MS).toISOString())}::timestamptz)`
+		${s.p(auth.actor.kind === 'member' ? auth.actor.id : null)}, ${s.p(new Date(now.getTime() + inviteMs).toISOString())}::timestamptz)`
 	);
 	identityPiece(
 		s,
@@ -407,8 +409,8 @@ export const revokeInvitation = Effect.fn('Fuselage.revokeInvitation')(function*
 	return null;
 });
 /**
- * `sys_invitation.resend`: an invitation not yet accepted or revoked (expired included) gets a fresh 7-day
- * expiry and its notice again.
+ * `sys_invitation.resend`: an invitation not yet accepted or revoked (expired included) gets a fresh expiry
+ * (from `access.invitation_days`) and its notice again.
  */
 export const resendInvitation = Effect.fn('Fuselage.resendInvitation')(function* (
 	h: IdentityHost,
@@ -417,12 +419,13 @@ export const resendInvitation = Effect.fn('Fuselage.resendInvitation')(function*
 ) {
 	yield* requireAdmin(auth);
 	const s = new IdentityStatement(),
-		now = yield* h.now;
+		now = yield* h.now,
+		inviteMs = (yield* accessSettings(h.db)).invitation_days * DAY;
 	identityPiece(
 		s,
 		'u',
 		'sys_invitation',
-		`UPDATE sys_invitation SET expires_at = ${s.p(new Date(now.getTime() + INVITE_MS).toISOString())}::timestamptz, revision = revision + 1
+		`UPDATE sys_invitation SET expires_at = ${s.p(new Date(now.getTime() + inviteMs).toISOString())}::timestamptz, revision = revision + 1
 	WHERE id = ${s.p(id)} AND accepted_at IS NULL AND revoked_at IS NULL`
 	);
 	identityHistory(s, 'sys_invitation', 'u', now, by(auth), h.writes, writerOf(auth).depth);

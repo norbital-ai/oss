@@ -1,13 +1,14 @@
 // An integration instance's setup UI. Its holder reads the host, holds the stream and sends the verbs; every
 // provider is drawn from the data the host publishes: the provider's `SetupDescription` while it is being set up, its
 // `about` facts once it is connected. Fuselage names no provider, so there is no provider's component here; a
-// definition's own `integration/<name>/+integration.svelte` draws in its place when the workspace has one.
+// definition's own files (`IntegrationUi`) draw in their place when the workspace has them.
 import { Effect, Schema } from 'effect';
 import { humanise_word } from '../i18n.ts';
 import { ActRefused } from '../../decl/errors.ts';
 import type { ActOutcome } from '../../engine/contracts.ts';
 import type { Component } from 'svelte';
-import type { ShellPageContext } from '../runtime.ts';
+import type { UiContext } from '@norbital-ai/ui';
+import type { ShellFuselage } from '../runtime.ts';
 import type { Json } from '../../decl/values.ts';
 import type { ImportStartInput, InstanceStatus, LocalText, ProviderChoice } from '@norbital-ai/host-api';
 import { local_text } from '../../protocol/instance-status.ts';
@@ -35,6 +36,13 @@ export type IntegrationSetupProps = {
 	locale?: string | undefined;
 };
 
+/** What a connection's card hands its details: the live setup, and the acts that end the connection where the viewer may. */
+export type ConnectionDetailsProps = {
+	readonly source: IntegrationSetupProps;
+	readonly disconnect?: () => void;
+	readonly uninstall?: () => void;
+};
+
 /** A provider's text in the viewer's locale; a plain string goes through the page's translator like any shell key. */
 export const sayOf =
 	(t: (key: string) => string, locale: string | undefined) =>
@@ -56,17 +64,48 @@ type IntegrationCreateProps = {
 	locale?: string | undefined;
 };
 
-/** A definition can supply its own create and setup steps, or add an administrator-only settings tab. */
-export type IntegrationSetupLoader = () => Promise<
-	| {
-			default: Component<IntegrationSetupProps>;
-			create?: Component<IntegrationCreateProps>;
-			configuration_tab?: undefined;
-	  }
-	| { default: Component<{ ctx: ShellPageContext }>; configuration_tab: string }
->;
-/** The compiled registry's entry for a definition's `+integration.svelte`. */
-export type IntegrationSetupEntry = { load: IntegrationSetupLoader };
+/** A page's `ctx`, as far as connections read it; a definition's own component receives the whole of it. */
+export type ConnectionContext = UiContext &
+	Pick<
+		ShellFuselage,
+		| 'actor'
+		| 'locale'
+		| 'catalog'
+		| 't'
+		| 'integration'
+		| 'integration_offers'
+		| 'integration_ui'
+		| 'integration_sync_health'
+		| 'integration_log'
+		| 'personal_connections'
+	>;
+/** What a definition's `+settings.svelte` is given: the connection's configuration, edited in place of the generated fields. */
+export type IntegrationSettingsProps = {
+	ctx: ConnectionContext;
+	/** The connection; `null` while it is being made. */
+	connection: string | null;
+	value: { readonly [field: string]: Json };
+	/** Takes the whole next configuration; the page's own Save writes it. */
+	on_change: (next: { readonly [field: string]: Json }) => void;
+	disabled: boolean;
+};
+/** What a definition's `+<name>.view.svelte` is given: a tab of its own on each of its connections, titled by the message `integrations.<integration>.views.<name>`. */
+export type IntegrationViewProps = { ctx: ConnectionContext; connection: string };
+/**
+ * What a definition draws of its own, each part loaded when it first shows: its pairing (`+integration.svelte`, with an
+ * optional `create` step), its settings (`+settings.svelte`) and its tabs (`+<name>.view.svelte`). Whatever it leaves
+ * out is Fuselage's.
+ */
+export type IntegrationUi = {
+	readonly setup?: () => Promise<{
+		default: Component<IntegrationSetupProps>;
+		create?: Component<IntegrationCreateProps>;
+	}>;
+	readonly settings?: () => Promise<{ default: Component<IntegrationSettingsProps> }>;
+	readonly views?: {
+		readonly [name: string]: () => Promise<{ default: Component<IntegrationViewProps> }>;
+	};
+};
 
 export { workspaceChoice } from '../../protocol/system-ui.ts';
 

@@ -12,6 +12,8 @@ const CLIENT_ROLES: ReadonlySet<Discovered['role']> = new Set([
 	'representation',
 	'renderer',
 	'integration_setup',
+	'integration_settings',
+	'integration_view',
 	'messages',
 	'locale'
 ]);

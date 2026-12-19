@@ -250,6 +250,7 @@ export {
 	TAB_LEVEL,
 	Tabs,
 	TabStrip,
+	type TabItem,
 	Textarea,
 	Tooltip,
 	virtual_grid,

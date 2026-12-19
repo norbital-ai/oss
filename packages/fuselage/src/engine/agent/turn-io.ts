@@ -214,18 +214,6 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 	const { id, turn, config, logs, manifestHash, store, current, onWrite } = deps;
 	const { insert, messageStatement } = store;
 
-	const log = (event: Pick<LogEvent, 'at' | 'severity' | 'event' | 'attributes'>) =>
-		logs.write({
-			at: event.at,
-			severity: event.severity,
-			event: event.event,
-			invocation: turn,
-			run: null,
-			conversation: id,
-			turn,
-			attributes: event.attributes
-		});
-
 	const add = (u: Partial<Usage> & { provider?: string }, calls: number) => {
 		current.usage.input += u.input ?? 0;
 		current.usage.output += u.output ?? 0;
@@ -250,8 +238,7 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 			// the prefix is append-only, so a cache read under half the last one is a rewrite to find (or a provider switch)
 			cacheDrop = r.usage.cached !== undefined && r.usage.cached < current.cached / 2;
 		current.cached = r.usage.cached ?? current.cached;
-		yield* log({
-			at: (yield* config.bindings).now,
+		yield* logs.write({
 			severity: incomplete || over || cacheDrop ? 'warn' : 'info',
 			event: 'ai.call',
 			attributes: {
@@ -286,9 +273,7 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 		const request_id = uuidv7();
 		const startedAt = yield* Clock.currentTimeMillis;
 		const result = yield* work((request) =>
-			log({
-				at: new Date(startedAt).toISOString(),
-				severity: 'info',
+			logs.write({
 				event: 'ai.request',
 				attributes: {
 					request: request_id,
@@ -314,9 +299,7 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 		).pipe(
 			Effect.onExit((exit) =>
 				Effect.gen(function* () {
-					yield* log({
-						at: new Date(yield* Clock.currentTimeMillis).toISOString(),
-						severity: 'info',
+					yield* logs.write({
 						event: 'ai.request.finished',
 						attributes: {
 							request: request_id,
@@ -438,8 +421,7 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 		// a failed turn is a workspace log line naming the real reason; only an absent port is the missing provider
 		const message =
 			code === 'unavailable' && detail === NO_AI ? 'AI provider not configured' : (detail ?? code);
-		yield* log({
-			at: (yield* config.bindings).now,
+		yield* logs.write({
 			severity: code === 'unavailable' ? 'warn' : 'error',
 			event: 'agent.failed',
 			attributes: { code, message }
@@ -453,8 +435,7 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 	 */
 	const summary = Effect.fn('Agents.turnSummary')(function* (stopped: boolean, duration_ms: number) {
 		const meta = current.phase._tag === 'Replied' ? current.phase.row.meta : undefined;
-		yield* log({
-			at: (yield* config.bindings).now,
+		yield* logs.write({
 			severity: 'info',
 			event: 'agent.turn',
 			attributes: {
@@ -603,7 +584,6 @@ export const makeTurnIo = Effect.fn('Agents.makeTurnIo')(function* (deps: TurnIo
 	});
 
 	return {
-		log,
 		inApp,
 		wall,
 		observed,

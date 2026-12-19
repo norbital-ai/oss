@@ -5,7 +5,7 @@ at a time; picking one shows its preview with Download, and Remove when `on_remo
 -->
 <script lang="ts">
 	import type { UiContext } from '../client/contract.js';
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { tick } from 'svelte';
 	import { create_pagination, create_roving_focus } from '../behaviors/index.js';
 	import Button from '../primitives/button/button.svelte';

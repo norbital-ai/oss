@@ -1,7 +1,7 @@
 // The `decision.made` attributes: the state the decider received is recorded, every text leaf clipped, so the
 // panel's raw-context tab can show exactly what triage/author was given without one event growing unbounded.
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Schema } from 'effect';
+import { Context, Layer, Effect, Schema } from 'effect';
 import { Logs } from '../src/engine/ports.ts';
 import type { DecisionRequest, DecisionResult, LogEvent } from '@norbital-ai/host-api';
 import { decisionEvent, decisionUsage } from '../src/engine/decision.ts';
@@ -33,13 +33,10 @@ describe('the decision.made attributes', () => {
 	it.effect('records decisions through the same ai.call resource stream as inference', () =>
 		Effect.gen(function* () {
 			const records: LogEvent[] = [];
-			const logs = Logs.of({
-				write: (event) =>
-					Effect.sync(() => {
-						records.push(event);
-					}),
-				query: () => Effect.succeed([])
-			});
+			const logs = Context.get(
+				yield* Layer.build(Logs.fromAbi({ write: (event) => void records.push(event), query: async () => [] })),
+				Logs
+			);
 			yield* decisionUsage(
 				logs,
 				'author',
@@ -51,7 +48,7 @@ describe('the decision.made attributes', () => {
 					cost_usd: 0.002,
 					tokens: { input: 120, output: 2 }
 				},
-				{ invocation: 'invocation', run: null, conversation: null, turn: null, duration_ms: 37 }
+				37
 			);
 			expect(records).toHaveLength(1);
 			expect(records[0]).toMatchObject({

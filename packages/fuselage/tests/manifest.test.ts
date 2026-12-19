@@ -42,7 +42,7 @@ const refusal = (u: unknown) =>
 const loaded = (over: Partial<Manifest>): Manifest => ({
 	workspace: { '': { tz: 'UTC', locale: 'en' } },
 	secrets: {}, model: {}, representation: {}, sync: {}, custom_field: {}, renderer: {},
-	integration_definition: {}, integration_setup: {}, policy: {},
+	integration_definition: {}, integration_setup: {}, integration_settings: {}, integration_view: {}, policy: {},
 	agent: {}, agent_external: {}, skill: {}, mcp: {}, automation: {}, app: {},
 	session: {}, page: {}, messages: {}, locale: {}, group: {},
 	...over

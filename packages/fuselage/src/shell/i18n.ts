@@ -60,6 +60,20 @@ export const humanise = (value: string): string =>
 export const humanise_word = (value: string): string =>
 	handle_words(value).replace(/^\w/, (character) => character.toUpperCase());
 
+/** How long ago `at` was, in its largest whole unit (`3 minutes ago`, `now`). */
+export const time_ago = (at: string, locale?: Intl.LocalesArgument): string => {
+	const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }),
+		seconds = Math.round((Date.parse(at) - Date.now()) / 1000);
+	const units: readonly [Intl.RelativeTimeFormatUnit, number][] = [
+		['day', 86_400],
+		['hour', 3_600],
+		['minute', 60]
+	];
+	const unit = units.find(([, size]) => Math.abs(seconds) >= size);
+	return unit === undefined
+		? relative.format(0, 'second')
+		: relative.format(Math.round(seconds / unit[1]), unit[0]);
+};
 export const BRIEF_TIMESTAMP = { dateStyle: 'medium', timeStyle: 'short' } as const;
 /** Native display semantics: the runtime locale remains the default, and invalid text reads as Invalid Date. */
 export const date_time = (

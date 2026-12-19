@@ -742,10 +742,7 @@ export const GuestLive = Layer.effect(
 								kind: 'failed',
 								error: FuselageError.make('no_guest', 'guest', 'the workspace has no guest program')
 							});
-						const events = yield* telemetry.open({
-							invocation: invocation.id,
-							run: invocation.run
-						});
+						const events = telemetry.open(invocation.id, invocation.ctx);
 						// Only tenant-declared values cross into trusted server code; never public SSR, policies, or parsers.
 						const secrets = NO_SECRETS_KINDS.has(invocation.kind)
 							? {}

@@ -34,11 +34,11 @@
 		dock_height = 0, has_top_plan = false,
 		load_failed, on_retry, decision_frame, dispatch, on_error, file_href, model_label,
 		on_revise_inline, on_dequeue, on_cancel_local, on_move, on_open_subagent, revision_pending, on_restart, restart,
-		integration_setup, locale }: {
+		integration_ui, locale }: {
 		ctx: UiContext;
 		api: ShellApi;
 		/** A held connect card draws the definition's own setup, in the viewer's locale. */
-		integration_setup?: ShellFuselage['integration_setup'] | undefined;
+		integration_ui?: ShellFuselage['integration_ui'] | undefined;
 		locale?: string | undefined;
 		studio: StudioView | undefined;
 		t: (key: string) => string;
@@ -880,7 +880,7 @@
 											problem={confirmFailed.get(row.id) ?? null}
 											answer={(done) => confirm(row, done)}
 											{t}
-											{integration_setup}
+											{integration_ui}
 											{locale}
 										/>
 									</li>

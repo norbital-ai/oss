@@ -52,7 +52,8 @@ import { LIMITS, type Authority } from '../contracts.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { is_transient, type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { Drivers } from '../ports.ts';
+import { madeByConnection } from '../log.ts';
+import { Drivers, Logs } from '../ports.ts';
 import {
 	Conversations,
 	Guest,
@@ -91,7 +92,8 @@ export type LinkAdmission =
 	| Callables
 	| Guest
 	| Identity
-	| WorkspaceNotices;
+	| WorkspaceNotices
+	| Logs;
 export type LinksHost = {
 	readonly providers: readonly Provider[];
 	/** A link's own work on the workspace (an ingest, a status), outside the compute envelope. */
@@ -1084,7 +1086,7 @@ export const integration_links = (
 				// a handler answers each delivery itself; without one, a delivery is a sync's hint
 				if (d.webhook.handle === true)
 					return answered(yield* h.admit(
-						inbound(yield* newId, found.row.integration, { id: instance, configuration: found.row.configuration },
+						inbound(yield* newId, { id: instance, ...found.row },
 							d.webhook.policies ?? [], {
 								method: request.method,
 								headers: shown,
@@ -1095,15 +1097,16 @@ export const integration_links = (
 					));
 				if (verified.body === undefined) return new Response(null, { status: 400 });
 				yield* h.admit(
-					Effect.flatMap(Syncs, (syncs) =>
-						syncs.hint(instance, {
+					Effect.gen(function* () {
+						yield* (yield* Syncs).hint(instance, {
 							kind: 'webhook',
 							id: verified.delivery,
 							at: Instant.fromEpochMillis(now),
 							body: verified.body ?? null,
 							headers: shown
-						})
-					)
+						});
+						yield* (yield* Logs).write({ event: 'connection.webhook' });
+					}).pipe(madeByConnection({ id: instance, ...found.row }, { invocation: verified.delivery }))
 				);
 				return answered(new Response(null, { status: 200 }));
 			});
@@ -1592,7 +1595,7 @@ export const LinksLive = Layer.effect(
 	Links,
 	Effect.gen(function* () {
 		const drivers = yield* Drivers;
-		const context = yield* Effect.context<TenantDb | Manifest | Live | Wake>();
+		const context = yield* Effect.context<TenantDb | Manifest | Live | Wake | Logs>();
 		return {
 			open: (instance: string) =>
 				drivers.changed(instance).pipe(Effect.mapError((error) => unavailable(error.reason))),

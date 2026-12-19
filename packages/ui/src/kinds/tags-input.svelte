@@ -1,7 +1,7 @@
 <script lang="ts">
 	// `text many`: each entry a chip; Enter or a comma adds, Backspace on an empty box removes the last,
 	// ArrowLeft/Right navigates chips, double-click/Enter edits a chip in place.
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { create_token_input } from '../behaviors/index.js';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { CONTROL } from './classes.js';

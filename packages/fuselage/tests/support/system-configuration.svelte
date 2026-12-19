@@ -5,7 +5,7 @@
 	import type { ReadCatalog } from '../../src/protocol/read-answer.ts';
 	import type { SettingsTab, ShellBoot } from '../../src/shell/nav.ts';
 	import type { SystemUiIntent } from '../../src/protocol/system-ui.ts';
-	import type { IntegrationSetupEntry } from '../../src/shell/integration/setup.ts';
+	import type { IntegrationUi } from '../../src/shell/integration/setup.ts';
 	import { view_client } from '../../src/page/view-client.ts';
 	import Settings from '../../src/shell/settings/Settings.svelte';
 	import People from '../../src/shell/people/People.svelte';
@@ -17,7 +17,7 @@
 		workspace,
 		configuration = null,
 		people = false,
-		integration_setups,
+		integration_uis,
 		read_catalog = {}
 	}: {
 		api: ShellApi;
@@ -27,7 +27,7 @@
 		workspace: ShellBoot['workspace'];
 		configuration?: SystemUiIntent | null;
 		people?: boolean;
-		integration_setups?: { readonly [integration: string]: IntegrationSetupEntry };
+		integration_uis?: { readonly [integration: string]: IntegrationUi };
 		read_catalog?: ReadCatalog;
 	} = $props();
 	// The mounted fixture owns one native shell client for its whole lifetime; its controls read through the shell's view client.
@@ -54,5 +54,5 @@
 {#if people}
 	<People {ctx} {api} {t} locale={workspace.locale} {configuration} />
 {:else}
-	<Settings {ctx} {api} {fuselage} {t} {tab} {workspace} {configuration} {integration_setups} />
+	<Settings {ctx} {api} {fuselage} {t} {tab} {workspace} {configuration} {integration_uis} />
 {/if}

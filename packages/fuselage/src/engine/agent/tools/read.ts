@@ -12,9 +12,10 @@ import { actor_ref } from '../../access/actor.ts';
 import { actorVarsOf, exposed, writable_columns } from '../../access/authority.ts';
 import type { Authority } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
-import { readLog, runLog } from '../../guest/telemetry.ts';
+import { MadeBy, readLog, runLog } from '../../log.ts';
 import { layered, layers, type EngineManifest } from '../../manifest.ts';
 import { lower_read, readableBy } from '../../query/engine.ts';
+import { accessSettings } from '../../identity/settings.ts';
 import { retentionState } from '../../runs/retention.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, visible_run_names } from '../../runs/rows.ts';
 import { materializeEach } from '../../runs/time.ts';
@@ -685,8 +686,8 @@ const RunsNode = Schema.Struct({
 const LogsNode = Schema.Struct({
 	level: Schema.optionalKey(Schema.Literals(['info', 'warn', 'error'])),
 	text: Schema.optionalKey(Schema.String),
+	...MadeBy.fields,
 	run: Schema.optionalKey(Schema.String),
-	automation: Schema.optionalKey(Schema.String),
 	conversation: Schema.optionalKey(Schema.String),
 	since: Schema.optionalKey(Schema.String),
 	until: Schema.optionalKey(Schema.String),
@@ -792,7 +793,7 @@ export function ledgerRoots(
 			const lines =
 				view.detail !== 'full'
 					? []
-					: yield* runLog(x.logs, view.id).pipe(
+					: yield* runLog({ logs: x.logs, db: e.db }, view.id).pipe(
 							Effect.map((entries) =>
 								typeof entries === 'string'
 									? entries
@@ -852,7 +853,7 @@ export function ledgerRoots(
 	const logs = Effect.fn('AgentTool.logs')(function* (node: unknown) {
 		const { level, after, limit: asked, ...rest } = yield* ledgerNode(LogsNode, '$logs', node);
 		const limit = Math.min(Math.max(1, asked ?? 50), 200);
-		const rows = yield* readLog(x.logs, {
+		const rows = yield* readLog({ logs: x.logs, db: e.db }, {
 			...rest,
 			...(level === undefined ? {} : { min: level }),
 			...(after === undefined ? {} : { before: after }),
@@ -1062,7 +1063,7 @@ export function catalogueIndex(
 				: ` Notices: settings { op: 'notifications', input: { channel?: 'email' | 'sms', approvals?: boolean${a.admin ? ', alerts?: boolean' : ''} } } sets where the person's notices go and whether approval requests${a.admin ? ' and workspace alerts (a failed automation or sync, the AI limit)' : ''} reach them there.`);
 	if (settings === 'workspace')
 		index['native:settings'] =
-			"Workspace settings { op, input } (confirmed): inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id }; setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } }; set_retention { every_days?, hour?, notifications_days?, runs_days? }. Member edits (name, email auto-verifies / null cancels, kind, active, admin, team, handles) use confirmed act sys_user.update. Describe 'system' for settings, 'system.models' for model IDs. Settings owns spending limits, secrets, keys, billing.";
+			"Workspace settings { op, input } (confirmed): inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id }; setSignup { open }; set_agent { system1?, system2?, models?, system?: { automations } }; set_retention { every_days?, hour?, notifications_days?, runs_days? }; set_access { invitation_days?, session_days? }. Member edits (name, email auto-verifies / null cancels, kind, active, admin, team, handles) use confirmed act sys_user.update. Describe 'system' for settings, 'system.models' for model IDs. Settings owns spending limits, secrets, keys, billing.";
 	for (const tool of mcp) index[`mcp:${tool.name}`] = `${tool.name} — ${before(tool.description, '\n').trim()}`;
 	return index;
 }
@@ -1173,6 +1174,7 @@ export function bindDescribeWorkspaceTool(
 							}
 						]);
 						const agent = yield* agentSettings(e.db),
+							access = yield* accessSettings(e.db),
 							{ settings: retention } = yield* retentionState(e.db);
 						return [
 							'# System',
@@ -1182,6 +1184,7 @@ export function bindDescribeWorkspaceTool(
 							`envoy channels: ${JSON.stringify(channels?.rows ?? [])}`,
 							`assistant: ${JSON.stringify({ system1: agent.system1, system2: agent.system2, models: agent.models, system: { automations: agent.system.automations } })}`,
 							...(models.length ? models : ["Describe 'system.models' for available model IDs."]),
+							`Access (days) · access: ${JSON.stringify(access)}`,
 							`Retention cleanup (workspace time) · retention: ${JSON.stringify(retention)}`,
 							`secrets: ${Object.keys(e.manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
 							`mcp: ${Object.keys(e.manifest.mcp).join(', ') || 'none'}`

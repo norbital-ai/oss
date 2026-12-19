@@ -169,9 +169,11 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			`${o.label} ${o.keywords ?? ''} ${o.value}`.toLowerCase().includes(q)
 		);
 	});
-	// the "none" row is row 0 when offered
+	// the "none" row is row 0 when offered. One value closes the list on its pick, so the row is there only for a value held
+	// as the list opened: a pick never slides the list away as it closes
+	let opened_held = $state(false);
 	const rows = $derived<readonly (ComboboxOption<V> | null)[]>(
-		clearable && (isMultiple(props) ? props.value.length > 0 : value !== null)
+		clearable && (isMultiple(props) ? props.value.length > 0 : opened_held)
 			? [null, ...shown]
 			: shown
 	);
@@ -239,6 +241,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			: list?.querySelector(`[data-index="${i}"]`)?.scrollIntoView({ block: 'nearest' });
 
 	async function toggle(next: boolean) {
+		if (next) opened_held = value !== null;
 		open = next;
 		on_open_change?.(next);
 		if (!next) return;

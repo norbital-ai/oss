@@ -123,3 +123,24 @@ it('an open tooltip inside a dialog never blocks the dialog from dismissing on o
 		target.remove();
 	}
 });
+
+it('a click before the hint opens keeps it closed, so none shows over what the click opened', async () => {
+	vi.spyOn(noHover, 'current', 'get').mockReturnValue(false);
+	reset_hover_group('tooltip');
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+	const target = document.body.appendChild(document.createElement('div'));
+	const view = mount(TooltipHarness, { target });
+	try {
+		await settle();
+		const trigger = must(target.querySelector<HTMLButtonElement>('[data-testid="tip-a"]'), 'tip-a');
+		trigger.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+		await vi.advanceTimersByTimeAsync(40);
+		trigger.click();
+		await vi.advanceTimersByTimeAsync(500);
+		await settle();
+		expect(tips()).toHaveLength(0);
+	} finally {
+		vi.useRealTimers();
+		await unmount(view);
+	}
+});

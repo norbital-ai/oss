@@ -1,3 +1,4 @@
+import { madeBy, originOfRun } from '../log.ts';
 import { teamGraph, teamPolicies } from '../identity/graph.ts';
 import { memberTeams, membershipModels } from '../identity/teams.ts';
 import { Authorities } from '../identity/actor.ts';
@@ -36,7 +37,7 @@ import { prepareSend, sendPiece } from '../conversations/outbound.ts';
 import { preview, stableId } from '../conversations/store.ts';
 import { SqlReadCapture, TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit, nativeCommits } from '../db/captured.ts';
-import { DecisionTrace, readableFiles } from '../decision.ts';
+import { readableFiles } from '../decision.ts';
 import { is_transient, type EngineError } from '../errors.ts';
 import { EmbedInputs, ImageOptions, Reference, storeFile, TASK_NEEDS_RUN } from '../facilities.ts';
 import { makeParking } from '../parking.ts';
@@ -290,8 +291,10 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 			holder: Holder,
 			input: Json,
 			job?: AutomationJob
-		) =>
-			Effect.gen(function* () {
+		) => {
+			// a call keeps no run row: its lines name the call by its invocation
+			const { run: row, ...origin } = originOfRun(run, true);
+			return Effect.gen(function* () {
 				const modelEffect = effectOf(m, run.automation);
 				const timer = run.trigger?.kind === 'system' && run.trigger.cause === 'time'
 					? { id: run.id, attempt: run.attempts, records: run.trigger.records } : undefined;
@@ -499,13 +502,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							? { ...call, args: [browseProfile, ...call.args] }
 							: call;
 						if (call._tag === 'ai.sys_1.decide')
-							return yield* facilities.dispatch(call).pipe(
-								Effect.provideService(DecisionTrace, {
-									invocation: `${run.id}:${run.attempts}`,
-									run: job === undefined ? null : run.id,
-									automation: run.automation
-								})
-							);
+							return yield* facilities.dispatch(call);
 						if (call._tag === 'ai.sys_2.task') {
 							if (job === undefined) return TASK_NEEDS_RUN;
 							const request = decodeTaskRequest(call.args[0]);
@@ -669,23 +666,15 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 						// each tool step is one `infer.tool` event on the run (what it read, searched, opened or edited), as
 						// `decision.made` traces a sys_1 call: the run's own record of the research it did
 						const recorded = (name: string, input: Json, error?: string) =>
-							Effect.gen(function* () {
-								yield* logs.write({
-									at: new Date(yield* Clock.currentTimeMillis).toISOString(),
-									severity: error === undefined ? 'info' : 'warn',
-									event: 'infer.tool',
-									invocation: `${run.id}:${run.attempts}`,
-									run: job === undefined ? null : run.id,
-									conversation: null,
-									turn: null,
-									attributes: {
-										automation: run.automation,
-										tool: name,
-										input: JSON.stringify(input).slice(0, 500),
-										...(error === undefined ? {} : { error })
-									}
-								});
-							}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+							logs.write({
+								severity: error === undefined ? 'info' : 'warn',
+								event: 'infer.tool',
+								attributes: {
+									tool: name,
+									input: JSON.stringify(input).slice(0, 500),
+									...(error === undefined ? {} : { error })
+								}
+							});
 						const traced = (tool: InferTool): InferTool => ({
 							...tool,
 							call: (input) =>
@@ -1093,7 +1082,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					.invoke(
 						{
 							id: `${run.id}:${run.attempts}`,
-							...(job === undefined ? {} : { run: run.id }),
 							kind: modelEffect === undefined ? 'automation' : 'effect',
 							target: run.automation,
 							input:
@@ -1184,7 +1172,15 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					else yield* wake.at(flushed.next_due);
 				}
 				return { kind: 'ok' as const, output };
-			}).pipe(Effect.scoped);
+			}).pipe(
+				Effect.scoped,
+				madeBy({
+					...origin,
+					invocation: `${run.id}:${run.attempts}`,
+					...(job === undefined ? {} : { run: row })
+				})
+			);
+		};
 	const execute = Effect.fn('Automations.callBody')(function* (automation: string, input: Json, caller: Authority, trigger: RunTrigger): Effect.fn.Return<Outcome, EngineError> {
 		const spec = m.automations[automation];
 		if (spec === undefined || spec.mode !== 'call')

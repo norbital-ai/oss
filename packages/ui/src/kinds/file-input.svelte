@@ -33,7 +33,7 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 </script>
 
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { Effect, FiberSet } from 'effect';
 	import { create_file_dropzone, watch } from '../behaviors/index.js';
 	import { attach, fork } from '../effect/index.js';

@@ -27,7 +27,6 @@
 	} from '@norbital-ai/ui';
 	import { Cluster } from '@norbital-ai/ui/layout';
 	import { SvelteSet } from 'svelte/reactivity';
-	import type { LogRow } from '@norbital-ai/host-api';
 	import { LIMITS } from '../../engine/contracts.ts';
 	import type { RunView } from '../../engine/runs/rows.ts';
 	import type { Act } from '../Acts.svelte';
@@ -36,6 +35,8 @@
 	import type { ShellFuselage } from '../runtime.ts';
 	import { ConversationsReadAnswer, RunsReadAnswer, type ShellApi } from '../api-types.ts';
 	import { date_time, humanise_word } from '../i18n.ts';
+	import { automation_name } from '../logs/phrase.ts';
+	import LogLines from '../logs/LogLines.svelte';
 	import {
 		ancestorsOf,
 		buildQueueTree,
@@ -147,12 +148,7 @@
 	const causeWord = (cause: string) => t(RUN_CAUSE_LABELS[cause] ?? humanise_word(cause));
 	/** A state, cause or namespace handle in words through the shell's copy: `succeeded` → Succeeded, `cron` → Cron. */
 	const words = (handle: string) => t(humanise_word(handle));
-	/** An automation's catalog label, else its handle in words (`source_health` → Source health). */
-	const automationName = (name: string) => {
-		const key = `automations.${name}.label`,
-			s = t(key);
-		return s !== key ? s : words(name);
-	};
+	const automationName = (name: string) => automation_name(t, name);
 
 	// who or what started a run: a person (and Norbius when it started it for them), else the system and why
 	const triggerOf = (trigger: RunView['trigger']) =>
@@ -406,14 +402,6 @@
 		...(stoppable(r.status) ? [{ label: t('Stop'), run: () => fork(stop(r.id)) }] : []),
 		...(retryable(r.status) ? [{ label: t('Retry'), run: () => fork(retry(r.id)) }] : [])
 	];
-	/** What a log line says: a console line's own text, else its event's name. */
-	const lineOf = (row: LogRow) =>
-		typeof row.attributes === 'object' &&
-		row.attributes !== null &&
-		'line' in row.attributes &&
-		typeof row.attributes.line === 'string'
-			? row.attributes.line
-			: row.event;
 	const when = (v: string | null | undefined) => (v ? date_time(v, fuselage.locale) : '—');
 	const warnings = (r: RunView) =>
 		r.detail === 'full' ? r.attempts.flatMap((attempt) => attempt.warnings ?? []) : [];
@@ -757,14 +745,9 @@
 				{:else if one.logs.length === 0}
 					<p class="text-meta">{t('No log lines')}</p>
 				{:else}
-					<ol class="max-h-72 overflow-auto rounded-md border p-2 font-mono text-micro">
-						{#each one.logs as row (row.id)}
-							<li class="whitespace-pre-wrap" data-severity={row.severity}>
-								<span class="text-muted-foreground">{when(row.at)}</span>
-								<span class={row.severity === 'info' ? '' : 'text-destructive'}>{lineOf(row)}</span>
-							</li>
-						{/each}
-					</ol>
+					<div class="max-h-96 overflow-auto">
+						<LogLines {ctx} rows={one.logs} technical who={false} locale={fuselage.locale} {t} />
+					</div>
 				{/if}
 			</div>
 		{/if}

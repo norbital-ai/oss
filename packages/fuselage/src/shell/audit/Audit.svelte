@@ -35,6 +35,7 @@ sits under the table there. -->
 	import AutoRefresh from '../AutoRefresh.svelte';
 	import DetailSheet from '../DetailSheet.svelte';
 	import { date_time } from '../i18n.ts';
+	import { phrase, verbOf } from '../logs/phrase.ts';
 
 	let {
 		ctx,
@@ -150,6 +151,10 @@ sits under the table there. -->
 			? null
 			: api.audit(query).pipe(Effect.map((page) => ({ key, page })));
 	});
+	/** The workspace's people, so an actor reads as a person rather than a uuid (the sheet keeps the id). */
+	const directory = observe_once(() => (admin ? api.settings() : null));
+	/** Until the people's names are read, a member's row keeps the name's place: it never shows `Member`, then the person. */
+	const peopled = $derived(directory.current !== undefined || directory.error !== undefined);
 	const answer = $derived(page.current?.key === request.key ? page.current.page : undefined);
 	const opened = observe_once(() => {
 		const id = selected?.id;
@@ -158,8 +163,6 @@ sits under the table there. -->
 			: api.audit_detail(id).pipe(Effect.map((record) => ({ id, record })));
 	});
 	const detail = $derived(opened.current?.id === selected?.id ? opened.current?.record : undefined);
-	/** The workspace's people, so an actor reads as a person rather than a uuid (the sheet keeps the id). */
-	const directory = observe_once(() => (admin ? api.settings() : null));
 	const names = $derived(
 		new Map(
 			(directory.current?.members ?? []).map((member) => [
@@ -195,35 +198,8 @@ sits under the table there. -->
 	const actorName = (value: AuditSummary['actor']['kind']) =>
 		t(value === 'api_key' ? 'API key' : value.charAt(0).toUpperCase() + value.slice(1));
 	const when = (value: string) => date_time(value, locale);
-	/** A write's verb, as the event line reads it. */
-	const VERBS: { readonly [verb: string]: string } = {
-		create: 'Created',
-		update: 'Updated',
-		delete: 'Deleted',
-		upsert: 'Upserted',
-		merge: 'Merged',
-		decide: 'Decided',
-		start: 'Started',
-		finish: 'Finished',
-		remove: 'Removed',
-		restore: 'Restored',
-		erase: 'Erased'
-	};
-	const word = (value: string) => value.replaceAll(/[._]/g, ' ').replaceAll(/\s+/g, ' ').trim();
 	/** A model's (or automation's) catalog label, else its handle in words. */
 	const named = (handle: string) => label({ t }, handle);
-	/** `orders.update` reads as a sentence; an action without a verb (an automation, a decision) keeps its words. A write
-	 * names each of its writes (`orders.update, lines.create`). */
-	const phrase = (action: string) =>
-		action
-			.split(', ')
-			.map((one) => {
-				const dot = one.lastIndexOf('.');
-				const verb = VERBS[dot <= 0 ? one : one.slice(dot + 1)];
-				if (verb === undefined) return word(one).replace(/^./, (character) => character.toUpperCase());
-				return dot <= 0 ? t(verb) : t(`${verb} {what}`).replace('{what}', named(one.slice(0, dot)));
-			})
-			.join(', ');
 	/** A row event's record model; an operation's own events (prepared, settled) name the model or automation their action
 	 * leads with (`orders.update`, `fuselage.notify.finish`). */
 	const whatOf = (e: Pick<AuditSummary, 'subject' | 'action'>) =>
@@ -242,10 +218,10 @@ sits under the table there. -->
 			id: row.id,
 			at: row.at,
 			action: row.action,
-			event: phrase(row.action),
+			event: phrase(t, row.action),
 			category: row.category,
 			status: row.status,
-			actor: nameOf(row.actor),
+			actor: peopled || row.actor.kind !== 'member' || row.actor.label ? nameOf(row.actor) : null,
 			actor_kind: actorName(row.actor.kind),
 			what: whatOf(row)
 		}))
@@ -302,7 +278,7 @@ sits under the table there. -->
 				kindOf(field)
 			])
 		);
-		const verb = VERBS[change.op] ?? word(change.op).replace(/^./, (c) => c.toUpperCase());
+		const verb = verbOf(change.op);
 		return {
 			heading: t(`${verb} {what}`).replace('{what}', named(change.model)),
 			before,
@@ -411,10 +387,14 @@ sits under the table there. -->
 	>
 {/snippet}
 {#snippet actor({ row }: { row: AuditRow })}
-	<span class="flex min-w-0 items-baseline gap-1.5" title={`${row.actor} (${row.actor_kind})`}>
-		<span class="truncate">{row.actor}</span>
-		{#if row.actor !== row.actor_kind}<span class="shrink-0 text-meta">{row.actor_kind}</span>{/if}
-	</span>
+	{#if row.actor === null}
+		<span class="block h-3 w-24 animate-pulse rounded bg-muted motion-reduce:animate-none" aria-busy="true"></span>
+	{:else}
+		<span class="flex min-w-0 items-baseline gap-1.5" title={`${row.actor} (${row.actor_kind})`}>
+			<span class="truncate">{row.actor}</span>
+			{#if row.actor !== row.actor_kind}<span class="shrink-0 text-meta">{row.actor_kind}</span>{/if}
+		</span>
+	{/if}
 {/snippet}
 {#snippet empty()}
 	<div class="flex flex-col items-center gap-1 px-4 py-12 text-center" aria-live="polite">
@@ -542,7 +522,7 @@ sits under the table there. -->
 	<div class="flex w-full flex-wrap items-center justify-between gap-2" data-audit-pager>
 		<span class="px-1 tabular-nums" aria-live="polite">
 			{page.loading
-				? t('Loading…')
+				? ''
 				: error !== null
 					? t('Events unavailable')
 					: t('{n} events · Page {page}')
@@ -677,7 +657,7 @@ sits under the table there. -->
 
 {#if admin && selected !== null}
 	<DetailSheet {ctx} memory="audit"
-		title={phrase(selected.action)}
+		title={phrase(t, selected.action)}
 		on_close={() => {
 			selected = null;
 		}}

@@ -6,7 +6,7 @@
 	// "Describe what to show…" (when the host can describe); the author's scope read-only, relations by their
 	// label; explicit conditions and sort (≤ 4 keys) stay in a collapsed accordion when a describer is available.
 	import type { ModelExposure } from '../kinds/context.js';
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import { cn } from '../primitives/utils.js';
 	import type { DescribeStep, Json } from '../client/contract.js';

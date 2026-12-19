@@ -159,7 +159,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 </script>
 
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { watch } from '../behaviors/index.js';
 	import Self from './structured-data.svelte';
 	import Editor from './editor.svelte';

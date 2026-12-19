@@ -14,7 +14,7 @@ import { bindingsAt } from '../query/reader.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { WorkspaceNotices, type WorkspaceNoticesShape } from '../notifications/workspace.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
-import { Drivers } from '../ports.ts';
+import { Drivers, Logs } from '../ports.ts';
 import {
 	Activation,
 	Guest,
@@ -205,6 +205,7 @@ export type SyncEngine = {
 	) => Effect.Effect<void, EngineError>;
 	/** A write that failed for good, told to the workspace's people (a read's run tells its own). */
 	readonly failed: WorkspaceNoticesShape['failed'];
+	readonly log: Logs['Service']['write'];
 	/** This environment's epoch: an outbox row of another (a fork, a restore) is never sent. */
 	readonly epoch: string;
 };
@@ -223,8 +224,9 @@ export const SyncsLive = Layer.effect(
 			live = yield* Live,
 			activation = yield* Activation,
 			registry = yield* RunHandlers,
-			notices = yield* WorkspaceNotices;
-		const context = yield* Effect.context<TenantDb | Manifest | Live | Wake>();
+			notices = yield* WorkspaceNotices,
+			logs = yield* Logs;
+		const context = yield* Effect.context<TenantDb | Manifest | Live | Wake | Logs>();
 		const e: SyncEngine = {
 			manifest,
 			db,
@@ -241,6 +243,7 @@ export const SyncsLive = Layer.effect(
 			status: (instance, patch) =>
 				writeStatus(instance, patch).pipe(Effect.provideContext(context)),
 			failed: notices.failed,
+			log: logs.write,
 			epoch: activation.epoch
 		};
 		const reading = makeRead(e),

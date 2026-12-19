@@ -8,12 +8,12 @@
 	import type { Json } from '../decl/values.ts';
 	import type { ImportStartInput, InstanceState, InstanceStatus } from '@norbital-ai/host-api';
 	import Setup from '../shell/integration/Setup.svelte';
-	import type { IntegrationSetupEntry, IntegrationSetupProps } from '../shell/integration/setup.ts';
+	import type { IntegrationUi, IntegrationSetupProps } from '../shell/integration/setup.ts';
 	import type { IntegrationClient } from './integrations.ts';
 
 	let {
 		client,
-		setup,
+		ui,
 		controls = true,
 		on_state_change,
 		children,
@@ -26,7 +26,7 @@
 			'instance' | 'status' | 'pair' | 'import_start' | 'unpair' | 'test' | 'watch'
 		>;
 		/** The definition's own `+integration.svelte`, drawn in place of the generic views. */
-		setup?: IntegrationSetupEntry | undefined;
+		ui?: IntegrationUi | undefined;
 		/** The containing connection row owns reconnecting and disconnecting. */
 		controls?: boolean | undefined;
 		/** Lifecycle events for a containing connection row, from the same status resource it renders. */
@@ -168,7 +168,7 @@
 		{test}
 		{t}
 		{locale}
-		{setup}
+		{ui}
 		{controls}
 	/>
 {/if}

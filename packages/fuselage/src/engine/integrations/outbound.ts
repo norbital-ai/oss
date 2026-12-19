@@ -5,7 +5,8 @@ import * as EffectArray from 'effect/Array';
 import { WorkspaceNotices, type WorkspaceNoticesShape } from '../notifications/workspace.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
-import { Files } from '../ports.ts';
+import { madeByConnection } from '../log.ts';
+import { Files, Logs } from '../ports.ts';
 import {
 	Activation,
 	Links,
@@ -219,6 +220,7 @@ type OutboundConfig = {
 	files: Files['Service'];
 	announce: (at: string) => Effect.Effect<void>;
 	failed: WorkspaceNoticesShape['failed'];
+	log: Logs['Service']['write'];
 	epoch: string;
 };
 function makeOutbound(cfg: OutboundConfig) {
@@ -379,6 +381,7 @@ function makeOutbound(cfg: OutboundConfig) {
 			);
 			if (changed.length === 0) return 'lost';
 			yield* cfg.announce(now);
+			yield* cfg.log({ event: 'connection.sent', attributes: { message: String(r['id']) } });
 			return 'sent';
 		}
 		const cause = got.failure,
@@ -459,6 +462,16 @@ function makeOutbound(cfg: OutboundConfig) {
 		);
 		if (changed.length === 0) return 'lost';
 		if (e !== null && (status === 'failed' || attempts === 1)) yield* cfg.announce(now);
+		yield* cfg.log({
+			event: 'connection.send_failed',
+			severity: status === 'queued' ? 'warn' : 'error',
+			attributes: {
+				message: String(r['id']),
+				error: error.slice(0, 500),
+				attempt: attempts,
+				next: status === 'queued' ? 'retry' : status
+			}
+		});
 		if (status !== 'queued')
 			yield* cfg.failed({
 				kind: 'integration',
@@ -512,7 +525,7 @@ function makeOutbound(cfg: OutboundConfig) {
 				},
 				(before) => `q.id, q.integration, q.conversation, q.message, q.attempts, q.claimed_at::text AS claimed_at, ${before}.status AS was,
 					(SELECT thread FROM sys_conversation c WHERE c.id = q.conversation) AS conv_thread,
-					(SELECT jsonb_build_object('integration', i.integration, 'configuration', i.configuration, 'idempotent', i.status -> 'idempotent_sends') FROM sys_integration i WHERE i.id = q.integration) AS inst`
+					(SELECT jsonb_build_object('name', i.name, 'integration', i.integration, 'configuration', i.configuration, 'idempotent', i.status -> 'idempotent_sends') FROM sys_integration i WHERE i.id = q.integration) AS inst`
 			);
 			if (claimed.length === 0) {
 				exhausted = false;
@@ -520,7 +533,20 @@ function makeOutbound(cfg: OutboundConfig) {
 			}
 			const settled = yield* Effect.forEach(
 				Map.groupBy(claimed, (r) => String(r['conversation'])),
-				([, rows]) => Effect.forEach(rows, message),
+				([, rows]) =>
+					Effect.forEach(rows, (row) =>
+						message(row).pipe(
+							madeByConnection(
+								{
+									id: String(row['integration']),
+									...(Predicate.isObject(row['inst'])
+										? { name: String(row['inst']['name']), integration: String(row['inst']['integration']) }
+										: {})
+								},
+								{ conversation: String(row['conversation']) }
+							)
+						)
+					),
 				{ concurrency: SEND_CONVERSATIONS }
 			);
 			for (const x of settled.flat()) {
@@ -657,13 +683,15 @@ export const OutboundLive = Layer.effect(
 			activation = yield* Activation,
 			links = yield* Links,
 			registry = yield* RunHandlers,
-			notices = yield* WorkspaceNotices;
+			notices = yield* WorkspaceNotices,
+			logs = yield* Logs;
 		const service = makeOutbound({
 			engine: { manifest, db, live },
 			send: links.send,
 			files,
 			announce: wake.at,
 			failed: notices.failed,
+			log: logs.write,
 			epoch: activation.epoch
 		});
 		yield* registry.register(service.handlers);

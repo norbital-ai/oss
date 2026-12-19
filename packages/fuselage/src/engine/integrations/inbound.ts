@@ -4,6 +4,8 @@
 import { Clock, Effect, Predicate, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { cross_failure, LIMITS, type CrossAnswer } from '../contracts.ts';
+import { madeByConnection, type Connection } from '../log.ts';
+import { Logs } from '../ports.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { Callables, Guest, Identity, Manifest, Reads, type Bridge } from '../services.ts';
 
@@ -24,8 +26,7 @@ const Reply = Schema.NullOr(
 
 export const inbound = Effect.fn('Integrations.inbound')(function* (
 	id: string,
-	integration: string,
-	instance: { readonly id: string; readonly configuration: Json },
+	instance: Connection & { readonly integration: string; readonly configuration: Json },
 	policies: readonly string[],
 	request: InboundRequest
 ) {
@@ -33,7 +34,9 @@ export const inbound = Effect.fn('Integrations.inbound')(function* (
 		guest = yield* Guest,
 		reads = yield* Reads,
 		calls = yield* Callables,
-		identity = yield* Identity;
+		identity = yield* Identity,
+		logs = yield* Logs,
+		{ integration } = instance;
 	const b = bindingsAt(yield* Clock.currentTimeMillis, m.workspace.tz);
 	// the instance stands as its run: history names the connection, and a redelivery's keyed act answers from its commit
 	const actor = { kind: 'system' as const, run: instance.id, by: { automation: `${integration}.webhook` } };
@@ -88,6 +91,14 @@ export const inbound = Effect.fn('Integrations.inbound')(function* (
 		},
 		bridge
 	);
+	yield* logs.write({
+		event: outcome.kind === 'ok' ? 'connection.webhook' : 'connection.webhook_failed',
+		severity: outcome.kind === 'ok' ? 'info' : outcome.kind === 'refused' ? 'warn' : 'error',
+		attributes: {
+			writes: acts,
+			...(outcome.kind === 'ok' ? {} : { message: outcome.kind === 'refused' ? outcome.message : outcome.error.message })
+		}
+	});
 	if (outcome.kind === 'refused') return Response.json({ error: { code: outcome.code ?? 'refused', message: outcome.message } }, { status: 422 });
 	if (outcome.kind === 'failed') {
 		yield* Effect.logWarning(`The webhook handler of ${integration} failed.`, outcome.error);
@@ -102,4 +113,4 @@ export const inbound = Effect.fn('Integrations.inbound')(function* (
 		: Predicate.isString(body)
 			? new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
 			: Response.json(body, { status });
-});
+}, (work, id, instance) => madeByConnection(instance, { invocation: id })(work));

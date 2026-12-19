@@ -768,19 +768,7 @@ export function bindFileTools(
 			base =
 				(path?.split('/').pop() ?? file.name).replace(/\.[^./]*$/, '').replaceAll('/', '_') ||
 				'file';
-		const record = (event: string, attributes: { readonly [key: string]: Json }) =>
-			Effect.flatMap(Clock.currentTimeMillis, (now) =>
-				x.logs.write({
-					at: new Date(now).toISOString(),
-					severity: 'info',
-					event,
-					invocation: x.turn,
-					run: null,
-					conversation: x.conv.id,
-					turn: x.turn,
-					attributes
-				})
-			);
+		const record = (event: string, attributes: { readonly [key: string]: Json }) => x.logs.write({ event, attributes });
 		const leader = flight(x.engine.live, cacheKey);
 		const work = Effect.gen(function* () {
 			if (leader.wait !== undefined) yield* Deferred.await(leader.wait);

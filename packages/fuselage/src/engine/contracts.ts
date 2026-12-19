@@ -245,8 +245,6 @@ export type GuestPart = { readonly target: string; readonly input: Json };
  */
 export type Invocation = {
 	id: string;
-	/** The `sys_run` an automation attempt belongs to: its events (console lines among them) carry it. */
-	run?: string;
 	kind: InvocationKind;
 	target: string;
 	input: Json;

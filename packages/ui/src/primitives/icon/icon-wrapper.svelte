@@ -3,7 +3,7 @@
 An icon by Iconify name (`lucide:users`), or a Fuselage concept's own icon (`concept:approvals`).
 -->
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from './iconify.svelte';
 	import ConceptIcon from '../../brand/concept-icon.svelte';
 	import { concept_of } from '../../brand/concept-icons.js';
 	import { resolveIcon } from './entity-icons.js';

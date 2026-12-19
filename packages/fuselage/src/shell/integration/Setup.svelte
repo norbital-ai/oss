@@ -21,7 +21,7 @@
 		providerOf,
 		sayOf,
 		statusLabel,
-		type IntegrationSetupEntry,
+		type IntegrationUi,
 		type IntegrationSetupProps
 	} from './setup.ts';
 
@@ -36,12 +36,12 @@
 		busy,
 		t,
 		locale,
-		setup,
+		ui,
 		controls = true,
 		on_footer
 	}: IntegrationSetupProps & {
 		/** The definition's own setup component, from the compiled registry. */
-		setup?: IntegrationSetupEntry | undefined;
+		ui?: IntegrationUi | undefined;
 		controls?: boolean | undefined;
 		/** When hosted inside a Sheet, receives pairing actions to pin in the Sheet's footer. */
 		on_footer?: ((footer: Snippet | null) => void) | undefined;
@@ -53,7 +53,7 @@
 	};
 
 	// the component is a module, so the same chunk is fetched once however often this is re-derived
-	const chunk = $derived(setup?.load() ?? null);
+	const chunk = $derived(ui?.setup?.() ?? null);
 	// a reconnect is a connected instance catching its breath: it keeps its summary, not a setup form
 	const connected = $derived(status?.state === 'connected' || status?.state === 'reconnecting');
 	const connecting = $derived(status?.state === 'connecting' || status?.state === 'reconnecting');
@@ -79,22 +79,18 @@
 			<Spinner class="size-4" /><span>{t('Loading…')}</span>
 		</div>
 	{:then module}
-		{#if module.configuration_tab !== undefined}
-			{@render standard()}
-		{:else}
-			<module.default
-				{instance}
-				{status}
-				{error}
-				{pair}
-				{import_start}
-				{unpair}
-				{test}
-				{busy}
-				{t}
-				{locale}
-			/>
-		{/if}
+		<module.default
+			{instance}
+			{status}
+			{error}
+			{pair}
+			{import_start}
+			{unpair}
+			{test}
+			{busy}
+			{t}
+			{locale}
+		/>
 	{:catch cause}
 		<p role="alert" class="text-sm text-destructive">
 			{t('This integration’s setup could not be loaded:')}

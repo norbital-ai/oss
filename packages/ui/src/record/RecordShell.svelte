@@ -27,6 +27,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		body: Snippet;
 		/** An Iconify id before the title. */
 		icon?: string;
+		/** A count after the title; `null` keeps its place empty until there is one. */
+		count?: number | null;
 		keep_alive?: true;
 	};
 	/** How a view creates its own way: the footer's one button, which ⌘S presses too. */
@@ -137,7 +139,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// shell shows its body only, and a tab a page's own strip already shows is not repeated. The record's header carries
 	// the record/approval toggle for native proposals and the history scrubber: a past revision shows
 	// read-only in the body. Without a body it renders the model's `+representation.svelte` or the generated view.
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { reset_inset } from '../layout/inset.svelte.js';
 	import { getContext, onDestroy, setContext, untrack } from 'svelte';
 	import Badge from '../primitives/badge/badge.svelte';
@@ -755,7 +757,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						publish: toEyebrow,
 						text:
 							decoration === undefined
-								? headerSnippet === undefined && eyebrow && heading
+								? headerSnippet === undefined && eyebrow && (heading || naming)
 									? singular(fuselage, of)
 									: null
 								: decoration.eyebrow
@@ -770,7 +772,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		head,
 		foot,
 		get eyebrow() {
-			return headerSnippet === undefined && eyebrow && heading ? singular(fuselage, of) : null;
+			return headerSnippet === undefined && eyebrow && (heading || naming) ? singular(fuselage, of) : null;
 		},
 		get name() {
 			return sheetName;
@@ -1158,7 +1160,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		}
 	);
 
-	// the heading: the author's title, else the record's label fields by kind, else the record id (a create keeps the model's label); above a record's own heading, the singular model label
+	// the heading: the author's title, else the record's label fields by kind, else the record id (a create keeps the model's label); above a record's own heading, the singular model label. While
+	// the record loads nothing names it yet, and a bar holds the heading's place
 	// a relation in the heading or subtitle reads as its target's label (a table cell's rule): one read of the record with
 	// those targets' labels nested, never its id (blank until it arrives)
 	const labelled = $derived(
@@ -1207,10 +1210,15 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						model: of
 					}
 				);
+	const naming = $derived(
+		title === undefined && mode !== 'create' && row === null && loaded.kind === 'loading'
+	);
 	const heading = $derived(
 		title ??
 			(mode !== 'create'
-				? row !== null && typeof row['$label'] === 'string' && row['$label'].trim() !== ''
+				? naming
+					? ''
+					: row !== null && typeof row['$label'] === 'string' && row['$label'].trim() !== ''
 					? row['$label']
 					: exposure?.record_label !== undefined && row !== null
 						? recordText(exposure, { ...row, ...related?.current })
@@ -1343,7 +1351,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		</div>
 	{:else}
 		<div class="flex min-w-0 flex-col" data-record-head>
-			{#if eyebrow && heading && toEyebrow === undefined}<span
+			{#if eyebrow && (heading || naming) && toEyebrow === undefined}<span
 					class="text-micro text-muted-foreground truncate leading-4"
 				>
 					{singular(fuselage, of)}
@@ -1351,9 +1359,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			<div class="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
 				<div class="mr-auto flex min-w-0 flex-col gap-0.5">
 					<div class="flex min-w-0 items-center gap-2">
-						<h2 class="min-w-0 truncate text-sm leading-5 font-semibold">
-							{titled}
-						</h2>
+						{#if naming}<div
+								class="bg-muted h-5 w-40 animate-pulse rounded motion-reduce:animate-none"
+								data-read="loading"
+							></div>{:else}<h2 class="min-w-0 truncate text-sm leading-5 font-semibold">
+								{titled}
+							</h2>{/if}
 						{#if badge || icon}<Badge variant="outline" class="max-w-1/2" title={hint}>
 								{#if icon}<Icon {icon} class="size-3 shrink-0" />{/if}<span class="truncate"
 									>{badge ?? ''}</span
@@ -1541,6 +1552,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				</span>
 			{/snippet}
 		</Tooltip>
+	{:else if footer_actions !== undefined && mode !== 'create' && exposure?.update !== undefined && (live === null || draft === null || draft.capabilities_state.status === 'loading')}
+		<!-- whether it may be edited is still being read: Edit's place is kept, so the page's own actions beside it do not move -->
+		<Button variant="outline" class="invisible min-w-[4.25rem] justify-center" disabled aria-hidden="true" tabindex={-1}>
+			{msg(fuselage, 'record.edit')}
+		</Button>
 	{:else if inEdit && draft !== null}
 		{@const saving = draft.pending
 			? formText('saving')

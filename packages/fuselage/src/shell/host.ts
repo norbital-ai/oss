@@ -159,7 +159,7 @@ import {
 	type TourPlanStep,
 	type TourPlanStreamEvent
 } from './tour.ts';
-import { readLog, runLog } from '../engine/guest/telemetry.ts';
+import { MadeBy, readLog, runLog } from '../engine/log.ts';
 import { alertsState, saveAlertSettings } from '../engine/notifications/workspace.ts';
 import { WorkspaceAlerts } from '../protocol/shell-schemas.ts';
 import { Audit } from '../engine/audit.ts';
@@ -170,8 +170,7 @@ import { scope_of } from '../decl/runtime/integration.ts';
 import { same_secret } from '../engine/crypto.ts';
 import { PUSH_WORKER } from './push-worker.ts';
 
-const SESSION_S = 7 * 86_400,
-	VISITOR_S = 30 * 86_400;
+const VISITOR_S = 30 * 86_400;
 /** How a workspace signs people in (`GET /__fuselage/session/methods`): by email, by mobile number, and who may sign up by which. */
 export type SignInMethods = {
 	email: boolean;
@@ -1285,8 +1284,12 @@ WHERE u.id = $1`,
 					v.anonymous ? v.id : null
 				);
 				if (v.anonymous && session.user !== v.id) yield* mergeAnonymous(h, m, v.id, session.user);
+				const maxAge = Math.max(
+					0,
+					Math.floor((Date.parse(session.expiresAt) - (yield* h.now).getTime()) / 1000)
+				);
 				const response = json({ value: { user: session.user } }, 200, {
-					'set-cookie': cookie(names.session, session.token, SESSION_S)
+					'set-cookie': cookie(names.session, session.token, maxAge)
 				});
 				return v.token === null
 					? response
@@ -1909,7 +1912,7 @@ WHERE u.id = $1`,
 								// who reads the run's input reads its log: what it printed can hold no less
 								...(run.detail === 'full'
 									? {
-											logs: yield* runLog(logs, run.id),
+											logs: yield* runLog({ logs, db }, run.id),
 											log_access: yield* runLogAccess(auth, run.id)
 										}
 									: {})
@@ -1925,7 +1928,7 @@ WHERE u.id = $1`,
 						'Reopen the run to read its logs under your current access.',
 						403
 					);
-				return json({ value: yield* runLog(logs, id, url.searchParams.get('after') ?? undefined) });
+				return json({ value: yield* runLog({ logs, db }, id, url.searchParams.get('after') ?? undefined) });
 			}
 			case 'POST /runs/stop': {
 				// whoever reads the run in full may stop it
@@ -2099,7 +2102,8 @@ WHERE u.id = $1`,
 					before = p.get('before'),
 					after = p.get('after'),
 					run = p.get('run'),
-					automation = p.get('automation'),
+					min = p.get('min'),
+					connection = p.get('connection'),
 					since = p.get('since'),
 					until = p.get('until');
 				if (before !== null && after !== null)
@@ -2113,19 +2117,34 @@ WHERE u.id = $1`,
 					return yield* Effect.fail(
 						FuselageError.make('invalid_input', 'decode', `'${bad}' is not an instant`)
 					);
-				yield* requireAdmin(auth);
+				// a member reads the log of their own account alone; every other line is an administrator's
+				const own =
+					connection !== null &&
+					auth.actor.kind === 'member' &&
+					(yield* db.value(Schema.Boolean, {
+						text: 'SELECT EXISTS (SELECT 1 FROM sys_integration WHERE id = $1 AND owner = $2)',
+						params: [connection, auth.actor.id]
+					}));
+				if (!own) yield* requireAdmin(auth);
 				const cursor = before !== null ? { before } : after !== null ? { after } : {};
+				const made = yield* Schema.decodeUnknownEffect(MadeBy)(Object.fromEntries(p)).pipe(
+					Effect.mapError(() => FuselageError.make('invalid_input', 'decode', 'unknown log maker'))
+				);
 				const query: LogQuery = {
 					...cursor,
 					...(run === null ? {} : { run }),
-					...(automation === null ? {} : { automation }),
+					...made,
 					...(since === null ? {} : { since }),
 					...(until === null ? {} : { until }),
-					...(level === 'info' || level === 'warn' || level === 'error' ? { level } : {}),
+					...(level === 'info' || level === 'warn' || level === 'error'
+						? { level }
+						: min === 'warn' || min === 'error'
+							? { min }
+							: {}),
 					...(text === null ? {} : { text }),
 					...(conversation === null ? {} : { conversation })
 				};
-				return json({ value: yield* readLog(logs, query) });
+				return json({ value: yield* readLog({ logs, db }, query) });
 			}
 			case 'GET /studio':
 			case 'POST /studio': {

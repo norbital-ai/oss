@@ -5,7 +5,7 @@ import { Effect, Schema } from 'effect';
 import type { ShellBoot } from '../src/shell/nav.ts';
 import type { InstanceStatus } from '@norbital-ai/host-api';
 import { shell_fuselage } from '../src/shell/runtime.ts';
-import type { IntegrationSetupLoader } from '../src/shell/integration/setup.ts';
+import type { IntegrationUi } from '../src/shell/integration/setup.ts';
 
 // The host serves the workspace under a path; the shell reads it per request.
 const meta = document.createElement('meta');
@@ -81,15 +81,14 @@ it.live(
 				operation_outputs: { automations: {} },
 				contract: 'fixture'
 			};
-			const load: IntegrationSetupLoader = async () =>
-				import('../src/page/IntegrationSetup.svelte');
+			const calendar: IntegrationUi = { setup: () => import('./support/own-setup.svelte') };
 			const fuselage = yield* shell_fuselage(boot, {
 				fetch: transport,
-				integration_setups: { calendar: { load } }
+				integration_uis: { calendar }
 			});
 			{
-				expect(fuselage.integration_setup('calendar')).toBe(load);
-				expect(fuselage.integration_setup('unknown')).toBeUndefined();
+				expect(fuselage.integration_ui('calendar')).toBe(calendar);
+				expect(fuselage.integration_ui('unknown')).toBeUndefined();
 				const account = fuselage.integration('calendar/account');
 				expect(yield* account.status()).toEqual(status);
 				yield* account.pair({ provider: 'google' });

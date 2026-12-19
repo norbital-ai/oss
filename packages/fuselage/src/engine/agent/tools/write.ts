@@ -11,6 +11,7 @@ import { layers } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
 import { DbError } from '@norbital-ai/host-api';
 import { SIGNUP_KEY } from '../../identity/session.ts';
+import { ACCESS_KEY, accessSettings } from '../../identity/settings.ts';
 import { RETENTION_KEY, retentionState } from '../../runs/retention.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import { iso, schedule_due_at } from '../../runs/time.ts';
@@ -229,8 +230,8 @@ export const connectionFact = Effect.fnUntraced(function* (
 const SPENDING = 'Spending limits are set by an administrator in Settings → Organization → Assistant, never here.';
 
 /**
- * The Settings page's operation a `settings` call of `ADMIN_SETTINGS` makes. `set_agent` and `set_retention` take only
- * the keys they change, the rest kept as stored; `set_agent` takes no spending limit.
+ * The Settings page's operation a `settings` call of `ADMIN_SETTINGS` makes. `set_agent`, `set_retention` and
+ * `set_access` take only the keys they change, the rest kept as stored; `set_agent` takes no spending limit.
  */
 export const settingsOp = Effect.fn('AgentTool.settingsOp')(function* (
 	db: Engine['db'],
@@ -255,7 +256,9 @@ export const settingsOp = Effect.fn('AgentTool.settingsOp')(function* (
 				}))
 			: op === 'set_retention'
 				? yield* Effect.map(retentionState(db), ({ settings }) => ({ ...settings, ...input }))
-				: input;
+				: op === 'set_access'
+					? yield* Effect.map(accessSettings(db), (stored) => ({ ...stored, ...input }))
+					: input;
 	return yield* Schema.decodeUnknownEffect(
 		WorkspaceSettingsOp,
 		CLOSED
@@ -273,6 +276,7 @@ export function settingsTarget(change: WorkspaceSettingsOp) {
 	switch (change.op) {
 		case 'set_agent': return config(AGENT_KEY);
 		case 'set_retention': return config(RETENTION_KEY);
+		case 'set_access': return config(ACCESS_KEY);
 		case 'setSignup': return config(SIGNUP_KEY);
 		case 'revokeInvitation':
 		case 'resendInvitation':

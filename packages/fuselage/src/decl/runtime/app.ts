@@ -206,7 +206,7 @@ export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'conve
  * src/data/model/<name>/+model.ts, +<sync>.sync.ts, +representation.svelte    (folders may nest; the leaf names the model)
  * src/data/custom_field/<name>/+custom_field.ts, +renderer.svelte
  * src/access_control/policy/+<name>.policy.ts
- * src/integration/<name>/+integration.ts, +integration.svelte
+ * src/integration/<name>/+integration.ts, +integration.svelte, +settings.svelte, +<view>.view.svelte
  * src/automation/+<name>.automation.ts
  * src/agent/+agent.md, +agent.external.md, skill/<name>/+skill.md, mcp/+<name>.mcp.ts
  * src/app/, src/i18n/+messages.ts, src/lib/ (ordinary helpers)

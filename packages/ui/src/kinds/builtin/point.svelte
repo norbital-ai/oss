@@ -5,7 +5,7 @@ when shown; one OpenStreetMap link in a dense line.
 -->
 <script lang="ts">
 	import type { UiContext } from '../../client/contract.js';
-	import Icon from '@iconify/svelte';
+	import Icon from '../../primitives/icon/iconify.svelte';
 	import CopyText from '../../primitives/copy-text/copy-text.svelte';
 	import type { KindView } from '../context.js';
 	import { formatPoint, isPoint } from '../kind.js';

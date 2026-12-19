@@ -14,6 +14,7 @@ import {
 } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { DbError, type Rows, type Sql, uuidv7 } from '@norbital-ai/host-api';
+import { madeByCaller } from '../log.ts';
 import type { Authority, Bindings, CrossAnswer, Reader, RowData } from '../contracts.ts';
 import type { Order, Pred, RelSelectIR, SelectIR } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
@@ -485,23 +486,13 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	const unheld = (model: string, output: string, reader: Reader) => (error: FuselageError) => {
 		if (error.code !== 'forbidden' || reader.as !== 'caller' || reader.authority.admin ||
 			grantedArms(reader.authority, model, output) !== undefined) return Effect.fail(error);
-		const actor = reader.authority.actor, logs = config.logs;
+		const logs = config.logs;
 		const holds = outputsOf(config.manifest, model).filter((o) => grantedArms(reader.authority, model, o) !== undefined);
 		const refused = FuselageError.make('forbidden', error.phase,
 			`${error.message}; the caller holds ${holds.length === 0 ? 'none' : holds.map((o) => `'${o}'`).join(', ')}`, error);
 		if (logs === undefined) return Effect.fail(refused);
-		return Clock.currentTimeMillis.pipe(
-			Effect.flatMap((now) => logs.write({
-				at: new Date(now).toISOString(),
-				severity: 'warn',
-				event: 'read.refused',
-				invocation: uuidv7(),
-				run: actor.kind === 'system' ? actor.run : null,
-				conversation: null,
-				turn: null,
-				// an envoy by its row, never its sender's address
-				attributes: { caller: actor.kind === 'envoy' ? `envoy:${actor.envoy}` : actor_ref(actor), model, output, holds }
-			})),
+		return logs.write({ severity: 'warn', event: 'read.refused', attributes: { model, output, holds } }).pipe(
+			madeByCaller(reader.authority, uuidv7()),
 			Effect.andThen(Effect.fail(refused))
 		);
 	};

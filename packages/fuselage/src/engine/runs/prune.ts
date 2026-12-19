@@ -1,5 +1,6 @@
 import { DateTime, Effect, Schema } from 'effect';
 import { q } from '@norbital-ai/store';
+import { madeBy } from '../log.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { LIMITS } from '../contracts.ts';
 import { msg } from '../conversations/store.ts';
@@ -134,16 +135,11 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 					? Effect.fail(error)
 					: logs
 							.write({
-								at: iso(now),
 								severity: 'warn',
 								event: 'prune.no_progress',
-								invocation: PRUNE,
-								run: null,
-								conversation: null,
-								turn: null,
 								attributes: { code: error.code, message: error.message }
 							})
-							.pipe(Effect.as(undefined))
+							.pipe(madeBy({ by: 'workspace', automation: PRUNE }), Effect.as(undefined))
 			)
 		);
 	});

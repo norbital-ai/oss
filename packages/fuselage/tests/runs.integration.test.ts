@@ -938,7 +938,7 @@ describe('model effects and starts', () => {
 				const classify = w.calls.find((c) => c.target === 'classify');
 				expect(classify?.ctx.actor).toEqual({
 					kind: 'system',
-					run: classify?.run,
+					run: expect.any(String),
 					by: { automation: 'classify' }
 				});
 				expect(classify?.ctx.run?.trigger).toEqual({

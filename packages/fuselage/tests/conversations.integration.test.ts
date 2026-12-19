@@ -754,8 +754,8 @@ describe('inbound', () => {
 					expect(
 						t.fakes.logs
 							.filter((r) => r.event === 'conversation.malformed')
-							.map((r) => r.invocation)
-					).toEqual(['desk_wa']);
+							.map((r) => r.attributes)
+					).toMatchObject([{ by: 'connection', connection: 'desk_wa' }]);
 					expect(yield* f.history()).toHaveLength(2);
 				})
 			)

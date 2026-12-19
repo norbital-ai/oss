@@ -51,7 +51,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	import CopyText from '../primitives/copy-text/copy-text.svelte';
 	import ReadonlyMarkdown from '../editors/readonly-markdown.svelte';
 	import CodeEditor from '../editors/code-editor.svelte';
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { field_entry } from './builtin/index.js';
 	import { renderer_of } from './context.js';

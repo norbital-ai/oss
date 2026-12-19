@@ -69,7 +69,8 @@ const settings: Settings = {
 		}
 	],
 	signup: null,
-	retention: { every_days: 1, hour: 3, notifications_days: 30, runs_days: 90 }
+	retention: { every_days: 1, hour: 3, notifications_days: 30, runs_days: 90 },
+	access: { invitation_days: 7, session_days: 7 }
 };
 const nativeApi = shell_api(async () => Response.json({ value: [] }));
 
@@ -355,8 +356,8 @@ it("a held connect card draws the definition's own setup in place of the generic
 			api, t: (x: string) => x, busy: false, problem: null,
 			input: { instance: 'erp', integration: 'erp' },
 			answer: () => undefined,
-			integration_setup: (name: string) =>
-				name === 'erp' ? () => import('./support/own-setup.svelte') : undefined
+			integration_ui: (name: string) =>
+				name === 'erp' ? { setup: () => import('./support/own-setup.svelte') } : undefined
 		}
 	});
 	try {
@@ -454,6 +455,19 @@ it('organization settings are one tab per concern, each saving only its own', as
 		await expect.poll(() => writes).toEqual([
 			{ name: 'set_retention', input: { every_days: 1, hour: 3, notifications_days: 30, runs_days: 60 } }
 		]);
+		await page.getByRole('tab', { name: 'Access' }).click();
+		await page.getByLabelText('Invitation expiry (days)').fill('30');
+		await page.getByLabelText('Session duration (days)').fill('14');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(() => writes).toEqual([
+			{ name: 'set_retention', input: { every_days: 1, hour: 3, notifications_days: 30, runs_days: 60 } },
+			{ name: 'set_access', input: { invitation_days: 30, session_days: 14 } }
+		]);
+		// narrow phone width keeps the Access controls reachable and submittable
+		await page.viewport(390, 844);
+		await expect.element(page.getByLabelText('Invitation expiry (days)')).toBeVisible();
+		await expect.element(page.getByLabelText('Session duration (days)')).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
 	} finally {
 		await page.viewport(previous.width, previous.height);
 		await unmount(view);
@@ -849,6 +863,7 @@ it('deleting a connection is guarded by the revision the settings read', async (
 		}
 	});
 	try {
+		await page.getByRole('tab', { name: 'Account', exact: true }).click();
 		await page.getByRole('button', { name: 'Delete connection', exact: true }).click();
 		await page.getByRole('button', { name: 'Delete', exact: true }).click();
 		await expect
@@ -862,7 +877,8 @@ it('deleting a connection is guarded by the revision the settings read', async (
 	}
 });
 
-it("a definition's configuration tab receives the page context", async () => {
+it("a connection opens in its own row, with its definition's own tab beside the standard ones", async () => {
+	await page.viewport(1024, 768);
 	const runtime = ManagedRuntime.make(Layer.empty),
 		dispose = mount_edge(runtime);
 	const scope = Effect.runSync(Scope.make());
@@ -916,14 +932,20 @@ it("a definition's configuration tab receives the page context", async () => {
 			tab: 'integrations',
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
 			configuration: { key: 'tab', request: { capability: 'integration.manage', record: 'erp' } },
-			integration_setups: {
-				erp: { load: async () => ({ default: ConfigurationTab, configuration_tab: 'Commercial' }) }
-			}
+			integration_uis: { erp: { views: { commercial: async () => ({ default: ConfigurationTab }) } } }
 		}
 	});
 	try {
-		await page.getByRole('tab', { name: 'Commercial', exact: true }).click();
-		await expect.element(page.getByText('Tab reads function', { exact: true })).toBeVisible();
+		// it opens inside its own row, over nothing: the list it belongs to stays
+		await expect
+			.poll(() =>
+				target
+					.querySelector('[data-workspace-connections] [data-connector] [data-connector-panel]')
+					?.getAttribute('data-connector-panel')
+			)
+			.toBe('details');
+		await page.getByRole('tab', { name: 'integrations.erp.views.commercial', exact: true }).click();
+		await expect.element(page.getByText('Tab reads function of erp', { exact: true })).toBeVisible();
 	} finally {
 		await unmount(view);
 		await runtime.runPromise(Scope.close(scope, Exit.void));

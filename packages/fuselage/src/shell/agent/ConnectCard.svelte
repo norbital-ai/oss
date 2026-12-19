@@ -30,7 +30,7 @@
 		problem,
 		answer,
 		t,
-		integration_setup,
+		integration_ui,
 		locale
 	}: {
 		api: Pick<ShellApi, 'integration'>;
@@ -42,13 +42,13 @@
 		answer: (done: boolean) => void;
 		t: (key: string) => string;
 		/** The definition's own `+integration.svelte`, drawn here as Settings draws it. */
-		integration_setup?: ShellFuselage['integration_setup'] | undefined;
+		integration_ui?: ShellFuselage['integration_ui'] | undefined;
 		locale?: string | undefined;
 	} = $props();
 	const request = $derived(Predicate.isObject(input) ? setupRequest(input['setup'], input['record'], input['integration']) : undefined);
 	const held = $derived(Option.getOrUndefined(decodeHeldConnect(input)));
 	const client = $derived(held === undefined ? undefined : api.integration(held.instance));
-	const load = $derived(held === undefined ? undefined : integration_setup?.(held.integration));
+	const ui = $derived(held === undefined ? undefined : integration_ui?.(held.integration));
 </script>
 
 {#if request}
@@ -68,7 +68,7 @@
 		<IntegrationSetup
 			{client}
 			{t}
-			setup={load === undefined ? undefined : { load }}
+			{ui}
 			{...locale === undefined ? {} : { locale }}
 			on_state_change={(state) => {
 				if (state === 'connected' && !busy) answer(true);

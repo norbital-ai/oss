@@ -957,31 +957,25 @@ describe('engine/write: telemetry', () => {
 				const context = yield* Layer.build(
 					TelemetryLive.pipe(
 						Layer.provide(
-							Layer.succeed(Logs, {
-								write: (event) =>
-									Effect.sync(() => {
-										written.push(event);
-									}),
-								query: () => Port.unavailable('logs')
-							})
+							Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] })
 						)
 					)
 				);
-				const log = () => Context.get(context, Telemetry).open({ invocation: 'i' });
+				const log = () => Context.get(context, Telemetry).open('i', { actor: { kind: 'system', run: 'i', by: { platform: 'test' } } });
 				count.writes = 0;
 				ok(
-					(yield* run({ verb: 'create', input: [{ title: 'a' }] }, { log: yield* log() })).outcome
+					(yield* run({ verb: 'create', input: [{ title: 'a' }] }, { log: log() })).outcome
 				);
 				expect(count.writes).toBe(1);
 				expect(
-					(yield* run({ verb: 'create', input: [{ title: 1 }] }, { log: yield* log() })).outcome
+					(yield* run({ verb: 'create', input: [{ title: 1 }] }, { log: log() })).outcome
 				).toMatchObject({ code: 'invalid_input' });
 				expect(count.writes).toBe(1);
 				const refusing = callback(() => ({ kind: 'refused', message: 'no' }));
 				expect(
 					(yield* run(
 						{ verb: 'create', input: [{ title: 'b' }] },
-						{ ...refusing, log: yield* log() }
+						{ ...refusing, log: log() }
 					)).outcome
 				).toMatchObject({ code: 'refused' });
 				expect(count.writes).toBe(2);

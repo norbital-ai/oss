@@ -36,7 +36,7 @@ and the browser's location also set the point.
 </script>
 
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { Effect, FiberHandle } from 'effect';
 	import { create_listbox } from '../behaviors/index.js';
 	import { attach, fork } from '../effect/index.js';

@@ -156,7 +156,7 @@ const runProgram = (
 			guest_layer(
 				guest,
 				{ lower_read, console: () => {}, ...options },
-				events === undefined ? undefined : () => Effect.succeed(events),
+				events === undefined ? undefined : () => events,
 				isolates
 			)
 		);

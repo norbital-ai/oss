@@ -7,6 +7,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Result } from 'effect';
 import { decode_manifest, decode_projected_manifest } from '../src/engine/manifest.ts';
 import { mint, sha256 } from '../src/engine/identity/session.ts';
+import { saveAccessSettings } from '../src/engine/identity/settings.ts';
 import { authority_of } from '../src/shell/host.ts';
 import { HostIdentity } from '../src/engine/services.ts';
 import * as HttpServerRequest from 'effect/http/HttpServerRequest';
@@ -375,5 +376,57 @@ describe('the session cookie', () => {
 					expect((yield* boot(`${cookie_names(true, '/acme').session}=stray`)).status).toBe(401);
 				})
 			)
+	);
+	it.live('sets the session cookie Max-Age from configured session_days on verify and slides with it', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const context = yield* Layer.build(
+					TestWorkspace.layer({
+						manifest,
+						host: {
+							public_url: 'https://acme.example/acme',
+							workspace: () => ({ name: 'Acme', handle: 'acme' })
+						}
+					})
+				);
+				const t = Context.get(context, TestWorkspace);
+				const id = randomUUID();
+				yield* t.db.write({
+					text: `INSERT INTO sys_user (id, email, name, kind, admin) VALUES ($1, 'ada@x.test', 'Ada', 'staff', true)`,
+					params: [id]
+				});
+				yield* saveAccessSettings(t.db, { invitation_days: 14, session_days: 30 });
+
+				const sendRes = yield* t.handle(
+					new Request('https://acme.example/__fuselage/session/code', {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({ address: 'ada@x.test' })
+					})
+				);
+				expect(sendRes.status).toBe(200);
+
+				const verifyRes = yield* t.handle(
+					new Request('https://acme.example/__fuselage/session/verify', {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({ address: 'ada@x.test', code: '123456' })
+					})
+				);
+				expect(verifyRes.status).toBe(200);
+				const cookieHeader = verifyRes.headers.get('set-cookie') ?? '';
+				const maxAge = Number(/Max-Age=(\d+)/.exec(cookieHeader)?.[1]);
+				expect(maxAge).toBe(30 * 86_400);
+
+				const cookiePair = cookieHeader.split(';')[0] ?? '';
+				t.clock.set(new Date(Date.parse(t.clock.now()) + 10 * 86_400_000).toISOString());
+				const later = yield* t.handle(
+					new Request(`https://acme.example${SHELL}`, { headers: { cookie: cookiePair } })
+				);
+				expect(later.status).toBe(200);
+				const slidMaxAge = Number(/Max-Age=(\d+)/.exec(later.headers.get('set-cookie') ?? '')?.[1]);
+				expect(slidMaxAge).toBe(30 * 86_400);
+			})
+		)
 	);
 });

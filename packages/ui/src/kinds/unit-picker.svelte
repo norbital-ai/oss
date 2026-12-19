@@ -3,7 +3,7 @@
 	// One year, month or week: a trigger that reads like a field and a popover of one page of units (12 years, a year's
 	// months, a month's week rows), paged from its header — the day calendar's shape at a coarser precision. The value is
 	// the unit's first day (`YYYY-MM-DD`, weeks from Monday).
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { today } from '@internationalized/date';
 	import { create_grid_focus } from '../behaviors/index.js';
 	import * as Popover from '../primitives/popover/index.js';

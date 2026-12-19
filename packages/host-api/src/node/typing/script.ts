@@ -62,7 +62,7 @@ const LEDGER_ALLOWED_KEYS: Readonly<
 	Record<string, { readonly allowed: string; readonly forbidden: ReadonlySet<string> }>
 > = {
 	$logs: {
-		allowed: 'level, text, run, automation, conversation, since, until, limit, after',
+		allowed: 'level, text, by, person, automation, envoy, connection, run, conversation, since, until, limit, after',
 		forbidden: new Set(['where', 'fields', 'order_by'])
 	},
 	$runs: {

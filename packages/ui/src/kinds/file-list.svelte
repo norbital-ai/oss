@@ -12,7 +12,7 @@ The add control sits at the end.
 </script>
 
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import type { Snippet } from 'svelte';
 	import Spinner from '../primitives/spinner/spinner.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';

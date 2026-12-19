@@ -4,6 +4,7 @@
 // (`Port.call`). The tenant database is `TenantDb` (`db/tenant-db.ts`).
 import {
 	ByteSize,
+	Clock,
 	Context,
 	Effect,
 	FiberSet,
@@ -74,7 +75,6 @@ import {
 	is_off,
 	type KeysPort,
 	type LinksPort,
-	type LogEvent,
 	type LogPort,
 	type LogQuery,
 	type LogRow,
@@ -89,9 +89,11 @@ import {
 	SendRefused,
 	type TransportPort,
 	Unavailable,
+	uuidv7,
 	type WebPage,
 	type WebReadPort
 } from '@norbital-ai/host-api';
+import { Origin, stamped, type LogLine } from './log.ts';
 import { LIMITS } from './contracts.ts';
 import type { ConvertTarget } from '../decl/runtime/facilities.ts';
 import type { Json, Point } from '../decl/values.ts';
@@ -371,16 +373,23 @@ export class Geo extends Context.Service<
 				});
 	}
 }
-/** The runtime log, held by the host: `write` never waits or fails. */
+/** The runtime log, held by the host: `write` never waits or fails, and stamps each line with who made it (`Origin`). */
 export type LogsShape = {
-	readonly write: (event: LogEvent) => Effect.Effect<void>;
+	readonly write: (line: LogLine) => Effect.Effect<void>;
 	readonly query: (query: LogQuery) => Effect.Effect<readonly LogRow[], PortFailure>;
 };
 export class Logs extends Context.Service<Logs, LogsShape>()('fuselage/Logs') {
 	static fromAbi(port: LogPort): Layer.Layer<Logs> {
 		return Layer.succeed(Logs, {
-			write: (event) =>
-				Effect.try({ try: () => port.write(event), catch: (error) => error }).pipe(
+			write: (line) =>
+				Effect.gen(function* () {
+					const origin = yield* Origin,
+						at = new Date(yield* Clock.currentTimeMillis).toISOString();
+					yield* Effect.try({
+						try: () => port.write(stamped(line, origin, at, uuidv7())),
+						catch: (error) => error
+					});
+				}).pipe(
 					Effect.tapError((error) => Effect.logWarning('Runtime log write failed', error)),
 					Effect.ignore
 				),

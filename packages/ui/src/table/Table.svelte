@@ -1007,7 +1007,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		readonly rows: readonly ReadRow[];
 		readonly next: string | null;
 	} | null>(null);
-	const view: ReadState<readonly ReadRow[]> = $derived(
+	const unnamed: ReadState<readonly ReadRow[]> = $derived(
 		kind === 'local'
 			? { kind: 'ready', value: local }
 			: pageState.kind === 'ready'
@@ -1016,6 +1016,19 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						value: tableRows(pageState.value)
 					}
 				: pageState
+	);
+	// a relation its output reads as no layer (a `sys_user` owner) labels its targets in one read after the page; the page
+	// shows once they are named, so no cell holds an id first and no column is measured by one
+	const labelRequest = $derived(
+		kind === 'model' && unnamed.kind === 'ready'
+			? label_wave(kinds.catalog, model, queryRefs, unnamed.value)
+			: null
+	);
+	const labels = $derived(labelRequest === null ? null : host().query(labelRequest));
+	const view: ReadState<readonly ReadRow[]> = $derived(
+		labels !== null && labels.current === undefined && labels.error === undefined
+			? { kind: 'loading' }
+			: unnamed
 	);
 	const rawNext = $derived(
 		pageState.kind === 'ready' && 'next' in pageState.value ? pageState.value.next : null
@@ -1047,11 +1060,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	$effect(() => {
 		if (on_rows !== undefined) on_rows(shownRows);
 	});
-	// a relation its output reads as no layer (a `sys_user` owner) labels its targets in one read after the page
-	const labelRequest = $derived(
-		kind === 'model' ? label_wave(kinds.catalog, model, queryRefs, shownRows) : null
-	);
-	const labels = $derived(labelRequest === null ? null : host().query(labelRequest));
 	const presented = $derived(
 		kind !== 'model' || queryRefs.length === 0
 			? null
@@ -1069,6 +1077,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 							: row
 					])
 				)
+	);
+	// an empty table keeps the card its rows would fill, so loading, empty and full are one shape
+	const emptyCard = $derived(
+		embedded ? 'min-w-0' : 'bg-card flex min-w-0 flex-1 flex-col justify-center rounded-md border'
 	);
 	const rowKey = (index: number) => {
 		const id = shownRows[index]?.['id'];
@@ -2963,11 +2975,14 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		  }
 )}
 	{@const displayed = presentRow(row)}
-	{#if col.cell}{@render col.cell({
-			row,
-			value: columnValue(row, col.field),
-			field: col.field
-		})}{:else if identifierColumn(col.field, row) && recordText(exposed, displayed)}<Overflow
+	{#if col.cell}<!-- a cell that draws nothing says so, as a value that is missing does --><span
+			class="empty:before:text-muted-foreground contents empty:before:content-['—']"
+			data-cell-drawn>{@render col.cell({
+				row,
+				value: columnValue(row, col.field),
+				field: col.field
+			})}</span
+		>{:else if identifierColumn(col.field, row) && recordText(exposed, displayed)}<Overflow
 			text={recordText(exposed, displayed)}
 			expand="never"
 		>
@@ -3354,13 +3369,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	{#snippet content(rows: readonly ReadRow[])}
 		{#if rows.length === 0}
 			{#if empty}
-				<div class={embedded ? 'min-w-0' : 'bg-card min-w-0 rounded-md border'} data-table-card>
+				<div class={emptyCard} data-table-card>
 					{@render empty()}
 				</div>
 			{:else}
 				<!-- an empty view says what is missing and offers the way forward, inside the table's own card -->
 				{@const what = model === '' ? msg(text, 'table.rows') : lowerLead(label(text, model))}
-				<div class={embedded ? 'min-w-0' : 'bg-card min-w-0 rounded-md border'} data-table-card>
+				<div class={emptyCard} data-table-card>
 					{#if filtered}
 						<EmptyState
 							variant="inset"

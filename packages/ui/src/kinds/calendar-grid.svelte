@@ -2,7 +2,7 @@
 	// The day grid inside a date or range picker's popover: arrows, a month and a year jump
 	// (a birth date thirty years back is two picks, not four hundred presses) and the weeks.
 	// Powered directly by `CalendarBehavior` (`create_calendar`).
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { getLocalTimeZone, today } from '@internationalized/date';
 	import type { CalendarBehavior } from '../behaviors/index.js';
 	import Combobox from '../primitives/combobox/combobox.svelte';

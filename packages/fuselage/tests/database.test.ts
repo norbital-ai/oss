@@ -30,6 +30,7 @@ const db = TenantDb.typed({
 				rows: [
 					{
 						id: 'books',
+						name: 'Ledger',
 						integration: 'ledger',
 						owner: null,
 						active: true,

@@ -1,4 +1,5 @@
 // The agent catalogue over typed native ports: atomic writes, approvals, workspace search and run waits.
+import { madeBy } from '../src/engine/log.ts';
 import { memberCap, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { SYSTEM } from '../src/system/index.ts';
 import { createHash } from 'node:crypto';
@@ -348,8 +349,11 @@ const requiredTool = (x: ToolContext, name: string) =>
 	Effect.flatMap(tool(x, name), (t) =>
 		t === undefined ? Effect.die(new Error(`missing tool ${name}`)) : Effect.succeed(t)
 	);
+/** A tool as the turn that holds `x` calls it. */
 const result = (x: ToolContext, name: string, input: Json) =>
-	Effect.flatMap(catalogue(x), (c) => c.run(name, input, 'call'));
+	Effect.flatMap(catalogue(x), (c) => c.run(name, input, 'call')).pipe(
+		madeBy({ by: 'assistant', conversation: x.conv.id, turn: x.turn, invocation: x.turn })
+	);
 /** `describe_workspace { names: [name] }`'s shape: the JSON line closing its answer. */
 /** A named item's facts beside its declaration (`describe_workspace({ names })`): its one JSON line. */
 const shape = (x: ToolContext, name: string) =>
@@ -2531,6 +2535,8 @@ it.effect(
 			// the Assistant's and retention's current values, and the models a setting may name
 			expect(system).toContain('assistant: {"system1":null,"system2":null,"models":[],"system":{"automations":true}}');
 			expect(yield* described(x, 'system.models')).toContain("System 1 models: fast-a\nSystem 2 and members' models: model-a");
+			expect(system).toContain('Access (days)');
+			expect(system).toContain('access: {"invitation_days":7,"session_days":7}');
 			expect(system).toContain('Retention cleanup (workspace time)');
 			expect(system).toContain('retention: {"every_days":1,"hour":3,"notifications_days":30,"runs_days":90}');
 			const ordinary = yield* ctx({ authority: member() });
@@ -5443,9 +5449,9 @@ describe('runs and logs', () => {
 					{
 						at: '2026-09-22T01:00:00.000Z',
 						severity: 'info',
-						event: 'act.settled',
+						event: 'connection.read_failed',
 						invocation: 'a1',
-						attributes: {}
+						attributes: { by: 'connection', connection: 'crm', person: 'u-none', message: 'Wrong password' }
 					}
 				]);
 				const events = (input: Json) =>
@@ -5477,6 +5483,10 @@ describe('runs and logs', () => {
 				expect((yield* events({ text: 'STARTING' })).rows.map((l) => l.event)).toEqual(['console']);
 				expect((yield* events({ run: 'r2' })).rows).toHaveLength(3);
 				expect((yield* events({ automation: 'billing.invoice' })).rows).toHaveLength(3);
+				// what one connection, or one person's own account, ran into
+				for (const of of [{ connection: 'crm' }, { by: 'connection' }, { person: 'u-none', connection: 'crm' }])
+					expect((yield* events(of)).rows.map((l) => l.event)).toEqual(['connection.read_failed']);
+				expect((yield* events({ person: 'u-none', connection: 'other' })).rows).toEqual([]);
 				expect(
 					(yield* events({
 						since: '2026-09-21T01:00:02Z',

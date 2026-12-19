@@ -44,6 +44,12 @@ import {
 	parse_address,
 	type Address
 } from './address.ts';
+import {
+	ACCESS_CONFIG,
+	ACCESS_KEY,
+	AccessSettings,
+	accessSettings
+} from './settings.ts';
 /**
  * Self sign-up (the workspace's `signup`): who may join without an invitation, by which proof, holding which policies, and
  * the record that is them — the row of `party.model` whose `party.match[kind]` field holds the proven address.
@@ -115,7 +121,6 @@ export const sha256 = (s: string) => to_hex(sha256Bytes(s));
 const randomToken = () => randomBytes(32).toString('base64url');
 const HOUR = 3600000,
 	DAY = 24 * HOUR;
-const SESSION_MS = 7 * DAY;
 /** An anonymous user's session (its `via`) and how long it lives unused: the visitor cookie's lifetime, the prune's horizon. */
 const ANONYMOUS = 'anonymous',
 	ANONYMOUS_MS = 30 * DAY;
@@ -431,8 +436,15 @@ export function acceptPieces(
 }
 const openInvitation = (s: IdentityStatement, id: string, now: Date) =>
 	`id = ${s.p(id)} AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ${s.p(now.toISOString())}::timestamptz`;
-const sessionValues = (s: IdentityStatement, now: Date, via: string, hash: string, id: string) =>
-	`${s.p(id)}, ${s.p(hash)}, ${s.p(via)}, ${s.p(now.toISOString())}::timestamptz, ${s.p(new Date(now.getTime() + SESSION_MS).toISOString())}::timestamptz, ${s.p(now.toISOString())}::timestamptz`;
+const sessionValues = (
+	s: IdentityStatement,
+	now: Date,
+	via: string,
+	hash: string,
+	id: string,
+	sessionMs: number
+) =>
+	`${s.p(id)}, ${s.p(hash)}, ${s.p(via)}, ${s.p(now.toISOString())}::timestamptz, ${s.p(new Date(now.getTime() + sessionMs).toISOString())}::timestamptz, ${s.p(now.toISOString())}::timestamptz`;
 const SESSION_COLUMNS = `(id, "user", token_hash, via, created_at, expires_at, refreshed_at)`;
 /** Persist only non-credential session metadata; the bearer is assembled after its audit settles. */
 const SessionOutcome = Schema.Union([
@@ -516,7 +528,7 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 	if (limited) return yield* Effect.fail(limited);
 	const now = yield* h.now,
 		address = macKey(keys.ipMac, addressKey(a));
-	const [challenges, users, invitations, config, parties] = yield* h.db.read([
+	const [challenges, users, invitations, config, parties, accessRows] = yield* h.db.read([
 		{
 			text: 'SELECT code_mac, attempts, expires_at FROM sys_challenge WHERE address_mac = $1',
 			params: [address]
@@ -527,9 +539,10 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 		},
 		invitationsTo(a, now),
 		SIGNUP_CONFIG,
-		partyRow(h.signup, a)
+		partyRow(h.signup, a),
+		ACCESS_CONFIG
 	]);
-	if (challenges === undefined || users === undefined || invitations === undefined || config === undefined || parties === undefined)
+	if (challenges === undefined || users === undefined || invitations === undefined || config === undefined || parties === undefined || accessRows === undefined)
 		return yield* Effect.fail(DbError.make('XX000', 'The database did not answer the sign-in verification reads.'));
 	const ch = yield* identityRow(
 		Schema.UndefinedOr(
@@ -613,13 +626,18 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 		if (upgraded !== undefined)
 			capturePiece(s, 'anonymous_sessions', 'sys_session', `DELETE FROM sys_session WHERE "user" IN (SELECT id FROM born) AND via = ${s.p(ANONYMOUS)}`);
 	};
+	const access = yield* identityRow(
+		Schema.Struct({ value: Schema.fromJsonString(AccessSettings) }),
+		accessRows.rows[0]
+	);
+	const sessionMs = access.value.session_days * DAY;
 	const via = !born ? 'code' : signup ? 'signup' : 'invitation';
 	const payload = {
 		user: userId,
 		sessionId,
 		via,
 		createdAt: now.toISOString(),
-		expiresAt: new Date(now.getTime() + SESSION_MS).toISOString()
+		expiresAt: new Date(now.getTime() + sessionMs).toISOString()
 	};
 	const outcomeKey = sha256(`identity:session.verify:${sessionId}`),
 		digest = sha256(canonical(payload));
@@ -653,7 +671,7 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 		identityHistory(s, 'sys_user', 'bound', now, `member:${userId}`, h.writes, 0);
 	}
 	capturePiece(s, 'sess', 'sys_session', `INSERT INTO sys_session ${SESSION_COLUMNS} SELECT v.id, ${s.p(userId)}, v.h, v.via, v.c, v.e, v.r
-	FROM (VALUES (${sessionValues(s, now, via, sha256(token), sessionId)})) v(id, h, via, c, e, r)
+	FROM (VALUES (${sessionValues(s, now, via, sha256(token), sessionId, sessionMs)})) v(id, h, via, c, e, r)
 	WHERE EXISTS (SELECT 1 FROM ${born ? 'member' : 'used'})`, { returning: 'id,"user",expires_at' });
 	const result = sessionOutcome(
 		s,
@@ -790,7 +808,9 @@ const lookup = Effect.fn('Fuselage.lookup')(function* (
 	const now = yield* h.now;
 	const [rows] = yield* h.db.read([
 		{
-			text: `SELECT s.id, s."user", s.impersonated_by, s.agent, s.via, s.refreshed_at, s.expires_at, u.last_seen FROM sys_session s JOIN sys_user u ON u.id = s."user"
+			text: `SELECT s.id, s."user", s.impersonated_by, s.agent, s.via, s.refreshed_at, s.expires_at, u.last_seen,
+			coalesce((SELECT value FROM sys_config WHERE key = '${ACCESS_KEY}'), '{}') AS access
+		FROM sys_session s JOIN sys_user u ON u.id = s."user"
 		WHERE s.token_hash = $1 AND s.expires_at > $2::timestamptz AND u.active`,
 			params: [hash, now.toISOString()]
 		}
@@ -807,7 +827,8 @@ const lookup = Effect.fn('Fuselage.lookup')(function* (
 				via: Schema.String,
 				refreshed_at: Schema.String,
 				expires_at: Schema.String,
-				last_seen: Schema.NullOr(Schema.String)
+				last_seen: Schema.NullOr(Schema.String),
+				access: Schema.fromJsonString(AccessSettings)
 			})
 		),
 		rows.rows[0]
@@ -823,9 +844,11 @@ const lookup = Effect.fn('Fuselage.lookup')(function* (
 		capturePiece(c, 'seen', 'sys_user', `UPDATE sys_user SET last_seen = ${c.p(now.toISOString())}::timestamptz WHERE id = ${c.p(r.user)}`);
 		yield* nativeCommit(h.db.write, h.publication, c, CapturedResult);
 	}
+	const sessionMs = r.via === ANONYMOUS ? ANONYMOUS_MS : r.access.session_days * DAY;
+	const refreshAfter = r.via === ANONYMOUS ? DAY : Math.min(DAY, Math.floor(sessionMs / 2));
 	let expiresAt = Date.parse(r.expires_at);
-	if (now.getTime() - Date.parse(r.refreshed_at) >= DAY) {
-		expiresAt = now.getTime() + (r.via === ANONYMOUS ? ANONYMOUS_MS : SESSION_MS);
+	if (now.getTime() - Date.parse(r.refreshed_at) >= refreshAfter) {
+		expiresAt = now.getTime() + sessionMs;
 		const c = new Chain();
 		capturePiece(c, 'refreshed', 'sys_session', `UPDATE sys_session SET refreshed_at = ${c.p(now.toISOString())}::timestamptz,
 			expires_at = ${c.p(new Date(expiresAt).toISOString())}::timestamptz WHERE id = ${c.p(r.id)}`);
@@ -851,20 +874,21 @@ export const mint = Effect.fn('Fuselage.mint')(function* (
 	const now = yield* h.now,
 		token = randomToken(),
 		sessionId = yield* h.crypto.uuidV7(),
-		s = new IdentityStatement();
+		s = new IdentityStatement(),
+		sessionMs = (yield* accessSettings(h.db)).session_days * DAY;
 	const payload = {
 		user,
 		sessionId,
 		via: 'host',
 		agent: agent?.conversation ?? null,
 		createdAt: now.toISOString(),
-		expiresAt: new Date(now.getTime() + SESSION_MS).toISOString()
+		expiresAt: new Date(now.getTime() + sessionMs).toISOString()
 	};
 	const outcomeKey = sha256(`identity:session.mint:${sessionId}`),
 		digest = sha256(canonical(payload));
 	gate(s, outcomeKey, digest, now.toISOString());
 	capturePiece(s, 'sess', 'sys_session', `INSERT INTO sys_session (id, "user", token_hash, via, created_at, expires_at, refreshed_at, agent)
-	SELECT v.id, u.id, v.h, v.via, v.c, v.e, v.r, ${s.p(agent?.conversation ?? null)}::text FROM sys_user u, (VALUES (${sessionValues(s, now, 'host', sha256(token), sessionId)})) v(id, h, via, c, e, r)
+	SELECT v.id, u.id, v.h, v.via, v.c, v.e, v.r, ${s.p(agent?.conversation ?? null)}::text FROM sys_user u, (VALUES (${sessionValues(s, now, 'host', sha256(token), sessionId, sessionMs)})) v(id, h, via, c, e, r)
 	WHERE u.id = ${s.p(user)} AND u.active AND ${GATED}`, { returning: 'id,"user",expires_at' });
 	const result = sessionOutcome(s, outcomeKey, digest, 'not_found', 'No active member.');
 	const out = yield* auditedIdentity(
@@ -959,14 +983,15 @@ export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(functio
 		token = randomToken(),
 		s = new IdentityStatement(),
 		id = yield* h.crypto.uuidV7(),
-		sessionId = yield* h.crypto.uuidV7();
+		sessionId = yield* h.crypto.uuidV7(),
+		sessionMs = (yield* accessSettings(h.db)).session_days * DAY;
 	const payload = {
 		address: { kind: a.kind, value: a.value },
 		name: name ?? defaultName(a),
 		sessionId,
 		via: 'host',
 		createdAt: now.toISOString(),
-		expiresAt: new Date(now.getTime() + SESSION_MS).toISOString()
+		expiresAt: new Date(now.getTime() + sessionMs).toISOString()
 	};
 	const outcomeKey = sha256(`identity:founder.bootstrap:${sessionId}`),
 		digest = sha256(canonical(payload));
@@ -982,7 +1007,7 @@ export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(functio
 		identityHistory(s, 'sys_user', 'ins', now, 'host', h.writes, 0);
 		s.cte('u', 'SELECT id FROM existing UNION ALL SELECT id FROM ins');
 		capturePiece(s, 'sess', 'sys_session', `INSERT INTO sys_session ${SESSION_COLUMNS} SELECT v.id, u.id, v.h, v.via, v.c, v.e, v.r
-		FROM u, (VALUES (${sessionValues(s, now, 'host', sha256(token), sessionId)})) v(id, h, via, c, e, r)
+		FROM u, (VALUES (${sessionValues(s, now, 'host', sha256(token), sessionId, sessionMs)})) v(id, h, via, c, e, r)
 		WHERE ${GATED}`, { returning: 'id,"user",expires_at' });
 		const result = sessionOutcome(
 			s,

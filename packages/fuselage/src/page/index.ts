@@ -1,6 +1,7 @@
 // Page types and standalone helpers. The shell hands each component its own context.
 import type { ViewNames } from '../decl/ctx.ts';
 import type { AutomationName, Is } from '../decl/names.ts';
+import type { Id } from '../decl/values.ts';
 import type { StartInput } from '../decl/runtime/facilities.ts';
 import type { RunState } from '../protocol/shell-schemas.ts';
 import type { PageFuselage } from './page-fuselage.ts';
@@ -25,7 +26,15 @@ export {
 	type StoredStatus
 } from './connection-fsm.ts';
 export type { IntegrationOffer } from '../protocol/schema.ts';
-export type { IntegrationSetupEntry } from '../shell/integration/setup.ts';
+export type { IntegrationSetupProps, IntegrationUi } from '../shell/integration/setup.ts';
+import type * as Own from '../shell/integration/setup.ts';
+/** The props of a definition's `+settings.svelte`: its connection's configuration, edited in place of the generated fields. */
+export type IntegrationSettingsProps = Omit<Own.IntegrationSettingsProps, 'ctx' | 'connection'> & {
+	ctx: PageContext;
+	connection: Id<'sys_integration'> | null;
+};
+/** The props of a definition's `+<name>.view.svelte`: a tab of its own, titled by the message `integrations.<integration>.views.<name>`. */
+export type IntegrationViewProps = { ctx: PageContext; connection: Id<'sys_integration'> };
 
 /**
  * A page's `ctx`: the typed page operations (`PageFuselage`), the page's locale and zone, the viewer's `catalog` (the models
@@ -47,8 +56,9 @@ export interface PageContext
 			| 'agent'
 			| 'integration'
 			| 'integration_offers'
-			| 'integration_setup'
+			| 'integration_ui'
 			| 'integration_sync_health'
+			| 'integration_log'
 			| 'personal_connections'
 		> {
 	/**

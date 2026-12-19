@@ -25,7 +25,7 @@ overnight and is marked `+1`.
 </script>
 
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { getLocalTimeZone, now, Time } from '@internationalized/date';
 	import { create_time_field } from '../behaviors/index.js';
 	import CopyText from '../primitives/copy-text/copy-text.svelte';

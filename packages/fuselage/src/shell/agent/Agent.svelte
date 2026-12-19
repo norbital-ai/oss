@@ -116,7 +116,7 @@
 		ctx: UiContext;
 		api: ShellApi;
 		fuselage: Pick<ShellFuselage, 'observe' | 'file_url'> &
-			Partial<Pick<ShellFuselage, 'integration_setup' | 'locale'>>;
+			Partial<Pick<ShellFuselage, 'integration_ui' | 'locale'>>;
 		/** The finder's record search read (mentions and commands). */
 		read: FinderRead;
 		t: (key: string) => string;
@@ -1520,7 +1520,7 @@
 					<Transcript
 						{ctx}
 						{api}
-						integration_setup={fuselage.integration_setup}
+						integration_ui={fuselage.integration_ui}
 						locale={fuselage.locale}
 						studio={studioView}
 						{t}

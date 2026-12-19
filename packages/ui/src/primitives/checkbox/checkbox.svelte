@@ -8,7 +8,7 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 	import { Inline } from '../../layout/index.js';
 	import CopyText from '../copy-text/copy-text.svelte';
 	import { cn, use_controls, ui_text, type WithElementRef, type WithoutChildrenOrChild } from '../utils.js';
-	import Icon from '@iconify/svelte';
+	import Icon from '../icon/iconify.svelte';
 
 	let {
 		ref = $bindable(null),

@@ -12,7 +12,8 @@ import {
 	off,
 	Port
 } from '@norbital-ai/host-api';
-import { DecisionsLive, DecisionTrace } from '../src/engine/decision.ts';
+import { DecisionsLive } from '../src/engine/decision.ts';
+import { madeBy } from '../src/engine/log.ts';
 import { Facilities, Manifest, Decisions } from '../src/engine/services.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { Ai, Browser, Convert, Files, Geo, Images, Logs, WebRead } from '../src/engine/ports.ts';
@@ -246,11 +247,7 @@ it.effect(
 			const facilities = yield* Facilities;
 			expect(yield* decisions.decide('triage', request)).toEqual(result);
 			const dispatch = facilities.dispatch({ _tag: 'ai.sys_1.decide', args: [request] }).pipe(
-				Effect.provideService(DecisionTrace, {
-					invocation: 'run-1:1',
-					run: 'run-1',
-					automation: 'route'
-				})
+				madeBy({ by: 'automation', invocation: 'run-1:1', run: 'run-1', automation: 'route' })
 			);
 			for (let index = 0; index < 2; index++)
 				expect(yield* dispatch).toEqual({
@@ -280,7 +277,7 @@ it.effect(
 					severity: 'info',
 					invocation: 'run-1:1',
 					run: 'run-1',
-					attributes: { use: 'author', automation: 'route', run: 'run-1', answers: result.answers }
+					attributes: { use: 'author', by: 'automation', automation: 'route', answers: result.answers }
 				});
 			mode = 'refused';
 			expect(yield* dispatch).toEqual({
@@ -294,7 +291,6 @@ it.effect(
 				attributes: {
 					use: 'author',
 					automation: 'route',
-					run: 'run-1',
 					error: 'too_large',
 					status: 413
 				}
@@ -332,13 +328,7 @@ it.effect(
 			expect(written.filter((event) => event.event === 'ai.call')).toHaveLength(7);
 		}).pipe(
 			Effect.provide(FacilitiesLive.pipe(Layer.provideMerge(services))),
-			Effect.provideService(Logs, {
-				write: (event) =>
-					Effect.sync(() => {
-						written.push(event);
-					}),
-				query: () => Port.unavailable('logs')
-			})
+			Effect.provide(Logs.fromAbi({ write: (event) => void written.push(event), query: async () => [] }))
 		);
 	}
 );

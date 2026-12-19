@@ -21,6 +21,12 @@ import { conversational } from '../../engine/integrations/instances.ts';
 import { teamGraph } from '../../engine/identity/graph.ts';
 import * as members from '../../engine/identity/members.ts';
 import { requireAdmin, SIGNUP_KEY, type IdentityHost } from '../../engine/identity/session.ts';
+import {
+	ACCESS_CONFIG,
+	ACCESS_DEFAULTS,
+	AccessSettings,
+	saveAccessSettings
+} from '../../engine/identity/settings.ts';
 import { AgentSettings, saveAgentSettings } from '../../engine/agent/settings.ts';
 import {
 	Retention,
@@ -151,6 +157,8 @@ export type Settings = {
 	signup: { via: readonly ('email' | 'phone')[]; open: boolean } | null;
 	/** The built-in retention pass's settings: how often it runs, from which hour, and how long read notices and finished runs stay. */
 	retention: Retention;
+	/** Invitation expiry and sliding session duration, in days. */
+	access: AccessSettings;
 };
 
 /**
@@ -186,6 +194,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 		envoys,
 		envoyChannels,
 		retention,
+		access,
 		pendingEmailChanges
 	] = yield* h.db.read([
 		// administrators first, then staff, then external members; by name, else address. Anonymous visitors are no members.
@@ -220,6 +229,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 		sql(
 			`SELECT coalesce((SELECT value FROM sys_config WHERE key = '${RETENTION_KEY}'), '{}') AS value`
 		),
+		ACCESS_CONFIG,
 		sql(`SELECT key, value FROM sys_config WHERE key LIKE '${members.EMAIL_CHANGE_PREFIX}%'`)
 	]);
 	const idle: Delivery = {
@@ -363,7 +373,12 @@ export const settings = Effect.fn('shell.settings')(function* (
 			(yield* decode(
 				Schema.Struct({ value: Schema.fromJsonString(Retention) }),
 				retention?.rows ?? []
-			))[0]?.value ?? RETENTION_DEFAULTS
+			))[0]?.value ?? RETENTION_DEFAULTS,
+		access:
+			(yield* decode(
+				Schema.Struct({ value: Schema.fromJsonString(AccessSettings) }),
+				access?.rows ?? []
+			))[0]?.value ?? ACCESS_DEFAULTS
 	};
 });
 
@@ -396,7 +411,8 @@ export const WorkspaceSettingsOp = Schema.Union([
 		})
 	}),
 	Schema.Struct({ op: Schema.Literal('set_agent'), input: AgentSettings }),
-	Schema.Struct({ op: Schema.Literal('set_retention'), input: Retention })
+	Schema.Struct({ op: Schema.Literal('set_retention'), input: Retention }),
+	Schema.Struct({ op: Schema.Literal('set_access'), input: AccessSettings })
 ]);
 export type WorkspaceSettingsOp = typeof WorkspaceSettingsOp.Type;
 export const SettingsOp = Schema.Union([
@@ -478,5 +494,7 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 		}
 		case 'set_retention':
 			return yield* saveRetention(h.db, op.input).pipe(Effect.as(null));
+		case 'set_access':
+			return yield* saveAccessSettings(h.db, op.input).pipe(Effect.as(null));
 	}
 });

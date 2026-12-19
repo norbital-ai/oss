@@ -1,4 +1,5 @@
 import { Effect, Option, Schema } from 'effect';
+import { madeBy } from '../log.ts';
 import type { Json } from '../../decl/values.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -164,16 +165,14 @@ export const triageAttachments = Effect.fn('Agents.triageAttachments')(function*
 					const failedRead = (reason: string) =>
 						ports.logs
 							.write({
-								at: context.now,
 								severity: 'warn',
 								event: 'ingest.failed',
-								invocation: message.id,
-								conversation: context.conversation,
-								run: null,
-								turn: null,
 								attributes: { file: file?.id ?? null, mime: metadata.mime, reason }
 							})
-							.pipe(Effect.as({ unread: true } as const));
+							.pipe(
+								madeBy({ by: 'assistant', conversation: context.conversation, invocation: message.id }),
+								Effect.as({ unread: true } as const)
+							);
 					const content = yield* Effect.gen(function* () {
 						if (file === undefined || route(file.mime, file.name) !== 'image') return {};
 						if (file.size > MODEL_FILES.fileBytes || (bytes += file.size) > MODEL_FILES.bytes)

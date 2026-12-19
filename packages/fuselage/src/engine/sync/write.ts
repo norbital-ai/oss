@@ -1,4 +1,5 @@
 import { FACILITY_KINDS } from '@norbital-ai/host-api';
+import { madeByConnection } from '../log.ts';
 import { actor_id, actor_ref } from '../access/actor.ts';
 import { Cause, Clock, Effect, Exit, Schedule, Schema, Semaphore } from 'effect';
 import { canonical, q, sha256_hex, sync_state, sync_visible, SYNC_STATUS, SYSTEM_COLUMNS, type SyncStatus } from '@norbital-ai/store';
@@ -242,6 +243,46 @@ export function makeDeliver(e: SyncEngine) {
 		yield* nativeCommit(db.write, e.live.publish, c, CapturedResult);
 		yield* e.announce(at);
 	});
+	/** The connections this generation has written to, as the batch that wrote read them: whose log its outcome goes to. */
+	const written = new Map<string, Instance>();
+	/** What became of a batch, in each connection's log: what arrived as one line a model, what did not as a line each. */
+	const tell = Effect.fnUntraced(function* (results: readonly DeliverySettlement[], undone = false) {
+		for (const [id, batch] of Map.groupBy(results, ({ row }) => row.instance)) {
+			const connection = written.get(id);
+			if (connection === undefined) continue;
+			// a body answers null for a change it left unsent (a draft not linked yet): settled, but nothing went out
+			const arrived = batch.filter((result) => result.status === 'acked' && result.result !== null);
+			for (const sent of Map.groupBy(arrived, ({ row }) => `${row.sync} ${row.op}`).values()) {
+				const [first] = sent;
+				if (first === undefined) continue;
+				yield* e.log({
+					event: 'connection.written',
+					attributes: {
+						model: first.row.model,
+						op: first.row.op,
+						count: sent.length,
+						records: sent.slice(0, 20).map(({ row }) => row.record)
+					}
+				}).pipe(madeByConnection(connection, { automation: first.row.sync }));
+			}
+			for (const result of batch)
+				if (result.status !== 'acked')
+					yield* e.log({
+						event: 'connection.write_failed',
+						severity: result.status === 'dead' ? 'error' : 'warn',
+						attributes: {
+							model: result.row.model,
+							record: result.row.record,
+							op: result.row.op,
+							attempt: result.row.attempts,
+							message: result.message,
+							// what happens to it now
+							next: undone ? 'undone' : result.status === 'queued' ? 'retry' : 'stopped',
+							retry_at: result.status === 'queued' ? result.at : null
+						}
+					}).pipe(madeByConnection(connection, { automation: result.row.sync }));
+		}
+	});
 	const settleBatch = Effect.fn('Syncs.settleBatch')(function* (results: readonly DeliverySettlement[]) {
 		if (results.length === 0) return;
 		const now = iso(yield* Clock.currentTimeMillis), c = new Chain();
@@ -337,12 +378,12 @@ export function makeDeliver(e: SyncEngine) {
 					AND NOT EXISTS (SELECT 1 FROM sys_run WHERE automation = ${c.p(rb.sync)} AND state = 'queued' AND input = ${c.p(input)}::jsonb)`
 			});
 		}
-		for (const [index, result] of results.entries()) {
-			if (result.row.writer === null || (result.status !== 'acked' && result.status !== 'dead' && result.status !== 'skipped')
-				|| ((result.status === 'dead' || result.status === 'skipped') && result.notify === false)) continue;
-			const r = result.row, refused = result.status === 'dead' && result.refused === true;
+		const notices = results.flatMap((result) => {
+			const r = result.row;
+			if (r.writer === null || result.status === 'queued' || (result.status !== 'acked' && result.notify === false)) return [];
+			const refused = result.status === 'dead' && result.refused === true;
 			const title = refused ? REFUSED : NOT_SENT;
-			noticeInsert(c, `sync_failure_${index}`, [{
+			return [{
 				id: `sync:${r.id}`, to: [{ user: r.writer }], via: [],
 				// a refusal is about the writer's own record; a change that never got there is the platform's trouble
 				source: refused ? 'app' : 'workspace',
@@ -354,9 +395,13 @@ export function makeDeliver(e: SyncEngine) {
 						: result.i18n ? { body: result.i18n } : {})
 				},
 				once: `sync:${r.id}`, attachments: []
-			}], now, `EXISTS (SELECT 1 FROM settled WHERE id = ${c.p(r.id)}::uuid
-				${result.status === 'acked' ? "AND status = 'dead'" : ''})`);
-		}
+			}];
+		});
+		// Every writer's notice travels as data, and only those of writes that end here are told: an acknowledged one is
+		// dead when its remote identity clashes.
+		if (notices.length > 0)
+			noticeInsert(c, 'sync_failure', notices, now, `EXISTS (SELECT 1 FROM settled
+				WHERE 'sync:' || settled.id = sync_failure_to.notice AND settled.status IN ('dead', 'skipped'))`);
 		const advisory = [
 			...new Set(results.map((r) => `fus_sync_outbox:${r.row.sync}:${r.row.instance}`))
 		].sort();
@@ -368,6 +413,7 @@ export function makeDeliver(e: SyncEngine) {
 			next: Schema.NullOr(Schema.String)
 		}), `${next_due(c)}::text AS next`);
 		if (answer.next !== null) yield* e.announce(answer.next);
+		yield* tell(results);
 		// a refusal is its writer's to settle; one nobody made, or a change that never got there, is the connection's failure
 		for (const result of results)
 			if (result.status === 'dead' && (result.refused !== true || result.row.writer === null))
@@ -620,9 +666,10 @@ export function makeDeliver(e: SyncEngine) {
 			yield* gate.withPermit(Effect.gen(function* () {
 				const current = undone.flatMap((r) => owned.get(r.id) ?? []);
 				// a claim lost since leaves the rest to dead letter: never a partial rollback
-				if (current.length === undone.length && (yield* refuse(current, error.message, i18n)))
+				if (current.length === undone.length && (yield* refuse(current, error.message, i18n))) {
 					for (const r of current) owned.delete(r.id);
-				else
+					yield* tell(current.map((row) => ({ row, status: 'dead', message: error.message, refused: true })), true);
+				} else
 					for (const r of current)
 						pending.set(r.id, { row: r, status: 'dead', i18n, message: error.message, refused: true });
 			}));
@@ -645,6 +692,7 @@ export function makeDeliver(e: SyncEngine) {
 					pending.set(r.id, { row: r, status: 'skipped', message: 'The integration instance was removed.' });
 				return;
 			}
+			written.set(inst.id, inst);
 			if (inst.integration !== s.definition || first.model !== s.model) {
 				for (const r of readyRows)
 					pending.set(r.id, { row: r, status: 'skipped', message: 'The sync integration or model changed.' });

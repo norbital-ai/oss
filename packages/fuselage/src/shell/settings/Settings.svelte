@@ -35,7 +35,7 @@
 	import type { Act } from '../Acts.svelte';
 	import Acts from '../Acts.svelte';
 	import { chosenLocale, usd } from '../i18n.ts';
-	import { workspaceChoice, workspaceConnection, type IntegrationSetupEntry } from '../integration/setup.ts';
+	import { workspaceChoice, workspaceConnection, type IntegrationUi } from '../integration/setup.ts';
 	import { SYSTEM_UI, type SystemUiIntent } from '../../protocol/system-ui.ts';
 	import DetailSheet from '../DetailSheet.svelte';
 	import SecretInput from '../SecretInput.svelte';
@@ -54,7 +54,7 @@
 		tab,
 		workspace,
 		read_catalog,
-		integration_setups,
+		integration_uis,
 		tourPanel = null,
 		configuration = null
 	}: {
@@ -65,8 +65,8 @@
 		tab: SettingsTab;
 		workspace: ShellBoot['workspace'];
 		read_catalog: ShellBoot['read_catalog'];
-		/** The definitions' own setup components (`integration/<name>/+integration.svelte`); the generic setup otherwise. */
-		integration_setups?: { readonly [integration: string]: IntegrationSetupEntry } | undefined;
+		/** What each integration draws of its own (`IntegrationUi`), by definition; Fuselage's otherwise. */
+		integration_uis?: { readonly [integration: string]: IntegrationUi } | undefined;
 		tourPanel?: { panel: 'envoys' | 'connections' } | null;
 		configuration?: SystemUiIntent | null;
 	} = $props();
@@ -863,6 +863,45 @@
 				</form>
 			{/if}
 		{/snippet}
+		{#snippet accessTab()}
+			<form
+				class="flex h-full min-h-0 flex-1 flex-col gap-4"
+				onsubmit={(e) => {
+					e.preventDefault();
+					const f = new FormData(e.currentTarget);
+					fork(
+						op('set_access', {
+							invitation_days: Number(f.get('invitation_days')),
+							session_days: Number(f.get('session_days'))
+						})
+					);
+				}}
+			>
+				<Scroll name="access-settings" size="fill" layout="stack" gap="md">
+					<p class="text-meta">
+						{t('How long invitations stay open and how long signed-in sessions last without activity. Changes apply to new or resent invitations and new or refreshed sessions.')}
+					</p>
+					<div class="grid gap-3 sm:grid-cols-2" data-access-settings>
+						{#each [['invitation_days', 'Invitation expiry (days)', 1, 365], ['session_days', 'Session duration (days)', 1, 365]] as const as [name, label, min, max] (name)}
+							<label class="flex flex-col gap-1 text-sm"
+								><span class="text-muted-foreground">{t(label)}</span>
+								<Input
+									class="h-8"
+									type="number"
+									step="1"
+									required
+									{name}
+									{min}
+									{max}
+									value={s.access[name]}
+								/></label
+							>
+						{/each}
+					</div>
+				</Scroll>
+				{@render save()}
+			</form>
+		{/snippet}
 		{#snippet retentionTab()}
 			<form
 				class="flex h-full min-h-0 flex-1 flex-col gap-4"
@@ -906,6 +945,7 @@
 				...(assistant !== null
 					? [{ name: 'assistant', title: t('Assistant'), icon: 'concept:agents', body: assistantTab, keep_alive: true as const }]
 					: []),
+				{ name: 'access', title: t('Access'), icon: 'lucide:shield-check', body: accessTab, keep_alive: true },
 				{ name: 'retention', title: t('Data retention'), icon: 'lucide:history', body: retentionTab, keep_alive: true },
 				{ name: 'teams', title: t('Teams'), icon: 'lucide:users', body: teamsTab }
 			]}
@@ -921,7 +961,7 @@
 				{t}
 				settings={s}
 				locale={chosenLocale(workspace.locale)}
-				{integration_setups}
+				{integration_uis}
 				reload={load}
 			/>
 		{/snippet}
@@ -933,7 +973,7 @@
 				{t}
 				settings={s}
 				locale={chosenLocale(workspace.locale)}
-				{integration_setups}
+				{integration_uis}
 				reload={load}
 			/>
 		{/snippet}

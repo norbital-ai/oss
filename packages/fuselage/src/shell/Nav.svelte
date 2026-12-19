@@ -9,6 +9,7 @@
 	import { fork } from '@norbital-ai/ui/effect';
 	import { Effect } from 'effect';
 	import type { Snippet } from 'svelte';
+	import { untrack } from 'svelte';
 	import { create_radio_group, disclosure_slide, watch } from '@norbital-ai/ui/behaviors';
 	import {
 		Badge,
@@ -204,9 +205,13 @@
 			0
 		)
 	);
-	let open = $state<{ [key: string]: boolean }>({});
+	const holdingPage = () => model.sections.flatMap((s) => activeGroups(s.items));
+	// the group of the page a person arrives on is open from the first frame: only one they go to later slides open
+	let open = $state<{ [key: string]: boolean }>(
+		Object.fromEntries(untrack(holdingPage).map((key) => [key, true]))
+	);
 	watch(
-		() => model.sections.flatMap((s) => activeGroups(s.items)),
+		holdingPage,
 		(keys) => {
 			for (const k of keys) open[k] = true;
 		}

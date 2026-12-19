@@ -27,6 +27,7 @@ import type { ActOutcome } from '../engine/contracts.ts';
 import type { InboxRequest } from '../engine/approvals/inbox.ts';
 import type { RunView } from '../engine/runs/rows.ts';
 import {
+	AccessSettings,
 	AgentSettings,
 	ConversationFile,
 	Retention,
@@ -409,7 +410,8 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 	signup: Schema.NullOr(
 		Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean })
 	),
-	retention: Retention
+	retention: Retention,
+	access: AccessSettings
 });
 export const SignInMethodsAnswer: Schema.Decoder<SignInMethods> = Schema.Struct({
 	email: Schema.Boolean,

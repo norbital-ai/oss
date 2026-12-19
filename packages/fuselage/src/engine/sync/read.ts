@@ -13,6 +13,7 @@
 // from hints, so while healthy its slots rest until tomorrow; a page that found nothing and moved nothing commits nothing.
 import { Clock, Effect, Predicate, Schema, Struct } from 'effect';
 import { canonical, database_value, q, sha256_hex } from '@norbital-ai/store';
+import { madeByConnection } from '../log.ts';
 import { driver_of } from '../../decl/runtime/integration.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -201,7 +202,9 @@ export function makeRead(e: SyncEngine) {
 	function session(s: RemoteSync, inst: Instance, run: string, authority: Authority) {
 		const actor: EngineActor = syncActor(s, inst.id, run);
 		let n = 0;
-		return { s, inst, run, actor, authority, id: () => `${run}:${inst.id}:${n++}` };
+		/** What the read has written so far, for the connection's log. */
+		const tally = { changed: 0, removed: 0 };
+		return { s, inst, run, actor, authority, tally, id: () => `${run}:${inst.id}:${n++}` };
 	}
 	type Session = ReturnType<typeof session>;
 	/**
@@ -354,6 +357,8 @@ export function makeRead(e: SyncEngine) {
 					o
 				)
 			);
+		x.tally.changed += o.records.filter(({ model }) => model === s.model).length;
+		x.tally.removed += deletes.length;
 		for (const child of owning(s))
 			yield* enqueue_read(child.name, { instance: x.inst.id, partition: '' }, { cause: 'provider' });
 		return { ...next, version: state.version + 1 };
@@ -1060,7 +1065,12 @@ export function makeRead(e: SyncEngine) {
 		let pages = 0;
 		for (const inst of instances) {
 			const rows = stored.filter((row) => row.instance === inst.id);
-			const healths = new Map(rows.map((row) => [`${row.sync}\u0000${row.partition}`, row.health]));
+			// a sync the source no longer declares is never read again: how it last went is not the connection's health
+			const healths = new Map(
+				rows.flatMap((row) =>
+					syncs_of(m).has(row.sync) ? [[`${row.sync}\u0000${row.partition}`, row.health] as const] : []
+				)
+			);
 			const states = new Map(
 				rows
 					.filter((row) => row.sync === s.name)
@@ -1098,8 +1108,27 @@ export function makeRead(e: SyncEngine) {
 							(yield* Clock.currentTimeMillis)
 					)
 						continue;
+					const began = yield* Clock.currentTimeMillis,
+						before = { ...work.tally };
 					const done = yield* partitionRun(work, partition, states.get(partition), digest);
 					pages += done.pages;
+					const changed = work.tally.changed - before.changed,
+						removed = work.tally.removed - before.removed,
+						recovered =
+							states.get(partition)?.health?.state === 'attention' && done.state.health?.state !== 'attention';
+					// a read that found nothing new is the connection's health, not an event
+					if (changed > 0 || removed > 0 || recovered)
+						yield* e.log({
+							event: 'connection.read',
+							attributes: {
+								model: s.model,
+								...(partition === '' ? {} : { partition }),
+								changed,
+								removed,
+								...(recovered ? { recovered } : {}),
+								ms: (yield* Clock.currentTimeMillis) - began
+							}
+						});
 					if (done.complete && done.state.health?.state !== 'attention') lastRead.set(readKey(s, inst.id, partition), {
 						instance: inst.id,
 						at: yield* Clock.currentTimeMillis
@@ -1135,6 +1164,17 @@ export function makeRead(e: SyncEngine) {
 							)
 						};
 						healths.set(`${s.name}\u0000${partition ?? ''}`, failed);
+						yield* e.log({
+							event: 'connection.read_failed',
+							severity: 'error',
+							attributes: {
+								model: s.model,
+								...(partition === undefined || partition === '' ? {} : { partition }),
+								message: failed.message ?? '',
+								failures: slots,
+								retry_at: failed.retry_at ?? null
+							}
+						});
 						// A failure before reading a partition belongs to the connection health.
 						if (partition === undefined) return;
 						const c = new Chain();
@@ -1146,7 +1186,8 @@ export function makeRead(e: SyncEngine) {
 						yield* nativeCommit(db.write, e.live.publish, c, CapturedResult)
 							.pipe(Effect.catch((written) => Effect.sync(() => failures.push(written))));
 					})
-				)
+				),
+				madeByConnection(inst, { automation: s.name, run: runId, invocation: runId })
 			);
 			yield* settle(inst, healths, observation ? { [s.name]: observation } : undefined).pipe(
 				Effect.catch((error) => Effect.sync(() => failures.push(error)))

@@ -89,6 +89,14 @@ const OWNER = "id = $1 AND lease_turn = $2 AND status = 'running'";
 const UNTURN = `DELETE FROM sys_run WHERE automation = '${TURN_RUN}' AND state = 'queued' AND input->>'conversation' = $1`;
 const JOB_RECORD = `m.conversation IS NULL AND m.state = 'job'`;
 
+/** Whose a claimed conversation is (`originOfConversation`). */
+const Claimed = Schema.Struct({
+	id: Schema.String,
+	owner: Schema.NullOr(Schema.String),
+	envoy: Schema.NullOr(Schema.String),
+	integration: Schema.NullOr(Schema.String)
+});
+
 export const makeAgentStore = (deps: StoreDeps) => {
 	const { db, publish, bindings, announce, kick, sms } = deps;
 
@@ -270,6 +278,7 @@ export const makeAgentStore = (deps: StoreDeps) => {
 		return (yield* maybeConversation(child))?.parent === parent;
 	});
 
+	/** The conversation a turn claimed, as its claim left it; null when another holds it. */
 	const claim = Effect.fn('Agents.claim')(function* (id: string, turn: string) {
 		const now = (yield* bindings).now,
 			due = leaseUntil(now, AGENT_LIMITS.leaseMs),
@@ -296,7 +305,14 @@ export const makeAgentStore = (deps: StoreDeps) => {
 			EXISTS (SELECT 1 FROM sys_conversation WHERE id = ${chain.p(id)} AND status = 'running') AS taken`
 		);
 		if (result.next_due !== null) yield* announce?.(result.next_due) ?? Effect.void;
-		return result.claimed !== 1 ? null : result.taken ? 'takeover' : 'claimed';
+		const row = result.captured.find(({ model }) => model === 'sys_conversation')?.new;
+		if (result.claimed !== 1 || row == null) return null;
+		return {
+			takeover: result.taken,
+			conversation: yield* Schema.decodeUnknownEffect(Claimed)(row).pipe(
+				Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
+			)
+		};
 	});
 
 	const active = (id: string, turn: string) =>

@@ -3,7 +3,7 @@
 A selectable value. Touch users can tap plain text to copy. Links and other controls keep their own action.
 -->
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../icon/iconify.svelte';
 	import type { Snippet } from 'svelte';
 	import { create_clipboard } from '../../behaviors/index.js';
 	import { cn, coarsePointer, noHover, ui_text } from '../utils.js';

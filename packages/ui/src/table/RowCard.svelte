@@ -5,6 +5,7 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { badges_inline } from '../primitives/badge/badge.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 
 	let {
@@ -31,6 +32,8 @@ record; it is not a `<button>`, so a row's own controls inside keep their tap.
 		/** Enter or Space on the focused card. */
 		on_open: () => void;
 	} = $props();
+	// its fields read as one line, so a tag among them is text in its colour
+	badges_inline();
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->

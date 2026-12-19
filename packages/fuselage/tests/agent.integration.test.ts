@@ -1354,12 +1354,17 @@ describe('in-app turns', () => {
 			})
 		)
 	);
-	for (const target of ['set_agent', 'set_retention'] as const)
+	for (const target of ['set_agent', 'set_retention', 'set_access'] as const)
 		it.live(`rejects stale settings approvals and requires a fresh card (${target})`, () =>
 			Effect.scoped(Effect.gen(function* () {
 				const { agent, user, authority, t, context, ai } = yield* setup([]);
 				const ann = yield* user('reviewer', { admin: true });
-				const change = target === 'set_agent' ? { system2: 'default' } : { runs_days: 120 };
+				const change =
+					target === 'set_agent'
+						? { system2: 'default' }
+						: target === 'set_retention'
+							? { runs_days: 120 }
+							: { invitation_days: 30, session_days: 14 };
 				const step = useJs('settings', { op: target, input: change });
 				ai.arm([step, say('Review again.'), step, say('Done.')]);
 				const c = yield* agent.start({ owner: ann });
@@ -1370,22 +1375,32 @@ describe('in-app turns', () => {
 				});
 				const original = yield* agentSettings(t.db);
 				yield* Effect.addFinalizer(() => saveAgentSettings(t.db, original).pipe(Effect.orDie));
-				if (target === 'set_retention') {
-					const clean = t.db.write({ text: "DELETE FROM sys_config WHERE key = 'retention'", params: [] });
+				if (target === 'set_retention' || target === 'set_access') {
+					const key = target === 'set_retention' ? 'retention' : 'access';
+					const clean = t.db.write({ text: `DELETE FROM sys_config WHERE key = '${key}'`, params: [] });
 					yield* clean;
 					yield* Effect.addFinalizer(() => clean.pipe(Effect.orDie));
 				}
 				const held = yield* card;
 				if (target === 'set_agent')
 					yield* saveAgentSettings(t.db, { ...original, monthly: 72, system2: null });
-				else yield* t.db.write({
-					text: "INSERT INTO sys_config (key, value) VALUES ('retention', $1)",
-					params: [JSON.stringify({ runs_days: 60, notifications_days: 30, hour: 3 })]
-				});
+				else if (target === 'set_retention')
+					yield* t.db.write({
+						text: "INSERT INTO sys_config (key, value) VALUES ('retention', $1)",
+						params: [JSON.stringify({ runs_days: 60, notifications_days: 30, hour: 3 })]
+					});
+				else
+					yield* t.db.write({
+						text: "INSERT INTO sys_config (key, value) VALUES ('access', $1)",
+						params: [JSON.stringify({ invitation_days: 10, session_days: 10 })]
+					});
 				const changed = t.db.value(Schema.Boolean, {
-					text: target === 'set_agent'
-						? "SELECT (value::jsonb->>'system2') IS NOT DISTINCT FROM 'default' FROM sys_config WHERE key='agent'"
-						: "SELECT value::jsonb->>'runs_days' = '120' FROM sys_config WHERE key='retention'",
+					text:
+						target === 'set_agent'
+							? "SELECT (value::jsonb->>'system2') IS NOT DISTINCT FROM 'default' FROM sys_config WHERE key='agent'"
+							: target === 'set_retention'
+								? "SELECT value::jsonb->>'runs_days' = '120' FROM sys_config WHERE key='retention'"
+								: "SELECT value::jsonb->>'invitation_days' = '30' AND value::jsonb->>'session_days' = '14' FROM sys_config WHERE key='access'",
 					params: []
 				});
 				const actor = yield* authority(ann);
@@ -4536,6 +4551,8 @@ describe('metering', () => {
 							{
 								severity: 'warn',
 								attributes: {
+									by: 'assistant',
+									person: expect.any(String),
 									category: 'chat',
 									request: expect.any(String),
 									call: 'gen-1',
@@ -4554,6 +4571,8 @@ describe('metering', () => {
 							{
 								severity: 'warn',
 								attributes: {
+									by: 'assistant',
+									person: expect.any(String),
 									category: 'chat',
 									request: expect.any(String),
 									call: null,

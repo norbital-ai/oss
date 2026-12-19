@@ -3,7 +3,7 @@
 The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mount one, in the shell.
 -->
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
 	import { dismiss, pause, resume, toasts, type ToastTone } from './toast.svelte.js';
 

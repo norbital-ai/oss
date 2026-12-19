@@ -150,7 +150,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import { ui_text } from '../primitives/utils.js';
 	import { toast } from '../toast/toast.svelte.js';
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { directions_url, MAX_ROUTE_STOPS } from './directions.js';
 	import Split from '../layout/split.svelte';
 	import type { Row, Values } from '../model/types.js';

@@ -266,6 +266,10 @@ export function create_hover_intent(options: HoverIntentOptions) {
 		leave,
 		clear,
 		open_now: openNow,
-		close_now: closeNow
+		// a click that comes before the open delay is over closes for good: nothing opens behind what it opened
+		close_now: () => {
+			clear();
+			closeNow();
+		}
 	};
 }

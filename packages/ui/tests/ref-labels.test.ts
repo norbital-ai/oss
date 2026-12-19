@@ -47,6 +47,13 @@ for (const part of ['table', 'board'] as const)
 				aggregate: () => ({ rows: [{ key: { status: 'open' }, count: 1 }], next: null })
 			});
 			const target = document.body.appendChild(document.createElement('div'));
+			// a table waits for the names: no frame of it holds an id, and no column is measured by one
+			let showedId = false;
+			const watching = new MutationObserver(() => {
+				showedId ||= target.textContent?.includes(owner) === true;
+			});
+			if (part === 'table')
+				watching.observe(target, { childList: true, characterData: true, subtree: true });
 			const toolbar = { title: false, search: false, filter: false, export: false, new: false } as const;
 			const app = mount(Harness, {
 				target,
@@ -65,10 +72,12 @@ for (const part of ['table', 'board'] as const)
 					assert.ok(target.textContent?.includes('Ada Lovelace'));
 				});
 				assert.ok(!target.textContent?.includes(owner));
+				assert.equal(showedId, false);
 				const labelReads = reads.filter((read) => read.model === 'sys_user');
 				assert.equal(labelReads.length, 1);
 				assert.deepEqual(labelReads[0]?.options.where, { id: { in: [owner] } });
 			} finally {
+				watching.disconnect();
 				await unmount(app);
 				target.remove();
 				localStorage.clear();

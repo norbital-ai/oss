@@ -6,7 +6,7 @@ when the host reads), Download, and Remove when `on_remove` is given.
 -->
 <script lang="ts">
 	import type { UiContext } from '../client/contract.js';
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { Effect, Stream } from 'effect';
 	import { FetchHttpClient, HttpClient } from 'effect/http';
 	import { observe_once } from '../effect/index.js';

@@ -945,12 +945,8 @@ export type GuestShape = {
 };
 export class Guest extends Context.Service<Guest, GuestShape>()('fuselage/Guest') {}
 
-export type EventIds = {
-	readonly invocation: string;
-	readonly run?: string | undefined;
-	readonly conversation?: string | undefined;
-	readonly turn?: string | undefined;
-};
+/** Whose lines an invocation's events are when no run, turn or connection is at work. */
+export type EventCaller = Pick<Authority, 'actor' | 'agent' | 'preview'>;
 export type InvocationEvents = {
 	readonly emit: (
 		severity: 'info' | 'warn' | 'error',
@@ -960,7 +956,7 @@ export type InvocationEvents = {
 };
 export type TelemetryShape = {
 	/** One invocation's events, each written to the host's runtime log as it happens. */
-	readonly open: (ids: EventIds) => Effect.Effect<InvocationEvents, never, Scope.Scope>;
+	readonly open: (invocation: string, caller: EventCaller) => InvocationEvents;
 };
 export class Telemetry extends Context.Service<Telemetry, TelemetryShape>()('fuselage/Telemetry') {}
 

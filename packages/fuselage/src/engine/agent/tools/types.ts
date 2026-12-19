@@ -319,7 +319,8 @@ export const ADMIN_SETTINGS = [
 	'resendInvitation',
 	'setSignup',
 	'set_agent',
-	'set_retention'
+	'set_retention',
+	'set_access'
 ] as const;
 
 /** A `settings` call: the person's own `notifications`, or one of `ADMIN_SETTINGS` with the Settings page's input. */

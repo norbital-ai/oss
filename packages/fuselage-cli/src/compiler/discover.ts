@@ -123,7 +123,7 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 		const name =
 			r.role === 'page'
 				? `${folder}/${fileName}`
-				: r.role === 'sync'
+				: r.role === 'sync' || r.role === 'integration_view'
 					? `${leaf}.${fileName}`
 					: r.role === 'model' || r.role === 'representation'
 						? leaf
@@ -161,8 +161,13 @@ export const discover = Effect.fn('fuselage.discover')(function* (
 			fail(`${f.role}-without-model`, f.path, 'no +model.ts beside it');
 		if (f.role === 'renderer' && !has('custom_field', f.name))
 			fail('custom-field-without-definition', f.path, `no +custom_field.ts beside it`);
-		if (f.role === 'integration_setup' && !has('integration_definition', f.name))
-			fail('setup-without-integration', f.path, 'no +integration.ts beside this setup component');
+		if (
+			(f.role === 'integration_setup' ||
+				f.role === 'integration_settings' ||
+				f.role === 'integration_view') &&
+			!has('integration_definition', f.name.split('.', 1)[0] ?? '')
+		)
+			fail('setup-without-integration', f.path, 'no +integration.ts beside this component');
 		if (f.role === 'session' && !has('app', f.name))
 			fail('session-without-app', f.path, 'a session sits in a folder with +app.ts');
 		if (f.role === 'page' && !has('app', f.name.slice(0, f.name.lastIndexOf('/'))))

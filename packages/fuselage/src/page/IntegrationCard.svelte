@@ -1,24 +1,22 @@
 <!--
-	@component One connection as a plugin-style card driven by the shared connection FSM:
-	icon + title + status badge (Not yet installed → Not connected → Connecting/Pairing → Connected / Disconnected / Error)
-	+ concise description + a connected account's health (a dot and one line opening its details: link, syncs, sends)
-	+ a single primary CTA whose label and action follow the current state, plus a Manage/Settings
-	action for installed records. Pairing, settings, and message history open cleanly inside a full-height tabbed Sheet
-	(or inline inside Settings detail tabs) with zero layout shift between tabs.
+	@component One connection, driven by the shared connection FSM: its icon, name and status (Not yet installed → Not
+	connected → Connecting/Pairing → Connected / Disconnected / Error), a connected account's health (a dot and one line
+	opening its details: link, syncs, sends), one action that follows its state, and its settings. Pairing and `details`
+	open in place, inside the card under its own heading: nothing else on the page is replaced. Wide, the card is one row;
+	narrow, its actions sit at its foot.
 -->
 <script lang="ts">
 	import { tourAnchor } from '../shell/tour-dom.ts';
 	import { Effect } from 'effect';
-	import { untrack, type ComponentProps, type Snippet } from 'svelte';
+	import type { ComponentProps, Snippet } from 'svelte';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { Button, confirm_action, format, Icon, Popover, Sheet, Spinner, Tabs } from '@norbital-ai/ui';
-	import { Cluster, Inline, Scroll, Stack, Surface } from '@norbital-ai/ui/layout';
+	import { Button, confirm_action, format, Icon, Popover, Spinner } from '@norbital-ai/ui';
+	import { Stack, Surface } from '@norbital-ai/ui/layout';
 	import type { Json } from '../decl/values.ts';
 	import type { InstanceState, InstanceStatus, ProviderChoice } from '@norbital-ai/host-api';
 	import IntegrationSetup from './IntegrationSetup.svelte';
 	import Setup from '../shell/integration/Setup.svelte';
-	import { importStartLabel } from '../shell/integration/import-start.ts';
 	import type { IntegrationClient } from './integrations.ts';
 	import type { SyncHealth } from '../engine/sync/health-schema.ts';
 	import type { Delivery } from '../shell/settings/data.ts';
@@ -32,15 +30,16 @@
 		type HealthLine,
 		type HealthValue
 	} from './connection-fsm.ts';
-	import { shell_zh } from '../shell/i18n.ts';
+	import { shell_zh, time_ago } from '../shell/i18n.ts';
 	import {
 		driverIcon,
 		driverLabel,
 		releaseSignIn,
 		reserveSignIn,
 		sayOf,
-		type IntegrationSetupEntry,
-		type IntegrationSetupProps
+		type ConnectionDetailsProps,
+		type IntegrationSetupProps,
+		type IntegrationUi
 	} from '../shell/integration/setup.ts';
 
 	let {
@@ -57,14 +56,13 @@
 		on_delete,
 		on_resume,
 		on_manage,
-		manage,
-		settings,
-		history,
+		on_pair,
+		details,
+		open = $bindable(false),
 		meta,
-		presentation = 'sheet',
 		t: customT,
 		locale = 'en',
-		setup,
+		ui,
 		on_state_change,
 		readonly = false,
 		delivery,
@@ -98,26 +96,22 @@
 		on_delete?: (() => Effect.Effect<void, { readonly message: string }>) | undefined;
 		/** Resumes a paused instance (`active: true`). */
 		on_resume?: (() => Effect.Effect<void, { readonly message: string }>) | undefined;
-		/** Custom Manage handler (e.g. opening Settings' multi-tab management view). */
+		/** Opens the connection's management somewhere else, in place of `details`. */
 		on_manage?: (() => void) | undefined;
-		/** Optional extra configuration UI rendered inside the Settings tab (`close` closes the card's Sheet cleanly). */
-		manage?: Snippet<[{ close: () => void }]> | undefined;
-		/** Optional full-height Settings tab body inside the Sheet. */
-		settings?:
-			| Snippet<[{ source: IntegrationSetupProps; close: () => void; uninstall?: () => void }]>
-			| undefined;
-		/** Optional full-height History tab body inside the Sheet. */
-		history?: Snippet<[{ close: () => void }]> | undefined;
+		/** Pairs somewhere else, in place of the card's own setup. */
+		on_pair?: (() => void) | undefined;
+		/** What its settings button opens, inside the card: given the live setup, and Disconnect and Uninstall where the viewer may. */
+		details?: Snippet<[ConnectionDetailsProps]> | undefined;
+		/** Whether `details` is open; bindable. */
+		open?: boolean;
 		/** Optional metadata strip rendered inside the card body (e.g. envoy audience & policies). */
 		meta?: Snippet | undefined;
-		/** Where setup and management open: `'sheet'` (default) or `'inline'`. */
-		presentation?: 'sheet' | 'inline';
 		/** Translator for the card's own strings; defaults to Fuselage's built-in strings in `locale`. */
 		t?: ((key: string) => string) | undefined;
 		/** The viewer's locale (`en` by default), read when no `t` is given. */
 		locale?: string;
-		/** The definition's own setup component and its props, shown in place of the built-in setup. */
-		setup?: IntegrationSetupEntry | undefined;
+		/** What the definition draws of its own; its pairing shows in place of the built-in one. */
+		ui?: IntegrationUi | undefined;
 		/** Called as the connection's state moves (see `IntegrationSetup`). */
 		on_state_change?: ComponentProps<typeof IntegrationSetup>['on_state_change'];
 		/** Disables mutating CTA actions for read-only viewers. */
@@ -177,20 +171,7 @@
 		{ group: 'sync', title: 'Sync' },
 		{ group: 'sends', title: 'Sends in the last day' }
 	];
-	const relative = $derived(new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }));
-	/** How long ago `at` was, in the largest whole unit. */
-	const ago = (at: string): string => {
-		const seconds = Math.round((Date.parse(at) - Date.now()) / 1000);
-		const units: readonly [Intl.RelativeTimeFormatUnit, number][] = [
-			['day', 86_400],
-			['hour', 3_600],
-			['minute', 60]
-		];
-		const unit = units.find(([, size]) => Math.abs(seconds) >= size);
-		return unit === undefined
-			? relative.format(0, 'second')
-			: relative.format(Math.round(seconds / unit[1]), unit[0]);
-	};
+	const ago = (at: string): string => time_ago(at, locale);
 	const lineOf = (line: HealthLine): string => {
 		switch (line.kind) {
 			case 'sync_failing':
@@ -233,43 +214,25 @@
 	const setupClient = $derived(id === null ? null : client(id));
 	const storedStatus = $derived(decodeStoredStatus(instance?.status));
 
-	type SheetTab = 'connection' | 'settings' | 'history';
-	type PanelState =
-		| null
-		| {
-				readonly kind: 'pair' | 'manage';
-				readonly tab: SheetTab;
-				readonly footer: Snippet | null;
-		  };
 	type OperationState =
 		| { readonly _tag: 'idle' }
 		| { readonly _tag: 'busy' }
 		| { readonly _tag: 'failed'; readonly message: string };
 
-	let panel = $state<PanelState>(null);
+	/** Its setup, while it pairs; `details` is the other thing the card may hold open, and the two never show at once. */
+	let pairing = $state(false);
 	let op = $state<OperationState>({ _tag: 'idle' });
 	let transition = $state<'none' | 'paired_now' | 'disconnected_locally'>('none');
 
 	const busy = $derived(op._tag === 'busy');
 	const error = $derived(op._tag === 'failed' ? op.message : null);
-	const sheetTab = $derived<SheetTab>(panel?.tab ?? 'connection');
-	const setupFooter = $derived<Snippet | null>(panel?.footer ?? null);
-	const setSetupFooter = (snippet: Snippet | null): void => {
-		untrack(() => {
-			if (panel !== null && panel.footer !== snippet) panel = { ...panel, footer: snippet };
-		});
-	};
-
-	const hasSettingsTab = $derived(settings !== undefined || manage !== undefined);
-	const hasHistoryTab = $derived(history !== undefined);
-	const hasSheetTabs = $derived(hasSettingsTab || hasHistoryTab);
 
 	watch(
 		() => id,
 		() => {
 			if (op._tag === 'failed') op = { _tag: 'idle' };
 			transition = 'none';
-			if (id === null) panel = null;
+			if (id === null) pairing = open = false;
 		}
 	);
 
@@ -281,7 +244,7 @@
 		if (state === 'connected') {
 			if (previous !== undefined && previous !== 'connected' && previous !== 'reconnecting') {
 				transition = 'paired_now';
-				if (panel?.kind === 'pair') panel = null;
+				pairing = false;
 			} else if (transition === 'disconnected_locally') {
 				transition = 'none';
 			}
@@ -326,7 +289,7 @@
 							if (createdId !== null) {
 								made = createdId;
 								transition = 'none';
-								panel = { kind: 'pair', tab: 'connection', footer: panel?.footer ?? null };
+								pair();
 							}
 						})
 					)
@@ -343,7 +306,7 @@
 		if (target === null || busy || readonly) return;
 		op = { _tag: 'idle' };
 		transition = 'none';
-		panel = { kind: 'pair', tab: 'connection', footer: panel?.footer ?? null };
+		pair();
 		const offered = effectiveProviders.filter((p) => p.available !== false);
 		const sole = effectiveProviders.length === 1 ? offered[0] : undefined;
 		if (sole !== undefined && sole.setup.kind === 'oauth') {
@@ -384,7 +347,7 @@
 										? client(target).unpair().pipe(Effect.asVoid)
 										: source.unpair();
 									transition = connected ? 'disconnected_locally' : 'none';
-									panel = null;
+									pairing = open = false;
 								})
 							)
 						: Effect.void
@@ -397,9 +360,9 @@
 		if (busy || on_delete === undefined || readonly) return;
 		fork(
 			confirm_action({
-				title: t('Uninstall {name}?').replace('{name}', displayName),
+				title: t('Delete {name}?').replace('{name}', displayName),
 				body: t('Its credentials, sync progress, conversations and messages are deleted with it.'),
-				confirm_label: t('Uninstall'),
+				confirm_label: t('Delete'),
 				cancel_label: t('Cancel'),
 				destructive: true
 			}).pipe(
@@ -410,7 +373,7 @@
 									Effect.tap(() =>
 										Effect.sync(() => {
 											made = null;
-											panel = null;
+											pairing = open = false;
 											transition = 'none';
 										})
 									)
@@ -427,24 +390,23 @@
 		fork(settle(on_resume()));
 	}
 
-	function openManage(): void {
+	/** Opens the setup, here or where `on_pair` takes it. */
+	function pair(): void {
+		if (on_pair !== undefined) {
+			on_pair();
+			return;
+		}
+		open = false;
+		pairing = true;
+	}
+
+	function toggleDetails(): void {
 		if (on_manage !== undefined) {
 			on_manage();
 			return;
 		}
-		if (panel?.kind === 'manage') {
-			panel = null;
-		} else {
-			panel = {
-				kind: 'manage',
-				tab: hasSettingsTab ? 'settings' : 'connection',
-				footer: panel?.footer ?? null
-			};
-		}
-	}
-
-	function closePanel(): void {
-		panel = null;
+		pairing = false;
+		open = !open;
 	}
 
 	function runAction(
@@ -463,7 +425,7 @@
 				startConnect(effectiveProviders, source);
 				break;
 			case 'continue':
-				panel = { kind: 'pair', tab: 'connection', footer: panel?.footer ?? null };
+				pair();
 				break;
 			case 'cancel':
 				unpairConnection(false, displayName, source);
@@ -475,7 +437,7 @@
 				resumeConnection();
 				break;
 			case 'manage':
-				openManage();
+				toggleDetails();
 				break;
 		}
 	}
@@ -539,12 +501,11 @@
 					busy: working,
 					error: error ?? source?.error ?? null,
 					available,
-					setupOpen: panel !== null,
+					setupOpen: pairing,
 					canResume: on_resume !== undefined,
 					readonly
 				}
 	)}
-	{@const activeProvider = picked ?? offered[0]}
 	{@const health =
 		snapshot.phase === 'connected' && id !== null
 			? connectionHealth({
@@ -555,129 +516,122 @@
 				})
 			: null}
 
+	{@const canUninstall = on_delete !== undefined && !readonly}
+	{@const held = id !== null && source !== null}
+	<!-- Disconnect ends what works: with `details` it waits at their foot, not beside the settings button -->
+	{@const acts =
+		(!readonly || snapshot.cta.action === 'manage' || snapshot.cta.action === 'continue') &&
+		!(snapshot.cta.action === 'disconnect' && details !== undefined)}
 	<Surface
 		as="section"
 		tone="card"
-		padding="md"
+		padding="none"
 		radius="overlay"
-		class="flex min-w-0 flex-col justify-between gap-4 transition-colors hover:border-border-control"
+		class="@container min-w-0"
 		data-connector={driver}
 		data-connector-phase={snapshot.phase}
 	>
-		<Stack gap="sm" class="min-w-0">
-			<div class="flex items-start justify-between gap-3">
-				<div class="flex min-w-0 items-center gap-3">
-					<span class="grid size-9 shrink-0 place-items-center rounded-control border border-border bg-background">
-						<Icon name={displayIcon} class="size-5" />
-					</span>
-					<div class="min-w-0">
+		<div class="flex min-w-0 flex-col gap-4 p-4 @2xl:flex-row @2xl:items-center">
+			<div class="flex min-w-0 flex-1 items-start gap-3">
+				<span class="grid size-9 shrink-0 place-items-center rounded-control border border-border bg-background">
+					<Icon name={displayIcon} class="size-5" />
+				</span>
+				<Stack gap="xs" class="min-w-0 flex-1">
+					<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
 						<p
 							{@attach tourAnchor(
-								providers_ready && (available || instance !== null) && !readonly
-									? tourId
-									: undefined
+								providers_ready && (available || instance !== null) && !readonly ? tourId : undefined
 							)}
-							class="truncate text-sm font-medium text-foreground"
+							class="min-w-0 truncate text-sm font-medium text-foreground"
 						>
 							{displayName}
 						</p>
-						{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
-							<p class="truncate text-meta" data-connection-success={transition === 'paired_now' ? '' : undefined}>
-								{snapshot.account}
-							</p>
-						{:else if !available}
-							<p class="truncate text-meta">{t('Not available on this host')}</p>
-						{/if}
+						{@render statusBadge(snapshot.label, snapshot.tone, snapshot.phase)}
 					</div>
-				</div>
-				{@render statusBadge(snapshot.label, snapshot.tone, snapshot.phase)}
+					{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
+						<p class="truncate text-meta" data-connection-success={transition === 'paired_now' ? '' : undefined}>
+							{snapshot.account}
+						</p>
+					{:else if !available}
+						<p class="truncate text-meta">{t('Not available on this host')}</p>
+					{:else if displayDescription !== ''}
+						<p class="line-clamp-2 text-meta">{displayDescription}</p>
+					{/if}
+
+					{#if health !== null}
+						{@const line = lineOf(health.line)}
+						<Popover.Root
+							on_open_change={(opened) => {
+								if (opened) readSync();
+							}}
+						>
+							<Popover.Trigger
+								class="inline-flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm text-xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+								aria-label={t('Health details')}
+								title={line}
+								data-connection-health={health.tone}
+							>
+								<span class="size-1.5 shrink-0 rounded-full {DOT_CLASS[health.tone]}" aria-hidden="true"></span>
+								<span class="truncate">{line}</span>
+							</Popover.Trigger>
+							<Popover.Content align="start" class="w-72 max-w-[calc(100vw-2rem)] p-3" data-connection-health-details>
+								<Stack gap="md">
+									{#each HEALTH_GROUPS as { group, title } (group)}
+										{@const facts = health.facts.filter((fact) => fact.group === group)}
+										{#if facts.length > 0}
+											<Stack gap="xs">
+												<h4 class="text-overline">{t(title)}</h4>
+												<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+													{#each facts as fact (fact.label)}
+														<dt class="text-muted-foreground">{t(fact.label)}</dt>
+														<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">
+															{valueOf(fact.value)}
+														</dd>
+													{/each}
+												</dl>
+											</Stack>
+										{/if}
+									{/each}
+									{#if syncRead._tag === 'loading'}
+										<p role="status" aria-busy="true" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+											<Spinner class="size-3.5" />{t('Loading…')}
+										</p>
+									{:else if syncRead._tag === 'failed'}
+										<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{t(syncRead.message)}</p>
+									{/if}
+								</Stack>
+							</Popover.Content>
+						</Popover.Root>
+					{/if}
+
+					{#if meta !== undefined}
+						{@render meta()}
+					{/if}
+
+					{#if snapshot.phase === 'error' && snapshot.detail !== null && !pairing}
+						<p role="alert" class="line-clamp-2 text-xs text-destructive" data-connector-error>
+							{t(snapshot.detail)}
+						</p>
+					{/if}
+				</Stack>
 			</div>
 
-			{#if displayDescription !== ''}
-				<p class="line-clamp-2 text-meta">{displayDescription}</p>
-			{/if}
-
-			{#if health !== null}
-				{@const line = lineOf(health.line)}
-				<Popover.Root
-					on_open_change={(open) => {
-						if (open) readSync();
-					}}
-				>
-					<Popover.Trigger
-						class="inline-flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm text-xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-						aria-label={t('Health details')}
-						title={line}
-						data-connection-health={health.tone}
-					>
-						<span class="size-1.5 shrink-0 rounded-full {DOT_CLASS[health.tone]}" aria-hidden="true"></span>
-						<span class="truncate">{line}</span>
-					</Popover.Trigger>
-					<Popover.Content align="start" class="w-72 max-w-[calc(100vw-2rem)] p-3" data-connection-health-details>
-						<Stack gap="md">
-							{#each HEALTH_GROUPS as { group, title } (group)}
-								{@const facts = health.facts.filter((fact) => fact.group === group)}
-								{#if facts.length > 0}
-									<Stack gap="xs">
-										<h4 class="text-overline">{t(title)}</h4>
-										<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-											{#each facts as fact (fact.label)}
-												<dt class="text-muted-foreground">{t(fact.label)}</dt>
-												<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">
-													{valueOf(fact.value)}
-												</dd>
-											{/each}
-										</dl>
-									</Stack>
-								{/if}
-							{/each}
-							{#if syncRead._tag === 'loading'}
-								<p role="status" aria-busy="true" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-									<Spinner class="size-3.5" />{t('Loading…')}
-								</p>
-							{:else if syncRead._tag === 'failed'}
-								<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{t(syncRead.message)}</p>
-							{/if}
-						</Stack>
-					</Popover.Content>
-				</Popover.Root>
-			{/if}
-
-			{#if meta !== undefined}
-				{@render meta()}
-			{/if}
-
-			{#if snapshot.phase === 'error' && snapshot.detail !== null && panel === null}
-				<p role="alert" class="line-clamp-2 text-xs text-destructive" data-connector-error>
-					{t(snapshot.detail)}
-				</p>
-			{/if}
-
-			{#if snapshot.phase === 'connected' && status !== null && activeProvider?.import_start !== undefined}
-				<p class="text-meta wrap-anywhere" data-import-start-active>
-					{t('Import start')}: {importStartLabel(status.import_start, t, locale)}
-				</p>
-			{/if}
-		</Stack>
-
-		<div class="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
-			<div class="flex min-w-0 items-center gap-1">
-				{#if id !== null && (on_manage !== undefined || hasSheetTabs || (presentation === 'inline' && on_delete !== undefined && !readonly))}
+			<div class="flex shrink-0 items-center justify-end gap-2 @max-2xl:border-t @max-2xl:border-border/60 @max-2xl:pt-3">
+				{#if id !== null && (on_manage !== undefined || details !== undefined)}
 					<Button
 						variant="ghost"
 						size="icon"
-						hint={t('Manage')}
-						aria-label={t('Manage')}
-						aria-expanded={panel?.kind === 'manage'}
+						hint={t('Settings')}
+						aria-label={t('Settings')}
+						aria-expanded={on_manage === undefined ? open : undefined}
+						class={open ? 'bg-surface-active' : undefined}
 						data-manage
-						onclick={openManage}
+						onclick={toggleDetails}
 					>
 						<Icon name="lucide:settings-2" class="size-4" />
 					</Button>
 				{/if}
-			</div>
-			<div class="flex shrink-0 items-center gap-2">
-				{#if !readonly || snapshot.cta.action === 'manage' || snapshot.cta.action === 'continue'}
+				{#if acts}
 					<Button
 						variant={snapshot.cta.variant}
 						disabled={snapshot.cta.disabled || (snapshot.cta.action === 'install' && create === undefined)}
@@ -693,191 +647,22 @@
 			</div>
 		</div>
 
-		{#if presentation === 'inline' && panel !== null && source !== null}
-			<div class="border-t border-border pt-4" data-connector-panel={panel.kind}>
-				<Stack gap="md">
-					<Setup {...source} {setup} error={error ?? source.error} controls={false} />
-					{#if manage !== undefined}
-						<div class="border-t border-border pt-4">
-							{@render manage({ close: closePanel })}
-						</div>
-					{/if}
-					{#if on_delete !== undefined && !readonly}
-						<div class="flex justify-end border-t border-border pt-3">
-							<Button
-								variant="ghost"
-								class="text-destructive"
-								disabled={working}
-								data-uninstall
-								onclick={() => uninstallConnection(displayName)}
-							>
-								{t('Uninstall')}
-							</Button>
-						</div>
-					{/if}
-				</Stack>
+		{#if held && pairing}
+			<div class="border-t border-border p-4" data-connector-panel="pair">
+				<Setup {...source} {ui} error={error ?? source.error} controls={false} />
+			</div>
+		{:else if held && open && details !== undefined}
+			<div class="border-t border-border px-4 pb-4" data-connector-panel="details">
+				{@render details({
+					source,
+					...(snapshot.phase === 'connected' && !readonly
+						? { disconnect: () => unpairConnection(true, displayName, source) }
+						: {}),
+					...(canUninstall ? { uninstall: () => uninstallConnection(displayName) } : {})
+				})}
 			</div>
 		{/if}
 	</Surface>
-
-	{#if presentation === 'sheet' && source !== null}
-		{@const onConnectionTab = !hasSheetTabs || sheetTab === 'connection'}
-		{@const hasCardActions =
-			!readonly &&
-			(snapshot.phase === 'connecting' ||
-				snapshot.phase === 'connected' ||
-				on_delete !== undefined)}
-		{@const hasFooter = panel !== null && onConnectionTab && (hasCardActions || setupFooter !== null)}
-		{@const canUninstall = on_delete !== undefined && !readonly}
-		{#snippet sheetFooter()}
-			<Cluster gap="sm" align="center">
-				{#if !readonly}
-					{#if snapshot.phase === 'connecting'}
-						<Button
-							variant="outline"
-							disabled={working}
-							data-cancel-setup
-							onclick={() => unpairConnection(false, displayName, source)}
-						>
-							{t('Cancel pairing')}
-						</Button>
-					{:else if snapshot.phase === 'connected'}
-						<Button
-							variant="ghost"
-							class="text-destructive"
-							disabled={working}
-							data-disconnect
-							onclick={() => unpairConnection(true, displayName, source)}
-						>
-							{t('Disconnect')}
-						</Button>
-					{/if}
-					{#if on_delete !== undefined}
-						<Button
-							variant="ghost"
-							class="text-destructive"
-							disabled={working}
-							data-uninstall
-							onclick={() => uninstallConnection(displayName)}
-						>
-							{t('Uninstall')}
-						</Button>
-					{/if}
-				{/if}
-			</Cluster>
-			{#if setupFooter !== null}
-				{@render setupFooter()}
-			{/if}
-		{/snippet}
-		{#snippet connectionTabBody()}
-			<Scroll name={`connection-setup-${driver}`} size="fill" layout="stack" gap="md">
-				<div class="flex min-h-full min-w-0 flex-1 flex-col gap-4">
-					{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
-						<p class="text-sm text-muted-foreground">
-							{t('Connected as {as}').replace('{as}', snapshot.account)}
-						</p>
-					{/if}
-					<Setup
-						{...source}
-						{setup}
-						error={error ?? source.error}
-						controls={false}
-						on_footer={setSetupFooter}
-					/>
-				</div>
-			</Scroll>
-		{/snippet}
-		{#snippet settingsTabBody()}
-			{#if settings !== undefined}
-				<div class="flex h-full min-h-0 min-w-0 flex-col">
-					{@render settings({
-						source,
-						close: closePanel,
-						...(canUninstall ? { uninstall: () => uninstallConnection(displayName) } : {})
-					})}
-				</div>
-			{:else if manage !== undefined}
-				<Scroll name={`connection-manage-${driver}`} size="fill" layout="stack" gap="md">
-					{@render manage({ close: closePanel })}
-				</Scroll>
-			{/if}
-		{/snippet}
-		{#snippet historyTabBody()}
-			{#if history !== undefined}
-				<div class="flex h-full min-h-0 min-w-0 flex-col">
-					{@render history({ close: closePanel })}
-				</div>
-			{/if}
-		{/snippet}
-		<Sheet
-			open={panel !== null}
-			on_open_change={(open) => {
-				if (!open) panel = null;
-			}}
-			title={displayName}
-			memory={`integration-${driver}`}
-			footer={hasFooter ? sheetFooter : undefined}
-		>
-			{#snippet header()}
-				<Inline gap="sm" align="center" class="min-w-0">
-					<span class="grid size-7 shrink-0 place-items-center rounded-control border border-border bg-background">
-						<Icon name={displayIcon} class="size-4" />
-					</span>
-					<h2 class="truncate text-heading">{displayName}</h2>
-					{@render statusBadge(snapshot.label, snapshot.tone, snapshot.phase)}
-				</Inline>
-			{/snippet}
-
-			{#if panel !== null}
-				<div class="flex min-h-0 min-w-0 flex-1 flex-col" data-connector-panel={panel.kind}>
-					{#if hasSheetTabs}
-						<Tabs
-							orientation="horizontal"
-							value={sheetTab}
-							on_value_change={(next) => {
-								if (next === 'connection' || next === 'settings' || next === 'history') {
-									if (panel !== null && panel.tab !== next) panel = { ...panel, tab: next };
-								}
-							}}
-							tabs={[
-								{
-									name: 'connection',
-									title: t('Connection'),
-									icon: 'concept:integrations',
-									body: connectionTabBody,
-									keep_alive: true
-								},
-								...(hasSettingsTab
-									? [
-											{
-												name: 'settings',
-												title: t('Settings'),
-												icon: 'lucide:settings-2',
-												body: settingsTabBody,
-												keep_alive: true as const
-											}
-										]
-									: []),
-								...(hasHistoryTab
-									? [
-											{
-												name: 'history',
-												title: t('History'),
-												icon: 'lucide:messages-square',
-												body: historyTabBody,
-												keep_alive: true as const
-											}
-										]
-									: [])
-							]}
-						/>
-					{:else}
-						{@render connectionTabBody()}
-					{/if}
-				</div>
-			{/if}
-		</Sheet>
-	{/if}
 {/snippet}
 
 {#if setupClient === null}

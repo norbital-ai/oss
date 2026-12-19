@@ -17,6 +17,7 @@ import {
 	Layer,
 	type Path,
 	Option,
+	Predicate,
 	Redacted,
 	Result,
 	Schema,
@@ -49,6 +50,7 @@ import {
 	type GuestProgram,
 	logged_phone,
 	data_type,
+	LOG_INDEX,
 	type LogQuery,
 	type LogRow,
 	media_type,
@@ -324,8 +326,10 @@ const read_log_rows = (rows: readonly LogRow[], x: LogQuery): readonly LogRow[] 
 				`${r.event} ${JSON.stringify(r.attributes)}`.toLowerCase().includes(text)) &&
 			(x.conversation === undefined || r.conversation === x.conversation) &&
 			(x.run === undefined || r.run === x.run) &&
-			(x.automation === undefined ||
-				JSON.stringify(r.attributes).includes(`"automation":${JSON.stringify(x.automation)}`)) &&
+			LOG_INDEX.every(
+				(name) =>
+					x[name] === undefined || (Predicate.isObject(r.attributes) && r.attributes[name] === x[name])
+			) &&
 			(x.since === undefined || Date.parse(r.at) >= Date.parse(x.since)) &&
 			(x.until === undefined || Date.parse(r.at) < Date.parse(x.until))
 	);

@@ -89,6 +89,8 @@ day) to move the end across days.
 		precision?: Precision;
 		/** A range summary trigger; use input for directly editable date/time segments. */
 		variant?: 'picker' | 'input';
+		/** What the trigger says while no period is picked. */
+		placeholder?: string | undefined;
 		/** The id on the trigger, for `<label for>`. */
 		id?: string;
 		/** Shows the value as copyable text; an enclosing readonly form sets it. */
@@ -102,7 +104,7 @@ day) to move the end across days.
 
 <script lang="ts">
 	import { Result } from 'effect';
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import {
 		now,
 		parseAbsolute,
@@ -132,6 +134,7 @@ day) to move the end across days.
 		of,
 		precision,
 		variant,
+		placeholder: unpicked,
 		id,
 		readonly,
 		disabled: ownDisabled,
@@ -208,7 +211,7 @@ day) to move the end across days.
 	);
 	const picker = $derived(variant === 'picker' || (variant === undefined && days !== null));
 	const summary = $derived(
-		str(v[a]) === null && str(v[b]) === null ? t('select') : format(displayKind, value, { locale, zone })
+		str(v[a]) === null && str(v[b]) === null ? (unpicked ?? t('select')) : format(displayKind, value, { locale, zone })
 	);
 	type UnitRangePick =
 		| { readonly _tag: 'start'; readonly from: string | null }
@@ -323,7 +326,7 @@ day) to move the end across days.
 			{id}
 			{disabled}
 			aria-invalid={invalid ? 'true' : undefined}
-			class={cn(CONTROL, 'flex w-full min-w-0 items-center gap-2 text-left text-sm font-normal')}
+			class={cn(CONTROL, 'flex w-full min-w-0 items-center gap-2 text-left font-normal')}
 			data-period-input={of}
 			data-precision={unit}
 			><Icon icon="lucide:calendar-range" class="size-4 shrink-0" /><span class="truncate"
@@ -404,7 +407,7 @@ day) to move the end across days.
 				bind:ref={fieldAnchor}
 				{id}
 				{disabled}
-				class={cn(CONTROL, 'flex w-full min-w-0 items-center gap-2 text-left text-sm font-normal')}
+				class={cn(CONTROL, 'flex w-full min-w-0 items-center gap-2 text-left font-normal')}
 				aria-invalid={invalid ? 'true' : undefined}
 				data-period-input={of}
 				data-precision={precision}

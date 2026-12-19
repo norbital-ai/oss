@@ -112,7 +112,7 @@ const LEDGERS: readonly {
 }[] = [
 	{ name: '$runs', description: '{ id?, automation?, status?, cause?, since?, until?, limit?, after? }' },
 	{ name: '$approvals', description: '{ model, ids, all } (no limit or after)' },
-	{ name: '$logs', description: '{ level?, text?, run?, automation?, conversation?, since?, until?, limit?, after? }' },
+	{ name: '$logs', description: '{ level?, text?, by?, person?, automation?, envoy?, connection?, run?, conversation?, since?, until?, limit?, after? } (person, envoy and connection by row id; `level` and worse)' },
 	{ name: '$audit', description: '{ id?, text?, actor_id?, category?, action?, status?, model?, record?, run?, since?, until?, limit?, after? }' }
 ];
 

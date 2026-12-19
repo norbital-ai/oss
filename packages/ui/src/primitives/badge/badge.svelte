@@ -1,8 +1,9 @@
 <!--
 @component
-A small label tag in a colour variant.
+A small label tag in a colour variant; `inline`, underlined text in that colour, for an answer that reads as part of a line.
 -->
 <script lang="ts" module>
+	import { hasContext, setContext } from 'svelte';
 	import { type VariantProps, tv } from 'tailwind-variants';
 
 	// Extended badge variants with additional options.
@@ -25,6 +26,29 @@ A small label tag in a colour variant.
 		}
 	});
 
+	const badge_text = tv({
+		base: 'font-medium whitespace-nowrap underline decoration-1 underline-offset-2',
+		variants: {
+			variant: {
+				default: 'text-brand-text',
+				brand: 'text-brand-text',
+				outline: 'text-muted-foreground',
+				destructive: 'text-(--tone-destructive-text)',
+				info: 'text-(--tone-info-text)',
+				success: 'text-(--tone-success-text)',
+				warning: 'text-(--tone-warning-text)'
+			}
+		},
+		defaultVariants: {
+			variant: 'default'
+		}
+	});
+	const LINE = Symbol('a line of text');
+	/** Every badge inside the calling component stands in a line of text, so each is `inline`. */
+	export const badges_inline = () => {
+		setContext(LINE, true);
+	};
+
 	/** The colour variants of `Badge`. */
 	export type BadgeVariant = VariantProps<typeof badge_variants>['variant'];
 </script>
@@ -38,11 +62,14 @@ A small label tag in a colour variant.
 		href,
 		class: className,
 		variant = 'default',
+		inline = hasContext(LINE),
 		children,
 		...restProps
 	}: WithElementRef<HTMLAnchorAttributes> & {
 		/** The colour: `default`/`brand`, `outline`, `destructive`, `info`, `success` or `warning`. */
 		variant?: BadgeVariant;
+		/** Underlined text in its colour in place of a filled tag. Default: only in a line of text, such as a phone card's. */
+		inline?: boolean;
 	} = $props();
 </script>
 
@@ -51,7 +78,7 @@ A small label tag in a colour variant.
 	bind:this={ref}
 	{href}
 	class={/* repository-health:allow UI25 -- the badge recipe is a tailwind-variants `tv()` whose literal classes live in the module script */ cn(
-		badge_variants({ variant }),
+		inline ? badge_text({ variant }) : badge_variants({ variant }),
 		className
 	)}
 	{...restProps}

@@ -9,8 +9,7 @@ import {
 	Activation,
 	Manifest,
 	Telemetry,
-	type EventIds,
-	type InvocationEvents
+	type TelemetryShape
 } from '../../src/engine/services.ts';
 
 export const fixture_manifest = Result.getOrThrow(
@@ -44,7 +43,7 @@ export const fixture_manifest = Result.getOrThrow(
 export const guest_layer = (
 	guest: GuestProgram,
 	options: GuestOptions = {},
-	events?: (ids: EventIds) => Effect.Effect<InvocationEvents>,
+	events?: TelemetryShape['open'],
 	isolates: Layer.Layer<GuestIsolates> = GuestIsolates.fromAbi(guests)
 ) =>
 	GuestLive.pipe(
@@ -61,7 +60,7 @@ export const guest_layer = (
 					guest: Option.some(guest)
 				}),
 				Layer.succeed(Telemetry, {
-					open: events ?? (() => Effect.succeed({ emit: () => Effect.void }))
+					open: events ?? (() => ({ emit: () => Effect.void }))
 				})
 			)
 		)

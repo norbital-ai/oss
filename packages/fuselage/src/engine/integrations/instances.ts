@@ -10,13 +10,14 @@ import { Clock, DateTime, Effect, Option, Predicate, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import { type Captured, CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
-import { Drivers } from '../ports.ts';
+import { Drivers, Logs } from '../ports.ts';
 import { Manifest, Reads, Live, Wake, type Bridge } from '../services.ts';
 import type { GuestShape } from '../services.ts';
 import { prepareSend, sendPiece } from '../conversations/outbound.ts';
 import { stableId } from '../conversations/store.ts';
 import { parse_rate } from '../access/rate.ts';
 import { type DatabaseRequest, ImportStart, InstanceState, Port } from '@norbital-ai/host-api';
+import { canonical } from '@norbital-ai/store';
 import { KindSchema } from '@norbital-ai/store/kind';
 import type { EngineManifest } from '../manifest.ts';
 import type { Json } from '../../decl/values.ts';
@@ -51,6 +52,7 @@ import { Chain } from '../write/sql.ts';
 import { validate_database_request, validate_database_result } from './database.ts';
 import type { Credentials } from './credentials.ts';
 import { decodeClassifierConfigStrict, decodeListeningScopeStrict } from './scope.ts';
+import { madeByConnection } from '../log.ts';
 
 /** A definition by name: the workspace's, else one of fuselage's conversation definitions. */
 export const definitionOf = (m: EngineManifest, name: string): IntegrationSpec | undefined =>
@@ -271,6 +273,7 @@ export function envoyChannelTransform(
 
 export type Instance = {
 	id: string;
+	name: string;
 	integration: string;
 	definition: IntegrationSpec;
 	owner: string | null;
@@ -280,6 +283,7 @@ export type Instance = {
 };
 const InstanceSchema = Schema.Struct({
 	id: Schema.String,
+	name: Schema.String,
 	integration: Schema.String,
 	owner: Schema.NullOr(Schema.String),
 	active: Schema.Boolean,
@@ -293,7 +297,7 @@ export const instancesOf = (
 ) =>
 	db
 		.rows(InstanceSchema, {
-			text: `SELECT id, integration, owner, active, configuration, status FROM sys_integration WHERE ${'ids' in where ? 'id IN (SELECT jsonb_array_elements_text($1::jsonb))' : 'integration = $1'} ORDER BY id`,
+			text: `SELECT id, name, integration, owner, active, configuration, status FROM sys_integration WHERE ${'ids' in where ? 'id IN (SELECT jsonb_array_elements_text($1::jsonb))' : 'integration = $1'} ORDER BY id`,
 			params: ['ids' in where ? JSON.stringify(where.ids) : where.integration]
 		})
 		.pipe(
@@ -428,12 +432,14 @@ export const restore_instance = Effect.fn('Integrations.restore_instance')(
 	)
 );
 
+/** Every change of a connection's state passes here, so here it is logged. */
 export const writeStatus = (instance: string, patch: { readonly [key: string]: Json }) =>
 	Effect.gen(function* () {
 		const manifest = yield* Manifest,
 			db = yield* TenantDb,
 			live = yield* Live,
-			wake = yield* Wake;
+			wake = yield* Wake,
+			logs = yield* Logs;
 		const c = new Chain(),
 			at = new Date(yield* Clock.currentTimeMillis).toISOString(),
 			p = c.p(patch),
@@ -472,7 +478,66 @@ export const writeStatus = (instance: string, patch: { readonly [key: string]: J
 			`(${next_due(c)})::text AS next_due`
 		);
 		if (answer.next_due !== null) yield* wake.at(answer.next_due);
+		for (const { id, old, new: now } of answer.captured) {
+			const from = stateOf(old),
+				to = stateOf(now);
+			if (now === null || to === undefined || (from?.state === to.state && from.error === to.error)) continue;
+			yield* logs
+				.write({
+					event: 'connection.state',
+					severity: to.state === 'error' ? 'error' : to.state === 'connected' ? 'info' : 'warn',
+					attributes: {
+						from: from?.state ?? null,
+						to: to.state,
+						...(to.error === null ? {} : { message: to.error })
+					}
+				})
+				.pipe(
+					madeByConnection({
+						id,
+						name: String(now['name']),
+						integration: String(now['integration']),
+						owner: Predicate.isString(now['owner']) ? now['owner'] : null
+					})
+				);
+		}
 	});
+const CHANGES = { create: 'created', update: 'changed', delete: 'removed' } as const;
+/** What an act did to connections, a line each: which of its settings moved, by name; a value never enters the log. */
+export const connectionChanges = (captured: readonly Captured[]) =>
+	captured.flatMap(({ model, id, op, old, new: now }) => {
+		const row = now ?? old;
+		if (model !== 'sys_integration' || row === null) return [];
+		const moved = (before: Json | undefined, after: Json | undefined) =>
+			Predicate.isObject(after)
+				? Object.keys(after).filter(
+						(key) => canonical(Predicate.isObject(before) ? (before[key] ?? null) : null) !== canonical(after[key] ?? null)
+					)
+				: [];
+		const fields = op === 'update'
+			? [
+					...moved(old ?? undefined, now ?? undefined).filter((key) =>
+						['name', 'active', 'listen', 'classifier', 'import_start'].includes(key)
+					),
+					...moved(old?.['configuration'], now?.['configuration'])
+				]
+			: [];
+		if (op === 'update' && fields.length === 0) return [];
+		return [{
+			change: CHANGES[op],
+			fields,
+			connection: id,
+			connection_name: row['name'] ?? null,
+			integration: row['integration'] ?? null
+		}];
+	});
+/** The link state a captured instance row holds, with the words of an error. */
+const stateOf = (row: Captured['new']) => {
+	const status = row?.['status'];
+	return Predicate.isObject(status) && Predicate.isString(status['state'])
+		? { state: status['state'], error: Predicate.isString(status['error']) ? status['error'] : null }
+		: undefined;
+};
 const HttpOp = Schema.Struct({
 	method: Schema.Literals(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
 	path: Schema.String,

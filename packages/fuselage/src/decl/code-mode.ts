@@ -1,7 +1,7 @@
 // Code Mode SDK types: derived directly from `@norbital-ai/fuselage`'s real workspace types (`Row`, `QueryWhere`,
 // `OrderBy`, `ReadRequest`, `ReadAnswer`, `CreateInput`, `UpdateInput`, `ImportInput`, `ActInput`, `WireStartInput`,
 // `StartOutput`) and narrowed to an actor's `CodeModeScope`. Zero `any`, zero `unknown`.
-import type { AuditEvent, AuditQuery, ConvertTarget, GeoHit, PaperSize } from '@norbital-ai/host-api';
+import type { AuditEvent, AuditQuery, ConvertTarget, GeoHit, LogMaker, PaperSize } from '@norbital-ai/host-api';
 import type { ApprovalDecided, ApprovalView } from '../protocol/approval-view.ts';
 import type {
 	AggRow,
@@ -151,10 +151,19 @@ export type ApprovalsLedgerRequest = {
 
 /** Request filters for the `$logs` ledger in `tools.read`. */
 export type LogsLedgerRequest = {
+	/** This severity or worse. */
 	readonly level?: 'info' | 'warn' | 'error';
 	readonly text?: string;
-	readonly run?: string;
+	/** Who or what made the line. */
+	readonly by?: LogMaker;
+	/** The person behind it: who acted, whom the assistant served, who started the run, whose own account it is (a `sys_user` id). */
+	readonly person?: string;
 	readonly automation?: string;
+	/** A `sys_envoy` id. */
+	readonly envoy?: string;
+	/** One connection's lines, a `sys_integration` id: what it read, sent and failed at, and who changed it. */
+	readonly connection?: string;
+	readonly run?: string;
 	readonly conversation?: string;
 	readonly since?: string;
 	readonly until?: string;
@@ -743,6 +752,13 @@ export type CodeModeAdminSettingsOp =
 				readonly hour?: number;
 				readonly notifications_days?: number;
 				readonly runs_days?: number;
+			};
+	  }
+	| {
+			readonly op: 'set_access';
+			readonly input: {
+				readonly invitation_days?: number;
+				readonly session_days?: number;
 			};
 	  };
 

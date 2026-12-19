@@ -17,6 +17,7 @@
 //   listeners, and Envoy answers addressed live inbound rows.
 import { Clock, Effect, FiberSet, Layer, Option, Schema } from 'effect';
 import { type DecisionRequest, uuidv7 } from '@norbital-ai/host-api';
+import { madeBy, originOfConversation } from '../log.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { envoyName } from '../agent/context.ts';
@@ -268,16 +269,9 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		if (matched === undefined) return undefined;
 		const baseSpec = yield* envoySpec(db, matched.envoy);
 		if (baseSpec === undefined) {
-			yield* logs.write({
-				at: now,
-				severity: 'warn',
-				event: 'envoy.unknown',
-				invocation: first.id,
-				run: null,
-				conversation: conv.id,
-				turn: null,
-				attributes: { instance: conv.integration, envoy: matched.envoy }
-			});
+			yield* logs
+				.write({ severity: 'warn', event: 'envoy.unknown' })
+				.pipe(madeBy({ ...originOfConversation({ ...conv, owner: null, envoy: matched.envoy }), invocation: first.id }));
 			return undefined;
 		}
 		const spec: EnvoySpec =
@@ -985,15 +979,8 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 
 		const decisionStarted = yield* Clock.currentTimeMillis;
 		const d = yield* askTriage(cfg.ai, req);
-		const call = uuidv7();
-		const bad = failed(d);
-		yield* decisionUsage(logs, 'triage', req, d, {
-			invocation: call,
-			run: null,
-			conversation,
-			turn: null,
-			duration_ms: (yield* Clock.currentTimeMillis) - decisionStarted
-		});
+		const bad = failed(d),
+			took = (yield* Clock.currentTimeMillis) - decisionStarted;
 
 		const envoyKeep = unsettled.map((r, i) => {
 			if (!isEnvoyCandidate(r)) return false;
@@ -1013,7 +1000,7 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 		const partial = holdable && anyKeep && isPartialDecision(d, bad);
 
 		const action: Action = partial ? 'wait' : anyKeep ? 'respond' : 'ignore';
-		const event: Json = {
+		const event = {
 			...decisionEvent('triage', { ...req, state: textState }, d),
 			action,
 			verdicts: unsettled.map((_, i) =>
@@ -1022,16 +1009,10 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			pending: unsettled.length,
 			waits: ran ? 1 : 0
 		};
-		yield* logs.write({
-			at: now,
-			severity: bad ? 'warn' : 'info',
-			event: 'decision.made',
-			invocation: call,
-			run: null,
-			conversation,
-			turn: null,
-			attributes: event
-		});
+		yield* Effect.andThen(
+			decisionUsage(logs, 'triage', req, d, took),
+			logs.write({ severity: bad ? 'warn' : 'info', event: 'decision.made', attributes: event })
+		).pipe(madeBy({ ...originOfConversation({ ...conv, owner: null }), invocation: uuidv7() }));
 
 		if (action === 'wait') {
 			const seconds = holdSeconds(d, bad, CHANNEL_HOLD_MAX_MS);

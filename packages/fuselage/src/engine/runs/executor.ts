@@ -2,6 +2,7 @@
 import { SYSTEM_COLUMNS } from '@norbital-ai/store';
 import { Clock, Deferred, Effect, Option, Predicate, PubSub, Random, Result, Schedule, Schema } from 'effect';
 
+import { madeBy, originOfRun } from '../log.ts';
 import type { EffectEvent } from '../../protocol/effect-events.ts';
 import type { AutomationSpec } from '../../decl/runtime/automation.ts';
 import type { Json } from '../../decl/values.ts';
@@ -25,7 +26,7 @@ import { Automations, Deadlines, Identity, Live, Manifest, RunEnds, RunHandlers,
 import { retryDelay } from '../queue.ts';
 import { Chain } from '../write/sql.ts';
 import type { RunAttempt, RunError } from './attempt.ts';
-import type { makeRunsFailed } from './failed.ts';
+import { authored, type makeRunsEnded } from './ended.ts';
 import { effectImages, EffectInput } from './input.ts';
 import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
@@ -118,7 +119,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	halts: Map<string, Deferred.Deferred<void>>,
 	stopping: Set<string>,
 	prune: Effect.Success<ReturnType<typeof makePruner>>['prune'],
-	failed: Effect.Success<typeof makeRunsFailed>
+	ended: Effect.Success<typeof makeRunsEnded>
 ) {
 	const m = yield* Manifest, db = yield* TenantDb, audit = yield* Audit, live = yield* Live, deadlines = yield* Deadlines;
 	const identity = yield* Identity, automations = yield* Automations, registry = yield* RunHandlers, ends = yield* RunEnds, logs = yield* Logs;
@@ -246,18 +247,10 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			})
 			: undefined;
 		if (spinClamped) {
-			logs.write({
-				at: iso(at),
+			yield* logs.write({
 				severity: 'warn',
 				event: 'schedule.spin',
-				invocation: head.id,
-				run: head.id,
-				conversation: null,
-				turn: null,
-				attributes: {
-					automation: head.automation,
-					message: `Self-schedule spin detected; backed off to ${LIMITS.wakeSpin.backoffMs / 1000}s.`
-				}
+				attributes: { seconds: LIMITS.wakeSpin.backoffMs / 1000 }
 			});
 		}
 		const rawCommit: Effect.Effect<typeof CapturedResult.Type & { readonly next_queued: string | null | undefined }, DbError | FuselageError> = next === undefined
@@ -302,7 +295,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				committed
 			);
 		// a run stopped while it ran, or handed to a later attempt, did not end here
-		if (!retry && outcome.kind !== 'ok' && committed.includes(head.id)) yield* failed.settled(head, outcome);
+		if (committed.includes(head.id)) yield* ended.settled(head, outcome, { due, ms: at - now });
 		return settled.next_queued == null ? due : Date.parse(settled.next_queued);
 	});
 	/**
@@ -475,6 +468,12 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			if (typeof due === 'number') dues.push(due);
 			return dues;
 		}, (effect, rows, _ledger?: Ledger) => effect.pipe(
+			(work) => {
+				const [head] = rows;
+				return head === undefined
+					? work
+					: madeBy({ ...originOfRun(head, authored(m, head.automation)), invocation: `${head.id}:${head.attempts}` })(work);
+			},
 			Effect.onInterrupt(() =>
 				interrupted(rows, 'The run was interrupted while its generation was draining.')
 			),

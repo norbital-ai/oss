@@ -37,7 +37,7 @@ A related-record grid with explicit child operations, original revisions and par
 
 <script lang="ts">
 	import { Effect } from 'effect';
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import { fork } from '../effect/index.js';
 	import { onDestroy, untrack } from 'svelte';
 	import { useSectionHeading } from '../form/section.svelte';

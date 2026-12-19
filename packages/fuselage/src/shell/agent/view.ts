@@ -478,7 +478,8 @@ const SETTINGS_WORDS: { readonly [op: string]: string } = {
 	resendInvitation: 'Resend an invitation',
 	setSignup: 'Open or close sign-up',
 	set_agent: 'Change Assistant settings',
-	set_retention: 'Change data retention'
+	set_retention: 'Change data retention',
+	set_access: 'Change access settings'
 };
 
 /** Human-readable permission scope label for confirmation tooltips (e.g. `act:activities.create` → `Create activities`). */

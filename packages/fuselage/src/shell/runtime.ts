@@ -11,7 +11,7 @@ import { file_ref } from '../page/file-ref.ts';
 import { toast, type AgentSelection, type UiContext } from '@norbital-ai/ui';
 import { run } from '@norbital-ai/ui/effect';
 import { integration_clients, integration_offers } from '../page/integrations.ts';
-import type { IntegrationSetupEntry } from './integration/setup.ts';
+import type { IntegrationUi } from './integration/setup.ts';
 import { resolve_device, type DeviceApi } from '../page/device.ts';
 import type { ActOutcome } from '../engine/contracts.ts';
 import { FUSELAGE, HEADERS, PATHS, RATE_LIMITED, type PushBody } from '../protocol/wire.ts';
@@ -346,22 +346,14 @@ export function shell_api(
 			),
 		retire_instance_sync: (instance: string, id: string | readonly string[]) =>
 			call(SyncRetireAnswer, 'POST', `${SHELL}/instance-sync-retire`, { instance, id }),
-		logs: (x: import('@norbital-ai/host-api').LogQuery) =>
+		logs: ({ text, ...x }: import('@norbital-ai/host-api').LogQuery) =>
 			call(
 				Schema.Array(LogRowAnswer),
 				'GET',
 				`${SHELL}/logs?${new URLSearchParams(
-					Object.entries({
-						before: x.before,
-						after: x.after,
-						level: x.level,
-						q: x.text,
-						conversation: x.conversation,
-						run: x.run,
-						automation: x.automation,
-						since: x.since,
-						until: x.until
-					}).filter((e): e is [string, string] => e[1] !== undefined && e[1] !== '')
+					Object.entries({ ...x, q: text }).flatMap(([name, value]) =>
+						value === undefined || value === '' ? [] : [[name, String(value)]]
+					)
 				)}`
 			),
 		audit: (query) => call(AuditPage, 'POST', `${SHELL}/audit/query`, query),
@@ -633,7 +625,7 @@ export function shell_fuselage(
 		/** The viewer's locale; the boot's workspace locale when none is chosen. */
 		locale?: string;
 		messages?: FuselageConfig['messages'];
-		integration_setups?: { readonly [integration: string]: IntegrationSetupEntry };
+		integration_uis?: { readonly [integration: string]: IntegrationUi };
 		challenge?: ChallengeQueue;
 		agent?: ReturnType<typeof agent_panel>;
 		fetch?: typeof fetch;
@@ -717,10 +709,12 @@ export function shell_fuselage(
 					base: based(`${FUSELAGE}/integrations/`),
 					...(f === undefined ? {} : { fetch: f })
 				}),
-			/** A definition's own setup component (`integration/<name>/+integration.svelte`), loaded only when its UI opens. */
-			integration_setup: (name: string) => options.integration_setups?.[name]?.load,
+			/** What a definition draws of its own (`IntegrationUi`): its pairing, its settings, its tabs. */
+			integration_ui: (name: string) => options.integration_uis?.[name],
 			/** An instance's sync health (last read, lag, pending and stopped writes), for whoever may manage it. */
 			integration_sync_health: (instance: string) => api.instance_sync_health(instance),
+			/** A connection's log: its owner's own account, or any connection for an administrator. */
+			integration_log: api.logs,
 			/** Personal integration definitions this caller may connect in `/connections` or `<Connections scope="personal" />`. */
 			personal_connections: boot.personal_connections ?? [],
 			/** The path of an app page, optionally opening a record: `fuselage.href(app, page?, record?)`. */

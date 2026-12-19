@@ -10,6 +10,7 @@
 // or deleted chat tombstones its rows up to the clear in one statement, under the same admitted-transcript rule.
 // A webhook is a hint, not the state: `recent` names the threads a link reconciles and `repair` passes what differs
 // from the platform's view of one through this same path.
+import { madeByConnection } from '../log.ts';
 import { sql } from '../db/sql.ts';
 import { Clock, Effect, Layer, Option, Predicate, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -83,6 +84,7 @@ type ConversationsConfig = {
 /** The instance a message arrived on: its definition, the kind of messages it carries and its owner (personal: sync only). */
 type Instance = {
 	id: string;
+	name: string;
 	integration: string;
 	owner: string | null;
 	kind: 'chat' | 'email';
@@ -138,6 +140,7 @@ export function conversations(cfg: ConversationsConfig) {
 	const instanceOf = Effect.fn('Agents.instanceOf')(function* (id: string) {
 		const found = yield* db.one(
 			Schema.Struct({
+				name: Schema.String,
 				integration: Schema.String,
 				owner: Schema.NullOr(Schema.String),
 				import_start: Schema.NullOr(Schema.Json),
@@ -145,7 +148,7 @@ export function conversations(cfg: ConversationsConfig) {
 				classifier: Schema.NullOr(Schema.Json)
 			}),
 			{
-				text: 'SELECT integration, owner, import_start, listen, classifier FROM sys_integration WHERE id = $1',
+				text: 'SELECT name, integration, owner, import_start, listen, classifier FROM sys_integration WHERE id = $1',
 				params: [id]
 			}
 		);
@@ -191,6 +194,7 @@ export function conversations(cfg: ConversationsConfig) {
 					);
 		return {
 			id,
+			name: row.name,
 			integration: row.integration,
 			owner: row.owner,
 			kind: conv.kind,
@@ -323,16 +327,13 @@ export function conversations(cfg: ConversationsConfig) {
 				: normalizeInbound(inst.kind, decoded, message, history, now);
 		if (normalized === null) {
 			// the link's bug, never a row: recorded, and acknowledged so the message does not hold the instance's inbound
-			yield* cfg.logs.write({
-				at: now,
-				severity: 'warn',
-				event: 'conversation.malformed',
-				invocation: inst.id,
-				run: null,
-				conversation: null,
-				turn: null,
-				attributes: { instance: inst.id, message: preview(JSON.stringify(message)) }
-			});
+			yield* cfg.logs
+				.write({
+					severity: 'warn',
+					event: 'conversation.malformed',
+					attributes: { message: preview(JSON.stringify(message)) }
+				})
+				.pipe(madeByConnection(inst));
 			return null;
 		}
 		// Airtight anti-loop: echoes of Fuselage's own sends (`origin IS NULL`) already exist by `(integration, provider_id)`.

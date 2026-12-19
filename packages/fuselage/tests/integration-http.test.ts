@@ -25,6 +25,7 @@ describe("an instance's ctx.request answer", () => {
 						rows: [
 							{
 								id: 'api',
+								name: 'API',
 								integration: 'api',
 								owner: null,
 								active,

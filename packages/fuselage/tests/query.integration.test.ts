@@ -1,9 +1,10 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Predicate, Schema } from 'effect';
+import { Context, Layer, Effect, Predicate, Schema } from 'effect';
 import { PgliteDb } from '@norbital-ai/host-api/node';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { db_error, type LogEvent } from '@norbital-ai/host-api';
+import { Logs } from '../src/engine/ports.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
 import type { Json } from '../src/decl/values.ts';
 import type { Authority, Reader, RowData } from '../src/engine/contracts.ts';
@@ -1376,7 +1377,10 @@ describe('next query engine (PGlite)', () => {
 			const logged = read_engine({
 				db,
 				manifest,
-				logs: { write: (event) => Effect.sync(() => void lines.push(event)), query: () => Effect.succeed([]) }
+				logs: Context.get(
+					yield* Layer.build(Logs.fromAbi({ write: (event) => void lines.push(event), query: async () => [] })),
+					Logs
+				)
 			});
 			const clerkReads: Reader = { as: 'caller', authority: clerk };
 			expect(
@@ -1390,7 +1394,7 @@ describe('next query engine (PGlite)', () => {
 					severity: 'warn',
 					event: 'read.refused',
 					run: null,
-					attributes: { caller: 'member:u1', model: 'orders', output: 'default', holds: ['brief'] }
+					attributes: { by: 'person', person: 'u1', model: 'orders', output: 'default', holds: ['brief'] }
 				}
 			]);
 		})

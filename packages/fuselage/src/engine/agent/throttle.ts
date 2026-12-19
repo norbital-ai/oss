@@ -4,6 +4,7 @@
 // (`conversations/triage.ts`) instead.
 import { Clock, Context, Effect, FiberSet, Layer, RcMap, Schema, Semaphore } from 'effect';
 import { type DecisionRequest, uuidv7 } from '@norbital-ai/host-api';
+import { madeBy } from '../log.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { filesOf, msg as messagePiece, post as postMessage, preview } from '../conversations/store.ts';
@@ -270,15 +271,8 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* (cfg: Thr
 		};
 		const decisionStarted = yield* Clock.currentTimeMillis;
 		const d = yield* askTriage(cfg.ai, req);
-		const call = uuidv7(),
-			bad = failed(d);
-		yield* decisionUsage(logs, 'triage', req, d, {
-			invocation: call,
-			run: null,
-			conversation,
-			turn: null,
-			duration_ms: (yield* Clock.currentTimeMillis) - decisionStarted
-		});
+		const bad = failed(d),
+			took = (yield* Clock.currentTimeMillis) - decisionStarted;
 		const partial = isPartialDecision(d, bad);
 		const action = partial ? 'wait' : 'respond';
 		const event = {
@@ -288,16 +282,10 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* (cfg: Thr
 			pending: pending.length,
 			waits: spent ? 1 : 0
 		};
-		yield* logs.write({
-			at: now,
-			severity: bad ? 'warn' : 'info',
-			event: 'decision.made',
-			invocation: call,
-			run: null,
-			conversation,
-			turn: null,
-			attributes: event
-		});
+		yield* Effect.andThen(
+			decisionUsage(logs, 'triage', req, d, took),
+			logs.write({ severity: bad ? 'warn' : 'info', event: 'decision.made', attributes: event })
+		).pipe(madeBy({ by: 'assistant', conversation, invocation: uuidv7() }));
 		if (action === 'wait') {
 			const seconds = holdSeconds(d, bad, HOLD_MAX_MS);
 			const until = new Date(Date.parse(now) + Math.round(seconds * 1000)).toISOString();

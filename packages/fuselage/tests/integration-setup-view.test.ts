@@ -14,9 +14,8 @@ import { beforeEach, afterEach, expect, it, vi } from '@effect/vitest';
 import type { Json } from '../src/decl/values.ts';
 import type { ImportStartInput, InstanceStatus, LinkStatus, ProviderChoice } from '@norbital-ai/host-api';
 import Setup from '../src/shell/integration/Setup.svelte';
-import type { IntegrationSetupEntry } from '../src/shell/integration/setup.ts';
+import type { IntegrationUi } from '../src/shell/integration/setup.ts';
 import { reactive } from './support/reactive.svelte.ts';
-import type { IntegrationSetupLoader } from '../src/shell/integration/setup.ts';
 
 // The brand is irrelevant to setup. Supply a local chat glyph before the first render.
 addIcon(driverIcon('whatsapp'), required(getIcon('lucide:message-square')));
@@ -92,7 +91,7 @@ const base = (more?: (LinkStatus & StatusMetaOverride) | StatusMetaOverride): In
 function show(props: {
 	connection: InstanceStatus | null;
 	error?: string | null;
-	setup?: IntegrationSetupEntry;
+	ui?: IntegrationUi;
 }) {
 	const paired: Json[] = [];
 	const boundaries: ImportStartInput[] = [];
@@ -108,7 +107,7 @@ function show(props: {
 			instance: 'support',
 			busy: false,
 			t: (k: string) => k,
-			setup: props.setup,
+			ui: props.ui,
 			get status() {
 				return state.connection;
 			},
@@ -272,8 +271,8 @@ it('pairs QR without any phone field, and pairs code with a required phone field
 
 it('draws a definition with the workspace’s own file in place of the generic views, loading it once', async () => {
 	const Own = (await import('./support/own-setup.svelte')).default;
-	const load = vi.fn<IntegrationSetupLoader>(async () => ({ default: Own }));
-	const withFile = show({ connection: base(), setup: { load } });
+	const load = vi.fn<NonNullable<IntegrationUi['setup']>>(async () => ({ default: Own }));
+	const withFile = show({ connection: base(), ui: { setup: load } });
 	await vi.waitFor(() =>
 		expect(withFile.el.querySelector('[data-own-connect]')?.textContent).toBe('support')
 	);

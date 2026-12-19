@@ -15,7 +15,7 @@ A `+` file is a compiler role default-exporting its declaration; its path is its
 - `data/custom_field/<name>/+custom_field.ts` `custom_field(spec)`, `+renderer.svelte`
 - `access_control/policy/+<name>.policy.ts` `policy(spec)`: grants (`outputs`, `read: true | ReadGrant`, `crud: true`, `create`/`update`/`delete` with optional native `where` + `refuse` that run without booting a guest isolate, or `verdict`) and `capabilities`
 - `automation/+<name>.automation.ts` `automation(spec)`: job (`mode: 'job'`, default) or RPC (`mode: 'call'`); requires `policies`; `agent` controls tool exposure
-- `integration/<name>/+integration.ts` `integration('<name>', spec)`, optional `+integration.svelte`
+- `integration/<name>/+integration.ts` `integration('<name>', spec)`, optional `+integration.svelte` (its own pairing), `+settings.svelte` (its own settings), `+<view>.view.svelte` (a tab of its own)
 - `app/<app>/+app.ts` `app(spec)` (`shell: 'kiosk'` for shared devices), `+group.ts` `group(spec)`, `app/<app>/+<page>.page.svelte` (takes `ctx`)
 - `agent/+agent.md`, `agent/+agent.external.md`, `agent/skill/<s>/+skill.md`, `agent/mcp/+<n>.mcp.ts` `mcp(spec)` (envoys are runtime `sys_envoy` rows)
 - `i18n/+messages.ts` `messages(spec)`, `+<locale>.messages.ts` (pass `messages(entries, { partial: true })` for opt-in sparse locale overrides)

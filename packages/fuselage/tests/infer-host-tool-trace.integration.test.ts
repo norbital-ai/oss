@@ -321,7 +321,13 @@ describe('sys_2.infer host tools', () => {
 						.map(({ severity, attributes }) => ({ severity, attributes }));
 					const step = (tool: string, input: Json) => ({
 						severity: 'info',
-						attributes: { automation: 'match', tool, input: JSON.stringify(input) }
+						attributes: {
+							by: 'automation',
+							automation: 'match',
+							person: expect.any(String),
+							tool,
+							input: JSON.stringify(input)
+						}
 					});
 					expect(rows).toEqual([
 						step('run_js', { code: script }),

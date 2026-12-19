@@ -34,6 +34,7 @@ import {
 } from './contracts.ts';
 import type { EngineManifest } from './manifest.ts';
 import { type TenantDbShape } from './db/tenant-db.ts';
+import { Origin, madeBy } from './log.ts';
 import { Ai, Logs } from './ports.ts';
 import { Decisions, type DecisionUse, type ReadsShape, type ShapeOf } from './services.ts';
 import { catalog_of } from './access/pred.ts';
@@ -132,25 +133,17 @@ export const decisionUsage = Effect.fn('Decisions.usage')(function* (
 	use: DecisionUse,
 	request: DecisionRequest,
 	result: DecisionResult | FacilityError,
-	context: Pick<
-		Parameters<Logs['Service']['write']>[0],
-		'invocation' | 'run' | 'conversation' | 'turn'
-	> & { duration_ms: number }
+	duration_ms: number
 ) {
 	const bad = failed(result);
 	yield* logs.write({
-		at: new Date(yield* Clock.currentTimeMillis).toISOString(),
 		severity: bad ? 'warn' : 'info',
 		event: 'ai.call',
-		invocation: context.invocation,
-		run: context.run,
-		conversation: context.conversation,
-		turn: context.turn,
 		attributes: {
 			system: 1,
 			category: 'decisions',
 			use,
-			duration_ms: context.duration_ms,
+			duration_ms,
 			questionCount: Object.keys(request.questions).length,
 			requestBytes: new TextEncoder().encode(JSON.stringify(request)).byteLength,
 			call: bad ? null : (result.call ?? null),
@@ -166,9 +159,6 @@ export const decisionUsage = Effect.fn('Decisions.usage')(function* (
 		}
 	});
 });
-export const DecisionTrace = Context.Reference<
-	{ readonly invocation: string; readonly run: string | null; readonly automation: string } | undefined
->('fuselage/DecisionTrace', { defaultValue: () => undefined });
 export const DecisionsLive = Layer.effect(
 	Decisions,
 	Effect.gen(function* () {
@@ -178,31 +168,19 @@ export const DecisionsLive = Layer.effect(
 		return Decisions.of({
 			decide: Effect.fn('Decisions.decide')(function* (use, request) {
 				const started = yield* Clock.currentTimeMillis;
-				const trace = yield* DecisionTrace;
 				const result = yield* Effect.result(ask(ai, request));
 				const event = Result.isSuccess(result) ? result.success : wireFailure(result.failure);
-				const now = new Date(yield* Clock.currentTimeMillis).toISOString();
-				const call = yield* crypto.uuidV7();
-				yield* decisionUsage(logs, use, request, event, {
-					invocation: trace?.invocation ?? call,
-					run: trace?.run ?? null,
-					conversation: null,
-					turn: null,
-					duration_ms: (yield* Clock.currentTimeMillis) - started
-				});
-				yield* logs.write({
-					at: now,
-					severity: Result.isSuccess(result) ? 'info' : 'warn',
-					event: 'decision.made',
-					invocation: trace?.invocation ?? call,
-					run: trace?.run ?? null,
-					conversation: null,
-					turn: null,
-					attributes: {
-						...decisionEvent(use, request, event),
-						...(trace === undefined ? {} : { automation: trace.automation, run: trace.run })
-					}
-				});
+				const origin = yield* Origin,
+					// a decision outside any run or turn is its own invocation, its two lines one
+					invocation = origin.invocation ?? (yield* crypto.uuidV7());
+				yield* Effect.andThen(
+					decisionUsage(logs, use, request, event, (yield* Clock.currentTimeMillis) - started),
+					logs.write({
+						severity: Result.isSuccess(result) ? 'info' : 'warn',
+						event: 'decision.made',
+						attributes: decisionEvent(use, request, event)
+					})
+				).pipe(madeBy({ ...origin, invocation }));
 				if (Result.isFailure(result)) return yield* Effect.fail(result.failure);
 				return result.success;
 			})

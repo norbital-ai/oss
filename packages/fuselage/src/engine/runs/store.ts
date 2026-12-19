@@ -13,7 +13,7 @@ import { DRAIN_KEY_PREFIX, next_due } from './queue.ts';
 import { canInspectRun, RowSchema, RunViewRow, RUN_VIEW_COLUMNS, run_view, runPiece } from './rows.ts';
 import { iso } from './time.ts';
 import { RUN_LEASE_MS } from './executor.ts';
-import { FailedRun, type makeRunsFailed } from './failed.ts';
+import { FailedRun, type makeRunsEnded } from './ended.ts';
 import { enqueueBackfills, retainedBackfills, SYNC_BACKFILL } from '../sync/backfill.ts';
 import { syncs_of } from '../sync/index.ts';
 
@@ -56,7 +56,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 	capacities: Readonly<Record<string, number>>,
 	halts: Map<string, Deferred.Deferred<void>>,
 	stopping: Set<string>,
-	failed: Effect.Success<typeof makeRunsFailed>
+	failed: Effect.Success<typeof makeRunsEnded>
 ) {
 	const m = yield* Manifest, db = yield* TenantDb, live = yield* Live, deadlines = yield* Deadlines, ends = yield* RunEnds;
 	/**

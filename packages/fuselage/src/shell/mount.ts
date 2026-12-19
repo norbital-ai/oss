@@ -4,7 +4,7 @@
 import { mount, unmount, type Component } from 'svelte';
 import type { CustomFieldEntry, RepresentationLoader } from '@norbital-ai/ui';
 import type { FuselageConfig } from '../page/fuselage.ts';
-import type { IntegrationSetupEntry } from './integration/setup.ts';
+import type { IntegrationUi } from './integration/setup.ts';
 import { await_device, resolve_device, type DeviceApi } from '../page/device.ts';
 import { chosenLocale, load_framework_zh } from './i18n.ts';
 import type { ShellManifest } from './nav.ts';
@@ -107,8 +107,8 @@ export type ShellMountConfig = {
 	agent?: Component<{ fuselage: ShellFuselage; request: AgentRequest; on_close: () => void }>;
 	/** Each model's `+representation.svelte`, loaded on first use; every `RecordShell` (sheet or page) reads it. */
 	representations?: { readonly [model: string]: RepresentationLoader };
-	/** Named integration setup components, loaded when their authorized instance is opened. */
-	integration_setups?: { readonly [integration: string]: IntegrationSetupEntry };
+	/** What each integration draws of its own (`IntegrationUi`), by definition, each part loaded when it first shows. */
+	integration_uis?: { readonly [integration: string]: IntegrationUi };
 	/** The workspace's custom fields: their shape, and the `+renderer.svelte` that shows and edits them. */
 	custom_fields?: { readonly [field: string]: CustomFieldEntry };
 	fetch?: typeof fetch;

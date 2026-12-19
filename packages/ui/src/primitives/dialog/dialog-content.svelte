@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { reset_inset } from '../../layout/inset.svelte.js';
-	import Icon from '@iconify/svelte';
+	import Icon from '../icon/iconify.svelte';
 	import { ui_text, cn } from '../utils.js';
 	import type { ComponentProps, Snippet } from 'svelte';
 	import { watchKeyboard } from '../sheet/keyboard.js';

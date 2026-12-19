@@ -92,7 +92,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 </script>
 
 <script lang="ts">
-	import Icon from '@iconify/svelte';
+	import Icon from '../primitives/icon/iconify.svelte';
 	import {
 		create_calendar,
 		create_date_field,

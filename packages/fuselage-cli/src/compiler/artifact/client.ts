@@ -376,9 +376,25 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 	const reps = files
 		.filter((f) => f.role === 'representation')
 		.map((f) => `${key(f.name)}: () => import(${key(join(root, f.path))})`);
-	const integration_setups = files
-		.filter((f) => f.role === 'integration_setup')
-		.map((f) => `${key(f.name)}: { load: () => import(${key(join(root, f.path))}) }`);
+	const loading = (f: (typeof files)[number]) => `() => import(${key(join(root, f.path))})`;
+	// what each definition draws of its own: its pairing, its settings and its tabs, each loaded when it first shows
+	const integration_uis = files
+		.filter((f) => f.role === 'integration_definition')
+		.flatMap(({ name }) => {
+			const own = (role: 'integration_setup' | 'integration_settings') =>
+				files.find((f) => f.role === role && f.name === name);
+			const setup = own('integration_setup'),
+				settings = own('integration_settings'),
+				views = files.filter((f) => f.role === 'integration_view' && f.name.startsWith(`${name}.`));
+			const parts = [
+				...(setup === undefined ? [] : [`setup: ${loading(setup)}`]),
+				...(settings === undefined ? [] : [`settings: ${loading(settings)}`]),
+				...(views.length === 0
+					? []
+					: [`views: { ${views.map((f) => `${key(f.name.slice(name.length + 1))}: ${loading(f)}`).join(', ')} }`])
+			];
+			return parts.length === 0 ? [] : [`${key(name)}: { ${parts.join(', ')} }`];
+		});
 	// custom fields: the manifest's shape, and the renderer, loaded the first time a field shows (never with the entry)
 	const renderers = files.filter((f) => f.role === 'renderer');
 	const custom_fields = Object.entries(m.custom_fields).map(([name, spec]) => {
@@ -421,7 +437,7 @@ Promise.all([ready, load_active_locale(${key(workspaceSettings.locale)}, locale_
 	sessions: { ${sessions.map((s, i) => `${key(s.name)}: S${i}`).join(', ')} },
 	messages: { ...base },
 	locales,
-	integration_setups: { ${integration_setups.join(', ')} }, representations: { ${reps.join(', ')} }, custom_fields: { ${custom_fields.join(', ')} } })).catch((cause) => {
+	integration_uis: { ${integration_uis.join(', ')} }, representations: { ${reps.join(', ')} }, custom_fields: { ${custom_fields.join(', ')} } })).catch((cause) => {
 	const status = document.querySelector('#fuselage-loading p');
 	if (status !== null) { status.textContent = 'The workspace could not finish loading. Reload to try again.'; status.setAttribute('role', 'alert'); }
 	console.error(cause);
