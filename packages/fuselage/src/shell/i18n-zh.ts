@@ -725,6 +725,11 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Settings: '设置',
 	'Sign in': '登录',
 	'Sign out': '退出登录',
+	'Sign out everywhere': '在所有设备上退出登录',
+	'Sign {name} out everywhere?': '让 {name} 在所有设备上退出登录？',
+	'Every browser and app they are signed in to stops working within seconds, a lost one included. They stay a member and sign in again with a new code.':
+		'对方已登录的所有浏览器和应用会在几秒内失效，包括丢失的设备。对方仍是成员，用新的验证码即可重新登录。',
+	'{name} is signed out everywhere.': '{name} 已在所有设备上退出登录。',
 	Status: '状态',
 	Stop: '停止',
 	'Stopped. Resume the stopped work, or send a follow-up.':

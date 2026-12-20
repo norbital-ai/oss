@@ -500,6 +500,12 @@ const setFlag = Effect.fn('Fuselage.setFlag')(function* (
 			'agent_notify',
 			`DELETE FROM fus_conversation_notify WHERE member = ${u} AND EXISTS (SELECT 1 FROM changed)`
 		);
+		capturePiece(
+			s,
+			'sessions',
+			'sys_session',
+			`DELETE FROM sys_session WHERE "user" = ${u} AND EXISTS (SELECT 1 FROM changed)`
+		);
 	}
 	const result = yield* write(
 		h,
@@ -521,6 +527,29 @@ export const deactivate = (h: IdentityHost, auth: Authority, user: string) =>
 	setFlag(h, auth, user, 'active', false);
 export const reactivate = (h: IdentityHost, auth: Authority, user: string) =>
 	setFlag(h, auth, user, 'active', true);
+/**
+ * Signs a member out of every browser and app at once, a lost one included, and stops its push notices. They stay a
+ * member: a new code signs them in again.
+ */
+export const endSessions = Effect.fn('Fuselage.endSessions')(function* (
+	h: IdentityHost,
+	auth: Authority,
+	user: string
+) {
+	yield* requireAdmin(auth);
+	const s = new IdentityStatement(auth.actor),
+		u = s.p(user);
+	capturePiece(s, 'sessions', 'sys_session', `DELETE FROM sys_session WHERE "user" = ${u}`);
+	s.cte('push', `DELETE FROM fus_push_subscriptions WHERE "user" = ${u}`);
+	const { found } = yield* write(
+		h,
+		s,
+		Schema.Struct({ ...CapturedResult.fields, found: Schema.Boolean }),
+		`EXISTS (SELECT 1 FROM sys_user WHERE id = ${u} AND kind <> 'anonymous') AS found`
+	);
+	if (!found) return yield* Effect.fail(refuse('not_found', 'No such member.'));
+	return null;
+});
 // ── verified email change: stored in `sys_config` under `email_change:<userId>`, confirmed via emailed link ──
 export const EMAIL_CHANGE_PREFIX = 'email_change:';
 export const PendingEmailChangeSchema = Schema.Struct({

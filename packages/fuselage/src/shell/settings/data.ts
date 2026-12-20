@@ -398,7 +398,7 @@ export const WorkspaceSettingsOp = Schema.Union([
 		})
 	}),
 	Schema.Struct({
-		op: Schema.Literals(['revokeInvitation', 'resendInvitation', 'rotateKey', 'revokeKey']),
+		op: Schema.Literals(['revokeInvitation', 'resendInvitation', 'endSessions', 'rotateKey', 'revokeKey']),
 		input: Schema.Struct(id)
 	}),
 	Schema.Struct({
@@ -473,6 +473,8 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 			return yield* members.revokeInvitation(h, auth, op.input.id);
 		case 'resendInvitation':
 			return yield* members.resendInvitation(h, auth, op.input.id);
+		case 'endSessions':
+			return yield* members.endSessions(h, auth, op.input.id);
 		case 'issueKey':
 			return yield* members.issueKey(h, auth, op.input.name, op.input.team);
 		case 'rotateKey':

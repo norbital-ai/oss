@@ -9,6 +9,7 @@
 		Button,
 		Checkbox,
 		Combobox,
+		confirm_action,
 		Dialog,
 		format,
 		Icon,
@@ -17,6 +18,7 @@
 		Table,
 		TableSkeleton,
 		Tabs,
+		toast,
 		type UiContext
 	} from '@norbital-ai/ui';
 	import type { Json } from '../../decl/values.ts';
@@ -119,6 +121,31 @@
 	);
 	type Member = (typeof members)[number];
 	type Invitation = (typeof invitations)[number];
+	const signOutEverywhere = Effect.fn('People.signOutEverywhere')(function* (u: Member) {
+		const name = u.name || u.email;
+		const confirmed = yield* confirm_action({
+			title: t('Sign {name} out everywhere?').replace('{name}', name),
+			body: t(
+				'Every browser and app they are signed in to stops working within seconds, a lost one included. They stay a member and sign in again with a new code.'
+			),
+			confirm_label: t('Sign out everywhere'),
+			cancel_label: t('Cancel'),
+			destructive: true
+		});
+		if (!confirmed) return;
+		if ((yield* op('endSessions', { id: u.id })) !== undefined)
+			toast.success(t('{name} is signed out everywhere.').replace('{name}', name));
+	});
+	const memberActs = (u: Member): Act[] =>
+		u.active
+			? [
+					{
+						label: t('Sign out everywhere'),
+						run: () => fork(signOutEverywhere(u)),
+						variant: 'outline'
+					}
+				]
+			: [];
 	const invitationActs = (i: Invitation): Act[] => [
 		...(i.state === 'open' || i.state === 'expired'
 			? [{ label: t('Resend'), run: () => fork(op('resendInvitation', { id: i.id })) }]
@@ -556,6 +583,7 @@
 				{ctx}
 				memory="person"
 				title={u.name || u.email}
+				acts={memberSheet.mode._tag === 'view' ? memberActs(u) : []}
 				on_close={close}
 				footer={memberFoot}
 				fields={[

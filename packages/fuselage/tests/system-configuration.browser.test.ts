@@ -660,7 +660,7 @@ it('an invitation request opens the native invitation dialog without sending an 
 	}
 });
 
-it("the members table names each member's team by its label, never its handle", async () => {
+it("the members table names each member's team by its label, and a member is signed out everywhere only once confirmed", async () => {
 	// the table's read answers once from the fixture's fetch, with no live stream
 	Object.defineProperty(window, 'fuselage_live_mode', { value: 'snapshot', configurable: true });
 	const runtime = ManagedRuntime.make(Layer.empty),
@@ -748,12 +748,35 @@ it("the members table names each member's team by its label, never its handle", 
 			}
 		).pipe(Effect.provideService(Scope.Scope, scope))
 	);
+	const ops: (readonly [string, Readonly<Record<string, Json>>])[] = [];
 	const api = {
 		...nativeApi,
 		settings: () =>
 			Effect.succeed({
 				...settings,
+				members: [
+					{
+						id: 'u1',
+						name: 'Ada',
+						team: 'commercial_managers',
+						revision: 1,
+						email: 'ada@example.test',
+						phone: null,
+						telegram: null,
+						slack: null,
+						discord: null,
+						kind: 'staff' as const,
+						admin: false,
+						active: true,
+						last_seen: null
+					}
+				],
 				teams: [{ id: 'commercial_managers', name: 'Commercial Managers' }]
+			}),
+		settings_op: (name: string, input: Readonly<Record<string, Json>>) =>
+			Effect.sync(() => {
+				ops.push([name, input]);
+				return null;
 			})
 	};
 	const target = document.createElement('div');
@@ -777,6 +800,13 @@ it("the members table names each member's team by its label, never its handle", 
 	try {
 		await expect.element(page.getByText('Commercial Managers', { exact: true }).first()).toBeVisible();
 		expect(page.getByText('commercial_managers', { exact: true }).elements()).toHaveLength(0);
+		await page.getByText('Ada', { exact: true }).first().click();
+		await page.getByRole('button', { name: 'Sign out everywhere' }).click();
+		const confirm = page.getByRole('alertdialog');
+		await expect.element(confirm).toBeVisible();
+		expect(ops).toEqual([]);
+		await confirm.getByRole('button', { name: 'Sign out everywhere' }).click();
+		await expect.poll(() => ops).toEqual([['endSessions', { id: 'u1' }]]);
 	} finally {
 		Reflect.deleteProperty(window, 'fuselage_live_mode');
 		await page.viewport(previous.width, previous.height);

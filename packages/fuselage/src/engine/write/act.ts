@@ -48,6 +48,7 @@ import {
 	type Taker,
 	type WriteEngine
 } from './shared.ts';
+import { capturePiece } from '../db/captured.ts';
 import { EMAIL_CHANGE_PREFIX } from '../identity/members.ts';
 import { type Chain, GATED, minter, type Fingerprint } from './sql.ts';
 import { indexChanges, materializeChanges } from './validate.ts';
@@ -685,6 +686,13 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 							c.cte(
 								`sys_user_notify_${i}`,
 								`DELETE FROM fus_conversation_notify WHERE ${GATED} AND member = ${c.p(id)}`
+							);
+							// reactivated, they sign in again: a session on a device they no longer hold never comes back
+							capturePiece(
+								c,
+								`sys_user_sessions_${i}`,
+								'sys_session',
+								`DELETE FROM sys_session WHERE ${GATED} AND "user" = ${c.p(id)}`
 							);
 						}
 						for (const [i, ch] of sysUser.emailChanges.entries()) {

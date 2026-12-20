@@ -12,6 +12,7 @@ import { authority_of } from '../src/shell/host.ts';
 import { HostIdentity } from '../src/engine/services.ts';
 import * as HttpServerRequest from 'effect/http/HttpServerRequest';
 import { COOKIES, cookie_names, SHELL } from '../src/shell/nav.ts';
+import { uuidv7 } from '@norbital-ai/host-api';
 import { RateLimits } from '../src/protocol/http.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { stored_file_url } from '../src/page/file-ref.ts';
@@ -94,6 +95,72 @@ describe('the session cookie', () => {
 						expect(JSON.stringify(audited)).not.toContain(secret);
 				})
 			)
+	);
+	it.live('an administrator signs a member out everywhere, and a deactivated member comes back signed out', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const context = yield* Layer.build(TestWorkspace.layer({ manifest }));
+				const t = Context.get(context, TestWorkspace);
+				const origin = 'https://test.local';
+				const request = (path: string, cookie: string, body?: unknown) =>
+					t
+						.handle(
+							new Request(`${origin}${path}`, {
+								method: body === undefined ? 'GET' : 'POST',
+								headers: {
+									cookie,
+									'content-type': 'application/json',
+									'Idempotency-Key': uuidv7()
+								},
+								...(body === undefined ? {} : { body: JSON.stringify(body) })
+							})
+						)
+						.pipe(Effect.map((response) => response.status));
+				const admin = yield* t.session(t.member([], { admin: true }).id);
+				const ana = t.member([]),
+					ben = t.member([]);
+				const phone = yield* t.session(ana.id),
+					laptop = yield* t.session(ana.id),
+					bens = yield* t.session(ben.id);
+				yield* t.db.write({
+					text: `INSERT INTO fus_push_subscriptions (id, "user", endpoint, keys) VALUES ('p', $1, 'https://push', '{}')`,
+					params: [ana.id]
+				});
+				const open = (cookies: readonly string[]) =>
+					Effect.forEach(cookies, (cookie) => request(SHELL, cookie));
+				const settings = (cookie: string, id: string) =>
+					request(`${SHELL}/settings`, cookie, { op: 'endSessions', input: { id } });
+				expect(yield* open([phone, laptop, bens])).toEqual([200, 200, 200]);
+				expect(yield* settings(bens, ana.id)).toBe(403);
+				expect(yield* settings(admin, 'nobody')).toBe(404);
+				expect(yield* settings(admin, ana.id)).toBe(200);
+				expect(yield* open([phone, laptop, bens, admin])).toEqual([401, 401, 200, 200]);
+				const [push] = yield* t.db.read([
+					{ text: 'SELECT count(*)::int AS n FROM fus_push_subscriptions', params: [] }
+				]);
+				expect(push?.rows).toEqual([{ n: 0 }]);
+				// still a member: the next sign-in works, and deactivation ends that one for good
+				const again = yield* t.session(ana.id);
+				const active = Effect.fnUntraced(function* (value: boolean) {
+					const [row] = yield* t.db.read([
+						{ text: 'SELECT revision::int AS revision FROM sys_user WHERE id = $1', params: [ana.id] }
+					]);
+					return yield* request('/__fuselage/act', admin, {
+						acts: {
+							'sys_user.update': [
+								{ target: { id: ana.id, revision: row?.rows[0]?.['revision'] }, set: { active: value } }
+							]
+						},
+						issued_at: t.clock.now()
+					});
+				});
+				expect(yield* open([again])).toEqual([200]);
+				expect(yield* active(false)).toBe(200);
+				expect(yield* open([again])).toEqual([401]);
+				expect(yield* active(true)).toBe(200);
+				expect(yield* open([again, yield* t.session(ana.id)])).toEqual([401, 200]);
+			})
+		)
 	);
 	it.live(
 		'authorizes direct public file URLs through their declared app or kiosk and rejects ambiguous scope',
