@@ -513,6 +513,45 @@ layer(workspace)('shell routes', (it) => {
 					expect(validator.validate({ acts: { 'applications.create': [{ opening: OPEN, name: 'Ada' }] }, issued_at: t.clock.now() }).valid).toBe(true);
 					expect(validator.validate({ callable: 'applications.create', input: [{ opening: OPEN, name: 'Ada' }], issued_at: t.clock.now() }).valid).toBe(false);
 					expect(validator.validate({ acts: { 'applications.create': [{ opening: OPEN, name: 42 }] }, issued_at: t.clock.now() }).valid).toBe(false);
+					// a read it describes is one the workspace answers, and a read it refuses is not
+					const described = yield* Schema.decodeUnknownEffect(
+						Schema.Struct({
+							paths: Schema.Struct({
+								'/__fuselage/q': Schema.Struct({
+									post: Schema.Struct({
+										requestBody: Schema.Struct({
+											content: Schema.Struct({
+												'application/json': Schema.Struct({
+													schema: Schema.Record(Schema.String, Schema.Json)
+												})
+											})
+										})
+									})
+								})
+							})
+						})
+					)(r.body);
+					const q = new Validator(
+						described.paths['/__fuselage/q'].post.requestBody.content['application/json'].schema,
+						'2020-12',
+						false
+					);
+					for (const [read, answers] of [
+						[{ m: 'query', a: [{ openings: {} }] }, true],
+						[{ m: 'query', a: [{ applications: { where: { name: { eq: 'Ada' } }, limit: 5 } }] }, true],
+						[{ m: 'query', a: [{ openings: { output: 'public' } }] }, true],
+						[{ m: 'aggregate', a: ['openings', { count: true }] }, true],
+						[{ m: 'history', a: ['openings', OPEN] }, true],
+						[{ m: 'query', a: ['openings'] }, false],
+						[{ m: 'query', a: [{ ghosts: {} }] }, false],
+						[{ m: 'query', a: [{ openings: { output: 'secret' } }] }, false],
+						[{ m: 'query', a: [{ openings: { applications: {} } }] }, false],
+						[{ m: 'query', a: [{ openings: { limit: 0 } }] }, false]
+					] as const) {
+						expect([read, q.validate({ reads: [read] }).valid]).toEqual([read, answers]);
+						const answered = yield* call(admin, 'POST', '/__fuselage/q', { reads: [read] });
+						expect([read, answered.status === 200]).toEqual([read, answers]);
+					}
 					expect((yield* call(jar(), 'GET', '/__fuselage/openapi.json')).status).toBe(401);
 				})
 		);
