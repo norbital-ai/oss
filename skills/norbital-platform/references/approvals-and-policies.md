@@ -8,7 +8,7 @@ Access control is source. Exact shapes: `Parameters<typeof import('@norbital-ai/
 - Policies grant only declared model outputs/verbs (`fuselage check` refuses others, and `access/blind-write-policy` refuses `update`/`delete` grants without at least one readable output on that model). `outputs: { default: …, <name>: … }` takes nested `{ where?, history?, <relation>?: { where? } }` trees (`{}` = all rows). Model-level shorthands: `read: true | ReadGrant` (for `outputs: { default: {} | grant }`) and `crud: true` (for `{ outputs: { default: {} }, create: {}, update: {}, delete: {} }`, explicit keys override; requires model to declare `create`, `update`, and `delete`). Policies filter rows, never shape — narrower audiences get narrower outputs.
 - `history: true` grants history under the root `where` (losing row access loses history). `create`/`update` take `{ fields?, <relation>?, where?, refuse?, verdict? }` (`{}` = all declared fields); `update.moves` grants state transitions; `delete` takes `{ where?, refuse?, verdict? }`. Declarative write/delete `where` evaluates natively (`after` on `create`, `before` on `update`/`delete`) without booting a guest isolate when no `verdict` is declared, refusing mismatches with `refuse` (catalogue key, default `'forbidden'`).
 - `capabilities`: `automations` (manual starts by person/agent; code needs none; a public policy's only capability, naming only `mode: 'call'` automations its visitors' pages call), `syncs` (`'<model>.<sync>'` remote refreshes; model must be readable), `apps` (including kiosks), `tools`, `mcp`, and `personal_connections` (personal integration definitions a member may connect and manage at `/connections` or via `<Connections />`).
-- Authority is per access point on the root model's policies (including nested layers). Unreadable rows do not exist; hidden fields cannot be filtered, sorted or aggregated. Every member reads `sys_user` (`directory`); `sys_file` listers grant `meta`. Automations hold only their `policies`; effects run as their writer.
+- Authority is per access point on the root model's policies (including nested layers). Unreadable rows do not exist; hidden fields cannot be filtered, sorted or aggregated. Staff read each other's `sys_user` `directory` output (id, name), and external members their own and their party's; `sys_file` listers grant `meta`. Automations hold only their `policies`; effects run as their writer.
 
 ## Admission & limits
 
@@ -25,18 +25,18 @@ Access control is source. Exact shapes: `Parameters<typeof import('@norbital-ai/
   - a gate naming `{ name, teams?: [<sys_team id>], users?: [<sys_user id>], required?: number }` (default `required: 1` for M-of-N quorums),
   - a policy gate `{ name, policy: '<policy>', no_approver?: '<message key>', required?: number }` that resolves every `sys_team` holding `policy` internally when the request opens or resubmits (refusing with `no_approver` if no team holds it; use `teams_holding(ctx, '<policy>')` from `@norbital-ai/fuselage` when a verdict needs to query and filter policy-holding teams before passing `teams: [...]`), or
   - a list, `{ name, all: [{ name?, teams?, users?, policy?, no_approver?, required? }, ...] }`, where every gate must meet its `required` quorum before the step completes.
-  Set `distinct_approvers: true` so no user may sign more than one gate or step. Branch in code; no runtime route models or second decision engine. Approval is a separate lock, never a business state named `approved`.
+    Set `distinct_approvers: true` so no user may sign more than one gate or step. Branch in code; no runtime route models or second decision engine. Approval is a separate lock, never a business state named `approved`.
 - Flows snapshot on open (releases never rewrite open flows) and re-evaluate on resubmit (changed steps restart at step 1). Steps run in order; eligible team members or users decide each gate.
 - Held writes return `pending_approval` (`request_id`, `records`). Submitters cannot review their own requests (even if admin or on the team). Resubmitting keeps the request pending even if policy now allows directly.
 
-| State | Decision | Result |
-| --- | --- | --- |
-| Pending | `approve` (step approver) | next step, or Approved after last |
-| Pending | `reject` (reason required) | Rejected; checkpoint restored |
-| Pending | `request_changes` (reason required) | ChangesRequested; data stays |
-| ChangesRequested | requester Save | resubmits same request |
-| Open | superseder approves (reason required) | Superseded; data stays |
-| Open | requester `withdraw` (page only) | Withdrawn; checkpoint restored |
+| State            | Decision                              | Result                            |
+| ---------------- | ------------------------------------- | --------------------------------- |
+| Pending          | `approve` (step approver)             | next step, or Approved after last |
+| Pending          | `reject` (reason required)            | Rejected; checkpoint restored     |
+| Pending          | `request_changes` (reason required)   | ChangesRequested; data stays      |
+| ChangesRequested | requester Save                        | resubmits same request            |
+| Open             | superseder approves (reason required) | Superseded; data stays            |
+| Open             | requester `withdraw` (page only)      | Withdrawn; checkpoint restored    |
 
 - `ctx.approvals.decide(id, { revision, decision, reason? })` (members on pages only; automations/effects never decide; use the viewed approval revision and its `moves`. On conflict show the updated proposal for a fresh decision). Its answer's `skipped` names each held record or field the decision left as it is (its model is gone, or a rollback could not restore it), and why; a rollback it cannot finish is refused and the request stays held. A pending step with no active eligible approver besides the requester surfaces as `stalled: true` in `ApprovalView` and the approval panel so an administrator can add an approver to the team or close the request. Finished requests stay (`ctx.approvals.list({ all: true })`). On a page, `const requests = $derived(ctx.approvals.list({ model }))` is a live read (`.current`, `.loading`, `.error`) that follows every request's moves: no refresh counter.
 - Held deletes commit only the request (rows remain with `$approval.pending_delete`); final approval re-runs transform with `ctx.approving` and deletes rows + `with`/`on_approved` atomically. Rollback writes `restored` revisions.

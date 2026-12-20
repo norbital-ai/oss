@@ -6,25 +6,25 @@ Read before adding a model or field, splitting a catalogue, or designing configu
 
 Do not map every prompt noun or UI tab to a model. Prefer in order:
 
-| Need | Use |
-| --- | --- |
-| Scalar/pair with built-in meaning (range, money, state, count, file) | built-in field kind (never loose scalar pairs or duplicated sub-fields) |
-| Same-stream variants sharing parent, timeline & actor | one polymorphic model (`kind` + union custom datatype or shaped `json`) |
-| Reusable compound value with validation/editor | `custom_field` + `+renderer.svelte` |
-| Child rows needing FKs, row queries or independent edits under parent | owned child model (`inverse`; commit atomically with parent via layers/`act`) |
-| Authoritative accounting, balance, inventory or entitlement facts | append-only `locked` ledger model (offsetting entries, derived balance) |
-| Independent identity, lifecycle, permissions, history or relational queries | separate model (nest child folders under owner: `data/model/<root>/<child>/`) |
-| Reused effective-dated business variation (rates, thresholds, rubrics, schemas) | validated runtime configuration model |
-| Derivable figure | `computed` field, `sum`/`count` roll-up, or read + pure helper |
+| Need                                                                            | Use                                                                           |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Scalar/pair with built-in meaning (range, money, state, count, file)            | built-in field kind (never loose scalar pairs or duplicated sub-fields)       |
+| Same-stream variants sharing parent, timeline & actor                           | one polymorphic model (`kind` + union custom datatype or shaped `json`)       |
+| Reusable compound value with validation/editor                                  | `custom_field` + `+renderer.svelte`                                           |
+| Child rows needing FKs, row queries or independent edits under parent           | owned child model (`inverse`; commit atomically with parent via layers/`act`) |
+| Authoritative accounting, balance, inventory or entitlement facts               | append-only `locked` ledger model (offsetting entries, derived balance)       |
+| Independent identity, lifecycle, permissions, history or relational queries     | separate model (nest child folders under owner: `data/model/<root>/<child>/`) |
+| Reused effective-dated business variation (rates, thresholds, rubrics, schemas) | validated runtime configuration model                                         |
+| Derivable figure                                                                | `computed` field, `sum`/`count` roll-up, or read + pure helper                |
 
 - Inline values born, edited, sealed and discarded with the parent (stable item keys, never array index, when items are referenced).
 
 ## Data load & storage economy
 
-Storage and write load are first-class modeling criteria (per-tenant serverless PostgreSQL, native `sys_history` audit rows, and object storage). Store only what the business needs:
+Storage and write load are first-class modeling criteria (a PostgreSQL database per tenant that sleeps when idle, a history row for every change, and object storage). Store only what the business needs:
 
 - **Collapse high-frequency streams; never store raw telemetry or heartbeat logs.** Keep current state as a snapshot on the owning entity, roll path/series history into bounded compressed summaries (e.g. Ramer-Douglas-Peucker simplified tracks with rounded coordinates and a hard point cap) on the session/trip record, and store deduplicated incident/exception rows (`occurrence_count`, `ended_at`) instead of one row per sample. Leave raw high-volume archives in the upstream system of record.
-- **Suppress no-op and stationary writes.** Syncs and webhooks skip unchanged/stationary heartbeats (emit updates only on meaningful movement, state/threshold delta, or a bounded liveness window) so WAL, dead tuples, and `sys_history` stay small and idle databases sleep.
+- **Suppress no-op and stationary writes.** Syncs and webhooks skip unchanged/stationary heartbeats (emit updates only on meaningful movement, state/threshold delta, or a bounded liveness window) so WAL, dead tuples and record history stay small and idle databases sleep.
 - **Bound inline arrays, numeric precision, and file budgets.** Cap custom-field/JSON arrays, round noisy measurements to operational precision (e.g. 5-decimal GPS ≈ 1.1 m), and set tight per-field `file` `max` limits (`5MiB` for photos/receipts/PDFs; reserve `20MiB` for genuinely large engineering/media files).
 - **Never store speculative, raw-payload, or derivable data.** Derive KPIs, scorecards, and roll-ups on read (`computed`, `sum`/`count`, pure helpers); never dump raw webhook/API payloads or redundant snapshot columns onto rows.
 

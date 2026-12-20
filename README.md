@@ -1,72 +1,44 @@
 # Norbital OSS
 
-The open-source workspace framework, UI system, and shared libraries used by Norbital.
+The open-source half of [Norbital](https://norbital.ai): Fuselage (the framework a business workspace is written in and
+the engine that runs it), its UI kit, and the shared libraries and service a host needs.
 
-Starter workspaces live in their own repository:
-[**norbital-ai/templates**](https://github.com/norbital-ai/templates).
+- **Writing a workspace?** Start from a template in [norbital-ai/templates](https://github.com/norbital-ai/templates)
+  and the [documentation](https://norbital.ai/docs).
+- **Hosting one yourself?** [`@norbital-ai/fuselage-server`](./packages/fuselage-server) is a complete example host.
+- **Changing a package?** [CONTRIBUTING.md](./CONTRIBUTING.md), then [RELEASING.md](./RELEASING.md).
 
-## Packages
+## What is here
 
-- [`@norbital-ai/fuselage`](./packages/fuselage) — tenant workspace authoring SDK, runtime, and client
-- [`@norbital-ai/fuselage-cli`](./packages/fuselage-cli) — the compiler, the `fuselage` command and the test kit (a workspace
-  devDependency)
-- [`@norbital-ai/fuselage-server`](./packages/fuselage-server) — an example untethered host: one workspace's release from one process
-- [`@norbital-ai/host-api`](./packages/host-api) — versioned host/release contract, port types, boundary Schemas, conformance kit and shared Node port implementations (`./node`)
-- [`@norbital-ai/store`](./packages/store) — typed schema, query, SQL and migration layer shared by workspaces and hosts
-- [`@norbital-ai/ui`](./packages/ui) — Svelte component library and design tokens
-- [`@norbital-ai/providers`](./packages/providers) — host-registered integration and inference providers
-- [`@norbital-ai/app-shell`](./packages/app-shell) — native iOS and Android shell and the `norbital-app` CLI
+| Directory                                                | What it is                                                                                                      |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [`packages/fuselage`](./packages/fuselage)               | `@norbital-ai/fuselage`: declarations, page SDK, shell client, protocol and engine                              |
+| [`packages/fuselage-cli`](./packages/fuselage-cli)       | `@norbital-ai/fuselage-cli`: the compiler, the `fuselage` command and the test kit (a workspace devDependency)  |
+| [`packages/fuselage-server`](./packages/fuselage-server) | `@norbital-ai/fuselage-server`: an example untethered host, one workspace's release from one process            |
+| [`packages/host-api`](./packages/host-api)               | `@norbital-ai/host-api`: the versioned contract between a host and a release, with shared Node ports at `/node` |
+| [`packages/providers`](./packages/providers)             | `@norbital-ai/providers`: the integration, chat and inference drivers a host registers                          |
+| [`packages/store`](./packages/store)                     | `@norbital-ai/store`: schemas as values, and the SQL every read, write and migration emits                      |
+| [`packages/ui`](./packages/ui)                           | `@norbital-ai/ui`: Svelte views, inputs, layout and design tokens                                               |
+| [`packages/app-shell`](./packages/app-shell)             | `@norbital-ai/app-shell`: the native iOS and Android shell and the `norbital-app` command                       |
+| [`services/convert`](./services/convert)                 | Norbital Convert: documents to PDF or Office files, and files to HTML or JSON, over HTTP                        |
+| [`skills`](./skills)                                     | The authoring and platform guides that agents read; they compile into Fuselage's docs                           |
+| [`changelog`](./changelog)                               | One entry per product release                                                                                   |
 
-Templates are authored in [`norbital-ai/templates`](https://github.com/norbital-ai/templates),
-whose CI builds and uploads each template release. This repository holds no template
-source.
-
-## Documentation
-
-Docs live next to the code they describe:
-
-| Area                | Location                                                                                                                                                                                                                                 |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Package guides      | package-local `docs/` and `README.md` (`packages/<name>/`)                                                                                                                                                                               |
-| API reference       | Generated by Fuselage's package build from the OSS source declarations, published as `@norbital-ai/fuselage/docs`, and rendered at [`/docs/api-reference`](https://norbital.ai/docs/api-reference); no copy is stored in this repository |
-| Template workspaces | [`norbital-ai/templates`](https://github.com/norbital-ai/templates)                                                                                                                                                                      |
-| Release contracts   | [`release/README.md`](./release/README.md), [`RELEASING.md`](./RELEASING.md)                                                                                                                                                             |
+Each package's README and `docs/` sit beside its code. The API reference is generated from the source's doc comments by
+Fuselage's build, published as `@norbital-ai/fuselage/docs` and rendered at
+[norbital.ai/docs/api-reference](https://norbital.ai/docs/api-reference).
 
 ## Development
 
-Requires Node.js 26+ and Bun 1.4 (the workspace pins `bun@1.4.1`). Bun installs packages and runs
-package scripts; Node.js runs the code.
+Needs Node.js 26.13.1 or newer and Bun 1.4.1. Bun installs packages and runs scripts; Node.js runs the code.
 
 ```sh
 bun install
+bun install --cwd services/convert
 bun run check
 ```
 
-The root `package.json` declares the Bun workspaces, the dependency catalog and overrides;
-`bunfig.toml` sets the hoisted layout and the one-day release-age gate.
-
-Every compiled package builds through Turbo during `bun pm pack`; Fuselage and UI use `svelte-package`,
-while the TypeScript-only packages use `tsc`. Publication checks copy source into an isolated
-workspace, install its frozen lockfile (tarballs the cache lacks are fetched, never re-resolved), and
-test cold prepack there. Archive contents and declarations are
-validated before the temporary workspace and archives are removed. Live package output is preserved.
-Consumers install released packages from the configured registry; no consumer reads this repository
-through a sibling path.
-
-The product packages share the workspace release version; each shared package keeps its own version line
-([RELEASING.md](RELEASING.md)). The workflow publishes missing immutable versions and skips versions already on the registry.
-Consumers commit their matching manifest and lockfile updates after publication. See
-[`RELEASING.md`](./RELEASING.md) for the release workflow.
-
-Each template repository's CI builds every template once and uploads its release (bundle, source and
-seed, by digest; `fuselage templates publish`); each template pins its own dependencies with its committed
-lockfile. There is no platform release, no
-builder image, and no tenant-runtime image; the Convert service publishes its own OCI image. The
-provider-neutral distribution contract is documented in
-[`release/README.md`](./release/README.md).
-
 ## License
 
-Licensed under the [GNU Affero General Public License v3.0](./LICENSE).
-If you modify Norbital OSS and make it available to users over a network,
-AGPLv3 requires you to offer those users the corresponding source code.
+Licensed under the [GNU Affero General Public License v3.0](./LICENSE). If you modify Norbital OSS and make it available
+to users over a network, AGPLv3 requires you to offer those users the corresponding source code.

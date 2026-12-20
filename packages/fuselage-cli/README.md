@@ -1,8 +1,8 @@
 # `@norbital-ai/fuselage-cli`
 
-Fuselage's tooling: the compiler, the `fuselage` command and the test kit. A workspace takes it as an exact devDependency at
-its `@norbital-ai/fuselage` release (`fuselage templates lock` writes it from that release's `toolchain.json`); it never enters
-a release, and no host loads it at run time.
+What a workspace author runs: the compiler, the `fuselage` command and the test kit. A workspace takes it as an exact
+devDependency at its `@norbital-ai/fuselage` release (`fuselage templates lock` writes it from that release's
+`toolchain.json`). It never enters a release, and no host loads it at run time.
 
 ```sh
 bun add --exact @norbital-ai/fuselage
@@ -12,16 +12,27 @@ bunx fuselage build
 bunx fuselage test
 ```
 
-- `fuselage` — `sync`, `check`, `build`, `test`, `dev`, `seed` on one workspace, `platform` (a host's shared platform layer), and `templates` (`check`, `lock`, `test`,
-  `verify`, `publish`) from a template repository root ([API reference](https://norbital.ai/docs/api-reference)).
-- `@norbital-ai/fuselage-cli/test` — the test kit: `TestWorkspace.layer(options)` and the Effect Vitest helpers. Guest
-  code runs on the kit's own runner.
+| Command                                                 | What it does                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `fuselage sync`                                         | evaluates the declarations and writes their types into `.norbital/`            |
+| `fuselage check`                                        | every author error and type error; run it before a commit                      |
+| `fuselage test [dir] [vitest args…]`                    | the workspace's own tests                                                      |
+| `fuselage build`                                        | the release under `.norbital/`, and the next migration when the schema changed |
+| `fuselage dev`                                          | serves with the workspace's host file, or builds on save for a local platform  |
+| `fuselage seed --bank=<dir>`                            | private demo rows, through the workspace's `seed/+seeder.ts`                   |
+| `fuselage platform <dir>`                               | the browser layer a host shares between builds                                 |
+| `fuselage templates check\|lock\|test\|verify\|publish` | a template repository's CI, from its root                                      |
+
+Every flag is in the [API reference](https://norbital.ai/docs/api-reference). `@norbital-ai/fuselage-cli/test` is the test kit:
+`TestWorkspace.layer(options)` and the Effect Vitest helpers. Guest code runs on the kit's own runner.
+
+## How it builds
 
 The compiler bundles Fuselage's own modules (the shell, the page SDK, the declaration edge) from the `@norbital-ai/fuselage` it
 resolves; in the oss checkout, running from source, it bundles Fuselage's source beside it. Its view of Fuselage's internals is
 `@norbital-ai/fuselage/tooling`, which is not an API.
 
-`fuselage check` still bundles and validates the runtime, but omits the release build's second compression pass.
+`fuselage check` bundles and validates the runtime without the release build's second compression pass.
 Builds cache the SDK browser layer under `.norbital/cache/platform-layer`, keyed by the exact lockfile,
 compiler location and local overlay stamp; workspace pages and import boundaries are rebuilt and validated.
 Source-mode compiler development bypasses this cache.

@@ -18,7 +18,7 @@ export default define_app({
 	splash: { color: '#FFFFFF' }, // optional `image`, defaults to the icon
 	theme_color: '#FFFFFF', // optional fallback for splash, background and offline colours
 	host: 'https://norbital.example', // an origin; https, http only for localhost, 127.0.0.1, 10.0.2.2, *.localhost
-	workspace: 'https://acme.workspaces.norbital.example/app/cleaner/jobs', // optional: pins the app (below)
+	workspace: 'https://acme.norbital.example/app/cleaner/jobs', // optional: pins the app (below)
 	allow_navigation: ['*.stripe.com'], // extra hosts that stay in the WebView
 	capabilities: {
 		location: { background: true, purpose: '…' }, // usage strings, background mode, Android permissions
@@ -31,22 +31,22 @@ export default define_app({
 });
 ```
 
-| Key               | Meaning                                                                                                     |
-| ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| `host`            | Required. The server the app belongs to, as an origin (scheme, host, optional port; no path or slash).      |
-| `start`           | Optional. Initial page on the app's host or a subdomain, without pinning it; e.g. a platform's workspace picker. |
-| `workspace`       | Optional. One workspace page, path included, on `host`'s origin or a subdomain of its hostname.             |
-| `allow_navigation` | Optional. Extra HTTPS hosts (`*.` for subdomains) that stay in the WebView; they never receive the runtime. |
+| Key                | Meaning                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `host`             | Required. The server the app belongs to, as an origin (scheme, host, optional port; no path or slash).           |
+| `start`            | Optional. Initial page on the app's host or a subdomain, without pinning it; e.g. a platform's workspace picker. |
+| `workspace`        | Optional. One workspace page, path included, on `host`'s origin or a subdomain of its hostname.                  |
+| `allow_navigation` | Optional. Extra HTTPS hosts (`*.` for subdomains) that stay in the WebView; they never receive the runtime.      |
 
 **Pinned** (`workspace` set): the app opens `workspace` and is home on that workspace's origin only. The runtime sets
 `fuselage_device.pinned: true`, so the Fuselage shell hides its workspace switcher and the platform link.
 
 **Unpinned** (`workspace` unset): the app opens `start`, else `host`, and is home on the host origin and every subdomain of the
 host's hostname, on the same scheme and port. On a Norbital platform the host's root answers with workspace selection
-and every workspace (`<handle>.<workspace-domain>`) is a subdomain, so the Fuselage shell's own switcher moves between them
+and every workspace (`<handle>.<host>`) is a subdomain, so the Fuselage shell's own switcher moves between them
 inside the app; `fuselage_device.pinned` is absent. A self-hosted `fuselage-server` serves its one workspace at its root.
 
-Only home documents receive the device runtime and the native bridge; a store build (`build`, `upload`) needs an
+Only home documents receive the device runtime and the native bridge; a store build (`build`, `deploy`) needs an
 `https` host and, when set, an `https` workspace.
 
 ## CLI

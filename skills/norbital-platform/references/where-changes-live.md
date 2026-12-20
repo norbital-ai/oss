@@ -4,30 +4,32 @@ Inspect the declaration and configuration model before deciding whether a change
 
 ## Source (requires merge)
 
-| Change | Home |
-| --- | --- |
-| Models, fields, constraints, indexes, layers, transforms, effects | `src/data/model/<name>/+model.ts` |
-| File/remote syncs | `+<sync>.sync.ts` beside model |
-| Integration driver, config/credential schemas, webhooks, rate, `test` | `src/integration/<name>/+integration.ts` |
-| Custom datatypes & renderers | `src/data/custom_field/<name>/` |
-| Policies, approval verdicts | `src/access_control/policy/` |
-| Staff membership entitlements, zone, locale, languages, theme, connections, limits, AI | `src/+workspace.ts` |
-| Apps, pages, kiosks, automations, MCP, briefs, workspace skills, secrets | `src/app/`, `automation/`, `agent/`, `+secrets.ts` |
+| Change                                                                                 | Home                                               |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Models, fields, constraints, indexes, layers, transforms, effects                      | `src/data/model/<name>/+model.ts`                  |
+| File/remote syncs                                                                      | `+<sync>.sync.ts` beside model                     |
+| Integration driver, config/credential schemas, webhooks, rate, `test`                  | `src/integration/<name>/+integration.ts`           |
+| Custom datatypes & renderers                                                           | `src/data/custom_field/<name>/`                    |
+| Policies, approval verdicts                                                            | `src/access_control/policy/`                       |
+| Staff membership entitlements, zone, locale, languages, theme, connections, limits, AI | `src/+workspace.ts`                                |
+| Apps, pages, kiosks, automations, MCP, briefs, workspace skills, secrets               | `src/app/`, `automation/`, `agent/`, `+secrets.ts` |
 
 ## Runtime (no release)
 
-| Change | Home |
-| --- | --- |
-| Teams, their hierarchy and the policies each holds | `sys_team` rows an administrator edits |
-| Member identities, affiliation, admin flag, supplemental grants | guarded identity ops & declared membership models |
-| Connected accounts (pairing, credentials, config, listen, classifier, pause) | `sys_integration` rows |
-| Envoys (name, audience, policies, DM/triage/task) & channel bindings (`scope`, `group_messages`) | `sys_envoy` & `sys_envoy_channel` rows |
-| Chat models, AI budgets, the system agents automations start (on/off, spend limits), retention | Settings → Organization (`sys_config`) |
-| Auto-fix (on/off, triggers, read policies, spend limits) | the Bulletin's header, on Colony |
-| Business catalogues, rates, formulas, extraction schemas, templates | validated runtime configuration models |
-| Secret values | Settings (sealed store) |
-| Personal settings & workspace display name | `sys_user` (`personal`) & `sys_workspace` — see `records` skill |
-| Personal skills | `personal_skill` tool (private, never in releases) |
+| Change                                                                                                                            | Home                                                                |
+| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Teams, their hierarchy and the policies each holds                                                                                | `sys_team` rows an administrator edits                              |
+| Member identities, affiliation, admin flag, supplemental grants                                                                   | guarded `sys_user.update`, invitations & declared membership models |
+| Connected accounts (pairing, credentials, config, listen, classifier, pause)                                                      | `sys_integration` rows                                              |
+| Envoys (name, audience, policies, DM/triage/task) & channel bindings (`scope`, `group_messages`)                                  | `sys_envoy` & `sys_envoy_channel` rows                              |
+| Chat models, AI budgets, the system agents automations start (on/off, spend limits), invitation expiry, session length, retention | Settings → Organization (`sys_config`)                              |
+| Auto-fix (on/off, triggers, read policies, spend limits)                                                                          | the Bulletin's header, on Colony                                    |
+| Business catalogues, rates, formulas, extraction schemas, templates                                                               | validated runtime configuration models                              |
+| Secret values                                                                                                                     | Settings (sealed store)                                             |
+| Personal settings & workspace display name                                                                                        | `sys_user` (`personal`) & `sys_workspace` — see `records` skill     |
+| Personal skills                                                                                                                   | `personal_skill` tool (private, never in releases)                  |
+
+Each administrator screen, its defaults and its effect: `references/workspace-administration.md`.
 
 ## Never & verification
 

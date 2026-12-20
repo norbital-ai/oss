@@ -1,62 +1,58 @@
 # Releasing
 
-The product packages (`PRODUCT_PACKAGES` in `@norbital-ai/host-api`'s `first-party.ts`: the SDK, the
-CLI and the standalone server) carry the workspace manifest's release version and move together. Each
-shared package (`app-shell`, `host-api`, `providers`, `store`, `ui`) keeps its own immutable version
-line; a product package pins the exact shared versions it was tested with. A change on `main`
-publishes every package whose version is not on GitHub Packages yet.
+What this repository publishes, how a release is made, and who takes it.
 
-## Contributor flow
+| Published                                                    | Where                                              | Version                                                               |
+| ------------------------------------------------------------ | -------------------------------------------------- | --------------------------------------------------------------------- |
+| `fuselage`, `fuselage-cli`, `fuselage-server` (the product)  | GitHub Packages, under `@norbital-ai`              | one release version, the root `package.json`'s                        |
+| `app-shell`, `host-api`, `providers`, `store`, `ui` (shared) | the same                                           | each its own, raised when its bytes change                            |
+| Norbital Convert                                             | `ghcr.io/norbital-ai/convert`, for amd64 and arm64 | `services/convert/package.json`'s, published once by its own workflow |
 
-1. Make and verify the package change with `bun run check`.
-2. Keep every product manifest at the workspace version in the root `package.json`. Give a shared
-   package whose bytes changed a new version first, and pin it exactly where a product depends on it.
-3. Write `changelog/<version>.md` for the release version: a `breaking: true|false` header, then what the
-   release changes for a workspace. `breaking: true` means a workspace's source must change to take it, and
-   the entry says how: a host hands those words to the workspace's agent. `publication:check` fails without
-   the entry.
-4. Merge to `main`. CI runs the unit suite and the package gates; the release workflow starts only
-   once CI has passed, on the exact commit CI passed, and builds, packs, and publishes each package
-   whose version is not already on the registry, using the attested archives prepared by
-   `resolve-published-packages.ts`. It does not re-run CI's unit, lint and type suite; it does run
-   `publication:check` again on the packed archives.
-5. After the release publishes, re-resolve and commit every consumer lockfile. A consumer manifest
-   bumped to the new version while its lockfile still pins the old one fails its frozen install, so the manifest bump and the lockfile
-   must land in the same commit — and neither can land before the version exists on the registry.
+A published version is immutable: a change of bytes takes a new version. Nothing here moves a consumer. A template pins its
+own Fuselage release until its author raises it, and a workspace moves when its owner says so.
 
-`readPublicPackageEntries` rejects a product package whose version differs from the workspace
-version and a first-party dependency that is neither a workspace link nor the exact version its
-package declares. The publish step skips a version already on the registry only when its published
-integrity equals the packed archive's; different bytes at an occupied version fail the release.
+## Release the packages
+
+1. Set the versions: `bun run bump <version> [--shared=<package>:<version>,…]`. It writes the product version to the root
+   and the three product manifests, the named shared versions, a new patch for every shared package that depends on
+   one of them, `packages/fuselage/toolchain.json` and `bun.lock`.
+2. Write `changelog/<version>.md`: a `breaking: true|false` header, then what the release changes for a workspace.
+   `breaking: true` means a workspace's source must change to take it, and the entry says how.
+3. Run `bun run check`. Its last step, `publication:check`, packs every public archive from a clean copy of the source, refuses
+   a product package off the release version, a stale `bun.lock` or a missing changelog entry, then installs the
+   archives together in an empty graph and imports every export.
+4. Merge to `main`. When CI passes, the release workflow builds and packs the exact commit CI passed and publishes each
+   package whose version the registry does not hold. A version already there with the same bytes is skipped; one with
+   different bytes fails the release before anything is published. When the product was published, its changelog entry
+   becomes the GitHub Release `v<version>`.
+5. Raise each consumer's manifest and lockfile in one commit, once the version is on the registry: a manifest without its
+   lockfile fails a frozen install. Templates use `fuselage templates lock`.
+
+The workflow's job summary records the package key, a hash over every archive's name, version and sha512: the audit record
+of the bytes it published.
 
 ## Changelog
 
-`changelog/` holds one entry per product release (`scripts/lib/changelog.ts` reads it). The release workflow
-publishes the entry as the GitHub Release `v<version>` on the commit it published. A host learns of a release
-when its operator announces it (`env deploy announce` in the realm sends every entry): from then on the host
-offers the release to its workspaces, takes it for those that asked for automatic updates when no entry
-between their version and it is breaking, and otherwise hands the entries to the workspace's agent.
+`changelog/` holds one entry per product release (`scripts/lib/changelog.ts` reads it). A host learns of a release when its
+operator announces it, with every entry. From then on the host offers the release to its workspaces. One that asked for
+automatic updates takes it by itself when no entry between its version and the release is breaking; otherwise the entries go
+to the workspace's agent, which makes the change for its people to merge.
 
-## Package registry
+## Registry
 
-The workflow defaults the repository variable
-`NORBITAL_PACKAGE_REGISTRY` to GitHub Packages (`https://npm.pkg.github.com`). Publication uses
-`npm publish --provenance` on the pre-packed archives under `dist/package-archives/`; the resolved
-package key is recorded in the job summary as the audit record of exactly which bytes were
-published. Set
-`NPM_REGISTRY_TOKEN` when publication needs a separate credential (the workflow falls back to the
-GitHub token). An already-published version with identical bytes is skipped, not failed — the set converges
-rather than turning an ordinary source-only push into a red release. Published archives carry the `realm-v25`
-dist-tag; `latest` is not moved, so consumers should pin exact versions. A deployed pin keeps meaning
-the bytes it was tested with. Consumers configure the `@norbital-ai`
-scope and a read token through `.npmrc`.
+Archives publish with npm provenance under the `realm-v25` dist-tag. `latest` never moves, so pin exact versions. Consumers set
+the `@norbital-ai` scope and a read token in `.npmrc`.
+
+| Setting                                | What it does                                                           |
+| -------------------------------------- | ---------------------------------------------------------------------- |
+| `NORBITAL_PACKAGE_REGISTRY` (variable) | the registry to publish to; `https://npm.pkg.github.com` when unset    |
+| `NPM_REGISTRY_TOKEN` (secret)          | the credential to publish with; the workflow's GitHub token when unset |
+
+`scripts/resolve-published-packages.ts` packs the set (`--source workspace`, what the workflow runs) or downloads and
+verifies a published one (`--source registry`), and writes each package's name, version, tarball and sha512 to `--output`.
 
 ## Template releases
 
-Templates are released from their own repositories, whose CI builds each template once and uploads its
-release (bundle, source and seed, each named by its digest) to the release store, and which own their
-dependency locking. This repository publishes packages
-and, separately, the Convert service image.
-
-There is no platform release, no builder image, and no tenant-runtime image. See
-[`release/README.md`](./release/README.md) for the complete distribution contract.
+Templates are released from [their own repositories](https://github.com/norbital-ai/templates). CI runs one `fuselage build` per
+template, and `fuselage templates publish` packs its bundle, source and seed, each named by its digest, for a release store. A
+host serves that release only once its operator names the bundle digest.

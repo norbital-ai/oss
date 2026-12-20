@@ -9,6 +9,4 @@ Public surface:
 - `@norbital-ai/store/catalog`, `/decode`, `/cursor`, `/hash` — focused catalog, read-IR decoder, cursor, and hashing entries
 - `@norbital-ai/store/sqlserver` — structured external SQL Server read, CDC, and idempotent submission programs
 
-Append-only audit log compilation lives in `@norbital-ai/fuselage-server`.
-
-See [the store guide](./docs/README.md).
+[The store guide](./docs/README.md) covers the compilers, the schema invariants and the migration format.

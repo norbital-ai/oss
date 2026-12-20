@@ -1,30 +1,30 @@
-# UI package
+# UI guide
 
-`@norbital-ai/ui` is the shared visual system for Norbital interfaces and Fuselage tenant apps.
+How to build a page or record view with `@norbital-ai/ui`, and what belongs in the package.
 
-## Goal
-
-Give applications accessible, consistent Svelte components and layout primitives while keeping domain
-logic and tenant presentation decisions in the workspace that uses them.
+| Page                                    | What it covers                                                   |
+| --------------------------------------- | ---------------------------------------------------------------- |
+| This page                               | reads, composing views, toolbars, forms, text formats, selection |
+| [Filters](./filters.md)                 | the filter editor: scopes, related records and limits            |
+| [Structured data](./structured-data.md) | objects, lists and JSON Schemas: view, edit and compare          |
+| [Time inputs](./time-inputs.md)         | dates, times, periods and their precision                        |
+| [Event calendar](./event-calendar.md)   | day, week, month and timeline views                              |
+| [Record history](./record-history.md)   | the revision scrubber and the timeline of related changes        |
 
 ## What belongs here
 
-| Layer               | Responsibility                                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Design foundation   | Tokens, base styles, typography, colour, editor themes, logos, and favicons.                                    |
+| Layer               | Responsibility                                                                                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Design foundation   | Tokens, base styles, typography, colour, editor themes, logos, and favicons.                                                                                                                                   |
 | Headless behaviors  | `@norbital-ai/ui/behaviors`: Svelte 5 runes primitives (focus, dismiss, popups, drag/resize/reorder, table columns, numeric/locale/IME helpers, persistence) shared by built-in components and tenant widgets. |
-| Portable primitives | Buttons, cards, dialogs, inputs, layout primitives, navigation, and feedback components built on the behaviors. |
-| Views               | Table, Board, Form, RecordShell and the other model views.                                                      |
+| Portable primitives | Buttons, cards, dialogs, inputs, layout primitives, navigation, and feedback components built on the behaviors.                                                                                                |
+| Views               | Table, Board, Form, RecordShell and the other model views.                                                                                                                                                     |
 
-## Boundaries
-
-Entries and the base stylesheet are listed in the [package README](../README.md).
-
-- Keep tenant-specific workflows, data fetching, model hooks, and one-off visual treatment out of
-  this package.
+Keep workspace-specific workflows, data fetching, model hooks and one-off styling out of this package. Entries and the base
+stylesheet are in the [package README](../README.md).
 
 Source follows component functions: tables, boards, records, relations, approvals, runs, logs,
-charts, matrices, maps, pivots, filters and capture each own their components and supporting code.
+charts, date matrices, maps, calendars and filters each own their components and supporting code.
 `client` declares the structural host contract; `read` owns read presentation, and `effect` owns
 query execution and lifetime. Shared text, cells and actions have their own modules; only
 `utilities` groups unrelated small helpers. Add companions beside their owner.
@@ -49,16 +49,20 @@ as an Effect with `yield*`.
 	import type { Id } from '@norbital-ai/fuselage';
 	import type { PageContext } from '@norbital-ai/fuselage/page';
 	let { ctx, selected }: { ctx: PageContext; selected: Id<'orders'> | null } = $props();
-	const order = $derived(selected === null ? null : ctx.query({ orders: { where: { id: { eq: selected } }, limit: 1 } }));
+	const order = $derived(
+		selected === null ? null : ctx.query({ orders: { where: { id: { eq: selected } }, limit: 1 } })
+	);
 </script>
 
-{#if order?.loading}<p>Loading…</p>{:else if order?.current?.orders.rows[0]}<p>{order.current.orders.rows[0].number}</p>{/if}
+{#if order?.loading}<p>Loading…</p>{:else if order?.current?.orders.rows[0]}<p>
+		{order.current.orders.rows[0].number}
+	</p>{/if}
 ```
 
 Identical reads share a subscription, released after a 30-second grace when its last reactive reader
 leaves. Changed arguments create a new query; check its loading and error states before showing an
 empty result. Live reads receive relevant commits from the host. `aggregate` and `history` use the
-same contract. Read the public page's `ctx.query` state during SSR and hydration. browser
+same contract. A public page reads `ctx.query` on the server and hydrates from those answers; its live
 queries begin after mount.
 
 Host components with ordinary Effects or Streams can use `observe_once(() => effect)` or
@@ -105,9 +109,8 @@ A page's write is one call: `const save = use_act(ctx)`, then `save.run(ctx.act(
 ## Toolbar actions
 
 The view toolbar's ⚡ menu derives its standard rows from the model's exposure to the viewer, with no page
-configuration: callables and model syncs (remote reads, file Import, Download template and Export),
-Export CSV, "Update selected records" (declared and permitted update fields) and "Delete selected records" (declared and
-permitted delete). An undeclared or unpermitted row is absent. It watches an import run to its
+configuration: Sync now, file Import, Download template and Export for the model's syncs, else Export CSV. An undeclared or
+unpermitted row is absent. It watches an import run to its
 end in one step: a spinner, then the counts as a toast with any warnings in the menu, or, when a finding refuses, its
 findings and nothing written. A page adds ad-hoc rows (running an automation by hand) with
 `toolbar.actions`, listed under Actions, each pure configuration:
@@ -116,7 +119,7 @@ findings and nothing written. A page adds ad-hoc rows (running an automation by 
 toolbar={{
 	actions: [
 		{ icon: 'lucide:check', name: ctx.t('settle'), description: ctx.t('settle_hint'), requires_selection: true,
-			run: (selected) => ctx.act({ 'obligation.update': selected.map((row) => ({ target: row, set: { state: 'FULFILLED' } })) }) },
+			run: (ids) => settle(ids) }, // the selected ids: read their rows' `revision`, then return one `ctx.act`
 		{ icon: 'lucide:refresh-cw', name: ctx.t('refresh'), run: () => ctx.run('catalogue_refresh', {}) }
 	]
 }}
@@ -130,16 +133,12 @@ and teardown.
 `requires_selection` turns selection on and disables the row until records are selected; without it the row runs
 with whatever is selected (possibly none). `disabled(selected)` returns why it cannot run now.
 
-Update and delete are disabled with "Select records first" until records are selected. Delete confirms in-app,
-naming the count and that it cannot be undone, then deletes each record on its own and reports the result:
-"3 deleted" or "3 deleted, 1 kept: <refusal>".
+Selecting records shows Edit and Delete beside the count in the view's footer, as far as the viewer may use them. Edit
+offers the permitted update fields: check the ones to change, enter each value and apply once; the others stay untouched.
+Delete confirms, then deletes each record on its own and reports how many were deleted and why any was kept. Every
+record's grants, locks and approvals still apply.
 
-Update selected records offers the model's permitted update fields, excluding hidden, derived and
-readonly fields. Check each field to include it, enter its value, then apply once to the selected IDs.
-Unchecked fields stay untouched; explicit false, zero and null values are retained. The native update
-enforces every record's grants and state restrictions and reports refusals or pending approval in the menu.
-
-`toolbar.controls` holds view-local controls beside the title. `toolbar.trailing` accepts a compact
+`toolbar.controls` holds view-local controls before search. `toolbar.trailing` accepts a compact
 snippet flushed to the right edge, before New, for view switchers, tab-local period/date scope pickers,
 or task controls such as a tooltip icon button. Keep page operations in the actions menu unless the
 task needs a direct control.
@@ -150,10 +149,10 @@ task needs a direct control.
 (`{ field, message }`) and returns its unregister. Rules may read `$state` and the draft; their issues
 are `form.semantic_errors`, re-evaluated as values change, so fixing a value clears its issue at once.
 `field` is any key the rule chooses (`repayments.3.amount`): a generated `Field` of that name shows it
-like a field error, and a custom cell reads `form.semantic_error(key)` to highlight itself.
-`form.can_save` is `can_submit` plus no pending save, no `errors` and no issues; every native Save uses
-it, and `submit()`, `prepare()` and `validate()` refuse while an issue remains. `can_submit` stays
-permission-only, so an invalid field is never locked.
+like a field error once the person has touched the field or tried to save, and a custom cell reads
+`form.semantic_error(key)` to highlight itself. `form.can_save` is `can_submit` plus no pending save, no `errors` and
+no issue shown; every native Save uses it, and `submit()`, `prepare()` and `validate()` refuse while any issue remains.
+`can_submit` stays permission-only, so an invalid field is never locked.
 
 ## Text formats
 
@@ -187,7 +186,7 @@ the row, none in the workspace), it shows two places (`5,884.70`). A `decimal` k
 Table and Board select records by default when the catalogue permits edits, deletes or record actions,
 or an author item needs the selection. `toolbar.select: false`, `toolbar.actions: false` and
 `toolbar: false` disable selection; `toolbar.delete: false` hides the generated delete action.
-A table selects its page through the grid's header checkbox, or through "Select this page" on a narrow view. A board's
+A table selects its page through the grid's header checkbox, or through "Select all" in its footer. A board's
 lane header checkbox selects every loaded card in that lane, including cards outside the scroll window. Each card
 also has its own checkbox; its other content still opens the record and supports dragging. Once every loaded card is
 selected, "Select all N matching" adds every matching ID with one id-only read. A searching board offers "Select all"
@@ -196,11 +195,6 @@ Selection survives paging and clears when its model, scope, filter, sort or sear
 settles. Changing a table's page size also clears it. Clearing or changing a board's selection scope discards an earlier
 select-all response that arrives later.
 
-In addition to row checkboxes, every `Table` supports 2D cell-matrix selection (pointer drag or Shift+click) for TSV
-copy (`⌘C`) while preserving single-click row opening (`inline_edit` stays opt-in). Pass explicit
-`selection_matrix_aggregation` per column to render discrete aggregation metrics inline in the pagination
-footer; unconfigured columns show no footer clutter or implicit totals.
-
-See [native record history](./record-history.md) for the shared revision scrubber and related-record timeline.
-
-- [Time inputs](./time-inputs.md): the public temporal controls, precision and array values.
+Besides rows, a `Table` selects a block of cells by drag or Shift+click and copies it with `⌘C`. Pass
+`selection_matrix_aggregation` per column (`sum_money`, `sum_quantity_by_unit`, `sum_number`, or your own function) to
+show a total of the selected cells in the footer.

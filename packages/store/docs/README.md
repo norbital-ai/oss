@@ -1,6 +1,6 @@
 # Store
 
-`@norbital-ai/store` declares workspace and host schemas as values and compiles PostgreSQL reads, predicates, DDL, migrations, CEL formulas, and external SQL Server programs. A host owns its connections, transactions, batching, and prepared statements. Compilers return Effects with a tagged `StoreError`; no database driver is installed by Store. (Append-only audit log compilation lives in `@norbital-ai/fuselage-server`.)
+`@norbital-ai/store` declares workspace and host schemas as values and compiles PostgreSQL reads, predicates, DDL, migrations, CEL formulas, and external SQL Server programs. A host owns its connections, transactions, batching, and prepared statements. Compilers return Effects with a tagged `StoreError`; Store installs no database driver.
 
 ## Public surface
 
@@ -54,10 +54,9 @@ and physical-definition checks for the host's prepared atomic batch. Concurrent 
 the host's migration lock; filtering malformed catalog rows would conceal drift. `INTROSPECT` includes noninternal triggers
 and function overload identities; extension-owned implementation definitions are excluded, with extension names
 retained. These proofs assume the same schema namespace used by scratch replay (Fuselage uses `public`).
-`physical_definitions_of` serializes shared native definitions once across prefixes, compressing large definitions
-in the version 2 format while leaving ordinary definitions readable. `read_physical_definitions` expands packed,
-version 1 indexed and existing unindexed proofs. Prefix hashes still cover the
-exact expanded definitions. Invalid references and changed definitions are refused before migration execution.
+`physical_definitions_of` writes each native definition once however many prefixes share it: format 1 keeps every
+definition readable, and format 2 compresses the large ones. `read_physical_definitions` reads both. Prefix hashes cover
+the expanded definitions, and an invalid reference or changed definition is refused before a migration runs.
 
 A safe widening from integer to bigint or numeric uses `ALTER COLUMN TYPE` and preserves rows. Other unsupported
 or narrowing changes retain explicit destructive/manual handling. Statement risk metadata exposes exclusive locks,
@@ -74,18 +73,3 @@ continues its exact original suffix; an older baseline continues the suffix afte
 record is rewritten. Data transformations, row-creating histories, and unproved sequence operations cannot be
 replaced by a schema-only baseline. Fuselage exposes this as `fuselage build --squash=<name>` and commits retained originals
 under `migrations/archive/`, alternatives under `migrations/squashes/`, and their receipts in the same lock.
-
-The focused acceptance coverage is kept with its owner:
-
-| Behavior                                                               | Edge case coverage                                                                 |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Related entities, locality, one statement and indexed lookup plans     | `tests/read.test.ts`, `tests/explain.test.ts`                                      |
-| Cascade, restrict, optional set-null and audited stale revisions       | `tests/delete.test.ts`                                                             |
-| Initial states, transition/edit guards and atomic refusal              | `tests/state.test.ts`, `tests/schema-validation.test.ts`                           |
-| Direct SQL constraints, immutable keys, state and audit rules          | `tests/native-invariants.test.ts`                                                  |
-| Persisted JSON structures and codec null/default/union parity          | `tests/json-invariants.test.ts`                                                    |
-| Literal projections, paths, references, aggregates and rejected inputs | `tests/types.test.ts`, `tests/value-types.test.ts`                                 |
-| Preserved rows on safe widening and operational risks                  | `tests/planning.test.ts`                                                           |
-| Edited SQL/source mismatch and live drift refusal                      | Fuselage `tests/migrations.integration.test.ts`                                    |
-| Immutable squash receipts, partial histories and repeated squashes     | `tests/migration-history.test.ts`, Fuselage `tests/migrations.integration.test.ts` |
-| Native PostgreSQL parameter parity for JSON, arrays and relations      | Deployed acceptance (not a local suite)                                            |

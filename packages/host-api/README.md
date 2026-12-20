@@ -1,10 +1,12 @@
 # `@norbital-ai/host-api`
 
-The versioned contract between a host and a Fuselage release. A host (Colony, `fuselage-server`, or a third-party host) depends on this package rather than Fuselage's engine; a release's Fuselage depends on it and answers it. Hosts check the version a release declares with the `supports(version)` type predicate against `SUPPORTED_HOST_API_VERSIONS` (`SupportedHostApiVersion`), and drive every one as a `HostApi` (the current contract) through an exhaustive `HostProtocolRegistry` of `HostProtocolAdapter`s.
+The versioned contract between a host (Norbital's platform, [`fuselage-server`](../fuselage-server) or your own) and a Fuselage release. A host depends on this package and never on Fuselage's engine; a release's Fuselage depends on it and answers it.
+
+A release declares the version it speaks. A host checks it with `supports(version)` against `SUPPORTED_HOST_API_VERSIONS`, then drives every version as the current `HostApi` through a `HostProtocolRegistry`: one `HostProtocolAdapter` per supported version, checked at compile time to leave none out.
 
 Entries:
 
-- `@norbital-ai/host-api` — `HOST_API_VERSION`, `SUPPORTED_HOST_API_VERSIONS`, `SupportedHostApiVersion`, `HostApiByVersion`, `HostProtocolAdapter`, `HostProtocolRegistry`, `supports`, `HostApi`, facility/port types, boundary Schemas, Foundry port, errors, SQL wire helpers and the conformance kit
+- `@norbital-ai/host-api` — the versions and their registry types, `HostApi`, the facilities and ports a host supplies, boundary Schemas, errors, SQL wire helpers, the System 1 and Norbital Convert adapters, and the conformance kit
 - `@norbital-ai/host-api/node` — shared Node port implementations (including the `node:vm` guest runner) and signed host operations
 - `@norbital-ai/host-api/node/guest-hooks` — Node module-loader hooks for confined guest execution
 

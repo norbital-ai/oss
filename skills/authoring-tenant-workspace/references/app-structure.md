@@ -6,49 +6,49 @@ Which primitive serves which job, and where each thing goes on a page. Principle
 
 Apply the `product-ux` mental model first (mental object, human vs. machine boundary, loop vs. cadence split, bulk & exception flows), then pick the simplest native primitive that fits; add custom UI only where a primitive's contract falls short.
 
-| Data / job | Primitive | Notes |
-| --- | --- | --- |
-| Standalone register or root entity list | `Table` or `Board` | Owns the list, search, filter, sort, paging and bulk selection. Keep owned children inside the root's `RecordShell`, not extra sidebar pages. |
-| Continuous operational surface (spatial, temporal, live + stage) | `Split` (`Map` / `DateMatrix` / domain canvas + inline mode/panel) | One shared canvas switching modes (e.g. Live/Read vs. Edit/Plan) or domain lenses, with bulk intake, engine compute, and inline proofs/exceptions. |
-| Entity × Date operational grid (rosters, pricing floors) | `DateMatrix` | Owns 2D range fill, Excel TSV paste, locks, grants, and mobile day-strip reflow. |
-| Model actions and exports (reports, bulk runs, file syncs) | Toolbar actions menu (`toolbar.actions` + native file syncs) | The one home for model operations; never loose export or batch buttons in a representation. |
-| One record: data entry or entity hub | `+representation.svelte` inside `RecordShell` | Lifecycle moves go in `RecordShell` `actions` / `footer_actions`; child models mount in record tabs. |
-| Parent and owned children forming one entity | In-place matrix (`ChildGrid save="parent"`, or an editable matrix via `Form` `acts`) | One entity, one Save: never a nested `Table` opening child sheets, never per-row immediate `ctx.act()`. |
-| Dated series, effective-dated history, change logs | `Timeline` from `@norbital-ai/ui` | The same primitive `RecordShell` History and `ApprovalPanel` use; never a generic table or a per-template layout. |
-| Structured objects and runtime JSON Schemas | `StructuredData` (default) or custom `+renderer.svelte` (when domain UX earns it) | Keep workspace UI uniform and predictable: `StructuredData` handles separated flat blocks, nested tables, unions, and runtime schemas inline (showing all declared schema fields with `required` marking requiredness, never modals for inline declarations); reach for a custom `+renderer.svelte` composed from `@norbital-ai/ui` primitives only when richer domain interaction (e.g. masked/copyable account strip, interactive picker) genuinely improves the task. |
+| Data / job                                                       | Primitive                                                                            | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Standalone register or root entity list                          | `Table` or `Board`                                                                   | Owns the list, search, filter, sort, paging and bulk selection. Keep owned children inside the root's `RecordShell`, not extra sidebar pages.                                                                                                                                                                                                                                                                                                                            |
+| Continuous operational surface (spatial, temporal, live + stage) | `Split` (`Map` / `DateMatrix` / domain canvas + inline mode/panel)                   | One shared canvas switching modes (e.g. Live/Read vs. Edit/Plan) or domain lenses, with bulk intake, engine compute, and inline proofs/exceptions.                                                                                                                                                                                                                                                                                                                       |
+| Entity × Date operational grid (rosters, pricing floors)         | `DateMatrix`                                                                         | Owns 2D range fill, Excel TSV paste, locks, grants, and mobile day-strip reflow.                                                                                                                                                                                                                                                                                                                                                                                         |
+| Model actions and exports (reports, bulk runs, file syncs)       | Toolbar actions menu (`toolbar.actions` + native file syncs)                         | The one home for model operations; never loose export or batch buttons in a representation.                                                                                                                                                                                                                                                                                                                                                                              |
+| One record: data entry or entity hub                             | `+representation.svelte` inside `RecordShell`                                        | Lifecycle moves go in `RecordShell` `actions` / `footer_actions`; child models mount in record tabs.                                                                                                                                                                                                                                                                                                                                                                     |
+| Parent and owned children forming one entity                     | In-place matrix (`ChildGrid save="parent"`, or an editable matrix via `Form` `acts`) | One entity, one Save: never a nested `Table` opening child sheets, never per-row immediate `ctx.act()`.                                                                                                                                                                                                                                                                                                                                                                  |
+| Dated series, effective-dated history, change logs               | `Timeline` from `@norbital-ai/ui`                                                    | The same primitive `RecordShell` History and `ApprovalPanel` use; never a generic table or a per-template layout.                                                                                                                                                                                                                                                                                                                                                        |
+| Structured objects and runtime JSON Schemas                      | `StructuredData` (default) or custom `+renderer.svelte` (when domain UX earns it)    | Keep workspace UI uniform and predictable: `StructuredData` handles separated flat blocks, nested tables, unions, and runtime schemas inline (showing all declared schema fields with `required` marking requiredness, never modals for inline declarations); reach for a custom `+renderer.svelte` composed from `@norbital-ai/ui` primitives only when richer domain interaction (e.g. masked/copyable account strip, interactive picker) genuinely improves the task. |
 
 ## File placement and co-location
 
 Keep each component and service beside the one module that owns it; move it to `src/lib/` only when two or more consumers share it.
 
-| What | Where |
-| --- | --- |
-| UI for one custom datatype | `src/data/custom_field/<name>/` beside `+renderer.svelte` |
-| UI for one model's representation | beside that model's `+representation.svelte` |
-| UI or client helpers for one page | `src/app/<app>/` beside `+<page>.page.svelte` |
-| One model's services, calculations, validators, queries | beside its `+model.ts` (or `service/` under it) |
-| UI shared by two or more pages, models or datatypes | `src/lib/` (a `src/lib/<feature>/` folder when multi-file) |
-| Cross-model pure helpers and shared stores | `src/lib/`, never a grab-bag for one model's logic |
+| What                                                    | Where                                                      |
+| ------------------------------------------------------- | ---------------------------------------------------------- |
+| UI for one custom datatype                              | `src/data/custom_field/<name>/` beside `+renderer.svelte`  |
+| UI for one model's representation                       | beside that model's `+representation.svelte`               |
+| UI or client helpers for one page                       | `src/app/<app>/` beside `+<page>.page.svelte`              |
+| One model's services, calculations, validators, queries | beside its `+model.ts` (or `service/` under it)            |
+| UI shared by two or more pages, models or datatypes     | `src/lib/` (a `src/lib/<feature>/` folder when multi-file) |
+| Cross-model pure helpers and shared stores              | `src/lib/`, never a grab-bag for one model's logic         |
 
 ## Slots and toolbar
 
 A model page is its view: no heading card, paragraph or button row above it.
 
-| Thing | Home |
-| --- | --- |
-| App identity | `AppShell` props (rendered once in the hero) |
-| Page-wide scope | `AppShell` `actions` (one picker set every tab reads; scope status inside `Combobox` `badge`) |
-| View-local display control | `toolbar.controls` (never scope, never view switching); one choice of a few is a `SegmentedControl` |
-| Model action, export, report | `toolbar.actions` (`⚡`) or a model file sync |
-| Single-record lifecycle move | `RecordShell` `actions` / `footer_actions` (one primary `Button variant="brand"` visible, the rest in overflow) |
-| Create, filter, paging | `toolbar.new` (`RecordShell mode="create"`), the toolbar popover (`where` fixed, `initial_filter` default), the table footer |
+| Thing                        | Home                                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| App identity                 | `AppShell` props (rendered once in the hero)                                                                                 |
+| Page-wide scope              | `AppShell` `actions` (one picker set every tab reads; scope status inside `Combobox` `badge`)                                |
+| View-local display control   | `toolbar.controls` (never scope, never view switching); one choice of a few is a `SegmentedControl`                          |
+| Model action, export, report | `toolbar.actions` (`⚡`) or a model file sync                                                                                |
+| Single-record lifecycle move | `RecordShell` `actions` / `footer_actions` (one primary `Button variant="brand"` visible, the rest in overflow)              |
+| Create, filter, paging       | `toolbar.new` (`RecordShell mode="create"`), the toolbar popover (`where` fixed, `initial_filter` default), the table footer |
 
 - The toolbar is one row: a 1–3 word title in plain words, ⓘ `description` explaining the view, view-local controls flush left (`toolbar.controls`), view switchers or tab-local period/date scope pickers in `toolbar.trailing` flush right (beside `+ New` when present), `+ New` flush right. Never hand-roll search, `<select>` or action bars.
 - Phone hero collapses to one line (title, info button, `actions` popover that stays mounted while closed).
 
 ## The ⚡ menu and mutations
 
-- `⚡` holds every model-level action: Sync now (`capabilities.syncs`), file sync Import/Export/Template, bulk Delete, and author `toolbar.actions`.
+- `⚡` holds every model-level action: Sync now (`capabilities.syncs`), file sync Import/Export/Template, and author `toolbar.actions`. Bulk Edit and Delete appear in the selection footer once rows are selected.
 - Standalone buttons run through `const save = use_act(ctx)` and `onclick={() => save.run(ctx.run('name', input))}` (an Effect not run writes nothing). A chain (upload, write, follow-up) is one Effect passed to `save.run`: `save.pending` covers all of it, `then` receives its success, `catch` its typed failure (already toasted); never `fork` it with your own busy state. Custom record-header actions pass outcomes to `notify_outcome`.
 - `toolbar.actions` items (`icon`, `name`, `description?`, `run(selected)`, `requires_selection?`, `disabled?`) return nothing (closes the menu), an Effect (spinner, then Done or inline + toast failure), `ctx.act` (toasts committed / `pending_approval`) or `ctx.run` (live `RunStatus` under the toolbar). Never manage spinners or toasts by hand.
 - A started job's end is told wherever the person is by then: `use_act().run(ctx.run(…))`, a `Form` on an automation, `toolbar.actions` and a `Table`'s row `actions` toast it once, unless a `RunStatus` shows that run. A chain that yields `ctx.run` itself calls `follow_run(ctx, handle)` after it. Never watch `ctx.runs` just to toast. Pass `toolbar.context` for file sync scope.

@@ -1,69 +1,78 @@
-# @norbital-ai/fuselage-server
+# `@norbital-ai/fuselage-server`
 
-An example untethered host: one Fuselage workspace's built release served from one process with the
-workspace's host file. `fuselage-server [workspace]` serves `<workspace>/.norbital/bundle` (or `--artifact=<dir>`) with
-`<workspace>/norbital.host.ts` (or `--host=<file>`); a workspace without a host file is Colony's to serve. Flags:
-`--listen` (default `127.0.0.1`), `--port` (default `3100`), `--trust-proxy=<cidrs>`, `--founder=<address>`,
-`--seed=<pack>`. It consumes shared Host API ports and providers, never Fuselage: like Colony, it loads the release's own
-Fuselage — the workspace's installed `@norbital-ai/fuselage` (`build/host-api.js`) — and
-drives it only through HOST_API: verify, branch and migrate, integration links, activation, then deadline wakes and the
-cron clock. `fuselage dev` loads the same host file the same way and makes the same calls on its in-process Fuselage. The
-example's audit store (`src/audit`, a separate PGlite database), keys, outbound network and local files are this
-package's own.
+An example host for running one Fuselage workspace yourself: one process serves the workspace's built release on your own
+database, files, mail and AI. Use it as it is, or as the model for a host of your own. A workspace with no host file is
+Norbital's platform to serve.
 
-A host file default-exports its `Facilities` (`@norbital-ai/host-api`, `satisfies Facilities`) and may export
-`serving` (`Serving`: integration providers, OAuth app, converter, geocoder, web reader, shell badge and push key, and
-`close`). Install `@norbital-ai/fuselage-server`, `@norbital-ai/host-api`, `@effect/platform-node`, `effect` and `pg`
-beside the workspace, then copy the packaged [`example/norbital.host.ts`](example/norbital.host.ts).
-It composes this host's adapters with `host(settings, database, options)` from `@norbital-ai/fuselage-server/host`,
-the package's only library entry. Shared ports and providers belong to their own packages.
-The example reads `FUSELAGE_*` variables; its header lists them. The variables are the example host file's, not
-Fuselage's or fuselage-server's: Fuselage reads no environment.
+## Run it
 
-Fuselage carries no guest runner, and the runner is no facility: this host owns its own, `node_guests()`
-(`@norbital-ai/host-api/node`), and hands it to the release as `HostPorts.guests`. It runs `node:vm` contexts in the
-host's process, metered against each session's CPU budget, for operator-trusted code only (no memory cap, no security
-boundary); the release itself runs unconfined too. A host file never names a runner; `fuselage dev` and the test
-kit run on the same one.
+1. Beside the workspace, install `@norbital-ai/fuselage-server`, `@norbital-ai/host-api`, `@effect/platform-node`, `effect`
+   and `pg`.
+2. Copy [`example/norbital.host.ts`](example/norbital.host.ts) to the workspace root and set the `FUSELAGE_*` variables its
+   header lists. They belong to that file: Fuselage and this package read none of them, except `FUSELAGE_DRAFT_DIR`, a draft
+   workspace directory to expose.
+3. `bunx fuselage build`, then `bunx fuselage-server`.
 
-Schema changes ship as committed files in `migrations/`: editable SQL, `snapshot.json`,
-`migrations.lock.json` and `physical.json`. Review the generated SQL and add `-- accept: <step-id>` within each destructive
-step's block when accepting that step. Run `fuselage build` again to replay the complete SQL history,
-compare its resulting schema with the declarations and record the verified checksums and physical definitions, then commit all
-four kinds of file with the source change.
+`fuselage-server [workspace]` serves `<workspace>/.norbital/bundle` with `<workspace>/norbital.host.ts`:
 
-Startup applies the artifact's migration files in order and records each applied checksum. An applied
-file cannot be edited; a later change needs a new migration. Changed history, an unverified snapshot
-or a destructive step without its SQL acceptance line refuses startup. Development follows the same
-migration checks; runtime flags do not override them.
+| Flag                    | Default                        | What it does                                                |
+| ----------------------- | ------------------------------ | ----------------------------------------------------------- |
+| `--artifact=<dir>`      | `<workspace>/.norbital/bundle` | the built release to serve                                  |
+| `--host=<file>`         | `<workspace>/norbital.host.ts` | the host file                                               |
+| `--listen`, `--port`    | `127.0.0.1`, `3100`            | where it listens                                            |
+| `--trust-proxy=<cidrs>` | none                           | the proxies whose `x-forwarded-for` is believed             |
+| `--founder=<address>`   | none                           | makes this address the workspace's first administrator      |
+| `--seed=<pack>`         | none                           | loads a pack of the release (`base`) into an empty database |
 
-- Activation refuses a bundle whose recorded needs the host file leaves `off`, naming each member; nothing is guessed
-  from the origin, and no endpoint has a default.
-- `ServerLive(options)` is a scoped Layer providing `Server` (its URL and `ActiveWorkspace`). It loads the host file,
-  loads the release, verifies, migrates and optionally seeds the artifact, then serves it; `main(argv)` is the CLI Effect, launched once by
-  the Node runtime and closed on SIGTERM or SIGINT, which also closes the host file's `serving`.
-- Deadlines are one scoped fiber sleeping until the next due wake, with no polling. Inbox notices reach devices by their
-  subscription's `kind`: `web` sends web push (the example's VAPID keys), `apns` sends to iOS apps over APNs HTTP/2
-  with an ES256 provider token per Apple team. A device the service reports gone is deleted; a team without a key
-  answers Unavailable. Host messaging is this package's own Resend (`src/resend.ts`) and Twilio (`src/twilio.ts`)
-  adapters.
-- `drivers()` from `@norbital-ai/providers` is every host's provider list, by driver kind: conversation,
-  calendar, guarded `http` (under the definition's base URL) and `sqlserver` providers. It returns native `ProviderDef` values;
-  `to_drivers` from `@norbital-ai/providers/abi` adapts them once to the Promise + AbortSignal + JSON
-  driver contract at the host boundary. Every host (fuselage-server, a platform's own) links instances from it.
-- Integration instances read no host env: an administrator (or whoever may update the instance's row) picks its
-  provider and enters its credentials at `/__fuselage/integrations/<instance>/pair`, sealed per instance with
-  the host's `keys`; each instance's webhook is `/hooks/integration/<instance>` (paths under it, such as a mailbox's
-  open pixel, reach the same link). Every
-  OAuth sign-in returns to the one `/hooks/oauth/callback`, routed to its instance by `state`: register that URI with
-  an OAuth app once. Links reopen at start from the instance rows that are active and store a provider, and again when
-  an instance's configuration changes.
-- Gmail and Google Calendar share the host's Google Web application (`serving.oauth`) when a workspace declares no
-  app of its own; register `<public URL>/hooks/oauth/callback` as an authorized redirect URI.
-- Runtime events are log lines carrying each event's JSON; the last 10,000 are queryable from memory.
-- The audit store's migrations (`src/audit/standalone`, `src/audit/scoped`) are verified by
-  `bun run migrations:audit` (`--write` records new native proofs).
+`fuselage dev` loads the same host file and makes the same calls, with pages hot-reloaded from source.
 
-The shared public page reader (`@norbital-ai/host-api/node`) reads HTTPS only, pins every checked DNS answer, refuses private
-and reserved networks before a socket opens and follows at most five checked redirects.
-`readPublicPage` returns an Effect with typed facility failures, including its thirty-second timeout.
+## The host file
+
+It default-exports its `Facilities` (`@norbital-ai/host-api`, `satisfies Facilities`) and may export `serving` (`Serving`:
+integration providers, OAuth apps, converter, record printing, host tools, geocoder, web reader, shell badge and push key,
+and `close`). The example composes this package's adapters with `host(settings, database, options)` from
+`@norbital-ai/fuselage-server/host`, the package's only library entry. Shared ports and providers come from their own
+packages.
+
+Activation refuses a release whose recorded needs the host file leaves `off`, naming each one. Nothing is guessed from the
+origin, and no endpoint has a default.
+
+## How it runs a release
+
+Like any host, it depends on the Host API and never on Fuselage: it loads the workspace's installed `@norbital-ai/fuselage`
+and drives it only through `HOST_API`. It verifies the release, branches and migrates the database, opens integration links,
+activates the workspace, then runs the deadline and cron clocks. `SIGTERM` or `SIGINT` closes it, and the host file's
+`serving` with it.
+
+Guest code runs on `node_guests()` (`@norbital-ai/host-api/node`): `node:vm` contexts in this process, metered against each
+session's CPU budget. They have no memory cap and are no security boundary, so serve only source you trust.
+
+## Migrations
+
+Schema changes ship as committed files in `migrations/`: editable SQL, `snapshot.json`, `migrations.lock.json` and
+`physical.json`. `fuselage build` writes and replays them; accept a destructive step with `-- accept: <step-id>` inside its
+block. At start the server applies the pending files in order and records each checksum. Changed history, an unverified
+snapshot or a destructive step with no acceptance line refuses to start, and no flag overrides it. An applied file is never
+edited: a later change needs a new migration.
+
+## Integrations
+
+- `drivers()` from `@norbital-ai/providers` lists the providers: conversation, calendar, guarded `http` (under the
+  definition's base URL) and `sqlserver`. `to_drivers` from `@norbital-ai/providers/abi` adapts them to the host contract.
+- An administrator, or whoever may update the connection, picks its provider and enters its credentials in the workspace.
+  They are sealed per connection with the host's `keys`; none comes from the environment.
+- A connection's webhook is `/hooks/integration/<instance>`, and paths under it. Every OAuth sign-in returns to
+  `<public URL>/hooks/oauth/callback`: register that URI once. Gmail and Google Calendar share the host's Google application
+  (`serving.oauth`) when the workspace declares none.
+- Connections reopen at start, and again when their configuration changes.
+
+## Notices, logs and audit
+
+- Inbox notices reach a device by its subscription's `kind`: `web` sends web push with the host's VAPID keys, `apns` sends to
+  iOS apps over HTTP/2 with a provider token per Apple team. A device the service reports gone is deleted.
+- Sign-in codes and invitations go by this package's Resend and Twilio adapters.
+- Runtime events are log lines of JSON; the last 10,000 can be queried from memory.
+- The audit trail is a PGlite database in a directory of its own. `bun run migrations:audit` verifies its migrations
+  (`src/audit/standalone`, `src/audit/scoped`), and `--write` records new proofs.
+- The web reader takes HTTPS pages only, pins each checked DNS answer, refuses private and reserved networks, follows at most
+  five checked redirects and stops after thirty seconds.

@@ -1,8 +1,7 @@
 # `@norbital-ai/providers`
 
-Fuselage's built-in integration drivers. Workspaces name drivers; a host registers these providers at the
-host boundary. Shared delivery drivers live here too; generic Node execution ports live in
-`@norbital-ai/host-api/node`. Each host composes these into its facilities.
+The integration, chat, push and inference providers a Fuselage host registers. A workspace names a driver (`whatsapp`,
+`http`, `sqlserver`); the host decides which providers serve it. Generic Node ports live in `@norbital-ai/host-api/node`.
 
 ```ts
 import { drivers } from '@norbital-ai/providers';
@@ -26,5 +25,5 @@ WhatsApp Web provider, and each chat platform's own SDK is an optional peer, loa
 
 Embedding hosts bind `open_ai_embeddings`'s `files(key, max)` to their tenant-scoped file reader.
 The engine sends stored-file metadata; the provider loads each batch in the host, so image bytes
-do not cross the Cell. Inline file bytes remain available for host-supplied inputs. File reads
+never enter the workspace's guest. Inline file bytes remain available for host-supplied inputs. File reads
 share the embedding call's cancellation and propagate their original failure.
