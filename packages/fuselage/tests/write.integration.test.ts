@@ -919,7 +919,8 @@ describe('engine/write: seed mode (X-13)', () => {
 					expect(native.active).toBe(0);
 					expect(native.streams).toBe(0);
 				}
-				expect(steps).toEqual([true, true, true, false]);
+				// orders, the two chunks of lines, the orders' roll-ups, then the comparison and counters
+				expect(steps).toEqual([true, true, true, true, false]);
 				expect(reads).toEqual([
 					['orders', 0],
 					['lines', 0],
@@ -930,6 +931,41 @@ describe('engine/write: seed mode (X-13)', () => {
 				// The given total spans both chunks.
 				expect(yield* one(`select total::text from orders`)).toEqual({ total: '2' });
 			}).pipe(Effect.provide(fixture))
+	);
+	it.effect('derives roll-ups a page of 2000 parents per step, however many a seed holds', () =>
+		Effect.gen(function* () {
+			const id = (group: string, i: number) => `0199a000-0000-4000-${group}-${String(i).padStart(12, '0')}`;
+			const orders = Array.from({ length: 2001 }, (_, i) => ({
+				id: id('8001', i),
+				title: `paged ${i}`,
+				number: `PO-2026-${String(i + 100).padStart(4, '0')}`,
+				status: 'submitted',
+				total: '3.00'
+			}));
+			const pack = {
+				orders,
+				lines: orders.map((order, i) => ({ id: id('8002', i), label: 'a', amount: '3', order: order.id }))
+			};
+			const restore = yield* restorer(manifest, db, restore_source(pack), NOW);
+			const steps: boolean[] = [];
+			let more = true;
+			while (more) steps.push((more = yield* restore.step));
+			// orders, lines, two pages of roll-ups, then the comparison and counters
+			expect(steps).toEqual([true, true, true, true, false]);
+			expect(yield* one(`select count(*)::int as n from orders where total = 3`)).toEqual({ n: 2001 });
+			// a wrong given total on a later page is still caught
+			const again = Array.from({ length: 2001 }, (_, i) => ({
+				id: id('8003', i),
+				title: `again ${i}`,
+				number: `PO-2026-${String(i + 3000).padStart(4, '0')}`,
+				status: 'submitted',
+				total: i === 2000 ? '4' : '3.00'
+			}));
+			const lines = again.map((order, i) => ({ id: id('8004', i), label: 'a', amount: '3', order: order.id }));
+			expect(
+				(yield* Effect.flip(seed(manifest, db, restore_source({ orders: again, lines }), NOW))).message
+			).toMatch(/SeedDrift|total/);
+		}).pipe(Effect.provide(fixture))
 	);
 });
 

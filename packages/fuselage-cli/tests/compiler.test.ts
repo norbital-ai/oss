@@ -11,6 +11,7 @@ import { it } from '@effect/vitest';
 import { discover, sourcePath } from '../src/compiler/discover.ts';
 import { LAYOUT_HELP } from '../../fuselage/src/decl/layout.ts';
 import { buildPacks, seedRows } from '../src/compiler/artifact/seed.ts';
+import { rowsIn } from '../src/compiler/seed.ts';
 import type { CheckDiagnostic } from '@norbital-ai/host-api';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
 import { engine_manifest } from '../../fuselage/src/engine/manifest.ts';
@@ -623,6 +624,25 @@ describe('next compiler: seed packs', () => {
 					rmSync(root, { recursive: true, force: true });
 				}
 			}).pipe(Effect.provide(NodeServices.layer))
+	);
+	it.live('a model of hundreds of thousands of rows is read whole, its parts in natural order', () =>
+		Effect.gen(function* () {
+			const root = yield* scratchPath(`compiler-seed-${randomUUID()}`);
+			const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ id: String(from + i) }));
+			try {
+				write(root, {
+					'rows/notes/2/notes.json': JSON.stringify(rows(0, 300_000)),
+					'rows/notes/10/notes.json': JSON.stringify(rows(300_000, 1))
+				});
+				const errors: CheckDiagnostic[] = [];
+				const pack = yield* rowsIn(join(root, 'rows'), 'rows', errors);
+				expect(errors).toEqual([]);
+				expect(pack['notes']?.length).toBe(300_001);
+				expect(pack['notes']?.at(-1)).toEqual({ id: '300000' });
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		}).pipe(Effect.provide(NodeServices.layer))
 	);
 });
 describe('next compiler: datatypes named in a seeded JSON Schema', () => {

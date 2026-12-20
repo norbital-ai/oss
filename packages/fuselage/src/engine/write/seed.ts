@@ -4,8 +4,9 @@ import { input_schema } from '@norbital-ai/store/kind';
 import { Schema } from 'effect';
 // Seed mode: a restore. Stored values go in as given (kept ids of any uuid version, non-initial states,
 // `seq` values, sealed rows) in relationship order, one statement per model per ≤ 1 MiB chunk, each chunk a step
-// of its own (`restorer`) in one statement; the database's constraints apply; roll-ups are derived and compared with any given value (`seed_drift`); each `seq`
-// counter is raised to the highest seeded value. No transform, trigger, run, outbox row, approval route or rate limit.
+// of its own (`restorer`) in one statement; the database's constraints apply; roll-ups are derived a page of parents at a
+// time and compared with any given value (`seed_drift`); each `seq` counter is raised to the highest seeded value. No
+// transform, trigger, run, outbox row, approval route or rate limit.
 import type { Json } from '../../decl/values.ts';
 import { DbError, type Sql } from '@norbital-ai/host-api';
 import { LIMITS, utf8Bytes, type RowData } from '../contracts.ts';
@@ -76,6 +77,7 @@ export const restore_source = (pack: SeedPack): RestoreSource => ({
 const decodeFailure = (error: unknown) =>
 	error instanceof FuselageError ? error : FuselageError.make('seed_decode', 'decode', String(error));
 const Inserted = Schema.Struct({ n: Schema.Int });
+const Paged = Schema.Struct({ n: Schema.Int, seen: Schema.Int, last: Schema.NullOr(Schema.String) });
 const Drift = Schema.fromJsonString(
 	Schema.Struct({
 		model: Schema.String,
@@ -84,11 +86,14 @@ const Drift = Schema.fromJsonString(
 		value: Schema.NullOr(Schema.String)
 	})
 );
+/** Parents whose roll-ups one step derives: a page stays well inside the database's call wall whatever the seed's size. */
+const DERIVE_PAGE = 2000;
 /**
  * A restore in bounded steps, each one unit of work ("Limits and liveness"): one model, or one
- * chunk within the shared seed byte budget, per step in relationship order; then one last step derives the roll-ups (compared with
- * every given value the steps kept) and raises the `seq` counters. Each step is its own transaction, so a failed restore
- * keeps the steps before it: a host restores into a branch it drops on failure. `step` answers `true` while steps remain.
+ * chunk within the shared seed byte budget, per step in relationship order; then the roll-ups, children first, a page of
+ * parents per step; then one last step compares them with every given value the steps kept and raises the `seq` counters.
+ * Each step is its own transaction, so a failed restore keeps the steps before it: a host restores into a branch it drops
+ * on failure. `step` answers `true` while steps remain.
  */
 export const restorer = Effect.fn('Fuselage.restorer')(function* (
 	m: EngineManifest,
@@ -246,30 +251,65 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 				counters: pendingCounters
 			};
 		});
+	/** Each model with roll-ups, children first: a roll-up may sum another. */
+	const rolled = yield* Effect.try({
+		try: () =>
+			[...order]
+				.reverse()
+				.flatMap((c) => (isSyncSeed(c) ? [] : [{ c, rollups: rollups(m, cat, c) }]))
+				.filter(({ rollups }) => rollups.length > 0),
+		catch: decodeFailure
+	});
+	/** One page of `c`'s parents after `after`, every roll-up derived in one write of each parent whose value moves. */
+	const derivePage = (c: string, modelRollups: ReturnType<typeof rollups>, after: string | null) =>
+		Effect.gen(function* () {
+			const ch = new Chain();
+			const id = cat.models.get(c)?.fields.get('id')?.pg === 'uuid' ? 'uuid' : 'text';
+			const from = ch.p(after);
+			const page = ch.cte(
+				'page',
+				`SELECT id FROM ${q(c)} WHERE ${from}::${id} IS NULL OR id > ${from}::${id} ORDER BY id LIMIT ${DERIVE_PAGE}`
+			);
+			const fields: string[] = [];
+			const sums: string[] = [];
+			for (const r of modelRollups) {
+				const where =
+					r.where === undefined ? 'true' : yield* toOwnSql(m, r.child, r.where, 'c', ch);
+				const agg = r.kind === 'count' ? 'count(*)' : `coalesce(sum(c.${q(r.childField)}), 0)`;
+				fields.push(q(r.field));
+				sums.push(
+					`(SELECT ${agg} FROM ${q(r.child)} c WHERE c.${q(r.fk)} = ${page}.id AND ${where}) AS ${q(r.field)}`
+				);
+			}
+			const computed = ch.cte('computed', `SELECT ${page}.id, ${sums.join(', ')} FROM ${page}`);
+			const context = seedContext(ch);
+			ch.cte(
+				'derived',
+				`UPDATE ${q(c)} p SET ${fields.map((f) => `${f} = d.${f}`).join(', ')} FROM ${computed} d
+				WHERE p.id = d.id AND ROW(${fields.map((f) => `p.${f}`).join(', ')}) IS DISTINCT FROM ROW(${fields.map((f) => `d.${f}`).join(', ')})
+				AND EXISTS (SELECT 1 FROM ${context}) RETURNING new.id, new.revision, to_jsonb(old) AS o, to_jsonb(new) AS n`
+			);
+			seedHistory(ch, c, 'update', 'derived.o', 'derived.n', 'derived');
+			const results = yield* db.transaction({
+				statements: [
+					ch.sql(
+						`(SELECT count(*)::int FROM derived) AS n, (SELECT count(*)::int FROM ${page}) AS seen, (SELECT id::text FROM ${page} ORDER BY id DESC LIMIT 1) AS last`
+					)
+				]
+			});
+			return yield* Schema.decodeUnknownEffect(Paged)(results[0]?.rows[0]).pipe(
+				Effect.mapError((error) =>
+					FuselageError.make('bad_answer', 'commit', `seed ${c} roll-ups: ${error.message}`, error)
+				)
+			);
+		});
 	const finish = Effect.fnUntraced(function* () {
 		const statements: Sql[] = [];
-		const rolledModels: string[] = [];
-		// roll-ups, children first (a roll-up may sum another), derived by the statement and compared with every given value
-		for (const c of [...order].reverse()) {
-			if (isSyncSeed(c)) continue;
-			const modelRollups = yield* Effect.try({ try: () => rollups(m, cat, c), catch: decodeFailure });
-			if (modelRollups.length > 0) rolledModels.push(c);
+		// every given roll-up value against the derived one; a mismatch aborts the counters with it
+		for (const { c, rollups: modelRollups } of rolled)
 			for (const r of modelRollups) {
-				const ch = new Chain();
-				const where = r.where === undefined ? 'true' : yield* toOwnSql(m, r.child, r.where, 'c', ch);
-				const agg = r.kind === 'count' ? 'count(*)' : `coalesce(sum(c.${q(r.childField)}), 0)`;
-				const context = seedContext(ch);
-				ch.cte(
-					'derived',
-					`UPDATE ${q(c)} p SET ${q(r.field)} = (SELECT ${agg} FROM ${q(r.child)} c WHERE c.${q(r.fk)} = p.id AND ${where})
-					WHERE p.${q(r.field)} IS DISTINCT FROM (SELECT ${agg} FROM ${q(r.child)} c WHERE c.${q(r.fk)} = p.id AND ${where})
-					AND EXISTS (SELECT 1 FROM ${context}) RETURNING new.id, new.revision, to_jsonb(old) AS o, to_jsonb(new) AS n`
-				);
-				seedHistory(ch, c, 'update', 'derived.o', 'derived.n', 'derived');
-				statements.push(ch.sql('(SELECT count(*)::int FROM derived) AS n'));
 				const values = given.get(`${c}\0${r.field}`) ?? [];
 				if (values.length === 0) continue;
-				// A mismatch must abort all derivations and counters in this batch before it commits.
 				statements.push({
 					text: `SELECT fus_assert(false, 'seed_drift', jsonb_build_object('model', $2::text, 'field', $3::text, 'id', p.id::text, 'value', p.${q(r.field)}::text)::text)
 					FROM ${q(c)} p JOIN jsonb_populate_recordset(${null_row_sql(c, cat.models.get(c)?.fields.keys() ?? [])}, $1::jsonb) g ON g.id = p.id
@@ -283,11 +323,12 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 					]
 				});
 			}
-		}
 		// Seeded rollup derivations bump parent revisions; keep seeded acked_revision aligned so already-synced rows do not backfill.
 		if (order.includes('sys_sync_row')) {
-			for (const c of rolledModels) {
-				const syncNames = Object.keys(m.exposures[c]?.syncs ?? {}).map((sync) => `${c}.sync.${sync}`);
+			for (const { c } of rolled) {
+				const syncNames = Object.keys(m.exposures[c]?.syncs ?? {}).map(
+					(sync) => `${c}.sync.${sync}`
+				);
 				if (syncNames.length === 0) continue;
 				statements.push({
 					text: `UPDATE sys_sync_row r SET acked_revision = greatest(r.acked_revision, p.revision)
@@ -310,12 +351,23 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 	});
 	/** The next step: model `next` of `order` from row `from`; at `order.length` the last step; past it, none. */
 	let next = 0,
-		from = 0;
+		from = 0,
+		deriving = 0,
+		after: string | null = null;
 	const step = Effect.suspend(() =>
 		Effect.gen(function* () {
 			if (next > order.length) return false;
 			const c = order[next];
 			if (c === undefined) {
+				const derive = rolled[deriving];
+				if (derive !== undefined) {
+					const { seen, last } = yield* derivePage(derive.c, derive.rollups, after);
+					if (seen < DERIVE_PAGE) {
+						deriving++;
+						after = null;
+					} else after = last;
+					return true;
+				}
 				const statements = yield* finish();
 				if (statements.length > 0) yield* db.transaction({ statements });
 				next++;

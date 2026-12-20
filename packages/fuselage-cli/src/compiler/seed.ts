@@ -49,7 +49,8 @@ export const rowsIn = Effect.fn('fuselage.rowsIn')(function* (
 		);
 		if (Result.isFailure(rows))
 			errors.push({ code: 'seed/decode', path, message: `${path}: ${rows.failure.message}` });
-		else (pack[model] ??= []).push(...rows.success);
+		// one model's rows may number hundreds of thousands: spread as arguments they overflow the stack
+		else pack[model] = [...(pack[model] ?? []), ...rows.success];
 	}
 	return pack;
 });
