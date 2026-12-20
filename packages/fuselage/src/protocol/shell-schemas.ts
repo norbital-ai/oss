@@ -122,6 +122,34 @@ export const RunState = Schema.Literals([
 ]);
 export type RunState = typeof RunState.Type;
 
+// ── Norbius's memory (`engine/agent/memory.ts`) ──────────────────────────────────────────────────────────────
+
+/** Whose note it is: the member's alone, or the whole workspace's. */
+export const MemoryScope = Schema.Literals(['personal', 'workspace']);
+export type MemoryScope = typeof MemoryScope.Type;
+/** A title and a text as they may be saved, whitespace around them dropped. */
+export const MemoryText = {
+	title: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(120)),
+	text: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(2000))
+};
+export const MemoryNote = Schema.Struct({
+	id: Schema.String,
+	scope: MemoryScope,
+	title: Schema.String,
+	text: Schema.String,
+	saved_by: Schema.NullOr(Schema.String),
+	at: Schema.String,
+	revision: Schema.Number
+});
+export type MemoryNote = typeof MemoryNote.Type;
+export const MemoryList = Schema.Struct({ notes: Schema.Array(MemoryNote) });
+/** A new note, or an edit of the one its `id` and reviewed `revision` name; an edit keeps its scope. */
+export const SaveMemory = Schema.Union([
+	Schema.Struct({ scope: MemoryScope, ...MemoryText }),
+	Schema.Struct({ id: Schema.String, revision: Schema.Number, ...MemoryText })
+]);
+export type SaveMemory = typeof SaveMemory.Type;
+
 // ── Conversation file reference ──────────────────────────────────────────────────────────────────────────────
 
 const Rest = [Schema.Record(Schema.String, Schema.Json)] as const;

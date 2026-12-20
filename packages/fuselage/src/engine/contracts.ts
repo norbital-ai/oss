@@ -28,6 +28,8 @@ const MiB = 1024 * 1024;
 export const LIMITS = {
 	/** Personal work hints are eligible for this many days, independently of the retention job cadence. */
 	workHintDays: 7,
+	/** Norbius's memory: notes one member or the workspace may keep, hits a search answers, and the characters each step carries. */
+	memory: { notes: 200, hits: 20, contextChars: 4_000 },
 	runLog: { lines: 100, pollMs: 2_000 },
 	...HOST_LIMITS,
 	/** Read crossings per invocation: `write` for one create/update transform, reading the whole batch;

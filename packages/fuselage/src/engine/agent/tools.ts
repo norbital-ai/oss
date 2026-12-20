@@ -35,6 +35,7 @@ import {
 	decideTool,
 	geocodeTool,
 	historyTool,
+	memoryTool,
 	notifyMeTool,
 	offers,
 	readMessagesTool,
@@ -44,6 +45,7 @@ import {
 	updatePlanTool,
 	walkthroughTool
 } from './tools/definitions.ts';
+import { forget, memoryOwner, remember, searchMemory } from './memory.ts';
 import { bindFileTools, canRead, inputOfFile, sourceFile } from './tools/files.ts';
 import {
 	callablesFor,
@@ -637,6 +639,30 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			)
 		);
 	});
+
+	const remembers = x.inApp && !x.child ? memoryOwner(a) : null;
+	if (remembers !== null)
+		add(memoryTool, function* (i) {
+			if ('search' in i) {
+				const { notes, ...rest } = yield* searchMemory(e.db, remembers, i.search);
+				return ok({
+					notes: notes.map(({ scope, title, text, at }) => ({ scope, title, text, at })),
+					...rest
+				});
+			}
+			if (!agent) return err('Plan mode changes nothing: put it in the plan.');
+			const named = 'save' in i ? i.save : i.forget;
+			if (!a.admin && named.some((note) => note.scope === 'workspace'))
+				return err("Only an administrator changes the workspace's memory. Offer a personal note instead.");
+			if (!x.approved('memory', i)) return { confirm: true, input: i } as const;
+			return ok(
+				'save' in i
+					? yield* remember(e.db, a, i.save)
+					: yield* forget(e.db, a, (note) =>
+							i.forget.some(({ scope, title }) => scope === note.scope && title === note.title)
+						)
+			);
+		});
 
 	const canReadMessages = readOutputs(e.manifest, a, 'sys_message').length > 0;
 	if (x.conv.integration !== null || canReadMessages) {

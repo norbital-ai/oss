@@ -13,6 +13,7 @@ import {
 } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import type { AgentQuestion, SetNotificationPreferences } from '../../../protocol/schema.ts';
+import { MemoryScope, MemoryText } from '../../../protocol/shell-schemas.ts';
 import type { Authority, Bindings } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
 import type { SkillSpec } from '../../manifest.ts';
@@ -330,6 +331,19 @@ export const SettingsInput = Schema.Struct({
 });
 
 export type AdminSetting = (typeof ADMIN_SETTINGS)[number];
+
+/** Norbius's memory: look a topic up, keep notes (one under an existing title replaces it), or drop them by title. */
+const MemoryTitle = Schema.Struct({ scope: MemoryScope, title: MemoryText.title });
+export const MemoryInput = Schema.Union([
+	Schema.Struct({ search: Schema.NonEmptyString }),
+	Schema.Struct({
+		save: Schema.Array(Schema.Struct({ scope: MemoryScope, ...MemoryText })).check(
+			Schema.isMinLength(1),
+			Schema.isMaxLength(10)
+		)
+	}),
+	Schema.Struct({ forget: Schema.Array(MemoryTitle).check(Schema.isMinLength(1), Schema.isMaxLength(10)) })
+]);
 
 export const Decide = Schema.Struct({
 	revision: Schema.Int,

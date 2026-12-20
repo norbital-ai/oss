@@ -5159,3 +5159,189 @@ VALUES (uuidv7()::text, 'system', $1::jsonb, 'job', 'job', 'job', 'agent', '{"ta
 		)
 	);
 });
+
+describe("Norbius's memory", () => {
+	const Listed = Schema.Struct({
+		output: Schema.Struct({
+			notes: Schema.Array(
+				Schema.Struct({
+					id: Schema.String,
+					revision: Schema.Number,
+					scope: Schema.String,
+					title: Schema.String,
+					text: Schema.String,
+					saved_by: Schema.NullOr(Schema.String)
+				})
+			)
+		})
+	});
+	const told = (request: AiRequest | undefined) => JSON.stringify(required(request).messages.at(-1));
+	const desk = Effect.gen(function* () {
+		const fixture = yield* setup([]);
+		const route = yield* route_fixture(fixture.context);
+		yield* fixture.t.db.write({ text: 'DELETE FROM sys_memory', params: [] });
+		const call = (who: Effect.Success<ReturnType<typeof fixture.authority>>, callable: string, input: Json) =>
+			route.dispatch({ callable, input, key: randomUUID(), issuedAt: new Date().toISOString() }, who).pipe(Effect.map(({ outcome }) => outcome));
+		const notes = (who: Effect.Success<ReturnType<typeof fixture.authority>>) =>
+			call(who, 'sys_memory.list', {}).pipe(
+				Effect.flatMap(Schema.decodeUnknownEffect(Listed)),
+				Effect.map(({ output }) => output.notes)
+			);
+		const chat = Effect.fnUntraced(function* (member: string, steps: readonly Step[]) {
+			fixture.ai.arm(steps);
+			const conversation = yield* fixture.agent.start({ owner: member });
+			yield* fixture.agent.post({ conversation, as: { member }, text: 'go' });
+			yield* fixture.agent.drain(conversation);
+			return conversation;
+		});
+		return { ...fixture, call, notes, chat };
+	});
+
+	it.live('a personal note is its member’s alone; a workspace one reaches every staff member and takes an administrator', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { user, authority, call, notes, t } = yield* desk;
+				const admin = yield* authority(yield* user('memory-admin', { admin: true })),
+					member = yield* user('memory-rep', { team: 'rep' }),
+					rep = yield* authority(member);
+				yield* call(rep, 'sys_memory.save', { scope: 'personal', title: ' Reply style ', text: 'Short bullets.' });
+				yield* call(admin, 'sys_memory.save', { scope: 'workspace', title: 'Backorder', text: 'An order line with no stock yet.' });
+				expect((yield* notes(rep)).map(({ scope, title }) => [scope, title])).toEqual([
+					['workspace', 'Backorder'],
+					['personal', 'Reply style']
+				]);
+				expect((yield* notes(admin)).map(({ title }) => title)).toEqual(['Backorder']);
+				const [shared, own] = yield* notes(rep);
+				// no administrator reaches another member's note, and no member the workspace's
+				expect(yield* call(admin, 'sys_memory.forget', { id: required(own).id })).toMatchObject({ output: { forgotten: 0 } });
+				for (const refused of [
+					call(rep, 'sys_memory.forget', { id: required(shared).id }),
+					call(rep, 'sys_memory.save', { scope: 'workspace', title: 'Mine', text: 'x' }),
+					call(rep, 'sys_memory.save', { id: required(shared).id, revision: 1, title: 'Backorder', text: 'x' })
+				])
+					expect(yield* Effect.flip(refused)).toMatchObject({ code: 'forbidden' });
+				// an existing title is never replaced from the page, nor a note changed since it was opened
+				expect(
+					yield* Effect.flip(call(rep, 'sys_memory.save', { scope: 'personal', title: 'Reply style', text: 'x' }))
+				).toMatchObject({ code: 'conflict' });
+				const edit = { id: required(own).id, revision: 1, title: 'Reply style', text: 'One sentence.' };
+				yield* call(rep, 'sys_memory.save', edit);
+				expect(yield* Effect.flip(call(rep, 'sys_memory.save', edit))).toMatchObject({ code: 'conflict' });
+				expect(yield* notes(rep)).toContainEqual(expect.objectContaining({ text: 'One sentence.', revision: 2 }));
+				expect(yield* call(rep, 'sys_memory.forget', { id: edit.id })).toMatchObject({ output: { forgotten: 1 } });
+				expect(yield* notes(rep)).toMatchObject([{ title: 'Backorder' }]);
+				// an administrator previewing as the member reads none of it, and saves none in their name
+				const preview = (yield* preview_as(admin, new Authorities(manifest, 'preview'), t.db, 'bootstrap', member)).authority;
+				expect(yield* Effect.flip(call(preview, 'sys_memory.list', {}))).toMatchObject({ code: 'not_found' });
+				expect(
+					yield* Effect.flip(call(preview, 'sys_memory.save', { scope: 'personal', title: 'x', text: 'x' }))
+				).toMatchObject({ code: 'forbidden' });
+			})
+		)
+	);
+
+	it.live('a workspace note’s change is in the audit trail, a personal one is not', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { user, authority, call, context } = yield* desk;
+				const id = yield* user('memory-audited', { admin: true }),
+					admin = yield* authority(id);
+				yield* call(admin, 'sys_memory.save', { scope: 'personal', title: 'Private habit', text: 'x' });
+				yield* call(admin, 'sys_memory.save', { scope: 'workspace', title: 'Shared term', text: 'x' });
+				const audit = Context.get(context, Audit);
+				const trail = yield* audit.query({ action: 'sys_memory.save', actor_id: id, status: 'committed' });
+				expect(yield* Effect.forEach(trail.rows, (row) => audit.detail(row.id))).toMatchObject([
+					{ payload: { request: { titles: ['Shared term'] } } }
+				]);
+			})
+		)
+	);
+
+	it.live('every chat carries the notes, and one removed is gone from the next step', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { user, authority, call, chat, ai, agent } = yield* desk;
+				const id = yield* user('memory-told', { admin: true }),
+					me = yield* authority(id),
+					peer = yield* user('memory-peer', { team: 'rep' });
+				yield* call(me, 'sys_memory.save', { scope: 'personal', title: 'Reply style', text: 'Short bullets.' });
+				yield* call(me, 'sys_memory.save', { scope: 'workspace', title: 'Backorder', text: 'No stock yet.' });
+				const conversation = yield* chat(id, [say('Hello.')]);
+				expect(told(ai.requests[0])).toContain('personal · Reply style: Short bullets.');
+				expect(told(ai.requests[0])).toContain('workspace · Backorder: No stock yet.');
+				// the notes travel with the request and are never stored with the chat
+				expect(JSON.stringify(yield* agent.transcript(conversation))).not.toContain('Short bullets.');
+				yield* chat(peer, [say('Hello.')]);
+				expect(told(ai.requests[0])).toContain('Backorder');
+				expect(told(ai.requests[0])).not.toContain('Reply style');
+			})
+		)
+	);
+
+	it.live('Norbius looks a concept up in either language, and names the titles when nothing matches', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { user, authority, call, chat, ai } = yield* desk;
+				const id = yield* user('memory-search', { admin: true }),
+					me = yield* authority(id);
+				yield* call(me, 'sys_memory.save', { scope: 'workspace', title: 'Backorder', text: '缺货订单：等库存到货再发。' });
+				yield* call(me, 'sys_memory.save', { scope: 'workspace', title: 'Net 30', text: 'Paid within 30 days.' });
+				const look = (search: string) =>
+					Effect.map(chat(id, [useJs('memory', { search }), say('Done.')]), () =>
+						jsonResult(required(toolResults(required(ai.requests.at(-1))).at(-1)))
+					);
+				expect(yield* look('backorder rule')).toMatchObject({ notes: [{ title: 'Backorder', scope: 'workspace' }] });
+				expect(yield* look('缺货')).toMatchObject({ notes: [{ title: 'Backorder' }] });
+				expect(yield* look('consignment')).toEqual({ notes: [], titles: ['Net 30', 'Backorder'] });
+			})
+		)
+	);
+
+	it.live('Norbius saves or removes a note only once the person allows that exact card, each time', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { user, authority, notes, chat, agent, ai } = yield* desk;
+				const id = yield* user('memory-card', { team: 'rep' }),
+					me = yield* authority(id);
+				const note = { scope: 'personal', title: 'Reply style', text: 'Short bullets.' };
+				const held = Effect.fnUntraced(function* (input: Json) {
+					const conversation = yield* chat(id, [useJs('memory', input), say('Done.')]);
+					return (yield* agent.transcript(conversation)).find((row) => row.state === 'confirm');
+				});
+				const declined = required(yield* held({ save: [note] }));
+				expect(yield* notes(me)).toEqual([]);
+				yield* agent.confirm(declined.id, false, me);
+				expect(yield* notes(me)).toEqual([]);
+				yield* agent.confirm(required(yield* held({ save: [note] })).id, true, me, { session: true });
+				expect(yield* notes(me)).toMatchObject([note]);
+				// the same title is the same note, and no earlier consent covers it
+				yield* agent.confirm(required(yield* held({ save: [{ ...note, text: 'One line.' }] })).id, true, me);
+				expect(yield* notes(me)).toMatchObject([{ text: 'One line.', revision: 2 }]);
+				yield* agent.confirm(required(yield* held({ forget: [{ scope: 'personal', title: 'Reply style' }] })).id, true, me);
+				expect(yield* notes(me)).toEqual([]);
+				// a member is told at once that the workspace's memory is not theirs to change
+				expect(yield* held({ save: [{ ...note, scope: 'workspace' }] })).toBeUndefined();
+				expect(told(ai.requests.at(-1)) + JSON.stringify(ai.requests.at(-1)?.messages)).toContain('Only an administrator');
+			})
+		)
+	);
+
+	it.live('keeps 200 notes of each kind, and carries what fits with a count of the rest', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, user, authority, call, chat, ai } = yield* desk;
+				const id = yield* user('memory-full', { team: 'rep' }),
+					me = yield* authority(id);
+				yield* t.db.write({
+					text: `INSERT INTO sys_memory (id, owner, title, text) SELECT gen_random_uuid(), $1, 'Note ' || n, repeat('x', 500) FROM generate_series(1, 200) n`,
+					params: [id]
+				});
+				expect(
+					yield* Effect.flip(call(me, 'sys_memory.save', { scope: 'personal', title: 'One more', text: 'x' }))
+				).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('at most 200') });
+				yield* chat(id, [say('Hello.')]);
+				expect(told(ai.requests[0])).toMatch(/19\d more: tools\.memory/);
+			})
+		)
+	);
+});

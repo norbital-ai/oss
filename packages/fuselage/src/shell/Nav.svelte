@@ -54,6 +54,7 @@
 		on_connections,
 		tourMenu = null,
 		on_sounds,
+		on_memory,
 		on_feedback,
 		sync = 'idle',
 		previewing = false,
@@ -89,6 +90,8 @@
 		/** Member has personal connections configured: opens `/connections`. */
 		on_connections?: () => void;
 		on_sounds?: () => void;
+		/** A staff member whose Norbius keeps a memory: opens it. */
+		on_memory?: () => void;
 		/** The host takes feedback: the menu offers its dialog. */
 		on_feedback?: () => void;
 		sync?: SyncStatus;
@@ -859,6 +862,20 @@
 				>
 					<Icon name="lucide:bell" class="size-3.5" />
 					<span>{t('Notifications')}</span>
+				</Button>
+			{/if}
+			{#if on_memory !== undefined}
+				<Button
+					type="button"
+					variant="ghost"
+					class="h-9 w-full justify-start px-2 text-xs font-normal"
+					data-testid="workspace-memory"
+					onclick={() => {
+						popover = { _tag: 'closed' };
+						on_memory();
+					}}
+				>
+					<Icon name="lucide:brain" class="size-3.5" /><span>{t('Norbius memory')}</span>
 				</Button>
 			{/if}
 			{#if on_feedback !== undefined}

@@ -3,6 +3,7 @@
 import { Array as Arr, Option, Predicate, Schema } from 'effect';
 import type { AgentConversation, AgentRow } from '../../protocol/wire.ts';
 import type { ScriptTraceEntry } from '../../protocol/schema.ts';
+import { MemoryScope } from '../../protocol/shell-schemas.ts';
 import type { StudioView, ToolView } from '@norbital-ai/host-api';
 import { humanise, handle_words } from '../i18n.ts';
 
@@ -263,6 +264,22 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 		verb: 'Searched past messages',
 		target: str(a['query'])
 	}),
+	memory: (a) => {
+		const titles = [a['save'], a['forget']]
+			.flatMap((notes) => (Arr.isArray(notes) ? notes : []))
+			.map((note) => str(obj(note)['title']))
+			.join(', ');
+		return {
+			icon: 'lucide:brain',
+			verb:
+				a['save'] !== undefined
+					? 'Saved to memory'
+					: a['forget'] !== undefined
+						? 'Removed from memory'
+						: 'Looked in memory for',
+			target: titles || str(a['search'])
+		};
+	},
 	read_messages: () => ({ icon: 'lucide:messages-square', verb: 'Read messages', target: '' }),
 	read_file: (a) =>
 		Arr.isArray(a['crops'])
@@ -482,6 +499,21 @@ const SETTINGS_WORDS: { readonly [op: string]: string } = {
 	set_access: 'Change access settings'
 };
 
+const heldMemory = Schema.decodeUnknownOption(
+	Schema.Union([
+		Schema.Struct({ save: Schema.Array(Schema.Struct({ scope: MemoryScope, title: Schema.String, text: Schema.String })) }),
+		Schema.Struct({ forget: Schema.Array(Schema.Struct({ scope: MemoryScope, title: Schema.String })) })
+	])
+);
+/** The notes a held `memory` call would save (with their text) or remove, as its card shows them. */
+export const memoryNotes = (
+	input: unknown
+): readonly { readonly scope: MemoryScope; readonly title: string; readonly text?: string }[] =>
+	Option.match(heldMemory(input), {
+		onNone: () => [],
+		onSome: (held) => ('save' in held ? held.save : held.forget)
+	});
+
 /** Human-readable permission scope label for confirmation tooltips (e.g. `act:activities.create` → `Create activities`). */
 export function scopeWords(
 	scope: string | undefined,
@@ -508,6 +540,7 @@ export function scopeWords(
 			: t('Change {name}').replace('{name}', handle_words(scope.slice(9)));
 	}
 	if (scope.startsWith('mcp:')) return t('{name} tools').replace('{name}', humanise(scope.slice(4)));
+	if (scope === 'tool:memory') return t('Change memory');
 	if (scope.startsWith('tool:')) return handle_words(scope.slice(5));
 	return handle_words(scope);
 }

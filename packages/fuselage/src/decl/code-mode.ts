@@ -683,7 +683,7 @@ export type CodeModeSyncInput<Scope extends CodeModeScope> = {
 	}[keyof Scope['syncs'][M] & string];
 }[keyof Scope['syncs'] & string];
 
-// ── native script tools (`decide`, `settings`, `read_file`, `document`, `download`, `history`, `read_messages`, `geocode`) ──
+// ── native script tools (`decide`, `settings`, `read_file`, `document`, `download`, `history`, `memory`, `read_messages`, `geocode`) ──
 
 /** Input for `tools.decide`. */
 export type CodeModeDecideInput = {
@@ -857,6 +857,15 @@ export type CodeModeHistoryResult = {
 	}[];
 };
 
+/** Whose note `tools.memory` names: the person's alone, or the workspace's (administrators change it). */
+export type CodeModeMemoryTitle = { readonly scope: 'personal' | 'workspace'; readonly title: string };
+
+/** Answer of `tools.memory({ search })`: the notes on a topic, best first, or with none the titles there are. */
+export type CodeModeMemoryHits = {
+	readonly notes: readonly (CodeModeMemoryTitle & { readonly text: string; readonly at: string })[];
+	readonly titles?: readonly string[];
+};
+
 /** Input for `tools.read_messages`. */
 export type CodeModeReadMessagesInput = {
 	readonly conversation?: string;
@@ -972,6 +981,13 @@ type NativeCodeModeTools<Scope extends CodeModeScope> = {
 		readonly scope?: 'this' | 'mine';
 		readonly limit?: number;
 	}) => Promise<CodeModeHistoryResult>;
+	readonly memory: {
+		(input: { readonly search: string }): Promise<CodeModeMemoryHits>;
+		(input: {
+			readonly save: readonly (CodeModeMemoryTitle & { readonly text: string })[];
+		}): Promise<{ readonly saved: number }>;
+		(input: { readonly forget: readonly CodeModeMemoryTitle[] }): Promise<{ readonly forgotten: number }>;
+	};
 	readonly read_messages: (input?: CodeModeReadMessagesInput) => Promise<CodeModeMessagesResult>;
 	readonly geocode: (input: CodeModeGeocodeInput) => Promise<readonly CodeModeGeocodeHit[]>;
 };

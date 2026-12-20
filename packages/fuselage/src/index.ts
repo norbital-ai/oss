@@ -133,6 +133,8 @@ export type {
 	CodeModeLedgerName,
 	CodeModeLedgerRequestMap,
 	CodeModeMessageItem,
+	CodeModeMemoryHits,
+	CodeModeMemoryTitle,
 	CodeModeMessagesResult,
 	CodeModeNotificationSettingsOp,
 	CodeModeReadAnswer,

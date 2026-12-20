@@ -5,6 +5,9 @@ import { TenantDb } from '../db/tenant-db.ts';
 import { type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { Agents, Manifest, Turns } from '../services.ts';
+import { SaveMemory } from '../../protocol/shell-schemas.ts';
+import { Audit } from '../audit.ts';
+import { forget, listMemory, memoryOwner, saveMemory } from './memory.ts';
 import { Conversation, isStaff, memberAs, sharedConversations, TASK, transcriptRow } from './schema.ts';
 import { MessageQueue } from './queue.ts';
 import { SmartThrottle } from './throttle.ts';
@@ -64,7 +67,8 @@ export const agentCallables = Effect.gen(function* () {
 		manifest = yield* Manifest,
 		turns = yield* Turns,
 		queue = yield* MessageQueue,
-		throttle = yield* SmartThrottle;
+		throttle = yield* SmartThrottle,
+		audit = yield* Audit;
 	const started = yield* AgentBackground;
 	const context = yield* Effect.context<TenantDb | Manifest>();
 	const readable = (authority: Authority, id: string) =>
@@ -285,6 +289,28 @@ export const agentCallables = Effect.gen(function* () {
 			})
 		),
 		'sys_message.discard_plan': control(agents.discard_plan),
+		'sys_memory.list': entry(
+			Schema.Struct({}),
+			Effect.fn('Agents.memoryCallable')(function* (_input, authority) {
+				const owner = memoryOwner(authority);
+				if (owner === null) return yield* hidden();
+				return committed({ notes: yield* listMemory(db, owner) });
+			})
+		),
+		'sys_memory.save': entry(
+			SaveMemory,
+			Effect.fn('Agents.saveMemoryCallable')(function* (input, authority) {
+				return committed(yield* saveMemory(db, authority, input).pipe(Effect.provideService(Audit, audit)));
+			})
+		),
+		'sys_memory.forget': entry(
+			Schema.Struct({ id: Schema.String }),
+			Effect.fn('Agents.forgetMemoryCallable')(function* (input, authority) {
+				return committed(
+					yield* forget(db, authority, (note) => note.id === input.id).pipe(Effect.provideService(Audit, audit))
+				);
+			})
+		),
 		'sys_message.confirm': entry(
 			Schema.Struct({
 				message: Schema.String,

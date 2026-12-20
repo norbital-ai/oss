@@ -36,7 +36,7 @@ it('bounds fixed operations and serialized context across audiences', () => {
 			}
 		}
 	}
-	expect(names.size).toBeLessThanOrEqual(27);
+	expect(names.size).toBeLessThanOrEqual(28);
 });
 
 const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');

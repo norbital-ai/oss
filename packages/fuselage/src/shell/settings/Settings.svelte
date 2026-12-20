@@ -40,6 +40,7 @@
 	import DetailSheet from '../DetailSheet.svelte';
 	import SecretInput from '../SecretInput.svelte';
 	import Integrations from '../integration/Integrations.svelte';
+	import Memory from '../agent/Memory.svelte';
 	import Teams from './Teams.svelte';
 	import SystemPage from '../SystemPage.svelte';
 	import organizationBanner from '../assets/banners/organization.jpg';
@@ -863,6 +864,9 @@
 				</form>
 			{/if}
 		{/snippet}
+		{#snippet memoryTab()}
+			<Memory {api} scope="workspace" editable locale={chosenLocale(workspace.locale)} {t} />
+		{/snippet}
 		{#snippet accessTab()}
 			<form
 				class="flex h-full min-h-0 flex-1 flex-col gap-4"
@@ -943,7 +947,10 @@
 					? [{ name: 'billing', title: t('Billing'), icon: 'lucide:receipt', body: billingTab }]
 					: []),
 				...(assistant !== null
-					? [{ name: 'assistant', title: t('Assistant'), icon: 'concept:agents', body: assistantTab, keep_alive: true as const }]
+					? [
+							{ name: 'assistant', title: t('Assistant'), icon: 'concept:agents', body: assistantTab, keep_alive: true as const },
+							{ name: 'memory', title: t('Memory'), icon: 'lucide:brain', body: memoryTab, keep_alive: true as const }
+						]
 					: []),
 				{ name: 'access', title: t('Access'), icon: 'lucide:shield-check', body: accessTab, keep_alive: true },
 				{ name: 'retention', title: t('Data retention'), icon: 'lucide:history', body: retentionTab, keep_alive: true },

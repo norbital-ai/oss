@@ -30,11 +30,13 @@ import {
 	AccessSettings,
 	AgentSettings,
 	ConversationFile,
+	MemoryList,
 	Retention,
 	RunCause,
 	RunState,
 	WorkspaceAlerts,
-	WorkspaceAlertsState
+	WorkspaceAlertsState,
+	type SaveMemory
 } from '../protocol/shell-schemas.ts';
 import { RunAttempt, RunError } from '../engine/runs/attempt.ts';
 import {
@@ -680,6 +682,10 @@ export type ShellApi = {
 		unarchive(conversation: string): AgentAct;
 		delete(conversation: string): AgentAct;
 		resume(conversation: string): AgentAct;
+		/** Norbius's memory: the member's own notes and the workspace's, newest first. */
+		memory(): Call<typeof MemoryList.Type>;
+		save_memory(input: SaveMemory): AgentAct;
+		forget_memory(id: string): AgentAct;
 		transcript(conversation: string): Call<typeof Transcript.Type>;
 		/** The `limit` messages just before `seq` `before` (the panel's older page); `more`: another may lie before `first`. */
 		older(conversation: string, before: number, limit: number): Call<typeof OlderPage.Type>;

@@ -72,6 +72,7 @@
 		Button,
 		Drawer,
 		Icon,
+		SegmentedControl,
 		Sheet,
 		ShortcutHelp,
 		Spinner,
@@ -349,6 +350,8 @@
 	);
 	let chimes = $state(true);
 	let soundsOpen = $state(false);
+	let memoryOpen = $state(false);
+	let memoryScope = $state<'personal' | 'workspace'>('personal');
 	let notificationPrefs = $state<NonNullable<ShellBoot['notifications']> | null>(null);
 	let savingNotificationPrefs = $state(false);
 	watch(
@@ -1730,6 +1733,17 @@
 						soundsOpen = true;
 					}}
 					{...boot?.actor?.kind === 'member' &&
+					!boot.actor.external &&
+					boot.surfaces.agent &&
+					!previewEnv
+						? {
+								on_memory: () => {
+									navOpen = false;
+									memoryOpen = true;
+								}
+							}
+						: {}}
+					{...boot?.actor?.kind === 'member' &&
 					boot.surfaces.inbox &&
 					boot.preview === null &&
 					boot.workspace.feedback &&
@@ -2081,6 +2095,38 @@
 								}}
 						{t}
 					/>
+				{:catch error}
+					{@render failedFeature(error)}
+				{/await}
+			{/if}
+		</Sheet>
+		<Sheet
+			open={memoryOpen}
+			title={t('Norbius memory')}
+			on_open_change={(open) => (memoryOpen = open)}
+		>
+			{#if memoryOpen}
+				{#await import('./agent/Memory.svelte') then { default: Memory }}
+					<div class="flex h-full min-h-0 flex-col gap-3">
+						<SegmentedControl
+							label={t('Whose memory')}
+							options={[
+								{ value: 'personal', label: t('Yours') },
+								{ value: 'workspace', label: t('Workspace') }
+							]}
+							value={memoryScope}
+							on_change={(next) => (memoryScope = next)}
+						/>
+						{#key memoryScope}
+							<Memory
+								{api}
+								scope={memoryScope}
+								editable={memoryScope === 'personal' || boot.admin}
+								{locale}
+								{t}
+							/>
+						{/key}
+					</div>
 				{:catch error}
 					{@render failedFeature(error)}
 				{/await}

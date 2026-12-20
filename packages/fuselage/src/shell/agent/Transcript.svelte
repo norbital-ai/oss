@@ -28,7 +28,7 @@
 	import DecisionToggle from './DecisionToggle.svelte';
 	import { decision_of, type Decided } from './decisions.ts';
 	import { AgentPanelFailed, refused } from './actions.ts';
-	import { checkpointSections, collapseScriptTrace, contextView, doingOf, failedVerbs, modelDividers, revisable, scopeWords, waiting_question } from './view.ts';
+	import { checkpointSections, collapseScriptTrace, contextView, doingOf, failedVerbs, memoryNotes, modelDividers, revisable, scopeWords, waiting_question } from './view.ts';
 	let { ctx, api, studio, t, zone, admin, conversation, rows, queued = [], direct, status, sent, thread, automation, read_only = false, plan, before,
 		loading_older, load_older, port = $bindable(null), pinned = $bindable(true), latest,
 		dock_height = 0, has_top_plan = false,
@@ -942,6 +942,22 @@
 										<div class="border-t border-border/70">
 											{#if call.name === 'act'}
 												<ActInput {ctx} input={call.input} {t} flat />
+											{:else if call.name === 'memory'}
+												<ul class="divide-y divide-border/60" data-confirm-memory>
+													{#each memoryNotes(call.input) as note (`${note.scope}:${note.title}`)}
+														<li class="space-y-0.5 px-3 py-2 text-xs">
+															<p class="text-muted-foreground">
+																{t(
+																	note.text === undefined
+																		? note.scope === 'workspace' ? 'Remove from the workspace’s memory' : 'Remove from your memory'
+																		: note.scope === 'workspace' ? 'Save to the workspace’s memory' : 'Save to your memory'
+																)}
+															</p>
+															<p class="font-medium text-foreground wrap-anywhere">{note.title}</p>
+															{#if note.text !== undefined}<p class="whitespace-pre-wrap text-foreground wrap-anywhere">{note.text}</p>{/if}
+														</li>
+													{/each}
+												</ul>
 											{:else if call.name === 'http' && typeof call.input === 'object' && call.input !== null && !Array.isArray(call.input)}
 												{@const req = call.input as Record<string, unknown>}
 												<div class="space-y-1.5 px-3 py-2 text-xs" data-confirm-http>

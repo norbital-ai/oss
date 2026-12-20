@@ -15,6 +15,7 @@ import { KindSchema } from '@norbital-ai/store/kind';
 import { PermissionScopeSchema, RecordPermissionsSchema } from './record-contracts.ts';
 import { MessageValues } from '../decl/errors/refusal.ts';
 import { IntegrationScope } from '../decl/runtime/integration.ts';
+import { SaveMemory } from './shell-schemas.ts';
 
 const QuestionText = Schema.String.check(Schema.isPattern(/\S/));
 const ChoiceList = Schema.NonEmptyArray(QuestionText).check(Schema.isUnique());
@@ -569,11 +570,12 @@ export type ScriptTraceEntry = typeof ScriptTraceEntry.Type;
 const SETUP_MODELS = ['sys_user', 'sys_team', 'sys_envoy', 'sys_envoy_channel', 'sys_integration', 'sys_workspace'];
 /**
  * Whether a card's "Allow similar" may grant its permission scope (`act:a.create,b.update`, `run:…`, `settings:…`) for
- * the rest of the session: never a raw HTTP send, a host system task write (`task:…`), an automation start, an administrator's settings
+ * the rest of the session: never a raw HTTP send, a note Norbius is to keep (every later chat reads it), a host system task write (`task:…`), an automation start, an administrator's settings
  * change, or a write to the setup models. The engine expands a grant and the panel offers the button by this one rule.
  */
 export const sessionScoped = (scope: string): boolean =>
 	scope !== 'http:send' &&
+	scope !== 'tool:memory' &&
 	!scope.startsWith('task:') &&
 	!scope.startsWith('run:') &&
 	!scope.startsWith('settings:') &&
@@ -909,6 +911,9 @@ export const OwnCall = Schema.Union([
 	own('sys_notification.mark_read', MarkNotices),
 	own('sys_notification.set_preferences', SetNotificationPreferences),
 	own('sys_message.confirm', Confirm),
+	own('sys_memory.list', Schema.Struct({})),
+	own('sys_memory.save', SaveMemory),
+	own('sys_memory.forget', Schema.Struct({ id: Schema.String })),
 	own('history.preview', RestoreTarget),
 	own('history.restore', RestoreTarget)
 ]);

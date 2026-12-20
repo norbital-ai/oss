@@ -20,6 +20,7 @@ import {
 	withStateNote
 } from './context.ts';
 import { learnedWork, recentWork, workScope } from './learning.ts';
+import { listMemory, memoryOwner, memoryText } from './memory.ts';
 import { mcpSessions } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue as AgentMessageQueue } from './queue.ts';
@@ -373,6 +374,7 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 			);
 			const toolset = yield* catalogue({ ...ctx, beforeCall });
 			const scope = external ? undefined : workScope(ctx, manifestHash);
+			const remembers = ctx.inApp && !ctx.child ? memoryOwner(authority) : null;
 			// the catalogue as of the conversation's start (or its last checkpoint) holds its native MCP tools; a merge since
 			// is one appended note of what changed, written when the conversation next runs
 			const notes = projection(rows, conv).flatMap((row) =>
@@ -444,7 +446,8 @@ export const makeTurnRunner = (deps: TurnRunnerDeps) => {
 								turnFacts(e, authority, ctx.bindings, ctx.tz),
 								current.steps === 0 && scope !== undefined
 									? yield* recentWork(ctx, scope, toolset.index)
-									: undefined
+									: undefined,
+								remembers === null ? undefined : memoryText(yield* listMemory(db, remembers))
 							]
 								.filter((p): p is string => p !== undefined)
 								.join('\n')

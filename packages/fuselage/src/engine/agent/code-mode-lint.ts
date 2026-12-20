@@ -220,6 +220,7 @@ const NATIVE_SCRIPT_TOOLS = new Set([
 	'document',
 	'download',
 	'history',
+	'memory',
 	'read_messages',
 	'geocode'
 ]);
@@ -618,6 +619,7 @@ const PROMPT_SIGNATURES: Readonly<Record<string, string>> = {
 	document: 'readonly document: (input: { readonly to: ConvertTarget; readonly name: string; readonly markdown: string; readonly page?: PaperSize; readonly landscape?: boolean }) => Promise<{ readonly files: readonly CodeModeFileRef[] }>',
 	download: 'readonly download: (input: { readonly url: string }) => Promise<{ readonly saved: string; readonly mime: string; readonly bytes: number; readonly file: CodeModeFileRef }>',
 	history: 'readonly history: (input: { readonly query: string; readonly scope?: "this" | "mine"; readonly limit?: number }) => Promise<CodeModeHistoryResult>',
+	memory: 'readonly memory: (input: { readonly search: string } | { readonly save: readonly { readonly scope: "personal" | "workspace"; readonly title: string; readonly text: string }[] } | { readonly forget: readonly { readonly scope: "personal" | "workspace"; readonly title: string }[] }) => Promise<CodeModeMemoryHits | { readonly saved: number } | { readonly forgotten: number }>',
 	read_messages: 'readonly read_messages: (input?: { readonly conversation?: string; readonly integration?: string; readonly sender?: string; readonly query?: string; readonly before?: number; readonly limit?: number }) => Promise<CodeModeMessagesResult>',
 	geocode: 'readonly geocode: (input: { readonly query: string } | { readonly reverse: { readonly lat: number; readonly lng: number } }) => Promise<readonly CodeModeGeocodeHit[]>'
 };

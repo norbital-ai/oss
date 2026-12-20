@@ -43,6 +43,7 @@ import {
 	WorkspaceAlertsState,
 	type ShellApi
 } from './api-types.ts';
+import { MemoryList, type SaveMemory } from '../protocol/shell-schemas.ts';
 import { browserTransport } from '../protocol/client.ts';
 import { ProtocolFailed, TransportFailed } from '../decl/errors/browser.ts';
 import { ActReply, WireError } from '../protocol/schema.ts';
@@ -474,6 +475,23 @@ export function shell_api(
 			unarchive: (conversation: string) => act('sys_conversation.unarchive', { conversation }),
 			delete: (conversation: string) => act('sys_conversation.delete', { conversation }),
 			resume: (conversation: string) => act('sys_conversation.resume', { conversation }),
+			memory: () =>
+				act('sys_memory.list', {}).pipe(
+					Effect.flatMap((outcome) =>
+						Schema.decodeUnknownEffect(MemoryList)(outcome.kind === 'committed' ? outcome.output : outcome)
+					),
+					Effect.mapError((error) =>
+						error instanceof ShellError
+							? error
+							: new ShellError({
+									code: 'protocol',
+									message: 'The host returned an unreadable memory.',
+									status: 0
+								})
+					)
+				),
+			save_memory: (input: SaveMemory) => act('sys_memory.save', input),
+			forget_memory: (id: string) => act('sys_memory.forget', { id }),
 			transcript: (conversation: string) =>
 				call(Transcript, 'GET', `${PATHS.agent}${q('conversation', conversation)}`),
 			/** The `limit` messages just before `seq` `before` (the panel's older page); `more`: another may lie before `first`. */

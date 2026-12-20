@@ -680,6 +680,34 @@ const EXPECTED: { [table: string]: Shape } = {
 			"(state in ('queued', 'running', 'succeeded', 'failed', 'stopped', 'skipped'))"
 		]
 	},
+	sys_memory: {
+		key: 'id uuid primary key',
+		columns: {
+			title: 'text not null',
+			text: 'text not null',
+			created_at: 'timestamptz not null default now()',
+			updated_at: 'timestamptz not null default now()',
+			revision: 'int not null default 1',
+			owner: 'text',
+			saved_by: 'text',
+			fus_record_label:
+				'text generated always as (fus_record_label_sys_memory_HASH(title)) stored',
+			fus_search:
+				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_memory_HASH(title), ''))) stored"
+		},
+		unique: ['nulls not distinct (owner, title)'],
+		indexes: ['(owner)', '(saved_by)', 'using gin (fus_search)'],
+		fks: [
+			'(owner) references sys_user (id) on delete cascade on update restrict',
+			'(saved_by) references sys_user (id) on delete set null on update restrict'
+		],
+		checks: [
+			'(char_length(text) <= 2000)',
+			'(char_length(title) <= 120)',
+			'(isfinite(created_at))',
+			'(isfinite(updated_at))'
+		]
+	},
 	sys_session: {
 		key: 'id text primary key',
 		columns: {
@@ -923,7 +951,7 @@ describe('the built-in layer is compiled as a workspace is', () => {
 			}).pipe(Effect.provide(Platform))
 	);
 
-	it('every system model has its model, and private auth, config and sync models are no model', () => {
+	it('every system model has its model, and private auth, config, memory and sync models are no model', () => {
 		for (const c of Object.keys(SYSTEM.exposures)) expect(SYSTEM.models[c]).toBeDefined();
 		expect(
 			Object.keys(SYSTEM.models)
@@ -933,6 +961,7 @@ describe('the built-in layer is compiled as a workspace is', () => {
 			'sys_challenge',
 			'sys_config',
 			'sys_inbox',
+			'sys_memory',
 			'sys_outbox',
 			'sys_session',
 			'sys_sync',
