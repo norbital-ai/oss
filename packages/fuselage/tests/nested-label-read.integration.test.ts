@@ -18,7 +18,7 @@ const manifest: EngineManifest = {
 	models: {
 		person: { description: 'A person', record_label: 'record.name', fields: { name: { kind: 'text' } } },
 		// the label crosses a relation, so it is computed per read at every level
-		contract: { description: 'A contract', record_label: 'record.person.name', fields: { title: { kind: 'text' } } },
+		contract: { description: 'A contract', record_label: 'record.person.name', fields: { title: { kind: 'text' }, signed_on: { kind: 'date' }, pay: { kind: 'int' } } },
 		loan: { description: 'A loan', record_label: 'record.purpose', fields: { purpose: { kind: 'text' } } }
 	},
 	relationships: {
@@ -44,7 +44,7 @@ const manifest: EngineManifest = {
 };
 const seed = {
 	person: [{ id: P, name: 'Ada' }],
-	contract: [{ id: E, title: 'Engineer', person: P }],
+	contract: [{ id: E, title: 'Engineer', signed_on: '2026-03-09', pay: 7, person: P }],
 	loan: [{ id: L, purpose: 'Car', contract: E }]
 };
 
@@ -63,6 +63,39 @@ layer(TestWorkspace.layer({ manifest, seed }))('nested labels on the page client
 			expect(Result.isSuccess(decoded) ? decoded.success : decoded.failure.message).toMatchObject({
 				loan: { rows: [{ id: L, purpose: 'Car', contract: { id: E, title: 'Engineer', $label: 'Ada' } }] }
 			});
+		})
+	);
+	it.effect('an aggregate of a child reads the fields of the record it belongs to, as its type says', () =>
+		Effect.gen(function* () {
+			const t = yield* TestWorkspace;
+			const route = yield* route_fixture(yield* Effect.context<TestWorkspace | WorkspaceServices>());
+			const admin = yield* t.as(t.admin);
+			const request = {
+				loan: {
+					aggregate: {
+						by: ['contract.title', { month: 'contract.signed_on' }],
+						sum: ['contract.pay'],
+						max: ['contract.title']
+					}
+				}
+			};
+			const reply = yield* q_reply(route, admin.authority, { reads: [{ m: 'query', a: [request] }] });
+			const catalog = yield* read_catalog(manifest, admin.authority);
+			const decoded = readValue(() => read_answer(catalog, request), reply.answers[0]);
+			expect(Result.isSuccess(decoded) ? decoded.success : decoded.failure.message).toMatchObject({
+				loan: {
+					rows: [
+						{
+							count: 1,
+							key: { 'contract.title': 'Engineer', 'contract.signed_on': '2026-03-01' },
+							sum: { 'contract.pay': '7' },
+							max: { 'contract.title': 'Engineer' }
+						}
+					]
+				}
+			});
+			for (const by of ['contract.nothing', 'nobody.title', { month: 'contract.title' }])
+				expect(Result.isFailure(readValue(() => read_answer(catalog, { loan: { aggregate: { by } } }), {}))).toBe(true);
 		})
 	);
 });

@@ -832,6 +832,14 @@ export function makeRead(e: SyncEngine) {
 				}),
 				{ state, pages: wrote, complete: false }
 			);
+		/** The run's pages share one CPU budget: one that spent it getting somewhere, reading or writing, goes on from there. */
+		const unlessSpent = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+			work.pipe(
+				Effect.catchIf(
+					(error) => error instanceof FuselageError && error.code === 'cpu_budget' && wrote > 0,
+					() => Effect.succeed(null)
+				)
+			);
 		for (;;) {
 			if (state.phase !== 'reconcile' && done) return finished();
 			// a continuation run resumes this instance and partition, never an in-process loop past the cap
@@ -843,13 +851,7 @@ export function makeRead(e: SyncEngine) {
 				continue;
 			}
 			const outerCursor = state.cursor;
-			const r = yield* read(x, partition, state, outerCursor, unchanged).pipe(
-				// the run's pages share one CPU budget: one that spent it getting somewhere goes on from there
-				Effect.catchIf(
-					(error) => error._tag === 'FuselageError' && error.code === 'cpu_budget' && wrote > 0,
-					() => Effect.succeed(null)
-				)
-			);
+			const r = yield* unlessSpent(read(x, partition, state, outerCursor, unchanged));
 			if (r === null) return yield* continued();
 			state = r.liveState();
 			const { page, consumed } = r;
@@ -896,7 +898,8 @@ export function makeRead(e: SyncEngine) {
 						`${s.name}: the page answered its own cursor again`
 					)
 				);
-			const committed = yield* r.commitStream(finalCursor, page, consumed);
+			const committed = yield* unlessSpent(r.commitStream(finalCursor, page, consumed));
+			if (committed === null) return yield* continued();
 			state = committed.state;
 			wrote += committed.chunks;
 			// a full inbox reads on: the next page takes the deliveries this one could not

@@ -319,18 +319,32 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 			})
 		)
 	);
-	it.live('a read out of CPU after a page goes on in a run of its own', () =>
+	it.live.each([
+		{ spent: 'reading a page', spins: 'read' },
+		{ spent: 'saving a page', spins: 'create' }
+	])('a run out of CPU $spent goes on from the page before in a run of its own', ({ spins }) =>
 		Effect.scoped(
 			Effect.gen(function* () {
+				const saved = manifest.exposures['orders'];
+				if (saved === undefined) throw new Error('No orders exposure');
 				const context = yield* Layer.build(
 					TestWorkspace.layer({
-						manifest,
-						guest: yield* program(`export default { model: { orders: { bodies: { syncs: { erp: {
+						manifest: {
+							...manifest,
+							exposures: {
+								...manifest.exposures,
+								orders: { ...saved, create: { columns: { orders: ['code'] }, transform: true } }
+							}
+						},
+						guest: yield* program(`export default { model: { orders: { bodies: { create: function* (rows) {
+							while (rows.some(({ set }) => set.code === 'create'));
+							return rows.map(({ set }) => set);
+						}, syncs: { erp: {
 							read: function* ({ cursor }, ctx) {
 								const page = cursor ?? 0;
 								const { spin } = yield* ctx.request({ method: 'GET', path: '/pages', output: { kind: 'json' } });
-								while (spin);
-								return { rows: [{ $id: 'R-' + page, $version: '1', code: 'SO-' + page }], cursor: page + 1, more: page < 2 };
+								while (spin === 'read');
+								return { rows: [{ $id: 'R-' + page, $version: '1', code: spin ?? 'SO-' + page }], cursor: page + 1, more: page < 2 };
 							},
 							write: function* () { return []; }
 						} } } } } };`),
@@ -341,7 +355,7 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 				const t = Context.get(context, TestWorkspace);
 				// the second page of the first run spends what CPU the run has left
 				let asked = 0;
-				t.fakes.links.answer = () => Effect.sync(() => ({ status: 200, body: { spin: ++asked === 2 } }));
+				t.fakes.links.answer = () => Effect.sync(() => ({ status: 200, body: { spin: ++asked === 2 ? spins : null } }));
 				const read = yield* Context.get(context, RunHandlers).handler('orders.sync.erp');
 				if (Option.isNone(read)) throw new Error('No orders read');
 				const input = { instance: 'erp', partition: '' };

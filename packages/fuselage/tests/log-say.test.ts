@@ -38,6 +38,12 @@ it('names a person, an automation with its starter, Norbius for whom it works, a
 	expect(said('console', { line: 'from an older release' }).who).toBe('—');
 });
 
+it('tells what was refused from what broke on our side', () => {
+	const act = { by: 'person', person_name: 'Ana', callable: 'orders.update' };
+	expect(line('act.refused', { ...act, code: 'forbidden' }, 'warn')).toEqual(['Ana', 'Refused: Updated Orders', 'forbidden']);
+	expect(line('act.refused', { ...act, code: 'internal' }, 'warn')).toEqual(['Ana', 'Failed: Updated Orders', 'The request failed.']);
+});
+
 it('says what a connection did, in counts a person reads, and what became of what failed', () => {
 	expect(line('connection.read', { ...KIS, changed: 1, removed: 0 })).toEqual(['Accounts', 'Brought in 1 change to Orders', null]);
 	expect(line('connection.read', { ...KIS, changed: 12, removed: 3 })).toEqual([

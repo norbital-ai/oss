@@ -1770,6 +1770,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Changed the settings': '更改了设置',
 	'Was refused reading {model}': '读取“{model}”被拒绝',
 	'Refused: {what}': '已拒绝：{what}',
+	'Failed: {what}': '失败：{what}',
 	'Took {seconds} s': '耗时 {seconds} 秒',
 	'Failed, and will run again': '失败，将再次运行',
 	'Keeps starting itself; slowed to once every {seconds} s': '不断自行启动，已限制为每 {seconds} 秒一次',

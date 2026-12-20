@@ -4,6 +4,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { expect, it } from 'vitest';
 import DateInput from '../src/kinds/date-input.svelte';
 import PeriodInput from '../src/kinds/period-input.svelte';
+import TimeRangeInput from '../src/kinds/time-range-input.svelte';
 import { bare_ctx } from './bare-ctx.ts';
 
 it('typing a day or month commits once, when the segment is done', async () => {
@@ -54,6 +55,27 @@ it("an appointment's times are edited in the workspace's zone, as every list sho
 			[...target.querySelectorAll('[data-segment="hour"]')].map((segment) => segment.textContent.trim()),
 			zone
 		).toEqual(hours);
+		await unmount(view);
+	}
+});
+
+it('a period control is called by what it is of and by the period picked', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const props = (value: { from: string; to: string } | null) => ({
+		ctx: bare_ctx({ locale: 'en-US' }),
+		value,
+		of: 'date' as const,
+		placeholder: 'All dates',
+		'aria-label': 'Written between',
+		on_change: () => {}
+	});
+	for (const [value, name] of [
+		[null, 'Written between: All dates'],
+		[{ from: '2026-12-01', to: '2026-12-19' }, /^Written between: .*Dec.*2026/]
+	] as const) {
+		const view = mount(TimeRangeInput, { target, props: props(value) });
+		flushSync();
+		expect(target.querySelector('button')?.getAttribute('aria-label')).toMatch(name);
 		await unmount(view);
 	}
 });

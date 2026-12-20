@@ -66,6 +66,14 @@ const output_of = (catalog: ReadCatalog, model: string, output: string): ReadOut
 	return outputs === undefined ? failed(`No read schema is available for '${model}'.`)
 		: own(outputs, output) ?? failed(`No granted read schema is available for '${model}.${output}'.`);
 };
+/** A field an aggregate names: the layer's own, or one a declared `one` relation away (`rel.field`), which no row may have. */
+const aggregated = (level: Level, through: (relation: string) => Level | undefined, name: string) => {
+	const at = name.indexOf('.');
+	if (at < 0) return own(level.fields, name);
+	const target = through(name.slice(0, at));
+	const kind = target === undefined || target.many ? undefined : own(target.fields, name.slice(at + 1));
+	return kind === undefined ? undefined : { ...kind, optional: true as const };
+};
 const field_of = (level: Level, name: string): Codec => {
 	const kind = own(level.fields, name);
 	return kind === undefined ? failed(`'${level.model}.${name}' is not a field of this read output.`) : kind_value(kind);
@@ -75,7 +83,17 @@ const page = (row: Codec, total = false): Codec => total
 	: Schema.Struct({ rows: Schema.Array(row), next: Schema.NullOr(Schema.String) });
 
 /** Aggregate keys and measures are validated by the same selected layer's field kinds as ordinary rows. */
-function aggregate(level: Level, options: NonNullable<LayerRequestJson['aggregate']>, root: boolean): Codec {
+function aggregate(
+	level: Level,
+	options: NonNullable<LayerRequestJson['aggregate']>,
+	root: boolean,
+	through: (relation: string) => Level | undefined
+): Codec {
+	const kind_of = (name: string) => aggregated(level, through, name);
+	const value_of = (name: string) => {
+		const kind = kind_of(name);
+		return kind === undefined ? field_of(level, name) : kind_value(kind);
+	};
 	const fields = new Map<string, Field>();
 	const by: readonly Json[] = options.by === undefined ? [] : Array.isArray(options.by) ? options.by : [options.by];
 	if (options.by !== undefined && by.length === 0) failed('An aggregate names at least one bucket.');
@@ -83,7 +101,7 @@ function aggregate(level: Level, options: NonNullable<LayerRequestJson['aggregat
 	if (by.length > 0) {
 		const keys = new Map<string, Codec>();
 		for (const bucket of by) {
-			if (typeof bucket === 'string') keys.set(bucket, field_of(level, bucket));
+			if (typeof bucket === 'string') keys.set(bucket, value_of(bucket));
 			else {
 				const entries: readonly [string, Json][] = bucket !== null && typeof bucket === 'object' && !Array.isArray(bucket) ? Object.entries<Json>(bucket) : [];
 				const [entry] = entries;
@@ -91,7 +109,7 @@ function aggregate(level: Level, options: NonNullable<LayerRequestJson['aggregat
 					failed('An aggregate bucket does not name one field.');
 				const [unit, field] = entry;
 				if (!['day', 'week', 'month', 'quarter', 'year'].includes(unit)) failed(`Unknown aggregate bucket '${unit}'.`);
-				const kind = own(level.fields, field);
+				const kind = kind_of(field);
 				if (kind === undefined || (kind.kind !== 'date' && kind.kind !== 'instant') || kind.many === true)
 					failed(`'${level.model}.${field}' is not a calendar aggregate field.`);
 				keys.set(field, kind.optional === true ? Schema.NullOr(date) : date);
@@ -104,12 +122,12 @@ function aggregate(level: Level, options: NonNullable<LayerRequestJson['aggregat
 		if (picked === undefined) continue;
 		const values = new Map<string, Codec>();
 		for (const field of picked) {
-			const kind = own(level.fields, field);
+			const kind = kind_of(field);
 			if (kind === undefined) failed(`'${level.model}.${field}' is not a field of this read output.`);
 			if ((measure === 'sum' || measure === 'avg') &&
 				(!['int', 'number', 'decimal', 'money', 'sum', 'count'].includes(kind.kind) || kind.many === true))
 				failed(`'${level.model}.${field}' is not a numeric aggregate field.`);
-			values.set(field, Schema.NullOr(measure === 'sum' || measure === 'avg' ? decimal : field_of(level, field)));
+			values.set(field, Schema.NullOr(measure === 'sum' || measure === 'avg' ? decimal : value_of(field)));
 		}
 		fields.set(measure, Schema.Struct(Object.fromEntries(values)));
 	}
@@ -142,7 +160,7 @@ export function read_answer(catalog: ReadCatalog, request: unknown): Codec {
 				const name = child.slice(path.length + 1);
 				if (!target.many && child_node.aggregate !== undefined) return failed(`'${child}' is a ref, not an aggregate layer.`);
 				fields.set(name, child_node.aggregate !== undefined
-					? aggregate(target, child_node.aggregate, false)
+					? aggregate(target, child_node.aggregate, false, (relation) => own(output, `${child}.${relation}`))
 					: target.many ? Schema.Array(row(child)) : Schema.NullOr(row(child)));
 			}
 			for (const [name, field] of Object.entries(path === root ? RowStateFields : RowLabelField)) fields.set(name, field);
@@ -151,7 +169,7 @@ export function read_answer(catalog: ReadCatalog, request: unknown): Codec {
 		};
 		if (top.aggregate !== undefined) {
 			if (Object.keys(layers).some((path) => path.startsWith(`${root}.`))) failed('An aggregate root cannot select relationship layers.');
-			answers.set(root, aggregate(layer(root), top.aggregate, true));
+			answers.set(root, aggregate(layer(root), top.aggregate, true, (relation) => own(output, `${root}.${relation}`)));
 		} else {
 			const search = top.search !== null && typeof top.search === 'object';
 			answers.set(root, page(row(root, search), !search));
@@ -181,5 +199,5 @@ export const aggregate_answer = (catalog: ReadCatalog, model: string, args: unkn
 	const output = output_of(catalog, model, options.output ?? 'default');
 	const level = own(output, model) ?? failed(`'${model}' has no root read schema.`);
 	const { output: _output, ...measures } = options;
-	return aggregate(level, measures, true);
+	return aggregate(level, measures, true, (relation) => own(output, `${model}.${relation}`));
 };

@@ -26,11 +26,7 @@ export type NestedTableCoordinator = {
 	/** Clear high-water-mark widths when the owning table's page rows change. */
 	readonly reset_widths: () => void;
 	/** Register a scrollport for a schema signature and restore its shared `scrollLeft`. */
-	readonly register_scroller: (
-		signature: string,
-		el: HTMLElement,
-		onSync: () => void
-	) => () => void;
+	readonly register_scroller: (signature: string, el: HTMLElement) => () => void;
 	/** Claim horizontal scroll leadership before a user gesture (`wheel` / `pointerdown` / `touchstart`). */
 	readonly claim_leader: (signature: string, el: HTMLElement) => void;
 	/**
@@ -48,7 +44,6 @@ export function create_nested_table_coordinator(): NestedTableCoordinator {
 	let widths = $state.raw<Readonly<Record<string, number>>>({});
 	let epoch = $state(0);
 	const groups = new Map<string, ScrollGroup>();
-	const syncCallbacks = new WeakMap<HTMLElement, () => void>();
 	const programmaticSync = new WeakMap<HTMLElement, number>();
 
 	const groupOf = (signature: string): ScrollGroup => {
@@ -91,7 +86,6 @@ export function create_nested_table_coordinator(): NestedTableCoordinator {
 				programmaticSync.set(other, x);
 				other.scrollLeft = x;
 			}
-			syncCallbacks.get(other)?.();
 		}
 	};
 
@@ -130,22 +124,18 @@ export function create_nested_table_coordinator(): NestedTableCoordinator {
 						programmaticSync.set(el, 0);
 						el.scrollLeft = 0;
 					}
-					syncCallbacks.get(el)?.();
 				}
 			}
 		},
-		register_scroller(signature, el, onSync) {
+		register_scroller(signature, el) {
 			const group = groupOf(signature);
 			group.scrollers.add(el);
-			syncCallbacks.set(el, onSync);
 			if (group.scrollLeft > 0 && Math.abs(el.scrollLeft - group.scrollLeft) >= 0.5) {
 				programmaticSync.set(el, group.scrollLeft);
 				el.scrollLeft = group.scrollLeft;
 			}
-			onSync();
 			return () => {
 				group.scrollers.delete(el);
-				syncCallbacks.delete(el);
 				programmaticSync.delete(el);
 				if (group.activeLeader === el) {
 					group.activeLeader = null;
@@ -183,7 +173,6 @@ export function create_nested_table_coordinator(): NestedTableCoordinator {
 			const group = groupOf(signature);
 			claim_leader(signature, el);
 			el.scrollLeft = nextScrollLeft;
-			syncCallbacks.get(el)?.();
 			broadcast(group, el, el.scrollLeft);
 		},
 		destroy() {

@@ -99,6 +99,8 @@ day) to move the end across days.
 		disabled?: boolean;
 		/** Marks the control invalid. */
 		invalid?: boolean;
+		/** What the period is of; the control is called by it and by the period picked. */
+		'aria-label'?: string | undefined;
 	};
 </script>
 
@@ -138,7 +140,8 @@ day) to move the end across days.
 		id,
 		readonly,
 		disabled: ownDisabled,
-		invalid = false
+		invalid = false,
+		'aria-label': label
 	}: PeriodInputProps = $props();
 	const controls = use_controls();
 	const disabled = $derived(ownDisabled ?? controls.disabled);
@@ -325,6 +328,7 @@ day) to move the end across days.
 		<Popover.Trigger
 			{id}
 			{disabled}
+			aria-label={label && `${label}: ${summary}`}
 			aria-invalid={invalid ? 'true' : undefined}
 			class={cn(CONTROL, 'flex w-full min-w-0 items-center gap-2 text-left font-normal')}
 			data-period-input={of}
@@ -408,6 +412,7 @@ day) to move the end across days.
 				{id}
 				{disabled}
 				class={cn(CONTROL, 'flex w-full min-w-0 items-center gap-2 text-left font-normal')}
+				aria-label={label && `${label}: ${summary}`}
 				aria-invalid={invalid ? 'true' : undefined}
 				data-period-input={of}
 				data-precision={precision}
@@ -419,6 +424,8 @@ day) to move the end across days.
 		{:else}
 			<div
 				bind:this={fieldAnchor}
+				role={label ? 'group' : undefined}
+				aria-label={label}
 				class={cn(SEGMENTS, 'pr-1 max-md:h-auto max-md:flex-wrap')}
 				aria-invalid={invalid ? 'true' : undefined}
 				data-period-input={of}

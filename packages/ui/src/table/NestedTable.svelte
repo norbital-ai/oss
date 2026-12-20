@@ -97,6 +97,8 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 	let scrub = $state<'idle' | 'scrolling' | 'dragging'>('idle');
 	let scrollHideTimer: ReturnType<typeof setTimeout> | null = null;
 
+	// The thumb shows only while the pointer is here or the table scrolls, so it is measured then. Measured on
+	// mount, a page of open rows would be laid out again for every one of them.
 	const syncThumb = () => {
 		const el = scrollEl;
 		if (el === null) return;
@@ -182,7 +184,7 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 		const el = scrollEl;
 		const sig = signature;
 		if (el === null) return;
-		const unregister = coordinator.register_scroller(sig, el, syncThumb);
+		const unregister = coordinator.register_scroller(sig, el);
 		const onWheel = (e: WheelEvent) => {
 			if (Math.abs(e.deltaX) > 0 || e.shiftKey) coordinator.claim_leader(sig, el);
 		};
@@ -190,24 +192,12 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 		el.addEventListener('wheel', onWheel, { passive: true });
 		el.addEventListener('pointerdown', onInteract, { passive: true });
 		el.addEventListener('touchstart', onInteract, { passive: true });
-		const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncThumb);
-		ro?.observe(el);
-		if (tableEl !== null) ro?.observe(tableEl);
-		syncThumb();
 		return () => {
 			el.removeEventListener('wheel', onWheel);
 			el.removeEventListener('pointerdown', onInteract);
 			el.removeEventListener('touchstart', onInteract);
-			ro?.disconnect();
 			unregister();
 		};
-	});
-
-	// Keep thumb in sync whenever locked column widths settle.
-	$effect(() => {
-		void totalWidth;
-		void locked;
-		syncThumb();
 	});
 
 	function handleRowClick(row: R, event: MouseEvent) {
@@ -265,6 +255,8 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 		<div
 			class="group/nested border-border relative min-w-0 border-l bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] [[data-parent-selected]_&]:border-l-[color-mix(in_oklab,var(--color-brand)_42%,var(--color-border))]"
 			data-nested-rail
+			role="presentation"
+			onpointerenter={syncThumb}
 			data-can-scroll-x={canScrollX || undefined}
 			data-scrolling={scrub !== 'idle' || undefined}
 		>

@@ -128,7 +128,7 @@
 					<p class="font-medium">
 						{health.current.initialization !== null
 							? t('The first copy did not finish')
-							: t('{count} changes could not be sent').replace('{count}', String(stopped.current?.length ?? 0))}
+							: t('{count} changes could not be sent').replace('{count}', String(health.current.dead))}
 					</p>
 					<Button
 						variant="outline"

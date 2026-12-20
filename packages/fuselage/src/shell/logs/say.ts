@@ -172,11 +172,13 @@ export function say(row: LogRow, { t, when }: { readonly t: T; readonly when: (a
 			}
 			case 'act.settled':
 				return { text: phrase(t, text('callable')) };
-			case 'act.refused':
-				return {
-					text: fill('Refused: {what}', { what: phrase(t, text('callable')) }),
-					detail: message || words(text('code'))
-				};
+			case 'act.refused': {
+				const what = phrase(t, text('callable'));
+				// nobody refused it: something broke on our side
+				return text('code') === 'internal'
+					? { text: fill('Failed: {what}', { what }), detail: message || t('The request failed.') }
+					: { text: fill('Refused: {what}', { what }), detail: message || words(text('code')) };
+			}
 			case 'read.refused':
 				return { text: fill('Was refused reading {model}', { model }) };
 			case 'run.finished':
