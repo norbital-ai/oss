@@ -23,7 +23,7 @@ const manifest = Result.getOrThrow(
 			tz: 'UTC',
 			locale: 'en',
 			limits: {
-				writer: { act: '2/min', read: '2/min' },
+				writer: { act: '2/min', read: '2/min', upload: '2/min' },
 				chatter: { agent: [{ rate: '2/min', per: 'actor' }] },
 				reader: { read: { rate: '2/min', per: 'ip' } }
 			}
@@ -178,6 +178,44 @@ layer(workspace)('rate limits over HTTP', (it) => {
 				// another member's bucket is their own
 				const other = yield* t.session(t.member(['writer'], { teams: ['Writers'] }).id);
 				expect((yield* q(other)).status).toBe(200);
+			})
+		);
+
+		it.effect('an API key is counted as a member is: each key has its own reads, saves and uploads', () =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace;
+				const admin = yield* t.session(t.member([], { admin: true }).id);
+				const issued = Effect.fn(function* (name: string) {
+					const { answer } = yield* send(`${SHELL}/settings`, {
+						headers: { cookie: admin },
+						body: { op: 'issueKey', input: { name, team: 'Writers' } }
+					});
+					const { value } = yield* Schema.decodeUnknownEffect(
+						Schema.Struct({ value: Schema.Struct({ key: Schema.String }) })
+					)(answer.body);
+					return { authorization: `Bearer ${value.key}` };
+				});
+				const key = yield* issued('nightly');
+				const read = (headers: Record<string, string>) =>
+					send('/__fuselage/q', {
+						headers,
+						body: { reads: [{ m: 'query', a: [{ notes: {} }] }] }
+					}).pipe(Effect.map((r) => r.answer));
+				const save = send('/__fuselage/act', {
+					headers: { ...key, 'Idempotency-Key': uuidv7() },
+					body: { acts: { 'notes.create': [{ title: 'k' }] }, issued_at: t.clock.now() }
+				}).pipe(Effect.map((r) => r.answer));
+				const upload = send('/__fuselage/files/notes.title', {
+					method: 'PUT',
+					headers: { ...key, 'Idempotency-Key': uuidv7() },
+					body: {}
+				}).pipe(Effect.map((r) => r.answer));
+				const reads = [yield* read(key), yield* read(key), yield* read(key)];
+				expect(statuses(reads)).toEqual([200, 200, 429]);
+				expect(reads[2]?.retry_after).toMatch(/^[1-9]\d*$/);
+				expect(statuses([yield* save, yield* save, yield* save])).toEqual([200, 200, 429]);
+				expect(statuses([yield* upload, yield* upload, yield* upload])[2]).toBe(429);
+				expect((yield* read(yield* issued('weekly'))).status).toBe(200);
 			})
 		);
 

@@ -13,6 +13,7 @@ import { Manifest, Reads } from '../engine/services.ts';
 import {
 	bindings,
 	header,
+	individual,
 	invalid,
 	RateLimits,
 	rateLimitedResponse,
@@ -67,11 +68,7 @@ export const files_routes = (request: HttpServerRequest.HttpServerRequest) =>
 			const model = rest.slice(0, dot),
 				field = rest.slice(dot + 1);
 			if (dot < 0) return yield* Effect.fail(invalid('upload to <model>.<field>'));
-			const charges = charges_for(
-					auth,
-					['upload'],
-					auth.actor.kind === 'member' ? { actor: auth.actor.id } : {}
-				),
+			const charges = charges_for(auth, ['upload'], individual(auth)),
 				now = yield* Clock.currentTimeMillis;
 			const verdict = yield* (yield* RateLimits).charge(charges, now);
 			if (!verdict.ok) return Option.some(rateLimitedResponse(verdict.retryAfter));

@@ -312,15 +312,24 @@ const actAdmissions = new WeakMap<
 	Effect.Effect<ActRateAdmission, EngineError, RateLimits>
 >();
 /**
- * Whom a `per: 'actor'` limit counts: a member, else a visitor's IP. An anonymous user is an identity for ownership and
- * linking, never a rate bucket: one client could mint many, and its IP is what it cannot change cheaply.
+ * Whom a `per: 'actor'` limit counts: a member, an API key, else a visitor's IP. An anonymous user is an identity for
+ * ownership and linking, never a rate bucket: one client could mint many, and its IP is what it cannot change cheaply.
  */
-const individual = (authority: Authority, ip: string | undefined): string | undefined =>
-	authority.actor.kind === 'member'
-		? authority.actor.id
-		: authority.actor.kind === 'visitor'
-			? ip
-			: undefined;
+export const individual = (
+	{ actor }: Pick<Authority, 'actor'>,
+	ip?: string | undefined
+): { readonly actor?: string } => {
+	switch (actor.kind) {
+		case 'member':
+			return { actor: actor.id };
+		case 'api_key':
+			return { actor: actor.key };
+		case 'visitor':
+			return ip === undefined ? {} : { actor: ip };
+		default:
+			return {};
+	}
+};
 /** The caller's address bucket, only when its limits name one: a member's call asks nothing of the database for it. */
 const ipFor = (
 	limits: RateLimits['Service'],
@@ -354,9 +363,8 @@ export const requestActRate = Effect.fn('protocol.requestActRate')(function* (
 				const limits = yield* RateLimits;
 				const bucket = yield* ipFor(limits, request, authority);
 				const ip = authority.limits.some((rule) => rule.per === 'ip') ? bucket : undefined;
-				const actor = individual(authority, bucket);
 				const who = {
-					...(actor === undefined ? {} : { actor }),
+					...individual(authority, bucket),
 					...(ip === undefined ? {} : { ip })
 				};
 				const common = charges_for(authority, ['act'], who);
@@ -419,10 +427,9 @@ export const requestReadRate = Effect.fn('protocol.requestReadRate')(function* (
 			Effect.gen(function* () {
 				const limits = yield* RateLimits;
 				const ip = yield* ipFor(limits, request, authority);
-				const actor = individual(authority, ip);
 				return yield* limits.charge(
 					charges_for(authority, ['read'], {
-						...(actor === undefined ? {} : { actor }),
+						...individual(authority, ip),
 						...(ip === undefined ? {} : { ip })
 					}),
 					yield* Clock.currentTimeMillis
@@ -516,11 +523,7 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 		);
 		if (call.callable === 'sys_message.post') {
 			const verdict = yield* (yield* RateLimits).charge(
-				charges_for(
-					authority,
-					['agent'],
-					authority.actor.kind === 'member' ? { actor: authority.actor.id } : {}
-				),
+				charges_for(authority, ['agent'], individual(authority)),
 				Date.parse(b.now)
 			);
 			if (!verdict.ok) return yield* limited(verdict.retryAfter);
@@ -1279,11 +1282,7 @@ export const FuselageRoutes = {
 		) {
 			const b = yield* bindings;
 			const verdict = yield* (yield* RateLimits).charge(
-				charges_for(
-					authority,
-					['agent'],
-					authority.actor.kind === 'member' ? { actor: authority.actor.id } : {}
-				),
+				charges_for(authority, ['agent'], individual(authority)),
 				Date.parse(b.now)
 			);
 			if (!verdict.ok) return rateLimitedResponse(verdict.retryAfter);
