@@ -720,16 +720,8 @@ export type CodeModeAdminSettingsOp =
 			};
 	  }
 	| {
-			readonly op: 'revokeInvitation' | 'resendInvitation' | 'deactivate' | 'reactivate';
+			readonly op: 'revokeInvitation' | 'resendInvitation';
 			readonly input: { readonly id: string };
-	  }
-	| {
-			readonly op: 'setAdmin';
-			readonly input: { readonly id: WireId<'sys_user'>; readonly admin: boolean };
-	  }
-	| {
-			readonly op: 'assign_team';
-			readonly input: { readonly id: WireId<'sys_user'>; readonly team: WireId<'sys_team'> | null };
 	  }
 	| {
 			readonly op: 'setSignup';

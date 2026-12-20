@@ -501,8 +501,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'System agents': '系统智能体',
 	'Monthly limit for system agents (USD)': '系统智能体每月上限（美元）',
 	'Limit for one piece of work (USD)': '单项工作上限（美元）',
-	"Agents that work with no person attending. They never merge or control a page, and what needs a person's confirmation waits for an administrator.":
-		'无人值守的智能体。它们绝不会合并或控制页面；需要人确认的操作会等待管理员批准。',
+	"Agents that work with no person attending. They never merge or control a page, and one an automation starts cannot do what needs a person's confirmation.":
+		'无人值守时工作的智能体。它们从不合并更改，也不控制页面；由自动化启动的智能体不能执行需要人员确认的操作。',
 	'Let automations start agents': '允许自动化启动智能体',
 	'An automation may hand work to an agent, under its own policies.':
 		'自动化可以按自身策略把工作交给智能体。',
