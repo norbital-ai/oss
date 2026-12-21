@@ -452,13 +452,9 @@ export {
 	type PatternViolation
 } from './testing.js';
 export {
-	DISCLOSURE_DURATION,
-	DISCLOSURE_EASING,
 	disclosure_slide,
-	mark_disclosure_moving,
 	motion_duration,
 	snappy_spring,
-	symmetric_ease,
 	type DisclosureSlideOptions
 } from './motion.js';
 export {

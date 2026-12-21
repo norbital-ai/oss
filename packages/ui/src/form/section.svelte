@@ -130,13 +130,8 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 </script>
 
 <script lang="ts">
-	import {
-		bind_findable,
-		create_disclosure,
-		DISCLOSURE_DURATION,
-		DISCLOSURE_EASING,
-		PersistedState
-	} from '../behaviors/index.js';
+	import { bind_findable, create_disclosure, PersistedState } from '../behaviors/index.js';
+	import { DISCLOSURE_DURATION, DISCLOSURE_EASING } from '../behaviors/motion.js';
 	import { contentMotion } from './content-motion.js';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { flushSync, onDestroy, untrack } from 'svelte';

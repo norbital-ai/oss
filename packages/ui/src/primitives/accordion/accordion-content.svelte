@@ -3,12 +3,11 @@
 	import type { HTMLAttributes } from 'svelte/elements';
 	import {
 		bind_findable,
-		DISCLOSURE_DURATION,
-		DISCLOSURE_EASING,
 		disclosure_slide,
 		motion_duration,
 		watch
 	} from '../../behaviors/index.js';
+	import { DISCLOSURE_DURATION, DISCLOSURE_EASING } from '../../behaviors/motion.js';
 	import { cn } from '../utils.js';
 	import { get_accordion_item } from './context.js';
 
