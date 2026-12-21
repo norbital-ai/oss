@@ -18,10 +18,10 @@
 		on_close: (depth: number) => void;
 	} = $props();
 
-	const t = ui_text();
+	const text = ui_text();
 	const top = $derived(records.at(-1));
 	let backTarget = $state<string | null>(null);
-	const backLabel = $derived(backTarget ? `${t('back')}: ${backTarget}` : t('back'));
+	const backLabel = $derived(backTarget ? `${text('back')}: ${backTarget}` : text('back'));
 </script>
 
 {#if top !== undefined}
