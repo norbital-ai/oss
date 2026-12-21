@@ -171,7 +171,7 @@
     },
     "packages/providers": {
       "name": "@norbital-ai/providers",
-      "version": "0.0.25",
+      "version": "0.0.26",
       "dependencies": {
         "@norbital-ai/host-api": "workspace:*",
         "@norbital-ai/store": "workspace:*",
