@@ -49,6 +49,14 @@ jobs:
         working-directory: services/convert
         run: bun install --frozen-lockfile --ignore-scripts
 
+      # Turbo's own cache: a package whose inputs did not change replays its build and lint instead of redoing them.
+      - name: Cache Turbo
+        uses: actions/cache@v6
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
+
       # Public and private templates have their own repositories and CI; this repository gates the
       # publishable packages, the OSS suite and Convert’s offline mechanism tests. Each phase is its own step so a
       # stalled phase names itself in the run summary instead of disappearing inside one long step.
@@ -129,6 +137,14 @@ jobs:
       - name: Install Playwright Chromium
         if: matrix.browser && steps.playwright.outputs.cache-hit != 'true'
         run: bunx playwright install chromium
+
+      # Turbo's own cache: a package whose inputs did not change replays its build and lint instead of redoing them.
+      - name: Cache Turbo
+        uses: actions/cache@v6
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
 
       # A fresh test runner has no package build outputs; fuselage's source imports sibling packages.
       - name: Build packages
