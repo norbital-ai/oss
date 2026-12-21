@@ -37,7 +37,15 @@ export function unitNext(date: string, p: DatePrecision): string {
 /** The last day of the `p` unit holding `date` (a date period's inclusive `to`). */
 export const unitEnd = (date: string, p: DatePrecision): string => addDays(unitNext(date, p), -1);
 
-/** One picker page, each unit by its first day: 12 years (from a multiple of 12), a year's months, or a month's weeks. */
+/**
+ * The page anchor for `date` at unit `u`: a week belongs to the month holding its Thursday (the majority of its days),
+ * so picking a boundary week never jumps the picker to the adjacent month on reopen.
+ */
+export function pageAnchor(date: string, u: Unit): string {
+	if (u !== 'week') return date;
+	return `${addDays(unitStart(date, 'week'), 3).slice(0, 7)}-01`;
+}
+/** One picker page, each unit by its first day: 12 years (from a multiple of 12), a year's months, or a month's ISO weeks. */
 export function unitPage(anchor: string, u: Unit): string[] {
 	const y = Number(anchor.slice(0, 4));
 	if (u === 'year') {
@@ -49,10 +57,14 @@ export function unitPage(anchor: string, u: Unit): string[] {
 			{ length: 12 },
 			(_, i) => `${anchor.slice(0, 4)}-${String(i + 1).padStart(2, '0')}-01`
 		);
-	const first = unitStart(`${anchor.slice(0, 7)}-01`, 'week'),
-		next = unitNext(anchor, 'month');
+	const monthStart = `${anchor.slice(0, 7)}-01`,
+		first = unitStart(monthStart, 'week'),
+		next = unitNext(monthStart, 'month');
 	const out: string[] = [];
-	for (let w = first; w < next; w = addDays(w, 7)) out.push(w);
+	for (let w = first; w < next; w = addDays(w, 7)) {
+		const thu = addDays(w, 3);
+		if (thu >= monthStart && thu < next) out.push(w);
+	}
 	return out;
 }
 /** The page before or after the one holding `anchor`. */

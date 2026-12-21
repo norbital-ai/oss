@@ -27,7 +27,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		body: Snippet;
 		/** An Iconify id before the title. */
 		icon?: string;
-		/** A count after the title; `null` keeps its place empty until there is one. */
+		/** A count after the title; `null` or `undefined` hides it. */
 		count?: number | null;
 		keep_alive?: true;
 	};

@@ -11,7 +11,7 @@
 	import { CONTROL } from './classes.js';
 	import { zoneOf } from './context.js';
 	import { fieldPopoverAlignment, pickerFrame } from './popover-alignment.svelte.js';
-	import { pageStep, unitEnd, unitPage, unitStart, type Unit } from './precision.js';
+	import { pageAnchor, pageStep, unitEnd, unitPage, unitStart, type Unit } from './precision.js';
 
 	type UnitPickerMode =
 		| { readonly kind: 'popover' }
@@ -73,8 +73,8 @@
 				}
 	);
 	const included = (d: string) => inline && range !== null && d >= range.from && d <= range.to;
-	// the page shown follows the value and is moved by the arrows until the value moves again
-	let anchor = $derived(value ?? now);
+	// the page shown follows the value's owning page (for weeks, its Thursday's month) and is moved by the arrows until the value moves again
+	let anchor = $derived(pageAnchor(value ?? now, unit));
 	const cells = $derived(unitPage(anchor, unit));
 	const utc = (d: string) => new Date(`${d}T00:00:00Z`);
 	const fmt = (o: Intl.DateTimeFormatOptions) =>

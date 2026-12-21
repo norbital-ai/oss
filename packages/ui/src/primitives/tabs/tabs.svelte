@@ -16,7 +16,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 		/** Given the tab itself, so tabs made from a list can share one body. */
 		body: Snippet<[TabItem]>;
 		icon?: string;
-		/** A count after the title (the rows the tab holds). `null` keeps its place empty, so a count that comes moves no tab. */
+		/** A count after the title (the rows the tab holds). `null` or `undefined` hides it. */
 		count?: number | null;
 		keep_alive?: true;
 		disabled?: boolean;
@@ -133,9 +133,8 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 {#snippet label(tab: TabsProps['tabs'][number])}
 	{#if tab.icon}<Icon name={tab.icon} class={TAB_ICON} />{/if}
 	<span class="truncate">{tab.title}</span>
-	{#if tab.count !== undefined}<span
-			class={['text-muted-foreground tabular-nums', tab.count === null && 'invisible']}
-			data-tab-count={tab.count ?? undefined}>{tab.count ?? 0}</span
+	{#if tab.count != null}<span class="text-muted-foreground tabular-nums" data-tab-count={tab.count}
+			>{tab.count}</span
 		>{/if}
 {/snippet}
 

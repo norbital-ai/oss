@@ -273,14 +273,33 @@ test('precision: a year, month or week snaps to its first day (weeks from Monday
 		['2016', '2017', '2018', '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026', '2027']
 	);
 	assert.equal(p.unitPage('2026-09-26', 'month')[11], '2026-12-01');
-	// September 2026: the weeks from Mon 31 Aug to Mon 28 Sep, each by its Monday
+	// September 2026: weeks whose Thursday falls in September (Mon 28 Sep has Thu 1 Oct → October)
 	assert.deepEqual(p.unitPage('2026-09-26', 'week'), [
 		'2026-08-31',
 		'2026-09-07',
 		'2026-09-14',
-		'2026-09-21',
-		'2026-09-28'
+		'2026-09-21'
 	]);
+	// Every week belongs to exactly one month and reopens on that same month (no jump back on boundary weeks)
+	assert.deepEqual(p.unitPage('2026-07-01', 'week'), [
+		'2026-06-29',
+		'2026-07-06',
+		'2026-07-13',
+		'2026-07-20',
+		'2026-07-27'
+	]);
+	assert.equal(p.pageAnchor('2026-06-29', 'week'), '2026-07-01');
+	const seenWeeks = new Set<string>();
+	for (let year = 2026; year <= 2028; year++) {
+		for (let month = 1; month <= 12; month++) {
+			const m = `${year}-${String(month).padStart(2, '0')}-01`;
+			for (const w of p.unitPage(m, 'week')) {
+				assert.equal(seenWeeks.has(w), false, `duplicate week ${w} in ${m}`);
+				seenWeeks.add(w);
+				assert.equal(p.pageAnchor(w, 'week'), m, `week ${w} should reopen on ${m}`);
+			}
+		}
+	}
 	assert.equal(p.pageStep('2026-01-31', 'week', 1), '2026-02-01');
 	assert.equal(p.pageStep('2026-09-26', 'year', -1).slice(0, 4), '2014');
 	assert.equal(p.snapTime('09:41', 'hour'), '09:00');
