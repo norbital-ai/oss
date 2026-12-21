@@ -9,6 +9,7 @@ import { compile_authority, withHeld } from '../src/engine/access/authority.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import type { Authority, Captured, EngineActor } from '../src/engine/contracts.ts';
 import { liveHub, scopeKey, type LiveHubOptions } from '../src/engine/live/hub.ts';
+import { NoDb } from './support/no-db.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import type { Frame } from '../src/protocol/wire.ts';
 import { patched } from '../src/page/fuselage.ts';
@@ -110,7 +111,7 @@ const makeHub = (run: ReadsShape['run'], options?: LiveHubOptions) =>
 		Layer.build(
 			liveHub(options).pipe(
 				Layer.provide(
-					Layer.mergeAll(Layer.succeed(Manifest, manifest), Layer.succeed(Reads, { run }))
+					Layer.mergeAll(Layer.succeed(Manifest, manifest), Layer.succeed(Reads, { run }), NoDb)
 				)
 			)
 		),
@@ -546,7 +547,7 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 						Layer.build(
 							liveHub().pipe(
 								Layer.provide(
-									Layer.mergeAll(Layer.succeed(Manifest, secManifest), Layer.succeed(Reads, { run }))
+									Layer.mergeAll(Layer.succeed(Manifest, secManifest), Layer.succeed(Reads, { run }), NoDb)
 								)
 							)
 						),
@@ -717,7 +718,8 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 													next: null
 												}));
 											})
-									})
+									}),
+									NoDb
 								)
 							)
 						)

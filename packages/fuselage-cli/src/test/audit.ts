@@ -83,6 +83,8 @@ export const memory_audit = () => {
 						recorded_at: new Date().toISOString(),
 						payload_bytes: new TextEncoder().encode(JSON.stringify(event.payload)).length
 					});
+			// each event's recording time, as a durable store answers it: the caller needs no `detail` call
+			return prepared.map((event) => records.get(event.id)?.recorded_at ?? '');
 		},
 		query: async (query, signal) => {
 			abort(signal);

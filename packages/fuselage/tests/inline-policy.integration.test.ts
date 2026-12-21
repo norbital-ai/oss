@@ -86,7 +86,7 @@ const Answer = Schema.Struct({
 	documents: Schema.Struct({
 		rows: Schema.Array(Schema.Struct({ name: Schema.String })),
 		next: Schema.NullOr(Schema.String),
-		total: Schema.Number
+		total: Schema.optionalKey(Schema.Number)
 	})
 });
 
@@ -121,7 +121,8 @@ layer(TestWorkspace.layer({ manifest, seed }))(
 							}
 						);
 						const { documents } = yield* Schema.decodeUnknownEffect(Answer)(answer);
-						expect(documents.total).toBe(expected.length);
+						// the first page counts every row the scope and filter keep; a later page reads past its cursor and counts nothing
+						expect(documents.total).toBe(after === undefined ? expected.length : undefined);
 						expect(documents.rows).toHaveLength(1);
 						seen.push(...documents.rows.map((row) => row.name));
 						after = documents.next ?? undefined;

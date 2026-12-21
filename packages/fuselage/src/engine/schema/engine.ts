@@ -262,15 +262,18 @@ end $$`
 			'fus_approvals__open_records',
 			'fus_approvals__requestor',
 			'fus_approvals__log',
-			'fus_approvals__target'
+			'fus_approvals__target',
+			'fus_approvals__records'
 		],
-		why: 'host-managed indexes on fus_approvals for open-record lookups, inbox history, decision log queries and target lookups',
+		why: 'host-managed indexes on fus_approvals for open-record lookups, inbox history, decision log queries, target lookups and the requests an erasure purges',
 		sql: [
 			`create index if not exists fus_approvals__page on fus_approvals (at desc, seq desc)`,
 			`create index if not exists fus_approvals__open_records on fus_approvals using gin (records jsonb_path_ops) where state in ('Pending', 'ChangesRequested')`,
 			`create index if not exists fus_approvals__requestor on fus_approvals (requestor, at desc)`,
 			`create index if not exists fus_approvals__log on fus_approvals using gin (log jsonb_path_ops)`,
-			`create index if not exists fus_approvals__target on fus_approvals (collection, record, at desc)`
+			`create index if not exists fus_approvals__target on fus_approvals (collection, record, at desc)`,
+			// every request holding a record, closed ones too: an erasure purges them all
+			`create index if not exists fus_approvals__records on fus_approvals using gin (records jsonb_path_ops)`
 		]
 	},
 	{

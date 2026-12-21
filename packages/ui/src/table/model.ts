@@ -79,7 +79,7 @@ export function rangeText(
 	const from = shown === 0 ? 0 : offset + 1,
 		to = offset + shown;
 	if (shown === 0 && offset === 0) return msg(fuselage, 'table.none');
-	// the count is re-read at most every 30 s: a live page ahead of it shows the rows it has, not a stale total
+	// the count is the first page's, kept while later pages turn: a live page ahead of it shows the rows it has, not a stale total
 	return count === null || count < to
 		? msg(fuselage, 'table.range', { from, to })
 		: msg(fuselage, 'table.rangeOf', { from, to, count });

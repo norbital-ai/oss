@@ -71,7 +71,7 @@ import {
 import { catalog_of } from '../access/pred.ts';
 import { grantedArms, outputsOf, recordOutputs } from '../access/authority.ts';
 import { actor_ref } from '../access/actor.ts';
-import { composable, isComposable, readOptions, resolverOf } from './reader.ts';
+import { composable, isComposable, isPrinted, printed, readOptions, resolverOf } from './reader.ts';
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 /** A `search.indexes` entry's bodies, run in the guest: `probe` picks the vector, `rerank` re-measures a page. */
 export type IndexBodies = {
@@ -85,8 +85,6 @@ export type IndexBodies = {
 	) => Effect.Effect<readonly (number | undefined)[], EngineError>;
 };
 type ReadEngineConfig = {
-	/** Only this callback reader replays a held request. Plans are local to the reader. */
-	approval?: string | undefined;
 	/** Native write planning only: qualified prospective model sources. Never supplied by a guest. */
 	querySources?: { readonly sources?: ReadonlyMap<string, string> };
 	db: TenantDb;
@@ -272,15 +270,25 @@ const decodeSemanticInput = Schema.decodeUnknownEffect(
 const isRow = (v: Json): v is { readonly [k: string]: Json } =>
 	typeof v === 'object' && v !== null && !Array.isArray(v);
 const decodeCursorKey = Schema.decodeUnknownEffect(Schema.Array(Schema.NullOr(Schema.String)));
-const decodeGroupedRow = Schema.decodeUnknownEffect(
-	Schema.Struct({ j: Schema.NullOr(Schema.Record(Schema.String, Schema.Json)) })
+/** The rows grouped gets found (`compile_gets`), each its own `id`. */
+const decodeFoundRows = Schema.decodeUnknownEffect(
+	Schema.Array(
+		Schema.Struct({
+			j: Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [Schema.Record(Schema.String, Schema.Json)])
+		})
+	)
 );
 const decodeComposedRow = Schema.decodeUnknownEffect(
 	Schema.Struct({
 		m: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-		j: Schema.Array(Schema.Record(Schema.String, Schema.Json))
+		j: Schema.fromJsonString(Schema.Array(Schema.Json))
 	})
 );
+/** A printed row (`printed`): its one JSON text, parsed. */
+const decodePrintedRows = Schema.decodeUnknownEffect(
+	Schema.Array(Schema.Struct({ j: Schema.NullOr(Schema.fromJsonString(Schema.Json)) }))
+);
+const decodeRecords = Schema.decodeUnknownEffect(Schema.Array(Schema.Record(Schema.String, Schema.Json)));
 const decodeProbeOutput = Schema.decodeUnknownEffect(
 	Schema.Struct({
 		vector: Schema.Array(Schema.Number),
@@ -469,7 +477,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	cacheStats: () => { readonly hits: number; readonly misses: number };
 } {
 	const options = (reader: Reader, bindings: Bindings) =>
-		readOptions(reader, bindings, { sources: config.querySources?.sources, approvals, approval: config.approval, allBytes });
+		readOptions(reader, bindings, { sources: config.querySources?.sources, approvals, allBytes });
 	const sourcesKey =
 		config.querySources?.sources === undefined || config.querySources.sources.size === 0
 			? ''
@@ -1111,7 +1119,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			if (g.length < 2 || first === undefined) continue;
 			mergedSql.push(
 				composable(
-					yield* compileGets(
+					printed(yield* compileGets(
 						cat,
 						first[0].model,
 						g.map(([ir]) => ir.id),
@@ -1119,7 +1127,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						first[0].output ?? DEFAULT_OUTPUT,
 						reader,
 						bindings
-					)
+					))
 				)
 			);
 			g.forEach(([, i], n) => merged.set(i, { s: mergedSql.length - 1, n }));
@@ -1168,7 +1176,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			{ concurrency: 'unbounded' }
 		);
 		const statements: Sql[] = plans.flatMap((p) =>
-			p._tag === 'compiled' ? [composable(p.compiled.sql)] : []
+			p._tag === 'compiled' ? [composable(printed(p.compiled.sql))] : []
 		);
 		const ctes = plans.flatMap((p, k) =>
 			p._tag === 'compiled'
@@ -1195,6 +1203,16 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			}
 		}
 		let i = 0;
+		// each grouped statement's rows by id: a get of an id it did not find reads `null`
+		const found = yield* Effect.forEach(mergedSql.keys(), (s) => {
+			const result = results[base + s];
+			return result === undefined
+				? Effect.fail(FuselageError.make('corrupt', 'decode', 'The grouped get returned no answer.'))
+				: decodeFoundRows(result.rows).pipe(
+						Effect.map((rows) => new Map(rows.map(({ j }) => [j.id, j] as const))),
+						Effect.mapError((error) => FuselageError.make('corrupt', 'decode', 'The grouped get returned an invalid row.', error))
+					);
+		});
 		const answers = yield* Effect.all(
 			plans.map(
 				Effect.fnUntraced(function* (p: Plan, k: number) {
@@ -1207,10 +1225,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 							if (result === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The read returned no statement answer.');
 							return yield* finish(p, ir, result.rows);
 						}
-						const result = results[base + p.at.s]?.rows[p.at.n];
-						if (result === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The grouped get returned no row envelope.');
-						const { j } = yield* decodeGroupedRow(result).pipe(
-							Effect.mapError((error) => FuselageError.make('corrupt', 'decode', 'The grouped get returned an invalid row.', error)));
+						if (ir.kind !== 'get') return yield* FuselageError.make('corrupt', 'decode', 'A grouped read is no get.');
+						const j = found[p.at.s]?.get(ir.id) ?? null;
 						yield* checkedRead(() => armsFit(ir, j === null ? [] : [j]));
 						return j;
 					}).pipe(
@@ -1231,6 +1247,37 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			{ concurrency: 'unbounded' }
 		);
 		// every reader's root rows carry `$sync` and the open request holding them as `$approval`
+		const rowsOf = (ir: ReadIR | undefined, answer: Json | undefined): readonly Json[] =>
+			ir === undefined || answer === undefined || answer === null || (ir.kind !== 'get' && ir.kind !== 'read' && ir.kind !== 'similar')
+				? []
+				: ir.kind === 'get'
+					? [answer]
+					: Predicate.isObject(answer) && jsonArray(answer['rows'])
+						? answer['rows']
+						: [];
+		const records = (rows: readonly Json[]) =>
+			rows.filter((row) => Predicate.isObject(row)).filter((row) => typeof row['id'] === 'string');
+		// `$sync` summarizes each sync's latest state per connection: failure before pending before acknowledged; the
+		// batch's records in one statement. Delivery status is advisory: read outside any read guard, so a delivery never
+		// invalidates a business read.
+		const states = yield* syncState(
+			config.manifest,
+			config.db,
+			new Map(
+				Array.from(
+					Map.groupBy(
+						answers.flatMap((answer, index) => {
+							const ir = irs[index];
+							return ir === undefined || (ir.kind !== 'get' && ir.kind !== 'read' && ir.kind !== 'similar')
+								? []
+								: records(rowsOf(ir, answer)).map((row) => ({ model: ir.model, id: String(row['id']) }));
+						}),
+						(record) => record.model
+					),
+					([model, own]) => [model, own.map((record) => record.id)] as const
+				)
+			)
+		).pipe(Effect.provideService(SqlReadCapture, undefined));
 		const exposed = yield* Effect.all(
 			answers.map(
 				Effect.fnUntraced(function* (answer: Json, index: number) {
@@ -1238,27 +1285,14 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					if (ir === undefined) return yield* FuselageError.make('corrupt', 'decode', 'The answer has no source read.');
 					if ((ir.kind !== 'get' && ir.kind !== 'read' && ir.kind !== 'similar') || answer === null)
 						return answer;
-					const rows =
-						ir.kind === 'get'
-							? [answer]
-							: Predicate.isObject(answer) && jsonArray(answer['rows'])
-								? answer['rows']
-								: [];
-					const records = rows
-						.filter((row) => Predicate.isObject(row))
-						.filter((row) => typeof row['id'] === 'string');
-					const ids = records.map((row) => String(row['id']));
-					// `$sync` summarizes each sync's latest state per connection: failure before pending before acknowledged.
-					// Delivery status is advisory; its worker must not invalidate a business read.
-					const states = yield* syncState(config.manifest, config.db, ir.model, ids).pipe(
-						Effect.provideService(SqlReadCapture, undefined)
-					);
+					const rows = rowsOf(ir, answer);
+					const synced = states.get(ir.model);
 					// the statement read the open request holding each row as a raw `$approval` (sql.ts `root`)
 					const named = approvals.has(ir.model);
-					if (states === undefined && !named) return answer;
+					if (synced === undefined && !named) return answer;
 					const held = new Map<string, RowApproval>();
 					if (named)
-						for (const row of records)
+						for (const row of records(rows))
 							if (row['$approval'] != null) held.set(String(row['id']), yield* rowApproval(row['$approval']));
 					const attach = (row: Json): Json => {
 						if (!Predicate.isObject(row) || typeof row['id'] !== 'string') return row;
@@ -1266,7 +1300,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						const approval = held.get(row['id']);
 						return {
 							...rest,
-							...(states === undefined ? {} : { $sync: states.get(row['id']) ?? {} }),
+							...(synced === undefined ? {} : { $sync: synced.get(row['id']) ?? {} }),
 							...(approval === undefined ? {} : { $approval: approval })
 						};
 					};
@@ -1294,18 +1328,25 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	};
 }
 /**
- * A batch's composable statements as one statement. Each one's rows fold into one jsonb array (each row as
- * its `to_jsonb`, in the statement's own order) beside its ordinal, so N reads cost one statement and one snapshot;
- * any other statement rides the same round trip as itself. Placeholders are renumbered into one parameter list
- * (compiled reads bind only `$n` placeholders; their literals hold no `$<digit>`); past the bind cap the batch
- * continues in a further statement of the same round trip. A keyed read's members (`ctes`) are named CTEs, so a later
- * member's `MemberRef` reads an earlier one inside the statement.
+ * A batch's composable statements as one statement. Each one's rows fold into one JSON array text beside its ordinal: a
+ * printed read's rows (`printed`, each one JSON text) joined as they are, any other's each row as its `to_jsonb`; so N
+ * reads cost one statement and one snapshot, and every answer is parsed once, here. Any other statement rides the same
+ * round trip as itself. Placeholders are renumbered into one parameter list (compiled reads bind only `$n`
+ * placeholders; their literals hold no `$<digit>`); past the bind cap the batch continues in a further statement of the
+ * same round trip. A keyed read's members (`ctes`) are named CTEs, so a later member's `MemberRef` reads an earlier one
+ * inside the statement.
  */
 export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	db: TenantDb,
 	statements: readonly Sql[],
 	ctes: readonly (string | undefined)[] = []
 ) {
+	const corrupt = (message: string) => Effect.fail(DbError.make('22P02', message));
+	/** A printed read's rows, each its JSON parsed: the answer decoded as one value. */
+	const parsed = (rows: readonly unknown[]) =>
+		decodePrintedRows(rows).pipe(
+			Effect.mapError((error) => DbError.make('22P02', `A read row is not its JSON: ${error.message}`))
+		);
 	const named = ctes.some((name) => name !== undefined);
 	const folded = statements.flatMap((s, i) =>
 		isComposable(s) || ctes[i] !== undefined ? [i] : []
@@ -1313,8 +1354,17 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	if (folded.length < 2 && !named) {
 		const result = yield* db.read(statements);
 		if (result.length !== statements.length || result.some((row) => row === undefined))
-			return yield* Effect.fail(DbError.make('22P02', 'The read batch returned an incomplete answer.'));
-		return result;
+			return yield* corrupt('The read batch returned an incomplete answer.');
+		const answers: Rows[] = [];
+		for (const [index, rows] of result.entries()) {
+			const statement = statements[index];
+			answers.push(
+				statement !== undefined && isPrinted(statement)
+					? { rows: yield* parsed(rows.rows), affected: rows.affected }
+					: rows
+			);
+		}
+		return answers;
 	}
 	const composed: Sql[] = [];
 	let withs: string[] = [],
@@ -1334,7 +1384,7 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	};
 	for (const m of folded) {
 		const s = statements[m];
-		if (s === undefined) return yield* Effect.fail(DbError.make('22P02', 'The composed read has no source statement.'));
+		if (s === undefined) return yield* corrupt('The composed read has no source statement.');
 		// one statement while any member is named: a reference never straddles two
 		if (!named && parts.length > 0 && params.length + s.params.length > LIMITS.statement.params)
 			flush();
@@ -1345,8 +1395,9 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 				: s.text.replace(/\$(\d+)/g, (_, n: string) => `$${Number(n) + offset}`);
 		const name = ctes[m];
 		if (name !== undefined) withs.push(`${q(name)} AS (${text})`);
+		const from = name === undefined ? `(${text})` : q(name);
 		parts.push(
-			`SELECT ${m} AS m, (SELECT coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb) FROM ${name === undefined ? `(${text})` : q(name)} s) AS j`
+			`SELECT ${m} AS m, (SELECT ${isPrinted(s) ? `'[' || coalesce(string_agg(coalesce(s.j, 'null'), ', '), '') || ']'` : `coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb)::text`} FROM ${from} s) AS j`
 		);
 		params.push(...s.params);
 	}
@@ -1354,33 +1405,37 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	const others = statements.flatMap((s, i) => (folded.includes(i) ? [] : [[i, s] as const]));
 	const res = yield* db.read([...composed, ...others.map(([, s]) => s)]);
 	if (res.length !== composed.length + others.length)
-		return yield* Effect.fail(DbError.make('22P02', 'The composed read returned the wrong number of answers.'));
+		return yield* corrupt('The composed read returned the wrong number of answers.');
 	const out: Rows[] = [];
 	for (const result of res.slice(0, composed.length)) {
-		if (result === undefined)
-			return yield* Effect.fail(DbError.make('22P02', 'The composed read returned no statement answer.'));
+		if (result === undefined) return yield* corrupt('The composed read returned no statement answer.');
 		for (const row of result.rows) {
 			const decoded = yield* decodeComposedRow(row).pipe(
 				Effect.mapError((error) =>
 					DbError.make('22P02', `The composed read answer is invalid: ${error.message}`)
 				)
 			);
-			if (decoded.m >= statements.length)
-				return yield* Effect.fail(DbError.make('22P02', 'The composed read answer is out of bounds.'));
+			const statement = statements[decoded.m];
+			if (statement === undefined) return yield* corrupt('The composed read answer is out of bounds.');
 			if (out[decoded.m] !== undefined)
-				return yield* Effect.fail(DbError.make('22P02', 'The composed read returned a duplicate answer.'));
-			out[decoded.m] = { rows: decoded.j, affected: decoded.j.length };
+				return yield* corrupt('The composed read returned a duplicate answer.');
+			const rows = isPrinted(statement)
+				? decoded.j.map((j) => ({ j }))
+				: yield* decodeRecords(decoded.j).pipe(
+						Effect.mapError((error) => DbError.make('22P02', `A composed row is no record: ${error.message}`))
+					);
+			out[decoded.m] = { rows, affected: rows.length };
 		}
 	}
-	for (const [n, [i]] of others.entries()) {
+	for (const [n, [i, statement]] of others.entries()) {
 		const result = res[composed.length + n];
-		if (result === undefined) return yield* Effect.fail(DbError.make('22P02', 'The read returned no statement answer.'));
-		out[i] = result;
+		if (result === undefined) return yield* corrupt('The read returned no statement answer.');
+		out[i] = isPrinted(statement) ? { rows: yield* parsed(result.rows), affected: result.affected } : result;
 	}
 	const answers: Rows[] = [];
 	for (const index of statements.keys()) {
 		const result = out[index];
-		if (result === undefined) return yield* Effect.fail(DbError.make('22P02', 'The composed read omitted a statement answer.'));
+		if (result === undefined) return yield* corrupt('The composed read omitted a statement answer.');
 		answers.push(result);
 	}
 	return answers;

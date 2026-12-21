@@ -56,6 +56,8 @@ export default bind_system_model('sys_run')({
 	indexes: {
 		by_due_at: { on: ['due_at'], where: { state: { eq: 'queued' } } },
 		by_automation_state: { on: ['automation', 'state'] },
+		// a claim and a boot find the runs in flight, a few among every run kept; keyed by what a lease renewal leaves alone
+		by_running: { on: ['automation'], where: { state: { eq: 'running' } } },
 		// a runs read walks one automation's runs newest first and stops at its `limit`th match (`runList`)
 		by_automation_due: { on: ['automation', 'due_at'] }
 	}

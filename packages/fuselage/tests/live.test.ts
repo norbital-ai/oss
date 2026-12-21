@@ -16,6 +16,9 @@ import {
 } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Live, Manifest, Reads, type ReadsShape } from '../src/engine/services.ts';
+import { lower_read } from '../src/engine/query/engine.ts';
+import { readSnapshot, ReadSnapshots } from '../src/engine/query/snapshot.ts';
+import { sourceKeys } from '../src/engine/query/view.ts';
 import { get, read, request, type ReadIR } from '../src/protocol/reads.ts';
 import { catalog_for, encode_cursor } from '@norbital-ai/store';
 import type { Json } from '../src/decl/values.ts';
@@ -23,6 +26,7 @@ import { compile_authority } from '../src/engine/access/authority.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import type { Authority, Captured, EngineActor } from '../src/engine/contracts.ts';
 import { LIVE, LiveHubLive } from '../src/engine/live/hub.ts';
+import { NoDb } from './support/no-db.ts';
 import { imageOps } from '../src/engine/live/patch.ts';
 import { create_fuselage, patched, type FuselageConfig, type SyncStatus } from '../src/page/fuselage.ts';
 import { liveStream, type EventSourceLike } from '../src/page/stream.ts';
@@ -110,7 +114,7 @@ const makeHub = (run: ReadsShape['run'], source = manifest) =>
 		Layer.build(
 			LiveHubLive.pipe(
 				Layer.provide(
-					Layer.mergeAll(Layer.succeed(Manifest, source), Layer.succeed(Reads, { run }))
+					Layer.mergeAll(Layer.succeed(Manifest, source), Layer.succeed(Reads, { run }), NoDb)
 				)
 			)
 		),
@@ -173,11 +177,11 @@ const held = (frames: readonly Frame[], view: string, initial?: Json) =>
 		initial
 	);
 const page = (...rows: Json[]) => ({ rows, next: null });
-/** A view's narrow fallback: its one row, read by id as the view reads it. */
-const byId = (id: string) => expect.objectContaining({
+/** A view's narrow fallback: its rows read again by id as the view reads them, in one statement. */
+const byId = (...ids: string[]) => expect.objectContaining({
 	kind: 'read',
-	page: { _tag: 'Limit', limit: 1 },
-	where: expect.objectContaining({ of: expect.arrayContaining([{ t: 'cmp', field: 'id', op: 'eq', arg: { _tag: 'Lit', value: id } }]) })
+	page: { _tag: 'Limit', limit: ids.length },
+	where: expect.objectContaining({ of: expect.arrayContaining([{ t: 'in', field: 'id', negated: false, args: ids }]) })
 });
 
 describe('engine/live connection recovery', () => {
@@ -413,8 +417,9 @@ describe('engine/live: routing on pre- and post-images', () => {
 					}
 				]);
 				expect(answers(frames)).toEqual(['record']);
+				// a delivery changes what the row shows, never where it stands
 				expect(patches(frames)).toEqual([
-					['table', [{ op: 'upsert', path: [], index: 0, row: { id: 'o1', $sync: { mail: { status: 'failed' } } } }]]
+					['table', [{ op: 'patch', path: [], id: 'o1', set: { $sync: { mail: { status: 'failed' } } } }]]
 				]);
 				expect(frames.filter((frame) => frame.t === 'answer')).toEqual(
 					expect.arrayContaining([
@@ -425,6 +430,14 @@ describe('engine/live: routing on pre- and post-images', () => {
 						})
 					])
 				);
+				asked.length = 0;
+				frames.length = 0;
+				// a delivery of a record no view holds changes none of them: nothing is read
+				hub.publish([outbox('delivery-9', 'o9')]);
+				yield* hub.settled;
+				yield* TestClock.adjust(0);
+				expect(asked).toEqual([]);
+				expect(frames.filter((frame) => frame.t !== 'v')).toEqual([]);
 				asked.length = 0;
 				yield* TestClock.adjust(0);
 				frames.length = 0;
@@ -451,7 +464,7 @@ describe('engine/live: routing on pre- and post-images', () => {
 				]);
 			})
 	);
-	it.effect("a read filtered on `$sync` is answered again when one of its model's deliveries changes", () =>
+	it.effect("a read filtered on `$sync` whose deliveries cannot be told is answered again when one of them changes", () =>
 		Effect.gen(function* () {
 			const synced: EngineManifest = {
 				...manifest,
@@ -489,7 +502,8 @@ describe('engine/live: routing on pre- and post-images', () => {
 			});
 			const order = { id: 'o1', $sync: { mail: { status: 'failed' } } };
 			yield* after(delivery('orders', 'dead'), [order]);
-			// its rows are decided only by the store, so the read is answered whole, not a row fetched
+			// this suite has no database: without the statement that tells the record's `$sync` (`deliveries.ts`), the read
+			// is answered whole
 			expect(asked).toEqual([failed]);
 			expect(held(frames, 'failed')).toEqual(page(order));
 			yield* after(delivery('orders', 'acked'), []);
@@ -716,6 +730,172 @@ describe('engine/live: deltas from the RETURNING image', () => {
 		order_by: { created_at: 'desc' },
 		select: { title: true, created_at: true }
 	};
+
+	const withCustomer = { select: { title: true, customer: { select: { name: true } } }, all: true };
+	it.effect('an edit to a column no view reads reaches no view: no read, no frame', () =>
+		Effect.gen(function* () {
+			// a row with a layer is read again by id when it changes; a change to nothing it reads is no change to it
+			const x = yield* after(withCustomer, page({ id: O(1), title: 't1', customer: { id: 'c1', name: 'Acme' } }), [
+				cap(row(1, { note: 'before', customer: 'c1' }), row(1, { note: 'after', customer: 'c1', revision: 2 }))
+			]);
+			expect(x.frames).toEqual([]);
+			expect(x.asked).toEqual([]);
+			expect(x.sweep.conservative).toBe(0);
+		})
+	);
+
+	it.effect('a record a layer shows is read again in the rows that show it, by id', () =>
+		Effect.gen(function* () {
+			const renamed = { id: O(1), title: 't1', customer: { id: 'c1', name: 'Acme Ltd' } };
+			const x = yield* after(
+				withCustomer,
+				page(
+					{ id: O(1), title: 't1', customer: { id: 'c1', name: 'Acme' } },
+					{ id: O(2), title: 't2', customer: { id: 'c2', name: 'Shady' } },
+					{ id: O(3), title: 't3', customer: null }
+				),
+				[cap({ id: 'c1', name: 'Acme', blocked: false }, { id: 'c1', name: 'Acme Ltd', blocked: false }, 'customers')],
+				admin,
+				() => page(renamed)
+			);
+			expect(x.asked).toEqual([byId(O(1))]);
+			expect(patches(x.frames)).toEqual([
+				['v', [{ op: 'patch', path: [], id: O(1), set: { customer: { id: 'c1', name: 'Acme Ltd' } } }]]
+			]);
+		})
+	);
+
+	it.effect('the rows a commit has read again by id are read in one statement', () =>
+		Effect.gen(function* () {
+			const acme = (n: number, name: string) => ({ id: O(n), title: `t${n}`, customer: { id: 'c1', name } });
+			const x = yield* after(
+				withCustomer,
+				page(acme(1, 'Acme'), { id: O(2), title: 't2', customer: null }, acme(3, 'Acme')),
+				[cap({ id: 'c1', name: 'Acme', blocked: false }, { id: 'c1', name: 'Acme Ltd', blocked: false }, 'customers')],
+				admin,
+				() => page(acme(1, 'Acme Ltd'), acme(3, 'Acme Ltd'))
+			);
+			expect(x.asked).toEqual([byId(O(1), O(3))]);
+			expect(held(x.frames, 'v', page(acme(1, 'Acme'), { id: O(2), title: 't2', customer: null }, acme(3, 'Acme')))).toEqual(
+				page(acme(1, 'Acme Ltd'), { id: O(2), title: 't2', customer: null }, acme(3, 'Acme Ltd'))
+			);
+		})
+	);
+
+	it.effect('an edit to a row with a layer patches it in place, the layer as the page holds it, unless its key changed', () =>
+		Effect.gen(function* () {
+			const shown = page({ id: O(1), title: 't1', customer: { id: 'c1', name: 'Acme' } });
+			const renamed = yield* after(withCustomer, shown, [
+				cap(row(1, { customer: 'c1' }), row(1, { customer: 'c1', title: 'renamed', revision: 2 }))
+			]);
+			expect(renamed.asked).toEqual([]);
+			expect(patches(renamed.frames)).toEqual([['v', [{ op: 'patch', path: [], id: O(1), set: { title: 'renamed' } }]]]);
+			// another customer: the layer is read again with the row
+			const moved = yield* after(withCustomer, shown, [
+				cap(row(1, { customer: 'c1' }), row(1, { customer: 'c2', revision: 2 }))
+			], admin, () => page({ id: O(1), title: 't1', customer: { id: 'c2', name: 'Shady' } }));
+			expect(moved.asked).toEqual([byId(O(1))]);
+			expect(patches(moved.frames)).toEqual([['v', [{ op: 'patch', path: [], id: O(1), set: { customer: { id: 'c2', name: 'Shady' } } }]]]);
+		})
+	);
+
+	/** Orders with a parent order: a layer, and a filter, that read the model again. */
+	const nested = (() => {
+		const exposure = present(manifest.exposures['orders']);
+		const outputs = { ...exposure.outputs, default: { ...exposure.outputs['default'], 'orders.parent': { fields: 'all' as const } } };
+		const source: EngineManifest = {
+			...manifest,
+			relationships: { ...manifest.relationships, 'orders.parent': { to: 'orders', inverse: 'children' } },
+			exposures: { ...manifest.exposures, orders: { ...exposure, outputs } }
+		};
+		const owner = Effect.runSync(compile_authority(source, { actor: member('root'), policies: [], admin: true }, 'admin'));
+		/** The rows of `query` as `first` holds them, one commit, and the reads it caused. */
+		return Effect.fn('Test.nested')(function* (query: { [k: string]: Json }, first: Json, commit: readonly Captured[], got: Json) {
+			let answered = false;
+			const { hub, frames, asked, connect } = yield* setup(() => (answered ? got : ((answered = true), first)), source);
+			const c = yield* connect(owner);
+			yield* hub.register(c, 'v', { read: yield* read(catalog_of(source), 'orders', query) });
+			yield* TestClock.adjust(0);
+			frames.length = 0;
+			asked.length = 0;
+			hub.publish(commit);
+			yield* hub.settled;
+			yield* TestClock.adjust(0);
+			return { frames: frames.filter((f) => f.t !== 'v'), asked };
+		});
+	})();
+	it.effect('a record a layer of its own model shows is read again in the rows that show it, by id', () =>
+		Effect.gen(function* () {
+			const x = yield* nested(
+				{ select: { title: true, parent: { select: { title: true } } }, all: true },
+				page(
+					{ id: O(1), title: 't1', parent: null },
+					{ id: O(2), title: 't2', parent: { id: O(1), title: 't1' } },
+					{ id: O(3), title: 't3', parent: null }
+				),
+				[cap(row(1, { parent: null }), row(1, { parent: null, title: 'renamed', revision: 2 }))],
+				page({ id: O(2), title: 't2', parent: { id: O(1), title: 'renamed' } })
+			);
+			// the renamed row patched from its image; the one showing it as its parent read by id, never the view
+			expect(x.asked).toEqual([byId(O(2))]);
+			expect(patches(x.frames)).toEqual([
+				['v', [
+					{ op: 'patch', path: [], id: O(1), set: { title: 'renamed' } },
+					{ op: 'patch', path: [], id: O(2), set: { parent: { id: O(1), title: 'renamed' } } }
+				]]
+			]);
+		})
+	);
+	it.effect('a filter that reads the model again (a parent’s state) is read whole on a commit to any of its rows', () =>
+		Effect.gen(function* () {
+			const drafts = { where: { parent: { is: { status: { eq: 'draft' } } } }, select: { title: true }, all: true };
+			const x = yield* nested(
+				drafts,
+				page({ id: O(2), title: 't2' }),
+				// the parent of the row on the page leaves its filter: the row leaves the page with it
+				[cap(row(1, { parent: null }), row(1, { parent: null, status: 'submitted', revision: 2 }))],
+				page()
+			);
+			expect(x.asked).toEqual([expect.objectContaining({ kind: 'read', model: 'orders', where: expect.objectContaining({ t: 'one' }) })]);
+			expect(x.frames).toEqual([{ t: 'answer', view: 'v', v: 1, value: page() }]);
+		})
+	);
+
+	it.effect("a first page's total follows the rows the images move in and out, with no read", () =>
+		Effect.gen(function* () {
+			const asked: ReadIR[] = [];
+			const first = { orders: { rows: [{ id: O(1), title: 't1' }], next: 'more', total: 4 } };
+			// the fake store's read carries the snapshot a native read does: the commits below are after it
+			const hub = yield* makeHub((batch) =>
+				Effect.gen(function* () {
+					const snapshots = yield* ReadSnapshots;
+					for (const ir of batch) for (const key of sourceKeys(ir)) snapshots?.set(key, readSnapshot('1:1:'));
+					asked.push(...batch);
+					return batch.map(() => first);
+				})
+			);
+			const frames: Frame[] = [];
+			const conn = (yield* connection(hub, admin, frames)).id;
+			const drafts = yield* lower_read(manifest, 'query', [{ orders: { where: { status: { eq: 'draft' } }, fields: ['title'], limit: 1 } }]);
+			yield* hub.register(conn, 'drafts', { read: drafts });
+			yield* TestClock.adjust(0);
+			asked.length = 0;
+			frames.length = 0;
+			// one leaves the filter, one is deleted, one enters: none of them on the page
+			hub.publish([
+				cap(row(2), row(2, { status: 'submitted' })),
+				cap(row(3), null),
+				cap(null, row(5)),
+				cap(null, row(6, { status: 'submitted' }))
+			]);
+			yield* hub.settled;
+			yield* TestClock.adjust(0);
+			expect(asked).toEqual([]);
+			expect(frames.filter((f) => f.t !== 'v')).toEqual([
+				{ t: 'delta', view: 'drafts', v: 1, ops: [{ op: 'meta', path: ['orders'], key: 'total', value: 3 }] }
+			]);
+		})
+	);
 
 	it.effect('an update that keeps the order keys replaces the row in place', () =>
 		Effect.gen(function* () {

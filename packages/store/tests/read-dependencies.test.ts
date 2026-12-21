@@ -102,7 +102,7 @@ describe('compiler read dependencies', () => {
 	it.effect('fails closed for opaque root SQL', () =>
 		Effect.gen(function* () {
 			const query = yield* read(cat, 'accounts', { all: true, select: { code: true } });
-			const result = yield* compile(cat, query, { root: () => ['1 AS extra'] });
+			const result = yield* compile(cat, query, { root: () => [['extra', '1']] });
 			expect(result.dependencies.complete).toBe(false);
 		})
 	);
@@ -134,7 +134,7 @@ describe('compiler read dependencies', () => {
 				'account',
 				'group'
 			]);
-			expect(result.sql.text).toContain('FROM "prepared_memberships" j');
+			expect(result.sql.text).toMatch(/FROM "prepared_memberships" a\d+/);
 		})
 	);
 });

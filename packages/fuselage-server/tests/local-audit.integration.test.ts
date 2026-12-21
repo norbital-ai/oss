@@ -45,8 +45,13 @@ it.live('local development audit survives reopen with complete payloads and boun
 				Effect.gen(function* () {
 					const port = yield* local_audit(directory);
 					expect(existsSync(directory)).toBe(false);
+					const recorded = yield* Effect.tryPromise((signal) => port.append(events, signal));
 					yield* Effect.tryPromise((signal) => port.append(events, signal));
-					yield* Effect.tryPromise((signal) => port.append(events, signal));
+					// an append answers when each event was recorded, as its detail does: a writer needs no detail call for it
+					const details = yield* Effect.tryPromise((signal) =>
+						Promise.all(events.map((event) => port.detail(event.id, signal)))
+					);
+					expect(recorded).toEqual(details.map((detail) => detail?.recorded_at));
 					const candidate = auditEvent('rolled-back:prepared');
 					yield* Effect.tryPromise(async (signal) => {
 						await expect(

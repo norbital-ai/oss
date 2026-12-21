@@ -37,7 +37,8 @@ const manifest = Result.getOrThrow(
 			docs: {
 				outputs: { default: { docs: { fields: 'all' } } },
 				create: { columns: { docs: ['title', 'body'] } },
-				update: { columns: { docs: ['title', 'body'] } }
+				update: { columns: { docs: ['title', 'body'] } },
+				erase: { fields: ['title', 'body'] }
 			}
 		},
 		policies: {

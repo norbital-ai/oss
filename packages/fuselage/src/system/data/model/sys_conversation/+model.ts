@@ -57,7 +57,10 @@ export default bind_system_model('sys_conversation')({
 				archived_at: { is_null: true },
 				run: { is_null: true }
 			}
-		}
+		},
+		// a boot finds the conversations in flight, a few among every one kept, and a turn its running children; keyed by
+		// what a lease renewal leaves alone
+		by_running: { on: ['parent'], where: { status: { eq: 'running' } } }
 	},
 	outputs: { default: { fields: 'all' } }
 });

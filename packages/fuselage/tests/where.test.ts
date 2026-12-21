@@ -384,8 +384,11 @@ describe('the widened language', () => {
 						Effect.flatMap((ir) => compile(cat, ir, readOptions(reader, bindings)))
 					);
 				const ok = (yield* sql({ account: { name: 'asc' } })).sql.text;
-				expect(ok).toMatch(/ORDER BY \(SELECT \w+\."name" FROM "accounts"/);
-				expect(ok).toMatch(/jsonb_build_array\(\(SELECT \w+\."name"/); // the cursor carries the related value
+				// the related value is joined once for every row the filter keeps: the order and the cursor read it
+				expect(ok).toMatch(/FROM \(SELECT a0\."id", (a\d+)\."name" AS "\$k0", .* FROM "orders" a0 LEFT JOIN "accounts" \1 ON .* OFFSET 0\) (a\d+) .* JOIN "orders" a0 ON a0\."id" = \2\."id"/);
+				expect(ok).toMatch(/ORDER BY a\d+\."\$k0" asc/);
+				expect(ok).toMatch(/a\d+\."\$k0" AS "\$s0"/);
+				expect(ok).toMatch(/jsonb_build_array\(a0\."\$s0"::text/); // the cursor carries the related value
 				expect(yield* code(sql({ account: { secret: 'asc' } }))).toBe('ok');
 				// the `brief` output's account layer omits `secret`: no ordering by it
 				const brief = yield* catalog_for(cat, 'orders', 'brief');

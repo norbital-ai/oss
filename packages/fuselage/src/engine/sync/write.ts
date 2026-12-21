@@ -308,8 +308,9 @@ export function makeDeliver(e: SyncEngine) {
 				OR count(*) FILTER (WHERE a.status='acked' AND o.op <> 'delete')
 					OVER (PARTITION BY o.sync, o.instance, a.remote_id) > 1
 			) AS identity_conflict
-			FROM answers a JOIN sys_outbox o ON o.id = a.id
-			LEFT JOIN sys_sync_row r ON r.sync = o.sync AND r.instance = o.instance AND r.record = o.record`);
+			FROM answers a JOIN sys_outbox o ON o.id = a.id AND o.id = ANY(ARRAY(SELECT id FROM answers))
+			LEFT JOIN LATERAL (SELECT r.id, r.remote_id FROM sys_sync_row r
+				WHERE r.sync = o.sync AND r.instance = o.instance AND r.record = o.record OFFSET 0) r ON true`);
 		capturePiece(c, 'settled', 'sys_outbox', `UPDATE sys_outbox o
 			SET status = CASE WHEN s.identity_conflict THEN 'dead' ELSE s.status END,
 			error = CASE WHEN s.identity_conflict THEN jsonb_build_object('code', 'identity_conflict', 'message', ${c.p(IDENTITY_CONFLICT)}::text) ELSE s.error END,
@@ -317,12 +318,15 @@ export function makeDeliver(e: SyncEngine) {
 			acked_at = CASE WHEN s.status = 'acked' AND NOT s.identity_conflict THEN ${c.shared('now', now)}::timestamptz ELSE o.acked_at END,
 			result = CASE WHEN s.status = 'acked' AND NOT s.identity_conflict THEN s.result
 				WHEN s.refused_item THEN jsonb_build_object('retry', uuidv7()) ELSE o.result END
-			FROM settlements s WHERE o.id = s.id AND o.status = 'sending'
+			FROM settlements s WHERE o.id = s.id AND o.id = ANY(ARRAY(SELECT id FROM answers)) AND o.status = 'sending'
 			AND o.attempts = s.attempts AND o.claimed_at = s.claimed_at`, { returning: 'o.*' });
+		// the outbox rows each delivery supersedes and the replica rows it maps, each looked up by key (`OFFSET 0` keeps a
+		// lookup one): a join may hash the whole outbox or id map
 		capturePiece(c, 'superseded', 'sys_outbox', `UPDATE sys_outbox older SET status = 'skipped',
-			error = '{"message":"A newer change has already been delivered."}'::jsonb FROM settled newer
-			WHERE newer.status = 'acked' AND older.sync = newer.sync AND older.instance = newer.instance
-			AND older.record = newer.record AND older.seq < newer.seq
+			error = '{"message":"A newer change has already been delivered."}'::jsonb
+			WHERE older.id = ANY(ARRAY(SELECT o.id FROM settled newer CROSS JOIN LATERAL (SELECT o.id FROM sys_outbox o
+				WHERE o.sync = newer.sync AND o.instance = newer.instance AND o.record = newer.record AND o.seq < newer.seq
+				AND o.status IN ('queued', 'sending', 'dead') OFFSET 0) o WHERE newer.status = 'acked'))
 			AND older.status IN ('queued', 'sending', 'dead')`, { returning: 'older.key, older.error' });
 		c.cte('sends_skipped', `SELECT * FROM ${messagePiece(c, `UPDATE sys_message s SET status = 'skipped', error = discarded.error ->> 'message'
 			FROM (SELECT key, error FROM superseded UNION ALL SELECT key, error FROM settled WHERE status = 'skipped') discarded
@@ -330,7 +334,8 @@ export function makeDeliver(e: SyncEngine) {
 		capturePiece(c, 'unmapped', 'sys_sync_row', `DELETE FROM sys_sync_row r USING settled o, settlements s
 			WHERE o.id = s.id AND o.status = 'acked' AND o.op = 'delete'
 			AND r.sync = o.sync AND r.instance = o.instance AND r.record = o.record
-			AND r.id::text = s.replica_id AND r.remote_id IS NOT DISTINCT FROM s.observed_id
+			AND r.id = ANY(ARRAY(SELECT replica_id::uuid FROM settlements)) AND r.id::text = s.replica_id
+			AND r.remote_id IS NOT DISTINCT FROM s.observed_id
 			AND r.remote_version IS NOT DISTINCT FROM s.observed_version
 			AND (r.acked_revision IS NULL OR r.acked_revision <= o.record_revision)`);
 		const sameIdentity = 'r.id::text IS NOT DISTINCT FROM s.replica_id AND r.remote_id IS NOT DISTINCT FROM s.observed_id';
@@ -343,7 +348,8 @@ export function makeDeliver(e: SyncEngine) {
 				`(${sameIdentity}) AND r.remote_version IS NOT DISTINCT FROM s.observed_version`)})
 				THEN s.remote_version ELSE r.remote_version END, 0, o.record_revision
 			FROM settled o JOIN settlements s USING (id)
-			LEFT JOIN sys_sync_row r ON r.sync = o.sync AND r.instance = o.instance AND r.record = o.record
+			LEFT JOIN LATERAL (SELECT r.id, r.remote_id, r.remote_version FROM sys_sync_row r
+				WHERE r.sync = o.sync AND r.instance = o.instance AND r.record = o.record OFFSET 0) r ON true
 			WHERE o.status = 'acked' AND o.op <> 'delete' AND (r.id IS NOT NULL OR s.replica_id IS NULL)
 			AND ((s.result IS NOT NULL AND s.result <> 'null'::jsonb) OR r.id IS NOT NULL)
 			ON CONFLICT (sync, instance, record) DO UPDATE SET remote_id = coalesce(excluded.remote_id, sys_sync_row.remote_id),
@@ -481,11 +487,14 @@ export function makeDeliver(e: SyncEngine) {
 			mode: {
 				kind: 'rollback',
 				before: (c) => {
+					// each claim by its key: a join may hash the whole outbox
+					const claims = c.p(rows.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })));
 					c.cte(
 						'sync_lease',
-						`SELECT o.id FROM sys_outbox o JOIN jsonb_to_recordset(${c.p(rows.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })))}::jsonb)
+						`SELECT o.id FROM sys_outbox o JOIN jsonb_to_recordset(${claims}::jsonb)
 						AS t(id uuid, attempts int, claimed_at timestamptz) ON o.id = t.id AND o.attempts = t.attempts AND o.claimed_at = t.claimed_at
-						WHERE o.status = 'sending' AND ${GATED} FOR UPDATE OF o`
+						WHERE o.id = ANY(ARRAY(SELECT k.id FROM jsonb_to_recordset(${claims}::jsonb) AS k(id uuid)))
+						AND o.status = 'sending' AND ${GATED} FOR UPDATE OF o`
 					);
 					c.assert(`(SELECT count(*) FROM sync_lease) = ${rows.length}`, 'conflict');
 					c.assert(unchanged(c), 'conflict');
@@ -501,7 +510,7 @@ export function makeDeliver(e: SyncEngine) {
 					'sys_outbox',
 					`UPDATE sys_outbox SET status = CASE WHEN id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(${c.p(ids)}::jsonb) x)) THEN 'failed' ELSE 'skipped' END,
 					error = ${c.p({ message })}::jsonb WHERE sync = ${c.p(first.sync)} AND instance = ${c.p(first.instance)}
-					AND record IN (SELECT jsonb_array_elements_text(${c.p(rows.map((r) => r.record))}::jsonb))
+					AND record = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(rows.map((r) => r.record))}::jsonb)))
 					AND status IN ('sending', 'queued') AND ${GATED} AND (SELECT count(*) FROM sync_lease) = ${rows.length}`
 				);
 				c.cte(
@@ -597,15 +606,16 @@ export function makeDeliver(e: SyncEngine) {
 				AND owner::text IS NOT DISTINCT FROM ${c.p(instance.owner)}::text
 				AND configuration = ${c.p(instance.configuration)}::jsonb
 				FROM sys_integration WHERE id = ${c.p(instance.id)} AND active)`;
+			// each held claim by its key: a join may hash the whole outbox
+			const claims = c.p(held.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })));
 			const check = `SELECT t.id,
 				coalesce(o.status = 'sending' AND o.attempts = t.attempts AND o.claimed_at = t.claimed_at
 					AND o.claimed_at >= ${c.p(now)}::timestamptz - ${leaseInterval('sync')}, false) AS active,
 				${connection} AS connected,
 				EXISTS (SELECT 1 FROM sys_outbox newer WHERE newer.sync = o.sync AND newer.instance = o.instance
 					AND newer.record = o.record AND newer.seq > o.seq AND newer.status = 'acked') AS superseded
-				FROM jsonb_to_recordset(${c.p(held.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })))}::jsonb)
-					AS t(id uuid, attempts int, claimed_at timestamptz)
-				JOIN sys_outbox o ON o.id = t.id`;
+				FROM jsonb_to_recordset(${claims}::jsonb) AS t(id uuid, attempts int, claimed_at timestamptz)
+				JOIN sys_outbox o ON o.id = t.id AND o.id = ANY(ARRAY(SELECT k.id FROM jsonb_to_recordset(${claims}::jsonb) AS k(id uuid)))`;
 			// Pin membership before dispatch. Only the first row needs the ordered request digests.
 			const text = intent === undefined ? check : `WITH checked AS MATERIALIZED (${check} FOR UPDATE OF o),
 				saved AS (UPDATE sys_outbox o SET result = coalesce(o.result, '{}'::jsonb) || jsonb_build_object('batch', ${c.p(intent.batch)}::text)
@@ -863,7 +873,8 @@ export function makeDeliver(e: SyncEngine) {
 				SELECT o.seq, o.id::text, o.sync, o.instance::text, o.model, o.record, o.op, o.delivery_op, o.record_revision, o.changed, o.image,
 					o.writer::text, o.key, o.result IS NULL AS unverified, o.result->>'retry' AS retry, o.result->>'batch' AS batch,
 					o.result->'requests' AS requests, o.attempts, o.preserve_local, o.claimed_at::text, r.id::text AS replica_id, r.remote_id, r.remote_version, r.acked_revision
-				FROM claimed o LEFT JOIN sys_sync_row r ON r.sync = o.sync AND r.instance = o.instance AND r.record = o.record) row) AS rows`);
+				FROM claimed o LEFT JOIN LATERAL (SELECT r.id, r.remote_id, r.remote_version, r.acked_revision FROM sys_sync_row r
+					WHERE r.sync = o.sync AND r.instance = o.instance AND r.record = o.record OFFSET 0) r ON true) row) AS rows`);
 				if (rows.length === 0) break;
 				left -= rows.length;
 				if (!guarded) {
@@ -897,20 +908,26 @@ const StateRow = Schema.Struct({
 	status: Schema.Literals(SYNC_STATUS),
 	error: Schema.NullOr(Schema.Struct({ message: Schema.String }))
 });
-/** Each record's `$sync`: per write sync, the state its connections' latest deliveries give (`SYNC_STATUS`). */
+/** A record's `$sync`: per write sync, the state its connections' latest deliveries give (`SYNC_STATUS`). */
+type SyncStates = Record<string, { status: SyncStatus; message?: string }>;
+/**
+ * Each record's `$sync`, for the records of a whole read batch in one statement (by model): per write sync, the state
+ * its connections' latest deliveries give (`SYNC_STATUS`), `{}` before its first change. A model without a write
+ * sync has none.
+ */
 export const syncState = Effect.fn('Syncs.state')(function* (
 	m: EngineManifest,
 	db: Pick<TenantDbShape, 'rows'>,
-	model: string,
-	ids: readonly string[]
+	records: ReadonlyMap<string, readonly string[]>
 ) {
-	const names = [...syncs_of(m).values()]
-		.filter((s) => s.model === model && s.write)
-		.map((s) => s.name);
-	if (names.length === 0) return undefined;
-	const out = new Map<string, Record<string, { status: SyncStatus; message?: string }>>(
-		ids.map((id) => [id, {}])
+	const syncs = [...syncs_of(m).values()].filter((s) => s.write && records.has(s.model));
+	const out = new Map<string, Map<string, SyncStates>>(
+		[...new Set(syncs.map((s) => s.model))].map((model) => [
+			model,
+			new Map((records.get(model) ?? []).map((id) => [id, {}]))
+		])
 	);
+	const ids = [...new Set([...out.values()].flatMap((states) => [...states.keys()]))];
 	if (ids.length === 0) return out;
 	const rows = yield* db.rows(StateRow, {
 		text: `SELECT DISTINCT ON (sync, record) sync, record, status, error FROM (
@@ -919,13 +936,14 @@ export const syncState = Effect.fn('Syncs.state')(function* (
 				AND sync IN (SELECT jsonb_array_elements_text($1::jsonb)) AND record IN (SELECT jsonb_array_elements_text($2::jsonb))
 			ORDER BY sync, record, instance, seq DESC
 		) latest ORDER BY sync, record, array_position(ARRAY[${SYNC_STATUS.map((s) => `'${s}'`).join(', ')}], status), seq DESC, instance`,
-		params: [JSON.stringify(names), JSON.stringify(ids)]
+		params: [JSON.stringify(syncs.map((s) => s.name)), JSON.stringify(ids)]
 	});
 	for (const r of rows) {
-		const row = out.get(r.record),
-			name = syncs_of(m).get(r.sync)?.sync;
-		if (row !== undefined && name !== undefined)
-			row[name] = { status: r.status, ...(r.error === null ? {} : { message: r.error.message }) };
+		const sync = syncs_of(m).get(r.sync);
+		// a sync names its model: an id another model of the batch shares is not this record
+		const row = sync === undefined ? undefined : out.get(sync.model)?.get(r.record);
+		if (row !== undefined && sync !== undefined)
+			row[sync.sync] = { status: r.status, ...(r.error === null ? {} : { message: r.error.message }) };
 	}
 	return out;
 });

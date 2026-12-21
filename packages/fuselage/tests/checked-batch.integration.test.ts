@@ -158,10 +158,17 @@ const fixture = Effect.gen(function* () {
 
 it.effect('the atomic map accepts generated writes and rejects invalid batch shapes', () =>
  Effect.gen(function* () {
-  for (const verb of ['create', 'update', 'delete', 'import', 'erase'])
+  for (const verb of ['create', 'update', 'delete', 'import'])
    expect(Result.isSuccess(parse_callable(`customers.${verb}`, manifest))).toBe(true);
   for (const name of ['customers.unknown', 'customers.sync.sheet'])
    expect(Result.isSuccess(parse_callable(name, manifest))).toBe(false);
+  // erase is a callable of a model that opts into it alone: the protocol refuses it on any other
+  expect(Result.isSuccess(parse_callable('customers.erase', manifest))).toBe(false);
+  expect(yield* Effect.flip(decode_acts(manifest, { 'customers.erase': { target: [] } }))).toMatchObject({ code: 'unknown_callable' });
+  const customers = manifest.exposures['customers'];
+  if (customers === undefined) throw new Error('the fixture exposes customers');
+  const opted: EngineManifest = { ...manifest, exposures: { ...manifest.exposures, customers: { ...customers, erase: { fields: ['note'] } } } };
+  expect(Result.isSuccess(parse_callable('customers.erase', opted))).toBe(true);
   expect(yield* Effect.flip(decode_acts(manifest, { followup: {} }))).toMatchObject({ code: 'invalid_input' });
   // A single row where a list belongs is refused, never committed as no write at all.
   for (const [name, input] of [['customers.create', { name: 'Single' }], ['customers.update', { target: 'x', set: { note: 'n' } }], ['customers.delete', { target: 'x' }]] as const)

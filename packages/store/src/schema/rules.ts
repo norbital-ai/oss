@@ -1,4 +1,8 @@
-/** The row trigger: key immutability, state moves and stamps, and audit columns; locks are the statement's (below). */
+/**
+ * The row trigger: key immutability, state moves and stamps, and audit columns; locks are the statement's (below). A
+ * column the database keeps for search (`maintain`, `store_label_follow`) changes no row: it passes untouched (the
+ * history trigger refuses an upkeep that changes anything else).
+ */
 export const ROW_RULES = `create or replace function store_row_rules() returns trigger language plpgsql as $store_rules$
 declare
 	rules jsonb := tg_argv[0]::jsonb;
@@ -15,10 +19,11 @@ declare
 	stamps jsonb := '{}'::jsonb;
 	at_time timestamptz;
 begin
-	if mode not in ('write', 'seed', 'restore') or
+	if mode not in ('write', 'seed', 'restore', 'maintain') or
 		(context is not null and jsonb_typeof(context) <> 'object') then
 		raise exception 'invalid native write context' using errcode = '22023';
 	end if;
+	if mode = 'maintain' and tg_op = 'UPDATE' then return new; end if;
 	-- a restore trusts only the rows it restores (\`rows\`: '<table>/<id>'); the statement's other rows keep their rules
 	trusted := mode = 'seed';
 	if mode = 'restore' then
@@ -124,7 +129,7 @@ declare
 	locked boolean;
 	trusted jsonb := case when context->>'mode' = 'restore' then coalesce(context->'rows', '[]'::jsonb) else '[]'::jsonb end;
 begin
-	if coalesce(context->>'mode', 'write') = 'seed' then return null; end if;
+	if coalesce(context->>'mode', 'write') in ('seed', 'maintain') then return null; end if;
 	if tg_op <> 'INSERT' then
 		select string_agg(format('o.%I = n.%I', k, k), ' and ') into pairs from jsonb_array_elements_text(rules->'key') k;
 		for locked_rule in select value from jsonb_array_elements(rules->'locks') loop
@@ -184,3 +189,35 @@ begin
 	return null;
 end;
 $store_rules$`;
+
+/**
+ * `sql` (an update of a table's kept search columns) run as the database's own upkeep (`maintain`): no row of it is a
+ * write, so its rows keep their revision, locks and history.
+ */
+export const maintained = (sql: string): string =>
+	`do $store_maintain$ declare kept text := current_setting('store.write', true); begin perform set_config('store.write', '{"mode": "maintain"}', true); ${sql}; perform set_config('store.write', coalesce(kept, ''), true); end $store_maintain$`;
+
+/**
+ * A label across a relation, kept current (`record_labelObjects`): when a statement inserts records a table's label
+ * follows (once, at its end: a row may be written before the record it names), or a row changes a field the label reads
+ * there, the rows pointing at them are given their label again, found through the relationship's index, as the
+ * database's own upkeep. `tg_argv[0]`: the table, its column pointing at the record, the record's key and the label's
+ * call over the row `m`.
+ */
+export const LABEL_FOLLOW = `create or replace function store_label_follow() returns trigger language plpgsql as $store_label$
+declare
+	spec jsonb := tg_argv[0]::jsonb;
+	kept text := current_setting('store.write', true);
+begin
+	perform set_config('store.write', '{"mode": "maintain"}', true);
+	if tg_level = 'STATEMENT' then
+		execute format('update %I m set fus_record_label = %s where m.%I in (select n.%I from store_new n)',
+			spec->>'table', spec->>'set', spec->>'fk', spec->>'key');
+	else
+		execute format('update %I m set fus_record_label = %s where m.%I = ($1).%I', spec->>'table', spec->>'set', spec->>'fk', spec->>'key')
+			using new;
+	end if;
+	perform set_config('store.write', coalesce(kept, ''), true);
+	return null;
+end;
+$store_label$`;

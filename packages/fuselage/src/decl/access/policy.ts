@@ -1,7 +1,7 @@
 // `policy()`: per model, the read outputs holders may read and the rows of each (a model's policy guards the caller's
 // requests at its access points and every layer under them; rows a write callback carries are the model's own code,
 // admitted by the root write's grant), the fields each write grant admits, one typed `verdict` per write verb returning a
-// `Verdict` (an approval flow among them), capabilities and manual starts. A read grant never changes an output's shape:
+// `Verdict` (an approval flow among them), `erase` on a model that opts into it, capabilities and manual starts. A read grant never changes an output's shape:
 // a narrower audience gets a narrower named output. Rate limits are the workspace's (`workspace({ limits })`).
 // Everything a grant says is typed from the model's own declaration; nothing else type-checks.
 import { Effect, Schema } from 'effect';
@@ -227,6 +227,8 @@ type DeleteGrant<C extends ModelName> = {
 	refuse?: MessageKey;
 	verdict?: DeleteVerdict<C>;
 } & object;
+/** An erase grant: `{}`, on the rows the granting policy reads; erase has no verdict and is never routed to approval. */
+type EraseGrant = { readonly [key: string]: never };
 type Declares<C, V> = ExposureSpecOf<C> extends { [P in V & string]: unknown } ? true : false;
 /**
  * A model grant names the `outputs` its holders may read (or `read` / `crud` shorthands) and the model verbs they may call.
@@ -247,6 +249,8 @@ export type Grant<C extends ModelName> = {
 	create?: Declares<C, 'create'> extends true ? WriteGrant<C, 'create'> : never;
 	update?: Declares<C, 'update'> extends true ? WriteGrant<C, 'update'> : never;
 	delete?: Declares<C, 'delete'> extends true ? DeleteGrant<C> : never;
+	/** Remove or anonymise records: only on a model that declares `erase` (not part of `crud`). */
+	erase?: Declares<C, 'erase'> extends true ? EraseGrant : never;
 };
 /** Identity models are read-only to every policy: their `default` output or a named one (`directory`), rows by scope. */
 type IdentityGrant<C extends ModelName> = {
@@ -297,8 +301,9 @@ type PolicyBase = {
 
 /**
  * `src/access_control/policy/+<name>.policy.ts`: what holders may do: per-model `grants` (the read outputs they read —
- * the default and named `outputs` and a row filter per layer of each, and `create`, `update` and `delete`
- * with the `fields` they admit per layer and a `verdict` returning `allow` or `approve`, or refusing), the
+ * the default and named `outputs` and a row filter per layer of each, `create`, `update` and `delete`
+ * with the `fields` they admit per layer and a `verdict` returning `allow` or `approve`, or refusing, and `erase: {}` on a
+ * model that declares `erase`), the
  * automations they may start, remote `syncs` they may refresh and capabilities (`apps`, `tools`, `mcp`, `personal_connections`).
  * A public audience's policy grants only narrow outputs, creates and `mode: 'call'` automations, each of which answers
  * its visitors its declared output and grants them no read.

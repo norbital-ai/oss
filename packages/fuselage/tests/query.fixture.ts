@@ -153,6 +153,7 @@ const arm = (
 	create: [],
 	update: [],
 	delete: [],
+	erase: [],
 	moves: {}
 });
 const north = eq('region', 'north');

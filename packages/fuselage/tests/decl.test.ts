@@ -110,6 +110,29 @@ describe('declarations', () => {
 		);
 	});
 
+	it('lowers an opted-in erase to its personal fields, each a stored own value', () => {
+		const person = {
+			description: 'A person',
+			record_label: 'record.name',
+			fields: {
+				name: { kind: 'text' },
+				code: { kind: 'seq', pattern: 'P-{0000}' },
+				team: { kind: 'ref', to: 'sys_team', optional: true },
+				shout: { kind: 'text', computed: 'upper(name)' }
+			},
+			outputs: { default: 'all' }
+		};
+		expect(split_model('person', person).exposure?.erase).toBeUndefined();
+		expect(split_model('person', { ...person, erase: { fields: ['name'] } }).exposure?.erase).toEqual({ fields: ['name'] });
+		for (const field of ['code', 'team', 'shout', 'nope'])
+			expect(() => split_model('person', { ...person, erase: { fields: [field] } })).toThrow(
+				new RegExp(`erase.fields: '${field}' is no stored own value`)
+			);
+		expect(() => split_model('person', { ...person, erase: { fields: [] } })).toThrow(/erase.fields names/);
+		const { outputs: _outputs, ...hidden } = person;
+		expect(() => split_model('person', { ...hidden, erase: { fields: ['name'] } })).toThrow(/declare outputs.default/);
+	});
+
 	it('keeps physical key metadata private to native models and rejects it at the workspace boundary', () => {
 		expect(fuselage).not.toHaveProperty('bind_system_model');
 		for (const table of [{ primary: 'text' }, { primary: 'uuid', identity: 'sequence' }])

@@ -251,7 +251,7 @@ export const triggers_of = (m: EngineManifest): Triggers =>
 /** A split act's rows parked by its earlier statements for its last (`queue_effects`), dropped at commit. */
 export const PARTS = 'fus_act_parts';
 export const PARTS_TABLE = `CREATE TEMP TABLE IF NOT EXISTS ${PARTS} (part int, c text, id text, revision int, op text, cause text,
-	erased boolean, o jsonb, n jsonb, request uuid) ON COMMIT DROP`;
+	o jsonb, n jsonb, request uuid) ON COMMIT DROP`;
 /**
  * Who committed a write: the holder its model effects run as (`sys_run.starter`), its actor ref, and the depth the
  * effects run at (one below the run that wrote, 0 for a write outside any run).
@@ -383,8 +383,8 @@ export function queue_effects(
 			FROM ${requests} a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
 		) h ON h.c = x.c AND h.id = x.id`;
 	if (part !== undefined && !part.last) {
-		c.cte('effect_parked', `INSERT INTO ${PARTS} (part,c,id,revision,op,cause,erased,o,n,request)
-		SELECT ${part.index},c,id,revision,op,cause,erased,o,n,request FROM (${own}) x WHERE ${GATED}`);
+		c.cte('effect_parked', `INSERT INTO ${PARTS} (part,c,id,revision,op,cause,o,n,request)
+		SELECT ${part.index},c,id,revision,op,cause,o,n,request FROM (${own}) x WHERE ${GATED}`);
 		return;
 	}
 	const selects = Object.entries(m.exposures).flatMap(([model, spec]) =>
@@ -404,9 +404,9 @@ export function queue_effects(
 	);
 	// a split act's rows, each once: as the act's first statement found it, as its last left it
 	if (part !== undefined) {
-		const all = `SELECT ${part.index} AS part,c,id,revision,op,cause,erased,o,n,request FROM (${own}) y
-		UNION ALL SELECT part,c,id,revision,op,cause,erased,o,n,request FROM ${PARTS}`;
-		c.cte(rows, `SELECT f.c,f.id,l.revision,f.op,f.cause,f.erased,f.o,l.n,f.request
+		const all = `SELECT ${part.index} AS part,c,id,revision,op,cause,o,n,request FROM (${own}) y
+		UNION ALL SELECT part,c,id,revision,op,cause,o,n,request FROM ${PARTS}`;
+		c.cte(rows, `SELECT f.c,f.id,l.revision,f.op,f.cause,f.o,l.n,f.request
 		FROM (SELECT DISTINCT ON (c,id) * FROM (${all}) a ORDER BY c,id,part) f
 		JOIN (SELECT DISTINCT ON (c,id) c,id,revision,n FROM (${all}) a ORDER BY c,id,part DESC) l USING (c,id)`);
 	} else if (requests !== null || selects.length > 0) c.cte(rows, own);
@@ -539,7 +539,7 @@ export function settleApprovalEffects(
 		...timers.dynamicCrons.map((d) => d.model)
 	]);
 	if (neededModels.size === 0) return;
-	// each held row's live image by its key, as one join per model: never a scan of the model per held row
+	// each held row's live image by its key, one lookup per model (`OFFSET 0` keeps it one): a join may hash the whole model
 	const cat = catalog_of(m);
 	const live = [...neededModels].map((model, index) => {
 		const pg = cat.models.get(model)?.fields.get('id')?.pg;
@@ -558,7 +558,7 @@ export function settleApprovalEffects(
 		FROM (SELECT e->>'collection' AS c, e->>'id' AS id, e->>'op' AS op,
 			CASE WHEN jsonb_typeof(e->'o') = 'object' THEN e->'o' ELSE NULL::jsonb END AS o
 			FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) e WHERE a.id IN (SELECT id FROM up)) r
-		${live.map(({ alias, model, on }) => `LEFT JOIN ${q(model)} ${alias} ON ${on}`).join('\n\t\t')}
+		${live.map(({ alias, model, on }) => `LEFT JOIN LATERAL (SELECT * FROM ${q(model)} ${alias} WHERE ${on} OFFSET 0) ${alias} ON true`).join('\n\t\t')}
 		WHERE (r.c, r.id) NOT IN (SELECT c, id FROM allp)`
 	);
 	if (writes.length > 0)

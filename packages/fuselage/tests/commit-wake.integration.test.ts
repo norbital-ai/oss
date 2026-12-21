@@ -55,7 +55,11 @@ it.effect(
 			if (orders === undefined || orders.update === undefined) throw new Error('the fixture exposes orders');
 			const manifest: EngineManifest = {
 				...base,
-				exposures: { ...base.exposures, orders: { ...orders, update: { ...orders.update, effect: true } } }
+				// orders opt into erasure: an order's note may hold a buyer's personal data
+				exposures: {
+					...base.exposures,
+					orders: { ...orders, update: { ...orders.update, effect: true }, erase: { fields: ['note'] } }
+				}
 			};
 			const pg = yield* TestDb.open(manifest),
 				db = TenantDb.typed(PgliteDb.make(pg));

@@ -100,6 +100,7 @@ const exposure = {
 	),
 	description: optionalString,
 	delete: trueKey,
+	erase: trueKey,
 	grants: Schema.optionalKey(ModelGrantsSchema),
 	syncs: Schema.optionalKey(Schema.Record(Schema.String, SyncExposureSchema))
 };

@@ -29,6 +29,12 @@ export type MemberRef = {
  */
 export const SYNC_STATUS = ['failed', 'pending', 'ok'] as const;
 export type SyncStatus = (typeof SYNC_STATUS)[number];
+/** The outbox statuses (`sys_outbox.status`) that give each state. */
+export const OUTBOX_STATUS: { readonly [S in SyncStatus]: readonly string[] } = {
+	failed: ['failed', 'dead', 'skipped'],
+	pending: ['queued', 'sending'],
+	ok: ['acked']
+};
 
 // ── predicates ──
 export type Cmp = 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte';

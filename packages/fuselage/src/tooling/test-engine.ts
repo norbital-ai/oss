@@ -39,8 +39,7 @@ import type {
 	HistoryOptions,
 	PendingApproval,
 	ReadRequest,
-	ReadRequestBase,
-	WriteTarget
+	ReadRequestBase
 } from '../decl/ctx.ts';
 import { ActRefused, ActUnknown, act_failure, type ActFailure } from '../decl/errors/act.ts';
 import {
@@ -196,12 +195,6 @@ import {
 	type ShellHostConfig
 } from '../shell/host.ts';
 
-/** The workspace's generated write callables, including model erase operations exercised by the test host. */
-type KitCallable = Callable | `${ReadableName}.erase`;
-/** A callable's native typed input; erase operations accept one or more model ids and an optional replacement set. */
-type KitInput<N> = N extends `${infer C}.erase`
-	? { target: WriteTarget<C> | readonly WriteTarget<C>[]; set?: Readonly<Record<string, Json>> }
-	: ActInput<N>;
 /**
  * Reads, writes, approval decisions, uploads and automation starts through the real host routes under one authority, with
  * native decoded values and typed failures. `query` takes the page's and `ctx.query`'s read request: a layer map of
@@ -227,7 +220,7 @@ interface KitQuery {
 type KitActInput<A extends ActMap> = A &
 	(string extends keyof A
 		? Readonly<Record<string, Json>>
-		: { readonly [N in keyof A]: N extends KitCallable ? NoInfer<KitInput<N>> : never });
+		: { readonly [N in keyof A]: N extends Callable ? NoInfer<ActInput<N>> : never });
 interface KitAct {
 	<const A extends ActMap>(
 		acts: KitActInput<A>,

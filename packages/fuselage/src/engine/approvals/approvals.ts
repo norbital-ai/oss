@@ -321,7 +321,7 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 			const sourceSql =
 				bulk.deletedIds !== undefined && bulk.deletedIds.length > 0
 					? `SELECT ${subject(c, 'to_jsonb(t)')} AS s FROM ${q(table(model))} t WHERE t.id = ANY(ARRAY(SELECT x::${keyType(model)} FROM jsonb_array_elements_text(${c.p(bulk.deletedIds)}::jsonb) x))`
-					: `SELECT ${subject(c, 'coalesce(p.n, p.o)')} AS s FROM allp p WHERE p.c = ${c.p(table(model))}::text AND p.cause IN ('direct', 'cascade') AND NOT p.erased`;
+					: `SELECT ${subject(c, 'coalesce(p.n, p.o)')} AS s FROM allp p WHERE p.c = ${c.p(table(model))}::text AND p.cause IN ('direct', 'cascade')`;
 			const summary = `(SELECT CASE WHEN array_length(vals, 1) IS NULL THEN NULL WHEN array_length(vals, 1) <= 2 THEN array_to_string(vals, ', ') ELSE array_to_string(vals[1:2], ', ') || ' +' || (array_length(vals, 1) - 2)::text END FROM (SELECT array_agg(DISTINCT s ORDER BY s) AS vals FROM (${sourceSql}) _raw WHERE s IS NOT NULL) _agg)`;
 			return `${c.p(entry)}::jsonb || jsonb_strip_nulls(jsonb_build_object('summary', ${summary}))`;
 		}
@@ -573,7 +573,8 @@ ON CONFLICT (once) DO NOTHING`
 						.map(({ id, before }) => ({ id, before }));
 					const col = c.p(model),
 						key = keyType(model),
-						// history keeps only uuid-keyed records (`fus_history.record`): another key has none
+						// history keeps only uuid-keyed records (`fus_history.record`): another key has none; each held record is
+						// looked up by its key (`OFFSET 0` keeps the lookup), never by a join that may hash the whole table
 						history = key === 'uuid' ? 'r.id::uuid' : 'NULL::uuid',
 						// the record as the request found it; null where no history holds one (the request created it)
 						past = `(SELECT jsonb_object_agg(p.key,p.value)
@@ -582,17 +583,17 @@ ON CONFLICT (once) DO NOTHING`
 					return `SELECT ${col}::text AS c, r.id, coalesce(t.revision,
 				(SELECT max(h.revision) FROM fus_history h WHERE h.collection = ${col} AND h.record = ${history}), r.before + 1) AS revision,
 				CASE WHEN t.id IS NULL THEN 'delete' WHEN r.before IS NULL THEN 'create' ELSE 'update' END::text AS op,
-				'direct'::text AS cause, false AS erased,
+				'direct'::text AS cause,
 				CASE WHEN t.id IS NULL THEN coalesce(${past}, '{}'::jsonb) ELSE ${storedRowSql(cat, model, 't')} || ${past} END AS o,
 				CASE WHEN t.id IS NULL THEN NULL::jsonb ELSE ${storedRowSql(cat, model, 't')} END AS n
 			FROM jsonb_to_recordset(${c.p(records)}::jsonb) AS r(id text, before int)
-			LEFT JOIN ${q(table(model))} t ON t.id = r.id::${key}
+			LEFT JOIN LATERAL (SELECT * FROM ${q(table(model))} t WHERE t.id = r.id::${key} OFFSET 0) t ON true
 			WHERE (t.id IS NOT NULL OR r.before IS NOT NULL)
 			AND r.id NOT IN (SELECT id FROM allp WHERE c = ${col})`;
 				})
 				.concat(
-					`SELECT p.c,p.id,p.revision,p.op,p.cause,p.erased,p.o,p.n FROM allp p
-			WHERE p.cause IN ('direct','cascade') AND NOT p.erased
+					`SELECT p.c,p.id,p.revision,p.op,p.cause,p.o,p.n FROM allp p
+			WHERE p.cause IN ('direct','cascade')
 			`
 				)
 				.join(' UNION ALL ')
@@ -658,7 +659,7 @@ ON CONFLICT (once) DO NOTHING`
 					if (deletes.length > 0)
 						c.assert(
 							`NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(${c.p(deletes)}::jsonb) AS r(id text, before int)
-	LEFT JOIN ${q(table(act.model))} t ON t.id = r.id::${key} WHERE t.revision IS DISTINCT FROM r.before)`,
+	LEFT JOIN LATERAL (SELECT t.revision FROM ${q(table(act.model))} t WHERE t.id = r.id::${key} OFFSET 0) t ON true WHERE t.revision IS DISTINCT FROM r.before)`,
 							'conflict',
 							JSON.stringify({ model: act.model, ids: deletes.map((d) => d.id) })
 						);
@@ -668,7 +669,7 @@ ON CONFLICT (once) DO NOTHING`
 							: `(SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM (
 			SELECT jsonb_build_object('collection', ${col}::text, 'id', ${rec}::text, 'op', 'update', 'before', (SELECT revision FROM ${q(table(act.model))} WHERE id = ${rec}::text::${key}))
 				AS e WHERE NOT EXISTS (SELECT 1 FROM allp WHERE c = ${col} AND id = ${rec} AND cause IN ('direct', 'cascade'))
-			UNION ALL SELECT ${checkpoint('x')} FROM (SELECT DISTINCT ON (c, id) * FROM allp WHERE cause IN ('direct', 'cascade') AND NOT erased) x) s)`;
+			UNION ALL SELECT ${checkpoint('x')} FROM (SELECT DISTINCT ON (c, id) * FROM allp WHERE cause IN ('direct', 'cascade')) x) s)`;
 					capturePiece(c,
 						'ap_state',
 						'fus_approvals',
@@ -1064,7 +1065,7 @@ ON CONFLICT (once) DO NOTHING`
 					// every record the rollback read still as it read it (null: still absent), one check per model
 					for (const [model, seen] of Map.groupBy(plan.observations, (observation) => observation.model)) {
 						const moved = `SELECT o.id FROM jsonb_to_recordset(${c.p(seen.map(({ id, revision }) => ({ id, revision })))}::jsonb) AS o(id text, revision int)
-	LEFT JOIN ${q(table(model))} t ON t.id = o.id::${keyType(model)} WHERE t.revision IS DISTINCT FROM o.revision`;
+	LEFT JOIN LATERAL (SELECT t.revision FROM ${q(table(model))} t WHERE t.id = o.id::${keyType(model)} OFFSET 0) t ON true WHERE t.revision IS DISTINCT FROM o.revision`;
 						c.assertWith(
 							`NOT EXISTS (${moved})`,
 							'conflict',
@@ -1153,6 +1154,7 @@ ON CONFLICT (once) DO NOTHING`
 		const result = yield* Effect.result(
 			runCommit(
 				db,
+				cat,
 				(audit) => compileCommit(m, cat, commit, audit),
 				(statement) => ({
 					statements: [
@@ -1262,7 +1264,7 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 				budget: { crossings: LIMITS.crossings.write, readBytes: LIMITS.readBytes }
 			};
 			// the held rows are stored already: an `as_of: 'act'` root reads them as a plain read
-			const bridge = transformBridge(m, db, invocation, a.id);
+			const bridge = transformBridge(m, db, invocation);
 			const g = yield* guest.invoke(invocation, {
 				...bridge,
 				cross: (calls) =>

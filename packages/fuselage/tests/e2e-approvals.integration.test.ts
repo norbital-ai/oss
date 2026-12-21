@@ -35,7 +35,9 @@ const manifest: EngineManifest = {
 		orders: {
 			outputs: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['title', 'note'] } },
-			update: { columns: { orders: ['title', 'note'] } }
+			update: { columns: { orders: ['title', 'note'] } },
+			// a buyer's order: the model opts into erasure
+			erase: { fields: ['title', 'note'] }
 		}
 	},
 	policies: {
@@ -307,6 +309,34 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 				} finally {
 					for (const view of [own, reviewer]) yield* Fiber.interrupt(view.fiber);
 				}
+			})
+		)
+	);
+
+	// an anonymised record stays, so no link to it reaches its request's notices: they go by the request's own keys
+	it.effect('an anonymise purges the request holding its record and every notice of that request', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, sales, held, current, post, settled } = yield* setup;
+				const adminAuthority = (yield* t.as(t.admin)).authority;
+				const admin = () => adminAuthority;
+				const id = created((yield* post(admin, 'orders.create', [{ title: 'Anonymise fixture' }])).reply.outcome);
+				const pending = request(
+					(yield* post(sales, 'orders.update', [{ target: yield* current(id), set: { note: 'Prospective' } }])).reply.outcome
+				);
+				yield* settled;
+				const notices = t.db.value(Schema.Number, {
+					text: `SELECT count(*)::int FROM sys_notification
+						WHERE starts_with(once, 'approval-needed:' || $1 || ':') OR starts_with(once, 'approval:' || $1 || ':')`,
+					params: [pending]
+				});
+				expect(yield* notices).toBeGreaterThan(0);
+				expect(yield* post(admin, 'orders.erase', { target: yield* current(id), set: { title: 'Erased' } })).toMatchObject({
+					status: 200
+				});
+				yield* settled;
+				expect(yield* held(id)).toMatchObject({ title: 'Erased' });
+				expect(yield* notices).toBe(0);
 			})
 		)
 	);

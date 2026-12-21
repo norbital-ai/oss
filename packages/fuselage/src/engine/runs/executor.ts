@@ -102,10 +102,11 @@ function writerInput(
 	};
 	return { changes, event };
 }
-/** Row `s` is one of `rows` at the attempt this generation runs. */
-const attemptOf = (c: Chain, rows: readonly Row[]): string =>
-	`EXISTS (SELECT 1 FROM jsonb_to_recordset(${c.p(rows.map((row) => ({ id: row.id, attempts: row.attempts })))}::jsonb)
-	AS x(id text, attempts int) WHERE x.id = s.id AND x.attempts = s.attempts)`;
+/** Row `s` is one of `rows` at the attempt this generation runs: each by its key, never a scan of the run table. */
+const attemptOf = (c: Chain, rows: readonly Row[]): string => {
+	const attempts = c.p(Object.fromEntries(rows.map((row) => [row.id, row.attempts])));
+	return `s.id = ANY(ARRAY(SELECT jsonb_object_keys(${attempts}::jsonb))) AND s.attempts = (${attempts}::jsonb->>s.id)::int`;
+};
 /** How long a running attempt holds its row (`started_at` is its stamp), and how often it renews it while it runs. */
 export const RUN_LEASE_MS = 30 * 60_000;
 const HEARTBEAT_MS = RUN_LEASE_MS / 3;

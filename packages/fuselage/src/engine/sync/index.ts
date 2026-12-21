@@ -150,6 +150,12 @@ export const syncActor = (s: RemoteSync, instance: string, run: string): EngineA
 
 export { SyncHealth } from './health-schema.ts';
 import { SyncHealth, SyncDeadLetter } from './health-schema.ts';
+/**
+ * Outbox ids a caller names, as keys: one that is not an outbox id's own text (`id::text`) matches no row, as it never
+ * did, and the rest are looked up by key, never by a scan of the outbox.
+ */
+const byKey = (ids: string) =>
+	`ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(${ids}::jsonb) x WHERE x ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`;
 export type SyncsShape = {
 	/** A pushing driver's `invalidate` of sync `'<model>.<sync>'`: one read of that instance and partition, unless one is queued. */
 	readonly invalidate: (
@@ -326,7 +332,7 @@ export const SyncsLive = Layer.effect(
 					`UPDATE sys_outbox SET status = 'skipped',
 					error = coalesce(error, '{}'::jsonb) || jsonb_build_object('retired', jsonb_build_object(
 						'at', ${c.p(now)}::text, 'by', ${c.p(actor)}::text))
-					WHERE instance = ${c.p(instance)} AND id::text IN (SELECT jsonb_array_elements_text(${c.p(typeof id === 'string' ? [id] : id)}::jsonb)) AND status = 'dead'`,
+					WHERE instance = ${c.p(instance)} AND id = ANY(${byKey(c.p(typeof id === 'string' ? [id] : id))}) AND status = 'dead'`,
 					{ returning: 'sys_outbox.id, sys_outbox.key' }
 				);
 				c.cte('sends_skipped', `SELECT * FROM ${messagePiece(c, `UPDATE sys_message SET status = 'skipped', error = 'The source write was retired.'
@@ -351,7 +357,7 @@ export const SyncsLive = Layer.effect(
 					claimed_at = ${c.p(now)}::timestamptz - interval '6 minutes', next_attempt_at = ${c.p(now)}::timestamptz,
 					error = CASE WHEN error ->> 'code' = 'identity_conflict' THEN error ELSE NULL END
 					WHERE instance = ${c.p(instance)} AND status = 'dead'
-					${ids === undefined ? '' : `AND id::text IN (SELECT jsonb_array_elements_text(${c.p(ids)}::jsonb))`}`
+					${ids === undefined ? '' : `AND id = ANY(${byKey(c.p(ids))})`}`
 				);
 				enqueueDrain(c, SYNC_DELIVER, c.p(now), 'EXISTS (SELECT 1 FROM replayed)');
 				const initialized = ids === undefined ? replayBackfills(manifest, c, instance, now) : null;

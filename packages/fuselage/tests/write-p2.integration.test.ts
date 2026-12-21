@@ -28,6 +28,8 @@ import { with_each } from './support/guest-each.ts';
 const count = { reads: 0, writes: 0 };
 /** Every read statement, oldest first. */
 const statements: Sql[] = [];
+/** Every committed batch's statements, oldest first. */
+const committed: Sql[] = [];
 const bindings = { now: NOW, today: TODAY, tz: 'UTC' };
 type Over = Partial<OneAct> & Pick<OneAct, 'verb' | 'input'>;
 const required = <A>(value: A | undefined, at: string): A => {
@@ -52,6 +54,7 @@ const fixture = Effect.gen(function* () {
 			Effect.suspend(() => {
 				// Native commits use complete batches; dry runs execute the same SQL and roll back.
 				if (batch.rollback !== true) count.writes++;
+				committed.push(...batch.statements);
 				return inner.transaction(batch);
 			})
 	});
@@ -257,6 +260,97 @@ describe('engine-owned callback identities', () => {
 });
 
 describe('engine/write: erase', () => {
+	it.effect('only an act that erases carries an erasure column or piece', () =>
+		Effect.gen(function* () {
+			const id = yield* order('desk', [{ label: 'a', amount: '1' }]);
+			committed.length = 0;
+			ok((yield* run({ verb: 'update', input: [{ target: id, set: { note: 'n' } }] })).outcome);
+			const ordinary = committed.map((statement) => statement.text).join('\n');
+			expect(ordinary).toContain('UPDATE "orders"');
+			expect(ordinary).not.toMatch(/erase/i);
+			committed.length = 0;
+			ok((yield* run({ verb: 'erase', input: { target: id } })).outcome);
+			const erasing = committed.map((statement) => statement.text).join('\n');
+			expect(erasing).toMatch(/AS erased/);
+			expect(erasing).toMatch(/erase_removed/);
+		}).pipe(Effect.provide(P2FixtureLive))
+	);
+
+	it.effect('a model that declares no erase has none: the act fails as an undeclared callable', () =>
+		Effect.gen(function* () {
+			const tag = idOf((yield* run({ model: 'tags', verb: 'create', input: [{ name: 'red' }] })).outcome, 'tags');
+			expect(yield* Effect.flip(run({ model: 'tags', verb: 'erase', input: { target: tag } }))).toMatchObject({
+				code: 'unknown_callable'
+			});
+		}).pipe(Effect.provide(P2FixtureLive))
+	);
+
+	it.effect('an anonymise sets only the personal fields its model declares for erase', () =>
+		Effect.gen(function* () {
+			const id = yield* person('p1', 'Ada', 'ada@example.com');
+			expect(
+				(yield* run({ model: 'people', verb: 'erase', input: { target: id, set: { code: 'x' } } })).outcome
+			).toMatchObject({ kind: 'refused', code: 'invalid_input', field: 'code' });
+		}).pipe(Effect.provide(P2FixtureLive))
+	);
+
+	it.effect('an erase never travels with a write held for approval', () =>
+		Effect.gen(function* () {
+			const id = yield* order('desk'),
+				ada = yield* person('p1', 'Ada');
+			const holder = authority({
+				orders: grants('orders', { update: [write_arm(columns('update'), true)] }),
+				people: grants('people', { erase: [{ policy: 'p' }] })
+			});
+			const { outcome } = yield* acts_on({ manifest, db: (yield* P2Fixture).db, ...holding })({
+				from: 'Client',
+				name: 'held-and-erased',
+				key: 'held-and-erased',
+				issuedAt: NOW,
+				authority: holder,
+				bindings,
+				invocationId: 'held-and-erased',
+				acts: [
+					{ model: 'orders', verb: 'update', input: [{ target: id, set: { note: 'held' } }] },
+					{ model: 'people', verb: 'erase', input: { target: ada } }
+				]
+			});
+			expect(outcome).toMatchObject({ kind: 'refused', code: 'approval_split' });
+		}).pipe(Effect.provide(P2FixtureLive))
+	);
+
+	it.effect("an erase grant's holder erases the rows its policy reads; no other member erases", () =>
+		Effect.gen(function* () {
+			const first = yield* person('p1', 'Ada', 'ada@example.com'),
+				second = yield* person('p2', 'Bob'),
+				third = yield* person('p3', 'Cy');
+			const holder = authority({ people: grants('people', { erase: [{ policy: 'p' }] }) });
+			expect(
+				(yield* run({ model: 'people', verb: 'erase', input: { target: first, set: { name: 'Erased', email: null } }, authority: holder }))
+					.outcome
+			).toMatchObject({ kind: 'committed' });
+			// a member reading people without the grant
+			expect(
+				(yield* run({ model: 'people', verb: 'erase', input: { target: second }, authority: authority({ people: grants('people') }) }))
+					.outcome
+			).toMatchObject({ kind: 'refused', code: 'forbidden' });
+			// the granting policy reads no person: the record is not there for it
+			const blind = authority({
+				people: grants('people', { read: { default: { people: [arm({ t: 'const', value: false })] } }, erase: [{ policy: 'p' }] })
+			});
+			expect((yield* run({ model: 'people', verb: 'erase', input: { target: third }, authority: blind })).outcome).toMatchObject({
+				kind: 'refused',
+				code: 'not_found'
+			});
+			expect(
+				yield* rows(Schema.Struct({ code: Schema.String, name: Schema.String }), `select code, name from people order by code`)
+			).toEqual([
+				{ code: 'p1', name: 'Erased' },
+				{ code: 'p2', name: 'Bob' },
+				{ code: 'p3', name: 'Cy' }
+			]);
+		}).pipe(Effect.provide(P2FixtureLive))
+	);
 	it.effect(
 		'remove deletes as a delete would, keeps one erased revision, and drops the rest of its history and its notices',
 		() =>
@@ -872,7 +966,7 @@ describe('engine/write: import', () => {
 	);
 
 	it.effect(
-		'a keyed import finds its stored rows by a hash join on its required key, never a nested loop',
+		'a keyed import looks each of its rows up by its required key, never scanning the table',
 		() =>
 			Effect.gen(function* () {
 				const rows = (name: string) =>
@@ -896,7 +990,10 @@ describe('engine/write: import', () => {
 						params: lookup.params
 					}
 				);
-				expect(plan.map((r) => r['QUERY PLAN']).join('\n')).not.toContain('Nested Loop');
+				// what the lookup reads grows with the import's rows, never with the stored table
+				const shape = plan.map((r) => r['QUERY PLAN']).join('\n');
+				expect(shape).toContain('Index Scan');
+				expect(shape).not.toContain('Seq Scan');
 			}).pipe(Effect.provide(P2FixtureLive))
 	);
 

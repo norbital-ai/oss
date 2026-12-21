@@ -46,11 +46,13 @@ export const drainAuditErases = Effect.fn('Audit.eraseHistory')(function* (db: T
 			lock: { tables: ['fus_history'], mode: 'SHARE ROW EXCLUSIVE' },
 			statements: [
 				{
+					// each receipt by its key (`OFFSET 0` keeps a lookup one): a join may hash every receipt kept
 					text: `WITH ready AS MATERIALIZED (
 	SELECT DISTINCT ON (p.collection,p.record) p.* FROM fus_audit_erase p
-	JOIN fus_audit_receipt r ON r.operation=p.operation
+	CROSS JOIN LATERAL (SELECT r.acknowledged_at, r.expired_at FROM fus_audit_receipt r WHERE r.operation=p.operation OFFSET 0) r
 	WHERE (r.acknowledged_at IS NOT NULL OR r.expired_at IS NOT NULL) AND NOT EXISTS (
-		SELECT 1 FROM fus_history h LEFT JOIN fus_audit_receipt pending ON pending.operation=h.operation
+		SELECT 1 FROM fus_history h LEFT JOIN LATERAL (SELECT pending.acknowledged_at, pending.expired_at FROM fus_audit_receipt pending
+			WHERE pending.operation=h.operation OFFSET 0) pending ON true
 		WHERE fus_history_matches(h.collection,h.meta,p.collection) AND h.record=p.record AND h.operation IS NOT NULL
 		AND pending.acknowledged_at IS NULL AND pending.expired_at IS NULL)
 	ORDER BY p.collection,p.record,p.revision,p.operation,p.mode LIMIT 200),

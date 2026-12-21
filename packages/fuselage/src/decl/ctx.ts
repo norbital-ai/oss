@@ -324,8 +324,13 @@ export type LayerRow<
 >;
 export type RootRow<C extends string, R> = LayerRow<C, C, R> & RowState;
 /**
+ * A first page's `total`: every row the read matches (scope, `where`, text search), its `limit` aside. A later page
+ * (`after`) has none: it reads the same rows past its cursor, so the first page's count stands.
+ */
+export type PageTotal<N> = 'after' extends keyof N ? { readonly total?: number } : { readonly total: number };
+/**
  * A root's answer: its aggregate, its index or semantic search's nearest rows (each with `$distance`), or its page with
- * `total`, every row the read matches (scope, `where`, text search), its `limit` and `after` aside.
+ * its `total` (`PageTotal`).
  */
 type RootAnswer<C extends string, R> =
 	At<R, C> extends { aggregate: infer A }
@@ -334,7 +339,7 @@ type RootAnswer<C extends string, R> =
 			: AggRow<C, never, OutputOf<R, C>>
 		: At<R, C> extends { search: object }
 			? Page<RootRow<C, R> & { readonly $distance: number }>
-			: Page<RootRow<C, R>> & { readonly total: number };
+			: Page<RootRow<C, R>> & PageTotal<At<R, C>>;
 /** A read request's answer: per root, a page of layer rows (or its aggregate), typed from its output's named layers. */
 export type ReadAnswer<R> = {
 	readonly [C in keyof R & string]: RootAnswer<C, R>;
@@ -500,14 +505,18 @@ type Verbs<C, S = ExposureSpecOf<C>> =
 				| (Keyed<C> extends true ? 'import' : never)
 			: never)
 	| (S extends { update: unknown } ? 'update' : never)
-	| (S extends { delete: unknown } ? 'delete' : never);
+	| (S extends { delete: unknown } ? 'delete' : never)
+	| (S extends { erase: unknown } ? 'erase' : never);
+/** The personal fields model `C`'s `erase` declares: what an anonymise may overwrite. */
+type EraseField<C> = ExposureSpecOf<C> extends { erase: { fields: readonly (infer F)[] } } ? F & string : never;
 /** Every callable: a model's generated write verb. */
 export type Callable = {
 	[C in ModelName]: `${C}.${Verbs<C>}`;
 }[ModelName];
 /**
  * The input of a generated model write. Always a batch: create takes insert trees, update takes
- * `{ target, set }` entries and delete takes `{ target }`. A created root may carry an `id` its writer minted
+ * `{ target, set }` entries and delete takes `{ target }`; erase, on a model that declares it, takes one `{ target }` (a row or
+ * rows) to remove them, or `{ target, set }` to overwrite their declared personal fields. A created root may carry an `id` its writer minted
  * (`new_id(model)`), so a later act in the same map can name the row in a ref.
  * Import takes `{ rows, on_conflict, on_missing?, prune?, dry_run? }`: one atomic act matching rows by the model's key;
  * `dry_run` runs every callback and writes nothing.
@@ -529,7 +538,14 @@ export type ActInput<N> = N extends `${infer C}.${infer V}`
 				? readonly { target: WriteTarget<C>; set: UpdateInput<C> }[]
 				: V extends 'delete'
 					? readonly { target: WriteTarget<C> }[]
-					: never
+					: V extends 'erase'
+						? [EraseField<C>] extends [never]
+							? never
+							: {
+									readonly target: WriteTarget<C> | readonly WriteTarget<C>[];
+									readonly set?: { readonly [F in EraseField<C>]?: WriteColumnValue<C, F> };
+								}
+						: never
 	: never;
 /**
  * An import's rows and how it meets the stored rows its key matches. Callbacks run in chunks of 1,000 rows, each with
@@ -554,7 +570,7 @@ export type ImportReport<C> = {
 	}[];
 };
 /**
- * The output inside a successful generated write receipt: create/update/delete return `null`;
+ * The output inside a successful generated write receipt: create/update/delete/erase return `null`;
  * import returns a per-row resolution report. Written ids and revisions are
  * on the receipt's `records`; this type is not the whole receipt and does not imply that approval has completed.
  * @example
@@ -564,7 +580,7 @@ export type ImportReport<C> = {
  * @see PendingApproval
  */
 export type ActOutput<N> = N extends `${infer C}.${infer V}`
-	? V extends 'import' ? ImportReport<C> : V extends 'create' | 'update' | 'delete' ? null : never
+	? V extends 'import' ? ImportReport<C> : V extends 'create' | 'update' | 'delete' | 'erase' ? null : never
 	: never;
 /** A selected row carries the revision checked by its write. Versionless system records carry their id. */
 export type WriteTarget<C extends string> = { readonly id: Id<C> } & (C extends SystemModelName
@@ -831,21 +847,27 @@ export type Refuse<At> = {
 	// a method's parameters compare both ways: a write's `refuse` (its own fields) passes for a helper taking any body's
 	refuse<K extends MessageKey>(message: K, ...at: RefuseAt<K, At>): Eff<never, Refusal>;
 }['refuse'];
+/** Each model's view types, instantiated once per model and kept. */
+type ModelViews = {
+	[C in ModelName]: {
+		row: ListRow<C>;
+		record: Row<C>;
+		insert: CreateInput<C>;
+		where: Where<C>;
+		order_by: OrderBy<C>;
+		/** Many-relation layers a view may show as a column (a table's multi-link cell). */
+		many: SelectRel<C> & keyof ManyRels<C> & string;
+	};
+};
+// Conditional on `C`, so a ui component's model parameter, generic while its props are inferred, defers the view: as a
+// mapped type's template it would instantiate `Where`, `OrderBy` and `CreateInput` over the parameter (HRMS: a quarter
+// of its types and a third of its check time).
+type ModelView<C> = C extends ModelName ? ModelViews[C] : never;
 /** The names ui's views are typed by (`@norbital-ai/ui`'s `Workspace`); none until the workspace exposes a model. */
 export type ViewNames = [keyof NamesPart<'exposures'>] extends [never]
 	? never
 	: {
-			models: {
-				[C in ModelName]: {
-					row: ListRow<C>;
-					record: Row<C>;
-					insert: CreateInput<C>;
-					where: Where<C>;
-					order_by: OrderBy<C>;
-					/** Many-relation layers a view may show as a column (a table's multi-link cell). */
-					many: SelectRel<C> & keyof ManyRels<C> & string;
-				};
-			};
+			models: { [C in ModelName]: ModelView<C> };
 			actions: { [N in Callable]: ActInput<N> };
 			automations: { [A in AutomationName]: StartInput<A> };
 		};

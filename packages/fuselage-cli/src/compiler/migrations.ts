@@ -19,12 +19,15 @@ import {
 	read_lock,
 	read_physical_definitions,
 	read_snapshot,
+	RANK,
+	schema_objects,
 	sha256_hex,
 	verify,
 	verify_squash,
 	type MigrationLock,
 	type MigrationFile,
 	type PhysicalDefinitions,
+	type SchemaObject,
 	type SchemaSpec,
 	type SquashReceipt
 } from '@norbital-ai/store';
@@ -40,7 +43,7 @@ import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
 import { migration_objects, migration_schema, FuselageError, TenantDb } from '@norbital-ai/fuselage/engine';
 
 /** `<kind> <name> <definition>` lines by name (a trigger's is `table.trigger`): what a comparison reads off an introspection. */
-const kindLines = (kind: 'function' | 'trigger', lines: readonly string[]): ReadonlyMap<string, string> =>
+const kindLines = (kind: 'function' | 'trigger' | 'column' | 'index', lines: readonly string[]): ReadonlyMap<string, string> =>
 	new Map(
 		[
 			...Map.groupBy(
@@ -51,7 +54,7 @@ const kindLines = (kind: 'function' | 'trigger', lines: readonly string[]): Read
 	);
 /** Names whose declared definition neither the verified history (`physical.json` at its last file) nor this replay holds. */
 const changedNames = (
-	kind: 'function' | 'trigger',
+	kind: 'function' | 'trigger' | 'column' | 'index',
 	held: readonly string[],
 	replayed: readonly string[],
 	declared: readonly string[]
@@ -111,6 +114,53 @@ const runtimeTriggers = (
 				);
 				return create === undefined ? [] : [drop(key), create];
 			})
+	];
+};
+
+/**
+ * Re-derive each column a Fuselage release derives otherwise (a generated column's expression, a column the database
+ * keeps) on an existing table, the columns new to it, each index on them and their backfills, and each index it adds:
+ * an unchanged schema snapshot cannot see them. Dropped before created, in rank order; a generated column reading a
+ * backfilled one is added after the backfill, so each row is computed once and the table rewritten once, leaving none
+ * of the row versions the backfill replaced.
+ */
+const derivedColumns = (
+	held: readonly string[],
+	replayed: readonly string[],
+	declared: readonly string[],
+	schema: SchemaSpec,
+	objects: readonly SchemaObject[]
+): readonly string[] => {
+	// the workspace's own tables the history holds: the engine's are its runtime objects
+	const tables = new Set(
+		replayed
+			.filter((line) => line.startsWith('table '))
+			.map((line) => line.split(' ', 3)[1] ?? '')
+			.filter((table) => Object.hasOwn(schema.tables, table))
+	);
+	const now = kindLines('column', replayed);
+	const columns = new Set(
+		changedNames('column', held, replayed, declared).filter((key) => tables.has(key.split('.')[0] ?? ''))
+	);
+	const indexes = new Set(changedNames('index', held, replayed, declared));
+	const drifted = (o: SchemaObject, column = o.deps[0] ?? '') => columns.has(`${o.table}.${column}`);
+	const rebuilt = objects.filter(
+		(o) =>
+			tables.has(o.table) &&
+			(((o.rank === 'column' || o.rank === 'backfill') && drifted(o)) ||
+				(o.id.startsWith('index:') &&
+					(o.deps.some((c) => drifted(o, c)) || indexes.has(o.id.slice(`index:${o.table}.`.length)))))
+	);
+	const filled = new Set(rebuilt.filter((o) => o.rank === 'backfill').map((o) => `${o.table}.${o.deps[0] ?? ''}`));
+	const at = (o: SchemaObject) =>
+		o.rank === 'column' && o.deps.slice(1).some((c) => filled.has(`${o.table}.${c}`))
+			? RANK.backfill + 0.5
+			: RANK[o.rank];
+	return [
+		...rebuilt.flatMap((o) =>
+			o.rank === 'column' && o.drop !== null && now.has(`${o.table}.${o.deps[0] ?? ''}`) ? [o.drop] : []
+		),
+		...rebuilt.toSorted((a, b) => at(a) - at(b)).flatMap((o) => o.create)
 	];
 };
 
@@ -387,13 +437,17 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 				bodies.push(
 					...(yield* history_schema_objects(next.tables, next.currency)).flatMap((object) => object.create)
 				);
-			if (heldLines !== undefined) bodies.push(...runtimeTriggers(heldLines, actual, expected, statements));
+			if (heldLines !== undefined)
+				bodies.push(
+					...derivedColumns(heldLines, actual, expected, next, yield* schema_objects(next).pipe(Effect.mapError(from_store))),
+					...runtimeTriggers(heldLines, actual, expected, statements)
+				);
 			// a check passing here would cache this proof, and the next build would skip generating what the runtime needs
 			if (mode.kind === 'verify' && bodies.length > 0)
 				return yield* FuselageError.make(
 					'migration_changed',
 					'admission',
-					'this Fuselage release changed runtime functions or triggers the migrations do not hold yet; run fuselage build to generate the next migration'
+					'this Fuselage release changed runtime functions, triggers or derived columns the migrations do not hold yet; run fuselage build to generate the next migration'
 				);
 			if (bodies.length > 0) {
 				const name = `${String(files.length + 1).padStart(4, '0')}_runtime_functions.sql`;
@@ -405,7 +459,7 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 					);
 				const file: MigrationFile = {
 					name,
-					sql: `-- ${name}: runtime functions and triggers this Fuselage release changed.\n\n${bodies.map((text) => `${text.trim().replace(/;$/, '')};`).join('\n\n')}\n`
+					sql: `-- ${name}: runtime functions, triggers and derived columns this Fuselage release changed.\n\n${bodies.map((text) => `${text.trim().replace(/;$/, '')};`).join('\n\n')}\n`
 				};
 				yield* check_file(file).pipe(Effect.mapError(from_store));
 				generatedFiles.push([path.join(directory, name), file.sql]);

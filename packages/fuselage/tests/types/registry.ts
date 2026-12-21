@@ -177,6 +177,7 @@ declare module '../../src/index.ts' {
 					columns: { customers: readonly ['name', 'email', 'tier', 'tags'] };
 				};
 				delete: {};
+				erase: { fields: readonly ['name', 'email', 'tags'] };
 				syncs: {
 					crm: {
 						with: 'erp';

@@ -41,20 +41,42 @@ export const workspaceFiles = Effect.fn('fuselage.workspaceFiles')(function* (ro
 			files.set(rel, yield* fs.readFileString(path.join(root, rel)));
 	return files;
 });
-/** The whole program's errors and warnings over `root` (the compiler's `--fail-on-warnings` bar). */
+/**
+ * The whole program's errors and warnings over `root` (the compiler's `--fail-on-warnings` bar). The last check's state,
+ * kept beside the type cache, lets one after an edit recheck only the changed files and the files reaching them.
+ */
 const typeDiagnostics = Effect.fn('fuselage.typeDiagnostics')(function* (
 	root: string,
-	files: ReadonlyMap<string, string>
+	files: ReadonlyMap<string, string>,
+	basis: string
 ) {
+	const fs = yield* FileSystem.FileSystem,
+		path = yield* Path.Path,
+		kept = path.join(root, '.norbital', 'cache', 'types-state.json');
 	// a build needs no checker: load its TypeScript 7 API only when a check asks for it
-	const { type_service } = yield* Effect.tryPromise({
+	const { type_service, DiagnosisState } = yield* Effect.tryPromise({
 		try: () => import('@norbital-ai/host-api/node'),
 		catch: (cause) => new ToolFailure({ message: `the type check: ${String(cause)}` })
 	});
-	const answer = yield* type_service.check_workspace(files, `${root}/node_modules`).pipe(
-		Effect.mapError((e) => new ToolFailure({ message: `the type check: ${e.message}` }))
-	);
-	return answer
+	const prior = (yield* fs.exists(kept))
+		? yield* fs.readFileString(kept).pipe(
+				Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(DiagnosisState))),
+				Effect.tapCause((cause) =>
+					Effect.logWarning(`a full type check: ${kept} is unreadable`, cause)
+				),
+				Effect.option,
+				Effect.map(Option.getOrUndefined)
+			)
+		: undefined;
+	const answer = yield* type_service
+		.check_workspace(files, `${root}/node_modules`, {
+			basis,
+			...(prior === undefined ? {} : { prior })
+		})
+		.pipe(Effect.mapError((e) => new ToolFailure({ message: `the type check: ${e.message}` })));
+	yield* fs.makeDirectory(path.dirname(kept), { recursive: true });
+	yield* fs.writeFileString(kept, JSON.stringify(answer.state));
+	return answer.found
 		.filter((d) => d.category === 'error' || d.category === 'warning')
 		.map((d) => ({
 			code: d.code === 0 ? 'types/svelte' : `types/TS${d.code}`,
@@ -139,17 +161,13 @@ const TypeCache = Schema.Struct({ key: Schema.String, diagnostics: Schema.Array(
 /** The files of a package that decide what the checker sees: its manifest, declarations and components. */
 const JUDGED = /(^|\/)package\.json$|\.d\.ts$|\.svelte$/;
 /**
- * What the type stage judges: every file the checker reads, and the content of each judging package's manifest,
+ * What the type stage stands on besides the workspace's files: the content of each judging package's manifest,
  * declarations and components (a same-version republish or a relink rewrites them in place).
  */
-export const typeKey = Effect.fn('fuselage.typeKey')(function* (
-	root: string,
-	files: ReadonlyMap<string, string>
-) {
+const packagesKey = Effect.fn('fuselage.packagesKey')(function* (root: string) {
 	const fs = yield* FileSystem.FileSystem,
 		path = yield* Path.Path,
 		hash = createHash('sha256');
-	for (const [file, text] of files) hash.update(`\0${file}\0`).update(text);
 	const modules = path.join(root, 'node_modules'),
 		scope = path.join(modules, '@norbital-ai');
 	const judges = [
@@ -171,6 +189,18 @@ export const typeKey = Effect.fn('fuselage.typeKey')(function* (
 	}
 	return hash.digest('hex');
 });
+const keyOf = (files: ReadonlyMap<string, string>, packages: string) => {
+	const hash = createHash('sha256');
+	for (const [file, text] of files) hash.update(`\0${file}\0`).update(text);
+	return hash.update(`\0${packages}`).digest('hex');
+};
+/** What the type stage judges: every file the checker reads, and the judging packages' content. */
+export const typeKey = Effect.fn('fuselage.typeKey')(function* (
+	root: string,
+	files: ReadonlyMap<string, string>
+) {
+	return keyOf(files, yield* packagesKey(root));
+});
 /** The type stage: unchanged sources and judging packages answer from the cache. */
 export const types = Effect.fn('fuselage.types')(function* (
 	root: string,
@@ -189,7 +219,8 @@ export const types = Effect.fn('fuselage.types')(function* (
 	// still run Svelte compiler warnings and type-assertion lint in the sandbox without spawning a cold TS 7 process
 	if (options.tsTypes === false)
 		return [...(yield* svelteWarnings(root, files)), ...(yield* assertionDiagnostics(files))];
-	const key = yield* typeKey(root, files);
+	const packages = yield* packagesKey(root),
+		key = keyOf(files, packages);
 	const hit = yield* fs
 		.readFileString(file)
 		.pipe(
@@ -199,7 +230,7 @@ export const types = Effect.fn('fuselage.types')(function* (
 		);
 	if (Option.isSome(hit)) return [...hit.value.diagnostics];
 	const diagnostics = [
-		...(yield* Effect.scoped(typeDiagnostics(root, files))),
+		...(yield* Effect.scoped(typeDiagnostics(root, files, packages))),
 		...(yield* svelteWarnings(root, files)),
 		...(yield* assertionDiagnostics(files))
 	];

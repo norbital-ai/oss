@@ -68,7 +68,13 @@ import {
 	spreadTargetOffset,
 	stripScriptToJs
 } from './script.ts';
-import { type Held, type LangDiagnostic, type LangPosition, type_service } from './workspace.ts';
+import {
+	type DiagnosisState,
+	type Held,
+	type LangDiagnostic,
+	type LangPosition,
+	type_service
+} from './workspace.ts';
 
 /** A tenant's workspace at one point, as data: live, a preview, one author's working tree, or a synthetic test graph. */
 export type LangWorkspace = {
@@ -185,7 +191,10 @@ export type TypeServiceShape = {
 		ws: LangWorkspace,
 		path: string
 	) => Effect.Effect<Metered<readonly LangDiagnostic[]>, TypeServiceError>;
-	/** Whole-program TypeScript and Svelte type diagnostics on the warm tenant process. */
+	/**
+	 * Whole-program TypeScript and Svelte type diagnostics on the warm tenant process: after the tenant's first, only the
+	 * files changed since its last and the files importing them are checked again; the answer is a cold check's.
+	 */
 	readonly diagnoseAll: (
 		ws: LangWorkspace
 	) => Effect.Effect<Metered<readonly LangDiagnostic[]>, TypeServiceError>;
@@ -212,6 +221,8 @@ export class TypeService extends Context.Service<TypeService, TypeServiceShape>(
 ) {}
 
 const LIMIT = { references: 500, members: 200, memberDocs: 300 } as const;
+/** Tenants whose last whole-program diagnosis is kept (HRMS's: 0.3 MiB). */
+const DIAGNOSES = 64;
 
 const fail = (reason: TypeServiceError['reason'], message: string) =>
 	new TypeServiceError({ reason, message });
@@ -554,6 +565,11 @@ export const makeTypeService = Effect.fn('hostApi.typeService')(function* (
 		requestMs = options.requestMs ?? 60_000,
 		idleMs = options.projectIdleMs ?? 600_000;
 	const workspaces = new Map<string, Proc>();
+	/**
+	 * Each tenant's last whole-program diagnosis, most recent last: it outlives the tenant's process (recycled when idle or
+	 * past its budget), so the next diagnosis rechecks only what changed. A few hundred bytes per file.
+	 */
+	const diagnoses = new Map<string, DiagnosisState>();
 	const epochs = new Map<string, number>();
 	const forgetting = new Map<string, number>();
 	const epoch = (tenant: string) => epochs.get(tenant) ?? 0;
@@ -738,10 +754,12 @@ export const makeTypeService = Effect.fn('hostApi.typeService')(function* (
 			Effect.andThen(Effect.never)
 		);
 
+	/** A request's work: the view of its project, and how to open that project afresh (none when it just opened). */
+	type Work<A> = (s: View, reopen: (() => Promise<View>) | undefined) => Promise<A>;
 	const answer = async <A>(
 		proc: Proc,
 		ws: LangWorkspace,
-		work: (s: View) => Promise<A>,
+		work: Work<A>,
 		options: {
 			readonly kind: ProjectKind;
 			readonly probe?: string | undefined;
@@ -780,19 +798,35 @@ export const makeTypeService = Effect.fn('hostApi.typeService')(function* (
 			markOpen(held, options.kind);
 			await previous.dispose();
 		}
-		const project = currentSnapshot.getProject(config);
-		if (project === undefined)
-			throw fail('noProject', `the workspace's ${options.kind} tsconfig did not open`);
-		return { cold, value: await work(view(project, held)) };
+		const viewOf = (snapshot: Snapshot) => {
+			const project = snapshot.getProject(config);
+			if (project === undefined)
+				throw fail('noProject', `the workspace's ${options.kind} tsconfig did not open`);
+			return view(project, held);
+		};
+		// the project closed and opened again: a program built afresh, its predecessor's types released
+		const reopen = async () => {
+			const closed = await proc.api.updateSnapshot({ closeProjects: [config] });
+			await currentSnapshot.dispose();
+			currentSnapshot = await proc.api.updateSnapshot({ openProjects: [config] });
+			if (proc.state._tag === 'Busy')
+				proc.state = { _tag: 'Busy', snapshot: currentSnapshot, pending: proc.state.pending };
+			else if (proc.state._tag === 'Idle') proc.state = { _tag: 'Idle', snapshot: currentSnapshot };
+			await closed.dispose();
+			return viewOf(currentSnapshot);
+		};
+		return { cold, value: await work(viewOf(currentSnapshot), cold ? undefined : reopen) };
 	};
 
 	const run = <A>(
 		ws: LangWorkspace,
-		work: (s: View) => Promise<A>,
+		work: Work<A>,
 		opts: {
 			readonly kind?: ProjectKind;
 			readonly probe?: string;
 			readonly extraVirtual?: ReadonlyMap<string, string>;
+			/** Whether the answer leaves its process holding more than later requests need: it then stops. */
+			readonly recycle?: (answer: A) => boolean;
 		} = {}
 	): Effect.Effect<Metered<A>, TypeServiceError> => {
 		const expected = epoch(ws.tenant);
@@ -866,7 +900,7 @@ export const makeTypeService = Effect.fn('hostApi.typeService')(function* (
 							const after = proc.pid === undefined ? undefined : yield* statsOf(proc.pid);
 							proc.usedAt = yield* Clock.currentTimeMillis;
 							proc.rssMiB = after?.rssMiB ?? proc.rssMiB;
-							if (proc.rssMiB > budget) yield* stop(proc);
+							if (proc.rssMiB > budget || opts.recycle?.(done.value) === true) yield* stop(proc);
 							return {
 								answer: done.value,
 								cpuMs: before === undefined || after === undefined ? 0 : after.cpuMs - before.cpuMs
@@ -951,6 +985,7 @@ export const makeTypeService = Effect.fn('hostApi.typeService')(function* (
 	const forget = Effect.fn('hostApi.typeService.forget')(function* (tenant: string) {
 		forgetting.set(tenant, (forgetting.get(tenant) ?? 0) + 1);
 		epochs.set(tenant, epoch(tenant) + 1);
+		diagnoses.delete(tenant);
 		yield* within(
 			'forgetting the workspace',
 			Effect.gen(function* () {
@@ -1302,7 +1337,25 @@ export const makeTypeService = Effect.fn('hostApi.typeService')(function* (
 					return Promise.reject(fail('unknownFile', `${path} is not a file of this workspace`));
 				return s.diagnostics([s.held.shadows.get(path)?.path ?? `${s.held.root}/${path}`]);
 			}),
-		diagnoseAll: (ws) => run(ws, (s) => s.diagnostics([undefined])),
+		// a full diagnosis's types are the most a process holds, and its memory is not given back while it runs: it stops,
+		// and the next request opens the project in a new one, diagnosing from the kept state (HRMS: 1.5 GiB → 0.5 GiB)
+		diagnoseAll: (ws) =>
+			run(
+				ws,
+				(s, reopen) =>
+					type_service.diagnosis(s, ws.modules ?? '', diagnoses.get(ws.tenant), reopen),
+				{ recycle: ({ full }) => full }
+			).pipe(
+				Effect.map(({ answer, cpuMs }) => {
+					diagnoses.delete(ws.tenant);
+					diagnoses.set(ws.tenant, answer.state);
+					for (const tenant of diagnoses.keys()) {
+						if (diagnoses.size <= DIAGNOSES) break;
+						diagnoses.delete(tenant);
+					}
+					return { answer: answer.found, cpuMs };
+				})
+			),
 		type: (ws, probe) => {
 			const text = `${probe.imports}\nexport type __t = ${probe.type};\n`;
 			const extraVirtual = new Map<string, string>();

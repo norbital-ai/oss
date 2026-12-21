@@ -64,6 +64,11 @@ export default bind_system_model('sys_outbox')({
 			where: { status: { in: ['queued', 'sending'] } }
 		},
 		by_sync: { on: ['sync'], where: { status: { eq: 'dead' } } },
+		// the records a read filtered on `$sync` finds refused (`OUTBOX_STATUS.failed`), without reading the delivered ones
+		by_sync_record_failed: {
+			on: ['sync', 'record'],
+			where: { status: { in: ['failed', 'dead', 'skipped'] } }
+		},
 		by_replica_revision: { on: ['sync', 'instance', 'record', 'record_revision'] }
 	}
 });

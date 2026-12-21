@@ -187,12 +187,19 @@ const settleAudit = Effect.fn('Audit.settle')(function* (db: TenantDbShape, even
 		FROM fus_audit_receipt r LEFT JOIN fus_idem i ON i.key=r.outcome_key
 		LEFT JOIN fus_idem_outcome o ON o.key=i.key WHERE r.operation=$1),
 		history AS (SELECT h.collection AS model,h.record::text AS id,h.revision,h.at::text AS at,h.actor,h.op,h.cause,
-		CASE WHEN h.op='create' THEN NULL ELSE (SELECT coalesce(jsonb_object_agg(e.key,e.value),'{}'::jsonb) - ARRAY['revision','updated_at','updated_by'] FROM
-		(SELECT DISTINCT ON(x.key) x.key,x.value FROM fus_history p CROSS JOIN LATERAL jsonb_each(p.changes) x WHERE p.collection=h.collection AND p.record=h.record AND p.revision<h.revision ORDER BY x.key,p.revision DESC) e)
+		CASE WHEN h.op='create' THEN NULL ELSE prior.image - ARRAY['revision','updated_at','updated_by']
 		|| coalesce((SELECT p.meta - ARRAY['schema','full'] FROM fus_history p WHERE p.collection=h.collection AND p.record=h.record AND p.revision<h.revision ORDER BY p.revision DESC LIMIT 1),'{}'::jsonb) END AS old,
-		CASE WHEN h.op='delete' THEN NULL ELSE (SELECT coalesce(jsonb_object_agg(e.key,e.value),'{}'::jsonb) - ARRAY['revision','updated_at','updated_by'] FROM
-		(SELECT DISTINCT ON(x.key) x.key,x.value FROM fus_history p CROSS JOIN LATERAL jsonb_each(p.changes) x WHERE p.collection=h.collection AND p.record=h.record AND p.revision<=h.revision ORDER BY x.key,p.revision DESC) e) || (h.meta - ARRAY['schema','full']) END AS new
-		FROM fus_history h WHERE h.operation=$1 AND NOT (SELECT acknowledged OR expired FROM receipt))
+		CASE WHEN h.op='delete' THEN NULL ELSE (CASE WHEN h.op='create' OR h.cause='erased' OR h.meta->>'full'='true' THEN h.changes ELSE prior.image || h.changes END)
+		- ARRAY['revision','updated_at','updated_by'] || (h.meta - ARRAY['schema','full']) END AS new
+		FROM fus_history h
+		-- an image folds the revisions since its record's last full one (a create, an erasure or a schema snapshot), as a
+		-- history read does: never the record's whole history
+		CROSS JOIN LATERAL (SELECT coalesce((SELECT a.revision FROM fus_history a WHERE a.collection=h.collection AND a.record=h.record
+			AND a.revision<h.revision AND (a.op='create' OR a.cause='erased' OR a.meta->>'full'='true') ORDER BY a.revision DESC LIMIT 1),0) AS since) anchor
+		CROSS JOIN LATERAL (SELECT coalesce(jsonb_object_agg(e.key,e.value),'{}'::jsonb) AS image FROM
+		(SELECT DISTINCT ON(x.key) x.key,x.value FROM fus_history p CROSS JOIN LATERAL jsonb_each(p.changes) x WHERE p.collection=h.collection AND p.record=h.record
+			AND p.revision>=anchor.since AND p.revision<h.revision ORDER BY x.key,p.revision DESC) e) prior
+		WHERE h.operation=$1 AND NOT (SELECT acknowledged OR expired FROM receipt))
 		SELECT receipt.*,coalesce((SELECT json_agg(to_jsonb(h) ORDER BY h.model,h.id,h.revision) FROM history h),'[]'::json) AS records FROM receipt`,
 		params: [event.operation_id]
 	});

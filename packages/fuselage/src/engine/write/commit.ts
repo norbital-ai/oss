@@ -21,7 +21,7 @@ import { relations, type EngineManifest } from '../manifest.ts';
 import { Live, Wake, Links } from '../services.ts';
 import { toOwnSql } from '../access/pred.ts';
 import type { Where } from '@norbital-ai/store/kind';
-import { q, cells, null_row_sql, type Catalog } from '@norbital-ai/store';
+import { q, cells, null_row_sql, EMBEDDING_COLUMN, RECORD_LABEL_COLUMN, SEARCH_COLUMN, type Catalog } from '@norbital-ai/store';
 import { enqueue, next_due, PARTS, PARTS_TABLE, queue_effects, type Writer } from '../runs/queue.ts';
 import { compileTimers, settledTimerDueSql, timerDisarmedSql, timerCurrent } from '../runs/timers.ts';
 import { is_zone } from '../../decl/zones.ts';
@@ -39,7 +39,7 @@ import {
 	type ReadGuards
 } from './sql.ts';
 import { lockPieces } from '../approvals/lock.ts';
-import { AuditMutation, auditReceipt } from '../audit-context.ts';
+import { AuditMutation, auditReceipt, type AuditedRow } from '../audit-context.ts';
 import { literal } from '@norbital-ai/store';
 import { actor_id, actor_ref } from '../access/actor.ts';
 
@@ -224,14 +224,17 @@ export function parts(m: EngineManifest, cat: Catalog, x: Commit): readonly Comm
 	});
 }
 
-/** One RETURNING shape for every row piece: its model, id, revision, op, cause, erasure flag and both images. */
-const RETURNING = (table: string, op: 'create' | 'update' | 'delete', cause: string, erased = 'false') =>
+/**
+ * One RETURNING shape for every row piece: its model, id, revision, op, cause, both images and, in an act that erases
+ * (`erased` given), its erasure flag: a statement without an erasure carries no column for one.
+ */
+const RETURNING = (table: string, op: 'create' | 'update' | 'delete', cause: string, erased?: string) =>
 	`RETURNING ${literal(table)}::text AS c, ${op === 'delete' ? 'old' : 'new'}.id::text AS id, ${op === 'delete' ? 'old.revision + 1' : 'new.revision'}::int AS revision,
-	'${op}'::text AS op, ${cause}::text AS cause, ${erased} AS erased,
+	'${op}'::text AS op, ${cause}::text AS cause,${erased === undefined ? '' : ` ${erased} AS erased,`}
 	${op === 'create' ? 'NULL::jsonb' : 'to_jsonb(old)'} AS o, ${op === 'delete' ? 'NULL::jsonb' : 'to_jsonb(new)'} AS n`;
-const union = (pieces: readonly Piece[]) =>
+const union = (pieces: readonly Piece[], erasing: boolean) =>
 	pieces
-		.map((p) => `SELECT c, id, revision, op, cause, erased, o, n FROM ${p.name}`)
+		.map((p) => `SELECT c, id, revision, op, cause,${erasing ? ' erased,' : ''} o, n FROM ${p.name}`)
 		.join(' UNION ALL ');
 
 type Rollup = { field: string; child: string; fk: string; where: Where | undefined } &
@@ -260,17 +263,19 @@ const rollupDelta = Effect.fnUntraced(function* (
 	cat: Catalog,
 	c: Chain,
 	rollup: Rollup,
-	source: string
+	source: string,
+	erasing: boolean
 ) {
 	const where = rollup.where === undefined ? 'true' : yield* toOwnSql(m, rollup.child, rollup.where, 's.row', c);
 	const side = (image: 'o' | 'n', sign: string) =>
-		`SELECT (s.row).${q(rollup.fk)} AS pid, ${sign}${rollup.kind === 'count' ? '1' : `coalesce((s.row).${q(rollup.childField)}, 0)`} AS d, s.erased
-		FROM (SELECT jsonb_populate_record(${null_row_sql(rollup.child, cat.models.get(rollup.child)?.fields.keys() ?? [])}, x.${image}) AS row, x.erased
+		`SELECT (s.row).${q(rollup.fk)} AS pid, ${sign}${rollup.kind === 'count' ? '1' : `coalesce((s.row).${q(rollup.childField)}, 0)`} AS d${erasing ? ', s.erased' : ''}
+		FROM (SELECT jsonb_populate_record(${null_row_sql(rollup.child, cat.models.get(rollup.child)?.fields.keys() ?? [])}, x.${image}) AS row${erasing ? ', x.erased' : ''}
 			FROM (${source}) x WHERE x.${image} IS NOT NULL) s
 		WHERE ${where}`;
 	return `${side('o', '-')} UNION ALL ${side('n', '')}`;
 });
-const derivedRollup = (table: string, folds: readonly Fold[], stamps: readonly string[], exclude: string): string => {
+/** A parent's derived roll-up write; in an act that erases, erased when every source row that moved it was. */
+const derivedRollup = (table: string, folds: readonly Fold[], stamps: readonly string[], exclude: string, erasing: boolean): string => {
 	const sources = `(${folds.map((fold) => `SELECT pid, erased FROM ${fold.rd}`).join(' UNION ALL ')})`;
 	const erased = `EXISTS (SELECT 1 FROM ${sources} source WHERE source.pid = new.id AND source.erased)
 		AND NOT EXISTS (SELECT 1 FROM ${sources} source WHERE source.pid = new.id AND NOT source.erased)`;
@@ -279,7 +284,7 @@ const derivedRollup = (table: string, folds: readonly Fold[], stamps: readonly s
 		'revision = t.revision + 1', ...stamps
 	].join(', ')}
 	WHERE t.id IN (${folds.map((fold) => `SELECT pid FROM ${fold.rd} GROUP BY pid HAVING sum(d) <> 0`).join(' UNION ')})${exclude} AND ${GATED}
-	${RETURNING(table, 'update', "'derived'", erased)}`;
+	${RETURNING(table, 'update', "'derived'", erasing ? erased : undefined)}`;
 };
 
 /** A `seq` pattern's text around its counter, the period tokens resolved (`'PO-{yyyy}-{0000}'` → `PO-2026-`, 4, ``). */
@@ -395,6 +400,8 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		last = part === undefined || part.last;
 	const mode = x.mode ?? { kind: 'ordinary' as const };
 	const erasures = x.erasures ?? [];
+	// only an act that erases carries an erasure flag on its rows: no other statement has a column or piece for one
+	const erasing = erasures.length > 0;
 	const by = actor_id(x.actor);
 	const now = `${c.shared('now', x.now)}::timestamptz`;
 	const byText = by === null ? 'NULL::text' : `${c.shared('by', by)}::text`;
@@ -449,7 +456,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 			id: w.id,
 			...(w.op === 'create' ? (w.revision === undefined ? {} : { revision: w.revision }) : { revision: w.revision })
 		};
-		const erased = w.erased ?? erasures.length > 0;
+		const erased = erasing && (w.erased ?? true);
 		const carried = w.carried === true;
 		const counters = seq.rows.get(w);
 		const drawn = Object.entries(counters ?? {}).map(([f, at]) => `${at === null ? '-' : '+'}${f}`);
@@ -520,10 +527,10 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 				'delete',
 				`DELETE FROM ${q(table)} t USING ${inGroup(group)}
 	AND t.id = r.id AND t.revision = r.revision AND ${GATED}${previousDelete === undefined ? '' : ` AND (SELECT count(*) FROM ${previousDelete}) >= 0`}
-	${RETURNING(table, 'delete', cause(group), String(group.erased))}`,
+	${RETURNING(table, 'delete', cause(group), erasing ? String(group.erased) : undefined)}`,
 				group
 			);
-	cascades(m, cat, c, pieces, deleteTables, stamps, () => `p${n++}`);
+	cascades(m, cat, c, pieces, deleteTables, stamps, () => `p${n++}`, erasing);
 
 	// creates and updates, children before the parents whose roll-ups they feed
 	const order: string[] = [];
@@ -540,7 +547,8 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		const folds: Fold[] = [];
 		for (const r of rollups(m, cat, table)) {
 			const src = on(r.child);
-			if (src.length > 0) folds.push({ field: r.field, rd: c.cte(`rd${n++}`, yield* rollupDelta(m, cat, c, r, union(src))) });
+			if (src.length > 0)
+				folds.push({ field: r.field, rd: c.cte(`rd${n++}`, yield* rollupDelta(m, cat, c, r, union(src, erasing), erasing)) });
 		}
 		const fields = cat.models.get(table)?.fields;
 		if (fields === undefined) continue;
@@ -565,7 +573,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 				'create',
 				`INSERT INTO ${q(table)} (${all.map(q).join(', ')})
 	SELECT ${[...cols.map((k) => `r.${q(k)}`), ...system.map(([, v]) => v), ...revision.map(([, v]) => v), ...seqs.map(([, v]) => v), ...folds.map((f) => rollupValue(f, '0', 'r.id'))].join(', ')}
-	FROM ${inGroup(group)} AND ${GATED} ${RETURNING(table, 'create', cause(group), String(group.erased))}`
+	FROM ${inGroup(group)} AND ${GATED} ${RETURNING(table, 'create', cause(group), erasing ? String(group.erased) : undefined)}`
 			);
 		}
 		for (const group of byOp('update').filter((group) => group.table === table)) {
@@ -577,7 +585,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 				table,
 				'update',
 				`UPDATE ${q(table)} t SET ${[...sets, ...stamps(table, 'update', group.columns).map(([k, v]) => `${q(k)} = ${v}`), ...folds.map((f) => `${q(f.field)} = ${rollupValue(f, `t.${q(f.field)}`, 't.id')}`), 'revision = t.revision + 1'].join(', ')}
-	FROM ${inGroup(group)} AND t.id = r.id AND t.revision = r.revision AND ${GATED} ${RETURNING(table, 'update', cause(group), String(group.erased))}`,
+	FROM ${inGroup(group)} AND t.id = r.id AND t.revision = r.revision AND ${GATED} ${RETURNING(table, 'update', cause(group), erasing ? String(group.erased) : undefined)}`,
 				group
 			);
 		}
@@ -590,13 +598,14 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 					table,
 					folds,
 					stamps(table, 'update').filter(([k]) => k === 'updated_at').map(([k, v]) => `${q(k)} = ${v}`),
-					on(table).map((p) => ` AND t.id::text NOT IN (SELECT id FROM ${p.name})`).join('')
+					on(table).map((p) => ` AND t.id::text NOT IN (SELECT id FROM ${p.name})`).join(''),
+					erasing
 				)
 			);
 	}
 
 	const hasWrites = pieces.length > 0;
-	c.cte('allp', hasWrites ? union(pieces) : 'SELECT NULL::text AS c, NULL::text AS id, NULL::int AS revision, NULL::text AS op, NULL::text AS cause, false AS erased, NULL::jsonb AS o, NULL::jsonb AS n WHERE false');
+	c.cte('allp', hasWrites ? union(pieces, erasing) : `SELECT NULL::text AS c, NULL::text AS id, NULL::int AS revision, NULL::text AS op, NULL::text AS cause,${erasing ? ' false AS erased,' : ''} NULL::jsonb AS o, NULL::jsonb AS n WHERE false`);
 	// the approval lock (lock.ts); a decision's own rollback is the request's, and a new request holds no row yet
 	const hit =
 		mode.kind !== 'rollback' && hasWrites
@@ -606,6 +615,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 					c,
 					x.actor,
 					'allp',
+					erasing,
 					mode.kind === 'approvalDecision' ? mode.request : undefined,
 					mode.kind === 'resubmit' ? mode.request : undefined,
 					x.previewBy
@@ -634,21 +644,22 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	if (historied.length > 0) {
 		c.cte(
 			'history_source',
-			`SELECT x.*, ${now} AS at, ${c.shared('actor', actor_ref(x.actor))}::text AS actor FROM (${union(historied)}) x
+			`SELECT x.*, ${now} AS at, ${c.shared('actor', actor_ref(x.actor))}::text AS actor FROM (${union(historied, erasing)}) x
 	${erasures.some((spec) => spec.mode === 'remove') ? "WHERE NOT x.erased OR x.op <> 'delete' OR x.cause = 'erased'" : ''}`
 		);
 		history_piece(c, 'history_source', {
 			restored: x.restored ?? [],
 			request: request(),
 			operation: operation(),
+			...(erasing ? { erased: true as const } : {}),
 			...(historied.every((piece) => cat.models.get(piece.table)?.fields.get('id')?.pg === 'uuid')
 				? { uuid: true as const }
 				: {})
 		});
 	}
 	if (mode.kind === 'approval' || mode.kind === 'resubmit') mode.pieces(c, hit);
-	if (erasures.length > 0 && hasWrites) erasePieces(c, erasures, audit === undefined ? null : operation());
-	c.cte('effectp', 'SELECT * FROM allp WHERE NOT erased');
+	if (erasing && hasWrites) erasePieces(c, erasures, audit === undefined ? null : operation());
+	c.cte('effectp', erasing ? 'SELECT * FROM allp WHERE NOT erased' : 'SELECT * FROM allp');
 	// carried rows are storage only: no model effect, write event or wake (they still reach live readers and syncs)
 	const carried = x.writes.filter((write) => write.carried === true);
 	const own = carried.length === 0
@@ -724,7 +735,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	const outcome = () => {
 		const records = part === undefined
 			? `(SELECT coalesce(jsonb_agg(jsonb_build_object('model', x.c, 'id', x.id, 'revision', x.revision) ORDER BY i.ord NULLS LAST, x.c, x.id), '[]'::jsonb)
-		FROM allp x LEFT JOIN input i ON i.j->>'id' = x.id WHERE x.cause IN ('direct', 'erased'))`
+		FROM allp x LEFT JOIN input i ON i.j->>'id' = x.id WHERE ${erasing ? "x.cause IN ('direct', 'erased')" : "x.cause = 'direct'"})`
 			: `(SELECT coalesce(jsonb_agg(jsonb_build_object('model', w.c, 'id', w.id, 'revision', coalesce(a.revision, w.deleted, CASE w.c ${[...new Set(part.act.map((w) => w.model))]
 					.map((table) => `WHEN ${literal(table)} THEN (SELECT t.revision FROM ${q(table)} t WHERE t.id = w.id::${cat.models.get(table)?.fields.get('id')?.pg ?? 'text'})`)
 					.join(' ')} END)) ORDER BY w.ord), '[]'::jsonb)
@@ -754,8 +765,8 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	IS DISTINCT FROM (n->'configuration', n->'active', n->'integration', n->'import_start'))) AS changed_instances, ${x.readGuards === undefined ? 'false' : GATED} AS read_guards_applied${mode.kind === 'approvalDecision' ? ', (SELECT count(*) FROM up)::int AS approval_decided' : ''}${
 			audit === undefined
 				? ''
-				: `, json_build_object('at', ${now}::text, 'committed_at', ${c.shared('audit_at', audit.event.at)}::timestamptz::text, 'records', ${historied.length === 0 ? "'[]'::json" : `(SELECT coalesce(json_agg(json_build_object('model', x.c, 'id', x.id, 'revision', x.revision, 'op', x.op, 'cause', x.cause,
-	'old', x.o - ${UNHISTORIED}, 'new', x.n - ${UNHISTORIED}) ORDER BY x.c, x.id, x.revision), '[]'::json) FROM history_source x)`}) AS audited`
+				: `, json_build_object('at', ${now}::text, 'committed_at', ${c.shared('audit_at', audit.event.at)}::timestamptz::text, 'records', ${historied.length === 0 ? "'[]'::json" : `(SELECT coalesce(json_agg(json_build_object('model', x.c, 'id', x.id, 'revision', x.revision, 'op', x.op, 'cause', x.cause)
+	ORDER BY x.c, x.id, x.revision), '[]'::json) FROM history_source x)`}) AS audited`
 		}`
 	);
 });
@@ -773,7 +784,8 @@ function cascades(
 	pieces: Piece[],
 	deleted: ReadonlySet<string>,
 	stamps: (table: string, op: 'update') => (readonly [string, string])[],
-	name: () => string
+	name: () => string,
+	erasing: boolean
 ): void {
 	type Edge = { child: string; parent: string; column: string; pg: string; action: 'cascade' | 'set_null' };
 	const edges: Edge[] = relations(m).all.flatMap((rel) => {
@@ -799,15 +811,17 @@ function cascades(
 	for (const table of reach) visit(table, new Set());
 
 	const removed = (table: string) => pieces.filter((p) => p.table === table && p.op === 'delete');
-	const deletes = (table: string) => removed(table).map((p) => `SELECT id, erased FROM ${p.name}`).join(' UNION ALL ');
+	// in an act that erases, a row a referential action reaches from an erased one is erased too
+	const flag = erasing ? ', erased' : '';
+	const deletes = (table: string) => removed(table).map((p) => `SELECT id${flag} FROM ${p.name}`).join(' UNION ALL ');
 	const referencing = (edge: Edge) =>
-		`SELECT t.id::text AS id, p.erased FROM ${q(edge.child)} t JOIN (${deletes(edge.parent)}) p ON t.${q(edge.column)} = p.id::${edge.pg}`;
+		`SELECT t.id::text AS id${erasing ? ', p.erased' : ''} FROM ${q(edge.child)} t JOIN (${deletes(edge.parent)}) p ON t.${q(edge.column)} = p.id::${edge.pg}`;
 	/** The targets keyed by `table`'s own id, less the rows its earlier pieces already delete. */
 	const targets = (table: string, from: string) => {
 		const id = cat.models.get(table)?.fields.get('id')?.pg ?? 'text';
 		return c.cte(
 			name(),
-			`SELECT t.id::${id} AS id, bool_or(t.erased) AS erased FROM (${from}) t
+			`SELECT t.id::${id} AS id${erasing ? ', bool_or(t.erased) AS erased' : ''} FROM (${from}) t
 	WHERE ${removed(table).map((p) => `t.id NOT IN (SELECT id FROM ${p.name})`).join(' AND ') || 'true'} GROUP BY t.id`
 		);
 	};
@@ -826,12 +840,12 @@ function cascades(
 			table,
 			tree.length === 0
 				? base
-				: `WITH RECURSIVE reached(id, erased) AS (${base} UNION ${tree
-						.map((edge) => `SELECT t.id::text, r.erased FROM ${q(table)} t JOIN reached r ON t.${q(edge.column)} = r.id::${edge.pg}`)
+				: `WITH RECURSIVE reached(id${flag}) AS (${base} UNION ${tree
+						.map((edge) => `SELECT t.id::text${erasing ? ', r.erased' : ''} FROM ${q(table)} t JOIN reached r ON t.${q(edge.column)} = r.id::${edge.pg}`)
 						.join(' UNION ')}) SELECT * FROM reached`
 		);
 		piece(table, 'delete', target,
-			`DELETE FROM ${q(table)} t USING ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'delete', "'cascade'", 'x.erased')}`);
+			`DELETE FROM ${q(table)} t USING ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'delete', "'cascade'", erasing ? 'x.erased' : undefined)}`);
 	}
 	for (const table of new Set(edges.filter((edge) => edge.action === 'set_null').map((edge) => edge.child))) {
 		const unlinked = edges.filter((edge) => edge.child === table && edge.action === 'set_null' && removed(edge.parent).length > 0);
@@ -843,7 +857,7 @@ function cascades(
 				...stamps(table, 'update').map(([k, v]) => `${q(k)} = ${v}`),
 				'revision = t.revision + 1'
 			].join(', ')}
-	FROM ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'update', "'cascade'", 'x.erased')}`);
+	FROM ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'update', "'cascade'", erasing ? 'x.erased' : undefined)}`);
 	}
 }
 
@@ -901,22 +915,57 @@ export function compile_outcome_record(
 	);
 }
 
-/** Columns history never keeps: the generated search document and the platform embedding. */
-const UNHISTORIED = `ARRAY['fus_search', 'fus_embedding', 'fus_record_label']`;
+/** Columns history never keeps: the generated search document, the platform embedding and the record label. */
+const UNHISTORIED_COLUMNS: readonly string[] = [SEARCH_COLUMN, EMBEDDING_COLUMN, RECORD_LABEL_COLUMN];
+const UNHISTORIED = `ARRAY[${UNHISTORIED_COLUMNS.map(literal).join(', ')}]`;
+/** A numeric cell's text as PostgreSQL writes it. */
+const DECIMAL = /^-?\d+(\.\d+)?$/;
+/**
+ * Captured images as history keeps them (`x.n - UNHISTORIED`): without the unhistoried columns, and each exact numeric
+ * cell `storedImageSql` sent as text the JSON number the row's own `to_jsonb` holds.
+ */
+const historyImages = (cat: Catalog) => {
+	const exact = new Map<string, ReadonlySet<string>>();
+	const columns = (model: string) => {
+		const known = exact.get(model);
+		if (known !== undefined) return known;
+		const found = new Set(
+			[...(cat.models.get(model)?.fields.values() ?? [])].flatMap((field) =>
+				(field.pg === 'numeric' || field.pg === 'int8') && field.computed !== true ? [field.column] : []
+			)
+		);
+		exact.set(model, found);
+		return found;
+	};
+	return (model: string, image: RowData | null): Json =>
+		image === null
+			? null
+			: Object.fromEntries(
+					Object.entries(image).flatMap(([column, value]): (readonly [string, Json])[] =>
+						UNHISTORIED_COLUMNS.includes(column)
+							? []
+							: [[column, columns(model).has(column) && typeof value === 'string' && DECIMAL.test(value) ? Number(value) : value]]
+					)
+				);
+};
 /**
  * Purge prior history and notices while retaining the direct erasure's own receipt. With durable audit
  * (`operation`, the statement's audit operation) the purge waits for the external acknowledgement instead.
  */
 function erasePieces(c: Chain, erasures: readonly Erasure[], operation: string | null): void {
-	// A request holding an erased row goes with it: its log names the record and may quote it.
+	// A request holding an erased row goes with it: its log names the record and may quote it. Each is found by key, the
+	// requests on the record (`fus_approvals__target`) and those holding it (`fus_approvals__records`), never among all.
 	purgeProposals(
 		c,
-		`${GATED} AND EXISTS (
-		SELECT 1 FROM allp x WHERE x.erased AND (x.op = 'delete' OR x.cause = 'erased') AND (
-			(a.collection = x.c AND a.record = x.id)
-			OR a.records @> jsonb_build_array(jsonb_build_object('collection', x.c, 'id', x.id))))`,
-		`${GATED} AND EXISTS (SELECT 1 FROM allp x WHERE x.erased AND x.op = 'delete' AND n.link ->> 'model' = x.c AND n.link ->> 'id' = x.id)`
+		`${GATED} AND a.id = ANY(ARRAY(SELECT r.id FROM allp x CROSS JOIN LATERAL (
+			SELECT t.id FROM fus_approvals t WHERE t.collection = x.c AND t.record = x.id
+			UNION ALL SELECT t.id FROM fus_approvals t WHERE t.records @> jsonb_build_array(jsonb_build_object('collection', x.c, 'id', x.id))) r
+		WHERE x.erased AND (x.op = 'delete' OR x.cause = 'erased')))`,
+		`SELECT m.id FROM allp x JOIN sys_notification m ON m.link ->> 'model' = x.c AND m.link ->> 'id' = x.id
+		WHERE ${GATED} AND x.erased AND x.op = 'delete'`
 	);
+	// without durable audit, each erased record's history goes by its key (history keeps uuid records only): a join may
+	// hash the whole history
 	if (erasures.some((e) => e.mode === 'remove'))
 		c.cte(
 			'erase_removed',
@@ -925,14 +974,16 @@ function erasePieces(c: Chain, erasures: readonly Erasure[], operation: string |
 			SELECT ${operation},x.c,x.id::uuid,x.revision,'remove',x.cause='erased'
 			FROM allp x WHERE x.erased AND x.op='delete' AND x.id ~* '${UUID_PATTERN.source}' AND ${GATED}
 			ON CONFLICT DO NOTHING RETURNING record`
-				: `DELETE FROM fus_history h USING allp x WHERE x.erased AND x.op = 'delete' AND fus_history_matches(h.collection,h.meta,x.c) AND h.record::text = x.id
+				: `DELETE FROM fus_history h USING allp x WHERE h.record = ANY(ARRAY(SELECT e.id::uuid FROM allp e
+			WHERE e.erased AND e.op = 'delete' AND e.id ~* '${UUID_PATTERN.source}'))
+			AND x.erased AND x.op = 'delete' AND fus_history_matches(h.collection,h.meta,x.c) AND h.record::text = x.id
 			AND NOT (x.cause='erased' AND h.revision=x.revision) AND ${GATED}`
 		);
 	for (const [index, e] of erasures.entries()) {
 		if (e.mode === 'remove') continue;
 		const fields = `ARRAY(SELECT jsonb_array_elements_text(${c.p(e.purge)}::jsonb))`;
-		const ids = `(SELECT jsonb_array_elements_text(${c.p(e.ids)}::jsonb))`;
 		if (operation !== null) {
+			const ids = `(SELECT jsonb_array_elements_text(${c.p(e.ids)}::jsonb))`;
 			c.cte(
 				`erase_anonymised${index}`,
 				`INSERT INTO fus_audit_erase(operation,collection,record,revision,mode,purge,keep_marker)
@@ -942,7 +993,9 @@ function erasePieces(c: Chain, erasures: readonly Erasure[], operation: string |
 			continue;
 		}
 		const historicalFields = `fus_history_purge_fields(h.meta->>'schema',${literal(e.model)},${fields})`;
-		const at = `fus_history_matches(h.collection,h.meta,${literal(e.model)}) AND h.record::text IN ${ids} AND h.changes ?| ${historicalFields}
+		// each record's history by its key
+		const keys = `ARRAY(SELECT id::uuid FROM jsonb_array_elements_text(${c.p(e.ids)}::jsonb) id WHERE id ~* '${UUID_PATTERN.source}')`;
+		const at = `fus_history_matches(h.collection,h.meta,${literal(e.model)}) AND h.record = ANY(${keys}) AND h.changes ?| ${historicalFields}
 		AND h.revision < (SELECT min(x.revision) FROM allp x WHERE x.c=${literal(e.model)} AND x.id=h.record::text)`;
 		c.cte(
 			`purge${index}`,
@@ -956,8 +1009,9 @@ function erasePieces(c: Chain, erasures: readonly Erasure[], operation: string |
 }
 
 /**
- * Persist the authored revision from an identified source's row images (`c, id, revision, at, actor, op, cause, erased,
- * o, n`); a restore marks its records' direct revisions. `uuid`: every source id is a uuid key, so none is tested.
+ * Persist the authored revision from an identified source's row images (`c, id, revision, at, actor, op, cause, o, n`,
+ * and `erased` in an act that erases, which keeps an anonymised revision's whole image); a restore marks its records'
+ * direct revisions. `uuid`: every source id is a uuid key, so none is tested.
  */
 export function history_piece(
 	c: Chain,
@@ -966,6 +1020,7 @@ export function history_piece(
 		readonly restored?: Commit['restored'];
 		readonly request?: string;
 		readonly operation?: string;
+		readonly erased?: true;
 		readonly uuid?: true;
 	} = {}
 ): void {
@@ -989,18 +1044,20 @@ export function history_piece(
 			: c.p(Object.fromEntries(restored.map((r) => [`${r.model}/${r.id}`, r.revision])));
 	const mark = marks === null ? 'false' : `(x.cause = 'direct' AND ${marks}::jsonb ? (x.c || '/' || x.id))`;
 	const from = marks === null ? 'NULL::int' : `(${marks}::jsonb ->> (x.c || '/' || x.id))::int`;
+	// an update keeps a full image when no revision of its record has the current schema version: a version never
+	// comes back once replaced (`fus_history_register`), so the latest revision alone tells, whatever the record's count
 	c.cte(
 		`history_${source}`,
 		`INSERT INTO fus_history (collection, record, revision, at, actor, op, cause, changes, restored_from, request, operation, meta)
 	SELECT x.c, x.id::uuid, x.revision, x.at, x.actor, x.op, CASE WHEN ${mark} THEN 'restored' ELSE x.cause END,
-		CASE WHEN x.op='create' OR (x.erased AND x.op='update') OR version.full THEN x.n - ${UNHISTORIED} WHEN x.op='delete' THEN '{}'::jsonb
+		CASE WHEN x.op='create'${options.erased === true ? " OR (x.erased AND x.op='update')" : ''} OR version.full THEN x.n - ${UNHISTORIED} WHEN x.op='delete' THEN '{}'::jsonb
 		ELSE (SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) FROM jsonb_each(x.n) AS e(k, v)
 			WHERE k NOT IN ('revision', 'updated_at', 'updated_by') AND k <> ALL (${UNHISTORIED}) AND x.o->k IS DISTINCT FROM v) END,
 		CASE WHEN ${mark} THEN ${from} END, ${options.request ?? 'NULL::uuid'}, ${options.operation ?? 'NULL::text'},
 		jsonb_build_object('id',x.id,'revision',version.i->'revision','updated_at',version.i->'updated_at','updated_by',version.i->'updated_by','created_at',version.i->'created_at','created_by',version.i->'created_by','schema',v.schema,'full',version.full)
 	FROM ${keyed} JOIN ${versions} v ON v.model = x.c
-	CROSS JOIN LATERAL (SELECT coalesce(x.n, x.o) AS i, x.op='update' AND NOT EXISTS (SELECT 1 FROM fus_history h
-		WHERE h.collection=x.c AND h.record=x.id::uuid AND h.meta->>'schema'=v.schema) AS full) version`
+	CROSS JOIN LATERAL (SELECT coalesce(x.n, x.o) AS i, x.op='update' AND (SELECT h.meta->>'schema' FROM fus_history h
+		WHERE h.collection=x.c AND h.record=x.id::uuid ORDER BY h.revision DESC LIMIT 1) IS DISTINCT FROM v.schema AS full) version`
 	);
 }
 /**
@@ -1009,6 +1066,7 @@ export function history_piece(
  */
 export const runCommit = Effect.fn('Fuselage.runCommit')(function* (
 	db: TenantDbShape,
+	cat: Catalog,
 	compile: (audit: AuditMutation | undefined) => Effect.Effect<Sql, FuselageError>,
 	batch: (statement: Sql) => DbBatch,
 	actor: EngineActor,
@@ -1052,15 +1110,26 @@ export const runCommit = Effect.fn('Fuselage.runCommit')(function* (
 					}
 				];
 	const answer = answers[0];
-	if (audit !== undefined && answer?.audited !== undefined)
+	if (audit !== undefined && answer?.audited !== undefined) {
+		// the statement sends each row's images once, captured: an audited row takes its own, by model, id and revision
+		const images = new Map(answer.captured.map((row) => [`${row.model}\u0000${row.id}\u0000${row.revision}`, row]));
+		const historied = historyImages(cat);
+		const records: AuditedRow[] = [];
+		for (const row of answer.audited.records) {
+			const image = images.get(`${row.model}\u0000${row.id}\u0000${row.revision}`);
+			if (image === undefined)
+				return yield* FuselageError.make('bug', 'commit', `The commit captured no image of ${row.model} ${row.id} at revision ${row.revision}.`);
+			records.push({ ...row, old: historied(row.model, image.old), new: historied(row.model, image.new) });
+		}
 		audit.committed.value = {
 			outcome: answer.outcome,
 			at: answer.audited.at,
 			actor: actor_ref(actor),
 			committedAt: answer.audited.committed_at,
-			records: answer.audited.records,
+			records,
 			erase
 		};
+	}
 	return answers;
 });
 /** The act's re-digests (its callbacks' reads and its read guards'), each a statement ahead of its writes. */
@@ -1103,6 +1172,7 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 		split.length === 1 ? undefined : { index, last: index === split.length - 1, act: commit.writes };
 	const answers = yield* runCommit(
 		db,
+		catalog,
 		(audit) => compileCommit(manifest, catalog, split.at(-1) ?? commit, audit, part(split.length - 1)),
 		(statement) => ({
 			statements: [

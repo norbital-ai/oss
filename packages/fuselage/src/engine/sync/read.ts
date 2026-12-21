@@ -252,21 +252,21 @@ export function makeRead(e: SyncEngine) {
 				'sync_gone',
 				'sys_sync_row',
 				`DELETE FROM sys_sync_row WHERE sync = ${sync} AND instance = ${inst}
-				AND remote_id IN (SELECT jsonb_array_elements_text(${c.p(fx.gone)}::jsonb)) AND ${after}`
+				AND remote_id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(fx.gone)}::jsonb))) AND ${after}`
 			);
 		if (fx.retag.length > 0)
 			capturePiece(c,
 				'sync_retag',
 				'sys_sync_row',
 				`UPDATE sys_sync_row SET cycle = ${c.p(next.cycle)} WHERE sync = ${sync} AND instance = ${inst}
-				AND remote_id IN (SELECT jsonb_array_elements_text(${c.p(fx.retag)}::jsonb)) AND ${after}`
+				AND remote_id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(fx.retag)}::jsonb))) AND ${after}`
 			);
 		if (fx.consumed.length > 0)
 			capturePiece(c,
 				'sync_consumed',
 				'sys_inbox',
 				`UPDATE sys_inbox SET consumed_at = ${c.p(now)}::timestamptz WHERE consumed_at IS NULL
-				AND id::text IN (SELECT jsonb_array_elements_text(${c.p(fx.consumed)}::jsonb)) AND ${after}`
+				AND id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text(${c.p(fx.consumed)}::jsonb) x)) AND ${after}`
 			);
 	};
 	/** A page that writes no row: its state pieces alone, in one statement. */
@@ -431,10 +431,11 @@ export function makeRead(e: SyncEngine) {
 					exists: Schema.Boolean
 				}),
 				{
+					// each remote id's row and its record by their keys (`OFFSET 0` keeps each a lookup): a join may hash the table
 					text: `SELECT r.remote_id, r.record, r.remote_version, (t.id IS NOT NULL) AS exists
-				FROM sys_sync_row r LEFT JOIN ${q(s.model)} t ON t.id = r.record::${keyType(s.model)}
+				FROM sys_sync_row r LEFT JOIN LATERAL (SELECT t.id FROM ${q(s.model)} t WHERE t.id = r.record::${keyType(s.model)} OFFSET 0) t ON true
 				WHERE r.sync = $1 AND r.instance = $2
-				AND r.remote_id IN (SELECT jsonb_array_elements_text($3::jsonb)) ORDER BY r.remote_id`,
+				AND r.remote_id = ANY(ARRAY(SELECT jsonb_array_elements_text($3::jsonb))) ORDER BY r.remote_id`,
 					params: [s.name, x.inst.id, JSON.stringify(rids)]
 				}
 			)).map((r) => [r.remote_id, r])
@@ -522,7 +523,8 @@ export function makeRead(e: SyncEngine) {
 		const rows = yield* observed.db.rows(
 			Schema.Struct({ remote_id: Schema.String, id: Schema.NullOr(Schema.String) }),
 			{
-				text: `SELECT r.remote_id, t.id::text AS id FROM sys_sync_row r LEFT JOIN ${q(x.s.model)} t ON t.id = r.record::${keyType(x.s.model)}
+				text: `SELECT r.remote_id, t.id::text AS id FROM sys_sync_row r
+			LEFT JOIN LATERAL (SELECT t.id FROM ${q(x.s.model)} t WHERE t.id = r.record::${keyType(x.s.model)} OFFSET 0) t ON true
 			WHERE r.sync = $1 AND r.instance = $2 AND r.partition = $3 AND r.remote_id IS NOT NULL
 			AND r.cycle < $4 ORDER BY r.remote_id LIMIT ${PAGE_ROWS}`,
 				params: [x.s.name, x.inst.id, partition, state.cycle]
@@ -577,7 +579,7 @@ export function makeRead(e: SyncEngine) {
 			text: `SELECT m.id, m.provider_id, coalesce(m.deleted_at::text, m.version) AS version, m.deleted_at IS NOT NULL AS deleted, m.sender, m.sender_name,
 				m.sent_at::text AS sent_at, m.text, m.email, ${filesOf('m')} AS files, m.reply_to, c.thread, c.kind, c.participants
 			FROM sys_message m LEFT JOIN sys_conversation c ON c.id = m.conversation
-			WHERE m.integration = $1 AND m.direction = 'inbound' AND m.id IN (SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY m.seq`,
+			WHERE m.integration = $1 AND m.direction = 'inbound' AND m.id = ANY(ARRAY(SELECT jsonb_array_elements_text($2::jsonb))) ORDER BY m.seq`,
 			params: [inst.id, JSON.stringify(ids)]
 		});
 		return rows.map((m): { readonly id: string; readonly item: Json } => {
@@ -1096,7 +1098,7 @@ export function makeRead(e: SyncEngine) {
 				const dropped = [...states.keys()].filter((p) => !partitions.includes(p));
 				if (dropped.length > 0) {
 					const c = new Chain(), where = `sync = ${c.p(s.name)} AND instance = ${c.p(inst.id)}
-						AND partition IN (SELECT jsonb_array_elements_text(${c.p(dropped)}::jsonb))`;
+						AND partition = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(dropped)}::jsonb)))`;
 					capturePiece(c, 'released', 'sys_sync_row', `DELETE FROM sys_sync_row WHERE ${where}`);
 					capturePiece(c, 'dropped', 'sys_sync', `DELETE FROM sys_sync WHERE ${where}`);
 					yield* nativeCommit(db.write, e.live.publish, c, CapturedResult);

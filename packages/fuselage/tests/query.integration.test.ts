@@ -328,7 +328,7 @@ describe('next query engine (PGlite)', () => {
 			})
 	);
 	it.live(
-		"a read request's root page counts every row the reader may see and the filter matches, on every page",
+		"a read request's first page counts every row the reader may see and the filter matches; a later page counts nothing",
 		() =>
 			Effect.gen(function* () {
 				yield* setup();
@@ -336,7 +336,7 @@ describe('next query engine (PGlite)', () => {
 					orders: Schema.Struct({
 						rows: Schema.Array(Schema.Struct({ id: Schema.String })),
 						next: Schema.NullOr(Schema.String),
-						total: Schema.Number
+						total: Schema.optionalKey(Schema.Number)
 					})
 				});
 				const page = Effect.fnUntraced(function* (reader: Reader, after?: string) {
@@ -365,11 +365,13 @@ describe('next query engine (PGlite)', () => {
 					const first = yield* page(reader);
 					expect(first.rows).toHaveLength(2);
 					expect(first.total).toBe(visible);
-					// the cursor moves the page, never the count
-					expect((yield* page(reader, first.next ?? undefined)).total).toBe(visible);
+					// a later page reads the same rows past its cursor: the first page's count stands, and it counts nothing
+					const later = yield* page(reader, first.next ?? undefined);
+					expect(later.rows.length).toBeGreaterThan(0);
+					expect(later.total).toBeUndefined();
 				}
 				// the policy scopes the count exactly as it scopes the rows
-				expect((yield* page(caller)).total).toBeLessThan((yield* page(workspace)).total);
+				expect((yield* page(caller)).total).toBeLessThan((yield* page(workspace)).total ?? 0);
 				// a bucketed count, as a board's lanes read it, adds up to the same scope
 				for (const reader of [caller, workspace]) {
 					const [lanes] = yield* run(

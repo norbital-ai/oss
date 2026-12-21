@@ -29,9 +29,12 @@ const relationEdges = (m: EngineManifest, cat: Catalog) =>
 				}]
 				: []);
 	});
-/** The row images `source` touched (its direct and cascaded rows), plus the held parents of the owned children among them. */
-const touched = (m: EngineManifest, cat: Catalog, c: Chain, source: string, decision: boolean) => {
-	const own = decision ? 'NOT erased' : `cause IN ('direct', 'cascade') AND NOT erased`;
+/**
+ * The row images `source` touched (its direct and cascaded rows), plus the held parents of the owned children among them;
+ * an erased row is none (`erasing`: the source carries the erasure flag), its erasure purges the requests holding it.
+ */
+const touched = (m: EngineManifest, cat: Catalog, c: Chain, source: string, decision: boolean, erasing: boolean) => {
+	const own = [...(decision ? [] : [`cause IN ('direct', 'cascade')`]), ...(erasing ? ['NOT erased'] : [])].join(' AND ') || 'true';
 	return [
 		`SELECT c, id FROM ${source} WHERE ${own}`,
 		...relationEdges(m, cat).filter((edge) => edge.owned).map(
@@ -80,12 +83,13 @@ export function lockPieces(
 	c: Chain,
 	actor: EngineActor,
 	source: string,
+	erasing: boolean,
 	excludeRequest?: string,
 	deferCheckpoint?: string,
 	previewBy?: string
 ): string {
 	const { team, id } = own(actor);
-	c.cte('ap_touch', touched(m, cat, c, source, excludeRequest !== undefined));
+	c.cte('ap_touch', touched(m, cat, c, source, excludeRequest !== undefined, erasing));
 	c.cte(
 		'ap_hit',
 		`SELECT a.id, a.state, a.step, a.route, a.requestor_user, a.records,
@@ -126,10 +130,10 @@ export function lockPieces(
 			UNION
 			SELECT x.c,x.id FROM ${source} x JOIN ap_edges edge ON edge.child=x.c
 			JOIN reached parent ON parent.c=edge.parent AND (parent.id=x.o->>edge.fk OR parent.id=x.n->>edge.fk)
-			WHERE NOT x.erased AND ((edge.owned AND x.cause IN ('direct','cascade')) OR (edge.cascades AND x.cause = 'cascade'))
+			WHERE ${erasing ? 'NOT x.erased AND ' : ''}((edge.owned AND x.cause IN ('direct','cascade')) OR (edge.cascades AND x.cause = 'cascade'))
 		)
 		SELECT coalesce(jsonb_agg(${checkpoint('x')} ORDER BY x.c,x.id),'[]'::jsonb)
-		FROM (SELECT DISTINCT ON (c,id) * FROM ${source} WHERE cause IN ('direct','cascade') AND NOT erased) x
+		FROM (SELECT DISTINCT ON (c,id) * FROM ${source} WHERE cause IN ('direct','cascade')${erasing ? ' AND NOT erased' : ''}) x
 		JOIN reached using(c,id) WHERE NOT ${held('a.records', 'x.c', 'x.id')}) AS records
 	FROM ap_hit a WHERE a.eligible`
 		);

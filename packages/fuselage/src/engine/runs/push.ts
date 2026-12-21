@@ -54,7 +54,7 @@ export const notice_push = Effect.gen(function* () {
 			if (body.ids.length === 0) return { sent: 0, failed: 0 };
 			yield* prepareNoticeFiles(body.ids).pipe(Effect.provideContext(context));
 			const rows = yield* db.rows(Notice, {
-				text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.preferences->>'locale' AS locale, s.kind, s.endpoint, s.keys FROM sys_notification n JOIN fus_push_subscriptions s ON s."user" = n.member JOIN sys_user u ON u.id = n.member AND u.active WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb)) ORDER BY s."user"`,
+				text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.preferences->>'locale' AS locale, s.kind, s.endpoint, s.keys FROM sys_notification n JOIN fus_push_subscriptions s ON s."user" = n.member JOIN sys_user u ON u.id = n.member AND u.active WHERE n.id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) ORDER BY s."user"`,
 				params: [JSON.stringify(body.ids)]
 			});
 			let sent = 0,

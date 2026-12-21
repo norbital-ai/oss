@@ -392,7 +392,7 @@ export function identityHistory(
 		`SELECT ${s.p(table)}::text AS c,id,
    coalesce((n->>'revision')::int,(o->>'revision')::int + 1) AS revision,${s.p(at.toISOString())}::timestamptz AS at,
    ${s.p(actor)}::text AS actor,CASE WHEN o IS NULL THEN 'create' WHEN n IS NULL THEN 'delete' ELSE 'update' END AS op,
-   'direct'::text AS cause,false AS erased,o,n FROM ${cte}`
+   'direct'::text AS cause,o,n FROM ${cte}`
 	);
 	// identity writes run in the audited batch, which names its operation for the transaction
 	history_piece(s, source, { operation: "nullif(current_setting('fuselage.audit',true),'')" });

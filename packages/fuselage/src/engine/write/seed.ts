@@ -21,6 +21,7 @@ import { constraintIndex } from '../schema/plan.ts';
 import { history_piece, rollups, seqParts, seqScope } from './commit.ts';
 import { cells, database_value } from '@norbital-ai/store';
 import { decided, Chain } from './sql.ts';
+import { decodeInput } from '../callables/decode.ts';
 /** Sync checkpoint system models a cutover seed may carry through the bounded chunk restorer (never secrets or envoys). */
 export const SYNC_SEED = ['sys_sync', 'sys_sync_row'] as const;
 const isSyncSeed = (c: string): c is (typeof SYNC_SEED)[number] => SYNC_SEED.some((s) => s === c);
@@ -116,6 +117,17 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 			const values: Record<string, Json> = { ...row };
 			for (const [field, value] of Object.entries(row)) {
 				const kind = modelDecl(m, model)?.fields[field];
+				// a custom value is what a write of it admits (a union's tag included): the database holds it as any JSON,
+				// and a value outside its shape would fail every read of the row
+				if (value !== null && kind?.kind === 'custom') {
+					const decoded = decodeInput({ [field]: kind }, { [field]: value }, m.custom_fields);
+					if (!decoded.ok)
+						return yield* FuselageError.make(
+							'seed_decode',
+							'decode',
+							`seed ${model}.${field}: ${decoded.problems.map((p) => `${p.path}: ${p.message}`).join('; ')}`
+						);
+				}
 				if (value === null || (kind?.many !== true && kind?.kind !== 'object')) continue;
 				const decoded = yield* Schema.decodeUnknownEffect(input_schema(kind))(value).pipe(
 					Effect.mapError((error) =>
@@ -177,7 +189,7 @@ export const restorer = Effect.fn('Fuselage.restorer')(function* (
 		chain.cte(
 			'seed_changes',
 			`SELECT ${literal(c)}::text AS c, id::text AS id, revision, ${chain.shared('now', now)}::timestamptz AS at, 'system:seed'::text AS actor,
-	'${op}'::text AS op, 'seed'::text AS cause, false AS erased, ${o} AS o, ${n} AS n FROM ${rows}`
+	'${op}'::text AS op, 'seed'::text AS cause, ${o} AS o, ${n} AS n FROM ${rows}`
 		);
 		history_piece(chain, 'seed_changes', cat.models.get(c)?.fields.get('id')?.pg === 'uuid' ? { uuid: true } : {});
 	};

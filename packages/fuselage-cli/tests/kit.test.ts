@@ -1,4 +1,5 @@
-// Kit edge cases: the generated verb catalogue owns erase, and member setup is never a counted statement.
+// Kit edge cases: the generated verb catalogue owns erase (on a model that opts into it), and member setup is never a
+// counted statement.
 import { expect, it } from '@effect/vitest';
 import { Effect, Result, Schema } from 'effect';
 import { VERBS } from '../../fuselage/src/engine/callables/index.ts';
@@ -20,7 +21,8 @@ const manifest = Result.getOrThrow(
 		exposures: {
 			customers: {
 				outputs: { default: { customers: { fields: 'all' } } },
-				create: { columns: { customers: ['name'] } }
+				create: { columns: { customers: ['name'] } },
+				erase: { fields: ['name'] }
 			}
 		},
 		policies: {

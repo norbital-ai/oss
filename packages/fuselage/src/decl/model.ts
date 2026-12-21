@@ -1,5 +1,6 @@
 // A model declaration: one entity in `src/data/model/<name>/+model.ts`: what it stores (fields, `ref` fields,
-// keys, checks, computed fields, search), what callers see and send (`outputs`, `create`, `update`, `delete`), and its code
+// keys, checks, computed fields, search), what callers see and send (`outputs`, `create`, `update`, `delete`, an opted-in
+// `erase`), and its code
 // (write transforms/effects, search indexes), every callback inside the literal; its syncs are their own files. The data part is
 // checked against the literal itself; each body is typed from the generated names by the model's `name`, never from the
 // literal, so no type reads its own file. Cross-model names (an inverse, a roll-up, a FK in `record_label`) are checked by `Verify`.
@@ -266,7 +267,7 @@ type OwnFields<F> = {
 };
 
 // ── ref fields ──
-type GrantKey = 'outputs' | 'create' | 'update' | 'delete';
+type GrantKey = 'outputs' | 'create' | 'update' | 'delete' | 'erase';
 // A second inverse of one name on one target is `Verify`'s (`DuplicateInverse`): a pairwise check here cost O(n²).
 type InverseSpec<I, T> = I extends GrantKey
 	? `error: inverse '${I}' is a grant key`
@@ -371,6 +372,11 @@ type Writable<F> = {
 }[keyof F] &
 	string;
 type OwnedRef<F> = OfKind<F, { kind: 'ref'; owned: true }>;
+/** The fields an erase may anonymise: stored own values, never a single ref, a counter, a roll-up or a state. */
+type Personal<F, Own = OwnFields<F>> = {
+	[P in keyof Own]: Own[P] extends { kind: 'seq' | 'sum' | 'count' | 'state' } ? never : P;
+}[keyof Own] &
+	string;
 type Exposed<S, X> = S extends { outputs: { default: unknown } }
 	? X
 	: 'error: a model without outputs.default is not exposed: declare it first';
@@ -542,6 +548,7 @@ interface ModelFor<
 	create?: Exposed<S, CreateFor<S, F>>;
 	update?: Exposed<S, UpdateFor<S, F>>;
 	delete?: Exposed<S, { transform?: unknown; effect?: unknown }>;
+	erase?: Exposed<S, { fields: readonly Personal<F>[] }>;
 }
 
 // ── bodies: typed from the generated names by the model's name, never from the literal ──
@@ -751,6 +758,18 @@ export type ModelLiteral = ModelMetadata & {
 	update?: WriteVerb;
 	/** The generated delete, its `transform` and its optional post-commit effect. */
 	delete?: { transform?: GeneratorBody; effect?: GeneratorBody };
+	/**
+	 * Opts the model into erasure, for records holding personal data a law may require erasing (a customer under PDPA or
+	 * GDPR); a model without it is only created, updated, deleted and archived. `fields` are the personal ones an
+	 * anonymise may overwrite. The generated `<model>.erase` takes `{ target }` to remove the records with every revision of
+	 * their history, or `{ target, set }` to overwrite some of `fields` and purge their earlier values from history; either
+	 * way the approval requests holding the records and the notices linking them go too. An erase runs no transform,
+	 * verdict or effect and is never routed to approval; a `locked` record is only anonymised. An administrator may erase,
+	 * and so may a holder of a policy's `erase: {}` grant on the rows that policy reads.
+	 * @example
+	 * erase: { fields: ['name', 'phone', 'email', 'address'] }
+	 */
+	erase?: { readonly fields: readonly string[] };
 };
 
 /**
@@ -764,7 +783,7 @@ export type ModelSpec = typeof ModelData.Type;
 export type SyncEntry = typeof SyncData.Type;
 /**
  * A model's exposure as the engine's `exposures` part holds it: its outputs (each root key is the model), the
- * `create`/`update` column layers, `delete` and syncs; `true` marks a body the model declares (`transform`,
+ * `create`/`update` column layers, `delete`, an opted-in `erase` and syncs; `true` marks a body the model declares (`transform`,
 	 * an `effect` verb), which runs in the guest. Each path's model is `layer_models`'.
  */
 export type ExposureSpec = CatalogExposure & {
@@ -776,6 +795,8 @@ export type ExposureSpec = CatalogExposure & {
 	};
 	update?: { columns: LayerColumns; transform?: true; effect?: true };
 	delete?: { transform?: true; effect?: true };
+	/** The personal fields an erase may anonymise; absent: the model has no `erase`. */
+	erase?: { fields: readonly string[] };
 	syncs?: { readonly [sync: string]: SyncEntry };
 };
 
@@ -853,7 +874,8 @@ function bodiesOf(
  * Model folders may nest under other models or grouping folders; the leaf folder names the model, unique across the
  * workspace, and must equal `name`; its `+representation.svelte` (receiving `RecordView<'<name>'>`) sits beside it.
  * Declaring an exposure makes the operation available; policies still decide which callers and rows may use it.
- * The writes are the guarded `create`, `update`, `delete` and, with an `import_key` constraint, `import`; a model has no
+ * The writes are the guarded `create`, `update`, `delete` and, with an `import_key` constraint, `import`; a model holding
+ * personal data a law may require erasing opts into `erase`. A model has no
  * named queries or actions (a computed answer is a read request plus a pure `src/lib` helper; a business operation is
  * an automation, and a page's request/response to server code is a `call` automation). Raw SQL is privileged: native constraints and history apply, policies and callbacks do not.
  * Native surfaces derive from this one declaration: `Table` and `Form` render the permitted columns and defaults, a

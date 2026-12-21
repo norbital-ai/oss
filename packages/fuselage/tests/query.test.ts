@@ -194,7 +194,7 @@ describe('next query: decode', () => {
 						Effect.map((compiled) => compiled.sql.text)
 					);
 				for (const reader of [{ as: 'workspace' }, { as: 'caller', authority: rep }] as const) {
-					expect(yield* held(reader, approvals)).toContain('AS "$approval"');
+					expect(yield* held(reader, approvals)).toContain(`, "$approval": '`);
 					expect(yield* held(reader, approvals)).toContain(
 						"ap.state IN ('Pending', 'ChangesRequested')"
 					);

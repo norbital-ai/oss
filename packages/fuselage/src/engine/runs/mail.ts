@@ -100,7 +100,7 @@ export const notice_mail = Effect.gen(function* () {
 					text: `SELECT n.id, n.title, n.body, n.link, n.recipient->'i18n' AS i18n, u.email, u.preferences->>'locale' AS locale
 FROM sys_notification n
 JOIN sys_user u ON u.id = n.member AND u.active AND u.email IS NOT NULL AND u.email <> ''
-WHERE n.id IN (SELECT jsonb_array_elements_text($1::jsonb))
+WHERE n.id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
 ORDER BY u.id, n.id`,
 					params: [JSON.stringify(body.ids)]
 				}),

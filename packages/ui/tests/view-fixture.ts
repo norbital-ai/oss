@@ -155,12 +155,18 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		}
 		return out;
 	};
-	/** A search page has no total; any other page counts its rows when the script names none. */
+	/**
+	 * A search page has no total, nor a later page (`after`): its first page counted. A first page counts its rows when
+	 * the script names none.
+	 */
 	const projectPage = (output: Output | undefined, root: string, node: Json, page: Value): Value => {
 		if (output === undefined || !plain(page) || !Array.isArray(page.rows)) return page;
-		const { total, ...rest } = page, search = plain(jsonRecord(node).search ?? null);
+		const { total, ...rest } = page,
+			request = jsonRecord(node);
 		const rows = page.rows.map((row) => project(output, root, node, row));
-		return search ? { ...rest, rows } : { ...rest, rows, total: total ?? rows.length };
+		return plain(request.search ?? null) || request.after !== undefined
+			? { ...rest, rows }
+			: { ...rest, rows, total: total ?? rows.length };
 	};
 	const queryOptions = new Set(['output', 'where', 'fields', 'order_by', 'limit', 'after', 'as_of', 'search', 'aggregate']);
 	// Native requests nest each relation under its root. Only this assertion helper projects their paths into `layers`.

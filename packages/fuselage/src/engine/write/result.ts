@@ -6,14 +6,13 @@ import { Captured } from '../db/captured.ts';
 import type { EngineError } from '../errors.ts';
 import type { ActResult } from '../services.ts';
 
+/** A row the statement kept history for; its images are its `captured` row's. */
 const AuditedRow = Schema.Struct({
 	model: Schema.String,
 	id: Schema.String,
 	revision: Schema.Number,
 	op: Schema.String,
-	cause: Schema.String,
-	old: Schema.Json,
-	new: Schema.Json
+	cause: Schema.String
 });
 
 /** Wire schema for one commit statement's returned row. */

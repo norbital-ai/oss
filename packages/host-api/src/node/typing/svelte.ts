@@ -53,14 +53,28 @@ const starts = (text: string) => {
 	for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) at.push(i + 1);
 	return at;
 };
-/** The index of the greatest `pairs[i][0]` ≤ `offset`, or -1. */
-const floor = (pairs: readonly (readonly [number, number])[], offset: number) => {
+/**
+ * The mapped offsets ordered by one side: `at` ascending (ties by the other side), `to` the other side's offset of each.
+ * Packed, so a held component costs its offsets and not an array per pair (HRMS's 77 components: 91 MB as pairs).
+ */
+type Side = { readonly at: Int32Array; readonly to: Int32Array };
+const sided = (at: readonly number[], to: readonly number[]): Side => {
+	const order = Array.from(at.keys()).sort(
+		(a, b) => (at[a] ?? 0) - (at[b] ?? 0) || (to[a] ?? 0) - (to[b] ?? 0)
+	);
+	return {
+		at: Int32Array.from(order, (i) => at[i] ?? 0),
+		to: Int32Array.from(order, (i) => to[i] ?? 0)
+	};
+};
+/** The index of the greatest `side.at[i]` ≤ `offset`, or -1. */
+const floor = (side: Side, offset: number) => {
 	let lo = 0,
-		hi = pairs.length - 1,
+		hi = side.at.length - 1,
 		at = -1;
 	while (lo <= hi) {
 		const mid = (lo + hi) >> 1;
-		if ((pairs[mid]?.[0] ?? 0) <= offset) {
+		if ((side.at[mid] ?? 0) <= offset) {
 			at = mid;
 			lo = mid + 1;
 		} else hi = mid - 1;
@@ -72,21 +86,21 @@ const floor = (pairs: readonly (readonly [number, number])[], offset: number) =>
  * before it, kept only while both sides still belong to that segment (the next start on either side ends it).
  */
 const across = (
-	from: readonly (readonly [number, number])[],
-	to: readonly (readonly [number, number])[],
+	from: Side,
+	to: Side,
 	lengths: readonly [number, number],
 	offset: number
 ): number | undefined => {
 	const i = floor(from, offset);
-	const segment = from[i];
-	if (segment === undefined) return undefined;
-	const delta = offset - segment[0],
-		j = floor(to, segment[1]);
-	const fromEnd = from[i + 1]?.[0] ?? lengths[0],
-		toEnd = to.slice(j + 1).find(([start]) => start > segment[1])?.[0] ?? lengths[1];
-	return delta < fromEnd - segment[0] && delta <= toEnd - segment[1]
-		? segment[1] + delta
-		: undefined;
+	if (i === -1) return undefined;
+	const start = from.at[i] ?? 0,
+		other = from.to[i] ?? 0,
+		delta = offset - start,
+		// `to.at[j + 1]` is the first start past `other`: `j` is the last at or before it
+		j = floor(to, other);
+	const fromEnd = from.at[i + 1] ?? lengths[0],
+		toEnd = to.at[j + 1] ?? lengths[1];
+	return delta < fromEnd - start && delta <= toEnd - other ? other + delta : undefined;
 };
 
 const CompileError = Schema.Struct({
@@ -142,27 +156,29 @@ export function shadow(path: string, text: string): Shadow {
 		};
 	}
 	const generated = starts(out.code),
-		original = starts(text);
-	const pairs: [number, number][] = [];
+		original = starts(text),
+		gen: number[] = [],
+		orig: number[] = [];
 	// svelte2tsx emits a MagicString v3 map but types `version` as `number`
 	eachMapping(new TraceMap({ ...out.map, version: 3 }), (m) => {
 		if (m.originalLine === null) return;
-		pairs.push([
-			(generated[m.generatedLine - 1] ?? 0) + m.generatedColumn,
-			(original[m.originalLine - 1] ?? 0) + m.originalColumn
-		]);
+		gen.push((generated[m.generatedLine - 1] ?? 0) + m.generatedColumn);
+		orig.push((original[m.originalLine - 1] ?? 0) + m.originalColumn);
 	});
-	const byGenerated = pairs.toSorted((a, b) => a[0] - b[0] || a[1] - b[1]);
 	// the first generated place of an original offset wins (svelte2tsx repeats props and their defaults)
-	const byOriginal = pairs
-		.map(([g, o]) => [o, g] as const)
-		.toSorted((a, b) => a[0] - b[0] || a[1] - b[1]);
+	const byGenerated = sided(gen, orig),
+		byOriginal = sided(orig, gen),
+		code = out.code,
+		lengths = [code.length, text.length] as const;
 	return {
 		path: at,
-		code: out.code,
+		code,
 		ts,
-		toOriginal: (offset) => across(byGenerated, byOriginal, [out.code.length, text.length], offset),
-		nearOriginal: (offset) => byGenerated[floor(byGenerated, offset)]?.[1],
-		toGenerated: (offset) => across(byOriginal, byGenerated, [text.length, out.code.length], offset)
+		toOriginal: (offset) => across(byGenerated, byOriginal, lengths, offset),
+		nearOriginal: (offset) => {
+			const i = floor(byGenerated, offset);
+			return i === -1 ? undefined : byGenerated.to[i];
+		},
+		toGenerated: (offset) => across(byOriginal, byGenerated, [lengths[1], lengths[0]], offset)
 	};
 }

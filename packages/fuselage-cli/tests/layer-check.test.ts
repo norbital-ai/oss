@@ -233,6 +233,27 @@ describe('layer maps at compile time (fuselage check)', () => {
 			'access/layer rep: orders: an update grant, but orders declares no update'
 		]);
 	});
+	it('refuses an erase grant on a model that does not opt into erasure, and admits it on one that does', () => {
+		expect(
+			findings({
+				exposures: {
+					orders,
+					parties: { outputs: { default: { parties: { fields: 'all' } } }, erase: { fields: ['name'] } }
+				},
+				policies: {
+					clerk: {
+						description: 'Answers erasure requests',
+						grants: {
+							orders: { outputs: { default: {} }, erase: {} },
+							parties: { outputs: { default: {} }, erase: {} }
+						}
+					}
+				}
+			})
+		).toEqual([
+			'access/layer clerk: orders: an erase grant, but orders declares no erase: only a model holding personal data a law may require erasing opts into it'
+		]);
+	});
 	it('refuses a grant that cannot work: an undeclared move, a blind write, a create missing a required field', () => {
 		const tickets: EngineManifest['exposures'][string] = {
 			outputs: { default: { tickets: { fields: 'all' } } },

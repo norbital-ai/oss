@@ -30,6 +30,7 @@ const PendingRows = Schema.Array(
 	Schema.Struct({ record: StoredAuditPreparedRecord, position: Schema.String })
 );
 const DetailRows = Schema.Array(Schema.Struct({ record: StoredAuditRecord }));
+const RecordedRows = Schema.Array(Schema.Struct({ id: Schema.String, recorded_at: Schema.String }));
 const instant = (value: string) => Number.isFinite(Date.parse(value));
 /** One native statement; the fiber waits for it before an interruption lands, so `close` never races it. */
 const native = <A>(work: () => Promise<A>) =>
@@ -184,8 +185,19 @@ export const local_audit = Effect.fn('server.local_audit')(function* (dataDir: s
 						return yield* Effect.fail(
 							FacilityFailure.invalid('Audit occurrence time must be a valid timestamp.')
 						);
-					if (events.length !== 0)
-						yield* execute(pg, commands.append([], events.map(storedAuditEvent)));
+					if (events.length === 0) return [];
+					yield* execute(pg, commands.append([], events.map(storedAuditEvent)));
+					// each event's recording time, so the caller needs no `detail` call for it
+					const recorded = yield* execute(pg, commands.recorded([], events.map((event) => event.id))).pipe(
+						Effect.flatMap((result) => decodeAs(RecordedRows, 'upstream')(result.rows))
+					);
+					const at = new Map(recorded.map((row) => [row.id, row.recorded_at]));
+					return yield* Effect.forEach(events, (event) => {
+						const time = at.get(event.id);
+						return time === undefined
+							? Effect.fail(new FacilityFailure({ kind: 'upstream', message: 'An appended audit event was not recorded.' }))
+							: Effect.succeed(time);
+					});
 				})
 			),
 		query: (input, signal) =>

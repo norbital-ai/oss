@@ -90,6 +90,8 @@ export type ModelExposure = {
 	description?: string;
 	/** The caller holds a delete arm. */
 	delete?: true;
+	/** The model declares `erase` and the caller may erase its records (remove, or anonymise its personal fields). */
+	erase?: true;
 	/** Per-verb caller grant state (`allow`, `conditional`, `denied`, `unsupported`). */
 	grants?: ModelGrants;
 	/** The native refresh/file-transfer controls the caller may use from the toolbar. */

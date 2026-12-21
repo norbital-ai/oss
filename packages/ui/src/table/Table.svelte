@@ -1113,8 +1113,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		rowClick(event, row);
 	};
 
-	// ── the count: the page read's `total` (every row the scope and search match); an index search has none ──
+	// ── the count: the first page's `total` (every row the scope and search match), kept while later pages turn: they read
+	// the same rows past a cursor and count nothing. A new scope, search or sort starts again at a counted first page; an
+	// index search has none ──
 	let lastTotal = $state<number | null>(null);
+	const pageTotal = (s: typeof pageState) =>
+		s.kind === 'ready' && 'next' in s.value ? s.value.total : undefined;
 	onChange_(
 		() => [sourceKey, kind, probe, pageState] as const,
 		([_src, k, p, s], prev) => {
@@ -1122,7 +1126,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			if (k !== 'model' || p !== null) {
 				lastTotal = null;
 			} else if (s.kind === 'ready') {
-				lastTotal = 'next' in s.value ? (s.value.total ?? null) : null;
+				lastTotal = pageTotal(s) ?? (st.after === null ? null : lastTotal);
 			} else if (s.kind !== 'loading') {
 				lastTotal = null;
 			}
@@ -1131,13 +1135,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const count = $derived(
 		kind !== 'model' || probe !== null
 			? null
-			: pageState.kind === 'ready'
-				? 'next' in pageState.value
-					? (pageState.value.total ?? null)
-					: null
-				: pageState.kind === 'loading'
-					? lastTotal
-					: null
+			: (pageTotal(pageState) ??
+					(pageState.kind === 'ready' || pageState.kind === 'loading' ? lastTotal : null))
 	);
 
 	// ── selection and row actions (the toolbar runs its own) ──

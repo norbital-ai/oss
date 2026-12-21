@@ -15,6 +15,8 @@ import { FuselageError } from '../src/protocol/errors.ts';
 import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 
 const statement = (value: number): Sql => ({ text: 'SELECT $1::int AS value', params: [value] });
+/** The snapshot a faked read answers it read in. */
+const SNAPSHOT = '7:7:';
 const answer =
 	(digest: string): RawDb['read'] =>
 	(statements) =>
@@ -22,7 +24,7 @@ const answer =
 			statements.map(() => ({
 				rows: [
 					{ fp: false, r: { value: 7 } },
-					{ fp: true, r: digest }
+					{ fp: true, r: { digest, snapshot: SNAPSHOT } }
 				],
 				affected: 2
 			}))
@@ -111,7 +113,7 @@ describe('native read guards', () => {
 				const beforeFailure = recorder.snapshot();
 				expect(beforeFailure.guards).toEqual({
 					sourceEpoch: 'source-1',
-					fingerprints: [{ sql, digest: 'first' }],
+					fingerprints: [{ sql, digest: 'first', snapshot: SNAPSHOT }],
 					tables: ['orders', 'sys_user']
 				});
 				expect(JSON.stringify(beforeFailure.guards.fingerprints[0]?.sql.params)).toBe(
@@ -205,7 +207,8 @@ describe('native read guards', () => {
 				yield* finish(crossing);
 				const expected = {
 					sql: { text: 'SELECT $1::jsonb AS value', params: [{ status: { value: 'draft' } }] },
-					digest: 'original'
+					digest: 'original',
+					snapshot: SNAPSHOT
 				};
 				expect(recorder.snapshot().guards.fingerprints).toEqual([expected]);
 				nested.status.value = 'done';
@@ -230,15 +233,15 @@ describe('native read guards', () => {
 				yield* finish(reread);
 				recorder.consume(acting.generation);
 				expect(recorder.snapshot().guards.fingerprints).toEqual([
-					{ sql: statement(1), digest: 'old' }
+					{ sql: statement(1), digest: 'old', snapshot: SNAPSHOT }
 				]);
 				expect(recorder.snapshot().guards.tables).toEqual(['orders', 'sys_user']);
 				yield* finish(inFlight);
 				const remaining = recorder.snapshot();
 				expect(remaining.generation).toBeGreaterThan(acting.generation);
 				expect(remaining.guards.fingerprints).toEqual([
-					{ sql: statement(1), digest: 'old' },
-					{ sql: statement(3), digest: 'concurrent' }
+					{ sql: statement(1), digest: 'old', snapshot: SNAPSHOT },
+					{ sql: statement(3), digest: 'concurrent', snapshot: SNAPSHOT }
 				]);
 				expect(remaining.guards.tables).toEqual(['customers', 'orders', 'sys_user']);
 				recorder.consume(remaining.generation);

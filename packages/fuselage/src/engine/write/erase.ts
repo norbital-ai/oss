@@ -1,8 +1,8 @@
 import { Array as EffectArray, Effect } from 'effect';
-// `<c>.erase`: the engine write of an administrator's generated `delete` (remove) or `update`
-// (anonymise) with no transform, never routed. Durable audit delays history purge until its full
-// external acknowledgement. Admission (admin-only, `locked`, erasable fields) is identity's `judgeErase`; this file
-// decodes, reads, and compiles the act.
+// `<c>.erase`, on a model that declares `erase`: the engine write of a generated `delete` (remove) or `update`
+// (anonymise its declared personal fields) with no transform, never routed. Durable audit delays history purge until its
+// full external acknowledgement. Admission (the model's `erase`, who may erase, `locked`, erasable fields) is identity's
+// `judgeErase`; this file decodes, reads the targets in the caller's erase scope, and compiles the act.
 import { Predicate } from 'effect';
 import type { Outcome, RowData } from '../contracts.ts';
 
@@ -10,8 +10,8 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { catalog_of } from '../access/pred.ts';
 import { exprFields, judgeErase } from '../identity/erase.ts';
 import type { ActRequest } from '../services.ts';
-import { readRows } from './rows.ts';
-import { k, refused, type Staging, type Taker, type WriteEngine } from './shared.ts';
+import { readableBy, readRows, writableBy } from './rows.ts';
+import { k, refused, type ReadVisibility, type Staging, type Taker, type WriteEngine } from './shared.ts';
 import type { EngineError } from '../errors.ts';
 import type { Erasure, Write } from './commit.ts';
 import { writerOf } from '../runs/queue.ts';
@@ -26,11 +26,11 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 		auth = r.authority,
 		b = r.bindings,
 		c = r.model,
-		model = m.models[c];
-	if (model === undefined || m.exposures[c] === undefined)
-		return yield* Effect.fail(FuselageError.make('unknown_model', 'decode', `unknown model '${c}'`));
-	if (!auth.admin) return refused('forbidden', 'Only an administrator can erase.');
-	// decode: `{ target }` removes, `{ target, set }` anonymises stored authored fields
+		model = m.models[c],
+		declared = m.exposures[c]?.erase;
+	if (model === undefined || declared === undefined)
+		return yield* Effect.fail(FuselageError.make('unknown_callable', 'decode', `'${c}.erase' is not a declared callable`));
+	// decode: `{ target }` removes, `{ target, set }` anonymises declared personal fields
 	const input = r.input;
 	if (!Predicate.isObject(input) || Object.keys(input).some((x) => x !== 'target' && x !== 'set'))
 		return refused('invalid_input', 'erase takes { target } or { target, set }.');
@@ -43,11 +43,11 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 	if (set !== undefined) {
 		if (!Predicate.isObject(set) || Object.keys(set).length === 0)
 			return refused('invalid_input', 'set names the fields to anonymise.', ['set']);
+		const other = Object.keys(set).find((x) => !declared.fields.includes(x));
+		if (other !== undefined)
+			return refused('invalid_input', `'${other}' is not a personal field ${c} declares for erase.`, ['set', other]);
 		const f = new Flattener(m, cat, () => '');
 		f.update(c, 'any', ids[0], set, null, []);
-		const other = Object.keys(set).find((x) => model.fields[x] === undefined);
-		if (other !== undefined)
-			return refused('invalid_input', `'${other}' is not a stored authored field.`, ['set', other]);
 		const problem = f.problems[0];
 		if (problem !== undefined)
 			return refused(
@@ -64,15 +64,31 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 	}
 	const req =
 		set === undefined ? { mode: 'remove' as const } : { mode: 'anonymise' as const, set: values };
+	// the rows the caller reads and its erase grant's policies read: an administrator's are every row
+	const writable = new Map<string, boolean>(),
+		tables = new Set<string>();
+	const scope: ReadVisibility = {
+		authority: auth,
+		bindings: b,
+		visibility: new Map(),
+		writable,
+		erase: true,
+		fingerprints: [],
+		tables
+	};
 	const rows = yield* readRows(
 		e.db,
 		cat,
-		ids.map((id) => [c, id] as const)
+		ids.map((id) => [c, id] as const),
+		scope
 	);
 	const stored_: RowData[] = [];
 	for (const id of ids) {
 		const row = rows.get(k(c, id));
-		if (row === undefined) return refused('not_found', `No ${c} has this id.`, ['target']);
+		if (row === undefined || !readableBy(auth, c, row, scope.visibility))
+			return refused('not_found', `No ${c} has this id.`, ['target']);
+		if (!writableBy(auth, 'erase', c, row, writable))
+			return refused('forbidden', 'You may not erase this record.', ['target']);
 		const observed = r.observed?.[id];
 		if (observed !== undefined && row['revision'] !== observed)
 			return { kind: 'conflict', records: [{ model: c, id }] } satisfies Outcome;
@@ -130,6 +146,7 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 		plan: () =>
 			Effect.gen(function* () {
 				yield* take('info', 'act.settled', { erased: writes.length });
+				const locked = [...tables].sort();
 				r.mode.sink({
 					commit: {
 						now: b.now,
@@ -139,8 +156,10 @@ export const erase = Effect.fn('Fuselage.erase')(function* (
 						writes,
 						runs: [],
 						output: null,
-						erasures: [spec]
-					}
+						erasures: [spec],
+						...(scope.fingerprints.length === 0 ? {} : { fingerprints: scope.fingerprints })
+					},
+					...(locked.length === 0 ? {} : { lock: { tables: locked, mode: 'SHARE ROW EXCLUSIVE' } })
 				});
 				return {
 					kind: 'committed',

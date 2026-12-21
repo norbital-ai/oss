@@ -120,6 +120,7 @@ export const grants = (model: string, over: Partial<ModelAuthority> = {}): Model
 		create: spec?.create === undefined ? [] : [write_arm(spec.create.columns)],
 		update: spec?.update === undefined ? [] : [write_arm(spec.update.columns)],
 		delete: spec?.delete === undefined ? [] : [delete_arm()],
+		erase: [],
 		moves: { status: 'all' },
 		...over
 	};

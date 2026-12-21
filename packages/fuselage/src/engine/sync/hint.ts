@@ -79,8 +79,9 @@ export function reportRowsPiece(
 		'sys_inbox',
 		`INSERT INTO sys_inbox (id, sync, instance, delivery, received_at, body)
 		SELECT uuidv7(), r.sync, r.instance, d.delivery, ${c.p(now)}::timestamptz, d.body
-		FROM (${rows}) d JOIN sys_sync_row r ON r.instance = d.instance AND r.remote_id = d.message
-		WHERE r.sync IN (SELECT jsonb_array_elements_text(${c.p(syncs)}::jsonb))
+		FROM (${rows}) d CROSS JOIN LATERAL (SELECT r.sync, r.instance FROM sys_sync_row r
+			WHERE r.sync = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(syncs)}::jsonb))) AND r.instance = d.instance
+			AND r.remote_id = d.message OFFSET 0) r
 		ON CONFLICT (sync, instance, delivery) DO NOTHING`,
 		{ returning: 'sync, instance' }
 	);

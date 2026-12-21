@@ -53,6 +53,7 @@ export {
 } from './node/net.ts';
 export { loopback_tcp_port, tcp_port } from './node/tcp.ts';
 export {
+	DiagnosisState,
 	type_service,
 	type Held,
 	type LangDiagnostic,

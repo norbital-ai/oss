@@ -482,7 +482,8 @@ function modelRules({ m, bodies, at }: RuleContext): void {
  * Layer maps: each model's read and write paths resolve segment by segment (`layer_models`); a layer names
  * fields its model has, a write layer only writable columns and never the FK that ties its rows to the layer above
  * (the engine sets it); `filled` stays within `create`'s fields. A policy grants
- * outputs its model declares and filters only their paths, and it grants a write verb only beside the model's own.
+ * outputs its model declares and filters only their paths, and it grants a write verb only beside the model's own
+ * (`erase` only on a model that opts into it).
  */
 function layerRules({ m, at }: RuleContext): void {
 	const relationships = { ...SYSTEM.relationships, ...m.relationships };
@@ -588,6 +589,8 @@ function layerRules({ m, at }: RuleContext): void {
 							`outputs.${output} names '${path}', which that output does not declare as a read layer`
 						);
 			}
+			if (g.erase !== undefined && declared.erase === undefined)
+				bad(`an erase grant, but ${c} declares no erase: only a model holding personal data a law may require erasing opts into it`);
 			for (const verb of ['create', 'update', 'delete'] as const) {
 				const arm = g[verb];
 				if (arm === undefined) continue;
@@ -617,14 +620,14 @@ function layerRules({ m, at }: RuleContext): void {
 }
 
 /**
- * The models a holder of `policies` may update or delete but never reach: a write targets only the rows read by a
+ * The models a holder of `policies` may update, delete or erase but never reach: a write targets only the rows read by a
  * policy that itself grants the verb, so a holder whose granting policies read no output of the model reaches none.
  */
 const blindWrites = (m: EngineManifest, policies: readonly string[]): readonly string[] => {
 	const out: string[] = [];
 	const grants = policies.flatMap((p) => Object.entries(m.policies[p]?.grants ?? {}));
 	for (const model of new Set(grants.map(([c]) => c)))
-		for (const verb of ['update', 'delete'] as const) {
+		for (const verb of ['update', 'delete', 'erase'] as const) {
 			const granting = grants.filter(([c, g]) => c === model && g[verb] !== undefined);
 			if (granting.length > 0 && granting.every(([, g]) => grantedOutputs(g).length === 0))
 				out.push(`${verb} of ${model} is granted, but no policy that grants it reads ${model}; the write reaches no row`);
@@ -655,12 +658,12 @@ function grantRules({ m, at }: RuleContext): void {
 							at('access/move', 'policy', p, `${c}: moves.${field} lists '${edge}', which ${c} does not declare`);
 					}
 				}
-			if ((g.update !== undefined || g.delete !== undefined) && grantedOutputs(g).length === 0)
+			if ((g.update !== undefined || g.delete !== undefined || g.erase !== undefined) && grantedOutputs(g).length === 0)
 				at(
 					'access/blind-write-policy',
 					'policy',
 					p,
-					`${c}: grants update/delete without reading any output of ${c}; add outputs so the write can reach rows`
+					`${c}: grants update/delete/erase without reading any output of ${c}; add outputs so the write can reach rows`
 				);
 			const admitted = grantColumns(g.create, c);
 			if (admitted === undefined) continue;

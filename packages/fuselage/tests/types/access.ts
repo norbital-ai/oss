@@ -217,9 +217,14 @@ policy({ description: 'x', grants: { orders: { update: { moves: { note: ['a->b']
 // @ts-expect-error A12 an automation the workspace does not declare
 // prettier-ignore
 policy({ description: 'x', grants: {}, capabilities: { automations: ['orders_ship'] } });
-// @ts-expect-error A13 `erase` is admin-only, never grantable
+// @ts-expect-error A13 `erase` on a model that does not opt into it
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { erase: true } } });
+policy({ description: 'x', grants: { orders: { outputs: { default: {} }, erase: {} } } });
+// a model that opts into erasure grants it as `{}`
+policy({ description: 'x', grants: { customers: { outputs: { default: {} }, erase: {} } } });
+// @ts-expect-error A13b an erase grant has no predicate, verdict or flow
+// prettier-ignore
+policy({ description: 'x', grants: { customers: { outputs: { default: {} }, erase: { where: { tier: { eq: 'gold' } } } } } });
 // @ts-expect-error A14 a create grant on a model that declares no create
 // prettier-ignore
 policy({ description: 'x', grants: { products: { outputs: { default: {} }, create: {} } } });

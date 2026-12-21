@@ -4,6 +4,7 @@ import { expect, it } from '@effect/vitest';
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from 'effect';
 import { Live, Manifest, Reads, type LiveShape, type ReadsShape } from '../src/engine/services.ts';
 import { LiveHubLive } from '../src/engine/live/hub.ts';
+import { NoDb } from './support/no-db.ts';
 import { lower_read } from '../src/engine/query/engine.ts';
 import { FuselageError } from '../src/protocol/errors.ts';
 import type { Authority } from '../src/engine/contracts.ts';
@@ -55,7 +56,7 @@ const hub = (run: ReadsShape['run']) =>
 	Layer.build(
 		LiveHubLive.pipe(
 			Layer.provide(
-				Layer.mergeAll(Layer.succeed(Manifest, manifest), Layer.succeed(Reads, { run }))
+				Layer.mergeAll(Layer.succeed(Manifest, manifest), Layer.succeed(Reads, { run }), NoDb)
 			)
 		)
 	).pipe(Effect.map((context) => Context.get(context, Live)));
@@ -194,12 +195,13 @@ it.effect(
 			let count = 0,
 				denied = false;
 			let value = { orders: { rows: [{ id: 'one', title: 'First' }], next: null } };
-			const live = yield* hub(() =>
+			const live = yield* hub((batch) =>
 				Effect.suspend(() => {
 					count++;
+					// the view's read answers its request; a row the hub fetches by id, that row's page
 					return denied
 						? Effect.fail(FuselageError.make('forbidden', 'admission', 'No access'))
-						: Effect.succeed([value]);
+						: Effect.succeed(batch.map((read) => (read.kind === 'request' ? value : value.orders)));
 				})
 			);
 			const watched = yield* watch(live, yield* memberOf(randomUUID(), true));
@@ -227,12 +229,13 @@ it.effect(
 			expect(yield* live.retained).toBeGreaterThan(0);
 			value = { orders: { rows: [{ id: 'one', title: 'Changed' }], next: null } };
 			yield* commit;
+			// the commit moves no row in or out: the view fetches the one it changed, and its scope's cached read is gone
 			const reread = count;
 			expect(reread).toBe(2);
 			yield* live.register(watched.conn, 'changed', { read, known });
 			yield* Effect.yieldNow;
 			expect(watched.frames.at(-1)).toMatchObject({ t: 'answer', view: 'changed', value });
-			expect(count).toBe(reread);
+			expect(count).toBe(reread + 1);
 			denied = true;
 			yield* commit;
 			yield* live.register(watched.conn, 'denied', { read, known });

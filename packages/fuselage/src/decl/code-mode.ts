@@ -13,6 +13,7 @@ import type {
 	LayerOrderBy,
 	Measures,
 	Page,
+	PageTotal,
 	Revision
 } from './ctx.ts';
 import type { Checked, Exact, Simplify } from './fields.ts';
@@ -373,7 +374,7 @@ type CodeModeRootAnswer<Scope extends CodeModeScope, C extends string, R> = AtPa
 		: AggRow<C, never, ResolvedOutput<Scope, R, C>>
 	: AtPath<R, C> extends { readonly search: object }
 		? Page<CodeModeRootRow<Scope, C, R> & { readonly $distance: number }>
-		: Page<CodeModeRootRow<Scope, C, R>> & { readonly total: number };
+		: Page<CodeModeRootRow<Scope, C, R>> & PageTotal<AtPath<R, C>>;
 
 /** The strongly-typed answer returned by Code Mode `tools.read({ request })`, per requested root or ledger. */
 export type CodeModeReadAnswer<Scope extends CodeModeScope, R> = {

@@ -172,7 +172,8 @@ export function read_answer(catalog: ReadCatalog, request: unknown): Codec {
 			answers.set(root, aggregate(layer(root), top.aggregate, true, (relation) => own(output, `${root}.${relation}`)));
 		} else {
 			const search = top.search !== null && typeof top.search === 'object';
-			answers.set(root, page(row(root, search), !search));
+			// a later page (`after`) carries no total: the first page counted the same rows
+			answers.set(root, page(row(root, search), !search && top.after === undefined));
 		}
 	}
 	return Schema.Struct(Object.fromEntries(answers));

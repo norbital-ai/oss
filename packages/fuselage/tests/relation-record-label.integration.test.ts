@@ -122,10 +122,15 @@ layer(TestWorkspace.layer({ manifest, seed: {
 			expect((yield* (yield* t.as(t.admin)).wire_query({ inline: { fields: ['profile'], search: 'Nested' } })
 				.pipe(Effect.flatMap(decode_inline))).inline.rows)
 				.toEqual([{ id: INLINE, profile: { name: 'Nested' } }]);
+			// an inline label is generated; one across a relation is kept by the database for the search text alone (unscoped),
+			// never read as a reader's label
 			const columns = yield* t.db.read([{
-				text: `SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('visits', 'inline') AND column_name = 'fus_record_label' ORDER BY table_name`, params: []
+				text: `SELECT table_name, is_generated FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('visits', 'inline') AND column_name = 'fus_record_label' ORDER BY table_name`, params: []
 			}]);
-			expect(columns[0]?.rows).toEqual([{ table_name: 'inline' }]);
+			expect(columns[0]?.rows).toEqual([
+				{ table_name: 'inline', is_generated: 'ALWAYS' },
+				{ table_name: 'visits', is_generated: 'NEVER' }
+			]);
 			for (const [policy, output] of [['hidden', 'hidden'], ['plain', 'plain'], ['blocked', 'default']] as const) {
 				const reader = yield* t.as(t.member([policy]));
 				expect((yield* reader.wire_query({ visits: { output, fields: ['number'] } })

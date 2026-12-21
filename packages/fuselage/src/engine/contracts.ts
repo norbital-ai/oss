@@ -165,6 +165,8 @@ export type WriteArm = {
 };
 /** A delete arm: its policy, optional declarative `where`/`refuse`, and whether it declares a verdict callback. */
 export type DeleteArm = { policy: string; where?: Pred; refuse?: string; check: boolean };
+/** An erase arm: the policy granting `erase` on a model that declares it; its rows are that policy's read scope. */
+export type EraseArm = { policy: string };
 /**
  * A model's access points as one actor holds them: only this model's policies guard its reads and writes,
  * every layer under them included; a layer's own model's policies are never consulted on that path.
@@ -180,6 +182,7 @@ export type ModelAuthority = {
 	create: readonly WriteArm[];
 	update: readonly WriteArm[];
 	delete: readonly DeleteArm[];
+	erase: readonly EraseArm[];
 	moves: { readonly [stateField: string]: 'all' | readonly string[] };
 };
 export type LimitRule = { key: string; rate: string; per: 'actor' | 'ip' | 'sender' | 'subject' };

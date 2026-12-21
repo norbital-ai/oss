@@ -150,6 +150,7 @@ const SourceModelData = Schema.Struct({
 	delete: Schema.optionalKey(Schema.Struct({
 		transform: Schema.optionalKey(Schema.Unknown), effect: Schema.optionalKey(Schema.Unknown)
 	})),
+	erase: Schema.optionalKey(Schema.Struct({ fields: ModelStrings })),
 	/** Each `+<sync>.sync.ts` beside the model, merged in by the compiler (`with_syncs`). */
 	syncs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
 		with: Schema.String,
@@ -175,6 +176,27 @@ const decodeStrings = Schema.decodeUnknownResult(ModelStrings);
 const OutputFields = Schema.Union([Schema.Literal('all'), ModelStrings]);
 const decodeOutputFields = Schema.decodeUnknownResult(OutputFields);
 
+/** An erase's personal fields: at least one, each a stored own value (no single ref, counter, roll-up or state). */
+function erase_fields(
+	name: string,
+	fields: typeof SourceModelData.Type['fields'],
+	named: readonly string[]
+): readonly string[] {
+	if (named.length === 0) throw new Error(`model '${name}': erase.fields names the personal fields an anonymise may overwrite`);
+	for (const field of named) {
+		const kind = fields[field];
+		if (
+			kind === undefined ||
+			'computed' in kind ||
+			(kind.kind === 'ref' && kind.many !== true) ||
+			['seq', 'sum', 'count', 'state'].includes(kind.kind)
+		)
+			throw new Error(
+				`model '${name}': erase.fields: '${field}' is no stored own value of ${name} (a ref, counter, roll-up, state or computed field is not erased)`
+			);
+	}
+	return named;
+}
 /**
  * Splits a model literal into storage (`ModelSpec`, refs removed), its refs (`RelationshipSpec` by `'<name>.<field>'`) and,
  * when it declares `outputs.default`, its exposure (`ExposureSpec`). Output trees become native read paths and
@@ -200,6 +222,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 		create,
 		update,
 		delete: del,
+		erase,
 		syncs,
 		...storage
 	} = literal;
@@ -309,6 +332,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 	};
 	if (outputs === undefined) {
 		if (syncs !== undefined) throw new Error(`${name}: a sync exchanges an exposed model's rows; declare outputs.default`);
+		if (erase !== undefined) throw new Error(`${name}: erase is an exposed model's write; declare outputs.default`);
 		return { model: stored, relationships };
 	}
 	const { default: defaultOutput, ...named } = outputs;
@@ -382,6 +406,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 			...(del.transform === undefined ? {} : { transform: true }),
 			...(del.effect === undefined ? {} : { effect: true })
 		} }),
+		...(erase === undefined ? {} : { erase: { fields: erase_fields(name, fields, erase.fields) } }),
 		...(syncs === undefined
 			? {}
 			: {

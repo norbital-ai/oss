@@ -178,7 +178,7 @@ export function fingerprintChecks(
 ): Sql[] {
 	return fps.map((f) => {
 		const c = new Chain();
-		const ok = `${digestOf(c.embed(f.sql))} = ${c.p(f.digest)}`;
+		const ok = unchanged(c, f);
 		return {
 			text: `SELECT fus_assert(false, 'fingerprint', NULL) WHERE NOT EXISTS (SELECT 1 FROM fus_idem i WHERE i.key = ${c.p(x.key)}
 	AND NOT (${reopens('i', `${c.p(x.issuedAt)}::timestamptz`)})) AND NOT coalesce((${ok}), false)`,
@@ -335,8 +335,11 @@ export function minter(invocationId: string, now: string): () => string {
 }
 
 // ── optimistic transform reads ──
-/** A read statement and the digest of its rows as they were read. */
-export type Fingerprint = { sql: Sql; digest: string };
+/**
+ * A read statement and the digest of its rows as they were read; `snapshot`, the snapshot it read in
+ * (`pg_current_snapshot()`), when it was taken with the read.
+ */
+export type Fingerprint = { sql: Sql; digest: string; snapshot?: string };
 /** Native read dependencies retained until a fresh act commits them. */
 export type ReadGuards = {
 	readonly sourceEpoch: string;
@@ -346,10 +349,28 @@ export type ReadGuards = {
 };
 export const digestOf = (text: string): string =>
 	`(SELECT md5(coalesce(string_agg(to_jsonb(s)::text, E'\\n'), '')) FROM (${text}) s)`;
+/** Transactions counted one by one since a read; past this many, its digest is taken again without counting. */
+const COUNTED = 1024;
+/**
+ * Whether the statement sees a transaction the read in `snapshot` did not: one in progress at the read, or begun since,
+ * that committed, or its own transaction's writes. Without one, the statement reads the database the read read.
+ */
+const committedSince = (snapshot: string) => `(SELECT v.n < 0 OR v.n > ${COUNTED} OR pg_current_xact_id_if_assigned() IS NOT NULL
+	OR EXISTS (SELECT 1 FROM
+	(SELECT x FROM pg_snapshot_xip(v.s) x UNION ALL SELECT (v.b + i)::text::xid8 FROM generate_series(0, least(v.n, ${COUNTED}) - 1) i) t
+	WHERE pg_visible_in_snapshot(t.x, pg_current_snapshot()) AND pg_xact_status(t.x) IS DISTINCT FROM 'aborted')
+	FROM (SELECT r.s, pg_snapshot_xmax(r.s)::text::bigint AS b,
+		pg_snapshot_xmax(pg_current_snapshot())::text::bigint - pg_snapshot_xmax(r.s)::text::bigint AS n
+		FROM (SELECT ${snapshot}::pg_snapshot AS s) r) v)`;
+/** The rows `f` read are the rows now: unchanged when no transaction committed since its read, else its digest again. */
+const unchanged = (c: Chain, f: Fingerprint): string => {
+	const digest = `${digestOf(c.embed(f.sql))} = ${c.p(f.digest)}`;
+	return f.snapshot === undefined ? digest : `CASE WHEN ${committedSince(c.p(f.snapshot))} THEN ${digest} ELSE true END`;
+};
 
 const FingerprintRow = Schema.Union([
 	Schema.Struct({ fp: Schema.Literal(false), r: Schema.Record(Schema.String, Schema.Json) }),
-	Schema.Struct({ fp: Schema.Literal(true), r: Schema.String })
+	Schema.Struct({ fp: Schema.Literal(true), r: Schema.Struct({ digest: Schema.String, snapshot: Schema.String }) })
 ]);
 const decodeFingerprintRows = Schema.decodeUnknownEffect(Schema.Array(FingerprintRow));
 /** Evaluate and encode the rows once for both the response and its fingerprint, in one native snapshot. */
@@ -366,7 +387,8 @@ const readFingerprints = Effect.fn('Fuselage.readFingerprints')(function* (
 			composable({
 				text: `WITH __fuselage_read AS MATERIALIZED (SELECT to_jsonb(x) AS r FROM (${s.text}) x)
 SELECT false AS fp, r FROM __fuselage_read
-UNION ALL SELECT true, to_jsonb(md5(coalesce(string_agg(r::text, E'\\n'), ''))) FROM __fuselage_read`,
+UNION ALL SELECT true, jsonb_build_object('digest', md5(coalesce(string_agg(r::text, E'\\n'), '')), 'snapshot', pg_current_snapshot()::text)
+FROM __fuselage_read`,
 				params: s.params
 			})
 		)
@@ -386,14 +408,14 @@ UNION ALL SELECT true, to_jsonb(md5(coalesce(string_agg(r::text, E'\\n'), ''))) 
 				Effect.mapError((cause) => DbError.make('08P01', cause.message))
 			);
 			const values: RowData[] = [];
-			let digest: string | undefined;
+			let taken: { readonly digest: string; readonly snapshot: string } | undefined;
 			for (const row of envelope) {
-				if (row.fp) digest = row.r;
+				if (row.fp) taken = row.r;
 				else values.push(row.r);
 			}
-			if (digest === undefined)
+			if (taken === undefined)
 				return yield* DbError.make('08P01', 'a fingerprinted read returned no digest');
-			fingerprints.push({ sql, digest });
+			fingerprints.push({ sql, ...taken });
 			return { rows: values, affected: values.length };
 		})
 	);
@@ -488,7 +510,8 @@ export function makeReadGuards(sourceEpoch: string) {
 }
 /**
  * Wraps a `TenantDb` so every read statement is fingerprinted in the same statement: its rows, then its digest as a
- * last row, in one snapshot. The commit re-computes each digest under its table lock and asserts it.
+ * last row with that snapshot. Under its table lock, the commit asserts each unchanged: no transaction committed since,
+ * or the same digest again.
  */
 export function fingerprinting(db: TenantDbShape): {
 	db: TenantDbShape;
@@ -510,5 +533,5 @@ export function fingerprinting(db: TenantDbShape): {
 /** One assert per fingerprint: the rows read then are the rows now. */
 export function fingerprintAsserts(c: Chain, fps: readonly Fingerprint[], when = GATED): void {
 	for (const f of fps)
-		c.assert(`${digestOf(c.embed(f.sql))} = ${c.p(f.digest)}`, 'fingerprint', null, when);
+		c.assert(unchanged(c, f), 'fingerprint', null, when);
 }

@@ -33,35 +33,31 @@ export function scopeOf(authority: Authority, outputs: 'named' | 'any' = 'named'
 		rows: (path, output) => readPredicates(authority, path, outputs === 'any' ? undefined : output)
 	};
 }
-/** The open request holding a root row of a held model, as `$approval`: every reader sees it, scoped or not, and that it deletes the row. */
+/**
+ * The open request holding a root row of a held model, as `$approval`: every reader sees it, scoped or not, and that it
+ * deletes the row. The open requests holding the model's rows are read once per statement, through the open requests'
+ * index, keyed by record (a request holding thousands of rows is read once too); each row looks its own up by its id.
+ * Never a lookup of the requests per row: they grow with every approval a workspace makes.
+ */
 const heldColumns =
-	(approvals: ReadonlySet<string>, approval?: string) =>
-	(c: string, a: string): readonly string[] => {
-		if (!approvals.has(c)) return [];
-		// During replay the same request may hold thousands of rows. Let PostgreSQL hash its
-		// ids once per statement. Re-read them at commit too, under the existing read guards.
-		const holds = (deleting: boolean) => {
-			const id = `${a}."id"::text`;
-			const match = `ap.records @> jsonb_build_array(jsonb_build_object('collection', ${lit(c)}::text, 'id', ${id}${deleting ? ", 'op', 'delete'" : ''}))`;
-			if (!approval) return match;
-			const request = `${lit(approval)}::uuid`;
-			return `(CASE WHEN ap.id = ${request} THEN ${id} IN (
-				SELECT h.id FROM fus_approvals active
-				CROSS JOIN LATERAL jsonb_to_recordset(active.records) h(id text, collection text, op text)
-				WHERE active.id = ${request} AND h.collection = ${lit(c)}${deleting ? " AND h.op = 'delete'" : ''}
-			) ELSE ${match} END)`;
-		};
-		return [
-			`(SELECT jsonb_build_object('request_id', ap.id::text, 'revision', pr.revision, 'status', ap.state, 'step', ap.step,
-		'steps', ap.route -> 'steps', 'requester', coalesce(apu.name, apu.email, ap.requestor))
-		|| CASE WHEN ${holds(true)}
-			THEN '{"pending_delete":true}'::jsonb ELSE '{}'::jsonb END
+	(approvals: ReadonlySet<string>) =>
+	(c: string, a: string): readonly (readonly [string, string])[] =>
+		!approvals.has(c)
+			? []
+			: [
+					[
+						'$approval',
+						`coalesce(((SELECT coalesce(jsonb_object_agg(held.id, held.v), '{}'::jsonb) FROM (
+	SELECT DISTINCT ON (h.id) h.id, jsonb_build_object('request_id', ap.id::text, 'revision', pr.revision, 'status', ap.state,
+		'step', ap.step, 'steps', ap.route -> 'steps', 'requester', coalesce(apu.name, apu.email, ap.requestor))
+		|| CASE WHEN h.deleting THEN '{"pending_delete":true}'::jsonb ELSE '{}'::jsonb END AS v
 	FROM fus_approvals ap JOIN approval_request pr ON pr.id = ap.id LEFT JOIN sys_user apu ON apu.id::text = ap.requestor_user
-	WHERE ${open_sql('ap.state')}
-		AND ${holds(false)}
-	ORDER BY ap.seq DESC LIMIT 1) AS "$approval"`
-		];
-	};
+	CROSS JOIN LATERAL (SELECT r ->> 'id' AS id, bool_or(r ->> 'op' = 'delete') AS deleting FROM jsonb_array_elements(ap.records) r
+		WHERE r ->> 'collection' = ${lit(c)} GROUP BY r ->> 'id') h
+	WHERE ${open_sql('ap.state')} AND ap.records @> ${lit(JSON.stringify([{ collection: c }]))}::jsonb
+	ORDER BY h.id, ap.seq DESC) held) -> ${a}."id"::text)::text, 'null')`
+					]
+				];
 /** The invocation's actor variables (`{ var: 'actor.…' }`), fixed per invocation. */
 export const resolverOf =
 	(bindings: Bindings, authority: Authority | null) =>
@@ -78,14 +74,13 @@ export function readOptions(
 	options: {
 		readonly sources?: ReadonlyMap<string, string> | undefined;
 		readonly approvals?: ReadonlySet<string> | undefined;
-		readonly approval?: string | undefined;
 		readonly allBytes?: number | undefined;
 	} = {}
 ): CompileOptions {
 	const authority = reader.as === 'caller' ? reader.authority : null;
 	return {
 		...(authority === null ? {} : { scope: scopeOf(authority) }),
-		...(options.approvals === undefined ? {} : { root: heldColumns(options.approvals, options.approval) }),
+		...(options.approvals === undefined ? {} : { root: heldColumns(options.approvals) }),
 		resolve: resolverOf(bindings, authority),
 		tz: bindings.tz,
 		sources: options.sources,
@@ -94,6 +89,13 @@ export function readOptions(
 }
 
 const composableStatements = new WeakSet<Sql>();
+const printedStatements = new WeakSet<Sql>();
+/** Mark a compiled read: each of its rows is one JSON text (`j`), parsed once when its answer arrives (`read_composed`). */
+export const printed = <S extends Sql>(statement: S): S => {
+	printedStatements.add(statement);
+	return statement;
+};
+export const isPrinted = (statement: Sql): boolean => printedStatements.has(statement);
 /** Mark a compiled read as safe to fold into the batch's SQL statement. */
 export const composable = <S extends Sql>(statement: S): S => {
 	composableStatements.add(statement);

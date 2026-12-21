@@ -65,7 +65,9 @@ export const manifest = Result.getOrThrow(
 						'orders.lines': ['label', 'amount'],
 						'orders.tags': ['name']
 					}
-				}
+				},
+				// an order's note may hold a buyer's personal data: the model opts into erasure
+				erase: { fields: ['note'] }
 			},
 			tags: {
 				outputs: { default: { tags: { fields: 'all' } } },
@@ -81,7 +83,8 @@ export const manifest = Result.getOrThrow(
 				outputs: { default: { people: { fields: 'all' } } },
 				create: { columns: { people: ['code', 'name', 'email'] } },
 				update: { columns: { people: ['name', 'email', 'status'] } },
-				delete: {}
+				delete: {},
+				erase: { fields: ['name', 'email'] }
 			}
 		}
 	})

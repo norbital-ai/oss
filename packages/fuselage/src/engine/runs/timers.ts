@@ -40,6 +40,8 @@ export type CompiledPeriod = {
 export type ZoneHop = {
 	readonly fk: string;
 	readonly fkCol: string;
+	/** The FK column's native type, its target's key type: a text value compares as it, so the key's index serves. */
+	readonly pg: string;
 	readonly table: string;
 };
 
@@ -51,6 +53,8 @@ export type CompiledTimeTrigger = {
 	readonly automation: string;
 	readonly hash: string;
 	readonly model: string;
+	/** The model's native key type: a timer's text `row_id` compares as it, so the key's index serves. */
+	readonly key: string;
 	readonly at: string;
 	readonly column: string;
 	readonly atKind: AtKind;
@@ -174,8 +178,8 @@ export function resolveZoneSpec(
 		const rel = modelInfo?.one.get(fk);
 		const target = rel?.targets.length === 1 ? rel.targets[0] : undefined;
 		if (target === undefined) return undefined;
-		const fkCol = modelInfo?.fields.get(fk)?.column ?? fk;
-		hops.push({ fk, fkCol, table: target });
+		const fkInfo = modelInfo?.fields.get(fk);
+		hops.push({ fk, fkCol: fkInfo?.column ?? fk, pg: fkInfo?.pg ?? 'text', table: target });
 		cur = target;
 	}
 	const leafField = segments[segments.length - 1];
@@ -404,6 +408,7 @@ export const boot_timers = Effect.fn('Runs.bootTimers')(function* (manifest: Eng
 				automation,
 				hash,
 				model: trigger.model,
+				key: cat.models.get(trigger.model)?.fields.get('id')?.pg ?? 'text',
 				at: trigger.at,
 				column: resolved.column,
 				atKind: resolved.atKind,
@@ -482,7 +487,7 @@ function zoneLookupExpr(
 	const fk1P = c.p(h1.fkCol);
 	const colP = c.p(col);
 	const h1Id = `coalesce((SELECT x0.n->>${fk1P}::text FROM ${liveSource} x0 WHERE x0.c=${c.p(h0.table)} AND x0.op<>'delete' AND x0.id=${alias}.${q(h0.fkCol)}::text LIMIT 1),(SELECT z0.${q(h1.fkCol)}::text FROM ${q(h0.table)} z0 WHERE z0.id=${alias}.${q(h0.fkCol)}))`;
-	return `coalesce((SELECT x1.n->>${colP}::text FROM ${liveSource} x1 WHERE x1.c=${c.p(h1.table)} AND x1.op<>'delete' AND x1.id=${h1Id} LIMIT 1),(SELECT z1.${q(col)} FROM ${q(h1.table)} z1 WHERE z1.id::text=${h1Id}))`;
+	return `coalesce((SELECT x1.n->>${colP}::text FROM ${liveSource} x1 WHERE x1.c=${c.p(h1.table)} AND x1.op<>'delete' AND x1.id=${h1Id} LIMIT 1),(SELECT z1.${q(col)} FROM ${q(h1.table)} z1 WHERE z1.id=(${h1Id})::${h1.pg}))`;
 }
 
 function instantExpr(
@@ -544,8 +549,6 @@ const TIMER_COLS = 'kind,automation,trigger,row_id,rung';
 const TIMER_ALL = `${TIMER_COLS},step,instant,due_at`;
 const T_COLS = 't.kind,t.automation,t.trigger,t.row_id,t.rung';
 const T_ALL = `${T_COLS},t.step,t.instant,t.due_at`;
-const keyMatch = (a: string, b: string) =>
-	`(${a}.kind,${a}.automation,${a}.trigger,${a}.row_id,${a}.rung)=(${b}.kind,${b}.automation,${b}.trigger,${b}.row_id,${b}.rung)`;
 const rungsSource = (rungsParam: string) =>
 	`SELECT r.step::interval AS step,r.rung::int AS rung FROM jsonb_array_elements_text(${rungsParam}::jsonb) WITH ORDINALITY AS r(step,rung)`;
 const everyLateral = (
@@ -572,14 +575,10 @@ export function settledTimerDueSql(c: Chain, runNextDueExpr: string): string {
 	if (dropped.length === 0) return 'NULL::timestamptz';
 	const upserted = timerUpsertedCtes(c);
 	const disarmed = dropped.map((n) => `EXISTS (SELECT 1 FROM ${n})`).join(' OR ');
-	const dropUnion = dropped.map((n) => `SELECT ${TIMER_COLS} FROM ${n}`).join(' UNION ALL ');
 	const upUnion = upserted.map((n) => `SELECT ${TIMER_COLS},due_at FROM ${n}`).join(' UNION ALL ');
-	const notDrop = `NOT EXISTS (SELECT 1 FROM (${dropUnion}) d WHERE ${keyMatch('d', 't')})`;
-	const notUp =
-		upserted.length === 0
-			? ''
-			: ` AND NOT EXISTS (SELECT 1 FROM (${upUnion}) u WHERE ${keyMatch('u', 't')})`;
-	const untouchedTimers = `(SELECT min(t.due_at) FROM fus_timer t WHERE ${notDrop}${notUp})`;
+	// the earliest timer this statement left alone: the due index walked from its start, past at most the timers it touched
+	const touched = [...dropped, ...upserted].map((n) => `SELECT (${TIMER_COLS}) FROM ${n}`).join(' UNION ALL ');
+	const untouchedTimers = `(SELECT t.due_at FROM fus_timer t WHERE (${T_COLS}) <> ALL (ARRAY(${touched})) ORDER BY t.due_at LIMIT 1)`;
 	const upMin = upserted.length === 0 ? 'NULL::timestamptz' : `(SELECT min(due_at) FROM (${upUnion}) u)`;
 	return `CASE WHEN (${disarmed}) THEN least((SELECT min(due_at) FROM sys_run WHERE state='queued'),${untouchedTimers},${upMin},${runNextDueExpr}) ELSE NULL::timestamptz END`;
 }
@@ -632,9 +631,10 @@ function emitArmPieces(
 
 	// Keep the generation after dispatch. A move, a close/reopen or a zone change invalidates queued
 	// work even if the same wall time comes back. Unrelated writes never enter changedCte.
+	// each changed row's epoch and timers by their key (a join may hash the whole table), none read when no row changed
+	const gone = `SELECT c.id FROM ${changedCte} c WHERE c.op='delete' OR c.n_match IS NOT TRUE OR c.n_due IS NULL`;
 	c.cte(`${prefix}_expire`,
-		`DELETE FROM fus_timer_epoch e USING ${changedCte} c WHERE e.trigger=${hashParam}::text AND e.row_id=c.id
-		AND (c.op='delete' OR c.n_match IS NOT TRUE OR c.n_due IS NULL) AND ${when}`);
+		`DELETE FROM fus_timer_epoch e WHERE e.trigger=${hashParam}::text AND e.row_id=ANY(ARRAY(${gone})) AND EXISTS (${gone}) AND ${when}`);
 	c.cte(`${prefix}_epoch`,
 		`INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
 		SELECT ${hashParam}::text,c.id,pg_current_xact_id()::text::bigint FROM ${changedCte} c
@@ -643,7 +643,7 @@ function emitArmPieces(
 
 	const dropped = c.cte(
 		`${prefix}_drop`,
-		`DELETE FROM fus_timer t USING ${changedCte} c WHERE t.kind='time' AND t.automation=${autoParam}::text AND t.trigger=${hashParam}::text AND t.row_id=c.id AND NOT EXISTS (SELECT 1 FROM ${armedCte} a WHERE a.id=t.row_id AND a.rung=t.rung) AND ${when} RETURNING ${T_COLS},t.due_at`
+		`DELETE FROM fus_timer t WHERE t.kind='time' AND t.automation=${autoParam}::text AND t.trigger=${hashParam}::text AND t.row_id=ANY(ARRAY(SELECT c.id FROM ${changedCte} c)) AND EXISTS (SELECT 1 FROM ${changedCte}) AND NOT EXISTS (SELECT 1 FROM ${armedCte} a WHERE a.id=t.row_id AND a.rung=t.rung) AND ${when} RETURNING ${T_COLS},t.due_at`
 	);
 	const upserted = c.cte(
 		`${prefix}_up`,
@@ -705,16 +705,18 @@ export function armTimers(
 			if (h0 !== undefined && leafHop !== undefined) {
 				if (touched === undefined || touched.has(leafHop.table)) {
 					const prefix = `tmz_${seq++}`;
+					// each changed parent's rows by its key (`OFFSET 0` keeps each a lookup): a join may hash the whole model
 					const joinChain =
 						h1 === undefined
-							? `FROM ${q(tr.model)} r JOIN ${source} x ON x.c=${c.p(leafHop.table)} AND x.op='update' AND r.${q(h0.fkCol)}::text=x.id`
-							: `FROM ${q(tr.model)} r JOIN ${q(h0.table)} m0 ON m0.id=r.${q(h0.fkCol)} JOIN ${source} x ON x.c=${c.p(leafHop.table)} AND x.op='update' AND m0.${q(h1.fkCol)}::text=x.id`;
+							? `FROM ${source} x CROSS JOIN LATERAL (SELECT * FROM ${q(tr.model)} r WHERE r.${q(h0.fkCol)}=x.id::${h0.pg} OFFSET 0) r`
+							: `FROM ${source} x CROSS JOIN LATERAL (SELECT m0.id FROM ${q(h0.table)} m0 WHERE m0.${q(h1.fkCol)}=x.id::${h1.pg} OFFSET 0) m0
+								CROSS JOIN LATERAL (SELECT * FROM ${q(tr.model)} r WHERE r.${q(h0.fkCol)}=m0.id OFFSET 0) r`;
 					const rDue = atExpr(tr, 'r');
 					const rMatch = whereSql(tr, 'r', c);
 					const colP = c.p(col);
 					const changedCte = c.cte(
 						`${prefix}_chg`,
-						`SELECT r.id::text AS id,'update'::text AS op,${rDue} AS o_due,${rDue} AS n_due,(${rMatch}) AS o_match,(${rMatch}) AS n_match,(x.o->>${colP}::text) AS o_zone,(x.n->>${colP}::text) AS n_zone ${joinChain} WHERE coalesce(x.o->>${colP}::text,${wsTz()}::text) IS DISTINCT FROM coalesce(x.n->>${colP}::text,${wsTz()}::text) AND (${rMatch}) AND ${rDue} IS NOT NULL`
+						`SELECT r.id::text AS id,'update'::text AS op,${rDue} AS o_due,${rDue} AS n_due,(${rMatch}) AS o_match,(${rMatch}) AS n_match,(x.o->>${colP}::text) AS o_zone,(x.n->>${colP}::text) AS n_zone ${joinChain} WHERE x.c=${c.p(leafHop.table)} AND x.op='update' AND coalesce(x.o->>${colP}::text,${wsTz()}::text) IS DISTINCT FROM coalesce(x.n->>${colP}::text,${wsTz()}::text) AND (${rMatch}) AND ${rDue} IS NOT NULL`
 					);
 					emitArmPieces(c, tr, prefix, changedCte, nowExpr, wsTz, when);
 				}
@@ -726,7 +728,7 @@ export function armTimers(
 					const fkP = c.p(h1.fkCol);
 					const changedCte = c.cte(
 						`${prefix}_chg`,
-						`SELECT r.id::text AS id,'update'::text AS op,${rDue} AS o_due,${rDue} AS n_due,(${rMatch}) AS o_match,(${rMatch}) AS n_match,(SELECT z.${q(col)} FROM ${q(h1.table)} z WHERE z.id::text=(x.o->>${fkP}::text)) AS o_zone,(SELECT z.${q(col)} FROM ${q(h1.table)} z WHERE z.id::text=(x.n->>${fkP}::text)) AS n_zone FROM ${q(tr.model)} r JOIN ${source} x ON x.c=${c.p(h0.table)} AND x.op='update' AND r.${q(h0.fkCol)}::text=x.id WHERE (x.o->>${fkP}::text) IS DISTINCT FROM (x.n->>${fkP}::text) AND (${rMatch}) AND ${rDue} IS NOT NULL`
+						`SELECT r.id::text AS id,'update'::text AS op,${rDue} AS o_due,${rDue} AS n_due,(${rMatch}) AS o_match,(${rMatch}) AS n_match,(SELECT z.${q(col)} FROM ${q(h1.table)} z WHERE z.id=(x.o->>${fkP}::text)::${h1.pg}) AS o_zone,(SELECT z.${q(col)} FROM ${q(h1.table)} z WHERE z.id=(x.n->>${fkP}::text)::${h1.pg}) AS n_zone FROM ${source} x CROSS JOIN LATERAL (SELECT * FROM ${q(tr.model)} r WHERE r.${q(h0.fkCol)}=x.id::${h0.pg} OFFSET 0) r WHERE x.c=${c.p(h0.table)} AND x.op='update' AND (x.o->>${fkP}::text) IS DISTINCT FROM (x.n->>${fkP}::text) AND (${rMatch}) AND ${rDue} IS NOT NULL`
 					);
 					emitArmPieces(c, tr, prefix, changedCte, nowExpr, wsTz, when);
 				}
@@ -861,7 +863,7 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 		const offsetMap = tr.offsets.map((o, i) => ({ rung: i + 1, raw: o.raw, pg: o.pgInterval }));
 		const matchedCte = c.cte(
 			`${pfx}_matched`,
-			`SELECT d.row_id,d.rung,d.step,d.instant,d.due_at,e.epoch FROM ${deletedCte} d JOIN fus_timer_epoch e ON e.trigger=d.trigger AND e.row_id=d.row_id JOIN ${q(tr.model)} r ON r.id::text=d.row_id WHERE d.kind='time' AND d.automation=${autoParam}::text AND d.trigger=${hashParam}::text AND (${liveWhere}) AND ${atExpr(tr, 'r')} IS NOT NULL`
+			`SELECT d.row_id,d.rung,d.step,d.instant,d.due_at,e.epoch FROM ${deletedCte} d JOIN fus_timer_epoch e ON e.trigger=d.trigger AND e.row_id=d.row_id JOIN ${q(tr.model)} r ON r.id=d.row_id::${tr.key} WHERE d.kind='time' AND d.automation=${autoParam}::text AND d.trigger=${hashParam}::text AND (${liveWhere}) AND ${atExpr(tr, 'r')} IS NOT NULL`
 		);
 		const groupedCte = c.cte(
 			`${pfx}_runs`,
@@ -879,7 +881,7 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 			);
 			c.cte(
 				`${pfx}_rearm`,
-				`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${hashParam}::text,r.id::text,m.rung,m.step+1,nxt.at,nxt.at FROM ${matchedCte} m JOIN ${q(tr.model)} r ON r.id::text=m.row_id JOIN jsonb_to_recordset(${c.p(offsetMap)}::jsonb) AS o(rung int,raw text,pg text) ON o.rung=m.rung CROSS JOIN LATERAL (SELECT ${nextAt} AS at) nxt WHERE m.step IS NOT NULL ON CONFLICT (${TIMER_COLS}) DO UPDATE SET step=excluded.step,instant=excluded.instant,due_at=excluded.due_at`
+				`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${hashParam}::text,r.id::text,m.rung,m.step+1,nxt.at,nxt.at FROM ${matchedCte} m JOIN ${q(tr.model)} r ON r.id=m.row_id::${tr.key} JOIN jsonb_to_recordset(${c.p(offsetMap)}::jsonb) AS o(rung int,raw text,pg text) ON o.rung=m.rung CROSS JOIN LATERAL (SELECT ${nextAt} AS at) nxt WHERE m.step IS NOT NULL ON CONFLICT (${TIMER_COLS}) DO UPDATE SET step=excluded.step,instant=excluded.instant,due_at=excluded.due_at`
 			);
 		}
 	}
@@ -967,7 +969,7 @@ function recoverPending(tr: CompiledTimeTrigger, tz: string): Sql {
 		text: `WITH valid AS (
 			SELECT s.id, r.id::text AS row_id FROM sys_run s
 			CROSS JOIN LATERAL jsonb_array_elements_text(s.trigger->'records') v(row_id)
-			JOIN ${q(tr.model)} r ON r.id::text=v.row_id
+			JOIN ${q(tr.model)} r ON r.id=v.row_id::${tr.key}
 			JOIN jsonb_to_recordset(${offsets}::jsonb) o(raw text,step text) ON o.raw=s.trigger->>'offset'
 			${occurrence}
 			WHERE s.state IN ('queued','running') AND s.cause='time' AND NOT s.trigger ? '_epochs'

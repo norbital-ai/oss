@@ -266,6 +266,7 @@ const EXPECTED: { [table: string]: Shape } = {
 		indexes: [
 			'(integration)',
 			'(owner, updated_at, id) where (archived_at is null and envoy is null and integration is null and parent is null and run is null)',
+			"(parent) where (status = 'running'::text)",
 			'using gin (fus_search)'
 		],
 		fks: ['(integration) references sys_integration (id) on delete cascade on update restrict'],
@@ -609,6 +610,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			"(next_attempt_at) where (status = 'queued'::text)",
 			"(sync) where (status = 'dead'::text)",
 			'(sync, instance, record, record_revision)',
+			"(sync, record) where (status in ('failed'::text, 'dead'::text, 'skipped'::text))",
 			"(sync, record, seq) where (status in ('queued'::text, 'sending'::text))",
 			'(writer)',
 			'using gin (fus_search)'
@@ -662,6 +664,7 @@ const EXPECTED: { [table: string]: Shape } = {
 		indexes: [
 			'(automation, due_at)',
 			'(automation, state)',
+			"(automation) where (state = 'running'::text)",
 			"(due_at) where (state = 'queued'::text)",
 			'using gin (fus_search)'
 		],

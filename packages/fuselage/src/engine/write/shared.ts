@@ -124,6 +124,8 @@ export type ReadVisibility = {
 	 * `writePredicates`): what an update or delete may target, never the union of readable outputs.
 	 */
 	writable?: Map<string, boolean>;
+	/** An erase reads `writable` for its own grant's scope instead of update's and delete's. */
+	erase?: true;
 	/** The visibility reads' digests, for the commit to assert: a row that left the caller's scope since is a conflict. */
 	fingerprints: Fingerprint[];
 	/** Tables touched by those visibility reads, for the commit's SHARE ROW EXCLUSIVE lock. */

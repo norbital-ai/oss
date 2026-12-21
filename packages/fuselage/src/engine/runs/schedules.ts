@@ -89,9 +89,11 @@ export function scheduleChanges(
 
 	const changed: string[] = [];
 	if (cancellations.length) {
+		// each key's run by its key: a join may hash the whole run table
+		const observed = c.p(Object.fromEntries(cancellations.map(({ key, version }) => [key, version])));
 		changed.push(runPiece(c, 'cancelled_schedules',
-			`DELETE FROM sys_run s USING jsonb_to_recordset(${c.p(cancellations)}::jsonb) AS x(key text, version text)
-			WHERE s.key=x.key AND s.id || ':' || s.xmin::text=x.version AND s.state='queued' AND s.attempts=0 AND ${when}`,
+			`DELETE FROM sys_run s WHERE s.key=ANY(ARRAY(SELECT jsonb_object_keys(${observed}::jsonb)))
+			AND s.id || ':' || s.xmin::text=${observed}::jsonb->>s.key AND s.state='queued' AND s.attempts=0 AND ${when}`,
 			{ returning: 's.id' }));
 	}
 	if (rows.length) changed.push(enqueue(c, rows, { when, conflict: 'schedule_replace', versions }));

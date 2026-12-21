@@ -5,7 +5,7 @@ import { membershipModels, membershipWriter } from '../identity/teams.ts';
 // and a read consult of it: `moves` and the read scope; the write judge itself is `write/act.ts`'s.
 import { Effect, Result } from 'effect';
 import type { Json } from '../../decl/values.ts';
-import type { Arm, Authority, DeleteArm, EngineActor, LimitRule, WriteArm } from '../contracts.ts';
+import type { Arm, Authority, DeleteArm, EngineActor, EraseArm, LimitRule, WriteArm } from '../contracts.ts';
 import {
 	layered,
 	layers,
@@ -46,6 +46,7 @@ type Mutable = {
 	create: WriteArm[];
 	update: WriteArm[];
 	delete: DeleteArm[];
+	erase: EraseArm[];
 	moves: { [field: string]: 'all' | readonly string[] };
 };
 const emptyModel = (): Mutable => ({
@@ -53,6 +54,7 @@ const emptyModel = (): Mutable => ({
 	create: [],
 	update: [],
 	delete: [],
+	erase: [],
 	moves: {}
 });
 
@@ -269,6 +271,8 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 						...(g.delete.refuse === undefined ? {} : { refuse: g.delete.refuse }),
 						check: g.delete.verdict === true
 					});
+				// an administrator erases unscoped; a platform run never erases
+				if (g.erase !== undefined) a.erase.push({ policy: p });
 				const moves = g.update?.moves;
 				if (moves === 'all')
 					for (const [f, k] of Object.entries(m.models[c]?.fields ?? {})) {
@@ -427,7 +431,7 @@ export function readPredicates(
 	return arms.map((arm) => arm.where);
 }
 /**
- * The rows an `update` or `delete` may target: the `default` output root scope of each policy granting that verb, never
+ * The rows an `update`, `delete` or `erase` may target: the `default` output root scope of each policy granting that verb, never
  * another output's (a public card output does not widen what its holder's write grant reaches). A granting policy that
  * reads no `default` output of the model (a device reading only its own named output) reaches its own outputs' root
  * scopes, never another policy's. `undefined` for an admin.
@@ -435,7 +439,7 @@ export function readPredicates(
 export function writePredicates(
 	authority: Authority,
 	model: string,
-	verb: 'update' | 'delete'
+	verb: 'update' | 'delete' | 'erase'
 ): readonly Pred[] | undefined {
 	if (authority.admin) return undefined;
 	const grants = authority.models[model];

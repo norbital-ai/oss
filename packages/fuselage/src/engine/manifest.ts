@@ -57,9 +57,11 @@ const GrantData = Schema.Struct({
 	outputs: Schema.optionalKey(Schema.Record(Schema.String, ReadGrantData)),
 	create: Schema.optionalKey(WriteGrantData),
 	update: Schema.optionalKey(UpdateGrantData),
-	delete: Schema.optionalKey(DeleteGrantData)
+	delete: Schema.optionalKey(DeleteGrantData),
+	/** `{}`: erase the rows this policy reads, on a model that declares `erase`. */
+	erase: Schema.optionalKey(Schema.Struct({}))
 });
-/** A policy's decoded grant on one model: per-output read scopes and its create, update and delete grants. */
+/** A policy's decoded grant on one model: per-output read scopes and its create, update, delete and erase grants. */
 export type GrantData = typeof GrantData.Type;
 /** One `limits` entry: a bare rate counts per actor (an envoy key: per sender); a list applies every rule. */
 const LimitData = Schema.Union([
@@ -120,6 +122,7 @@ const ExposureData = Schema.Struct({
 	),
 	update: Schema.optionalKey(Schema.Struct({ columns: Columns, transform: Marker, effect: Marker })),
 	delete: Schema.optionalKey(Schema.Struct({ transform: Marker, effect: Marker })),
+	erase: Schema.optionalKey(Schema.Struct({ fields: Schema.Array(Schema.String) })),
 	syncs: Schema.optionalKey(Schema.Record(Schema.String, SyncData))
 });
 

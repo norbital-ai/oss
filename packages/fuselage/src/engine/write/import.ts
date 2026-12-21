@@ -219,8 +219,10 @@ export const importRefs = Effect.fn('Fuselage.importRefs')(function* (
 		db,
 		list.map((w) =>
 			composable({
-				text: `SELECT DISTINCT t.id::text AS id, ${w.key.map((f) => `t.${q(f)}::text AS ${q(f)}`).join(', ')} FROM ${q(w.target)} t
-			JOIN jsonb_populate_recordset(${null_row_sql(w.target, cat.models.get(w.target)?.fields.keys() ?? [])}, $1::jsonb) r ON ${w.key.map((f) => `t.${q(f)} = r.${q(f)}`).join(' AND ')}`,
+				// each named key looked up (`OFFSET 0` keeps it a lookup): a join may hash the whole table
+				text: `SELECT DISTINCT x.* FROM jsonb_populate_recordset(${null_row_sql(w.target, cat.models.get(w.target)?.fields.keys() ?? [])}, $1::jsonb) r
+			CROSS JOIN LATERAL (SELECT t.id::text AS id, ${w.key.map((f) => `t.${q(f)}::text AS ${q(f)}`).join(', ')} FROM ${q(w.target)} t
+			WHERE ${w.key.map((f) => `t.${q(f)} = r.${q(f)}`).join(' AND ')} OFFSET 0) x`,
 				params: [
 					JSON.stringify(
 						w.at.map(({ v }) =>

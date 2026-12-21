@@ -16,7 +16,7 @@ import { own_pred_sql } from '../write/predicate.ts';
 import { json_path } from '../read/values.ts';
 import { StoreError } from '../errors.ts';
 import { clock_default } from '../lang/vars.ts';
-import { ROW_RULES, STATEMENT_RULES } from './rules.ts';
+import { LABEL_FOLLOW, maintained, ROW_RULES, STATEMENT_RULES } from './rules.ts';
 import { JSON_VALID } from './json.ts';
 import { search_functions } from './search.ts';
 import { SchemaSpec as SchemaSpecSchema, type SchemaSpec, type Expr, type FieldSpec, type RefSpec, type TableSpec } from './spec.ts';
@@ -973,20 +973,98 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 				drop: `alter table ${T} drop column if exists ${q(name)} cascade`
 			});
 		}
-		const identifier = yield* record_labelObjects(t, s.tz);
+		const identifier = yield* record_labelObjects(t, s.tz, all);
 		if (identifier !== undefined) {
 			push(identifier.function);
-			push({
-				id: `column:${t.model}.${RECORD_LABEL_COLUMN}`,
-				rank: 'column',
-				table: t.model,
-				deps: [RECORD_LABEL_COLUMN, ...identifier.deps],
-				derived: true,
-				create: [
-					`alter table ${T} add column ${q(RECORD_LABEL_COLUMN)} text generated always as (${identifier.call}) stored`
-				],
-				drop: `alter table ${T} drop column if exists ${q(RECORD_LABEL_COLUMN)} cascade`
-			});
+			if (identifier.follows.length === 0)
+				push({
+					id: `column:${t.model}.${RECORD_LABEL_COLUMN}`,
+					rank: 'column',
+					table: t.model,
+					deps: [RECORD_LABEL_COLUMN, ...identifier.deps],
+					derived: true,
+					create: [
+						`alter table ${T} add column ${q(RECORD_LABEL_COLUMN)} text generated always as (${identifier.call}) stored`
+					],
+					drop: `alter table ${T} drop column if exists ${q(RECORD_LABEL_COLUMN)} cascade`
+				});
+			else {
+				// a label across a relation is kept by the database (unscoped, for the search document only): written with
+				// its row, and again whenever a record it follows changes what it reads there (`store_label_follow`)
+				const L = q(RECORD_LABEL_COLUMN);
+				const set = (row: string) => `${q(identifier.name)}(${identifier.deps.map((d) => `${row}.${q(d)}`).join(', ')})`;
+				push({
+					id: `column:${t.model}.${RECORD_LABEL_COLUMN}`,
+					rank: 'column',
+					table: t.model,
+					deps: [RECORD_LABEL_COLUMN, ...identifier.deps],
+					derived: true,
+					create: [`alter table ${T} add column ${L} text`],
+					drop: `alter table ${T} drop column if exists ${L} cascade`
+				});
+				push({
+					id: `backfill:${t.model}.${RECORD_LABEL_COLUMN}`,
+					rank: 'backfill',
+					table: t.model,
+					deps: [RECORD_LABEL_COLUMN, ...identifier.deps],
+					derived: true,
+					drop: null,
+					create: [maintained(`update ${T} m set ${L} = ${set('m')}`)]
+				});
+				const own = q(`${identifier.name}_row`);
+				push({
+					id: `function:${t.model}.${RECORD_LABEL_COLUMN}`,
+					rank: 'function',
+					table: t.model,
+					deps: identifier.deps,
+					create: [
+						`create or replace function ${own}() returns trigger language plpgsql as $store_label$ begin new.${L} := ${set('new')}; return new; end $store_label$`
+					],
+					drop: `drop function if exists ${own}() cascade`
+				});
+				push({
+					id: `trigger:${t.model}.store_search`,
+					rank: 'index',
+					table: t.model,
+					deps: identifier.deps,
+					create: [
+						`create trigger store_search before insert or update of ${identifier.deps.map(q).join(', ')} on ${T} for each row execute function ${own}()`
+					],
+					drop: `drop trigger if exists store_search on ${T}`
+				});
+				push({
+					id: 'function:store_label_follow',
+					rank: 'function',
+					table: '',
+					deps: [],
+					create: [LABEL_FOLLOW],
+					drop: 'drop function if exists store_label_follow()'
+				});
+				for (const hop of identifier.follows) {
+					const name = `fus_label_${hash8(`${t.model}.${hop.fk}`)}`;
+					const spec = lit(canonical({ table: t.model, fk: hop.fk, key: hop.key, set: set('m') }));
+					const R = q(hop.table);
+					// inserts once a statement; an update only on the rows whose read fields it changes
+					for (const [event, create] of [
+						[
+							'insert',
+							`create trigger ${name}_insert after insert on ${R} referencing new table as store_new for each statement execute function store_label_follow(${spec})`
+						],
+						[
+							'update',
+							`create trigger ${name}_update after update of ${hop.columns.map(q).join(', ')} on ${R} for each row when (${hop.columns.map((c) => `old.${q(c)} is distinct from new.${q(c)}`).join(' or ')}) execute function store_label_follow(${spec})`
+						]
+					] as const)
+						push({
+							id: `trigger:${hop.table}.${name}_${event}`,
+							rank: 'index',
+							table: hop.table,
+							deps: [hop.key, ...hop.columns],
+							create: [create],
+							drop: `drop trigger if exists ${name}_${event} on ${R}`
+						});
+				}
+			}
 		}
 		const search: TableSpec['search'] =
 			t.spec.search ?? (identifier === undefined ? undefined : { text: [] });
@@ -1019,8 +1097,8 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 				return computed === undefined ? Effect.succeed([f]) : exprDeps(computed.expr, t);
 			})).flat();
 			if (identifier !== undefined) {
-				doc.unshift(identifier.call);
-				deps.push(...identifier.deps);
+				doc.unshift(identifier.follows.length === 0 ? identifier.call : q(RECORD_LABEL_COLUMN));
+				deps.push(...(identifier.follows.length === 0 ? identifier.deps : [RECORD_LABEL_COLUMN]));
 			}
 			push({
 				id: `column:${t.model}.${SEARCH}`,
@@ -1604,24 +1682,36 @@ const rollupBackfill = Effect.fnUntraced(function* (
 
 /**
  * A pure SQL wrapper keeps CEL subqueries legal inside a generated column; its versioned name rebuilds stored values on
- * edits, and `create or replace` lets a Fuselage release's runtime-functions migration re-plan an unchanged label.
+ * edits, and `create or replace` lets a Fuselage release's runtime-functions migration re-plan an unchanged label. A
+ * label across a relation (`follows`) reads each record it follows by its key, as an unscoped read does, and is no label
+ * where one is missing; it reads other tables, so it is kept in a column the database writes, never generated.
  */
-const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string) {
+const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, all: ReadonlyMap<string, Table>) {
 	if (t.spec.record_label === undefined) return undefined;
 	const program = label_expression(t.spec.record_label);
 	if ('error' in program) return yield* fail(`${t.model}.record_label: ${program.error}`);
-	const roots = [...new Set(program.paths.map((path) => path.split('.')[0] ?? path))];
 	const dependencies: string[] = [];
-	let follows_relation = false;
+	/** Each relation the label follows: its column, the record's table and key, and the fields read there. */
+	const follows = new Map<string, { fk: string; table: Table; key: string; fields: Set<string> }>();
 	for (const path of program.paths) {
-		const field = path.split('.')[0] ?? path;
-		// A to-one label resolves under the output's related layer instead of copying another row into storage.
+		const [field = path, next] = path.split('.');
+		// A to-one label resolves under the output's related layer when read; its search text reads the record itself.
 		const related = t.spec.fields[field];
-		if (path.includes('.') && related?.kind === 'ref') {
+		if (next !== undefined && related?.kind === 'ref') {
 			if (related.many === true) return yield* fail(`${t.model}.record_label: '${path}' must follow a to-one relation`);
-			if (typeof related.to !== 'string' && related.to.length !== 1)
+			const [to] = typeof related.to === 'string' ? [related.to] : related.to;
+			if ((typeof related.to !== 'string' && related.to.length !== 1) || to === undefined)
 				return yield* fail(`${t.model}.record_label: '${path}' must name one target`);
-			follows_relation = true;
+			const table = all.get(to);
+			const [fk] = t.fieldCols.get(field) ?? [];
+			if (table === undefined || fk === undefined)
+				return yield* fail(`${t.model}.record_label: '${path}' follows no table`);
+			if (!table.cols.has(next)) return yield* fail(`${t.model}.record_label: unknown field '${path}'`);
+			const [key] = yield* keyOf(table.spec);
+			const hop = follows.get(field) ?? { fk, table, key: key?.name ?? 'id', fields: new Set<string>() };
+			hop.fields.add(next);
+			follows.set(field, hop);
+			dependencies.push(fk);
 			continue;
 		}
 		const computed = t.spec.computed?.[field];
@@ -1629,30 +1719,49 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string) {
 		else if (t.cols.has(field)) dependencies.push(...(t.fieldCols.get(field) ?? [field]));
 		else return yield* fail(`${t.model}.record_label: unknown field '${field}'`);
 	}
-	if (follows_relation) return undefined;
+	const roots = [...new Set(program.paths.map((path) => path.split('.')[0] ?? path))].filter((f) => !follows.has(f));
 	const deps = [...new Set(dependencies)].sort();
 	const args = deps.map((field, index) => `$${index + 1} AS ${q(field)}`);
 	const types = deps.map((field) => t.cols.get(field)?.type ?? 'text');
+	/** A value as the label reads it: an exact decimal as its text, every other field in its wire form. */
+	const encoded = (table: Table, field: string, value: string, alias: string) => {
+		const column = table.cols.get(field);
+		const info =
+			table.catalog.models.get(table.model)?.fields.get(field) ??
+			field_info(field, { kind: 'text' }, { pg: column?.type ?? 'text' });
+		return column?.type === 'numeric' ? `to_jsonb((${value})::text)` : wire(info, value, alias);
+	};
 	const values = yield* Effect.forEach(roots, (field) =>
 		Effect.gen(function* () {
 			const computed = t.spec.computed?.[field];
-			const column = t.cols.get(field);
-			if (column === undefined)
-				return yield* fail(`${t.model}.record_label: unknown field '${field}'`);
+			if (!t.cols.has(field)) return yield* fail(`${t.model}.record_label: unknown field '${field}'`);
 			const value = computed === undefined ? q(field) : (yield* exprSql(computed.expr, t, tz)).sql;
-			const info =
-				t.catalog.models.get(t.model)?.fields.get(field) ??
-				field_info(field, { kind: 'text' }, { pg: column.type });
-			const encoded =
-				column.type === 'numeric'
-					? `to_jsonb((${value})::text)`
-					: wire(info, value, 'label_inputs');
-			return `${lit(field)}, ${encoded}`;
+			return `${lit(field)}, ${encoded(t, field, value, 'label_inputs')}`;
 		})
 	);
-	const input = `SELECT jsonb_build_object(${values.join(', ')}) AS j FROM (SELECT ${args.length === 0 ? '1 AS unused' : args.join(', ')}) label_inputs`;
-	const read = (path: string) => `(label_row.j #> ARRAY[${path.split('.').map(lit).join(', ')}])`;
-	const body = label_text_sql(program.sql(read, true), `(${input}) label_row`, true);
+	const hops = [...follows].map(([field, hop], i) => ({ field, hop, as: `r${i}` }));
+	const related = hops.map(
+		({ hop, as }) =>
+			`, (SELECT jsonb_build_object(${[...hop.fields]
+				.sort()
+				.map((f) => `${lit(f)}, ${encoded(hop.table, f, `x.${q(f)}`, 'x')}`)
+				.join(', ')}) FROM ${q(hop.table.model)} x WHERE x.${q(hop.key)} = label_inputs.${q(hop.fk)}) AS ${as}`
+	);
+	const input = `SELECT jsonb_build_object(${values.join(', ')}) AS j${related.join('')} FROM (SELECT ${args.length === 0 ? '1 AS unused' : args.join(', ')}) label_inputs`;
+	const read = (path: string) => {
+		const [field = path, ...tail] = path.split('.');
+		const hop = hops.find((h) => h.field === field);
+		return hop === undefined
+			? `(label_row.j #> ARRAY[${path.split('.').map(lit).join(', ')}])`
+			: `(label_row.${hop.as} #> ARRAY[${tail.map(lit).join(', ')}])`;
+	};
+	const expression = program.sql(read, true);
+	// a label across a record that is missing is no label, as a read has it
+	const guarded =
+		hops.length === 0
+			? expression
+			: `(CASE WHEN ${hops.map(({ as }) => `label_row.${as} IS NOT NULL`).join(' AND ')} THEN ${expression} END)`;
+	const body = label_text_sql(guarded, `(${input}) label_row`, true);
 	const name = `fus_record_label_${t.model.slice(0, 22)}_${hash8(canonical([body, types]))}`;
 	let delimiter = '$record_label$';
 	while (body.includes(delimiter)) delimiter = `${delimiter.slice(0, -1)}_$`;
@@ -1662,11 +1771,25 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string) {
 		table: t.model,
 		deps,
 		create: [
-			`create or replace function ${q(name)}(${types.join(', ')}) returns text language sql immutable parallel safe set timezone = 'UTC' as ${delimiter}${body}${delimiter}`
+			// one reading other tables is PL/pgSQL, whose body is not bound to them before they exist
+			hops.length === 0
+				? `create or replace function ${q(name)}(${types.join(', ')}) returns text language sql immutable parallel safe set timezone = 'UTC' as ${delimiter}${body}${delimiter}`
+				: `create or replace function ${q(name)}(${types.join(', ')}) returns text language plpgsql stable parallel safe set timezone = 'UTC' as ${delimiter} begin return (${body}); end ${delimiter}`
 		],
 		drop: `drop function if exists ${q(name)}(${types.join(', ')}) cascade`
 	};
-	return { function: definition, deps, call: `${q(name)}(${deps.map(q).join(', ')})` };
+	return {
+		function: definition,
+		name,
+		deps,
+		call: `${q(name)}(${deps.map(q).join(', ')})`,
+		follows: hops.map(({ hop }) => ({
+			fk: hop.fk,
+			table: hop.table.model,
+			key: hop.key,
+			columns: [...hop.fields].sort()
+		}))
+	};
 });
 
 /** Constraint name → its declaration, for a writer's SQLSTATE map. */

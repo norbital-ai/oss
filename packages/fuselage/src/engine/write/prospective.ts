@@ -164,7 +164,8 @@ export function prospectiveBridge(
 					const argument = `$${params.length}::jsonb`;
 					params.push(JSON.stringify(group.map(({ item }) => item.change.id)));
 					const identities = `$${params.length}::jsonb`;
-					return `${q(source)} AS (SELECT original.* FROM ${q(model)} original WHERE NOT (original.id::text IN (SELECT jsonb_array_elements_text(${identities}))) UNION ALL SELECT * FROM jsonb_populate_recordset(${null_row_sql(model, cat.models.get(model)?.fields.keys() ?? [])},${argument}))`;
+					// inlined where the read names it, so its filters reach the stored table: materialized, it copies the table
+					return `${q(source)} AS NOT MATERIALIZED (SELECT original.* FROM ${q(model)} original WHERE NOT (original.id::text IN (SELECT jsonb_array_elements_text(${identities}))) UNION ALL SELECT * FROM jsonb_populate_recordset(${null_row_sql(model, cat.models.get(model)?.fields.keys() ?? [])},${argument}))`;
 				});
 				const body = statement.text.startsWith('WITH ')
 					? statement.text.slice(5)

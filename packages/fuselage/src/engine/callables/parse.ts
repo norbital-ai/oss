@@ -18,7 +18,9 @@ export function parse_callable(
 		model = callable.slice(0, dot),
 		member = callable.slice(dot + 1);
 	const verb = VERBS.find((verb) => verb === member);
-	if (verb !== undefined && Object.hasOwn(manifest.exposures, model))
+	// `erase` is a callable of a model that declares it alone
+	const declared = verb !== 'erase' || manifest.exposures[model]?.erase !== undefined;
+	if (verb !== undefined && Object.hasOwn(manifest.exposures, model) && declared)
 		return Result.succeed({ _tag: 'Verb', model, verb });
 	if (Object.hasOwn(manifest.automations, callable))
 		return Result.succeed({ _tag: 'Automation', automation: callable });

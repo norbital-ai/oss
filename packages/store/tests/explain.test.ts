@@ -59,7 +59,8 @@ describe('read query plans', () => {
 				})
 			);
 			expect(relationPlan).toContain(relationIndex.id.slice('index:line.'.length));
-			expect(relationPlan).toContain('SubPlan');
+			// the layer is read once for the page, never once a row
+			expect(relationPlan).not.toContain('SubPlan');
 		})
 	);
 });

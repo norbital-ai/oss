@@ -703,6 +703,7 @@ it.effect('exposure reports redacted non-hidden fields omitted by a narrow read 
 				create: [],
 				update: [],
 				delete: [],
+				erase: [],
 				moves: {}
 			}
 		});
@@ -726,6 +727,7 @@ it.effect('exposure reports redacted non-hidden fields omitted by a narrow read 
 					create: [],
 					update: [{ ...arm(), check: false, columns: { orders: ['title', 'note'] } }],
 					delete: [],
+					erase: [],
 					moves: {}
 				}
 			})

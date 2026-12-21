@@ -85,7 +85,8 @@ it('virtualizes Table smoothly across rapid scrolls and flips pages without skel
 				await new Promise<void>((resolve) => {
 					page2Gate.release = resolve;
 				});
-				return { items: { rows: makeRows(201, 50), next: null, total: 250 } };
+				// a later page counts nothing: the table keeps page 1's count
+				return { items: { rows: makeRows(201, 50), next: null } };
 			}
 			return { items: { rows: makeRows(1, 200), next: 'p2', total: 250 } };
 		}

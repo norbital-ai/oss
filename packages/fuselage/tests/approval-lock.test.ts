@@ -53,7 +53,7 @@ const manifest = (
 
 const locked_edges = (m: EngineManifest, catalog: Catalog) => {
  const statement = new Chain();
- lockPieces(m, catalog, statement, member, 'allp');
+ lockPieces(m, catalog, statement, member, 'allp', false);
  const sql = statement.sql('1').text;
  const touch = sql.slice(sql.indexOf('ap_touch AS'), sql.indexOf('ap_hit AS'));
  // the relationship names are manifest constants: literals in the statement text, never per-act parameters

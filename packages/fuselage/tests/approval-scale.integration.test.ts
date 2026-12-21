@@ -272,22 +272,20 @@ it.effect(
 	600_000
 );
 
-it.effect('callback reads match ordinary reads across held, unrelated and released records', () =>
+it.effect('each row reads the open request holding it, a held deletion included, and none once it is released', () =>
 	Effect.gen(function* () {
 		const first = held(yield* upload('lookup-a', roster(1, 'lookup-a', 'new', siteA)));
 		const second = held(yield* upload('lookup-b', roster(1, 'lookup-b', 'new', siteA)));
-		const read = (approval?: string) => {
+		const read = () => {
 			const columns = readOptions(
 				{ as: 'workspace' }, { now: NOW, today: TODAY, tz: 'UTC' },
-				{ approvals: new Set(['shifts']), approval }
+				{ approvals: new Set(['shifts']) }
 			).root?.('shifts', 's');
 			return value(`SELECT jsonb_agg(r."$approval" ORDER BY r.person) n FROM
-				(SELECT s.person, ${columns?.join(', ')} FROM shifts s WHERE s.person LIKE 'lookup-%') r`);
+				(SELECT s.person, ${columns?.map(([name, text]) => `(${text})::jsonb AS "${name}"`).join(', ')} FROM shifts s WHERE s.person LIKE 'lookup-%') r`);
 		};
 		const compare = (expected: unknown[]) => Effect.gen(function* () {
-			const original = yield* read();
-			expect(original).toMatchObject(expected);
-			for (const request of [first, second]) expect(yield* read(request)).toEqual(original);
+			expect(yield* read()).toMatchObject(expected);
 		});
 		yield* compare([{ request_id: first }, { request_id: second }]);
 		// Hold a deletion, then close the other request without removing its roster row.

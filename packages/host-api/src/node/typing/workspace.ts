@@ -4,9 +4,10 @@
 // written). Each workspace is a virtual root holding its text files, `.svelte` components as svelte2tsx shadows, and
 // `node_modules` mapped onto the host's package store at its canonical paths, so workspaces on the same packages share
 // parsed dependency files. This module owns that mapping and the whole-program check; the host owns processes and answers.
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Diagnostic, DiagnosticCategory, Project } from '@typescript/native/unstable/async';
 import type { SourceFile } from '@typescript/native/unstable/ast';
@@ -87,6 +88,26 @@ export const root_of = (key: string) =>
 	}-${(Hash.string(key) >>> 0).toString(36)}`;
 const parentOf = (rel: string) => rel.slice(0, Math.max(0, rel.lastIndexOf('/')));
 
+const digest = (text: string) => createHash('sha1').update(text).digest('base64');
+/**
+ * Components' shadows by path and content, most recently used last: an unchanged component is not converted again when
+ * its workspace is reopened in a new process or another tree of it is served. About 0.2 MiB each (HRMS's 77: 17 MiB).
+ */
+const converted = new Map<string, Shadow>();
+const CONVERTED = 128;
+const shadowOf = (path: string, text: string) => {
+	const key = `${path}\0${digest(text)}`,
+		hit = converted.get(key);
+	if (hit !== undefined) converted.delete(key);
+	const made = hit ?? shadow(path, text);
+	converted.set(key, made);
+	for (const old of converted.keys()) {
+		if (converted.size <= CONVERTED) break;
+		converted.delete(old);
+	}
+	return made;
+};
+
 /** Rebuilds `held` for `files`, returning what the server must re-read. */
 export function refresh(
 	held: Held,
@@ -102,7 +123,10 @@ export function refresh(
 	for (const [rel, text] of files)
 		if (rel.endsWith('.svelte')) {
 			const kept = held.shadows.get(rel);
-			shadows.set(rel, kept !== undefined && old.get(rel) === text ? kept : shadow(abs(rel), text));
+			shadows.set(
+				rel,
+				kept !== undefined && old.get(rel) === text ? kept : shadowOf(abs(rel), text)
+			);
 		}
 	const virtual = new Map<string, string>();
 	for (const [rel, s] of shadows) {
@@ -525,18 +549,8 @@ export function view(project: Project, held: Held) {
 					...lineColumn(sf.text, offset)
 				};
 	};
-	const diagnostics = async (files: readonly (string | undefined)[]): Promise<LangDiagnostic[]> => {
-		const found: Diagnostic[] = [];
-		for (const file of files)
-			found.push(
-				...(await project.program.getSyntacticDiagnostics(file)),
-				...(await project.program.getSemanticDiagnostics(file))
-			);
-		if (files.includes(undefined))
-			found.push(
-				...(await project.program.getConfigFileParsingDiagnostics()),
-				...(await project.program.getGlobalDiagnostics())
-			);
+	/** The compiler's diagnostics as the editor reads them: outside the workspace or before any mapped markup, none. */
+	const located = async (found: readonly Diagnostic[]): Promise<LangDiagnostic[]> => {
 		const out: LangDiagnostic[] = [];
 		const { DiagnosticCategory: categories } = await typescript();
 		for (const d of found) {
@@ -544,39 +558,292 @@ export function view(project: Project, held: Held) {
 				d.fileName === undefined
 					? { path: 'tsconfig.json', line: 1, column: 1 }
 					: await position(d.fileName, d.pos, !SCAFFOLD_ONLY.has(d.code));
-			// outside the workspace (a dependency, with skipLibCheck off) or before any mapped markup;
-			// whole-program checks also ignore synthetic probe/script files.
-			if (
-				at === undefined ||
-				at.path.startsWith('node_modules/') ||
-				(files.includes(undefined) && isSyntheticRel(at.path))
-			)
-				continue;
-			out.push({ ...at, code: d.code, category: categoryOf(categories, d.category), message: messageOf(d) });
+			if (at === undefined || at.path.startsWith('node_modules/')) continue;
+			out.push({
+				...at,
+				code: d.code,
+				category: categoryOf(categories, d.category),
+				message: messageOf(d)
+			});
 		}
-		for (const [path, sh] of held.shadows)
-			if (sh.error !== undefined && (files.includes(undefined) || files.includes(sh.path)))
-				out.push({
-					path,
-					...lineColumn(held.files.get(path) ?? '', sh.error.offset),
-					code: 0,
-					category: 'error',
-					message: sh.error.message
-				});
-		return out.slice(0, DIAGNOSTICS);
+		return out;
 	};
-	return { project, held, position, diagnostics, source };
+	/** A component's own parse error: svelte2tsx refused it, so its shadow is an empty module. */
+	const refused = (shadows: Iterable<[string, Shadow]>): LangDiagnostic[] =>
+		[...shadows].flatMap(([path, sh]) =>
+			sh.error === undefined
+				? []
+				: [
+						{
+							path,
+							...lineColumn(held.files.get(path) ?? '', sh.error.offset),
+							code: 0,
+							category: 'error' as const,
+							message: sh.error.message
+						}
+					]
+		);
+	/** These files' errors (a component as its shadow's path). */
+	const diagnostics = async (files: readonly string[]): Promise<LangDiagnostic[]> => {
+		const found: Diagnostic[] = [];
+		for (const file of files)
+			found.push(
+				...(await project.program.getSyntacticDiagnostics(file)),
+				...(await project.program.getSemanticDiagnostics(file))
+			);
+		return [
+			...(await located(found)),
+			...refused([...held.shadows].filter(([, sh]) => files.includes(sh.path)))
+		].slice(0, DIAGNOSTICS);
+	};
+	return { project, held, position, located, refused, diagnostics, source };
+}
+type View = ReturnType<typeof view>;
+
+// ── the whole program's diagnosis, kept by content: a later one rechecks what changed and what reaches it ──
+
+const Found = Schema.Struct({
+	path: Schema.String,
+	line: Schema.Number,
+	column: Schema.Number,
+	code: Schema.Number,
+	category: Schema.Literals(['error', 'warning', 'suggestion', 'message']),
+	message: Schema.String
+});
+/**
+ * A whole-program diagnosis, file by file, by content. A file's diagnostics change only with its own text, the files it
+ * imports (transitively), a global declaration, a config or the package graph (`basis`): a diagnosis from this state
+ * rechecks the changed files and the files that import them, and returns what a cold check of the same tree returns.
+ */
+export const DiagnosisState = Schema.Struct({
+	/** What the answers stand on besides the files: the package graph. Another basis rechecks every file. */
+	basis: Schema.String,
+	/** Root-relative served path (a component as its shadow) → its last diagnosis; configs are files that find nothing. */
+	files: Schema.Record(
+		Schema.String,
+		Schema.Struct({
+			/** The served text's digest. */
+			hash: Schema.String,
+			/** The program files its specifiers may resolve to, or `unknown`: a specifier names none of them. */
+			imports: Schema.Union([Schema.Array(Schema.String), Schema.Literal('unknown')]),
+			/** A change to it reaches files that do not import it: a config, a script, an augmentation, a reference. */
+			global: Schema.Boolean,
+			found: Schema.Array(Found)
+		})
+	),
+	/** The program's own diagnostics (config parsing, global), as its last full diagnosis found them. */
+	globals: Schema.Array(Found)
+});
+export type DiagnosisState = typeof DiagnosisState.Type;
+type Diagnosed = DiagnosisState['files'][string];
+
+const SPECIFIER =
+	/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"`])([^'"`\n]+)\1/g;
+const MODULE = /^\s*(?:import|export)\b/m;
+const AUGMENTS = /\bdeclare\s+(?:global|module)\b/;
+const REFERENCE = /^\/\/\/\s*<reference\s+([a-z-]+)\s*=\s*["']([^"']*)["']/gm;
+const CONFIGURATION = /(?:^|\/)(?:tsconfig[^/]*|package)\.json$/;
+/**
+ * Whether a change to this file reaches files that do not import it: a config, a script, an augmentation, a reference
+ * that adds a file, a lib or a package the program does not hold (svelte2tsx's `types="svelte"` adds nothing).
+ */
+const isGlobal = (rel: string, text: string, packages: ReadonlySet<string>) =>
+	CONFIGURATION.test(rel) ||
+	(!rel.endsWith('.json') &&
+		// a component's shadow and redirect are modules (svelte2tsx exports its default after a comment)
+		((componentOf(rel) === undefined && !MODULE.test(text)) ||
+			AUGMENTS.test(text) ||
+			[...text.matchAll(REFERENCE)].some(
+				([, kind, value = '']) => kind !== 'types' || !packages.has(value)
+			)));
+/** Where a relative specifier may land, over-approximated: every name module resolution could try. */
+const landings = (from: string, specifier: string) => {
+	const at = posix.join(posix.dirname(from), specifier),
+		bare = at.replace(/\.(?:[mc]?js|jsx)$/, ''),
+		extension = posix.extname(at);
+	return [
+		at,
+		...[
+			'.ts',
+			'.tsx',
+			'.d.ts',
+			'.js',
+			'.json',
+			'/index.ts',
+			'/index.tsx',
+			'/index.d.ts',
+			'/index.js'
+		].map((suffix) => `${at}${suffix}`),
+		...['.ts', '.tsx', '.mts', '.cts', '.d.ts', '.d.mts', '.d.cts'].map(
+			(suffix) => `${bare}${suffix}`
+		),
+		// `allowArbitraryExtensions`: `./x.svelte` is `x.d.svelte.ts`, which re-exports the shadow
+		...(extension === '' ? [] : [`${at.slice(0, -extension.length)}.d${extension}.ts`]),
+		...(at.endsWith('.svelte')
+			? ['_virtual__.ts', '_virtual__.js'].map(
+					(suffix) => `${at.slice(0, -'.svelte'.length)}${suffix}`
+				)
+			: [])
+	];
+};
+/** The program files `text` may import, or `unknown` when a specifier names none of them (an alias, a missing file). */
+const importsOf = (
+	rel: string,
+	text: string,
+	program: ReadonlySet<string>
+): Diagnosed['imports'] => {
+	const out = new Set<string>();
+	for (const [, , specifier = ''] of text.matchAll(SPECIFIER)) {
+		// a package's: the workspace's own files are only reached relatively (no `paths`, checked by the caller)
+		if (!specifier.startsWith('.') && !specifier.startsWith('/') && !specifier.startsWith('#'))
+			continue;
+		if (!specifier.startsWith('.')) return 'unknown';
+		const found = landings(rel, specifier).filter((path) => program.has(path));
+		if (found.length === 0) return 'unknown';
+		for (const path of found) out.add(path);
+	}
+	return [...out];
+};
+
+/**
+ * The whole program's errors and warnings, each file's from `prior` unless it or a file it reaches changed; a component
+ * as its editor path. By file, then the program's own (config, global), then components svelte2tsx refused; `full` when
+ * every file was checked. Checked on the program `reopen` builds afresh when given: an edited program keeps its
+ * predecessor's types alive, so a diagnosis on it holds both (HRMS, five edited diagnoses: 1.5 GiB, afresh 1 GiB; a full
+ * one outgrows the memory limit and its collector takes every core, 140 s of CPU).
+ */
+export async function diagnosis(
+	v: View,
+	basis: string,
+	prior: DiagnosisState | undefined,
+	reopen?: () => Promise<View>
+): Promise<{
+	readonly found: readonly LangDiagnostic[];
+	readonly state: DiagnosisState;
+	readonly full: boolean;
+}> {
+	const { held } = v,
+		root = `${held.root}/`;
+	const own: string[] = [],
+		packages = new Set<string>();
+	for (const name of await v.project.program.getSourceFileNames()) {
+		const served = held.lower.get(name.toLowerCase()) ?? name,
+			modules = served.lastIndexOf('/node_modules/');
+		if (modules !== -1) {
+			const [scope = '', pkg = ''] = served.slice(modules + '/node_modules/'.length).split('/');
+			packages.add(scope.startsWith('@') ? `${scope}/${pkg}` : scope);
+		} else if (served.startsWith(root)) own.push(served.slice(root.length));
+	}
+	// by path, as the compiler orders a whole program's
+	own.sort();
+	const inProgram = new Set(own),
+		textOf = (rel: string) => held.virtual.get(`${root}${rel}`) ?? held.files.get(rel) ?? '';
+	// configs: the workspace's own and the virtual one it is opened by
+	const configs = [
+		...[...held.files.keys()].filter((rel) => CONFIGURATION.test(rel)),
+		held.config.slice(root.length)
+	];
+	const aliased = ['paths', 'baseUrl', 'rootDirs'].some(
+		(option) => option in v.project.compilerOptions
+	);
+	const now = new Map<string, Omit<Diagnosed, 'found'>>();
+	for (const rel of configs) now.set(rel, { hash: digest(textOf(rel)), imports: [], global: true });
+	for (const rel of own) {
+		const text = textOf(rel);
+		now.set(rel, {
+			hash: digest(text),
+			imports: aliased ? 'unknown' : importsOf(rel, text, inProgram),
+			global: isGlobal(rel, text, packages)
+		});
+	}
+	const before = prior?.basis === basis ? prior : undefined,
+		dirty = new Set(
+			[...now.keys(), ...Object.keys(before?.files ?? {})].filter(
+				(rel) => now.get(rel)?.hash !== before?.files[rel]?.hash
+			)
+		);
+	// a changed file reaches what imports it, now or before (a deleted file's importers), and what names an unknown
+	const importers = new Map<string, Set<string>>();
+	for (const [rel, file] of [...Object.entries(before?.files ?? {}), ...now])
+		if (file.imports !== 'unknown')
+			for (const target of file.imports)
+				importers.set(target, (importers.get(target) ?? new Set()).add(rel));
+	const reached = new Set(dirty);
+	if (dirty.size > 0)
+		for (const [rel, file] of now) if (file.imports === 'unknown') reached.add(rel);
+	for (const rel of reached) for (const by of importers.get(rel) ?? []) reached.add(by);
+	const checkable = own.filter((rel) => !isSyntheticRel(rel)),
+		// past half the files, one whole-program check costs no more than file by file
+		full =
+			before === undefined ||
+			[...dirty].some(
+				(rel) => now.get(rel)?.global === true || before.files[rel]?.global === true
+			) ||
+			checkable.filter((rel) => reached.has(rel)).length * 2 > checkable.length,
+		checked = full ? checkable : checkable.filter((rel) => reached.has(rel));
+	const fresh = new Map<string, LangDiagnostic[]>(checked.map((rel) => [rel, []]));
+	const on = reopen === undefined ? v : await reopen(),
+		program = on.project.program;
+	// one file at a time: concurrent requests would each take a checker of the pool, and its types
+	const diagnostics: Diagnostic[] = full
+		? [...(await program.getSyntacticDiagnostics()), ...(await program.getSemanticDiagnostics())]
+		: [];
+	if (!full)
+		for (const rel of checked)
+			diagnostics.push(
+				...(await program.getSyntacticDiagnostics(`${root}${rel}`)),
+				...(await program.getSemanticDiagnostics(`${root}${rel}`))
+			);
+	for (const d of diagnostics) {
+		const served =
+			d.fileName === undefined
+				? undefined
+				: (held.lower.get(d.fileName.toLowerCase()) ?? d.fileName);
+		const file =
+			served?.startsWith(root) === true ? fresh.get(served.slice(root.length)) : undefined;
+		if (file !== undefined) file.push(...(await on.located([d])));
+	}
+	// the program's own diagnostics change only with what makes a diagnosis full: asked of part of a program, the
+	// compiler checks all of it on every checker it may run
+	const globals =
+		full || before === undefined
+			? await on.located([
+					...(await program.getConfigFileParsingDiagnostics()),
+					...(await program.getGlobalDiagnostics())
+				])
+			: before.globals;
+	const files: Record<string, Diagnosed> = {};
+	for (const [rel, file] of now)
+		files[rel] = { ...file, found: fresh.get(rel) ?? before?.files[rel]?.found ?? [] };
+	return {
+		found: [
+			...own.flatMap((rel) => files[rel]?.found ?? []),
+			...globals,
+			...v.refused(held.shadows)
+		].slice(0, DIAGNOSTICS),
+		state: { basis, files, globals },
+		full
+	};
 }
 
 class TypeCheckError extends Schema.TaggedError<TypeCheckError>()('TypeCheckError', {
 	message: Schema.String
 }) {}
 
-/** The whole program's diagnostics in a `tsc --api` process of its own, closed when it answers. */
+/**
+ * The whole program's diagnostics in a `tsc --api` process of its own, closed when it answers, and the state from which
+ * a check of an edited tree (`prior`, on the same `basis`) rechecks only the changed files and the files reaching them.
+ */
 export const check_workspace = Effect.fn('fuselage.check_workspace')(function* (
 	files: ReadonlyMap<string, string>,
 	modules: string | undefined,
-	options: { readonly timeout_ms?: number; readonly tsserver_path?: string } = {}
+	options: {
+		readonly timeout_ms?: number;
+		readonly tsserver_path?: string;
+		/** What the answers stand on besides the files (the package graph's content); default `modules`. */
+		readonly basis?: string;
+		readonly prior?: DiagnosisState;
+	} = {}
 ) {
 	const timeoutMs = options.timeout_ms ?? 600_000;
 	const held = holder('check', 'check');
@@ -598,7 +865,7 @@ export const check_workspace = Effect.fn('fuselage.check_workspace')(function* (
 					held.open = true;
 					const project = snapshot.getProject(held.config);
 					if (project === undefined) throw new Error("the workspace's tsconfig.json did not open");
-					return view(project, held).diagnostics([undefined]);
+					return diagnosis(view(project, held), options.basis ?? modules ?? '', options.prior);
 				},
 				catch: (cause) => new TypeCheckError({ message: String(cause) })
 			}).pipe(
@@ -621,7 +888,8 @@ export const check_workspace = Effect.fn('fuselage.check_workspace')(function* (
 
 /**
  * A host's language service over these workspaces: `holder` a workspace, `refresh` it, serve it through `filesystem`,
- * read it through `view`; `check_workspace` checks a whole program in a process of its own. Positions, diagnostics and
+ * read it through `view`, diagnose its whole program by `diagnosis`; `check_workspace` checks a whole program in a process
+ * of its own. Positions, diagnostics and
  * holders derive from these (`Parameters<typeof type_service.offset_in>[1]`, `ReturnType<typeof type_service.holder>`).
  */
 export const type_service = {
@@ -635,5 +903,6 @@ export const type_service = {
 	holder,
 	offset_in,
 	view,
+	diagnosis,
 	check_workspace
 };

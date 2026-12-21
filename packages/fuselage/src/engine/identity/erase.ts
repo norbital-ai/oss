@@ -1,7 +1,7 @@
-// Erasure. What identity owns: the build's erasable-field set and the admission of a model erase
-// (admin-only, never routed to approval, `locked` rules).
-// The remove/anonymise statement of a tenant model is the write compiler's generated delete/update without a
-// transform; it consults `judgeErase` first.
+// Erasure admission, beside the authority it judges: the erasable-field set a lock lets an anonymise change, and the
+// admission of `<model>.erase` on a model that declares `erase` (an administrator or an `erase` grant's holder, never
+// routed to approval, `locked` rules). It erases records, never a member: one who leaves is archived. The remove/anonymise
+// statement is the write compiler's generated delete/update without a transform (`write/erase.ts`), judged here first.
 import { Array as EffectArray, Effect, Predicate } from 'effect';
 import type { FuselageError } from '../../protocol/errors.ts';
 import type { Json } from '../../decl/values.ts';
@@ -85,7 +85,8 @@ export function erasableFields(m: EngineManifest, model: string): string[] {
 type EraseRequest =
 	{ mode: 'remove' } | { mode: 'anonymise'; set: { readonly [field: string]: Json } };
 /**
- * Admission of erasure on stored rows. Removal respects every lock, and anonymisation changes excepted or erasable fields.
+ * Admission of erasure on stored rows the caller's erase scope admits: the model declares `erase` and the caller may erase
+ * it; removal respects every lock, and on a locked row anonymisation changes only excepted or erasable fields.
  */
 export const judgeErase = Effect.fnUntraced(function* (
 	m: EngineManifest,
@@ -98,11 +99,11 @@ export const judgeErase = Effect.fnUntraced(function* (
 	{ ok: true } | { ok: false; code: 'forbidden' | 'locked' | 'invalid_input'; message: string },
 	FuselageError
 > {
-	if (!auth.admin)
-		return { ok: false, code: 'forbidden', message: 'Only an administrator can erase.' };
 	const spec = m.models[model];
-	if (spec === undefined)
-		return { ok: false, code: 'invalid_input', message: `No model '${model}'.` };
+	if (spec === undefined || m.exposures[model]?.erase === undefined)
+		return { ok: false, code: 'invalid_input', message: `${model} declares no erase.` };
+	if (!auth.admin && (auth.models[model]?.erase.length ?? 0) === 0)
+		return { ok: false, code: 'forbidden', message: 'You may not erase these records.' };
 	const cat = catalog_of(m);
 	const rules = yield* Effect.forEach(Object.values(spec.locks ?? {}), (rule) =>
 		Effect.map(toPred(m, model, rule.where), (where) => ({ where, except: rule.except }))
@@ -113,16 +114,6 @@ export const judgeErase = Effect.fnUntraced(function* (
 			? { ok: false, code: 'locked', message: 'A locked record can only be anonymised.' }
 			: { ok: true };
 	const names = Object.keys(req.set);
-	const stored = names.find((f) => {
-		const k = spec.fields[f];
-		return k === undefined || ['seq', 'sum', 'count'].includes(k.kind);
-	});
-	if (stored !== undefined)
-		return {
-			ok: false,
-			code: 'invalid_input',
-			message: `'${stored}' is not a stored authored field.`
-		};
 	const erasable = new Set(erasableFields(m, model));
 	for (const row of rows)
 		for (const rule of locked(row)) {

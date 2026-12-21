@@ -35,6 +35,17 @@ function currentBackfills(m: EngineManifest, c: Chain): string {
 		WHERE r.automation = ${c.p(SYNC_BACKFILL)} AND (${current.length === 0 ? 'false' : current.join(' OR ')})`;
 }
 
+/**
+ * SQL: whether an active connection of a write sync has no first page of its current generation, each looked up by that
+ * page's key (`enqueueBackfills`), never among every backfill kept.
+ */
+export function missingBackfills(m: EngineManifest, c: Chain): string {
+	const pairs = [...syncs_of(m).values()].filter((s) => s.write).map((s) =>
+		`(i.integration = ${c.p(s.definition)} AND NOT EXISTS (SELECT 1 FROM sys_run r
+			WHERE r.key = ${key(`${c.p(s.name)}::text`, 'i.id::text', generation(m, s, c, 'i.updated_at'), 'NULL::text')}))`);
+	return pairs.length === 0 ? 'false' : `EXISTS (SELECT 1 FROM sys_integration i WHERE i.active AND (${pairs.join(' OR ')}))`;
+}
+
 /** The generation's first key prevents boot rescans; an unresolved failure must remain visible/replayable. */
 export function retainedBackfills(m: EngineManifest, c: Chain): string {
 	return `${currentBackfills(m, c)} AND ((r.input ->> 'after' IS NULL AND r.input ->> 'replay_of' IS NULL)

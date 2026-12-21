@@ -2,7 +2,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
-import { Array as EffectArray, Effect, Scope } from 'effect';
+import { Array as EffectArray, Effect, Schema, Scope } from 'effect';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -66,6 +66,7 @@ const json = (v: unknown): Json =>
 						: typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
 							? v
 							: String(v);
+const printedRow = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 const param = (v: Json): string | number | boolean | null =>
 	v === null || typeof v !== 'object' ? v : JSON.stringify(v);
 
@@ -125,7 +126,12 @@ export const exec =
 				})
 		).pipe(
 			Effect.map((r) =>
-				r.rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, json(v)])))
+				r.rows.map((row) =>
+					// a compiled read prints each row as one JSON text (`j`): parsed as its caller parses it
+					Object.fromEntries(
+						Object.entries(row).map(([k, v]) => [k, k === 'j' && typeof v === 'string' ? printedRow(v) : json(v)])
+					)
+				)
 			)
 		);
 /** Many statements as one script (DDL, a migration file). */

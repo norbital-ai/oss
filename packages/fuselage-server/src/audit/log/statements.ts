@@ -123,6 +123,17 @@ export const log_statements = (input: AppendOnlyLogSpec) =>
 						params
 					} satisfies Sql;
 				}),
+			/** When each of `ids` was recorded, as `detail` answers it: the times an append answers. */
+			recorded: (scope: readonly string[], ids: readonly string[]) =>
+				Effect.gen(function* () {
+					yield* scopeValues(scope);
+					const { params, bind, where } = base(scope);
+					where.push(`r.id = ANY(ARRAY(SELECT jsonb_array_elements_text(${bind(JSON.stringify(ids))}::jsonb)))`);
+					return {
+						text: `SELECT r.id, to_char(r.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded_at FROM ${table} r WHERE ${where.join(' AND ')}`,
+						params
+					} satisfies Sql;
+				}),
 			append: (scope: readonly string[], events: readonly Json[]) =>
 				Effect.gen(function* () {
 					yield* scopeValues(scope);

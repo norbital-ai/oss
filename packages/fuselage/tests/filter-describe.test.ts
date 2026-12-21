@@ -133,6 +133,7 @@ const grant = (model: string, output = 'default'): ModelAuthority => ({
 	create: [],
 	update: [],
 	delete: [],
+	erase: [],
 	moves: {}
 });
 const dispatch = grant('jobs', 'dispatch');
@@ -731,6 +732,7 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 					create: [],
 					update: [],
 					delete: [],
+					erase: [],
 					moves: {}
 				}
 			});

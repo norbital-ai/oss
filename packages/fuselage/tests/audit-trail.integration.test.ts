@@ -29,7 +29,9 @@ const manifest: EngineManifest = {
 		items: {
 			outputs: { default: { items: { fields: 'all' } } },
 			create: { columns: { items: ['title'] } },
-			update: { columns: { items: ['title'] } }
+			update: { columns: { items: ['title'] } },
+			// an item's title may name a person: the model opts into erasure
+			erase: { fields: ['title'] }
 		}
 	}
 };

@@ -443,8 +443,9 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 				...output,
 				select,
 				page: yield* store(page({ limit, ...(top.after === undefined ? {} : { after: top.after }) })),
-				// a root page counts every row it matches (`total`) in the same statement
-				total: true,
+				// the first page counts every row the read matches (`total`), in the same statement; a later page's rows are
+				// the same scope and filter after its cursor, so it keeps the count it started from and counts nothing
+				...(top.after === undefined ? { total: true as const } : {}),
 				...(rootWhere === undefined ? {} : { where: rootWhere }),
 				...(top.order_by === undefined ? {} : { order: yield* store(order(top.order_by, cat, root)) }),
 				...(typeof top.search === 'string' && top.search !== '' ? { search: top.search } : {})

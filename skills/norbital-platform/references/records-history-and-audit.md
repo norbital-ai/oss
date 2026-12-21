@@ -6,7 +6,7 @@
 - History is always on: one revision per committed change (`direct`, `cascade`, `derived`, `seed`, `erased`, `restored`, plus approval `request`), pruned to ~256 revisions/row.
 - Pages read past states with `ctx.history(model, id, { at: { instant } | { revision } })` (or root `as_of` with layers); server uses `ctx.query` with `as_of`. Access requires output grant `history: true` + current root `where` (unrestricted/admin sees deleted history until pruned/erased).
 - Restore (`RecordShell`'s native history restore, backed by `ctx.ui.fuselage?.restore?.preview` → `run(model, record, revision, live)`) is a guarded update appending a revision; never rewinds DB or restores deleted rows, owned children or derived fields.
-- Erasure rewrites stored values, records `erased` revisions without old values, and purges holding approval requests and notices.
+- Records belong to the workspace: by default they are created, updated, deleted and archived (a member who leaves is archived), never erased. A model whose records hold personal data a law may require erasing (a customer under PDPA or GDPR) opts in with `erase: { fields: [...] }`, its personal fields; only it has `<model>.erase`, granted as `erase: {}`. Erasure removes the records with their whole history, or anonymises those fields and purges their earlier values, records `erased` revisions without old values, and purges holding approval requests and notices. Deleting a whole workspace is a separate host action.
 
 ## Audit, telemetry & live data
 

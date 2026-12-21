@@ -22,7 +22,7 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { read_composed, read_engine, ReadDeps, readTargets } from '../query/engine.ts';
-import { composable, readOptions, scopeOf } from '../query/reader.ts';
+import { composable, printed, readOptions, scopeOf } from '../query/reader.ts';
 import type { Bridge } from '../services.ts';
 import type { Item } from './flatten.ts';
 import { CommitAnswer, LOST_OUTCOME } from './result.ts';
@@ -41,7 +41,7 @@ export function readableBy(
 /** The scope of the policies granting `verb` admits the row (`writePredicates`), as the act's native read found it. */
 export function writableBy(
 	auth: Authority,
-	verb: 'update' | 'delete',
+	verb: 'update' | 'delete' | 'erase',
 	c: string,
 	row: RowData,
 	writable: ReadonlyMap<string, boolean>
@@ -74,8 +74,8 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 		scope === undefined || scope.authority.admin
 			? []
 			: tables.filter((table) => readsAny(scope.authority, table));
-	const writes: readonly ('update' | 'delete')[] =
-		scope?.writable === undefined ? [] : ['update', 'delete'];
+	const writes: readonly ('update' | 'delete' | 'erase')[] =
+		scope?.writable === undefined ? [] : scope.erase === true ? ['erase'] : ['update', 'delete'];
 	const reads = checks.flatMap((table) => [
 		[table, undefined] as const,
 		...writes
@@ -107,7 +107,7 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 								rows: (path) => (path === table ? writePredicates(authority, table, verb) : undefined)
 							}
 			}
-		).pipe(Effect.map(composable), Effect.mapError(from_store));
+		).pipe(Effect.map((statement) => composable(printed(statement))), Effect.mapError(from_store));
 	});
 	const recorded = fingerprinting(db);
 	const [res, seen] = yield* Effect.all(
@@ -116,7 +116,8 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 				db,
 				grouped.map(([t, targets]) =>
 					composable({
-						text: `SELECT ${storedRowSql(cat, t, 't')} AS j FROM ${q(t)} t JOIN jsonb_populate_recordset(${null_row_sql(t, cat.models.get(t)?.fields.keys() ?? [])}, $1::jsonb) r ON t.id = r.id`,
+						// by its key, whatever the table holds: a join may hash the whole table
+						text: `SELECT ${storedRowSql(cat, t, 't')} AS j FROM ${q(t)} t WHERE t.id = ANY(ARRAY(SELECT r.id FROM jsonb_populate_recordset(${null_row_sql(t, cat.models.get(t)?.fields.keys() ?? [])}, $1::jsonb) r))`,
 						params: [
 							JSON.stringify([...new Set(targets.map(([, id]) => id))].map((id) => ({ id })))
 						]
@@ -169,26 +170,30 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 	if (preds !== undefined && preds.length === 0) return ids.map(() => null);
 	// a write reads every stored layer it may touch, whatever its caller's read outputs show: the caller's write scope
 	// picks the rows alone
-	const [res, within] = yield* db.read([
+	const [res, within] = yield* read_composed(db, [
 		composable(
-			yield* compile_gets(cat, c, want, select, readOptions({ as: 'workspace' }, b)).pipe(
-				Effect.mapError(from_store)
+			printed(
+				yield* compile_gets(cat, c, want, select, readOptions({ as: 'workspace' }, b)).pipe(
+					Effect.mapError(from_store)
+				)
 			)
 		),
 		...(writeScope === undefined || preds === undefined
 			? []
 			: [
 					composable(
-						yield* compile_gets(
-							cat,
-							c,
-							want,
-							{ fields: ['id'], relations: {} },
-							{
-								...readOptions({ as: 'caller', authority: writeScope.authority }, b),
-								scope: { rows: (path) => (path === c ? preds : undefined) }
-							}
-						).pipe(Effect.mapError(from_store))
+						printed(
+							yield* compile_gets(
+								cat,
+								c,
+								want,
+								{ fields: ['id'], relations: {} },
+								{
+									...readOptions({ as: 'caller', authority: writeScope.authority }, b),
+									scope: { rows: (path) => (path === c ? preds : undefined) }
+								}
+							).pipe(Effect.mapError(from_store))
+						)
 					)
 				])
 	]);
@@ -207,9 +212,16 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 	)(res.rows).pipe(Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message)));
 	const byId = new Map<string, RowData>();
 	for (const { j } of rows) if (j !== null) byId.set(j.id, j);
-	// one answer an id, in `want` order
-	for (const [index, id] of want.entries())
-		if (within !== undefined && within.rows[index]?.['j'] == null) byId.delete(id);
+	// the rows the caller's write scope keeps, of those read
+	if (within !== undefined) {
+		const writable = new Set(
+			within.rows.flatMap((row) => {
+				const j = row['j'];
+				return Predicate.isObject(j) && typeof j['id'] === 'string' ? [j['id']] : [];
+			})
+		);
+		for (const id of want) if (!writable.has(id)) byId.delete(id);
+	}
 	return ids.map((id) => (id === null ? null : (byId.get(id) ?? null)));
 });
 
@@ -268,8 +280,10 @@ export const resolveUpserts = Effect.fn('Fuselage.resolveUpserts')(function* (
 		db,
 		tables.map(([t, { on, items }]) =>
 			composable({
-				text: `SELECT DISTINCT ${storedRowSql(cat, t, 't')} AS j FROM ${q(t)} t JOIN jsonb_populate_recordset(${null_row_sql(t, cat.models.get(t)?.fields.keys() ?? [])}, $1::jsonb) r
-			ON ${on.map((f) => `t.${q(f)} ${required(m, t, f) ? '=' : 'IS NOT DISTINCT FROM'} r.${q(f)}`).join(' AND ')}`,
+				// each input row looks its key up (`OFFSET 0` keeps it a lookup): a join may hash the whole table
+				text: `SELECT DISTINCT x.j FROM jsonb_populate_recordset(${null_row_sql(t, cat.models.get(t)?.fields.keys() ?? [])}, $1::jsonb) r
+			CROSS JOIN LATERAL (SELECT ${storedRowSql(cat, t, 't')} AS j FROM ${q(t)} t
+			WHERE ${on.map((f) => `t.${q(f)} ${required(m, t, f) ? '=' : 'IS NOT DISTINCT FROM'} r.${q(f)}`).join(' AND ')} OFFSET 0) x`,
 				params: [
 					JSON.stringify(
 						items.map(({ values }) =>
@@ -328,12 +342,11 @@ export const dry_run = Effect.fn('Fuselage.dry_run')(function* (
 export function transformBridge(
 	manifest: EngineManifest,
 	db: TenantDb,
-	invocation: Invocation,
-	approval?: string
+	invocation: Invocation
 ): Bridge & { tables(): readonly string[]; fingerprints(): readonly Fingerprint[] } {
 	const tables = new Set<string>();
 	const recorded = fingerprinting(db);
-	const reader = read_engine({ db: recorded.db, manifest, approval });
+	const reader = read_engine({ db: recorded.db, manifest });
 	const bindings: Bindings = {
 		now: invocation.ctx.now,
 		today: invocation.ctx.today,

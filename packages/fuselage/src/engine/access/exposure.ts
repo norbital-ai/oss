@@ -531,6 +531,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			...(spec.delete !== undefined && (a.admin || (ca?.delete.length ?? 0) > 0)
 				? { delete: true }
 				: {}),
+			...(spec.erase !== undefined && (a.admin || (ca?.erase.length ?? 0) > 0) ? { erase: true } : {}),
 			grants: (() => {
 				const conditionalCols = a.admin
 					? []

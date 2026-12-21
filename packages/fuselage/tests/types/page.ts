@@ -5,7 +5,7 @@ import { Form, Table, type UiContext } from '@norbital-ai/ui';
 import type { PageContext } from '../../src/page/index.ts';
 import type { ActOutput, Id, PlainDate, Row } from '../../src/index.ts';
 import type { Decimal } from '@norbital-ai/store';
-import type { Committed, PendingApproval } from '../../src/decl/ctx.ts';
+import type { ActInput, Callable, Committed, PendingApproval } from '../../src/decl/ctx.ts';
 import './registry.ts';
 import type { RowApproval, RowState } from '../../src/decl/names.ts';
 import type { Running } from '../../src/decl/ctx.ts';
@@ -131,6 +131,17 @@ ctx.act({ 'notice_notes.import': { rows: [{ notice, note: 'x' }] } });
 ctx.run('orders_renote', { ids: [order.id], note: 5 });
 // @ts-expect-error P9 an unknown callable
 ctx.act({ 'orders.nope': {} });
+// erase is a callable of a model that opts into it alone: its declared personal fields, a row or rows
+declare const buyer: Row<'customers'>;
+ctx.act({ 'customers.erase': { target: buyer } });
+ctx.act({ 'customers.erase': { target: [buyer], set: { name: 'Erased', email: null } } });
+is<Eq<ActOutput<'customers.erase'>, null>>();
+is<Eq<Extract<Callable, `${string}.erase`>, 'customers.erase'>>();
+is<Eq<ActInput<'orders.erase'>, never>>();
+// @ts-expect-error P13 a model that declares no erase has none
+ctx.act({ 'orders.erase': { target: order } });
+// @ts-expect-error P14 an anonymised field takes its own kind's value
+ctx.act({ 'customers.erase': { target: buyer, set: { name: 5 } } });
 ctx.act({ 'orders.update': [{ target: order, set: { note: 'x' } }] });
 // @ts-expect-error P10 a field the update allowlist leaves out
 ctx.act({ 'orders.update': [{ target: order, set: { number: 'x' } }] });

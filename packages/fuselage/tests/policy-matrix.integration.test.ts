@@ -242,6 +242,7 @@ const all = (model: string): ModelAuthority => ({
 	create: [],
 	update: [],
 	delete: [],
+	erase: [],
 	moves: {}
 });
 const who = (

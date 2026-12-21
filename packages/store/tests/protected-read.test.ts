@@ -135,7 +135,7 @@ describe('read contract', () => {
 			expect(compiled.sql.text).toMatch(
 				/^WITH "\$vec" AS \(SELECT \w+\."id", \(\w+\."fus_embedding" <=> \$\d+::vector\) AS d FROM "document" \w+ WHERE \w+\."fus_embedding" IS NOT NULL ORDER BY \w+\."fus_embedding" <=> \$\d+::vector LIMIT 100\)/
 			);
-			expect(compiled.sql.text).toContain('UNION ALL SELECT jsonb_build_object(\'$total\', count(*)) AS j FROM "$fused"');
+			expect(compiled.sql.text).toContain(`UNION ALL SELECT '{"$total": ' || count(*) || '}' AS j FROM "$fused"`);
 			const wider = yield* read(cat, 'document', { search: '/semantic needle', limit: 50 });
 			const widerSql = yield* compile(
 				cat,

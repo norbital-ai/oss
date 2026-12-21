@@ -259,7 +259,10 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 {#if rows.length > 0}
 	<div class="relative min-w-0" style={`padding-left:${indent}px`} data-nested-table-wrap>
 		<div
-			class="group/nested border-border relative min-w-0 border-l bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] [[data-parent-selected]_&]:border-l-[color-mix(in_oklab,var(--color-brand)_42%,var(--color-border))]"
+			class={[
+				'group/nested border-border relative min-w-0 bg-[color-mix(in_oklab,var(--color-background)_48%,var(--color-card))] [[data-parent-selected]_&]:border-l-[color-mix(in_oklab,var(--color-brand)_42%,var(--color-border))]',
+				indent > 0 && 'border-l'
+			]}
 			data-nested-rail
 			role="presentation"
 			onpointerenter={syncThumb}

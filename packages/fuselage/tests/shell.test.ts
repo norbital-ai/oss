@@ -275,6 +275,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 		create: [],
 		update: [],
 		delete: [],
+		erase: [],
 		moves: {},
 		...over
 	});
@@ -1248,6 +1249,7 @@ describe('visitor fetch', () => {
 					create: [],
 					update: [],
 					delete: [],
+					erase: [],
 					moves: {}
 				}
 			}

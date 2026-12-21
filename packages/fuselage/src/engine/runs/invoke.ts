@@ -525,7 +525,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 											field: Schema.String
 										}),
 										{
-											text: 'SELECT id, name, mime, size, field FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))',
+											text: 'SELECT id, name, mime, size, field FROM sys_file WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))',
 											params: [JSON.stringify(ids)]
 										}
 									)
@@ -824,7 +824,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								runPiece(c, 'progressed', `UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || ${c.p({
 										ratio: decoded.ratio ?? null,
 										text: decoded.text?.slice(0, 500) ?? null
-									})}::jsonb ELSE progress END WHERE id IN (SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb))`);
+									})}::jsonb ELSE progress END WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb)))`);
 								const result = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 								if (result.captured.some((row) => row.new?.['state'] === 'stopped')) {
 									job.stop();
@@ -843,7 +843,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									runPiece(
 										c,
 										'scan_checkpoint',
-										`UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || jsonb_build_object('$scan', ${c.p(call.checkpoint)}::jsonb) ELSE progress END WHERE id IN (SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb))`
+										`UPDATE sys_run SET progress = CASE WHEN state = 'running' THEN coalesce(progress, '{}'::jsonb) || jsonb_build_object('$scan', ${c.p(call.checkpoint)}::jsonb) ELSE progress END WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(job.ids)}::jsonb)))`
 									);
 									const result = yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 									if (result.captured.some((row) => row.new?.['state'] === 'stopped')) {

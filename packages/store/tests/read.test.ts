@@ -879,10 +879,12 @@ describe('compiled reads and aggregates', () => {
 			const textGets = yield* exec(pg)(
 				yield* compile_gets(cat, 'item', ['b', 'missing', 'a'], { fields: null, relations: {} })
 			);
-			expect(textGets.map((row) => row['j'])).toEqual([
-				{ id: 'b', name: 'Beta' },
-				null,
-				{ id: 'a', name: 'Alpha' }
+			// every row found, once, in no order: its caller finds each by its id
+			expect(
+				textGets.map((row) => row['j']).toSorted((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)))
+			).toEqual([
+				{ id: 'a', name: 'Alpha' },
+				{ id: 'b', name: 'Beta' }
 			]);
 			const uuidGets = yield* exec(pg)(
 				yield* compile_gets(cat, 'customer', [customerId, 'not-a-uuid'], {
@@ -890,10 +892,7 @@ describe('compiled reads and aggregates', () => {
 					relations: {}
 				})
 			);
-			expect(uuidGets.map((row) => row['j'])).toEqual([
-				{ id: customerId, code: 'C', name: 'Acme' },
-				null
-			]);
+			expect(uuidGets.map((row) => row['j'])).toEqual([{ id: customerId, code: 'C', name: 'Acme' }]);
 			// natural and composite keys are read by their key fields rather than `compile_gets`
 			expect(
 				(yield* Effect.flip(

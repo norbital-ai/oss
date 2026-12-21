@@ -17,10 +17,13 @@ import { admin as fixtureAdmin, manifest as base, NOW } from './write-fixture.ts
 const LINES = 2_001;
 const lines = base.exposures.lines;
 if (lines?.create === undefined) throw new Error('The write fixture needs a lines create.');
-/** The write fixture with an effect on each created line. */
+/** The write fixture with an effect on each created line, its lines opted into erasure. */
 const manifest: EngineManifest = {
 	...base,
-	exposures: { ...base.exposures, lines: { ...lines, create: { ...lines.create, effect: true } } }
+	exposures: {
+		...base.exposures,
+		lines: { ...lines, create: { ...lines.create, effect: true }, erase: { fields: ['label'] } }
+	}
 };
 const EffectInput = Schema.Struct({
 	ids: Schema.Array(Schema.String),

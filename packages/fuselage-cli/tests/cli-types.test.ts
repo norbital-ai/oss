@@ -83,6 +83,8 @@ it.live(
 				'<script lang="ts">\n\timport Card from \'./Card.svelte\';\n</script>\n\n<Card>\n\t<p>body</p>\n\t{#snippet footer()}<p>end</p>{/snippet}\n</Card>\n'
 			);
 			expect(yield* diagnostics()).toEqual([]);
+			// the state the next check after an edit rechecks only the changed files and their importers from
+			expect(existsSync(join(root, '.norbital', 'cache', 'types-state.json'))).toBe(true);
 
 			write('src/value.ts', "export const value = 'changed';\n");
 			write(

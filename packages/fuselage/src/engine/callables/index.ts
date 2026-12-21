@@ -376,6 +376,9 @@ export const commitActs = (
 					])
 				].sort();
 				const erasures = rec.commits.flatMap((plan) => plan.commit.erasures ?? []);
+				// an erase is never held: no request's statement carries one
+				if (mode !== undefined && erasures.length > 0)
+					return yield* record(refused('approval_split', 'An erase is never held for approval; submit it separately.'));
 
 				const unchanged = rec.commits.flatMap((x) => x.commit.unchanged ?? []);
 				const pieces = rec.commits.flatMap((x) => x.commit.pieces ?? []);
@@ -682,7 +685,8 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 			})),
 			{ conflict: 'keep' }
 		);
-		// each run is new, or the same run already queued (a retried start): any other id clash is a key reuse
+		// each run is new, or the same run already queued (a retried start): any other id clash is a key reuse; each id
+		// looks its run up by key (`OFFSET 0` keeps it a lookup), never by a join that may hash the whole run table
 		const result = yield* nativeCommit(e.db.write, config.live.publish, chain,
 			Schema.Struct({
 				...CapturedResult.fields,
@@ -690,7 +694,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 				same: Schema.Number,
 				next_due: Schema.NullOr(Schema.String)
 			}),
-				`(SELECT count(*)::int FROM ${inserted}) AS created, (SELECT count(*)::int FROM sys_run s JOIN jsonb_to_recordset(${chain.p(r.runs.map((run) => ({ id: run.id, input: run.input })))}::jsonb) x(id text, input jsonb) ON s.id = x.id WHERE s.automation = ${chain.p(r.automation)} AND s.actor = ${chain.p(actor)} AND s.input = x.input) AS same, ${next_due(chain)} AS next_due`
+				`(SELECT count(*)::int FROM ${inserted}) AS created, (SELECT count(*)::int FROM jsonb_to_recordset(${chain.p(r.runs.map((run) => ({ id: run.id, input: run.input })))}::jsonb) x(id text, input jsonb) CROSS JOIN LATERAL (SELECT 1 FROM sys_run s WHERE s.id = x.id AND s.automation = ${chain.p(r.automation)} AND s.actor = ${chain.p(actor)} AND s.input = x.input OFFSET 0) s) AS same, ${next_due(chain)} AS next_due`
 		);
 		if (result.next_due !== null)
 			yield* config.wake.at(result.next_due);

@@ -41,6 +41,8 @@ export const customers = model('customers', {
 	},
 	update: { fields: ['name', 'email', 'tier', 'tags'] },
 	delete: {},
+	// a buyer's personal data: the model opts into erasure
+	erase: { fields: ['name', 'email', 'tags'] },
 	indexes: { find: { text: ['name'] } }
 });
 

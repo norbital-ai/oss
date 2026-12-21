@@ -45,7 +45,9 @@ const before: EngineManifest = {
 	exposures: {
 		documents: {
 			outputs: { default: { documents: { fields: 'all' } } },
-			update: { columns: { documents: ['title', 'quantity', 'removed', 'secret'] } }
+			update: { columns: { documents: ['title', 'quantity', 'removed', 'secret'] } },
+			// the erasures below are this model's: it opts in
+			erase: { fields: ['title', 'secret'] }
 		}
 	}
 };
@@ -66,7 +68,8 @@ const after: EngineManifest = {
 	exposures: {
 		articles: {
 			outputs: { default: { articles: { fields: 'all' } } },
-			update: { columns: { articles: ['heading', 'quantity', 'secret'] } }
+			update: { columns: { articles: ['heading', 'quantity', 'secret'] } },
+			erase: { fields: ['heading', 'secret'] }
 		}
 	}
 };

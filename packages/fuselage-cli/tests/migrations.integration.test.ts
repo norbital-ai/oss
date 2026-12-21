@@ -86,7 +86,7 @@ const prior_versioned_audit: Parameters<typeof generate>[3] = (schema) =>
 			.map((object) => object.id !== 'engine:fus_audit' ? object : {
 				...object,
 				create: object.create.map((sql) => sql.replace(
-					/\t\tif operation='update' and not exists\([\s\S]*?\t\tend if;\n/, ''
+					/\t\tif operation='update' and \(select meta->>'schema'[\s\S]*?\t\tend if;\n/, ''
 				))
 			}),
 		...history,
@@ -361,6 +361,80 @@ describe('committed workspace migrations', () => {
 					.write({ text: "update entry set name='b' where id=$1", params: [ID] })
 					.pipe(Effect.flip);
 				expect(String(blocked)).toContain('closed');
+			})
+		).pipe(Effect.provide(NodeServices.layer))
+	);
+	it.live('build keeps a label across a relation that a Fuselage release now keeps for search, on rows that exist', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const directory = yield* root;
+				const source = join(directory, 'migrations');
+				const labelled: EngineManifest = {
+					...initial,
+					models: {
+						client: { description: 'A client', record_label: 'record.name', fields: { name: { kind: 'text' } } },
+						visit: {
+							description: 'A visit',
+							record_label: "record.client.name + ' · ' + record.number",
+							fields: { number: { kind: 'text' } }
+						}
+					},
+					relationships: { 'visit.client': { to: 'client' } }
+				};
+				const fresh = yield* generate(null, migration_schema(labelled), { number: 1, name: 'initial' }, migration_objects);
+				// the previous release: the label read when read, no column, no search document, nothing keeping either
+				const kept = /^(create:function:fus_record_label_visit_|create:function:visit\.|create:function:store_label_follow|create:trigger:visit\.store_search|create:trigger:client\.fus_label_|create:index:visit\.visit__gin__)/;
+				const sql = fresh.file.sql
+					.split('\n\n-- step ')
+					.filter((block) => !kept.test(block))
+					.join('\n\n-- step ')
+					.replace(/("client" uuid not null),\n\t"fus_record_label" text,\n\tfus_search tsvector [^\n]*\n/, '$1\n');
+				expect(sql).not.toContain('fus_record_label_visit_');
+				expect(sql).not.toContain('"fus_record_label" text,');
+				const previous = { ...fresh.file, sql };
+				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open())),
+					inspect = { text: INTROSPECT, params: [] },
+					empty = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
+				yield* db.write({ text: executable(previous), params: [] });
+				const lines = migration_lines(yield* db.rows(IntrospectRow, inspect), true, true);
+				yield* fs.makeDirectory(source, { recursive: true });
+				yield* fs.writeFileString(join(source, previous.name), previous.sql);
+				yield* fs.writeFileString(join(source, 'snapshot.json'), fresh.snapshot);
+				yield* fs.writeFileString(join(source, 'physical.json'), physical_definitions_of({ '': empty, [previous.name]: lines }));
+				yield* fs.writeFileString(
+					join(source, 'migrations.lock.json'),
+					lock_of(fresh.snapshot, [previous], { physical: { '': physical_hash(empty), [previous.name]: physical_hash(lines) } })
+				);
+				const refused = yield* prepare_migrations(directory, labelled, { kind: 'verify' }).pipe(Effect.flip);
+				expect(refused.message).toContain('run fuselage build');
+				yield* prepare_migrations(directory, labelled, { kind: 'generate' });
+				const bundle = yield* read_migrations(source);
+				expect(bundle.files.map((file) => file.name)).toEqual([previous.name, '0002_runtime_functions.sql']);
+				const runtime = bundle.files[1]?.sql ?? '';
+				// additive: the column, its rows given their label, then the search document over it in one rewrite
+				const at = (text: string) => runtime.indexOf(text);
+				expect(at('alter table "visit" add column "fus_record_label" text')).toBeGreaterThan(-1);
+				expect(at('update "visit" m set "fus_record_label"')).toBeGreaterThan(at('alter table "visit" add column "fus_record_label" text'));
+				expect(at('alter table "visit" add column fus_search')).toBeGreaterThan(at('update "visit" m set "fus_record_label"'));
+				expect(runtime).toContain('create index "visit__gin__');
+				expect(runtime).toContain('create trigger store_search before insert or update of "client", "number" on "visit"');
+				expect(runtime).not.toMatch(/drop table|drop column if exists "?(?!fus_)/);
+				// rows written by the previous release are found by the label once the migration ran, with no revision written
+				const CLIENT = '22222222-2222-2222-2222-222222222222';
+				yield* db.write({ text: "insert into client(id,name) values($1,'Acme Rope')", params: [CLIENT] });
+				yield* db.write({ text: "insert into visit(id,client,number) values($1,$2,'V1')", params: [ID, CLIENT] });
+				yield* db.write({ text: executable({ name: '0002_runtime_functions.sql', sql: runtime }), params: [] });
+				const Kept = Schema.Struct({ label: Schema.NullOr(Schema.String), found: Schema.Boolean, revision: Schema.Number });
+				const read = db.rows(Kept, {
+					text: "select fus_record_label as label, fus_search @@ fus_search_query('rope', false) as found, revision from visit",
+					params: []
+				});
+				expect(yield* read).toEqual([{ label: 'Acme Rope · V1', found: true, revision: 1 }]);
+				// …and kept as the client it follows changes
+				yield* db.write({ text: "update client set name='Basalt Twine' where id=$1", params: [CLIENT] });
+				expect(yield* read).toEqual([{ label: 'Basalt Twine · V1', found: false, revision: 1 }]);
+				yield* prepare_migrations(directory, labelled, { kind: 'verify' });
 			})
 		).pipe(Effect.provide(NodeServices.layer))
 	);

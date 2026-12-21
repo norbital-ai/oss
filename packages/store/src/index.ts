@@ -47,6 +47,7 @@ export {
 export { StoreError } from './errors.ts';
 export { sha256, to_hex, sha256_hex, canonical } from './hash.ts';
 export {
+	OUTBOX_STATUS,
 	SYNC_STATUS,
 	type SyncStatus,
 	type Var,
