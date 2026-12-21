@@ -606,6 +606,8 @@ for (const touch of [false, true]) {
 					return [x, y];
 				};
 				await document.fonts.ready;
+				// geometry as the browser paints it: a table's columns lock where it first lays them out, before that paint
+				await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 				const type = required(target.querySelector('[data-field=type] [data-field-body]'));
 				const value = required(type.querySelector('[data-selector-value]'));
 				expect(value.textContent?.trim()).toBe('Advance');

@@ -29,10 +29,12 @@ import {
 	LIMITS
 } from '../src/engine/contracts.ts';
 import type { GuestProgram } from '@norbital-ai/host-api';
-import { type GuestOptions } from '../src/engine/guest/runner.ts';
+import { traceMapOf, type GuestOptions } from '../src/engine/guest/runner.ts';
 
 const EFFECT = JSON.stringify(createRequire(import.meta.url).resolve('effect'));
-const ERRORS = JSON.stringify(fileURLToPath(new URL('../src/decl/errors/refusal.ts', import.meta.url)));
+const ERRORS = JSON.stringify(
+	fileURLToPath(new URL('../src/decl/errors/refusal.ts', import.meta.url))
+);
 
 /** Unknown module exports cross the real runtime attachment boundary without acquiring a claimed callback type. */
 const attach_unknown = (body: unknown): void => {
@@ -219,22 +221,24 @@ const ok = (o: GuestOutcome): Json => {
 };
 
 describe('a filter that lost a value', () => {
-	it.effect('is refused before it crosses, with its path: JSON would drop it and the read match more', () =>
-		Effect.gen(function* () {
-			for (const [lost, path] of [
-				['lost operand', 't.where.id.ne'],
-				['lost condition', 't.where.title'],
-				['lost in a list', 't.where.or[1].id.in[0]']
-			] as const) {
-				const { crossings, bridge } = recorder();
-				const outcome = yield* run('automation', 'edge_gen', { case: lost }, bridge);
-				expect(JSON.stringify(shape(outcome)), lost).toContain(`${path}: is undefined`);
-				expect(crossings, lost).toEqual([]);
-			}
-			expect(ok(yield* run('automation', 'edge_gen', { case: 'caught lost' }))).toBe('invalid');
-			// an option left undefined is one left out: only a filter would change what it matches
-			expect(ok(yield* run('automation', 'edge_gen', { case: 'left out' }))).toBe(1);
-		})
+	it.effect(
+		'is refused before it crosses, with its path: JSON would drop it and the read match more',
+		() =>
+			Effect.gen(function* () {
+				for (const [lost, path] of [
+					['lost operand', 't.where.id.ne'],
+					['lost condition', 't.where.title'],
+					['lost in a list', 't.where.or[1].id.in[0]']
+				] as const) {
+					const { crossings, bridge } = recorder();
+					const outcome = yield* run('automation', 'edge_gen', { case: lost }, bridge);
+					expect(JSON.stringify(shape(outcome)), lost).toContain(`${path}: is undefined`);
+					expect(crossings, lost).toEqual([]);
+				}
+				expect(ok(yield* run('automation', 'edge_gen', { case: 'caught lost' }))).toBe('invalid');
+				// an option left undefined is one left out: only a filter would change what it matches
+				expect(ok(yield* run('automation', 'edge_gen', { case: 'left out' }))).toBe(1);
+			})
 	);
 });
 
@@ -290,7 +294,10 @@ describe('typed failures settle as an async body settles', () => {
 		{
 			name: 'an engine fault',
 			input: { case: 'read' },
-			answer: () => ({ ok: false, error: { kind: 'fuselage', code: 'forbidden', message: 'no read' } }),
+			answer: () => ({
+				ok: false,
+				error: { kind: 'fuselage', code: 'forbidden', message: 'no read' }
+			}),
 			expected: { kind: 'failed', code: 'guest_error', message: 'no read' }
 		}
 	];
@@ -462,49 +469,93 @@ describe('the bundle', () => {
 			const echo = attached(function* (count: number, input: { suffix: string }) {
 				return { count: yield* Effect.succeed(count + 1), suffix: input.suffix };
 			}, -1);
-			expect(yield* Effect.promise(() => echo(4, { suffix: 'done' }))).toEqual({ count: 5, suffix: 'done' });
-			const allow = attached_verdict(function* () { return Verdict.allow(); }, -1);
+			expect(yield* Effect.promise(() => echo(4, { suffix: 'done' }))).toEqual({
+				count: 5,
+				suffix: 'done'
+			});
+			const allow = attached_verdict(function* () {
+				return Verdict.allow();
+			}, -1);
 			expect(yield* Effect.promise(() => allow())).toEqual({ kind: 'allow' });
 			const deny = attached_verdict(function* () {
 				return yield* Effect.fail(new Refusal({ message: 'No update.', field: 'title', row: 2 }));
 			}, -1);
 			expect(yield* Effect.promise(() => deny())).toEqual({
-				kind: 'refuse', message: 'No update.', at: { field: 'title', row: 2 }
+				kind: 'refuse',
+				message: 'No update.',
+				at: { field: 'title', row: 2 }
 			});
 		})
 	);
 
-	it.effect('data-only seed attachments retain generator metadata and refuse execution without an edge', () =>
-		Effect.acquireUseRelease(
-			Effect.sync(() => ({ wrap: attached.wrap, verdict: attached.verdict,
-				seed: Object.getOwnPropertyDescriptor(globalThis, Symbol.for('norbital.fuselage.seedBuild')) })),
-			() => Effect.gen(function* () {
-				attached.wrap = undefined;
-				attached.verdict = undefined;
-				Object.defineProperty(globalThis, Symbol.for('norbital.fuselage.seedBuild'), { value: true, configurable: true });
-				let invoked = false;
-				const body = function* namedSeedBody() { invoked = true; return 3; };
-				const wrapped = attached(body, -1);
-				expect(wrapped.name).toBe(body.name);
-				expect(Reflect.get(wrapped, Symbol.for('norbital.fuselage.generator'))).toBe(body);
-				const verdict_body = function* () { invoked = true; return Verdict.allow(); };
-				const verdict = attached_verdict(verdict_body, -1);
-				expect(Reflect.get(verdict, Symbol.for('norbital.fuselage.generator'))).toBe(verdict_body);
-				const rejected = yield* Effect.flip(Effect.tryPromise({ try: () => wrapped(), catch: (error) => error }));
-				const denied = yield* Effect.flip(Effect.tryPromise({ try: () => verdict(), catch: (error) => error }));
-				for (const failure of [rejected, denied]) {
-					expect(failure).toBeInstanceOf(Error);
-					expect(failure).toMatchObject({ message: 'a declaration body cannot run in a data-only seed build' });
-				}
-				expect(invoked).toBe(false);
-			}),
-			(previous) => Effect.sync(() => {
-				attached.wrap = previous.wrap;
-				attached.verdict = previous.verdict;
-				const key = Symbol.for('norbital.fuselage.seedBuild');
-				if (previous.seed === undefined) Reflect.deleteProperty(globalThis, key);
-				else Object.defineProperty(globalThis, key, previous.seed);
-			})
-		)
+	it.effect(
+		'data-only seed attachments retain generator metadata and refuse execution without an edge',
+		() =>
+			Effect.acquireUseRelease(
+				Effect.sync(() => ({
+					wrap: attached.wrap,
+					verdict: attached.verdict,
+					seed: Object.getOwnPropertyDescriptor(
+						globalThis,
+						Symbol.for('norbital.fuselage.seedBuild')
+					)
+				})),
+				() =>
+					Effect.gen(function* () {
+						attached.wrap = undefined;
+						attached.verdict = undefined;
+						Object.defineProperty(globalThis, Symbol.for('norbital.fuselage.seedBuild'), {
+							value: true,
+							configurable: true
+						});
+						let invoked = false;
+						const body = function* namedSeedBody() {
+							invoked = true;
+							return 3;
+						};
+						const wrapped = attached(body, -1);
+						expect(wrapped.name).toBe(body.name);
+						expect(Reflect.get(wrapped, Symbol.for('norbital.fuselage.generator'))).toBe(body);
+						const verdict_body = function* () {
+							invoked = true;
+							return Verdict.allow();
+						};
+						const verdict = attached_verdict(verdict_body, -1);
+						expect(Reflect.get(verdict, Symbol.for('norbital.fuselage.generator'))).toBe(
+							verdict_body
+						);
+						const rejected = yield* Effect.flip(
+							Effect.tryPromise({ try: () => wrapped(), catch: (error) => error })
+						);
+						const denied = yield* Effect.flip(
+							Effect.tryPromise({ try: () => verdict(), catch: (error) => error })
+						);
+						for (const failure of [rejected, denied]) {
+							expect(failure).toBeInstanceOf(Error);
+							expect(failure).toMatchObject({
+								message: 'a declaration body cannot run in a data-only seed build'
+							});
+						}
+						expect(invoked).toBe(false);
+					}),
+				(previous) =>
+					Effect.sync(() => {
+						attached.wrap = previous.wrap;
+						attached.verdict = previous.verdict;
+						const key = Symbol.for('norbital.fuselage.seedBuild');
+						if (previous.seed === undefined) Reflect.deleteProperty(globalThis, key);
+						else Object.defineProperty(globalThis, key, previous.seed);
+					})
+			)
 	);
+});
+
+it("parses a program's source map once, however many runs read their stacks through it", () => {
+	const program = {
+		source: 'export {}',
+		source_map: JSON.stringify({ version: 3, sources: ['a.ts'], names: [], mappings: 'AAAA' })
+	};
+	const first = traceMapOf(program, program.source_map);
+	expect(traceMapOf(program, program.source_map)).toBe(first);
+	expect(traceMapOf({ ...program }, program.source_map)).not.toBe(first);
 });

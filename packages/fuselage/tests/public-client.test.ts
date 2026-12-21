@@ -121,7 +121,6 @@ it.effect(
 				preview: null,
 				nav: [],
 				surfaces: { agent: true, studio: true, inbox: true, runs: true, settings: true },
-				inbox: 0,
 				kiosks: [],
 				envoys: { private: 'private-envoy-name' },
 				startable: [],

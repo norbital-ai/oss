@@ -30,7 +30,18 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ActInput, ActMap, ActOptions, Callable, Committed, HistoryOptions, PendingApproval, ReadRequest, ReadRequestBase, WriteTarget } from '../decl/ctx.ts';
+import type {
+	ActInput,
+	ActMap,
+	ActOptions,
+	Callable,
+	Committed,
+	HistoryOptions,
+	PendingApproval,
+	ReadRequest,
+	ReadRequestBase,
+	WriteTarget
+} from '../decl/ctx.ts';
 import { ActRefused, ActUnknown, act_failure, type ActFailure } from '../decl/errors/act.ts';
 import {
 	type AiPort,
@@ -65,7 +76,14 @@ import {
 } from '@norbital-ai/host-api';
 import { ReadFailed } from '../decl/errors/read.ts';
 import { nullable_of_expr } from '../decl/model.ts';
-import type { AutomationName, FileSyncName, Is, ModelName, ReadSyncName, ReadableName } from '../decl/names.ts';
+import type {
+	AutomationName,
+	FileSyncName,
+	Is,
+	ModelName,
+	ReadSyncName,
+	ReadableName
+} from '../decl/names.ts';
 import type { StartInput } from '../decl/runtime/facilities.ts';
 import type { AutomationSpecOf } from '../decl/runtime/names.ts';
 import type { SyncControlInput } from '../decl/runtime/sync.ts';
@@ -186,9 +204,9 @@ type KitInput<N> = N extends `${infer C}.erase`
 	: ActInput<N>;
 /**
  * Reads, writes, approval decisions, uploads and automation starts through the real host routes under one authority, with
-	 * native decoded values and typed failures. `query` takes the page's and `ctx.query`'s read request: a layer map of
-	 * roots and their declared layers, answered per root. Result schemas describe the running manifest; use an explicit
-	 * decoder when a test needs a more specific output type. Writes are batches: `act` takes a
+ * native decoded values and typed failures. `query` takes the page's and `ctx.query`'s read request: a layer map of
+ * roots and their declared layers, answered per root. Result schemas describe the running manifest; use an explicit
+ * decoder when a test needs a more specific output type. Writes are batches: `act` takes a
  * map of generated callables to their inputs; a policy `check` that denies fails with `ActRefused` (`rule`, `row`, `path`, `field`), one that
  * approves answers `pending_approval`.
  */
@@ -202,13 +220,19 @@ type NativeActAnswer = Effect.Success<ReturnType<NativeAnswers['map']>>;
 /** A native queued-job receipt, including the actual written records or held approval. */
 type NativeJobAnswer = Effect.Success<ReturnType<NativeAnswers['queued']>>;
 interface KitQuery {
-	<const R extends ReadRequestBase>(request: ReadRequest<R>): Effect.Effect<NativeReadAnswer, ReadFailed>;
+	<const R extends ReadRequestBase>(
+		request: ReadRequest<R>
+	): Effect.Effect<NativeReadAnswer, ReadFailed>;
 }
-type KitActInput<A extends ActMap> = A & (string extends keyof A
-	? Readonly<Record<string, Json>>
-	: { readonly [N in keyof A]: N extends KitCallable ? NoInfer<KitInput<N>> : never });
+type KitActInput<A extends ActMap> = A &
+	(string extends keyof A
+		? Readonly<Record<string, Json>>
+		: { readonly [N in keyof A]: N extends KitCallable ? NoInfer<KitInput<N>> : never });
 interface KitAct {
-	<const A extends ActMap>(acts: KitActInput<A>, options?: ActOptions): Effect.Effect<NativeActAnswer, ActFailure>;
+	<const A extends ActMap>(
+		acts: KitActInput<A>,
+		options?: ActOptions
+	): Effect.Effect<NativeActAnswer, ActFailure>;
 }
 interface Caller {
 	readonly authority: Authority;
@@ -223,7 +247,9 @@ interface Caller {
 	 * or just before an approval request. A record as of a revision: take its `at`, then read the root with `as_of`.
 	 */
 	history<C extends string>(
-		model: Is<C, ReadableName>, id: NoInfer<Id<C>>, options?: HistoryOptions<C>
+		model: Is<C, ReadableName>,
+		id: NoInfer<Id<C>>,
+		options?: HistoryOptions<C>
 	): Effect.Effect<NativeHistory, ReadFailed>;
 	readonly act: KitAct;
 	/** Decodes the native job receipt or call output with the supplied result schema. */
@@ -235,8 +261,10 @@ interface Caller {
 	): Effect.Effect<O, ActFailure | Schema.SchemaError>;
 	/** Native manual sync control through its real host route. */
 	sync_control<const M extends string, const S extends string>(
-		model: Is<M, ModelName>, sync: Is<S, FileSyncName<M> | ReadSyncName<M>>,
-		input: NoInfer<SyncControlInput<M, S>>, options?: { id?: string }
+		model: Is<M, ModelName>,
+		sync: Is<S, FileSyncName<M> | ReadSyncName<M>>,
+		input: NoInfer<SyncControlInput<M, S>>,
+		options?: { id?: string }
 	): Effect.Effect<NativeJobAnswer, ActFailure>;
 	upload(
 		field: `${string}.${string}`,
@@ -246,7 +274,11 @@ interface Caller {
 	readonly approvals: {
 		decide(
 			request_id: string,
-			input: { revision?: number; decision: 'approve' | 'reject' | 'request_changes' | 'withdraw'; reason?: string }
+			input: {
+				revision?: number;
+				decision: 'approve' | 'reject' | 'request_changes' | 'withdraw';
+				reason?: string;
+			}
 		): Effect.Effect<void, ActFailure>;
 	};
 }
@@ -328,7 +360,8 @@ const read_log_rows = (rows: readonly LogRow[], x: LogQuery): readonly LogRow[] 
 			(x.run === undefined || r.run === x.run) &&
 			LOG_INDEX.every(
 				(name) =>
-					x[name] === undefined || (Predicate.isObject(r.attributes) && r.attributes[name] === x[name])
+					x[name] === undefined ||
+					(Predicate.isObject(r.attributes) && r.attributes[name] === x[name])
 			) &&
 			(x.since === undefined || Date.parse(r.at) >= Date.parse(x.since)) &&
 			(x.until === undefined || Date.parse(r.at) < Date.parse(x.until))
@@ -376,6 +409,11 @@ type TestEngineBase<P extends TestPorts> = {
 	ports?: Layer.Layer<P, KitFailure>;
 	fakes?: Ai extends P ? { ai?: never } : { ai?: CassetteOptions };
 	links?: null;
+	/**
+	 * Automations whose schedules never fire in this workspace: a test of other mechanisms does not pay for them (an AI
+	 * automation's weekly run, which a test host with no model only refuses). A test still starts one by hand.
+	 */
+	crons_off?: readonly string[];
 	/** The integration providers `integrations.pair` pairs an instance with (a test's fake provider). */
 	providers?: readonly Provider[];
 	host?: Partial<ShellHostConfig> & {
@@ -403,7 +441,10 @@ type Kit = {
 	/** A write callback's native stored reader (`ctx.query`), unscoped, in this workspace. */
 	readonly stored_query: KitQuery;
 	/** Fail the next single request containing all named query roots. Other reads continue normally. */
-	fail_next_read(roots: readonly [string, ...string[]], message: string): Effect.Effect<void, KitInvalid>;
+	fail_next_read(
+		roots: readonly [string, ...string[]],
+		message: string
+	): Effect.Effect<void, KitInvalid>;
 	/** An automation's native batch writer, under this caller's authority. */
 	body_acts(who: Holder | Authority): Effect.Effect<KitAct, FuselageError>;
 	readonly fakes: Fakes;
@@ -431,8 +472,14 @@ type Kit = {
 	 * writes the credential and status), `may` answers whether `who` may manage it (`null`: no such instance).
 	 */
 	readonly integrations: {
-		pair(instance: string, input: Json): Effect.Effect<void, EngineError | PortFailure | SendRefused>;
-		may(who: Holder | Authority, instance: string): Effect.Effect<boolean | null, EngineError | PortFailure | SendRefused>;
+		pair(
+			instance: string,
+			input: Json
+		): Effect.Effect<void, EngineError | PortFailure | SendRefused>;
+		may(
+			who: Holder | Authority,
+			instance: string
+		): Effect.Effect<boolean | null, EngineError | PortFailure | SendRefused>;
 	};
 	readonly count: { readonly reads: number; readonly writes: number; reset(): void };
 	readonly clock: { now(): string; set(instant: string): void; advance(value: string): void };
@@ -511,7 +558,11 @@ const JobResult = Schema.Union([
 ]);
 /** A native query row's fixed metadata; its manifest-dependent fields retain their decoded values. */
 const NativeReadRow = Schema.StructWithRest(
-	Schema.Struct({ id: Schema.String, $distance: Schema.optionalKey(Schema.Number), ...RowStateFields }),
+	Schema.Struct({
+		id: Schema.String,
+		$distance: Schema.optionalKey(Schema.Number),
+		...RowStateFields
+	}),
 	[Schema.Record(Schema.String, Schema.Unknown)]
 );
 type NativeReadRow = typeof NativeReadRow.Type;
@@ -639,7 +690,12 @@ const nativeAnswers = (manifest: EngineManifest) => {
 		}
 		return Schema.Struct(
 			path === root
-				? { id: identity(model), ...columns, $distance: Schema.optionalKey(Schema.Number), ...RowStateFields }
+				? {
+						id: identity(model),
+						...columns,
+						$distance: Schema.optionalKey(Schema.Number),
+						...RowStateFields
+					}
 				: { id: identity(model), ...columns, $label: RowStateFields.$label }
 		);
 	};
@@ -692,36 +748,37 @@ const nativeAnswers = (manifest: EngineManifest) => {
 			model = name.slice(0, dot),
 			callable = name.slice(dot + 1);
 		return callable === 'import'
-				? Schema.Struct({
-						rows: Schema.Array(
-							Schema.Struct({
-								index: Schema.NullOr(Schema.Int),
-								id: Schema.NullOr(identity(model)),
-								action: Schema.Literals(['created', 'updated', 'kept', 'skipped', 'deleted'])
-							})
-						)
-					})
-				: absent;
+			? Schema.Struct({
+					rows: Schema.Array(
+						Schema.Struct({
+							index: Schema.NullOr(Schema.Int),
+							id: Schema.NullOr(identity(model)),
+							action: Schema.Literals(['created', 'updated', 'kept', 'skipped', 'deleted'])
+						})
+					)
+				})
+			: absent;
 	};
 	const pendingApproval = Schema.Struct({
 		...outcomes.pending_approval.fields,
 		records
 	});
-	const startCodec =
-		Schema.Union([
-			pendingApproval,
-			Schema.Struct({
-				...outcomes.committed.fields,
-				output: jobHandle,
-				records
-			})
-		]);
+	const startCodec = Schema.Union([
+		pendingApproval,
+		Schema.Struct({
+			...outcomes.committed.fields,
+			output: jobHandle,
+			records
+		})
+	]);
 	const mapCodec = (acts: ActMap) =>
 		Schema.Union([
 			pendingApproval,
 			Schema.Struct({
 				...outcomes.committed.fields,
-				output: Schema.Struct(Object.fromEntries(Object.keys(acts).map((name) => [name, outputOf(name)]))),
+				output: Schema.Struct(
+					Object.fromEntries(Object.keys(acts).map((name) => [name, outputOf(name)]))
+				),
 				records
 			})
 		]);
@@ -744,15 +801,17 @@ const nativeAnswers = (manifest: EngineManifest) => {
 		});
 	return {
 		/** A read request's answer, per root, as native values. */
-		read: (request: unknown, value: unknown) =>
-			native(() => requestAnswer(request), value),
+		read: (request: unknown, value: unknown) => native(() => requestAnswer(request), value),
 		history: (model: string, value: unknown) => native(() => revisions(model), value),
-		run: (name: string, value: unknown) => Effect.gen(function* () {
-			const automation = m.automations[name];
-			if (automation?.mode !== 'call') return yield* native(() => startCodec, value);
-			const result = yield* Schema.decodeUnknownEffect(Schema.Struct({ kind: Schema.Literal('committed'), output: Schema.Unknown }))(value);
-			return yield* native(() => output_schema(m, automation.output), result.output);
-		}),
+		run: (name: string, value: unknown) =>
+			Effect.gen(function* () {
+				const automation = m.automations[name];
+				if (automation?.mode !== 'call') return yield* native(() => startCodec, value);
+				const result = yield* Schema.decodeUnknownEffect(
+					Schema.Struct({ kind: Schema.Literal('committed'), output: Schema.Unknown })
+				)(value);
+				return yield* native(() => output_schema(m, automation.output), result.output);
+			}),
 		map: (value: unknown, input: ActMap) => native(() => mapCodec(input), value),
 		queued: (value: unknown) => native(() => startCodec, value)
 	};
@@ -894,7 +953,9 @@ const PushBody = Schema.Struct({
 });
 
 /** A test workspace's controls, as the layer from `test_engine` provides them; the kit's `TestWorkspace` is this service. */
-export class TestEngine extends Context.Service<TestEngine, Kit>()('@norbital-ai/fuselage/tooling/TestEngine') {
+export class TestEngine extends Context.Service<TestEngine, Kit>()(
+	'@norbital-ai/fuselage/tooling/TestEngine'
+) {
 	/** A queued automation's actual native receipt, suitable as a `run` result decoder. */
 	static readonly JobResult = JobResult;
 	/** A native query row's fixed metadata; its manifest-dependent fields retain their decoded values. */
@@ -1062,8 +1123,7 @@ export const test_engine = <P extends TestPorts = never>(
 				},
 				logs: []
 			};
-			const overrides =
-				options.ports === undefined ? undefined : yield* Layer.build(options.ports);
+			const overrides = options.ports === undefined ? undefined : yield* Layer.build(options.ports);
 			if (
 				options.fakes?.ai !== undefined &&
 				overrides !== undefined &&
@@ -1095,9 +1155,18 @@ export const test_engine = <P extends TestPorts = never>(
 			const transport = (decode: (value: unknown) => Promise<TransportMessage>): TransportPort => ({
 				send: async (_kind, value) => record(await decode(value))
 			});
-			const mail = transport(async (value) => ({ _tag: 'Mail', ...(await Schema.decodeUnknownPromise(MailBody)(value)) }));
-			const sms = transport(async (value) => ({ _tag: 'Sms', ...(await Schema.decodeUnknownPromise(SmsBody)(value)) }));
-			const push = transport(async (value) => ({ _tag: 'Push', ...(await Schema.decodeUnknownPromise(PushBody)(value)) }));
+			const mail = transport(async (value) => ({
+				_tag: 'Mail',
+				...(await Schema.decodeUnknownPromise(MailBody)(value))
+			}));
+			const sms = transport(async (value) => ({
+				_tag: 'Sms',
+				...(await Schema.decodeUnknownPromise(SmsBody)(value))
+			}));
+			const push = transport(async (value) => ({
+				_tag: 'Push',
+				...(await Schema.decodeUnknownPromise(PushBody)(value))
+			}));
 			const phone = logged_phone(() => {}, true);
 			const files: FilesPort = {
 				put: async (bytes, meta) => {
@@ -1241,7 +1310,9 @@ export const test_engine = <P extends TestPorts = never>(
 				links,
 				Images.fromAbi(native.images),
 				// without a release, the docs directory stands in for one: only its `../docs/` reads are made
-				Docs.fromAbi(native.artifact ?? artifact_port(fileURLToPath(DOCS_DIR), fileURLToPath(DOCS_DIR))),
+				Docs.fromAbi(
+					native.artifact ?? artifact_port(fileURLToPath(DOCS_DIR), fileURLToPath(DOCS_DIR))
+				),
 				// the kit's MCP servers are this machine's
 				Mcp.fromAbi(yield* loopback_mcp_port),
 				Convert.fromAbi(off),
@@ -1317,11 +1388,14 @@ export const test_engine = <P extends TestPorts = never>(
 				Layer.succeed(HostIdentity, identityHost),
 				node,
 				Layer.succeed(EnvoyConfig, envoyConfig ?? {}),
-				Layer.effect(AgentHost, with_browser({
-					typeService: defaultTypeService,
-					...agentConfig,
-					nativeFeedback: shellConfig.feedback === undefined && shellConfig.live === undefined
-				})).pipe(Layer.provide(hostPorts)),
+				Layer.effect(
+					AgentHost,
+					with_browser({
+						typeService: defaultTypeService,
+						...agentConfig,
+						nativeFeedback: shellConfig.feedback === undefined && shellConfig.live === undefined
+					})
+				).pipe(Layer.provide(hostPorts)),
 				hostPorts,
 				Layer.succeed(TenantDb, db),
 				Layer.succeed(Clock.Clock, clock),
@@ -1371,23 +1445,30 @@ export const test_engine = <P extends TestPorts = never>(
 			const failures: { roots: readonly string[]; message: string }[] = [];
 			const reads = Layer.effect(
 				Reads,
-				Effect.map(Reads, (actual) => Reads.of({
-					run: (batch, reader, bindings, from) => Effect.suspend(() => {
-						if (failures.length > 0) {
-							for (const request of batch) {
-								if (request.kind !== 'request') continue;
-								const names = new Set(request.roots.map(({ root }) => root));
-								const index = failures.findIndex(({ roots }) => roots.every((name) => names.has(name)));
-								if (index < 0) continue;
-								const [failure] = failures.splice(index, 1);
-								if (failure) return Effect.fail(DbError.make('XX000', failure.message));
-							}
-						}
-						return actual.run(batch, reader, bindings, from);
+				Effect.map(Reads, (actual) =>
+					Reads.of({
+						run: (batch, reader, bindings, from) =>
+							Effect.suspend(() => {
+								if (failures.length > 0) {
+									for (const request of batch) {
+										if (request.kind !== 'request') continue;
+										const names = new Set(request.roots.map(({ root }) => root));
+										const index = failures.findIndex(({ roots }) =>
+											roots.every((name) => names.has(name))
+										);
+										if (index < 0) continue;
+										const [failure] = failures.splice(index, 1);
+										if (failure) return Effect.fail(DbError.make('XX000', failure.message));
+									}
+								}
+								return actual.run(batch, reader, bindings, from);
+							})
 					})
-				}))
+				)
 			).pipe(Layer.provide(ReadsLive));
-			const engineContext = yield* Layer.build(EngineLive(m, undefined, reads).pipe(Layer.provideMerge(base)));
+			const engineContext = yield* Layer.build(
+				EngineLive(m, undefined, reads).pipe(Layer.provideMerge(base))
+			);
 			const runs = Context.get(engineContext, Runs),
 				live = Context.get(engineContext, Live),
 				runHandlers = Context.get(engineContext, RunHandlers),
@@ -1397,6 +1478,13 @@ export const test_engine = <P extends TestPorts = never>(
 				throttle = Context.get(engineContext, SmartThrottle),
 				integration = Context.get(engineContext, Conversations),
 				syncs = Context.get(engineContext, Syncs);
+			const cronsOff = new Set(options.crons_off ?? []);
+			const scheduled = new Set((yield* runs.crons).map((entry) => entry.id));
+			const notScheduled = [...cronsOff].filter((name) => !scheduled.has(name));
+			if (notScheduled.length > 0)
+				return yield* new KitInvalid({
+					message: `TestWorkspace: crons_off names ${notScheduled.join(', ')}, which has no schedule in this workspace`
+				});
 
 			const shellBase = Layer.mergeAll(
 				RateLimits.layer.pipe(Layer.provide(Layer.succeed(TenantDb, db))),
@@ -1525,23 +1613,42 @@ export const test_engine = <P extends TestPorts = never>(
 			};
 			const authorityOf = (who: Holder | Authority) =>
 				'models' in who ? Effect.succeed(who) : compile_authority(m, who, `test:${randomUUID()}`);
-			const body_acts: Kit['body_acts'] = (who) => Effect.map(authorityOf(who), (authority): KitAct =>
-				<const A extends ActMap>(acts: KitActInput<A>, options: ActOptions = {}) => Effect.gen(function* () {
-					const decoded = yield* wireJson(acts).pipe(
-						Effect.flatMap((input) => decode_acts(m, input, options)),
-						Effect.mapError((error) => new ActRefused({ code: error instanceof FuselageError ? error.code : 'invalid_input', message: error.message }))
-					);
-					const b = yield* bindings;
-					const key = options.key ?? randomUUID();
-					const { outcome } = yield* calls.acts({
-						name: 'act', acts: decoded.acts, outputs: decoded.outputs, key, issuedAt: b.now,
-						authority, bindings: b, invocationId: key, from: 'Server'
-					}).pipe(Effect.orDie);
-					const failure = act_failure(outcome);
-					if (Option.isSome(failure)) return yield* Effect.fail(failure.value);
-					return yield* answer.map(outcome, acts).pipe(Effect.orDie);
-				}).pipe(Effect.provide(hostContext))
-			);
+			const body_acts: Kit['body_acts'] = (who) =>
+				Effect.map(
+					authorityOf(who),
+					(authority): KitAct =>
+						<const A extends ActMap>(acts: KitActInput<A>, options: ActOptions = {}) =>
+							Effect.gen(function* () {
+								const decoded = yield* wireJson(acts).pipe(
+									Effect.flatMap((input) => decode_acts(m, input, options)),
+									Effect.mapError(
+										(error) =>
+											new ActRefused({
+												code: error instanceof FuselageError ? error.code : 'invalid_input',
+												message: error.message
+											})
+									)
+								);
+								const b = yield* bindings;
+								const key = options.key ?? randomUUID();
+								const { outcome } = yield* calls
+									.acts({
+										name: 'act',
+										acts: decoded.acts,
+										outputs: decoded.outputs,
+										key,
+										issuedAt: b.now,
+										authority,
+										bindings: b,
+										invocationId: key,
+										from: 'Server'
+									})
+									.pipe(Effect.orDie);
+								const failure = act_failure(outcome);
+								if (Option.isSome(failure)) return yield* Effect.fail(failure.value);
+								return yield* answer.map(outcome, acts).pipe(Effect.orDie);
+							}).pipe(Effect.provide(hostContext))
+				);
 			const caller = (authority: Authority, address = '203.0.113.7'): Caller => {
 				const key = randomUUID();
 				authorities.set(key, authority);
@@ -1564,8 +1671,7 @@ export const test_engine = <P extends TestPorts = never>(
 							yield* request(PATHS.q, { reads: [{ m: member, a: args }] })
 						);
 						const error = Schema.decodeUnknownOption(WireError)(answer);
-						if (Option.isSome(error))
-							return yield* Effect.fail(new ReadFailed(error.value.error));
+						if (Option.isSome(error)) return yield* Effect.fail(new ReadFailed(error.value.error));
 						const reply = yield* Schema.decodeUnknownEffect(QReply)(answer).pipe(
 							Effect.mapError((e) => new ReadFailed({ code: 'internal', message: e.message }))
 						);
@@ -1577,12 +1683,14 @@ export const test_engine = <P extends TestPorts = never>(
 						return value;
 					}).pipe(
 						Effect.mapError((e) =>
-							e instanceof ReadFailed
-								? e
-								: new ReadFailed({ code: 'internal', message: e.message })
+							e instanceof ReadFailed ? e : new ReadFailed({ code: 'internal', message: e.message })
 						)
 					);
-				const sendAct = (body: Readonly<Record<string, unknown>>, opts: ActOptions = {}, path: string = PATHS.act) =>
+				const sendAct = (
+					body: Readonly<Record<string, unknown>>,
+					opts: ActOptions = {},
+					path: string = PATHS.act
+				) =>
 					Effect.gen(function* () {
 						const { key } = opts;
 						const id = key ?? randomUUID();
@@ -1631,9 +1739,7 @@ export const test_engine = <P extends TestPorts = never>(
 					options: HistoryOptions<C> = {}
 				) => {
 					return read('history', [model, id, options]).pipe(
-						Effect.flatMap((value) =>
-							answer.history(model, value).pipe(Effect.mapError(readError))
-						)
+						Effect.flatMap((value) => answer.history(model, value).pipe(Effect.mapError(readError)))
 					);
 				};
 				return {
@@ -1642,22 +1748,41 @@ export const test_engine = <P extends TestPorts = never>(
 					wire_query,
 					history,
 					act: <const A extends ActMap>(acts: KitActInput<A>, opts?: ActOptions) =>
-						sendAct({ acts }, opts).pipe(Effect.flatMap((value) =>
-							value.kind === 'running'
-								? Effect.die(new Error(`A kit write was handed off to run ${value.run}.`))
-								: answer.map(value, acts).pipe(Effect.orDie)
-						)),
+						sendAct({ acts }, opts).pipe(
+							Effect.flatMap((value) =>
+								value.kind === 'running'
+									? Effect.die(new Error(`A kit write was handed off to run ${value.run}.`))
+									: answer.map(value, acts).pipe(Effect.orDie)
+							)
+						),
 					run: <const A extends string, O>(
-						name: string extends A ? string : Is<A, AutomationName>, input: NoInfer<string extends A ? Json : StartInput<A>>, output: Schema.Decoder<O>, opts?: { id?: string }
-					) => sendAct({ callable: 'run', input: {
-						automation: name, input,
-						...(m.automations[name]?.mode === 'call' ? {} : { id: opts?.id ?? uuidv7(Date.parse(now)) })
-					} }).pipe(
-						Effect.flatMap((value) => value.kind === 'running' ? Effect.die(value) : answer.run(name, value).pipe(Effect.orDie)),
-						Effect.flatMap(Schema.decodeUnknownEffect(output))
-					),
+						name: string extends A ? string : Is<A, AutomationName>,
+						input: NoInfer<string extends A ? Json : StartInput<A>>,
+						output: Schema.Decoder<O>,
+						opts?: { id?: string }
+					) =>
+						sendAct({
+							callable: 'run',
+							input: {
+								automation: name,
+								input,
+								...(m.automations[name]?.mode === 'call'
+									? {}
+									: { id: opts?.id ?? uuidv7(Date.parse(now)) })
+							}
+						}).pipe(
+							Effect.flatMap((value) =>
+								value.kind === 'running'
+									? Effect.die(value)
+									: answer.run(name, value).pipe(Effect.orDie)
+							),
+							Effect.flatMap(Schema.decodeUnknownEffect(output))
+						),
 					sync_control: <const M extends string, const S extends string>(
-						model: Is<M, ModelName>, sync: Is<S, FileSyncName<M> | ReadSyncName<M>>, input: NoInfer<SyncControlInput<M, S>>, opts?: { id?: string }
+						model: Is<M, ModelName>,
+						sync: Is<S, FileSyncName<M> | ReadSyncName<M>>,
+						input: NoInfer<SyncControlInput<M, S>>,
+						opts?: { id?: string }
 					) => {
 						const id = opts?.id ?? uuidv7(Date.parse(now));
 						return sendAct({ model, sync, id, input }, { key: id }, PATHS.sync_control).pipe(
@@ -1665,21 +1790,31 @@ export const test_engine = <P extends TestPorts = never>(
 						);
 					},
 					approvals: {
-						decide: (request_id, input) => Effect.gen(function* () {
-							// A test can pin the review it saw or read the current view as this caller.
-							let revision = input.revision;
-							if (revision === undefined) {
-								const [view] = yield* read('approvals', [{ ids: [request_id], all: true }]).pipe(
-									Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ revision: Schema.Int })))),
-									Effect.mapError((e) => new ActRefused({ code: 'invalid_input', message: e.message }))
-								);
-								// An outsider or late caller may only know the original request.
-								// Still exercise the server's decision checks, without reading as another user.
-								revision = view?.revision ?? 1;
-							}
-							const value = yield* sendAct({ callable: 'approvals.decide', input: { request_id, ...input, revision } });
-							if (value.kind !== 'committed') return yield* Effect.die(value);
-						})
+						decide: (request_id, input) =>
+							Effect.gen(function* () {
+								// A test can pin the review it saw or read the current view as this caller.
+								let revision = input.revision;
+								if (revision === undefined) {
+									const [view] = yield* read('approvals', [{ ids: [request_id], all: true }]).pipe(
+										Effect.flatMap(
+											Schema.decodeUnknownEffect(
+												Schema.Array(Schema.Struct({ revision: Schema.Int }))
+											)
+										),
+										Effect.mapError(
+											(e) => new ActRefused({ code: 'invalid_input', message: e.message })
+										)
+									);
+									// An outsider or late caller may only know the original request.
+									// Still exercise the server's decision checks, without reading as another user.
+									revision = view?.revision ?? 1;
+								}
+								const value = yield* sendAct({
+									callable: 'approvals.decide',
+									input: { request_id, ...input, revision }
+								});
+								if (value.kind !== 'committed') return yield* Effect.die(value);
+							})
 					},
 					upload: (field, file) =>
 						Effect.gen(function* () {
@@ -1783,9 +1918,14 @@ export const test_engine = <P extends TestPorts = never>(
 							if (sync?.read !== true)
 								return yield* new KitInvalid({ message: `No remote read sync '${name}'.` });
 							const [result] = yield* db.read([
-								{ text: 'SELECT id FROM sys_integration WHERE integration = $1 ORDER BY id', params: [sync.definition] }
+								{
+									text: 'SELECT id FROM sys_integration WHERE integration = $1 ORDER BY id',
+									params: [sync.definition]
+								}
 							]);
-							const ids = (result?.rows ?? []).flatMap((row) => (typeof row['id'] === 'string' ? [row['id']] : []));
+							const ids = (result?.rows ?? []).flatMap((row) =>
+								typeof row['id'] === 'string' ? [row['id']] : []
+							);
 							const instance = options.instance ?? (ids.length === 1 ? ids[0] : undefined);
 							if (instance === undefined)
 								return yield* new KitInvalid({
@@ -1793,7 +1933,9 @@ export const test_engine = <P extends TestPorts = never>(
 								});
 							yield* syncs.page(name, instance, rows).pipe(
 								Effect.catch((error): Effect.Effect<never, ActFailure | EngineError> => {
-									const failure = act_failure(error instanceof FuselageError ? error.cause : undefined);
+									const failure = act_failure(
+										error instanceof FuselageError ? error.cause : undefined
+									);
 									return Option.isSome(failure) ? Effect.fail(failure.value) : Effect.fail(error);
 								})
 							);
@@ -1825,7 +1967,9 @@ export const test_engine = <P extends TestPorts = never>(
 				},
 				as: (who) => Effect.map(authorityOf(who), (authority) => caller(authority)),
 				visitor: (app, opts) =>
-					Effect.map(new Authorities(m, 'test').visitor(app, randomUUID()), (authority) => caller(authority, opts?.ip)),
+					Effect.map(new Authorities(m, 'test').visitor(app, randomUUID()), (authority) =>
+						caller(authority, opts?.ip)
+					),
 				sign_in: (address) =>
 					Effect.gen(function* () {
 						const addressParts = parse_address(address);
@@ -1864,6 +2008,7 @@ export const test_engine = <P extends TestPorts = never>(
 						const failedBefore = new Set((yield* failedRuns).map((run) => run.id));
 						const at = Date.parse(now);
 						for (const entry of yield* runs.crons) {
+							if (cronsOff.has(entry.id)) continue;
 							const cron = yield* Effect.orDie(
 								Effect.fromResult(Cron.parse(entry.cron, entry.zone))
 							);
@@ -1996,7 +2141,10 @@ export const test_engine = <P extends TestPorts = never>(
 				handle,
 				session: (id) =>
 					mint(identityHost, id).pipe(
-						Effect.map((session) => `${cookie_names(secure, new URL(public_url).pathname).session}=${session.token}`),
+						Effect.map(
+							(session) =>
+								`${cookie_names(secure, new URL(public_url).pathname).session}=${session.token}`
+						),
 						Effect.mapError(invalid)
 					)
 			};

@@ -28,7 +28,13 @@ import {
 	type GuestProgram,
 	type GuestTurn
 } from '@norbital-ai/host-api';
-import type { CrossAnswer, GuestOutcome, GuestPart, Invocation, InvocationKind } from '../contracts.ts';
+import type {
+	CrossAnswer,
+	GuestOutcome,
+	GuestPart,
+	Invocation,
+	InvocationKind
+} from '../contracts.ts';
 import { LIMITS, cross_failure, facility_wall_ms } from '../contracts.ts';
 import { FuselageError, type Code } from '../../protocol/errors.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -51,7 +57,8 @@ import { GuestIsolates, type GuestSession } from '../ports.ts';
 import { PRELUDE } from './prelude.ts';
 
 export type GuestOptions = {
-	readonly lower_read?: ((member: string, args: readonly Json[]) => Effect.Effect<ReadIR, FuselageError>) | undefined;
+	readonly lower_read?:
+		((member: string, args: readonly Json[]) => Effect.Effect<ReadIR, FuselageError>) | undefined;
 	readonly console?: ((level: string, line: string, invocation: Invocation) => void) | undefined;
 	readonly call_wall_ms?: number | undefined;
 };
@@ -247,14 +254,22 @@ const NO_SECRETS_KINDS: ReadonlySet<InvocationKind> = new Set([
 	'rerank'
 ]);
 const CONSOLE = { lines: 200, bytes: 64 * 1024, lineChars: 2048 } as const;
+/** Each program's source map, parsed once for as long as the program is loaded: a run that fails used to parse it again. */
+const traceMaps = new WeakMap<GuestProgram, TraceMap>();
+export const traceMapOf = (program: GuestProgram, sourceMap: string): TraceMap => {
+	const known = traceMaps.get(program);
+	if (known !== undefined) return known;
+	const made = new TraceMap(sourceMap);
+	traceMaps.set(program, made);
+	return made;
+};
 const stackLocation = (program: GuestProgram) => {
-	let map: TraceMap | undefined;
 	return (frame: string): string => {
 		const match = /([^\s()]+):(\d+):(\d+)\)?$/.exec(frame);
 		if (match === null) return frame;
 		const [, file = '', line = '0', column = '1'] = match;
 		if (program.source_map !== undefined && file === 'guest.mjs') {
-			map ??= new TraceMap(program.source_map);
+			const map = traceMapOf(program, program.source_map);
 			const at = originalPositionFor(map, { line: Number(line), column: Number(column) - 1 });
 			if (at.source !== null) return `${at.source}:${at.line}`;
 		}
@@ -262,7 +277,8 @@ const stackLocation = (program: GuestProgram) => {
 	};
 };
 const isCall = (value: CrossCall | CrossAnswer): value is CrossCall => '_tag' in value;
-export const isFacility = (call: CrossCall): call is FacilityCall => FACILITY_MEMBERS.some((member) => member === call._tag);
+export const isFacility = (call: CrossCall): call is FacilityCall =>
+	FACILITY_MEMBERS.some((member) => member === call._tag);
 type Landed = {
 	readonly calls: readonly GuestCall[];
 	readonly lowered: readonly (CrossCall | CrossAnswer)[];
@@ -334,13 +350,17 @@ const run = (
 			error: FuselageError.make(code, 'guest', message, cause)
 		});
 		/** A body's end state as its outcome. */
-		const settle = Effect.fnUntraced(function* (final: GuestFinal): Effect.fn.Return<GuestOutcome, FuselageError> {
+		const settle = Effect.fnUntraced(function* (
+			final: GuestFinal
+		): Effect.fn.Return<GuestOutcome, FuselageError> {
 			switch (final[0]) {
 				case 'ok':
 					// A write transform returns the expanded change set, including owned rows. Its
 					// existing change-set bound applies; ordinary results and call arguments stay bounded.
 					const resultBytes =
-						invocation.kind === 'create' || invocation.kind === 'update' || invocation.kind === 'delete'
+						invocation.kind === 'create' ||
+						invocation.kind === 'update' ||
+						invocation.kind === 'delete'
 							? limits.change_set_bytes
 							: limits.args_bytes;
 					if (byteLength(final[1]) > resultBytes)
@@ -379,10 +399,7 @@ const run = (
 					} satisfies GuestOutcome;
 				}
 				case 'missing':
-					return failed(
-						'missing_body',
-						`guest.mjs has no ${invocation.kind} body at ${final[1]}`
-					);
+					return failed('missing_body', `guest.mjs has no ${invocation.kind} body at ${final[1]}`);
 				case 'error': {
 					const at = final[3].split('\n').find((line) => line.includes('guest.mjs'));
 					return failed('guest_error', final[2], {
@@ -484,7 +501,9 @@ const run = (
 						const lowered = yield* Effect.forEach(calls, ([member, json, , id], i) =>
 							Effect.gen(function* () {
 								const args = yield* argsOf(json).pipe(
-									Effect.mapError((error) => FuselageError.make('invalid_input', 'guest', error.message))
+									Effect.mapError((error) =>
+										FuselageError.make('invalid_input', 'guest', error.message)
+									)
 								);
 								return yield* lower(member, args, bins[i] ?? [], read, manifest);
 							}).pipe(
@@ -515,9 +534,10 @@ const run = (
 							const sending = part.flatMap((value) => (isCall(value) ? [value] : []));
 							const only = part.length === 1 ? part[0] : undefined;
 							// an inference has no wall: its stall window ends it
-							const duration = only !== undefined && isCall(only) && isFacility(only)
-								? facility_wall_ms(only._tag, wallMs)
-								: wallMs;
+							const duration =
+								only !== undefined && isCall(only) && isFacility(only)
+									? facility_wall_ms(only._tag, wallMs)
+									: wallMs;
 							pending++;
 							const hostAnswers = (
 								sending.length === 0 ? Effect.succeed([]) : bridge.cross(sending)
@@ -585,7 +605,9 @@ const run = (
 					pending--;
 					let next = 0;
 					const answerOf = (value: CrossCall | CrossAnswer): CrossAnswer =>
-						isCall(value) ? (answer.sent[next++] ?? cross_failure('bad_answer', 'no answer')) : value;
+						isCall(value)
+							? (answer.sent[next++] ?? cross_failure('bad_answer', 'no answer'))
+							: value;
 					const answers = answer.lowered.map(answerOf);
 					let bytes = 0,
 						biggest = 0,

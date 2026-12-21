@@ -31,7 +31,7 @@ record, existing children to link, unlink or delete. Explicit commands only; its
 	import { Effect } from 'effect';
 	import { fork } from '../effect/index.js';
 	import { by_id, first_of } from '../read/request.js';
-	import Editor from '../kinds/editor.svelte';
+	import Editor from '../kinds/lazy-editor.svelte';
 	import Picker from '../kinds/picker.svelte';
 	import Show from '../kinds/show.svelte';
 	import { initial } from '../kinds/kind.js';

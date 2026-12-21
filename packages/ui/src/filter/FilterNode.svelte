@@ -11,7 +11,7 @@
 	import AddFilter from './AddFilter.svelte';
 	import type { ModelExposure } from '../kinds/context.js';
 	import { CONTROL } from '../kinds/classes.js';
-	import Editor from '../kinds/editor.svelte';
+	import Editor from '../kinds/lazy-editor.svelte';
 	import CodeEditor from '../editors/code-editor.svelte';
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import { isPoint, type Value } from '../kinds/kind.js';

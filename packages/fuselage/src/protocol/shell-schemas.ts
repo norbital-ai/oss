@@ -124,9 +124,12 @@ export type RunState = typeof RunState.Type;
 
 // ── Norbius's memory (`engine/agent/memory.ts`) ──────────────────────────────────────────────────────────────
 
-/** Whose note it is: the member's alone, or the whole workspace's. */
+/** Whose note it is: a member's, or the whole workspace's. */
 export const MemoryScope = Schema.Literals(['personal', 'workspace']);
 export type MemoryScope = typeof MemoryScope.Type;
+/** `current`: Norbius uses it; `superseded`: a newer note replaces it; `obsolete`: no longer relevant. */
+export const MemoryStatus = Schema.Literals(['current', 'superseded', 'obsolete']);
+export type MemoryStatus = typeof MemoryStatus.Type;
 /** A title and a text as they may be saved, whitespace around them dropped. */
 export const MemoryText = {
 	title: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(120)),
@@ -138,17 +141,50 @@ export const MemoryNote = Schema.Struct({
 	title: Schema.String,
 	text: Schema.String,
 	saved_by: Schema.NullOr(Schema.String),
+	/** When its text last changed, and when it was first saved. */
 	at: Schema.String,
-	revision: Schema.Number
+	created: Schema.String,
+	revision: Schema.Number,
+	concepts: Schema.Array(Schema.String),
+	status: MemoryStatus,
+	/** The note that replaced it, while it is still there. */
+	superseded_by: Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))
 });
 export type MemoryNote = typeof MemoryNote.Type;
 export const MemoryList = Schema.Struct({ notes: Schema.Array(MemoryNote) });
-/** A new note, or an edit of the one its `id` and reviewed `revision` name; an edit keeps its scope. */
+/** Whose notes an administrator may open: the workspace's (`id` null) or a member's, with how many are kept and current. */
+export const MemoryOwner = Schema.Struct({
+	id: Schema.NullOr(Schema.String),
+	name: Schema.NullOr(Schema.String),
+	notes: Schema.Number,
+	current: Schema.Number
+});
+export type MemoryOwner = typeof MemoryOwner.Type;
+export const MemoryOwners = Schema.Struct({ owners: Schema.Array(MemoryOwner) });
+/** A new note, or an edit of the one its `id` and reviewed `revision` name; an edit keeps its scope and status. */
 export const SaveMemory = Schema.Union([
 	Schema.Struct({ scope: MemoryScope, ...MemoryText }),
 	Schema.Struct({ id: Schema.String, revision: Schema.Number, ...MemoryText })
 ]);
 export type SaveMemory = typeof SaveMemory.Type;
+/** The note its `id` and reviewed `revision` name. */
+export const MemoryRef = Schema.Struct({ id: Schema.String, revision: Schema.Number });
+/** The upkeep pass: whether it runs, and what its last pass did. */
+export const MemoryUpkeep = Schema.Struct({
+	on: Schema.Boolean,
+	last: Schema.NullOr(
+		Schema.Struct({
+			at: Schema.String,
+			reviewed: Schema.Number,
+			merged: Schema.Number,
+			superseded: Schema.Number,
+			obsolete: Schema.Number
+		})
+	)
+});
+export type MemoryUpkeep = typeof MemoryUpkeep.Type;
+/** Until an administrator turns it off, the upkeep pass runs after notes change. */
+export const MEMORY_UPKEEP: MemoryUpkeep = { on: true, last: null };
 
 // ── Conversation file reference ──────────────────────────────────────────────────────────────────────────────
 

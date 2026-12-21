@@ -71,7 +71,7 @@ import {
 	type Signals
 } from './stream.ts';
 import type { BrowserCatalog } from '../protocol/browser-catalog.ts';
-import { canonical, sha256_hex } from '@norbital-ai/store/hash';
+import { canonical, sha256_hex, to_hex } from '@norbital-ai/store/hash';
 import type { PermittedQuery, ReadPermissions } from './page-fuselage.ts';
 import { memoReadValue, page_reads } from './read-value.ts';
 import { read_wire, type ReadCatalog } from '../protocol/read-answer.ts';
@@ -84,6 +84,7 @@ import {
 import { browserTransport } from '../protocol/client.ts';
 import { FileRefSchema, stored_file_url } from './file-ref.ts';
 import { retained_answers } from './retained-answers.ts';
+import { discard_stream, take_stream } from './preboot.ts';
 
 /**
  * The optional document bridge a fleet host uses to inspect mounted snapshot clients without a live stream.
@@ -133,6 +134,13 @@ export type FuselageConfig = {
 	contract?: string;
 	on_notice?: (notice: Row) => void;
 	on_billing_paused?: () => void;
+	/**
+	 * The first registration waits for it, so the views the opening page asks for share one batch with those asked before
+	 * them (the shell's own): the shell completes it once that page has mounted, or once it shows none.
+	 */
+	first_batch?: Effect.Effect<void>;
+	/** Told, outside production, of an answer past 100 KB or 1,000 rows and of reads that took over two batches to show. */
+	on_warning?: (message: string) => void;
 };
 type Row = { readonly [field: string]: Json };
 type ErrorFrame = Extract<Frame, { t: 'error' }>;
@@ -188,6 +196,20 @@ const judgedRows = (value: Json | undefined, known: RecordPermissions, latest: R
 	);
 const VIEWS = 500;
 const HELD = 16 * 1024 * 1024;
+/** An image's text and hash, worked out once though its registration names it and the server's `same` confirms it. */
+const imprints = new WeakMap<object, { readonly text: string; readonly hash: string }>();
+const imprint = (image: Json) => {
+	const held = Predicate.isObject(image) ? imprints.get(image) : undefined;
+	if (held !== undefined) return held;
+	const text = JSON.stringify(image);
+	const made = { text, hash: sha256_hex(text) };
+	if (Predicate.isObject(image)) imprints.set(image, made);
+	return made;
+};
+/** Outside production, an answer past these (`on_warning`), or content that took more batches to show. */
+const HEAVY_BYTES = 100 * 1024;
+const HEAVY_ROWS = 1_000;
+const SETTLED_BATCHES = 2;
 /** Failures that pass: a view they unregistered registers again, on the stream's own capped backoff. */
 const TRANSIENT: ReadonlySet<string> = new Set(['transport', 'internal', 'busy']);
 const transient = (error: ReadFailed | TransportFailed) =>
@@ -445,16 +467,26 @@ export const create_fuselage = (config: FuselageConfig) =>
 		// a page's own stream is shared with the browser's other tabs (`sharedSource`); a given `open_stream` is not
 		const shared = live_mode !== 'snapshot' && config.open_stream === undefined && shareable();
 		// Tabs share a view only within one release contract, actor, catalog and operations: equivalent reads there are
-		// one id, and so one registration on the leading tab's connection.
+		// one id, and so one registration on the leading tab's connection. The boot's catalogs are a few hundred KB, the
+		// same bytes for every tab of one release and caller as decoded: hashed natively, off the main thread, never sorted.
 		const group = shared
-			? sha256_hex(
-					canonical({
-						contract: config.contract,
-						actor: config.actor,
-						catalog: config.catalog,
-						read_catalog: config.read_catalog,
-						operation_outputs: config.operation_outputs
-					})
+			? to_hex(
+					new Uint8Array(
+						yield* Effect.promise(() =>
+							crypto.subtle.digest(
+								'SHA-256',
+								new TextEncoder().encode(
+									JSON.stringify([
+										config.contract,
+										config.actor,
+										config.catalog,
+										config.read_catalog,
+										config.operation_outputs
+									])
+								)
+							)
+						)
+					)
 				)
 			: '';
 		const keyOf = (read: WireRead) =>
@@ -609,6 +641,33 @@ export const create_fuselage = (config: FuselageConfig) =>
 			Effect.sync(() => {
 				if (connState._tag === 'live' && connState.led) link?.relay(data, frame.t === 'hello');
 			});
+		const pendingAdd = new Set<View>();
+		const pendingDrop = new Set<string>();
+		// what the workspace's author is told outside production (`on_warning`): a heavy answer, once a read; and the
+		// batches the reads took since the page last had every answer it shows
+		const warned = new Set<string>();
+		let batches = 0;
+		const weigh = (view: View) => {
+			const warn = config.on_warning;
+			if (warn === undefined || view.phase._tag !== 'synced' || warned.has(view.key)) return;
+			const rows = answered_rows(view.phase.server).length;
+			if (view.size <= HEAVY_BYTES && rows <= HEAVY_ROWS) return;
+			warned.add(view.key);
+			warn(
+				`A live read answers ${Math.round(view.size / 1024)} KB in ${rows} rows; past 100 KB or 1,000 rows it slows every page that shows it. Narrow its fields, filter or page it: ${JSON.stringify(view.read).slice(0, 400)}`
+			);
+		};
+		const rest = () => {
+			const warn = config.on_warning;
+			if (warn === undefined || batches === 0) return;
+			for (const view of views.values())
+				if (view.consumers.size > 0 && view.phase._tag !== 'synced') return;
+			if (batches > SETTLED_BATCHES)
+				warn(
+					`The page's reads went in ${batches} registration batches before its content showed: a read asked only once another has answered costs a round trip more. Ask for them together.`
+				);
+			batches = 0;
+		};
 		const register = (add: readonly View[], drop: readonly string[] = []): Effect.Effect<void> =>
 			Effect.gen(function* () {
 				const current = connState;
@@ -617,8 +676,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 				// a tab that has just taken the shared connection over registers every view on its own hello
 				if (link?.leads === true && !led) return;
 				const registeredGeneration = generation;
+				// registered here, a view no longer waits in the next batch: a refusal it meets meanwhile is not asked again
 				for (const view of add) {
 					view.phase = { _tag: 'pending', cached: viewServer(view) };
+					pendingAdd.delete(view);
 				}
 				// a following tab's views are the leading tab's to register
 				if (link !== undefined && !led)
@@ -634,10 +695,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 						return {
 							view: view.id,
 							read: view.read,
-							...(image === undefined ? {} : { known: sha256_hex(JSON.stringify(image)) })
+							...(image === undefined ? {} : { known: imprint(image).hash })
 						};
 					})
 				};
+				if (add.length > 0) batches++;
 				const answer = yield* transport.request('POST', PATHS.live, body).pipe(
 					Effect.flatMap((response) => {
 						const refusal = errorOf(response.body);
@@ -699,13 +761,14 @@ export const create_fuselage = (config: FuselageConfig) =>
 				views.set(id, view);
 				return view;
 			});
-		const pendingAdd = new Set<View>();
-		const pendingDrop = new Set<string>();
+		// once: the first batch waits for the opening page's views (`first_batch`), then every batch goes as it fills
+		const opened = yield* Effect.cached(config.first_batch ?? Effect.void);
 		const scheduleSync = () =>
 			FiberMap.run(
 				grace,
 				'__sync_batch__',
 				Effect.gen(function* () {
+					yield* opened;
 					while (pendingAdd.size > 0 || pendingDrop.size > 0) {
 						yield* Effect.yieldNow;
 						const add = [...pendingAdd].filter(
@@ -846,6 +909,8 @@ export const create_fuselage = (config: FuselageConfig) =>
 				const view = 'view' in frame ? views.get(frame.view) : undefined;
 				switch (frame.t) {
 					case 'hello':
+						// this client has its connection: the document's stream, unless it was the one taken, goes
+						discard_stream();
 						generation++;
 						noticeVersion = frame.v;
 						noticeIds.clear();
@@ -859,7 +924,16 @@ export const create_fuselage = (config: FuselageConfig) =>
 						yield* SubscriptionRef.set(status, 'live');
 						for (const item of views.values())
 							item.phase = { _tag: 'unregistered', cached: viewServer(item) };
-						yield* register([...views.values()]).pipe(Effect.forkScoped({ startImmediately: true }));
+						// every view registers again, never waiting on a batch the previous connection still holds; the first
+						// waits for the opening page's views (`first_batch`), and takes every view asked for meanwhile
+						yield* opened.pipe(
+							Effect.andThen(
+								Effect.suspend(() =>
+									register([...views.values()].filter((item) => item.phase._tag === 'unregistered'))
+								)
+							),
+							Effect.forkScoped({ startImmediately: true })
+						);
 						return;
 					case 'answer':
 						receiveNotices(frame, view);
@@ -883,8 +957,8 @@ export const create_fuselage = (config: FuselageConfig) =>
 							if (view.phase._tag === 'synced' && frame.v < view.phase.v)
 								return yield* advance(frame.v);
 							const image = viewServer(view);
-							const text = image === undefined ? '' : JSON.stringify(image);
-							if (image === undefined || sha256_hex(text) !== frame.known) {
+							const known = image === undefined ? undefined : imprint(image);
+							if (image === undefined || known?.hash !== frame.known) {
 								view.phase = { _tag: 'unregistered', cached: undefined };
 								// never waited on: the other views' frames go on while this one registers again
 								yield* register([view]).pipe(Effect.forkScoped({ startImmediately: true }));
@@ -896,7 +970,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 								yield* notify(view, failure);
 							} else {
 								view.phase = { _tag: 'synced', v: frame.v, server: image };
-								view.size = text.length;
+								view.size = known?.text.length ?? 0;
 								fits(view);
 								yield* notify(view);
 							}
@@ -948,8 +1022,18 @@ export const create_fuselage = (config: FuselageConfig) =>
 				}
 			});
 		const onFrame = ({ message, data }: Received) =>
-			apply(message, data).pipe(Effect.andThen(relay(message, data)));
-		const open = () => new EventSource(live, { withCredentials: true });
+			apply(message, data).pipe(
+				Effect.andThen(relay(message, data)),
+				Effect.andThen(
+					Effect.sync(() => {
+						const view = 'view' in message ? views.get(message.view) : undefined;
+						if (view !== undefined) weigh(view);
+						rest();
+					})
+				)
+			);
+		// the stream the document opened (`preboot.ts`) is the first connection's, hello and all, when it is still open
+		const open = () => take_stream(live) ?? new EventSource(live, { withCredentials: true });
 		// The one connection: every streaming consumer holds it, and it outlives the last one by 30 s. Its frames are
 		// applied in order as they arrive, by one fiber, with no buffer per consumer to fall behind in; a link that fails
 		// or sends an invalid frame reconnects, and the next `hello` registers every view again. On the leading tab that
@@ -1193,6 +1277,15 @@ export const create_fuselage = (config: FuselageConfig) =>
 							if (current.consumers.size === 0) yield* linger(current);
 						})
 					);
+					// a read the page left and comes back to shows the image it retained at once; the server confirms it
+					// (`same`) or replaces it, and a refusal takes it away
+					const image = viewServer(current);
+					if (
+						image !== undefined &&
+						(yield* SubscriptionRef.get(current.state)).value === undefined &&
+						validate(image) === undefined
+					)
+						yield* notify(current);
 					if (live_mode === 'snapshot') {
 						if (current.consumers.size === 1) {
 							yield* refresh_lock.withPermit(Effect.result(read_view(current)));

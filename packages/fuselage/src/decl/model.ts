@@ -451,7 +451,7 @@ type ConstraintMessage = PlainMessageKey;
 type InputPart<X> = X extends { input: unknown } ? ValidInputs<X['input']> : never;
 type Candidates = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
 type Metric = 'l2' | 'cosine' | 'ip';
-type SemanticIndex = { fields: readonly string[]; model: EmbeddingModelName; dim: number };
+type SemanticIndex<Embedding> = { fields: readonly string[]; model: Embedding; dim: number };
 type NativeIndex = {
 	on: readonly (string | { lower: string })[];
 	unique?: true;
@@ -470,14 +470,17 @@ type CustomIndex = {
 	/** With `rerank`: the requested page is multiplied by this many nearest candidates, then reranked ascending. */
 	candidates?: Candidates;
 };
-type IndexLiteral =
-	NativeIndex | { text: readonly string[] } | { semantic: SemanticIndex } | CustomIndex;
+type IndexLiteral<Embedding = EmbeddingModelName> =
+	| NativeIndex
+	| { text: readonly string[] }
+	| { semantic: SemanticIndex<Embedding> }
+	| CustomIndex;
 type IndexedColumns<F, On> = {
 	[I in keyof On]: On[I] extends { lower: unknown }
 		? { lower: OfKind<F, { kind: 'text' }> }
 		: ColRef<F, On[I]>;
 };
-type IndexesFor<F, X> = {
+type IndexesFor<F, X, Embedding> = {
 	[I in keyof X]: X[I] extends { on: infer On }
 		? { on: IndexedColumns<F, On>; unique?: true; where?: OwnWhere<F> }
 		: X[I] extends { text: unknown }
@@ -491,7 +494,7 @@ type IndexesFor<F, X> = {
 				? {
 						semantic: {
 							fields: readonly OfKind<F, { kind: 'text' | 'file' }>[];
-							model: EmbeddingModelName;
+							model: Embedding;
 							dim: number;
 						};
 					}
@@ -513,8 +516,10 @@ interface CustomIndexFor<F, X> {
 type ModelMetadata = Omit<Pick<ModelSpec, 'description' | 'was' | 'icon' | 'record_label'>, 'description'> & {
 	description: StaticMsg;
 };
+/** `Embedding`: the embedding classes a semantic index may name, a workspace's those its `ai.embeddings` declares. */
 interface ModelFor<
 	S,
+	Embedding = EmbeddingModelName,
 	F = FieldsIn<S>,
 	C = ComputedIn<S>,
 	Own = OwnFields<F>,
@@ -532,7 +537,7 @@ interface ModelFor<
 	constraints?: {
 		[R in keyof Part<S, 'constraints'>]: ConstraintFor<Part<S, 'constraints'>[R], F & CK, All>;
 	};
-	indexes?: IndexesFor<F & CK, Part<S, 'indexes'>>;
+	indexes?: IndexesFor<F & CK, Part<S, 'indexes'>, Embedding>;
 	outputs?: OutputsFor<Part<S, 'outputs'>, F, C>;
 	create?: Exposed<S, CreateFor<S, F>>;
 	update?: Exposed<S, UpdateFor<S, F>>;
@@ -802,7 +807,11 @@ const guest = <A extends readonly unknown[], O>(body: GeneratorBody<A, O> | unde
 
 /** The verbs a model `effect` declares, in their run names' order (`<model>.effect.<verb>`). */
 export const EFFECT_VERBS = ['create', 'update', 'delete'] as const;
-function bodiesOf(m: ModelLiteral): ModelBodies {
+function bodiesOf(
+	m: Pick<ModelLiteral, 'create' | 'update' | 'delete'> & {
+		indexes?: Readonly<Record<string, IndexLiteral<string>>>;
+	}
+): ModelBodies {
 	const create = guest(m.create?.transform),
 		update = guest(m.update?.transform),
 		del = guest(m.delete?.transform);
@@ -891,10 +900,14 @@ export type ModelLiteralInput<K, S extends ModelLiteral> = S &
 	NoInfer<BodiesFor<K>>;
 
 type SystemTable = NonNullable<ModelSpec['table']>;
-type SystemModelLiteral = ModelLiteral & { table: SystemTable };
+type SystemModelLiteral = Omit<ModelLiteral, 'indexes'> & {
+	indexes?: Readonly<Record<string, IndexLiteral<'default'>>>;
+	table: SystemTable;
+};
+/** A built-in model's semantic index embeds with the class every host maps, `default`; it adds no need of the workspace. */
 interface SystemModelDeclaration<K extends string> {
 	<const S extends SystemModelLiteral>(spec: S &
-		NoInfer<Checked<SystemModelLiteral, S, Exact<S, ModelFor<S> & {
+		NoInfer<Checked<SystemModelLiteral, S, Exact<S, ModelFor<S, 'default'> & {
 			table: {
 				primary: Exclude<SystemTable['primary'], { field: string }> | { field: keyof OwnFields<FieldsIn<S>> & string };
 				identity?: OfKind<OwnFields<FieldsIn<S>>, { kind: 'int' }>;

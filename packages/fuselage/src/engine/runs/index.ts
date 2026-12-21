@@ -46,6 +46,8 @@ import { fileSyncHandlers } from '../sync/file.ts';
 import { syncTriggers } from '../sync/index.ts';
 import { EMBED, embedRun } from '../integrations/embed.ts';
 import { INDEX, indexRun } from '../write/index-run.ts';
+import { MEMORY_UPKEEP_RUN } from '../agent/memory.ts';
+import { memoryUpkeepRun } from '../agent/memory-upkeep.ts';
 /** How soon a parked generation's wake asks again. */
 const PARKED_WAKE_MS = 5_000,
 	/** How often an awake database's queue is checked for a wake lost after its commit. */
@@ -138,6 +140,7 @@ export const RunsLive = Layer.effect(
 				[NOTICE_SMS]: yield* notice_sms,
 				[EMBED]: yield* embedRun,
 				[INDEX]: yield* indexRun,
+				[MEMORY_UPKEEP_RUN]: yield* memoryUpkeepRun,
 				...(yield* fileSyncHandlers)
 			},
 			{

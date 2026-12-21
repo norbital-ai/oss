@@ -9,6 +9,7 @@ import {
 	Latch,
 	Layer,
 	Option,
+	Predicate,
 	Queue,
 	Result,
 	Schema,
@@ -99,14 +100,17 @@ type Conn = {
 type ReadAnswer = { ok: Json; snapshots: patch.Snapshots };
 type Answer = ReadAnswer | { err: unknown };
 type SharedAnswer = Answer | { readonly retry: true };
-type InflightEntry = {
-	readonly deferred: Deferred.Deferred<SharedAnswer>;
+/** What a read depends on: the models it reads (`targets`), and those every answer may carry (`models`). */
+type Depends = {
+	readonly targets: ReadonlySet<string>;
 	readonly models: ReadonlySet<string>;
 };
+type InflightEntry = Depends & {
+	readonly deferred: Deferred.Deferred<SharedAnswer>;
+};
 type SharedMap = Map<string, InflightEntry>;
-type SnapshotEntry = {
+type SnapshotEntry = Depends & {
 	readonly v: number;
-	readonly models: ReadonlySet<string>;
 	readonly answer: ReadAnswer;
 	readonly bytes: number;
 	readonly today: string;
@@ -120,6 +124,33 @@ const JUDGE_WAIT = '100 millis';
 /** A few turns of the event loop: the frame a pass follows is written to its connection before the pass starts. */
 const written = Effect.repeat(Effect.yieldNow, { times: 5 });
 
+/**
+ * Whether a stored write can change an answer that depends on `on`. A model the read reads always can; of what every answer
+ * carries, a person changes it only by their name or email (the names it shows), and an approval only while open on a
+ * record of a model the read reads (its `$approval`), as a live view routes them (`query/view.ts`).
+ */
+const touches = (on: Depends, c: Captured): boolean => {
+	if (!on.models.has(c.model)) return false;
+	if (on.targets.has(c.model)) return true;
+	if (c.model === 'sys_user')
+		return !same(c.old?.['name'], c.new?.['name']) || !same(c.old?.['email'], c.new?.['email']);
+	if (c.model === 'fus_approvals')
+		return [c.old, c.new].some((image) => {
+			if (image === null || (image['state'] !== 'Pending' && image['state'] !== 'ChangesRequested'))
+				return false;
+			const records = image['records'];
+			return (
+				!Array.isArray(records) ||
+				records.some(
+					(record) =>
+						!Predicate.isObject(record) ||
+						typeof record['collection'] !== 'string' ||
+						on.targets.has(record['collection'])
+				)
+			);
+		});
+	return true;
+};
 const isActorPrivate = (item: ReadIR): boolean => {
 	if (item.kind === 'request')
 		return item.roots.some((r) =>
@@ -478,13 +509,6 @@ export const liveHub = (
 			const answerBytes = (entry: ReadAnswer): number =>
 				bytesOf(JSON.stringify(entry.ok)) +
 				[...entry.snapshots].reduce((sum, [key, snapshot]) => sum + bytesOf(key) + snapshot.bytes, 0);
-			const modelsFor = (item: ReadIR, authority: Authority): ReadonlySet<string> => {
-				const base = readTargets(catalog, item, authority);
-				const out = new Set(base);
-				out.add('fus_approvals');
-				out.add('sys_user');
-				return out;
-			};
 			const queue = () => {
 				if (queued) return;
 				queued = true;
@@ -628,24 +652,26 @@ export const liveHub = (
 				mine: {
 					readonly key: string;
 					readonly cacheKey: string;
-					readonly models: ReadonlySet<string>;
+					readonly depends: Depends;
 					readonly cacheable: boolean;
 					readonly made: Deferred.Deferred<SharedAnswer>;
 				}[] = [];
 			const slots = batch.map((item, idx) => {
 				if (shared === undefined) return undefined;
-				const models = batchModels?.[idx] ?? modelsFor(item, conn.authority);
+				const targets = readTargets(catalog, item, conn.authority);
+				const models =
+					batchModels?.[idx] ?? new Set([...targets, 'fus_approvals', 'sys_user']);
 				const cacheKey = `${scopeKey(catalog, conn.authority, item, models, manifest)}\u0000${canonical(item)}`;
 				const key = `${prefix ?? ''}${cacheKey}`;
 				const held = shared.get(key);
 				if (held !== undefined) return held.deferred;
 				const made = Deferred.makeUnsafe<SharedAnswer>();
-				shared.set(key, { deferred: made, models });
+				shared.set(key, { deferred: made, targets, models });
 				own.push(item);
 				mine.push({
 					key,
 					cacheKey,
-					models,
+					depends: { targets, models },
 					cacheable: !hasClockPred(item, conn.authority, models),
 					made
 				});
@@ -720,8 +746,8 @@ export const liveHub = (
 							const result = exit.value[index];
 							if (result !== undefined && 'ok' in result) {
 								cacheSet(entry.cacheKey, {
+									...entry.depends,
 									v: cacheAtVersion,
-									models: entry.models,
 									answer: result,
 									bytes: answerBytes(result),
 									today: b.today
@@ -1111,22 +1137,11 @@ export const liveHub = (
 					break;
 				}
 			}
-			for (const [key, entry] of snapshotCache) {
-				for (const model of entry.models) {
-					if (mutated.has(model)) {
-						cacheDelete(key);
-						break;
-					}
-				}
-			}
-			for (const [key, entry] of inflight) {
-				for (const model of entry.models) {
-					if (mutated.has(model)) {
-						inflight.delete(key);
-						break;
-					}
-				}
-			}
+			const rows = Map.groupBy(stored, (row) => row.model);
+			const stale = (on: Depends) =>
+				[...on.models].some((model) => rows.get(model)?.some((row) => touches(on, row)) === true);
+			for (const [key, entry] of snapshotCache) if (stale(entry)) cacheDelete(key);
+			for (const [key, entry] of inflight) if (stale(entry)) inflight.delete(key);
 			pending.push(...stored.map((row) => ({ captured: row, version: v })));
 			queue();
 			return v;
@@ -1232,8 +1247,8 @@ export const liveHub = (
 				const at = v;
 				const b = yield* bindings;
 				syncToday(b.today);
-				const cacheable =
-					view.known === undefined && !hasClockPred(view.read, conn.authority, plan.models);
+				// a registration naming the image it holds is answered from the cache too: `put` says `same` when it still is
+				const cacheable = !hasClockPred(view.read, conn.authority, plan.models);
 				if (cacheable) {
 					const sKey = scopeKey(catalog, conn.authority, view.read, plan.models, manifest);
 					const cached = cacheGet(`${sKey}\u0000${canonical(view.read)}`, b.today);

@@ -31,7 +31,7 @@
 		type UiContext
 	} from '@norbital-ai/ui';
 	import type { InboxRequest } from './data.ts';
-	import { InboxReadAnswer } from '../api-types.ts';
+	import { INBOX_READ, InboxReadAnswer } from '../api-types.ts';
 	import { humanise_word } from '../i18n.ts';
 	import type { ShellFuselage } from '../runtime.ts';
 	import type { Act } from '../Acts.svelte';
@@ -60,11 +60,7 @@
 	} = $props();
 
 	// svelte-ignore state_referenced_locally
-	const inbox = observe(() =>
-		fuselage.observe({
-			read: { m: 'inbox', a: [{ requests: true }] }
-		}, InboxReadAnswer)
-	);
+	const inbox = observe(() => fuselage.observe({ read: INBOX_READ }, InboxReadAnswer));
 	const requests = $derived(inbox.current?.requests ?? null);
 	const opened = observe_once(() => (request === null ? null : fuselage.approvals.get(request)));
 	const openedTitle = $derived(

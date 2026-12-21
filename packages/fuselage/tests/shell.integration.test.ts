@@ -1104,7 +1104,6 @@ it.effect(
 							preview: null,
 							nav: [],
 							surfaces: { inbox: false, runs: false, settings: false, agent: false, studio: false },
-							inbox: 0,
 							kiosks: [],
 							startable: [],
 							envoys: {},

@@ -132,7 +132,7 @@ const lineAllows = (lineText: string, rule: string): boolean => {
 	return tokens.includes(rule) || tokens.includes(`check/${rule}`);
 };
 
-const isSuppressed = (
+export const isSuppressed = (
 	lines: readonly string[],
 	rule: string,
 	...atLines: readonly (number | undefined)[]
@@ -162,7 +162,7 @@ const isSuppressed = (
 };
 
 type StrChunk = { readonly value: string; readonly start: number };
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 const exprStrings = (
 	node: unknown,
@@ -206,12 +206,12 @@ const exprStrings = (
 type AnyElement = AST.Component | AST.RegularElement | AST.SvelteElement;
 type FragmentNode = AST.Fragment['nodes'][number];
 
-const findAttr = (el: AnyElement, name: string): AST.Attribute | undefined => {
+export const findAttr = (el: AnyElement, name: string): AST.Attribute | undefined => {
 	for (const a of el.attributes) if (a.type === 'Attribute' && a.name === name) return a;
 	return undefined;
 };
 
-const staticAttr = (el: AnyElement, name: string): string | undefined => {
+export const staticAttr = (el: AnyElement, name: string): string | undefined => {
 	const a = findAttr(el, name);
 	if (a === undefined || a.value === true) return undefined;
 	if (Array.isArray(a.value)) {
@@ -577,7 +577,7 @@ type ControlledColumn = {
 	readonly start: number;
 };
 
-const unwrapExpr = (node: unknown): unknown => {
+export const unwrapExpr = (node: unknown): unknown => {
 	let cur = node;
 	while (isRecord(cur)) {
 		if (
@@ -607,14 +607,14 @@ const unwrapExpr = (node: unknown): unknown => {
 	return cur;
 };
 
-const propName = (key: unknown, computed: unknown): string | undefined => {
+export const propName = (key: unknown, computed: unknown): string | undefined => {
 	if (computed === true || !isRecord(key)) return undefined;
 	if (key.type === 'Identifier' && typeof key.name === 'string') return key.name;
 	if (key.type === 'Literal' && typeof key.value === 'string') return key.value;
 	return undefined;
 };
 
-const collectColumnArrays = (
+export const collectColumnArrays = (
 	expr: unknown,
 	bindings: ReadonlyMap<string, unknown>,
 	out: unknown[],
@@ -640,7 +640,7 @@ const collectColumnArrays = (
 	}
 };
 
-const readControlledColumns = (arrayNode: unknown, fallbackStart: number): ControlledColumn[] => {
+export const readControlledColumns = (arrayNode: unknown, fallbackStart: number): ControlledColumn[] => {
 	if (!isRecord(arrayNode) || arrayNode.type !== 'ArrayExpression' || !Array.isArray(arrayNode.elements))
 		return [];
 	const cols: ControlledColumn[] = [];
@@ -704,7 +704,7 @@ const readControlledColumns = (arrayNode: unknown, fallbackStart: number): Contr
 	return cols;
 };
 
-const scriptVariableBindings = (script: AST.Script | null): Map<string, unknown> => {
+export const scriptVariableBindings = (script: AST.Script | null): Map<string, unknown> => {
 	const map = new Map<string, unknown>();
 	const content: unknown = script?.content;
 	if (!isRecord(content) || !Array.isArray(content.body)) return map;
@@ -1364,7 +1364,7 @@ const member = (e: ESTree.Expression) => {
 
 /** One module's code and where it starts in its file (a component's script block sits inside markup). */
 type Script = { readonly code: string; readonly offset: number };
-const scripts = (path: string, text: string): readonly Script[] =>
+export const scripts = (path: string, text: string): readonly Script[] =>
 	path.endsWith('.svelte')
 		? [...text.matchAll(SCRIPT)].map((m) => ({
 				code: m[1] ?? '',

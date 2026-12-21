@@ -647,6 +647,8 @@ export const AgentsLive = Layer.effectContext(
 				manifest,
 				db,
 				live,
+				ai,
+				announce: wake.at,
 				calls,
 				automations,
 				read: reads.run,

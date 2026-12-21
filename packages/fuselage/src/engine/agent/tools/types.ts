@@ -332,17 +332,34 @@ export const SettingsInput = Schema.Struct({
 
 export type AdminSetting = (typeof ADMIN_SETTINGS)[number];
 
-/** Norbius's memory: look a topic up, keep notes (one under an existing title replaces it), or drop them by title. */
+/** Norbius's memory: keep notes (one under an existing title replaces it), drop them by title, or look them up. */
 const MemoryTitle = Schema.Struct({ scope: MemoryScope, title: MemoryText.title });
+/** A date (`YYYY-MM-DD`, the whole day in the workspace's zone) or an instant. */
+const MemoryWhen = Schema.String.check(
+	Schema.isPattern(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/)
+);
+const MemoryRange = Schema.Struct({ from: Schema.optionalKey(MemoryWhen), to: Schema.optionalKey(MemoryWhen) });
 export const MemoryInput = Schema.Union([
-	Schema.Struct({ search: Schema.NonEmptyString }),
 	Schema.Struct({
 		save: Schema.Array(Schema.Struct({ scope: MemoryScope, ...MemoryText })).check(
 			Schema.isMinLength(1),
 			Schema.isMaxLength(10)
 		)
 	}),
-	Schema.Struct({ forget: Schema.Array(MemoryTitle).check(Schema.isMinLength(1), Schema.isMaxLength(10)) })
+	Schema.Struct({ forget: Schema.Array(MemoryTitle).check(Schema.isMinLength(1), Schema.isMaxLength(10)) }),
+	Schema.Struct({
+		search: Schema.optionalKey(Schema.NonEmptyString),
+		created: Schema.optionalKey(MemoryRange),
+		updated: Schema.optionalKey(MemoryRange)
+	}).check(
+		Schema.makeFilter(
+			(lookup) =>
+				lookup.search !== undefined ||
+				lookup.created !== undefined ||
+				lookup.updated !== undefined ||
+				'Look up by search, created or updated.'
+		)
+	)
 ]);
 
 export const Decide = Schema.Struct({

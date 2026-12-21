@@ -81,7 +81,6 @@ const boot: ShellBoot = {
 			]
 		}
 	],
-	inbox: 0,
 	kiosks: [],
 	startable: [],
 	envoys: {},
@@ -147,7 +146,7 @@ function createHarness() {
 	};
 
 	const answerFor = (read: { readonly m: string; readonly a: readonly unknown[] }): Json => {
-		if (read.m === 'inbox') return { rows: [], unread: 0 };
+		if (read.m === 'inbox') return { rows: [], unread: 0, requests: [] };
 		if (read.m !== 'query') return { rows: [], next: null };
 		const first = read.a[0];
 		if (typeof first !== 'object' || first === null || Array.isArray(first)) return {};

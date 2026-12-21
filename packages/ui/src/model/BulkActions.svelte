@@ -30,7 +30,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 	import Spinner from '../primitives/spinner/spinner.svelte';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { ui_text } from '../primitives/utils.js';
-	import Editor from '../kinds/editor.svelte';
+	import Editor from '../kinds/lazy-editor.svelte';
 	import { toast } from '../toast/toast.svelte.js';
 
 	let {

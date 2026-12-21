@@ -12,10 +12,23 @@ import { Effect, FileSystem, Schema, Result } from 'effect';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, posix, sep } from 'node:path';
 import type { Server } from 'node:http';
-import { build, createServer, type Connect, type InlineConfig, type Rolldown } from 'vite';
+import {
+	build,
+	createServer,
+	type Connect,
+	type InlineConfig,
+	type Plugin,
+	type Rolldown
+} from 'vite';
 import { page_route_key, public_page_keys } from '@norbital-ai/fuselage/artifact';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
-import { theme_css, type ShellManifest } from '@norbital-ai/fuselage/tooling';
+import {
+	page_chunk_key,
+	preboot_script,
+	route,
+	theme_css,
+	type ShellManifest
+} from '@norbital-ai/fuselage/tooling';
 import type { Discovered } from '../discover.ts';
 import { EDITOR_SINGLETONS } from '../editor-dependencies.ts';
 import { clientImportBoundary } from './client-boundary.ts';
@@ -119,10 +132,70 @@ const ICONS = {
 	'fuselage-favicon-32.png': 'favicon-32x32.png',
 	'fuselage-apple-icon.png': 'apple-icon.png'
 } as const;
+/** The document's route preloads (`routePreloads`), which a host replaces with the links of the path it serves. */
+export const ROUTE_PRELOADS = 'fuselage-route-preloads';
+/** Every chunk a page path preloads, and each path's by index into them. */
+export type RoutePreloads = {
+	readonly chunks: readonly string[];
+	readonly routes: Readonly<Record<string, readonly number[]>>;
+};
+/**
+ * The chunks `entry` reaches in `graph` (the build's chunks and the layer's), itself included; `dynamic: false` follows
+ * static imports alone, what the browser loads before the entry runs.
+ */
+export const reach = (graph: ReadonlyMap<string, PlatformChunk>, entry: string, dynamic = true) => {
+	const reached = new Set<string>();
+	const visit = (name: string): void => {
+		if (reached.has(name)) return;
+		const item = graph.get(name);
+		if (item === undefined) return;
+		reached.add(name);
+		// a chunk names the chunks it imports by file name, and the layer's modules by their relative import
+		for (const imported of dynamic ? [...item.imports, ...item.dynamicImports] : item.imports)
+			visit(imported.startsWith('.') ? posix.join(posix.dirname(name), imported) : imported);
+	};
+	visit(entry);
+	return reached;
+};
+/**
+ * Each internal page's paths (every one `route` opens it at) and the chunks its module reaches by static imports that
+ * `entry` does not: the page's whole graph, the layer's chunks included. A host serving the document at one of those
+ * paths adds them as `modulepreload` links, so the browser fetches the page with the shell instead of discovering it one
+ * import level at a time. `pages` names each page's chunk by the name the shell loads it by (`page_chunk_key`).
+ */
+export const routePreloads = (
+	shell: ShellManifest,
+	graph: ReadonlyMap<string, PlatformChunk>,
+	entry: string,
+	pages: ReadonlyArray<readonly [name: string, chunk: string]>
+): RoutePreloads => {
+	const initial = reach(graph, entry, false);
+	const paths: [string, string[]][] = [];
+	for (const [name, chunk] of pages) {
+		const files = [...reach(graph, chunk, false)].filter((file) => !initial.has(file)).sort();
+		const owner = name.slice(0, name.lastIndexOf('/'));
+		// `/app/<app>/<page>` and the app's leaf `/app/<app>`; `/kiosk/<kiosk>/<page>` and its first page `/kiosk/<kiosk>`
+		for (const path of [`/app/${name}`, `/app/${owner}`, `/${name}`, `/${owner}`]) {
+			const url = new URL(path, 'http://x');
+			if (page_chunk_key(route(shell, url)) === name) paths.push([url.pathname, files]);
+		}
+	}
+	const chunks = [...new Set(paths.flatMap(([, files]) => files))].sort();
+	const index = new Map(chunks.map((file, at) => [file, at]));
+	return {
+		chunks,
+		routes: Object.fromEntries(
+			paths
+				.sort(([a], [b]) => (a < b ? -1 : 1))
+				.map(([path, files]) => [path, files.flatMap((file) => index.get(file) ?? [])])
+		)
+	};
+};
 /**
  * The document every non-`/__fuselage` path answers with. Staging's head: the brand icons, the light/dark theme colour, an
  * edge-to-edge viewport and the home-screen app meta, and the viewer's theme (`fuselage.theme`, else the system's) applied
- * before paint, so a dark page never flashes light (`shell/theme.ts` keeps it after).
+ * before paint, so a dark page never flashes light (`shell/theme.ts` keeps it after); and the caller's boot and live
+ * stream, started before any module loads (`preboot_script`), for the shell to take.
  */
 const document = (
 	title: string,
@@ -130,7 +203,8 @@ const document = (
 	css: readonly string[],
 	preloads: readonly string[],
 	native_modules: readonly string[],
-	accessStyles: string
+	accessStyles: string,
+	routes?: RoutePreloads
 ) => `<!doctype html>
 <html lang="en">
 <head>
@@ -148,6 +222,7 @@ const document = (
 <link rel="apple-touch-icon" href="/assets/fuselage-apple-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <script>(function(){var t;try{t=localStorage.getItem('fuselage.theme')}catch(e){}var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');document.documentElement.style.colorScheme=d?'dark':'light'})()</script>
+<script>${preboot_script()}</script>
 <style>
 body{margin:0}
 ${accessStyles}
@@ -157,10 +232,25 @@ ${css.map((c) => `<link rel="stylesheet" href="/${c}">`).join('\n')}
 ${preloads.map((file) => `<link rel="modulepreload" href="/${file}">`).join('\n')}
 <script type="application/json" id="fuselage-initial-modules">${key({ css, native_modules }).replaceAll('<', '\\u003c')}</script>
 <script type="module" src="/${entry}"></script>
-</head>
+${routes === undefined ? '' : `<script type="application/json" id="${ROUTE_PRELOADS}">${key(routes).replaceAll('<', '\\u003c')}</script>\n`}</head>
 <body><div id="fuselage"></div><div id="fuselage-loading" role="status" aria-live="polite" aria-busy="true" class="access-frame"><main class="access-loading-content"><div class="access-loading-cluster"><img class="access-loading-mark" src="/assets/fuselage-apple-icon.png" alt=""><h1 class="access-loading-name">${escape(title)}</h1><p class="access-loading-status">Opening workspace…</p><div class="access-loading-track" aria-hidden="true"></div></div></main></div></body>
 </html>
 `;
+
+/**
+ * `fuselage dev`'s pre-bundled dependencies without source maps. Vite's optimizer writes each chunk's map beside it and the
+ * dev server inlines it, every source read back in, as a data URL: ~33 MB for the platform chunk. An empty map
+ * (`mappings: ''`) has Vite inline none, not even its fallback. Vite keeps the written map only for code no transform
+ * changed; import analysis rewrites every chunk's import of Rolldown's runtime chunk, which strict execution order has
+ * each chunk import. The workspace's own modules keep their maps.
+ */
+export const prebundledMaps: Plugin = {
+	name: 'fuselage:prebundled-maps',
+	transform(code, id) {
+		const optimizer = this.environment.mode === 'dev' ? this.environment.depsOptimizer : undefined;
+		return optimizer?.isOptimizedDepFile(id) === true ? { code, map: { mappings: '' } } : null;
+	}
+};
 
 /**
  * `fuselage dev`'s internal SPA served from source: a Vite dev server in middleware mode under `base` whose hot updates ride
@@ -178,7 +268,20 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 	base: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
-	let source = (yield* spaEntry(root, files, m, out, title, platform?.layer)).entry;
+	// modules load as the browser asks, so no graph is known up front: the entry registers every name the source spells out
+	const devEntry = Effect.fnUntraced(function* (files: readonly Discovered[], m: EngineManifest) {
+		const src = join(root, 'src');
+		const sources = yield* Effect.forEach(
+			(yield* fs.readDirectory(src, { recursive: true }))
+				.filter((file) => /\.(?:svelte|[cm]?[jt]s)$/.test(file))
+				.sort(),
+			(file) => fs.readFileString(join(src, file)),
+			{ concurrency: 8 }
+		);
+		const icons = [...(platform?.layer.icons ?? []), ...lucideNames([key(m), ...sources])];
+		return (yield* spaEntry(root, files, m, out, title, key(yield* shellIcons(icons)))).entry;
+	});
+	let source = yield* devEntry(files, m);
 	const vite = yield* Effect.acquireRelease(
 		Effect.tryPromise({
 			// Vite derives `isProduction` from the process's NODE_ENV, which its first `vite build` here set to production, and
@@ -234,6 +337,7 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 								});
 							}
 						},
+						prebundledMaps,
 						{
 							name: 'fuselage:development',
 							enforce: 'pre',
@@ -294,7 +398,7 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 		files: readonly Discovered[],
 		m: EngineManifest
 	) {
-		const next = (yield* spaEntry(root, files, m, out, title, platform?.layer)).entry;
+		const next = yield* devEntry(files, m);
 		if (next === source) return;
 		source = next;
 		const module = vite.moduleGraph.getModuleById(`\0${ENTRY}`);
@@ -305,10 +409,10 @@ export const clientDevServer = Effect.fn('fuselage.clientDevServer')(function* (
 	return { middlewares, document: html, refresh };
 });
 
-/** Builds `<out>/index.html` and `<out>/assets/**`; returns the entry chunk and stylesheets. */
-/** Ship the referenced shell, launcher and page icons. Dynamic names still use Iconify's normal lookup. */
-export const shellIcons = Effect.fn('fuselage.shellIcons')(function* (names: readonly string[]) {
-	const { icons: source } = yield* Effect.promise(() => import('@iconify-json/lucide/index.js'));
+/** Lucide's icon set, loaded when first asked. */
+const lucide = () => import('@iconify-json/lucide/index.js').then(({ icons }) => icons);
+/** The named icons out of `source`, and the originals behind aliases. Dynamic names still use Iconify's normal lookup. */
+const iconSet = (source: Awaited<ReturnType<typeof lucide>>, names: Iterable<string>) => {
 	const icons: typeof source.icons = {};
 	const aliases: NonNullable<typeof source.aliases> = {};
 	const selected = new Set([...names].sort());
@@ -322,7 +426,39 @@ export const shellIcons = Effect.fn('fuselage.shellIcons')(function* (names: rea
 		}
 	}
 	return { prefix: source.prefix, width: source.width, height: source.height, icons, aliases };
+};
+/** The collection an entry registers for `names`. */
+export const shellIcons = Effect.fn('fuselage.shellIcons')(function* (names: readonly string[]) {
+	return iconSet(yield* Effect.promise(lucide), names);
 });
+/** Where the internal SPA's entry registers its icons: `bundledIcons` writes the collection there. */
+const ICON_COLLECTION = '__FUSELAGE_ICON_COLLECTION__';
+/**
+ * Every Lucide name a module of the graph spells out (a page, a component or library it imports, a renderer, the manifest
+ * the entry carries) beside the layer's own, written into the entry's collection: no literal icon reaches Iconify's API at
+ * runtime. Names are collected as modules transform; chunks render once the whole graph has, so the entry sees them all.
+ */
+export const bundledIcons = (layer: readonly string[]): Plugin => {
+	const names = new Set(layer);
+	return {
+		name: 'fuselage:icons',
+		transform: {
+			filter: { code: 'lucide:' },
+			handler: (code) => {
+				for (const name of lucideNames([code])) names.add(name);
+				return null;
+			}
+		},
+		// repository-health:allow EFF3 -- Vite renders chunks through its Promise plugin ABI.
+		async renderChunk(code, chunk) {
+			if (!chunk.isEntry) return null;
+			const placeholder = new RegExp(`(["'\`])${ICON_COLLECTION}\\1`);
+			if (!placeholder.test(code)) this.error(`${chunk.fileName} registers no icon collection`);
+			const collection = key(iconSet(await lucide(), names));
+			return code.replace(placeholder, () => collection);
+		}
+	};
+};
 
 // A recursive @source at the root follows the sandbox's node_modules link.
 // Register authored entries separately so helpers outside src still contribute classes.
@@ -340,24 +476,30 @@ export const clientStyles = Effect.fn('fuselage.clientStyles')(function* (
 	].join('\n');
 });
 
-/** The internal SPA's generated entry module, and the workspace's public page files: what the build and `fuselage dev`'s dev server load. */
+/**
+ * The internal SPA's generated entry module, registering `icons` (the collection's source text), its pages by the name the
+ * shell loads each by (`page_chunk_key`), and the workspace's public page files: what the build and `fuselage dev`'s dev
+ * server load.
+ */
 const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 	root: string,
 	files: readonly Discovered[],
 	m: EngineManifest,
 	out: string,
 	title: string,
-	layer: PlatformLayer | undefined
+	icons: string
 ) {
 	const fs = yield* FileSystem.FileSystem;
 	const public_routes = new Set(public_page_keys(m));
 	const pageFiles = files.filter((file) => file.role === 'page');
 	const publicFiles = pageFiles.filter((file) => public_routes.has(page_route_key(m, file.name)));
-	const pages = pageFiles.map((file) => {
-		const route = page_route_key(m, file.name);
-		const name = route.startsWith('app/') ? file.name : route;
-		return `${key(name)}: () => import(${key(join(root, file.path))})`;
+	const named = pageFiles.map((file) => {
+		const at = page_route_key(m, file.name);
+		return [at.startsWith('app/') ? file.name : at, file] as const;
 	});
+	const pages = named.map(
+		([name, file]) => `${key(name)}: () => import(${key(join(root, file.path))})`
+	);
 	const sessions = files.filter((f) => f.role === 'session');
 	const { theme: workspaceTheme, ...workspaceSettings } = m.workspace;
 	const themeStyles = theme_css(workspaceTheme);
@@ -416,17 +558,9 @@ const spaEntry = Effect.fn('fuselage.spaEntry')(function* (
 			(yield* fs.exists(join(FUSELAGE_PACKAGE, '.norbital-overlay'))),
 		node: process.versions.node
 	};
-	// Extract names while each page is in memory. Keep only its identifiers and
-	// deduplicate them with the launcher and the already cached platform list.
-	const pageIcons = yield* Effect.forEach(
-		pageFiles,
-		(file) => fs.readFileString(join(root, file.path)).pipe(Effect.map((source) => lucideNames([source]))),
-		{ concurrency: 8 }
-	);
-	const icons = yield* shellIcons([...(layer?.icons ?? []), ...lucideNames([key(shell)]), ...pageIcons.flat()]);
 	const entry = `import ${key(styles)};
 import { addCollection } from '@iconify/svelte';
-addCollection(${key(icons)});
+addCollection(${icons});
 import { initialize_shell_assets, load_active_locale, mount_shell } from ${key(join(SHELL, `mount${EXT}`))};
 ${base === undefined ? 'const base = {};' : `import base from ${key(join(root, base.path))};`}
 const locale_loaders = { ${locales.map((f) => `${key(f.name.toLowerCase())}: () => import(${key(join(root, f.path))})`).join(', ')} };
@@ -442,7 +576,7 @@ Promise.all([ready, load_active_locale(${key(workspaceSettings.locale)}, locale_
 	if (status !== null) { status.textContent = 'The workspace could not finish loading. Reload to try again.'; status.setAttribute('role', 'alert'); }
 	console.error(cause);
 });`;
-	return { entry, publicFiles, gen };
+	return { entry, publicFiles, gen, shell, pages: named };
 });
 /**
  * One client graph's Vite config without its `build`: `layer` (the internal SPA) imports its modules from the platform
@@ -518,8 +652,14 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 		publicPage: boolean,
 		layer?: PlatformLayer
 	) {
+		const config = graphConfig(root, files, () => source, publicPage, layer);
 		const result = yield* bundle({
-			...graphConfig(root, files, () => source, publicPage, layer),
+			...config,
+			// the internal SPA's entry registers every icon its graph, the layer and the manifest name
+			plugins:
+				layer === undefined
+					? config.plugins
+					: [...config.plugins, bundledIcons([...layer.icons, ...lucideNames([key(m)])])],
 			// maps name their sources but carry none: an asset's placeholder id in a source's text follows emission order, so an
 			// embedded source made two builds of one workspace differ (the artifact is byte for byte)
 			build: {
@@ -553,28 +693,13 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 			for (const item of chunks.values())
 				graphSources(sourceRoot, item.moduleIds, publicPage ? sources.pages : sources.spa);
 		const graph = new Map<string, PlatformChunk>([...(layer?.chunks ?? []), ...chunks]);
-		/** The entry's own chunks and the shared platform imports it can reach. */
-		const reach = (entry: string, dynamic = true) => {
-			const reached = new Set<string>();
-			const visit = (name: string): void => {
-				if (reached.has(name)) return;
-				const item = graph.get(name);
-				if (item === undefined) return;
-				reached.add(name);
-				// a chunk names the chunks it imports by file name, and the layer's modules by their relative import
-				for (const imported of dynamic ? [...item.imports, ...item.dynamicImports] : item.imports)
-					visit(imported.startsWith('.') ? posix.join(posix.dirname(name), imported) : imported);
-			};
-			visit(entry);
-			return reached;
-		};
 		// Mobile readiness must not download every lazy page, editor and optional feature before first paint.
-		const native_modules = reach(chunk.fileName, false);
+		const native_modules = reach(graph, chunk.fileName, false);
 		native_modules.delete(chunk.fileName);
-		const preloads = reach(chunk.fileName, false);
+		const preloads = reach(graph, chunk.fileName, false);
 		preloads.delete(chunk.fileName);
 		const sourcesFor = (entry: string) => {
-			const reached = reach(entry);
+			const reached = reach(graph, entry);
 			return [
 				...new Set(
 					[...reached]
@@ -606,6 +731,7 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 			preloads: [...preloads],
 			native_modules: [...native_modules].sort(),
 			chunks,
+			graph,
 			sourcesFor,
 			manifest
 		};
@@ -668,8 +794,26 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 						layerBuild
 					));
 	platform = { out, layer };
-	const { entry, publicFiles, gen } = yield* spaEntry(root, files, m, out, title, layer);
+	const { entry, publicFiles, gen, shell, pages } = yield* spaEntry(
+		root,
+		files,
+		m,
+		out,
+		title,
+		key(ICON_COLLECTION)
+	);
 	const internal = yield* compile(entry, out, false, layer);
+	const chunks = [...internal.chunks.values()];
+	const pageChunks = yield* Effect.forEach(pages, ([name, file]) =>
+		Effect.gen(function* () {
+			const id = yield* fs.realPath(join(root, file.path));
+			const chunk = chunks.find((item) => item.moduleIds.includes(id));
+			if (chunk === undefined)
+				return yield* new BuildError({ cause: new Error(`Page ${name} has no chunk`) });
+			return [name, chunk.fileName] as const;
+		})
+	);
+	const routes = routePreloads(shell, internal.graph, internal.entry, pageChunks);
 	const css = [...layer.startupCss, ...internal.css];
 	const immutable = [...layer.chunks.keys(), ...layer.css, ...internal.immutable];
 	const require = createRequire(import.meta.url);
@@ -689,7 +833,8 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 			css,
 			internal.preloads,
 			internal.native_modules,
-			yield* fs.readFileString(require.resolve('@norbital-ai/ui/brand/access.css'))
+			yield* fs.readFileString(require.resolve('@norbital-ai/ui/brand/access.css')),
+			routes
 		)
 	);
 	const themeStyles = theme_css(m.workspace.theme);

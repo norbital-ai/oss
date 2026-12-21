@@ -202,6 +202,11 @@ export type DotFieldOptions<Seed, State extends string> = {
 	readonly readState: (root: Element) => State;
 	/** How long a state change takes to travel, in ms. */
 	readonly transitionMs: number;
+	/**
+	 * The states the mark rests in: unless the pointer is on it, it holds a still frame there and runs
+	 * no frame loop. Default none: the mark always moves.
+	 */
+	readonly resting?: readonly State[];
 };
 
 /**
@@ -211,6 +216,10 @@ export type DotFieldOptions<Seed, State extends string> = {
  * the nearest painted ancestor), state transitions, visibility and reduced motion. The caller's
  * attach closure passes `size` in and reads `state` through `readState`, so a state change does not
  * re-run the attachment and restart the transition.
+ *
+ * A mark moves only while it has to. Under reduced motion, or in a resting state with the pointer
+ * off it, it draws one frame and stops; a change to its root's attributes, the theme, its
+ * visibility or the pointer draws it again.
  */
 export function attach_dot_field<Seed, State extends string>(
 	root: HTMLElement,
@@ -221,29 +230,33 @@ export function attach_dot_field<Seed, State extends string>(
 	const context = canvas.getContext('2d');
 	if (!context) return () => {};
 	const ctx: CanvasRenderingContext2D = context;
-	const { geometry, size, radius, readState, transitionMs } = options;
+	const { geometry, size, radius, readState, transitionMs, resting = [] } = options;
 
 	const seeds = geometry.layout(size);
-	const initialState: State = geometry.states[0];
 	const fits = new Map<State, ShapeFit>();
 	for (const state of geometry.states) fits.set(state, measureFit(geometry, seeds, state));
 
 	const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 	let reducedMotion = motionQuery.matches;
 	let visible = true;
+	let hovered = false;
 	let frame = 0;
-	let initialized = false;
-	let targetState: State = initialState;
+	let targetState: State = readState(root);
 	let previousState: State = targetState;
-	let transitionStarted = 0;
+	// No state change is under way until the first one.
+	let transitionStarted = -Infinity;
 	let lastDpr = 0;
 	let colorsReadAt = 0;
 	let ink: Rgb = [128, 128, 128];
 	let accent: Rgb = ink;
 	let ground: Rgb = ink;
-	let lastStaticState: State | null = null;
-	// Each instance starts at its own point in the cycle, so a row of marks does not move in step.
-	const phase = noise(size, 11) * 20;
+	// The motion's own clock, in seconds. It runs only while frames do, so a mark that comes to rest
+	// holds its pose and moves on from it when it wakes. One that rests, or holds still under reduced
+	// motion, starts at a pose that reads well still; one that always moves starts at its own point in
+	// the cycle, so a row of them does not move in step.
+	let pose = resting.length > 0 || reducedMotion ? 2.25 : noise(size, 11) * 20;
+	// The previous frame's time while frames run back to back; 0 before a run's first frame.
+	let lastFrame = 0;
 
 	function seated(state: State, seed: Seed, index: number, time: number): DotPoint {
 		const point = geometry.point(state, seed, index, time);
@@ -253,7 +266,7 @@ export function attach_dot_field<Seed, State extends string>(
 		return point;
 	}
 
-	function draw(now: number, staticFrame = false): void {
+	function draw(now: number, staticFrame: boolean): void {
 		const dpr = Math.min(2, window.devicePixelRatio || 1);
 		if (dpr !== lastDpr) {
 			canvas.width = Math.max(1, Math.round(size * dpr));
@@ -280,7 +293,7 @@ export function attach_dot_field<Seed, State extends string>(
 		const ribbon = size < RIBBON_BELOW && geometry.faces !== undefined;
 		// Quicker as a ribbon, as the reference presets are: a small mark has to move more to be
 		// seen moving at all.
-		const time = (staticFrame ? 2.25 : now / 1000 + phase) * (ribbon ? 1.5 : 1);
+		const time = pose * (ribbon ? 1.5 : 1);
 		const reach = size * radius;
 		const compact = size <= 24;
 		const near = dotNear(size);
@@ -365,21 +378,20 @@ export function attach_dot_field<Seed, State extends string>(
 		}
 	}
 
+	/** Whether the mark holds still: under reduced motion, or resting with the pointer off it. */
+	function still(): boolean {
+		return reducedMotion || (!hovered && resting.includes(readState(root)));
+	}
+
 	function tick(now: number): void {
-		if (!initialized) {
-			targetState = readState(root);
-			previousState = targetState;
-			transitionStarted = now;
-			initialized = true;
-		}
-		if (reducedMotion) {
-			const currentState = readState(root);
-			if (currentState !== lastStaticState) {
-				lastStaticState = currentState;
-				draw(now, true);
-			}
-		} else {
-			draw(now);
+		if (!reducedMotion) pose += Math.min(64, now - (lastFrame || now)) / 1000;
+		lastFrame = now;
+		draw(now, reducedMotion);
+		// A mark that holds still stops once its last state change has played out.
+		if (still() && (reducedMotion || now - transitionStarted >= transitionMs)) {
+			frame = 0;
+			lastFrame = 0;
+			return;
 		}
 		frame = requestAnimationFrame(tick);
 	}
@@ -393,6 +405,7 @@ export function attach_dot_field<Seed, State extends string>(
 		if (!frame) return;
 		cancelAnimationFrame(frame);
 		frame = 0;
+		lastFrame = 0;
 	}
 
 	function updateVisibility(): void {
@@ -402,15 +415,41 @@ export function attach_dot_field<Seed, State extends string>(
 
 	function updateMotionPreference(): void {
 		reducedMotion = motionQuery.matches;
-		lastStaticState = null;
 		updateVisibility();
 	}
 
+	/** Its state or the theme may have changed, and a mark holding still polls neither. */
+	function redraw(): void {
+		colorsReadAt = 0;
+		start();
+	}
+
+	function enter(): void {
+		hovered = true;
+		start();
+	}
+
+	// A moving mark that should now hold still stops on its next frame.
+	function leave(): void {
+		hovered = false;
+	}
+
 	const observer = new IntersectionObserver(([entry]) => {
-		visible = entry?.isIntersecting ?? true;
+		const intersecting = entry?.isIntersecting ?? true;
+		// It also reports once on observe, when the mark is already drawn.
+		if (intersecting === visible) return;
+		visible = intersecting;
 		updateVisibility();
 	});
 	observer.observe(canvas);
+	const changes = new MutationObserver(redraw);
+	changes.observe(root, { attributes: true });
+	changes.observe(document.documentElement, {
+		attributes: true,
+		attributeFilter: ['class', 'style']
+	});
+	root.addEventListener('pointerenter', enter);
+	root.addEventListener('pointerleave', leave);
 	document.addEventListener('visibilitychange', updateVisibility);
 	motionQuery.addEventListener('change', updateMotionPreference);
 	start();
@@ -418,6 +457,9 @@ export function attach_dot_field<Seed, State extends string>(
 	return () => {
 		stop();
 		observer.disconnect();
+		changes.disconnect();
+		root.removeEventListener('pointerenter', enter);
+		root.removeEventListener('pointerleave', leave);
 		document.removeEventListener('visibilitychange', updateVisibility);
 		motionQuery.removeEventListener('change', updateMotionPreference);
 	};

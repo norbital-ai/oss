@@ -22,7 +22,7 @@
 		type NoticeGroup
 	} from './notices.ts';
 	import type { LocalizedMessagePayload, NoticeRow } from '../protocol/schema.ts';
-	import { NoticesReadAnswer, type ShellApi } from './api-types.ts';
+	import { INBOX_READ, InboxReadAnswer, type ShellApi } from './api-types.ts';
 	import { fill_message } from './i18n.ts';
 	import type { ShellFuselage } from './runtime.ts';
 
@@ -47,7 +47,7 @@
 	} = $props();
 
 	// svelte-ignore state_referenced_locally
-	const notices = observe(() => fuselage.observe({ read: { m: 'inbox', a: [] } }, NoticesReadAnswer));
+	const notices = observe(() => fuselage.observe({ read: INBOX_READ }, InboxReadAnswer));
 	const unread = $derived($notices?.unread ?? 0);
 	let open = $state(false),
 		shown = $state<'all' | NoticeGroup['source']>('all'),

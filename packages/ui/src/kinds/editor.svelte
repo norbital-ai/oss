@@ -17,6 +17,8 @@ writes `{ model, id }`. Cleared text writes `null`.
 	import type { Value, Kind } from './kind.js';
 	import type { JsonSchema } from './json-schema.js';
 	import type { Where } from '@norbital-ai/store/kind';
+	import Self from './editor.svelte';
+	import { editor_loaded } from './lazy-editor.svelte';
 
 	/** The editor of one value by its kind (every kind; derived kinds render read-only). */
 	export type EditorProps = {
@@ -59,6 +61,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 	).map((z) => ({ value: z, label: z, group: z.split('/')[0], keywords: z.replace(/[_/]/g, ' ') }));
 	const codes =
 		typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('currency') : [];
+	editor_loaded(() => Self);
 </script>
 
 <script lang="ts">

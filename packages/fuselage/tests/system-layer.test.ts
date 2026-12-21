@@ -688,24 +688,40 @@ const EXPECTED: { [table: string]: Shape } = {
 			created_at: 'timestamptz not null default now()',
 			updated_at: 'timestamptz not null default now()',
 			revision: 'int not null default 1',
+			concepts: "text[] not null default '{}'::text[]",
+			status: 'text not null default current',
+			superseded_by: 'text',
+			reviewed: 'int',
 			owner: 'text',
 			saved_by: 'text',
+			fus_embedding: 'vector(1536)',
 			fus_record_label:
 				'text generated always as (fus_record_label_sys_memory_HASH(title)) stored',
 			fus_search:
-				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_memory_HASH(title), ''))) stored"
+				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_memory_HASH(title), '') || ' ' || coalesce(text::text, '') || ' ' || coalesce(fus_search_join(concepts::text[]), ''))) stored"
 		},
 		unique: ['nulls not distinct (owner, title)'],
-		indexes: ['(owner)', '(saved_by)', 'using gin (fus_search)'],
+		indexes: [
+			'(owner)',
+			'(owner, created_at)',
+			'(owner, updated_at)',
+			'(saved_by)',
+			'using gin (concepts)',
+			'using gin (fus_search)',
+			'using hnsw (fus_embedding vector_cosine_ops)'
+		],
 		fks: [
 			'(owner) references sys_user (id) on delete cascade on update restrict',
 			'(saved_by) references sys_user (id) on delete set null on update restrict'
 		],
 		checks: [
+			"((superseded_by is null or coalesce(status = 'superseded'::text, false)))",
 			'(char_length(text) <= 2000)',
 			'(char_length(title) <= 120)',
 			'(isfinite(created_at))',
-			'(isfinite(updated_at))'
+			'(isfinite(updated_at))',
+			"(not jsonb_path_exists(to_jsonb(concepts), 'strict $[*] ? (@.type() != string)'))",
+			"(status in ('current', 'superseded', 'obsolete'))"
 		]
 	},
 	sys_session: {

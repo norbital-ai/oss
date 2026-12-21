@@ -54,7 +54,9 @@ Norbius's mark: a band of dots that moves with the agent's state.
 			size,
 			radius: markRadius(size),
 			readState: liveState,
-			transitionMs: size <= 24 ? 145 : 520
+			transitionMs: size <= 24 ? 145 : 520,
+			// at rest it is a still icon, moving only when the agent does or the pointer is on it
+			resting: ['ready']
 		});
 	}}
 >

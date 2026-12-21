@@ -1,10 +1,12 @@
 <!--
-	Norbius's memory of one scope: the notes it reads in every chat, each opened to change or remove it. The account
-	menu's sheet shows a member's own and the workspace's; Settings → Organization → Memory the workspace's alone.
+	Norbius's notes of one owner: the list it reads in every chat, each opened to change, restore or remove it. The account
+	menu's sheet shows a member's own; the command center's Memory tab an administrator's choice of the workspace's or any
+	member's. A note the upkeep pass retired stays at the foot of the list, marked, until someone restores or removes it.
 -->
 <script lang="ts">
 	import { Effect } from 'effect';
 	import {
+		Badge,
 		Button,
 		confirm_action,
 		EmptyState,
@@ -21,63 +23,69 @@
 
 	let {
 		api,
-		scope,
-		editable,
+		load,
+		create,
+		about,
+		on_change = () => {},
 		locale,
 		t
 	}: {
-		api: { readonly agent: Pick<ShellApi['agent'], 'memory' | 'save_memory' | 'forget_memory'> };
-		scope: MemoryScope;
-		/** Their own notes, or an administrator's workspace ones. */
-		editable: boolean;
+		api: { readonly agent: Pick<ShellApi['agent'], 'save_memory' | 'forget_memory' | 'restore_memory'> };
+		/** The notes the list shows. */
+		load: () => ReturnType<ShellApi['agent']['memory']>;
+		/** The kind of note Add makes; null: none is added here. */
+		create: MemoryScope | null;
+		/** What these notes are, above the list: a catalogue key. */
+		about: string;
+		/** After a change lands, for a view that counts the notes. */
+		on_change?: () => void;
 		locale: string;
 		t: (key: string) => string;
 	} = $props();
 
-	const ABOUT: { readonly [scope in MemoryScope]: string } = {
-		personal:
-			'Norbius reads these in every chat with you. Only you see them, and you can also ask Norbius to remember or forget something.',
-		workspace:
-			'Norbius reads these in every staff member’s chats: your terms, customers’ habits, how things are done here. Administrators change them.'
+	const RETIRED: { readonly [status in Exclude<MemoryNote['status'], 'current'>]: string } = {
+		superseded: 'Superseded',
+		obsolete: 'No longer relevant'
 	};
-	const read = observe_once(() => api.agent.memory());
-	let view = $state<
-		| { readonly kind: 'list' }
-		| { readonly kind: 'open'; readonly note: MemoryNote | null }
-		| { readonly kind: 'saving'; readonly note: MemoryNote | null }
-	>({ kind: 'list' });
+	const read = observe_once(() => load());
+	/** A note opened, or a new one of a kind. */
+	type Target = { readonly kind: 'note'; readonly note: MemoryNote } | { readonly kind: 'new'; readonly scope: MemoryScope };
+	let view = $state<{ readonly kind: 'list' } | { readonly kind: 'open' | 'saving'; readonly target: Target }>({
+		kind: 'list'
+	});
 	let title = $state('');
 	let text = $state('');
 	let find = $state('');
 	let error = $state<string | null>(null);
 
-	const notes = $derived((read.current?.notes ?? []).filter((note) => note.scope === scope));
+	const notes = $derived(read.current?.notes ?? []);
 	const found = $derived.by(() => {
 		const words = find.trim().toLowerCase().split(/\s+/);
 		return notes.filter((note) => {
-			const all = `${note.title} ${note.text}`.toLowerCase();
+			const all = `${note.title} ${note.text} ${note.concepts.join(' ')}`.toLowerCase();
 			return words.every((word) => all.includes(word));
 		});
 	});
 	const day = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }));
-	const open = (note: MemoryNote | null) => {
-		view = { kind: 'open', note };
-		title = note?.title ?? '';
-		text = note?.text ?? '';
+	const open = (target: Target) => {
+		view = { kind: 'open', target };
+		title = target.kind === 'note' ? target.note.title : '';
+		text = target.kind === 'note' ? target.note.text : '';
 		error = null;
 	};
 	const settle = Effect.fn('Memory.settle')(function* (
-		note: MemoryNote | null,
+		target: Target,
 		act: ReturnType<ShellApi['agent']['save_memory']>
 	) {
-		view = { kind: 'saving', note };
+		view = { kind: 'saving', target };
 		error = refused(yield* Effect.result(act));
 		if (error !== null) {
-			view = { kind: 'open', note };
+			view = { kind: 'open', target };
 			return;
 		}
 		yield* read.refetch();
 		view = { kind: 'list' };
+		on_change();
 	});
 	const remove = Effect.fn('Memory.remove')(function* (note: MemoryNote) {
 		const confirmed = yield* confirm_action({
@@ -87,13 +95,13 @@
 			cancel_label: t('Cancel'),
 			destructive: true
 		});
-		if (confirmed) yield* settle(note, api.agent.forget_memory(note.id));
+		if (confirmed) yield* settle({ kind: 'note', note }, api.agent.forget_memory(note.id));
 	});
 </script>
 
-<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-memory={scope}>
+<div class="flex h-full min-h-0 flex-1 flex-col gap-3" data-memory>
 	{#if view.kind === 'list'}
-		<p class="text-meta">{t(ABOUT[scope])}</p>
+		<p class="text-meta">{t(about)}</p>
 		{#if read.error}
 			<EmptyState
 				tone="danger"
@@ -112,8 +120,8 @@
 					aria-label={t('Find a note')}
 					bind:value={find}
 				/>
-				{#if editable}
-					<Button type="button" onclick={() => open(null)}>
+				{#if create !== null}
+					<Button type="button" onclick={() => open({ kind: 'new', scope: create })}>
 						<Icon name="lucide:plus" class="size-3.5" />{t('Add a note')}
 					</Button>
 				{/if}
@@ -122,12 +130,12 @@
 				<EmptyState
 					icon="inbox"
 					title={t(notes.length === 0 ? 'Nothing is remembered yet' : 'No note matches')}
-					{...notes.length === 0 && editable
+					{...notes.length === 0 && create === 'personal'
 						? { hint: t('Add a note, or tell Norbius “remember that…” in a chat.') }
 						: {}}
 				/>
 			{:else}
-				<Scroll name={`memory-${scope}`} size="fill">
+				<Scroll name="memory-notes" size="fill">
 					<ul class="divide-y divide-border">
 						{#each found as note (note.id)}
 							<li>
@@ -135,16 +143,24 @@
 									type="button"
 									class="flex w-full flex-col gap-0.5 rounded-md px-2 py-2.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
 									data-memory-note={note.id}
-									onclick={() => open(note)}
+									data-memory-status={note.status}
+									onclick={() => open({ kind: 'note', note })}
 								>
-									<span class="text-sm font-medium wrap-anywhere">{note.title}</span>
+									<span class="flex min-w-0 items-start gap-2">
+										<span
+											class="min-w-0 flex-1 text-sm font-medium wrap-anywhere {note.status === 'current'
+												? ''
+												: 'text-muted-foreground'}">{note.title}</span
+										>
+										{#if note.status !== 'current'}
+											<Badge variant="outline" class="shrink-0">{t(RETIRED[note.status])}</Badge>
+										{/if}
+									</span>
 									<span class="line-clamp-2 text-sm text-muted-foreground wrap-anywhere">
 										{note.text}
 									</span>
 									<span class="text-tiny text-muted-foreground">
-										{day.format(new Date(note.at))}{scope === 'workspace' && note.saved_by !== null
-											? ` · ${note.saved_by}`
-											: ''}
+										{day.format(new Date(note.at))}{note.saved_by === null ? '' : ` · ${note.saved_by}`}
 									</span>
 								</button>
 							</li>
@@ -154,7 +170,8 @@
 			{/if}
 		{/if}
 	{:else}
-		{@const note = view.note}
+		{@const target = view.target}
+		{@const note = target.kind === 'note' ? target.note : null}
 		{@const saving = view.kind === 'saving'}
 		<form
 			class="flex min-h-0 flex-1 flex-col gap-3"
@@ -162,58 +179,72 @@
 				event.preventDefault();
 				fork(
 					settle(
-						note,
+						target,
 						api.agent.save_memory(
-							note === null
-								? { scope, title, text }
-								: { id: note.id, revision: note.revision, title, text }
+							target.kind === 'new'
+								? { scope: target.scope, title, text }
+								: { id: target.note.id, revision: target.note.revision, title, text }
 						)
 					)
 				);
 			}}
 		>
 			<Stack gap="md">
+				{#if note !== null && note.status !== 'current'}
+					<p class="text-sm text-muted-foreground" data-memory-retired>
+						{note.status === 'superseded'
+							? note.superseded_by === null
+								? t('Superseded: Norbius no longer uses it.')
+								: t('Superseded by “{title}”: Norbius no longer uses it.').replace(
+										'{title}',
+										note.superseded_by.title
+									)
+							: t('No longer relevant: Norbius no longer uses it.')}
+					</p>
+				{/if}
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="text-muted-foreground">{t('What it is about')}</span>
-					<Input
-						required
-						maxlength={120}
-						readonly={!editable}
-						placeholder={t('A term, a customer, a habit')}
-						bind:value={title}
-					/>
+					<Input required maxlength={120} placeholder={t('A term, a customer, a habit')} bind:value={title} />
 				</label>
 				<label class="flex flex-col gap-1 text-sm">
 					<span class="text-muted-foreground">{t('What Norbius should know')}</span>
-					<Textarea class="min-h-32" required rows={6} maxlength={2000} readonly={!editable} bind:value={text} />
+					<Textarea class="min-h-32" required rows={6} maxlength={2000} bind:value={text} />
 				</label>
+				{#if note !== null && note.concepts.length > 0}
+					<div class="flex flex-col gap-1 text-sm">
+						<span class="text-muted-foreground">{t('Concepts')}</span>
+						<div class="flex flex-wrap gap-1.5" data-memory-concepts>
+							{#each note.concepts as concept (concept)}
+								<Badge variant="outline">{concept}</Badge>
+							{/each}
+						</div>
+					</div>
+				{/if}
 				{#if error !== null}<p role="alert" class="text-sm text-destructive">{t(error)}</p>{/if}
 			</Stack>
 			<Inline gap="sm" class="mt-auto border-t pt-3">
-				{#if editable && note !== null}
-					<Button
-						type="button"
-						variant="outline"
-						disabled={saving}
-						onclick={() => fork(remove(note))}
-					>
+				{#if note !== null}
+					<Button type="button" variant="outline" disabled={saving} onclick={() => fork(remove(note))}>
 						{t('Remove')}
 					</Button>
+					{#if note.status !== 'current'}
+						<Button
+							type="button"
+							variant="outline"
+							disabled={saving}
+							onclick={() => fork(settle(target, api.agent.restore_memory(note.id, note.revision)))}
+						>
+							{t('Restore')}
+						</Button>
+					{/if}
 				{/if}
 				<span class="flex-1"></span>
-				<Button
-					type="button"
-					variant="outline"
-					disabled={saving}
-					onclick={() => (view = { kind: 'list' })}
-				>
-					{t(editable ? 'Cancel' : 'Back')}
+				<Button type="button" variant="outline" disabled={saving} onclick={() => (view = { kind: 'list' })}>
+					{t('Cancel')}
 				</Button>
-				{#if editable}
-					<Button type="submit" disabled={saving || title.trim() === '' || text.trim() === ''}>
-						{#if saving}<Spinner class="size-3.5" />{/if}{t('Save')}
-					</Button>
-				{/if}
+				<Button type="submit" disabled={saving || title.trim() === '' || text.trim() === ''}>
+					{#if saving}<Spinner class="size-3.5" />{/if}{t('Save')}
+				</Button>
 			</Inline>
 		</form>
 	{/if}

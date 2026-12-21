@@ -12,6 +12,7 @@ import { liveHub, scopeKey, type LiveHubOptions } from '../src/engine/live/hub.t
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import type { Frame } from '../src/protocol/wire.ts';
 import { patched } from '../src/page/fuselage.ts';
+import { sha256_hex } from '@norbital-ai/store/hash';
 
 const manifest: EngineManifest = {
 	needs: [],
@@ -634,6 +635,144 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 				yield* hub.register(cRec1.id, 'recent', { read: listIr });
 				yield* hub.register(cRec2.id, 'recent', { read: listIr });
 				expect(dbReads).toBe(8);
+			})
+		)
+	);
+	it.effect('a registration naming the image it holds is answered from the snapshot cache, as `same`', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				yield* TestClock.setTime(Date.parse('2026-09-25T10:00:00.000Z'));
+				const u1 = yield* compile_authority(
+					manifest,
+					{ actor: member('u1', ['team-a']), policies: ['team_reader'], admin: false },
+					'u1-key'
+				);
+				let dbReads = 0;
+				const notesRead = yield* read(cat, 'notes', { limit: 10 });
+				const hub = yield* makeHub((batch) =>
+					Effect.sync(() => {
+						dbReads += batch.length;
+						return batch.map(() => ({ rows: [{ id: 'n1', body: 'hello', revision: 1 }], next: null }));
+					})
+				);
+				const first = yield* openConn(hub, u1);
+				yield* hub.register(first.id, 'notes', { read: notesRead });
+				yield* Effect.yieldNow;
+				expect(dbReads).toBe(1);
+				const answered = first.frames.find((f) => f.t === 'answer');
+				if (answered?.t !== 'answer') throw new Error('No first answer');
+				// the page comes back after its views lapsed: its retained image is `known`
+				const known = sha256_hex(JSON.stringify(answered.value));
+				const back = yield* openConn(hub, u1);
+				yield* hub.register(back.id, 'notes', { read: notesRead, known });
+				yield* Effect.yieldNow;
+				expect(dbReads).toBe(1);
+				expect(back.frames.filter((f) => f.t !== 'hello')).toEqual([
+					{ t: 'same', view: 'notes', v: 0, known }
+				]);
+			})
+		)
+	);
+
+	it.effect('a cached answer outlives writes it cannot show: bookkeeping on a person, an approval on another model', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				yield* TestClock.setTime(Date.parse('2026-09-25T10:00:00.000Z'));
+				const tasks: EngineManifest = {
+					...manifest,
+					models: {
+						...manifest.models,
+						tasks: { description: 'Tasks', record_label: 'record.title', fields: { title: { kind: 'text' } } }
+					},
+					relationships: { ...manifest.relationships, 'tasks.assignee': { to: 'sys_user' } },
+					exposures: {
+						...manifest.exposures,
+						tasks: {
+							outputs: { default: { tasks: { fields: ['title', 'assignee'] } } },
+							create: { columns: { tasks: ['title', 'assignee'] } },
+							update: { columns: { tasks: ['title', 'assignee'] } },
+							delete: {}
+						}
+					}
+				};
+				const admin = yield* compile_authority(
+					tasks,
+					{ actor: member('u1'), policies: [], admin: true },
+					'admin-key'
+				);
+				const reads = { tasks: 0 };
+				const tasksRead = yield* read(catalog_of(tasks), 'tasks', { limit: 10 });
+				const hub = yield* Effect.map(
+					Layer.build(
+						liveHub().pipe(
+							Layer.provide(
+								Layer.mergeAll(
+									Layer.succeed(Manifest, tasks),
+									Layer.succeed(Reads, {
+										run: (batch) =>
+											Effect.sync(() => {
+												reads.tasks += batch.length;
+												return batch.map(() => ({
+													rows: [{ id: 't1', title: 'pack', assignee: 'u2', revision: 1 }],
+													next: null
+												}));
+											})
+									})
+								)
+							)
+						)
+					),
+					(context) => Context.get(context, Live)
+				);
+				const user = (old: { [k: string]: Json }, next: { [k: string]: Json }): Captured => ({
+					model: 'sys_user',
+					id: 'u2',
+					op: 'update',
+					revision: 2,
+					transaction: '1',
+					old: { id: 'u2', ...old },
+					new: { id: 'u2', ...next },
+					cause: 'direct'
+				});
+				const request = (collection: string): Captured => ({
+					model: 'fus_approvals',
+					id: `a-${collection}`,
+					op: 'create',
+					revision: 1,
+					transaction: '1',
+					old: null,
+					new: { id: `a-${collection}`, state: 'Pending', records: [{ collection, id: 'x1' }] },
+					cause: 'direct'
+				});
+				// a page that opened the tasks and left: only the cache holds its answer, no live view re-reads it
+				const registered = (n: number) =>
+					Effect.gen(function* () {
+						const conn = yield* openConn(hub, admin);
+						yield* hub.register(conn.id, `t${n}`, { read: tasksRead });
+						yield* hub.drop(conn.id, `t${n}`);
+					});
+				yield* registered(1);
+				expect(reads.tasks).toBe(1);
+				// the hourly `last_seen` of the person a task names, and a request holding an order: the cache stays
+				hub.publish([
+					user(
+						{ name: 'Ada', email: 'ada@example.com', last_seen: '2026-09-25T08:00:00.000Z' },
+						{ name: 'Ada', email: 'ada@example.com', last_seen: '2026-09-25T10:00:00.000Z' }
+					)
+				]);
+				hub.publish([request('orders')]);
+				yield* hub.settled;
+				yield* registered(2);
+				expect(reads.tasks).toBe(1);
+				// the name a task shows, and a request holding a task: each clears it
+				hub.publish([user({ name: 'Ada', email: 'ada@example.com' }, { name: 'Ada L', email: 'ada@example.com' })]);
+				yield* hub.settled;
+				yield* registered(3);
+				expect(reads.tasks).toBe(2);
+				hub.publish([request('tasks')]);
+				yield* hub.settled;
+				yield* registered(4);
+				expect(reads.tasks).toBe(3);
 			})
 		)
 	);

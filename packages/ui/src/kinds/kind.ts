@@ -49,9 +49,45 @@ export const isPoint: (v: unknown) => v is Point = Schema.is(
 );
 
 // ── money ──
+// A page formats every cell it shows, and building an Intl formatter costs far more than formatting with one: each
+// formatter (and what it answers) is built once per locale and options, then reused.
+const numberFormats = new Map<string, Intl.NumberFormat>();
+const numberFormat = (locale: string): Intl.NumberFormat => {
+	const held = numberFormats.get(locale);
+	if (held !== undefined) return held;
+	const made = new Intl.NumberFormat(locale);
+	numberFormats.set(locale, made);
+	return made;
+};
+const decimalSeparators = new Map<string, string>();
+const decimalSeparator = (locale: string): string => {
+	const held = decimalSeparators.get(locale);
+	if (held !== undefined) return held;
+	const made =
+		numberFormat(locale)
+			.formatToParts(1.1)
+			.find((p) => p.type === 'decimal')?.value ?? '.';
+	decimalSeparators.set(locale, made);
+	return made;
+};
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
+/** `date.toLocaleString(locale, options)` through a reused formatter (every `options` here names its fields). */
+const dateTimeText = (date: Date, locale: string, options: Intl.DateTimeFormatOptions): string => {
+	if (Number.isNaN(date.getTime())) return 'Invalid Date';
+	const key = `${locale}\0${JSON.stringify(options)}`;
+	let made = dateTimeFormats.get(key);
+	if (made === undefined) {
+		made = new Intl.DateTimeFormat(locale, options);
+		dateTimeFormats.set(key, made);
+	}
+	return made.format(date);
+};
+const minor = new Map<string, number>();
 /** ISO 4217 minor digits from the platform's own table (JPY 0, SGD 2, BHD 3). */
 export function minorDigits(currency: string): number {
-	return Result.getOrElse(
+	const held = minor.get(currency);
+	if (held !== undefined) return held;
+	const digits = Result.getOrElse(
 		Result.try(
 			() =>
 				new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
@@ -59,6 +95,8 @@ export function minorDigits(currency: string): number {
 		),
 		() => 2
 	);
+	minor.set(currency, digits);
+	return digits;
 }
 /** A money field's currency: the literal code, the named sibling field's value, or the workspace default. */
 export function currencyOf(
@@ -229,7 +267,7 @@ export function format(kind: Kind, value: Value | undefined, o: ShowOptions = {}
 		case 'int':
 		case 'number':
 		case 'count':
-			return typeof v === 'number' ? new Intl.NumberFormat(locale).format(v) : String(v);
+			return typeof v === 'number' ? numberFormat(locale).format(v) : String(v);
 		case 'decimal':
 		case 'sum':
 			return decimalText(String(v), locale);
@@ -245,7 +283,7 @@ export function format(kind: Kind, value: Value | undefined, o: ShowOptions = {}
 			return kind.precision === 'year'
 				? String(v).slice(0, 4)
 				: kind.precision === 'month'
-					? new Date(`${String(v).slice(0, 7)}-01T00:00:00Z`).toLocaleDateString(locale, {
+					? dateTimeText(new Date(`${String(v).slice(0, 7)}-01T00:00:00Z`), locale, {
 							timeZone: 'UTC',
 							month: 'long',
 							year: 'numeric'
@@ -311,10 +349,10 @@ export function format(kind: Kind, value: Value | undefined, o: ShowOptions = {}
 export function format_value(value: Value | undefined, locale = 'en'): string {
 	if (value === null || value === undefined) return '';
 	if (typeof value === 'boolean') return value ? '✓' : '✗';
-	if (typeof value === 'number') return new Intl.NumberFormat(locale).format(value);
+	if (typeof value === 'number') return numberFormat(locale).format(value);
 	if (typeof value === 'string')
 		return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)
-			? new Date(value).toLocaleString(locale, AT)
+			? dateTimeText(new Date(value), locale, AT)
 			: value;
 	if (Arr.isArray<Value>(value)) return value.map((item) => format_value(item, locale)).join(', ');
 	if (!value_object(value)) return String(value);
@@ -330,10 +368,7 @@ function decimalText(s: string, locale: string, pad = 0): string {
 	const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(s);
 	if (m === null) return s;
 	const frac = (m[3] ?? '').replace(/0+$/, '').padEnd(pad, '0');
-	const sep =
-		new Intl.NumberFormat(locale).formatToParts(1.1).find((p) => p.type === 'decimal')?.value ??
-		'.';
-	return `${m[1]}${new Intl.NumberFormat(locale).format(BigInt(m[2] ?? '0'))}${frac === '' ? '' : sep + frac}`;
+	return `${m[1]}${numberFormat(locale).format(BigInt(m[2] ?? '0'))}${frac === '' ? '' : decimalSeparator(locale) + frac}`;
 }
 /** Money reads the same everywhere: `SGD 1,234.50`, the code, a space, the amount at the currency's minor digits. */
 const moneyText = (s: string, currency: string, locale: string) =>
@@ -349,16 +384,16 @@ function instantText(s: string, locale: string, zone?: string, precision?: strin
 					: precision === 'hour'
 						? { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric' }
 						: AT;
-	return new Date(s).toLocaleString(locale, { ...options, ...(zone ? { timeZone: zone } : {}) });
+	return dateTimeText(new Date(s), locale, zone ? { ...options, timeZone: zone } : options);
 }
 function dateText(s: string, locale: string): string {
 	const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
 	if (m === null) return s;
 	// a calendar date has no zone: format it at UTC so it never shifts a day
-	return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).toLocaleDateString(
-		locale,
-		{ timeZone: 'UTC', dateStyle: 'medium' }
-	);
+	return dateTimeText(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))), locale, {
+		timeZone: 'UTC',
+		dateStyle: 'medium'
+	});
 }
 
 // ── parsing typed text (text-shaped editors) ──

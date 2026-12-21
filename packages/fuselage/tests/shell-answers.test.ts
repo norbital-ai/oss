@@ -79,7 +79,6 @@ const boot = {
 		}
 	],
 	surfaces: { inbox: true, runs: true, settings: true, agent: true, studio: true },
-	inbox: 2,
 	kiosks: [{ name: 'desk', title: 'Desk', icon: 'tablet', href: '/kiosk/desk' }],
 	startable: [{ name: 'sync', description: 'Sync now' }],
 	envoys: { helper: 'Helper' },

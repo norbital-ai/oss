@@ -148,7 +148,13 @@ export function active_app(model: NavModel): NavItem | null {
 	return find(model.sections.find((s) => s.key === 'applications')?.items ?? []);
 }
 
-export function navigation_model(boot: ShellBoot, path: string, t: Translate): NavModel {
+/** `waiting`: the requests the member may decide, as the inbox's live view last counted them (none until it answers). */
+export function navigation_model(
+	boot: ShellBoot,
+	path: string,
+	t: Translate,
+	waiting: number | null = null
+): NavModel {
 	const actor = boot.actor?.kind === 'member' ? boot.actor : null;
 	const s = boot.surfaces;
 	const apps = boot.nav
@@ -178,7 +184,7 @@ export function navigation_model(boot: ShellBoot, path: string, t: Translate): N
 			? [
 					{
 						...leaf('approvals', 'Approvals', 'concept:approvals', '/inbox'),
-						...(boot.inbox > 0 ? { badge: boot.inbox } : {})
+						...(waiting !== null && waiting > 0 ? { badge: waiting } : {})
 					}
 				]
 			: [])

@@ -23,6 +23,15 @@ export type NestedTableCoordinator = {
 	readonly epoch: number;
 	/** Report measured natural column widths; updates only when a column grows by >= 1px. */
 	readonly report_widths: (measured: Readonly<Record<string, number>>) => void;
+	/**
+	 * Reads `el`'s natural column widths (`read`, null when it has none to give) where the browser has just laid it out,
+	 * never in a mount: every sibling laid out in one frame is read before any reports, so all lock at once. Observing
+	 * again asks for a fresh read.
+	 */
+	readonly measure: (
+		el: Element,
+		read: () => Readonly<Record<string, number>> | null
+	) => () => void;
 	/** Clear high-water-mark widths when the owning table's page rows change. */
 	readonly reset_widths: () => void;
 	/** Register a scrollport for a schema signature and restore its shared `scrollLeft`. */
@@ -89,6 +98,23 @@ export function create_nested_table_coordinator(): NestedTableCoordinator {
 		}
 	};
 
+	const report_widths = (measured: Readonly<Record<string, number>>) => {
+		const current = untrack(() => widths);
+		let next: Record<string, number> | null = null;
+		for (const [key, rawWidth] of Object.entries(measured)) {
+			const width = Math.ceil(rawWidth);
+			if (width <= 0) continue;
+			const existing = current[key] ?? 0;
+			if (width > existing) {
+				next ??= { ...current };
+				next[key] = width;
+			}
+		}
+		if (next !== null) widths = next;
+	};
+	const readers = new Map<Element, () => Readonly<Record<string, number>> | null>();
+	let sizes: ResizeObserver | null = null;
+
 	return {
 		get widths() {
 			return widths;
@@ -96,19 +122,22 @@ export function create_nested_table_coordinator(): NestedTableCoordinator {
 		get epoch() {
 			return epoch;
 		},
-		report_widths(measured) {
-			const current = untrack(() => widths);
-			let next: Record<string, number> | null = null;
-			for (const [key, rawWidth] of Object.entries(measured)) {
-				const width = Math.ceil(rawWidth);
-				if (width <= 0) continue;
-				const existing = current[key] ?? 0;
-				if (width > existing) {
-					next ??= { ...current };
-					next[key] = width;
-				}
-			}
-			if (next !== null) widths = next;
+		report_widths,
+		measure(el, read) {
+			if (typeof ResizeObserver === 'undefined') return () => {};
+			sizes ??= new ResizeObserver((entries) => {
+				const merged: Record<string, number> = {};
+				for (const entry of entries)
+					for (const [key, width] of Object.entries(readers.get(entry.target)?.() ?? {}))
+						merged[key] = Math.max(merged[key] ?? 0, width);
+				report_widths(merged);
+			});
+			readers.set(el, read);
+			sizes.observe(el);
+			return () => {
+				sizes?.unobserve(el);
+				if (readers.get(el) === read) readers.delete(el);
+			};
 		},
 		reset_widths() {
 			if (Object.keys(untrack(() => widths)).length > 0) {
@@ -176,6 +205,8 @@ export function create_nested_table_coordinator(): NestedTableCoordinator {
 			broadcast(group, el, el.scrollLeft);
 		},
 		destroy() {
+			sizes?.disconnect();
+			readers.clear();
 			for (const group of groups.values()) {
 				clearIdle(group);
 				group.scrollers.clear();

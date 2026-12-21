@@ -852,9 +852,26 @@ export type CodeModeHistoryResult = {
 /** Whose note `tools.memory` names: the person's alone, or the workspace's (administrators change it). */
 export type CodeModeMemoryTitle = { readonly scope: 'personal' | 'workspace'; readonly title: string };
 
-/** Answer of `tools.memory({ search })`: the notes on a topic, best first, or with none the titles there are. */
+/** A range of dates (`YYYY-MM-DD`, the whole day in the workspace's zone) or instants, both ends included. */
+export type CodeModeMemoryRange = { readonly from?: string; readonly to?: string };
+/** Input of a `tools.memory` lookup: a question by words and meaning, and when the notes were saved or last changed. */
+export type CodeModeMemoryLookup = {
+	readonly search?: string;
+	readonly created?: CodeModeMemoryRange;
+	readonly updated?: CodeModeMemoryRange;
+};
+/**
+ * Answer of a `tools.memory` lookup: the notes found, best first and current ones before those no longer in use (with
+ * their `status` and what superseded them); with a question and nothing found, the titles there are.
+ */
 export type CodeModeMemoryHits = {
-	readonly notes: readonly (CodeModeMemoryTitle & { readonly text: string; readonly at: string })[];
+	readonly notes: readonly (CodeModeMemoryTitle & {
+		readonly text: string;
+		readonly at: string;
+		readonly created: string;
+		readonly status?: 'superseded' | 'obsolete';
+		readonly superseded_by?: string;
+	})[];
 	readonly titles?: readonly string[];
 };
 
@@ -974,7 +991,7 @@ type NativeCodeModeTools<Scope extends CodeModeScope> = {
 		readonly limit?: number;
 	}) => Promise<CodeModeHistoryResult>;
 	readonly memory: {
-		(input: { readonly search: string }): Promise<CodeModeMemoryHits>;
+		(input: CodeModeMemoryLookup): Promise<CodeModeMemoryHits>;
 		(input: {
 			readonly save: readonly (CodeModeMemoryTitle & { readonly text: string })[];
 		}): Promise<{ readonly saved: number }>;

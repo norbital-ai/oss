@@ -15,7 +15,7 @@ import { KindSchema } from '@norbital-ai/store/kind';
 import { PermissionScopeSchema, RecordPermissionsSchema } from './record-contracts.ts';
 import { MessageValues } from '../decl/errors/refusal.ts';
 import { IntegrationScope } from '../decl/runtime/integration.ts';
-import { SaveMemory } from './shell-schemas.ts';
+import { MemoryRef, SaveMemory } from './shell-schemas.ts';
 
 const QuestionText = Schema.String.check(Schema.isPattern(/\S/));
 const ChoiceList = Schema.NonEmptyArray(QuestionText).check(Schema.isUnique());
@@ -912,8 +912,13 @@ export const OwnCall = Schema.Union([
 	own('sys_notification.set_preferences', SetNotificationPreferences),
 	own('sys_message.confirm', Confirm),
 	own('sys_memory.list', Schema.Struct({})),
+	own('sys_memory.owners', Schema.Struct({})),
+	own('sys_memory.notes', Schema.Struct({ owner: Schema.NullOr(Schema.String) })),
 	own('sys_memory.save', SaveMemory),
+	own('sys_memory.restore', MemoryRef),
 	own('sys_memory.forget', Schema.Struct({ id: Schema.String })),
+	own('sys_memory.upkeep', Schema.Struct({})),
+	own('sys_memory.set_upkeep', Schema.Struct({ on: Schema.Boolean })),
 	own('history.preview', RestoreTarget),
 	own('history.restore', RestoreTarget)
 ]);

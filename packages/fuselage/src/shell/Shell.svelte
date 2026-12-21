@@ -44,10 +44,21 @@
 
 <script lang="ts">
 	import { page_live_mode } from '../page/fuselage.ts';
+	import { discard_stream } from '../page/preboot.ts';
 	import { ReadFailed } from '../decl/errors.ts';
 	import { view_client } from '../page/view-client.ts';
 	import { attach, fork, run } from '@norbital-ai/ui/effect';
-	import { Effect, Exit, FiberHandle, Option, Queue, Scope, Stream, SubscriptionRef } from 'effect';
+	import {
+		Deferred,
+		Effect,
+		Exit,
+		FiberHandle,
+		Option,
+		Queue,
+		Scope,
+		Stream,
+		SubscriptionRef
+	} from 'effect';
 	import { updating } from '../protocol/client.ts';
 	import { flushSync, onMount, setContext, tick, type Component } from 'svelte';
 	import {
@@ -72,7 +83,6 @@
 		Button,
 		Drawer,
 		Icon,
-		SegmentedControl,
 		Sheet,
 		ShortcutHelp,
 		Spinner,
@@ -156,7 +166,7 @@
 	import { deviceAccess } from './device-access.ts';
 	import { resolve_device } from '../page/device.ts';
 	import { deviceSession, open_external } from './device-session.ts';
-	import { NoticesReadAnswer } from './api-types.ts';
+	import { INBOX_READ, InboxReadAnswer } from './api-types.ts';
 	import { page_views, route_pattern } from './page-views.ts';
 	import { readPreference } from './preferences.ts';
 
@@ -351,7 +361,6 @@
 	let chimes = $state(true);
 	let soundsOpen = $state(false);
 	let memoryOpen = $state(false);
-	let memoryScope = $state<'personal' | 'workspace'>('personal');
 	let notificationPrefs = $state<NonNullable<ShellBoot['notifications']> | null>(null);
 	let savingNotificationPrefs = $state(false);
 	watch(
@@ -623,6 +632,8 @@
 		current.kind === 'page' && is_open_route(config.manifest, current) ? current.app : undefined
 	);
 	let firstPageReady = $state(false);
+	/** The opening page has asked its reads, or shows none: the client's first registration carries them (`first_batch`). */
+	const pageOpened = Deferred.makeUnsafe<void>();
 	const initialPageMounted = attach(() =>
 		Effect.promise(tick).pipe(
 			Effect.tap(() =>
@@ -644,10 +655,11 @@
 			current.kind === 'invite' ||
 			current.kind === 'verify_email',
 		(ready) => {
-			if (ready)
-				void (config.ready ?? Promise.resolve())
-					.then(tick)
-					.then(() => document.getElementById('fuselage-loading')?.remove());
+			if (!ready) return;
+			Deferred.doneUnsafe(pageOpened, Effect.void);
+			void (config.ready ?? Promise.resolve())
+				.then(tick)
+				.then(() => document.getElementById('fuselage-loading')?.remove());
 		}
 	);
 
@@ -750,6 +762,8 @@
 		Effect.gen(function* () {
 			const result = yield* Effect.result(api.boot(app, kiosk ?? undefined));
 			if (result._tag === 'Failure') {
+				// no client follows a refused boot: the stream the document opened for one goes
+				discard_stream();
 				// a failure that names no workspace keeps the one the last boot named
 				const nextGuest = result.failure.workspace ?? lastGuest();
 				if (
@@ -801,7 +815,8 @@
 					billingPaused = true;
 				},
 				...(config.fetch === undefined ? {} : { fetch: config.fetch }),
-				...(config.open_stream === undefined ? {} : { open_stream: config.open_stream })
+				...(config.open_stream === undefined ? {} : { open_stream: config.open_stream }),
+				first_batch: Deferred.await(pageOpened)
 			}).pipe(Effect.provideService(Scope.Scope, scope));
 			// a preview shows only in Studio's or Norbius's frame (Norbius's own browser marks its view `?frame`);
 			// opened as a page of its own it goes to the live workspace's Studio, which frames it
@@ -814,7 +829,7 @@
 			environment =
 				result.success.surfaces.inbox && !embeddedCommandCenter
 					? yield* deviceSession(client.device, {
-							inbox: client.observe({ read: { m: 'inbox', a: [] } }, NoticesReadAnswer),
+							inbox: client.observe({ read: INBOX_READ }, InboxReadAnswer),
 							vapid: result.success.push,
 							navigate,
 							store: (body) => api.push(body)
@@ -1153,21 +1168,18 @@
 		const destination = target?.path ?? navigateTo;
 		if (destination && url.pathname + url.search + url.hash !== destination) navigate(destination);
 	}
-	/** What waits on the viewer, as the inbox last counted it (boot's count until then). */
+	/** What waits on the viewer, as the inbox's live view last counted it. */
 	let waiting = $state<number | null>(null);
 	const model = $derived(
 		viewerBoot === null
 			? null
 			: navigation_model(
-					{
-						...viewerBoot,
-						...(waiting === null ? {} : { inbox: waiting }),
-						...(refreshed?.host_surfaces === undefined
-							? {}
-							: { host_surfaces: refreshed.host_surfaces })
-					},
+					refreshed?.host_surfaces === undefined
+						? viewerBoot
+						: { ...viewerBoot, host_surfaces: refreshed.host_surfaces },
 					url.pathname,
-					t
+					t,
+					waiting
 				)
 	);
 	const sessions = $derived(
@@ -2107,26 +2119,19 @@
 		>
 			{#if memoryOpen}
 				{#await import('./agent/Memory.svelte') then { default: Memory }}
-					<div class="flex h-full min-h-0 flex-col gap-3">
-						<SegmentedControl
-							label={t('Whose memory')}
-							options={[
-								{ value: 'personal', label: t('Yours') },
-								{ value: 'workspace', label: t('Workspace') }
-							]}
-							value={memoryScope}
-							on_change={(next) => (memoryScope = next)}
-						/>
-						{#key memoryScope}
-							<Memory
-								{api}
-								scope={memoryScope}
-								editable={memoryScope === 'personal' || boot.admin}
-								{locale}
-								{t}
-							/>
-						{/key}
-					</div>
+					<Memory
+						{api}
+						load={() =>
+							api.agent
+								.memory()
+								.pipe(
+									Effect.map(({ notes }) => ({ notes: notes.filter((note) => note.scope === 'personal') }))
+								)}
+						create="personal"
+						about="Norbius reads these in every chat with you. Your administrators can see and manage them too, and you can ask Norbius to remember or forget something."
+						{locale}
+						{t}
+					/>
 				{:catch error}
 					{@render failedFeature(error)}
 				{/await}

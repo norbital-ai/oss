@@ -9,6 +9,8 @@ import { dataEntries } from '../src/kinds/structured-data.ts';
 import { browser, required, textOf } from './view-fixture.ts';
 import { element } from './elements.ts';
 const { mount, unmount, flushSync, tick } = await import('svelte');
+// the editors as after a first edit: whether they load lazily is `startup-graph.test.ts`'s, not this file's
+await import('../src/kinds/editor.svelte');
 const { default: Harness } = await import('./structured-data-view-harness.svelte');
 const { default: Renderer } = await import('./packaging-renderer.svelte');
 const disposals: (() => Promise<void>)[] = [];

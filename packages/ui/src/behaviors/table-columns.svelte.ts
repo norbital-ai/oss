@@ -268,47 +268,79 @@ export function create_table_columns(options: TableColumnsOptions) {
 		return { min_x, max_x };
 	}
 
-	// Capture initial natural header widths once per unmeasured column so scrolling never shifts widths.
+	// Widths are read only where the browser has just laid the headers out (a ResizeObserver's boxes): never during a
+	// mount or an effect, where a read would lay out the page again, once per header.
+	const borderWidth = (entry: ResizeObserverEntry) => entry.borderBoxSize[0]?.inlineSize ?? 0;
+	const fieldOf = new Map<Element, string>();
+	const headerSizes =
+		typeof ResizeObserver === 'undefined'
+			? null
+			: new ResizeObserver((entries) => {
+					let next: Record<string, number> | null = null;
+					for (const entry of entries) {
+						const field = fieldOf.get(entry.target);
+						const w = Math.round(borderWidth(entry));
+						if (field === undefined || w <= 0 || (next ?? untrack(() => measured))[field] === w)
+							continue;
+						next ??= { ...untrack(() => measured) };
+						next[field] = w;
+					}
+					if (next !== null) measured = next;
+				});
+
+	// Capture initial natural header widths once per unmeasured column so scrolling never shifts widths: the columns
+	// rendered with their rows are observed afresh, and the first boxes the browser lays out (before it paints) lock them.
 	$effect(() => {
-		if (options.active?.() === false) return;
-		const fields = orderedFields;
+		if (options.active?.() === false || typeof ResizeObserver === 'undefined') return;
 		const currentWidths = widths;
 		const currentAuto = untrack(() => autoWidths);
-		let nextAuto: Record<string, number> | null = null;
-		for (const f of fields) {
+		const unmeasured = new Map<Element, string>();
+		for (const f of orderedFields) {
 			if (currentWidths[f] !== undefined || specByField.get(f)?.spec.width !== undefined) continue;
 			if (currentAuto[f] !== undefined) continue;
 			const el = headerEls.get(f);
-			if (el === undefined) continue;
-			const w = Math.ceil(el.getBoundingClientRect().width);
-			if (w > 0) {
-				nextAuto ??= { ...currentAuto };
+			if (el !== undefined) unmeasured.set(el, f);
+		}
+		const actionsEl =
+			hasActions && untrack(() => actionsWidth) === null ? actionsHeaderEl : null;
+		if (unmeasured.size === 0 && actionsEl === null) return;
+		const capture = new ResizeObserver((entries) => {
+			let nextAuto: Record<string, number> | null = null;
+			for (const entry of entries) {
+				const w = Math.ceil(borderWidth(entry));
+				if (w <= 0) continue;
+				if (entry.target === actionsEl) {
+					if (untrack(() => actionsWidth) === null) actionsWidth = Math.max(40, w);
+					continue;
+				}
+				const f = unmeasured.get(entry.target);
+				if (f === undefined || untrack(() => autoWidths)[f] !== undefined) continue;
+				nextAuto ??= { ...untrack(() => autoWidths) };
 				nextAuto[f] = Math.max(minWidth, w);
 			}
-		}
-		if (nextAuto !== null) autoWidths = nextAuto;
-		if (hasActions && untrack(() => actionsWidth) === null && actionsHeaderEl !== null) {
-			const w = Math.ceil(actionsHeaderEl.getBoundingClientRect().width);
-			if (w > 0) actionsWidth = Math.max(40, w);
-		}
+			if (nextAuto !== null) autoWidths = nextAuto;
+			const held = untrack(() => autoWidths);
+			if (
+				[...unmeasured.values()].every((f) => held[f] !== undefined) &&
+				(actionsEl === null || untrack(() => actionsWidth) !== null)
+			)
+				capture.disconnect();
+		});
+		for (const el of unmeasured.keys()) capture.observe(el);
+		if (actionsEl !== null) capture.observe(actionsEl);
+		return () => capture.disconnect();
 	});
 
 	function header(field: string): Attachment<HTMLElement> {
 		const dragAttach = reorder.item(field);
 		return (el) => {
 			headerEls.set(field, el);
+			fieldOf.set(el, field);
 			const stopDrag = dragAttach(el);
-			const sync = () => {
-				const w = Math.round(el.getBoundingClientRect().width);
-				if (w > 0 && untrack(() => measured[field]) !== w) {
-					measured = { ...untrack(() => measured), [field]: w };
-				}
-			};
-			sync();
-			const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
-			ro?.observe(el);
+			headerSizes?.observe(el);
 			return () => {
-				ro?.disconnect();
+				headerSizes?.unobserve(el);
+				fieldOf.delete(el);
 				stopDrag?.();
 				if (headerEls.get(field) === el) headerEls.delete(field);
 			};

@@ -13,6 +13,7 @@ Read fuselage-primer for the source workflow. Choose the relevant reference belo
 | Field kinds, relations, layers, locks, callbacks, search, syncs | `references/models-and-modeling.md` |
 | Dates, instants, periods, zones | `references/dates-and-time.md` |
 | Reads, atomic act maps, revisions, aggregates | `references/data-access.md` |
+| Read size, waterfalls, table labels, lazy overlays, clocks, formatters | `references/performance.md` |
 | Workspace, secrets, apps, SSR, kiosks, anonymous users | `references/apps-and-surfaces.md` |
 | Theme, accent, light/dark palette, fonts and radius | `references/apps-and-surfaces.md`, Workspace theme |
 | Automations, effects, notifications (`ctx.notify`), reruns, AI | `references/automations-and-effects.md` |

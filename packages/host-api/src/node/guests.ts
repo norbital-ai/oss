@@ -7,7 +7,6 @@
 // supplies native isolates.
 import { randomUUIDv7 } from 'node:crypto';
 import { types } from 'node:util';
-import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { Predicate, Schema } from 'effect';
 import {
@@ -178,25 +177,34 @@ const BOOTSTRAP = new vm.Script(
 const RUN = new vm.Script("globalThis[Symbol.for('norbital.fuselage.turn')]()", {
 	filename: 'fuselage:turn'
 });
-/** Compiled scripts keyed by SHA-256 of source text, bounded LRU so multi-MB source strings are not retained as keys. */
+/**
+ * One kind's compiled scripts by their source text, a bounded LRU that keeps at most `SCRIPTS_CAP` sources alive: an
+ * open finds the very string the engine passes again (V8 keeps a string's hash on it), so it hashes and parses nothing.
+ */
 const SCRIPTS_CAP = 64;
-const scripts = new Map<string, vm.Script>();
-const compiled = (source: string, filename: string, code: () => string) => {
-	const key = `${filename}:${createHash('sha256').update(source).digest('hex')}`;
-	const hit = scripts.get(key);
-	if (hit !== undefined) {
-		scripts.delete(key);
-		scripts.set(key, hit);
-		return hit;
-	}
-	const script = new vm.Script(code(), { filename, lineOffset: -1 });
-	scripts.set(key, script);
-	if (scripts.size > SCRIPTS_CAP) {
-		const oldest = scripts.keys().next().value;
-		if (oldest !== undefined) scripts.delete(oldest);
-	}
-	return script;
+const compiler = (filename: string, code: (source: string) => string) => {
+	const scripts = new Map<string, vm.Script>();
+	return (source: string): vm.Script => {
+		const hit = scripts.get(source);
+		if (hit !== undefined) {
+			scripts.delete(source);
+			scripts.set(source, hit);
+			return hit;
+		}
+		const script = new vm.Script(code(source), { filename, lineOffset: -1 });
+		scripts.set(source, script);
+		if (scripts.size > SCRIPTS_CAP) {
+			const oldest = scripts.keys().next().value;
+			if (oldest !== undefined) scripts.delete(oldest);
+		}
+		return script;
+	};
 };
+const preludeScript = compiler(
+	'fuselage:prelude',
+	(prelude) => `(function ($0, $1, $2, $3) {\n${prelude}\n})`
+);
+const moduleScript = compiler('guest.mjs', (source) => module_script(source, refuseImport));
 
 /** Executes a host callback and converts any thrown host Error into a primitive message so no host Error crosses into the guest. */
 const safeHostCall =
@@ -215,17 +223,18 @@ const safeHostCall =
 		}
 	};
 
-/** A guest context: `prelude` evaluated as an `evalClosure` body over realm-isolated `hooks`, whose answers cross in copied. */
+/**
+ * A guest context: `prelude` evaluated as an `evalClosure` body over realm-isolated `hooks`, whose answers cross in copied.
+ * Its global is the realm's own ordinary object (`DONT_CONTEXTIFY`), not Node's interceptor over a host sandbox, which
+ * made every global lookup of guest code (`Object`, `Symbol`, `Promise`…) an order of magnitude slower.
+ */
 const guestContext = (prelude: string, hooks: GuestHooks) => {
-	const context = vm.createContext(Object.create(null), { microtaskMode: 'afterEvaluate' });
+	const context = vm.createContext(vm.constants.DONT_CONTEXTIFY, {
+		microtaskMode: 'afterEvaluate'
+	});
 	const bootstrap = decodeBootstrap(BOOTSTRAP.runInContext(context));
 	const [say, random, digestOf, asset] = hooks;
-	const make = compiled(
-		prelude,
-		'fuselage:prelude',
-		() => `(function ($0, $1, $2, $3) {\n${prelude}\n})`
-	);
-	const factory = decodeCallback(make.runInContext(context));
+	const factory = decodeCallback(preludeScript(prelude).runInContext(context));
 	const api: Prelude = decodePrelude(
 		factory(
 			bootstrap.wrapBridge(safeHostCall((level: unknown, line: unknown) => say(level, line))),
@@ -402,9 +411,7 @@ export const node_guests = (options: NodeGuestsOptions = {}): GuestIsolatesPort 
 				digest_hook(),
 				asset_hook(program.assets)
 			]);
-			const module = compiled(program.source, 'guest.mjs', () =>
-				module_script(program.source, refuseImport)
-			);
+			const module = moduleScript(program.source);
 			const opening: Session = { context, bootstrap, api, used: 0n, said };
 			runSession(id, opening, signal, (opened, timeoutMs) => {
 				const exported = module.runInContext(opened.context, {

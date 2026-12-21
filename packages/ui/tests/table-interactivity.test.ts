@@ -15,6 +15,8 @@ import { browser, required, textOf, viewFixture, type ViewScript } from './view-
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
+// The filter panel loads with its popover (or its trigger's hover or focus); loaded here, an open renders it within `settle`.
+await import('../src/filter/FilterPanel.svelte');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
 
 const mounted: (() => Promise<void>)[] = [];

@@ -130,9 +130,10 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 		if (scrollHideTimer !== null) clearTimeout(scrollHideTimer);
 	});
 
-	// Measure natural column widths while this table is still rendered unlocked (`w-max`) in the DOM.
-	// Checking the DOM attribute rather than reactive `locked` ensures every sibling that mounts in
-	// the same flush contributes its natural widths before the coordinator locks all of them at once.
+	// Measure natural column widths while this table is still rendered unlocked (`w-max`) in the DOM, where the
+	// browser has just laid it out (the coordinator's observer), never during the mount. Checking the DOM attribute
+	// rather than reactive `locked` ensures every sibling laid out in the same frame contributes its natural widths
+	// before the coordinator locks all of them at once.
 	let measuredToken = '';
 	const measureToken = $derived(
 		`${coordinator.epoch}|${signature}|${rows.map((r, i) => String(keyOf(r, i))).join(',')}`
@@ -144,10 +145,18 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 		const cols = columns;
 		if (tbl === null || cols.length === 0 || rows.length === 0) return;
 		if (token === measuredToken) return;
-		if (tbl.hasAttribute('data-nested-locked')) {
-			measuredToken = token;
-			return;
-		}
+		return coordinator.measure(tbl, () =>
+			token === measuredToken ? null : naturalWidths(tbl, token, cols)
+		);
+	});
+
+	function naturalWidths(
+		tbl: HTMLTableElement,
+		token: string,
+		cols: readonly NestedTableColumn<R>[]
+	): Record<string, number> | null {
+		measuredToken = token;
+		if (tbl.hasAttribute('data-nested-locked')) return null;
 		const measured: Record<string, number> = {};
 		const ths = tbl.querySelectorAll<HTMLElement>(':scope > thead > tr > th[data-nested-col]');
 		const trs = tbl.querySelectorAll<HTMLTableRowElement>(':scope > tbody > tr');
@@ -173,11 +182,8 @@ quiet recessed header, sibling column width alignment and single-leader horizont
 				measured[col.key] = Math.max(minW, Math.min(maxW, best));
 			}
 		});
-		measuredToken = token;
-		if (Object.keys(measured).length > 0) {
-			coordinator.report_widths(measured);
-		}
-	});
+		return measured;
+	}
 
 	// Register this scrollport with the parent coordinator for single-leader horizontal sync.
 	$effect(() => {

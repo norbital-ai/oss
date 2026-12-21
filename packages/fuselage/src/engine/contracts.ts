@@ -28,8 +28,20 @@ const MiB = 1024 * 1024;
 export const LIMITS = {
 	/** Personal work hints are eligible for this many days, independently of the retention job cadence. */
 	workHintDays: 7,
-	/** Norbius's memory: notes one member or the workspace may keep, hits a search answers, and the characters each step carries. */
-	memory: { notes: 200, hits: 20, contextChars: 4_000 },
+	/**
+	 * Norbius's memory: current notes one member or the workspace may keep, hits a lookup answers, candidates each of its
+	 * rankings (words, meaning) offers, the cosine distance within which a note is near in meaning, and the characters each
+	 * step carries. `upkeep`: notes one pass reviews, related notes it shows beside each, the characters of note text one
+	 * pass sends, and how long after a change it runs.
+	 */
+	memory: {
+		notes: 200,
+		hits: 20,
+		candidates: 40,
+		near: 0.7,
+		contextChars: 4_000,
+		upkeep: { notes: 10, related: 3, chars: 40_000, afterMs: 3_600_000 }
+	},
 	runLog: { lines: 100, pollMs: 2_000 },
 	...HOST_LIMITS,
 	/** Read crossings per invocation: `write` for one create/update transform, reading the whole batch;

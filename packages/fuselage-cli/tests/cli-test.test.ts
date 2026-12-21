@@ -103,13 +103,18 @@ it.live('parallel checkouts with shared dependencies use separate Vitest module 
 				import { writeFileSync } from 'node:fs';
 				export default { plugins: [{
 					name: 'record-cache',
-					configResolved(config) { writeFileSync(${JSON.stringify(join(root, 'cache-path'))}, config.test.fsModuleCachePath); }
+					configResolved(config) {
+						writeFileSync(${JSON.stringify(join(root, 'cache-path'))}, config.test.fsModuleCachePath);
+						writeFileSync(${JSON.stringify(join(root, 'exec-argv'))}, JSON.stringify(config.test.execArgv));
+					}
 				}] };
 			`
 			);
 			yield* testWorkspace(root, ['--maxWorkers=1']);
 			const cachePath = readFileSync(join(root, 'cache-path'), 'utf8');
 			expect(cachePath).toBe(join(root, '.norbital', 'cache', 'vitest'));
+			// a closed database's WASM heap is freed only when the worker can collect on request
+			expect(JSON.parse(readFileSync(join(root, 'exec-argv'), 'utf8'))).toContain('--expose-gc');
 			seen.push(cachePath);
 		}
 		expect(new Set(seen).size).toBe(2);

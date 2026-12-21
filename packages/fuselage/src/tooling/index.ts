@@ -46,7 +46,8 @@ export { node_ports } from '../node/ports.ts';
 export { FieldsSchema } from '../protocol/public-page.ts';
 export { from_store } from '../protocol/errors.ts';
 export { response_error } from '../protocol/http.ts';
-export { type ShellManifest } from '../shell/nav.ts';
+export { page_chunk_key, route, type ShellManifest } from '../shell/nav.ts';
+export { preboot_script } from '../page/preboot.ts';
 export { framework_keys, framework_text, is_native_locale } from '../shell/i18n.ts';
 // tooling reads every framework message (the compiler's message checks), Chinese included
 use_framework_zh(shellZh, uiZh);

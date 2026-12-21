@@ -5197,7 +5197,7 @@ describe("Norbius's memory", () => {
 		return { ...fixture, call, notes, chat };
 	});
 
-	it.live('a personal note is its member’s alone; a workspace one reaches every staff member and takes an administrator', () =>
+	it.live('a member reads their own notes and the workspace’s, and changes only their own', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { user, authority, call, notes, t } = yield* desk;
@@ -5212,8 +5212,7 @@ describe("Norbius's memory", () => {
 				]);
 				expect((yield* notes(admin)).map(({ title }) => title)).toEqual(['Backorder']);
 				const [shared, own] = yield* notes(rep);
-				// no administrator reaches another member's note, and no member the workspace's
-				expect(yield* call(admin, 'sys_memory.forget', { id: required(own).id })).toMatchObject({ output: { forgotten: 0 } });
+				// no member changes the workspace's notes (an administrator's command center reaches any: memory.integration)
 				for (const refused of [
 					call(rep, 'sys_memory.forget', { id: required(shared).id }),
 					call(rep, 'sys_memory.save', { scope: 'workspace', title: 'Mine', text: 'x' }),

@@ -33,10 +33,14 @@ function overflowEdges(node: HTMLElement): string {
 	return edges.join(' ');
 }
 
-/**
- * Every scrollport due in a frame is read before any is written: a write between two reads lays the
- * whole page out again, once per scrollport. A mount's frame still comes before its first paint.
- */
+/** Reads every port first, then writes: a write between two reads lays the whole page out again, once per port. */
+const publish = (ports: Iterable<HTMLElement>) => {
+	const read = [...ports].map((port) => [port, overflowEdges(port)] as const);
+	for (const [port, edges] of read)
+		if (port.getAttribute('data-overflow') !== edges) port.setAttribute('data-overflow', edges);
+};
+
+/** A scroll reads its port on the next animation frame, with every other port due in it. */
 const due = new Set<HTMLElement>();
 let frame = 0;
 const schedule = (node: HTMLElement) => {
@@ -44,11 +48,42 @@ const schedule = (node: HTMLElement) => {
 	if (frame !== 0) return;
 	frame = requestAnimationFrame(() => {
 		frame = 0;
-		const read = [...due].map((port) => [port, overflowEdges(port)] as const);
+		const ports = [...due];
 		due.clear();
-		for (const [port, edges] of read)
-			if (port.getAttribute('data-overflow') !== edges) port.setAttribute('data-overflow', edges);
+		publish(ports);
 	});
+};
+
+/**
+ * Sizes are read where the browser has just laid them out: one observer for every port and its direct children
+ * delivers them together, after layout and before paint, so a mount or a resize never lays the page out again to
+ * read them. A port's first box (and a port observed afresh) arrives the same way.
+ */
+const ports = new Set<HTMLElement>();
+const observed = new Map<Element, number>();
+let sizes: ResizeObserver | undefined;
+const observer = () =>
+	(sizes ??= new ResizeObserver((entries) => {
+		const changed = new Set<HTMLElement>();
+		for (const { target } of entries) {
+			if (target instanceof HTMLElement && ports.has(target)) changed.add(target);
+			const parent = target.parentElement;
+			if (parent !== null && ports.has(parent)) changed.add(parent);
+		}
+		publish(changed);
+	}));
+const observe = (el: Element) => {
+	const count = observed.get(el) ?? 0;
+	observed.set(el, count + 1);
+	if (count === 0) observer().observe(el);
+};
+const unobserve = (el: Element) => {
+	const count = observed.get(el) ?? 0;
+	if (count > 1) observed.set(el, count - 1);
+	else {
+		observed.delete(el);
+		sizes?.unobserve(el);
+	}
 };
 
 /**
@@ -76,26 +111,36 @@ export function scrollAffordance(options?: { fade?: boolean }) {
 		if (!fade) node.setAttribute('data-fade', 'false');
 		const sync = () => schedule(node);
 
-		// Content arriving or the pane resizing changes what overflows without any scroll
-		// event at all — a filtered list that drops below the fold is the common case.
-		// Observe direct children via ResizeObserver (which catches nested height changes) and
-		// coalesce onto one animation frame instead of forcing synchronous reflow per character mutation.
-		const observer = new ResizeObserver(sync);
-		observer.observe(node);
-		for (const child of node.children) observer.observe(child);
+		// Content arriving or the pane resizing changes what overflows without any scroll event at all — a filtered
+		// list that drops below the fold is the common case. The port and its direct children are observed (which
+		// catches nested height changes); a child added or removed observes the port afresh, so it is read once laid out.
+		ports.add(node);
+		observe(node);
+		const children = new Set<Element>(node.children);
+		for (const child of children) observe(child);
 
-		const mutations = new MutationObserver(() => {
-			for (const child of node.children) observer.observe(child);
-			sync();
+		const mutations = new MutationObserver((records) => {
+			for (const record of records) {
+				for (const removed of record.removedNodes)
+					if (removed instanceof Element && children.delete(removed)) unobserve(removed);
+				for (const added of record.addedNodes)
+					if (added instanceof Element && added.parentElement === node && !children.has(added)) {
+						children.add(added);
+						observe(added);
+					}
+			}
+			sizes?.unobserve(node);
+			sizes?.observe(node);
 		});
 		mutations.observe(node, { childList: true });
 
 		node.addEventListener('scroll', sync, { passive: true });
-		sync();
 
 		return () => {
 			due.delete(node);
-			observer.disconnect();
+			ports.delete(node);
+			unobserve(node);
+			for (const child of children) unobserve(child);
 			mutations.disconnect();
 			node.removeEventListener('scroll', sync);
 		};

@@ -215,6 +215,39 @@ it.live('a clock set back finds the crons it passed ahead of it again', () =>
 		expect((yield* t.run_due()).failed).toHaveLength(1);
 	}).pipe(Effect.scoped)
 );
+it.live(
+	'a schedule a test turns off never fires, and naming one that is not scheduled is refused',
+	() =>
+		Effect.gen(function* () {
+			const nightly = {
+				...manifest,
+				automations: {
+					nightly: {
+						description: 'Runs at two',
+						input: {},
+						policies: ['reader'],
+						on: [{ cron: '0 2 * * *' }]
+					}
+				}
+			} satisfies EngineManifest;
+			const guest = yield* program(
+				`export default { automation: { nightly: { body: function* () { throw new Error('ran'); } } } }`
+			);
+			const t = Context.get(
+				yield* Layer.build(
+					TestWorkspace.layer({ manifest: nightly, guest, crons_off: ['nightly'] })
+				),
+				TestWorkspace
+			);
+			t.clock.set('2026-11-02T02:00:00.000Z');
+			expect((yield* t.run_due()).failed).toEqual([]);
+			const refused = yield* Effect.flip(
+				Layer.build(TestWorkspace.layer({ manifest: nightly, guest, crons_off: ['weekly'] }))
+			);
+			expect(refused).toBeInstanceOf(KitInvalid);
+			expect(refused.message).toContain('weekly');
+		}).pipe(Effect.scoped)
+);
 it.live('fixture callbacks require explicit existing write verbs', () =>
 	Effect.gen(function* () {
 		for (const name of ['customers', 'customers.delete', 'missing.create']) {
@@ -316,17 +349,15 @@ it.live(
 				email_default: 'unknown',
 				email_chain: null
 			});
-			const members = yield* caller
-				.query({ sys_user: {} })
-				.pipe(
-					Effect.flatMap(
-						Schema.decodeUnknownEffect(
-							Schema.Struct({
-								sys_user: pageOf(Schema.Struct({ party_id: Schema.Null, phone_key: Schema.Null }))
-							})
-						)
+			const members = yield* caller.query({ sys_user: {} }).pipe(
+				Effect.flatMap(
+					Schema.decodeUnknownEffect(
+						Schema.Struct({
+							sys_user: pageOf(Schema.Struct({ party_id: Schema.Null, phone_key: Schema.Null }))
+						})
 					)
-				);
+				)
+			);
 			expect(members.sys_user.rows[0]).toMatchObject({
 				party_id: null,
 				phone_key: null

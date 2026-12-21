@@ -1,6 +1,6 @@
 // Inactive answers private to one page client: 64 and 4 MiB at most, each for 5 minutes. An answer leaves with its
-// expiry, whether evicted, taken back on re-entry, dropped or cleared; re-entry still waits for an authorized server
-// answer before painting it.
+// expiry, whether evicted, taken back on re-entry, dropped or cleared; re-entry paints it at once while the server
+// confirms it (`same`) or answers anew, and a refusal takes it away.
 import { Effect, FiberMap } from 'effect';
 import type { Json } from '../decl/values.ts';
 

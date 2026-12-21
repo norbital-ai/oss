@@ -63,7 +63,9 @@ it.live('a turn whose provider stalls after it began answering asks again, and s
 					calls: Context.get(context, Callables),
 					automations: Context.get(context, Automations),
 					read: Context.get(context, Reads).run,
-					approvals: Context.get(context, Approvals)
+					approvals: Context.get(context, Approvals),
+					ai,
+					announce: Context.get(context, Wake).at
 				},
 				ai,
 				bindings: Effect.sync(() => bindingsAt(t.clock.now(), 'UTC')),

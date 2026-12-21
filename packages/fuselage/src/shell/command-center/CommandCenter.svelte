@@ -3,7 +3,8 @@
 	Metrics (`telemetry`) and Activity (`activity`) read the host's `StudioPort.inspect` when served (e.g. Colony);
 	Logs is the workspace's own log, each line with who or what made it; Audit is the audit trail; Queue unifies automation runs, platform
 	jobs, Norbius sessions, envoy threads and inference transcripts in one root-grouped causation tree; People manages
-	members and invitations; Alerts configures workspace alert notifications.
+	members and invitations; Memory manages Norbius's notes, the workspace's and each member's; Alerts configures workspace
+	alert notifications.
 -->
 <script lang="ts">
 	import { primaryTabAnchor, tourAnchor } from '../tour-dom.ts';
@@ -28,6 +29,7 @@
 	import Runs from '../runs/Runs.svelte';
 	import People from '../people/People.svelte';
 	import Alerts from './Alerts.svelte';
+	import Memory from './Memory.svelte';
 	import type { SystemUiIntent } from '../../protocol/system-ui.ts';
 	import banner from '../assets/banners/command-center.jpg';
 
@@ -101,6 +103,7 @@
 		audit: 'Audit',
 		automations: 'Queue',
 		people: 'People',
+		memory: 'Memory',
 		alerts: 'Alerts'
 	};
 	const ICONS: { readonly [k in CommandCenterTab]: string } = {
@@ -110,6 +113,7 @@
 		audit: 'concept:access',
 		automations: 'concept:automations',
 		people: 'lucide:users',
+		memory: 'lucide:brain',
 		alerts: 'lucide:bell-ring'
 	};
 </script>
@@ -163,6 +167,8 @@
 			/>
 		{:else if active === 'people'}
 			<People {ctx} {api} {fuselage} {t} locale={fuselage.locale} {configuration} />
+		{:else if active === 'memory'}
+			<Memory {api} {t} locale={fuselage.locale} />
 		{:else if active === 'alerts'}
 			<Alerts {api} {t} locale={fuselage.locale} />
 		{/if}

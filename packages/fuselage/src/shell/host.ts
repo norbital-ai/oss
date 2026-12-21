@@ -111,7 +111,7 @@ import {
 	canonical_path,
 	under
 } from '../protocol/wire.ts';
-import { inbox, inboxOf, inboxReads } from './inbox/data.ts';
+import { inbox } from './inbox/data.ts';
 import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
 import { runList, visible_run_names } from '../engine/runs/rows.ts';
@@ -433,7 +433,6 @@ const bootFor = (
 				studio,
 				workspace.live !== undefined
 			),
-			inbox: 0,
 			push: null,
 			visitor: null,
 			catalog: yield* exposure(manifest, authority),
@@ -1006,8 +1005,9 @@ const makeShell = Effect.gen(function* () {
 		const noticePort = c.notice;
 		const workspacePort = c.workspaces;
 		const bundlePort = c.studio?.bundle?.bind(c.studio);
-		// none waits on another: the member's name, the workspace's, the active envoys and the inbox are one trip
-		const [[users, envoys, ...inboxRows], notice, workspaces, studio_bundle, host_surfaces] =
+		// none waits on another: the member's name, the workspace's and the active envoys are one trip; the inbox is the
+		// shell's live view (`INBOX_READ`), never the boot's
+		const [[users, envoys], notice, workspaces, studio_bundle, host_surfaces] =
 			yield* Effect.all(
 				[
 					db.read([
@@ -1018,8 +1018,7 @@ LEFT JOIN fus_notification_preferences p ON p.member = u.id
 WHERE u.id = $1`,
 							params: [auth.actor.id]
 						},
-						activeEnvoysRead,
-						...(s.inbox ? inboxReads(auth, auth.actor.id) : [])
+						activeEnvoysRead
 					]),
 					noticePort === undefined ? Effect.succeed(null) : hostCall(() => noticePort(auth)),
 					// never while previewing: the switcher would carry the previewed member's workspaces
@@ -1056,7 +1055,6 @@ WHERE u.id = $1`,
 		const deliverablePhone =
 			memberRow?.phone != null && isDeliverablePhone(memberRow.phone) ? memberRow.phone : null;
 		ws = { ...ws, name: memberRow?.workspace_name ?? ws.name };
-		const box = s.inbox ? yield* inboxOf(db, auth, inboxRows, readNotice) : null;
 		const runtimeEnvoys = envoys === undefined ? [] : yield* activeEnvoysOf(envoys);
 		const b: ShellBoot = {
 			...(yield* bootFor(
@@ -1069,7 +1067,6 @@ WHERE u.id = $1`,
 			name: memberRow?.name ?? null,
 			preview: x.preview,
 			surfaces: s,
-			inbox: box === null ? 0 : box.requests.filter((r) => r.canDecide).length,
 			push: s.inbox ? (c.push?.public_key ?? null) : null,
 			...(s.inbox
 				? {

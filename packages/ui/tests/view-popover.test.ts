@@ -38,6 +38,8 @@ const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Board } = await import('../src/board/Board.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
+// The filter panel loads with its popover (or its trigger's hover or focus); loaded here, an open renders it within `settle`.
+await import('../src/filter/FilterPanel.svelte');
 
 const catalog = {
 	jobs: {
@@ -727,6 +729,51 @@ it.live('filter metadata loads on opening, retries a failure on reopening, then 
 		yield* toggle();
 		yield* toggle();
 		assert.equal(calls, 2, 'a loaded catalogue is reused');
+		yield* browser(v.done);
+	})
+);
+
+it.live('the filter panel loads with its popover: the chips show without it, and it applies a filter they follow', () =>
+	Effect.gen(function* () {
+		const s = yield* browser(() => scripted());
+		const v = yield* browser(() =>
+			show(
+				{
+					part: 'table',
+					view: Table,
+					props: { of: 'jobs', columns: ['title'], initial_filter: { hours: { gt: 1 } } },
+					fuselage: s.fuselage,
+					catalog
+				},
+				'/'
+			)
+		);
+		const chips = () => [...document.querySelectorAll<HTMLElement>('[data-filter-chip]')].map(textOf);
+		assert.match(chips().join('|'), /^hours more than 1/i);
+		assert.equal(textOf(element<HTMLElement>(document, '[data-view-count]')), '1');
+		assert.ok(document.querySelector('[data-filter-panel]') === null, 'no panel before the popover opens');
+		element<HTMLElement>(document, '[data-view-trigger]').click();
+		flushSync();
+		assert.ok(element<HTMLElement>(document, '[data-view-panel]'), 'the popover frame shows at once');
+		yield* browser(() =>
+			vi.waitFor(() => {
+				flushSync();
+				element<HTMLElement>(document, '[data-view-panel] [data-filter-panel]');
+			})
+		);
+		assert.ok(document.querySelector('[data-panel-loading]') === null, 'the frame is filled');
+		element<HTMLDetailsElement>(document, '[data-view-details]').open = true;
+		const input = yield* browser(() =>
+			vi.waitFor(() => {
+				flushSync();
+				return element<HTMLInputElement>(document, '[data-cond=hours] input');
+			})
+		);
+		input.value = '5';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		yield* browser(settle);
+		assert.deepEqual(s.last().where, { hours: { gt: 5 } });
+		assert.match(chips().join('|'), /^hours more than 5/i);
 		yield* browser(v.done);
 	})
 );

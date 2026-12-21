@@ -52,7 +52,6 @@ async function show(
 				admin: true,
 				preview: null,
 				nav: [],
-				inbox: 0,
 				kiosks: [],
 				startable: [],
 				envoys: {},

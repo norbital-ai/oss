@@ -1,5 +1,6 @@
 // Synthetic schemas use the compiler's SQL generation and replay proofs, then the host's migration executor.
 import { Effect, FileSystem, Schema } from 'effect';
+import type { PlatformError } from 'effect/PlatformError';
 import { join } from 'node:path';
 import {
 	canonical,
@@ -22,7 +23,7 @@ import {
 } from '@norbital-ai/fuselage/engine';
 import { schema_slice, type SchemaSlice } from '@norbital-ai/fuselage/tooling';
 import { prepare_migrations } from '../compiler/migrations.ts';
-import { CHECKPOINTS, inputs, keep } from './checkpoint.ts';
+import { CHECKPOINTS, inputs, keep, tree_hash } from './checkpoint.ts';
 
 export type MigrationOptions = { readonly accept?: true | readonly string[] };
 const decode = (text: string) =>
@@ -33,13 +34,39 @@ const decode = (text: string) =>
 	);
 const directory = join(CHECKPOINTS, 'migrations');
 const ledgerKey = (files: readonly Applied[]) => sha256_hex(canonical(files));
+const remembered = new Map<string, Effect.Effect<void, PlatformError>>();
+/** Keeps a history under the ledger it produced, once per process: one ledger is one immutable history. */
 export const rememberMigrations = (
 	bundle: MigrationBundle,
 	ledger: readonly Applied[] = bundle.files.map((file) => ({
 		name: file.name,
 		checksum: checksum_of(file)
 	}))
-) => keep(join(directory, `${ledgerKey(ledger)}.json`), JSON.stringify(bundle));
+) =>
+	Effect.gen(function* () {
+		const key = ledgerKey(ledger);
+		let kept = remembered.get(key);
+		if (kept === undefined) {
+			kept = yield* Effect.cached(keep(join(directory, `${key}.json`), JSON.stringify(bundle)));
+			remembered.set(key, kept);
+		}
+		return yield* kept;
+	});
+const committed = new Map<string, ReturnType<typeof read_migrations>>();
+/**
+ * A workspace's committed `migrations/`, read and verified (every prefix's physical proof hashed) once per process per
+ * content: each workspace a suite starts reads the same files.
+ */
+export const committedMigrations = (path: string) =>
+	Effect.gen(function* () {
+		const key = yield* tree_hash(path);
+		let verified = committed.get(key);
+		if (verified === undefined) {
+			verified = yield* Effect.cached(read_migrations(path));
+			committed.set(key, verified);
+		}
+		return yield* verified;
+	});
 const read = (file: string) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;

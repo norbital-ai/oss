@@ -188,7 +188,7 @@ it.effect('a view whose read failed is dropped: a later commit asks it nothing',
 );
 
 it.effect(
-	'retained images save only the payload: every registration still reads with current authority',
+	'a retained image is never the answer: a registration naming it is answered by a read, or by the cached read of its scope until a commit',
 	() =>
 		Effect.gen(function* () {
 			let count = 0,
@@ -205,16 +205,36 @@ it.effect(
 			const watched = yield* watch(live, yield* memberOf(randomUUID(), true));
 			const read = yield* lower_read(manifest, 'query', [{ orders: {} }]);
 			const known = sha256_hex(JSON.stringify(value));
+			const commit = Effect.suspend(() => {
+				live.publish([
+					{
+						model: 'orders',
+						id: 'one',
+						op: 'update',
+						revision: 2,
+						transaction: '1',
+						cause: 'direct',
+						old: { id: 'one', title: 'First' },
+						new: { id: 'one', title: 'Changed' }
+					}
+				]);
+				return live.settled;
+			});
 			yield* live.register(watched.conn, 'cached', { read, known });
 			yield* Effect.yieldNow;
 			expect(watched.frames.at(-1)).toEqual({ t: 'same', view: 'cached', v: 0, known });
 			expect(count).toBe(1);
 			expect(yield* live.retained).toBeGreaterThan(0);
 			value = { orders: { rows: [{ id: 'one', title: 'Changed' }], next: null } };
+			yield* commit;
+			const reread = count;
+			expect(reread).toBe(2);
 			yield* live.register(watched.conn, 'changed', { read, known });
 			yield* Effect.yieldNow;
 			expect(watched.frames.at(-1)).toMatchObject({ t: 'answer', view: 'changed', value });
+			expect(count).toBe(reread);
 			denied = true;
+			yield* commit;
 			yield* live.register(watched.conn, 'denied', { read, known });
 			yield* Effect.yieldNow;
 			expect(watched.frames.at(-1)).toMatchObject({
@@ -222,6 +242,6 @@ it.effect(
 				view: 'denied',
 				code: 'forbidden'
 			});
-			expect(count).toBeGreaterThan(2);
+			expect(count).toBeGreaterThan(reread);
 		}).pipe(Effect.scoped)
 );

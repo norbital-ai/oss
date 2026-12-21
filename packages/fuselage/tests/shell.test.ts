@@ -1025,7 +1025,6 @@ describe('preview environments drop the meta tools', () => {
 				search: [],
 				contract: 'fixture',
 				surfaces: surfaces(m, auth.actor, true, true, true),
-				inbox: 2,
 				push: null,
 				visitor: null,
 				automations: {},
@@ -1047,7 +1046,8 @@ describe('preview environments drop the meta tools', () => {
 	it('the command center includes host metrics & activity when Studio is served, and keeps host-agnostic tabs untethered', () => {
 		const admin = member([], {}, true).actor,
 			staff = member([]).actor;
-		// tethered (Studio served): includes telemetry (Metrics) & activity alongside logs, audit, unified queue, people, alerts
+		// tethered (Studio served): includes telemetry (Metrics) & activity alongside logs, audit, unified queue, people,
+		// Norbius's memory and alerts
 		expect(command_center_tabs(surfaces(m, admin, true, true), true, false)).toEqual([
 			'telemetry',
 			'activity',
@@ -1055,16 +1055,21 @@ describe('preview environments drop the meta tools', () => {
 			'audit',
 			'automations',
 			'people',
+			'memory',
 			'alerts'
 		]);
-		// untethered (no Studio host): host-agnostic tabs only
+		// untethered (no Studio host): host-agnostic tabs only; without Norbius for staff, no memory
 		expect(command_center_tabs(surfaces(m, admin, true), true, false)).toEqual([
 			'logs',
 			'audit',
 			'automations',
 			'people',
+			'memory',
 			'alerts'
 		]);
+		expect(
+			command_center_tabs(surfaces({ agent: { skills: {} } }, admin, true), true, false)
+		).not.toContain('memory');
 		// a staff member: their runs only; an external: none
 		expect(command_center_tabs(surfaces(m, staff, false, true), false, false)).toEqual([
 			'automations'
@@ -1313,7 +1318,6 @@ describe('sidebar model', () => {
 		search: [],
 		contract: 'fixture',
 		surfaces: surfaces(m, auth.actor, auth.admin, studio),
-		inbox: 2,
 		push: null,
 		visitor: null,
 		automations: {},

@@ -151,7 +151,7 @@
 	import * as Popover from '../primitives/popover/index.js';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { getAllContexts, tick, untrack, onDestroy } from 'svelte';
-	import Editor from '../kinds/editor.svelte';
+	import Editor from '../kinds/lazy-editor.svelte';
 	import { enum_text, initial, likeWhere, problems } from '../kinds/kind.js';
 	import { cn, merge_props, narrowViewport, ui_text } from '../primitives/utils.js';
 	import { offerContexts, open_record } from '../record/navigation.js';

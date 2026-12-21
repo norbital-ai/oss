@@ -18,6 +18,8 @@ import { browser, required, viewFixture, type ViewScript } from './view-fixture.
 import { element } from './elements.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
+// the editors as after a first edit: whether they load lazily is `startup-graph.test.ts`'s, not this file's
+await import('../src/kinds/editor.svelte');
 const { default: Harness } = await import('./view-harness.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 const { default: BulkRelation } = await import('../src/model/BulkRelation.svelte');

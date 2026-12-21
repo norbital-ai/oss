@@ -5,25 +5,27 @@ import { page } from 'vitest/browser';
 import { Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import Memory from './support/memory.svelte';
-import type { MemoryNote, MemoryScope, SaveMemory } from '../src/protocol/shell-schemas.ts';
+import MemoryCenter from './support/memory-center.svelte';
+import type { MemoryNote, MemoryScope, MemoryUpkeep, SaveMemory } from '../src/protocol/shell-schemas.ts';
 import './support/shell.css';
 
-const note = (id: string, scope: MemoryScope, title: string, text: string): MemoryNote => ({
+const note = (id: string, scope: MemoryScope, title: string, text: string, retired?: Pick<MemoryNote, 'status' | 'superseded_by'>): MemoryNote => ({
 	id,
 	scope,
 	title,
 	text,
 	saved_by: 'Ada Lovelace',
 	at: '2026-12-21T00:00:00.000Z',
-	revision: 1
+	created: '2026-12-20T00:00:00.000Z',
+	revision: 1,
+	concepts: ['payment terms'],
+	status: retired?.status ?? 'current',
+	superseded_by: retired?.superseded_by ?? null
 });
-const open = (scope: MemoryScope, editable: boolean, refuse: string | null = null) => {
-	let kept: readonly MemoryNote[] = [
-		note('a', 'personal', 'Reply style', 'Short bullets, figures first.'),
-		note('b', 'workspace', 'Backorder', 'An order line with no stock yet.'),
-		note('c', 'workspace', 'Net 30', 'Paid within 30 days of the invoice.')
-	];
-	const saved: SaveMemory[] = [];
+const open = (create: MemoryScope | null, notes: readonly MemoryNote[], refuse: string | null = null) => {
+	let kept = notes;
+	const saved: SaveMemory[] = [],
+		restored: string[] = [];
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const target = document.createElement('div');
 	document.body.append(target);
@@ -31,8 +33,7 @@ const open = (scope: MemoryScope, editable: boolean, refuse: string | null = nul
 		target,
 		props: {
 			kept: () => kept,
-			scope,
-			editable,
+			create,
 			save: (input: SaveMemory) => {
 				saved.push(input);
 				if (refuse !== null) return refuse;
@@ -41,6 +42,10 @@ const open = (scope: MemoryScope, editable: boolean, refuse: string | null = nul
 					: kept.map((one) => (one.id === input.id ? { ...one, title: input.title, text: input.text } : one));
 				return null;
 			},
+			restore: (id: string) => {
+				restored.push(id);
+				kept = kept.map((one) => (one.id === id ? { ...one, status: 'current', superseded_by: null } : one));
+			},
 			forget: (id: string) => {
 				kept = kept.filter((one) => one.id !== id);
 			}
@@ -48,6 +53,7 @@ const open = (scope: MemoryScope, editable: boolean, refuse: string | null = nul
 	});
 	return {
 		saved,
+		restored,
 		close: async () => {
 			await unmount(app);
 			target.remove();
@@ -55,15 +61,17 @@ const open = (scope: MemoryScope, editable: boolean, refuse: string | null = nul
 		}
 	};
 };
+const WORKSPACE = [
+	note('b', 'workspace', 'Backorder', 'An order line with no stock yet.'),
+	note('c', 'workspace', 'Net 30', 'Paid within 30 days of the invoice.')
+];
 
 for (const width of [1200, 390])
 	it(`adds, finds, changes and removes a note (${width})`, async () => {
 		await page.viewport(width, 900);
-		const view = open('workspace', true);
+		const view = open('workspace', WORKSPACE);
 		try {
-			// one scope at a time: the member's own note is not among the workspace's
 			await expect.element(page.getByText('Backorder')).toBeVisible();
-			expect(page.getByText('Reply style').elements()).toHaveLength(0);
 			await page.screenshot({ path: `../../../.vitest/memory-${width}.png` });
 			await page.getByRole('searchbox', { name: 'Find a note' }).fill('invoice');
 			await expect.poll(() => page.getByText('Backorder').elements().length).toBe(0);
@@ -93,16 +101,24 @@ for (const width of [1200, 390])
 		}
 	});
 
-it('a member opens a workspace note to read it, with nothing to change it by', async () => {
-	const view = open('workspace', false);
+it('a retired note says what replaced it, and is restored into use', async () => {
+	const view = open(null, [
+		note('a', 'personal', 'Acme terms', 'Acme pays net 45.'),
+		note('d', 'personal', 'Acme payment terms', 'Acme pays net 30.', {
+			status: 'superseded',
+			superseded_by: { id: 'a', title: 'Acme terms' }
+		})
+	]);
 	try {
-		await expect.element(page.getByText('Backorder')).toBeVisible();
+		// a list an administrator opens for a member adds no note
 		expect(page.getByRole('button', { name: 'Add a note' }).elements()).toHaveLength(0);
-		await page.getByRole('button', { name: /Backorder/ }).click();
-		await expect.element(page.getByText('An order line with no stock yet.')).toBeVisible();
-		for (const name of ['Save', 'Remove']) expect(page.getByRole('button', { name }).elements()).toHaveLength(0);
-		await page.getByRole('button', { name: 'Back' }).click();
-		await expect.element(page.getByText('Net 30')).toBeVisible();
+		await expect.element(page.getByText('Superseded', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: /Acme payment terms/ }).click();
+		await expect.element(page.getByText('Superseded by “Acme terms”: Norbius no longer uses it.')).toBeVisible();
+		await expect.element(page.getByText('payment terms', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Restore' }).click();
+		await expect.poll(() => page.getByText('Superseded', { exact: true }).elements().length).toBe(0);
+		expect(view.restored).toEqual(['d']);
 	} finally {
 		await view.close();
 	}
@@ -110,7 +126,7 @@ it('a member opens a workspace note to read it, with nothing to change it by', a
 
 it('a refused save says why and keeps what was typed', async () => {
 	const REFUSED = 'A note with this title already exists. Open it to change it.';
-	const view = open('personal', true, REFUSED);
+	const view = open('personal', [note('a', 'personal', 'Reply style', 'Short bullets.')], REFUSED);
 	try {
 		await page.getByRole('button', { name: 'Add a note' }).click();
 		await page.getByLabelText('What it is about').fill('Reply style');
@@ -122,3 +138,57 @@ it('a refused save says why and keeps what was typed', async () => {
 		await view.close();
 	}
 });
+
+for (const width of [1200, 390])
+	it(`the command center opens the workspace's notes, then a member's, and turns upkeep off (${width})`, async () => {
+		await page.viewport(width, 900);
+		const upkeep: { current: MemoryUpkeep; turned: boolean[] } = {
+			current: { on: true, last: { at: '2026-12-21T03:00:00.000Z', reviewed: 7, merged: 1, superseded: 1, obsolete: 1 } },
+			turned: []
+		};
+		const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+		const target = document.createElement('div');
+		document.body.append(target);
+		const app = mount(MemoryCenter, {
+			target,
+			props: {
+				owners: [
+					{ id: null, name: null, notes: 2, current: 2 },
+					{ id: 'm1', name: 'Grace Hopper', notes: 2, current: 1 }
+				],
+				notes: {
+					'': WORKSPACE,
+					m1: [
+						note('a', 'personal', 'Acme terms', 'Acme pays net 45.'),
+						note('d', 'personal', 'Acme payment terms', 'Acme pays net 30.', {
+							status: 'superseded',
+							superseded_by: { id: 'a', title: 'Acme terms' }
+						})
+					]
+				},
+				upkeep
+			}
+		});
+		try {
+			await expect.element(page.getByText('Backorder')).toBeVisible();
+			await expect.element(page.getByRole('button', { name: 'Add a note' })).toBeVisible();
+			await expect
+				.element(page.getByText(/Last tidied .*: 1 merged, 1 superseded, 1 no longer relevant\./))
+				.toBeVisible();
+			await page.getByRole('combobox', { name: 'Whose notes' }).click();
+			await page.getByRole('option', { name: /Grace Hopper/ }).click();
+			await expect.element(page.getByText('Acme payment terms')).toBeVisible();
+			expect(page.getByText('Backorder').elements()).toHaveLength(0);
+			// a member's notes are managed here, never added to
+			expect(page.getByRole('button', { name: 'Add a note' }).elements()).toHaveLength(0);
+			await page.screenshot({ path: `../../../.vitest/memory-center-${width}.png` });
+			await page.getByRole('checkbox').click();
+			await expect.poll(() => upkeep.turned).toEqual([false]);
+			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+		} finally {
+			await unmount(app);
+			target.remove();
+			await dispose();
+			await page.viewport(1200, 900);
+		}
+	});

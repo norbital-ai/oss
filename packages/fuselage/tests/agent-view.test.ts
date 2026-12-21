@@ -241,6 +241,13 @@ describe('source edits on the panel', () => {
 			target: '**/*.ts'
 		});
 	});
+	it('names what a memory lookup looked for: its question, else its dates', () => {
+		expect(stepView('memory', { search: 'payment terms' })).toMatchObject({ verb: 'Looked in memory for', target: 'payment terms' });
+		expect(stepView('memory', { updated: { from: '2026-12-01', to: '2026-12-07' } })).toMatchObject({
+			target: '2026-12-01 – 2026-12-07'
+		});
+		expect(stepView('memory', { created: { from: '2026-12-01' } })).toMatchObject({ target: '2026-12-01' });
+	});
 	it("reads a host tool's step by the view it declared, never by its name", () => {
 		const view = {
 			icon: 'lucide:git-commit-horizontal',

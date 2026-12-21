@@ -93,6 +93,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	import Icon from '../icon/icon-wrapper.svelte';
 	import { tick } from 'svelte';
 	import { CONTROL_ICON, CONTROL_SIZE, SELECT_TRIGGER, SELECT_VALUE } from '../../kinds/classes.js';
+	import { pickerFrame } from '../../kinds/popover-alignment.svelte.js';
 	import * as Popover from '../popover/index.js';
 	import {
 		claimFieldControl,
@@ -169,15 +170,16 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			`${o.label} ${o.keywords ?? ''} ${o.value}`.toLowerCase().includes(q)
 		);
 	});
-	// the "none" row is row 0 when offered. One value closes the list on its pick, so the row is there only for a value held
-	// as the list opened: a pick never slides the list away as it closes
+	// the "none" row is row 0 when offered, and a pick never slides the rows under the pointer: a list of many stays open
+	// across picks, so its row is always there; a list of one closes on its pick, so its row is there for a value held as
+	// it opened
 	let opened_held = $state(false);
 	const rows = $derived<readonly (ComboboxOption<V> | null)[]>(
-		clearable && (isMultiple(props) ? props.value.length > 0 : opened_held)
-			? [null, ...shown]
-			: shown
+		clearable && (isMultiple(props) || opened_held) ? [null, ...shown] : shown
 	);
 	const rowKey = (row: ComboboxOption<V> | null) => (row === null ? NONE_KEY : row.value);
+	/** Where the highlight starts as the list opens or filters: a list of many, whose clear row is always there, on its first option. */
+	const firstRow = () => (isMultiple(props) ? (rows.find((r) => r !== null) ?? rows[0]) : rows[0]);
 	const lb = create_listbox({
 		id: id ?? undefined,
 		items: () =>
@@ -252,7 +254,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 				r !== null &&
 				(isMultiple(props) ? props.value.includes(r.value) : r.value === props.value)
 		);
-		const target = match ?? rows[0];
+		const target = match ?? firstRow();
 		if (target !== undefined) lb.highlight(rowKey(target));
 		await tick();
 		// a focused search raises the on-screen keyboard over the short list: touch taps the box to type
@@ -276,7 +278,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 	function keydown(e: KeyboardEvent) {
 		props.onkeydown?.(e);
 		if (e.defaultPrevented) {
-			const first = rows[0];
+			const first = firstRow();
 			if (first !== undefined) lb.highlight(rowKey(first));
 			return;
 		}
@@ -346,7 +348,9 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 				<Icon name="lucide:chevrons-up-down" class="{CONTROL_ICON} selector-chevron" />
 			{/if}
 		</Popover.Trigger>
+		<!-- in an input group the list hangs from the group's frame, as wide as it, not from this picker's part of it -->
 		<Popover.Content
+			custom_anchor={pickerFrame(triggerEl)}
 			align="start"
 			same_width
 			min_width={variant === 'ghost' ? 256 : lead !== undefined ? 320 : 192}
@@ -370,7 +374,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 					value={query}
 					oninput={(e) => {
 						query = e.currentTarget.value;
-						const first = rows[0];
+						const first = firstRow();
 						if (first !== undefined) lb.highlight(rowKey(first));
 						on_search?.(query);
 					}}
@@ -457,7 +461,8 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 									{#if props.multiple}<span
 											aria-hidden="true"
 											class={cn(
-												'flex size-4 shrink-0 items-center justify-center rounded border',
+												// its own fill: a box that is only a border vanishes on the highlighted row
+												'flex size-4 shrink-0 items-center justify-center rounded border border-input bg-background',
 												selected && 'border-primary bg-primary text-primary-foreground'
 											)}
 											>{#if selected}<Icon name="lucide:check" class="size-3" />{/if}</span

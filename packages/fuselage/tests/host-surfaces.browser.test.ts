@@ -31,7 +31,6 @@ const bootOf = (host_surfaces?: readonly HostSurface[]): ShellBoot => ({
 	admin: true,
 	preview: null,
 	nav: [],
-	inbox: 0,
 	kiosks: [],
 	startable: [],
 	envoys: {},
@@ -79,7 +78,7 @@ const shown = (at: string, boot: ShellBoot, next: readonly HostSurface[]) => {
 	// A late subscription receives the current inbox. Registering an unrelated
 	// view must never clear an unread count that has already arrived.
 	const answer = (view: string) =>
-		push({ t: 'answer', view, v, value: { rows: [...notices], unread: notices.length } });
+		push({ t: 'answer', view, v, value: { rows: [...notices], unread: notices.length, requests: [] } });
 	const inbox = (rows: readonly NoticeRow[]) => {
 		notices = rows;
 		v++;

@@ -239,7 +239,6 @@ export type ShellBoot = {
 	workspaces?: readonly WorkspaceLink[];
 	nav: NavNode[];
 	surfaces: Surfaces;
-	inbox: number;
 	/** The kiosk rows the viewer may open (server-computed via `kiosk_nav`, like `nav`). */
 	kiosks: {
 		readonly name: string;
@@ -581,7 +580,7 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number];
 /**
  * The command center's tabs, each a deep link `/command-center/<tab>`: workspace telemetry & activity (when the host
  * provides `StudioPort.inspect`), runtime logs, the audit trail, the unified queue (automations, runs & AI sessions),
- * people, and what administrators are alerted to.
+ * people, Norbius's memory (the workspace's and every member's notes), and what administrators are alerted to.
  */
 const COMMAND_CENTER_TABS = [
 	'telemetry',
@@ -590,6 +589,7 @@ const COMMAND_CENTER_TABS = [
 	'audit',
 	'automations',
 	'people',
+	'memory',
 	'alerts'
 ] as const;
 export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
@@ -612,9 +612,9 @@ export function preview_route(r: Route, preview: boolean): Route {
 
 /**
  * The command center tabs a viewer gets, in order: Telemetry and Activity appear for administrators on a host that
- * serves workspace inspection (`s.studio`); Logs, Audit, People and Alerts are an administrator's; the Queue (runs,
- * automations, and for administrators all AI sessions & transcripts in one causation tree) is every staff member's.
- * Empty: no command center.
+ * serves workspace inspection (`s.studio`); Logs, Audit, People and Alerts are an administrator's, and Memory an
+ * administrator's where Norbius serves staff (`s.agent`); the Queue (runs, automations, and for administrators all AI
+ * sessions & transcripts in one causation tree) is every staff member's. Empty: no command center.
  */
 export function command_center_tabs(
 	s: Surfaces,
@@ -630,7 +630,9 @@ export function command_center_tabs(
 				? lead && s.studio
 				: tab === 'people'
 					? lead && !preview
-					: lead
+					: tab === 'memory'
+						? lead && s.agent
+						: lead
 	);
 }
 

@@ -300,7 +300,9 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	class={cn(
 		'flex min-w-0 flex-col',
 		fill ? 'min-h-0 flex-[1_1_0%]' : 'flex-none',
-		!first && !lone && 'border-t pt-1 md:pt-3'
+		!first && !lone && 'border-t pt-1 md:pt-3',
+		// as much space above the line to the next section as below it, whatever the section ends with
+		'not-last:pb-1 md:not-last:pb-3'
 	)}
 	style:min-height={fill ? floor : undefined}
 	data-section={name ?? title}

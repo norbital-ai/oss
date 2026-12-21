@@ -97,6 +97,8 @@ const plugins = (svelte: Svelte, root: string): Plugin[] => {
 			setup.passWithNoTests = true;
 			setup.maxWorkers ??= suiteWorkers(loadavg()[0] ?? 0);
 			setup.pool = 'forks';
+			// a closed test database frees its WASM heap only when collected: the kit asks for it on close
+			setup.execArgv = [...new Set([...(setup.execArgv ?? []), '--expose-gc'])];
 			setup.isolate = false;
 			setup.setupFiles = [...new Set([own('test/dom'), ...[setup.setupFiles ?? []].flat()])];
 			((config.server ??= {}).fs ??= {}).strict ??= false;

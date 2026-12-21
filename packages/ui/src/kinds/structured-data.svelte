@@ -162,7 +162,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { watch } from '../behaviors/index.js';
 	import Self from './structured-data.svelte';
-	import Editor from './editor.svelte';
+	import Editor from './lazy-editor.svelte';
 	import Show from './show.svelte';
 	import CodeEditor from '../editors/code-editor.svelte';
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';

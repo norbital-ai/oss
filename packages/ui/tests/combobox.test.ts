@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import Combobox from '../src/primitives/combobox/combobox.svelte';
 import { coarsePointer } from '../src/primitives/utils.ts';
 import Chrome from './combobox-chrome.svelte';
+import Grouped from './combobox-group-harness.svelte';
 import Multiple from './combobox-harness.svelte';
 import Single from './combobox-single-harness.svelte';
 
@@ -330,4 +331,45 @@ it('a pick adds no clearing row to the list it closes; the row is there when the
 	await settle();
 	expect(rows()).toHaveLength(3);
 	await unmount(view);
+});
+
+it('inside an input group the list hangs from the group, as wide as it', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const view = mount(Grouped, { target });
+	flushSync();
+	const group = target.querySelector<HTMLElement>('[data-slot="input-group"]');
+	const trigger = target.querySelector<HTMLButtonElement>('[role=combobox]');
+	if (group === null || trigger === null) throw new Error('no grouped combobox');
+	group.getBoundingClientRect = () => new DOMRect(40, 100, 600, 32);
+	trigger.getBoundingClientRect = () => new DOMRect(480, 100, 160, 32);
+	trigger.click();
+	await settle();
+	const panel = document.querySelector<HTMLElement>('[data-slot="popover-content"]');
+	expect(panel?.style.left).toBe('40px');
+	expect(panel?.style.getPropertyValue('--anchor-width')).toBe('600px');
+	await unmount(view);
+});
+
+it('a multiple pick never slides the rows: the clear row is there from the start', async () => {
+	const rowsOf = () =>
+		[...document.querySelectorAll('[role=option]')].map((row) => row.getAttribute('data-value'));
+	const open = async (value: readonly string[]) => {
+		const target = document.body.appendChild(document.createElement('div'));
+		const view = mount(Combobox, {
+			target,
+			props: { options, multiple: true, clearable: true, value, on_change: () => {} }
+		});
+		flushSync();
+		target.querySelector<HTMLButtonElement>('[role=combobox]')?.click();
+		await settle();
+		return { target, view };
+	};
+	const none = await open([]);
+	const before = rowsOf();
+	expect(before[0]).toBe('');
+	document.querySelector<HTMLButtonElement>('[role=option] button')?.click();
+	await settle();
+	expect(rowsOf()).toEqual(before);
+	unmount(none.view);
+	none.target.remove();
 });

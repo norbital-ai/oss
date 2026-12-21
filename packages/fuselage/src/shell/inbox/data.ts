@@ -15,8 +15,8 @@ const Rows = Schema.Struct({
 	count: Schema.Array(Schema.Struct({ unread: Schema.Number }))
 });
 
-/** The inbox's reads: a caller with reads of its own sends them in the same trip, and answers with `inboxOf`. */
-export const inboxReads = (auth: Authority, member: string) => [
+/** The inbox's reads, one trip: the open requests, the member's latest notices and their unread count. */
+const inboxReads = (auth: Authority, member: string) => [
 	inboxSql(auth),
 	// an inbox notice is one row per member, fanned out when it was written; the member reads their own
 	sql(
@@ -30,11 +30,11 @@ export const inboxReads = (auth: Authority, member: string) => [
 	)
 ];
 /** The inbox from what `inboxReads` answered, in their order. */
-export const inboxOf = (
+const inboxOf = (
 	db: TenantDbShape,
 	auth: Authority,
 	[open, notes, count]: Effect.Success<ReturnType<TenantDbShape['read']>>,
-	readNotice: (row: NoticeRow) => NoticeRow = syncNoticeReader()
+	readNotice: (row: NoticeRow) => NoticeRow
 ) =>
 	Schema.decodeUnknownEffect(Rows)({
 		notices: notes?.rows ?? [],

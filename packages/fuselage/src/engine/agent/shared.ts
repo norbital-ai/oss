@@ -63,6 +63,10 @@ export type AgentEngine = {
 	manifest: EngineManifest;
 	db: TenantDbShape;
 	live: LiveShape;
+	/** The workspace's AI under its administrator's caps: what a memory lookup embeds its question with. */
+	ai: Ai['Service'];
+	/** Wakes the host for work queued at `at`, as a memory change queues its embedding and upkeep runs. */
+	announce: (at: string) => Effect.Effect<void>;
 	calls: CallablesShape;
 	automations: AutomationsShape;
 	read: ReadsShape['run'];

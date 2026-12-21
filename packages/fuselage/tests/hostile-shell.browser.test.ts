@@ -927,7 +927,6 @@ for (const width of WIDTHS)
 						admin: true,
 						preview: null,
 						nav: [],
-						inbox: 0,
 						kiosks: [],
 						startable: [],
 						envoys: {},

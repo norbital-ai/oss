@@ -12,7 +12,6 @@ import {
 	apply_migrations,
 	decode_manifest,
 	read_applied,
-	read_migrations,
 	read_pack,
 	TenantDb,
 	type EngineManifest,
@@ -25,6 +24,7 @@ import { node_guests } from '@norbital-ai/host-api/node';
 import { memory_audit } from './audit.ts';
 import { CHECKPOINTS, inputs, keep, prune, tree_hash } from './checkpoint.ts';
 import { TestDb } from './database.ts';
+import { committedMigrations } from './migrations.ts';
 
 /**
  * Effect-aware Vitest helpers: `it.effect` scopes each test, `layer` shares a scoped service layer across a suite,
@@ -72,7 +72,7 @@ type Pack = Effect.Success<ReturnType<NonNullable<EngineOptions<never>['pack']>>
  */
 export type TestOptions<P extends TestPorts = never> = Pick<
 	EngineOptions<P>,
-	'seed' | 'now' | 'secrets_key' | 'ports' | 'fakes' | 'links' | 'providers' | 'host'
+	'seed' | 'now' | 'secrets_key' | 'ports' | 'fakes' | 'links' | 'crons_off' | 'providers' | 'host'
 > & {
 	pack?: Pack;
 	/** The workspace guest CPU budget; the kit default is the host's 3000 ms. */
@@ -364,7 +364,7 @@ export class TestWorkspace extends Context.Service<TestWorkspace, Kit>()(
 					const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(node));
 					const directory = join(root, 'migrations');
 					if (yield* fs.exists(join(directory, 'snapshot.json')).pipe(Effect.mapError(invalid)))
-						migrations = yield* read_migrations(directory).pipe(
+						migrations = yield* committedMigrations(directory).pipe(
 							Effect.provide(node),
 							Effect.mapError(invalid)
 						);

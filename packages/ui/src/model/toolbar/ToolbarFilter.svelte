@@ -23,6 +23,16 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 		trigger_attach?: Attachment<HTMLElement>;
 		children: Snippet;
 	};
+	/** Focuses the panel's describe box, else its first text input; false while it has none. */
+	export function focus_first_input(panel: HTMLElement | null): boolean {
+		const input =
+			panel?.querySelector<HTMLInputElement>('[data-describe] input:not([disabled])') ??
+			panel?.querySelector<HTMLInputElement>('input:not([type=checkbox]):not([disabled])') ??
+			null;
+		if (input === null) return false;
+		input.focus({ preventScroll: true });
+		return true;
+	}
 </script>
 
 <script lang="ts">
@@ -92,24 +102,11 @@ A toolbar filter trigger with an active-condition count and a popover for custom
 		)}
 		data-view-panel
 		on_open_auto_focus={(event) => {
-			const focusInput = () => {
-				const input =
-					panelEl?.querySelector<HTMLInputElement>('[data-describe] input:not([disabled])') ??
-					panelEl?.querySelector<HTMLInputElement>(
-						'input:not([type=checkbox]):not([disabled])'
-					) ??
-					null;
-				if (input !== null) {
-					input.focus({ preventScroll: true });
-					return true;
-				}
-				return false;
-			};
-			if (focusInput()) {
+			if (focus_first_input(panelEl)) {
 				event.preventDefault();
 			} else {
 				requestAnimationFrame(() => {
-					if (open) focusInput();
+					if (open) focus_first_input(panelEl);
 				});
 			}
 		}}

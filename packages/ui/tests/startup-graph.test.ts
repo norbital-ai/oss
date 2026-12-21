@@ -17,10 +17,11 @@ const file = (specifier: string, from: string): string | undefined => {
 	return path.endsWith('.js') ? path.replace(/\.js$/, '.ts') : path;
 };
 
-it('the kit barrel reaches no code editor, language pack, QR encoder, Markdown parser or zip by a static import', () => {
+/** Every kit module `entry` reaches by a static import, and each package specifier it imports. */
+const staticGraph = (entry: string) => {
 	const seen = new Set<string>(),
-		reached: string[] = [];
-	const pending = [resolve(SOURCE, 'index.ts')];
+		packages: string[] = [];
+	const pending = [resolve(SOURCE, entry)];
 	for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
 		if (seen.has(next)) continue;
 		seen.add(next);
@@ -30,11 +31,43 @@ it('the kit barrel reaches no code editor, language pack, QR encoder, Markdown p
 			: text;
 		for (const [, specifier] of code.matchAll(STATIC)) {
 			if (specifier === undefined) continue;
-			if (LAZY.some((pattern) => pattern.test(specifier))) reached.push(`${next}: ${specifier}`);
 			const local = file(specifier, next);
-			if (local !== undefined) pending.push(local);
+			if (local === undefined) packages.push(`${next}: ${specifier}`);
+			else pending.push(local);
 		}
 	}
+	return { seen, packages };
+};
+
+it('the kit barrel reaches no code editor, language pack, QR encoder, Markdown parser or zip by a static import', () => {
+	const { seen, packages } = staticGraph('index.ts');
 	expect(seen.size).toBeGreaterThan(100);
-	expect(reached).toEqual([]);
+	expect(
+		packages.filter((line) => LAZY.some((pattern) => pattern.test(line.split(': ').at(-1) ?? '')))
+	).toEqual([]);
+});
+
+it('a read-only Table reaches no value editor by a static import: it loads with the first cell edit', () => {
+	const { seen } = staticGraph('table/Table.svelte');
+	expect(seen.has(resolve(SOURCE, 'kinds/lazy-editor.svelte'))).toBe(true);
+	expect(
+		[...seen].filter((path) =>
+			['kinds/editor.svelte', 'kinds/time-input.svelte', 'kinds/date-input.svelte', 'primitives/textarea/textarea.svelte']
+				.map((leaf) => resolve(SOURCE, leaf))
+				.includes(path)
+		)
+	).toEqual([]);
+});
+
+it('a read-only Table reaches no filter panel by a static import: it loads with the filter popover', () => {
+	const { seen } = staticGraph('table/Table.svelte');
+	expect(seen.has(resolve(SOURCE, 'filter/ViewPopover.svelte'))).toBe(true);
+	expect(seen.has(resolve(SOURCE, 'filter/FilterSummary.svelte')), 'the chips stay with the page').toBe(true);
+	expect(
+		[...seen].filter((path) =>
+			['filter/FilterPanel.svelte', 'filter/FilterNode.svelte', 'filter/FieldPicker.svelte', 'filter/AddFilter.svelte', 'filter/edit.ts']
+				.map((leaf) => resolve(SOURCE, leaf))
+				.includes(path)
+		)
+	).toEqual([]);
 });

@@ -643,10 +643,19 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const remembers = x.inApp && !x.child ? memoryOwner(a) : null;
 	if (remembers !== null)
 		add(memoryTool, function* (i) {
-			if ('search' in i) {
-				const { notes, ...rest } = yield* searchMemory(e.db, remembers, i.search);
+			if (!('save' in i) && !('forget' in i)) {
+				const { notes, ...rest } = yield* searchMemory(e, remembers, i, x.bindings.tz);
 				return ok({
-					notes: notes.map(({ scope, title, text, at }) => ({ scope, title, text, at })),
+					notes: notes.map(({ scope, title, text, at, created, status, superseded_by }) => ({
+						scope,
+						title,
+						text,
+						at,
+						created,
+						...(status === 'current'
+							? {}
+							: { status, ...(superseded_by === null ? {} : { superseded_by: superseded_by.title }) })
+					})),
 					...rest
 				});
 			}
@@ -657,8 +666,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			if (!x.approved('memory', i)) return { confirm: true, input: i } as const;
 			return ok(
 				'save' in i
-					? yield* remember(e.db, a, i.save)
-					: yield* forget(e.db, a, (note) =>
+					? yield* remember(e, a, i.save)
+					: yield* forget(e, a, (note) =>
 							i.forget.some(({ scope, title }) => scope === note.scope && title === note.title)
 						)
 			);

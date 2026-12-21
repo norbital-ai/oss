@@ -4,10 +4,20 @@ import type { Authority } from '../contracts.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { Agents, Manifest, Turns } from '../services.ts';
-import { SaveMemory } from '../../protocol/shell-schemas.ts';
+import { Agents, Manifest, Turns, Wake } from '../services.ts';
+import { MemoryRef, SaveMemory } from '../../protocol/shell-schemas.ts';
 import { Audit } from '../audit.ts';
-import { forget, listMemory, memoryOwner, saveMemory } from './memory.ts';
+import {
+	forgetNote,
+	listMemory,
+	memoryOwner,
+	memoryOwners,
+	memoryUpkeep,
+	ownerNotes,
+	restoreMemory,
+	saveMemory,
+	setMemoryUpkeep
+} from './memory.ts';
 import { Conversation, isStaff, memberAs, sharedConversations, TASK, transcriptRow } from './schema.ts';
 import { MessageQueue } from './queue.ts';
 import { SmartThrottle } from './throttle.ts';
@@ -68,8 +78,11 @@ export const agentCallables = Effect.gen(function* () {
 		turns = yield* Turns,
 		queue = yield* MessageQueue,
 		throttle = yield* SmartThrottle,
-		audit = yield* Audit;
+		audit = yield* Audit,
+		wake = yield* Wake;
 	const started = yield* AgentBackground;
+	const memory = { db, announce: wake.at };
+	const withAudit = <A, E>(effect: Effect.Effect<A, E>) => effect.pipe(Effect.provideService(Audit, audit));
 	const context = yield* Effect.context<TenantDb | Manifest>();
 	const readable = (authority: Authority, id: string) =>
 		conversationFor(authority, id).pipe(Effect.provide(context));
@@ -297,18 +310,47 @@ export const agentCallables = Effect.gen(function* () {
 				return committed({ notes: yield* listMemory(db, owner) });
 			})
 		),
+		'sys_memory.owners': entry(
+			Schema.Struct({}),
+			Effect.fn('Agents.memoryOwnersCallable')(function* (_input, authority) {
+				return committed(yield* memoryOwners(db, authority));
+			})
+		),
+		'sys_memory.notes': entry(
+			Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
+			Effect.fn('Agents.memoryNotesCallable')(function* (input, authority) {
+				return committed(yield* ownerNotes(db, authority, input.owner));
+			})
+		),
 		'sys_memory.save': entry(
 			SaveMemory,
 			Effect.fn('Agents.saveMemoryCallable')(function* (input, authority) {
-				return committed(yield* saveMemory(db, authority, input).pipe(Effect.provideService(Audit, audit)));
+				return committed(yield* withAudit(saveMemory(memory, authority, input)));
+			})
+		),
+		'sys_memory.restore': entry(
+			MemoryRef,
+			Effect.fn('Agents.restoreMemoryCallable')(function* (input, authority) {
+				return committed(yield* withAudit(restoreMemory(memory, authority, input)));
 			})
 		),
 		'sys_memory.forget': entry(
 			Schema.Struct({ id: Schema.String }),
 			Effect.fn('Agents.forgetMemoryCallable')(function* (input, authority) {
-				return committed(
-					yield* forget(db, authority, (note) => note.id === input.id).pipe(Effect.provideService(Audit, audit))
-				);
+				return committed(yield* withAudit(forgetNote(memory, authority, input.id)));
+			})
+		),
+		'sys_memory.upkeep': entry(
+			Schema.Struct({}),
+			Effect.fn('Agents.memoryUpkeepCallable')(function* (_input, authority) {
+				if (!authority.admin || memoryOwner(authority) === null) return yield* hidden();
+				return committed(yield* memoryUpkeep(db));
+			})
+		),
+		'sys_memory.set_upkeep': entry(
+			Schema.Struct({ on: Schema.Boolean }),
+			Effect.fn('Agents.setMemoryUpkeepCallable')(function* (input, authority) {
+				return committed(yield* withAudit(setMemoryUpkeep(memory, authority, input.on)));
 			})
 		),
 		'sys_message.confirm': entry(

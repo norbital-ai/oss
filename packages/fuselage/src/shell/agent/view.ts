@@ -277,7 +277,14 @@ const VIEWS: { readonly [tool: string]: (a: Args) => StepView } = {
 					: a['forget'] !== undefined
 						? 'Removed from memory'
 						: 'Looked in memory for',
-			target: titles || str(a['search'])
+			// a lookup by dates alone names its range
+			target:
+				titles ||
+				str(a['search']) ||
+				[a['updated'], a['created']]
+					.map((range) => [str(obj(range)['from']), str(obj(range)['to'])].filter((end) => end !== '').join(' – '))
+					.find((range) => range !== '') ||
+				''
 		};
 	},
 	read_messages: () => ({ icon: 'lucide:messages-square', verb: 'Read messages', target: '' }),

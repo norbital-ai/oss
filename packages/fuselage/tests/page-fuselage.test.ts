@@ -804,7 +804,7 @@ describe('a live delta on a view value', () => {
 });
 
 it.effect(
-	'an inactive read retains its image without painting it until the server validates it',
+	'an inactive read paints its retained image at once, and the server confirms or replaces it',
 	() =>
 		Effect.gen(function* () {
 			const opened = yield* Queue.unbounded<EventSourceLike>();
@@ -866,18 +866,102 @@ it.effect(
 			const two = (yield* Queue.take(registrations)).add?.[0];
 			if (two?.known === undefined) throw new Error('No retained registration');
 			expect(two.known).toBe(sha256_hex(JSON.stringify(value)));
-			expect(yield* Queue.size(values)).toBe(0);
+			// painted before the server has answered
+			expect(yield* Queue.take(values)).toEqual(value);
 			push({ t: 'same', view: two.view, v: 1, known: two.known });
 			expect(yield* Queue.take(values)).toEqual(value);
 			yield* Fiber.interrupt(second);
 			yield* TestClock.adjust('31 seconds');
 			yield* Queue.take(registrations);
-			yield* observe();
+			const third = yield* observe();
 			const three = (yield* Queue.take(registrations)).add?.[0];
 			if (three === undefined) throw new Error('No changed registration');
-			expect(yield* Queue.size(values)).toBe(0);
+			expect(yield* Queue.take(values)).toEqual(value);
 			const changed = { jobs: { rows: [{ id: 'two' }], next: null, total: 1 } };
 			push({ t: 'answer', view: three.view, v: 2, value: changed });
 			expect(yield* Queue.take(values)).toEqual(changed);
+			// a refusal takes the painted image away, and nothing of it is retained
+			yield* Fiber.interrupt(third);
+			yield* TestClock.adjust('31 seconds');
+			yield* Queue.take(registrations);
+			const refused = yield* Stream.runForEach(fuselage.observe(all_jobs, Ids), (next) =>
+				Queue.offer(values, next)
+			).pipe(Effect.scoped, Effect.flip, Effect.forkScoped);
+			const four = (yield* Queue.take(registrations)).add?.[0];
+			if (four?.known === undefined) throw new Error('No retained registration');
+			expect(yield* Queue.take(values)).toEqual(changed);
+			push({ t: 'error', view: four.view, code: 'forbidden', message: 'No access' });
+			expect(yield* Fiber.join(refused)).toMatchObject({ code: 'forbidden' });
+			yield* TestClock.adjust('31 seconds');
+			yield* observe();
+			const five = (yield* Queue.take(registrations)).add?.[0];
+			expect(five?.known).toBeUndefined();
+			expect(yield* Queue.size(values)).toBe(0);
 		})
+);
+
+it.effect('outside production the author hears of a heavy answer, and of reads that took over two batches to show', () =>
+	Effect.gen(function* () {
+		const warnings: string[] = [];
+		const opened = yield* Queue.unbounded<EventSourceLike>();
+		const registrations = yield* Queue.unbounded<typeof LiveBody.Type>();
+		const fuselage = yield* create_fuselage({
+			operation_outputs: { automations: {} },
+			actor: null,
+			policies: [],
+			locale: 'en',
+			base: 'https://workspace.test',
+			on_warning: (message) => void warnings.push(message),
+			fetch: async (_url, init) => {
+				const request = new Request('https://workspace.test/__fuselage/live', init);
+				Queue.offerUnsafe(registrations, Schema.decodeUnknownSync(LiveBody)(await request.json()));
+				return Response.json({ errors: [] });
+			},
+			open_stream: () => {
+				let handler: EventSourceLike['onmessage'] = null;
+				const source: EventSourceLike = {
+					get onmessage() {
+						return handler;
+					},
+					set onmessage(next) {
+						handler = next;
+						if (next !== null) Queue.offerUnsafe(opened, source);
+					},
+					onerror: null,
+					close() {}
+				};
+				return source;
+			}
+		});
+		const read = (limit: number) => ({ read: { m: 'query', a: [{ jobs: { limit } }] } }) as const;
+		const observe = (limit: number) =>
+			Stream.runDrain(fuselage.observe(read(limit), Ids)).pipe(Effect.scoped, Effect.forkScoped);
+		yield* observe(1);
+		const source = yield* Queue.take(opened);
+		const push = (frame: Frame) =>
+			source.onmessage?.(new MessageEvent('message', { data: JSON.stringify(frame) }));
+		push({ t: 'hello', conn: 'c1', v: 0 });
+		// each read asked once the last registration went: three batches before the page has its answers
+		const views: string[] = [];
+		for (const limit of [1, 2, 3]) {
+			if (limit > 1) yield* observe(limit);
+			const added = (yield* Queue.take(registrations)).add?.[0];
+			if (added === undefined) throw new Error('No registration');
+			views.push(added.view);
+		}
+		const rows = Array.from({ length: 1001 }, (_, i) => ({ id: `j${i}` }));
+		for (const [i, view] of views.entries())
+			push({
+				t: 'answer',
+				view,
+				v: i + 1,
+				value: { jobs: { rows: i === 0 ? rows : [], next: null, total: i === 0 ? rows.length : 0 } }
+			});
+		// the stream's fiber applies the frames
+		for (let turn = 0; turn < 100 && warnings.length < 2; turn++) yield* Effect.yieldNow;
+		expect(warnings).toEqual([
+			expect.stringContaining('in 1001 rows'),
+			expect.stringContaining('in 3 registration batches')
+		]);
+	})
 );

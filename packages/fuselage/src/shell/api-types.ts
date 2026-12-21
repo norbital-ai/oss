@@ -31,6 +31,8 @@ import {
 	AgentSettings,
 	ConversationFile,
 	MemoryList,
+	MemoryOwners,
+	MemoryUpkeep,
 	Retention,
 	RunCause,
 	RunState,
@@ -54,7 +56,7 @@ import {
 	FieldsSchema,
 	ModelExposureSchema
 } from '../protocol/public-page.ts';
-import type { PushBody } from '../protocol/wire.ts';
+import type { PushBody, WireRead } from '../protocol/wire.ts';
 import type { integration_client, integration_offers } from '../page/integrations.ts';
 import type { Settings } from './settings/data.ts';
 import type { SignInMethods } from './host.ts';
@@ -264,7 +266,6 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 		agent: Schema.Boolean,
 		studio: Schema.Boolean
 	}),
-	inbox: Schema.Number,
 	kiosks: Schema.mutable(
 		Schema.Array(
 			Schema.Struct({
@@ -534,10 +535,6 @@ export const RunsReadAnswer = Schema.Struct({
 	rows: Schema.Array(RunViewAnswer),
 	next: Schema.Null
 });
-export const NoticesReadAnswer = Schema.Struct({
-	rows: Schema.Array(NoticeRow),
-	unread: Schema.Number
-});
 export const InboxRequestAnswer: Schema.Decoder<InboxRequest> = Schema.Struct({
 	revision: Schema.Int,
 	id: Schema.String,
@@ -559,9 +556,12 @@ export const InboxRequestAnswer: Schema.Decoder<InboxRequest> = Schema.Struct({
 	moves: ApprovalViewSchema.fields.moves
 });
 export const InboxReadAnswer = Schema.Struct({
-	...NoticesReadAnswer.fields,
+	rows: Schema.Array(NoticeRow),
+	unread: Schema.Number,
 	requests: Schema.Array(InboxRequestAnswer)
 });
+/** The member's inbox as the whole shell reads it: the bell, the device's notices, the Approvals count and the inbox page share this one live view. */
+export const INBOX_READ: WireRead = { m: 'inbox', a: [{ requests: true }] };
 
 /** The shell routes over one `fetch`, as Effects. */
 import { TourPlan, TourMove, TourPosition, type TourPlanStep } from './tour.ts';
@@ -682,10 +682,19 @@ export type ShellApi = {
 		unarchive(conversation: string): AgentAct;
 		delete(conversation: string): AgentAct;
 		resume(conversation: string): AgentAct;
-		/** Norbius's memory: the member's own notes and the workspace's, newest first. */
+		/** Norbius's memory: the member's own notes and the workspace's, current first, newest first. */
 		memory(): Call<typeof MemoryList.Type>;
 		save_memory(input: SaveMemory): AgentAct;
+		/** Brings a retired note back into use, at the revision it showed. */
+		restore_memory(id: string, revision: number): AgentAct;
 		forget_memory(id: string): AgentAct;
+		/** An administrator's: whose notes there are, the workspace's first. */
+		memory_owners(): Call<typeof MemoryOwners.Type>;
+		/** An administrator's: every note of one member, or of the workspace (`null`). */
+		memory_of(owner: string | null): Call<typeof MemoryList.Type>;
+		/** An administrator's: whether the upkeep pass runs, and what its last pass did. */
+		memory_upkeep(): Call<MemoryUpkeep>;
+		set_memory_upkeep(on: boolean): Call<MemoryUpkeep>;
 		transcript(conversation: string): Call<typeof Transcript.Type>;
 		/** The `limit` messages just before `seq` `before` (the panel's older page); `more`: another may lie before `first`. */
 		older(conversation: string, before: number, limit: number): Call<typeof OlderPage.Type>;

@@ -43,8 +43,9 @@ import {
 	WorkspaceAlertsState,
 	type ShellApi
 } from './api-types.ts';
-import { MemoryList, type SaveMemory } from '../protocol/shell-schemas.ts';
+import { MemoryList, MemoryOwners, MemoryUpkeep, type SaveMemory } from '../protocol/shell-schemas.ts';
 import { browserTransport } from '../protocol/client.ts';
+import { take_boot } from '../page/preboot.ts';
 import { ProtocolFailed, TransportFailed } from '../decl/errors/browser.ts';
 import { ActReply, WireError } from '../protocol/schema.ts';
 import {
@@ -93,7 +94,11 @@ export function shell_api(
 ): ShellApi {
 	let contract: string | undefined;
 	const instances = integration_clients({ base: based(`${FUSELAGE}/integrations/`), fetch: f });
-	const transport = browserTransport({ ...options, fetch: f });
+	// the shell's first boot is the one the document started (`preboot.ts`), when it asks for the same URL
+	const transport = browserTransport({
+		...options,
+		fetch: (input, init) => take_boot(input, init) ?? f(input, init)
+	});
 	const transportError = (error: ProtocolFailed | TransportFailed) =>
 		error instanceof TransportFailed && error.status === 0
 			? new ShellError({
@@ -199,6 +204,22 @@ export function shell_api(
 				);
 			return reply.outcome;
 		});
+	/** A memory callable's answer, decoded. */
+	const remembered = <A>(schema: Schema.Decoder<A>, callable: string, input: Json) =>
+		act(callable, input).pipe(
+			Effect.flatMap((outcome) =>
+				Schema.decodeUnknownEffect(schema)(outcome.kind === 'committed' ? outcome.output : outcome)
+			),
+			Effect.mapError((error) =>
+				error instanceof ShellError
+					? error
+					: new ShellError({
+							code: 'protocol',
+							message: 'The host returned an unreadable memory.',
+							status: 0
+						})
+			)
+		);
 	return {
 		tourPlan: (input, onStep) =>
 			Effect.gen(function* () {
@@ -475,23 +496,14 @@ export function shell_api(
 			unarchive: (conversation: string) => act('sys_conversation.unarchive', { conversation }),
 			delete: (conversation: string) => act('sys_conversation.delete', { conversation }),
 			resume: (conversation: string) => act('sys_conversation.resume', { conversation }),
-			memory: () =>
-				act('sys_memory.list', {}).pipe(
-					Effect.flatMap((outcome) =>
-						Schema.decodeUnknownEffect(MemoryList)(outcome.kind === 'committed' ? outcome.output : outcome)
-					),
-					Effect.mapError((error) =>
-						error instanceof ShellError
-							? error
-							: new ShellError({
-									code: 'protocol',
-									message: 'The host returned an unreadable memory.',
-									status: 0
-								})
-					)
-				),
+			memory: () => remembered(MemoryList, 'sys_memory.list', {}),
 			save_memory: (input: SaveMemory) => act('sys_memory.save', input),
+			restore_memory: (id: string, revision: number) => act('sys_memory.restore', { id, revision }),
 			forget_memory: (id: string) => act('sys_memory.forget', { id }),
+			memory_owners: () => remembered(MemoryOwners, 'sys_memory.owners', {}),
+			memory_of: (owner: string | null) => remembered(MemoryList, 'sys_memory.notes', { owner }),
+			memory_upkeep: () => remembered(MemoryUpkeep, 'sys_memory.upkeep', {}),
+			set_memory_upkeep: (on: boolean) => remembered(MemoryUpkeep, 'sys_memory.set_upkeep', { on }),
 			transcript: (conversation: string) =>
 				call(Transcript, 'GET', `${PATHS.agent}${q('conversation', conversation)}`),
 			/** The `limit` messages just before `seq` `before` (the panel's older page); `more`: another may lie before `first`. */
@@ -653,6 +665,8 @@ export function shell_fuselage(
 		/** A kiosk page's client names its kiosk on every request (header) and stream (query). */
 		kiosk?: () => string | null;
 		billing_paused?: () => void;
+		/** What the client's first registration waits for (`FuselageConfig.first_batch`). */
+		first_batch?: Effect.Effect<void>;
 	} = {}
 ) {
 	return Effect.gen(function* () {
@@ -702,6 +716,11 @@ export function shell_fuselage(
 			...(options.billing_paused === undefined
 				? {}
 				: { on_billing_paused: options.billing_paused }),
+			...(options.first_batch === undefined ? {} : { first_batch: options.first_batch }),
+			// the author hears what slows their pages, in development, staging and Studio's preview; production says nothing
+			...(boot.workspace.environment === undefined && boot.workspace.live === undefined
+				? {}
+				: { on_warning: (message: string) => console.warn(`[fuselage] ${message}`) }),
 			contract: boot.contract
 		});
 		const agent = options.agent ?? agent_panel();

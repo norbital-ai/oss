@@ -232,7 +232,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { follow_run, starts_run } from '../runs/follow.js';
 	import { matchesLock } from '../record/lock.js';
 	import { KINDS, presentation } from '../kinds/registry.js';
-	import Editor from '../kinds/editor.svelte';
+	import Editor, { load_editor } from '../kinds/lazy-editor.svelte';
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import { open_record } from '../record/navigation.js';
 	import { provide_model } from '../model/context.js';
@@ -338,6 +338,16 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	const name = $derived(tableSource._tag === 'model' ? tableSource.name : '');
 	const inlineEditEnabled = $derived(
 		kind === 'model' && inline_edit !== false && inline_edit !== undefined
+	);
+	// an editable table loads its cell editor ahead of the first edit; a read-only one never loads it
+	onChange_(
+		() => inlineEditEnabled,
+		(editable) => {
+			if (editable)
+				load_editor().catch((cause: unknown) =>
+					console.warn('[ui/table] The cell editor could not load ahead of an edit:', cause)
+				);
+		}
 	);
 	const save_mode = $derived<'explicit' | 'auto'>(
 		typeof inline_edit === 'object' && inline_edit !== null && inline_edit.save === 'auto'
@@ -2645,13 +2655,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		},
 		{ lazy: true }
 	);
+	// read where the browser has just laid the port out (its first box arrives before it paints), never on attach
 	const syncDetailViewportWidth = (el: HTMLElement) => {
 		const sync = () => {
 			const w = el.clientWidth;
 			if (w > 0) el.style.setProperty('--table-detail-width', `${w}px`);
 			else el.style.removeProperty('--table-detail-width');
 		};
-		sync();
 		const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
 		ro?.observe(el);
 		return () => {

@@ -69,7 +69,7 @@ import { SYSTEM_UI, SystemUiRequest, setupRequest, systemUiIntent, systemUiPath 
 import { credentials } from '../src/engine/integrations/credentials.ts';
 import { Secrets } from '../src/engine/secrets.ts';
 import { layered, type EngineManifest } from '../src/engine/manifest.ts';
-import { Browser, Bundler, Files, GuestIsolates, Http, Images, Logs } from '../src/engine/ports.ts';
+import { Ai, Browser, Bundler, Files, GuestIsolates, Http, Images, Logs } from '../src/engine/ports.ts';
 import { browserTools } from '../src/engine/agent/browser.ts';
 import { CONTACT, files_of, skill_of, TRIM } from './support/run-file-trees.ts';
 import {
@@ -84,7 +84,7 @@ import { tree_digest } from '@norbital-ai/host-api';
 import { bundler, makeTypeService, typing_port, type LangWorkspace, type TypeServiceShape } from '@norbital-ai/host-api/node';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Approvals, Automations, Callables, Live, Reads } from '../src/engine/services.ts';
+import { Approvals, Automations, Callables, Live, Reads, Wake } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import { audit_shape } from '../src/engine/audit.ts';
@@ -249,6 +249,8 @@ const ctx = (
 				manifest: m,
 				db: tenant,
 				live: Context.get(native, Live),
+				ai: Context.get(native, Ai),
+				announce: Context.get(native, Wake).at,
 				calls: {
 					...calls,
 					...engine.calls,
