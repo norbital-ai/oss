@@ -40,6 +40,8 @@ const { default: Board } = await import('../src/board/Board.svelte');
 const { default: Table } = await import('../src/table/Table.svelte');
 // The filter panel loads with its popover (or its trigger's hover or focus); loaded here, an open renders it within `settle`.
 await import('../src/filter/FilterPanel.svelte');
+// the editors as after a first edit, so a condition's input is there as the panel fills in
+await import('../src/kinds/editor.svelte');
 
 const catalog = {
 	jobs: {
