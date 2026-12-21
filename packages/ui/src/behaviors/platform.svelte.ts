@@ -253,6 +253,7 @@ export function create_color_scheme(options: ColorSchemeOptions = {}) {
 		if (options.apply_class === false || typeof document === 'undefined') return;
 		document.documentElement.classList.toggle('dark', resolved === 'dark');
 		document.documentElement.dataset['colorScheme'] = resolved;
+		document.documentElement.style.colorScheme = resolved;
 	});
 
 	function set(next: ColorSchemePreference): void {

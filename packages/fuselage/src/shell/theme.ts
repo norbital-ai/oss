@@ -37,9 +37,25 @@ export const storeTheme = (theme: Theme): Effect.Effect<void> =>
 		Effect.tapError((error) => Effect.logWarning('Failed to store theme preference', error)),
 		Effect.catch(() => Effect.void)
 	);
-/** Sets `.dark` and the native colour scheme on the document. */
+const SURFACE_LIGHT = '#fdfdfc';
+const SURFACE_DARK = '#08090a';
+
+/** Sets `.dark`, native colour scheme and mobile status-bar `theme-color` on the document. */
 export function applyTheme(theme: Theme, systemDark: boolean): void {
 	const dark = theme === 'dark' || (theme === 'system' && systemDark);
 	document.documentElement.classList.toggle('dark', dark);
 	document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+	const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+	if (metas.length === 0) return;
+	const active = dark ? SURFACE_DARK : SURFACE_LIGHT;
+	for (const meta of metas) {
+		const media = meta.getAttribute('media');
+		if (theme === 'system') {
+			if (media?.includes('dark')) meta.content = SURFACE_DARK;
+			else if (media?.includes('light')) meta.content = SURFACE_LIGHT;
+			else meta.content = active;
+		} else {
+			meta.content = active;
+		}
+	}
 }

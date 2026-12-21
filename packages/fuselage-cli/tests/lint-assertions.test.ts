@@ -69,12 +69,13 @@ it('rejects cross-OS/browser CSS and Svelte regressions while allowing canonical
 	expect(
 		lintCrossBrowser(
 			'apps/website/src/Page.svelte',
-			'<div class="min-h-svh max-h-[80dvh]"><button>☀</button></div>\n<div class="min-h-screen [scrollbar-gutter:stable]"></div>'
+			'<div class="min-h-svh max-h-[80dvh]"><button>☀</button></div>\n<div class="min-h-screen [scrollbar-gutter:stable] transition-all"></div>'
 		)
 	).toEqual([
 		'apps/website/src/Page.svelte:1 raw Unicode symbol renders differently across OS fonts: use an SVG <Icon>',
 		'apps/website/src/Page.svelte:2 scrollbar-gutter: stable reserves a classic gutter on Windows/Chrome that macOS overlay scrollbars do not',
-		'apps/website/src/Page.svelte:2 legacy vh/h-screen ignores dynamic mobile browser chrome: use dvh or svh'
+		'apps/website/src/Page.svelte:2 legacy vh/h-screen ignores dynamic mobile browser chrome: use dvh or svh',
+		'apps/website/src/Page.svelte:2 transition-all animates unintended properties off-GPU: list exact properties (e.g. transition-colors, transition-transform)'
 	]);
 });
 

@@ -148,7 +148,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 	import Value from '../cell/Value.svelte';
 	import { Button } from '../primitives/button/index.js';
 	import Combobox from '../primitives/combobox/combobox.svelte';
-	import { ui_text } from '../primitives/utils.js';
+	import { initials, ui_text } from '../primitives/utils.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { directions_url, MAX_ROUTE_STOPS } from './directions.js';
@@ -256,7 +256,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		else if (on_open) on_open(id);
 		else open_record(of, id);
 	};
-	const initial = (text: string) => text.trim().charAt(0).toUpperCase() || '•';
+	const initial = (text: string) => initials(text, 1) || '•';
 
 	type MapState =
 		| { readonly kind: 'loading' }
@@ -1166,11 +1166,8 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand) 18%, transparent);
 		font-size: 11px;
 		font-weight: 590;
-		transition:
-			transform var(--motion-fast) var(--ease-out),
-			box-shadow var(--motion-fast) var(--ease-out);
+		transition: transform var(--motion-fast) var(--ease-out);
 	}
-	.map-point:hover .map-mark,
 	.map-point:focus-visible .map-mark,
 	.map-point[data-selected] .map-mark,
 	.map-point[data-picked] .map-mark {
@@ -1180,6 +1177,16 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		box-shadow:
 			0 0 0 5px color-mix(in oklab, var(--brand) 28%, transparent),
 			var(--shadow-deep);
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.map-point:hover .map-mark {
+			transform: scale(1.12);
+			background: var(--brand);
+			color: var(--brand-foreground);
+			box-shadow:
+				0 0 0 5px color-mix(in oklab, var(--brand) 28%, transparent),
+				var(--shadow-deep);
+		}
 	}
 	.map-point[data-draggable] {
 		cursor: grab;
@@ -1192,8 +1199,10 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		outline: none;
 	}
 	/* A count or label under a mark. */
-	.map-pin:not(:hover):not(:focus-visible) .map-pill-quiet {
-		display: none;
+	@media (hover: hover) and (pointer: fine) {
+		.map-pin:not(:hover):not(:focus-visible) .map-pill-quiet {
+			display: none;
+		}
 	}
 	.map-pill {
 		display: inline-flex;
@@ -1281,9 +1290,13 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 		font-variant-numeric: tabular-nums;
 		transition: transform var(--motion-fast) var(--ease-out);
 	}
-	button.map-pin:hover .map-pin-dot,
 	button.map-pin:focus-visible .map-pin-dot {
 		transform: scale(1.12);
+	}
+	@media (hover: hover) and (pointer: fine) {
+		button.map-pin:hover .map-pin-dot {
+			transform: scale(1.12);
+		}
 	}
 	/* The card floats over its point, flipped below near the top edge. */
 	.map-card-above {

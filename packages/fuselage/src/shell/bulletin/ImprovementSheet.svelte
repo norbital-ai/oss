@@ -18,6 +18,7 @@
 		StructuredData,
 		TabStrip,
 		Textarea,
+		initials,
 		type BadgeVariant,
 		type UiContext
 	} from '@norbital-ai/ui';
@@ -219,7 +220,6 @@
 		platform: 'Platform fault',
 		no_fault: 'No fault found'
 	};
-	const initialOf = (actor: string): string => actor.trim().charAt(0).toUpperCase() || '?';
 
 	const threadPlaceholder = $derived(
 		activeChannel === 'reply'
@@ -861,7 +861,7 @@
 													class="grid size-5 shrink-0 place-items-center rounded-full border border-border bg-background text-tiny font-medium text-muted-foreground"
 													aria-hidden="true"
 												>
-													{initialOf(ev.actor)}
+													{initials(ev.actor, 1) || '?'}
 												</span>
 												<span class="truncate text-xs font-medium text-foreground">{ev.actor}</span>
 											</Inline>

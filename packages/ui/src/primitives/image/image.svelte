@@ -239,7 +239,7 @@ Native dimensions, responsive sources and loading attributes pass through; provi
 	}
 
 	.norbital-image[data-state='loaded'] > canvas {
-		transition: opacity var(--motion-base, 180ms) var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
+		transition: opacity var(--motion-base, 180ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 	}
 
 	@media (prefers-reduced-motion: reduce) {

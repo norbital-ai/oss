@@ -32,11 +32,13 @@ it('no authoring skill carries a code sample', () => {
 	expect(fenced).toEqual([]);
 });
 
-it('workspace authors receive the same UI flow review used by the realm', () => {
-	const file = 'references/ui-standard.md';
-	expect(PLATFORM_SKILLS['product-ux']?.files).toContain(file);
-	for (const name of ['product-ux', 'workspace-eval', 'engineering']) {
-		expect(AUTHORING_SKILLS.has(name), name).toBe(true);
-		expect(PLATFORM_SKILLS[name]?.text).toContain(file);
+it('workspace authors receive the same UI flow review and interaction craft standard used by the realm', () => {
+	const files = ['references/ui-standard.md', 'references/interaction-craft.md'];
+	for (const file of files) {
+		expect(PLATFORM_SKILLS['product-ux']?.files).toContain(file);
+		for (const name of ['product-ux', 'workspace-eval', 'engineering']) {
+			expect(AUTHORING_SKILLS.has(name), name).toBe(true);
+			expect(PLATFORM_SKILLS[name]?.text, `${name} -> ${file}`).toContain(file);
+		}
 	}
 });

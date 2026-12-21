@@ -8,6 +8,7 @@
 	import Alert from '../primitives/alert/alert.svelte';
 	import Button from '../primitives/button/button.svelte';
 	import Spinner from '../primitives/spinner/spinner.svelte';
+	import SteadyLabel from '../primitives/steady-label/steady-label.svelte';
 	import { provideControls, ui_text } from '../primitives/utils.js';
 	import { wideKind, type Fields } from '../kinds/kind.js';
 	import { draftKey, locked, type FormSpec, type Row } from './draft.js';
@@ -324,23 +325,26 @@
 						disabled={form.pending || controls.disabled}
 						onclick={() => form.reset()}>{t('clear')}</Button
 					>{/if}
-				{#if !readonly && !settled && ownSubmit}<Button
+				{#if !readonly && !settled && ownSubmit}
+					{@const idleSubmit = form.resubmitting
+						? msg(fuselage, 'record.resubmit')
+						: form.requesting_approval
+							? t('requestApproval')
+							: (submit ??
+								(spec.target.of === 'automation'
+									? msg(fuselage, 'run.start')
+									: !update
+										? t('create')
+										: t('save')))}
+					{@const pendingSubmit =
+						spec.target.of === 'automation' ? msg(fuselage, 'run.starting') : t('saving')}
+					<Button
 						type="submit"
 						disabled={!form.can_save || controls.disabled || (update && !form.dirty)}
 					>
-						{#if form.pending}<Spinner class="size-4" />{spec.target.of === 'automation'
-								? msg(fuselage, 'run.starting')
-								: t('saving')}{:else}{form.resubmitting
-								? msg(fuselage, 'record.resubmit')
-								: form.requesting_approval
-									? t('requestApproval')
-									: (submit ??
-										(spec.target.of === 'automation'
-											? msg(fuselage, 'run.start')
-											: !update
-												? t('create')
-												: t('save')))}{/if}
-					</Button>{/if}
+						{#if form.pending}<Spinner class="size-4" />{/if}<SteadyLabel text={form.pending ? pendingSubmit : idleSubmit} other={form.pending ? idleSubmit : pendingSubmit} />
+					</Button>
+				{/if}
 			</footer>{/if}
 	{/if}
 </form>

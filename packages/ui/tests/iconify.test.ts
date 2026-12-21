@@ -14,7 +14,7 @@ it('an icon holds its place until it is drawn, and is drawn once', async () => {
 	// a provider with no host of its own: nothing is asked for over the network
 	const waiting = shown();
 	expect(waiting.drawings.map((svg) => [svg.getAttribute('class'), svg.innerHTML])).toEqual([
-		['size-4', '']
+		['shrink-0 size-4', '']
 	]);
 	addIcon('@kit:late:star', { body: '<path d="M0 0h1" />', width: 24, height: 24 });
 	const drawn = shown();

@@ -35,6 +35,39 @@ type TimerState = {
 let next = 0;
 export const toasts = $state<ToastItem[]>([]);
 const timers = new Map<number, TimerState>();
+let pointerPaused = false;
+let visibilityBound = false;
+
+function isHidden(): boolean {
+	return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function bindVisibility(): void {
+	if (visibilityBound || typeof document === 'undefined') return;
+	visibilityBound = true;
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState === 'hidden') pauseAll();
+		else if (!pointerPaused) resumeAll();
+	});
+}
+
+function pauseAll(): void {
+	for (const state of timers.values()) {
+		if (state.timer === undefined) continue;
+		clearTimeout(state.timer);
+		state.timer = undefined;
+		state.remaining = Math.max(0, state.remaining - (Date.now() - state.startedAt));
+	}
+}
+
+function resumeAll(): void {
+	if (isHidden()) return;
+	for (const [key, state] of [...timers.entries()]) {
+		if (state.timer !== undefined) continue;
+		if (state.remaining <= 0) dismiss(key);
+		else arm(key, state.remaining);
+	}
+}
 
 function arm(id: number, ms: number): void {
 	const state = timers.get(id);
@@ -47,25 +80,30 @@ function arm(id: number, ms: number): void {
 
 /** Pauses auto-dismiss for `id` (or every toast when omitted) while hovered or focused. */
 export function pause(id?: number): void {
-	const ids = id === undefined ? [...timers.keys()] : [id];
-	for (const key of ids) {
-		const state = timers.get(key);
-		if (state === undefined || state.timer === undefined) continue;
-		clearTimeout(state.timer);
-		state.timer = undefined;
-		state.remaining = Math.max(0, state.remaining - (Date.now() - state.startedAt));
+	if (id === undefined) {
+		pointerPaused = true;
+		pauseAll();
+		return;
 	}
+	const state = timers.get(id);
+	if (state === undefined || state.timer === undefined) return;
+	clearTimeout(state.timer);
+	state.timer = undefined;
+	state.remaining = Math.max(0, state.remaining - (Date.now() - state.startedAt));
 }
 
 /** Resumes auto-dismiss for `id` (or every toast when omitted) after hover/focus leaves. */
 export function resume(id?: number): void {
-	const ids = id === undefined ? [...timers.keys()] : [id];
-	for (const key of ids) {
-		const state = timers.get(key);
-		if (state === undefined || state.timer !== undefined) continue;
-		if (state.remaining <= 0) dismiss(key);
-		else arm(key, state.remaining);
+	if (id === undefined) {
+		pointerPaused = false;
+		resumeAll();
+		return;
 	}
+	if (isHidden()) return;
+	const state = timers.get(id);
+	if (state === undefined || state.timer !== undefined) return;
+	if (state.remaining <= 0) dismiss(id);
+	else arm(id, state.remaining);
 }
 
 /** Removes a toast now (its close button, swipe, or the timer). */
@@ -89,9 +127,10 @@ function show(tone: ToastTone, text: string, options: ToastOptions = {}): number
 	// ponytail: at most five on screen; the oldest goes first
 	const oldest = toasts[0];
 	if (toasts.length > 5 && oldest !== undefined) dismiss(oldest.id);
+	bindVisibility();
 	const ms = options.duration ?? (tone === 'error' ? 6000 : 4000);
 	timers.set(id, { timer: undefined, remaining: ms, startedAt: Date.now() });
-	arm(id, ms);
+	if (!pointerPaused && !isHidden()) arm(id, ms);
 	return id;
 }
 

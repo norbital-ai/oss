@@ -44,12 +44,16 @@ export type BindDragOptions = {
 export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 	return (el) => {
 		let abortActive: (() => void) | null = null;
+		let activePointerId: number | null = null;
 		const onPointerDown = (down: PointerEvent) => {
 			if (down.button !== 0 || options.disabled?.()) return;
+			// Ignore secondary touch points while another pointer is already driving the gesture.
+			if (activePointerId !== null && down.pointerId !== activePointerId) return;
 			if (options.stop_propagation) {
 				down.stopPropagation();
 			}
 			abortActive?.();
+			activePointerId = down.pointerId;
 			const threshold = options.threshold ?? DRAG_THRESHOLD;
 			const startX = down.clientX;
 			const startY = down.clientY;
@@ -71,7 +75,10 @@ export function bind_drag(options: BindDragOptions): Attachment<HTMLElement> {
 			};
 
 			const cleanup = () => {
-				if (abortActive === cleanup) abortActive = null;
+				if (abortActive === cleanup) {
+					abortActive = null;
+					activePointerId = null;
+				}
 				if (raf !== 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
 				raf = 0;
 				window.removeEventListener('pointermove', onMove);

@@ -140,6 +140,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	import { matchesLock } from '../record/lock.js';
 	import { Button } from '../primitives/button/index.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
+	import SteadyLabel from '../primitives/steady-label/steady-label.svelte';
 	import { ui_text } from '../primitives/utils.js';
 	import { fill, label } from '../text/messages.js';
 	import { toast } from '../toast/toast.svelte.js';
@@ -1468,6 +1469,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 					{t('discard')}
 				</Button>
 				{#if save_mode === 'explicit' && stagedCount > 0 && canSave}
+					{@const idleSave = isConditional ? t('requestApproval') : t('save')}
+					{@const pendingSave = t('saving')}
 					<Button
 						variant="default"
 						class={['h-6 px-2.5 text-xs', isConditional && 'border border-dashed']}
@@ -1475,7 +1478,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 						data-dirty-save
 						onclick={saveAll}
 					>
-						{saving ? t('saving') : isConditional ? t('requestApproval') : t('save')}
+						<SteadyLabel text={saving ? pendingSave : idleSave} other={saving ? idleSave : pendingSave} />
 					</Button>
 				{/if}
 			</div>

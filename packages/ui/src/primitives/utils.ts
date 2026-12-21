@@ -70,6 +70,28 @@ export function merge_props(
 	return out;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const firstOf = (word: string, count: number) =>
+	Array.from(graphemes.segment(word), ({ segment }) => segment)
+		.slice(0, count)
+		.join('');
+const NAME_SUFFIXES: ReadonlySet<string> = new Set(['jr', 'jr.', 'sr', 'sr.', 'ii', 'iii', 'iv', 'v']);
+/**
+ * A name's initials, for an avatar without a photo, by grapheme so an accent or an emoji stays whole: the first and the
+ * last word's (a suffix such as `Jr.` or `III` skipped), or the first two of a single word (`林小明` gives `林小`). With
+ * `count` 1, the first alone. Empty for a blank name.
+ */
+export function initials(name: string, count: 1 | 2 = 2): string {
+	const words = name.trim().split(/\s+/).filter(Boolean);
+	const named = words.filter((word) => !NAME_SUFFIXES.has(word.toLowerCase()));
+	const [first, ...rest] = named.length > 0 ? named : words;
+	if (first === undefined) return '';
+	const last = rest.at(-1);
+	return (
+		count === 2 && last !== undefined ? firstOf(first, 1) + firstOf(last, 1) : firstOf(first, count)
+	).toUpperCase();
+}
+
 /** A byte count as short text in binary units (`512.0 B`, `12.0 KB`, `3.4 MB`); `0 B` for none. */
 export function format_file_size(bytes: number): string {
 	if (bytes === 0) return '0 B';

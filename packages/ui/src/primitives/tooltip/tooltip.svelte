@@ -178,6 +178,7 @@ A tooltip on hover or focus of its trigger, with a text or snippet body; where n
 	<Content
 		bind:ref={popupEl}
 		{open}
+		instant={hover.instant}
 		anchor={anchorEl}
 		{side}
 		{side_offset}

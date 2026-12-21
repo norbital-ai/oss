@@ -237,7 +237,7 @@
 	--motion-fast: 120ms;
 	--motion-base: 180ms;
 	--motion-slow: 260ms;
-	--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--ease-spring: linear(
 		0,
 		0.1142,
@@ -582,147 +582,6 @@
 	--text-heading--font-weight: 510;
 	--text-micro: 0.6875rem;
 	--text-tiny: 0.625rem;
-
-	/* ================================================================ */
-	/* Luxe Component Animations */
-	/* ================================================================ */
-	@keyframes flip {
-		to {
-			transform: rotate(360deg);
-		}
-	}
-
-	@keyframes kitrotate {
-		to {
-			transform: rotate(90deg);
-		}
-	}
-
-	@keyframes shine {
-		from {
-			background-position: 0 0;
-		}
-		to {
-			background-position: -200% 0;
-		}
-	}
-
-	@keyframes slide {
-		from {
-			transform: translateX(0);
-		}
-		to {
-			transform: translateX(calc(-100% - var(--gap)));
-		}
-	}
-
-	@keyframes spotlight {
-		0% {
-			opacity: 0;
-			transform: translate(-72%, -62%) scale(0.5);
-		}
-		100% {
-			opacity: 1;
-			transform: translate(-50%, -40%) scale(1);
-		}
-	}
-
-	@keyframes border-width {
-		from {
-			width: 10px;
-			opacity: 0;
-		}
-		to {
-			width: 100px;
-			opacity: 1;
-		}
-	}
-
-	@keyframes text-gradient {
-		to {
-			background-position: 200% center;
-		}
-	}
-
-	@keyframes text-shake {
-		15% {
-			transform: translateX(5px);
-		}
-		30% {
-			transform: translateX(-5px);
-		}
-		50% {
-			transform: translateX(3px);
-		}
-		80% {
-			transform: translateX(2px);
-		}
-		100% {
-			transform: translateX(0);
-		}
-	}
-
-	@keyframes text-glitch-to {
-		from {
-			transform: translateY(0);
-		}
-		to {
-			transform: translateY(-100%);
-		}
-	}
-
-	@keyframes text-glitch-from {
-		from {
-			transform: translateY(100%);
-		}
-		to {
-			transform: translateY(0);
-		}
-	}
-
-	@keyframes text-scale {
-		0% {
-			transform: scaleX(0);
-			transform-origin: bottom left;
-		}
-		25% {
-			transform: scaleX(1);
-			transform-origin: bottom left;
-		}
-		75% {
-			transform: scaleX(1);
-			transform-origin: bottom right;
-		}
-		100% {
-			transform: scaleX(0);
-			transform-origin: bottom right;
-		}
-	}
-
-	@keyframes background-shine {
-		from {
-			background-position: 0 0;
-		}
-		to {
-			background-position: -200% 0;
-		}
-	}
-
-	/* Animation utility classes */
-	--animate-shimmer: shimmer 8s infinite;
-	--animate-flip: flip 6s infinite steps(2, end);
-	--animate-kitrotate: kitrotate 3s linear infinite both;
-	--animate-shine: shine 2s linear infinite;
-	--animate-slide: slide 40s linear infinite;
-	--animate-spotlight: spotlight 2s ease 0.75s 1 forwards;
-	--animate-border-width: border-width 3s infinite alternate;
-	--animate-text-gradient: text-gradient 2s linear infinite;
-	--animate-text-shake: text-shake 1s ease 1;
-	--animate-text-glitch-to: text-glitch-to 0.6s ease-in-out infinite;
-	--animate-text-glitch-from: text-glitch-from 0.6s ease-in-out infinite;
-	--animate-text-scale: text-scale 1s linear infinite forwards;
-	--animate-background-shine: background-shine 2s linear infinite;
-	--animate-pulse-slow: pulse 6s infinite cubic-bezier(0.4, 0, 0.6, 1);
 }
 
 @layer base {
@@ -1397,12 +1256,14 @@
 	scroll-snap-stop: always;
 }
 
-/* Keep pinch zoom available. A gesture surface owns any tighter restriction locally. */
+/* Keep pinch zoom available, prevent landscape font inflation, and silence the browser tap flash. */
 html {
 	touch-action: manipulation;
+	-webkit-text-size-adjust: 100%;
+	-webkit-tap-highlight-color: transparent;
 }
-/* In the base layer, so a drag handle's `touch-none` wins: unlayered, a <button> handle stayed pannable and the
-   browser took the swipe (a `pointercancel`) from the drag. */
+/* In the base layer, so a drag handle's `touch-none` or a copyable button's `select-text` still wins:
+   unlayered, a <button> handle stayed pannable and long-pressing a control selected its label on touch. */
 @layer base {
 	button,
 	a,
@@ -1413,9 +1274,20 @@ html {
 	[role='button'],
 	[role='menuitem'],
 	[role='option'],
-	[role='tab'] {
+	[role='tab'],
+	summary {
 		touch-action: manipulation;
 		-webkit-tap-highlight-color: transparent;
+	}
+	button,
+	[role='button'],
+	[role='menuitem'],
+	[role='option'],
+	[role='tab'],
+	summary {
+		-webkit-user-select: none;
+		user-select: none;
+		-webkit-touch-callout: none;
 	}
 }
 /* Semantic prose tokens: `.prose` follows the active light/dark theme automatically without `dark:prose-invert`. */
@@ -1513,9 +1385,15 @@ table:is([data-matrix], [data-inline-grid]) td[data-column-cell] [data-phone-inp
 	min-inline-size: var(--hit-target);
 	justify-content: start;
 }
-table:is([data-matrix], [data-inline-grid]) td[data-column-cell] :is([data-phone-input] [role=combobox], [data-point-picker]):is(:hover, :focus-visible, [aria-expanded=true]) {
+table:is([data-matrix], [data-inline-grid]) td[data-column-cell] :is([data-phone-input] [role=combobox], [data-point-picker]):is(:focus-visible, [aria-expanded=true]) {
 	color: var(--primary);
 	cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+	table:is([data-matrix], [data-inline-grid]) td[data-column-cell] :is([data-phone-input] [role=combobox], [data-point-picker]):hover {
+		color: var(--primary);
+		cursor: pointer;
+	}
 }
 table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell] [data-field-body]::before {
 	content: none;
@@ -1912,7 +1790,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 [data-slot='input-group-control'] > :is(input, button, [role='group']):not(:disabled) {
 	background-color: transparent;
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
 	[data-slot='input-group-control'] > button:not(:disabled):hover {
 		background-color: var(--color-surface-hover);
 	}
@@ -1987,6 +1865,21 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 ::view-transition-new(root) {
 	animation-duration: var(--motion-base);
 	animation-timing-function: var(--ease-out);
+}
+
+/* Reserve the alternate label width on pending/toggled buttons without shifting siblings;
+   placed on an `aria-hidden="true"` sibling span so both `textContent` and the ARIA name stay clean. */
+[data-reserve] {
+	display: block;
+	height: 0;
+	visibility: hidden;
+	overflow: hidden;
+	white-space: nowrap;
+	pointer-events: none;
+	user-select: none;
+}
+[data-reserve]::after {
+	content: attr(data-reserve);
 }
 
 @media (prefers-reduced-motion: reduce) {

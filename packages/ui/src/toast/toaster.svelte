@@ -86,23 +86,31 @@ The page's toasts, above a record sheet’s actions, otherwise at the bottom. Mo
 <style>
 	/* A save toast under the pointer can otherwise pause over the very next action. */
 	:global(body:has([data-sheet-top] [data-record-foot])) [data-toaster] {
+		--toast-enter-y: -6px;
 		top: max(0.5rem, env(safe-area-inset-top));
 		bottom: auto;
 		padding-bottom: 0;
 	}
+	:global(body:has([data-sheet-top] [data-record-foot])) [data-toaster] .toast {
+		transform-origin: top center;
+	}
 	.toast {
 		transform-origin: bottom center;
-		animation: toast-in var(--motion-base, 180ms) var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+		transition:
+			opacity var(--motion-base, 180ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+			transform var(--motion-base, 180ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 	}
-	@keyframes toast-in {
-		from {
+	@starting-style {
+		.toast {
 			opacity: 0;
-			transform: translate3d(0, 6px, 0) scale(0.98);
+			transform: translate3d(0, var(--toast-enter-y, 6px), 0) scale(0.97);
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.toast {
-			animation: none;
+			transition: none;
 		}
 	}
 </style>

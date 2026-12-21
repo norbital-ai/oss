@@ -122,6 +122,7 @@ export function create_hover_intent(options: HoverIntentOptions) {
 	let openTimer: ReturnType<typeof setTimeout> | undefined;
 	let closeTimer: ReturnType<typeof setTimeout> | undefined;
 	let stopBridge: (() => void) | null = null;
+	let instant = $state(false);
 
 	const openDelay = () =>
 		typeof options.open_delay === 'function' ? options.open_delay() : (options.open_delay ?? 120);
@@ -156,7 +157,8 @@ export function create_hover_intent(options: HoverIntentOptions) {
 		stopWatching();
 	}
 
-	function openNow(): void {
+	function openNow(warm = false): void {
+		instant = warm;
 		if (groupName !== null) {
 			const g = groupOf(groupName);
 			if (g.active !== null && g.active !== handle) g.active.close();
@@ -166,6 +168,7 @@ export function create_hover_intent(options: HoverIntentOptions) {
 	}
 
 	function closeNow(): void {
+		instant = false;
 		if (groupName !== null) {
 			const g = groupOf(groupName);
 			if (g.active === handle) {
@@ -204,11 +207,11 @@ export function create_hover_intent(options: HoverIntentOptions) {
 		const warm = g !== null && (g.active !== null || Date.now() - g.lastClosedAt < warmWindow);
 		const delay = warm ? 0 : openDelay();
 		if (delay <= 0) {
-			openNow();
+			openNow(warm);
 		} else {
 			openTimer = setTimeout(() => {
 				openTimer = undefined;
-				openNow();
+				openNow(false);
 			}, delay);
 		}
 	}
@@ -262,10 +265,14 @@ export function create_hover_intent(options: HoverIntentOptions) {
 	});
 
 	return {
+		/** True when opened from a warm sibling handoff so the caller can skip enter animation. */
+		get instant() {
+			return instant;
+		},
 		enter,
 		leave,
 		clear,
-		open_now: openNow,
+		open_now: () => openNow(false),
 		// a click that comes before the open delay is over closes for good: nothing opens behind what it opened
 		close_now: () => {
 			clear();

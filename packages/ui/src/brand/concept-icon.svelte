@@ -4,6 +4,7 @@ A Fuselage concept's icon (`workspace`, `models`, `approvals` …): a line glyph
 brand accent. Set `--product-icon-accent` on an ancestor to repaint the accent (`currentColor` for a monochrome glyph).
 -->
 <script lang="ts">
+	import { cn } from '../primitives/utils.js';
 	import { CONCEPT_ICONS, type ConceptName } from './concept-icons.js';
 
 	let {
@@ -19,7 +20,7 @@ brand accent. Set `--product-icon-accent` on an ancestor to repaint the accent (
 
 <svg
 	viewBox="0 0 24 24"
-	class={className}
+	class={cn('shrink-0', className)}
 	fill="none"
 	stroke="currentColor"
 	stroke-width="2"

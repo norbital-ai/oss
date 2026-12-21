@@ -78,14 +78,17 @@ it('hover tooltip caps width, uses anchor-origin spring pop without sliding, and
 		expect(tipA.className).not.toContain('slide-in-from-');
 		expect(tipA.getAttribute('data-side')).toBe('top');
 		expect(tipA.getAttribute('data-positioned')).toBe('true');
+		expect(tipA.getAttribute('data-instant')).toBeNull();
 		expect(tipA.style.getPropertyValue('--floating-origin-y')).toBe('100%');
 
-		// Moving to sibling B closes A immediately and opens B without waiting delay_duration again
+		// Moving to sibling B closes A immediately and opens B without waiting delay_duration or replaying enter motion
 		btnA.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
 		btnB.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
 		await settle();
 		expect(tips()).toHaveLength(1);
-		expect(must(tips()[0], 'tooltip B').textContent).toContain('Second hint');
+		const tipB = must(tips()[0], 'tooltip B');
+		expect(tipB.textContent).toContain('Second hint');
+		expect(tipB.getAttribute('data-instant')).toBe('true');
 
 		// Escape dismisses open hovered tooltip
 		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

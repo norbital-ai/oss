@@ -12,6 +12,7 @@
 	let {
 		ref = $bindable(null),
 		open = false,
+		instant = false,
 		anchor = null,
 		class: className,
 		side_offset = 4,
@@ -26,6 +27,8 @@
 	}: WithElementRef<HTMLAttributes<HTMLDivElement>, HTMLDivElement> & {
 		/** Whether the tooltip bubble is visible. */
 		open?: boolean;
+		/** Skip enter animation during a warm handoff from another tooltip in the same group. */
+		instant?: boolean;
 		/** Anchor element the tooltip floats beside. */
 		anchor?: HTMLElement | null;
 		/** Preferred side (default `'top'`). */
@@ -69,11 +72,12 @@
 			data-state="open"
 			data-side={floating.side}
 			data-positioned={floating.positioned ? 'true' : undefined}
+			data-instant={instant ? 'true' : undefined}
 			style={floating.style}
 			onpointerenter={on_pointer_enter}
 			onpointerleave={on_pointer_leave}
 			class={cn(
-				'z-50 w-fit max-w-[min(20rem,calc(100vw-1rem))] origin-[var(--floating-origin-x,50%)_var(--floating-origin-y,50%)] rounded-control bg-primary px-3 py-1.5 text-xs leading-snug text-pretty [overflow-wrap:anywhere] text-primary-foreground animation-duration-150 ease-spring motion-reduce:animate-none data-[positioned=true]:animate-in data-[positioned=true]:fade-in-0 data-[positioned=true]:zoom-in-95',
+				'z-50 w-fit max-w-[min(20rem,calc(100vw-1rem))] origin-[var(--floating-origin-x,50%)_var(--floating-origin-y,50%)] rounded-control bg-primary px-3 py-1.5 text-xs leading-snug text-pretty break-words text-primary-foreground animation-duration-150 ease-spring motion-reduce:animate-none data-[instant=true]:animate-none data-[positioned=true]:animate-in data-[positioned=true]:fade-in-0 data-[positioned=true]:zoom-in-95',
 				!on_pointer_enter && !on_pointer_leave && 'pointer-events-none',
 				className
 			)}

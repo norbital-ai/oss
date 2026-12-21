@@ -3,7 +3,7 @@ name: fuselage-primer
 description: Build a Fuselage workspace - source roles, contract queries, authoring order, pitfalls.
 ---
 
-Inspect existing source and ask workspace_lang for the pinned types. Batch independent reads within the available budget. Choose only the roles needed for this change. For UI use product-ux and its references/ui-standard.md. For tests use authoring-test-suites.
+Inspect existing source and ask workspace_lang for the pinned types. Batch independent reads within the available budget. Choose only the roles needed for this change. For UI use product-ux with references/ui-standard.md and references/interaction-craft.md. For tests use authoring-test-suites.
 
 ## Roles
 

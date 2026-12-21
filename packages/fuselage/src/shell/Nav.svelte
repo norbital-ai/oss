@@ -21,6 +21,7 @@
 		Tooltip,
 		begin_workspace_navigation,
 		cn,
+		initials,
 		type ComboboxOption
 	} from '@norbital-ai/ui';
 	import { FEATURE_COLORS, NorbiusStrip } from '@norbital-ai/ui/brand';
@@ -171,12 +172,6 @@
 	/** The avatar fallback's hue comes from the member identifier. */
 	const hue = (s: string) =>
 		`hsl(${Math.abs([...s].reduce((h, c) => c.charCodeAt(0) + ((h << 5) - h), 0)) % 360} 65% 55%)`;
-	const initials = (name: string) => {
-		const [first, second] = name.trim().split(/\s+/).filter(Boolean);
-		return (
-			(first !== undefined && second !== undefined ? first.charAt(0) + second.charAt(0) : name.slice(0, 2)).toUpperCase() || '?'
-		);
-	};
 	// the current workspace heads the list, so the switcher shows which one is open
 	const workspaceOptions: readonly ComboboxOption[] = $derived([
 		...(model.workspace.handle === null
@@ -461,7 +456,7 @@
 			)}
 		>
 			{@render avatar(
-				initials(model.workspace.name),
+				initials(model.workspace.name) || '?',
 				model.workspace.name,
 				model.workspace.logo,
 				'size-6'
@@ -481,7 +476,7 @@
 		>
 			{#snippet trigger(option)}
 				{@render avatar(
-					initials(option?.label ?? model.workspace.name),
+					initials(option?.label ?? model.workspace.name) || '?',
 					(option?.value ?? null) === model.workspace.handle
 						? model.workspace.name
 						: (option?.value ?? model.workspace.name),
@@ -494,7 +489,7 @@
 			{/snippet}
 			{#snippet lead(option)}
 				{@render avatar(
-					initials(option.label),
+					initials(option.label) || '?',
 					option.value === model.workspace.handle ? model.workspace.name : option.value,
 					option.value === model.workspace.handle ? model.workspace.logo : null,
 					'size-6'
@@ -713,7 +708,7 @@
 					)}
 				>
 					{@render avatar(
-						model.user.name.slice(0, 1).toUpperCase(),
+						initials(model.user.name, 1) || '?',
 						model.user.email || model.user.name,
 						null,
 						expanded ? 'size-6' : 'size-8'

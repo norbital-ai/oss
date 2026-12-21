@@ -318,7 +318,8 @@
 	}}
 >
 	<Dialog.Content
-		class="top-[15%] max-w-2xl translate-y-0 [&>button]:top-5 [&>button]:grid [&>button]:size-8 [&>button]:place-items-center max-md:[&>button]:top-3.5 max-md:[&>button]:size-11"
+		overlay_class="animate-none data-[state=open]:animate-none data-[state=closed]:animate-none"
+		class="top-[15%] max-w-2xl translate-y-0 animate-none data-[state=open]:animate-none data-[state=closed]:animate-none [&>button]:top-5 [&>button]:grid [&>button]:size-8 [&>button]:place-items-center max-md:[&>button]:top-3.5 max-md:[&>button]:size-11"
 		data-finder
 		on_escape_keydown={(event) => {
 			if (selected) {
@@ -349,6 +350,9 @@
 				class="min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:border-transparent focus-visible:ring-0"
 				bind:ref={searchInput}
 				autofocus
+				enterkeyhint="search"
+				autocapitalize="none"
+				autocorrect="off"
 				placeholder={selected
 					? t(selected.kind === 'app' ? 'Search pages…' : 'Search records…')
 					: t('Search anything…')}
@@ -371,7 +375,7 @@
 			id={lb.id}
 			role="listbox"
 			aria-label={t('Results')}
-			class="h-80 max-h-[45dvh] overflow-y-auto text-sm"
+			class="h-80 max-h-[45dvh] overflow-y-auto overscroll-contain text-sm"
 		>
 			{#if selected}<li role="presentation" data-finder-branch>
 					<button
@@ -388,9 +392,9 @@
 							>{#if selected.kind === 'app' && selected.description}<span class="text-meta"
 									>{selected.description}</span
 								>{/if}</span
-						><span class="text-meta">{t(scopeKind(selected))}</span><Icon
+						><span class="text-meta shrink-0">{t(scopeKind(selected))}</span><Icon
 							name="lucide:chevron-down"
-							class="mt-0.5 size-4 text-muted-foreground"
+							class="mt-0.5 size-4 shrink-0 text-muted-foreground"
 						/></button
 					>
 					<ul role="group" aria-label={selected.label} class="ml-4 border-l border-border pl-2">

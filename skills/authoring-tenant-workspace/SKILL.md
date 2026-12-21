@@ -21,6 +21,7 @@ Read fuselage-primer for the source workflow. Choose the relevant reference belo
 | Primitive roles, file placement, slots, toolbar, record tabs, forms, linked views, printable reports | `references/app-structure.md` |
 | Composing novel interactive UIs (`Surface`, `@norbital-ai/ui/behaviors`) | `references/behaviors-and-composition.md` |
 | UI review checklist | `product-ux` → `references/ui-standard.md` |
+| Interaction craft, motion, layout shift, mobile-native & UI audit | `product-ux` → `references/interaction-craft.md` |
 | Layout axioms | `references/interface-ideology.md` |
 | Composition, sizing, scroll ownership | `references/layout-and-scrolling.md` |
 | Padding, gaps, the app inset | `references/padding-and-spacing.md` |

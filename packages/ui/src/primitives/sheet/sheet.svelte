@@ -65,6 +65,7 @@ and goes full screen from its header.
 		bind_drag,
 		create_dismiss,
 		create_resize,
+		create_velocity_tracker,
 		PersistedState,
 		watch
 	} from '../../behaviors/index.js';
@@ -175,7 +176,7 @@ and goes full screen from its header.
 		// (ending first) flashed back to full dim behind the leaving panel
 		const options = {
 			duration: still.current ? 0 : 160,
-			easing: 'cubic-bezier(0.4, 0, 1, 1)',
+			easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
 			fill: 'forwards' as const
 		};
 		const moves =
@@ -250,6 +251,7 @@ and goes full screen from its header.
 	// the screen, below a quarter of it the drawer closes); a tap on the grabber (its click, unless it dragged) expands it
 	let dragged = false;
 	let dragHeightStart = 0;
+	const dragVelocity = create_velocity_tracker();
 	const drawerDrag = bind_drag({
 		threshold: 4,
 		disabled: () => wide.current || panel === null,
@@ -257,23 +259,27 @@ and goes full screen from its header.
 			if (e.target instanceof Element && e.target.closest('header button, header a')) return false;
 			if (panel === null) return false;
 			dragHeightStart = panel.offsetHeight;
+			dragVelocity.reset();
+			dragVelocity.add(e.clientY, e.timeStamp);
 			dragged = true;
 			full = false;
 			return true;
 		},
-		on_move: ({ dy }) => {
+		on_move: ({ dy, y, event }) => {
+			dragVelocity.add(y, event.timeStamp);
 			height = Math.round(Math.min(Math.max(dragHeightStart - dy, 120), innerHeight));
 		},
 		on_end: (_e, canceled) => {
+			const vel = dragVelocity.velocity();
 			if (canceled) {
 				height = null;
 				return;
 			}
 			if (height === null) return;
-			if (height < innerHeight / 4) {
+			if (height < innerHeight / 4 || vel > 0.45) {
 				height = null;
 				close();
-			} else if (height > innerHeight - 64) {
+			} else if (height > innerHeight - 64 || vel < -0.55) {
 				height = null;
 				full = true;
 			}
@@ -292,7 +298,10 @@ and goes full screen from its header.
 			data-sheet-scrim
 			data-sheet-top={top || undefined}
 			style="z-index:{40 + depth}"
-			class="fixed inset-0 animate-in touch-none bg-black/40 fade-in-0 animation-duration-150 ease-out motion-reduce:animate-none md:hidden"
+			class={cn(
+				'fixed inset-0 animate-in touch-none bg-black/40 fade-in-0 animation-duration-150 ease-out motion-reduce:animate-none md:hidden',
+				presence.kind === 'leaving' && 'pointer-events-none'
+			)}
 			onclick={close}
 		></div>
 	{/if}
@@ -314,6 +323,7 @@ and goes full screen from its header.
 		class={cn(
 			// a phone: one bottom drawer for every side, its top corners a squircle; expanded, the whole screen
 			'bg-popover text-popover-foreground fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] z-40 flex max-h-[calc(100dvh-var(--keyboard-inset,0px))] min-w-0 animate-in flex-col rounded-t-lg border-t pb-[env(safe-area-inset-bottom)] shadow-deep fade-in-0 slide-in-from-bottom-4 animation-duration-200 ease-spring-snappy motion-reduce:animate-none [corner-shape:squircle]',
+			presence.kind === 'leaving' && 'pointer-events-none',
 			full
 				? 'h-[calc(100dvh-var(--keyboard-inset,0px))] rounded-none border-t-0 pt-[env(safe-area-inset-top)] md:pt-0'
 				: 'h-[var(--sheet-h,min(90dvh,48rem))]',

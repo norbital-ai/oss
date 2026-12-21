@@ -80,12 +80,14 @@
 </script>
 
 <script lang="ts">
+	import { cn } from '../utils.js';
+
 	let { name, class: className = 'size-4' }: { name: GlyphName; class?: string } = $props();
 </script>
 
 <svg
 	viewBox="0 0 24 24"
-	class={className}
+	class={cn('shrink-0', className)}
 	fill="none"
 	stroke="currentColor"
 	stroke-width="2"

@@ -143,6 +143,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { reset_inset } from '../layout/inset.svelte.js';
 	import { getContext, onDestroy, setContext, untrack } from 'svelte';
 	import Badge from '../primitives/badge/badge.svelte';
+	import SteadyLabel from '../primitives/steady-label/steady-label.svelte';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { Button } from '../primitives/button/index.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
@@ -1558,13 +1559,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{msg(fuselage, 'record.edit')}
 		</Button>
 	{:else if inEdit && draft !== null}
-		{@const saving = draft.pending
-			? formText('saving')
-			: draft.resubmitting
-				? msg(fuselage, 'record.resubmit')
-				: draft.requesting_approval
-					? msg(fuselage, 'record.requestApproval')
-					: formText('save')}
+		{@const idleSave = draft.resubmitting
+			? msg(fuselage, 'record.resubmit')
+			: draft.requesting_approval
+				? msg(fuselage, 'record.requestApproval')
+				: formText('save')}
+		{@const pendingSave = formText('saving')}
+		{@const saving = draft.pending ? pendingSave : idleSave}
 		<div
 			class="inline-flex shrink-0 items-center gap-2"
 			role="group"
@@ -1601,7 +1602,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				{#if draft.pending}<Icon
 						icon="lucide:loader-circle"
 						class="size-3.5 animate-spin"
-					/>{/if}{saving}
+					/>{/if}<SteadyLabel text={saving} other={draft.pending ? idleSave : pendingSave} />
 			</Button>
 		</div>
 	{:else if mode === 'create' && create}
@@ -1614,6 +1615,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{#if create.pending}<Icon icon="lucide:loader-circle" class="size-3.5 animate-spin" />{/if}{create.label}
 		</Button>
 	{:else if creating && draft !== null}
+		{@const idleCreate = draft.resubmitting
+			? msg(fuselage, 'record.resubmit')
+			: draft.requesting_approval
+				? formText('requestApproval')
+				: (formEntries.find((entry) => entry.writable && entry.label !== undefined)?.label ??
+					formText('create'))}
+		{@const pendingCreate = formText('saving')}
 		<div
 			class="inline-flex shrink-0 items-center gap-2"
 			role="group"
@@ -1634,11 +1642,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				{#if draft.pending}<Icon
 						icon="lucide:loader-circle"
 						class="size-3.5 animate-spin"
-					/>{formText('saving')}
-				{:else if draft.resubmitting}{msg(fuselage, 'record.resubmit')}
-				{:else if draft.requesting_approval}{formText('requestApproval')}
-				{:else}{formEntries.find((entry) => entry.writable && entry.label !== undefined)?.label ??
-						formText('create')}{/if}
+					/>{/if}<SteadyLabel text={draft.pending ? pendingCreate : idleCreate} other={draft.pending ? idleCreate : pendingCreate} />
 			</Button>
 		</div>
 	{/if}

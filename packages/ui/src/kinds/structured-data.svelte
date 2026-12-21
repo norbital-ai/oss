@@ -1656,11 +1656,15 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		margin-inline-end: 2px;
 		color: var(--color-muted-foreground);
 		background: var(--color-background);
-		opacity: 0;
 	}
-	.structured-leaf:hover > :global(.structured-trailing),
-	.structured-leaf:focus-within > :global(.structured-trailing) {
-		opacity: 1;
+	@media (hover: hover) and (pointer: fine) {
+		.structured-leaf > :global(.structured-trailing) {
+			opacity: 0;
+		}
+		.structured-leaf:hover > :global(.structured-trailing),
+		.structured-leaf:focus-within > :global(.structured-trailing) {
+			opacity: 1;
+		}
 	}
 	/* Root is a borderless vertical stack of clearly separated Level-1 cards (scalars, tables, nested objects),
 	   so hierarchy, data types, and interactive controls read immediately with zero card-in-card nesting. */
@@ -1780,8 +1784,10 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		color: var(--color-foreground);
 		cursor: pointer;
 	}
-	.structured-header-action:hover:not(:disabled) {
-		background: var(--color-accent);
+	@media (hover: hover) and (pointer: fine) {
+		.structured-header-action:hover:not(:disabled) {
+			background: var(--color-accent);
+		}
 	}
 	.structured-header-action:disabled {
 		opacity: 0.45;
@@ -1844,8 +1850,10 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	.structured-sub-row:not([open]) > summary {
 		padding-bottom: 0.75rem;
 	}
-	.structured-sub-row > summary:hover {
-		background: color-mix(in oklab, var(--color-muted) 30%, var(--color-card));
+	@media (hover: hover) and (pointer: fine) {
+		.structured-sub-row > summary:hover {
+			background: color-mix(in oklab, var(--color-muted) 30%, var(--color-card));
+		}
 	}
 	.structured-flat > summary {
 		padding: 0.5rem var(--sd-inset, 0.875rem);
@@ -1992,14 +2000,18 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		right: 0;
 		top: 50%;
 		transform: translateY(-50%);
-		opacity: 0;
 		padding: 3px;
 		border-radius: var(--radius-sm);
 		background: var(--color-background);
 	}
-	.structured-field:hover .structured-remove-field,
-	.structured-field:focus-within .structured-remove-field {
-		opacity: 1;
+	@media (hover: hover) and (pointer: fine) {
+		.structured-remove-field {
+			opacity: 0;
+		}
+		.structured-field:hover .structured-remove-field,
+		.structured-field:focus-within .structured-remove-field {
+			opacity: 1;
+		}
 	}
 	.structured-data :global(.structured-row-added > td) {
 		background: color-mix(in oklab, var(--color-success) 8%, var(--color-card));

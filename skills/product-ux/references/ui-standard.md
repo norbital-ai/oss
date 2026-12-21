@@ -1,6 +1,6 @@
 # Template UI standard
 
-Use this for new and existing screens, including other consumers of a changed primitive. Choose by the task, available space, input method and installed kit. Examples and test widths do not define breakpoints or business rules. Implementation references below belong to `authoring-tenant-workspace`. Only named `check/*` rules are compiler checks.
+Use this for new and existing screens, including other consumers of a changed primitive. Pair with `references/interaction-craft.md` for motion, interruptibility, gestures, compositor performance, layout shift, mobile-native platform rules and worst-case data audits. Choose by the task, available space, input method and installed kit. Examples and test widths do not define breakpoints or business rules. Implementation references below belong to `authoring-tenant-workspace`. Only named `check/*` rules are compiler checks.
 
 ## Follow one task through the workspace
 

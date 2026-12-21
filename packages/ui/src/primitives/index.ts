@@ -40,6 +40,7 @@ export {
 	type SegmentedOption
 } from './segmented-control/segmented-control.svelte';
 export { default as Spinner } from './spinner/spinner.svelte';
+export { default as SteadyLabel } from './steady-label/steady-label.svelte';
 export {
 	TAB_LEVEL,
 	Tabs,
@@ -64,6 +65,7 @@ export {
 export {
 	cn,
 	format_file_size,
+	initials,
 	set_ui_text,
 	ui_text_for,
 	ui_text,

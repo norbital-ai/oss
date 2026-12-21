@@ -5,6 +5,7 @@ words beside it never move.
 -->
 <script lang="ts">
 	import Icon, { iconLoaded, loadIcons } from '@iconify/svelte';
+	import { cn } from '../utils.js';
 
 	let {
 		icon,
@@ -22,14 +23,15 @@ words beside it never move.
 	} = $props();
 	let arrived = $state(0);
 	const drawn = $derived(arrived >= 0 && iconLoaded(icon));
+	const resolvedClass = $derived(cn('shrink-0', className));
 	$effect(() => {
 		if (!drawn) return loadIcons([icon], () => arrived++);
 	});
 </script>
 
-{#if drawn}<Icon {icon} class={className} aria-hidden={hidden} aria-label={label} />{:else}<svg
+{#if drawn}<Icon {icon} class={resolvedClass} aria-hidden={hidden} aria-label={label} />{:else}<svg
 		width="1em"
 		height="1em"
-		class={className}
+		class={resolvedClass}
 		aria-hidden="true"
 	></svg>{/if}
