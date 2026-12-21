@@ -21,9 +21,17 @@
 				"!build/**",
 				"!src/system/index.ts",
 				"!src/system/names.ts",
+				"!src/engine/agent/skills.generated.ts",
 				"!.svelte-kit/**"
 			],
-			"outputs": ["build/**", "src/system/index.ts", "src/system/names.ts", ".svelte-kit/**"]
+			// a build writes these generated sources too: a replayed build must restore them, or tests that import them fail
+			"outputs": [
+				"build/**",
+				"src/system/index.ts",
+				"src/system/names.ts",
+				"src/engine/agent/skills.generated.ts",
+				".svelte-kit/**"
+			]
 		},
 		"lint": {
 			"dependsOn": ["^build", "^lint"]
