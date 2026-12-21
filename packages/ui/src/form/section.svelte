@@ -130,7 +130,13 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 </script>
 
 <script lang="ts">
-	import { bind_findable, create_disclosure, PersistedState } from '../behaviors/index.js';
+	import {
+		bind_findable,
+		create_disclosure,
+		DISCLOSURE_DURATION,
+		DISCLOSURE_EASING,
+		PersistedState
+	} from '../behaviors/index.js';
 	import { contentMotion } from './content-motion.js';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { flushSync, onDestroy, untrack } from 'svelte';
@@ -244,13 +250,14 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		const full = opening ? target.scrollHeight : target.offsetHeight;
 		// the body's own resize motion (`contentMotion`) sits out the toggle: two height animations fight
 		target.dataset['moving'] = '';
+		target.dataset['disclosureMoving'] = '';
 		const ends = [
 			{ height: '0px', opacity: 0, overflow: 'clip' },
 			{ height: `${full}px`, opacity: 1, overflow: 'clip' }
 		];
 		const animation = target.animate(opening ? ends : [...ends].reverse(), {
-			duration: 160,
-			easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)'
+			duration: DISCLOSURE_DURATION,
+			easing: DISCLOSURE_EASING
 		});
 		let settled = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -259,6 +266,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 			settled = true;
 			if (timer !== undefined) clearTimeout(timer);
 			delete target.dataset['moving'];
+			delete target.dataset['disclosureMoving'];
 			animation.cancel();
 			if (motionState.phase === phase && motionState.cancel === finish) {
 				motionState = { phase: 'settled' };
@@ -309,7 +317,10 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	data-open={shown}
 >
 	{#if titled}
-		<div class="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5" bind:clientHeight={headingHeight}>
+		<div
+			class="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5"
+			bind:clientHeight={headingHeight}
+		>
 			<h3 class="min-w-0 flex-1 text-sm font-semibold">
 				{#if canCollapse}
 					<button
@@ -329,7 +340,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 							<Icon
 								icon="lucide:chevron-right"
 								class={cn(
-									'hidden size-3.5 transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none group-hover/section:block [@media(hover:none)]:block',
+									'hidden size-3.5 transition-transform duration-[180ms] ease-[cubic-bezier(0.45,0,0.55,1)] motion-reduce:transition-none group-hover/section:block [@media(hover:none)]:block',
 									shown && 'rotate-90'
 								)}
 								aria-hidden="true"
@@ -337,9 +348,9 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 						</span>
 						<span class="truncate">{title}</span>
 						{#if !shown && summary !== undefined}
-							<span class="text-meta truncate font-normal" data-section-summary
-								>{#if typeof summary === 'string'}{summary}{:else}{@render summary()}{/if}</span
-							>
+							<span class="text-meta truncate font-normal" data-section-summary>
+								{#if typeof summary === 'string'}{summary}{:else}{@render summary()}{/if}
+							</span>
 						{/if}
 					</button>
 				{:else}
@@ -377,7 +388,9 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 				</Tooltip>
 			{/if}
 			{@render trailing?.()}
-			{#if actions}<span class="flex max-w-full shrink-0 flex-wrap items-center gap-2">{@render actions(form)}</span>{/if}
+			{#if actions}<span class="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+					{@render actions(form)}
+				</span>{/if}
 		</div>
 	{/if}
 	<!-- hidden, never unmounted: a collapsed field still belongs to the form's draft and its save -->

@@ -4,11 +4,7 @@
 // focus management, shortcuts, selection, pagination, clipboard, floating, portals, dates,
 // direct manipulation, canvas gestures, and live announcements.
 export { create_lane_pager } from './lane-pager.svelte.js';
-export {
-	create_disclosure,
-	type Disclosure,
-	type DisclosureOptions
-} from './disclosure.svelte.js';
+export { create_disclosure, type Disclosure, type DisclosureOptions } from './disclosure.svelte.js';
 export {
 	create_accordion,
 	type Accordion,
@@ -54,12 +50,7 @@ export {
 	type AsyncOptionsPage,
 	type AsyncOptionsStatus
 } from './async-options.svelte.js';
-export {
-	create_menu,
-	type Menu,
-	type MenuItem,
-	type MenuOptions
-} from './menu.svelte.js';
+export { create_menu, type Menu, type MenuItem, type MenuOptions } from './menu.svelte.js';
 export {
 	create_tree,
 	tree_from_paths,
@@ -90,11 +81,7 @@ export {
 	type InlineEditOptions,
 	type InlineEditReason
 } from './grid.svelte.js';
-export {
-	create_overflow,
-	type Overflow,
-	type OverflowOptions
-} from './overflow.svelte.js';
+export { create_overflow, type Overflow, type OverflowOptions } from './overflow.svelte.js';
 export {
 	create_reorder,
 	move_item,
@@ -134,22 +121,14 @@ export {
 	type ResizeBoxOptions,
 	type ResizeOptions
 } from './resize.svelte.js';
-export {
-	create_slider,
-	type Slider,
-	type SliderOptions
-} from './slider.svelte.js';
+export { create_slider, type Slider, type SliderOptions } from './slider.svelte.js';
 export {
 	create_dismiss,
 	type DismissLayer,
 	type DismissOptions,
 	type DismissReason
 } from './dismiss.svelte.js';
-export {
-	inert_outside,
-	lock_scroll,
-	type InertHandle
-} from './modal.svelte.js';
+export { inert_outside, lock_scroll, type InertHandle } from './modal.svelte.js';
 export {
 	announce,
 	prepare_announcements,
@@ -203,16 +182,8 @@ export {
 	type PaginationEntry,
 	type PaginationOptions
 } from './pagination.svelte.js';
-export {
-	create_clipboard,
-	type Clipboard,
-	type ClipboardOptions
-} from './clipboard.svelte.js';
-export {
-	create_field,
-	type FieldBehavior,
-	type FieldBehaviorOptions
-} from './field.svelte.js';
+export { create_clipboard, type Clipboard, type ClipboardOptions } from './clipboard.svelte.js';
+export { create_field, type FieldBehavior, type FieldBehaviorOptions } from './field.svelte.js';
 export {
 	create_floating,
 	type Floating,
@@ -393,12 +364,7 @@ export {
 	type NumberRange,
 	type NumberScale
 } from './number.js';
-export {
-	create_popup,
-	type Popup,
-	type PopupOptions,
-	type PopupRole
-} from './popup.svelte.js';
+export { create_popup, type Popup, type PopupOptions, type PopupRole } from './popup.svelte.js';
 export {
 	create_table_columns,
 	type TableColumnSpec,
@@ -486,9 +452,13 @@ export {
 	type PatternViolation
 } from './testing.js';
 export {
+	DISCLOSURE_DURATION,
+	DISCLOSURE_EASING,
 	disclosure_slide,
+	mark_disclosure_moving,
 	motion_duration,
 	snappy_spring,
+	symmetric_ease,
 	type DisclosureSlideOptions
 } from './motion.js';
 export {

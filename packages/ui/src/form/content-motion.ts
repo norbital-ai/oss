@@ -36,13 +36,14 @@ export function contentMotion(node: HTMLElement) {
 					if (!entry) return;
 					const next =
 						entry.borderBoxSize[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
-					// a section's own open or close animates the body; this one would fight it
+					// a section's own open/close or an inner disclosure owns its own height motion; this one would fight it
 					if (
 						performance.now() - asked < 400 &&
 						height > 0 &&
 						next > 0 &&
 						Math.abs(next - height) > 1 &&
-						!('moving' in node.dataset)
+						!('moving' in node.dataset) &&
+						node.querySelector('[data-disclosure-moving]') === null
 					) {
 						const edge = outer();
 						play(node, [

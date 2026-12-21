@@ -42,3 +42,44 @@ it('a sheet reopens full screen as its name was last left, and another name keep
 	expect(once.full()).toBe(false);
 	await once.close();
 });
+
+it('changing memory on one persistent sheet switches cleanly to each representation’s persisted width and fullscreen without clobbering either', async () => {
+	localStorage.clear();
+	localStorage.setItem('ui.sheet.record:orders', JSON.stringify({ width: 900, full: false }));
+	localStorage.setItem('ui.sheet.record:products', JSON.stringify({ width: 540, full: true }));
+	const target = document.body.appendChild(document.createElement('div'));
+	const view = mount(Harness, { target, props: { memory: 'record:orders' } });
+	try {
+		await tick();
+		const panel = document.querySelector<HTMLElement>('[role="dialog"]');
+		expect(panel).not.toBeNull();
+		expect(panel?.style.getPropertyValue('--sheet-w')).toBe('900px');
+		expect(panel?.hasAttribute('data-fullscreen')).toBe(false);
+
+		view.setMemory('record:products');
+		flushSync();
+		await tick();
+		const samePanel = document.querySelector<HTMLElement>('[role="dialog"]');
+		expect(samePanel).toBe(panel);
+		expect(samePanel?.hasAttribute('data-fullscreen')).toBe(true);
+		// switching never clobbered orders' preference
+		expect(JSON.parse(localStorage.getItem('ui.sheet.record:orders') ?? '{}')).toEqual({
+			width: 900,
+			full: false
+		});
+
+		view.setMemory('record:orders');
+		flushSync();
+		await tick();
+		expect(document.querySelector<HTMLElement>('[role="dialog"]')).toBe(panel);
+		expect(panel?.hasAttribute('data-fullscreen')).toBe(false);
+		expect(panel?.style.getPropertyValue('--sheet-w')).toBe('900px');
+		expect(JSON.parse(localStorage.getItem('ui.sheet.record:products') ?? '{}')).toEqual({
+			width: 540,
+			full: true
+		});
+	} finally {
+		await unmount(view);
+		target.remove();
+	}
+});

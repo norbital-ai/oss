@@ -1269,6 +1269,9 @@
 	};
 	// closing a sheet closes every sheet stacked on it
 	const closeRecord = (depth: number) => navigate(with_records(url, depth).href);
+	// Load RecordSheet once and keep the same resolved promise so tunneling between records never re-enters `{#await}`
+	let recordSheetPromise: Promise<typeof import('./RecordSheet.svelte')> | null = null;
+	const loadRecordSheet = () => (recordSheetPromise ??= import('./RecordSheet.svelte'));
 </script>
 
 <svelte:head>
@@ -1553,15 +1556,8 @@
 		<Center><p>{t('Not found or no access')}</p></Center>
 	{/if}
 	{#if fuselage !== null && records.length > 0}
-		{#await import('./RecordSheet.svelte') then { default: RecordSheet }}
-			{#each records as r, i (`${i}:${r.model}/${r.id}`)}
-				<RecordSheet
-					ctx={pageContext()}
-					model={r.model}
-					id={r.id}
-					on_close={() => closeRecord(i)}
-				/>
-			{/each}
+		{#await loadRecordSheet() then { default: RecordSheet }}
+			<RecordSheet ctx={pageContext()} {records} on_close={closeRecord} />
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
@@ -2125,7 +2121,9 @@
 							api.agent
 								.memory()
 								.pipe(
-									Effect.map(({ notes }) => ({ notes: notes.filter((note) => note.scope === 'personal') }))
+									Effect.map(({ notes }) => ({
+										notes: notes.filter((note) => note.scope === 'personal')
+									}))
 								)}
 						create="personal"
 						about="Norbius reads these in every chat with you. Your administrators can see and manage them too, and you can ask Norbius to remember or forget something."

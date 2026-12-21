@@ -42,8 +42,12 @@ and goes full screen from its header.
 		title?: string;
 		/** Replaces the heading (a record label with badges); the close button stays. */
 		header?: Snippet;
+		/** Control before the heading (for example a Back button when tunneling through stacked records). */
+		leading?: Snippet | undefined;
 		/** Header content beside the close button (record actions). */
 		actions?: Snippet;
+		/** Called on Escape before closing; return `true` to handle (e.g. pop one tunneled record) without closing the sheet. */
+		on_escape?: (() => boolean) | undefined;
 		/** Pinned bottom action bar below the scrollable body. */
 		footer?: Snippet | undefined;
 		/** The body, scrolled below the header. */
@@ -80,7 +84,9 @@ and goes full screen from its header.
 		side = 'right',
 		title,
 		header,
+		leading,
 		actions,
+		on_escape,
 		footer,
 		children,
 		class: className,
@@ -194,20 +200,28 @@ and goes full screen from its header.
 		await Promise.allSettled(animations.map((a) => a.finished));
 		finish();
 	}
-	// its width and full-screen state, as this browser last left a sheet of this name
-	const saved = new PersistedState<{ width: number | null; full: boolean }>(
-		() => `ui.sheet.${memory ?? title ?? 'sheet'}`,
-		{ width: null, full: false }
-	);
-	let full = $state(saved.current.full === true);
-	let width = $state<number | null>(
+	// its width and full-screen state, as this browser last left a sheet of this name: reactive to `memory` so
+	// tunneling between representations inside one persistent sheet glides to each model's own saved preference
+	const memoryKey = $derived(`ui.sheet.${memory ?? title ?? 'sheet'}`);
+	const saved = new PersistedState<{ width: number | null; full: boolean }>(() => memoryKey, {
+		width: null,
+		full: false
+	});
+	const savedWidth = $derived(
 		typeof saved.current.width === 'number' && saved.current.width > 0 ? saved.current.width : null
 	);
+	const full = $derived(saved.current.full === true);
+	let dragWidth = $state<number | null>(null);
+	const width = $derived(dragWidth ?? savedWidth);
+	const setFull = (next: boolean) => {
+		if (saved.current.full !== next) saved.current = { ...saved.current, full: next };
+	};
 	watch(
-		() => full,
-		(next) => {
-			if (saved.current.full !== next) saved.current = { ...saved.current, full: next };
-		}
+		() => memoryKey,
+		() => {
+			dragWidth = null;
+		},
+		{ lazy: true }
 	);
 	let height = $state<number | null>(null);
 	let panel = $state<HTMLElement | null>(null);
@@ -224,15 +238,18 @@ and goes full screen from its header.
 		Math.round(Math.min(Math.max(w, 300), innerWidth * 0.9, innerWidth - sidebar()));
 	const keep = (w: number) => {
 		const next = clamp(w);
-		width = next;
+		dragWidth = null;
 		saved.current = { ...saved.current, width: next };
 	};
 	const resizer = create_resize({
 		value: () => panel?.offsetWidth ?? width ?? 640,
 		on_change: (next) => {
-			width = next;
+			dragWidth = next;
 		},
 		on_commit: (final) => keep(final),
+		on_dragging: (dragging) => {
+			if (!dragging) dragWidth = null;
+		},
 		axis: 'horizontal',
 		invert: true,
 		min: 300,
@@ -245,7 +262,10 @@ and goes full screen from its header.
 		escape: true,
 		outside: false,
 		modal: true,
-		on_dismiss: () => close()
+		on_dismiss: () => {
+			if (on_escape?.() === true) return;
+			close();
+		}
 	});
 	// the phone drawer's grabber and header: a drag sets its height, up to the whole screen (held near the top it takes
 	// the screen, below a quarter of it the drawer closes); a tap on the grabber (its click, unless it dragged) expands it
@@ -262,7 +282,7 @@ and goes full screen from its header.
 			dragVelocity.reset();
 			dragVelocity.add(e.clientY, e.timeStamp);
 			dragged = true;
-			full = false;
+			setFull(false);
 			return true;
 		},
 		on_move: ({ dy, y, event }) => {
@@ -281,7 +301,7 @@ and goes full screen from its header.
 				close();
 			} else if (height > innerHeight - 64 || vel < -0.55) {
 				height = null;
-				full = true;
+				setFull(true);
 			}
 		}
 	});
@@ -330,9 +350,13 @@ and goes full screen from its header.
 			'md:max-h-full md:rounded-none md:border-t-0 md:pb-0 md:inset-y-0 md:h-full md:slide-in-from-bottom-0',
 			right
 				? full
-					// a full sheet is the page in the layout: it keeps the sidebar and tracks its width with the same transition
-					? 'md:right-0 md:left-[var(--shell-sidebar-width,0px)] md:w-auto md:transition-[left] md:duration-200 md:ease-linear'
-					: 'md:right-0 md:left-auto md:w-[var(--sheet-w,min(40rem,90vw))] md:max-w-[min(90vw,calc(100vw-var(--shell-sidebar-width,0px)))] md:border-l md:slide-in-from-right-4'
+					? // a full sheet is the page in the layout: it keeps the sidebar and tracks its width with the same transition
+						'md:right-0 md:left-[var(--shell-sidebar-width,0px)] md:w-auto md:transition-[left] md:duration-200 md:ease-linear'
+					: cn(
+							'md:right-0 md:left-auto md:w-[var(--sheet-w,min(40rem,90vw))] md:max-w-[min(90vw,calc(100vw-var(--shell-sidebar-width,0px)))] md:border-l md:slide-in-from-right-4',
+							!resizer.dragging &&
+								'md:transition-[width] md:duration-200 md:ease-[cubic-bezier(0.45,0,0.55,1)] motion-reduce:transition-none'
+						)
 				: 'md:right-auto md:left-0 md:w-[min(40rem,90vw)] md:border-r md:slide-in-from-left-4',
 			className
 		)}
@@ -350,7 +374,7 @@ and goes full screen from its header.
 			{@attach drawerDrag}
 			onclick={() => {
 				if (!dragged) {
-					full = !full;
+					setFull(!full);
 					height = null;
 				}
 				dragged = false;
@@ -378,9 +402,12 @@ and goes full screen from its header.
 		>
 			{#if eyebrow && !header}<span
 					class="text-micro text-muted-foreground truncate leading-4"
-					data-sheet-eyebrow>{eyebrow}</span
-				>{/if}
+					data-sheet-eyebrow
+				>
+					{eyebrow}
+				</span>{/if}
 			<div class="flex flex-nowrap items-center gap-x-2">
+				{@render leading?.()}
 				<div class="min-w-0 flex-1 overflow-hidden">
 					{#if header}{@render header()}{:else if claimed}{@render claimed()}{:else if title}<h2
 							class="text-heading truncate"
@@ -398,7 +425,7 @@ and goes full screen from its header.
 						aria-pressed={full}
 						aria-label={full ? t('exitFullScreen') : t('fullScreen')}
 						title={full ? t('exitFullScreen') : t('fullScreen')}
-						onclick={() => (full = !full)}
+						onclick={() => setFull(!full)}
 						class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 grid size-8 max-sm:size-11 shrink-0 place-items-center rounded-md focus-visible:ring-2 focus-visible:outline-none"
 					>
 						<svg
@@ -434,8 +461,10 @@ and goes full screen from its header.
 						stroke="currentColor"
 						stroke-width="2"
 						stroke-linecap="round"
-						aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg
+						aria-hidden="true"
 					>
+						<path d="M18 6 6 18M6 6l12 12" />
+					</svg>
 				</button>
 			</div>
 		</header>

@@ -1,7 +1,14 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { flushSync, onDestroy, type Snippet } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { bind_findable, disclosure_slide } from '../../behaviors/index.js';
+	import {
+		bind_findable,
+		DISCLOSURE_DURATION,
+		DISCLOSURE_EASING,
+		disclosure_slide,
+		motion_duration,
+		watch
+	} from '../../behaviors/index.js';
 	import { cn } from '../utils.js';
 	import { get_accordion_item } from './context.js';
 
@@ -22,33 +29,98 @@
 
 	const item = get_accordion_item();
 	const open = $derived(item?.open ?? false);
+
+	type MotionState =
+		| { readonly phase: 'settled' }
+		| { readonly phase: 'opening'; readonly cancel: () => void }
+		| { readonly phase: 'closing'; readonly cancel: () => void };
+
+	let body = $state<HTMLElement | null>(null);
+	let motionState = $state<MotionState>({ phase: 'settled' });
+
+	const cancelMotion = () => {
+		if (motionState.phase !== 'settled') {
+			const cancel = motionState.cancel;
+			motionState = { phase: 'settled' };
+			cancel();
+		}
+	};
+	onDestroy(cancelMotion);
+
+	function startSlide(target: HTMLElement, phase: 'opening' | 'closing') {
+		cancelMotion();
+		const duration = motion_duration(DISCLOSURE_DURATION);
+		if (duration <= 0 || typeof target.animate !== 'function' || document.hidden) return;
+		const opening = phase === 'opening';
+		const full = opening ? target.scrollHeight : target.offsetHeight;
+		if (full <= 0) return;
+		target.dataset['disclosureMoving'] = '';
+		const ends = [
+			{ height: '0px', opacity: 0, overflow: 'clip' },
+			{ height: `${full}px`, opacity: 1, overflow: 'clip' }
+		];
+		const animation = target.animate(opening ? ends : [...ends].reverse(), {
+			duration,
+			easing: DISCLOSURE_EASING
+		});
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			if (timer !== undefined) clearTimeout(timer);
+			delete target.dataset['disclosureMoving'];
+			animation.cancel();
+			if (motionState.phase === phase && motionState.cancel === finish) {
+				motionState = { phase: 'settled' };
+			}
+		};
+		motionState = { phase, cancel: finish };
+		void animation.finished.then(finish, finish);
+		timer = setTimeout(finish, duration + 40);
+	}
+
+	watch(
+		() => open,
+		(isOpen) => {
+			if (reveal !== 'hidden-until-found') return;
+			const target = body;
+			if (target === null) return;
+			if (isOpen) {
+				target.removeAttribute('hidden');
+				startSlide(target, 'opening');
+			} else if (!target.hidden) {
+				startSlide(target, 'closing');
+			}
+		},
+		{ lazy: true }
+	);
 </script>
 
 {#if reveal === 'hidden-until-found'}
 	<div
+		bind:this={body}
 		id={item?.content_id}
 		role="region"
 		aria-labelledby={item?.trigger_id}
 		data-slot="accordion-content"
 		data-state={open ? 'open' : 'closed'}
-		class={cn(
-			'grid text-sm transition-[grid-template-rows,opacity] duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none',
-			open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
-			className
-		)}
+		class={cn('overflow-clip text-sm', className)}
 		{@attach bind_findable({
-			open: () => open,
+			open: () => open || motionState.phase === 'closing',
 			findable: () => true,
 			on_reveal: () => {
-				if (!open) item?.toggle();
+				if (!open) {
+					cancelMotion();
+					item?.toggle();
+					flushSync();
+				}
 			}
 		})}
 		{...restProps}
 	>
-		<div class="overflow-clip">
-			<div class="pt-0 pb-4">
-				{@render children?.()}
-			</div>
+		<div class="pt-0 pb-4">
+			{@render children?.()}
 		</div>
 	</div>
 {:else if open}

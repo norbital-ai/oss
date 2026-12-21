@@ -1,46 +1,77 @@
 <!--
-	The record sheet the shell opens for `?record=<model>/<id|new>`: ui's `RecordShell` over the page client. The shell
-	provides the representation registry (lazy, one chunk each) above it and above every page; the opener's contexts
-	(`open_record`'s third argument) are set above it, so a create keeps the scope of the page that opened it.
-	The record view gets the page context a page receives (`ctx`), which `RecordShell` hands its representation.
+	The persistent record sheet the shell opens for `?record=<model>/<id|new>`. One `<Sheet>` frame stays mounted across
+	the whole tunneled record stack so navigating deeper or back never closes and reopens the panel or blinks the scrim,
+	while switching `memory="record:{top.model}"` glides cleanly to each representation's own persisted width preference.
 -->
 <script lang="ts">
-	import { Sheet } from '@norbital-ai/ui';
-	import { carried_contexts, on_page_contexts, page_contexts, RecordShell } from '@norbital-ai/ui';
-	import { onDestroy } from 'svelte';
-	import Carry from './Carry.svelte';
+	import { Sheet, ui_text } from '@norbital-ai/ui';
+	import RecordSheetStack from './RecordSheetStack.svelte';
 	import type { ShellPageContext } from './runtime.ts';
 
-	let { ctx, model, id, on_close }: { ctx: ShellPageContext; model: string; id: string; on_close: () => void } = $props();
-	// the opener's contexts; else the page's (a reload or a link), which may mount after this sheet: it remounts once then
-	// svelte-ignore state_referenced_locally
-	const carried = carried_contexts(model, id);
-	// svelte-ignore state_referenced_locally
-	let page = $state(carried === undefined ? page_contexts(model) : undefined);
-	onDestroy(
-		on_page_contexts(() => {
-			if (carried === undefined && page === undefined) page = page_contexts(model);
-		})
-	);
-	// the sheet's accessible title is the record's own heading, which the `RecordShell` inside claims (the
-	// record's label, or the author's title); nothing to pass here
+	let {
+		ctx,
+		records,
+		on_close
+	}: {
+		ctx: ShellPageContext;
+		records: readonly { readonly model: string; readonly id: string }[];
+		on_close: (depth: number) => void;
+	} = $props();
+
+	const t = ui_text();
+	const top = $derived(records.at(-1));
+	let backTarget = $state<string | null>(null);
+	const backLabel = $derived(backTarget ? `${t('back')}: ${backTarget}` : t('back'));
 </script>
 
-<!-- the opener's contexts (a page's create scope) sit above the sheet, which then resets its own; the shell mounts one
-     sheet per record, and it remounts once if the page's contexts arrive after it -->
-{#key page}
-	<Carry contexts={carried ?? page}>
-		<Sheet
-			open
-			memory="record:{model}"
-			on_open_change={(open) => {
-				if (!open) on_close();
+{#if top !== undefined}
+	{#snippet backButton()}
+		{#if records.length > 1}
+			<button
+				type="button"
+				data-sheet-back
+				aria-label={backLabel}
+				title={backLabel}
+				onclick={() => on_close(records.length - 1)}
+				class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/40 grid size-8 max-sm:size-11 shrink-0 place-items-center rounded-md focus-visible:ring-2 focus-visible:outline-none"
+			>
+				<svg
+					viewBox="0 0 24 24"
+					class="size-4"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="m15 18-6-6 6-6" />
+				</svg>
+			</button>
+		{/if}
+	{/snippet}
+	<Sheet
+		open
+		memory={`record:${top.model}`}
+		leading={records.length > 1 ? backButton : undefined}
+		on_escape={() => {
+			if (records.length > 1) {
+				on_close(records.length - 1);
+				return true;
+			}
+			return false;
+		}}
+		on_open_change={(open) => {
+			if (!open) on_close(0);
+		}}
+	>
+		<RecordSheetStack
+			{ctx}
+			{records}
+			{on_close}
+			on_back_label={(label) => {
+				backTarget = label;
 			}}
-		>
-			{#if id === 'new'}<RecordShell {ctx} of={model} mode="create" />{:else}<RecordShell {ctx}
-					of={model}
-					{id}
-				/>{/if}
-		</Sheet>
-	</Carry>
-{/key}
+		/>
+	</Sheet>
+{/if}

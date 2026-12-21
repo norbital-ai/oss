@@ -37,7 +37,10 @@
 		data-state={open ? 'open' : 'closed'}
 		{disabled}
 		bind:this={ref}
-		{@attach (el) => (item !== undefined && root !== undefined ? root.trigger_attachment(item.value)(el) : undefined)}
+		{@attach (el) =>
+			item !== undefined && root !== undefined
+				? root.trigger_attachment(item.value)(el)
+				: undefined}
 		class={cn(
 			'w-full rounded-control py-3 text-left text-sm font-medium wrap-anywhere transition-colors outline-none hover:underline focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]_[data-slot=accordion-chevron]_svg]:rotate-180',
 			className
@@ -63,7 +66,7 @@
 			>
 				<Icon
 					icon="lucide:chevron-down"
-					class="size-4 text-muted-foreground transition-transform duration-[var(--motion-base)] ease-spring-snappy motion-reduce:transition-none"
+					class="size-4 text-muted-foreground transition-transform duration-[180ms] ease-[cubic-bezier(0.45,0,0.55,1)] motion-reduce:transition-none"
 				/>
 			</Frame>
 		</Inline>
