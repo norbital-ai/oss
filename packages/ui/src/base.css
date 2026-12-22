@@ -1812,6 +1812,31 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 [data-slot='input-group-control'] > :is(input, button, [role='group']) + :is(input, button, [role='group']) {
 	border-inline-start: 1px solid var(--color-border-control);
 }
+/* Inside that frame a fill marks the segment whose panel is open. The one the keyboard is on also turns the group's ring
+   solid beneath it, and draws no ring of its own. */
+[data-slot='input-group-control']:has(> :nth-child(2)) > :is(button, [role='group']):is([data-state='open'], :has(> [data-state='open']), :focus-visible) {
+	background-color: var(--color-accent);
+}
+:is(
+	[data-slot='input-group-control']:has(> :nth-child(2)) > button,
+	[data-slot='input-group-control'] > [role='group'] > [data-slot='popover-trigger']
+):not([data-selector-value]):focus-visible {
+	outline: none;
+	border-radius: 0;
+	box-shadow: inset 0 -3px 0 var(--ring);
+}
+/* A panel that takes a neighbour's place is there at once; only its contents ease in. */
+[data-slot='popover-content'][data-handover] {
+	animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+	[data-slot='popover-content']:is([data-handover='hovered'], [data-handover='pressed']) > * {
+		transition: opacity var(--motion-fast) var(--ease-out);
+		@starting-style {
+			opacity: 0.4;
+		}
+	}
+}
 /* Bound a raw action label just as the Button primitive bounds its contents.
    The accessible name stays complete even with imported or translated labels. */
 [data-app-actions] > button {

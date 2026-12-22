@@ -50,6 +50,15 @@ export {
 	type AsyncOptionsPage,
 	type AsyncOptionsStatus
 } from './async-options.svelte.js';
+export {
+	create_joined_selector,
+	get_joined_selector,
+	set_joined_selector,
+	type JoinedArrival,
+	type JoinedSegment,
+	type JoinedSelector,
+	type JoinedState
+} from './joined-selector.svelte.js';
 export { create_menu, type Menu, type MenuItem, type MenuOptions } from './menu.svelte.js';
 export {
 	create_tree,

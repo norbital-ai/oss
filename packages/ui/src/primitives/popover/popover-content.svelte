@@ -4,7 +4,9 @@
 	import {
 		create_floating,
 		create_presence,
+		get_joined_selector,
 		portal,
+		set_joined_selector,
 		type FloatingAlign,
 		type FloatingSide,
 		type PortalTarget
@@ -86,6 +88,10 @@
 	reset_inset(true);
 	const popover = get_popover_context();
 	const open = $derived(popover?.open ?? false);
+	const group = get_joined_selector();
+	// the pickers inside this panel are not segments of the frame the panel hangs from
+	set_joined_selector(undefined);
+	const joined = $derived(popover !== undefined && group?.has(popover) ? group : undefined);
 
 	const presence = create_presence({ open: () => open });
 	const floating = create_floating({
@@ -100,6 +106,7 @@
 		escape: () => escape_keydown_behavior !== 'ignore',
 		outside: () => interact_outside_behavior !== 'ignore',
 		on_dismiss: (reason, event) => {
+			if (reason === 'outside' && joined?.holds(event.target)) return;
 			if (reason === 'escape' && on_escape_keydown && event instanceof KeyboardEvent) {
 				on_escape_keydown(event);
 				if (event.defaultPrevented) return;
@@ -109,6 +116,8 @@
 				if (event.defaultPrevented) return;
 			}
 			popover?.set_open(false);
+			if (reason === 'escape' && joined !== undefined)
+				popover?.trigger_el?.focus({ preventScroll: true });
 		}
 	});
 
@@ -166,6 +175,7 @@
 			data-state={open ? 'open' : 'closed'}
 			data-side={floating.side}
 			data-positioned={floating.positioned ? 'true' : undefined}
+			data-handover={popover && joined?.handover(popover)}
 			style={combinedStyle}
 			onpointerenter={(e) => {
 				popover?.hover_enter(e);
@@ -176,6 +186,8 @@
 				onpointerleave?.(e);
 			}}
 			class={cn(
+				// placed, then shown, in one frame: reduced motion gives every transition 0.01ms, which would show it unplaced first
+				'transition-none',
 				'z-50 max-h-[calc(100dvh-1rem)] origin-[var(--floating-origin-x,50%)_var(--floating-origin-y,50%)] overflow-y-auto overscroll-contain rounded-control border bg-popover text-popover-foreground shadow-deep outline-hidden animation-duration-180 ease-spring motion-reduce:animate-none data-[side=bottom]:slide-in-from-top-[2px] data-[side=left]:slide-in-from-right-[2px] data-[side=right]:slide-in-from-left-[2px] data-[side=top]:slide-in-from-bottom-[2px] data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:fill-mode-forwards data-[positioned=true]:data-[state=open]:animate-in data-[positioned=true]:data-[state=open]:fade-in-0 data-[positioned=true]:data-[state=open]:zoom-in-95',
 				needsWidthConstraints ? '' : 'p-4',
 				needsWidthConstraints ? '' : className

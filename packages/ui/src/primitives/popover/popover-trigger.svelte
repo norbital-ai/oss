@@ -2,7 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { createAttachmentKey } from 'svelte/attachments';
 	import type { HTMLButtonAttributes } from 'svelte/elements';
-	import { create_hover_intent } from '../../behaviors/index.js';
+	import { create_hover_intent, get_joined_selector } from '../../behaviors/index.js';
 	import { cn, type WithElementRef } from '../utils.js';
 	import { get_popover_context } from './context.js';
 
@@ -30,6 +30,7 @@
 	} = $props();
 
 	const popover = get_popover_context();
+	const joined = get_joined_selector();
 	let fallbackEl = $state<HTMLElement | null>(null);
 
 	const hover = create_hover_intent({
@@ -66,12 +67,19 @@
 		};
 	});
 
+	// a picker in a joined selector opens and closes with its neighbours; a hover card there stays its own
+	$effect(() => {
+		if (open_on_hover || popover === undefined) return;
+		return joined?.join(popover);
+	});
+
 	function handleClick(e: MouseEvent & { currentTarget: EventTarget & HTMLButtonElement }): void {
 		if (e.currentTarget instanceof HTMLElement && popover?.trigger_el !== e.currentTarget) {
 			popover?.set_trigger(e.currentTarget);
 		}
 		hover.clear();
-		popover?.set_open(!(popover?.open ?? false));
+		if (popover !== undefined && joined?.has(popover)) joined.press(popover);
+		else popover?.set_open(!(popover?.open ?? false));
 		onclick?.(e);
 	}
 
@@ -88,7 +96,13 @@
 		'aria-controls': popover?.content_id,
 		'data-state': popover?.open ? ('open' as const) : ('closed' as const),
 		onclick: handleClick,
-		onpointerenter: open_on_hover ? (event: PointerEvent) => hover.enter(event, true) : undefined,
+		onmousedown: (event: MouseEvent) => {
+			if (popover !== undefined) joined?.mousedown(popover, event);
+		},
+		onpointerenter: (event: PointerEvent) => {
+			if (open_on_hover) hover.enter(event, true);
+			else if (popover !== undefined) joined?.enter(popover, event);
+		},
 		onpointerleave: open_on_hover ? (event: PointerEvent) => hover.leave(event) : undefined,
 		...restProps
 	});

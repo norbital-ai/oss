@@ -1,7 +1,7 @@
 // LIFO dismissible layer stack for popovers, menus, dialogs, drawers and sheets.
 // Handles Escape (topmost layer only, outside IME composition) and optional outside pointer dismissal.
-import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
+import { SvelteSet } from 'svelte/reactivity';
 import { is_composing } from './platform.svelte.js';
 
 /** Why a dismissible layer was closed (`'escape'` or `'outside'`). */
@@ -26,32 +26,26 @@ export type DismissOptions = {
 /** Return value of `create_dismiss`. */
 export type DismissLayer = ReturnType<typeof create_dismiss>;
 
-type LayerEntry = { readonly id: symbol; readonly modal: boolean };
+type LayerEntry = { readonly modal: boolean };
 
-let stack = $state.raw<readonly LayerEntry[]>([]);
-
-function pushLayer(entry: LayerEntry): void {
-	stack = [...stack.filter((item) => item.id !== entry.id), entry];
-}
-
-function popLayer(entry: LayerEntry): void {
-	if (!stack.some((item) => item.id === entry.id)) return;
-	stack = stack.filter((item) => item.id !== entry.id);
-}
+// The open layers, lowest first. A set changed in place: one layer closing as another opens reads, in its teardown, the
+// state from before the flush, and writing a new array from that would lose the layer just opened.
+const stack = new SvelteSet<LayerEntry>();
+const top = (): LayerEntry | undefined => [...stack].at(-1);
 
 /** Whether a sheet or dialog is open. */
-export const modal_open = (): boolean => stack.some((item) => item.modal);
+export const modal_open = (): boolean => [...stack].some((item) => item.modal);
 
 /**
  * Headless LIFO overlay dismissal behavior. Attach `surface` to the floating/dialog element so
  * nested overlays dismiss one layer at a time on Escape or outside click.
  */
 export function create_dismiss(options: DismissOptions) {
-	const entry: LayerEntry = { id: Symbol('dismiss-layer'), modal: options.modal === true };
+	const entry: LayerEntry = { modal: options.modal === true };
 	let surfaceEl: HTMLElement | null = null;
 
-	const depth = $derived(stack.findIndex((item) => item.id === entry.id));
-	const topmost = $derived(stack.length > 0 && stack.at(-1)?.id === entry.id);
+	const depth = $derived([...stack].indexOf(entry));
+	const topmost = $derived(top() === entry);
 
 	const escapeEnabled = () =>
 		typeof options.escape === 'function' ? options.escape() : options.escape !== false;
@@ -60,23 +54,20 @@ export function create_dismiss(options: DismissOptions) {
 	const active = $derived(options.open() && (escapeEnabled() || outsideEnabled()));
 
 	$effect(() => {
-		if (!active) {
-			untrack(() => popLayer(entry));
-			return;
-		}
-		untrack(() => pushLayer(entry));
+		if (!active) return;
+		stack.add(entry);
 
 		const onKeydown = (event: KeyboardEvent) => {
 			if (!escapeEnabled()) return;
 			if (event.key !== 'Escape' || event.defaultPrevented || is_composing(event)) return;
-			if (stack.at(-1)?.id !== entry.id) return;
+			if (top() !== entry) return;
 			options.on_dismiss('escape', event);
 			if (!event.defaultPrevented) event.preventDefault();
 		};
 
 		const onPointerdown = (event: PointerEvent) => {
 			if (!outsideEnabled()) return;
-			if (stack.at(-1)?.id !== entry.id) return;
+			if (top() !== entry) return;
 			const target = event.target;
 			if (!(target instanceof Node)) return;
 			if (surfaceEl !== null && surfaceEl.contains(target)) return;
@@ -93,7 +84,7 @@ export function create_dismiss(options: DismissOptions) {
 			if (hasWindow) window.removeEventListener('keydown', onKeydown);
 			else document.removeEventListener('keydown', onKeydown);
 			document.removeEventListener('pointerdown', onPointerdown, true);
-			untrack(() => popLayer(entry));
+			stack.delete(entry);
 		};
 	});
 

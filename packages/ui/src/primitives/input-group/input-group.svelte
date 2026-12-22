@@ -2,7 +2,8 @@
 @component
 A single bordered control frame joining a leading label or prefix and/or trailing suffix onto a primary control
 (`Combobox`, `Input`, `TimeInput`, `TimeRangeInput`). Several controls placed in it (a unit, then its picker) share that
-one frame, parted by a hairline; a picker's panel hangs from the frame's edge and is never narrower than it.
+one frame, parted by a hairline; a picker's panel hangs from the frame's edge and is never narrower than it. While one
+picker is open its neighbours take the panel over: by a mouse moved onto them, a press, or Left and Right.
 
 @example
 <InputGroup label="Region" for="price-book-group">
@@ -35,6 +36,7 @@ one frame, parted by a hairline; a picker's panel hangs from the frame's edge an
 </script>
 
 <script lang="ts">
+	import { create_joined_selector, set_joined_selector } from '../../behaviors/index.js';
 	import { cn } from '../utils.js';
 
 	let {
@@ -49,6 +51,9 @@ one frame, parted by a hairline; a picker's panel hangs from the frame's edge an
 		...restProps
 	}: InputGroupProps = $props();
 
+	const joined = create_joined_selector(() => ref);
+	set_joined_selector(joined);
+
 	const ADDON =
 		'text-label flex shrink-0 items-center gap-1.5 bg-surface-muted/70 px-2.5 whitespace-nowrap select-none group-has-[:disabled]/input-group:opacity-50';
 </script>
@@ -56,13 +61,16 @@ one frame, parted by a hairline; a picker's panel hangs from the frame's edge an
 <div
 	bind:this={ref}
 	data-slot="input-group"
+	data-state={joined.state.kind}
 	data-invalid={invalid ? 'true' : undefined}
 	class={cn(
-		'group/input-group inline-flex h-8 pointer-coarse:h-11 max-w-full min-w-0 items-stretch overflow-clip rounded-control border border-border-control bg-surface-input shadow-xs transition-[color,box-shadow]',
-		'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 focus-within:ring-inset',
-		'has-aria-invalid:border-destructive has-aria-invalid:focus-within:border-destructive has-aria-invalid:focus-within:ring-ring-destructive',
-		invalid &&
-			'border-destructive focus-within:border-destructive focus-within:ring-ring-destructive',
+		'group/input-group inline-flex h-8 pointer-coarse:h-11 max-w-full min-w-0 items-stretch overflow-clip rounded-control border border-border-control bg-surface-input shadow-xs',
+		// one ring for the whole group while the focus is in it or in a panel it opened; an outline, so that no label or
+		// segment fill paints over it
+		'-outline-offset-4 focus-within:outline-3 data-[state=open]:outline-3',
+		invalid
+			? 'border-destructive outline-ring-destructive'
+			: 'outline-ring/50 focus-within:border-ring data-[state=open]:border-ring has-aria-invalid:border-destructive! has-aria-invalid:outline-ring-destructive',
 		className
 	)}
 	{...restProps}
