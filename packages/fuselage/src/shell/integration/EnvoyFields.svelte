@@ -26,7 +26,7 @@
 	{#snippet editor(field)}
 		<Combobox id={field.id} multiple aria-label={t('Policies')} placeholder={t('Choose policies')}
 			options={policies.map((policy) => ({ value: policy, label: policy }))}
-			value={Array.isArray(field.value) ? field.value.filter((value): value is string => typeof value === 'string') : []}
+			value={Array.isArray(field.value) ? field.value.filter((value): value is string => typeof value === 'string' && policies.includes(value)) : []}
 			on_change={field.on_change} disabled={field.disabled} />
 	{/snippet}
 </Field>

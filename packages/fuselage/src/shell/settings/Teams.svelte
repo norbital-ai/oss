@@ -322,7 +322,9 @@
 				placeholder={t('Choose policies')}
 				options={settings.policies.map((policy) => ({ value: policy, label: policy }))}
 				value={Array.isArray(field.value)
-					? field.value.filter((value): value is string => typeof value === 'string')
+					? field.value.filter(
+							(value): value is string => typeof value === 'string' && settings.policies.includes(value)
+						)
 					: []}
 				on_change={field.on_change}
 				disabled={field.disabled}

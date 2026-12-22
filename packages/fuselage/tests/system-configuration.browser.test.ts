@@ -5,7 +5,7 @@ import { expect, it } from '@effect/vitest';
 import { Effect, Exit, Layer, ManagedRuntime, Schema, Scope, Stream } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { mount, unmount } from 'svelte';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import Configuration from './support/system-configuration.svelte';
 import ConfigurationTab from './support/configuration-tab.svelte';
 import type { Settings } from '../src/shell/settings/data.ts';
@@ -472,6 +472,172 @@ it('organization settings are one tab per concern, each saving only its own', as
 		await runtime.runPromise(Scope.close(scope, Exit.void));
 		await dispose();
 		target.remove();
+	}
+});
+
+it.each([
+	['team', 'sys_team', 'sales'],
+	['envoy', 'sys_envoy', 'desk']
+] as const)('a change to the policies of the %s drops one the workspace no longer declares', async (kind, model, id) => {
+	Object.defineProperty(window, 'fuselage_live_mode', { value: 'snapshot', configurable: true });
+	localStorage.clear();
+	const runtime = ManagedRuntime.make(Layer.empty),
+		dispose = mount_edge(runtime);
+	const scope = Effect.runSync(Scope.make());
+	const acts: Json[] = [];
+	const fields = {
+		id: { kind: 'text' },
+		revision: { kind: 'int' },
+		name: { kind: 'text' },
+		policies: { kind: 'text', many: true }
+	} satisfies ShellBoot['catalog'][string]['fields'];
+	const levels = { [model]: fields, sys_integration: { id: fields.id, revision: fields.revision } };
+	const read_catalog: ReadCatalog = Object.fromEntries(
+		Object.entries(levels).map(([name, level]) => [
+			name,
+			{ default: { [name]: { model: name, many: false, fields: level, list_fields: Object.keys(level) } } }
+		])
+	);
+	// source has since dropped `retired`
+	const stored = { id, revision: 4, name: 'Front desk', policies: ['quoting', 'retired'] };
+	const allowed = { allowed: true, proposal: false, reasons: [] },
+		writable = { writable: true, proposal: false, reasons: [] };
+	const fuselage = await runtime.runPromise(
+		shell_fuselage(
+			{
+				workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
+				actor: null,
+				policies: [],
+				name: null,
+				admin: true,
+				preview: null,
+				nav: [],
+				kiosks: [],
+				startable: [],
+				envoys: {},
+				search: [],
+				contract: 'fixture',
+				push: null,
+				visitor: null,
+				automations: {},
+				read_catalog,
+				operation_outputs: { automations: {} },
+				surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false },
+				catalog: {
+					[model]: {
+						record_label: 'record.name',
+						label: ['name'],
+						fields,
+						update: { columns: ['name', 'policies'] }
+					}
+				}
+			},
+			{
+				fetch: async (input, init) => {
+					const request = new Request(input, init);
+					if (!new URL(request.url).pathname.endsWith('/act'))
+						return Response.json({
+							answers: [
+								(await request.text()).includes('sys_integration')
+									? { sys_integration: { rows: [], next: null, total: 0 } }
+									: { [model]: { rows: [stored], next: null, total: 1 } }
+							],
+							permissions: [
+								{
+									[model]: {
+										[id]: {
+											model,
+											id,
+											revision: 4,
+											fields: { name: writable, policies: writable },
+											update: allowed,
+											delete: allowed,
+											moves: {},
+											proposal_moves: {}
+										}
+									}
+								}
+							]
+						});
+					acts.push(
+						Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ acts: Schema.Json })))(
+							await request.text()
+						).acts
+					);
+					return Response.json({ outcome: { kind: 'committed', output: null, records: [] }, v: 0 });
+				},
+				open_stream: () => ({ onmessage: null, onerror: null, close() {} })
+			}
+		).pipe(Effect.provideService(Scope.Scope, scope))
+	);
+	const api = {
+		...nativeApi,
+		settings: () =>
+			Effect.succeed({
+				...settings,
+				policies: ['quoting', 'billing'],
+				teams: kind === 'team' ? [{ id, name: stored.name, parent: null, policies: stored.policies }] : [],
+				envoys:
+					kind === 'envoy'
+						? [
+								{
+									id,
+									name: stored.name,
+									audience: 'private' as const,
+									task: '',
+									policies: stored.policies,
+									group_messages: 'mention_or_reply' as const,
+									delegation: 'disabled' as const,
+									triage: false,
+									dm: 'union' as const,
+									active: true
+								}
+							]
+						: [],
+				envoy_channels: [
+					{ id: 'line', envoy: 'desk', integration: 'erp', scope: null, group_messages: null, active: true, revision: 1 }
+				]
+			}),
+		integration_offers: () => Effect.succeed([]),
+		integration: (instance: string) => ({
+			...nativeApi.integration(instance),
+			watch: () => Stream.never
+		})
+	};
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const view = mount(Configuration, {
+		target,
+		props: {
+			api,
+			fuselage,
+			read_catalog,
+			tab: kind === 'team' ? 'organization' : 'integrations',
+			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
+			t: (x: string) => x
+		}
+	});
+	const previous = { width: window.innerWidth, height: window.innerHeight };
+	await page.viewport(1200, 900);
+	try {
+		await page.getByRole('tab', { name: kind === 'team' ? 'Teams' : 'Envoys', exact: true }).click();
+		if (kind === 'team') await page.getByText('Front desk', { exact: true }).click();
+		else await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await page.getByRole('combobox', { name: /^Policies/ }).click();
+		await page.getByRole('option', { name: 'billing' }).click();
+		await userEvent.keyboard('{Escape}');
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(() => acts).toEqual([
+			{ [`${model}.update`]: [{ target: { id, revision: 4 }, set: { policies: ['quoting', 'billing'] } }] }
+		]);
+	} finally {
+		Reflect.deleteProperty(window, 'fuselage_live_mode');
+		await page.viewport(previous.width, previous.height);
+		await unmount(view);
+		await runtime.runPromise(Scope.close(scope, Exit.void));
+		await dispose();
+		target.remove();
+		localStorage.clear();
 	}
 });
 

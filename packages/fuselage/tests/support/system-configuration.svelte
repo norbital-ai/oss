@@ -54,5 +54,5 @@
 {#if people}
 	<People {ctx} {api} {t} locale={workspace.locale} {configuration} />
 {:else}
-	<Settings {ctx} {api} {fuselage} {t} {tab} {workspace} {configuration} {integration_uis} />
+	<Settings {ctx} {api} {fuselage} {t} {tab} {workspace} {configuration} {integration_uis} {read_catalog} />
 {/if}
