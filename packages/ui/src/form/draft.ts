@@ -44,17 +44,21 @@ export type FormSpec = {
 /** The form one `of` describes, from the model's exposure; `null` when the caller has no such verb. An update the
  * caller cannot make but can read is the read-only form of the readable fields. */
 /**
- * Where a draft waits in this browser: its page, its author and its record. A create keeps one draft per record its
- * prefill names, so a project's unfinished new trial never surfaces under another project.
+ * Where a draft waits in this browser: its page, its author and its record. A create keeps one draft per record and
+ * choice its prefill names, so a project's unfinished new trial never surfaces under another project, nor an
+ * unfinished sale in a new purchase.
  */
 export function draftKey(actor: unknown, spec: FormSpec, prefill: Row): string | undefined {
 	if (typeof location === 'undefined') return undefined;
 	const member = value_object(actor) && typeof actor['id'] === 'string' ? actor['id'] : 'anonymous';
 	const id = spec.target.of === 'model' ? spec.target.id : undefined;
-	const parents = Object.entries(prefill)
-		.flatMap(([f, v]) => (typeof v === 'string' && UUID_PATTERN.test(v) ? [`${f}=${v}`] : []))
+	const choices = new Set(spec.fields.flatMap((f) => (f.kind.kind === 'enum' ? [f.name] : [])));
+	const named = Object.entries(prefill)
+		.flatMap(([f, v]) =>
+			typeof v === 'string' && (choices.has(f) || UUID_PATTERN.test(v)) ? [`${f}=${v}`] : []
+		)
 		.sort();
-	return `norbital.form:${location.pathname}:${member}:${spec.callable}:${id ?? ['new', ...parents].join(':')}`;
+	return `norbital.form:${location.pathname}:${member}:${spec.callable}:${id ?? ['new', ...named].join(':')}`;
 }
 
 export function formSpec(

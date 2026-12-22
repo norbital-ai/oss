@@ -625,6 +625,24 @@ it.live(
 		)
 );
 
+it('an unfinished create waits per choice and record its prefill names', () => {
+	const spec = specOf(
+		'orders',
+		{
+			record_label: 'record.note',
+			label: ['note'],
+			fields: {
+				direction: { kind: 'enum', values: ['sales', 'purchasing'] },
+				note: { kind: 'text', optional: true }
+			},
+			create: { columns: ['direction', 'note'] }
+		},
+		'create'
+	);
+	const key = (prefill: Parameters<typeof d.draftKey>[2]) => d.draftKey({ id: 'me' }, spec, prefill);
+	assert.notEqual(key({ direction: 'sales' }), key({ direction: 'purchasing' }));
+	assert.equal(key({ direction: 'sales' }), key({ direction: 'sales', note: 'anything' }));
+});
 it.live('a draft survives a reload keyed to the form, and each changed field says so', () =>
 	Effect.gen(function* () {
 		const { fuselage } = yield* browser(() => viewFixture());
