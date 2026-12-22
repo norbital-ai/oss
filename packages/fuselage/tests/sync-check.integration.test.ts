@@ -6,6 +6,7 @@ import { FacilityFailure } from '@norbital-ai/host-api';
 import { Effect, Layer, Schema } from 'effect';
 import type { Json } from '../src/decl/values.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
+import { RunUnits } from '../src/engine/ports.ts';
 import { Approvals, Callables, Runs } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
@@ -240,6 +241,22 @@ layer(Fixture, { excludeTestServices: true })("a connection's one timer", (it) =
 			expect(yield* round()).toEqual(['check', 'stock']);
 			expect(yield* status).toMatchObject({ health: { state: 'ready' }, failing: {} });
 			expect(yield* round()).toEqual(['check']);
+		})
+	);
+	it.effect('each read it makes has a CPU budget of its own, as in a run of its own', () =>
+		Effect.gen(function* () {
+			const { round, source } = yield* setup;
+			let units = 0;
+			const metered = round().pipe(
+				Effect.provideService(RunUnits, { next: () => Effect.sync(() => void units++) })
+			);
+			source.stamps = { 'orders.erp': 'all', 'lines.erp': 'all', 'stock.erp': 'all' };
+			expect((yield* metered).toSorted()).toEqual(['check', 'lines', 'orders', 'stock']);
+			// the run with its question, then the three reads
+			expect(units).toBe(4);
+			units = 0;
+			expect(yield* metered).toEqual(['check']);
+			expect(units).toBe(1);
 		})
 	);
 	it.effect('a question that fails vouches for nothing: everything reads', () =>
