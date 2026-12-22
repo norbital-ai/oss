@@ -109,7 +109,14 @@ export type FieldDerive<V extends Value = Value, F extends FormState = FormState
 	 * overwrite existing server values unless explicitly enabled.
 	 */
 	readonly enabled?: boolean | ((form: F) => boolean);
-	/** Localized short label naming what is tracked (shown in tooltip / badge). */
+	/**
+	 * Initial tracking mode before the user interacts:
+	 * - `'track'`: start tracking and apply `fn(form)` (default in `create` mode);
+	 * - `'match'`: track if the existing value already matches `fn(form)` or is empty, else start detached without overwriting (default in `edit` mode);
+	 * - `'manual'`: always start detached until the user explicitly opts in.
+	 */
+	readonly initial?: 'track' | 'match' | 'manual';
+	/** Localized short description of what is tracked (shown on hover over the tracking toggle icon). */
 	readonly source?: string;
 };
 
@@ -176,6 +183,7 @@ export class FormState {
 	submitted = $state(false);
 	#touched = $state.raw<ReadonlySet<string>>(new Set());
 	#overridden = $state.raw<ReadonlySet<string>>(new Set());
+	#settledDerives = new Set<string>();
 	#derivations = $state.raw<Readonly<Record<string, FieldDerive<Value>>>>({});
 	#deriveDepth = 0;
 	/** Optional client-minted id (`new_id(model)`) attached to a create payload so sibling `acts` can reference it. */
@@ -526,6 +534,7 @@ export class FormState {
 			this.#derivationEnabled(name) &&
 			!this.#overridden.has(name)
 		) {
+			this.#settledDerives.add(name);
 			this.#overridden = new Set([...this.#overridden, name]);
 		}
 		if (this.#refused && !Object.is(this.values[name], value)) this.#clearRefusal();
@@ -586,13 +595,29 @@ export class FormState {
 		if (spec.enabled === undefined) return this.mode === 'create';
 		return typeof spec.enabled === 'function' ? spec.enabled(this) : spec.enabled;
 	}
+	#initialDeriveMode(spec: FieldDerive<Value>): 'track' | 'match' | 'manual' {
+		return spec.initial ?? (this.mode === 'create' ? 'track' : 'match');
+	}
+	#startsDetached(name: string, spec: FieldDerive<Value>, computed: Value): boolean {
+		const initialMode = this.#initialDeriveMode(spec);
+		if (initialMode === 'manual') return true;
+		if (initialMode === 'match') {
+			const current = this.values[name] ?? null;
+			return current !== null && !equal_json(current, computed);
+		}
+		return false;
+	}
 	/** Reactive state of a field's derived watcher (`inactive | tracking | overridden`). */
 	derive_state(name: string): FieldDeriveState {
 		const spec = this.#derivations[name];
 		if (spec === undefined || !this.#derivationEnabled(name)) return { status: 'inactive' };
 		const computed = spec.fn(this);
 		const value = computed === undefined ? (this.values[name] ?? null) : computed;
-		if (this.#overridden.has(name))
+		const detachedInitially =
+			!this.#settledDerives.has(name) &&
+			computed !== undefined &&
+			this.#startsDetached(name, spec, computed);
+		if (this.#overridden.has(name) || detachedInitially)
 			return {
 				status: 'overridden',
 				...(spec.source === undefined ? {} : { source: spec.source }),
@@ -615,20 +640,42 @@ export class FormState {
 				if (spec === undefined || !this.#derivationEnabled(name) || this.#overridden.has(name))
 					continue;
 				const next = spec.fn(this);
-				if (next !== undefined) untrack(() => this.set_derived(name, next));
+				if (next === undefined) continue;
+				if (!this.#settledDerives.has(name)) {
+					this.#settledDerives.add(name);
+					if (this.#startsDetached(name, spec, next)) {
+						this.#overridden = new Set([...this.#overridden, name]);
+						continue;
+					}
+				}
+				untrack(() => this.set_derived(name, next));
 			}
 		} finally {
 			this.#deriveDepth--;
 		}
 	}
+	/** Opts `name` out of live derived tracking without altering its current value. */
+	detach_derive(name: string): void {
+		this.#settledDerives.add(name);
+		if (this.#overridden.has(name)) return;
+		this.#overridden = new Set([...this.#overridden, name]);
+		this.#persist();
+	}
 	/** Clears a manual override on `name` and immediately snaps back to live tracking. */
 	reattach_derive(name: string): void {
-		if (!this.#overridden.has(name)) return;
-		const nextSet = new Set(this.#overridden);
-		nextSet.delete(name);
-		this.#overridden = nextSet;
+		this.#settledDerives.add(name);
+		if (this.#overridden.has(name)) {
+			const nextSet = new Set(this.#overridden);
+			nextSet.delete(name);
+			this.#overridden = nextSet;
+		}
 		this.sync_derived(name);
 		this.#persist();
+	}
+	/** Toggles live derived tracking for `name`: opts in if manual/overridden, or switches to manual if tracking. */
+	toggle_derive(name: string): void {
+		if (this.#overridden.has(name)) this.reattach_derive(name);
+		else this.detach_derive(name);
 	}
 	/** Holds a submit until `work` (an upload writing its ref into the draft) settles. */
 	track<A, E extends Error>(work: Effect.Effect<A, E>): Effect.Effect<A, E> {
@@ -840,6 +887,7 @@ export class FormState {
 		this.submitted = false;
 		this.#touched = new Set();
 		this.#overridden = new Set();
+		this.#settledDerives.clear();
 		this.notice = null;
 		this.run = null;
 		this.#startAttempt = undefined;

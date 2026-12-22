@@ -118,6 +118,13 @@ it.live('FormState derive tracks fn() on create, locks on user set(), persists o
 		assert.equal(form.derive_state('estimated_delivery_date').status, 'tracking');
 		assert.equal(form.get('estimated_delivery_date'), '2027-01-05');
 
+		// Explicit detach opts out without changing value; toggle flips back cleanly
+		form.detach_derive('estimated_delivery_date');
+		assert.equal(form.derive_state('estimated_delivery_date').status, 'overridden');
+		assert.equal(form.get('estimated_delivery_date'), '2027-01-05');
+		form.toggle_derive('estimated_delivery_date');
+		assert.equal(form.derive_state('estimated_delivery_date').status, 'tracking');
+
 		// Reset clears overrides and resumes tracking
 		form.set('estimated_delivery_date', '2026-12-20');
 		assert.equal(form.derive_state('estimated_delivery_date').status, 'overridden');
@@ -127,7 +134,7 @@ it.live('FormState derive tracks fn() on create, locks on user set(), persists o
 	})
 );
 
-it.live('mounted Form derive renders tracking pill on create, detaches on manual edit, offers re-sync, and is inactive on edit', () =>
+it.live('mounted Form derive renders explicit tracking toggle icon on create and edit, opts out on click or manual edit, and preserves diverged edit values until opted in', () =>
 	Effect.gen(function* () {
 		const acts: Json[] = [];
 		const { fuselage } = yield* browser(() =>
@@ -140,7 +147,7 @@ it.live('mounted Form derive renders tracking pill on create, detaches on manual
 			})
 		);
 
-		// Create mode: starts tracking with [Auto] pill
+		// Create mode: starts tracking with active toggle icon
 		const target = document.body.appendChild(document.createElement('div'));
 		let createForm: Form | undefined;
 		const app = mount(Harness, {
@@ -160,28 +167,42 @@ it.live('mounted Form derive renders tracking pill on create, detaches on manual
 
 		assert.equal(required(createForm).get('estimated_delivery_date'), '2026-12-19');
 		assert.ok(target.querySelector('[data-field-tracking="true"]'));
-		assert.ok(target.querySelector('[data-field-tracking-badge]'));
-		assert.equal(target.querySelector('[data-field-reattach]'), null);
+		const onToggle = target.querySelector<HTMLButtonElement>('[data-field-tracking-toggle="on"]');
+		assert.ok(onToggle);
+		assert.equal(onToggle.getAttribute('aria-pressed'), 'true');
+		assert.ok(onToggle.getAttribute('aria-label')?.includes('Latest batch'));
 
-		// Reactive source change updates value while tracking
+		// Clicking the icon opts out explicitly without altering the value
+		onToggle.click();
+		yield* Effect.promise(settle);
+		assert.equal(required(createForm).get('estimated_delivery_date'), '2026-12-19');
+		assert.equal(target.querySelector('[data-field-tracking="true"]'), null);
+		const offToggle = target.querySelector<HTMLButtonElement>('[data-field-tracking-toggle="off"]');
+		assert.ok(offToggle);
+		assert.equal(offToggle.getAttribute('aria-pressed'), 'false');
+
+		// Source changes stay ignored while opted out
 		app.setLatestDate('2026-12-28');
 		yield* Effect.promise(settle);
-		assert.equal(required(createForm).get('estimated_delivery_date'), '2026-12-28');
+		assert.equal(required(createForm).get('estimated_delivery_date'), '2026-12-19');
 
-		// User manually edits -> tracking badge disappears; later source change reveals re-sync button
+		// Clicking the icon again opts back in and snaps to latest derived date
+		offToggle.click();
+		yield* Effect.promise(settle);
+		assert.equal(required(createForm).get('estimated_delivery_date'), '2026-12-28');
+		assert.ok(target.querySelector('[data-field-tracking-toggle="on"]'));
+
+		// Manual edit also opts out automatically and shows the opt-in icon even if value later matches
 		required(createForm).set('estimated_delivery_date', '2026-12-25');
 		yield* Effect.promise(settle);
-		assert.equal(target.querySelector('[data-field-tracking-badge]'), null);
-		const reattachBtn = target.querySelector<HTMLButtonElement>('[data-field-reattach]');
-		assert.ok(reattachBtn);
-
-		// Clicking re-sync snaps back to latest derived date and restores tracking pill
-		reattachBtn.click();
+		const afterManual = target.querySelector<HTMLButtonElement>('[data-field-tracking-toggle="off"]');
+		assert.ok(afterManual);
+		afterManual.click();
 		yield* Effect.promise(settle);
 		assert.equal(required(createForm).get('estimated_delivery_date'), '2026-12-28');
-		assert.ok(target.querySelector('[data-field-tracking-badge]'));
+		assert.ok(target.querySelector('[data-field-tracking-toggle="on"]'));
 
-		// Edit mode: derive is disabled -> server value preserved, no tracking pill
+		// Edit mode with trackOnEdit=false: inactive -> server value preserved, no toggle icon
 		const editTarget = document.body.appendChild(document.createElement('div'));
 		let editForm: Form | undefined;
 		const editApp = mount(Harness, {
@@ -203,7 +224,67 @@ it.live('mounted Form derive renders tracking pill on create, detaches on manual
 
 		assert.equal(required(editForm).get('estimated_delivery_date'), '2026-12-10');
 		assert.equal(required(editForm).derive_state('estimated_delivery_date').status, 'inactive');
-		assert.equal(editTarget.querySelector('[data-field-tracking-badge]'), null);
-		assert.equal(editTarget.querySelector('[data-field-reattach]'), null);
+		assert.equal(editTarget.querySelector('[data-field-tracking-toggle]'), null);
+
+		// Edit mode with trackOnEdit=true & diverged saved value: starts detached without overwriting, can opt in via toggle
+		const divergedTarget = document.body.appendChild(document.createElement('div'));
+		let divergedForm: Form | undefined;
+		const divergedApp = mount(Harness, {
+			target: divergedTarget,
+			props: {
+				fuselage,
+				catalog,
+				mode: 'edit',
+				id: 'o2',
+				record: { id: 'o2', revision: 1, title: 'SO-2', estimated_delivery_date: '2026-12-10' },
+				trackOnEdit: true,
+				onForm: (f: Form) => (divergedForm = f)
+			}
+		});
+		mounted.push(async () => {
+			await unmount(divergedApp);
+			divergedTarget.remove();
+		});
+		yield* Effect.promise(settle);
+
+		assert.equal(required(divergedForm).get('estimated_delivery_date'), '2026-12-10');
+		assert.equal(required(divergedForm).dirty, false);
+		assert.equal(required(divergedForm).derive_state('estimated_delivery_date').status, 'overridden');
+		const optInBtn = divergedTarget.querySelector<HTMLButtonElement>('[data-field-tracking-toggle="off"]');
+		assert.ok(optInBtn);
+		optInBtn.click();
+		yield* Effect.promise(settle);
+		assert.equal(required(divergedForm).get('estimated_delivery_date'), '2026-12-19');
+		assert.equal(required(divergedForm).derive_state('estimated_delivery_date').status, 'tracking');
+		divergedApp.setLatestDate('2026-12-30');
+		yield* Effect.promise(settle);
+		assert.equal(required(divergedForm).get('estimated_delivery_date'), '2026-12-30');
+
+		// Edit mode with trackOnEdit=true & matching saved value: starts tracking automatically
+		const matchedTarget = document.body.appendChild(document.createElement('div'));
+		let matchedForm: Form | undefined;
+		const matchedApp = mount(Harness, {
+			target: matchedTarget,
+			props: {
+				fuselage,
+				catalog,
+				mode: 'edit',
+				id: 'o3',
+				record: { id: 'o3', revision: 1, title: 'SO-3', estimated_delivery_date: '2026-12-19' },
+				trackOnEdit: true,
+				onForm: (f: Form) => (matchedForm = f)
+			}
+		});
+		mounted.push(async () => {
+			await unmount(matchedApp);
+			matchedTarget.remove();
+		});
+		yield* Effect.promise(settle);
+
+		assert.equal(required(matchedForm).derive_state('estimated_delivery_date').status, 'tracking');
+		assert.ok(matchedTarget.querySelector('[data-field-tracking-toggle="on"]'));
+		matchedApp.setLatestDate('2027-01-03');
+		yield* Effect.promise(settle);
+		assert.equal(required(matchedForm).get('estimated_delivery_date'), '2027-01-03');
 	})
 );

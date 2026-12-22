@@ -62,7 +62,6 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 </script>
 
 <script lang="ts">
-	import { equal_json } from '@norbital-ai/store/kind';
 	import { provideControls, provideFieldControl, ui_text } from '../primitives/utils.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Editor from '../kinds/editor.svelte';
@@ -150,23 +149,26 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		return form.register_derive(name, derive);
 	});
 	const deriveState = $derived(form?.derive_state(name));
-	const tracking = $derived(
-		deriveState?.status === 'tracking'
-			? { ...(deriveState.source === undefined ? {} : { tooltip: deriveState.source }) }
-			: undefined
-	);
-	const reattach = $derived(
-		form !== undefined &&
-			deriveState?.status === 'overridden' &&
-			!equal_json(form.get(name), deriveState.latest)
-			? {
-					tooltip: deriveState.source
-						? `${t('reattachDerived')} (${deriveState.source})`
-						: t('reattachDerived'),
-					run: () => form.reattach_derive(name)
-				}
-			: undefined
-	);
+	const derivedControl = $derived.by(() => {
+		if (form === undefined || deriveState === undefined || deriveState.status === 'inactive')
+			return undefined;
+		const isTracking = deriveState.status === 'tracking';
+		const statusHint = isTracking ? t('deriveTrackingHint') : t('deriveManualHint');
+		const tooltip = deriveState.source ? `${deriveState.source}\n${statusHint}` : statusHint;
+		const labelText = isTracking
+			? deriveState.source
+				? `${t('detachDerived')} (${deriveState.source})`
+				: t('detachDerived')
+			: deriveState.source
+				? `${t('reattachDerived')} (${deriveState.source})`
+				: t('reattachDerived');
+		return {
+			tracking: isTracking,
+			tooltip,
+			label: labelText,
+			toggle: () => form.toggle_derive(name)
+		};
+	});
 </script>
 
 {#if form === undefined}
@@ -252,8 +254,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		{wide}
 		required={mandatory}
 		dirty={form.field_dirty(name)}
-		{tracking}
-		{reattach}
+		auto_track={derivedControl}
 		data-field={name}
 	>
 		{#if editor}

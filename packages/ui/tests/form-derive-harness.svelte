@@ -15,6 +15,7 @@
 		mode,
 		id,
 		record,
+		trackOnEdit = false,
 		onForm
 	}: {
 		fuselage: ViewFuselage;
@@ -22,6 +23,7 @@
 		mode: 'create' | 'edit';
 		id?: string;
 		record?: Record<string, unknown> | null;
+		trackOnEdit?: boolean;
 		onForm: (form: FormState) => void;
 	} = $props();
 
@@ -51,7 +53,7 @@
 	derive={{
 		estimated_delivery_date: {
 			fn: () => latestDate,
-			enabled: (f) => f.mode === 'create',
+			enabled: (f) => (trackOnEdit ? f.mode !== 'view' : f.mode === 'create'),
 			source: 'Latest batch'
 		}
 	}}

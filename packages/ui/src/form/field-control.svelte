@@ -12,6 +12,7 @@
 	import { create_field } from '../behaviors/index.js';
 	import DescriptionHint from './description-hint.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
+	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { useSectionHeading } from './section.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
 
@@ -25,8 +26,7 @@
 		dirty = false,
 		dense = false,
 		wide = false,
-		tracking,
-		reattach,
+		auto_track,
 		class: className,
 		children,
 		...rest
@@ -49,10 +49,13 @@
 		dense?: boolean;
 		/** A multi-line/block field spanning the full grid width. */
 		wide?: boolean;
-		/** Present while this field is live-tracking a derived watcher rule. */
-		tracking?: { readonly tooltip?: string };
-		/** Present after a manual override when re-syncing to the derived value is available. */
-		reattach?: { readonly tooltip: string; readonly run: () => void };
+		/** Explicit opt-in/opt-out toggle for a derived (watcher) field, rendered as an icon next to the label. */
+		auto_track?: {
+			readonly tracking: boolean;
+			readonly tooltip: string;
+			readonly label: string;
+			readonly toggle: () => void;
+		};
 		/** The control. */
 		children: Snippet;
 	} = $props();
@@ -73,11 +76,11 @@
 				label.trim().toLowerCase() === sectionHeading.title.trim().toLowerCase())
 	);
 	const showDirty = $derived(!readonly && dirty);
-	const showTracking = $derived(!readonly && !dense && tracking !== undefined);
-	const showReattach = $derived(!readonly && !dense && reattach !== undefined);
+	const showAutoTrack = $derived(!readonly && !dense && auto_track !== undefined);
+	const showTracking = $derived(showAutoTrack && auto_track?.tracking === true);
 	const showHint = $derived(Boolean(description) && !dense);
 	const showHeader = $derived(
-		(!dense && !redundantLabel) || showDirty || showTracking || showReattach || showHint
+		(!dense && !redundantLabel) || showDirty || showAutoTrack || showHint
 	);
 	// svelte-ignore state_referenced_locally -- field id is stable for the control lifetime
 	const field = create_field({
@@ -149,19 +152,38 @@
 					aria-label={t('unsaved')}
 					data-field-dirty-mark
 				></span>{/if}
-			{#if showTracking}<span
-					class="bg-brand/10 text-brand-text border-brand/25 inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-micro font-medium select-none"
-					title={tracking?.tooltip ?? t('autoTracked')}
-					data-field-tracking-badge
-				><Glyph name="link" class="size-2.5 shrink-0" /><span>{t('autoTracked')}</span></span>{/if}
-			{#if showReattach && reattach}<button
-					type="button"
-					class="text-muted-foreground hover:text-foreground inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors"
-					title={reattach.tooltip}
-					aria-label={reattach.tooltip}
-					data-field-reattach
-					onclick={() => reattach.run()}
-				><Glyph name="rotateCcw" class="size-3" /></button>{/if}
+			{#if showAutoTrack && auto_track}
+				<Tooltip
+					text={auto_track.tooltip}
+					side="top"
+					content_class="max-w-72 whitespace-pre-line"
+				>
+					{#snippet trigger({ props })}
+						{@const { onclick: onTipClick, ...tipProps } = props as {
+							onclick?: (event: MouseEvent) => void;
+						} & Record<string, unknown>}
+						<button
+							{...tipProps}
+							type="button"
+							class={cn(
+								'inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+								auto_track.tracking
+									? 'bg-brand/10 text-brand-text border-brand/25 hover:bg-brand/20 border'
+									: 'text-muted-foreground hover:bg-accent hover:text-foreground'
+							)}
+							aria-label={auto_track.label}
+							aria-pressed={auto_track.tracking}
+							data-field-tracking-toggle={auto_track.tracking ? 'on' : 'off'}
+							onclick={(event) => {
+								onTipClick?.(event);
+								auto_track.toggle();
+							}}
+						>
+							<Glyph name={auto_track.tracking ? 'link' : 'unlink'} class="size-3" />
+						</button>
+					{/snippet}
+				</Tooltip>
+			{/if}
 			{#if showHint && description}<DescriptionHint
 					text={description}
 					class={error ? 'text-destructive' : undefined}
