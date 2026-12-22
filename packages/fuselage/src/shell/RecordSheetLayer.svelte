@@ -16,7 +16,7 @@
 
 <script lang="ts">
 	import { carried_contexts, on_page_contexts, page_contexts, RecordShell } from '@norbital-ai/ui';
-	import { onDestroy, setContext } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import Carry from './Carry.svelte';
 	import type { ShellPageContext } from './runtime.ts';
 
@@ -46,19 +46,16 @@
 	let name = $state<string | null>(null);
 	let chrome = $state<{ tools: Snippet } | null>(null);
 
-	setContext(Symbol.for('ui.sheet.header'), (s: Snippet | null) => {
-		header = s;
-	});
-	setContext(Symbol.for('ui.sheet.eyebrow'), (text: string | null) => {
-		eyebrow = text;
-	});
-	setContext(Symbol.for('ui.sheet.name'), (text: string | null) => {
-		name = text;
-	});
-	setContext(Symbol.for('ui.sheet.chrome'), (c: { tools: Snippet } | null) => {
-		chrome = c;
-	});
-	setContext(Symbol.for('ui.sheet.close'), () => on_close());
+	// what this layer's record finds around it: its own sheet header, no record and no tabs
+	const own = new Map<unknown, unknown>([
+		[Symbol.for('ui.sheet.header'), (s: Snippet | null) => (header = s)],
+		[Symbol.for('ui.sheet.eyebrow'), (text: string | null) => (eyebrow = text)],
+		[Symbol.for('ui.sheet.name'), (text: string | null) => (name = text)],
+		[Symbol.for('ui.sheet.chrome'), (c: { tools: Snippet } | null) => (chrome = c)],
+		[Symbol.for('ui.sheet.close'), () => on_close()],
+		[Symbol.for('norbital.ui.tabs.level'), undefined],
+		['ui.views.record', undefined]
+	]);
 
 	$effect(() => {
 		on_chrome(layer_key, { header, eyebrow, name, chrome });
@@ -106,7 +103,7 @@
 	data-record-layer-active={active || undefined}
 >
 	{#key page}
-		<Carry contexts={carried ?? page}>
+		<Carry contexts={carried ?? page} {own}>
 			{#if id === 'new'}<RecordShell {ctx} of={model} mode="create" />{:else}<RecordShell
 					{ctx}
 					of={model}
