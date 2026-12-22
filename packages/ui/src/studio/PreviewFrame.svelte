@@ -122,7 +122,8 @@
 		() => loadKey,
 		(key) => {
 			const started = Date.now();
-			loadState = { kind: 'loading', key, since: started, now: started };
+			// a frame that loads as it mounts has loaded before this runs
+			if (loadState.key !== key) loadState = { kind: 'loading', key, since: started, now: started };
 			if (src === null) return;
 			const controller = new AbortController();
 			let cancelled = false;
@@ -132,8 +133,16 @@
 				}
 			}, 1_000);
 			let retry: ReturnType<typeof setTimeout> | undefined;
+			const stop = () => {
+				cancelled = true;
+				controller.abort();
+				clearInterval(clock);
+				clearTimeout(retry);
+			};
+			// another origin's answer cannot be read, and asking for it only fails: its frame's load is all there is to go by
+			if (new URL(src, location.href).origin !== location.origin) return stop;
 			// the address itself: an error status is a reason to show, except a busy host (503), which is waited out
-			// with the loading card up; a redirect (the hand-off) or a cross-origin address answers nothing readable
+			// with the loading card up; a redirect (the hand-off) answers nothing readable
 			void fetch(src, {
 				redirect: 'manual',
 				credentials: 'include',
@@ -161,12 +170,7 @@
 					};
 				}
 			);
-			return () => {
-				cancelled = true;
-				controller.abort();
-				clearInterval(clock);
-				clearTimeout(retry);
-			};
+			return stop;
 		}
 	);
 	let menuOpen = $state(false);
@@ -387,7 +391,7 @@
 								title={t(title)}
 								{src}
 								onload={() => {
-									if (loadState.kind === 'loading' && loadState.key === loadKey) {
+									if (loadState.kind !== 'failed' || loadState.key !== loadKey) {
 										loadState = { kind: 'ready', key: loadKey };
 									}
 								}}

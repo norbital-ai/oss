@@ -62,6 +62,21 @@ it('expands into a modal and returns without reloading the interactive iframe', 
 		target.remove();
 	}
 });
+it('shows a preview this page may frame but not read, as one on an address of its own', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	target.style.height = '500px';
+	const src = 'about:blank';
+	const view = mount(PreviewFrame, { target, props: { src } });
+	try {
+		await expect.poll(() => target.querySelector('[data-preview-loading]')).toBeNull();
+		await expect(fetch(src)).rejects.toThrow();
+		await tick();
+		expect(target.querySelector('[data-preview-failed]')).toBeNull();
+	} finally {
+		await unmount(view);
+		target.remove();
+	}
+});
 it('the preview Tests tab shows parsed failures and preserves the preview iframe', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
 	target.style.height = '700px';
