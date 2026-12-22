@@ -35,6 +35,7 @@ reason and confirm.
 	import type { TimelineEntry } from '../timeline/timeline.js';
 	import Table from '../table/Table.svelte';
 	import Badge from '../primitives/badge/badge.svelte';
+	import type { Values } from '../model/types.js';
 	import ChangedFields from './ChangedFields.svelte';
 	import { changed_refs } from './changed.svelte.js';
 
@@ -215,11 +216,11 @@ reason and confirm.
 </script>
 
 <!-- what the request does to one row; a changed row's fields from what rejection restores to what they are now -->
-{#snippet heldChange({ value }: { value: unknown })}
+{#snippet heldChange({ value, row }: { value: unknown; row: Values })}
 	{@const r = typeof value === 'string' ? heldById.get(value) : undefined}
 	{#if r !== undefined}<div class="flex min-w-0 flex-col items-start gap-1" data-held-op={r.op}>
 			<Badge variant="outline" class={OP_TONE[r.op]}>{opText(fuselage, r.op)}</Badge>
-			<ChangedFields {ctx} model={r.model} changes={r.changes ?? []} {refOf} />
+			<ChangedFields {ctx} model={r.model} changes={r.changes ?? []} {refOf} {row} />
 		</div>{/if}
 {/snippet}
 

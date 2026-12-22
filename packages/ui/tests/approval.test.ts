@@ -787,3 +787,79 @@ it.live('translates approval step names from message keys in panel nodes and row
 		assert.match(lockText(fuselage, rowApproval), /Commercial manager review/);
 	})
 );
+
+it.live('formats money fields in approval diffs using the row currency instead of workspace default', () =>
+	Effect.gen(function* () {
+		const creditCatalog = {
+			credit_releases: {
+				label: ['bill_number'],
+				fields: {
+					bill_number: { kind: 'text' },
+					currency: { kind: 'currency' },
+					proposed_limit: { kind: 'money', currency: 'currency', optional: true }
+				},
+				relations: {},
+				many: [],
+				write_only: []
+			}
+		} as const;
+		const creditRequest: ApprovalView = {
+			...request,
+			model: 'credit_releases',
+			record: 'cr1',
+			records: [
+				{
+					model: 'credit_releases',
+					id: 'cr1',
+					op: 'update',
+					changes: [{ field: 'proposed_limit', before: '200000.00', after: '250000.00' }]
+				},
+				{
+					model: 'credit_releases',
+					id: 'cr2',
+					op: 'update',
+					changes: [
+						{ field: 'currency', before: 'USD', after: 'EUR' },
+						{ field: 'proposed_limit', before: '1000.00', after: '1200.00' }
+					]
+				}
+			]
+		};
+		const { fuselage } = yield* browser(() =>
+			viewFixture({
+				catalog: creditCatalog,
+				read: () => ({
+					rows: [
+						{ id: 'cr1', revision: 2, bill_number: 'XOUT0001', currency: 'CNY', proposed_limit: '250000.00' },
+						{ id: 'cr2', revision: 2, bill_number: 'XOUT0002', currency: 'EUR', proposed_limit: '1200.00' }
+					],
+					next: null,
+					total: 2
+				})
+			})
+		);
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog: creditCatalog,
+				currency: 'SGD',
+				part: 'approval',
+				view: ApprovalPanel,
+				props: { requests: [creditRequest] }
+			}
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		yield* browser(async () => {
+			for (let i = 0; i < 4; i++) await settle();
+		});
+		const rowsText = textOf(element(target, '[data-view=approval-rows]'));
+		assert.ok(rowsText.includes('CNY') && rowsText.includes('250,000.00'), `expected CNY amount, got: ${rowsText}`);
+		assert.ok(!rowsText.includes('SGD'), `did not expect workspace default SGD, got: ${rowsText}`);
+		assert.ok(rowsText.includes('USD') && rowsText.includes('EUR'), `expected old USD and new EUR, got: ${rowsText}`);
+	})
+);

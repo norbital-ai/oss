@@ -33,6 +33,7 @@
 		upload?: KindsHost['upload'];
 		query?: KindsHost['query'];
 		zone?: string;
+		currency?: string;
 		ask_agent?: UiContext['ui']['ask_agent'];
 		/** Mounts the view inside a readonly form's controls (a viewed record). */
 		readonly?: boolean;
@@ -68,6 +69,9 @@
 		},
 		get zone() {
 			return fixture.zone;
+		},
+		get currency() {
+			return fixture.currency;
 		},
 		get upload() {
 			return fixture.upload;

@@ -1714,7 +1714,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				data-requested-change
 			>
 				<p class="text-label">{msg(fuselage, 'approval.change')}</p>
-				<ChangedFields {ctx} model={of} changes={r.changes ?? []} refOf={changedRef} />
+				<ChangedFields
+					{ctx}
+					model={of}
+					changes={r.changes ?? []}
+					refOf={changedRef}
+					row={row ?? undefined}
+				/>
 			</div>{/each}
 		<!-- Keep a non-null view available to authored cleanup during teardown. -->
 		{#if children && view}

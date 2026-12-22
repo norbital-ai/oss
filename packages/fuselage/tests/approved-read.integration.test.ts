@@ -64,6 +64,7 @@ const manifest: EngineManifest = {
 		},
 		reviewer: {
 			description: 'Reviews',
+			capabilities: { automations: ['snapshot'] },
 			grants: {
 				leaves: { outputs: { default: {} }, create: {} },
 				probes: { outputs: { default: {} }, create: {} },
@@ -71,17 +72,38 @@ const manifest: EngineManifest = {
 			}
 		}
 	},
-	automations: {}
+	automations: {
+		snapshot: {
+			mode: 'call',
+			description: 'Reads approved rows from an automation',
+			policies: ['reviewer'],
+			input: { min: { kind: 'int' } },
+			output: { kind: 'text' }
+		}
+	}
 };
 const verdict = `{ verdict: function* (_rows, ctx) { return ctx.approve({ steps: [{ name: 'Manager', teams: ['managers'] }] }); } }`;
-const source = `export default { model: { probes: { bodies: { create: function* (changes, ctx) {
+const readApproved = `function* (min, ctx) {
 	const { leaves } = yield* ctx.query({ leaves: {
-		as_of: 'approved', where: { days: { gte: changes[0].after.min } }, order_by: { name: 'asc' }, limit: 100,
+		as_of: 'approved', where: { days: { gte: min } }, order_by: { name: 'asc' }, limit: 100,
 		steps: { fields: ['label'], order_by: { label: 'asc' }, limit: 100 }
 	} });
-	const seen = leaves.rows.map((row) => row.name + ':' + row.days + ':' + row.steps.map((s) => s.label).join('+') + (row.$approval ? ' held' : ''));
-	return changes.map(({ set }) => ({ ...set, seen: seen.join(' | ') }));
-} } } }, policy: { requester: { grants: { leaves: { create: ${verdict}, update: ${verdict}, delete: ${verdict} } } } } };`;
+	return leaves.rows.map((row) => row.name + ':' + row.days + ':' + row.steps.map((s) => s.label).join('+') + (row.$approval ? ' held' : '')).join(' | ');
+}`;
+const source = `const readApproved = ${readApproved};
+export default {
+	model: { probes: { bodies: { create: function* (changes, ctx) {
+		const seen = yield* readApproved(changes[0].after.min, ctx);
+		return changes.map(({ set }) => ({ ...set, seen }));
+	} } } },
+	automation: { snapshot: { body: function* (input, ctx) {
+		const seen = yield* readApproved(input.min, ctx);
+		// Writing after an as_of 'approved' read exercises read-guard re-digest on the captured CTE statement.
+		yield* ctx.act({ 'probes.create': [{ seen, min: input.min }] });
+		return seen;
+	} } },
+	policy: { requester: { grants: { leaves: { create: ${verdict}, update: ${verdict}, delete: ${verdict} } } } }
+};`;
 const member = (id: string, team: string): Extract<EngineActor, { kind: 'member' }> => ({
 	kind: 'member',
 	id,
@@ -173,6 +195,13 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 			const fresh = held(yield* act('leaves', 'create', [{ name: 'new', days: 9 }], requester));
 			const asApproved = 'annual:2:annual a+annual b held | gone:3:gone a+gone b held | plain:1:plain a+plain b';
 			expect(yield* seen(1)).toBe(asApproved);
+			const reviewer = yield* t.as(t.member(['reviewer']));
+			const runSnapshot = (min: number) => {
+				const name: string = 'snapshot';
+				return reviewer.run(name, { min }, Schema.String);
+			};
+			// a server automation reads the exact same approved snapshot under its declared policies
+			expect(yield* runSnapshot(1)).toBe(asApproved);
 
 			const decide = (request_id: string, decision: 'approve' | 'reject', reason?: string) =>
 				approvals.decide({
@@ -188,6 +217,9 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 			expect(yield* seen(0)).toBe(
 				'annual:0:annual b+annual c | gone:3:gone a+gone b held | plain:1:plain a+plain b'
 			);
+			expect(yield* runSnapshot(0)).toBe(
+				'annual:0:annual b+annual c | gone:3:gone a+gone b held | plain:1:plain a+plain b'
+			);
 		})
 	);
 
@@ -197,7 +229,7 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 			const caller = yield* t.as(t.admin);
 			// @ts-expect-error a caller has no such read
 			const refused = yield* Effect.flip(caller.query({ leaves: { as_of: 'approved', limit: 1 } }));
-			expect(String(refused.message)).toContain("as_of 'approved' reads only in a callback");
+			expect(String(refused.message)).toContain("as_of 'approved' reads only in a server callback or automation");
 		})
 	);
 });

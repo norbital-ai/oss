@@ -998,13 +998,14 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		if (held.length === 0) return undefined;
 		const named = held.map((model, index) => [model, `__fuselage_approved_${index}`] as const);
 		const ctes = named.map(([model, source]) => approved_source(cat, model, source));
+		// Apply the CTEs ahead of `config.db.read` so `SqlReadCapture` records self-contained SQL for read-guard re-digests.
 		return read_engine({
 			...config,
 			querySources: { sources: new Map([...(config.querySources?.sources ?? []), ...named]) },
-			db: TenantDbService.typed({
+			db: {
 				...config.db,
 				read: (statements) => config.db.read(statements.map((statement) => with_ctes(statement, ctes)))
-			})
+			}
 		});
 	});
 	const run: ReadEngine['run'] = Effect.fn('Fuselage.read')(function* (
@@ -1029,8 +1030,12 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					: [{ ir, approved: false }]
 			);
 			const asksApproved = asked.some(({ approved }) => approved);
-			if (asksApproved && reader.as !== 'workspace')
-				return yield* FuselageError.make('invalid', 'decode', "as_of 'approved' reads only in a callback");
+			if (asksApproved && reader.as !== 'workspace' && from !== 'Server')
+				return yield* FuselageError.make(
+					'invalid',
+					'decode',
+					"as_of 'approved' reads only in a server callback or automation"
+				);
 			const settled = asksApproved ? yield* withoutHeld() : undefined;
 			const settles = (part: Part) => part.approved && settled !== undefined;
 			const [stored, approved] = yield* Effect.all(
