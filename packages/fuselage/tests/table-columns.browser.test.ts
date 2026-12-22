@@ -1,7 +1,7 @@
 /// <reference types="@vitest/browser-playwright" />
 import { required } from './support/required.ts';
 import { expect, test } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import Harness from './support/table-columns-harness.svelte';
 import '../../ui/src/base.css';
@@ -273,5 +273,84 @@ test('columns resize narrower and wider cleanly, reorder via drag-and-drop, and 
 		await unmount(view);
 		target.remove();
 		localStorage.clear();
+	}
+});
+
+test('column header info trigger stays clear of the column menu for both start- and end-aligned columns', async () => {
+	await page.viewport(1100, 780);
+	const rows = makeRows(3);
+	const columns = [
+		{
+			field: 'code' as const,
+			label: 'Very long left aligned column label',
+			description: 'Left aligned description text'
+		},
+		{
+			field: 'name' as const,
+			label: 'Available to reserve',
+			align: 'end' as const,
+			description: 'Right aligned available formula'
+		},
+		{
+			field: 'note' as const,
+			label: 'Very long right aligned numeric heading',
+			align: 'end' as const,
+			description: 'Narrow right aligned description'
+		}
+	];
+	for (const layout of ['grid', 'list'] as const) {
+		localStorage.clear();
+		// Narrow persisted widths force truncation on both a start-aligned and an end-aligned column.
+		const storageKey = `info-clear-${layout}`;
+		localStorage.setItem(`ui.table.${storageKey}`, JSON.stringify({ widths: { code: 110, note: 110 } }));
+		const target = document.createElement('div');
+		document.body.replaceChildren(target);
+		const view = mount(Harness, { target, props: { rows, key: storageKey, layout, columns } });
+		try {
+			await expect
+				.poll(() => target.querySelector('table')?.classList.contains('table-fixed'))
+				.toBe(true);
+			for (const [field, align, expectedText] of [
+				['code', 'start', 'Left aligned description text'],
+				['name', 'end', 'Right aligned available formula'],
+				['note', 'end', 'Narrow right aligned description']
+			] as const) {
+				const th = required(target.querySelector<HTMLElement>(`thead th[data-column="${field}"]`));
+				const labelEl = required(th.querySelector<HTMLElement>('[data-column-label]'));
+				const info = required(th.querySelector<HTMLButtonElement>(`[data-column-info="${field}"]`));
+				const menu = required(th.querySelector<HTMLButtonElement>(`[data-column-menu="${field}"]`));
+
+				// Hover the header label so the column menu is active, then verify hit-testing on the info button.
+				await userEvent.hover(labelEl);
+				await expect.poll(() => Number(getComputedStyle(menu).opacity)).toBeGreaterThan(0.9);
+
+				const infoRect = info.getBoundingClientRect();
+				const menuRect = menu.getBoundingClientRect();
+				if (align === 'start') {
+					expect(infoRect.right, `${layout}:${field} info overlaps right menu`).toBeLessThanOrEqual(
+						menuRect.left + 0.5
+					);
+				} else {
+					expect(infoRect.left, `${layout}:${field} info overlaps left menu`).toBeGreaterThanOrEqual(
+						menuRect.right - 0.5
+					);
+				}
+
+				const hit = document.elementFromPoint(
+					infoRect.left + infoRect.width / 2,
+					infoRect.top + infoRect.height / 2
+				);
+				expect(hit?.closest('[data-column-menu]'), `${layout}:${field} menu intercepted info`).toBeNull();
+				expect(hit?.closest(`[data-column-info="${field}"]`), `${layout}:${field} info missed`).toBe(info);
+
+				// Hovering the info button opens its tooltip instead of hitting the menu.
+				await userEvent.hover(info);
+				await expect.poll(() => document.body.textContent?.includes(expectedText)).toBe(true);
+			}
+		} finally {
+			await unmount(view);
+			target.remove();
+			localStorage.clear();
+		}
 	}
 });

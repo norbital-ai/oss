@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { UiContext, ViewFuselage } from '@norbital-ai/ui';
+	import type { Col, UiContext, ViewFuselage } from '@norbital-ai/ui';
 	import { Table } from '@norbital-ai/ui';
 	import { mount_edge } from '@norbital-ai/ui/effect';
 	import { Layer, ManagedRuntime } from 'effect';
@@ -14,12 +14,24 @@
 		readonly note: string;
 	};
 
+	const DEFAULT_COLUMNS: readonly Col<ColumnRow>[] = [
+		{ field: 'code', label: 'Code' },
+		{ field: 'name', label: 'Name' },
+		{ field: 'note', label: 'Note' }
+	];
+
 	let {
 		rows,
-		key = 'col-test'
+		key = 'col-test',
+		layout = 'grid',
+		columns = DEFAULT_COLUMNS,
+		width = 900
 	}: {
 		rows: readonly ColumnRow[];
 		key?: string;
+		layout?: 'grid' | 'list';
+		columns?: readonly Col<ColumnRow>[];
+		width?: number;
 	} = $props();
 
 	const unavailable = (): never => {
@@ -46,17 +58,13 @@
 	const ctx: UiContext = { ui: { fuselage: client, kinds: {} } };
 </script>
 
-<div style="display:flex;flex-direction:column;height:360px;width:900px">
+<div style={`display:flex;flex-direction:column;height:360px;width:${width}px`}>
 	<Table
 		{ctx}
 		of={rows}
 		{key}
-		layout="grid"
-		columns={[
-			{ field: 'code', label: 'Code' },
-			{ field: 'name', label: 'Name' },
-			{ field: 'note', label: 'Note' }
-		]}
+		{layout}
+		{columns}
 		toolbar={{ title: false, new: false, export: false, search: false, filter: false }}
 	/>
 </div>

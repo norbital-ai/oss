@@ -2956,6 +2956,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 				<button
 					{...props}
 					type="button"
+					data-column-info={colOf(c).field}
 					class="text-muted-foreground grid size-6 shrink-0 place-items-center"
 					aria-label={colLabel(c)}
 				>
@@ -3603,6 +3604,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										{@const sortDir = sortDirOf(f)}
 										{@const canSortCol = sortableSet.has(f)}
 										{@const hAttrs = cols.header_attrs(f)}
+										{@const isNumeric = numeric(f)}
+										{@const hasInfo = Boolean(colOf(c).description)}
 										<!-- drag a header horizontally to reorder the whole column live; click a sortable header to sort -->
 											{@const isColReadonly = hasAnyEditableColumn && !allRowsLocked && !isColumnInlineEditable(c)}
 											<th
@@ -3632,7 +3635,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												isPinned && ci === pinCount - 1 && !isSlot && PIN_EDGE,
 												isSlot &&
 													'bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]! after:pointer-events-none after:absolute after:inset-0 after:border-t-[1.5px] after:border-x-[1.5px] after:border-dashed after:border-t-[color-mix(in_oklab,var(--color-brand)_68%,var(--color-border))] after:border-x-[color-mix(in_oklab,var(--color-brand)_60%,var(--color-border))] [&>*]:invisible',
-												numeric(f) && 'text-right'
+												isNumeric && 'text-right'
 											]}
 											style={[sized(colW), isPinned ? `left:${cols.left_of(ci)}px` : '']
 												.filter(Boolean)
@@ -3643,7 +3646,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 											{@attach cols.header(f)}
 										>
 											<span
-												class={['flex min-w-0 items-center gap-1', numeric(f) && 'justify-end']}
+												class={[
+													'flex min-w-0 items-center gap-1',
+													isNumeric && 'justify-end',
+													hasInfo && (isNumeric ? 'pl-6' : 'pr-6')
+												]}
 											>
 												{#if ci === 0 && collapsible_detail && row_detail !== undefined}
 													{#if anyDetailEligible}
@@ -3679,6 +3686,17 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														<span class="-ml-1 inline-block size-5 shrink-0" aria-hidden="true"></span>
 													{/if}
 												{/if}
+												{#if isNumeric}
+													{#if isPinned}<Glyph
+															name="pin"
+															class="text-brand size-3 shrink-0 opacity-75"
+														/>{/if}
+													{@render columnInfo(c)}
+													{#if sortDir !== null}<Glyph
+															name={sortDir === 'asc' ? 'up' : 'down'}
+															class="text-brand size-3 shrink-0"
+														/>{/if}
+												{/if}
 												<span
 													data-column-label
 													class={[
@@ -3701,20 +3719,23 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 														class="border-brand/70 inline-block size-2 shrink-0 rounded-full border border-dashed"
 													></span>
 												{/if}
-												{#if sortDir !== null}<Glyph
-														name={sortDir === 'asc' ? 'up' : 'down'}
-														class="text-brand size-3 shrink-0"
-													/>{/if}
-												{@render columnInfo(c)}
-												{#if isPinned}<Glyph
-														name="pin"
-														class="text-brand size-3 shrink-0 opacity-75"
-													/>{/if}
+												{#if !isNumeric}
+													{#if sortDir !== null}<Glyph
+															name={sortDir === 'asc' ? 'up' : 'down'}
+															class="text-brand size-3 shrink-0"
+														/>{/if}
+													{@render columnInfo(c)}
+													{#if isPinned}<Glyph
+															name="pin"
+															class="text-brand size-3 shrink-0 opacity-75"
+														/>{/if}
+												{/if}
 											</span>
 											<ColumnMenu
 												{ctx}
 												field={f}
 												label={colLabel(c)}
+												side={isNumeric ? 'start' : 'end'}
 												pinned={isPinned}
 												first={isPinned ? ci === 0 : ci === pinCount}
 												last={isPinned ? ci === pinCount - 1 : ci === ordered.length - 1}

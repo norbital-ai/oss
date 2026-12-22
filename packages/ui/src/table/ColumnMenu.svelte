@@ -19,6 +19,7 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 		only,
 		resized,
 		trailing_offset = false,
+		side = 'end',
 		hidden,
 		on_pin,
 		on_hide,
@@ -44,6 +45,8 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 		resized: boolean;
 		/** Leaves room on the right for the header's floating select-all checkbox. */
 		trailing_offset?: boolean;
+		/** Which edge of the header cell the trigger docks against (`'start'` for right-aligned columns, `'end'` otherwise). */
+		side?: 'start' | 'end';
 		/** The hidden columns, to show again. */
 		hidden: readonly { readonly field: string; readonly label: string }[];
 		/** Pin or unpin the column. */
@@ -133,8 +136,13 @@ A column heading's menu: pin or unpin, hide, move left or right, reset its width
 	{...menu.trigger_attrs()}
 	{@attach menu.trigger}
 	class={[
-		'text-muted-foreground hover:text-foreground absolute top-1/2 z-[2] grid h-6 -translate-y-1/2 place-items-center rounded-sm bg-gradient-to-l from-surface-table-header via-surface-table-header/95 to-transparent pr-1 pl-3 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
-		trailing_offset ? 'right-7' : 'right-1.5'
+		'text-muted-foreground hover:text-foreground absolute top-1/2 z-[2] grid h-6 -translate-y-1/2 place-items-center rounded-sm from-surface-table-header via-surface-table-header/95 to-transparent opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
+		side === 'start'
+			? 'left-1.5 bg-gradient-to-r pr-3 pl-1'
+			: [
+					'bg-gradient-to-l pr-1 pl-3',
+					trailing_offset ? 'right-7' : 'right-1.5'
+				]
 	]}
 	aria-label={msg(text, 'table.columnMenu', { column: label })}
 	data-column-menu={field}><Glyph name="more" class="size-3.5" /></button
