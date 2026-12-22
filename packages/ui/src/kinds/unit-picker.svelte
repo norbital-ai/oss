@@ -205,8 +205,8 @@
 			bind:ref={panel}
 			custom_anchor={frame}
 			align={alignment.current}
-			{...open && frame ? { min_width: frame.offsetWidth } : {}}
-			class="w-auto p-3"
+			min_width="anchor"
+			class="p-3"
 		>
 			{@render grid()}
 		</Popover.Content>

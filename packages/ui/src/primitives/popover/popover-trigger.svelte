@@ -96,13 +96,7 @@
 		'aria-controls': popover?.content_id,
 		'data-state': popover?.open ? ('open' as const) : ('closed' as const),
 		onclick: handleClick,
-		onmousedown: (event: MouseEvent) => {
-			if (popover !== undefined) joined?.mousedown(popover, event);
-		},
-		onpointerenter: (event: PointerEvent) => {
-			if (open_on_hover) hover.enter(event, true);
-			else if (popover !== undefined) joined?.enter(popover, event);
-		},
+		onpointerenter: open_on_hover ? (event: PointerEvent) => hover.enter(event, true) : undefined,
 		onpointerleave: open_on_hover ? (event: PointerEvent) => hover.leave(event) : undefined,
 		...restProps
 	});

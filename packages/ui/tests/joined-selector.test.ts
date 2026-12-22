@@ -29,18 +29,17 @@ const panels = () => document.querySelectorAll('[data-slot="popover-content"]').
 const search = () => element<HTMLInputElement>(document, '[data-slot="popover-content"] input');
 const focused = () => document.activeElement;
 
-/** A press as a browser sends it: the button goes down, taking the focus unless that is prevented, then the click. */
+/** A press as a browser sends it: the button goes down, taking the focus, then the click. */
 async function press(id: string, pointerType = 'mouse') {
 	const at = trigger(id);
 	at.dispatchEvent(new PointerEvent('pointerdown', { pointerType, bubbles: true }));
-	const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-	at.dispatchEvent(down);
-	if (!down.defaultPrevented) at.focus();
+	at.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+	at.focus();
 	at.click();
 	await settle();
 }
-async function hover(id: string, init: PointerEventInit = {}) {
-	trigger(id).dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', ...init }));
+async function hover(id: string) {
+	trigger(id).dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
 	await settle();
 }
 /** A key where the focus is; returns whether something took it from the browser. */
@@ -67,27 +66,13 @@ it('one click goes to any segment and back: no click is swallowed, no panel stay
 	expect(open()).toEqual([]);
 });
 
-it('a mouse moved onto a neighbour takes the open panel there, and opens nothing while all are closed', async () => {
+it('a mouse moved onto a neighbour changes nothing: a panel is taken by a press', async () => {
 	await show();
 	await hover('view');
 	expect(open()).toEqual([]);
 	await press('basis');
-	// a drag that crosses the neighbour (text being selected) is not a move onto it
-	await hover('view', { buttons: 1 });
+	await hover('view');
 	expect(open()).toEqual(['basis']);
-	await hover('view');
-	expect(open()).toEqual(['view']);
-	expect(panels()).toBe(1);
-	expect(focused()).toBe(search());
-	await hover('month');
-	expect(open()).toEqual(['month']);
-	expect(focused()).toBe(trigger('month'));
-});
-
-it('the click that follows a hover keeps the panel it opened and the focus in it; the next one closes it', async () => {
-	await show();
-	await press('basis');
-	await hover('view');
 	await press('view');
 	expect(open()).toEqual(['view']);
 	expect(focused()).toBe(search());
@@ -95,20 +80,18 @@ it('the click that follows a hover keeps the panel it opened and the focus in it
 	expect(open()).toEqual([]);
 });
 
-it('a panel swaps in place of its neighbour, and enters and leaves by itself otherwise', async () => {
+it('a panel comes in from the side of its segment, and enters and leaves by itself otherwise', async () => {
 	await show();
-	const panel = () => element(document, '[data-slot="popover-content"]');
+	const motion = () => element(document, '[data-slot="popover-content"]').dataset['motion'];
 	await press('basis');
-	expect(panel().dataset['handover']).toBeUndefined();
-	await hover('view');
-	expect(panel().dataset['handover']).toBe('hovered');
+	expect(motion()).toBeUndefined();
 	await press('month');
-	expect(panel().dataset['handover']).toBe('pressed');
-	await key('ArrowRight');
-	expect(panel().dataset['handover']).toBe('keyed');
+	expect(motion()).toBe('from-right');
+	await key('ArrowLeft');
+	expect(motion()).toBe('from-left');
 	await key('Escape');
 	await press('view');
-	expect(panel().dataset['handover']).toBeUndefined();
+	expect(motion()).toBeUndefined();
 });
 
 it('Left and Right take the open panel along the row and round its ends', async () => {
@@ -154,7 +137,7 @@ it('Escape closes the panel wherever it came from and returns the focus to its t
 	expect(focused()).toBe(trigger('view'));
 	// back to a segment that stands before the one it leaves
 	await press('month');
-	await hover('basis');
+	await press('basis');
 	await key('Escape');
 	expect(open()).toEqual([]);
 	expect(focused()).toBe(trigger('basis'));
@@ -166,12 +149,10 @@ it('Escape closes the panel wherever it came from and returns the focus to its t
 	expect(focused()).toBe(trigger('month'));
 });
 
-it('a finger switches with one tap and never by passing over', async () => {
+it('a finger switches with one tap', async () => {
 	vi.spyOn(coarsePointer, 'current', 'get').mockReturnValue(true);
 	await show();
 	await press('basis', 'touch');
-	await hover('view', { pointerType: 'touch' });
-	expect(open()).toEqual(['basis']);
 	await press('view', 'touch');
 	expect(open()).toEqual(['view']);
 	expect(panels()).toBe(1);
@@ -191,7 +172,7 @@ it('one frame holds the focus ring while any of its panels is open, and only the
 	expect(group.contains(focused())).toBe(false);
 	expect(group.dataset['state']).toBe('open');
 	expect(marked()).toEqual(['basis']);
-	await hover('month');
+	await press('month');
 	expect(group.dataset['state']).toBe('open');
 	expect(marked()).toEqual(['month']);
 	await key('Escape');
@@ -202,13 +183,13 @@ it('one frame holds the focus ring while any of its panels is open, and only the
 it('choosing in one segment closes the group; the next opens on its own', async () => {
 	await show();
 	await press('basis');
-	await hover('month');
+	await press('month');
 	element(document, '[data-unit="2026-06-01"]').click();
 	await settle();
 	expect(open()).toEqual([]);
 	expect(trigger('month').textContent).toContain('June 2026');
-	await hover('view');
-	expect(open()).toEqual([]);
+	await press('view');
+	expect(open()).toEqual(['view']);
 });
 
 it('the arrows follow the order on screen, whichever segment was mounted last', async () => {
@@ -222,11 +203,9 @@ it('the arrows follow the order on screen, whichever segment was mounted last', 
 	expect(open()).toEqual(['month']);
 });
 
-it('a disabled segment is passed over by the mouse and by the arrows', async () => {
+it('a disabled segment is passed over by the arrows', async () => {
 	await show({ view_disabled: true });
 	await press('basis');
-	await hover('view');
-	expect(open()).toEqual(['basis']);
 	await key('ArrowRight');
 	expect(open()).toEqual(['month']);
 });

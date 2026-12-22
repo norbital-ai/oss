@@ -77,7 +77,7 @@
 				<thead>
 					<tr class="flex">
 						{#each calendar.weekdays as day, i (i)}
-							<th class="w-9 max-sm:w-11 text-xs font-normal text-muted-foreground">
+							<th class="min-w-9 max-sm:min-w-10 flex-1 text-xs font-normal text-muted-foreground">
 								{day.slice(0, 2)}
 							</th>
 						{/each}
@@ -90,7 +90,7 @@
 								{@const dayProps = calendar.day_attrs(date, month.value)}
 								<td
 									class={cn(
-										'relative size-9 max-sm:size-11 p-0 text-center text-sm',
+										'relative h-9 min-w-9 max-sm:h-11 max-sm:min-w-10 flex-1 p-0 text-center text-sm',
 										range &&
 											'[&:has([data-selected])]:bg-accent [&:has([data-selection-start])]:rounded-l-control [&:has([data-selection-end])]:rounded-r-control'
 									)}
@@ -99,7 +99,7 @@
 										{...dayProps}
 										{@attach calendar.day_ref(date)}
 										class={cn(
-											'inline-flex size-9 max-sm:size-11 cursor-pointer items-center justify-center rounded-control p-0 text-sm font-normal hover:bg-accent hover:text-accent-foreground',
+											'flex size-full cursor-pointer items-center justify-center rounded-control p-0 text-sm font-normal hover:bg-accent hover:text-accent-foreground',
 											'[&[data-today]:not([data-selected])]:bg-accent [&[data-today]:not([data-selected])]:font-semibold',
 											range
 												? 'data-[selection-start]:bg-primary data-[selection-start]:text-primary-foreground data-[selection-end]:bg-primary data-[selection-end]:text-primary-foreground'

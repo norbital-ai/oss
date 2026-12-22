@@ -2,8 +2,9 @@
 @component
 A single bordered control frame joining a leading label or prefix and/or trailing suffix onto a primary control
 (`Combobox`, `Input`, `TimeInput`, `TimeRangeInput`). Several controls placed in it (a unit, then its picker) share that
-one frame, parted by a hairline; a picker's panel hangs from the frame's edge and is never narrower than it. While one
-picker is open its neighbours take the panel over: by a mouse moved onto them, a press, or Left and Right.
+one frame: an `InputGroupLabel` before each one after the first says what it picks, else a hairline parts them; the last
+fills the room left. On a phone each label and its pick take a row. A picker's panel is as wide as the frame it hangs
+from. While one is open, a press on its neighbour or Left and Right slides that one's panel into its place.
 
 @example
 <InputGroup label="Region" for="price-book-group">
@@ -38,6 +39,7 @@ picker is open its neighbours take the panel over: by a mouse moved onto them, a
 <script lang="ts">
 	import { create_joined_selector, set_joined_selector } from '../../behaviors/index.js';
 	import { cn } from '../utils.js';
+	import { ADDON } from './classes.js';
 
 	let {
 		ref = $bindable(null),
@@ -53,9 +55,6 @@ picker is open its neighbours take the panel over: by a mouse moved onto them, a
 
 	const joined = create_joined_selector(() => ref);
 	set_joined_selector(joined);
-
-	const ADDON =
-		'text-label flex shrink-0 items-center gap-1.5 bg-surface-muted/70 px-2.5 whitespace-nowrap select-none group-has-[:disabled]/input-group:opacity-50';
 </script>
 
 <div

@@ -165,6 +165,8 @@ export function create_floating(options: FloatingOptions) {
 		const anchorNode = resolvedAnchor();
 		if (anchorNode === null || contentEl === null || typeof window === 'undefined') return;
 		const aRect = measureAnchor(anchorNode);
+		// a surface sized by its anchor is measured at that size
+		contentEl.style.setProperty('--anchor-width', `${aRect.width}px`);
 		const vw = document.documentElement.clientWidth || window.innerWidth || 1024;
 		const vh = document.documentElement.clientHeight || window.innerHeight || 768;
 
@@ -259,10 +261,12 @@ export function create_floating(options: FloatingOptions) {
 	$effect(() => {
 		const anchorNode = resolvedAnchor();
 		const contentNode = contentEl;
-		if (!options.open() || anchorNode === null || contentNode === null) {
+		if (anchorNode === null || contentNode === null) {
 			layout = null;
 			return;
 		}
+		// a surface on its way out leaves from where it stands
+		if (!options.open()) return;
 		let raf = 0;
 		const schedule = () => {
 			if (raf === 0 && typeof requestAnimationFrame === 'function') {

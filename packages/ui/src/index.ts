@@ -237,6 +237,8 @@ export {
 	Image,
 	Input,
 	InputGroup,
+	InputGroupLabel,
+	type InputGroupLabelProps,
 	type InputGroupProps,
 	Label,
 	Progress,

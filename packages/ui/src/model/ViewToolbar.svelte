@@ -1406,7 +1406,7 @@
 					</Popover.Content>
 				</Popover.Root>
 			{/if}
-			{#if cfg.trailing}<div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1" data-view-trailing>
+			{#if cfg.trailing}<div class="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1 max-sm:grow max-sm:justify-end" data-view-trailing>
 					{@render cfg.trailing()}
 				</div>{/if}
 			{#if !headingAction}{@render createAction()}{/if}

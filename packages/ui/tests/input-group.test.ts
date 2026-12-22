@@ -2,6 +2,7 @@ import './dom.ts';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { expect, it } from 'vitest';
 import InputGroup from '../src/primitives/input-group/input-group.svelte';
+import InputGroupLabel from '../src/primitives/input-group/input-group-label.svelte';
 
 const child = (html: string) => createRawSnippet(() => ({ render: () => html }));
 
@@ -51,6 +52,20 @@ it('renders leading prefix and trailing suffix addons around the control and pro
 		expect(group?.getAttribute('data-invalid')).toBe('true');
 		expect(addons).toEqual(['https://', '.com']);
 		expect(target.querySelector('[data-slot="input-group-control"] > input')).not.toBeNull();
+	} finally {
+		unmount(view);
+		target.remove();
+	}
+});
+
+it('a label between two controls names the one after it', () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const view = mount(InputGroupLabel, { target, props: { for: 'on', children: child('<span>Order date</span>') } });
+	try {
+		flushSync();
+		const label = target.querySelector<HTMLLabelElement>('label[data-slot="input-group-addon"]');
+		expect(label?.htmlFor).toBe('on');
+		expect(label?.textContent?.trim()).toBe('Order date');
 	} finally {
 		unmount(view);
 		target.remove();

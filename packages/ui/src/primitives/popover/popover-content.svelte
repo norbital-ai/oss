@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
 	import {
 		create_floating,
@@ -59,8 +59,8 @@
 		portal_props?: { to?: PortalTarget; disabled?: boolean };
 		/** Match the trigger's exact width. */
 		same_width?: boolean;
-		/** Minimum width in pixels. */
-		min_width?: number;
+		/** Minimum width in pixels, or the anchor's. */
+		min_width?: number | 'anchor';
 		/** Maximum width in pixels. */
 		max_width?: number;
 		/** Extra inline styles. */
@@ -92,6 +92,7 @@
 	// the pickers inside this panel are not segments of the frame the panel hangs from
 	set_joined_selector(undefined);
 	const joined = $derived(popover !== undefined && group?.has(popover) ? group : undefined);
+	const motion = $derived(popover && joined?.motion(popover));
 
 	const presence = create_presence({ open: () => open });
 	const floating = create_floating({
@@ -135,11 +136,19 @@
 		};
 	});
 
+	// a panel that takes a neighbour's place starts at that one's size, once it is placed itself
+	const placed = $derived(open && floating.positioned);
+	$effect(() => {
+		if (!placed || motion === undefined || popover === undefined) return;
+		return untrack(() => joined?.take_place(popover));
+	});
+
 	const constrainedWidthStyle = $derived.by(() => {
 		if (!min_width && !max_width && !same_width) return '';
 		const availableWidth = 'calc(100vw - 1rem)';
 		const parts = [same_width ? 'width: var(--anchor-width);' : 'width: max-content;'];
-		if (min_width) parts.push(`min-width: ${min_width}px;`);
+		if (min_width)
+			parts.push(`min-width: ${min_width === 'anchor' ? 'var(--anchor-width)' : `${min_width}px`};`);
 		parts.push(
 			`max-width: ${max_width ? `min(${max_width}px, ${availableWidth})` : availableWidth};`
 		);
@@ -175,7 +184,7 @@
 			data-state={open ? 'open' : 'closed'}
 			data-side={floating.side}
 			data-positioned={floating.positioned ? 'true' : undefined}
-			data-handover={popover && joined?.handover(popover)}
+			data-motion={motion}
 			style={combinedStyle}
 			onpointerenter={(e) => {
 				popover?.hover_enter(e);

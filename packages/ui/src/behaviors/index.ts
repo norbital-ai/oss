@@ -54,7 +54,8 @@ export {
 	create_joined_selector,
 	get_joined_selector,
 	set_joined_selector,
-	type JoinedArrival,
+	type JoinedHandover,
+	type JoinedMotion,
 	type JoinedSegment,
 	type JoinedSelector,
 	type JoinedState

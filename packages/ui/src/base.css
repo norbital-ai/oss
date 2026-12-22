@@ -1803,11 +1803,42 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 [data-slot='input-group-control'] > [data-period-input] {
 	font-size: var(--text-xs);
 }
-/* Several controls in one group (a unit, then its picker) share its frame: a picker keeps the width of what it shows
-   (a text input still fills), a hairline parts neighbours, and none has a frame of its own. */
+/* Several controls in one group (a unit, then its picker) share its frame: a picker keeps the width of what it shows and
+   the last one fills the room left, a label or a hairline parts neighbours, and none has a frame of its own. */
 [data-slot='input-group-control']:has(> :nth-child(2)) > :is(button, [role='group']) {
 	flex: none;
 	width: auto;
+	&:last-child {
+		flex: 1 0 auto;
+	}
+}
+/* No room to name them side by side: each label and its pick take a row. */
+@media (width < 40rem) {
+	[data-slot='input-group']:has(> [data-slot='input-group-control'] > [data-slot='input-group-addon']) {
+		display: grid;
+		grid-template-columns: max-content minmax(0, 1fr);
+		grid-auto-rows: 2rem;
+		width: 100%;
+		height: auto;
+		& > [data-slot='input-group-control'] {
+			display: contents;
+			& > * {
+				min-height: 0;
+			}
+			& > [data-slot='input-group-addon'] {
+				border-inline-start: 0;
+				&,
+				& + * {
+					border-block-start: 1px solid var(--color-border-control);
+				}
+			}
+		}
+	}
+	@media (pointer: coarse) {
+		[data-slot='input-group']:has(> [data-slot='input-group-control'] > [data-slot='input-group-addon']) {
+			grid-auto-rows: 2.75rem;
+		}
+	}
 }
 [data-slot='input-group-control'] > :is(input, button, [role='group']) + :is(input, button, [role='group']) {
 	border-inline-start: 1px solid var(--color-border-control);
@@ -1825,16 +1856,53 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	border-radius: 0;
 	box-shadow: inset 0 -3px 0 var(--ring);
 }
-/* A panel that takes a neighbour's place is there at once; only its contents ease in. */
-[data-slot='popover-content'][data-handover] {
+/* A panel that takes a neighbour's place is there at once, at that one's size, and grows or shrinks to its own
+   (`joined-selector.svelte.ts`). The one that leaves lies over it without a frame, so that the contents alone slide: out
+   to one side and in from the other. */
+[data-slot='popover-content'][data-motion] {
 	animation: none;
 }
+[data-slot='popover-content']:is([data-motion^='to-'], [data-resizing]) {
+	overflow: hidden;
+}
+[data-slot='popover-content'][data-motion^='to-'] {
+	z-index: 51 !important;
+	border-color: transparent;
+	background: none;
+	box-shadow: none;
+}
 @media (prefers-reduced-motion: no-preference) {
-	[data-slot='popover-content']:is([data-handover='hovered'], [data-handover='pressed']) > * {
-		transition: opacity var(--motion-fast) var(--ease-out);
-		@starting-style {
-			opacity: 0.4;
-		}
+	[data-slot='popover-content'][data-motion^='to-'] {
+		animation: norbital-panel-leave var(--motion-slow) var(--ease-out) forwards;
+	}
+	[data-slot='popover-content']:is([data-motion='from-left'], [data-motion='to-left']) {
+		--panel-aside: -13rem;
+	}
+	[data-slot='popover-content']:is([data-motion='from-right'], [data-motion='to-right']) {
+		--panel-aside: 13rem;
+	}
+	[data-slot='popover-content'][data-motion^='from-'] > * {
+		animation: norbital-panel-in var(--motion-slow) var(--ease-out);
+	}
+	[data-slot='popover-content'][data-motion^='to-'] > * {
+		animation: norbital-panel-out var(--motion-slow) var(--ease-out) forwards;
+	}
+}
+@keyframes norbital-panel-leave {
+	to {
+		visibility: hidden;
+	}
+}
+@keyframes norbital-panel-in {
+	from {
+		opacity: 0;
+		transform: translateX(var(--panel-aside));
+	}
+}
+@keyframes norbital-panel-out {
+	to {
+		opacity: 0;
+		transform: translateX(var(--panel-aside));
 	}
 }
 /* Bound a raw action label just as the Button primitive bounds its contents.

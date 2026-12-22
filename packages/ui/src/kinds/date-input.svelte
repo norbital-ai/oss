@@ -294,7 +294,8 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 			align={calendarAlignment.current}
 			side_offset={4}
 			collision_padding={narrowViewport.current ? 0 : 8}
-			class="w-auto p-3 max-sm:p-0"
+			min_width="anchor"
+			class="p-3 max-sm:p-1"
 		>
 			<CalendarGrid {calendar} {locale} />
 		</Popover.Content>

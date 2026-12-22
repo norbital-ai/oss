@@ -28,6 +28,10 @@ export {
 	default as InputGroup,
 	type InputGroupProps
 } from './input-group/input-group.svelte';
+export {
+	default as InputGroupLabel,
+	type InputGroupLabelProps
+} from './input-group/input-group-label.svelte';
 export { default as Label } from './label/label.svelte';
 export { default as Progress } from './progress/progress.svelte';
 export { default as Qr } from './qr/qr.svelte';

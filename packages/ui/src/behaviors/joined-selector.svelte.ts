@@ -1,8 +1,9 @@
-// Joined selector: the pickers inside one frame (`InputGroup`) hand the open panel to each other as a menu bar's menus
-// do — by moving a mouse onto a neighbour, by pressing it, or by Left/Right. Each picker keeps its own open state; the
-// frame only reads which one is open, so a picker that closes itself on a choice closes the group.
+// Joined selector: the pickers inside one frame (`InputGroup`) hand the open panel to each other as a navigation menu's
+// panels do — by a press on a neighbour or by Left/Right, never by hover. Each picker keeps its own open state; the frame
+// only reads which one is open, so a picker that closes itself on a choice closes the group.
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
+import { motion_duration } from './motion.js';
 import { is_composing, is_rtl } from './platform.svelte.js';
 
 /** One picker of the frame: its trigger, its panel while mounted, and whether it is open. */
@@ -13,17 +14,23 @@ export type JoinedSegment = {
 	readonly content_el: HTMLElement | null;
 };
 
-/** How the open panel came: `opened` while none was, or handed over by another segment's. */
-export type JoinedArrival = 'opened' | 'hovered' | 'pressed' | 'keyed';
+/** Whose panel the open one took the place of, and which way along the row that went. */
+export type JoinedHandover = {
+	readonly from: JoinedSegment;
+	readonly toward: 'left' | 'right';
+};
 
-/** No panel is open, or one segment's is. */
+/** No panel is open, or one segment's is; `handover` is absent when it opened while none was. */
 export type JoinedState =
 	| { readonly kind: 'closed' }
 	| {
 			readonly kind: 'open';
 			readonly segment: JoinedSegment;
-			readonly arrival: JoinedArrival;
+			readonly handover?: JoinedHandover | undefined;
 	  };
+
+/** How a panel moves as one takes another's place: in from one side, or out to the other. */
+export type JoinedMotion = 'from-left' | 'from-right' | 'to-left' | 'to-right';
 
 /** Return value of `create_joined_selector`. */
 export type JoinedSelector = ReturnType<typeof create_joined_selector>;
@@ -35,26 +42,67 @@ function keeps_arrows(at: Element): boolean {
 	return at instanceof HTMLElement && at.isContentEditable;
 }
 
+/** How long one panel takes to become the next: `--motion-slow`, with `--ease-out`, as the contents slide in `base.css`. */
+const HANDOVER_MS = 260;
+const HANDOVER_EASING = 'cubic-bezier(0.23, 1, 0.32, 1)';
+
+/** Both panels go from the size of the one that leaves to the size of the one that takes its place. */
+function resize(leaving: HTMLElement, arriving: HTMLElement): (() => void) | undefined {
+	const duration = motion_duration(HANDOVER_MS);
+	// one that had to open on the other side of the frame opens there on its own
+	if (duration === 0 || leaving.dataset['side'] !== arriving.dataset['side']) return undefined;
+	const size = (el: HTMLElement) => ({
+		width: `${el.offsetWidth}px`,
+		height: `${el.offsetHeight}px`
+	});
+	const frames = [size(leaving), size(arriving)];
+	const options = { duration, easing: HANDOVER_EASING };
+	const leaves = leaving.animate(frames, { ...options, fill: 'forwards' });
+	const arrives = arriving.animate(frames, options);
+	const settled = () => arriving.removeAttribute('data-resizing');
+	arriving.setAttribute('data-resizing', '');
+	arrives.onfinish = settled;
+	return () => {
+		settled();
+		leaves.cancel();
+		arrives.cancel();
+	};
+}
+
 /** Coordinates the pickers inside `frame`, which join it through `get_joined_selector`; at most one panel is open. */
 export function create_joined_selector(frame: () => HTMLElement | null) {
 	const segments = new SvelteSet<JoinedSegment>();
 	let last = $state.raw<{
 		readonly segment: JoinedSegment;
-		readonly arrival: JoinedArrival;
+		readonly handover: JoinedHandover | undefined;
 	} | null>(null);
 	const state = $derived.by<JoinedState>(() => {
 		const segment = [...segments].find((one) => one.open);
 		if (segment === undefined) return { kind: 'closed' };
-		return { kind: 'open', segment, arrival: last?.segment === segment ? last.arrival : 'opened' };
+		return {
+			kind: 'open',
+			segment,
+			handover: last?.segment === segment ? last.handover : undefined
+		};
 	});
 
-	function show(segment: JoinedSegment, arrival: JoinedArrival): void {
+	/** Whether `b` stands to the right of `a` on screen. */
+	const stands_right = (a: JoinedSegment, b: JoinedSegment) =>
+		a.trigger_el !== null &&
+		b.trigger_el !== null &&
+		(a.trigger_el.compareDocumentPosition(b.trigger_el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 !==
+			is_rtl(a.trigger_el);
+
+	function show(segment: JoinedSegment): void {
+		let handover: JoinedHandover | undefined;
 		if (state.kind === 'open') {
-			state.segment.set_open(false);
+			const from = state.segment;
+			handover = { from, toward: stands_right(from, segment) ? 'right' : 'left' };
+			from.set_open(false);
 			// the focus leaves the panel before it goes; a picker that takes it into its own panel does so once open
 			segment.trigger_el?.focus({ preventScroll: true });
 		}
-		last = { segment, arrival };
+		last = { segment, handover };
 		segment.set_open(true);
 	}
 
@@ -84,7 +132,7 @@ export function create_joined_selector(frame: () => HTMLElement | null) {
 		const next = row[(row.indexOf(state.segment) + step + row.length) % row.length];
 		if (next === undefined || next === state.segment) return;
 		event.preventDefault();
-		show(next, 'keyed');
+		show(next);
 	}
 
 	$effect(() => {
@@ -112,29 +160,26 @@ export function create_joined_selector(frame: () => HTMLElement | null) {
 		holds(target: EventTarget | null): boolean {
 			return target instanceof Node && (frame()?.contains(target) ?? false);
 		},
-		/** A press on a segment's trigger. The first one after a hover opened it keeps it open: the mouse arrived to press it. */
+		/** A press on a segment's trigger: opens its panel, in place of a neighbour's if one is open, or closes it. */
 		press(segment: JoinedSegment): void {
-			if (state.kind === 'closed') show(segment, 'opened');
-			else if (state.segment !== segment) show(segment, 'pressed');
-			else if (state.arrival === 'hovered') last = { segment, arrival: 'pressed' };
-			else segment.set_open(false);
+			if (state.kind === 'open' && state.segment === segment) segment.set_open(false);
+			else show(segment);
 		},
-		/** The press that confirms a hover leaves the focus in the panel it opened, not back on the trigger. */
-		mousedown(segment: JoinedSegment, event: MouseEvent): void {
-			if (state.kind === 'closed' || state.segment !== segment) return;
-			if (state.arrival === 'hovered') event.preventDefault();
+		/** How a segment's panel moves as it takes another's place or gives it up; `undefined` when it opens or closes on its own. */
+		motion(segment: JoinedSegment): JoinedMotion | undefined {
+			if (state.kind === 'closed' || state.handover === undefined) return undefined;
+			const { from, toward } = state.handover;
+			if (segment === state.segment) return toward === 'right' ? 'from-right' : 'from-left';
+			if (segment === from) return toward === 'right' ? 'to-left' : 'to-right';
+			return undefined;
 		},
-		/** The pointer moved onto a segment's trigger: a mouse or pen takes the open panel there; a finger only presses. */
-		enter(segment: JoinedSegment, event: PointerEvent): void {
-			if (event.pointerType === 'touch' || event.buttons !== 0) return;
-			if (state.kind === 'closed' || state.segment === segment) return;
-			if (segment.trigger_el?.matches(':disabled')) return;
-			show(segment, 'hovered');
-		},
-		/** How a segment's panel swaps in place with another's, or `undefined` when it opens or closes on its own. */
-		handover(segment: JoinedSegment): Exclude<JoinedArrival, 'opened'> | undefined {
-			if (state.kind === 'closed' || !segments.has(segment)) return undefined;
-			return state.arrival === 'opened' ? undefined : state.arrival;
+		/** Plays the change of size from the panel that leaves to `segment`'s, once that one is placed; returns its end. */
+		take_place(segment: JoinedSegment): (() => void) | undefined {
+			if (state.kind === 'closed' || state.segment !== segment) return undefined;
+			const leaving = state.handover?.from.content_el;
+			const arriving = segment.content_el;
+			if (leaving === null || leaving === undefined || arriving === null) return undefined;
+			return resize(leaving, arriving);
 		}
 	};
 }
