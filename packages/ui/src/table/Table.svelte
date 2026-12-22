@@ -2951,7 +2951,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 
 {#snippet columnInfo(c: Column)}
 	{#if colOf(c).description}
-		<Tooltip text={colOf(c).description} side="bottom" content_class="max-w-80 whitespace-normal">
+		<Tooltip text={colOf(c).description} side="bottom" content_class="max-w-80 whitespace-pre-line">
 			{#snippet trigger({ props })}
 				<button
 					{...props}

@@ -132,7 +132,7 @@ A tooltip on hover or focus of its trigger, with a text or snippet body; where n
 	{#if content}
 		{@render content()}
 	{:else}
-		<p>{text}</p>
+		<p class="whitespace-pre-line">{text}</p>
 	{/if}
 {/snippet}
 

@@ -351,3 +351,37 @@ it.live('translates model description keys in the toolbar info popover', () =>
 		assert.equal(aboutBtn.title, '作业列表说明');
 	})
 );
+
+it.live('renders multi-paragraph and bulleted toolbar descriptions with clean segmentation', () =>
+	Effect.gen(function* () {
+		const describedCatalog: NonNullable<KindsHost['catalog']> = {
+			jobs: {
+				description: 'models.jobs.description',
+				record_label: 'record.name',
+				label: ['name'],
+				fields: { name: { kind: 'text' } }
+			}
+		};
+		const { target } = yield* browser(() =>
+			show({
+				catalog: describedCatalog,
+				extra: {
+					t: (key) =>
+						key === 'models.jobs.description'
+							? 'Summary line.\n\n• First point\n• Second point\n\nClosing note.'
+							: key
+				}
+			})
+		);
+		const aboutBtn = element<HTMLButtonElement>(target, '[data-view-about]');
+		aboutBtn.click();
+		yield* browser(() => settle());
+		const body = element<HTMLElement>(document.body, '[data-view-description]');
+		const paragraphs = [...body.querySelectorAll('p')].map((p) => p.textContent?.trim());
+		const items = [...body.querySelectorAll('ul > li')].map((li) =>
+			li.querySelector('span:last-child')?.textContent?.trim()
+		);
+		assert.deepEqual(paragraphs, ['Summary line.', 'Closing note.']);
+		assert.deepEqual(items, ['First point', 'Second point']);
+	})
+);

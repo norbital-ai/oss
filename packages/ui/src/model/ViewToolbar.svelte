@@ -1108,6 +1108,34 @@
 					</span>
 				{/if}
 				{#if about}
+					{@const aboutBlocks = (() => {
+						type Block =
+							| { readonly kind: 'text'; readonly text: string }
+							| { readonly kind: 'list'; readonly items: readonly string[] };
+						const blocks: Block[] = [];
+						for (const section of about.split(/\n{2,}/)) {
+							const lines = section
+								.split('\n')
+								.map((line) => line.trim())
+								.filter(Boolean);
+							let list: string[] = [];
+							const flush = () => {
+								if (list.length > 0) {
+									blocks.push({ kind: 'list', items: list });
+									list = [];
+								}
+							};
+							for (const line of lines) {
+								if (line.startsWith('• ')) list.push(line.slice(2).trim());
+								else {
+									flush();
+									blocks.push({ kind: 'text', text: line });
+								}
+							}
+							flush();
+						}
+						return blocks;
+					})()}
 					<!-- a popover, not a hover tooltip: a tap on a phone opens it too -->
 					<Popover.Root>
 						<Popover.Trigger
@@ -1125,9 +1153,26 @@
 						>
 						<Popover.Content
 							align="start"
-							class="w-[min(22rem,calc(100vw-1rem))] p-3 text-sm leading-relaxed"
-							data-view-description>{about}</Popover.Content
+							class="w-[min(24rem,calc(100vw-1rem))] space-y-2 p-3 text-sm leading-relaxed"
+							data-view-description
 						>
+							{#each aboutBlocks as block, i (i)}
+								{#if block.kind === 'list'}
+									<ul class="space-y-1">
+										{#each block.items as item, j (j)}
+											<li class="flex gap-2">
+												<span class="text-muted-foreground shrink-0 select-none" aria-hidden="true"
+													>•</span
+												>
+												<span class="min-w-0">{item}</span>
+											</li>
+										{/each}
+									</ul>
+								{:else}
+									<p>{block.text}</p>
+								{/if}
+							{/each}
+						</Popover.Content>
 					</Popover.Root>
 				{/if}
 				{#if headingAction}{@render createAction()}{/if}
