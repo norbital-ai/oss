@@ -2,7 +2,7 @@
 @component
 Shows any stored or input value by its kind; readonly form values stay copyable.
 
-States render as a `StateBadge`, enums as badges in their catalogue words, refs as the target's label, markdown
+States render as a `StateBadge`, enums as badges in their catalogue words, a readonly currency as a badge, refs as the target's label, markdown
 rendered, objects, lists and JSON as `StructuredData`, custom kinds through their field renderer; a missing value
 (or an empty readonly list) shows "none".
 
@@ -163,6 +163,12 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 				>{/each}
 		</span>
 	{/if}
+{:else if kind.kind === 'currency' && readonly}
+	<span {id} class={cn('inline-flex max-w-full', className)}><Badge
+			variant="outline"
+			class="font-medium"
+			data-currency-value>{text}</Badge
+		></span>
 {:else if kind.kind === 'text' && kind.format === 'markdown' && typeof v === 'string'}
 	<ReadonlyMarkdown value={v} {id} class={className} />
 {:else if kind.kind === 'text' && kind.format === 'cel' && typeof v === 'string'}

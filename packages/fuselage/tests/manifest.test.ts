@@ -240,7 +240,7 @@ describe('project_manifest', () => {
 									record_label: 'record.number',
 									fields: {
 										number: { kind: 'text' },
-										customer: { kind: 'ref', to: 'customers', inverse: 'orders' }
+										customer: { kind: 'ref', to: 'customers', inverse: 'orders', was: 'buyer' }
 									},
 									constraints: {
 										one_number: { unique: ['number'] },
@@ -271,7 +271,9 @@ describe('project_manifest', () => {
 			check: { numbered: { number: { ne: '' } } },
 			locks: { unassigned: { where: { customer: { is_null: true } }, except: ['customer'] } }
 		});
-		expect(m.relationships).toEqual({ 'orders.customer': { to: 'customers', inverse: 'orders' } });
+		expect(m.relationships).toEqual({
+			'orders.customer': { to: 'customers', inverse: 'orders', was: 'buyer' }
+		});
 		expect(m.exposures.orders).toEqual({
 			outputs: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['number', 'customer'] }, transform: true },

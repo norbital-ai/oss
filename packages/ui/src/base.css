@@ -594,6 +594,17 @@
 	}
 }
 
+/* A sheet's body pads what it holds by its gutter. What carries this reaches across it to the sheet's own edges, its
+   content staying in line: a footer's hairline runs as wide as the header's. Outside a sheet it changes nothing. */
+@utility sheet-bleed {
+	margin-inline: calc(-1 * var(--sheet-gutter, 0px));
+	padding-inline: var(--sheet-gutter, 0px);
+}
+/* a form that is all a sheet holds ends in the sheet's own footer */
+[data-sheet-body] > form > [data-form-footer] {
+	@apply sheet-bleed;
+}
+
 /* ================================================================ */
 /* 2b ▸ Type roles                                    */
 /* ================================================================ */
@@ -1591,20 +1602,6 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 /* Keep the label, value and following rows on the same tracks on Edit. */
 [data-field-body] {
 	min-height: max(2rem, var(--hit-target));
-}
-[data-field-body] > :is([data-readonly].tabular-nums, [data-calendar-value]) {
-	padding-inline: calc(0.625rem + 1px);
-}
-[data-field-body] > [data-readonly].tabular-nums {
-	align-items: center;
-	font-size: 0.75rem;
-}
-@media (pointer: coarse) {
-	[data-field-body] > [data-readonly].tabular-nums {
-		font-size: 1rem;
-		line-height: normal;
-		padding-inline: 0.625rem;
-	}
 }
 /* A thumb needs 44px. Tokens, so a component that must stay dense can zero `--hit-target`.
    Text entry under 16px makes iOS zoom the page on focus; the floor is unlayered so it wins

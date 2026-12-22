@@ -109,6 +109,8 @@ export const ConstraintData = /* @__PURE__ */ (() => {
 
 /** Native relation metadata is shared by lowering and artifact decoding. */
 export const RelationshipData = Schema.Struct({
+	/** The previous field name, preserved by a schema rename. */
+	was: Schema.optionalKey(Schema.String),
 	to: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
 	inverse: Schema.optionalKey(Schema.String), optional: ModelMarker,
 	default: Schema.optionalKey(Schema.Struct({ var: Schema.Literals(['actor.id', 'actor.party']) })),

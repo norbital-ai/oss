@@ -83,8 +83,9 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 <script lang="ts">
 	import { curveStepAfter } from 'd3-shape';
 	import { fuselage_of } from '../client/context.js';
+	import { format } from '../kinds/kind.js';
 	import { humanize, msg } from '../text/messages.js';
-	import { series, sourceState, type SourceRows } from './series.js';
+	import { axisInset, axisText, isDay, series, sourceState, type SourceRows } from './series.js';
 	import ReadGate from '../read/ReadGate.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import { toast } from '../toast/toast.svelte.js';
@@ -130,8 +131,12 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		toast.error(msg(fuselage, 'table.copyFailed'));
 	}
 	const fuselage = $derived(fuselage_of(ctx));
-	// Bottom holds the x tick labels (32) and the legend beneath them (32).
-	const numericPadding = { top: 12, right: 20, bottom: 64, left: 64 };
+	// Bottom holds the x tick labels (32) and the legend beneath them (32); each side only what its own labels take.
+	const plotPadding = (inset: { readonly left: number; readonly right: number }) => ({
+		top: 12,
+		bottom: 64,
+		...inset
+	});
 	// Explicit SVG font-family keeps axis labels in Geist on engines (e.g. Moli's usvg) that do not inherit body CSS fonts into SVG.
 	const chartFont = "'Geist Variable', 'Geist', 'Noto Sans', ui-sans-serif, system-ui, sans-serif";
 	const svgProps = { 'font-family': chartFont };
@@ -141,7 +146,16 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		fill: 'var(--muted-foreground)',
 		tickLabelProps: { stroke: 'none', strokeWidth: 0, 'font-family': chartFont }
 	};
-	const xAxis = { ...axis, tickSpacing: 80 };
+	const spaced = { ...axis, tickSpacing: 80 };
+	// a day reads as every other day on the page does
+	const tooltip = $derived({
+		header: {
+			format: (value: unknown) =>
+				typeof value === 'string' && isDay(value)
+					? format({ kind: 'date' }, value, { locale: fuselage.locale })
+					: String(value)
+		}
+	});
 	type PlotMeasure =
 		| { readonly status: 'pending' }
 		| { readonly status: 'measured'; readonly width: number; readonly height: number }
@@ -262,6 +276,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 				typeof of === 'string' ? { t: (key: string) => fuselage.t(key), model: of, field: x } : {}
 			)}
 			{@const first_y = ys[0]}
+			{@const xAxis = { ...spaced, format: axisText(data, x, fuselage.locale) }}
 			{#if title || (copyable && data.length > 0)}
 				<div class="flex items-center justify-between gap-2">
 					{#if title}<span class="truncate text-sm font-semibold">{title}</span>{:else}<span></span>{/if}
@@ -310,7 +325,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 			{:else}
 				{#await loadPlots()}
 					<div class="min-h-0 flex-1" aria-busy="true"></div>
-				{:then { AreaChart, BarChart, LineChart, PieChart, Rule, ScatterChart, Spline, Text }}
+				{:then { AreaChart, BarChart, LineChart, PieChart, Rule, scalePoint, ScatterChart, Spline, Text }}
 					{#if kind === 'donut'}
 						<div
 							class="relative min-h-60 min-w-0 flex-1 overflow-clip"
@@ -341,7 +356,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									{...chartSize}
 									{data}
 									{x}
-									padding={numericPadding}
+									padding={plotPadding(axisInset(data, x, ys, { flush: false, stack: false, locale: fuselage.locale }))}
 									series={lines}
 									props={{ svg: svgProps, xAxis, yAxis: axis }}
 									legend
@@ -363,17 +378,18 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 													Math.max(80, ...data.map((row) => String(row[x] ?? '').length * 7 + 16))
 												)
 											}
-										: numericPadding}
+										: plotPadding(axisInset(data, x, ys, { flush: false, stack, locale: fuselage.locale }))}
 									series={lines}
 									seriesLayout={stack ? 'stack' : 'group'}
-									props={{ svg: svgProps, xAxis, yAxis: axis, bars: { strokeWidth: 0 } }}
+									props={{ svg: svgProps, xAxis: orientation === 'horizontal' ? spaced : xAxis, yAxis: axis, tooltip, bars: { strokeWidth: 0 } }}
 									legend
 								/>
 							{:else if kind === 'line'}<LineChart
 									{...chartSize}
 									{data}
 									{x}
-									padding={numericPadding}
+									xScale={scalePoint()}
+									padding={plotPadding(axisInset(data, x, ys, { flush: true, stack: false, locale: fuselage.locale }))}
 									series={lines}
 									onPointClick={on_select
 										? (_event, details) => {
@@ -389,6 +405,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 										svg: svgProps,
 										xAxis,
 										yAxis: axis,
+										tooltip,
 										spline: { curve: interpolation === 'step' ? curveStepAfter : undefined }
 									}}
 									legend
@@ -403,7 +420,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 													stroke={ruleStroke(rule.tone)}
 													stroke-width={1}
 													stroke-opacity={0.8}
-													stroke-dasharray={rule.dashed === false ? undefined : '4 4'}
+													dashArray={rule.dashed === false ? undefined : '4 4'}
 												/>
 												{#if rule.label && (rule.axis === 'y' || context.xDomain.includes(rule.value))}
 													<Text
@@ -434,10 +451,11 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									{...chartSize}
 									{data}
 									{x}
-									padding={numericPadding}
+									xScale={scalePoint()}
+									padding={plotPadding(axisInset(data, x, ys, { flush: true, stack, locale: fuselage.locale }))}
 									series={lines}
 									seriesLayout={stack ? 'stack' : 'overlap'}
-									props={{ svg: svgProps, xAxis, yAxis: axis }}
+									props={{ svg: svgProps, xAxis, yAxis: axis, tooltip }}
 									legend
 								/>{/if}
 						</div>

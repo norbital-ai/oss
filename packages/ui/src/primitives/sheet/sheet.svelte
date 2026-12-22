@@ -470,7 +470,7 @@ and goes full screen from its header.
 		</header>
 		<div
 			class={cn(
-				'flex min-h-0 flex-1 flex-col overscroll-contain p-4',
+				'flex min-h-0 flex-1 flex-col overscroll-contain p-(--sheet-gutter) [--sheet-gutter:1rem]',
 				claimed ? 'overflow-hidden' : 'overflow-auto'
 			)}
 			data-sheet-body

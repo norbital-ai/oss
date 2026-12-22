@@ -236,6 +236,8 @@ it.live('lists of native date ranges retain one native Value column and editor',
 			initial: ['one', 'two']
 		});
 		assert.equal(enums.target.querySelectorAll('[data-enum-value]').length, 2);
+		const currency = await show({ kind: { kind: 'currency' }, initial: 'USD' });
+		assert.equal(currency.target.querySelector('[data-currency-value]')?.textContent, 'USD');
 	})
 );
 

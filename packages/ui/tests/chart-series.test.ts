@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { series } from '../src/chart/series.ts';
+import { axisInset, axisText, series } from '../src/chart/series.ts';
 
 describe('chart series extraction', () => {
 	it('unwraps money objects on plain and aggregated rows without producing NaN', () => {
@@ -56,5 +56,27 @@ describe('chart series extraction', () => {
 			{ name: 'Operating', balance: 98000.25 },
 			{ name: 'Reserve', balance: null }
 		]);
+	});
+
+	it('names a day in the reader’s words, with its year only over more than one', () => {
+		const days = [{ on: '2026-12-09' }, { on: '2027-01-22' }];
+		expect(axisText(days, 'on', 'en')('2026-12-14')).toBe('Dec 14');
+		expect(axisText([...days, { on: '2028-06-01' }], 'on', 'en')('2026-12-14')).toBe('Dec 14, 2026');
+		expect(axisText([{ on: 'posted' }], 'on', 'en')('posted')).toBe('posted');
+	});
+
+	it('gives the labels beside a plot the room they need and no more', () => {
+		const room = { flush: true, stack: false, locale: 'en' };
+		const at = (value: number) => [
+			{ on: '2026-12-09', n: value },
+			{ on: '2026-12-10', n: 0 }
+		];
+		const small = axisInset(at(32), 'on', ['n'], room);
+		const large = axisInset(at(-1_250_000), 'on', ['n'], room);
+		expect(small.left).toBeLessThan(30);
+		expect(large.left).toBeGreaterThan(60);
+		// the last day's label is centred on the plot's edge
+		expect(small.right).toBeGreaterThanOrEqual(15);
+		expect(axisInset(at(32), 'on', ['n'], { ...room, flush: false }).right).toBe(8);
 	});
 });

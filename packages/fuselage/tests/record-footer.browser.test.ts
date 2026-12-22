@@ -152,6 +152,9 @@ const checkScroll = async (target: HTMLElement, content: HTMLElement) => {
 	expect(frame.scrollHeight).toBeLessThanOrEqual(frame.clientHeight + 1);
 	const sheetBody = target.querySelector<HTMLElement>('[data-sheet-body]');
 	if (sheetBody !== null) {
+		// the footer's hairline runs from edge to edge of the sheet, as the header's does
+		for (const side of ['left', 'right'] as const)
+			expect(Math.abs(before.footer[side] - before.header[side])).toBeLessThan(1);
 		expect(sheetBody.scrollTop).toBe(0);
 		expect(sheetBody.scrollHeight).toBeLessThanOrEqual(sheetBody.clientHeight + 1);
 	}

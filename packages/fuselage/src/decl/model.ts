@@ -282,6 +282,7 @@ type RefBase<T> = {
 	kind: 'ref';
 	to: TargetName | readonly [TargetName, TargetName, ...TargetName[]];
 	optional?: true;
+	was?: string;
 	// an FK to an instance is pinned to one definition, and then holds that definition's `InstanceId`
 	where?: [T] extends ['sys_integration']
 		? { integration: { eq: IntegrationName } }
@@ -320,6 +321,8 @@ type RefFieldBase = {
 	/** The target model, or two or more for an arc (the value is then a `RecordRef`). */
 	to: string | readonly string[];
 	optional?: true;
+	/** Previous stored field name, preserved by a schema rename. */
+	was?: string;
 	/** Which target rows the ref may name: a static predicate over the target's own fields (`{ integration: { eq } }` for an instance). */
 	where?: Readonly<Record<string, Json>>;
 };

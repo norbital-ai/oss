@@ -73,7 +73,7 @@
 			{#if children}{@render children()}{/if}
 		</div>
 		{#if footer}<footer
-				class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-3"
+				class="sheet-bleed flex shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-3"
 				data-detail-foot
 			>
 				{@render footer()}

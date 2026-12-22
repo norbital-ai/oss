@@ -95,6 +95,8 @@ const BROWSER_DEPS = [
 	'@internationalized/date',
 	'@lezer/highlight',
 	'codemirror',
+	'd3-scale',
+	'd3-shape',
 	'layerchart',
 	'marked',
 	'qrcode',

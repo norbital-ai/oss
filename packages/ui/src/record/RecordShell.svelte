@@ -2047,7 +2047,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#if framed}
 	<article
-		class={['flex h-full min-h-0 min-w-0 flex-col gap-1.5 overflow-hidden md:gap-3', !sheetCreate && '@container']}
+		class={['sheet-bleed flex h-full min-h-0 min-w-0 flex-col gap-1.5 overflow-hidden md:gap-3', !sheetCreate && '@container']}
 		data-view="record"
 		use:contentMotion
 		data-model={of}
@@ -2088,7 +2088,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{:else}{@render content()}{/if}
 		</fieldset>
 		<footer
-			class="flex min-h-11 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
+			class="sheet-bleed flex min-h-11 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
 			data-record-foot
 		>
 			<fieldset disabled={viewing !== null || shownPast !== null} class="contents">

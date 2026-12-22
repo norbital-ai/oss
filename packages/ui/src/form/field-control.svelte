@@ -166,7 +166,7 @@
 							{...tipProps}
 							type="button"
 							class={cn(
-								'inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+								'-my-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
 								auto_track.tracking
 									? 'bg-brand/10 text-brand-text border-brand/25 hover:bg-brand/20 border'
 									: 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -206,10 +206,7 @@
 	{:else if !wide}
 		<div
 			data-field-body
-			class={cn(
-				'flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch])]:flex-1',
-				showTracking && 'border-s-2 border-s-brand/50 ps-2'
-			)}
+			class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch])]:flex-1"
 		>
 			{@render children()}
 		</div>
