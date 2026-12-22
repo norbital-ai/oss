@@ -1,6 +1,7 @@
 <!--
 @component
 What a request changes on one row: each changed field from what rejection restores (struck through) to what it is now.
+A field the model hides from every screen stays out.
 -->
 <script lang="ts">
 	import type { Values } from '../model/types.js';
@@ -39,7 +40,7 @@ What a request changes on one row: each changed field from what rejection restor
 	);
 </script>
 
-{#each changes as c (c.field)}{@const kind = kinds?.[c.field]}<span
+{#each changes.filter(({ field }) => kinds?.[field]?.hidden !== true) as c (c.field)}{@const kind = kinds?.[c.field]}<span
 		class="flex min-w-0 flex-wrap items-center gap-1 text-xs"
 		data-changed={c.field}
 	>

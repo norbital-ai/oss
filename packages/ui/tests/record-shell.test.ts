@@ -1458,9 +1458,23 @@ it.live('the approval badge says "Changes requested" in words and follows the li
 it.live('a held change shows what it was and what it is asked to become; a decided one no longer does', () =>
 	browser(async () => {
 		const records: ApprovalView['records'] = [
-			{ model: 'jobs', id: 'j1', op: 'update', changes: [{ field: 'crew', before: 'A', after: 'B' }] }
+			{
+				model: 'jobs',
+				id: 'j1',
+				op: 'update',
+				changes: [
+					{ field: 'crew', before: 'A', after: 'B' },
+					{ field: 'fingerprint', before: null, after: '117b712d' }
+				]
+			}
 		];
-		const held = await show(LIVE, catalog, undefined, undefined, [{ id: 'held', records }]);
+		const jobs = {
+			...catalog.jobs,
+			fields: { ...catalog.jobs.fields, fingerprint: { kind: 'text' as const, hidden: true, optional: true } }
+		};
+		const held = await show(LIVE, { jobs }, undefined, undefined, [{ id: 'held', records }]);
+		// a field no screen shows is not told as a change either
+		assert.equal(held.target.querySelectorAll('[data-changed=fingerprint]').length, 0);
 		const change = element<HTMLElement>(held.target, '[data-requested-change] [data-changed=crew]');
 		assert.equal(textOf(element<HTMLElement>(change, '[data-before]')).trim(), 'A');
 		assert.equal(textOf(element<HTMLElement>(change, '[data-after]')).trim(), 'B');
