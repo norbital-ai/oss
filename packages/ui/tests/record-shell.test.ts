@@ -1470,7 +1470,7 @@ it.live('a held change shows what it was and what it is asked to become; a decid
 		];
 		const jobs = {
 			...catalog.jobs,
-			fields: { ...catalog.jobs.fields, fingerprint: { kind: 'text' as const, hidden: true, optional: true } }
+			fields: { ...catalog.jobs.fields, fingerprint: { kind: 'text', hidden: true, optional: true } as const }
 		};
 		const held = await show(LIVE, { jobs }, undefined, undefined, [{ id: 'held', records }]);
 		// a field no screen shows is not told as a change either
