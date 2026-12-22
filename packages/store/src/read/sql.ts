@@ -1886,14 +1886,16 @@ export const compile = Effect.fn('Store.compile')(function* (
 		try {
 			const doc = yield* searchDoc(b, c, a, lv),
 				term = b.bind(ir.search, 'text', searchSpec);
-			const any = b.once(`fus_search_query(${term}, false)`);
+			// ranked, a row matching any word is found and those matching every word lead; sorted, nothing would lead, so a
+			// row matches every word
+			const ranks = (ir.order?.length ?? 0) === 0;
+			const query = b.once(ranks ? `fus_search_query(${term}, false)` : `fus_search_filter(${term})`);
 			const linked = yield* searchLinks(b, c, a, ir.search, [], lv);
-			const every = b.once(`fus_search_query(${term}, true)`);
-			const match = (d: string, own = matches(doc, any, d)) =>
+			const match = (d: string, own = matches(doc, query, d)) =>
 				linked.length === 0 ? own : `(${own} OR ${linked.join(' OR ')})`;
 			const rank = (d: string): Key[] =>
-				ir.order === undefined || ir.order.length === 0
-					? [{ expr: `((coalesce(${d} @@ ${every}, false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${d}, ${any}), 0) + 0.1 / (1 + length(${d})))::float8)`, pg: 'float8', dir: 'desc' }]
+				ranks
+					? [{ expr: `((coalesce(${d} @@ ${b.once(`fus_search_query(${term}, true)`)}, false)::int * 2 + coalesce(ts_rank('{1,1,1,1}', ${d}, ${query}), 0) + 0.1 / (1 + length(${d})))::float8)`, pg: 'float8', dir: 'desc' }]
 					: [];
 			search = match(doc.doc);
 			first = rank(doc.doc);
@@ -1904,8 +1906,8 @@ export const compile = Effect.fn('Store.compile')(function* (
 				built = {
 					lateral: ` CROSS JOIN LATERAL (SELECT ${doc.doc} AS d OFFSET 0) ${d}`,
 					match: conj(
-						doc.index === undefined ? null : match(doc.index, `coalesce(${doc.index} @@ ${any}, false)`),
-						match(`${d}.d`, `coalesce(${d}.d @@ ${any}, false)`)
+						doc.index === undefined ? null : match(doc.index, `coalesce(${doc.index} @@ ${query}, false)`),
+						match(`${d}.d`, `coalesce(${d}.d @@ ${query}, false)`)
 					),
 					first: rank(`${d}.d`)
 				};

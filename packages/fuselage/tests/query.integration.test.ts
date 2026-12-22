@@ -1511,6 +1511,19 @@ describe('next query engine (PGlite)', () => {
 				);
 				expect(present(page.rows[0]).name).toBe('alpha acme');
 				expect(page.rows).toHaveLength(3);
+				// a sorted read ranks nothing, so it keeps only the rows matching every word
+				const sorted = Schema.decodeUnknownSync(Page)(
+					(yield* run(
+						workspace,
+						yield* read(cat, 'accounts', {
+							search: 'acme alp',
+							order_by: { name: 'desc' },
+							limit: 10,
+							select: { name: true }
+						})
+					))[0]
+				);
+				expect(sorted.rows.map((r) => r.name)).toEqual(['alpha acme']);
 				expect(
 					yield* Effect.flip(run(workspace, yield* read(cat, 'lines', { search: 'x', limit: 1 })))
 				).toMatchObject({ code: 'invalid' });

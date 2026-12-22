@@ -224,6 +224,7 @@ type RootRequest<C, O = 'default'> = {
 	/** 1 to 10,000 (the default). */
 	limit?: number;
 	after?: Cursor;
+	/** Words, or a named index. Best match first; with `order_by`, only the rows matching every word. */
 	search?: string | IndexSearch<C>;
 	aggregate?: Omit<Measures<C, O>, 'where'> & { by?: Bucket<C, O> | readonly Bucket<C, O>[] };
 	/**
