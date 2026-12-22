@@ -493,9 +493,9 @@ describe('fuselage check', () => {
 						ofx: {
 							with: 'file',
 							parser: ['numbers', { type: 'application/vnd.intu.qfx', extensions: ['ofx'] }],
-							every: '1h'
+							partitions: 'books'
 						},
-						crm: { with: 'crm', policies: ['sync'], every: 'often', read: true, write: true },
+						crm: { with: 'crm', policies: ['sync'], read: true, write: true },
 						mirror: { with: 'crm', policies: ['sync', 'instance'], read: true },
 						erp: { with: 'erp', policies: ['sync'], read: true },
 						upload: { with: 'file', parser: ['csv'], policies: ['sync'] },
@@ -522,10 +522,9 @@ describe('fuselage check', () => {
 		expect(
 			checkRules(m, { automations: [] }, (_r, n) => n).map((f) => `${f.code} ${f.message}`)
 		).toEqual([
-			"sync/file customers.ofx: a file sync runs on upload and export; every, partitions, report_observation and batch are remote options",
+			"sync/file customers.ofx: a file sync runs on upload and export; partitions, report_observation and batch are remote options",
 			"sync/parser customers.ofx: 'numbers' is no built-in parser (xlsx, csv, tsv, json, ics, txt)",
 			"sync/parser customers.ofx: a custom parser lists its file extensions ('.ofx')",
-			"sync/every customers.crm: 'often' is not a duration ('15min', '1h')",
 			"sync/with customers.erp: with 'erp' is 'file' or an integration definition",
 			"sync/file customers.upload: a file's rows enter as the member importing; policies are a remote sync's",
 			'sync/policies customers.bare: policies: name at least one policy its pages are written as',
@@ -578,7 +577,10 @@ describe('fuselage check', () => {
 					description: 'b',
 					driver: 'http',
 					webhook: { verify: { scheme: 'standard', secret: 's' }, handle: true }
-				}
+				},
+				often: { description: 'o', driver: 'http', every: 'often' },
+				hasty: { description: 'h', driver: 'http', every: '1min' },
+				steady: { description: 's', driver: 'http', every: '5min' }
 			}
 		};
 		expect(
@@ -590,7 +592,9 @@ describe('fuselage check', () => {
 			'integration/driver loose: driver: a credential is sealed for requests; declare request or drop credential',
 			"integration/driver loose: driver: a conversation's address names the handle as {}",
 			"integration/webhook hook: webhook.policies: there is no policy 'missing'",
-			'integration/webhook bare: webhook.handle holds declared policies: name them in webhook.policies'
+			'integration/webhook bare: webhook.handle holds declared policies: name them in webhook.policies',
+			"integration/every often: every: 'often' is not a duration ('15min', '1h')",
+			"integration/every hasty: every: '1min' is below the minimum cadence ('5min')"
 		]);
 	});
 	it('an embedding origin is https://host[:port], for an app or kiosk (app/embed)', () => {

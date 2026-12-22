@@ -307,7 +307,7 @@ function withSyncs(code: readonly Discovered[], model: Discovered, binding: stri
 /**
  * The callback paths selected by the runner (the Guest ABI), retaining every role module's original initialization order:
  * a model's bodies under `model.<model>.bodies`, a policy's write checks, an automation's `body`, a custom
- * field's `check`, and an integration's `bodies.test`.
+ * field's `check`, and an integration's `bodies.test` and `bodies.check`.
  */
 function runtimeEntry(
 	root: string,

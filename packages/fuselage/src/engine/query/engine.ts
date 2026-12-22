@@ -1030,12 +1030,6 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					: [{ ir, approved: false }]
 			);
 			const asksApproved = asked.some(({ approved }) => approved);
-			if (asksApproved && reader.as !== 'workspace' && from !== 'Server')
-				return yield* FuselageError.make(
-					'invalid',
-					'decode',
-					"as_of 'approved' reads only in a server callback or automation"
-				);
 			const settled = asksApproved ? yield* withoutHeld() : undefined;
 			const settles = (part: Part) => part.approved && settled !== undefined;
 			const [stored, approved] = yield* Effect.all(
@@ -1043,7 +1037,10 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					run(asked.flatMap((part) => (settles(part) ? [] : [part.ir])), reader, bindings, from),
 					settled === undefined
 						? Effect.succeed<readonly Json[]>([])
-						: settled.run(asked.flatMap((part) => (settles(part) ? [part.ir] : [])), reader, bindings, from)
+						: settled
+								.run(asked.flatMap((part) => (settles(part) ? [part.ir] : [])), reader, bindings, from)
+								// a snapshot is kept by its read, and the same read of the stored rows keeps its own
+								.pipe(Effect.provideService(ReadSnapshots, undefined))
 				],
 				{ concurrency: 'unbounded' }
 			);
@@ -1337,8 +1334,8 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
  * printed read's rows (`printed`, each one JSON text) joined as they are, any other's each row as its `to_jsonb`; so N
  * reads cost one statement and one snapshot, and every answer is parsed once, here. Any other statement rides the same
  * round trip as itself. Placeholders are renumbered into one parameter list (compiled reads bind only `$n`
- * placeholders; their literals hold no `$<digit>`); past the bind cap the batch continues in a further statement of the
- * same round trip. A keyed read's members (`ctes`) are named CTEs, so a later member's `MemberRef` reads an earlier one
+ * placeholders; their literals hold no `$<digit>`); past the bind cap or the sub-select cap the batch continues in a
+ * further statement of the same round trip. A keyed read's members (`ctes`) are named CTEs, so a later member's `MemberRef` reads an earlier one
  * inside the statement.
  */
 export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
@@ -1374,7 +1371,8 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 	const composed: Sql[] = [];
 	let withs: string[] = [],
 		parts: string[] = [],
-		params: Json[] = [];
+		params: Json[] = [],
+		selects = 0;
 	const flush = () => {
 		if (parts.length > 0)
 			composed.push(
@@ -1386,13 +1384,21 @@ export const read_composed = Effect.fn('Fuselage.read_composed')(function* (
 		withs = [];
 		parts = [];
 		params = [];
+		selects = 0;
 	};
 	for (const m of folded) {
 		const s = statements[m];
 		if (s === undefined) return yield* corrupt('The composed read has no source statement.');
 		// one statement while any member is named: a reference never straddles two
-		if (!named && parts.length > 0 && params.length + s.params.length > LIMITS.statement.params)
+		const weight = s.text.split('(SELECT ').length - 1;
+		if (
+			!named &&
+			parts.length > 0 &&
+			(params.length + s.params.length > LIMITS.statement.params ||
+				selects + weight > LIMITS.statement.selects)
+		)
 			flush();
+		selects += weight;
 		const offset = params.length;
 		const text =
 			offset === 0

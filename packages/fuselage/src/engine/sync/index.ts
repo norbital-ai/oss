@@ -41,7 +41,7 @@ import type { Bindings, EngineActor } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { duration, iso } from '../runs/time.ts';
-import { instancesOf, integrationBody, writeStatus } from '../integrations/instances.ts';
+import { definitionOf, instancesOf, integrationBody, writeStatus } from '../integrations/instances.ts';
 import { makeRead } from './read.ts';
 import { makeDeliver } from './write.ts';
 import { SYNC_DELIVER } from './outbox.ts';
@@ -71,15 +71,13 @@ export type RemoteSync = {
 	readonly definition: string;
 	readonly read: boolean;
 	readonly write: boolean;
-	/** How often its read runs (`every`, default `'15min'`). */
-	readonly every: string;
 	/** The configuration field whose values partition its read (one cursor each). */
 	readonly partitions: string | undefined;
 	/** Outbound `sync.write` batch size (`1..500`, default `100`). */
 	readonly batch: number;
 	readonly entry: SyncEntry;
 };
-export const EVERY = '15min';
+const EVERY = '15min';
 const memo = new WeakMap<EngineManifest, ReadonlyMap<string, RemoteSync>>();
 /** Every remote sync by its run name `'<model>.sync.<sync>'`. */
 export const syncs_of = (m: EngineManifest): ReadonlyMap<string, RemoteSync> => {
@@ -101,7 +99,6 @@ export const syncs_of = (m: EngineManifest): ReadonlyMap<string, RemoteSync> => 
 								definition: entry.with,
 								read: entry.read === true,
 								write: entry.write === true,
-								every: entry.every ?? EVERY,
 								partitions: entry.partitions,
 								batch: entry.batch ?? 100,
 								entry
@@ -135,11 +132,21 @@ export const everyCron = (every: string): string => {
 	const days = Math.min(31, Math.floor(hours / 24));
 	return days === 1 ? '0 0 * * *' : `0 0 */${days} * *`;
 };
-/** Each remote read's periodic run, fired by the host's clock in the workspace's zone as an automation's cron is. */
+/** The integrations something reads through, in the order their syncs are declared. */
+export const connections_read = (m: EngineManifest): readonly string[] => [
+	...new Set([...syncs_of(m).values()].filter((s) => s.read).map((s) => s.definition))
+];
+/** The run of a connection's timer: it reads every sync through integration `definition`. */
+export const sync_pass = (definition: string) => `sync.read.${definition}`;
+/** One timer for each integration something reads through, fired by the host's clock in the workspace's zone as an automation's cron is. */
 export const syncTriggers = (m: EngineManifest): readonly CronEntry[] =>
-	[...syncs_of(m).values()]
-		.filter((s) => s.read)
-		.map((s) => ({ id: s.name, cron: everyCron(s.every), zone: m.workspace.tz }));
+	connections_read(m).map((definition) => ({
+		id: sync_pass(definition),
+		cron: everyCron(definitionOf(m, definition)?.every ?? EVERY),
+		zone: m.workspace.tz
+	}));
+/** A read's attempts, on its connection's timer or in a run of its own. */
+export const READ_RETRY = { attempts: 3, backoff: '10s' } as const;
 
 /** What a sync writes and reads as: the system actor of that sync on that instance (never sent back through it). */
 export const syncActor = (s: RemoteSync, instance: string, run: string): EngineActor => ({
@@ -256,29 +263,34 @@ export const SyncsLive = Layer.effect(
 			delivering = makeDeliver(e),
 			backfilling = makeBackfill(e),
 			hinting = makeHint(e);
-		const syncs = [...syncs_of(manifest).values()];
+		const inbound = [...syncs_of(manifest).values()].filter((s) => s.read),
+			connections = connections_read(manifest);
 		yield* registry.register(
 			{
 				...Object.fromEntries(
-					syncs
-						.filter((s) => s.read)
-						.map((s) => [
-							s.name,
-							(input: Json, run: Parameters<RunHandler>[1]) => reading.run(s, input, run)
-						])
+					inbound.map((s) => [
+						s.name,
+						(input: Json, run: Parameters<RunHandler>[1]) => reading.run(s, input, run)
+					])
+				),
+				...Object.fromEntries(
+					connections.map((definition) => [
+						sync_pass(definition),
+						(_input: Json, run: Parameters<RunHandler>[1]) => reading.pass(definition, run)
+					])
 				),
 				[SYNC_DELIVER]: () => delivering.deliver,
 				[SYNC_BACKFILL]: (input) => backfilling(input)
 			},
 			{
-				...Object.fromEntries(syncs.filter((s) => s.read).map((s) => [s.name, { attempts: 3, backoff: '10s' }])),
+				...Object.fromEntries([...inbound.map((s) => s.name), ...connections.map(sync_pass)].map((name) => [name, READ_RETRY])),
 				[SYNC_BACKFILL]: { attempts: 3, backoff: '10s' }
 			},
 			Object.fromEntries(
-				syncs.filter((s) => s.read).map((s) => [s.name, (now: number) => reading.rests(s, now)])
+				connections.map((definition) => [sync_pass(definition), (now: number) => reading.rests(definition, now)])
 			),
 			// a read's pages commit by compare-and-set on its cursor: entering a slot twice reads twice, never applies twice
-			syncs.filter((s) => s.read).map((s) => s.name)
+			connections.map(sync_pass)
 		);
 		return {
 			health: Effect.fn('Syncs.health')(function* (instance: string) {

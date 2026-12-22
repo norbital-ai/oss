@@ -853,11 +853,15 @@ export function makeDeliver(e: SyncEngine) {
 				capturePiece(claims, 'claimed', 'sys_outbox', claimSql('sync', {
 						at,
 						// An empty object marks a new claim before any dispatch. Older builds left no such evidence.
+						// A change settles the ones before it that never landed, so it carries their fields as its own.
 						set: `result = CASE WHEN q.delivery_op IS NULL THEN '{}'::jsonb ELSE q.result END,
 							delivery_op = coalesce(q.delivery_op, CASE WHEN q.op = 'delete' THEN 'delete'
 							WHEN ${missing} THEN 'create' ELSE 'update' END),
 							preserve_local = q.preserve_local OR (q.op <> 'create' AND ${missing})
-								OR (q.op = 'create' AND NOT (${missing}))`,
+								OR (q.op = 'create' AND NOT (${missing})),
+							changed = (SELECT coalesce(jsonb_agg(DISTINCT f), '[]'::jsonb) FROM (SELECT q.changed UNION ALL SELECT p.changed FROM sys_outbox p
+								WHERE p.sync = q.sync AND p.instance = q.instance AND p.record = q.record
+								AND p.seq < q.seq AND p.status = 'dead') x(fields), jsonb_array_elements(x.fields) f)`,
 						join: 'JOIN sys_integration i ON i.id = q.instance AND i.active',
 						where: `${ready(definitions)}
 							AND NOT EXISTS (SELECT 1 FROM sys_outbox p WHERE p.sync = q.sync AND p.instance = q.instance AND p.record = q.record

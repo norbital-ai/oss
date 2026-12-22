@@ -231,9 +231,9 @@ type ReadPayload<D, Mode = DriverReadOf<D>> = Mode extends 'cursor'
 	? {
 			readonly cursor: Json | null;
 			/**
-			 * Nothing was written in the workspace since this partition's last read on this host. A read that then finds its
-			 * source quiet can answer its cursor without querying the workspace, and the slot leaves the database asleep:
-			 * ask the source first, and the workspace only when this is false or the source moved.
+			 * No model this partition's reads have queried was written since its last read on this host. A read that then
+			 * finds its source quiet can answer its cursor without querying the workspace, and the slot leaves the database
+			 * asleep: ask the source first, and the workspace only when this is false or the source moved.
 			 */
 			readonly local_unchanged: boolean;
 		}
@@ -310,8 +310,10 @@ export type SyncWriteAck<M = string> =
  * into Settings — every active `sys_integration` row of the integration participates.
  * Pausing an existing replica stops delivery, while retaining later changes and deletes for its next activation.
  *
- * **When.** `read` runs every `every` (default `'15min'`), straight away (debounced) after a verified webhook, and on
- * "Sync now". Rows it writes are followed at once by the connection's sync of what they own (an order's lines).
+ * **When.** The connection has one timer, its integration's `every`: each time, every `read` through it runs, owners before
+ * what they own (an order, then its lines), the rest side by side. An integration that declares `check` asks its source
+ * one question first, and only the reads whose stamp moved run. A `read` also runs straight away (debounced) after a
+ * verified webhook, and on "Sync now". Rows it writes are followed at once by the connection's sync of what they own.
  * `partitions` names a many-valued text configuration field: one cursor per value (calendar ids); a dropped
  * value releases its cursor and id map, and its rows stay. `write` runs from the outbox after each committed change.
  * Active connections initialize existing rows in durable batches. Rows held for approval wait until the request
@@ -329,7 +331,7 @@ export type SyncWriteAck<M = string> =
  *
  * | Failure | Handled by |
  * | --- | --- |
- * | A webhook is lost | The next `read` runs by cursor on `every` and catches up; webhooks only make it sooner. |
+ * | A webhook is lost | The connection's next timed `read` catches up by cursor; webhooks only make it sooner. |
  * | Webhooks arrive twice | Stored by delivery id; a duplicate is acknowledged and dropped. |
  * | Changes arrive out of order | `$version`: an older version never overwrites a newer one. |
  * | A read or a write is cut off mid-batch | The page cursor commits with its rows. An HTTP retry checks the original batch and request fingerprints before sending. |
@@ -383,15 +385,11 @@ export type RemoteSync<M, S extends string = string, X = SyncData<M, S>, D = Def
 	 * unknown one, or one scoped by `actor.*` other than `actor.instance` (the instance it reads or writes).
 	 */
 	policies: NonEmpty<PolicyName>;
-	/**
-	 * How often each connection reads (default `'15min'`). Over a conversation or `items` driver, hints bring the news, so
-	 * a healthy sync reads once a day as a backstop; a failing one keeps its own shorter rest.
-	 */
-	every?: Duration;
 	partitions?: string;
 	/**
-	 * Persist the last fully observed read in `sys_integration.status.observed['<model>.sync.<sync>']`.
-	 * A quiet successful poll costs one status update. The default leaves quiet reads write-free.
+	 * Persist the last fully observed read in `sys_integration.status.observed['<model>.sync.<sync>']`: when it last ran,
+	 * or when the integration's `check` last found it unmoved. A timer's round costs one status update for all of them.
+	 * The default leaves quiet reads write-free.
 	 */
 	report_observation?: boolean;
 	/** During initialization, seed only unmapped rows with 'unbound'. Live local edits still enqueue normally. Default 'all' also catches up mapped rows. */
@@ -415,7 +413,6 @@ interface SyncFor<X> {
 	parser?: readonly (BuiltinParser | { type: MimePattern; extensions: readonly `.${string}`[]; parse: unknown })[];
 	schema?: Inputs<X, 'schema'>;
 	context?: Inputs<X, 'context'>;
-	every?: Duration;
 	partitions?: string;
 	report_observation?: boolean;
 	/** During initialization, seed only unmapped rows with 'unbound'. Live local edits still enqueue normally. Default 'all' also catches up mapped rows. */
@@ -431,7 +428,6 @@ export type SyncLiteral = {
 	parser?: readonly (string | { type: string; extensions: readonly string[]; parse: GeneratorBody })[];
 	schema?: InputFields;
 	context?: InputFields;
-	every?: string;
 	partitions?: string;
 	report_observation?: boolean;
 	/** During initialization, seed only unmapped rows with 'unbound'. Live local edits still enqueue normally. Default 'all' also catches up mapped rows. */
@@ -465,7 +461,7 @@ const guest = (body: GeneratorBody | undefined) =>
 /**
  * `src/data/model/<…>/<model>/+<sync>.sync.ts`, beside its model's `+model.ts`: how that model's rows are exchanged with a file
  * (`with: 'file'`: the native Import, Download template and Export toolbar actions from its `parser`/`read`/`write`) or
- * with another system through integration `with` (runs on `every`). `model` must be the leaf folder's name and `name`
+ * with another system through integration `with` (on the connection's timer). `model` must be the leaf folder's name and `name`
  * the file's. A file's rows enter as the member importing; a remote sync's pages are written as the reserved system
  * identity holding its `policies`, never as admin. `context` is input, never authority; only returned source fields change. Run by `ctx.sync_control`, a native
  * control or the sync's schedule, never by a page script.

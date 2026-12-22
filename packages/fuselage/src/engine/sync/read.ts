@@ -1,5 +1,8 @@
-// A remote sync's read: the run `'<model>.sync.<sync>'` reads each active instance (× partition) from its
-// cursor. One page per guest call — what `read` returns from the cursor, the driver's pushed `items` (calendar) and the
+// A remote sync's read. A connection has one timer (`pass`, the run `'sync.read.<integration>'`): it asks the source what
+// moved (the integration's `check`, when it declares one), then reads each sync that did, owners before what they own and
+// the rest side by side. A webhook, "Sync now" or a long read's continuation reads one sync in a run of its own
+// (`'<model>.sync.<sync>'`). Either way a sync reads each active instance (× partition) from its cursor, and by one run at
+// a time. One page per guest call — what `read` returns from the cursor, the driver's pushed `items` (calendar) and the
 // deliveries the inbox holds for it (webhooks, a conversation's messages and the reports of messages the sync sent) — is
 // committed as ONE act statement on the sync's model (`Sync` mode, judged by no grant, writing only the fields the
 // page returned): its upserts by record id, its deletes, the `sys_sync` cursor by compare-and-set, the `sys_sync_row` id
@@ -11,7 +14,7 @@
 // time, resumably. One failing instance never holds the others back; its health lands on `sys_integration.status.health`
 // only when it changes. A sync over a driver that pushes (a conversation's messages, a calendar's items) hears its news
 // from hints, so while healthy its slots rest until tomorrow; a page that found nothing and moved nothing commits nothing.
-import { Clock, Effect, Predicate, Schema, Struct } from 'effect';
+import { Clock, Effect, Option, Predicate, Schema, Semaphore, Struct } from 'effect';
 import { canonical, database_value, q, sha256_hex } from '@norbital-ai/store';
 import { madeByConnection } from '../log.ts';
 import { driver_of } from '../../decl/runtime/integration.ts';
@@ -34,7 +37,8 @@ import {
 	integrationBody,
 	type Instance
 } from '../integrations/instances.ts';
-import { syncActor, syncs_of, type RemoteSync, type SyncEngine } from './index.ts';
+import { ReadDeps } from '../query/engine.ts';
+import { READ_RETRY, syncActor, syncs_of, type RemoteSync, type SyncEngine } from './index.ts';
 import { remoteVersionNewer } from './version.ts';
 
 type Obj = { readonly [k: string]: Json };
@@ -44,6 +48,10 @@ const PAGE_ROWS = 1000;
 const RESULT_MAX_ROWS = LIMITS.act.rows;
 /** Pages a run reads before it queues its continuation. */
 const PAGES = 1000;
+/** Pages a sync reads on its connection's timer before the rest goes on in a run of its own: a long import never holds up the others. */
+const PASS_PAGES = 20;
+/** Syncs of one connection its timer reads at once. */
+const PASS_READS = 6;
 const HealthSchema = Schema.Struct({
 	state: Schema.Literals(['ready', 'attention']),
 	code: Schema.optionalKey(Schema.String),
@@ -59,7 +67,9 @@ const READY: Health = { state: 'ready' };
 const MINUTE = 60_000,
 	DAY = 1_440 * MINUTE,
 	/** An unconnected sync stays asleep until a workspace write (such as activating an integration) wakes it. */
-	UNCONNECTED_REST = 365 * DAY;
+	UNCONNECTED_REST = 365 * DAY,
+	/** How long a `check` stamp vouches for a sync: each is read at least this often, whatever its stamp says. */
+	VOUCHED = 60 * MINUTE;
 /**
  * When a read rests to after `failures` failed slots: a minute, doubling, an hour at most, on a whole multiple of its
  * length, so a workspace's failing syncs wake its database together rather than one after another.
@@ -160,6 +170,10 @@ const worst = (all: Iterable<Health | null>): Health => {
 	for (const h of all) if (h?.state === 'attention') return Struct.omit(h, ['failures', 'retry_at', 'since']);
 	return READY;
 };
+/** What an integration's `check` answers: a stamp for each sync it knows, by `'<model>.<sync>'`. */
+const CheckSchema = Schema.Record(Schema.String, Schema.UndefinedOr(Schema.String));
+/** What starts a read: a run's id, cause and attempt. */
+type Start = { readonly id: string; readonly cause?: string; readonly attempts?: number };
 const text = (v: Json) => {
 	const x = database_value(v);
 	return typeof x === 'string' ? x : JSON.stringify(x);
@@ -198,13 +212,29 @@ export function makeRead(e: SyncEngine) {
 					([field, { to, owned }]) => owned && to === s.model && field.startsWith(`${child.model}.`)
 				)
 		);
-	/** One read run's work on one instance, as that sync's actor. */
-	function session(s: RemoteSync, inst: Instance, run: string, authority: Authority) {
+	const reads_of = (definition: string) =>
+		[...syncs_of(m).values()].filter((s) => s.read && s.definition === definition);
+	/** A connection's reads in the order its timer runs them: what owns, then what is owned; each wave side by side. */
+	const waves = (definition: string) => {
+		const left = new Set(reads_of(definition)),
+			out: RemoteSync[][] = [];
+		while (left.size > 0) {
+			const owned = new Set([...left].flatMap((s) => owning(s).filter((child) => child !== s)));
+			const free = [...left].filter((s) => !owned.has(s));
+			// models that own each other have no first
+			const wave = free.length > 0 ? free : [...left];
+			for (const s of wave) left.delete(s);
+			out.push(wave);
+		}
+		return out;
+	};
+	/** One read run's work on one instance, as that sync's actor. `follow`: what its rows own is read next, in runs of their own. */
+	function session(s: RemoteSync, inst: Instance, run: string, authority: Authority, follow = true) {
 		const actor: EngineActor = syncActor(s, inst.id, run);
 		let n = 0;
 		/** What the read has written so far, for the connection's log. */
 		const tally = { changed: 0, removed: 0 };
-		return { s, inst, run, actor, authority, tally, id: () => `${run}:${inst.id}:${n++}` };
+		return { s, inst, run, actor, authority, tally, follow, id: () => `${run}:${inst.id}:${s.name}:${n++}` };
 	}
 	type Session = ReturnType<typeof session>;
 	/**
@@ -359,7 +389,7 @@ export function makeRead(e: SyncEngine) {
 			);
 		x.tally.changed += o.records.filter(({ model }) => model === s.model).length;
 		x.tally.removed += deletes.length;
-		for (const child of owning(s))
+		if (x.follow) for (const child of owning(s))
 			yield* enqueue_read(child.name, { instance: x.inst.id, partition: '' }, { cause: 'provider' });
 		return { ...next, version: state.version + 1 };
 	});
@@ -626,7 +656,9 @@ export function makeRead(e: SyncEngine) {
 		partition: string,
 		state: State,
 		outerCursor: Json,
-		unchanged: boolean
+		unchanged: boolean,
+		/** Every model its body queries here is added. */
+		queried: Set<string>
 	) {
 		const s = x.s,
 			inst = x.inst,
@@ -711,7 +743,10 @@ export function makeRead(e: SyncEngine) {
 				if (buf.size >= (keepTail ? PAGE_ROWS + 1 : PAGE_ROWS)) yield* flushFull(keepTail);
 			}
 		});
-		const answer = yield* integrationBody(e, {
+		const answer = yield* integrationBody({
+			...e,
+			read: (...ask) => e.read(...ask).pipe(Effect.provideService(ReadDeps, queried))
+		}, {
 			id: x.id(),
 			actor: x.actor,
 			kind: 'syncRead',
@@ -800,14 +835,18 @@ export function makeRead(e: SyncEngine) {
 		x: Session,
 		partition: string,
 		stored: State | undefined,
-		digest: string
+		digest: string,
+		most: number
 	) {
 		const s = x.s;
 		const key = readKey(s, x.inst.id, partition);
-		// counted before the read, so a write that lands while it runs makes the next read look again
-		const writes = db.writes();
-		let unchanged = localWrites.get(key) === writes && stored?.digest === digest;
-		localWrites.delete(key);
+		const before = queries.get(key);
+		let unchanged = unwritten(before) && stored?.digest === digest;
+		// taken before the read, so a write that lands while it runs makes the next read look again; told nothing was
+		// written, its body may query nothing, and what it stands on is still what it queried last
+		const at = yield* e.live.v,
+			queried = new Set(unchanged ? before?.models : []);
+		queries.delete(key);
 		let state: State =
 			stored !== undefined && stored.digest === digest
 				? stored
@@ -823,7 +862,7 @@ export function makeRead(e: SyncEngine) {
 			wrote = 0,
 			done = false;
 		const finished = () => {
-			localWrites.set(key, writes);
+			queries.set(key, { models: queried, at });
 			return { state, pages: wrote, complete: true };
 		};
 		/** The rest of this read goes on in a run of its own. */
@@ -845,7 +884,7 @@ export function makeRead(e: SyncEngine) {
 		for (;;) {
 			if (state.phase !== 'reconcile' && done) return finished();
 			// a continuation run resumes this instance and partition, never an in-process loop past the cap
-			if (pages >= PAGES) return yield* continued();
+			if (pages >= most) return yield* continued();
 			pages++;
 			if (state.phase === 'reconcile') {
 				state = yield* reconcile(x, partition, state);
@@ -853,7 +892,7 @@ export function makeRead(e: SyncEngine) {
 				continue;
 			}
 			const outerCursor = state.cursor;
-			const r = yield* unlessSpent(read(x, partition, state, outerCursor, unchanged));
+			const r = yield* unlessSpent(read(x, partition, state, outerCursor, unchanged, queried));
 			if (r === null) return yield* continued();
 			state = r.liveState();
 			const { page, consumed } = r;
@@ -908,11 +947,26 @@ export function makeRead(e: SyncEngine) {
 			done = !page.more && consumed.length < PAGE_ROWS;
 		}
 	});
+	/**
+	 * Tells the connection how its reads stand: its health is the worst of its syncs', as each last left it, and `unread`
+	 * is the health of those that failed before they reached a partition of their own.
+	 */
 	const settle = Effect.fn('Syncs.settle')(function* (
-		inst: Instance,
-		healths: ReadonlyMap<string, Health | null>,
-		observed?: Readonly<Record<string, string | null>>
+		definition: string,
+		instance: string,
+		observed: Readonly<Record<string, string | null>> = {},
+		unread: ReadonlyMap<string, Health> = new Map()
 	) {
+		const seen = yield* observe(definition);
+		const inst = seen.instances.find((i) => i.id === instance);
+		if (inst === undefined) return;
+		const healths = new Map<string, Health | null>([
+			// a sync the source no longer declares is never read again: how it last went is not the connection's health
+			...seen.rows
+				.filter((row) => row.instance === instance && syncs_of(m).has(row.sync))
+				.map((row) => [`${row.sync}\u0000${row.partition}`, row.health] as const),
+			...[...unread].map(([sync, health]) => [`${sync}\u0000`, health] as const)
+		]);
 		const sorted = [...healths].sort(([a], [b]) => a.localeCompare(b));
 		const next = worst(sorted.map(([, h]) => h));
 		// A failure begins with the first partition to fail. It does not advance the observation.
@@ -927,11 +981,12 @@ export function makeRead(e: SyncEngine) {
 				: READY;
 		const before = Predicate.isObject(inst.status) ? (inst.status['failing'] ?? {}) : {};
 		const changed = canonical(prev) !== canonical(next) || canonical(before) !== canonical(failing);
-		if (!changed && !observed) return;
+		const tells = Object.keys(observed).length > 0;
+		if (!changed && !tells) return;
 		// a notice on a health change is an ordinary automation on `sys_integration` updates
 		yield* e.status(inst.id, {
-			...(changed ? {health: next, failing} : {}),
-			...(observed ? { observed } : {})
+			...(changed ? { health: next, failing } : {}),
+			...(tells ? { observed } : {})
 		});
 	});
 	/** The partitions a sync reads of an instance: its configured ones, else the instance whole. */
@@ -946,10 +1001,24 @@ export function makeRead(e: SyncEngine) {
 	/** What this generation last learned: each resting sync's end, so a slot in its rest asks no database. */
 	const known = new Map<string, { readonly until: number; readonly integrations: number }>();
 	/**
-	 * The write count each partition's last finished read began at: equal now, nothing was written here since, and the
-	 * next read is told so (`local_unchanged`), so a feed whose source is quiet can answer without asking the workspace.
+	 * The models each partition's last finished read queried, and the commit it began at: with none of them written since,
+	 * the next read is told so (`local_unchanged`), so a feed whose source is quiet can answer without asking the workspace.
 	 */
-	const localWrites = new Map<string, number>();
+	const queries = new Map<string, { readonly models: ReadonlySet<string>; readonly at: number }>();
+	const unwritten = (last: { readonly models: ReadonlySet<string>; readonly at: number } | undefined) =>
+		last !== undefined && [...last.models].every((model) => e.live.written(model) <= last.at);
+	/** What the source's `check` said of each sync just before its last complete, healthy read, and when. */
+	const stamps = new Map<string, { readonly stamp: string; readonly at: number }>();
+	/** The syncs a timer's run left failing, read again on its next attempt. A host that restarts leaves them to the next slot. */
+	const unfinished = new Map<string, ReadonlySet<string>>();
+	/** One read of a sync and connection at a time: its timer's and a run of its own would race for the cursor. */
+	const turns = new Map<string, Semaphore.Semaphore>();
+	const turn = (s: RemoteSync, instance: string) => {
+		const key = readKey(s, instance, '');
+		let held = turns.get(key);
+		if (held === undefined) turns.set(key, (held = Semaphore.makeUnsafe(1)));
+		return held;
+	};
 	/** When this generation last read each partition: a quiet read commits nothing, so `last_read_at` stands still. */
 	const lastRead = new Map<string, { readonly instance: string; readonly at: number }>();
 	const readKey = (s: RemoteSync, instance: string, partition: string) =>
@@ -976,9 +1045,9 @@ export function makeRead(e: SyncEngine) {
 	 * with no active connection at all (any workspace write, including activating an integration, wakes it).
 	 * `undefined` while one can read. Asks the database only when it is awake or the rest is over.
 	 */
-	const eligible = (i: Instance, s: RemoteSync) =>
+	const eligible = (i: Instance, definition: string) =>
 		i.active &&
-		i.integration === s.definition &&
+		i.integration === definition &&
 		(i.definition.driver !== 'sqlserver' ||
 			e.links.unpaced ||
 			(Predicate.isObject(i.status) &&
@@ -1014,8 +1083,7 @@ export function makeRead(e: SyncEngine) {
 		seen.set(definition, next);
 		return next;
 	});
-	const rests = Effect.fn('Syncs.rests')(function* (s: RemoteSync, now: number) {
-		if (!e.links.available) return undefined;
+	const restOfSync = Effect.fn('Syncs.restOfSync')(function* (s: RemoteSync, now: number) {
 		const held = known.get(s.name);
 		if (
 			held !== undefined &&
@@ -1027,7 +1095,7 @@ export function makeRead(e: SyncEngine) {
 		const integrations = db.integrationWrites();
 		const observed = yield* db.quietly(observe(s.definition));
 		const stored = {
-			instances: observed.instances.filter((i) => eligible(i, s)),
+			instances: observed.instances.filter((i) => eligible(i, s.definition)),
 			rows: observed.rows.filter((row) => row.sync === s.name)
 		};
 		const ends = stored.instances.flatMap((inst) =>
@@ -1045,171 +1113,326 @@ export function makeRead(e: SyncEngine) {
 		else known.delete(s.name);
 		return until > now ? until : undefined;
 	});
-	const run = Effect.fn('Syncs.run')(function* (
+	/** When a connection's timer with nothing to read next has something: the first of its syncs' rests to end. */
+	const rests = Effect.fn('Syncs.rests')(function* (definition: string, now: number) {
+		if (!e.links.available) return undefined;
+		let first = Infinity;
+		for (const s of reads_of(definition)) {
+			const until = yield* restOfSync(s, now);
+			if (until === undefined) return undefined;
+			first = Math.min(first, until);
+		}
+		return first;
+	});
+	/**
+	 * Reads sync `s` of connection `held`, each partition from its own cursor. A failure is told, not raised: it is kept as
+	 * the partition's health, or answered as the sync's own (`unread`) when it reached none. `slot`: the timer's first
+	 * attempt, which leaves a resting partition alone. `observed` is the oldest of its partitions' last reads.
+	 */
+	const readSync = Effect.fn('Syncs.readSync')(function* (
 		s: RemoteSync,
-		input: Json,
-		start: { readonly id: string; readonly cause?: string; readonly attempts?: number }
+		held: Instance,
+		start: Start,
+		options: {
+			readonly partition?: string | undefined;
+			readonly slot: boolean;
+			readonly pages: number;
+			readonly follow: boolean;
+			readonly stamp?: string | undefined;
+		}
 	) {
-		// live environments only: a host binds links there and nowhere else, so a preview or a fork reads nothing, records
-		// no health and wakes no automation on its instances
-		if (!e.links.available) return { pages: 0, unlinked: true };
-		const runId = start.id,
-			// only a slot rests: its own retries, and a person's start, read
-			slot = start.cause === 'cron' && start.attempts === 1;
-		const args = Predicate.isObject(input) ? input : {};
-		const only = typeof args['instance'] === 'string' ? args['instance'] : undefined;
-		const observed = yield* observe(s.definition);
-		const instances = observed.instances.filter(
-			(i) => eligible(i, s) && (only === undefined || i.id === only)
+		const seen = yield* observe(s.definition);
+		const inst = seen.instances.find((i) => i.id === held.id) ?? held;
+		const states = new Map(
+			seen.rows
+				.filter((row) => row.instance === inst.id && row.sync === s.name)
+				.map((row): [string, StoredRow] => [row.partition, row])
 		);
-		if (instances.length === 0) return { pages: 0, unconnected: true };
-		const stored = observed.rows;
 		// a changed declaration of what is read (its integration, its partitions, its over) starts again from no cursor
 		const digest = syncDigest(s);
 		const failures: EngineError[] = [];
-		let pages = 0;
-		for (const inst of instances) {
-			const rows = stored.filter((row) => row.instance === inst.id);
-			// a sync the source no longer declares is never read again: how it last went is not the connection's health
-			const healths = new Map(
-				rows.flatMap((row) =>
-					syncs_of(m).has(row.sync) ? [[`${row.sync}\u0000${row.partition}`, row.health] as const] : []
-				)
+		let pages = 0,
+			wrote = false,
+			whole = options.partition === undefined,
+			partition: string | undefined,
+			unread: Health | undefined,
+			observed: string | undefined;
+		stamps.delete(readKey(s, inst.id, ''));
+		yield* Effect.gen(function* () {
+			const work = session(
+				s,
+				inst,
+				start.id,
+				yield* e.authority(
+					{ actor: syncActor(s, inst.id, start.id), policies: s.entry.policies ?? [], admin: false },
+					`sync:${s.name}:${inst.id}`
+				),
+				options.follow
 			);
-			const states = new Map(
-				rows
-					.filter((row) => row.sync === s.name)
-					.map((row): [string, StoredRow] => [row.partition, row])
-			);
-			let partition: string | undefined;
-			let observation: string | undefined;
-			yield* Effect.gen(function* () {
-				const work = session(
-					s,
-					inst,
-					runId,
-					yield* e.authority(
-						{ actor: syncActor(s, inst.id, runId), policies: s.entry.policies ?? [], admin: false },
-						`sync:${s.name}:${inst.id}`
-					)
-				);
-				const partitions = partitionsOf(s, inst);
-				// a partition the configuration dropped releases its cursor and id map; its rows stay as they are
-				const dropped = [...states.keys()].filter((p) => !partitions.includes(p));
-				if (dropped.length > 0) {
-					const c = new Chain(), where = `sync = ${c.p(s.name)} AND instance = ${c.p(inst.id)}
-						AND partition = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(dropped)}::jsonb)))`;
-					capturePiece(c, 'released', 'sys_sync_row', `DELETE FROM sys_sync_row WHERE ${where}`);
-					capturePiece(c, 'dropped', 'sys_sync', `DELETE FROM sys_sync WHERE ${where}`);
-					yield* nativeCommit(db.write, e.live.publish, c, CapturedResult);
-					for (const p of dropped) healths.delete(`${s.name}\u0000${p}`);
+			const partitions = partitionsOf(s, inst);
+			// a partition the configuration dropped releases its cursor and id map; its rows stay as they are
+			const dropped = [...states.keys()].filter((p) => !partitions.includes(p));
+			if (dropped.length > 0) {
+				const c = new Chain(), where = `sync = ${c.p(s.name)} AND instance = ${c.p(inst.id)}
+					AND partition = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(dropped)}::jsonb)))`;
+				capturePiece(c, 'released', 'sys_sync_row', `DELETE FROM sys_sync_row WHERE ${where}`);
+				capturePiece(c, 'dropped', 'sys_sync', `DELETE FROM sys_sync WHERE ${where}`);
+				yield* nativeCommit(db.write, e.live.publish, c, CapturedResult);
+			}
+			for (partition of options.partition === undefined
+				? partitions
+				: partitions.filter((p) => p === options.partition)) {
+				if (
+					options.slot &&
+					readableAt(s, inst.id, partition, states.get(partition)) >
+						(yield* Clock.currentTimeMillis)
+				) {
+					whole = false;
+					continue;
 				}
-				for (partition of typeof args['partition'] === 'string'
-					? partitions.filter((p) => p === args['partition'])
-					: partitions) {
-					if (
-						slot &&
-						readableAt(s, inst.id, partition, states.get(partition)) >
-							(yield* Clock.currentTimeMillis)
-					)
-						continue;
-					const began = yield* Clock.currentTimeMillis,
-						before = { ...work.tally };
-					const done = yield* partitionRun(work, partition, states.get(partition), digest);
-					pages += done.pages;
-					const changed = work.tally.changed - before.changed,
-						removed = work.tally.removed - before.removed,
-						recovered =
-							states.get(partition)?.health?.state === 'attention' && done.state.health?.state !== 'attention';
-					// a read that found nothing new is the connection's health, not an event
-					if (changed > 0 || removed > 0 || recovered)
-						yield* e.log({
-							event: 'connection.read',
-							attributes: {
-								model: s.model,
-								...(partition === '' ? {} : { partition }),
-								changed,
-								removed,
-								...(recovered ? { recovered } : {}),
-								ms: (yield* Clock.currentTimeMillis) - began
-							}
-						});
-					if (done.complete && done.state.health?.state !== 'attention') lastRead.set(readKey(s, inst.id, partition), {
+				const began = yield* Clock.currentTimeMillis,
+					before = { ...work.tally };
+				const done = yield* partitionRun(work, partition, states.get(partition), digest, options.pages);
+				pages += done.pages;
+				const changed = work.tally.changed - before.changed,
+					removed = work.tally.removed - before.removed,
+					recovered =
+						states.get(partition)?.health?.state === 'attention' && done.state.health?.state !== 'attention';
+				if (changed > 0 || removed > 0) wrote = true;
+				// a read that found nothing new is the connection's health, not an event
+				if (changed > 0 || removed > 0 || recovered)
+					yield* e.log({
+						event: 'connection.read',
+						attributes: {
+							model: s.model,
+							...(partition === '' ? {} : { partition }),
+							changed,
+							removed,
+							...(recovered ? { recovered } : {}),
+							ms: (yield* Clock.currentTimeMillis) - began
+						}
+					});
+				if (done.complete && done.state.health?.state !== 'attention')
+					lastRead.set(readKey(s, inst.id, partition), {
 						instance: inst.id,
 						at: yield* Clock.currentTimeMillis
 					});
-					healths.set(`${s.name}\u0000${partition}`, done.state.health);
-				}
-				if (s.entry.report_observation && partitions.length > 0) {
-					let oldest = Infinity;
-					for (const part of partitions) {
-						const read = lastRead.get(readKey(s, inst.id, part));
-						if (read === undefined) return;
-						oldest = Math.min(oldest, read.at);
-					}
-					observation = iso(oldest);
-				}
-			}).pipe(
-				Effect.catch((error) =>
-					Effect.gen(function* () {
-						failures.push(error);
-						const prior = partition === undefined ? undefined : states.get(partition),
-							slots = Math.max(1, (prior?.health?.failures ?? 0) + (start.attempts === 1 ? 1 : 0));
-						const now = yield* Clock.currentTimeMillis;
-						const failed: Health = {
-							state: 'attention',
-							code: error instanceof FuselageError ? error.code : 'processingFailure',
-							message: error instanceof Error ? error.message.slice(0, 500) : String(error),
+				else whole = false;
+			}
+			observed = observation(s, inst);
+			if (whole && options.stamp !== undefined)
+				stamps.set(readKey(s, inst.id, ''), { stamp: options.stamp, at: yield* Clock.currentTimeMillis });
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					failures.push(error);
+					const prior = partition === undefined ? undefined : states.get(partition),
+						slots = Math.max(1, (prior?.health?.failures ?? 0) + (start.attempts === 1 ? 1 : 0));
+					const now = yield* Clock.currentTimeMillis;
+					const failed: Health = {
+						state: 'attention',
+						code: error instanceof FuselageError ? error.code : 'processingFailure',
+						message: error instanceof Error ? error.message.slice(0, 500) : String(error),
+						failures: slots,
+						since: prior?.health?.since ?? iso(now),
+						retry_at: iso(
+							inst.definition.driver === 'sqlserver' && is_transient(error)
+								? now
+								: restEnd(slots, now)
+						)
+					};
+					yield* e.log({
+						event: 'connection.read_failed',
+						severity: 'error',
+						attributes: {
+							model: s.model,
+							...(partition === undefined || partition === '' ? {} : { partition }),
+							message: failed.message ?? '',
 							failures: slots,
-							since: prior?.health?.since ?? iso(now),
-							retry_at: iso(
-								inst.definition.driver === 'sqlserver' && is_transient(error)
-									? now
-									: restEnd(slots, now)
-							)
-						};
-						healths.set(`${s.name}\u0000${partition ?? ''}`, failed);
-						yield* e.log({
-							event: 'connection.read_failed',
-							severity: 'error',
-							attributes: {
-								model: s.model,
-								...(partition === undefined || partition === '' ? {} : { partition }),
-								message: failed.message ?? '',
-								failures: slots,
-								retry_at: failed.retry_at ?? null
-							}
-						});
-						// A failure before reading a partition belongs to the connection health.
-						if (partition === undefined) return;
-						const c = new Chain();
-						capturePiece(c, 'sync_failed', 'sys_sync',
-							`INSERT INTO sys_sync (id, sync, instance, partition, health, digest, cycle, version)
-							VALUES (uuidv7(), ${c.p(s.name)}, ${c.p(inst.id)}, ${c.p(partition)},
-								${c.p(JSON.stringify(failed))}::jsonb, ${c.p(prior?.digest ?? digest)}, ${c.p(prior?.cycle ?? 0)}, 1)
-							ON CONFLICT (sync, instance, partition) DO UPDATE SET health = excluded.health`);
-						yield* nativeCommit(db.write, e.live.publish, c, CapturedResult)
-							.pipe(Effect.catch((written) => Effect.sync(() => failures.push(written))));
-					})
-				),
-				madeByConnection(inst, { automation: s.name, run: runId, invocation: runId })
+							retry_at: failed.retry_at ?? null
+						}
+					});
+					// A failure before reading a partition belongs to the connection health.
+					if (partition === undefined) {
+						unread = failed;
+						return;
+					}
+					const c = new Chain();
+					capturePiece(c, 'sync_failed', 'sys_sync',
+						`INSERT INTO sys_sync (id, sync, instance, partition, health, digest, cycle, version)
+						VALUES (uuidv7(), ${c.p(s.name)}, ${c.p(inst.id)}, ${c.p(partition)},
+							${c.p(JSON.stringify(failed))}::jsonb, ${c.p(prior?.digest ?? digest)}, ${c.p(prior?.cycle ?? 0)}, 1)
+						ON CONFLICT (sync, instance, partition) DO UPDATE SET health = excluded.health`);
+					yield* nativeCommit(db.write, e.live.publish, c, CapturedResult)
+						.pipe(Effect.catch((written) => Effect.sync(() => failures.push(written))));
+				})
+			),
+			madeByConnection(inst, { automation: s.name, run: start.id, invocation: start.id })
+		);
+		if (failures.length > 0) known.delete(s.name);
+		return { pages, wrote, observed, unread, failure: failures[0] };
+	});
+	/** The oldest of a sync's last reads, for one that reports it; nothing while a partition was never read whole. */
+	const observation = (s: RemoteSync, inst: Instance): string | undefined => {
+		const partitions = partitionsOf(s, inst);
+		if (s.entry.report_observation !== true || partitions.length === 0) return undefined;
+		let oldest = Infinity;
+		for (const partition of partitions) {
+			const read = lastRead.get(readKey(s, inst.id, partition));
+			if (read === undefined) return undefined;
+			oldest = Math.min(oldest, read.at);
+		}
+		return iso(oldest);
+	};
+	/** One sync's own run: a webhook, "Sync now", a long read's continuation, or what a parent's new rows own. */
+	const run = Effect.fn('Syncs.run')(function* (s: RemoteSync, input: Json, start: Start) {
+		// live environments only: a host binds links there and nowhere else, so a preview or a fork reads nothing, records
+		// no health and wakes no automation on its instances
+		if (!e.links.available) return { pages: 0, unlinked: true };
+		const args = Predicate.isObject(input) ? input : {};
+		const only = typeof args['instance'] === 'string' ? args['instance'] : undefined,
+			partition = typeof args['partition'] === 'string' ? args['partition'] : undefined;
+		const instances = (yield* observe(s.definition)).instances.filter(
+			(i) => eligible(i, s.definition) && (only === undefined || i.id === only)
+		);
+		if (instances.length === 0) return { pages: 0, unconnected: true };
+		const failures: EngineError[] = [];
+		let pages = 0;
+		for (const inst of instances) {
+			const got = yield* turn(s, inst.id).withPermit(
+				readSync(s, inst, start, { partition, slot: false, pages: PAGES, follow: true })
 			);
-			yield* settle(inst, healths, observation ? { [s.name]: observation } : undefined).pipe(
+			pages += got.pages;
+			if (got.failure !== undefined) failures.push(got.failure);
+			yield* settle(
+				s.definition,
+				inst.id,
+				got.observed === undefined ? {} : { [s.name]: got.observed },
+				got.unread === undefined ? undefined : new Map([[s.name, got.unread]])
+			).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+		}
+		if (failures[0] !== undefined) return yield* Effect.fail(failures[0]);
+		return { pages };
+	});
+	/**
+	 * The connection's `check`: each sync's stamp, under the configuration it was asked for. One that declares none, or
+	 * whose question failed, vouches for nothing, and every sync reads.
+	 */
+	const check = Effect.fn('Syncs.check')(function* (inst: Instance, start: Start) {
+		if (m.integrations[inst.integration]?.check !== true) return new Map<string, string>();
+		return yield* integrationBody(e, {
+			id: `${start.id}:${inst.id}:check`,
+			actor: { kind: 'system', run: start.id, by: { platform: `${inst.integration}.check` } },
+			kind: 'integration',
+			target: `integration_definition.${inst.integration}.bodies.check`,
+			args: [{ $ctx: true }],
+			instance: inst.id,
+			configuration: inst.configuration,
+			held: inst
+		}).pipe(
+			Effect.flatMap((answer) =>
+				Schema.decodeUnknownEffect(CheckSchema)(answer).pipe(
+					Effect.mapError((error) =>
+						FuselageError.make('bad_answer', 'guest', `${inst.integration}: check ${error.message}`)
+					)
+				)
+			),
+			Effect.map((answer) =>
+				new Map(
+					Object.entries(answer).flatMap(([target, stamp]): [string, string][] =>
+						stamp === undefined ? [] : [[target, canonical([stamp, inst.configuration])]]
+					)
+				)
+			),
+			Effect.catch((error) =>
+				e.log({
+					event: 'connection.check_failed',
+					severity: 'warn',
+					attributes: { message: error.message.slice(0, 500) }
+				}).pipe(Effect.as(new Map<string, string>()))
+			),
+			madeByConnection(inst, { run: start.id, invocation: start.id })
+		);
+	});
+	/** Whether a sync's last read still stands: the source's stamp is the one it was made under, and nothing it queried here was written. */
+	const stands = (s: RemoteSync, inst: Instance, stamp: string | undefined, now: number) => {
+		const last = stamps.get(readKey(s, inst.id, ''));
+		return (
+			stamp !== undefined &&
+			last?.stamp === stamp &&
+			now < last.at + VOUCHED &&
+			partitionsOf(s, inst).every((partition) => unwritten(queries.get(readKey(s, inst.id, partition))))
+		);
+	};
+	/** A connection's timer: one question to the source, then a read of each sync that may have news. */
+	const pass = Effect.fn('Syncs.pass')(function* (definition: string, start: Start) {
+		if (!e.links.available) return { pages: 0, unlinked: true };
+		const again = unfinished.get(start.id);
+		unfinished.delete(start.id);
+		const instances = (yield* observe(definition)).instances.filter((i) => eligible(i, definition));
+		if (instances.length === 0) return { pages: 0, unconnected: true };
+		// only a slot rests: its own retries read what failed
+		const slot = start.attempts === 1;
+		const failures: EngineError[] = [],
+			failed = new Set<string>();
+		let pages = 0;
+		for (const inst of instances) {
+			const asked = yield* Clock.currentTimeMillis,
+				found = again === undefined ? yield* check(inst, start) : new Map<string, string>();
+			const observed: { [sync: string]: string } = {},
+				unread = new Map<string, Health>(),
+				/** Whose new rows own rows of another sync: that one reads, whatever its stamp says. */
+				parents = new Set<RemoteSync>();
+			for (const wave of waves(definition))
+				yield* Effect.forEach(
+					wave,
+					(s) =>
+						Effect.gen(function* () {
+							const key = readKey(s, inst.id, ''),
+								stamp = found.get(s.target),
+								followed = [...parents].some((parent) => owning(parent).includes(s));
+							if (again !== undefined && !again.has(key) && !followed) return;
+							if (!followed && again === undefined && stands(s, inst, stamp, asked)) {
+								for (const partition of partitionsOf(s, inst))
+									lastRead.set(readKey(s, inst.id, partition), { instance: inst.id, at: asked });
+								const at = observation(s, inst);
+								if (at !== undefined) observed[s.name] = at;
+								return;
+							}
+							const got = yield* turn(s, inst.id).withPermitsIfAvailable(1)(
+								readSync(s, inst, start, { slot, pages: PASS_PAGES, follow: false, stamp })
+							);
+							if (Option.isNone(got)) {
+								// a run of its own is reading it now, and may have passed the rows that own the new ones
+								if (followed) yield* enqueue_read(s.name, { instance: inst.id, partition: '' }, { cause: 'provider' });
+								return;
+							}
+							const { value } = got;
+							pages += value.pages;
+							if (value.wrote) parents.add(s);
+							if (value.observed !== undefined) observed[s.name] = value.observed;
+							if (value.unread !== undefined) unread.set(s.name, value.unread);
+							if (value.failure !== undefined) {
+								failures.push(value.failure);
+								failed.add(key);
+							}
+						}),
+					{ concurrency: PASS_READS, discard: true }
+				).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+			yield* settle(definition, inst.id, observed, unread).pipe(
 				Effect.catch((error) => Effect.sync(() => failures.push(error)))
 			);
 		}
-		if (failures.length > 0) {
-			known.delete(s.name);
-			return yield* Effect.fail(
-				failures[0] ?? FuselageError.make('internal', 'commit', 'the sync failed')
-			);
+		if (failures[0] !== undefined) {
+			if ((start.attempts ?? 1) < READ_RETRY.attempts) unfinished.set(start.id, failed);
+			return yield* Effect.fail(failures[0]);
 		}
 		// a quiet read leaves no row to learn this from, and the next slot must not wake a database to find out
-		if (slot && pushes(s))
-			known.set(s.name, {
-				until: dayAfter(yield* Clock.currentTimeMillis),
-				integrations: db.integrationWrites()
-			});
+		if (slot) {
+			const until = dayAfter(yield* Clock.currentTimeMillis),
+				integrations = db.integrationWrites();
+			for (const s of reads_of(definition)) if (pushes(s)) known.set(s.name, { until, integrations });
+		}
 		return { pages };
 	});
 	/**
@@ -1296,27 +1519,17 @@ export function makeRead(e: SyncEngine) {
 		seen.delete(inst.integration);
 		for (const s of matching) {
 			known.delete(s.name);
+			stamps.delete(readKey(s, instance, ''));
 			for (const partition of partitionsOf(s, inst)) {
 				const k = readKey(s, instance, partition);
-				localWrites.delete(k);
+				queries.delete(k);
 				lastRead.delete(k);
 			}
 		}
-		if (sync === undefined) {
-			yield* e.status(instance, { health: READY, failing: {}, observed: {} });
-		} else {
-			const remaining = yield* db.rows(StoredState, {
-				text: `SELECT ${STORED_STATE} FROM sys_sync WHERE instance = $1`,
-				params: [instance]
-			});
-			yield* settle(
-				inst,
-				new Map(remaining.map((r) => [`${r.sync}\u0000${r.partition}`, r.health])),
-				{ [sync]: null }
-			);
-		}
+		if (sync === undefined) yield* e.status(instance, { health: READY, failing: {}, observed: {} });
+		else yield* settle(inst.integration, instance, { [sync]: null });
 		for (const s of matching) {
-			if (!eligible(inst, s)) continue;
+			if (!eligible(inst, s.definition)) continue;
 			for (const partition of partitionsOf(s, inst))
 				yield* enqueue_read(s.name, { instance, partition }, { cause: 'provider' });
 		}
@@ -1324,6 +1537,7 @@ export function makeRead(e: SyncEngine) {
 	});
 	return {
 		run,
+		pass,
 		rests,
 		page,
 		reset,

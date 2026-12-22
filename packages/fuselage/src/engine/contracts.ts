@@ -61,7 +61,8 @@ export const LIMITS = {
 	changesPerAct: 50_000,
 	writeDepth: 8,
 	page: { max: 10_000, all: 50_000, allBytes: 8 * MiB, relationArm: 10_000 },
-	statement: { params: 30_000 },
+	/** `selects`: planning costs more than in proportion to a statement's sub-selects (PostgreSQL 19 names each by scanning the rest). */
+	statement: { params: 30_000, selects: 1_000 },
 	fileBytes: 4 * MiB,
 	/** Maximum distinct record ids carried inline on a coalesced write or time trigger before setting `overflow: true` or splitting. */
 	triggerRecords: 2_000,

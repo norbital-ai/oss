@@ -135,8 +135,10 @@ export function serializeDeclarations(namespace: unknown): string {
 			if (!isRecord(rawInt)) continue;
 			const bodiesObj = isRecord(rawInt['bodies']) ? rawInt['bodies'] : undefined;
 			assertGenerator(bodiesObj?.['test']);
+			assertGenerator(bodiesObj?.['check']);
 			const specObj = isRecord(rawInt['spec']) ? rawInt['spec'] : undefined;
-			if (specObj !== undefined && typeof specObj['test'] === 'function') specObj['test'] = true;
+			for (const body of ['test', 'check'])
+				if (typeof specObj?.[body] === 'function') specObj[body] = true;
 		}
 	}
 

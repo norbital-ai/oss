@@ -48,7 +48,7 @@ const manifest = {
 			outputs: { default: { products: { fields: 'all' } } },
 			create: { columns: { products: ['code', 'name'] } },
 			update: { columns: { products: ['code', 'name'] } },
-			syncs: { erp: { with: 'erp', policies: ['feeds'], read: true, every: '30min' } }
+			syncs: { erp: { with: 'erp', policies: ['feeds'], read: true } }
 		},
 		chats: {
 			outputs: { default: { chats: { fields: 'all' } } },
@@ -63,6 +63,7 @@ const manifest = {
 		erp: {
 			description: 'An ERP database',
 			driver: 'sqlserver',
+			every: '30min',
 			// a fake remote is never paced: a test's clock would not wake the wait, and the test would hang
 			rate: '1/h',
 			credential: { connection: { kind: 'text' } }
@@ -124,6 +125,7 @@ const guestSource = `export default {
 	},
 	model: {
 		products: { bodies: { syncs: { erp: { read: function* ({cursor, local_unchanged}, ctx) {
+			if (!local_unchanged) yield* ctx.query({ quotes: { fields: ['title'] } });
 			return (yield* ctx.request({ op: 'values', values: {cursor, local_unchanged} })).rows[0].page; } } } } },
 		chats: { bodies: { syncs: { desk: { read: function* () { return { rows: [] }; } } } } },
 		entries: { bodies: { syncs: { cal: { read: function* () { return { rows: [] }; } } } } }
@@ -176,7 +178,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			expect(yield* sql('SELECT id FROM sys_run WHERE id=$1', [id])).toEqual([]);
 		})
 	);
-	it.effect("lists each automation's cron in its zone and a model sync's declared cadence", () =>
+	it.effect("lists each automation's cron in its zone and one timer for each integration something reads through", () =>
 		Effect.gen(function* () {
 			const { crons } = yield* setup;
 			expect(yield* crons).toEqual([
@@ -184,9 +186,9 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 				{ id: 'nothing', cron: '*/5 * * * *', zone: 'UTC' },
 				{ id: 'watch', cron: '* * * * *', zone: 'UTC' },
 				{ id: 'peek', cron: '0 0 * * *', zone: 'Asia/Singapore' },
-				{ id: 'products.sync.erp', cron: '*/30 * * * *', zone: 'UTC' },
-				{ id: 'chats.sync.desk', cron: '*/15 * * * *', zone: 'UTC' },
-				{ id: 'entries.sync.cal', cron: '*/15 * * * *', zone: 'UTC' }
+				{ id: 'sync.read.erp', cron: '*/30 * * * *', zone: 'UTC' },
+				{ id: 'sync.read.desk', cron: '*/15 * * * *', zone: 'UTC' },
+				{ id: 'sync.read.cal', cron: '*/15 * * * *', zone: 'UTC' }
 			]);
 		})
 	);
@@ -239,7 +241,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 						// a read claims nothing before it asks: a quiet slot leaves the database asleep
 						expect(
 							yield* sql(
-								"SELECT state, attempts FROM sys_run WHERE automation = 'products.sync.erp'"
+								"SELECT state, attempts FROM sys_run WHERE automation = 'sync.read.erp'"
 							).pipe(Effect.orDie)
 						).toEqual(requests === 1 ? [] : [{ state: 'running', attempts: requests }]);
 						if (requests === 1)
@@ -252,18 +254,18 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 							]
 						};
 					});
-				expect(yield* fire('products.sync.erp', NEXT)).toEqual({ ran: true });
+				expect(yield* fire('sync.read.erp', NEXT)).toEqual({ ran: true });
 				expect(
-					yield* sql("SELECT state, attempts FROM sys_run WHERE automation = 'products.sync.erp'")
+					yield* sql("SELECT state, attempts FROM sys_run WHERE automation = 'sync.read.erp'")
 				).toEqual([{ state: 'queued', attempts: 1 }]);
-				expect(yield* fire('products.sync.erp', NEXT)).toMatchObject({ ran: false });
+				expect(yield* fire('sync.read.erp', NEXT)).toMatchObject({ ran: false });
 				expect(requests).toBe(1);
 				t.clock.advance('30s');
 				yield* t.run_due();
 				expect(requests).toBe(2);
 				expect(
 					yield* sql(
-						"SELECT cause, state, attempts FROM sys_run WHERE automation = 'products.sync.erp'"
+						"SELECT cause, state, attempts FROM sys_run WHERE automation = 'sync.read.erp'"
 					)
 				).toEqual([{ cause: 'cron', state: 'succeeded', attempts: 2 }]);
 				expect(yield* sql('SELECT code, name FROM products')).toEqual([
@@ -299,7 +301,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 				`SELECT trigger FROM sys_run WHERE automation = 'heard' AND cause = 'write'`
 			);
 			const earlier = (yield* heard).length;
-			expect(yield* fire('products.sync.erp', atMinutes(100))).toEqual({ ran: true });
+			expect(yield* fire('sync.read.erp', atMinutes(100))).toEqual({ ran: true });
 			expect(requests).toBe(1);
 			expect(yield* restOf(sql)).toMatchObject([{ state: 'attention', failures: '1' }]);
 			// the health change is a `sys_integration` update: its listener is queued, nothing sweeps for it
@@ -315,7 +317,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			const failedAt = t.clock.now();
 			expect(integration?.['status']).toMatchObject({ failing: { 'products.sync.erp': failedAt } });
 			t.clock.advance('2min');
-			expect(yield* fire('products.sync.erp', atMinutes(110))).toEqual({ ran: true });
+			expect(yield* fire('sync.read.erp', atMinutes(110))).toEqual({ ran: true });
 			expect(requests).toBe(2);
 			const [rest] = yield* restOf(sql);
 			expect(rest).toMatchObject({ failures: '2' });
@@ -326,12 +328,12 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			expect(JSON.stringify(integration)).not.toContain('retry_at');
 			expect(yield* heard).toHaveLength(earlier + 1);
 			const before = yield* sql(
-				`SELECT count(*)::int AS n FROM sys_run WHERE automation = 'products.sync.erp'`
+				`SELECT count(*)::int AS n FROM sys_run WHERE automation = 'sync.read.erp'`
 			);
-			expect(yield* fire('products.sync.erp', atMinutes(120))).toMatchObject({ ran: false });
+			expect(yield* fire('sync.read.erp', atMinutes(120))).toMatchObject({ ran: false });
 			expect(requests).toBe(2);
 			expect(
-				yield* sql(`SELECT count(*)::int AS n FROM sys_run WHERE automation = 'products.sync.erp'`)
+				yield* sql(`SELECT count(*)::int AS n FROM sys_run WHERE automation = 'sync.read.erp'`)
 			).toEqual(before);
 		})
 	);
@@ -355,7 +357,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 					})
 				]
 			});
-			expect(yield* fire('products.sync.erp', atMinutes(130))).toMatchObject({ ran: false });
+			expect(yield* fire('sync.read.erp', atMinutes(130))).toMatchObject({ ran: false });
 			expect(requests).toBe(0);
 			yield* callables.sync_control({
 				model: 'products', sync: 'erp',
@@ -371,7 +373,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 				yield* sql(`SELECT status -> 'failing' AS failing FROM sys_integration WHERE id = 'erp1'`)
 			).toEqual([{ failing: {} }]);
 			// the next slot reads again; it found nothing, so it records no run
-			expect(yield* fire('products.sync.erp', atMinutes(140))).toEqual({ ran: false });
+			expect(yield* fire('sync.read.erp', atMinutes(140))).toEqual({ ran: false });
 			expect(requests).toBe(2);
 		})
 	);
@@ -409,7 +411,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			expect(yield* restOf(sql)).toMatchObject([
 				{ state: 'attention', failures: null, retry: null }
 			]);
-			expect(yield* fire('products.sync.erp', atMinutes(150))).toEqual({ ran: true });
+			expect(yield* fire('sync.read.erp', atMinutes(150))).toEqual({ ran: true });
 			expect(requests).toBe(1);
 		})
 	);
@@ -436,7 +438,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 					})
 				]
 			});
-			expect(yield* fire('products.sync.erp', atMinutes(160))).toEqual({ ran: true });
+			expect(yield* fire('sync.read.erp', atMinutes(160))).toEqual({ ran: true });
 			expect(read).toEqual(['erp2']);
 			yield* t.db.write({ text: `DELETE FROM sys_sync WHERE instance = 'erp2'`, params: [] });
 			yield* t.db.write({ text: `DELETE FROM sys_integration WHERE id = 'erp2'`, params: [] });
@@ -533,7 +535,8 @@ layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
 						pages++;
 						return { items: [], cursor: 'token', more: false };
 					});
-				const SYNC = 'entries.sync.cal';
+				const SYNC = 'entries.sync.cal',
+					TIMER = 'sync.read.cal';
 				const slotAt = () => t.clock.now();
 				const asleep = Effect.gen(function* () {
 					t.clock.advance('6min');
@@ -544,12 +547,12 @@ layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
 					sql(`SELECT version FROM sys_sync WHERE instance = 'cal1'`).pipe(
 						Effect.map((rows) => rows[0]?.['version'])
 					);
-				yield* fire(SYNC, slotAt());
+				yield* fire(TIMER, slotAt());
 				expect(pages).toBe(1);
 				const midnight = new Date((Math.floor(Date.parse(slotAt()) / 86_400_000) + 1) * 86_400_000);
 				const until = midnight.toISOString();
 				yield* asleep;
-				expect(yield* fire(SYNC, slotAt())).toEqual({ ran: false, until });
+				expect(yield* fire(TIMER, slotAt())).toEqual({ ran: false, until });
 				expect(pages).toBe(1);
 				expect(t.count).toMatchObject({ reads: 0, writes: 0 });
 				// tomorrow's first slot reads; nothing arrived, so its page commits nothing, and the rest holds on no trip
@@ -557,20 +560,20 @@ layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
 				t.clock.set(new Date(Date.parse(until) + 60_000).toISOString());
 				yield* t.settled();
 				t.count.reset();
-				yield* fire(SYNC, slotAt());
+				yield* fire(TIMER, slotAt());
 				expect(pages).toBe(2);
 				expect(yield* version()).toEqual(stored);
 				yield* asleep;
-				expect(yield* fire(SYNC, slotAt())).toEqual({
+				expect(yield* fire(TIMER, slotAt())).toEqual({
 					ran: false,
 					until: new Date(Date.parse(until) + 86_400_000).toISOString()
 				});
 				expect(pages).toBe(2);
 				expect(t.count).toMatchObject({ reads: 0, writes: 0 });
 				// a conversation's sync rests the same way
-				yield* fire('chats.sync.desk', slotAt());
+				yield* fire('sync.read.desk', slotAt());
 				yield* asleep;
-				expect(yield* fire('chats.sync.desk', slotAt())).toMatchObject({ ran: false });
+				expect(yield* fire('sync.read.desk', slotAt())).toMatchObject({ ran: false });
 				expect(t.count).toMatchObject({ reads: 0, writes: 0 });
 				// a hint's read that fails is a sync in trouble: its slots come back after its own rest, not tomorrow
 				t.fakes.links.page = () =>
@@ -581,7 +584,7 @@ layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
 				yield* t.syncs.read(SYNC).pipe(Effect.flip);
 				expect(pages).toBe(3);
 				yield* asleep;
-				yield* fire(SYNC, slotAt());
+				yield* fire(TIMER, slotAt());
 				expect(pages).toBe(4);
 			})
 	);
@@ -591,7 +594,7 @@ layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
 		() =>
 			Effect.gen(function* () {
 				const { t, fire, sql } = yield* setup;
-				const SYNC = 'products.sync.erp';
+				const SYNC = 'sync.read.erp';
 				const told: boolean[] = [];
 				const asked = Schema.decodeUnknownOption(
 					Schema.Struct({ values: Schema.Struct({ local_unchanged: Schema.Boolean }) })
@@ -613,7 +616,8 @@ layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
 				// the first read moves the cursor: that slot writes, and records its run
 				expect(yield* fire(SYNC, t.clock.now())).toEqual({ ran: true });
 				expect(yield* runs()).toEqual([{ state: 'succeeded' }]);
-				// the next slot finds the source quiet: it reads the states that write left, and writes nothing
+				// the next slot finds the source quiet, and nothing its read queried was written: it reads the states that write
+				// left, and writes nothing
 				yield* asleep;
 				expect(yield* fire(SYNC, t.clock.now())).toEqual({ ran: false });
 				expect(t.count.writes).toBe(0);
@@ -621,13 +625,10 @@ layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
 				yield* asleep;
 				expect(yield* fire(SYNC, t.clock.now())).toEqual({ ran: false });
 				expect(t.count).toMatchObject({ reads: 0, writes: 0 });
-				expect(told).toEqual([false, false, true]);
+				expect(told).toEqual([false, true, true]);
 				expect(yield* runs()).toEqual([{ state: 'succeeded' }]);
-				// someone used the workspace: the next read is told so
-				yield* t.db.write({
-					text: `INSERT INTO sys_config (key, value) VALUES ('another person', 'was here')`,
-					params: []
-				});
+				// someone wrote what the read queried: the next one is told so
+				yield* fire('tidy', t.clock.now());
 				t.clock.advance('30min');
 				yield* fire(SYNC, t.clock.now());
 				expect(told.at(-1)).toBe(false);
@@ -651,7 +652,7 @@ layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
 			Effect.gen(function* () {
 				const { t, fire } = yield* setup;
 				const runs = yield* Runs;
-				const SYNC = 'products.sync.erp';
+				const SYNC = 'sync.read.erp';
 				let requests = 0;
 				t.fakes.links.answer = () =>
 					Effect.sync(() => {

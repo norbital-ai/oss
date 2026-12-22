@@ -446,6 +446,8 @@ export type LiveShape = {
 	readonly ingestDelta: (captured: readonly Captured[]) => Effect.Effect<void>;
 	/** The lane sequence of the last commit. */
 	readonly v: Effect.Effect<number>;
+	/** The lane sequence of the last commit that wrote `model` (an instance's own status aside); 0 while this generation has seen none. */
+	readonly written: (model: string) => number;
 	/** One connection's frames; its first is `hello` (the connection id). Ending the stream (its scope) disconnects. */
 	readonly connect: (authority: Authority) => Stream.Stream<Frame>;
 	/** Registers a view and sends its first answer; a refusal fails and leaves the stream as it was. */

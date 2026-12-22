@@ -7,7 +7,7 @@ import type { EngineManifest } from '../manifest.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { Logs } from '../ports.ts';
 import { Manifest } from '../services.ts';
-import { sync_fault, syncs_of } from '../sync/index.ts';
+import { connections_read, sync_fault, sync_pass, syncs_of } from '../sync/index.ts';
 import { effectOf } from './queue.ts';
 import type { Row } from './rows.ts';
 import { iso } from './time.ts';
@@ -33,10 +33,16 @@ export const makeRunsEnded = Effect.gen(function* () {
 	const m = yield* Manifest,
 		logs = yield* Logs,
 		notices = yield* WorkspaceNotices,
-		syncs = syncs_of(m);
+		/** What a sync's own run or its connection's timer reads through. */
+		definitions = new Map([
+			...[...syncs_of(m).values()].map((s) => [s.name, s.definition] as const),
+			...connections_read(m).map((definition) => [sync_pass(definition), definition] as const)
+		]),
+		own = syncs_of(m);
 	const tell = ({ id, automation: name, message }: FailedRun) => {
-		const sync = syncs.get(name);
-		if (sync !== undefined) return notices.failed(sync_fault(sync, id, `${name}: ${message ?? ''}`));
+		const definition = definitions.get(name);
+		if (definition !== undefined)
+			return notices.failed(sync_fault({ definition }, id, `${own.has(name) ? `${name}: ` : ''}${message ?? ''}`));
 		return name in m.automations
 			? notices.failed({ kind: 'automation', name, run: id, error: message ?? '' })
 			: Effect.void;

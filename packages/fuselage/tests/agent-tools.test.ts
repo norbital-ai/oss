@@ -3530,7 +3530,7 @@ describe('native automation and sync controls', () => {
 						outputs: { default: { tasks: { fields: 'all' } } },
 						syncs: {
 							sheet: { with: 'file', parser: ['json'], schema: { a: { kind: 'int' } } },
-							erp: { with: 'erp', read: true, every: '1min' }
+							erp: { with: 'erp', read: true }
 						}
 					}
 				},

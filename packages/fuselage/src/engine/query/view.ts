@@ -231,11 +231,20 @@ export class ViewCompiler {
 		switch (read.kind) {
 			case 'request': {
 				const roots: { key: string; plan: ViewPlan }[] = [];
-				for (const root of read.roots) roots.push({ key: root.root,
-				plan: 'read' in root ? yield* this.compile(root.read, authority) : {
-					kind: 'opaque', source: { kind: 'request', roots: [root] }, key: JSON.stringify(root),
-					models: new Set(root.as_of.flatMap((ir) => [...readTargets(this.cat, ir, authority)]))
-				} });
+				for (const root of read.roots) {
+					const approved = 'read' in root && root.approved === true;
+					roots.push({ key: root.root,
+						// ponytail: an approved page is read again on every change of its models or of a request on them; patch it
+						// row by row when one is costly
+						plan: 'read' in root && !approved ? yield* this.compile(root.read, authority) : {
+							kind: 'opaque', source: { kind: 'request', roots: [root] }, key: JSON.stringify(root),
+							models: new Set([
+								...('read' in root ? [root.read] : root.as_of).flatMap((ir) => [...readTargets(this.cat, ir, authority)]),
+								...(approved ? ['fus_approvals'] : [])
+							])
+						}
+					});
+				}
 				return { ...common, kind: 'request', roots, models: new Set(roots.flatMap((root) => [...root.plan.models])) };
 			}
 			case 'history': return { ...common, kind: 'history', target: { model: read.model, id: read.id } };

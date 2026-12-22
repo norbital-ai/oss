@@ -354,11 +354,11 @@ describe('next compiler: load', () => {
 				);
 				write(
 					'src/data/model/entries/+ledger.sync.ts',
-					"export default { model: 'entries', name: 'ledger', spec: { with: 'books', every: '1h', read: function* () { return { rows: [] }; } }, bodies: {} };"
+					"export default { model: 'entries', name: 'ledger', spec: { with: 'books', read: function* () { return { rows: [] }; } }, bodies: {} };"
 				);
 				write(
 					'src/integration/books/+integration.ts',
-					"export default { name: 'books', spec: { description: 'Books', driver: 'sqlserver' }, bodies: {} };"
+					"export default { name: 'books', spec: { description: 'Books', driver: 'sqlserver', every: '1h', check: function* () { return {}; } }, bodies: {} };"
 				);
 				const found = yield* discover(root),
 					loaded = yield* load(root, found.files);
@@ -367,12 +367,13 @@ describe('next compiler: load', () => {
 				const manifest = engine_manifest(loaded.manifest);
 				expect(manifest.integrations['books']).toEqual({
 					description: 'Books',
-					driver: 'sqlserver'
+					driver: 'sqlserver',
+					every: '1h',
+					check: true
 				});
 				expect(manifest.relationships['entries.source']).toMatchObject({ to: 'sys_integration' });
 				expect(manifest.exposures['entries']?.syncs?.['ledger']).toEqual({
 					with: 'books',
-					every: '1h',
 					read: true
 				});
 				expect(manifest).not.toHaveProperty('connections');

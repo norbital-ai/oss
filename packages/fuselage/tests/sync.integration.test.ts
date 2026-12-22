@@ -1160,6 +1160,34 @@ describe('durable model sync', () => {
 				})
 			)
 	);
+	it.live('a change after one that never landed carries its fields too, so neither is called sent without them', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const f = yield* setupFor(manifest, source);
+				yield* f.act('create', [{ name: 'Original' }]);
+				yield* f.handler('sync.deliver');
+				const row = (yield* f.rows())[0];
+				if (row === undefined) throw new Error('Missing contact');
+				yield* f.act('update', [{ target: row.id, set: { name: 'Undeliverable' } }]);
+				f.mode('down');
+				for (let attempt = 0; attempt < 8; attempt++) {
+					yield* f.handler('sync.deliver');
+					f.t.clock.advance('2h');
+				}
+				expect(yield* f.syncs.health('crm')).toMatchObject({ dead: 1 });
+				f.mode('ok');
+				f.calls.length = 0;
+				// the CRM keeps no note: alone, this change has nothing to send
+				yield* f.act('update', [{ target: row.id, set: { note: 'Kept here' } }]);
+				yield* f.handler('sync.deliver');
+				expect(f.calls).toMatchObject([{ method: 'PATCH', body: { name: 'Undeliverable' } }]);
+				expect(yield* f.syncs.health('crm')).toMatchObject({ dead: 0, pending: 0 });
+				yield* f.act('update', [{ target: row.id, set: { note: 'Later' } }]);
+				yield* f.handler('sync.deliver');
+				expect(f.calls).toHaveLength(1);
+			})
+		)
+	);
 	it.live('delivers a newer change past a dead row and retires stale replays', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
@@ -1618,8 +1646,8 @@ describe('durable model sync', () => {
 						cursor: '4',
 						more: false
 					});
-					expect(syncTriggers(manifest).map((cron) => cron.id)).toContain('contacts.sync.crm');
-					yield* Context.get(f.context, Runs).fire('contacts.sync.crm', f.t.clock.now());
+					expect(syncTriggers(manifest).map((cron) => cron.id)).toContain('sync.read.crm');
+					yield* Context.get(f.context, Runs).fire('sync.read.crm', f.t.clock.now());
 					expect(yield* synced()).toEqual(['Caught up']);
 					// a read-in row queues no delivery
 					expect(yield* count('sys_outbox')).toBe(outbox);

@@ -29,7 +29,7 @@ it.effect(
 							changed.push(instance);
 						})
 				}),
-				Layer.mock(Live, { publish: () => ++published, identityEpoch: () => 0 })
+				Layer.mock(Live, { publish: () => ++published, identityEpoch: () => 0, written: () => 0 })
 			);
 			const at = '2026-10-14T22:05:00.000Z';
 			expect(

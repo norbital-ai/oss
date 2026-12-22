@@ -87,7 +87,7 @@ const PolicyData = Schema.Struct({
 	)
 });
 const Marker = Schema.optionalKey(Schema.Literal(true));
-const IntegrationData = Schema.Struct({ ...IntegrationSpec.fields, test: Marker });
+const IntegrationData = Schema.Struct({ ...IntegrationSpec.fields, test: Marker, check: Marker });
 const CustomFieldData = Schema.Struct({
 	description: Schema.String, shape: FieldData,
 	label: Schema.optionalKey(Schema.String), search: Marker, check: Marker
@@ -465,7 +465,7 @@ export function project_manifest(m: LoadedManifest): unknown {
 		...(locales === undefined ? {} : { locales }),
 		...models,
 		integrations: Object.fromEntries(
-			Object.entries(marked(m.integration_definition, 'test', 'test')).map(([name, d]) => [name, handled(d)])
+			Object.entries(marked(marked(m.integration_definition, 'test', 'test'), 'check', 'check')).map(([name, d]) => [name, handled(d)])
 		),
 		policies: Object.fromEntries(
 			Object.entries(m.policy).map(([name, v]) => [name, policyData(literal(v), relationships)])

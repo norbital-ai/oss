@@ -50,7 +50,6 @@ export const customers = model('customers', {
 export const customers_crm = sync('customers', 'crm', {
 	with: 'erp',
 	policies: ['sales_rep'],
-	every: '1h',
 	read: function* ({ cursor }, ctx) {
 		const page = yield* ctx.request({
 			method: 'GET',

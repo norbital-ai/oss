@@ -181,7 +181,6 @@ declare module '../../src/index.ts' {
 				syncs: {
 					crm: {
 						with: 'erp';
-						every: '1h';
 						read: true;
 						write: true;
 					};

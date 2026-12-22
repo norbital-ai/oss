@@ -78,7 +78,7 @@ export const SyncData = Schema.Struct({
 		Schema.String, Schema.Struct({ type: Schema.String, extensions: ModelStrings })
 	]))),
 	schema: Schema.optionalKey(ModelFields), context: Schema.optionalKey(ModelFields),
-	every: Schema.optionalKey(Schema.String), partitions: Schema.optionalKey(Schema.String), report_observation: Schema.optionalKey(Schema.Boolean),
+	partitions: Schema.optionalKey(Schema.String), report_observation: Schema.optionalKey(Schema.Boolean),
 	initialize: Schema.optionalKey(Schema.Literals(['all', 'unbound'])),
 	batch: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 	/** A remote sync's: the policies its pages are written as. */
@@ -158,7 +158,7 @@ const SourceModelData = Schema.Struct({
 			Schema.String, Schema.Struct({ type: Schema.String, extensions: ModelStrings, parse: Schema.Unknown })
 		]))),
 		schema: Schema.optionalKey(ModelFields), context: Schema.optionalKey(ModelFields),
-		every: Schema.optionalKey(Schema.String), partitions: Schema.optionalKey(Schema.String), report_observation: Schema.optionalKey(Schema.Boolean),
+		partitions: Schema.optionalKey(Schema.String), report_observation: Schema.optionalKey(Schema.Boolean),
 	initialize: Schema.optionalKey(Schema.Literals(['all', 'unbound'])),
 		batch: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
 		policies: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -421,7 +421,6 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 								}),
 						...(x.schema === undefined ? {} : { schema: x.schema }),
 						...(x.context === undefined ? {} : { context: x.context }),
-						...(x.every === undefined ? {} : { every: x.every }),
 						...(x.partitions === undefined ? {} : { partitions: x.partitions }),
 						...(x.report_observation ? { report_observation: true } : {}),
 						...(x.initialize === undefined ? {} : { initialize: x.initialize }),

@@ -2,7 +2,9 @@ import { expect, it } from '@effect/vitest';
 import { Effect, Fiber, Result, Scheduler } from 'effect';
 import { DbError, type Sql } from '@norbital-ai/host-api';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
-import { coalescing } from '../src/engine/query/engine.ts';
+import { LIMITS } from '../src/engine/contracts.ts';
+import { coalescing, read_composed } from '../src/engine/query/engine.ts';
+import { composable } from '../src/engine/query/reader.ts';
 
 const present = <A>(value: A | null | undefined): A => {
 	if (value === null || value === undefined) throw new Error('Missing fixture value');
@@ -133,4 +135,29 @@ it.effect(
 			expect(calls).toHaveLength(10);
 			expect(calls.every((batch) => batch.length === 100)).toBe(true);
 		})
+);
+
+it.effect('composed reads heavy with sub-selects cross once as several statements, answered in order', () =>
+	Effect.gen(function* () {
+		const heavy = `SELECT $1 AS n WHERE ${Array.from({ length: 400 }, () => '(SELECT true)').join(' AND ')}`;
+		const calls: (readonly Sql[])[] = [];
+		const db = TenantDb.typed({
+			read: (statements) =>
+				Effect.sync(() => {
+					calls.push(statements);
+					let m = 0;
+					return statements.map((s) => ({
+						rows: s.params.map((n) => ({ m: m++, j: JSON.stringify([{ n }]) })),
+						affected: s.params.length
+					}));
+				}),
+			write: unused,
+			transaction: unused
+		});
+		const answers = yield* read_composed(db, [1, 2, 3, 4, 5].map((n) => composable({ text: heavy, params: [n] })));
+		expect(answers.map((r) => r.rows)).toEqual([1, 2, 3, 4, 5].map((n) => [{ n }]));
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.map((s) => s.params)).toEqual([[1, 2], [3, 4], [5]]);
+		for (const { text } of calls[0] ?? []) expect(text.split('(SELECT ').length - 1).toBeLessThanOrEqual(LIMITS.statement.selects);
+	})
 );

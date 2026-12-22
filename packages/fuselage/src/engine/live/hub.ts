@@ -132,6 +132,20 @@ const JUDGE_WAIT = '100 millis';
 /** A few turns of the event loop: the frame a pass follows is written to its connection before the pass starts. */
 const written = Effect.repeat(Effect.yieldNow, { times: 5 });
 
+/** The models an approval holds rows of while it is open: their `$approval` changes with it, though no row does. */
+const heldModels = (c: Captured): ReadonlySet<string> | 'all' => {
+	const held = new Set<string>();
+	for (const image of [c.old, c.new]) {
+		if (image === null || (image['state'] !== 'Pending' && image['state'] !== 'ChangesRequested')) continue;
+		const records = image['records'];
+		if (!Array.isArray(records)) return 'all';
+		for (const record of records) {
+			if (!Predicate.isObject(record) || typeof record['collection'] !== 'string') return 'all';
+			held.add(record['collection']);
+		}
+	}
+	return held;
+};
 /**
  * Whether a stored write can change an answer that depends on `on`. A model the read reads always can; of what every answer
  * carries, a person changes it only by their name or email (the names it shows), and an approval only while open on a
@@ -142,21 +156,10 @@ const touches = (on: Depends, c: Captured): boolean => {
 	if (on.targets.has(c.model)) return true;
 	if (c.model === 'sys_user')
 		return !same(c.old?.['name'], c.new?.['name']) || !same(c.old?.['email'], c.new?.['email']);
-	if (c.model === 'fus_approvals')
-		return [c.old, c.new].some((image) => {
-			if (image === null || (image['state'] !== 'Pending' && image['state'] !== 'ChangesRequested'))
-				return false;
-			const records = image['records'];
-			return (
-				!Array.isArray(records) ||
-				records.some(
-					(record) =>
-						!Predicate.isObject(record) ||
-						typeof record['collection'] !== 'string' ||
-						on.targets.has(record['collection'])
-				)
-			);
-		});
+	if (c.model === 'fus_approvals') {
+		const held = heldModels(c);
+		return held === 'all' || [...held].some((model) => on.targets.has(model));
+	}
 	return true;
 };
 /** A view's columns by model across its statements: `'all'` where one reads the model and the compiler names no columns. */
@@ -1270,12 +1273,31 @@ export const liveHub = (
 		);
 		const identityModels = new Set(['sys_user', 'sys_team', ...membershipModels(manifest.workspace)]);
 		let identityEpoch = 0;
+		/** An instance's `status` is the engine's own account of its reads: writing it is no news to them. */
+		const ownStatus = (c: Captured) => {
+			if (c.model !== 'sys_integration' || c.old === null || c.new === null) return false;
+			const changed = changedColumns(c);
+			return changed.has('status') && [...changed].every((column) => column === 'status' || column === 'revision');
+		};
+		/**
+		 * Each model's last commit, a decision on its held rows included, so a reader of one can tell whether it still stands
+		 * without asking the database.
+		 */
+		const writtenAt = new Map<string, number>();
+		/** The last commit that may have concerned any of them. */
+		let writtenAll = 0;
 		const applyCaptured = (captured: readonly Captured[]): number => {
 			if (captured.length === 0) return v;
 			v++;
 			const stored = storedCaptures(catalog, captured);
 			const mutated = new Set<string>();
 			for (const row of stored) mutated.add(row.model);
+			for (const row of stored) {
+				if (!ownStatus(row)) writtenAt.set(row.model, v);
+				const held = row.model === 'fus_approvals' ? heldModels(row) : [];
+				if (held === 'all') writtenAll = v;
+				else for (const model of held) writtenAt.set(model, v);
+			}
 			for (const model of mutated) {
 				if (identityModels.has(model)) {
 					identityEpoch++;
@@ -1294,6 +1316,7 @@ export const liveHub = (
 
 		return Live.of({
 			v: Effect.sync(() => v),
+			written: (model) => Math.max(writtenAt.get(model) ?? 0, writtenAll),
 			connect: (authority) =>
 				Stream.unwrap(
 					Effect.gen(function* () {

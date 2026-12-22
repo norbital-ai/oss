@@ -19,7 +19,7 @@ Use `query` for every read. Exact shape: `import('@norbital-ai/fuselage').ReadRe
 - What the viewer may do with each row comes with the read that asks: `const orders = ctx.query({ orders: { … } }, { permissions: true })`, then `orders.permissions.rows.orders?.[row.id]` (`update`, `delete`, `fields`, `moves`; absent while on its way). It follows the rows and never delays them. `RecordShell`, `Form` and `ChildGrid` already use it; ask only for a control of your own, and let the act decide.
 - An `undefined` inside a `where` is refused with its path: leave the key out (`...(owner === undefined ? {} : { owner })`).
 - Pass materialized clock values (`ctx.clock('day').today`, `ctx.clock('minute'|'hour').now`); store refuses relative clock variables in read predicates. Value positions accept `{ field: '<col>' }` or `{ var: 'actor.<name>' }` (`id`, `email`, `phone`, `visitor`, `instance`, `party`; `teams`/`team_tree` under `in` on a ref to `sys_team` only).
-- Past states: `ctx.history` on pages, root `as_of` in server code.
+- Past states: `ctx.history` on pages, root `as_of` in server code. Root `as_of: 'approved'`, on a page or in server code, reads rows or an aggregate without what waits for approval: figures everyone shares (stock, budgets) read it, so a request moves only its own form.
 
 ## No N+1, transforms, writes & aggregates
 

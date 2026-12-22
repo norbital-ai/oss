@@ -487,7 +487,7 @@ it.live(
 			).toEqual({
 				boot: { trips: 1, statements: 1, scanned: 9, fetched: 1 },
 				claim: { trips: 6, statements: 8, scanned: 4, fetched: 16 },
-				delivery: { trips: 11, statements: 11, scanned: 4, fetched: 26 },
+				delivery: { trips: 11, statements: 11, scanned: 4, fetched: 27 },
 				rebatch: { trips: 11, statements: 11, scanned: 4, fetched: 35 },
 				trigger: { trips: 1, statements: 1, scanned: 28, fetched: 5 },
 				erase: { trips: 6, statements: 6, scanned: 360, fetched: 40 },

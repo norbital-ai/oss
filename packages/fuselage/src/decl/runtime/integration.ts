@@ -2,7 +2,8 @@ import type { Attachment as HostAttachment, CalendarEvent } from '@norbital-ai/h
 export type { CalendarEvent } from '@norbital-ai/host-api';
 // One path-bound integration per `src/integration/<name>/+integration.ts`.
 // A definition is the connection only: one driver (a Fuselage kind or one it declares), its typed configuration and
-// credential, OAuth, the HTTP base and auth, webhook verification and handler, a request rate and an inline `test` body.
+// credential, OAuth, the HTTP base and auth, webhook verification and handler, a request rate, the timer its syncs read
+// on and the inline `test` and `check` bodies.
 // What a connection exchanges is declared on the models it syncs (`model(…).syncs`, `./sync.ts`). Fuselage's workspace
 // conversation definitions (whatsapp, email, telegram, slack, discord, wechat, chat), its personal ones (personal_email,
 // personal_whatsapp) and built-in `github` (`http`) are this same declaration in its system layer.
@@ -26,8 +27,17 @@ import type {
 	ValidInputs,
 	ValueOf
 } from '../fields.ts';
-import type { InstanceId, IntegrationName, IntegrationSpecOf, Is, PolicyName } from '../names.ts';
 import type {
+	AuthoredModelName,
+	ExposureSpecOf,
+	InstanceId,
+	IntegrationName,
+	IntegrationSpecOf,
+	Is,
+	PolicyName
+} from '../names.ts';
+import type {
+	Duration,
 	FileRef,
 	Id,
 	Instant,
@@ -433,7 +443,13 @@ export const IntegrationSpec = Schema.Struct({
 	 * At most this many requests through one instance (`'10/s'`, `'600/min'`): every sync `read`, `write` and
 	 * `ctx.request` waits its turn; a `429` with `Retry-After` is honoured on top. Request drivers only.
 	 */
-	rate: Schema.optionalKey(Schema.String)
+	rate: Schema.optionalKey(Schema.String),
+	/**
+	 * How often a connection reads: one timer for every sync `read` through it (default `'15min'`, at least `'5min'`).
+	 * Over a conversation or `items` driver, hints bring the news, so a healthy sync reads once a day as a backstop; a
+	 * failing one keeps its own shorter rest.
+	 */
+	every: Schema.optionalKey(Schema.String)
 });
 export type IntegrationSpec = typeof IntegrationSpec.Type;
 /** The configuration every instance of `def` starts with, however it was made (at runtime or from permitted seed data): its configuration fields' defaults. */
@@ -518,12 +534,31 @@ interface TestCtx<S> {
 type SpecOf<N> = [IntegrationSpecOf<N>] extends [never] ? IntegrationSpec : IntegrationSpecOf<N>;
 /** Checks a freshly paired instance (the host's `test` verb): fails with any failure to refuse the pairing. */
 type TestBody<N> = (ctx: TestCtx<SpecOf<N>>) => BodyReturn<void>;
+/** The `check` body's ctx: the clock, the instance's configuration and its live request. */
+interface CheckCtx<S> extends TestCtx<S>, Omit<Clock, 'actor'> {}
+/**
+ * One question to the source, asked when the connection's timer comes round and before any sync reads: what each sync's
+ * source looks like now, as a text that differs whenever what that sync would read differs. A sync whose stamp is the one
+ * its last complete read was made under is not read, so a quiet source costs this one question. What the engine still
+ * reads, whatever the stamp says: a sync the answer does not name, one that is failing or unfinished, one whose reads
+ * queried a model written since, one whose connection's configuration changed, and each at least once an hour. A check that
+ * fails vouches for nothing: every sync reads.
+ */
+type CheckBody<N> = (ctx: CheckCtx<SpecOf<N>>) => BodyReturn<{ readonly [S in SyncOver<N>]?: string }>;
+/** The remote syncs through integration `N`, each `'<model>.<sync>'`. */
+type SyncOver<N> = {
+	[M in AuthoredModelName]: ExposureSpecOf<M> extends { syncs: infer X }
+		? { [S in keyof X & string]: X[S] extends { with: N } ? `${M}.${S}` : never }[keyof X & string]
+		: never;
+}[AuthoredModelName];
 type WebhookSpec = NonNullable<IntegrationSpec['webhook']>;
 /** The literal an integration takes, with its inline test and webhook handler typed by the path-derived binding. */
 export type IntegrationLiteral<N> = Omit<IntegrationSpec, 'description' | 'webhook'> & {
 	description: StaticMsg;
 	webhook?: Omit<WebhookSpec, 'handle'> & { handle?: WebhookBody<N> };
+	every?: Duration;
 	test?: TestBody<N>;
+	check?: CheckBody<N>;
 };
 interface IntegrationFor<N, S, D = DriverIn<S>> {
 	description: StaticMsg;
@@ -545,21 +580,24 @@ interface IntegrationFor<N, S, D = DriverIn<S>> {
 			}
 		: 'error: only an http integration declares a webhook';
 	rate?: [RequestIn<S>] extends [never] ? 'error: only a request driver takes a rate' : Rate;
+	every?: Duration;
 	test?: TestBody<N>;
+	check?: [RequestIn<S>] extends [never] ? 'error: only a request driver has a source to check' : CheckBody<N>;
 }
-/** What `integration()` returns: the name, the literal, and its `test` body as the guest calls it. */
+/** What `integration()` returns: the name, the literal, and its bodies as the guest calls them. */
 export type Integration<N extends string, S> = {
 	readonly name: N;
 	readonly spec: S;
-	readonly bodies: { readonly test?: Body; readonly webhook?: Body };
+	readonly bodies: { readonly test?: Body; readonly check?: Body; readonly webhook?: Body };
 };
 
 /**
  * `src/integration/<name>/+integration.ts`: one external system's connection: its driver, `scope` (`'workspace'`, default:
  * one shared account an administrator connects; or `'personal'`: each member's own account on a `personal`-capable
  * driver, never both), configuration, credential,
- * OAuth client, HTTP base and auth, webhook verification and handler, and request `rate`, with an optional `test` body
- * run when an instance is paired. Its durable instances (connections) are runtime `sys_integration` rows made by people or the
+ * OAuth client, HTTP base and auth, webhook verification and handler, request `rate` and the one timer its syncs read on
+ * (`every`), with an optional `test` body run when an instance is paired and an optional `check` that tells which syncs
+ * have anything to read. Its durable instances (connections) are runtime `sys_integration` rows made by people or the
  * agent; source never declares one, and a release neither provisions nor deletes them. Each row's configuration is
  * decoded with its defaults on every write; its credential is collected masked at pairing and sealed host-side, never
  * entering a guest or the browser. Conversation instances also carry runtime `listen` (deterministic transport capture
@@ -567,7 +605,7 @@ export type Integration<N extends string, S> = {
  * on `sys_integration`. What it exchanges is declared on models:
  * `sync('<model>', '<sync>', { with: '<name>', read?, write? })` in the model's `+<sync>.sync.ts`. `name` must equal the folder name. The definition carries no provider protocol:
  * conversation platforms (and built-in `github` over `http`) live in the system layer and use host-registered providers, which a workspace cannot supply.
- * @returns Declaration metadata and its attached pairing-test body.
+ * @returns Declaration metadata and its attached bodies.
  * @example
  * import { integration } from '@norbital-ai/fuselage';
  * export default integration('crm', {
@@ -589,7 +627,7 @@ export type Integration<N extends string, S> = {
  * 	}
  * });
  * @param name The integration's name: its folder.
- * @param spec Driver, scope, configuration, credentials and the optional pairing test.
+ * @param spec Driver, scope, configuration, credentials, timer and the optional pairing test and check.
  */
 /* @__NO_SIDE_EFFECTS__ */
 export function integration<const N extends IntegrationName, const S extends IntegrationLiteral<N>>(
@@ -602,6 +640,7 @@ export function integration<const N extends IntegrationName, const S extends Int
 		spec,
 		bodies: {
 			...(spec.test === undefined ? {} : { test: attached(spec.test, 0) }),
+			...(spec.check === undefined ? {} : { check: attached(spec.check, 0) }),
 			...(handle === undefined ? {} : { webhook: attached(handle, 1) })
 		}
 	};

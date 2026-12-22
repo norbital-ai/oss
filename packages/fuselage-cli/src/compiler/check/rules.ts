@@ -1111,6 +1111,17 @@ function integrationRules({ m, at }: RuleContext): void {
 			if (contract.conversation?.address !== undefined && !contract.conversation.address.includes('{}'))
 				bad('driver', "driver: a conversation's address names the handle as {}");
 		}
+		if (d.every !== undefined) {
+			const match = /^([1-9]\d*)(s|min|h|d)$/.exec(d.every);
+			if (match === null) bad('every', `every: '${d.every}' is not a duration ('15min', '1h')`);
+			else {
+				const n = Number(match[1]),
+					unit = match[2];
+				const ms =
+					unit === 's' ? n * 1_000 : unit === 'min' ? n * 60_000 : unit === 'h' ? n * 3_600_000 : n * 86_400_000;
+				if (ms < 5 * 60_000) bad('every', `every: '${d.every}' is below the minimum cadence ('5min')`);
+			}
+		}
 		const webhook = d.webhook;
 		if (webhook?.handle !== true) {
 			if (webhook?.policies !== undefined) bad('webhook', 'webhook: policies are a handler\'s; declare handle or drop them');
@@ -1145,10 +1156,10 @@ function syncRules({ m, at }: RuleContext): void {
 				if (sync.policies !== undefined)
 					bad('file', "a file's rows enter as the member importing; policies are a remote sync's");
 				if (sync.initialize !== undefined) bad('initialize', 'Only a remote sync can initialize replicas.');
-				if (sync.every !== undefined || sync.partitions !== undefined || sync.report_observation !== undefined || sync.batch !== undefined)
+				if (sync.partitions !== undefined || sync.report_observation !== undefined || sync.batch !== undefined)
 					bad(
 						'file',
-						"a file sync runs on upload and export; every, partitions, report_observation and batch are remote options"
+						"a file sync runs on upload and export; partitions, report_observation and batch are remote options"
 					);
 				for (const p of sync.parser ?? [])
 					if (typeof p === 'string') {
@@ -1184,19 +1195,6 @@ function syncRules({ m, at }: RuleContext): void {
 					'file',
 					"parser, schema and context are a file sync's; a remote read returns rows itself"
 				);
-			if (sync.every !== undefined) {
-				const match = /^([1-9]\d*)(s|min|h|d)$/.exec(sync.every);
-				if (match === null) {
-					bad('every', `'${sync.every}' is not a duration ('15min', '1h')`);
-				} else {
-					const n = Number(match[1]);
-					const unit = match[2];
-					const ms =
-						unit === 's' ? n * 1_000 : unit === 'min' ? n * 60_000 : unit === 'h' ? n * 3_600_000 : n * 86_400_000;
-					if (ms < 5 * 60_000)
-						bad('every', `'${sync.every}' is below the minimum sync cadence ('5min')`);
-				}
-			}
 			if (sync.initialize !== undefined && !sync.write)
 				bad('initialize', 'Only a sync with a write can initialize replicas.');
 			if (sync.report_observation && !sync.read)

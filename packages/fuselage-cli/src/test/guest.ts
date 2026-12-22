@@ -43,7 +43,7 @@ for (const p of Object.values(value.policy ?? {})) for (const grant of Object.va
 	for (const op of ['create','update','delete']) if (grant?.[op]?.verdict) grant[op].verdict = gen(grant[op].verdict, 1, attached_verdict);
 for (const a of Object.values(value.automation ?? {})) a.body = gen(a.body,1);
 for (const page of Object.values(value.page ?? {})) page.body = gen(page.body,1);
-for (const i of Object.values(value.integration_definition ?? {})) if(i?.bodies) { i.bodies.test = gen(i.bodies.test,0); i.bodies.webhook = gen(i.bodies.webhook,1); }
+for (const i of Object.values(value.integration_definition ?? {})) if(i?.bodies) { for (const key of ['test','check']) i.bodies[key] = gen(i.bodies[key],0); i.bodies.webhook = gen(i.bodies.webhook,1); }
 export default value;`;
 const fixtureFailure = (error: unknown) =>
 	new GuestFixtureFailed({ message: error instanceof Error ? error.message : String(error) });

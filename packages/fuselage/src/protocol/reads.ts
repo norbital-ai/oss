@@ -381,8 +381,8 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 				if (top.aggregate !== undefined || Predicate.isObject(top.search))
 					return yield* invalid(`'${root}': as_of 'act' reads a page of rows`);
 			} else if (asOf === 'approved') {
-				if (top.aggregate !== undefined || Predicate.isObject(top.search))
-					return yield* invalid(`'${root}': as_of 'approved' reads a page of rows`);
+				if (Predicate.isObject(top.search))
+					return yield* invalid(`'${root}': as_of 'approved' reads a page of rows or an aggregate`);
 			} else if (asOf !== undefined) {
 				yield* only('an as_of read');
 				const ids = pinned(top.where);
@@ -419,7 +419,8 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 							})
 						)),
 						...output
-					}
+					},
+					...(asOf === 'approved' ? { approved: true as const } : {})
 				};
 			}
 			const select = yield* sub(root, root);
