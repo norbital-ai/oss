@@ -675,6 +675,42 @@ describe('notifications from durable model effects', () => {
 		}))
 	);
 
+	for (const [decision, told] of [
+		['approve', 'Approved'],
+		['reject', 'Rejected'],
+		['request_changes', 'Changes requested']
+	] as const)
+		it.live(`emails whoever asked when someone else decides their request: ${decision}`, () =>
+			Effect.scoped(Effect.gen(function* () {
+				const sent: TransportMessage[] = [];
+				const transport: Transport['Service'] = {
+					send: Effect.fn(function* (message) {
+						sent.push(message);
+						return { provider_id: `${message._tag}-${sent.length}` };
+					})
+				};
+				const f = yield* setup('function* () {}', undefined, transport);
+				yield* f.t.db.write({
+					text: `UPDATE sys_user SET email = 'asker@acme.io' WHERE id = $1`,
+					params: [requester]
+				});
+				const saved = (yield* f.writes.acts(one_act(f.request(`asked-${decision}`, author)))).outcome;
+				if (saved.kind !== 'pending_approval') throw new Error(JSON.stringify(saved));
+				yield* f.t.run_due();
+				// the approver has no address here: nothing is mailed until the decision
+				expect(sent).toEqual([]);
+				expect(yield* Context.get(f.context, Approvals).decide({ request_id: saved.request_id, decision,
+					reason: 'Make it 25', authority: reviewer, now: f.t.clock.now() })).toMatchObject({ kind: 'decided' });
+				expect((yield* f.t.run_due()).failed).toEqual([]);
+				expect(sent).toHaveLength(1);
+				expect(sent[0]).toMatchObject({
+					_tag: 'Mail',
+					to: 'asker@acme.io',
+					subject: expect.stringContaining(`${told} · asked-${decision}`)
+				});
+			}))
+		);
+
 	it.live('alerts an approver who saved only a channel while alerts were opt-in; one who turns them off later stays off', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const sent: TransportMessage[] = [];

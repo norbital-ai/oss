@@ -1014,7 +1014,8 @@ ON CONFLICT (once) DO NOTHING`
 		// request to the next step (`done: false`, `approvers` the next step's); partial quorums, changes asked, reject and withdraw do not
 		const runs = stands || stepAdvanced ? approvalEffects(a, nextRoute, move, next, images, now, auth) : [];
 		const refreshKey = `approval:${a.id}:${a.log.length}`;
-		// the requester hears of a decision someone else took on their request: changes asked, approved or rejected
+		// the requester hears of a decision someone else took on their request: changes asked, approved or rejected.
+		// It reaches them by email too: a request sent back waits on them, and nobody else chases it
 		const told = DECIDED[next.status];
 		const label = a.log.findLast((e) => e.label !== undefined)?.label;
 		const notice: NoticeInsert[] =
@@ -1024,7 +1025,7 @@ ON CONFLICT (once) DO NOTHING`
 						id: `${refreshKey}:requester`,
 						to: [{ user: a.user }],
 						via: [],
-						email: false,
+						email: true,
 						title: label === undefined ? told : `${told} · ${label}`,
 						body: reason === '' ? null : reason,
 						link: { model: a.model, id: a.record },
