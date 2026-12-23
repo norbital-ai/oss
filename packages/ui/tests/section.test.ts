@@ -144,6 +144,21 @@ it.live('every titled section renders an icon box (defaulting when omitted) and 
 	})
 );
 
+it.live('a closed section always shows its chevron, so it never reads as an empty one', () =>
+	Effect.gen(function* () {
+		const { target } = yield* browser(() => show());
+		const marks = (title: string) =>
+			[...element<HTMLElement>(section(target, title), '[data-section-icon]').children].map(
+				(mark) => !mark.classList.contains('hidden')
+			);
+		assert.deepEqual(marks('Job'), [true, false], 'open: its icon, the chevron on hover');
+		assert.deepEqual(marks('Notes'), [false, true], 'closed: the chevron');
+		header(target, 'Job').click();
+		flushSync();
+		assert.deepEqual(marks('Job'), [false, true]);
+	})
+);
+
 it.live(
 	'default_open={false} starts closed with its summary in the heading; opening hides the summary',
 	() =>

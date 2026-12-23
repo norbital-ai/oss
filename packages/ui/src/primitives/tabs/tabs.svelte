@@ -18,6 +18,8 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 		icon?: string;
 		/** A count after the title (the rows the tab holds). `null` or `undefined` hides it. */
 		count?: number | null;
+		/** `danger`: what the tab holds needs attention, so its icon, title and count are red, selected or not. */
+		tone?: 'danger';
 		keep_alive?: true;
 		disabled?: boolean;
 	};
@@ -99,7 +101,9 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 		}
 	});
 	untrack(() => placed.warning && console.warn(`[ui] ${placed.warning}`));
-	const active = $derived(value ?? tabs.find((t) => !t.disabled)?.name);
+	const first = $derived(tabs.find((t) => !t.disabled)?.name);
+	const present = $derived(value !== undefined && tabs.some((t) => t.name === value));
+	const active = $derived(present ? value : first);
 	const select = (next: string) => {
 		value = next;
 		on_value_change?.(next);
@@ -128,13 +132,23 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 			if (current !== undefined && !visited[current]) visited[current] = true;
 		}
 	);
+	// a tab that goes while it is open leaves the first one selected: coming back, it does not take the view again.
+	// One not here yet (its rows are still read) keeps its selection.
+	watch(
+		() => value !== undefined && visited[value] === true && !present,
+		(gone) => {
+			if (gone && first !== undefined) select(first);
+		}
+	);
 </script>
 
 {#snippet label(tab: TabsProps['tabs'][number])}
-	{#if tab.icon}<Icon name={tab.icon} class={TAB_ICON} />{/if}
-	<span class="truncate">{tab.title}</span>
-	{#if tab.count != null}<span class="text-muted-foreground tabular-nums" data-tab-count={tab.count}
-			>{tab.count}</span
+	{@const danger = tab.tone === 'danger'}
+	{#if tab.icon}<Icon name={tab.icon} class={cn(TAB_ICON, danger && 'text-destructive')} />{/if}
+	<span class={cn('truncate', danger && 'text-destructive')}>{tab.title}</span>
+	{#if tab.count != null}<span
+			class={cn('tabular-nums', danger ? 'text-destructive' : 'text-muted-foreground')}
+			data-tab-count={tab.count}>{tab.count}</span
 		>{/if}
 {/snippet}
 

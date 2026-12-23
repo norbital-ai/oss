@@ -3,6 +3,7 @@ import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
 import { expect, it } from 'vitest';
 import Tabs from '../src/primitives/tabs/tabs.svelte';
 import TabStrip from '../src/primitives/tabs/tab-strip.svelte';
+import Gone from './tabs-gone-harness.svelte';
 import { ui_messages_for, ui_text_for, use_ui_zh } from '../src/i18n.ts';
 import * as uiZh from '../src/i18n-zh.ts';
 
@@ -260,4 +261,41 @@ it('narrow vertical tabs collapse overflowing items into More instead of clippin
 		else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
 		window.getComputedStyle = style;
 	}
+});
+
+it('a tab that goes while it is open gives way to the first, and does not take the view when it comes back', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const view = mount(Gone, { target });
+	const settled = async () => {
+		await tick();
+		flushSync();
+	};
+	const shown = () => [
+		target.querySelector('[role=tab][aria-selected=true] span')?.textContent,
+		target.querySelector('[role=tabpanel]:not([hidden])')?.textContent?.trim()
+	];
+	await settled();
+	expect(shown()).toEqual(['Impact', 'The impact']);
+	view.show(false);
+	await settled();
+	expect(shown()).toEqual(['Record', 'The record']);
+	view.show(true);
+	await settled();
+	expect(shown()).toEqual(['Record', 'The record']);
+	await unmount(view);
+});
+
+it('a tab in the danger tone is red with its count, and no other is', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const view = mount(Gone, { target });
+	await tick();
+	flushSync();
+	const red = [...target.querySelectorAll('[role=tab]')].map((tab) =>
+		[...tab.querySelectorAll('span')].map((part) => part.classList.contains('text-destructive'))
+	);
+	expect(red).toEqual([
+		[false, false],
+		[true, true]
+	]);
+	await unmount(view);
 });

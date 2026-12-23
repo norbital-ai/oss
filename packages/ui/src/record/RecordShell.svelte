@@ -29,6 +29,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		icon?: string;
 		/** A count after the title; `null` or `undefined` hides it. */
 		count?: number | null;
+		/** `danger`: what the tab holds needs attention, so its icon, title and count are red. */
+		tone?: 'danger';
 		keep_alive?: true;
 	};
 	/** How a view creates its own way: the footer's one button, which ⌘S presses too. */

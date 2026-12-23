@@ -7,7 +7,7 @@ model and section; a section holding a field with an error opens itself.
 A section groups at least two controls, or one large control (a structure, a list of objects, a map, code, long text
 or a custom datatype's editor: a field that spans its row): content that is a single other field folds the section away, and that field joins the flow
 under its own label. A large field alone keeps the section, and does not repeat the section's title as its own heading.
-A closed section is its heading alone. Open, `size` says how it takes height in a bounded column (a record body, a
+A closed section is its heading alone, with a chevron in place of its icon. Open, `size` says how it takes height in a bounded column (a record body, a
 `Stack` in a sheet): `content` (the default) is always its whole content, and the column scrolls when they do not
 fit; `fill` (a table, a long list) shares the height left, scrolling inside itself, never below `min_height` (default
 its content or 16rem, whichever is less). Nothing scrolls sideways.
@@ -22,7 +22,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	export type SectionProps = {
 		/** The heading. Without one the section is plain content, always open. */
 		title?: string;
-		/** An Iconify id shown in a box before the title; the toggle shows a chevron while it is hovered. */
+		/** An Iconify id shown in a box before the title; the toggle shows a chevron while it is hovered or closed. */
 		icon?: string;
 		/** One sentence saying what the section decides, behind an info icon beside the title. */
 		hint?: string;
@@ -329,14 +329,18 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 						>
 							<Icon
 								icon={resolvedIcon}
-								class="size-3 group-hover/section:hidden [@media(hover:none)]:hidden"
+								class={cn(
+									'size-3 group-hover/section:hidden [@media(hover:none)]:hidden',
+									!shown && 'hidden'
+								)}
 								aria-hidden="true"
 							/>
 							<Icon
 								icon="lucide:chevron-right"
 								class={cn(
-									'hidden size-3.5 transition-transform duration-[180ms] ease-[cubic-bezier(0.45,0,0.55,1)] motion-reduce:transition-none group-hover/section:block [@media(hover:none)]:block',
-									shown && 'rotate-90'
+									'size-3.5 transition-transform duration-[180ms] ease-[cubic-bezier(0.45,0,0.55,1)] motion-reduce:transition-none',
+									// closed, it stands in the icon's place: a closed section never reads as an empty one
+									shown && 'hidden rotate-90 group-hover/section:block [@media(hover:none)]:block'
 								)}
 								aria-hidden="true"
 							/>
