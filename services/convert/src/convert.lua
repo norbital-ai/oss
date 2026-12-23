@@ -49,8 +49,11 @@ local function breakable(text, make)
   return parts
 end
 
+-- A pipe table with a long row gets its column widths from the dashes under its heading, so a name stood in a sliver
+-- beside an empty column. Without widths Typst fits each column to what it holds.
 function Table(tbl)
   if FORMAT ~= 'typst' then return end
+  for _, spec in ipairs(tbl.colspecs) do spec[2] = nil end
   local function rows(list)
     for _, row in ipairs(list) do
       for _, cell in ipairs(row.cells) do

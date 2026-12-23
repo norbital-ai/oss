@@ -596,6 +596,24 @@ parser(
 	}
 );
 
+parser('a table column is as wide as what it holds, whatever its heading dashes say', async () => {
+	const source = `| No. | Customer | Orders | Amount (CNY) | Share | October for reference |
+|:---:|---|---:|---:|---:|---:|
+| 1 | 示例甲工程塑料有限公司 | 22 | 5,466,262.00 | 73.3% | none |
+| 2 | 示例乙国际贸易有限公司 | 2 | 1,876,801.63 | 25.2% | 279,600.00 (1 order) |`;
+	const pdfPath = join(dir, 'fitted-columns.pdf');
+	writeFileSync(
+		pdfPath,
+		await Effect.runPromise(
+			pandoc({ timeoutMs: 30_000, heap: '512m' })({ from: 'markdown', to: 'pdf', source }, null)
+		)
+	);
+	const text = execFileSync('pdftotext', ['-layout', pdfPath, '-']).toString();
+	assert.match(text, /示例甲工程塑料/);
+	assert.match(text, /示例乙国际贸易/);
+	assert.match(text, /Amount \(CNY\)/);
+});
+
 test('a PDF read from disk stays by its hash: a page of it needs no second upload, and a wrong hash is refused', async () => {
 	const body = new TextEncoder().encode('%PDF stand-in'),
 		sha256 = createHash('sha256').update(body).digest('hex'),
