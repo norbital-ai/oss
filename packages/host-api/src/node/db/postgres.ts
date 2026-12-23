@@ -47,20 +47,21 @@ const rowsOf = (r: PgResult): Rows => ({ rows: r.rows, affected: r.rowCount ?? r
 const PREPARED_PER_CONNECTION = 1_000;
 /** The statement names each connection has prepared: the server keeps each one until the connection closes. */
 const preparedOn = new WeakMap<PgClient, Set<string>>();
-const listened = new WeakSet<PgClient>();
+const dropped = (error: unknown) => {
+	Effect.runSync(Effect.logWarning('postgres client error while checked out', error));
+};
 /**
  * pg-pool listens to a client only while it idles: a connection dropped under a checkout would be an uncaught 'error',
  * stopping the host and every workspace on it. The call in flight already fails with it.
  */
 const checkout = async (pool: PgPool) => {
 	const client = await pool.connect();
-	if (!listened.has(client)) {
-		listened.add(client);
-		client.on?.('error', (error) => {
-			Effect.runSync(Effect.logWarning('postgres client error while checked out', error));
-		});
-	}
+	client.on?.('error', dropped);
 	return client;
+};
+const give_back = (client: PgClient, destroy: boolean) => {
+	client.release(destroy);
+	client.removeListener?.('error', dropped);
 };
 
 export type PostgresDbOptions = {
@@ -95,7 +96,7 @@ function raw(pool: PgPool, options?: PostgresDbOptions): RawDb {
 		try: async (signal) => {
 			const client = await checkout(pool);
 			if (signal.aborted) {
-				client.release(true);
+				give_back(client, true);
 				throw cancelled();
 			}
 			return client;
@@ -144,7 +145,8 @@ function raw(pool: PgPool, options?: PostgresDbOptions): RawDb {
 							acquire,
 							(client, exit) =>
 								Effect.sync(() =>
-									client.release(
+									give_back(
+										client,
 										uncertain ||
 											Exit.hasInterrupts(exit) ||
 											(preparedOn.get(client)?.size ?? 0) >= PREPARED_PER_CONNECTION

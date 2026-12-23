@@ -22,9 +22,10 @@ export {
 	type GuestSaid,
 	type ImportDeclaration
 } from './node/guest-hooks.ts';
-export { bundler, local_bundler } from './node/bundler/index.ts';
+export { local_bundler, machine_bundler } from './node/bundler/index.ts';
 export { artifact_port } from './node/artifact.ts';
-export { images_port } from './node/images.ts';
+export { images_port, make_images_port } from './node/images.ts';
+export { WorkerCpu } from './node/worker.ts';
 export { keys_port } from './node/keys.ts';
 export { loopback_mcp_port, mcp_port } from './node/mcp.ts';
 export {
@@ -47,42 +48,34 @@ export {
 	public_fetch,
 	refuse_platform_addresses,
 	read_public_page,
+	WEB_PAGE_BYTE_LIMIT,
 	type Address,
 	type PageWrite,
 	type Resolve
 } from './node/net.ts';
 export { loopback_tcp_port, tcp_port } from './node/tcp.ts';
 export {
+	check_workspace,
 	DiagnosisState,
-	type_service,
-	type Held,
 	type LangDiagnostic,
 	type LangPosition
 } from './node/typing/workspace.ts';
+export { TypingError } from './node/typing/process.ts';
+export type { LangCompletion, LangHover, LangOutline } from './node/typing/view.ts';
 export {
-	FORBIDDEN_GLOBALS,
-	MUTATING_SDK_METHODS,
-	lintScriptAst,
-	namesAtOffset,
-	scriptLineCol,
-	stripScriptToJs,
-	type AstLintOutcome
-} from './node/typing/script.ts';
+	makeEditor,
+	type Editor,
+	type EditorOptions,
+	type LangType
+} from './node/typing/editor.ts';
 export {
-	TypeService,
-	TypeServiceError,
-	TypeServiceLive,
-	makeTypeService,
-	typing_port,
-	type LangCompletion,
-	type LangHover,
-	type LangOutline,
-	type LangType,
-	type LangWorkspace,
+	makeScriptChecker,
 	type Metered,
-	type TypeServiceOptions,
-	type TypeServiceShape
-} from './node/typing/service.ts';
+	type ScriptChecker,
+	type ScriptCheckerOptions,
+	type ScriptWorkspace
+} from './node/typing/checker.ts';
+export { script_workspace, typing_port } from './node/typing/port.ts';
 export {
 	host_api_v2,
 	host_api_v3,

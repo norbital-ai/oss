@@ -328,11 +328,17 @@ export type DateLiteral = `${number}-${number}-${number}`;
 export type Literal<K, W extends WireMode = false> = K extends { kind: 'decimal' | 'money' | 'sum' }
 	? Decimal | number | `${number}`
 	: K extends { kind: 'date' }
-		? PlainDate | DateLiteral
+		? W extends false
+			? PlainDate | DateLiteral
+			: WireDate
 		: K extends { kind: 'instant' }
-			? Instant | `${DateLiteral}T${string}`
+			? W extends false
+				? Instant | `${DateLiteral}T${string}`
+				: WireInstant
 			: K extends { kind: 'time' }
-				? PlainTime | `${number}:${number}`
+				? W extends false
+					? PlainTime | `${number}:${number}`
+					: WireTime
 				: K extends { kind: 'text'; format: 'zone' }
 					? Zone
 					: Base<K, W>;

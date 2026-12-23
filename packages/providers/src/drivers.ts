@@ -6,19 +6,11 @@ import {
 	type DriverOpen,
 	type HttpPort,
 	OAUTH_CALLBACK,
-	Port,
-	type SetupDescription,
-	type SetupField
+	Port
 } from '@norbital-ai/host-api';
 import type { Json } from 'effect/Schema';
 import { http_port, public_fetch } from '@norbital-ai/host-api/node';
-import {
-	GITHUB_TOKEN_HINT,
-	github_read_only,
-	github_token,
-	http_oauth,
-	http_request
-} from './http.ts';
+import { github_read_only, github_token, http_oauth, http_request } from './http.ts';
 import {
 	attempt,
 	authorizeUrl,
@@ -31,6 +23,7 @@ import {
 	withFetch,
 	type OAuthApp
 } from './catalogue.ts';
+import { PROVIDER_DESCRIPTIONS } from './describe.ts';
 import { simulatedProviders } from './simulator/index.ts';
 import { ProviderRuntime, type ProviderDef } from './abi.ts';
 import { PairingInvalid, ProviderRefused, ProviderUnavailable } from './errors.ts';
@@ -67,13 +60,6 @@ export function drivers(options: DriversOptions = {}): readonly ProviderDef[] {
 	];
 }
 type Definition = DriverOpen['definition'];
-const credentialFields = (definition: Definition): SetupField[] =>
-	Object.entries(definition.credential ?? {}).map(([name, value]) => ({
-		name,
-		label: value.label ?? name,
-		secret: true,
-		...(value.optional === true ? { optional: true } : {})
-	}));
 const Credential = Schema.Record(Schema.String, Schema.String);
 const credentials = Effect.fn('Drivers.credentials')(function* (
 	definition: Definition,
@@ -95,37 +81,13 @@ const appOf = (oauth: NonNullable<ReturnType<typeof http_oauth>>): OAuthApp => (
 	scopes: oauth.scopes ?? []
 });
 function httpProvider(options: Pick<DriversOptions, 'fetch'> = {}): ProviderDef {
-	const setup = (d: Definition): SetupDescription =>
-		http_oauth(d) !== undefined
-			? {
-					kind: 'form',
-					steps: [
-						{
-							text: {
-								en: 'Register this redirect URI with the OAuth app, then sign in.',
-								zh: '在 OAuth 应用中登记此重定向 URI，然后登录。'
-							},
-							copy: 'redirect_url'
-						}
-					]
-				}
-			: d.credential === undefined
-				? { kind: 'none', steps: [], ...(d.webhook === undefined ? {} : { webhook: true }) }
-				: {
-						kind: 'form',
-						steps: [],
-						fields: credentialFields(d).map((field) =>
-							field.name === github_read_only(d) ? { ...field, hint: GITHUB_TOKEN_HINT } : field
-						),
-						...(d.webhook === undefined ? {} : { webhook: true })
-					};
 	return {
 		_tag: 'ProviderDef',
 		driver: 'http',
 		id: 'http',
 		label: { en: 'HTTP', zh: 'HTTP' },
 		setup: { kind: 'none', steps: [] },
-		describe: ({ definition }) => ({ label: { en: 'HTTP', zh: 'HTTP' }, setup: setup(definition) }),
+		describe: PROVIDER_DESCRIPTIONS['http:http'],
 		open: Effect.fn('HTTP.open')(function* (ctx: DriverOpen) {
 			const definition = ctx.definition,
 				oauth = http_oauth(definition);
@@ -262,10 +224,7 @@ export function sqlServerProvider(database: ReturnType<typeof sqlServerDatabase>
 		id: 'sqlserver',
 		label: { en: 'SQL Server', zh: 'SQL Server' },
 		setup: { kind: 'form', steps: [] },
-		describe: ({ definition }) => ({
-			label: { en: 'SQL Server', zh: 'SQL Server' },
-			setup: { kind: 'form', steps: [], fields: credentialFields(definition) }
-		}),
+		describe: PROVIDER_DESCRIPTIONS['sqlserver:sqlserver'],
 		open: Effect.fn('SQLServer.open')(function* (ctx: DriverOpen) {
 			const request = (operation: Json) =>
 				Effect.gen(function* () {

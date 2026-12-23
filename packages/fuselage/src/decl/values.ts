@@ -29,12 +29,12 @@ export type WireRecordRef<C extends string = string> = {
 }[C];
 /** A wire page cursor: accepts a branded `Cursor` or an opaque cursor string. */
 export type WireCursor = Cursor | string;
-/** A wire calendar date (`YYYY-MM-DD`): accepts `PlainDate` or an ISO date literal. */
-export type WireDate = PlainDate | `${number}-${number}-${number}`;
-/** A wire instant: accepts `Instant` or an ISO-8601 timestamp literal. */
-export type WireInstant = Instant | `${number}-${number}-${number}T${string}`;
+/** A wire calendar date (`YYYY-MM-DD`): any text, so one a caller builds passes; the decoder refuses what is no date. */
+export type WireDate = string;
+/** A wire instant (ISO-8601): any text, as `WireDate`. */
+export type WireInstant = string;
 /** A wire time-of-day (`HH:MM` or `HH:MM:SS`): accepts `PlainTime` or a time literal. */
-export type WireTime = PlainTime | `${number}:${number}`;
+export type WireTime = string;
 /** A wire decimal or money value: accepts exact decimal text (`'12.50'`) or a finite number. */
 export type WireDecimal = Decimal | number;
 /** A wire stored-file descriptor accepted by automation `file` inputs. */

@@ -879,7 +879,7 @@ describe('member workspace landing', () => {
 		...(children ? { children } : {})
 	});
 	const model = (...apps: NavItem[]): NavModel => ({
-		workspace: { handle: null, name: 'Workspace', logo: null, others: [] },
+		workspace: { handle: null, name: 'Workspace', logo: null, switch: null },
 		user: { name: 'Staff', email: '', role: '' },
 		utilities: [],
 		sections: [{ key: 'applications', label: 'Applications', items: apps }]

@@ -58,7 +58,8 @@ const panel = () =>
 		const decider = { partial: false };
 		const ask: Ai['Service']['ask'] = (r) =>
 			Effect.sync(() => {
-				inputs.push(r);
+				// a turn's look-up asks System 1 too: these count what the throttle asks
+				if ('text' in r.questions) inputs.push(r);
 				return {
 					answers: {
 						text: {

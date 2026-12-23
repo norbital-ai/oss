@@ -1,7 +1,7 @@
 // Captured run-state mutations and authorized native commands.
 import { Clock, Deferred, Effect, Option, PubSub, Schema } from 'effect';
 import type { Authority } from '../contracts.ts';
-import { TURN_RUN } from '../agent/turns.ts';
+import { interrupted, resumeInterrupted, TURN_RUN } from '../agent/turns.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
 import { TenantDb } from '../db/tenant-db.ts';
@@ -16,7 +16,7 @@ import { RUN_LEASE_MS } from './executor.ts';
 import { FailedRun, type makeRunsEnded } from './ended.ts';
 import { enqueueBackfills, missingBackfills, SYNC_BACKFILL } from '../sync/backfill.ts';
 
-/** How many queued runs of one platform automation a claim takes at once; they run one after another. */
+/** How many queued runs of one platform automation with no capacity of its own a claim takes at once; they run one after another. */
 const PLATFORM_BATCH = 1000;
 /**
  * The stored input one claim takes at most, past its first run: its runs come back as one value, which PostgreSQL holds
@@ -62,14 +62,14 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 	 * Running rows `where` names lost their attempt: each goes back to the queue, or fails once it has lost 3 leases. A
 	 * close that interrupted a run is no lost lease (only a crash writes no `interrupted`): restarts cannot use up its
 	 * three. A handed-off request's work lived in its generation's memory: it is not run again (the person asks again).
-	 * `over`: the CPU budget the last generation overran, which a run would only overrun again.
 	 */
-	const lost = (c: Chain, at: string, where: string, over: string = 'NULL') => {
+	const lost = (c: Chain, at: string, where: string) => {
 		const closed = `error->>'code' = 'interrupted'`,
-			fails = `((${over}::text IS NOT NULL AND automation <> '${TURN_RUN}') OR cause = 'handoff' OR (leases >= 3 AND ${closed} IS NOT TRUE))`;
-		return runPiece(c,
+			fails = `(cause = 'handoff' OR (leases >= 3 AND ${closed} IS NOT TRUE))`;
+		return runPiece(
+			c,
 			'lost',
-			`UPDATE sys_run SET leases = leases + CASE WHEN ${closed} THEN 0 ELSE 1 END, due_at = ${at}::timestamptz, state = CASE WHEN ${fails} THEN 'failed' ELSE 'queued' END, finished_at = CASE WHEN ${fails} THEN ${at}::timestamptz END, error = CASE WHEN ${over}::text IS NOT NULL THEN jsonb_build_object('code', 'cpu_budget', 'message', ${over}::text) WHEN cause = 'handoff' THEN '{"code":"lost_lease","message":"The host was lost before the request answered."}'::jsonb WHEN ${closed} THEN NULL WHEN leases < 3 THEN error ELSE '{"code":"lost_lease","message":"The run lost its lease 3 times."}'::jsonb END WHERE state = 'running' AND (${where})`,
+			`UPDATE sys_run SET leases = leases + CASE WHEN ${closed} THEN 0 ELSE 1 END, due_at = ${at}::timestamptz, state = CASE WHEN ${fails} THEN 'failed' ELSE 'queued' END, finished_at = CASE WHEN ${fails} THEN ${at}::timestamptz END, error = CASE WHEN cause = 'handoff' THEN '{"code":"lost_lease","message":"The host was lost before the request answered."}'::jsonb WHEN ${closed} THEN NULL WHEN leases < 3 THEN error ELSE '{"code":"lost_lease","message":"The run lost its lease 3 times."}'::jsonb END WHERE state = 'running' AND (${where})`,
 			{ returning: 'id, automation, state, due_at, error' }
 		);
 	};
@@ -78,14 +78,15 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		yield* PubSub.publish(ends, runs.map((run) => run.id));
 		yield* failed.lost(runs);
 	});
-	const boot = Effect.fn('Runs.boot')(function* (overran?: string, scope: string = '') {
-			const now = yield* Clock.currentTimeMillis,
-				nowIso = iso(now),
-				check = new Chain(),
-				checkAt = check.p(nowIso),
-				missingBackfill = missingBackfills(m, check);
-			const checkSelect = `(EXISTS (SELECT 1 FROM sys_run WHERE state = 'running')
-				OR EXISTS (SELECT 1 FROM sys_conversation c WHERE c.status = 'running' AND (c.run IS NOT NULL OR (c.lease_until < ${checkAt}::timestamptz AND NOT EXISTS (SELECT 1 FROM sys_run r WHERE r.automation = '${TURN_RUN}' AND r.state IN ('queued', 'running') AND r.input->>'conversation' = c.id::text))))
+	const boot = Effect.fn('Runs.boot')(function* (scope: string = '') {
+		const now = yield* Clock.currentTimeMillis,
+			nowIso = iso(now),
+			check = new Chain(),
+			checkAt = check.p(nowIso),
+			missingBackfill = missingBackfills(m, check);
+		const checkSelect = `(EXISTS (SELECT 1 FROM sys_run WHERE state = 'running')
+				OR EXISTS (SELECT 1 FROM sys_conversation c WHERE c.status = 'running' AND c.run IS NOT NULL)
+				OR ${interrupted(checkAt)}
 				OR ${missingBackfill}) AS dirty,
 				least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer))::text AS next,
 				(SELECT value FROM sys_config WHERE key = '${SCOPE_KEY}') AS scope`;
@@ -102,81 +103,95 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 						'inherited',
 						`UPDATE sys_run SET state = 'stopped', finished_at = ${at}::timestamptz, error = '{"code":"copied","message":"It was in flight in the environment this one was copied from, and goes on there."}'::jsonb
 						WHERE state = 'running' OR (state = 'queued' AND automation = '${TURN_RUN}')`,
-						{ returning: 'id' }
-					);
-					capturePiece(c,
-						'stopped',
-						'sys_conversation',
-						`UPDATE sys_conversation c SET status = 'stopped', lease_until = NULL WHERE c.status <> 'stopped'`
-					);
-					yield* nativeCommit(db.write, live.publish, c, CapturedResult);
-				}
-				yield* db.write(
-					sql(
-						`INSERT INTO sys_config (key, value) VALUES ('${SCOPE_KEY}', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-						scope
-					)
+					{ returning: 'id' }
 				);
+				capturePiece(
+					c,
+					'stopped',
+					'sys_conversation',
+					`UPDATE sys_conversation c SET status = 'stopped', lease_turn = NULL WHERE c.status <> 'stopped'`
+				);
+				yield* nativeCommit(db.write, live.publish, c, CapturedResult);
 			}
-			if (Option.isSome(checked) && !checked.value.dirty && !copied) {
-				yield* deadlines.settle(checked.value.next);
-				return [];
-			}
-			const c = new Chain(),
-				at = c.p(nowIso);
-			lost(c, at, 'true', c.p(overran ?? null));
-			// no inference outlives its generation: its transcript (a conversation with a run, never a turn's) stops reading as running
-			capturePiece(c,
-				'inferred',
-				'sys_conversation',
-				`UPDATE sys_conversation c SET status = 'idle' WHERE c.status = 'running' AND c.run IS NOT NULL`
+			yield* db.write(
+				sql(
+					`INSERT INTO sys_config (key, value) VALUES ('${SCOPE_KEY}', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+					scope
+				)
 			);
-			// a turn no run answers any more, or that lost its run some other way: its conversation takes input again, and
-			// never reads as running forever
-			capturePiece(c,
-				'released',
-				'sys_conversation',
-				`UPDATE sys_conversation c SET status = 'idle', lease_until = NULL WHERE c.status = 'running' AND (c.id::text IN (SELECT r.input->>'conversation' FROM sys_run r WHERE r.id = ANY(ARRAY(SELECT l.id FROM lost l WHERE l.state = 'failed')) AND r.automation = '${TURN_RUN}') OR (c.lease_until < ${at}::timestamptz AND NOT EXISTS (SELECT 1 FROM sys_run r WHERE r.automation = '${TURN_RUN}' AND r.state IN ('queued', 'running') AND r.input->>'conversation' = c.id::text)))`
-			);
-			enqueueBackfills(m, c, nowIso);
-			const result = yield* nativeCommit(db.write, live.publish, c,
-				BootResult,
-					`least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer), (SELECT min(due_at) FROM lost WHERE state = 'queued'), ${next_due(c)})::text AS next,
+		}
+		if (Option.isSome(checked) && !checked.value.dirty && !copied) {
+			yield* deadlines.settle(checked.value.next);
+			return [];
+		}
+		const c = new Chain(),
+			at = c.p(nowIso);
+		lost(c, at, 'true');
+		// no inference outlives its generation: its transcript (a conversation with a run, never a turn's) stops reading as running
+		capturePiece(
+			c,
+			'inferred',
+			'sys_conversation',
+			`UPDATE sys_conversation c SET status = 'idle' WHERE c.status = 'running' AND c.run IS NOT NULL`
+		);
+		// a turn whose run failed for good: its conversation takes input again, and never reads as running forever
+		capturePiece(
+			c,
+			'released',
+			'sys_conversation',
+			`UPDATE sys_conversation c SET status = 'idle', lease_turn = NULL WHERE c.status = 'running' AND c.id IN (SELECT r.input->>'conversation' FROM sys_run r WHERE r.id = ANY(ARRAY(SELECT l.id FROM lost l WHERE l.state = 'failed')) AND r.automation = '${TURN_RUN}')`
+		);
+		const resumed = resumeInterrupted(c, nowIso);
+		enqueueBackfills(m, c, nowIso);
+		const result = yield* nativeCommit(
+			db.write,
+			live.publish,
+			c,
+			BootResult,
+			`least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer), (SELECT min(due_at) FROM lost WHERE state = 'queued'), (SELECT min(due_at) FROM ${resumed}), ${next_due(c)})::text AS next,
 					${LOST} AS failed,
 					(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM released) AS released`
-			);
-			yield* ended(result.failed);
-			yield* deadlines.settle(result.next);
-			return result.released;
-		});
-	/** Queued runs with room per automation: an authored one's declared concurrency, a platform one's whole batch while none runs. */
+		);
+		yield* ended(result.failed);
+		yield* deadlines.settle(result.next);
+		return result.released;
+	});
+	/** Queued runs with room per automation: up to its capacity where it has one, else its whole batch while none runs. */
 	const room = (c: Chain, alias: string) =>
 		`CASE WHEN ${c.p(capacities)}::jsonb ? ${alias}.automation THEN (${c.p(capacities)}::jsonb ->> ${alias}.automation)::int - coalesce(b.n, 0)
 		WHEN coalesce(b.n, 0) = 0 THEN ${PLATFORM_BATCH} ELSE 0 END`;
 	const busy = `SELECT automation, count(*)::int AS n FROM sys_run WHERE state = 'running' GROUP BY automation`;
+	const visitors = (alias: string) => `coalesce(${alias}.trigger ? 'visitor', false)`;
 	/**
 	 * One statement takes the due runs with room: per automation, the earliest up to its room (a window over the queue,
 	 * locked rows skipped), a waiting run whose deadline passed among them, in due order while the inputs taken stay under
-	 * `CLAIM_BYTES` (`more`: it left due runs with room); it also hands back each attempt whose lease ran out.
+	 * `CLAIM_BYTES` (`more`: it left due runs with room); it also hands back each attempt whose lease ran out. A run
+	 * someone not signed in caused comes after every other due run.
 	 */
 	const claim = Effect.fn('Runs.claim')(function* (now: number, pruned: boolean = false) {
-			const empty: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined; readonly more: boolean } = {
-				runs: [],
-				next: undefined,
-				more: false
-			};
-			if (parking.parked) return empty;
-			const c = new Chain(),
-				due = c.p(iso(now)),
-				authored = c.p(Object.keys(m.automations));
-			lost(c, due, `started_at <= ${due}::timestamptz - interval '${RUN_LEASE_MS} milliseconds'`);
-			c.cte(
-				'admitted',
-				`WITH busy AS (${busy}),
-				ranked AS (SELECT q.id, q.automation, q.due_at, pg_column_size(q.input) + coalesce(pg_column_size(q.trigger), 0) AS bytes, row_number() OVER (PARTITION BY q.automation ORDER BY q.due_at, q.id) AS n
-					FROM sys_run q WHERE q.state = 'queued' AND q.due_at <= ${due}::timestamptz
+		const empty: {
+			readonly runs: readonly (typeof RowSchema.Type)[];
+			readonly next: string | null | undefined;
+			readonly more: boolean;
+		} = {
+			runs: [],
+			next: undefined,
+			more: false
+		};
+		if (parking.parked) return empty;
+		const c = new Chain(),
+			due = c.p(iso(now)),
+			authored = c.p(Object.keys(m.automations));
+		lost(c, due, `started_at <= ${due}::timestamptz - interval '${RUN_LEASE_MS} milliseconds'`);
+		c.cte(
+			'admitted',
+			`WITH busy AS (${busy}),
+				ranked AS (SELECT q.id, q.automation, q.due_at, v.visitor, pg_column_size(q.input) + coalesce(pg_column_size(q.trigger), 0) AS bytes,
+					row_number() OVER (PARTITION BY q.automation ORDER BY v.visitor, q.due_at, q.id) AS n
+					FROM sys_run q CROSS JOIN LATERAL (SELECT ${visitors('q')} AS visitor) v
+					WHERE q.state = 'queued' AND q.due_at <= ${due}::timestamptz
 					AND (NOT ${c.p(pruned)} OR q.automation <> ${c.p(PRUNE)}))
-				SELECT r.id, sum(r.bytes) OVER (ORDER BY r.due_at, r.id) - r.bytes AS before
+				SELECT r.id, sum(r.bytes) OVER (ORDER BY r.visitor, r.due_at, r.id) - r.bytes AS before
 				FROM ranked r LEFT JOIN busy b ON b.automation = r.automation WHERE r.n <= ${room(c, 'r')}`
 			);
 			runPiece(c,
@@ -196,10 +211,13 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 					UNION ALL
 					SELECT automation FROM claimed
 				) r GROUP BY automation`
-			);
-			const result = yield* nativeCommit(db.write, live.publish, c,
-				ClaimResult,
-				`(SELECT coalesce(jsonb_agg((to_jsonb(x) - '__fuselage_capture') || jsonb_build_object('due_at', x.due_at::text) ORDER BY x.due_at, x.id), '[]'::jsonb) FROM claimed x) AS runs,
+		);
+		const result = yield* nativeCommit(
+			db.write,
+			live.publish,
+			c,
+			ClaimResult,
+			`(SELECT coalesce(jsonb_agg((to_jsonb(x) - '__fuselage_capture') || jsonb_build_object('due_at', x.due_at::text) ORDER BY ${visitors('x')}, x.due_at, x.id), '[]'::jsonb) FROM claimed x) AS runs,
 				${LOST} AS failed,
 				EXISTS (SELECT 1 FROM admitted WHERE before >= ${CLAIM_BYTES}) AS more,
 				least(

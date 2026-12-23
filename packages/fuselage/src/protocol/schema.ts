@@ -15,7 +15,6 @@ import { KindSchema } from '@norbital-ai/store/kind';
 import { PermissionScopeSchema, RecordPermissionsSchema } from './record-contracts.ts';
 import { MessageValues } from '../decl/errors/refusal.ts';
 import { IntegrationScope } from '../decl/runtime/integration.ts';
-import { MemoryRef, SaveMemory } from './shell-schemas.ts';
 
 const QuestionText = Schema.String.check(Schema.isPattern(/\S/));
 const ChoiceList = Schema.NonEmptyArray(QuestionText).check(Schema.isUnique());
@@ -108,6 +107,8 @@ export const TriggerBySchema = Schema.Union([
 	Schema.Struct({ automation: Schema.String, invocation: Schema.String }),
 	Schema.Struct({ conversation: Schema.String })
 ]);
+/** On a trigger: someone not signed in caused the run, so a claim takes it after everyone else's due work. */
+const VisitorMark = Schema.optionalKey(Schema.Literal(true));
 const SystemTrigger = [
 	Schema.Struct({
 		kind: Schema.Literal('system'),
@@ -122,6 +123,7 @@ const SystemTrigger = [
 		verb: Schema.Literals(['create', 'update', 'delete']),
 		records: Schema.Array(Schema.String),
 		overflow: Schema.optionalKey(Schema.Literal(true)),
+		visitor: VisitorMark,
 		by: Schema.optionalKey(TriggerBySchema)
 	}),
 	Schema.Struct({
@@ -138,6 +140,7 @@ const SystemTrigger = [
 		cause: Schema.Literal('schedule'),
 		key: Schema.NullOr(Schema.String),
 		at: Schema.String,
+		visitor: VisitorMark,
 		by: Schema.optionalKey(TriggerBySchema)
 	})
 ] as const;
@@ -146,7 +149,8 @@ export const RunTriggerSchema = Schema.Union([
 	Schema.Struct({
 		kind: Schema.Literal('person'),
 		actor: Requestor,
-		agent: Schema.optionalKey(Schema.Struct({ conversation: Schema.String }))
+		agent: Schema.optionalKey(Schema.Struct({ conversation: Schema.String })),
+		visitor: VisitorMark
 	}),
 	...SystemTrigger
 ]);
@@ -757,10 +761,6 @@ const LocalFilterField = Schema.Struct({
 	optional: Schema.optionalKey(Schema.Boolean)
 });
 export type LocalFilterField = typeof LocalFilterField.Type;
-const Conversation = { conversation: Schema.String };
-const Message = { message: Schema.String };
-const ConversationIn = Schema.Struct(Conversation),
-	MessageIn = Schema.Struct(Message);
 const StartRun = Schema.Struct({ input: Schema.optionalKey(Schema.Json), id: Schema.String });
 /** One run (`id`, `input`) or many (`runs`, a bulk start in one request: one run per record). */
 const Run = Schema.Union([
@@ -821,34 +821,6 @@ const Options = Schema.Struct({
 	model: Schema.String,
 	fields: Schema.optionalKey(Schema.Array(LocalFilterField))
 });
-const PostFields = Schema.Struct({
-	...Conversation,
-	text: Schema.String,
-	/** Answer this question once, in the same commit as the message. */
-	question: Schema.optionalKey(Schema.String),
-	attachments: Schema.optionalKey(Schema.Array(Schema.Json)),
-	/** `compact` is `/compact`; `plan` plans; anything else is the agent. */
-	mode: tolerant(Schema.Literals(['agent', 'plan', 'compact'])),
-	/** Skip triage. */
-	now: tolerant(Schema.Boolean),
-	/** Hold it: an ISO instant, or `finish` for when the running turn finishes. */
-	schedule: Schema.optionalKey(Schema.String),
-	/** The person's clock. */
-	tz: tolerant(Schema.String)
-});
-/** A post carries text or an attachment. */
-const Post = PostFields.check(
-	Schema.makeFilter<typeof PostFields.Type>(
-		(x) => x.text.trim() !== '' || (x.attachments?.length ?? 0) > 0
-	)
-);
-const SetModel = Schema.Struct({ ...Conversation, model: Schema.String });
-const Revise = Schema.Struct({
-	...Message,
-	text: Schema.String,
-	attachments: Schema.optionalKey(Schema.Array(Schema.Json))
-});
-const Reorder = Schema.Struct({ ...Conversation, messages: Schema.Array(Schema.String) });
 /** Transactional channel choices for member notification subscriptions. */
 const NotificationChannel = Schema.Literals(['email', 'sms']);
 const MarkNotices = Schema.Union([
@@ -864,15 +836,6 @@ export const SetNotificationPreferences = Schema.Struct({
 	approvals: Schema.optionalKey(Schema.Boolean),
 	alerts: Schema.optionalKey(Schema.Boolean)
 });
-const SetConversationNotify = Schema.Struct({
-	...Conversation,
-	notify: Schema.Boolean
-});
-const Confirm = Schema.Struct({
-	...Message,
-	approve: Schema.Boolean,
-	session: Schema.optionalKey(Schema.Boolean)
-});
 /** A per-record restore's target: one live record and the past revision whose own fields it takes back. */
 const RestoreTarget = Schema.Struct({
 	model: Schema.String,
@@ -881,47 +844,18 @@ const RestoreTarget = Schema.Struct({
 });
 const own = <C extends string, I extends Schema.Constraint>(callable: C, input: I) =>
 	Schema.Struct({ callable: Schema.Literal(callable), input });
-/** An own callable's call, decoded by `callable`. */
+/** A platform callable's call, decoded by `callable`; the agent's callables carry their own inputs (`agentCallables`). */
 export const OwnCall = Schema.Union([
 	own('run', Run),
 	own('approvals.decide', Decide),
 	own('filter.options', Options),
-	/** Never refused: what does not decode starts a conversation with the defaults. */
-	own(
-		'sys_conversation.start',
-		Schema.Struct({ title: tolerant(Schema.String), model: tolerant(Schema.String) }).pipe(
-			Schema.catchDecoding(() => Effect.succeedSome({}))
-		)
-	),
-	own('sys_message.post', Post),
-	own('sys_conversation.respond_now', ConversationIn),
-	own('sys_conversation.stop', ConversationIn),
-	own('sys_conversation.resume', ConversationIn),
-	own('sys_conversation.set_model', SetModel),
-	own('sys_conversation.set_notify', SetConversationNotify),
-	own('sys_conversation.archive', ConversationIn),
-	own('sys_conversation.unarchive', ConversationIn),
-	own('sys_conversation.delete', ConversationIn),
-	own('sys_message.revise', Revise),
-	own('sys_message.restart', MessageIn),
-	own('sys_message.dequeue', MessageIn),
-	own('sys_message.reorder', Reorder),
-	own('sys_message.execute_plan', ConversationIn),
-	own('sys_message.discard_plan', ConversationIn),
 	own('sys_notification.mark_read', MarkNotices),
 	own('sys_notification.set_preferences', SetNotificationPreferences),
-	own('sys_message.confirm', Confirm),
-	own('sys_memory.list', Schema.Struct({})),
-	own('sys_memory.owners', Schema.Struct({})),
-	own('sys_memory.notes', Schema.Struct({ owner: Schema.NullOr(Schema.String) })),
-	own('sys_memory.save', SaveMemory),
-	own('sys_memory.restore', MemoryRef),
-	own('sys_memory.forget', Schema.Struct({ id: Schema.String })),
-	own('sys_memory.upkeep', Schema.Struct({})),
-	own('sys_memory.set_upkeep', Schema.Struct({ on: Schema.Boolean })),
 	own('history.preview', RestoreTarget),
 	own('history.restore', RestoreTarget)
 ]);
+/** The names `OwnCall` decodes. */
+export const OWN_CALLS: ReadonlySet<string> = new Set(OwnCall.members.map((call) => call.fields.callable.literal));
 export type OwnCall = typeof OwnCall.Type;
 
 // ── integration offers: a definition's providers as the shell offers them ──

@@ -20,6 +20,7 @@ import { BlockList, isIP, Socket, type LookupFunction } from 'node:net';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 
+/** The most one public web page may send; a longer one is refused. */
 export const WEB_PAGE_BYTE_LIMIT = 2 * 1024 * 1024;
 
 const excluded = new BlockList();

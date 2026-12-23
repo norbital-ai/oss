@@ -4,7 +4,7 @@
 // statement: notes ranked by their words and by their meaning (the note's `search.semantic` embedding against the
 // question's), current notes first, a date range walked by its index.
 import { Clock, Effect, Option, Schema } from 'effect';
-import type { DbError, Rows, Sql } from '@norbital-ai/host-api';
+import type { Rows, Sql } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import {
@@ -29,10 +29,9 @@ import { iso } from '../runs/time.ts';
 export const MEMORY_UPKEEP_RUN = 'fuselage.memory';
 const UPKEEP_KEY = 'memory.upkeep';
 
-/** What memory reaches besides its database: the embedder a lookup's question goes to, and the wake for a run it queues. */
-export type MemoryPorts = {
+/** What a change to memory reaches: its database, and the wake for a run it queues. */
+type MemoryPorts = {
 	readonly db: TenantDbShape;
-	readonly ai: Ai['Service'];
 	readonly announce: (at: string) => Effect.Effect<void>;
 };
 
@@ -42,28 +41,22 @@ export const memoryOwner = (a: Authority): string | null =>
 		? a.actor.id
 		: null;
 
-const owned = Effect.fnUntraced(function* (a: Authority) {
-	const owner = memoryOwner(a);
-	return (
-		owner ??
-		(yield* FuselageError.make(
-			'forbidden',
-			'admission',
-			'Only a staff member, acting as themselves, has a memory here.'
-		))
-	);
-});
-
 const FULL = `Memory keeps at most ${LIMITS.memory.notes} current notes of each kind. Remove one that is no longer needed first.`;
 const TAKEN = 'A note with this title already exists. Open it to change it.';
 const GONE = 'This note was changed or removed meanwhile. Open it again.';
 const ADMIN = "Only an administrator changes the workspace's memory.";
-const MANAGE = "Only an administrator manages the workspace's and members' memory.";
+const forbidden = (message: string) => FuselageError.make('forbidden', 'admission', message);
 
+const owned = Effect.fnUntraced(function* (a: Authority) {
+	return (
+		memoryOwner(a) ??
+		(yield* forbidden('Only a staff member, acting as themselves, has a memory here.'))
+	);
+});
 /** An administrator, acting as themselves: whose command center manages every note. */
 const managing = Effect.fnUntraced(function* (a: Authority) {
-	const me = yield* owned(a);
-	return a.admin ? me : yield* FuselageError.make('forbidden', 'admission', MANAGE);
+	yield* owned(a);
+	if (!a.admin) yield* forbidden("Only an administrator manages the workspace's and members' memory.");
 });
 
 const NOTE = `m.id::text AS id, CASE WHEN m.owner IS NULL THEN 'workspace' ELSE 'personal' END AS scope, m.title, m.text,
@@ -112,7 +105,7 @@ export const ownerNotes = Effect.fn('Memory.ownerNotes')(function* (
 });
 
 /** A range of dates or instants: a date is a whole day in the workspace's zone, `to` included. */
-export type MemoryRange = { readonly from?: string | undefined; readonly to?: string | undefined };
+type MemoryRange = { readonly from?: string | undefined; readonly to?: string | undefined };
 /** A lookup: a question by words and meaning, and the dates its notes were first saved or last changed within. */
 export type MemoryLookup = {
 	readonly search?: string | undefined;
@@ -154,17 +147,16 @@ const meaningOf = (ai: Ai['Service'], question: string) =>
  * the date range, newest first. A date range narrows either through the owner-and-date indexes.
  */
 export const searchMemory = Effect.fn('Memory.search')(function* (
-	ports: Pick<MemoryPorts, 'db' | 'ai'>,
+	ports: { readonly db: TenantDbShape; readonly ai: Ai['Service'] },
 	owner: string,
 	lookup: MemoryLookup,
 	tz: string
 ) {
 	const params: Json[] = [owner];
 	const p = (value: Json) => `$${params.push(value)}`;
-	let zone: string | undefined;
 	const at = (value: string, end: boolean) =>
 		DAY.test(value)
-			? `((${p(value)}::date${end ? ' + 1' : ''})::timestamp AT TIME ZONE ${(zone ??= `${p(tz)}::text`)})`
+			? `((${p(value)}::date${end ? ' + 1' : ''})::timestamp AT TIME ZONE ${p(tz)}::text)`
 			: `${p(value)}::timestamptz`;
 	const where = ['(m.owner = $1 OR m.owner IS NULL)'];
 	for (const [column, range] of [
@@ -188,26 +180,16 @@ export const searchMemory = Effect.fn('Memory.search')(function* (
 		any = `fus_search_query(${words}, false)`,
 		every = `coalesce(m.fus_search @@ fus_search_query(${words}, true), false)`;
 	const { candidates, near, hits } = LIMITS.memory;
-	const ranked = [
-		`by_words AS (SELECT m.id, rank() OVER (ORDER BY ${every} DESC, ts_rank(m.fus_search, ${any}) DESC, m.updated_at DESC, m.id) AS r
-			FROM sys_memory m WHERE ${scoped} AND m.fus_search @@ ${any} ORDER BY r LIMIT ${candidates})`,
-		...(vector === null
-			? []
-			: [
-					// every note in scope is measured: a filtered nearest-neighbour index walk could miss the scope's own notes
-					`measured AS MATERIALIZED (SELECT m.id, m.updated_at, m.fus_embedding <=> ${p(`[${vector.join(',')}]`)}::vector AS d
-						FROM sys_memory m WHERE ${scoped} AND m.fus_embedding IS NOT NULL)`,
-					`by_meaning AS (SELECT id, rank() OVER (ORDER BY d, updated_at DESC, id) AS r FROM measured
-						WHERE d < ${near} ORDER BY r LIMIT ${candidates})`
-				])
-	];
-	const fused =
-		vector === null
-			? 'SELECT id, 1.0 / (60 + r) AS score FROM by_words'
-			: `SELECT coalesce(w.id, n.id) AS id, coalesce(1.0 / (60 + w.r), 0) + coalesce(1.0 / (60 + n.r), 0) AS score
-				FROM by_words w FULL JOIN by_meaning n ON n.id = w.id`;
+	// every note in scope is measured: a filtered nearest-neighbour index walk could miss the scope's own notes
 	const found = yield* ports.db.value(Found, {
-		text: `WITH ${ranked.join(',\n')}, fused AS (${fused}),
+		text: `WITH by_words AS (SELECT m.id, rank() OVER (ORDER BY ${every} DESC, ts_rank(m.fus_search, ${any}) DESC, m.updated_at DESC, m.id) AS r
+				FROM sys_memory m WHERE ${scoped} AND m.fus_search @@ ${any} ORDER BY r LIMIT ${candidates}),
+			measured AS MATERIALIZED (SELECT m.id, m.updated_at, m.fus_embedding <=> ${p(vector === null ? null : `[${vector.join(',')}]`)}::vector AS d
+				FROM sys_memory m WHERE ${scoped} AND m.fus_embedding IS NOT NULL),
+			by_meaning AS (SELECT id, rank() OVER (ORDER BY d, updated_at DESC, id) AS r FROM measured
+				WHERE d < ${near} ORDER BY r LIMIT ${candidates}),
+			fused AS (SELECT coalesce(w.id, n.id) AS id, coalesce(1.0 / (60 + w.r), 0) + coalesce(1.0 / (60 + n.r), 0) AS score
+				FROM by_words w FULL JOIN by_meaning n ON n.id = w.id),
 			found AS (SELECT row_number() OVER (ORDER BY m.status = 'current' DESC, f.score DESC, m.updated_at DESC, m.id) AS n, ${NOTE}
 				JOIN fused f ON f.id = m.id ORDER BY n LIMIT ${hits})
 			SELECT json_build_object(
@@ -219,40 +201,31 @@ export const searchMemory = Effect.fn('Memory.search')(function* (
 	return found.titles === null ? { notes: found.notes } : found;
 });
 
-/** A note as a change needs it: whose it is, and its title for the audit trail. */
-const Held = Schema.Struct({
-	id: Schema.String,
-	owner: Schema.NullOr(Schema.String),
-	title: Schema.String
-});
-const held = (db: TenantDbShape, id: string) =>
-	db.one(Held, sql(`SELECT id::text AS id, owner, title FROM sys_memory WHERE id::text = $1`, id));
-
-/**
- * How staff member `me` (`a`) reaches a note `owner` keeps: their own, quietly; an administrator's managed one (the
- * workspace's, or another member's from the command center), in the audit trail; another member's is not there for them.
- */
-const reach = Effect.fnUntraced(function* (a: Authority, me: string, owner: string | null) {
-	if (owner === me) return 'own' as const;
-	if (a.admin) return 'managed' as const;
-	return yield* owner === null
-		? FuselageError.make('forbidden', 'admission', ADMIN)
-		: FuselageError.make('not_found', 'admission', GONE);
-});
-
-/** A change to note(s) `a` manages goes in the audit trail with who made it; one to their own notes does not. */
-const changing = <A, R>(
-	db: TenantDbShape,
+/** Changing the workspace's notes among `notes` takes an administrator: their titles, for the audit trail. */
+const sharedOf = Effect.fnUntraced(function* (
 	a: Authority,
-	action: 'save' | 'forget' | 'restore',
-	payload: Json | null,
-	effect: Effect.Effect<A, DbError | FuselageError, R>
-) =>
-	payload === null
-		? effect
-		: audited(db, { category: 'identity', action: `sys_memory.${action}`, ...auditContext(a, payload) }, effect);
-const titled = (titles: readonly string[], owner: string | null): Json =>
-	owner === null ? { titles: [...titles] } : { titles: [...titles], owner };
+	notes: readonly { readonly scope: MemoryScope; readonly title: string }[]
+) {
+	const titles = notes.filter((note) => note.scope === 'workspace').map((note) => note.title);
+	if (titles.length === 0) return undefined;
+	return a.admin ? { titles, owner: null } : yield* forbidden(ADMIN);
+});
+/**
+ * The note `id`, if there is one, as staff member `a` changes it: their own, or one an administrator manages (the
+ * workspace's, or another member's from the command center). Another member's is not there for them.
+ */
+const reached = Effect.fnUntraced(function* (db: TenantDbShape, a: Authority, id: string) {
+	const me = yield* owned(a);
+	const held = yield* db.one(
+		Schema.Struct({ owner: Schema.NullOr(Schema.String), title: Schema.String }),
+		sql(`SELECT owner, title FROM sys_memory WHERE id::text = $1`, id)
+	);
+	if (Option.isNone(held)) return undefined;
+	const { owner, title } = held.value;
+	if (owner !== me && !a.admin)
+		return yield* owner === null ? forbidden(ADMIN) : FuselageError.make('not_found', 'admission', GONE);
+	return { me, owner, title, managed: owner !== me };
+});
 
 /** The current notes of `owner`'s kind (null: the workspace's) stay within their limit. */
 const withinLimit = (owner: string | null) =>
@@ -286,30 +259,34 @@ export const announceQueued = Effect.fn('Memory.announceQueued')(function* (
 	if (due !== undefined) yield* announce(due);
 });
 
-/**
- * Runs one change in a transaction and answers how many notes it touched. `adding` (an owner, null for the workspace)
- * holds that kind to its limit; `follows` queues the embedding and upkeep runs the change calls for, and wakes the host
- * for them.
- */
+/** One change to notes, and what else it calls for. */
+type Change = {
+	readonly action: 'save' | 'forget' | 'restore';
+	readonly statement: Sql;
+	/** The notes `a` changes as an administrator, not their owner (null: the workspace's): the audit trail says who made it. */
+	readonly managed?: { readonly titles: readonly string[]; readonly owner: string | null } | undefined;
+	/** Whose notes it adds to those in use (null: the workspace's): that kind is held to its limit. */
+	readonly adding?: string | null;
+	/** It writes text: the embedding and upkeep runs are queued, and the host woken for them. */
+	readonly writes?: true;
+};
+/** Runs one change in a transaction and answers how many notes it touched. */
 const change = Effect.fn('Memory.change')(function* (
-	ports: Pick<MemoryPorts, 'db' | 'announce'>,
-	statement: Sql,
-	o: { readonly adding?: string | null; readonly follows?: true } = {}
+	{ db, announce }: MemoryPorts,
+	a: Authority,
+	{ action, statement, managed, adding, writes }: Change
 ) {
 	const now = yield* Clock.currentTimeMillis;
-	const results = yield* ports.db
+	const follows = queueRuns([
+		{ automation: EMBED, due_at: iso(now) },
+		{ automation: MEMORY_UPKEEP_RUN, due_at: iso(now + LIMITS.memory.upkeep.afterMs) }
+	]);
+	const changing = db
 		.transaction({
 			statements: [
 				statement,
-				...(o.adding === undefined ? [] : [withinLimit(o.adding)]),
-				...(o.follows === undefined
-					? []
-					: [
-							queueRuns([
-								{ automation: EMBED, due_at: iso(now) },
-								{ automation: MEMORY_UPKEEP_RUN, due_at: iso(now + LIMITS.memory.upkeep.afterMs) }
-							])
-						])
+				...(adding === undefined ? [] : [withinLimit(adding)]),
+				...(writes === undefined ? [] : [follows])
 			]
 		})
 		.pipe(
@@ -321,7 +298,21 @@ const change = Effect.fn('Memory.change')(function* (
 						: error
 			)
 		);
-	if (o.follows !== undefined) yield* announceQueued(ports.announce, results.at(-1));
+	const results = yield* managed === undefined
+		? changing
+		: audited(
+				db,
+				{
+					category: 'identity',
+					action: `sys_memory.${action}`,
+					...auditContext(a, {
+						titles: [...managed.titles],
+						...(managed.owner === null ? {} : { owner: managed.owner })
+					})
+				},
+				changing
+			);
+	if (writes !== undefined) yield* announceQueued(announce, results.at(-1));
 	return results[0]?.rows.length ?? 0;
 });
 
@@ -346,70 +337,65 @@ const insert = (
  * back into use if it was retired.
  */
 export const remember = Effect.fn('Memory.remember')(function* (
-	ports: Pick<MemoryPorts, 'db' | 'announce'>,
+	ports: MemoryPorts,
 	a: Authority,
 	notes: readonly { readonly scope: MemoryScope; readonly title: string; readonly text: string }[]
 ) {
-	const owner = yield* owned(a);
+	const me = yield* owned(a);
 	if (new Set(notes.map((note) => `${note.scope}:${note.title}`)).size < notes.length)
 		return yield* FuselageError.make('invalid_input', 'decode', 'Give each title once.');
-	const shared = notes.filter((note) => note.scope === 'workspace');
-	if (shared.length > 0 && !a.admin) return yield* FuselageError.make('forbidden', 'admission', ADMIN);
-	yield* changing(
-		ports.db,
-		a,
-		'save',
-		shared.length === 0 ? null : titled(shared.map((note) => note.title), null),
-		change(ports, insert(owner, notes, true), { adding: owner, follows: true })
-	);
+	yield* change(ports, a, {
+		action: 'save',
+		statement: insert(me, notes, true),
+		managed: yield* sharedOf(a, notes),
+		adding: me,
+		writes: true
+	});
 	return { saved: notes.length };
 });
 
+/** A change by revision that touched no note: the one its page showed has moved on. */
+const revised = (touched: number) =>
+	touched === 0 ? Effect.fail(FuselageError.make('conflict', 'commit', GONE)) : Effect.succeed(null);
 /**
  * The page's save: a new note never replaces one under the same title, and an edit only the revision it showed. An
  * administrator edits any member's note from the command center.
  */
 export const saveMemory = Effect.fn('Memory.save')(function* (
-	ports: Pick<MemoryPorts, 'db' | 'announce'>,
+	ports: MemoryPorts,
 	a: Authority,
 	input: SaveMemory
 ) {
-	const me = yield* owned(a);
 	if ('scope' in input) {
-		if (input.scope === 'workspace' && !a.admin) return yield* FuselageError.make('forbidden', 'admission', ADMIN);
-		yield* changing(
-			ports.db,
-			a,
-			'save',
-			input.scope === 'workspace' ? titled([input.title], null) : null,
-			change(ports, insert(me, [input], false), { adding: me, follows: true })
-		);
+		const me = yield* owned(a);
+		yield* change(ports, a, {
+			action: 'save',
+			statement: insert(me, [input], false),
+			managed: yield* sharedOf(a, [input]),
+			adding: me,
+			writes: true
+		});
 		return null;
 	}
-	const note = yield* held(ports.db, input.id);
-	if (Option.isNone(note)) return yield* FuselageError.make('not_found', 'admission', GONE);
-	const how = yield* reach(a, me, note.value.owner);
-	const changed = yield* changing(
-		ports.db,
-		a,
-		'save',
-		how === 'own' ? null : titled([input.title], note.value.owner),
-		change(
-			ports,
-			sql(
-				`UPDATE sys_memory SET title = $3, text = $4, saved_by = $5, updated_at = now(), revision = revision + 1,
-				fus_embedding = CASE WHEN title = $3 AND text = $4 THEN fus_embedding END
-				WHERE id::text = $1 AND revision = $2 RETURNING id`,
-				input.id,
-				input.revision,
-				input.title,
-				input.text,
-				me
-			),
-			{ follows: true }
-		)
-	);
-	return changed === 0 ? yield* FuselageError.make('conflict', 'commit', GONE) : null;
+	const { id, revision, title, text } = input;
+	const note = yield* reached(ports.db, a, id);
+	if (note === undefined) return yield* FuselageError.make('not_found', 'admission', GONE);
+	const touched = yield* change(ports, a, {
+		action: 'save',
+		statement: sql(
+			`UPDATE sys_memory SET title = $3, text = $4, saved_by = $5, updated_at = now(), revision = revision + 1,
+			fus_embedding = CASE WHEN title = $3 AND text = $4 THEN fus_embedding END
+			WHERE id::text = $1 AND revision = $2 RETURNING id`,
+			id,
+			revision,
+			title,
+			text,
+			note.me
+		),
+		managed: note.managed ? { titles: [title], owner: note.owner } : undefined,
+		writes: true
+	});
+	return yield* revised(touched);
 });
 
 /**
@@ -417,31 +403,24 @@ export const saveMemory = Effect.fn('Memory.save')(function* (
  * retire it again unless the note changes.
  */
 export const restoreMemory = Effect.fn('Memory.restore')(function* (
-	ports: Pick<MemoryPorts, 'db' | 'announce'>,
+	ports: MemoryPorts,
 	a: Authority,
-	input: { readonly id: string; readonly revision: number }
+	{ id, revision }: { readonly id: string; readonly revision: number }
 ) {
-	const me = yield* owned(a);
-	const note = yield* held(ports.db, input.id);
-	if (Option.isNone(note)) return yield* FuselageError.make('not_found', 'admission', GONE);
-	const how = yield* reach(a, me, note.value.owner);
-	const changed = yield* changing(
-		ports.db,
-		a,
-		'restore',
-		how === 'own' ? null : titled([note.value.title], note.value.owner),
-		change(
-			ports,
-			sql(
-				`UPDATE sys_memory SET status = 'current', superseded_by = NULL, revision = revision + 1, reviewed = revision + 1
-				WHERE id::text = $1 AND revision = $2 AND status <> 'current' RETURNING id`,
-				input.id,
-				input.revision
-			),
-			{ adding: note.value.owner }
-		)
-	);
-	return changed === 0 ? yield* FuselageError.make('conflict', 'commit', GONE) : null;
+	const note = yield* reached(ports.db, a, id);
+	if (note === undefined) return yield* FuselageError.make('not_found', 'admission', GONE);
+	const touched = yield* change(ports, a, {
+		action: 'restore',
+		statement: sql(
+			`UPDATE sys_memory SET status = 'current', superseded_by = NULL, revision = revision + 1, reviewed = revision + 1
+			WHERE id::text = $1 AND revision = $2 AND status <> 'current' RETURNING id`,
+			id,
+			revision
+		),
+		managed: note.managed ? { titles: [note.title], owner: note.owner } : undefined,
+		adding: note.owner
+	});
+	return yield* revised(touched);
 });
 
 /** Removes notes, and the pointer of each note one of them replaced: that note stays retired, its replacement gone. */
@@ -456,45 +435,27 @@ const remove = (ids: readonly string[]) =>
 
 /** The page's removal of one note: a member's own, or any an administrator manages. */
 export const forgetNote = Effect.fn('Memory.forgetNote')(function* (
-	ports: Pick<MemoryPorts, 'db' | 'announce'>,
+	ports: MemoryPorts,
 	a: Authority,
 	id: string
 ) {
-	const me = yield* owned(a);
-	const note = yield* held(ports.db, id);
-	if (Option.isNone(note)) return { forgotten: 0 };
-	const how = yield* reach(a, me, note.value.owner);
-	return {
-		forgotten: yield* changing(
-			ports.db,
-			a,
-			'forget',
-			how === 'own' ? null : titled([note.value.title], note.value.owner),
-			change(ports, remove([id]))
-		)
-	};
+	const note = yield* reached(ports.db, a, id);
+	if (note === undefined) return { forgotten: 0 };
+	const managed = note.managed ? { titles: [note.title], owner: note.owner } : undefined;
+	return { forgotten: yield* change(ports, a, { action: 'forget', statement: remove([id]), managed }) };
 });
 
 /** Norbius's removal: the notes `named` picks out of those this member's Norbius knows; how many there were. */
 export const forget = Effect.fn('Memory.forget')(function* (
-	ports: Pick<MemoryPorts, 'db' | 'announce'>,
+	ports: MemoryPorts,
 	a: Authority,
 	named: (note: MemoryNote) => boolean
 ) {
-	const owner = yield* owned(a);
-	const notes = (yield* listMemory(ports.db, owner)).filter(named);
+	const notes = (yield* listMemory(ports.db, yield* owned(a))).filter(named);
 	if (notes.length === 0) return { forgotten: 0 };
-	const shared = notes.filter((note) => note.scope === 'workspace');
-	if (shared.length > 0 && !a.admin) return yield* FuselageError.make('forbidden', 'admission', ADMIN);
-	return {
-		forgotten: yield* changing(
-			ports.db,
-			a,
-			'forget',
-			shared.length === 0 ? null : titled(shared.map((note) => note.title), null),
-			change(ports, remove(notes.map(({ id }) => id)))
-		)
-	};
+	const statement = remove(notes.map(({ id }) => id));
+	const managed = yield* sharedOf(a, notes);
+	return { forgotten: yield* change(ports, a, { action: 'forget', statement, managed }) };
 });
 
 /** Whether the upkeep pass runs, and what its last pass did. */
@@ -505,7 +466,7 @@ export const memoryUpkeep = (db: TenantDbShape) =>
 
 /** An administrator turns the upkeep pass on or off; turned on, a pass is queued at once. Audited. */
 export const setMemoryUpkeep = Effect.fn('Memory.setUpkeep')(function* (
-	ports: Pick<MemoryPorts, 'db' | 'announce'>,
+	ports: MemoryPorts,
 	a: Authority,
 	on: boolean
 ) {

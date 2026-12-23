@@ -64,8 +64,6 @@ export type ShellNotice = {
 		readonly action?: string;
 	};
 };
-/** Another workspace the caller belongs to, for the shell's switcher. */
-export type WorkspaceLink = { handle: string; name: string; href: string };
 /** The shell's host parts; `studio` and `organization.write` may reject with an encoded `HostFailure`. */
 export type ShellPorts = {
 	/** Read on every request: the host may rename or rebrand the workspace while it serves. */
@@ -102,7 +100,6 @@ export type ShellPorts = {
 	 * Settings embeds it. A host that bills nothing sets none.
 	 */
 	readonly billing?: string;
-	readonly workspaces?: (auth: Authority) => Promise<readonly WorkspaceLink[]>;
 	/**
 	 * The shell's Feedback dialog: `send` takes what a person wrote, `sent` answers what that person sent before and
 	 * what became of each. Without a host override Fuselage stores feedback in the workspace Bulletin.
@@ -253,13 +250,12 @@ export type HostPorts = {
 	readonly links: LinksPort | Off;
 	readonly shell: ShellPorts;
 	readonly agent: AgentPorts;
-	/** The kernel's meter: as each run of a wake starts, the run begins the next unit, with a CPU budget of its own. */
-	readonly units?: { next(): Promise<void> };
 	/**
-	 * Why the previous generation ended, when the kernel stopped it past a unit's CPU budget: the runs it left `running`
-	 * fail `cpu_budget` with this message instead of rerunning (they would only overrun again).
+	 * The memory gate: each run of a wake waits for this promise before it starts, and a host short of memory resolves it
+	 * later. A run that waits holds nothing yet; if the generation closes first, it goes back to the queue with no loss
+	 * counted. Work that answers a person never waits here. Absent: every run starts at once.
 	 */
-	readonly overran?: string;
+	readonly units?: { next(): Promise<void> };
 	/** Told each live delta a committed write captured, for a host whose other nodes serve the environment too. */
 	readonly on_delta?: (captured: readonly Json[]) => void;
 };
@@ -327,7 +323,7 @@ export type LinkHost = {
 	enter<T>(work: (workspace: ActiveWorkspace) => Promise<T>): Promise<T>;
 	/** As `enter`, admitted under the compute envelope (a guest body: a custom conversation's webhook, a test send). */
 	admit<T>(work: (workspace: ActiveWorkspace) => Promise<T>): Promise<T>;
-	/** Wraps the sealed credentials the links write through, so credential I/O can survive a retirement. */
+	/** Wraps the sealed credentials the links write through, so a host hears what is paired. */
 	credentials?(sealed: HostCredentials): HostCredentials;
 	/** The providers' network. */
 	readonly fetch: typeof fetch;
@@ -502,12 +498,13 @@ export type WorkspaceBranch = {
 export type WorkspaceLinks = {
 	/** Relayed, not interpreted: hand it to `activate` as `links`; its failures are the release's own. */
 	readonly port: LinksPort;
-	/** The sealed credentials the links write through, failures encoded (another owner's `LinkHost.credentials` may retry here). */
-	readonly credentials: HostCredentials;
+	/**
+	 * This release takes up a line its host kept (`Link.resumed`): the host may close these links while the lines stay
+	 * connected. Without it, closed links are lines hung up.
+	 */
+	readonly resumes?: true;
 	/** Reopens every active, paired instance this host's providers serve. */
 	resume(options: Signal): Promise<void>;
-	/** How many links are open now: with none, the host may close these links until it needs them again. */
-	open(): Promise<number>;
 	/** Closes every link; status streams end. The host then ends its pool. */
 	close(): Promise<void>;
 	/** `/hooks/integration/<instance>…` and `/hooks/oauth/callback`, the request as the workspace sees it; `null` otherwise. */

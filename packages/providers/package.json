@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/providers",
-	"version": "0.0.28",
+	"version": "0.0.29",
 	"description": "Fuselage's built-in integration drivers (HTTP, SQL Server, OpenAI/OpenRouter, chat platforms including WhatsApp, Telegram, Slack, Discord, WeChat, Mattermost, Weixin, IMAP + SMTP mailboxes, Google Calendar, and web/APNs push), registered by a host.",
 	"type": "module",
 	"sideEffects": false,
@@ -13,6 +13,10 @@
 		"./abi": {
 			"types": "./build/abi.d.ts",
 			"default": "./build/abi.js"
+		},
+		"./describe": {
+			"types": "./build/describe.d.ts",
+			"default": "./build/describe.js"
 		},
 		"./errors": {
 			"types": "./build/errors.d.ts",

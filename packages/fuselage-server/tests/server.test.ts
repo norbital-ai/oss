@@ -110,7 +110,7 @@ const workspaceOn = (dir: string, name: string, source: string) =>
 		yield* fs.makeDirectory(path.join(fuselage, 'build'), { recursive: true });
 		yield* fs.writeFileString(
 			path.join(fuselage, 'package.json'),
-			JSON.stringify({ type: 'module' })
+			JSON.stringify({ version: '0.0.0', type: 'module' })
 		);
 		yield* fs.writeFileString(path.join(fuselage, 'build', 'host-api.js'), source);
 		symlinkSync(path.join(FUSELAGE, 'build', 'docs'), path.join(fuselage, 'build', 'docs'), 'dir');

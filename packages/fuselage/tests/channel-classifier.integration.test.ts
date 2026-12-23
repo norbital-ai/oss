@@ -13,7 +13,11 @@ import {
 	classifierEnabled,
 	classifierGuidance,
 	decodeClassifierConfig,
-	normalizeClassifierConfig
+	matchesListeningScope,
+	normalizeClassifierConfig,
+	normalizeListeningScope,
+	wordsVerdict,
+	type ListeningScope
 } from '../src/engine/integrations/scope.ts';
 import { Port, type AiRequest, type AiResponse, type DecisionRequest } from '@norbital-ai/host-api';
 
@@ -174,6 +178,45 @@ describe('channel auto-processing config helpers', () => {
 		expect(classifierEnabled({ enabled: false })).toBe(false);
 		expect(classifierGuidance({ enabled: false, guidance: 'Keep' })).toBeUndefined();
 		expect(classifierGuidance({ enabled: true, guidance: '  Keep invoices  ' })).toBe('Keep invoices');
+		expect(
+			normalizeClassifierConfig({ enabled: true, let_in: [' quote ', 'Quote', ''], keep_out: [] })
+		).toEqual({ enabled: true, let_in: ['quote'] });
+		expect(normalizeClassifierConfig({ enabled: false, keep_out: ['spam'] })).toEqual({
+			enabled: false
+		});
+	});
+
+	it('matches whole words and phrases in any case, and characters written without spaces', () => {
+		const words = { enabled: true, let_in: ['purchase order', '报价'], keep_out: ['sale'] };
+		expect(wordsVerdict(words, 'Our Purchase  Order is attached')).toBe('in');
+		expect(wordsVerdict(words, '请报价四十把椅子')).toBe('in');
+		expect(wordsVerdict(words, 'Big SALE on every purchase order')).toBe('out');
+		expect(wordsVerdict(words, 'Who is in sales?')).toBe('open');
+		expect(wordsVerdict(null, 'Big sale')).toBe('open');
+	});
+
+	it('leaves out a sender named as an exception, whoever else is let in', () => {
+		const from = (scope: ListeningScope, sender: string) =>
+			matchesListeningScope(scope, {
+				group: false,
+				thread: sender,
+				handles: [sender],
+				handleKind: 'email',
+				members: [],
+				teams: []
+			}).matched;
+		const all: ListeningScope = { dm: { mode: 'all', except: ['@ads.example', ' '] } };
+		expect(normalizeListeningScope(all)).toEqual({
+			dm: { mode: 'all', except: ['@ads.example'] },
+			groups: { mode: 'all' }
+		});
+		expect(from(all, 'news@ads.example')).toBe(false);
+		expect(from(all, 'mia@buyer.example')).toBe(true);
+		const one: ListeningScope = {
+			dm: { mode: 'selected', handles: ['@buyer.example'], except: ['bot@buyer.example'] }
+		};
+		expect(from(one, 'mia@buyer.example')).toBe(true);
+		expect(from(one, 'bot@buyer.example')).toBe(false);
 	});
 });
 

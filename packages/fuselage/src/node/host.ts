@@ -112,7 +112,7 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 			Effect.flatMap((current) => call((signal) => current.pulse({ signal })))
 		)
 	});
-	const bundler = yield* local_bundler(options.scope);
+	const bundler = yield* local_bundler();
 	const workspace = yield* Effect.acquireRelease(
 		call((signal) =>
 			HOST_API.activate(

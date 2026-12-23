@@ -291,11 +291,13 @@ async function show(
 	act?: ViewScript['act'],
 	capabilities?: NonNullable<ViewScript['capabilities']>,
 	requests: readonly (Partial<ApprovalView> & { id: string })[] = [],
-	history?: ViewScript['history']
+	history?: ViewScript['history'],
+	read?: ViewScript['read']
 ) {
 	const { fuselage, script, setCapabilities, calls } = await fake(live, requests, shownCatalog);
 	if (act !== undefined) script.act = act;
 	if (history !== undefined) script.history = history;
+	if (read !== undefined) script.read = read;
 	if (capabilities !== undefined) setCapabilities(capabilities);
 	const target = document.createElement('div');
 	document.body.append(target);
@@ -1480,6 +1482,67 @@ it.live('a held change shows what it was and what it is asked to become; a decid
 		assert.equal(textOf(element<HTMLElement>(change, '[data-after]')).trim(), 'B');
 		const decided = await show(LIVE, catalog, undefined, undefined, [{ id: 'decided', status: 'Approved', records }]);
 		assert.equal(decided.target.querySelector('[data-requested-change]'), null);
+	})
+);
+it.live('a held change also shows what it asks of the lines the record owns, each under its own name', () =>
+	browser(async () => {
+		const parts = {
+			record_label: 'record.title',
+			label: ['title'],
+			fields: {
+				title: { kind: 'text' },
+				quantity: { kind: 'int' },
+				fingerprint: { kind: 'text', hidden: true, optional: true }
+			}
+		} as const;
+		const held: NonNullable<KindsHost['catalog']> = {
+			...catalog,
+			jobs: {
+				...catalog.jobs,
+				many: ['parts', 'visits'],
+				children: { parts: { model: 'parts', parent: 'job', owned: true }, visits: { model: 'visits', parent: 'job' } }
+			},
+			parts,
+			visits: parts
+		};
+		const lines = [
+			{ id: 'p1', revision: 1, title: 'Roller', quantity: 5 },
+			{ id: 'p2', revision: 1, title: 'Tray', quantity: 1 },
+			{ id: 'p3', revision: 1, title: 'Tape', quantity: 1 }
+		];
+		const change = (model: string, id: string, field: string): ApprovalView['records'][number] => ({
+			model,
+			id,
+			op: 'update',
+			changes: [{ field, before: 1, after: 5 }]
+		});
+		const asked = async (records: ApprovalView['records']) =>
+			(
+				await show(LIVE, held, undefined, undefined, [{ id: 'held', records }], undefined, (model) => ({
+					rows: model === 'parts' ? lines : [],
+					next: null
+				}))
+			).target;
+		const target = await asked([
+			change('parts', 'p1', 'quantity'),
+			{ model: 'parts', id: 'p2', op: 'create' },
+			// what no screen shows, and what the record does not own, is not told
+			change('parts', 'p3', 'fingerprint'),
+			change('visits', 'v1', 'quantity')
+		]);
+		const box = element<HTMLElement>(target, '[data-requested-change]');
+		assert.deepEqual(
+			[...box.querySelectorAll<HTMLElement>('[data-requested-row]')].map((row) =>
+				textOf(row).replaceAll(/\s+/g, ' ').trim()
+			),
+			['Roller Quantity 1 5', 'Tray New']
+		);
+		// a request that makes the record is the record itself: its lines are not told a second time
+		const made = await asked([
+			{ model: 'jobs', id: 'j1', op: 'create' },
+			{ model: 'parts', id: 'p2', op: 'create' }
+		]);
+		assert.equal(made.querySelector('[data-requested-change]'), null);
 	})
 );
 it.live('blank text reads as the one empty "—"', () =>

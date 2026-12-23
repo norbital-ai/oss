@@ -1,7 +1,13 @@
 import { connect } from 'node:http2';
-import { Agent } from 'node:https';
+import { Agent, request as httpsRequest } from 'node:https';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
-import { sendNotification } from 'web-push';
+import {
+	generateRequestDetails,
+	type PushSubscription,
+	type RequestOptions,
+	type SendResult,
+	WebPushError
+} from 'web-push';
 import { Cache, Clock, Effect, Exit, Option, Schema } from 'effect';
 import { Port, type PortFailure, type Rows, type Sql } from '@norbital-ai/host-api';
 import { pinned_lookup, public_addresses } from '@norbital-ai/host-api/node';
@@ -58,12 +64,48 @@ const forget = <E>(db: Db<E>, endpoint: string) =>
 	db
 		.write({ text: 'DELETE FROM fus_push_subscriptions WHERE endpoint = $1', params: [endpoint] })
 		.pipe(Effect.mapError(Port.failure('push')));
+/** A push service answers at once; an endpoint is whatever a browser, or whoever wrote the row, named. */
+const PUSH_TAKES = '20 seconds';
+/** APNs says in a few words why it refused; the rest of a longer answer is dropped. */
+const REASON_CHARS = 4_096;
+type SendPush = (
+	subscription: PushSubscription,
+	payload: string,
+	options: RequestOptions
+) => Promise<Omit<SendResult, 'body'>>;
+/** `web-push`'s own reads whatever the endpoint answers, however long; only its status and headers matter. */
+const sendUnread: SendPush = (subscription, payload, options) =>
+	new Promise((resolve, reject) => {
+		const { endpoint, method, headers, body } = generateRequestDetails(
+			subscription,
+			payload,
+			options
+		);
+		const request = httpsRequest(
+			endpoint,
+			{ method, headers, ...(options.agent === undefined ? {} : { agent: options.agent }) },
+			(response) => {
+				const statusCode = response.statusCode ?? 0,
+					said = Object.fromEntries(
+						Object.entries(response.headers).map(([name, value]) => [name, String(value)])
+					);
+				response.destroy();
+				if (statusCode >= 200 && statusCode < 300) resolve({ statusCode, headers: said });
+				else
+					reject(
+						new WebPushError('The push service refused the notice.', statusCode, said, '', endpoint)
+					);
+			}
+		);
+		request.on('error', reject);
+		request.end(body);
+	});
 /** Web Push delivery through a guarded transport, removing expired subscriptions. */
 export function push<E>(
 	db: Db<E>,
 	vapid: { public_key: string; private_key: string },
 	subject: string,
-	send: typeof sendNotification = sendNotification,
+	send: SendPush = sendUnread,
 	resolve?: Parameters<typeof public_addresses>[1]
 ): PushSender {
 	const vapidDetails = { subject, publicKey: vapid.public_key, privateKey: vapid.private_key };
@@ -98,6 +140,11 @@ export function push<E>(
 					});
 				}
 			}).pipe(
+				Effect.timeoutOrElse({
+					duration: PUSH_TAKES,
+					orElse: () => Effect.fail(new PushFailure({ cause: 'no answer in time', status: 408 }))
+				}),
+				Effect.ensuring(Effect.sync(() => agent.destroy())),
 				Effect.catchTag('PushFailure', (failure) =>
 					Effect.gen(function* () {
 						if (failure.status === 404 || failure.status === 410)
@@ -149,7 +196,7 @@ const http2Request: ApnsRequest = (origin, headers, body) =>
 			status = Number(response[':status']);
 		});
 		request.on('data', (chunk: string) => {
-			text += chunk;
+			if (text.length < REASON_CHARS) text += chunk;
 		});
 		request.on('end', () => {
 			session.close();
@@ -217,7 +264,13 @@ export function apns<E>(
 					'apns-collapse-id': createHash('sha256').update(message.id).digest('hex')
 				},
 				JSON.stringify(apnsPayload(message))
-			).pipe(Effect.mapError((failure) => refused(Port.failure('push')(failure.cause).message)));
+			).pipe(
+				Effect.mapError((failure) => refused(Port.failure('push')(failure.cause).message)),
+				Effect.timeoutOrElse({
+					duration: PUSH_TAKES,
+					orElse: () => Effect.fail(refused('APNs did not answer in time.', 408))
+				})
+			);
 			if (answer.status === 200) return { provider_id: `apns:${answer.status}` };
 			const reason = Schema.decodeUnknownOption(ApnsReason)(answer.body).pipe(
 				Option.map((x) => x.reason),

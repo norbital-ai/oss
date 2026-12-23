@@ -3,6 +3,7 @@ Type-check one case with `workspace_diagnose {}` before expanding `tests/<name>.
 - Brand a record id for `ref` fields or `target` with `Schema.decodeUnknownSync(id_of('<model>'))(record.id)` from `@norbital-ai/fuselage`.
 - `caller.query(...)` returns `Record<string, QueryPage | AggregateResult>`; narrow each root inline with `page !== undefined && 'rows' in page ? page.rows : []` (never cast or write an unnarrowed `rowsOf` helper).
 - `t.clock.set(instant)` is synchronous. `caller.run('<automation>', input, JobResult)` starts an automation; call `yield* t.run_due()` to drain queued runs.
+- Read what the platform keeps (`sys_notification`, `sys_run`) with `t.db.rows(Schema.Struct({ body: Schema.NullOr(Schema.String) }), { text: 'select body from sys_notification', params: [] })`. A notice `to: { policy }` reaches the teams that hold it: name one with `t.member(['<policy>'], { teams: ['<team>'] })` before the run, and `yield* t.settled()` after it.
 
 ```ts
 import { Effect, Schema } from 'effect';

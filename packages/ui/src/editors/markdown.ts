@@ -4,11 +4,11 @@ import type { CommandItem } from './command-menu.js';
 
 const parser = lazy(() => import('./markdown-parser.js'));
 
-/** Markdown to HTML with `ReadonlyMarkdown`'s settings: raw HTML shown as text, links only to http(s), mailto or relative,
- * images only same-origin (a remote image becomes a link). `breaks` keeps each typed newline a line break. `undefined`
- * until the Markdown parser has loaded (with the first text asked for). */
-export const markdown_html = (text: string, breaks = false): string | undefined =>
-	parser()?.markdown_html(text, breaks);
+/** Markdown to HTML with `ReadonlyMarkdown`'s settings, one string a top-level block: raw HTML shown as text, links only to
+ * http(s), mailto or relative, images only same-origin (a remote image becomes a link). `breaks` keeps each typed newline a
+ * line break. `undefined` until the Markdown parser has loaded (with the first text asked for). */
+export const markdown_blocks = (text: string, breaks = false): readonly string[] | undefined =>
+	parser()?.markdown_blocks(text, breaks);
 
 /** The default `/` blocks of `MarkdownEditor`, each the Markdown that starts it (typed at a line's start). */
 export function markdownBlocks(

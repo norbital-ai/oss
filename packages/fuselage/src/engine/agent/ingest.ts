@@ -17,8 +17,9 @@ import type { LiveShape } from '../services.ts';
 import { Chain } from '../write/sql.ts';
 import type { Files } from '../ports.ts';
 import { row } from '../system/rows.ts';
-import { FuselageError } from '../../protocol/errors.ts';
 import { size } from './context.ts';
+import { given } from './json.ts';
+import { sequenceRanges } from './request.ts';
 import { attachmentMime, convertedTypes } from '../../protocol/attachments.ts';
 export { isArchive, isWorkbook } from '../../protocol/attachments.ts';
 
@@ -40,11 +41,10 @@ export const isValidUtf8 = (bytes: Uint8Array): boolean => {
 		return false;
 	}
 };
-export const isUtf8Text = (bytes: Uint8Array) => {
-	// a control character other than tab, line feed, form feed, carriage return or escape is binary
-	if (bytes.some((b) => b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0c && b !== 0x0d && b !== 0x1b)) return false;
-	return isValidUtf8(bytes);
-};
+/** The control characters text may hold: tab, line feed, form feed, carriage return and escape. Any other is binary. */
+const TEXT_CONTROLS = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x1b]);
+export const isUtf8Text = (bytes: Uint8Array) =>
+	!bytes.some((b) => b < 0x20 && !TEXT_CONTROLS.has(b)) && isValidUtf8(bytes);
 /** How a file is ingested: Convert (a document; audio as a transcript), here (an image, plain text), or not at all. */
 export type Route = 'convert' | 'image' | 'text' | 'audio' | 'unsupported';
 /** By media type, then (for an unnamed type) by extension. A video track has no parser; `audio/mp4` (m4a) is audio. */
@@ -86,95 +86,86 @@ export function imageIngest(file: { name: string; mime: string; bytes: Uint8Arra
 
 // ── what the HTML holds ──
 const attr = (line: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(line)?.[1];
-export const plain = (html: string) =>
-	html
-		.replace(/<[^>]+>/g, '')
-		.replace(
-			/&(amp|lt|gt|quot);/g,
-			(_, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e] ?? ''
-		);
+const unescaped = (text: string) =>
+	text.replace(/&(amp|lt|gt|quot);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e] ?? '');
+const plain = (html: string) => unescaped(html.replace(/<[^>]+>/g, ''));
 const SECTION = /^<section data-(page|slide|speaker)="([^"]*)"/;
 /** Convert's line for a PDF page read for its text that has none: a scan, or a drawing. */
 const NO_TEXT = '<p>No text on this page.</p>';
-/** Page numbers as ranges, up to what an index line holds: 1–3, 9, … */
-const pageRanges = (pages: readonly number[]) => {
-	const ranges: string[] = [];
+/** The first `parts` that fit in `budget` characters, joined; `…` stands for the rest. */
+const joined = (parts: readonly string[], separator: string, budget: number): string => {
+	const kept: string[] = [];
 	let length = 0;
-	for (let i = 0; i < pages.length;) {
-		const first = pages[i];
-		if (first === undefined) throw new RangeError('A page range has a missing page.');
-		let last = i, end = first;
-		for (;;) {
-			const next = pages[last + 1];
-			if (next === undefined || next !== end + 1) break;
-			end = next;
-			last++;
-		}
-		const range = last === i ? `${first}` : `${first}–${end}`;
-		if ((length += range.length + 2) > 300) return [...ranges, '…'].join(', ');
-		ranges.push(range);
-		i = last + 1;
+	for (const part of parts) {
+		if (length + part.length > budget) return [...kept, '…'].join(separator);
+		kept.push(part);
+		length += part.length + separator.length;
 	}
-	return ranges.join(', ');
+	return kept.join(separator);
+};
+/** Page numbers as ranges, up to what an index line holds: 1–3, 9, … */
+const pageRanges = (pages: readonly number[]) =>
+	joined(
+		sequenceRanges(pages).map(([first, last]) => (first === last ? `${first}` : `${first}–${last}`)),
+		', ',
+		298
+	);
+/** The level of a page's, slide's or speaker's entry in an outline, below every heading's. */
+const SECTION_LEVEL = 7;
+type Entry = { title: string; level: number; from: number; to: number };
+/** What a line opens, with its entry in the outline: a section, or a heading, which runs to the document's end until `indexOf` finds the next. */
+type Mark = { readonly kind: string; readonly value: string; readonly entry: Entry };
+const markOf = (line: string, from: number, to: number, end: number): Mark[] => {
+	const [, level, heading] = /^<h([1-6])>(.*)<\/h\1>$/.exec(line) ?? [];
+	if (heading !== undefined)
+		return [
+			{ kind: 'heading', value: '', entry: { title: plain(heading), level: Number(level), from, to: end } }
+		];
+	const [, kind, value = ''] = SECTION.exec(line) ?? [];
+	if (kind === undefined) return [];
+	const said = /<time>([^<]*)<\/time>/.exec(line)?.[1] ?? '';
+	const title =
+		kind === 'speaker' ? `${value} ${said}`.trim() : `${kind === 'page' ? 'Page' : 'Slide'} ${value}`;
+	return [{ kind, value, entry: { title, level: SECTION_LEVEL, from, to } }];
+};
+/** The marks' entries in order; a speaker's consecutive segments are one. */
+const outlineOf = (marks: readonly Mark[]): Entry[] => {
+	const outline: Entry[] = [];
+	for (const [k, { kind, value, entry }] of marks.entries()) {
+		const before = marks[k - 1],
+			last = outline.at(-1);
+		if (last !== undefined && kind === 'speaker' && before?.kind === kind && before.value === value)
+			last.to = entry.to;
+		else outline.push(entry);
+	}
+	return outline;
 };
 /** A document's index from its HTML: lines, page and slide counts, outline with line ranges, tables and image names. */
 export function indexOf(html: string): IngestIndex {
 	const lines = html.split('\n'),
-		spans = blocks(lines),
-		outline: { title: string; level: number; from: number; to: number }[] = [],
-		textless: number[] = [];
-	let pages = 0,
-		slides = 0,
-		tables = 0,
-		speaker: string | undefined;
-	lines.forEach((line, i) => {
-		tables += line.match(/<table\b/g)?.length ?? 0;
-		const h = /^<h([1-6])>(.*)<\/h\1>$/.exec(line);
-		if (h?.[2] !== undefined) {
-			speaker = undefined;
-			outline.push({ title: plain(h[2]), level: Number(h[1]), from: i + 1, to: lines.length });
-			return;
-		}
-		const s = SECTION.exec(line);
-		if (s === null) return;
-		const [, kind, value] = s,
-			to = spans[i]?.[1] ?? i + 1;
-		if (kind === 'page') {
-			pages++;
-			if (lines[i + 1]?.trim() === NO_TEXT) textless.push(Number(value));
-		}
-		if (kind === 'slide') slides++;
-		// a speaker's consecutive segments are one entry
-		const last = outline.at(-1);
-		if (kind === 'speaker' && speaker === value && last !== undefined) {
-			last.to = to;
-			return;
-		}
-		speaker = kind === 'speaker' ? value : undefined;
-		outline.push({
-			title:
-				kind === 'speaker'
-					? `${value} ${/<time>([^<]*)<\/time>/.exec(line)?.[1] ?? ''}`.trim()
-					: `${kind === 'page' ? 'Page' : 'Slide'} ${value}`,
-			level: 7,
-			from: i + 1,
-			to
-		});
-	});
+		spans = blocks(lines);
+	const marks = lines.flatMap((line, i) =>
+		markOf(line, i + 1, spans[i]?.[1] ?? i + 1, lines.length)
+	);
+	const outline = outlineOf(marks),
+		pages = marks.filter(({ kind }) => kind === 'page');
 	// a heading runs to the line before the next heading at its level or above
-	outline.forEach((o, k) => {
-		if (o.level === 7) return;
-		const next = outline.find((x, j) => j > k && x.level <= o.level);
-		if (next !== undefined) o.to = next.from - 1;
-	});
+	for (const [k, entry] of outline.entries())
+		if (entry.level < SECTION_LEVEL) {
+			const next = outline.find((x, j) => j > k && x.level <= entry.level);
+			entry.to = next === undefined ? lines.length : next.from - 1;
+		}
+	const textless = pages.filter(({ entry }) => lines[entry.from]?.trim() === NO_TEXT);
 	return {
 		lines: lines.length,
-		pages,
-		slides,
+		pages: pages.length,
+		slides: marks.filter(({ kind }) => kind === 'slide').length,
 		outline,
-		tables,
+		tables: html.match(/<table\b/g)?.length ?? 0,
 		images: [...new Set(imageNames(html))],
-		...(textless.length === 0 ? {} : { no_text: pageRanges(textless) })
+		...(textless.length === 0
+			? {}
+			: { no_text: pageRanges(textless.map(({ value }) => Number(value))) })
 	};
 }
 /** An audio ingest's transcript from its speaker sections (none: not a recording); its length is the last segment's end. */
@@ -240,7 +231,7 @@ const prefix = (sha256: string) => `ingest/${sha256}/`;
 export type Stash =
 	| { kind: 'document'; main: StoredFile; index: IngestIndex; files: readonly StoredFile[] }
 	| { kind: 'data'; main: StoredFile; files: readonly StoredFile[] };
-/** A complete earlier ingest of the same bytes (a document's `index.json`, a data ingest's `data.json`, is written last), or none. */
+/** An earlier ingest of the same bytes, or none: a document's holds its `index.json`, a data ingest's its `data.json`. */
 export const cached = Effect.fn('Agents.ingestCached')(function* (
 	db: TenantDbShape,
 	files: Files['Service'],
@@ -267,12 +258,13 @@ export const cached = Effect.fn('Agents.ingestCached')(function* (
 		? undefined
 		: ({ kind: 'data', main: data, files: all } satisfies Stash);
 });
-/**
- * Stores an ingest under `ingest/<sha256>/`. A document: its HTML, images, a recording's `transcript.json` (for run_js),
- * then its `index.json` (which makes it complete). Data: its images, then `data.json` (the JSON as Convert answered it).
- */
 /** Blobs stored at once by one document. */
 const PUTS = 16;
+/**
+ * Stores an ingest under `ingest/<sha256>/`. A document: its HTML, images, a recording's `transcript.json` (for run_js)
+ * and its `index.json`. Data: its images and `data.json` (the JSON as Convert answered it). Every file's bytes go up at
+ * once and its rows land in one statement, so an ingest is found whole or not at all: a long document has thousands.
+ */
 export const stash = Effect.fn('Agents.ingestStash')(function* (
 	db: TenantDbShape,
 	publish: LiveShape['publish'],
@@ -280,65 +272,47 @@ export const stash = Effect.fn('Agents.ingestStash')(function* (
 	o: { sha256: string; base: string; member: string | null; now: string },
 	ingested: Ingested
 ) {
-	/** Each file's bytes go up at once, and its rows land in one statement: a long document has thousands. */
-	const putAll = Effect.fn('Agents.ingestPutAll')(function* (
-		parts: readonly { readonly path: string; readonly mime: string; readonly bytes: Uint8Array }[]
-	) {
+	const encoder = new TextEncoder();
+	type Part = { readonly path: string; readonly mime: string; readonly bytes: Uint8Array };
+	const json = (path: string, value: unknown): Part => ({
+		path,
+		mime: 'application/json',
+		bytes: encoder.encode(JSON.stringify(value))
+	});
+	const images = ingested.images.map(({ name, mime, bytes }): Part => ({ path: `images/${name}`, mime, bytes }));
+	/** Stores the parts, the first of them always there, and publishes them to live readers as any engine write is. */
+	const put = Effect.fn('Agents.ingestPutAll')(function* (parts: readonly [Part, ...Part[]]) {
 		const stored = yield* Effect.forEach(
 			parts,
 			({ path, mime, bytes }) =>
-				Effect.map(files.put(bytes, { name: path.split('/').pop() ?? path, mime }), (blob) => ({
-					file: {
-						id: uuidv7(),
-						name: `${prefix(o.sha256)}${path}`,
-						mime,
-						size: bytes.length,
-						key: blob.key
-					},
-					sha256: blob.sha256
+				Effect.map(files.put(bytes, { name: path.split('/').pop() ?? path, mime }), ({ key, sha256 }) => ({
+					file: { id: uuidv7(), name: `${prefix(o.sha256)}${path}`, mime, size: bytes.length, key },
+					sha256
 				})),
 			{ concurrency: PUTS }
 		);
-		// one native statement, published to live readers as any engine write is
-		if (stored.length > 0) {
-			const chain = new Chain();
-			capturePiece(chain, 'filed', 'sys_file', `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by)
-				SELECT f.id::uuid, f.name, f.mime, f.size, f.key, f.sha256, 'sys_conversation.outputs', ${chain.p(o.now)}::timestamptz, ${chain.p(o.member)}
-				FROM jsonb_to_recordset(${chain.p(JSON.stringify(stored.map(({ file, sha256 }) => ({ ...file, sha256 }))))}::jsonb)
-					AS f(id text, name text, mime text, size bigint, key text, sha256 text)`);
-			yield* nativeCommit(db.write, publish, chain, CapturedResult);
-		}
-		return stored.map(({ file }) => file);
+		const chain = new Chain();
+		capturePiece(chain, 'filed', 'sys_file', `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by)
+			SELECT f.id::uuid, f.name, f.mime, f.size, f.key, f.sha256, 'sys_conversation.outputs', ${chain.p(o.now)}::timestamptz, ${chain.p(o.member)}
+			FROM jsonb_to_recordset(${chain.p(JSON.stringify(stored.map(({ file, sha256 }) => ({ ...file, sha256 }))))}::jsonb)
+				AS f(id text, name text, mime text, size bigint, key text, sha256 text)`);
+		yield* nativeCommit(db.write, publish, chain, CapturedResult);
+		return { main: stored[0].file, rest: stored.slice(1).map(({ file }) => file) };
 	});
-	const put = (path: string, mime: string, bytes: Uint8Array) =>
-		Effect.flatMap(putAll([{ path, mime, bytes }]), ([file]) => file === undefined
-			? Effect.fail(FuselageError.make('corrupt', 'commit', 'The ingest store returned no file.'))
-			: Effect.succeed(file));
-	const picture = (image: Ingested['images'][number]) => ({
-		path: `images/${image.name}`,
-		mime: image.mime,
-		bytes: image.bytes
-	});
-	const json = (name: string, value: unknown) =>
-		put(name, 'application/json', new TextEncoder().encode(JSON.stringify(value)));
 	if (ingested.kind === 'data') {
-		const images = yield* putAll(ingested.images.map(picture));
-		const data = yield* json('data.json', ingested.json);
-		return { kind: 'data', main: data, files: [...images, data] } satisfies Stash;
+		const { main, rest } = yield* put([json('data.json', ingested.json), ...images]);
+		return { kind: 'data', main, files: [...rest, main] } satisfies Stash;
 	}
-	const text = prose(ingested.html);
-	const html = yield* put(`${o.base}.html`, 'text/html', new TextEncoder().encode(text));
-	const images = yield* putAll(ingested.images.map(picture));
-	const heard = transcriptOf(text);
-	const transcript = heard === undefined ? [] : [yield* json('transcript.json', heard)];
-	const index = indexOf(text);
-	const indexFile = yield* json('index.json', index);
-	return {
-		kind: 'document',
-		main: html,
-		index,
-		files: [html, ...images, ...transcript, indexFile]
-	} satisfies Stash;
+	const text = prose(ingested.html),
+		index = indexOf(text),
+		heard = transcriptOf(text);
+	const { main, rest } = yield* put([
+		{ path: `${o.base}.html`, mime: 'text/html', bytes: encoder.encode(text) },
+		...images,
+		...(heard === undefined ? [] : [json('transcript.json', heard)]),
+		json('index.json', index)
+	]);
+	return { kind: 'document', main, index, files: [main, ...rest] } satisfies Stash;
 });
 /** An output entry's file list: each stored file by its path below the ingest, the reference a file field takes. */
 export const entryFiles = (files: readonly StoredFile[]): Json =>
@@ -351,7 +325,7 @@ export const entryFiles = (files: readonly StoredFile[]): Json =>
 
 // ── windows ──
 /** One answer's lines: within the ~64 KB tool bound with room for its envelope. */
-export const WINDOW_BYTES = 56 * 1024;
+const WINDOW_BYTES = 56 * 1024;
 /** Images a window shows at most. */
 export const WINDOW_IMAGES = 8;
 const OPENS = /<(table|section)\b/gi,
@@ -361,19 +335,18 @@ export function blocks(lines: readonly string[]): ([number, number] | undefined)
 	const out: ([number, number] | undefined)[] = new Array(lines.length).fill(undefined);
 	let depth = 0,
 		start = 0;
-	lines.forEach((line, i) => {
+	const close = (end: number) => out.fill([start, end], start - 1, end);
+	for (const [i, line] of lines.entries()) {
 		const opens = line.match(OPENS)?.length ?? 0;
-		if (depth === 0 && opens === 0) return;
+		if (depth === 0 && opens === 0) continue;
 		if (depth === 0) start = i + 1;
 		depth = Math.max(0, depth + opens - (line.match(CLOSES)?.length ?? 0));
-		if (depth === 0) for (let k = start; k <= i + 1; k++) out[k - 1] = [start, i + 1];
-	});
+		if (depth === 0) close(i + 1);
+	}
 	// an element never closed runs to the end
-	if (depth > 0) for (let k = start; k <= lines.length; k++) out[k - 1] = [start, lines.length];
+	if (depth > 0) close(lines.length);
 	return out;
 }
-const unescaped = (line: string) =>
-	line.replace(/&(amp|lt|gt|quot);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e] ?? '');
 const PLAIN = /^<p>([^<]*)<\/p>$/;
 /** Each line as it reads: a paragraph of plain text, or a line inside a `<pre>`, is its text as written. */
 const readable = (lines: readonly string[]) => {
@@ -396,88 +369,90 @@ export const prose = (html: string) => {
 				.map((line) => `<p>${line}</p>`)
 				.join('\n');
 };
+type Format = 'html' | 'text';
+type Spans = ReturnType<typeof blocks>;
+/** A file's lines as they read, each with the block it is in; plain text has lines alone. */
+const view = (
+	content: string,
+	format: Format
+): { readonly lines: readonly string[]; readonly spans: Spans } => {
+	if (format === 'text') return { lines: sourceLines(content), spans: [] };
+	const lines = readable(content.split('\n'));
+	return { lines, spans: blocks(lines) };
+};
+/** As many of a block's lines as fit in `bytes`, at least one. */
+const cutTo = (block: readonly string[], bytes: number): string[] => {
+	let left = bytes;
+	const over = block.findIndex((line, k) => {
+		left -= size(line);
+		return left < 0 && k > 0;
+	});
+	return block.slice(0, over === -1 ? block.length : over);
+};
+/** Lines `first`–`last`, numbered, whole blocks at a time while they fit in `bytes`; a lone block over it is cut. */
+const numbered = (
+	all: readonly string[],
+	spans: Spans,
+	{ first, last, bytes }: { readonly first: number; readonly last: number; readonly bytes: number }
+): string[] => {
+	const lines: string[] = [];
+	let left = bytes;
+	for (let n = first; n <= last; ) {
+		const span = spans[n - 1],
+			end = span?.[0] === n ? span[1] : n;
+		const block = all.slice(n - 1, end).map((line, k) => `${n + k}: ${line}`);
+		left -= block.reduce((sum, line) => sum + size(line), 0);
+		if (left < 0) return lines.length === 0 ? cutTo(block, bytes) : lines;
+		lines.push(...block);
+		n = end + 1;
+	}
+	return lines;
+};
 /**
  * Lines `from`–`to` within `bytes`, never cutting a table or section: a window starting inside one starts at its open,
  * one ending inside it runs to its close, and one that has no room for it stops before it. Only a lone block larger
  * than the bound is cut (the rest follows from `next`). Plain text uses exact line bounds and its smaller envelope.
  */
 export function window(
-	html: string,
+	content: string,
 	from = 1,
 	to = Number.MAX_SAFE_INTEGER,
 	bytes?: number,
-	format: 'html' | 'text' = 'html'
+	format: Format = 'html'
 ) {
-	const all = format === 'html' ? readable(html.split('\n')) : sourceLines(html),
-		spans = format === 'html' ? blocks(all) : [],
-		bound = bytes ?? (format === 'html' ? WINDOW_BYTES : 40_000),
-		requested = Math.trunc(to) || all.length,
-		last = Math.min(all.length, format === 'html' ? Math.max(1, requested) : requested);
-	let first = Math.max(1, Math.trunc(from) || 1);
-	if (format === 'html') first = Math.min(all.length, first);
-	first = spans[first - 1]?.[0] ?? first;
-	const lines: string[] = [];
-	let used = 0,
-		n = first;
-	const cost = (k: number) => size(`${k}: ${all[k - 1]}`);
-	while (n <= last) {
-		const span = spans[n - 1];
-		const end = span !== undefined && span[0] === n ? span[1] : n;
-		let block = 0;
-		for (let k = n; k <= end; k++) block += cost(k);
-		if (used + block > bound) {
-			if (lines.length > 0) break;
-			// a lone block over the bound: as much of it as fits
-			for (let k = n; k <= end && (lines.length === 0 || used + cost(k) <= bound); k++) {
-				lines.push(`${k}: ${all[k - 1]}`);
-				used += cost(k);
-			}
-			break;
-		}
-		for (let k = n; k <= end; k++) lines.push(`${k}: ${all[k - 1]}`);
-		used += block;
-		n = end + 1;
-	}
-	const end = first + lines.length - 1;
-	return {
-		total: all.length,
-		from: first,
-		to: end,
-		lines,
-		...(end < (format === 'html' ? all.length : last) ? { next: end + 1 } : {})
-	};
+	const { lines: all, spans } = view(content, format),
+		total = all.length,
+		start = Math.max(1, Math.trunc(from) || 1),
+		requested = Math.min(total, Math.trunc(to) || total);
+	const range =
+		format === 'html'
+			? { start: Math.min(total, start), last: Math.max(1, requested), until: total, bytes: WINDOW_BYTES }
+			: { start, last: requested, until: requested, bytes: 40_000 };
+	const first = spans[range.start - 1]?.[0] ?? range.start,
+		lines = numbered(all, spans, { first, last: range.last, bytes: bytes ?? range.bytes }),
+		end = first + lines.length - 1;
+	return { total, from: first, to: end, lines, ...(end < range.until ? { next: end + 1 } : {}) };
 }
+const pageOf = (line: string): number | undefined => {
+	const [, kind, value] = SECTION.exec(line) ?? [];
+	return kind === 'page' ? Number(value) : undefined;
+};
 /** The lines holding `text` (case-insensitive), in `workspace_grep`'s line shape: a line inside a table or section names it whole. */
-export function grep(html: string, text: string, limit: number, format: 'html' | 'text' = 'html', skip = 0) {
-	const all = format === 'html' ? readable(html.split('\n')) : sourceLines(html),
-		spans = format === 'html' ? blocks(all) : [],
-		// a|b finds either: plain words, so no pattern can run away on a long document
-		wants =
-			format === 'text'
-				? [text.toLowerCase()]
-				: text
-						.toLowerCase()
-						.split('|')
-						.filter((want) => want !== ''),
-		hits: { page?: number; from: number; to: number; text: string }[] = [];
-	let total = 0,
-		page: number | undefined;
-	all.forEach((line, i) => {
-		const section = format === 'html' ? SECTION.exec(line) : null;
-		if (section?.[1] === 'page') page = Number(section[2]);
+export function grep(content: string, text: string, limit: number, format: Format = 'html', skip = 0) {
+	const { lines, spans } = view(content, format),
+		html = format === 'html',
+		want = text.toLowerCase(),
+		// a|b finds either in a document: plain words, so no pattern can run away on a long one
+		wants = html ? want.split('|').filter((word) => word !== '') : [want];
+	let page: number | undefined;
+	const found = lines.flatMap((line, i) => {
+		if (html) page = pageOf(line) ?? page;
 		const lower = line.toLowerCase();
-		if (!wants.some((want) => lower.includes(want))) return;
-		total++;
-		if (total <= skip || total - skip > limit) return;
-		const span = spans[i] ?? [i + 1, i + 1];
-		hits.push({
-			...(page === undefined ? {} : { page }),
-			from: span[0],
-			to: span[1],
-			text: line.trim().slice(0, format === 'html' ? 300 : 200)
-		});
+		if (!wants.some((word) => lower.includes(word))) return [];
+		const [from, to] = spans[i] ?? [i + 1, i + 1];
+		return [given({ page, from, to, text: line.trim().slice(0, html ? 300 : 200) })];
 	});
-	return { total, hits };
+	return { total: found.length, hits: found.slice(skip, skip + limit) };
 }
 const imageNames = (html: string) =>
 	[...html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)].flatMap((match) =>
@@ -492,90 +467,85 @@ export const imagesIn = (lines: readonly string[], names: readonly string[]) => 
 // ── the steering message ──
 const n = (v: number) => v.toLocaleString('en-US');
 const plural = (v: number, one: string) => `${n(v)} ${one}${v === 1 ? '' : 's'}`;
+const counted = (count: number, units: string) => (count === 0 ? [] : [`${n(count)} ${units}`]);
+const lengthOf = ({ pages, slides }: IngestIndex, transcript: Transcript | undefined) => {
+	if (transcript === undefined)
+		return pages > 0 ? counted(pages, 'pages') : counted(slides, 'slides');
+	return [`${clock(transcript.duration_ms / 1000)} · ${plural(transcript.speakers.length, 'speaker')}`];
+};
 /** The finished document's counts in one line: its length (a recording's time and speakers), lines, images and tables. */
-export function summary(index: IngestIndex, transcript: Transcript | undefined): string {
-	return [
-		transcript !== undefined
-			? `${clock(transcript.duration_ms / 1000)} · ${plural(transcript.speakers.length, 'speaker')}`
-			: index.pages > 0
-				? `${n(index.pages)} pages`
-				: index.slides > 0
-					? `${n(index.slides)} slides`
-					: undefined,
+export const summary = (index: IngestIndex, transcript: Transcript | undefined): string =>
+	[
+		...lengthOf(index, transcript),
 		`${n(index.lines)} lines`,
-		index.images.length === 0 ? undefined : `${n(index.images.length)} images`,
-		index.tables === 0 ? undefined : `${n(index.tables)} tables`,
-		index.no_text === undefined ? undefined : `no text on pages ${index.no_text}`
-	]
-		.filter((p) => p !== undefined)
-		.join(' · ');
-}
-const sheets = Schema.decodeUnknownOption(Schema.Struct({
-	sheets: Schema.Array(
-		Schema.Struct({
-			name: Schema.String,
-			hidden: Schema.optionalKey(Schema.Boolean),
-			formulas: Schema.optionalKey(Schema.Array(Schema.Struct({ cell: Schema.String, formula: Schema.String }))),
-			columns: Schema.Array(Schema.String),
-			rows: Schema.Array(Schema.Array(Schema.Json)),
-			images: Schema.optionalKey(
-				Schema.Array(Schema.Struct({ name: Schema.String, row: Schema.Number, col: Schema.Number }))
-			)
-		})
+		...counted(index.images.length, 'images'),
+		...counted(index.tables, 'tables'),
+		...(index.no_text === undefined ? [] : [`no text on pages ${index.no_text}`])
+	].join(' · ');
+const Sheet = Schema.Struct({
+	name: Schema.String,
+	hidden: Schema.optionalKey(Schema.Boolean),
+	formulas: Schema.optionalKey(Schema.Array(Schema.Struct({ cell: Schema.String, formula: Schema.String }))),
+	columns: Schema.Array(Schema.String),
+	rows: Schema.Array(Schema.Array(Schema.Json)),
+	images: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ name: Schema.String, row: Schema.Number, col: Schema.Number }))
 	)
-}));
+});
+type Sheet = typeof Sheet.Type;
+const sheets = Schema.decodeUnknownOption(Schema.Struct({ sheets: Schema.Array(Sheet) }));
+const sheetSummary = ({ name, hidden, columns, rows, formulas = [], images = [] }: Sheet) => ({
+	name,
+	...(hidden ? { hidden: true } : {}),
+	columns,
+	row_count: rows.length,
+	...(formulas.length === 0
+		? {}
+		: {
+				formula_count: formulas.length,
+				first_formula_cells: formulas.slice(0, 5).map((f) => f.cell),
+				formula_values: 'cached or missing, never recalculated. See formulas in data.json'
+			}),
+	first_rows: rows.slice(0, 5),
+	...(images.length === 0 ? {} : { images })
+});
 /**
  * A data ingest at a glance: per sheet its name, columns, `row_count` (the count alone) and `first_rows` (the first five,
  * not the data) and image anchors; other JSON, its start.
  */
 export function dataSummary(json: Json): Json {
 	const data = sheets(json);
-	if (Option.isNone(data)) {
-		const text = JSON.stringify(json);
-		return { json: text.length > 2000 ? `${text.slice(0, 2000)}…` : text, bytes: text.length };
-	}
-	return data.value.sheets.map((sheet) => ({
-		name: sheet.name,
-		...(sheet.hidden ? { hidden: true } : {}),
-		columns: sheet.columns,
-		row_count: sheet.rows.length,
-		...(sheet.formulas?.length ? {
-			formula_count: sheet.formulas.length,
-			first_formula_cells: sheet.formulas.slice(0, 5).map((f) => f.cell),
-			formula_values: 'cached or missing, never recalculated. See formulas in data.json'
-		} : {}),
-		first_rows: sheet.rows.slice(0, 5),
-		...(sheet.images === undefined || sheet.images.length === 0 ? {} : { images: sheet.images })
-	}));
+	if (Option.isSome(data)) return data.value.sheets.map(sheetSummary);
+	const text = JSON.stringify(json);
+	return { json: text.length > 2000 ? `${text.slice(0, 2000)}…` : text, bytes: text.length };
 }
+const sheetLine = ({ name, hidden, rows, formulas = [] }: Sheet) => {
+	const computed = formulas.length === 0 ? '' : `, ${plural(formulas.length, 'formula')}`;
+	return `${name} (${hidden ? 'hidden, ' : ''}${plural(rows.length, 'row')}${computed})`;
+};
 /** A data ingest in one line: its sheets with their row counts, or a JSON value's size. */
 export function dataLine(json: Json): string {
 	const data = sheets(json);
 	return Option.isNone(data)
 		? `a JSON value (${n(JSON.stringify(json).length)} bytes)`
-		: data.value.sheets.map((s) => `${s.name} (${s.hidden ? 'hidden, ' : ''}${plural(s.rows.length, 'row')}${s.formulas?.length ? ', ' + plural(s.formulas.length, 'formula') : ''})`).join(' · ');
+		: data.value.sheets.map(sheetLine).join(' · ');
 }
+const range = ({ from, to }: Entry) => `L${n(from)}–${n(to)}`;
 /** The outline as a map with line ranges: top sections, their next level in parentheses, within about 1.5 KB. */
-export function outlineMap(index: IngestIndex): string {
-	if (index.outline.length === 0) return `L1–${n(index.lines)}`;
-	const top = Math.min(...index.outline.map((o) => o.level));
-	const range = (o: { from: number; to: number }) => `L${n(o.from)}–${n(o.to)}`;
-	const parts: string[] = [];
-	let length = 0;
-	for (const [i, o] of index.outline.entries()) {
-		if (o.level !== top) continue;
-		const next = index.outline.findIndex((x, k) => k > i && x.level === top);
-		const subs = index.outline
-			.slice(i + 1, next === -1 ? undefined : next)
-			.filter((x) => x.level === top + 1)
-			.map((x) => `${x.title} ${range(x)}`);
-		const part = `${range(o)} ${o.title}${subs.length === 0 ? '' : ` (${subs.join(', ')})`}`;
-		if (length + part.length > 1500) {
-			parts.push('…');
-			break;
-		}
-		parts.push(part);
-		length += part.length + 3;
+export function outlineMap({ lines, outline }: IngestIndex): string {
+	if (outline.length === 0) return `L1–${n(lines)}`;
+	const top = Math.min(...outline.map((o) => o.level));
+	const sections: { readonly entry: Entry; readonly subs: string[] }[] = [];
+	for (const entry of outline) {
+		if (entry.level === top) sections.push({ entry, subs: [] });
+		if (entry.level === top + 1) sections.at(-1)?.subs.push(`${entry.title} ${range(entry)}`);
 	}
-	return parts.join(' · ');
+	return joined(
+		sections.map(({ entry, subs }) => {
+			const below = subs.length === 0 ? '' : ` (${subs.join(', ')})`;
+			return `${range(entry)} ${entry.title}${below}`;
+		}),
+		' · ',
+		1500
+	);
 }

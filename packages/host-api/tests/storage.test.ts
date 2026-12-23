@@ -73,6 +73,16 @@ layer(Pristine.layer)('recovery storage contract', (it) => {
 					phone: '+65 1234 5678',
 					active: true
 				});
+				// a row is the workspace's to write: a reader takes no more of a name than one has
+				const long = branch_storage(
+					yield* Effect.tap(branch(), (db) =>
+						db.write({
+							text: "UPDATE sys_user SET name = repeat('x', 100000) WHERE id = 'p-phone'",
+							params: []
+						})
+					)
+				);
+				expect((yield* long.user('p-phone'))?.name).toHaveLength(500);
 				expect((yield* storage.members).map((member) => member.id).sort()).toEqual([
 					'p-admin',
 					'p-email',

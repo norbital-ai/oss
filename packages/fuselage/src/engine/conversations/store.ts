@@ -15,7 +15,7 @@ import { DRAIN_KEY_PREFIX } from '../runs/queue.ts';
 import { runPiece } from '../runs/rows.ts';
 
 /** A `sys_message` row as the piece builder writes it. */
-type MessageInsert = {
+export type MessageInsert = {
 	readonly conversation: string;
 	readonly role: MessageRow['role'];
 	readonly content: Json;
@@ -89,6 +89,16 @@ export const filesOf = (m: string): string =>
 const messageImage = (alias: string, files = filesOf(alias)): string =>
 	`((to_jsonb(${alias}) - 'preview') || jsonb_build_object('files', ${files}))`;
 export const MSG = `${messageImage('m')} AS r`;
+/** What a transcript never shows or sends: an integration's own record of its delivery. */
+const DELIVERY = `'{preview,integration,about,origin,version,source_at,refused,edited_at,attempts,next_attempt_at,claimed_at,read_by,error,message,thread,epoch,delivery,presume_at}'::text[]`;
+/** Conversation `$1`'s rows. Its inputs are opened once for every row's files, not once a row (`MSG`). */
+export const transcriptSql = (which = 'ORDER BY m.seq'): string =>
+	`SELECT (to_jsonb(m) - ${DELIVERY}) || jsonb_build_object('files', coalesce(f.files, '[]'::jsonb)) AS r
+	FROM sys_message m LEFT JOIN (
+		SELECT x.e->>'message' AS message, jsonb_agg(x.e - 'message' ORDER BY x.at) AS files
+		FROM sys_conversation c, jsonb_array_elements(c.inputs) WITH ORDINALITY AS x(e, at) WHERE c.id = $1 GROUP BY 1
+	) f ON f.message = m.id
+	WHERE m.conversation = $1 ${which}`;
 const names = new WeakMap<Chain, number>();
 export function msg(
 	c: Chain,
@@ -103,6 +113,43 @@ export function msg(
 		image: (alias, side) => messageImage(alias, side === 'new' ? files : undefined)
 	});
 }
+
+type Move = {
+	readonly from: readonly (NonNullable<MessageRow['state']> | 'job')[];
+	readonly to: MessageRow['state'];
+};
+/**
+ * A message's `state` is one machine. A message enters it as `pending` (a burst the throttle holds), `queued`,
+ * `scheduled`, `streaming` (a reply being written), `running` (a tool call), `confirm` (a card) or `job` (what a dead
+ * host's job would say); `null` is settled. These are its moves, the states each leaves and the one it enters. Two are
+ * written where they are decided: `claim` (`queued` to `consumed`, below) and a card's answer (`confirm` to `approved`
+ * to settled, `agent/confirm.ts`).
+ */
+const MOVES = {
+	/** Held input is waited for no longer: the next step of its conversation hears it. */
+	admit: { from: ['pending'], to: 'queued' },
+	/** Its time came, or the work it waited for finished. */
+	due: { from: ['scheduled'], to: 'queued' },
+	cancel: { from: ['queued', 'pending', 'scheduled'], to: 'cancelled' },
+	/** The card was never answered. */
+	decline: { from: ['confirm'], to: null },
+	/** The card was approved, and whatever ran it left no receipt. */
+	unreported: { from: ['approved'], to: null },
+	/** The step ended before the row did. */
+	cut: { from: ['streaming', 'running'], to: null },
+	/** The job ended, or its host did: its note becomes input. */
+	report: { from: ['job'], to: 'queued' }
+} satisfies Record<string, Move>;
+/** Moves the messages (`m`) that `where` names, if they are in a state the move leaves, setting `set` with it. */
+export const move = (c: Chain, name: keyof typeof MOVES, where: string, set?: string): string => {
+	const { from, to }: Move = MOVES[name];
+	return msg(
+		c,
+		`UPDATE sys_message m SET state = ${to === null ? 'NULL' : `'${to}'`}${set === undefined ? '' : `, ${set}`}
+		WHERE m.state IN (${from.map((state) => `'${state}'`).join(', ')}) AND ${where}`
+	);
+};
+
 export function post(
 	c: Chain,
 	message: MessageInsert & { readonly addressed?: false | undefined },
@@ -172,17 +219,33 @@ export function settle(
 	${patch.as === undefined ? '' : `, "as" = ${c.p(patch.as)}::jsonb`} WHERE id = ${c.p(message)}`
 	);
 }
-export function cancel(c: Chain, conversation: string, message: string | null, all_scheduled = false): string {
-	const source = msg(
+/** Cancels a conversation's waiting input, or one `message` of it. A message scheduled for a time outlives a stop. */
+export function cancel(
+	c: Chain,
+	conversation: string,
+	message: string | null,
+	all_scheduled = false
+): string {
+	const source = move(
 		c,
-		`UPDATE sys_message m SET state = 'cancelled' WHERE conversation = ${c.p(conversation)}
-	AND (state IN ('queued', 'pending') OR (state = 'scheduled' AND ${all_scheduled ? 'true' : "meta->>'at' IS NULL"}))
-	${message === null ? '' : `AND id = ${c.p(message)}`}`
+		'cancel',
+		`m.conversation = ${c.p(conversation)}
+		${message === null ? '' : `AND m.id = ${c.p(message)}`}
+		${all_scheduled ? '' : "AND (m.state <> 'scheduled' OR m.meta->>'at' IS NULL)"}`
 	);
 	msg(c, `UPDATE sys_message m SET meta = meta - 'answered' WHERE id IN
 		(SELECT r->'meta'->>'question' FROM ${source} WHERE r->'meta'->>'tag' = 'answer')`);
 	return source;
 }
+/** Declines the cards a conversation, or one `turn` of it, still holds for an answer. */
+export const decline = (c: Chain, conversation: string, reason: string, turn?: string): string =>
+	move(
+		c,
+		'decline',
+		`m.conversation = ${c.p(conversation)} AND m.role = 'tool' AND m.meta->>'tag' = 'confirm'
+		${turn === undefined ? '' : `AND m.turn = ${c.p(turn)}`}`,
+		`content = m.content || jsonb_build_object('result', ${c.p({ declined: true, reason })}::jsonb, 'resumed', true)`
+	);
 /** A chat address may name its persisted conversation; email carries the provider thread. */
 export const threadOf = Effect.fn('Messages.threadOf')(function* (
 	instance: string,

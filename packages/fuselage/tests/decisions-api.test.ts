@@ -1,6 +1,6 @@
 // `decisions_system_1` against a fake fetch standing in for OpenRouter's Decisions API: the port's request goes
-// out as `{ model, state, questions }` field for field (a text-only state), the answers come back as given with a
-// score's `level` added and `usage.cost` as `cost_usd`; a context refusal is `too_large`; a slow, failing or malformed
+// out as `{ model, state, questions }`, each question under a number, and the answers come back under their own names
+// with a score's `level` added and `usage.cost` as `cost_usd`; a context refusal is `too_large`; a slow, failing or malformed
 // answer rejects (the client never falls back).
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Schema, Stream } from 'effect';
@@ -16,13 +16,13 @@ type Mode = 'ok' | 'slow' | 'down' | 'context' | 'malformed';
 const answerBody = (mode: Mode) => ({
 	provider: 'typesafe',
 	answers: {
-		action: {
+		q0: {
 			type: 'choice',
 			choice: 'wait',
 			confidence: 0.92,
 			probabilities: { respond: 0.05, wait: 0.92, ignore: 0.03 }
 		},
-		wait:
+		q1:
 			mode === 'malformed'
 				? { type: 'score' }
 				: {
@@ -32,7 +32,7 @@ const answerBody = (mode: Mode) => ({
 						probabilities: { 0: 0.1, 1: 0.1, 2: 0.8 },
 						legend: { 0: '0 s', 1: '1 s', 2: '2 s' }
 					},
-		sorted: { type: 'noul', noul: 0.7 }
+		q2: { type: 'noul', noul: 0.7 }
 	},
 	usage: { input_tokens: 120, output_tokens: 0, cost: 0.00004 }
 });
@@ -108,34 +108,18 @@ const ask = (transport: typeof fetch) =>
 	).ask(request);
 
 describe('the Decisions API sys_1 client', () => {
-	it.live('sends actual inline image assets once and keeps their bytes out of decision logs', () =>
+	it.live('sends each inline image once, at the top of the state, and keeps its bytes out of decision logs', () =>
 		Effect.gen(function* () {
 			const { seen, transport } = fake('ok');
 			const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } };
-			const input = { ...request, state: ['message m0: attached image', image] };
+			const input = { ...request, state: { pending: [{ text: 'see attached', files: [image] }] } };
 			const result = yield* decisions_system_1(
-				{ url: 'https://decisions.test', model: 'jev', api_key: 'k' },
+				{ url: 'https://decisions.test', model: 'm', api_key: 'k' },
 				{ fetch: transport }
 			).ask(input);
-			const body = Schema.decodeUnknownSync(
-				Schema.Struct({
-					state: Schema.Array(Schema.Json),
-					assets: Schema.Record(
-						Schema.String,
-						Schema.Struct({
-							type: Schema.String,
-							format: Schema.String,
-							data_base64: Schema.String
-						})
-					)
-				})
-			)(seen[0]?.body);
-			const [ref] = Object.keys(body.assets);
-			expect(body.state).toEqual(['message m0: attached image', ref]);
-			expect(Object.values(body.assets)).toEqual([
-				{ type: 'image', format: 'png', data_base64: 'AQID' }
-			]);
-			expect(seen[0]?.headers['typesafe-danger-zone-images']).toBe('true');
+			expect(seen[0]?.body).toMatchObject({
+				state: [{ pending: [{ text: 'see attached', files: ['image-1'] }] }, 'image-1', image]
+			});
 			expect(JSON.stringify(decisionEvent('triage', input, result))).not.toContain('AQID');
 			expect(seen).toHaveLength(1);
 		})
@@ -144,7 +128,7 @@ describe('the Decisions API sys_1 client', () => {
 		Effect.gen(function* () {
 			const { seen, transport } = fake('ok');
 			const adapter = decisions_system_1(
-				{ url: 'https://decisions.test', model: 'jev', api_key: 'k' },
+				{ url: 'https://decisions.test', model: 'm', api_key: 'k' },
 				{ fetch: transport }
 			);
 			for (const [url, kind] of [
@@ -232,13 +216,50 @@ describe('the Decisions API sys_1 client', () => {
 							traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/),
 							b3: expect.stringMatching(/^[0-9a-f]{32}-[0-9a-f]{16}-1(?:-[0-9a-f]{16})?$/)
 						},
-						body: { model: 'vendor/model', questions: request.questions, state: request.state }
+						body: {
+							model: 'vendor/model',
+							questions: {
+								q0: request.questions['action'],
+								q1: request.questions['wait'],
+								q2: request.questions['sorted']
+							},
+							state: request.state
+						}
 					}
 				]);
 				const headers = seen[0]?.headers;
 				const [, traceId, spanId] = headers?.traceparent?.split('-') ?? [];
 				expect(headers?.b3?.split('-').slice(0, 3)).toEqual([traceId, spanId, '1']);
 			})
+	);
+
+	it.live('answers under any question name, and one offered option without asking a provider', () =>
+		Effect.gen(function* () {
+			const { seen, transport } = fake('ok');
+			const adapter = decisions_system_1(
+				{ url: 'https://decisions.test', model: 'm', api_key: 'k' },
+				{ fetch: transport }
+			);
+			const only = { type: 'choice', instructions: 'Which job?', criteria: { 'job 1': 'the one job' } } as const;
+			const settled = { type: 'choice', choice: 'job 1', confidence: 1, probabilities: { 'job 1': 1 } };
+			expect(yield* adapter.ask({ state: 'x', questions: { 'job:which?': only } })).toEqual({
+				answers: { 'job:which?': settled },
+				cost_usd: 0,
+				provider: 'm',
+				model: 'm'
+			});
+			expect(seen).toHaveLength(0);
+			const { action, ...rest } = request.questions;
+			if (action === undefined) throw new Error('the request asks for an action');
+			const result = yield* adapter.ask({
+				state: 'x',
+				questions: { 'job:which?': only, '行动 (now)': action, ...rest }
+			});
+			expect(Object.keys(result.answers).sort()).toEqual(['job:which?', 'sorted', 'wait', '行动 (now)']);
+			expect(result.answers['行动 (now)']).toMatchObject({ choice: 'wait' });
+			expect(result.answers['job:which?']).toEqual(settled);
+			expect(seen[0]?.body).toMatchObject({ questions: { q0: action } });
+		})
 	);
 
 	it.live('names the model as the provider when the answer names none', () =>
@@ -275,11 +296,19 @@ describe('the Decisions API sys_1 client', () => {
 				};
 				const { seen, transport } = fake('ok');
 				const result = yield* decisions_system_1(
-					{ url: 'https://decisions.test/', model: 'jev', api_key: 'k' },
+					{ url: 'https://decisions.test/', model: 'm', api_key: 'k' },
 					{ fetch: transport }
 				).ask(structured);
 				expect(seen).toHaveLength(1);
-				expect(seen[0]?.body).toEqual({ model: 'jev', ...structured });
+				expect(seen[0]?.body).toEqual({
+					model: 'm',
+					state: structured.state,
+					questions: {
+						q0: structured.questions['action'],
+						q1: { ...structured.questions['wait'], instructions: 'Answer from the state.' },
+						q2: structured.questions['sorted']
+					}
+				});
 				expect(result.answers.wait).toMatchObject({
 					level: 2,
 					legend: { 0: { delay: 0 }, 1: { delay: 1 }, 2: { delay: 2 } }

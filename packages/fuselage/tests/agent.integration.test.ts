@@ -40,8 +40,13 @@ import {
 	type ToolBehavior,
 	type WorkspaceNote
 } from '@norbital-ai/host-api';
-import { AGENT_LIMITS, callKey, FIXED, type AgentHostConfig } from '../src/engine/agent/index.ts';
-import { conversationRow, memberAs, transcriptRow } from '../src/engine/agent/schema.ts';
+import { callKey } from '../src/engine/agent/calls.ts';
+import type { AgentHostConfig } from '../src/engine/agent/config.ts';
+import { conversationRow } from '../src/engine/agent/conversation-list.ts';
+import { AGENT_LIMITS } from '../src/engine/agent/limits.ts';
+import { FIXED } from '../src/engine/agent/replies.ts';
+import { memberAs } from '../src/engine/agent/schema.ts';
+import { transcriptRow } from '../src/engine/agent/transcript-row.ts';
 import { agentSettings, saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { COMPACT_FORMAT, RESULT_BYTES, STATE_NOTE } from '../src/engine/agent/context.ts';
 import { requestEvidence } from '../src/engine/agent/request.ts';
@@ -51,8 +56,8 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Ai, Bundler, Convert, Files, Mcp, RunUnits } from '../src/engine/ports.ts';
 import type { AiEvent, TaskEnd } from '@norbital-ai/host-api';
 import { open_ai_chat } from '../../providers/src/openai/index.ts';
-import { bundler, loopback_mcp_port, web_search_tool } from '@norbital-ai/host-api/node';
-import { Agents, Live, RunHandlers } from '../src/engine/services.ts';
+import { loopback_mcp_port, machine_bundler, web_search_tool } from '@norbital-ai/host-api/node';
+import { Agents, Live, RunHandlers, Runs } from '../src/engine/services.ts';
 import { Audit } from '../src/engine/audit.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { AgentConversation, AgentRow, type Frame } from '../src/protocol/schema.ts';
@@ -711,43 +716,67 @@ const quotes = (t: Kit, title: string) =>
 	});
 
 describe('in-app turns', () => {
-	it.live('a later chat can select either saved version by id and only the owner can execute it', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const { user, context } = yield* setup([]);
-			const owner = yield* user('program-owner', { team: 'reader' });
-			const peer = yield* user('program-peer', { team: 'reader' });
-			const ai = cassette(), host = yield* bundler();
-			const agent = Context.get(yield* Layer.build(TestWorkspace.layer({
-				manifest, guest: yield* guest, now: new Date().toISOString(),
-				db: Layer.succeed(TenantDb, Context.get(context, TenantDb)),
-				ports: Layer.mergeAll(ai.layer, Layer.succeed(Files, Context.get(context, Files)), Bundler.fromAbi(host.port('test')))
-			})), Agents);
-			const turn = (member: string, step: Step) => Effect.gen(function* () {
-				ai.arm([step, say('Done.')]);
-				const conversation = yield* agent.start({ owner: member });
-				yield* agent.post({ conversation, as: { member }, text: 'Run the task.' });
-				yield* agent.drain(conversation);
-				return jsonResult(required(toolResults(required(ai.requests.at(-1))).at(-1)));
-			});
-			const name = randomUUID() + '.ts';
-			const saved = Schema.decodeUnknownSync(Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) }));
-			const versions = [];
-			for (const factor of [2, 5]) {
-				const files = [{ name, text: 'export default input => input.n * ' + factor }];
-				const result = yield* turn(owner, use('run_js', { code: 'return ' + JSON.stringify({ files }) }));
-				versions.push({ id: required(saved(result).files[0]).id, factor });
-			}
-			const list = useJs('read_file', { name });
-			expect(yield* turn(owner, list)).toMatchObject({
-				versions: expect.arrayContaining(versions.map(({ id }) => expect.objectContaining({ id })))
-			});
-			expect(yield* turn(peer, list)).toEqual({ versions: [] });
-			for (const { id, factor } of versions.reverse()) {
-				const run = use('run_js', { file: id, input: { n: 7 } });
-				expect(yield* turn(owner, run)).toBe(7 * factor);
-				expect(yield* turn(peer, run)).toMatchObject({ error: expect.stringContaining(id) });
-			}
-		}))
+	it.live(
+		'a later chat can select either saved version by id and only the owner can execute it',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { user, context } = yield* setup([]);
+					const owner = yield* user('program-owner', { team: 'reader' });
+					const peer = yield* user('program-peer', { team: 'reader' });
+					const ai = cassette(),
+						bundler = yield* machine_bundler();
+					const agent = Context.get(
+						yield* Layer.build(
+							TestWorkspace.layer({
+								manifest,
+								guest: yield* guest,
+								now: new Date().toISOString(),
+								db: Layer.succeed(TenantDb, Context.get(context, TenantDb)),
+								ports: Layer.mergeAll(
+									ai.layer,
+									Layer.succeed(Files, Context.get(context, Files)),
+									Bundler.fromAbi(bundler)
+								)
+							})
+						),
+						Agents
+					);
+					const turn = (member: string, step: Step) =>
+						Effect.gen(function* () {
+							ai.arm([step, say('Done.')]);
+							const conversation = yield* agent.start({ owner: member });
+							yield* agent.post({ conversation, as: { member }, text: 'Run the task.' });
+							yield* agent.drain(conversation);
+							return jsonResult(required(toolResults(required(ai.requests.at(-1))).at(-1)));
+						});
+					const name = randomUUID() + '.ts';
+					const saved = Schema.decodeUnknownSync(
+						Schema.Struct({ files: Schema.Array(Schema.Struct({ id: Schema.String })) })
+					);
+					const versions = [];
+					for (const factor of [2, 5]) {
+						const files = [{ name, text: 'export default input => input.n * ' + factor }];
+						const result = yield* turn(
+							owner,
+							use('run_js', { code: 'return ' + JSON.stringify({ files }) })
+						);
+						versions.push({ id: required(saved(result).files[0]).id, factor });
+					}
+					const list = useJs('read_file', { name });
+					expect(yield* turn(owner, list)).toMatchObject({
+						versions: expect.arrayContaining(
+							versions.map(({ id }) => expect.objectContaining({ id }))
+						)
+					});
+					expect(yield* turn(peer, list)).toEqual({ versions: [] });
+					for (const { id, factor } of versions.reverse()) {
+						const run = use('run_js', { file: id, input: { n: 7 } });
+						expect(yield* turn(owner, run)).toBe(7 * factor);
+						expect(yield* turn(peer, run)).toMatchObject({ error: expect.stringContaining(id) });
+					}
+				})
+			)
 	);
 	for (const stage of ['pending', 'received'] as const)
 		it.live(`Stop retires unclaimed approvals and preserves accepted HTTP receipts (${stage})`, () =>
@@ -2213,10 +2242,8 @@ describe('in-app turns', () => {
 				expect(toolResults(required(ai.requests[3]))[2]).toMatchObject({
 					error: expect.stringContaining('Static analysis failed'),
 					diagnostics: [
-						expect.objectContaining({
-							code: 'TS2322',
-							message: expect.stringContaining('ReadField')
-						})
+						expect.objectContaining({ message: "'nope' is no field of quotes you may read." }),
+						expect.objectContaining({ message: "'nada' is no field of quotes you may read." })
 					]
 				});
 				expect(JSON.stringify(fields)).toContain("no readable fields 'nope', 'nada'");
@@ -2252,7 +2279,7 @@ describe('in-app turns', () => {
 			})
 		)
 	);
-	it.live('each step has a CPU budget of its own, so a long turn is not one long run', () =>
+	it.live('a person’s turn never waits for the host’s memory', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user } = yield* setupHost([
@@ -2263,11 +2290,10 @@ describe('in-app turns', () => {
 				const ann = yield* user('steps', { admin: true });
 				const c = yield* agent.start({ owner: ann });
 				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Read two files' });
-				let units = 0;
-				yield* agent
+				const { reply } = yield* agent
 					.drain(c)
-					.pipe(Effect.provideService(RunUnits, { next: () => Effect.sync(() => void units++) }));
-				expect(units).toBeGreaterThanOrEqual(3);
+					.pipe(Effect.provideService(RunUnits, { next: () => Effect.never }));
+				expect(reply?.text).toBe('Done.');
 			})
 		)
 	);
@@ -2734,11 +2760,11 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[0])).not.toContain('run_tool');
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
-						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(15924);
+						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(16217);
 						const annCatalogue = catalogueNotes(ai.requests[0]).join('\n');
 						// the Code Mode API rides the system prompt; the skill tool is direct; the note names the MCP tool
-						expect(ai.requests[0]?.system).toContain('readonly read:');
-						expect(ai.requests[0]?.system).toContain('readonly act:');
+						expect(ai.requests[0]?.system).toContain('  read(input');
+						expect(ai.requests[0]?.system).toContain('  act(input');
 						expect(toolNames(ai.requests[0])).toContain('skill');
 						expect(annCatalogue).toContain('- hq__echo — Echo text');
 						// an unreachable server is unavailable, never a failed turn
@@ -2763,7 +2789,7 @@ describe('in-app turns', () => {
 						expect(bobCatalogue).toContain('- pricing — ');
 						expect(ai.requests[2]?.system).not.toContain('pricing');
 						expect(bobCatalogue).not.toContain('hq__');
-						expect(firstTurnBytes(required(ai.requests[2]))).toBeLessThanOrEqual(15347);
+						expect(firstTurnBytes(required(ai.requests[2]))).toBeLessThanOrEqual(15799);
 						expect({ mcp: mcpServers(manifest, yield* authority(ann)) }).toMatchObject({
 							mcp: [{ name: 'hq' }]
 						});
@@ -3561,7 +3587,7 @@ describe('durable turns', () => {
 						yield* agent.post({ conversation: c, as: { member: root }, text: 'second question' });
 						// the process that claimed the second turn died before its model call
 						yield* t.db.write({
-							text: `WITH c AS (UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 second' WHERE id = $1 RETURNING id)
+							text: `WITH c AS (UPDATE sys_conversation SET status = 'running' WHERE id = $1 RETURNING id)
 				INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0)`,
 							params: [c, t.clock.now()]
 						});
@@ -3582,7 +3608,7 @@ describe('durable turns', () => {
 			)
 	);
 	it.live(
-		'a turn interrupted in a live process (a cutover) lapses its lease and makes its takeover due now',
+		'a turn interrupted in a live process (a cutover) lets go of its chat, whose run is due now',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -3614,18 +3640,106 @@ describe('durable turns', () => {
 						yield* Deferred.await(started);
 						yield* Scope.close(engine, Exit.void);
 						const [state] = yield* t.db.rows(
-							Schema.Struct({ lease: Schema.Boolean, due: Schema.Boolean }),
+							Schema.Struct({
+								status: Schema.String,
+								lease_turn: Schema.Null,
+								due: Schema.Boolean
+							}),
 							{
-								// without the release both stand a lease (60 s) ahead
-								text: `SELECT c.lease_until <= $2::timestamptz + interval '5 seconds' AS lease,
+								// without the release the run stands minutes ahead
+								text: `SELECT c.status, c.lease_turn,
 									(SELECT bool_and(due_at <= $2::timestamptz + interval '5 seconds') FROM sys_run WHERE automation = 'agent.turn' AND state = 'queued' AND input->>'conversation' = $1) AS due
 									FROM sys_conversation c WHERE c.id = $1`,
 								params: [c, new Date().toISOString()]
 							}
 						);
-						expect(state).toEqual({ lease: true, due: true });
+						expect(state).toEqual({ status: 'running', lease_turn: null, due: true });
 						yield* fixture.agent.stop(c);
 					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+	it.live(
+		'fifty chats cut off mid-answer all go on, side by side, as soon as the next generation starts',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const { t, user, context } = yield* build(cassette()),
+						root = yield* user('root', { admin: true });
+					/** A generation over the same database. Its model answers `then` once `chats` have asked: one after another never gets there. */
+					const generation = Effect.fnUntraced(function* (
+						chats: number,
+						then: Effect.Effect<Step>
+					) {
+						const scope = yield* Effect.acquireRelease(Scope.make(), (held) =>
+								Scope.close(held, Exit.void)
+							),
+							asked = yield* Deferred.make<void>();
+						let asks = 0;
+						const step: Step = (request) =>
+							Stream.unwrap(
+								Effect.gen(function* () {
+									if (++asks === chats) yield* Deferred.succeed(asked, undefined);
+									yield* Deferred.await(asked);
+									return (yield* then)(request);
+								})
+							);
+						const ai = cassette(Array.from({ length: chats }, () => step));
+						const own = yield* Layer.build(
+							TestWorkspace.layer({
+								manifest,
+								guest: yield* guest,
+								ports: ai.layer,
+								now: new Date().toISOString(),
+								db: Layer.succeed(TenantDb, Context.get(context, TenantDb))
+							})
+						).pipe(Scope.provide(scope));
+						return {
+							ai,
+							own,
+							scope,
+							asked: Deferred.await(asked),
+							agent: Context.get(own, Agents)
+						};
+					});
+					const answering = Effect.fnUntraced(function* () {
+						const old = yield* generation(25, Effect.never),
+							chats: string[] = [];
+						for (let n = 0; n < 25; n++) {
+							const c = yield* old.agent.start({ owner: root });
+							yield* old.agent.post({
+								conversation: c,
+								as: { member: root },
+								text: 'How many quotes?'
+							});
+							yield* Effect.forkScoped(old.agent.drain(c));
+							chats.push(c);
+						}
+						yield* old.asked;
+						return { ...old, chats };
+					});
+					const closed = yield* answering();
+					yield* Scope.close(closed.scope, Exit.void);
+					// the other process says nothing more: as far as the database knows, it died here
+					const died = yield* answering();
+
+					const next = yield* generation(50, Effect.succeed(say('Two quotes.')));
+					yield* Context.get(next.own, Runs).boot().pipe(Effect.provide(next.own));
+					expect((yield* Context.get(next.own, TestWorkspace).run_due()).failed).toEqual([]);
+					expect(next.ai.requests).toHaveLength(50);
+					for (const c of [...closed.chats, ...died.chats]) {
+						expect((yield* next.agent.transcript(c)).at(-1)).toMatchObject({
+							role: 'assistant',
+							text: 'Two quotes.'
+						});
+						expect((yield* next.agent.conversation(c)).status).toBe('idle');
+					}
+					expect(
+						yield* t.db.value(Schema.Number, {
+							text: `SELECT count(*)::int FROM sys_run WHERE automation = 'agent.turn' AND state IN ('queued', 'running')`,
+							params: []
+						})
+					).toBe(0);
 				})
 			)
 	);
@@ -3718,14 +3832,14 @@ describe('durable turns', () => {
 					const c = yield* agent.start({ owner: root });
 					yield* agent.post({ conversation: c, as: { member: root }, text: 'Check and write a.txt' });
 					yield* agent.drain(c);
-					// a generation died with both calls in flight: their rows stay running, its lease lapsed, its takeover is due
+					// a generation died with both calls in flight: their rows stay running, and its turn's run is due
 					yield* t.db.write({
 						text: `WITH step AS (INSERT INTO sys_message (id, conversation, seq, role, content)
 							VALUES (gen_random_uuid()::text, $1, (SELECT coalesce(max(seq), 0) FROM sys_message) + 1, 'assistant', $5::jsonb) RETURNING id, seq),
 						calls AS (INSERT INTO sys_message (id, conversation, seq, role, content, state)
 							SELECT gen_random_uuid()::text, $1, step.seq + n, 'tool', call || jsonb_build_object('assistant', step.id), 'running'
 							FROM step, (VALUES (1, $3::jsonb), (2, $4::jsonb)) AS v(n, call) RETURNING id),
-						c AS (UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 second' WHERE id = $1 RETURNING id)
+						c AS (UPDATE sys_conversation SET status = 'running' WHERE id = $1 RETURNING id)
 						INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0)`,
 						params: [
 							c,
@@ -3773,7 +3887,7 @@ describe('durable turns', () => {
 						yield* t.db.write({
 							text: `WITH m AS (UPDATE sys_message SET text = '', content = '{"text":"","toolCalls":[]}'::jsonb, meta = '{"tag":"cut"}'::jsonb
 								WHERE id = (SELECT id FROM sys_message WHERE conversation = $1 ORDER BY seq DESC LIMIT 1) RETURNING id),
-							c AS (UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 second' WHERE id = $1 RETURNING id)
+							c AS (UPDATE sys_conversation SET status = 'running' WHERE id = $1 RETURNING id)
 							INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0)`,
 							params: [c, t.clock.now()]
 						});
@@ -3819,8 +3933,8 @@ describe('durable turns', () => {
 						]
 					});
 					yield* t.db.write({
-						text: `UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 second' WHERE id = $1`,
-						params: [c, t.clock.now()]
+						text: `UPDATE sys_conversation SET status = 'running' WHERE id = $1`,
+						params: [c]
 					});
 					yield* t.db.write({
 						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth)
@@ -3859,22 +3973,22 @@ describe('a replayed ingest takes its fewest calls', () => {
 					const fixture = yield* setup([
 						useJs('read', {
 							request: {
-								sys_user: { where: { name: { like: '%Poa%' } }, fields: ['id', 'name', 'team'] },
-								quotes: { where: { title: { like: 'Dyson%' } }, fields: ['id', 'title', 'region'] }
+								sys_user: { where: { name: { like: '%Ivo%' } }, fields: ['id', 'name', 'team'] },
+								quotes: { where: { title: { like: 'Company A%' } }, fields: ['id', 'title', 'region'] }
 							}
 						}),
-						useJs('act', { acts: { 'quotes.create': [{ title: 'Dyson P8-321-NH' }] } }),
-						say('Opened the Dyson enquiry; Poa is the sales person on the form.')
+						useJs('act', { acts: { 'quotes.create': [{ title: 'Company A enquiry 1' }] } }),
+						say('Opened the Company A enquiry; Ivo is the sales person on the form.')
 					]);
 					return yield* Effect.gen(function* () {
 						const { ai, agent, user } = fixture;
 						const root = yield* user('root', { admin: true }),
-							poa = yield* user('Poa', { team: 'rep' });
+							ivo = yield* user('Ivo', { team: 'rep' });
 						const c = yield* agent.start({ owner: root });
 						yield* agent.post({
 							conversation: c,
 							as: { member: root },
-							text: 'Set up the Dyson form; the sales person is Poa.'
+							text: 'Set up the Company A form; the sales person is Ivo.'
 						});
 						yield* agent.drain(c);
 						expect(ai.requests).toHaveLength(3);
@@ -3883,7 +3997,7 @@ describe('a replayed ingest takes its fewest calls', () => {
 						expect(note).toMatch(/- sys_user\(/);
 						expect(note).toMatch(/- quotes\(.*title: text/);
 						expect(jsonResult(toolResults(required(ai.requests[1]))[0])).toMatchObject({
-							sys_user: { rows: [{ id: poa, name: 'Poa', team: 'rep' }] },
+							sys_user: { rows: [{ id: ivo, name: 'Ivo', team: 'rep' }] },
 							quotes: { rows: [] }
 						});
 						expect(jsonResult(toolResults(required(ai.requests[2])).at(-1))).toMatchObject({
@@ -4044,11 +4158,11 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 						let open = () => {};
 						ingestGate = new Promise<void>((resolve) => (open = resolve));
 						ai.arm([
-							useJs('read_file', { id: file.id }),
 							say('Reading the tender; I file its lines when it is read.'),
 							// the wake-up turn, opened by the job's message
 							useJs('read_file', { id: 'o1', offset: 5, limit: 2 }),
 							useJs('act', { acts: { 'quotes.create': [{ title: 'Lot 7 at 12.50' }] } }),
+							useJs('read_file', { id: 'o1', image: 1 }),
 							useJs('read', {
 								request: { quotes: { where: { title: { eq: 'Lot 7 at 12.50' } } } }
 							}),
@@ -4063,13 +4177,14 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 						});
 						const turn = yield* Effect.forkChild(agent.drain(c));
 						// the parse holds at its gate: the kit's clock passes the inline wall
-						for (let n = 0; ai.requests.length < 2 && n < 20_000; n++) {
+						for (let n = 0; ai.requests.length < 1 && n < 20_000; n++) {
 							t.clock.advance('1s');
 							yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
 						}
 						const { reply } = yield* Fiber.join(turn);
 						expect(reply?.text).toBe('Reading the tender; I file its lines when it is read.');
-						expect(jsonResult(toolResults(required(ai.requests[1]))[0])).toEqual({
+						// the attachment was opened before the model's first call
+						expect(jsonResult(toolResults(required(ai.requests[0]))[0])).toEqual({
 							reading: 'tender.pdf',
 							job: expect.any(String),
 							note: expect.stringContaining('wait { jobs:')
@@ -4094,7 +4209,7 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 							r.messages.filter(
 								(m) => typeof m.content === 'string' && m.content.includes('] ingest of tender.pdf')
 							);
-						expect(steering(required(ai.requests[2]))).toEqual([
+						expect(steering(required(ai.requests[1]))).toEqual([
 							{
 								role: 'user',
 								content: expect.stringMatching(
@@ -4103,9 +4218,9 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 							}
 						]);
 						// sent exactly once: later steps carry it as history, never a second copy
-						expect(steering(required(ai.requests[5]))).toHaveLength(1);
+						expect(steering(required(ai.requests[4]))).toHaveLength(1);
 						// a window inside the table widens to the whole table
-						expect(toolResults(required(ai.requests[3])).at(-1)).toEqual(
+						expect(toolResults(required(ai.requests[2])).at(-1)).toEqual(
 							[
 								'Read tender.pdf (ingested) (o1), lines 4-7 of 9',
 								'4: <table>',
@@ -4121,6 +4236,11 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 						expect(JSON.stringify(toolResults(required(ai.requests[5])).at(-1))).toContain('Lot 7 at 12.50');
 						for (const r of ai.requests)
 							expect((r.files ?? []).every((f) => f.mime !== 'application/pdf')).toBe(true);
+						// a picture stays in view from the next request on, under a name that says what it shows
+						const shown = ai.requests.map((r) => (r.files ?? []).map(({ name, call }) => ({ name, call })));
+						expect(shown.slice(0, 4).flat()).toEqual([]);
+						expect(shown[5]).toEqual(shown[4]);
+						expect(shown[4]).toEqual([{ name: expect.stringMatching(/^o1 image-1\./), call: expect.any(String) }]);
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
@@ -4137,10 +4257,10 @@ describe('the host tool catalogue', () => {
 				yield* agent.drain(c);
 				const [request, called] = ai.requests;
 				if (request === undefined || called === undefined) throw new Error('The native host script needs two model steps.');
-				expect(firstTurnBytes(request)).toBeLessThanOrEqual(20001);
+				expect(firstTurnBytes(request)).toBeLessThanOrEqual(20498);
 				expect(toolNames(request)).not.toContain('plans');
 				expect(called.tools).toEqual(request.tools);
-				expect(request.system).toContain('  /** Reads a plan. */\n  readonly plans:');
+				expect(request.system).toContain('  /** Reads a plan. */\n  plans(input');
 				expect(toolResults(called)).toContainEqual(JSON.stringify({ plan: 'Current plan' }));
 				expect(ai.requests).toHaveLength(2);
 			}).pipe(Effect.provide(context));
@@ -4516,7 +4636,9 @@ describe('metering', () => {
 								turn: reply?.turn,
 								run: null
 							});
-						const calls = yield* events(t, c);
+						// the look-up before the first step is System 1's own call, then each request's
+						const [lookUp, ...calls] = yield* events(t, c);
+						expect(lookUp?.attributes).toMatchObject({ category: 'decisions', use: 'assistant' });
 						const requestOf = Schema.decodeUnknownSync(Schema.Struct({ request: Schema.String }));
 						for (const [index, request] of ai.requests.entries()) {
 							const prepared = trace[index * 2]?.attributes;
@@ -4547,7 +4669,7 @@ describe('metering', () => {
 							heapTotalMiB: expect.any(Number),
 							externalMiB: expect.any(Number)
 						};
-						expect(yield* events(t, c)).toEqual([
+						expect(calls).toEqual([
 							{
 								severity: 'warn',
 								attributes: {
@@ -4825,9 +4947,9 @@ describe('nothing started in the background ends silently', () => {
 						const { t, agent, user } = fixture;
 						const root = yield* user('lease-root', { admin: true });
 						const c = yield* agent.start({ owner: root });
-						// the host that claimed the turn died; its run has lost three leases and its lease runs out again
+						// the host that claimed the turn died; its run has lost three leases and loses this one too
 						yield* t.db.write({
-					text: `WITH c AS (UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz - interval '1 minute' WHERE id = $1 RETURNING id)
+							text: `WITH c AS (UPDATE sys_conversation SET status = 'running' WHERE id = $1 RETURNING id)
 						INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, attempts, started_at)
 						VALUES (gen_random_uuid()::text, 'agent.turn', jsonb_build_object('conversation', $1::text), $2::timestamptz, 'schedule', 0, 'running', 3, 3, $2::timestamptz - interval '31 minutes')`,
 					params: [c, t.clock.now()]
@@ -4967,7 +5089,7 @@ describe('system agent tasks', () => {
 				for (const waits of ['update_plan', 'run', 'ask', 'decide', 'settings', 'sync'])
 					expect(toolNames(first)).not.toContain(waits);
 				// it holds what its host offered it, though no policy names the tool: the host's script tool is in its Code Mode API
-				expect(first?.system).toContain('readonly task_report:');
+				expect(first?.system).toContain('task_report(input');
 				// `run` is not in its list: the call answers that there is no such tool
 				expect(JSON.stringify(toolResults(required(second))[0])).toMatch(/run/);
 				// a write its policies grant goes through as the system
@@ -4988,7 +5110,7 @@ describe('system agent tasks', () => {
 				yield* agent.post({ conversation: chat, as: { member: bob }, text: 'Hi' });
 				yield* agent.drain(chat);
 				const bobSystem = taskAi.requests[0]?.system ?? '';
-				expect(bobSystem).toContain('readonly send_feedback:');
+				expect(bobSystem).toContain('send_feedback(input');
 				expect(bobSystem).not.toContain('by_policy');
 			})
 		)

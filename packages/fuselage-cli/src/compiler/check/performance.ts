@@ -1,7 +1,8 @@
 // The performance advice: code that works and costs more than its screen needs, read from each `src/**` module's syntax
 // like the source checks (`source.ts`). A page read past one screen of rows or every column of a wide output, a read
 // waiting on another read, a table column whose labels arrive in a second read, a drawer, sheet or dialog in the
-// screen's bundle, a projection recomputed by the minute clock and an `Intl` formatter built per call or render.
+// screen's bundle, a projection recomputed by the minute clock, an `Intl` formatter built per call or render and an
+// automation whose model calls wait for each other.
 // Advice, never an error: each names the cheaper shape, and `fuselage-check:allow <rule>` keeps a considered exception.
 import { posix } from 'node:path';
 import { Result } from 'effect';
@@ -561,6 +562,100 @@ function intlInMarkup(root: AST.Root, emit: Emit): void {
 	});
 }
 
+/** The source module a relative import names, or `undefined` for a package's. */
+const resolveImport = (
+	sources: ReadonlyMap<string, string>,
+	from: string,
+	spec: string
+): string | undefined => {
+	if (!spec.startsWith('./') && !spec.startsWith('../')) return undefined;
+	const base = posix.normalize(posix.join(posix.dirname(from), spec));
+	return [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, `${base}/index.ts`].find((p) =>
+		sources.has(p)
+	);
+};
+/** A module's top-level names: the declaration each is, or the name of another module it stands for. */
+type Names = ReadonlyMap<string, Node | { readonly target: string; readonly name: string }>;
+const moduleNames = (sources: ReadonlyMap<string, string>, path: string): Names => {
+	const names = new Map<string, Node | { readonly target: string; readonly name: string }>();
+	const { program, errors } = parseSync(`${path}.ts`, sources.get(path) ?? '');
+	if (errors.length > 0) return names;
+	const nameOf = (n: unknown) =>
+		isRecord(n) ? String(n.type === 'Literal' ? n.value : n.name) : undefined;
+	const declare = (statement: unknown): void => {
+		if (!isRecord(statement)) return;
+		if (statement.type === 'VariableDeclaration' && Array.isArray(statement.declarations))
+			for (const d of statement.declarations) {
+				if (isRecord(d) && isRecord(d.init))
+					for (const name of patternNames(d.id)) names.set(name, d.init);
+			}
+		else {
+			const name = nameOf(statement.id);
+			if (name !== undefined) names.set(name, statement);
+		}
+	};
+	const linked = (specifiers: unknown, source: unknown, own: string, theirs: string): void => {
+		const target = isRecord(source) ? resolveImport(sources, path, String(source.value)) : path;
+		if (target === undefined || !Array.isArray(specifiers)) return;
+		for (const s of specifiers) {
+			if (!isRecord(s)) continue;
+			const name = nameOf(s[own]);
+			if (name !== undefined) names.set(name, { target, name: nameOf(s[theirs]) ?? 'default' });
+		}
+	};
+	const statements: readonly unknown[] = program.body;
+	for (const s of statements) {
+		if (!isRecord(s)) continue;
+		if (s.type === 'ImportDeclaration') linked(s.specifiers, s.source, 'local', 'imported');
+		else if (s.type === 'ExportDefaultDeclaration' && isRecord(s.declaration))
+			names.set('default', s.declaration);
+		else if (s.type === 'ExportNamedDeclaration') {
+			if (isRecord(s.declaration)) declare(s.declaration);
+			else linked(s.specifiers, s.source, 'exported', 'local');
+		} else declare(s);
+	}
+	return names;
+};
+/**
+ * A queued automation whose run reaches `ctx.ai` and that declares no `concurrency`: its runs go one at a time, each
+ * waiting out the model calls of the one before it. What a run reaches is followed by name, through its own module's
+ * declarations and the ones it imports by relative path.
+ */
+function serialAi(m: EngineManifest, sources: ReadonlyMap<string, string>, out: Finding[]): void {
+	const modules = new Map<string, Names>();
+	const reachesAi = (path: string, name: string, seen: Set<string>): boolean => {
+		const key = `${path}\u0000${name}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		const names = modules.get(path) ?? moduleNames(sources, path);
+		modules.set(path, names);
+		const found = names.get(name);
+		if (found === undefined) return false;
+		if ('target' in found && typeof found.target === 'string')
+			return reachesAi(found.target, String(found.name), seen);
+		let calls = false;
+		walk(found, (n) => {
+			if (dotted(n) === 'ctx.ai') calls = true;
+			return !calls;
+		});
+		return calls || [...references(found)].some((next) => reachesAi(path, next, seen));
+	};
+	for (const [path, text] of sources) {
+		const name = /^src\/automation\/(?:.+\/)?\+([^/]+)\.automation\.ts$/.exec(path)?.[1];
+		const spec = name === undefined ? undefined : m.automations[name];
+		if (spec === undefined || spec.mode === 'call' || spec.concurrency !== undefined) continue;
+		if (!reachesAi(path, 'default', new Set())) continue;
+		const line = text.slice(0, startOf(modules.get(path)?.get('default'))).split('\n').length;
+		if (!isSuppressed(text.split('\n'), 'serial-ai', line))
+			out.push({
+				code: 'check/serial-ai',
+				path,
+				line,
+				message: `${path}:${line}: '${name}' calls the AI and declares no concurrency, so its runs go one at a time, each waiting for the one before it; 'concurrency: { max: 4 }' lets four go side by side, and { max: 1 } says one at a time is meant`
+			});
+	}
+}
+
 /** A file name naming a drawer, sheet, dialog or modal (`stock-forecast-drawer`, `FileActivitySheet`). */
 const isOverlay = (path: string): boolean =>
 	posix
@@ -575,13 +670,6 @@ const isOverlay = (path: string): boolean =>
  * whether or not it ever opens. The outermost import is named; one behind a dynamic import is not reached.
  */
 function eagerOverlays(sources: ReadonlyMap<string, string>, out: Finding[]): void {
-	const resolve = (from: string, spec: string): string | undefined => {
-		if (!spec.startsWith('./') && !spec.startsWith('../')) return undefined;
-		const base = posix.normalize(posix.join(posix.dirname(from), spec));
-		return [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, `${base}/index.ts`].find((p) =>
-			sources.has(p)
-		);
-	};
 	const imports = (path: string) => {
 		const text = sources.get(path) ?? '';
 		return scripts(path, text).flatMap(({ code, offset }) => {
@@ -592,7 +680,13 @@ function eagerOverlays(sources: ReadonlyMap<string, string>, out: Finding[]): vo
 				s.importKind !== 'type' &&
 				(s.specifiers.length === 0 ||
 					s.specifiers.some((x) => x.type !== 'ImportSpecifier' || x.importKind !== 'type'))
-					? [{ spec: s.source.value, at: offset + s.start, target: resolve(path, s.source.value) }]
+					? [
+							{
+								spec: s.source.value,
+								at: offset + s.start,
+								target: resolveImport(sources, path, s.source.value)
+							}
+						]
 					: []
 			);
 		});
@@ -657,5 +751,6 @@ export function performanceAdvice(
 		intlInMarkup(parsed.success, at(0));
 	}
 	eagerOverlays(sources, out);
+	serialAi(m, sources, out);
 	return out;
 }

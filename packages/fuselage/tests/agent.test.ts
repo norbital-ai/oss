@@ -13,13 +13,9 @@ import type { Json } from '../src/decl/values.ts';
 import type { Ai } from '../src/engine/ports.ts';
 import type { AiEvent } from '@norbital-ai/host-api';
 import type { FacilityCall } from '../src/engine/services.ts';
-import {
-	DEFAULT_STEPS,
-	infer_facility,
-	MODEL_FILES,
-	modelCall,
-	STALL_MS
-} from '../src/engine/agent/ai.ts';
+import { MODEL_FILES, modelCall } from '../src/engine/agent/ai.ts';
+import { DEFAULT_STEPS } from '../src/engine/agent/infer-turns.ts';
+import { infer_facility, STALL_MS } from '../src/engine/agent/infer.ts';
 import { overLimit, type AgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import {
@@ -33,22 +29,19 @@ import {
 	wholeResult,
 	withStateNote
 } from '../src/engine/agent/context.ts';
-import { listed, type MessageRow } from '../src/engine/agent/schema.ts';
+import { listed } from '../src/engine/agent/conversation-list.ts';
+import type { MessageRow } from '../src/engine/agent/schema.ts';
 import { keyedSerial } from '../src/engine/agent/throttle.ts';
-import {
-	AGENT_LIMITS,
-	callKey,
-	clearToolFailures,
-	recordCheckProgress,
-	STREAM_FLUSH_MS
-} from '../src/engine/agent/shared.ts';
+import { callKey } from '../src/engine/agent/calls.ts';
+import { AGENT_LIMITS, STREAM_FLUSH_MS } from '../src/engine/agent/limits.ts';
+import { clearToolFailures, recordCheckProgress } from '../src/engine/agent/turn-guard.ts';
 import { makeStreamer } from '../src/engine/agent/turn-io.ts';
 import {
 	collectFullTranscript,
 	exportTranscriptMarkdown
-} from '../src/shell/agent/actions.ts';
+} from '../src/shell/agent/export.ts';
 import type { AgentRow } from '../src/protocol/wire.ts';
-import { GuestIsolates, RunUnits } from '../src/engine/ports.ts';
+import { GuestIsolates } from '../src/engine/ports.ts';
 import { preview } from '../src/engine/conversations/store.ts';
 import { respond_system_1 } from '../../fuselage-cli/src/test/effect.ts';
 import { clock_probe } from './support/clock-probe.ts';
@@ -577,7 +570,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				const manyFiles = Array.from({ length: 17 }, (_, i) => ({ id: `f${i}` }));
 				expect(
 					yield* infer_facility(port([]).p, {
-						load: () => Effect.succeed({ mime: 'text/plain', bytes: new Uint8Array([1]) })
+						load: (name) => Effect.succeed([{ name, mime: 'text/plain', bytes: new Uint8Array([1]) }])
 					})(single({ prompt: 'q', output, files: manyFiles }))
 				).toMatchObject({ ok: false, error: { kind: 'invalid', message: expect.stringContaining('multi') } });
 				// multi mode with zero extra tools still runs the submit/refuse tool loop (never silently drops to 1-shot native JSON)
@@ -1289,7 +1282,7 @@ describe('the AI port under the 20 s idle wall', () => {
 				const load = (id: string) =>
 					Effect.sync(() => {
 						loads.push(id);
-						return { mime: 'image/png', bytes: new Uint8Array(1) };
+						return [{ name: id, mime: 'image/png', bytes: new Uint8Array(1) }];
 					});
 				const json_schema = {
 					type: 'object',
@@ -1941,39 +1934,6 @@ describe('progress-check red circuit breaker', () => {
 	});
 });
 
-describe('long-running stream CPU unit rotation', () => {
-	it.effect('rotates RunUnits during multi-second AI streams so concurrent streams never overrun one 3 s unit', () =>
-		Effect.gen(function* () {
-			let steps = 0;
-			const p: Ai['Service'] = {
-				...port([]).p,
-				infer: () =>
-					Stream.fromIterable<AiEvent>([
-						{ _tag: 'Progress', reasoning: 'a' },
-						{ _tag: 'Progress', reasoning: 'b' },
-						{ _tag: 'Delta', text: 'ok' },
-						{
-							_tag: 'Response',
-							response: { content: 'ok', tool_calls: [], finish: 'stop', usage: { input: 1, output: 1 } }
-						}
-					]).pipe(
-						Stream.tap(() => TestClock.adjust('2500 millis'))
-					)
-			};
-			const answer = yield* modelCall(p, { model: 'default', messages: [{ role: 'user', content: 'hi' }] }).pipe(
-				Effect.provideService(RunUnits, {
-					next: () =>
-						Effect.sync(() => {
-							steps++;
-						})
-				})
-			);
-			expect(answer.content).toBe('ok');
-			expect(steps).toBeGreaterThanOrEqual(3);
-		})
-	);
-});
-
 describe('spend cap overLimit with in-flight turn cost', () => {
 	const dbWithSpend = (workspaceSpent: number, memberSpent: number) => {
 		let reads = 0;
@@ -2115,7 +2075,7 @@ describe('secondary prompt cache-busters: prefix stability', () => {
 	});
 });
 
-describe('streaming DB writes in turn-io (bounded sub-quadratic flushes)', () => {
+describe('streaming DB writes in turn-io', () => {
 	const makeMockStreamer = () => {
 		const writes: { readonly kind: 'insert' | 'update'; readonly textLen: number }[] = [];
 		let rowCounter = 0;
@@ -2190,9 +2150,12 @@ describe('streaming DB writes in turn-io (bounded sub-quadratic flushes)', () =>
 				}
 				const partial2 = yield* s2.end(false);
 				expect(partial2).not.toBeNull();
-				// First insert + geometric growth / max-silence updates << 60 full-row updates
-				expect(long.writes.length).toBeGreaterThan(1);
-				expect(long.writes.length).toBeLessThan(25);
+				// a longer reply is written less often, down to once a second
+				const [first] = long.writes,
+					late = long.writes.filter(({ textLen }) => textLen > 8_000);
+				expect(first).toEqual({ kind: 'insert', textLen: chunk.length });
+				expect(long.writes.length).toBeLessThan(40);
+				expect(late.length).toBeLessThanOrEqual(9);
 
 				// 3. Interrupt/stop (end(true)) flushes buffered tail so partial text is not lost
 				const cut = makeMockStreamer();

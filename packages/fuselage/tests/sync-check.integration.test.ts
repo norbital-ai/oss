@@ -243,20 +243,18 @@ layer(Fixture, { excludeTestServices: true })("a connection's one timer", (it) =
 			expect(yield* round()).toEqual(['check']);
 		})
 	);
-	it.effect('each read it makes has a CPU budget of its own, as in a run of its own', () =>
+	it.effect('a pass waits for the host’s memory once, before it starts, whatever it reads', () =>
 		Effect.gen(function* () {
 			const { round, source } = yield* setup;
-			let units = 0;
-			const metered = round().pipe(
-				Effect.provideService(RunUnits, { next: () => Effect.sync(() => void units++) })
+			let waits = 0;
+			const gated = round().pipe(
+				Effect.provideService(RunUnits, { next: () => Effect.sync(() => void waits++) })
 			);
 			source.stamps = { 'orders.erp': 'all', 'lines.erp': 'all', 'stock.erp': 'all' };
-			expect((yield* metered).toSorted()).toEqual(['check', 'lines', 'orders', 'stock']);
-			// the run with its question, then the three reads
-			expect(units).toBe(4);
-			units = 0;
-			expect(yield* metered).toEqual(['check']);
-			expect(units).toBe(1);
+			expect((yield* gated).toSorted()).toEqual(['check', 'lines', 'orders', 'stock']);
+			expect(waits).toBe(1);
+			expect(yield* gated).toEqual(['check']);
+			expect(waits).toBe(2);
 		})
 	);
 	it.effect('a question that fails vouches for nothing: everything reads', () =>

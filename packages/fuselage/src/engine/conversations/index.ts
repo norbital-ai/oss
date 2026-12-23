@@ -14,9 +14,16 @@ import { madeByConnection } from '../log.ts';
 import { sql } from '../db/sql.ts';
 import { Clock, Effect, Layer, Option, Predicate, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { enqueue, next_due, queue_writes, triggers_of } from '../runs/queue.ts';
+import { enqueue, next_due, queue_writes, triggers_of, visitorTrigger } from '../runs/queue.ts';
 import type { Json } from '../../decl/values.ts';
-import { DbError, type DriverEvent, ImportStart, Port, type ReconcilePage } from '@norbital-ai/host-api';
+import {
+	DbError,
+	type DriverEvent,
+	ImportStart,
+	media_type,
+	Port,
+	type ReconcilePage
+} from '@norbital-ai/host-api';
 import { Files, Logs, type LogsShape } from '../ports.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
@@ -43,7 +50,7 @@ import {
 	scopeNeedsDirectory
 } from '../integrations/scope.ts';
 import type { HandleKind } from '../../decl/runtime/integration.ts';
-import { directoryMatchesForHandles } from '../envoys/senders.ts';
+import { directoryMatchesForHandles, unknownSenders } from '../envoys/senders.ts';
 import { notice_sends, prepareNoticeFiles } from '../notifications/notify.ts';
 import { NOTICE_DELIVER } from '../notifications/queue.ts';
 import { inboxPiece } from '../sync/hint.ts';
@@ -214,8 +221,13 @@ export function conversations(cfg: ConversationsConfig) {
 	) {
 		const out: Json[] = [];
 		for (const [i, a] of inbound.attachments.entries()) {
-			const named = { name: a.name, mime: a.mime, bytes: a.bytes };
 			const data = a.bin === undefined ? undefined : bins?.[a.bin];
+			// mail often sends a photo without its type: its first bytes tell it
+			const mime =
+				data !== undefined && a.mime === 'application/octet-stream'
+					? (media_type(data) ?? a.mime)
+					: a.mime;
+			const named = { name: a.name, mime, bytes: a.bytes };
 			if (
 				a.id !== undefined ||
 				data === undefined ||
@@ -230,7 +242,7 @@ export function conversations(cfg: ConversationsConfig) {
 				return yield* Effect.fail(
 					FuselageError.make('files', 'facility', 'the host provides no files')
 				);
-			const blob = yield* port.put(data, { name: a.name, mime: a.mime }).pipe(
+			const blob = yield* port.put(data, { name: a.name, mime }).pipe(
 				Port.call('files', LIMITS.callMs.attachment),
 				Effect.mapError((error) => FuselageError.make('files', 'facility', error.message, error))
 			);
@@ -238,7 +250,7 @@ export function conversations(cfg: ConversationsConfig) {
 			capturePiece(c,
 				`f${i}`,
 				'sys_file',
-				`INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at) SELECT ${c.p(id)}, ${c.p(a.name)}, ${c.p(a.mime)},
+				`INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at) SELECT ${c.p(id)}, ${c.p(a.name)}, ${c.p(mime)},
 				${c.p(data.byteLength)}, ${c.p(blob.key)}, ${c.p(blob.sha256)}, 'sys_conversation.inputs', ${c.p(now)}::timestamptz WHERE EXISTS (SELECT 1 FROM source) ON CONFLICT (id) DO NOTHING`
 			);
 			out.push({ id, ...named });
@@ -259,6 +271,8 @@ export function conversations(cfg: ConversationsConfig) {
 		version: string,
 		liveEnvoyCandidate: boolean,
 		now: string,
+		/** SQL: whether someone not signed in here sent it. Asked only where it is used: a statement types every parameter it is given. */
+		visitor: () => string,
 		deleted = false
 	): void {
 		inboxPiece(
@@ -290,7 +304,7 @@ export function conversations(cfg: ConversationsConfig) {
 					 jsonb_build_object('conversation', ${c.p(conv)}::text) AS input,
 					 ${c.p(now)}::timestamptz AS due_at,
 					 ${c.p(triageKey(conv))}::text AS key,
-					 'provider'::text AS cause, 0 AS depth
+					 'provider'::text AS cause, 0 AS depth, ${visitorTrigger(`${c.p(now)}::text`, visitor())} AS trigger
 					 WHERE EXISTS (SELECT 1 FROM ${msg} WHERE inserted) AND ${envoyCheck}`
 				},
 				{ conflict: 'keep' }
@@ -306,7 +320,8 @@ export function conversations(cfg: ConversationsConfig) {
 				nonCreate,
 				`${c.p(now)}::timestamptz`,
 				`(SELECT 'sys_message'::text AS c, ${c.p(id)}::text AS id, CASE WHEN inserted THEN 'create'::text WHEN ${deleted ? 'true' : 'false'} THEN 'delete'::text ELSE 'update'::text END AS op, o, n FROM ${msg})`,
-				0
+				0,
+				{ visitor: visitor() }
 			);
 	}
 	const ingest = Effect.fn('Agents.ingest')(function* (
@@ -401,6 +416,16 @@ export function conversations(cfg: ConversationsConfig) {
 		}
 		const inbound = normalized;
 		const isOutbound = inbound.direction === 'outbound';
+		const visitor = (c: Chain) => () =>
+			isOutbound
+				? 'false'
+				: unknownSenders(
+						c,
+						inst.handle,
+						inst.kind === 'email' && inbound.email?.['authenticated'] !== true
+							? []
+							: [inbound.sender]
+					);
 		const seenThread =
 			inst.kind === 'email'
 				? isOutbound
@@ -511,11 +536,15 @@ export function conversations(cfg: ConversationsConfig) {
 				WHERE EXISTS (SELECT 1 FROM source) AND NOT EXISTS (SELECT 1 FROM sys_message WHERE id = ${c.p(id)}) ON CONFLICT (id) DO NOTHING`,
 						'id'
 					);
-					queue(c, inst, 'msg', id, null, inbound.version, false, now, true);
-					const row = yield* nativeCommit(write, cfg.engine.live.publish, c, Queued,
-						`EXISTS (SELECT 1 FROM source) AS admitted, ${next_due(c)}::text AS next_due`);
-					if (!row.admitted)
-						return yield* Effect.fail(source_changed('message'));
+					queue(c, inst, 'msg', id, null, inbound.version, false, now, visitor(c), true);
+					const row = yield* nativeCommit(
+						write,
+						cfg.engine.live.publish,
+						c,
+						Queued,
+						`EXISTS (SELECT 1 FROM source) AS admitted, ${next_due(c)}::text AS next_due`
+					);
+					if (!row.admitted) return yield* Effect.fail(source_changed('message'));
 					if (row.next_due !== null) nextDueAt = row.next_due;
 					return null;
 				}
@@ -617,6 +646,7 @@ export function conversations(cfg: ConversationsConfig) {
 					inbound.version,
 					liveEnvoyCandidate,
 					now,
+					visitor(c),
 					inbound.deleted
 				);
 				const row = yield* nativeCommit(write, cfg.engine.live.publish, c, Queued,

@@ -604,7 +604,15 @@ export type DriverOpen = {
 	pairing(p: Pairing | null): void;
 };
 /** One instance's live link: whichever of these its driver supports. */
-export type Link = { close(): Promise<void> } & Partial<{
+export type Link = {
+	close(): Promise<void>;
+	/**
+	 * The host kept this line connected at the provider while no generation held it (a workspace that slept), so opening
+	 * it is no new connection: what it missed was held, not lost, and the work done once per connection is not repeated.
+	 * Only a line that never dropped says so; one that dropped meanwhile opens as any other.
+	 */
+	readonly resumed?: true;
+} & Partial<{
 	/** The operator's setup input (`SetupDescription`); rejects with the refusal the shell shows verbatim. */
 	pair(input: Json): Promise<void>;
 	/** Forgets this host at the provider; the manager destroys the credentials. */
@@ -635,7 +643,8 @@ export type Link = { close(): Promise<void> } & Partial<{
 	): Promise<DriverPage>;
 	/**
 	 * The platform's current view of `thread` since the instant `since`. Absent where the platform keeps no history. The
-	 * links manager calls it for recent threads when the link connects and once a day after, one thread at a time.
+	 * links manager calls it for recent threads when the link connects (not when it `resumed`) and once a day after, one
+	 * thread at a time.
 	 */
 	reconcile(thread: string, since: string, signal: AbortSignal): Promise<ReconcilePage>;
 	/** The resources a configuration may name (calendars), for the operator to pick. */

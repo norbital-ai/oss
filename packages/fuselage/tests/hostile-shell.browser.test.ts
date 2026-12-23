@@ -27,6 +27,7 @@ import Bell from '../src/shell/Bell.svelte';
 import DetailSheet from '../src/shell/DetailSheet.svelte';
 import Nav from '../src/shell/Nav.svelte';
 import PlanCards from '../src/shell/agent/PlanCards.svelte';
+import type { JsonObject } from '../src/shell/agent/json.ts';
 import ReadTable from '../src/shell/agent/ReadTable.svelte';
 import Steps from '../src/shell/agent/Steps.svelte';
 import Facts from '../src/shell/integration/Facts.svelte';
@@ -155,7 +156,7 @@ const navigation = (value: string): NavModel => ({
 		name: value,
 		handle: 'here',
 		logo: null,
-		others: [{ handle: 'other', name: value, href: 'https://other.test' }]
+		switch: 'https://platform.test/pick'
 	},
 	user: { name: value, email: value, role: value },
 	sections: [
@@ -252,7 +253,8 @@ const readResult = (value: string) => ({
 for (const width of WIDTHS)
 	for (const value of SHOWN)
 		it(`an agent's table scrolls inside its own box for ${label(value)} (${width}px)`, async () => {
-			const target = await show(width, ReadTable, { ctx, value: readResult(value), t }, { width: 420 });
+			const rows: readonly JsonObject[] = Object.values(readResult(value)).flatMap<JsonObject>((held) => ('rows' in held ? held.rows : held));
+			const target = await show(width, ReadTable, { ctx, rows, t }, { width: 420 });
 			for (const details of all<HTMLDetailsElement>(target, 'details')) details.open = true;
 			await tick();
 			expect(misrendered(target)).toEqual([]);

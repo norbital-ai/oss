@@ -19,9 +19,23 @@ import { executeCommit } from '../write/commit.ts';
 import { rollbackPlan } from '../approvals/rollback.ts';
 import { enqueue, enqueueDrain, next_due } from '../runs/queue.ts';
 import { iso } from '../runs/time.ts';
-import { ClaimToken, claimSql, LEASE_MS, leaseExpiry, leaseInterval, leaseUntil, renewClaims, retryDelay } from '../queue.ts';
-import { RunUnits } from '../ports.ts';
-import { instancesOf, integrationBody, requestKind, retryAfterOf, type Instance } from '../integrations/instances.ts';
+import {
+	ClaimToken,
+	claimSql,
+	LEASE_MS,
+	leaseExpiry,
+	leaseInterval,
+	leaseUntil,
+	renewClaims,
+	retryDelay
+} from '../queue.ts';
+import {
+	instancesOf,
+	integrationBody,
+	requestKind,
+	retryAfterOf,
+	type Instance
+} from '../integrations/instances.ts';
 import { syncActor, sync_fault, syncs_of, type SyncEngine } from './index.ts';
 import { deliverRun } from '../integrations/outbound.ts';
 import { enqueueBackfills } from './backfill.ts';
@@ -465,33 +479,40 @@ export function makeDeliver(e: SyncEngine) {
 			run: first.id,
 			by: { sync: first.sync, instance: first.instance }
 		};
-		const settled = yield* executeCommit(db, m, catalog_of(m), {
-			// one row's rollback keeps its own key; a group's is its rows' digest
-			key: `sync:rollback:${ids.length === 1 ? first.id : sha256_hex(canonical(ids))}`,
-			digest: canonical([...ids, message]),
-			issuedAt: bindings.now,
-			now: bindings.now,
-			today: bindings.today,
-			actor,
-			writer: {
-				// the holder a sync page writes as: its rollback's effects run as the same
-				starter: { actor, policies: sync.entry.policies ?? [], admin: false },
-				actor: actor_ref(actor),
-				depth: 0
-			},
-			writes: plan.writes,
-			rate: [],
-			runs: [],
-			output: null,
-			restored: plan.restored,
-			mode: {
-				kind: 'rollback',
-				before: (c) => {
-					// each claim by its key: a join may hash the whole outbox
-					const claims = c.p(rows.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at })));
-					c.cte(
-						'sync_lease',
-						`SELECT o.id FROM sys_outbox o JOIN jsonb_to_recordset(${claims}::jsonb)
+		const settled = yield* executeCommit(
+			db,
+			m,
+			catalog_of(m),
+			{
+				// one row's rollback keeps its own key; a group's is its rows' digest
+				key: `sync:rollback:${ids.length === 1 ? first.id : sha256_hex(canonical(ids))}`,
+				digest: canonical([...ids, message]),
+				issuedAt: bindings.now,
+				now: bindings.now,
+				today: bindings.today,
+				actor,
+				writer: {
+					// the holder a sync page writes as: its rollback's effects run as the same
+					starter: { actor, policies: sync.entry.policies ?? [], admin: false },
+					actor: actor_ref(actor),
+					depth: 0,
+					visitor: false
+				},
+				writes: plan.writes,
+				rate: [],
+				runs: [],
+				output: null,
+				restored: plan.restored,
+				mode: {
+					kind: 'rollback',
+					before: (c) => {
+						// each claim by its key: a join may hash the whole outbox
+						const claims = c.p(
+							rows.map(({ id, attempts, claimed_at }) => ({ id, attempts, claimed_at }))
+						);
+						c.cte(
+							'sync_lease',
+							`SELECT o.id FROM sys_outbox o JOIN jsonb_to_recordset(${claims}::jsonb)
 						AS t(id uuid, attempts int, claimed_at timestamptz) ON o.id = t.id AND o.attempts = t.attempts AND o.claimed_at = t.claimed_at
 						WHERE o.id = ANY(ARRAY(SELECT k.id FROM jsonb_to_recordset(${claims}::jsonb) AS k(id uuid)))
 						AND o.status = 'sending' AND ${GATED} FOR UPDATE OF o`
@@ -747,10 +768,12 @@ export function makeDeliver(e: SyncEngine) {
 				return;
 			}
 			const saved = first.requests ?? [];
-			let writes = 0, changed = false, reached = false;
-			const receipts = lookup ? new Map<string, Set<string> | null>(changes.map(({ $key }) => [$key, null])) : undefined;
-			// Each send has a CPU budget of its own: a long queue must not fail the ones at its end.
-			yield* (yield* RunUnits).next();
+			let writes = 0,
+				changed = false,
+				reached = false;
+			const receipts = lookup
+				? new Map<string, Set<string> | null>(changes.map(({ $key }) => [$key, null]))
+				: undefined;
 			const result = yield* integrationBody(e, {
 				id: `${first.id}:${first.attempts}:batch`,
 				kind: 'syncWrite',

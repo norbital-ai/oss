@@ -1,6 +1,6 @@
 // Termination on PGlite: every run ends (a host call that ignores its signal ends at its wall), a drain interrupts
-// what it waits on (aborting the generation disposes a guest stuck on a facility that never answers, and the
-// run is re-queued as a lost lease), and engine loops prove progress (`fuselage.embed` stops `noProgress` when its
+// what it waits on (aborting the generation disposes a guest stuck on a facility that never answers, or a run still
+// waiting for the host's memory, and the next generation runs it again), and engine loops prove progress (`fuselage.embed` stops `noProgress` when its
 // guarded write stores 0 rows; a revision guard writes a row whose `updated_at` has microseconds). The crossing budget
 // itself is guest.test's.
 import { describe, expect, it, layer } from '@effect/vitest';
@@ -58,7 +58,8 @@ const manifest = Result.getOrThrow(
 		automations: {
 			hang: { description: 'Waits on a call nobody answers', policies: ['p'] },
 			pair: { description: 'Two reads at once', policies: ['p'] },
-			relay: { description: 'A fast branch beside a slow one', policies: ['p'] }
+			relay: { description: 'A fast branch beside a slow one', policies: ['p'] },
+			nightly: { description: 'One read a night', on: [{ cron: '0 2 * * *' }], policies: ['p'] }
 		},
 		integrations: {},
 
@@ -72,6 +73,7 @@ const guest = program(`import { Effect } from 'effect'; export default { automat
 	hang: { body: function* (_, ctx) { yield* ctx.web.read('https://never.test'); return 'unreachable'; } },
 	pair: { body: function* (_, ctx) { yield* Effect.all([ctx.web.read('https://a.test'), ctx.web.read('https://b.test')], { concurrency: 'unbounded' }); } },
 	relay: { body: function* (_, ctx) { yield* Effect.all([ctx.web.read('https://slow.test'), Effect.gen(function* () { yield* ctx.web.read('https://fast.test'); yield* ctx.web.read('https://next.test'); })], { concurrency: 'unbounded' }); } },
+	nightly: { body: function* (_, ctx) { yield* ctx.web.read('https://night.test'); } },
 } };`);
 const sql = (t: Pick<Kit, 'db'>, text: string) =>
 	t.db.rows(Schema.Record(Schema.String, Schema.Json), { text, params: [] });
@@ -246,7 +248,7 @@ describe('every run ends, drains interrupt, loops prove progress', () => {
 	);
 
 	it.live(
-		'aborting the generation interrupts a guest stuck on a facility that never answers; the run is re-queued, or failed when its generation overran',
+		'aborting the generation interrupts a guest stuck on a facility that never answers, and the next one starts the run and every turn left running',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -255,22 +257,15 @@ describe('every run ends, drains interrupt, loops prove progress', () => {
 							Scope.close(scope, Exit.void)
 						);
 					const startedCall = yield* Deferred.make<void>();
-					let units = 0;
 					const context = yield* Layer.build(
 						TestWorkspace.layer({
 							manifest,
 							guest: yield* guest,
 							db: Layer.succeedContext(dbContext),
-							ports: Layer.mergeAll(
-								Layer.succeed(WebRead, {
-									read: () =>
-										Deferred.succeed(startedCall, undefined).pipe(Effect.andThen(Effect.never))
-								}),
-								// each run tells the kernel's meter it begins the next unit of its wake
-								Layer.succeed(RunUnits, {
-									next: () => Effect.sync(() => void units++)
-								})
-							)
+							ports: Layer.succeed(WebRead, {
+								read: () =>
+									Deferred.succeed(startedCall, undefined).pipe(Effect.andThen(Effect.never))
+							})
 						})
 					).pipe(Scope.provide(generation));
 					const t = Context.get(context, TestWorkspace),
@@ -278,7 +273,6 @@ describe('every run ends, drains interrupt, loops prove progress', () => {
 					yield* t.db.write({ text: queue('hang'), params: [] });
 					yield* Effect.forkIn(runs.tick.pipe(Effect.provide(context)), generation);
 					yield* Deferred.await(startedCall);
-					expect(units).toBe(1);
 					const started = yield* Clock.currentTimeMillis;
 					yield* Scope.close(generation, Exit.void);
 					expect((yield* Clock.currentTimeMillis) - started).toBeLessThan(1_000);
@@ -290,29 +284,17 @@ describe('every run ends, drains interrupt, loops prove progress', () => {
 					expect(yield* sql(t, `SELECT state, leases, error FROM sys_run`)).toEqual([
 						{ state: 'queued', leases: 0, error: null }
 					]);
-					// a generation the kernel stopped past a unit's CPU budget: its run fails at once, never reruns
-					yield* t.db.write({ text: `UPDATE sys_run SET state = 'running'`, params: [] });
-					yield* runs.boot('The run used its CPU budget.').pipe(Effect.provide(context));
-					expect(
-						yield* sql(t, `SELECT state, error, finished_at IS NOT NULL AS finished FROM sys_run`)
-					).toEqual([
-						{
-							state: 'failed',
-							error: { code: 'cpu_budget', message: 'The run used its CPU budget.' },
-							finished: true
-						}
-					]);
-					// a turn runs beside whatever overran: it goes on over the next generation
+					// a turn goes on over the next generation, as any run does
 					const conversation = '00000000-0000-4000-8000-000000000001';
 					yield* t.db.write({
-						text: `INSERT INTO sys_conversation (id, status, lease_until) VALUES ($1, 'running', now())`,
+						text: `INSERT INTO sys_conversation (id, status) VALUES ($1, 'running')`,
 						params: [conversation]
 					});
 					yield* t.db.write({
-						text: `UPDATE sys_run SET state = 'running', automation = 'agent.turn', finished_at = NULL, error = NULL, input = jsonb_build_object('conversation', $1::text)`,
+						text: `UPDATE sys_run SET state = 'running', automation = 'agent.turn', input = jsonb_build_object('conversation', $1::text)`,
 						params: [conversation]
 					});
-					yield* runs.boot('The run used its CPU budget.').pipe(Effect.provide(context));
+					yield* runs.boot().pipe(Effect.provide(context));
 					expect(yield* sql(t, `SELECT state FROM sys_run`)).toEqual([{ state: 'queued' }]);
 					expect(yield* sql(t, `SELECT status FROM sys_conversation`)).toEqual([
 						{ status: 'running' }
@@ -327,18 +309,26 @@ describe('every run ends, drains interrupt, loops prove progress', () => {
 					expect(yield* sql(t, `SELECT status FROM sys_conversation`)).toEqual([
 						{ status: 'idle' }
 					]);
-					// one that lost its run some other way is released too, once its lease lapses
-					yield* t.db.write({
-						text: `UPDATE sys_conversation SET status = 'running', lease_until = now() + interval '1 hour'`,
-						params: []
-					});
+					// one that lost its run some other way gets another, due at once
+					yield* t.db.write({ text: `UPDATE sys_conversation SET status = 'running'`, params: [] });
 					yield* t.db.write({ text: `DELETE FROM sys_run`, params: [] });
 					expect(yield* runs.boot().pipe(Effect.provide(context))).toEqual([]);
-					yield* t.db.write({
-						text: `UPDATE sys_conversation SET lease_until = '1960-01-01'`,
-						params: []
-					});
-					expect(yield* runs.boot().pipe(Effect.provide(context))).toEqual([conversation]);
+					expect(
+						yield* t.db.rows(
+							Schema.Struct({
+								automation: Schema.String,
+								state: Schema.String,
+								input: Schema.Json,
+								due: Schema.Boolean
+							}),
+							{
+								text: `SELECT automation, state, input, due_at <= $1::timestamptz AS due FROM sys_run`,
+								params: [t.clock.now()]
+							}
+						)
+					).toEqual([
+						{ automation: 'agent.turn', state: 'queued', input: { conversation }, due: true }
+					]);
 					// an inference's transcript the dead generation left running reads as idle, and is no turn that gave up
 					const transcript = '00000000-0000-4000-8000-000000000002';
 					yield* t.db.write({
@@ -349,6 +339,87 @@ describe('every run ends, drains interrupt, loops prove progress', () => {
 					expect(
 						yield* sql(t, `SELECT status FROM sys_conversation WHERE id = '${transcript}'`)
 					).toEqual([{ status: 'idle' }]);
+				})
+			)
+	);
+
+	it.live(
+		'a run waits for the host’s memory: it starts when the host has some, and in the next generation when this one closes first',
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const database = Layer.succeedContext(yield* Layer.build(TestDb.layer(manifest))),
+						bodies = yield* guest;
+					let read = 0;
+					/** One generation over the same database, on a host whose memory `room` answers for; `waiting` ends once two runs ask. */
+					const generation = Effect.fnUntraced(function* (room: Effect.Effect<void>) {
+						const scope = yield* Effect.acquireRelease(Scope.make(), (held) =>
+								Scope.close(held, Exit.void)
+							),
+							waiting = yield* Deferred.make<void>();
+						let asked = 0;
+						const context = yield* Layer.build(
+							TestWorkspace.layer({
+								manifest,
+								guest: bodies,
+								db: database,
+								ports: Layer.mergeAll(
+									Layer.succeed(WebRead, {
+										read: (url) =>
+											Effect.sync(() => {
+												read++;
+												return page(url);
+											})
+									}),
+									Layer.succeed(RunUnits, {
+										next: () =>
+											Effect.suspend(() =>
+												++asked === 2 ? Deferred.succeed(waiting, undefined) : Effect.void
+											).pipe(Effect.andThen(room))
+									})
+								)
+							})
+						).pipe(Scope.provide(scope));
+						return {
+							scope,
+							waiting: Deferred.await(waiting),
+							t: Context.get(context, TestWorkspace),
+							night: Context.get(context, Runs)
+								.fire('nightly', '2000-01-02T02:00:00.000Z')
+								.pipe(Effect.provide(context)),
+							tick: Context.get(context, Runs).tick.pipe(Effect.provide(context)),
+							boot: Context.get(context, Runs).boot().pipe(Effect.provide(context))
+						};
+					});
+					const ledger = (t: Pick<Kit, 'db'>) =>
+						sql(
+							t,
+							`SELECT automation, state, leases, error->>'code' AS code FROM sys_run ORDER BY automation`
+						);
+					const both = (state: string, code: string | null) =>
+						['nightly', 'pair'].map((automation) => ({ automation, state, leases: 0, code }));
+
+					const first = yield* generation(Effect.never);
+					yield* first.t.db.write({ text: queue('pair'), params: [] });
+					yield* Effect.forkIn(first.tick, first.scope);
+					yield* Effect.forkIn(first.night, first.scope);
+					yield* first.waiting;
+					expect(read).toBe(0);
+					yield* Scope.close(first.scope, Exit.void);
+					// the night's slot had no row yet: nothing else would remember it
+					expect(yield* ledger(first.t)).toEqual(both('running', 'interrupted'));
+
+					const room = yield* Deferred.make<void>(),
+						second = yield* generation(Deferred.await(room));
+					yield* second.boot;
+					expect(yield* ledger(second.t)).toEqual(both('queued', null));
+					const ticking = yield* Effect.forkChild(second.tick);
+					yield* second.waiting;
+					expect(read).toBe(0);
+					yield* Deferred.succeed(room, undefined);
+					yield* Fiber.join(ticking);
+					expect(read).toBe(3);
+					expect(yield* ledger(second.t)).toEqual(both('succeeded', null));
 				})
 			)
 	);

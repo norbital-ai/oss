@@ -19,10 +19,8 @@
 		Popover,
 		Spinner,
 		Tooltip,
-		begin_workspace_navigation,
 		cn,
-		initials,
-		type ComboboxOption
+		initials
 	} from '@norbital-ai/ui';
 	import { FEATURE_COLORS, NorbiusStrip } from '@norbital-ai/ui/brand';
 	import { Frame, Imposter, Inline, Stack } from '@norbital-ai/ui/layout';
@@ -172,21 +170,6 @@
 	/** The avatar fallback's hue comes from the member identifier. */
 	const hue = (s: string) =>
 		`hsl(${Math.abs([...s].reduce((h, c) => c.charCodeAt(0) + ((h << 5) - h), 0)) % 360} 65% 55%)`;
-	// the current workspace heads the list, so the switcher shows which one is open
-	const workspaceOptions: readonly ComboboxOption[] = $derived([
-		...(model.workspace.handle === null
-			? []
-			: [{ value: model.workspace.handle, label: model.workspace.name }]),
-		...model.workspace.others.map((w) => ({ value: w.handle, label: w.name }))
-	]);
-	// another workspace is a full load: it leaves this one through the host's handoff
-	const switchWorkspace = (handle: string | null) => {
-		const next = model.workspace.others.find((w) => w.handle === handle);
-		if (next === undefined) return;
-		begin_workspace_navigation(t('Opening workspace…'));
-		location.assign(next.href);
-	};
-
 	// a row with children is a disclosure, open while it or a descendant holds the active page
 	const hasActive = (item: NavItem): boolean =>
 		item.active || (item.children?.some((child) => hasActive(child)) ?? false);
@@ -445,9 +428,20 @@
 	{/if}
 {/snippet}
 
+{#snippet identity()}
+	{@render avatar(
+		initials(model.workspace.name) || '?',
+		model.workspace.name,
+		model.workspace.logo,
+		'size-6'
+	)}
+	{#if expanded}<span class="min-w-0 flex-1 truncate text-left text-xs font-medium">
+			{model.workspace.name}
+		</span>{/if}
+{/snippet}
+
 {#snippet switcher()}
-	<!-- one workspace has nowhere to switch to -->
-	{#if pinned || app_only || model.workspace.others.length === 0}
+	{#if pinned || app_only || model.workspace.switch === null}
 		<div
 			data-testid="workspace-identity"
 			class={cn(
@@ -455,47 +449,25 @@
 				expanded ? 'h-8 w-full px-2' : 'size-8 justify-center p-0'
 			)}
 		>
-			{@render avatar(
-				initials(model.workspace.name) || '?',
-				model.workspace.name,
-				model.workspace.logo,
-				'size-6'
-			)}
-			{#if expanded}<span class="min-w-0 flex-1 truncate text-left text-xs font-medium"
-					>{model.workspace.name}</span
-				>{/if}
+			{@render identity()}
 		</div>
 	{:else}
-		<Combobox
-			value={model.workspace.handle}
-			options={workspaceOptions}
-			searchable
-			aria-label={t('Switch workspace')}
-			class={expanded ? 'h-8 w-full px-2' : 'size-8 shrink-0 justify-center gap-0 p-0'}
-			on_change={switchWorkspace}
+		<!-- which others the person may open is the host's to say, never this workspace's -->
+		<a
+			href={model.workspace.switch}
+			title={t('Switch workspace')}
+			aria-label={`${model.workspace.name}: ${t('Switch workspace')}`}
+			class={cn(
+				'flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 pointer-coarse:min-h-11',
+				expanded ? 'h-8 w-full px-2' : 'size-8 shrink-0 justify-center p-0'
+			)}
 		>
-			{#snippet trigger(option)}
-				{@render avatar(
-					initials(option?.label ?? model.workspace.name) || '?',
-					(option?.value ?? null) === model.workspace.handle
-						? model.workspace.name
-						: (option?.value ?? model.workspace.name),
-					(option?.value ?? null) === model.workspace.handle ? model.workspace.logo : null,
-					'size-6'
-				)}
-				{#if expanded}<span class="min-w-0 flex-1 truncate text-left text-xs font-medium"
-						>{option?.label ?? model.workspace.name}</span
-					>{/if}
-			{/snippet}
-			{#snippet lead(option)}
-				{@render avatar(
-					initials(option.label) || '?',
-					option.value === model.workspace.handle ? model.workspace.name : option.value,
-					option.value === model.workspace.handle ? model.workspace.logo : null,
-					'size-6'
-				)}
-			{/snippet}
-		</Combobox>
+			{@render identity()}
+			{#if expanded}<Icon
+					name="lucide:chevrons-up-down"
+					class="size-3.5 shrink-0 text-muted-foreground"
+				/>{/if}
+		</a>
 	{/if}
 {/snippet}
 

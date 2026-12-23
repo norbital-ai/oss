@@ -4,7 +4,6 @@
 // popover: Settings (Organization, Integrations, Secrets), System (the command center: runtime logs, the
 // audit trail, automation runs, inference and people; and Foundry on a host that serves it), Portals (every `portal: true` page the viewer may open — kiosks and customer-facing pages, never a sidebar row or tab). Host plugins and the organisation list are the host's, so this model carries only the current workspace.
 import type { FeatureColorKey } from '@norbital-ai/ui/brand';
-import type { WorkspaceLink } from '@norbital-ai/host-api';
 import { based, command_center_tabs, type NavNode, type NavPage, type ShellBoot } from './nav.ts';
 
 /** Norbius's row is no page: the shell opens the agent when the navigator is handed this href. */
@@ -34,7 +33,8 @@ export interface NavModel {
 		readonly handle: string | null;
 		readonly name: string;
 		readonly logo: string | null;
-		readonly others: readonly WorkspaceLink[];
+		/** The host's page to open another workspace; `null` where there is none. */
+		readonly switch: string | null;
 	};
 	readonly user: { readonly name: string; readonly email: string; readonly role: string };
 	readonly sections: readonly {
@@ -262,7 +262,7 @@ export function navigation_model(
 			handle: boot.workspace.handle ?? null,
 			name: boot.workspace.name,
 			logo: boot.workspace.logo ?? null,
-			others: boot.workspaces ?? []
+			switch: boot.workspace.apex ?? null
 		},
 		user: {
 			name: boot.name ?? actor?.email ?? '',

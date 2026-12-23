@@ -705,7 +705,7 @@ describe('engine/write: locks and queued pieces', () => {
 				now: NOW,
 				today: TODAY,
 				actor: admin.actor,
-				writer: { starter: null, actor: 'test', depth: 0 },
+				writer: { starter: null, actor: 'test', depth: 0, visitor: false },
 				writes: [],
 				rate: [],
 				output: null,

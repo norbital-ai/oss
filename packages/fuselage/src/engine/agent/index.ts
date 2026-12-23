@@ -4,9 +4,10 @@
 // card or a stop, or at the step cap; guards end it earlier when it makes no progress. An executed plan is checked by a verifier on the
 // turn's own cached prefix; a sub-agent is a
 // child conversation run under the delegating turn's `as`, never wider. Hosts drive `drain`; nothing here names a host.
-// A claimed turn holds a three-minute lease its heartbeat renews and queues the platform run `agent.turn`, so a turn
-// whose process died is taken over once the lease lapses, and never runs twice at once.
-import { Port, uuidv7 } from '@norbital-ai/host-api';
+// One process runs a workspace's turns, one a conversation (`drain`), as many conversations at once as there are. A
+// claimed turn stands on a queued platform run, `agent.turn`: once its generation has closed, the next one starts it
+// again at once, and `lease_turn` refuses what an older attempt still writes.
+import { Port } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
 import {
 	Clock,
@@ -14,31 +15,20 @@ import {
 	ConfigProvider,
 	Context,
 	Effect,
-	Exit,
-	Fiber,
-	FiberMap,
 	FiberSet,
 	Layer,
 	Option,
 	PubSub,
-	Redacted,
-	Schema
+	Redacted
 } from 'effect';
-import type { Json } from '../../decl/values.ts';
-import { FuselageError } from '../../protocol/errors.ts';
-import { Audit } from '../audit.ts';
 import { SecureRandom } from 'effect/crypto';
+import type { Json } from '../../decl/values.ts';
+import { Audit } from '../audit.ts';
 import { workspaceBulletin } from '../bulletin.ts';
-import { WorkspaceNotices } from '../notifications/workspace.ts';
-import type { Authority } from '../contracts.ts';
-import { post as postMessage, stableId } from '../conversations/store.ts';
-import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
-import { sql } from '../db/sql.ts';
 import { TenantDb } from '../db/tenant-db.ts';
-import type { EngineError } from '../errors.ts';
 import { Authorities } from '../identity/actor.ts';
 import { credentials } from '../integrations/credentials.ts';
-import type { EngineManifest } from '../manifest.ts';
+import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { makeParking } from '../parking.ts';
 import {
 	Ai,
@@ -54,11 +44,10 @@ import {
 	Transport
 } from '../ports.ts';
 import { bindingsAt } from '../query/reader.ts';
-import { runPiece } from '../runs/rows.ts';
-import { Secrets } from '../secrets.ts';
+import { Secrets, type SecretsShape } from '../secrets.ts';
 import {
 	AgentHost,
-	Agents as AgentsTag,
+	Agents,
 	Approvals,
 	Automations,
 	Callables,
@@ -69,76 +58,44 @@ import {
 	Reads,
 	RunEnds,
 	RunHandlers,
-	Wake,
-	type AgentsShape,
-	type SystemTask
+	Wake
 } from '../services.ts';
-import { Chain } from '../write/sql.ts';
-import { servesModel } from './ai.ts';
-import { makeGuidePlanner } from './guide.ts';
 import { attachmentsFor, file_attachments } from './attachments.ts';
+import { makeCommit } from './commit.ts';
+import { AgentDrains, type AgentConfig } from './config.ts';
 import { makeConfirm } from './confirm.ts';
+import { makeConversationCommands } from './conversation-commands.ts';
+import { makeGuidePlanner } from './guide.ts';
 import { makeAgentLifecycle } from './lifecycle.ts';
+import type { McpHost } from './mcp.ts';
 import { makeAgentStore } from './messages.ts';
+import { modelCatalog } from './models.ts';
 import { MessageQueue, messageQueue, SCHEDULED_RUN } from './queue.ts';
-import { AgentRefusal, TASK, type As, type MessageRow, type Plan } from './schema.ts';
-import { agentSettings, overTaskLimit } from './settings.ts';
-
-const IdRow = Schema.Struct({ id: Schema.String });
-import {
-	AgentDrains,
-	formatExportTranscript,
-	modelCatalog,
-	j,
-	type AgentConfig,
-	type DrainOptions
-} from './shared.ts';
+import { makeRunningTurns, type RunningTurns } from './running-turns.ts';
+import { makeSystemTasks } from './system-tasks.ts';
 import type { Validators } from './tools.ts';
-import { makeTurnRunner } from './turn.ts';
-import { bound } from './context.ts';
 import { makeAuthorityResolver, makeWorkspaceSkills } from './turn-context.ts';
-import { keyedSerial } from './throttle.ts';
+import { makeTurnRunner } from './turn.ts';
 import { TURN_RUN, TurnHandlers } from './turns.ts';
 
-export { infer_facility } from './ai.ts';
-export { type As } from './schema.ts';
-export type { AttachmentPort } from './tools.ts';
-export {
-	AGENT_LIMITS,
-	AgentDrains,
-	ANSWERED,
-	callKey,
-	checkRounds,
-	FIXED,
-	NUDGE,
-	STREAM_FLUSH_MS,
-	TYPING_REFRESH_MS,
-	type AgentConfig,
-	type AgentEngine,
-	type AgentHostConfig
-} from './shared.ts';
+export { AgentDrains, type AgentEngine, type AgentHostConfig } from './config.ts';
+export { AGENT_LIMITS } from './limits.ts';
+export type { As } from './schema.ts';
 
 export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
-	const e = config.engine,
-		m: EngineManifest = e.manifest,
-		db = e.db,
-		mcp_port = yield* Mcp,
+	const { engine, ai } = config,
+		{ db, manifest } = engine,
+		mcpPort = yield* Mcp,
 		logs = yield* Logs,
-		transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport)),
-		smsAvailable = transport?.sms !== false;
-	const manifestHash = sha256_hex(JSON.stringify(m));
-	// a parent's id per finished sub-agent; a subscriber past this many unread drops the oldest, and re-reads the table
-	const reports = yield* PubSub.sliding<string>(256);
-	const authorities = new Authorities(m, manifestHash, { cache: 'compiled' });
-	const workspaceSkills = makeWorkspaceSkills(m, config.skill_files);
-	const resolve = makeAuthorityResolver(config, authorities, db, e.live.publish);
-	const running = yield* FiberMap.make<
-		string,
-		{ ran: boolean; reply: MessageRow | null },
-		EngineError
-	>();
+		transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
+	const manifestHash = sha256_hex(JSON.stringify(manifest)),
+		authorities = new Authorities(manifest, manifestHash, { cache: 'compiled' }),
+		resolve = makeAuthorityResolver(config, authorities, db, engine.live.publish),
+		workspaceSkills = makeWorkspaceSkills(manifest, config.skill_files);
 	/** Sub-agent runs and the parent turns their reports start: detached from any one turn, ended with the service. */
 	const detached = yield* FiberSet.make<unknown, never>();
+	// a parent's id per finished sub-agent; a subscriber past this many unread drops the oldest, and re-reads the table
+	const reports = yield* PubSub.sliding<string>(256);
 	/** Runs a live turn job watches here (`runJob`): their ends reach the agent through it, the rest through `runsEnded`. */
 	const watched = new Set<string>();
 	/** The conversations inside a step: a planned close waits for none, and holds each turn at its next step. */
@@ -146,133 +103,59 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	/** The ingests this engine runs (`ToolContext.reading`) and its raw-schema validators: the engine's, never the process's. */
 	const reading = new Set<string>();
 	const validators: Validators = new WeakMap();
-	const { serial: serialTask } = yield* keyedSerial();
 
-	/** Runs a conversation once its running turn (if any) ends, so an input that landed as it finished is not left queued. */
-	const kick = (id: string): Effect.Effect<void> =>
-		Effect.gen(function* () {
-			const existing = yield* FiberMap.get(running, id);
-			if (Option.isSome(existing)) {
-				yield* queue.ring(id);
-				yield* Fiber.await(existing.value);
-			}
-			// the turn took it: a drain now would only flash the conversation as running
-			if (yield* queue.waiting(id)) yield* drain(id);
-		}).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
-
-	const kickDetached = (id: string) => FiberSet.run(detached, kick(id)).pipe(Effect.asVoid);
-
+	const now = config.bindings.pipe(Effect.map((bindings) => bindings.now)),
+		commit = makeCommit({ db, publish: engine.live.publish, announce: engine.announce });
+	const begin = (id: string): Effect.Effect<void> =>
+		FiberSet.run(detached, turns.kick(id)).pipe(Effect.asVoid);
 	const store = makeAgentStore({
 		db,
-		publish: e.live.publish,
-		bindings: config.bindings,
-		announce: config.announce,
-		kick: kickDetached,
-		sms: smsAvailable
+		commit,
+		announce: engine.announce,
+		now,
+		kick: begin,
+		sms: transport?.sms !== false
 	});
-
-	const queue = yield* messageQueue({
-		db,
-		publish: e.live.publish,
-		now: config.bindings.pipe(Effect.map((b) => b.now)),
-		announce: (at) => config.announce?.(at) ?? Effect.void,
-		start: kickDetached
-	});
-
-	/** Turns running here, told to the host as each starts and ends: one works on past the request that started it. */
-	let turning = 0;
-	const counted = <A, E, R>(turn: Effect.Effect<A, E, R>) =>
-		Effect.acquireUseRelease(
-			Effect.sync(() => config.turns?.(++turning)),
-			() => turn,
-			() => Effect.sync(() => config.turns?.(--turning))
-		);
-
-	const drain: (
-		id: string,
-		options?: DrainOptions
-	) => Effect.Effect<{ ran: boolean; reply: MessageRow | null }, EngineError> = Effect.fn(
-		'Agents.drainManaged'
-	)(function* (id: string, options: DrainOptions = {}) {
-		const existing = yield* FiberMap.get(running, id);
-		if (Option.isSome(existing)) {
-			yield* queue.ring(id);
-			return { ran: false, reply: null };
-		}
-		const turn = uuidv7();
-		const fiber = yield* FiberMap.run(
-			running,
-			id,
-			counted(Effect.scoped(drainTurn(id, turn, options))).pipe(
-				Effect.onInterrupt(() => store.release(id, turn))
+	const queue = yield* messageQueue({ db, commit, now, start: begin });
+	const turns: RunningTurns = yield* makeRunningTurns({
+		queue,
+		run: (id, turn, options) => runTurn(id, turn, options),
+		release: store.release,
+		ended: (id, reply) =>
+			Effect.andThen(
+				lifecycle.reportUp(id, reply).pipe(Effect.ignoreCause({ log: 'Warn' })),
+				lifecycle.notifyDone(id, reply).pipe(Effect.ignoreCause({ log: 'Warn' }))
 			),
-			{
-				onlyIfMissing: true
-			}
-		);
-		// a stopped sub-agent's turn is interrupted (stop removes it from `running`); its stopper tells the parent
-		const exit = yield* Fiber.await(fiber);
-		if (Exit.isFailure(exit) || exit.value.ran) {
-			const settledReply = Exit.isSuccess(exit) ? exit.value.reply : null;
-			yield* lifecycle
-				.reportUp(id, settledReply)
-				.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
-			yield* lifecycle
-				.notifyDone(id, settledReply)
-				.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
-		}
-		return yield* exit;
+		count: (running) => config.turns?.(running)
 	});
-
+	const { drain, kick, turning } = turns;
 	const lifecycle = makeAgentLifecycle({
 		config,
 		store,
 		detached,
 		watched,
 		reports,
+		turning,
 		kick,
 		drain
 	});
 
 	// a turn running in any generation reads the stop at its next step; stopping it here tells its parent, once
 	const stop = Effect.fn('Agents.stop')(function* (id: string) {
-		const runningBeforeStop = yield* store.stop(id);
-		yield* FiberMap.remove(running, id);
-		if (runningBeforeStop)
-			yield* lifecycle
-				.reportUp(id, null, true)
-				.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
+		const wasRunning = yield* store.stop(id);
+		yield* turns.interrupt(id);
+		if (wasRunning)
+			yield* lifecycle.reportUp(id, null, true).pipe(Effect.ignoreCause({ log: 'Warn' }));
 	});
 
-	const drainTurn = makeTurnRunner({
+	const runtime = {
 		config,
-		mcpPort: mcp_port,
+		mcpPort,
 		logs,
-		manifestHash,
 		workspaceSkills,
 		resolve,
 		store,
 		queue,
-		detached,
-		watched,
-		stepping,
-		reading,
-		validators,
-		reports,
-		steer: lifecycle.steer,
-		kick,
-		drain,
-		stop
-	});
-
-	const confirm = makeConfirm({
-		config,
-		mcpPort: mcp_port,
-		logs,
-		workspaceSkills,
-		store,
-		queue,
-		resolve,
 		detached,
 		watched,
 		reading,
@@ -282,396 +165,116 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 		kick,
 		drain,
 		stop
-	});
+	};
+	const runTurn = makeTurnRunner({ ...runtime, manifestHash, stepping });
 
-	const attachments = (member: string, refs: readonly Json[]) => attachmentsFor(db, member, refs);
-	const api = {
-		settled: FiberMap.awaitEmpty(running).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore),
-		start: store.start,
+	db.owe(lifecycle.resumeSettled);
+	db.owe(store.jobsDied);
+	if (engine.runEnds !== undefined) {
+		const ends = yield* PubSub.subscribe(engine.runEnds);
+		const heard = PubSub.take(ends).pipe(
+			Effect.flatMap((ids) => lifecycle.runsEnded(ids).pipe(Effect.ignoreCause({ log: 'Warn' })))
+		);
+		yield* FiberSet.run(detached, Effect.forever(heard));
+	}
+	return {
+		queue,
 		post: queue.post,
-		kick,
-		queue,
-		ambient: store.ambient,
-		notify: Effect.fn('Agents.notify')(function* (o: {
-			conversation: string;
-			text: string;
-			id: string;
-			as?: As | undefined;
-		}) {
-			yield* store.conversation(o.conversation);
-			// a host's notice (a finished job's whole result among them) enters the transcript bounded, the whole kept
-			const text = bound(
-				o.text,
-				`Read it whole with tools.read_output({ call: ${JSON.stringify(o.id)} }) in run_js.`
-			);
-			const chain = new Chain();
-			const [row] = yield* store.messageStatement(
-				chain,
-				postMessage(
-					chain,
-					{
-						conversation: o.conversation,
-						role: 'system',
-						content: { text },
-						text,
-						state: 'queued',
-						mode: 'agent',
-						as: o.as ?? null,
-						meta: { tag: 'note', notice: o.id, ...(text === o.text ? {} : { full: o.text }) }
-					},
-					`NOT EXISTS (SELECT 1 FROM sys_message WHERE conversation = ${chain.p(o.conversation)} AND meta->>'notice' = ${chain.p(o.id)})`
-				)
-			);
-			if (row === undefined) return false;
-			yield* FiberSet.run(detached, kick(o.conversation));
-			return true;
-		}),
-		task: Effect.fn('Agents.task')(function* (o: SystemTask) {
-			const settings = yield* agentSettings(e.db);
-			const resolvedPolicies = [...(o.policies ?? [])];
-			const taskAdmin = o.host === true && o.admin === true;
-			const taskAs: As = {
-				policies: resolvedPolicies,
-				run: o.run,
-				...(taskAdmin ? { admin: true } : {})
-			};
-			const taskThread =
-				o.key === undefined
-					? null
-					: `task:${o.key}:${sha256_hex(JSON.stringify([...resolvedPolicies].sort())).slice(0, 12)}`;
-			const execute = Effect.gen(function* () {
-				// Run-level idempotency: a retried call site answers the same conversation without posting again.
-				const id = stableId(TASK, o.run);
-				const existing = yield* e.db.rows(
-					IdRow,
-					taskThread === null
-						? sql('SELECT id FROM sys_conversation WHERE id = $1', id)
-						: sql(
-								`SELECT m.conversation AS id FROM sys_message m
-								 JOIN sys_conversation c ON c.id = m.conversation
-								 WHERE c.kind = $1 AND m."as"->>'run' = $2 LIMIT 1`,
-								TASK,
-								o.run
-							)
-				);
-				if (existing[0] !== undefined) return existing[0].id;
-				// Automation-started tasks check the workspace's automation switch; host-started tasks are gated by the host.
-				if (o.host !== true && !settings.system.automations)
-					return yield* FuselageError.make(
-						'forbidden',
-						'admission',
-						'An administrator has turned off agents that automations start.'
-					);
-				if ((yield* overTaskLimit(e.db, settings, null, 0, o.limits)) !== null)
-					return yield* FuselageError.make(
-						'forbidden',
-						'admission',
-						"The workspace's monthly spending limit for system agents is reached."
-					);
-				// Keyed worker steering: reuse the active worker for this key+policy set instead of spawning a parallel agent.
-				if (taskThread !== null) {
-					const active = yield* e.db.rows(
-						IdRow,
-						sql(
-							`SELECT c.id FROM sys_conversation c
-							 WHERE c.kind = $1 AND c.integration IS NULL AND c.thread = $2
-							   AND (
-							     c.status = 'running'
-							     OR EXISTS (
-							       SELECT 1 FROM sys_message m
-							       WHERE m.conversation = c.id AND m.state IN ('queued', 'pending', 'streaming', 'running')
-							     )
-							   )
-							 ORDER BY c.updated_at DESC LIMIT 1`,
-							TASK,
-							taskThread
-						)
-					);
-					if (active[0] !== undefined) {
-						yield* queue.post({
-							conversation: active[0].id,
-							as: taskAs,
-							text: o.prompt,
-							author: 'system',
-							files: o.files
-						});
-						yield* FiberSet.run(detached, kick(active[0].id));
-						return active[0].id;
-					}
-				}
-				yield* store.start({
-					id,
-					kind: TASK,
-					...(taskThread === null ? {} : { thread: taskThread }),
-					title: o.description.slice(0, 80)
-				});
-				yield* queue.post({
-					conversation: id,
-					as: taskAs,
-					text: o.prompt,
-					author: 'system',
-					files: o.files
-				});
-				yield* FiberSet.run(detached, kick(id));
-				return id;
-			});
-			return taskThread === null ? yield* execute : yield* serialTask(taskThread)(execute);
-		}),
-		gaveUp: lifecycle.gaveUp,
-		park: stepping.park,
-		drain,
-		conversation: store.conversation,
-		transcript: store.transcript,
-		attachments,
-		stop,
-		resume: Effect.fn('Agents.resume')(function* (id: string) {
-			yield* store.conversation(id);
-			// A follow-up may already have restarted it while the client still showed Resume.
-			const reopened = yield* store.convChanged(
-				sql(
-					`UPDATE sys_conversation AS c SET status = 'idle', revision = revision + 1, updated_at = now()
-					 WHERE id = $1 AND status = 'stopped'`,
-					id
-				)
-			);
-			if (reopened.length > 0) {
-				const rows = yield* store.transcript(id),
-					lastReply =
-						rows.findLast((r) => r.role === 'assistant' && r.meta?.tag === 'reply')?.seq ?? 0;
-				const objective = rows.findLast((r) => r.role === 'user' && r.state === 'consumed');
-				const cancelled = rows.filter(
-					(r) => r.role === 'user' && r.state === 'cancelled' && r.seq > lastReply
-				);
-				const as = rows.findLast((r) => r.as !== null)?.as ?? null;
-				const text = [
-					'The person resumed this conversation after stopping it; continue the stopped work if it is still wanted.',
-					objective?.text == null ? '' : `Stopped request: ${objective.text}`,
-					...cancelled.map((r) => `Not yet handled: ${r.text ?? ''}`)
-				]
-					.filter((x) => x !== '')
-					.join('\n');
-				if (as !== null) yield* store.queuedNote(id, as, text);
-			}
-			return yield* drain(id);
-		}),
-		set_model: Effect.fn('Agents.set_model')(function* (id: string, model: string) {
-			if (
-				config.ai !== undefined &&
-				!(yield* servesModel(config.ai, model).pipe(
-					Effect.mapError((error) => FuselageError.make(error.kind, 'facility', error.message, error))
-				))
-			)
-				return yield* new AgentRefusal({ message: `the host runs no model '${model}'` });
-			yield* store.setConv(id, 'model = $2', model);
-		}),
 		revise: queue.revise,
 		restart: queue.restart,
 		dequeue: queue.remove,
 		reorder: queue.reorder,
+		start: store.start,
+		conversation: store.conversation,
+		transcript: store.transcript,
+		set_notify: store.set_notify,
+		...makeConversationCommands({ db, commit, ai, store, queue, turns, begin }),
+		task: yield* makeSystemTasks({ db, store, queue, begin }),
+		drain,
+		kick,
+		stop,
+		settled: turns.settled,
+		park: stepping.park,
+		gaveUp: lifecycle.gaveUp,
 		turnRun: lifecycle.turnRun,
-		execute_plan: Effect.fn('Agents.execute_plan')(function* (id: string, as: As) {
-			const conv = yield* store.conversation(id);
-			if (conv.plan === null)
-				return yield* new AgentRefusal({ message: 'there is no plan to execute' });
-			const checkpoint = yield* db.value(
-				Schema.Number,
-				sql(`SELECT coalesce(max(seq), 0)::int AS s FROM sys_message WHERE conversation = $1`, id)
-			);
-			yield* store.setConv(
-				id,
-				'plan = $2::jsonb',
-				j({ ...conv.plan, status: 'active', checkpoint, verdicts: 0 } satisfies Plan)
-			);
-			yield* queue.post({ conversation: id, as, text: 'Execute the plan.', mode: 'agent' });
-			return yield* drain(id);
-		}),
-		discard_plan: Effect.fn('Agents.discard_plan')(function* (id: string) {
-			yield* store.setConv(id, 'plan = NULL');
-		}),
-		/**
-		 * Deletes an in-app conversation for good, by its owner: its turn stops, its messages, its sub-agents' and their
-		 * queued turns go, and the removal reaches live transcripts and lists. The files it holds stay with their records.
-		 */
-		archive: Effect.fn('Agents.archive')(function* (id: string, archived: boolean, by: Authority) {
-			const conv = yield* store.conversation(id);
-			if (conv.integration !== null || by.actor.kind !== 'member' || conv.owner !== by.actor.id)
-				return yield* new AgentRefusal({
-					message: 'Only its owner archives an in-app conversation.'
-				});
-			yield* store.setConv(id, archived ? 'archived_at = now()' : 'archived_at = NULL');
-		}),
-		remove: Effect.fn('Agents.remove')(function* (id: string, by: Authority) {
-			const conv = yield* store.conversation(id);
-			if (conv.integration !== null || by.actor.kind !== 'member' || conv.owner !== by.actor.id)
-				return yield* new AgentRefusal({
-					message: 'Only its owner deletes an in-app conversation.'
-				});
-			const children = yield* db.rows(
-				IdRow,
-				sql('SELECT id FROM sys_conversation WHERE parent = $1', id)
-			);
-			for (const one of [id, ...children.map((child) => child.id)])
-				yield* FiberMap.remove(running, one);
-			yield* store.changed(
-				sql(
-					'DELETE FROM sys_message m WHERE conversation IN (SELECT id FROM sys_conversation WHERE id = $1 OR parent = $1)',
-					id
-				)
-			);
-			const chain = new Chain();
-			chain.params.push(id);
-			runPiece(
-				chain,
-				'unqueued',
-				`DELETE FROM sys_run WHERE automation = '${TURN_RUN}' AND state = 'queued'
-				AND input->>'conversation' IN (SELECT id FROM sys_conversation WHERE id = $1 OR parent = $1)`
-			);
-			capturePiece(
-				chain,
-				'removed',
-				'sys_conversation',
-				'DELETE FROM sys_conversation WHERE id = $1 OR parent = $1'
-			);
-			yield* nativeCommit(db.write, e.live.publish, chain, CapturedResult);
-		}),
-		set_notify: Effect.fn('Agents.set_notify')(function* (
-			id: string,
-			member: string,
-			notify: boolean
-		) {
-			if (!notify) {
-				yield* db.write({
-					text: 'DELETE FROM fus_conversation_notify WHERE conversation = $1 AND member = $2',
-					params: [id, member]
-				});
-				yield* store.convChanged(sql('UPDATE sys_conversation AS c SET updated_at = now() WHERE id = $1', id));
-				return { subscribed: false as const };
-			}
-			const [reached] = (yield* store.subscribe(id, member, undefined)).reached;
-			if (reached === undefined)
-				return yield* new AgentRefusal({
-					message: smsAvailable
-						? 'Add a deliverable email address or mobile number to receive completion notifications.'
-						: 'Add a deliverable email address to receive completion notifications.'
-				});
-			return { subscribed: true as const, channel: reached.channel, destination: reached.destination };
-		}),
-		confirm,
+		attachments: (member: string, refs: readonly Json[]) => attachmentsFor(db, member, refs),
+		confirm: makeConfirm(runtime),
 		/** Multi-turn metered inference with read-only workspace tools for a member's workspace walkthrough. */
 		guide: makeGuidePlanner(config, workspaceSkills),
-		models: () => modelCatalog(config.ai),
-		exportTranscript: Effect.fn('Agents.exportTranscript')(function* (id: string) {
-			const conv = yield* store.conversation(id);
-			const rows = yield* store.transcript(id);
-			return formatExportTranscript(conv, rows);
-		})
+		models: modelCatalog(ai)
 	};
-	e.db.owe(lifecycle.resumeSettled);
-	e.db.owe(store.jobsDied);
-	if (e.runEnds !== undefined) {
-		const ends = yield* PubSub.subscribe(e.runEnds);
-		yield* FiberSet.run(
-			detached,
-			Effect.forever(
-				PubSub.take(ends).pipe(
-					Effect.flatMap((ids) =>
-						lifecycle.runsEnded(ids).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
-					)
-				)
-			)
-		);
-	}
-	return api;
 });
 
-export type Agents = Effect.Success<ReturnType<typeof agents>>;
+/** The MCP servers' secret names resolve through the workspace's sealed secrets, not the host process environment. */
+const sealedMcp = (secrets: SecretsShape): McpHost => ({
+	secret: (name) =>
+		Config.option(Config.Redacted(name)).pipe(
+			Effect.provideService(ConfigProvider.ConfigProvider, secrets.config),
+			Effect.map((value) => Option.getOrUndefined(Option.map(value, Redacted.value))),
+			Effect.mapError(Port.failure('mcp.configuration'))
+		)
+});
 
 export const AgentsLive = Layer.effectContext(
 	Effect.gen(function* () {
 		const manifest = yield* Manifest,
 			db = yield* TenantDb,
-			live = yield* Live,
-			calls = yield* Callables,
-			automations = yield* Automations,
-			reads = yield* Reads,
-			approvals = yield* Approvals;
-		const ai = yield* Ai,
+			host = yield* AgentHost,
+			ai = yield* Ai,
 			files = yield* Files,
 			images = yield* Images,
-			convert = yield* Convert,
-			runEnds = yield* RunEnds,
-			guest = yield* GuestIsolates,
-			http = yield* Http,
-			bundler = yield* Effect.serviceOption(Bundler),
-			identity = yield* Effect.serviceOption(HostIdentity),
 			audit = yield* Audit,
-			geo = yield* Geo,
 			wake = yield* Wake,
-			turnHandlers = yield* TurnHandlers,
-			runHandlers = yield* RunHandlers,
-			links = yield* Effect.serviceOption(Links),
+			secrets = yield* Secrets,
 			notices = yield* WorkspaceNotices,
-			host = yield* AgentHost;
-		const bindings = Clock.currentTimeMillis.pipe(
-			Effect.map((now) => bindingsAt(now, manifest.workspace.tz))
-		);
-		const typing =
-			host.typing ??
-			(Option.isSome(links)
-				? (integration: string, thread: string, on: boolean) =>
-						links.value
-							.typing(integration, thread, on)
-							.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
-				: undefined);
-		const secrets = yield* Secrets;
-		const sealed = yield* credentials(db, secrets);
-		// The MCP server's secret names resolve through the workspace's sealed secrets, not the host process environment.
-		const mcp = host.mcp ?? {
-			secret: (name: string) =>
-				Config.option(Config.Redacted(name)).pipe(
-					Effect.provideService(ConfigProvider.ConfigProvider, secrets.config),
-					Effect.map((value) => Option.getOrUndefined(Option.map(value, Redacted.value))),
-					Effect.mapError(Port.failure('mcp.configuration'))
-				)
-		};
+			links = Option.getOrUndefined(yield* Effect.serviceOption(Links));
 		const bulletin = host.nativeFeedback
 			? workspaceBulletin(db, (yield* SecureRandom.SecureRandom).uuidV7(), notices)
 			: undefined;
+		const linkTyping =
+			links === undefined
+				? undefined
+				: (integration: string, thread: string, on: boolean) =>
+						links.typing(integration, thread, on).pipe(Effect.ignoreCause({ log: 'Warn' }));
 		const api = yield* agents({
 			...host,
-			...(bulletin ? { host_tools: bulletin.withFeedback(host.host_tools) } : {}),
-			mcp,
-			...(typing === undefined ? {} : { typing }),
+			...(bulletin === undefined ? {} : { host_tools: bulletin.withFeedback(host.host_tools) }),
+			mcp: host.mcp ?? sealedMcp(secrets),
+			typing: host.typing ?? linkTyping,
 			engine: {
-				...Option.match(identity, { onNone: () => ({}), onSome: (identity) => ({ identity }) }),
+				identity: Option.getOrUndefined(yield* Effect.serviceOption(HostIdentity)),
 				manifest,
 				db,
-				live,
+				live: yield* Live,
 				ai,
 				announce: wake.at,
-				calls,
-				automations,
-				read: reads.run,
-				approvals,
-				...(audit.mode === 'disabled' ? {} : { audit }),
+				calls: yield* Callables,
+				automations: yield* Automations,
+				read: (yield* Reads).run,
+				approvals: yield* Approvals,
+				audit: audit.mode === 'disabled' ? undefined : audit,
 				files,
 				images,
-				convert,
-				runEnds,
-				guest,
-				http,
-				credentials: sealed,
+				convert: yield* Convert,
+				runEnds: yield* RunEnds,
+				guest: yield* GuestIsolates,
+				http: yield* Http,
+				credentials: yield* credentials(db, secrets),
 				onAiSpend: notices.spending,
-				...(bulletin ? { bulletinEnded: bulletin.taskEnded } : {}),
-				...Option.match(bundler, { onNone: () => ({}), onSome: (b) => ({ bundler: b }) })
+				bulletinEnded: bulletin?.taskEnded,
+				bundler: Option.getOrUndefined(yield* Effect.serviceOption(Bundler))
 			},
 			ai,
-			bindings,
+			bindings: Clock.currentTimeMillis.pipe(
+				Effect.map((now) => bindingsAt(now, manifest.workspace.tz))
+			),
 			announce: wake.at,
 			attachments: host.attachments ?? file_attachments(db, files, images),
 			media: { files, images },
-			geocoder: host.geocoder ?? geo
+			geocoder: host.geocoder ?? (yield* Geo)
 		});
+		const turnHandlers = yield* TurnHandlers,
+			runHandlers = yield* RunHandlers;
 		yield* turnHandlers.register('Agent', api.drain);
 		yield* turnHandlers.tasks(api.task);
 		const handlers = {
@@ -685,15 +288,7 @@ export const AgentsLive = Layer.effectContext(
 			[TURN_RUN]: { attempts: 3, backoff: '10s' },
 			[SCHEDULED_RUN]: { attempts: 3, backoff: '10s' }
 		});
-		const service: AgentsShape = {
-			...api,
-			handlers,
-			attachments: api.attachments,
-			revise: (id: string, text: string, by?: Authority, attachments?: readonly Json[]) =>
-				api.revise(id, text, by, attachments).pipe(Effect.map(Option.fromNullishOr)),
-			models: api.models()
-		};
-		return Context.make(AgentsTag, service).pipe(
+		return Context.make(Agents, { ...api, handlers }).pipe(
 			Context.add(AgentDrains, { drain: api.drain }),
 			Context.add(MessageQueue, api.queue)
 		);

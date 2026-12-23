@@ -1,230 +1,99 @@
 <!--
-	Member-scoped Bulletin surface (`/improvements` for non-admin workspace members):
-	shows only tickets raised by this member (directly or via Norbius), their plain progress status,
-	and a two-way public reply thread with workspace administrators. New tickets are auto-classified
-	where supported; no steering, internal comments, or system issues are ever exposed here.
+@component
+The Bulletin of a member: the tickets they sent, or Norbius sent for them, how far each is, and the public replies
+between them and the workspace's administrators. What administrators say to each other or to an agent is never here.
 -->
 <script lang="ts">
-	import { attach, fork } from '@norbital-ai/ui/effect';
-	import { watch } from '@norbital-ai/ui/behaviors';
-	import { Effect, Stream } from 'effect';
-	import { studio_events } from '@norbital-ai/host-api';
 	import {
 		Badge,
 		Button,
 		Dialog,
 		EmptyState,
 		Icon,
-		Sheet,
 		Spinner,
 		TableSkeleton,
-		Textarea,
-		type BadgeVariant
+		Textarea
 	} from '@norbital-ai/ui';
-	import { AppHeader, Bound, Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
-	import { MediaQuery } from 'svelte/reactivity';
+	import { watch } from '@norbital-ai/ui/behaviors';
+	import { Bound, Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
+	import { Effect } from 'effect';
+	import type { Snippet } from 'svelte';
 	import {
 		cardPath,
 		type MemberTicketDetail,
-		type MemberTicketStatus,
 		type MemberTicketSummary
 	} from '../../protocol/bulletin.ts';
 	import type { BulletinApi } from './api.ts';
-	import { ageText } from './api.ts';
-	import studioBanner from '../assets/banners/command-center.jpg';
+	import { Cards, Write } from './cards.svelte.ts';
+	import CardSheet from './CardSheet.svelte';
+	import Composer from './Composer.svelte';
+	import { age, KIND, TICKET_STATUS } from './labels.ts';
+	import Segments from './Segments.svelte';
+	import Waiting from './Waiting.svelte';
 
 	let {
 		api,
+		header,
 		t,
 		path,
 		onNavigate,
 		eventsUrl
 	}: {
 		api: BulletinApi;
+		header: Snippet<[description: string, actions?: Snippet]>;
 		t: (key: string) => string;
 		path: string;
 		onNavigate: (href: string) => void;
-		eventsUrl?: string | undefined;
+		eventsUrl: string | undefined;
 	} = $props();
 
-	type ListState =
-		| { readonly status: 'loading' }
-		| { readonly status: 'error'; readonly message: string }
-		| { readonly status: 'ready'; readonly tickets: readonly MemberTicketSummary[] };
-
-	type SheetState =
-		| { readonly status: 'closed' }
-		| { readonly status: 'loading'; readonly id: string }
-		| { readonly status: 'error'; readonly id: string; readonly message: string }
-		| { readonly status: 'ready'; readonly id: string; readonly detail: MemberTicketDetail };
-
-	type SubmitState =
-		| { readonly kind: 'idle' }
-		| { readonly kind: 'sending' }
-		| { readonly kind: 'error'; readonly message: string };
-
-	let listState = $state<ListState>({ status: 'loading' });
-	let sheet = $state<SheetState>({ status: 'closed' });
-	let tab = $state<'open' | 'closed'>('open');
-	let replyDraft = $state('');
-	let replySubmit = $state<SubmitState>({ kind: 'idle' });
-	let createOpen = $state(false);
-	let createDraft = $state('');
-	let createSubmit = $state<SubmitState>({ kind: 'idle' });
-
-	const narrow = new MediaQuery('max-width: 47.999rem');
-	const phone = $derived(narrow.current);
-	const openTicketId = $derived.by(() => {
-		const trimmed = path.replace(/^\/+|\/+$/g, '');
-		if (trimmed === '') return null;
-		return trimmed;
+	const openId = $derived(path.replace(/^\/+|\/+$/g, '') || null);
+	const cards = new Cards<readonly MemberTicketSummary[], MemberTicketDetail>({
+		list: () => api.tickets().pipe(Effect.map(({ tickets }) => tickets)),
+		card: (id) => api.ticket(id),
+		open: () => openId
 	});
-
-	const STATUS_META: {
-		readonly [k in MemberTicketStatus]: { readonly label: string; readonly variant: BadgeVariant };
-	} = {
-		received: { label: 'Received', variant: 'outline' },
-		working: { label: 'In progress', variant: 'info' },
-		answered: { label: 'Answered', variant: 'warning' },
-		done: { label: 'Done', variant: 'success' },
-		closed: { label: 'Closed', variant: 'outline' },
-		platform: { label: 'Passed to the platform', variant: 'outline' }
-	};
-
-	const isClosedStatus = (status: MemberTicketStatus): boolean =>
-		status === 'done' || status === 'closed' || status === 'platform';
-
-	const tickets = $derived(listState.status === 'ready' ? listState.tickets : []);
-	const openTickets = $derived(tickets.filter((item) => !isClosedStatus(item.status)));
-	const closedTickets = $derived(tickets.filter((item) => isClosedStatus(item.status)));
-	const shownTickets = $derived(tab === 'open' ? openTickets : closedTickets);
-	const detail = $derived(sheet.status === 'ready' ? sheet.detail : null);
-	const canReply = $derived(detail !== null && !isClosedStatus(detail.ticket.status));
-
-	const loadList = () =>
-		api.tickets().pipe(
-			Effect.tap((next) =>
-				Effect.sync(() => {
-					listState = { status: 'ready', tickets: next.tickets };
-				})
-			),
-			Effect.catch((cause) =>
-				Effect.sync(() => {
-					if (listState.status !== 'ready') listState = { status: 'error', message: cause.message };
-				})
-			)
-		);
-
-	const loadDetail = (id: string) =>
-		Effect.gen(function* () {
-			if (sheet.status !== 'ready' || sheet.id !== id) sheet = { status: 'loading', id };
-			const res = yield* Effect.result(api.ticket(id));
-			if (openTicketId !== id) return;
-			sheet =
-				res._tag === 'Success'
-					? { status: 'ready', id, detail: res.success }
-					: { status: 'error', id, message: res.failure.message };
-		});
-
-	const observe = attach(() =>
-		loadList().pipe(
-			Effect.andThen(
-				eventsUrl === undefined || typeof EventSource === 'undefined'
-					? Effect.void
-					: studio_events(eventsUrl).pipe(
-							Stream.runForEach((frame) => {
-								if (frame.kind !== 'host' || frame.topic !== 'improvement') return Effect.void;
-								return loadList().pipe(
-									Effect.andThen(
-										openTicketId !== null && (frame.id === undefined || frame.id === openTicketId)
-											? loadDetail(openTicketId)
-											: Effect.void
-									)
-								);
-							})
-						)
-			),
-			Effect.tapCause(Effect.logWarning),
-			Effect.catch(() => Effect.void)
+	const byTab = $derived(
+		Object.groupBy(cards.list.status === 'ready' ? cards.list.data : [], ({ status }) =>
+			TICKET_STATUS[status].closed ? 'closed' : 'open'
 		)
 	);
+	let tab = $state<'open' | 'closed'>('open');
+	const opened = $derived(cards.sheet.status === 'ready' ? cards.sheet.data : null);
 
-	// Support `/improvements?new=1&draft=...` deep link from Tour or shell triggers
-	const checkQueryOpen = attach(() =>
-		Effect.sync(() => {
-			if (typeof location === 'undefined') return;
-			const params = new URLSearchParams(location.search);
-			if (params.get('new') === '1') {
-				createDraft = params.get('draft') ?? '';
-				createSubmit = { kind: 'idle' };
-				createOpen = true;
-			}
-		})
-	);
-
+	const reply = new Write();
+	let answer = $state('');
 	watch(
-		() => openTicketId,
-		(id) => {
-			replyDraft = '';
-			replySubmit = { kind: 'idle' };
-			if (id === null) {
-				sheet = { status: 'closed' };
-				return;
-			}
-			fork(loadDetail(id));
+		() => openId,
+		() => {
+			answer = '';
+			reply.clear();
 		}
 	);
+	const sendReply = (id: string, text: string) =>
+		reply.run(api.replyTicket(id, text), (ticket) => {
+			if (openId === id) answer = '';
+			cards.show(id, ticket);
+			return cards.readList;
+		});
 
-	function openCreate(): void {
-		createDraft = '';
-		createSubmit = { kind: 'idle' };
-		createOpen = true;
-	}
-
-	function openTicket(id: string): void {
-		onNavigate(cardPath(id));
-	}
-
-	function closeTicket(): void {
-		if (openTicketId !== null) onNavigate('/improvements');
-	}
-
-	const sendReply = Effect.fn('MemberTickets.reply')(function* () {
-		const id = openTicketId;
-		const text = replyDraft.trim();
-		if (id === null || text === '' || replySubmit.kind === 'sending') return;
-		replySubmit = { kind: 'sending' };
-		const res = yield* Effect.result(api.replyTicket(id, text));
-		if (res._tag === 'Failure') {
-			replySubmit = { kind: 'error', message: res.failure.message };
-			return;
-		}
-		replyDraft = '';
-		replySubmit = { kind: 'idle' };
-		if (openTicketId === id) sheet = { status: 'ready', id, detail: res.success };
-		yield* loadList();
-	});
-
-	const submitCreate = Effect.fn('MemberTickets.create')(function* () {
-		const text = createDraft.trim();
-		if (text === '' || createSubmit.kind === 'sending') return;
-		createSubmit = { kind: 'sending' };
-		const res = yield* Effect.result(api.createTicket({ text }));
-		if (res._tag === 'Failure') {
-			createSubmit = { kind: 'error', message: res.failure.message };
-			return;
-		}
-		createOpen = false;
-		createDraft = '';
-		createSubmit = { kind: 'idle' };
-		tab = 'open';
-		yield* loadList();
-		openTicket(res.success.id);
-	});
+	// `?new=1&draft=…`: the Tour and the shell open a request already begun
+	const begun = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+	const create = new Write();
+	let creating = $state(begun.get('new') === '1');
+	let request = $state(begun.get('draft') ?? '');
+	const sendRequest = (text: string) =>
+		create.run(api.createTicket({ text }), ({ id }) => {
+			creating = false;
+			tab = 'open';
+			return Effect.andThen(
+				cards.readList,
+				Effect.sync(() => onNavigate(cardPath(id)))
+			);
+		});
 </script>
 
-<span hidden {@attach observe}></span>
-<span hidden {@attach checkQueryOpen}></span>
+<span hidden {@attach cards.live(eventsUrl, Effect.void)}></span>
 
 <Stack
 	gap="none"
@@ -232,233 +101,179 @@
 	class="h-full min-h-0 flex-1 bg-background text-foreground"
 	data-member-bulletin
 >
-	{#if !phone}
-		<AppHeader
-			src={studioBanner}
-			icon="lucide:message-square-text"
-			title={t('Bulletin')}
-			description={t('Track your requests and feedback, and reply to workspace administrators.')}
-			class="md:h-24"
-		/>
-	{/if}
-
+	{@render header(t('Track your requests and feedback, and reply to workspace administrators.'))}
 	<Bound size="fill" inset class="flex flex-col gap-4 overflow-y-auto">
 		<div class="flex w-full max-w-4xl flex-wrap items-center justify-between gap-3">
-			<div
-				class="inline-flex h-8 items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5 text-xs"
-				role="tablist"
-				aria-label={t('Ticket status')}
+			<Segments
+				tabs
+				label={t('Ticket status')}
+				options={[
+					{
+						label: t('Open'),
+						count: byTab.open?.length ?? 0,
+						chosen: tab === 'open',
+						choose: () => (tab = 'open')
+					},
+					{
+						label: t('Closed'),
+						count: byTab.closed?.length ?? 0,
+						chosen: tab === 'closed',
+						choose: () => (tab = 'closed')
+					}
+				]}
+			/>
+			<Button
+				variant="brand"
+				onclick={() => {
+					request = '';
+					create.clear();
+					creating = true;
+				}}
 			>
-				<button
-					type="button"
-					role="tab"
-					aria-selected={tab === 'open'}
-					class="inline-flex h-full items-center gap-1.5 rounded-badge px-2.5 font-medium transition-colors {tab ===
-					'open'
-						? 'bg-background text-foreground shadow-xs'
-						: 'text-muted-foreground hover:text-foreground'}"
-					onclick={() => (tab = 'open')}
-				>
-					<span>{t('Open')}</span>
-					<span class="text-micro tabular-nums opacity-70">{openTickets.length}</span>
-				</button>
-				<button
-					type="button"
-					role="tab"
-					aria-selected={tab === 'closed'}
-					class="inline-flex h-full items-center gap-1.5 rounded-badge px-2.5 font-medium transition-colors {tab ===
-					'closed'
-						? 'bg-background text-foreground shadow-xs'
-						: 'text-muted-foreground hover:text-foreground'}"
-					onclick={() => (tab = 'closed')}
-				>
-					<span>{t('Closed')}</span>
-					<span class="text-micro tabular-nums opacity-70">{closedTickets.length}</span>
-				</button>
-			</div>
-
-			<Button variant="brand" onclick={openCreate}>
 				<Icon name="lucide:plus" class="size-3.5" />{t('New request')}
 			</Button>
 		</div>
-
-		{#if listState.status === 'loading'}
-			<div class="w-full max-w-4xl">
-				<TableSkeleton />
-			</div>
-		{:else if listState.status === 'error'}
-			<Stack gap="sm" align="center" justify="center" size="fill" class="p-6 text-center">
-				<p role="alert" class="text-sm text-destructive">{listState.message}</p>
-			</Stack>
-		{:else if shownTickets.length === 0}
-			<EmptyState
-				icon="inbox"
-				title={tab === 'open' ? t('No open tickets') : t('No closed tickets')}
-				hint={tab === 'open'
-					? t('Requests and feedback you send — or that Norbius raises for you — appear here.')
-					: t('Completed or closed requests appear here.')}
-				size="fill"
-			/>
+		{#if cards.list.status === 'ready'}
+			{@const shown = byTab[tab] ?? []}
+			{#if shown.length === 0}
+				<EmptyState
+					icon="inbox"
+					title={tab === 'open' ? t('No open tickets') : t('No closed tickets')}
+					hint={tab === 'open'
+						? t('Requests and feedback you send — or that Norbius raises for you — appear here.')
+						: t('Completed or closed requests appear here.')}
+					size="fill"
+				/>
+			{:else}
+				<ul class="flex w-full max-w-4xl flex-col gap-2" aria-label={t('Your tickets')}>
+					{#each shown as ticket (ticket.id)}
+						{@const status = TICKET_STATUS[ticket.status]}
+						<li>
+							<button
+								type="button"
+								data-member-ticket={ticket.id}
+								onclick={() => onNavigate(cardPath(ticket.id))}
+								class={[
+									'group flex w-full flex-col gap-2 rounded-md border bg-card px-4 py-3.5 text-left transition-colors hover:border-foreground/20 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+									ticket.status === 'answered' ? 'border-warning/50' : 'border-border'
+								]}
+							>
+								<div class="flex flex-wrap items-start justify-between gap-2">
+									<p
+										class="min-w-0 flex-1 text-sm font-medium text-foreground group-hover:text-foreground"
+									>
+										{ticket.title}
+									</p>
+									<Cluster gap="xs" class="shrink-0">
+										<Badge variant={status.variant}>{t(status.label)}</Badge>
+										<span class="text-meta tabular-nums">{age(ticket.updated_at, t)}</span>
+									</Cluster>
+								</div>
+								{#if ticket.last_reply !== null}
+									<p class="line-clamp-2 text-xs text-muted-foreground">
+										<span class="font-medium text-foreground">
+											{t(ticket.last_reply.by === 'administrator' ? 'Administrator' : 'You')}:
+										</span>
+										{ticket.last_reply.text}
+									</p>
+								{:else if ticket.text !== ticket.title}
+									<p class="line-clamp-2 text-xs text-muted-foreground">{ticket.text}</p>
+								{/if}
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		{:else}
-			<ul class="flex w-full max-w-4xl flex-col gap-2" aria-label={t('Your tickets')}>
-				{#each shownTickets as item (item.id)}
-					{@const meta = STATUS_META[item.status]}
-					<li>
-						<button
-							type="button"
-							data-member-ticket={item.id}
-							onclick={() => openTicket(item.id)}
-							class="group flex w-full flex-col gap-2 rounded-md border bg-card px-4 py-3.5 text-left transition-colors hover:border-foreground/20 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none {item.status ===
-							'answered'
-								? 'border-warning/50'
-								: 'border-border'}"
-						>
-							<div class="flex flex-wrap items-start justify-between gap-2">
-								<p
-									class="min-w-0 flex-1 text-sm font-medium text-foreground group-hover:text-foreground"
-								>
-									{item.title}
-								</p>
-								<Cluster gap="xs" class="shrink-0">
-									<Badge variant={meta.variant}>{t(meta.label)}</Badge>
-									<span class="text-meta tabular-nums">{ageText(item.updated_at, Date.now(), t)}</span>
-								</Cluster>
-							</div>
-							{#if item.last_reply !== null}
-								<p class="line-clamp-2 text-xs text-muted-foreground">
-									<span class="font-medium text-foreground">
-										{t(item.last_reply.by === 'administrator' ? 'Administrator' : 'You')}:
-									</span>
-									{item.last_reply.text}
-								</p>
-							{:else if item.text !== item.title}
-								<p class="line-clamp-2 text-xs text-muted-foreground">{item.text}</p>
-							{/if}
-						</button>
-					</li>
-				{/each}
-			</ul>
+			<Waiting of={cards.list} fill {t}>
+				<div class="w-full max-w-4xl"><TableSkeleton /></div>
+			</Waiting>
 		{/if}
 	</Bound>
 </Stack>
 
-<Sheet
-	open={sheet.status !== 'closed'}
-	on_open_change={(next) => {
-		if (!next) closeTicket();
-	}}
-	side="right"
+<CardSheet
+	sheet={cards.sheet}
 	memory="workspace-member-ticket-sheet"
-	title={detail?.ticket.title ?? t('Ticket details')}
+	title={opened?.ticket.title ?? t('Ticket details')}
+	marks={opened === null ? [] : [KIND[opened.ticket.kind], TICKET_STATUS[opened.ticket.status]]}
+	onClose={() => onNavigate('/improvements')}
+	{t}
 >
-	{#snippet header()}
-		{#if detail !== null}
-			{@const meta = STATUS_META[detail.ticket.status]}
-			<Cluster gap="xs">
-				<Badge variant="outline">
-					{t(detail.ticket.kind === 'request' ? 'Request' : 'Feedback')}
-				</Badge>
-				<Badge variant={meta.variant}>{t(meta.label)}</Badge>
-			</Cluster>
-		{/if}
-	{/snippet}
-
 	{#snippet footer()}
-		{#if canReply}
-			<form
-				class="flex w-full flex-col gap-2"
-				onsubmit={(e) => {
-					e.preventDefault();
-					fork(sendReply());
-				}}
-			>
-				<Textarea
-					bind:value={replyDraft}
-					rows={2}
+		{#if opened !== null}
+			{@const { ticket } = opened}
+			{#if TICKET_STATUS[ticket.status].closed}
+				<p class="text-xs text-muted-foreground">{t('This ticket is closed.')}</p>
+			{:else}
+				<Composer
+					bind:value={answer}
 					placeholder={t('Reply to the administrators…')}
-					disabled={replySubmit.kind === 'sending'}
-					onkeydown={(e) => {
-						if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-							e.preventDefault();
-							e.currentTarget.form?.requestSubmit();
-						}
-					}}
-				/>
-				{#if replySubmit.kind === 'error'}
-					<p role="alert" class="text-xs text-destructive">{replySubmit.message}</p>
-				{/if}
-				<Inline justify="end" gap="xs">
-					<Button
-						type="submit"
-						variant="brand"
-						disabled={replySubmit.kind === 'sending' || replyDraft.trim() === ''}
-					>
-						{#if replySubmit.kind === 'sending'}<Spinner class="size-3.5" />{/if}
-						{t('Send reply')}
-					</Button>
-				</Inline>
-			</form>
-		{:else if detail !== null}
-			<p class="text-xs text-muted-foreground">{t('This ticket is closed.')}</p>
+					busy={reply.busy}
+					onSend={(text) => sendReply(ticket.id, text)}
+				>
+					{#snippet children(off)}
+						{#if reply.problem !== null}
+							<p role="alert" class="text-xs text-destructive">{reply.problem}</p>
+						{/if}
+						<Inline justify="end" gap="xs">
+							<Button type="submit" variant="brand" disabled={off}>
+								{#if reply.busy}<Spinner class="size-3.5" />{/if}
+								{t('Send reply')}
+							</Button>
+						</Inline>
+					{/snippet}
+				</Composer>
+			{/if}
 		{/if}
 	{/snippet}
-
-	{#if sheet.status === 'loading'}
-		<Stack gap="sm" align="center" justify="center" class="py-12 text-muted-foreground">
-			<Spinner class="size-5" />
-			<p class="text-xs">{t('Loading…')}</p>
-		</Stack>
-	{:else if sheet.status === 'error'}
-		<Stack gap="sm" align="center" justify="center" class="p-6 text-center">
-			<p role="alert" class="text-sm text-destructive">{sheet.message}</p>
-		</Stack>
-	{:else if detail !== null}
-		<Stack gap="md">
-			<Stack gap="xs">
-				<h2 class="text-heading break-words text-foreground">{detail.ticket.title}</h2>
-				{#if detail.ticket.status === 'answered'}
-					<p
-						class="rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-xs text-foreground"
-					>
-						{t('An administrator replied. You can reply below if you need to add more.')}
-					</p>
-				{:else if detail.ticket.status === 'working'}
-					<p class="rounded-md border border-info/40 bg-info/5 px-3 py-2 text-xs text-foreground">
-						{t('This ticket is being worked on. You will be notified when there is an update.')}
-					</p>
-				{/if}
+	{#snippet children()}
+		{#if opened !== null}
+			{@const { ticket, messages } = opened}
+			<Stack gap="md">
+				<Stack gap="xs">
+					<h2 class="text-heading break-words text-foreground">{ticket.title}</h2>
+					{#if ticket.status === 'answered'}
+						<p
+							class="rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-xs text-foreground"
+						>
+							{t('An administrator replied. You can reply below if you need to add more.')}
+						</p>
+					{:else if ticket.status === 'working'}
+						<p class="rounded-md border border-info/40 bg-info/5 px-3 py-2 text-xs text-foreground">
+							{t('This ticket is being worked on. You will be notified when there is an update.')}
+						</p>
+					{/if}
+				</Stack>
+				<ol class="flex flex-col gap-3" aria-label={t('Messages')}>
+					{#each messages as { id, by, at, text } (id)}
+						{@const administrator = by === 'administrator'}
+						<li
+							class={[
+								'flex flex-col gap-1.5 rounded-md border p-3.5',
+								administrator ? 'border-info/40 bg-info/5' : 'border-border bg-muted/20'
+							]}
+						>
+							<div class="flex items-center justify-between gap-2 text-xs">
+								<Inline gap="xs" class="font-medium text-foreground">
+									<Icon
+										name={administrator ? 'lucide:shield-check' : 'lucide:user-round'}
+										class="size-3.5 text-muted-foreground"
+									/>
+									<span>{t(administrator ? 'Administrator' : 'You')}</span>
+								</Inline>
+								<span class="text-meta tabular-nums">{age(at, t)}</span>
+							</div>
+							<p class="text-sm break-words whitespace-pre-wrap text-foreground">{text}</p>
+						</li>
+					{/each}
+				</ol>
 			</Stack>
-			<ol class="flex flex-col gap-3" aria-label={t('Messages')}>
-				{#each detail.messages as msg (msg.id)}
-					<li
-						class="flex flex-col gap-1.5 rounded-md border p-3.5 {msg.by === 'administrator'
-							? 'border-info/40 bg-info/5'
-							: 'border-border bg-muted/20'}"
-					>
-						<div class="flex items-center justify-between gap-2 text-xs">
-							<Inline gap="xs" class="font-medium text-foreground">
-								<Icon
-									name={msg.by === 'administrator' ? 'lucide:shield-check' : 'lucide:user-round'}
-									class="size-3.5 text-muted-foreground"
-								/>
-								<span>{t(msg.by === 'administrator' ? 'Administrator' : 'You')}</span>
-							</Inline>
-							<span class="text-meta tabular-nums">{ageText(msg.at, Date.now(), t)}</span>
-						</div>
-						<p class="text-sm break-words whitespace-pre-wrap text-foreground">{msg.text}</p>
-					</li>
-				{/each}
-			</ol>
-		</Stack>
-	{/if}
-</Sheet>
+		{/if}
+	{/snippet}
+</CardSheet>
 
-<Dialog.Root
-	open={createOpen}
-	on_open_change={(next) => {
-		if (!next) createOpen = false;
-	}}
->
+<Dialog.Root bind:open={creating}>
 	<Dialog.Content class="max-w-md">
 		<Dialog.Header>
 			<Dialog.Title>{t('New request')}</Dialog.Title>
@@ -469,9 +284,10 @@
 			</Dialog.Description>
 		</Dialog.Header>
 		<form
-			onsubmit={(e) => {
-				e.preventDefault();
-				fork(submitCreate());
+			onsubmit={(event) => {
+				event.preventDefault();
+				const text = request.trim();
+				if (text !== '') sendRequest(text);
 			}}
 		>
 			<Stack gap="md">
@@ -479,21 +295,17 @@
 					rows={5}
 					aria-label={t('Message')}
 					placeholder={t('What do you need help with, or what could be better?')}
-					bind:value={createDraft}
+					bind:value={request}
 				/>
-				{#if createSubmit.kind === 'error'}
-					<p role="alert" class="text-sm text-destructive">{createSubmit.message}</p>
+				{#if create.problem !== null}
+					<p role="alert" class="text-sm text-destructive">{create.problem}</p>
 				{/if}
 				<Dialog.Footer>
-					<Button type="button" variant="ghost" onclick={() => (createOpen = false)}>
+					<Button type="button" variant="ghost" onclick={() => (creating = false)}>
 						{t('Cancel')}
 					</Button>
-					<Button
-						type="submit"
-						variant="brand"
-						disabled={createSubmit.kind === 'sending' || createDraft.trim() === ''}
-					>
-						{#if createSubmit.kind === 'sending'}<Spinner class="size-3.5" />{/if}
+					<Button type="submit" variant="brand" disabled={create.busy || request.trim() === ''}>
+						{#if create.busy}<Spinner class="size-3.5" />{/if}
 						{t('Send')}
 					</Button>
 				</Dialog.Footer>

@@ -167,6 +167,7 @@
 	import { resolve_device } from '../page/device.ts';
 	import { deviceSession, open_external } from './device-session.ts';
 	import { INBOX_READ, InboxReadAnswer } from './api-types.ts';
+	import { page_failures } from './page-failures.ts';
 	import { page_views, route_pattern } from './page-views.ts';
 	import { readPreference } from './preferences.ts';
 
@@ -606,6 +607,13 @@
 			if (pattern !== null) views.view(pattern);
 		}
 	);
+	// what fails on a member's page (never a preview's: its error is the draft's)
+	// svelte-ignore state_referenced_locally
+	const failures = page_failures(
+		() => (boot?.actor?.kind === 'member' && boot.preview === null && !previewEnv ? current : null),
+		config.fetch
+	);
+	onMount(() => failures.close);
 	const commandTabs = $derived(
 		boot === null ? [] : command_center_tabs(boot.surfaces, boot.admin, previewEnv)
 	);
@@ -623,8 +631,8 @@
 			(current.kind === 'page' &&
 				config.manifest.apps[current.app]?.pages[current.page]?.portal === true)
 	);
-	// Colony's realm Command Center embeds `/command-center?embed=command-center` inside its tunnel sidesheet:
-	// hide the outer sidebar and duplicate top banner while keeping Norbius, record sheets and toasts active.
+	// Colony's realm Command Center frames `/command-center?embed=command-center` in its side sheet: hide the outer
+	// sidebar and duplicate top banner while keeping Norbius, record sheets and toasts active.
 	const embeddedCommandCenter = $derived(
 		current.kind === 'command_center' && url.searchParams.get('embed') === 'command-center'
 	);
@@ -1400,7 +1408,7 @@
 		{:else}
 			<span hidden {@attach initialPageMounted}></span>
 			<!-- a page sits inset from the sidebar; a page's own AppShell inset finds this owner and stays flush -->
-			<svelte:boundary>
+			<svelte:boundary onerror={failures.failed}>
 				{#if requires.length === 0}
 					<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
 				{:else}

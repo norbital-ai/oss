@@ -1,7 +1,8 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { Agent } from 'node:https';
 import { describe, expect, it, vi } from '@effect/vitest';
-import { Effect, Schema } from 'effect';
+import { Effect, Fiber, Schema } from 'effect';
+import { TestClock } from 'effect/testing';
 import type { Sql } from '@norbital-ai/host-api';
 import type { PushMessage } from '../src/push.ts';
 import type { sendNotification } from 'web-push';
@@ -38,6 +39,19 @@ const vapid = { public_key: 'public', private_key: 'private' };
 const token = 'ab'.repeat(32);
 /** push.example resolves to one public address. */
 const resolve = async () => [{ address: '93.184.216.34', family: 4 }];
+
+const iphone: PushMessage = {
+	...message,
+	subscription: {
+		kind: 'apns',
+		endpoint: token,
+		keys: { topic: 'ai.norbital.app', environment: 'production', team_id: 'TEAM' }
+	}
+};
+const signingKey = () =>
+	generateKeyPairSync('ec', { namedCurve: 'P-256' })
+		.privateKey.export({ type: 'pkcs8', format: 'pem' })
+		.toString();
 
 describe('durable inbox push transports', () => {
 	it.effect(
@@ -118,6 +132,22 @@ describe('durable inbox push transports', () => {
 				expect(send).toHaveBeenCalledOnce();
 			})
 	);
+	it.effect('gives up on a push service that never answers', () =>
+		Effect.gen(function* () {
+			const { db, statements } = database();
+			for (const transport of [
+				push(db, vapid, 'https://workspace.example', () => new Promise(() => {}), resolve).send(
+					message
+				),
+				apns(db, { TEAM: { key_id: 'KEY', key: signingKey() } }, () => Effect.never).send(iphone)
+			]) {
+				const sent = yield* Effect.forkChild(Effect.flip(transport));
+				yield* TestClock.adjust('20 seconds');
+				expect(yield* Fiber.join(sent)).toMatchObject({ kind: 'timeout', status: 408 });
+			}
+			expect(statements).toEqual([]);
+		})
+	);
 	it.effect('refuses a web push endpoint on a private or loopback address, at every send', () =>
 		Effect.gen(function* () {
 			const send = vi.fn<typeof sendNotification>(async () => ({
@@ -147,9 +177,7 @@ describe('durable inbox push transports', () => {
 	);
 	it.effect('uses a bounded stable APNs collapse id across retries and keeps provider status', () =>
 		Effect.gen(function* () {
-			const key = generateKeyPairSync('ec', { namedCurve: 'P-256' })
-				.privateKey.export({ type: 'pkcs8', format: 'pem' })
-				.toString();
+			const key = signingKey();
 			const requests: { headers: Readonly<Record<string, string>>; body: string }[] = [];
 			let status = 200;
 			const request: ApnsRequest = (_origin, headers, body) =>
@@ -159,15 +187,7 @@ describe('durable inbox push transports', () => {
 				});
 			const { db, statements } = database(),
 				transport = apns(db, { TEAM: { key_id: 'KEY', key } }, request);
-			const notice: PushMessage = {
-				...message,
-				subscription: {
-					kind: 'apns',
-					endpoint: token,
-					keys: { topic: 'ai.norbital.app', environment: 'production', team_id: 'TEAM' }
-				}
-			};
-			yield* transport.send(notice);
+			yield* transport.send(iphone);
 			for (const [code, kind] of [
 				[408, 'timeout'],
 				[429, 'rate_limited'],
@@ -176,7 +196,7 @@ describe('durable inbox push transports', () => {
 				[410, 'invalid']
 			] as const) {
 				status = code;
-				expect(yield* Effect.flip(transport.send(notice))).toMatchObject({ kind, status: code });
+				expect(yield* Effect.flip(transport.send(iphone))).toMatchObject({ kind, status: code });
 			}
 			const collapse = createHash('sha256').update(message.id).digest('hex');
 			for (const sent of requests) {
@@ -189,7 +209,7 @@ describe('durable inbox push transports', () => {
 			expect(statements).toEqual([
 				{ text: 'DELETE FROM fus_push_subscriptions WHERE endpoint = $1', params: [token] }
 			]);
-			expect(yield* Effect.flip(apns(db, {}, request).send(notice))).toMatchObject({
+			expect(yield* Effect.flip(apns(db, {}, request).send(iphone))).toMatchObject({
 				_tag: 'Unavailable',
 				facility: 'push'
 			});
@@ -198,9 +218,7 @@ describe('durable inbox push transports', () => {
 	);
 	it.effect('refuses an APNs device token or topic that is not one, without sending', () =>
 		Effect.gen(function* () {
-			const key = generateKeyPairSync('ec', { namedCurve: 'P-256' })
-				.privateKey.export({ type: 'pkcs8', format: 'pem' })
-				.toString();
+			const key = signingKey();
 			let sent = 0;
 			const request: ApnsRequest = () =>
 				Effect.sync(() => {

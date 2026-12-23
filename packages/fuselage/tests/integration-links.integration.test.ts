@@ -684,6 +684,59 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 				})
 			)
 		);
+		it.effect.each([
+			['while it opens', false],
+			['once it has opened', true]
+		] as const)(
+			'a line its host kept connected, and that says so %s, repairs nothing then and keeps its day',
+			([, late]) =>
+				onItsClock(({ t, host }) =>
+					Effect.gen(function* () {
+						let ctx: DriverOpen | undefined;
+						const asked: string[] = [];
+						const base = withHistory('h6', async (thread) => {
+							asked.push(thread);
+							return { complete: false, messages: [] };
+						});
+						yield* t.receive('a1', message('K1', 'kept@s.whatsapp.net', t.clock.now()));
+						const first = yield* host([base]);
+						yield* first.pair('a1', { key: 'k' });
+						yield* until(() => asked.length === 1);
+						yield* first.close;
+
+						yield* settle(t, '10h');
+						const next = yield* host([
+							{
+								...base,
+								open: async (c) => {
+									ctx = c;
+									return {
+										...(await base.open(late ? { ...c, status: async () => {} } : c)),
+										resumed: true
+									};
+								}
+							}
+						]);
+						yield* next.resume;
+						yield* until(() => ctx !== undefined);
+						yield* settle(t, '1h');
+						const provider = present(ctx);
+						if (late)
+							yield* driverCall(() => provider.status({ state: 'connected', account: 'k' }));
+						yield* settle(t, '12h');
+						expect(asked).toHaveLength(1);
+						// the day counts from the last reconcile, not from when this manager opened
+						yield* settle(t, '2h');
+						yield* until(() => asked.length === 2);
+						// one that drops may have missed something, as any other line
+						yield* settle(t, '2h');
+						yield* driverCall(() => provider.status({ state: 'reconnecting' }));
+						yield* driverCall(() => provider.status({ state: 'connected', account: 'k' }));
+						yield* until(() => asked.length === 3);
+						yield* next.close;
+					})
+				)
+		);
 		it.effect('an idle channel asks the database nothing once it found nothing recent', () =>
 			onItsClock(({ t, context, host }) =>
 				Effect.gen(function* () {

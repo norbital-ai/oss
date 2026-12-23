@@ -23,8 +23,10 @@ import { Decisions, Facilities, Manifest, type FacilityCall } from './services.t
 import { image_facts, image_jpeg } from './files/image.ts';
 import { size_bytes } from './callables/upload.ts';
 import { sha256_hex } from '@norbital-ai/store';
-import { infer_facility } from './agent/ai.ts';
-import { indexOf, transcriptOf } from './agent/ingest.ts';
+import { MODEL_FILES, type ModelFile } from './agent/ai.ts';
+import { infer_facility } from './agent/infer.ts';
+import { indexOf, route, transcriptOf } from './agent/ingest.ts';
+import { attachmentMime } from '../protocol/attachments.ts';
 import { PATHS } from '../protocol/wire.ts';
 
 const BrowserSteps = Schema.Array(BrowserStepSchema);
@@ -92,20 +94,61 @@ const stored_file = (db: TenantDbShape, id: string) =>
 		Effect.flatMap((row) => Option.isNone(row) ? Effect.fail(FacilityFailure.invalid(`no file '${id}'`)) : Effect.succeed(row.value))
 	);
 
-const file_loader =
-	(db: TenantDbShape, files: Files['Service']) =>
-	(
+const stored_bytes = ({ files }: Pick<FacilityPorts, 'files'>, row: FileRow) =>
+	files.get(row.key, LIMITS.storedFileBytes).pipe(Port.call('files', LIMITS.callMs.other));
+
+/** What Convert reads from a stored file. */
+const ingested = Effect.fnUntraced(function* (
+	ports: Pick<FacilityPorts, 'files' | 'convert'>,
+	row: FileRow,
+	options: IngestOptions
+) {
+	if (ports.convert.ingest === undefined)
+		return yield* Port.unavailable('convert.ingest', 'the host provides no ingest');
+	const { sha256, name, mime } = row;
+	const got = yield* ports.convert.ingest(
+		{ sha256, name, mime, bytes: yield* stored_bytes(ports, row) },
+		options
+	);
+	return 'unsupported' in got
+		? yield* new FacilityFailure({ kind: 'unsupported', message: got.unsupported })
+		: got;
+});
+
+/**
+ * A stored file as the parts a model reads: an image or text itself, any other what Convert reads from it (a document's
+ * text with its pictures, a workbook's rows, a recording's words). One that cannot be read says so to the model, which
+ * goes on with the rest.
+ */
+const model_files = (ports: Pick<FacilityPorts, 'db' | 'files' | 'convert'>) =>
+	Effect.fn('Facilities.modelFiles')(function* (
 		fileId: string
-	): Effect.Effect<{ readonly mime: string; readonly bytes: Uint8Array }, PortFailure> =>
-		Effect.gen(function* () {
-			const found = yield* stored_file(db, fileId);
-			return {
-				mime: found.mime,
-				bytes: yield* files
-					.get(found.key, LIMITS.storedFileBytes)
-					.pipe(Port.call('files', LIMITS.callMs.other))
-			};
-		});
+	): Effect.fn.Return<readonly ModelFile[], PortFailure> {
+		const row = yield* stored_file(ports.db, fileId),
+			{ name } = row,
+			mime = attachmentMime(row.mime, name),
+			how = route(mime, name);
+		if (how === 'image' || how === 'text') return [{ name, mime, bytes: yield* stored_bytes(ports, row) }];
+		const encoder = new TextEncoder(),
+			part = (type: string, text: string): ModelFile => ({ name, mime: type, bytes: encoder.encode(text) });
+		return yield* ingested(ports, row, {}).pipe(
+			Effect.map((got) => {
+				if (got.kind === 'data') return [part('application/json', JSON.stringify(got.json))];
+				const shown = got.images.slice(0, MODEL_FILES.count - 1),
+					left = got.images.length - shown.length,
+					note = left === 0 ? '' : `\n<p>${left} more pictures in this file are not shown.</p>`;
+				return [
+					part('text/html', got.html + note),
+					...shown.map((image) => ({ ...image, name: `${name} ${image.name}` }))
+				];
+			}),
+			Effect.catchTag('FacilityFailure', (error) =>
+				Effect.logWarning('A file could not be read for a model.', { file: row.id, mime, error }).pipe(
+					Effect.as([part('text/plain', `This file could not be read: ${error.message}`)])
+				)
+			)
+		);
+	});
 
 /** A stored file's FileRef as the wire carries it. */
 export type StoredFile = {
@@ -221,7 +264,7 @@ const convertWith =
 			const reference =
 				request.reference === undefined
 					? undefined
-					: (yield* file_loader(ports.db, ports.files)(request.reference.id)).bytes;
+					: yield* stored_bytes(ports, yield* stored_file(ports.db, request.reference.id));
 			const bytes = yield* ports.convert.convert(source, request.to, {
 				...(reference === undefined ? {} : { reference }),
 				...(request.page === undefined ? {} : { page: request.page }),
@@ -286,8 +329,7 @@ type FacilityPorts = {
 };
 
 function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatch'] {
-	const load = file_loader(ports.db, ports.files);
-	const infer = infer_facility(ports.ai, { load });
+	const infer = infer_facility(ports.ai, { load: model_files(ports) });
 	const rowOf = (ref: Json | undefined) =>
 		decode(Reference, ref, 'a FileRef names its id').pipe(
 			Effect.flatMap((reference) => stored_file(ports.db, reference.id))
@@ -558,17 +600,7 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 										...(prompt === undefined ? {} : { prompt })
 									}
 								: { ...common, ...(pictures === undefined ? {} : { pictures }) };
-					if (ports.convert.ingest === undefined)
-						return yield* Port.unavailable('convert.ingest', 'the host provides no ingest');
-					const bytes = yield* ports.files.get(row.key, LIMITS.storedFileBytes);
-					const got = yield* ports.convert.ingest(
-						{ sha256: row.sha256, name: row.name, mime: row.mime, bytes },
-						options
-					);
-					if ('unsupported' in got)
-						return yield* Effect.fail(
-							new FacilityFailure({ kind: 'unsupported', message: got.unsupported })
-						);
+					const got = yield* ingested(ports, row, options);
 					const images =
 						owner === undefined
 							? undefined
@@ -633,7 +665,7 @@ export const FacilitiesLive = Layer.effect(
 				browser,
 				decisions
 			}),
-			fileLoader: file_loader(db, files)
+			modelFiles: model_files({ db, files, convert })
 		};
 	})
 );

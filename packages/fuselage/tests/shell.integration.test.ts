@@ -377,9 +377,6 @@ const workspace = Layer.effectContext(
 					apex: 'https://example.test/pick',
 					recovery: 'https://example.test/acme/recovery',
 					billing: '/billing',
-					workspaces: async () => [
-						{ handle: 'globex', name: 'Globex', href: 'https://example.test/acme/switch?to=globex' }
-					],
 					organization: {
 						write: async (_auth, b) => {
 							branded.push(b);
@@ -456,9 +453,6 @@ layer(workspace)('shell routes', (it) => {
 						billing: '/billing',
 						organization: true
 					});
-					expect(b.workspaces).toEqual([
-						{ handle: 'globex', name: 'Globex', href: 'https://example.test/acme/switch?to=globex' }
-					]);
 				})
 		);
 
@@ -633,7 +627,6 @@ layer(workspace)('shell routes', (it) => {
 					preview: { user: repId },
 					surfaces: { settings: false }
 				});
-				expect(b.workspaces).toBeUndefined(); // the switcher never lists the previewed member's workspaces
 				expect((yield* call(admin, 'GET', '/__fuselage/shell/settings')).status).toBe(403);
 				expect((yield* call(admin, 'POST', '/__fuselage/shell/preview', { user: null })).status).toBe(
 					204

@@ -10,7 +10,14 @@ import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 import { createServer } from 'node:http';
 import { clientDevServer } from '../compiler/artifact/client.ts';
 import { fileURLToPath } from 'node:url';
-import { artifact_port, load_host, makeTypeService, node_guests, typing_port } from '@norbital-ai/host-api/node';
+import {
+	artifact_port,
+	load_host,
+	makeScriptChecker,
+	node_guests,
+	script_workspace,
+	typing_port
+} from '@norbital-ai/host-api/node';
 import { DOCS_DIR } from '@norbital-ai/fuselage/docs';
 import {
 	call,
@@ -21,7 +28,6 @@ import {
 import { HOST_API } from '@norbital-ai/fuselage/host-api';
 import { client_page } from '@norbital-ai/host-api';
 import { buildWorkspace, ToolFailure, watchWorkspace, type Built, type Log } from './build.ts';
-import { workspaceFiles } from './check.ts';
 
 /**
  * `fuselage dev` tethered (no host file), the process `env start` runs per template: the realm's watcher hands each build to
@@ -111,12 +117,10 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 	const public_url = `http://127.0.0.1:${options.port}`;
 	const native = yield* node_ports();
 	const guests = node_guests();
-	const typeService = yield* makeTypeService();
-	const typing = typing_port(typeService, async () => ({
-		tenant: SCOPE,
-		files: await Effect.runPromise(workspaceFiles(root).pipe(Effect.provide(io))),
-		modules: path.join(root, 'node_modules')
-	}));
+	// read for each check: a build renews the generated types in place
+	const typing = typing_port(yield* makeScriptChecker(), () =>
+		script_workspace(SCOPE, root, path.join(root, 'node_modules'))
+	);
 	const watching = {
 		log: options.log,
 		spaServed: true

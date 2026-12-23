@@ -3,6 +3,7 @@
 // and Rolldown's native `transformSync`. Zero TypeScript 5 dependency.
 import { SyntaxKind, type CallExpression, type Expression, type Node, type PropertyName, type SourceFile } from '@typescript/native/unstable/ast';
 import {
+	isArrayLiteralExpression,
 	isArrowFunction,
 	isBinaryExpression,
 	isBreakStatement,
@@ -74,8 +75,8 @@ const LEDGER_ALLOWED_KEYS: Readonly<
 		forbidden: new Set(['where', 'fields', 'order_by'])
 	},
 	$approvals: {
-		allowed: 'model, ids, all',
-		forbidden: new Set(['where', 'fields', 'limit', 'after', 'order_by'])
+		allowed: 'model, ids, all, limit',
+		forbidden: new Set(['where', 'fields', 'after', 'order_by'])
 	}
 };
 
@@ -236,9 +237,159 @@ export function namesAtOffset(sf: SourceFile, offset: number): readonly string[]
 	return found;
 }
 
+/** Where in a call's argument `offset` stands: the tool, the object key there after every key it is under, and the keys beside it. */
+type Spot = { readonly tool?: string; readonly path: readonly string[]; readonly beside: readonly (string | undefined)[] };
+const keyOf = (node: Node) =>
+	isPropertyAssignment(node) || isShorthandPropertyAssignment(node) ? propKeyName(node.name) : undefined;
+const modelNamed = (node: Node): string | undefined => {
+	const read = isPropertyAssignment(node) && isObjectLiteralExpression(node.initializer) ? node.initializer : undefined,
+		model = read?.properties.find((one) => keyOf(one) === 'model');
+	return model !== undefined && isPropertyAssignment(model) ? stringTextOf(model.initializer) : undefined;
+};
+function spotAt(sf: SourceFile, offset: number): Spot {
+	let found: Spot = { path: [], beside: [] };
+	const visit = (node: Node, tool: string | undefined, above: readonly string[]): void => {
+		if (offset < node.getStart(sf) || offset >= node.getEnd()) return;
+		if (isCallExpression(node)) {
+			const called = toolMethodOf(node);
+			node.forEachChild((child) => visit(child, called, []));
+			return;
+		}
+		const key = keyOf(node),
+			// a read under a name of its own is a read of the model it says
+			name = above.length === 1 && above[0] === 'request' ? (modelNamed(node) ?? key) : key,
+			path = name === undefined ? above : [...above, name];
+		if (key !== undefined)
+			found = {
+				...(tool === undefined ? {} : { tool }),
+				path,
+				beside: isObjectLiteralExpression(node.parent) ? node.parent.properties.map(keyOf) : []
+			};
+		node.forEachChild((child) => visit(child, tool, path));
+	};
+	visit(sf, undefined, []);
+	return found;
+}
+
+/** Array methods that change the list they are called on. */
+const CHANGES_LIST: ReadonlySet<string> = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill']);
+
+/** The name a statement changes in place: `x` in `x.a.b = 1` and `x.list.push(1)`. */
+function changedName(node: Node): string | undefined {
+	let of: Node | undefined;
+	if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.EqualsToken) of = node.left;
+	else if (isCallExpression(node) && isPropertyAccessExpression(node.expression) && CHANGES_LIST.has(node.expression.name.text))
+		of = node.expression.expression;
+	while (of !== undefined && (isPropertyAccessExpression(of) || isElementAccessExpression(of))) of = of.expression;
+	return of !== undefined && isIdentifier(of) ? of.text : undefined;
+}
+
+/**
+ * Where the objects and lists a `tools` call is given by name end, those they name in turn too: declared apart from the
+ * call, their literals widen (`'open'` to `string`), and `as const` there holds them as written. One the script changes
+ * is no constant.
+ */
+export function constantsGiven(sf: SourceFile): readonly number[] {
+	const declared = new Map<string, Expression>(),
+		given = new Set<string>(),
+		changed = new Set<string | undefined>();
+	const visit = (node: Node, inCall: boolean): void => {
+		changed.add(changedName(node));
+		if (isVariableDeclaration(node) && isIdentifier(node.name) && node.type === undefined && node.initializer !== undefined)
+			declared.set(node.name.text, node.initializer);
+		if (inCall && isIdentifier(node)) given.add(node.text);
+		const inside = inCall || (isCallExpression(node) && toolMethodOf(node) !== undefined);
+		node.forEachChild((child) => visit(child, inside));
+	};
+	visit(sf, false);
+	const ends: number[] = [];
+	// (a name found below is visited in its turn)
+	for (const name of given) {
+		const value = declared.get(name);
+		if (value === undefined || changed.has(name)) continue;
+		const parts = isObjectLiteralExpression(value) ? value.properties : isArrayLiteralExpression(value) ? value.elements : [];
+		if (parts.length === 0) continue;
+		ends.push(value.getEnd());
+		visit(value, true);
+	}
+	return ends.sort((a, b) => a - b);
+}
+
+/** Said once for a request keyed by anything else: what reads its answer then fails for the same reason. */
+export const REQUEST_BY_MODEL = 'request is keyed by model name: { "<model>": { fields, where } }.';
+/** What a layer of a read takes beside its relations. */
+const READ_OPTIONS: ReadonlySet<string> = new Set([
+	'output', 'where', 'fields', 'order_by', 'limit', 'after', 'search', 'aggregate', 'as_of', 'history', 'approvals'
+]);
+/** Those that ask for rows, which an aggregate does not answer. */
+const NOT_AGGREGATED: ReadonlySet<string> = new Set(['fields', 'order_by', 'search', 'history', 'approvals']);
+/** In the SDK's own words for a key that names no relation: what the model does join is said at its spot (`at`). */
+const NO_RELATION = 'is no relation of';
+/** How a complaint about reading an answer by the wrong key opens. */
+export const ANSWER_BY_MODEL = 'A read answers by model: ';
+
+/** How the compiler says a value or a key does not fit what a call takes. */
+const MISFIT = / is not assignable to |may only specify known properties/;
+/** Past this a message is the compiler spelling out types; its start says what is wrong. */
+const SCRIPT_MESSAGE_CHARS = 360;
+
+/**
+ * A compiler message as the script's author can act on it: the SDK's own words where its types carry them (`error: …`),
+ * how a request and a read's answer are keyed, and otherwise the compiler's, with the spot of the input it is about (`at`).
+ */
+export function scriptMessage(
+	message: string,
+	sf: SourceFile | undefined,
+	offset: number
+): Pick<ScriptDiagnostic, 'message' | 'at'> {
+	const { tool, path: spot, beside } = sf === undefined ? { path: [], beside: [] } : spotAt(sf, offset),
+		// a request refused as a whole names the key inside it that does not fit
+		inner = /The types of '([^']+)' are incompatible/.exec(message)?.[1]?.split('.') ?? [],
+		path = [...spot, ...inner],
+		at = tool === undefined || path.length === 0 || !MISFIT.test(message) ? {} : { at: [tool, ...path] },
+		own = ownWords(message, path, beside);
+	if (own !== undefined) return { message: own, ...(own.includes(NO_RELATION) ? at : {}) };
+	const brief = message.length <= SCRIPT_MESSAGE_CHARS ? message : `${message.slice(0, SCRIPT_MESSAGE_CHARS)}…`;
+	if (isWidenedLiteralMessage(message) && !message.endsWith("to type 'never'."))
+		return {
+			message: `${brief} (${WIDENED}: write it inline in the call, or add \`as const\`.)`
+		};
+	return { message: brief, ...at };
+}
+function ownWords(message: string, path: readonly string[], beside: Spot['beside']): string | undefined {
+	// (a sentence the compiler cut short, `…...'`, is said again below)
+	const own = /"error: ((?:(?!\.\.\.')[^"])+)"/.exec(message)?.[1];
+	if (own !== undefined) return `${own}.`;
+	if (/^Type '\{ \[x: (?:string|number)\]: /.test(message) && message.includes('CodeModeReadRequest<'))
+		return 'Write each model in the request by name, { "<model>": {…}, "<model>": {…} }: a computed name cannot be checked.';
+	const read = /^Property '([^']+)' does not exist on type 'string'\.$/.exec(message)?.[1];
+	if (read !== undefined)
+		return `Property '${read}' does not exist on type 'string'. A link listed in fields is its id: join it to read more, { <link>: { fields: ["${read}"] } }.`;
+	const answer = /^(?:Property '([^']+)' does not exist on type|Type) '\{ readonly "?(\$?\w+)"?: (?:Page<|\{ readonly (?:count|sum|avg|min|max):)/.exec(message);
+	if (answer !== null && (answer[1] !== undefined || message.includes('[Symbol.iterator]')))
+		return `${ANSWER_BY_MODEL}.${answer[2]}.rows, or .${answer[2]}.count and .sum of an aggregate, not ${answer[1] === undefined ? 'the answer itself' : `.${answer[1]}`}.`;
+	const key = path.at(-1),
+		of = path.at(-2);
+	// what the types refuse as a whole (`never`) or in words cut short: the keys say which
+	const refused = message.startsWith("Type '{") || /is not assignable to type 'never'\.$/.test(message) || message.includes('"error: ');
+	if (key === undefined || path[0] !== 'request' || !refused) return undefined;
+	if (path.length === 1) return 'A request kept under a name is refused whole: write it inside the call, and the part that does not fit is named.';
+	if (of === 'request' && READ_OPTIONS.has(key)) return REQUEST_BY_MODEL;
+	if (NOT_AGGREGATED.has(key) && beside.includes('aggregate'))
+		return 'aggregate answers totals in place of rows: leave fields, order_by and search out, and sort or slice the answer in the script.';
+	if (key === 'fields' && message.startsWith("Type '{"))
+		return 'fields is a list of field names: ["<field>", "<field>"].';
+	if (path.length > 2 && !READ_OPTIONS.has(key) && !path.some((one) => one === 'where' || one === 'order_by' || one === 'aggregate'))
+		return `'${key}' ${NO_RELATION} ${of} and no read option (fields, where, order_by, limit, search, aggregate: { count, sum, avg, min, max, by }).`;
+	return undefined;
+}
+
+/** How the note on a widened literal opens. */
+export const WIDENED = 'A value declared apart from its call widens to string';
 /** A literal declared apart from its call widened to `string` against a literal union. */
 export const isWidenedLiteralMessage = (message: string): boolean =>
 	/Type 'string(\[\])?' is not assignable to type '(\(?"|"[^"]*" \|)/.test(message) ||
+	/Type 'string\[\]' is not assignable to type '[^']*readonly /.test(message) ||
 	(/is not assignable to/.test(message) && /\{ [a-z_]+: string(\[\])?;/.test(message));
 
 function checkLedgerReadKeys(
@@ -578,20 +729,38 @@ const extractQuotedAfter = (message: string, prefix: string): string | undefined
 	return end > start ? message.slice(start, end) : undefined;
 };
 
+/** A list's own changing methods, which a read-only list type leaves out. */
+const CHANGES_READONLY =
+	/^Property '(?:sort|reverse|push|pop|shift|unshift|splice|fill|copyWithin)' does not exist on type 'readonly /;
+
 /**
  * A value the script left untyped (`const out = {}`, an `unknown` variable, or dynamic runtime `Json` from `input.*`
  * or an untyped host/MCP tool) states no API contract and runs as plain JS; only what the API declares is held to its types.
  */
 export const isUntypedValueDiagnostic = (code: number, message: string): boolean => {
-	if (code === 18046 || code === 2571) return true;
+	// an answer is the script's own to keep or change: read-only is how the API declares it, not what it is
+	if (code === 4104 || code === 2540 || code === 2542) return true;
+	if (code === 2339 && CHANGES_READONLY.test(message)) return true;
+	// a value that may be missing: the script stops where one is, and runs where none is
+	if (code === 18047 || code === 18048 || (code >= 2531 && code <= 2533)) return true;
+	// 70xx: a parameter, variable or index the script left implicitly `any`
+	if (code === 18046 || code === 2571 || (code === 2538 && /'(?:unknown|null|undefined)'/.test(message)) || (code >= 7000 && code < 7100)) return true;
 	if (code === 2339 || code === 2551) {
 		const target = extractQuotedAfter(message, "on type '");
-		return target !== undefined && (target === '{}' || target === 'unknown' || isDynamicJsonTypeString(target));
+		// `never`: a branch the types say is not reached, which a script may still guard
+		return (
+			target !== undefined &&
+			(target === '{}' || target === 'unknown' || target === 'never' || isDynamicJsonTypeString(target))
+		);
 	}
 	if (code === 2322 || code === 2345) {
 		const src =
 			extractQuotedAfter(message, "Argument of type '") ?? extractQuotedAfter(message, "Type '");
-		return src !== undefined && isDynamicJsonTypeString(src);
+		// a list gathered from an answer cast to `any`, or that may hold nothing: the read refuses a value that does not fit
+		return (
+			(src !== undefined && (isDynamicJsonTypeString(src) || /^\([^()]* \| (?:null|undefined)\)\[\]$/.test(src))) ||
+			/[:;] (?:unknown|\([^()]* \| undefined\))\[\];/.test(message)
+		);
 	}
 	if (code === 2365) {
 		const left = extractQuotedAfter(message, "types '");
@@ -615,6 +784,39 @@ function nodeAtSpan(sf: SourceFile, start: number, end: number): Node | undefine
 		return deeper ?? node;
 	};
 	return covering(sf);
+}
+
+const isAccess = (node: Node) => isPropertyAccessExpression(node) || isElementAccessExpression(node);
+const isFallback = (node: Node) =>
+	isBinaryExpression(node) &&
+	(node.operatorToken.kind === SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === SyntaxKind.BarBarToken);
+/**
+ * Whether the name at `[start, end]`, which its value does not have, is one of several a script tries in turn
+ * (`row.key['party.name'] ?? row.key.party`) while another of them is there: it reads as nothing, and that one answers.
+ */
+export function triedBesideAnother(
+	sf: SourceFile,
+	start: number,
+	end: number,
+	missing: readonly number[]
+): boolean {
+	const name = nodeAtSpan(sf, start, end),
+		tried = name === undefined || isAccess(name) ? name : name.parent;
+	if (tried === undefined || !isAccess(tried) || !isFallback(tried.parent)) return false;
+	let chain = tried.parent;
+	while (isFallback(chain.parent)) chain = chain.parent;
+	const operands = (node: Node): readonly Node[] =>
+		isBinaryExpression(node) && isFallback(node) ? [...operands(node.left), ...operands(node.right)] : [node];
+	return operands(chain).some(
+		(one) => isAccess(one) && !missing.some((at) => at >= one.getStart(sf) && at < one.getEnd())
+	);
+}
+
+/** Whether `[start, end]` is given to a function of the script's own or of JavaScript, which takes what it is given, not to a tool. */
+export function givenToOwn(sf: SourceFile, start: number, end: number): boolean {
+	let node = nodeAtSpan(sf, start, end);
+	while (node !== undefined && !isCallExpression(node)) node = node.parent;
+	return node !== undefined && toolMethodOf(node) === undefined;
 }
 
 /** Source offset of the spread operand for TS2698 (`Spread types may only be created from object types`). */

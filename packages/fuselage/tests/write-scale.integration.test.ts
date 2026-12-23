@@ -501,7 +501,8 @@ it.live(
 			expect(large).toEqual(small);
 			// what each act sends, whatever its tables hold and however many rows it writes; the audit trail takes two calls,
 			// the intent before the write and its outcome after; the scans read only the history's 17-row model catalogue and
-			// this workspace's one box and three members; an update reads its record's latest revision, whatever it has
+			// this workspace's one box and three members; an update reads its record's latest revision, whatever it has; a
+			// start by hand reads the count of its limit
 			expect(small).toEqual({
 				create: { trips: 5, statements: 8, scanned: 22, fetched: 27, audit: 2 },
 				update: { trips: 3, statements: 4, scanned: 18, fetched: 18, audit: 2 },
@@ -510,7 +511,7 @@ it.live(
 				approve: { trips: 7, statements: 7, scanned: 20, fetched: 42, audit: 2 },
 				bulk: { trips: 5, statements: 8, scanned: 22, fetched: 76, audit: 2 },
 				revise: { trips: 3, statements: 4, scanned: 18, fetched: 18, audit: 2 },
-				start: { trips: 3, statements: 5, scanned: 3, fetched: 2, audit: 2 },
+				start: { trips: 3, statements: 5, scanned: 3, fetched: 3, audit: 2 },
 				fire: { trips: 2, statements: 2, scanned: 3, fetched: 19, audit: 0 },
 				zone: { trips: 3, statements: 4, scanned: 17, fetched: 24, audit: 2 },
 				move: { trips: 3, statements: 4, scanned: 17, fetched: 31, audit: 2 }

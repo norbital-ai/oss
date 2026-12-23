@@ -185,6 +185,10 @@ export function say(row: LogRow, { t, when }: { readonly t: T; readonly when: (a
 				return { text: t('Finished'), detail: fill('Took {seconds} s', { seconds: (number('ms') / 1000).toFixed(1) }) };
 			case 'run.failed':
 				return { text: t('Failed'), detail: because };
+			case 'call.failed':
+				return { text: fill('Failed: {what}', { what: automation_name(t, automation) }), detail: because };
+			case 'page.failed':
+				return { text: fill('The page {page} failed', { page: text('route') }), detail: because };
 			case 'run.retried':
 				return { text: t('Failed, and will run again'), detail: because };
 			case 'schedule.spin':

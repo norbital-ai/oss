@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from '@effect/vitest';
 import type { AiRequest } from '@norbital-ai/host-api';
-import { codeModeApi } from '../src/engine/agent/code-mode-lint.ts';
+import { codeModeApi } from '../src/engine/agent/code-mode-sdk.ts';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
 import { requestEvidence, sequenceRanges } from '../src/engine/agent/request.ts';
 
@@ -10,10 +10,10 @@ import { requestEvidence, sequenceRanges } from '../src/engine/agent/request.ts'
 it('bounds fixed operations and serialized context across audiences', () => {
 	const names = new Set<string>();
 	for (const [audience, parent, child] of [
-		['staff', [13491, 14250, 15539, 16298], [9553, 9553, 11601, 11601]],
-		['member', [12197, 12956, 12197, 12956], [9235, 9235, 9235, 9235]],
-		['channel', [11353, 12112, 11353, 12112], [9553, 9553, 9553, 9553]],
-		['system', [9724, 10483, 11772, 12531], [7682, 7682, 9730, 9730]]
+		['staff', [13835, 14421, 15761, 16347], [8847, 8847, 10773, 10773]],
+		['member', [10399, 10985, 10399, 10985], [8546, 8546, 8546, 8546]],
+		['channel', [10282, 10868, 10282, 10868], [8847, 8847, 8847, 8847]],
+		['system', [8745, 9331, 10671, 11257], [7113, 7113, 9039, 9039]]
 	] as const) {
 		for (const nested of [false, true]) {
 			for (const [index, limit] of (nested ? child : parent).entries()) {

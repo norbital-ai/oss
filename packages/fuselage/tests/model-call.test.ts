@@ -3,7 +3,8 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Layer, Result, Stream } from 'effect';
 import { type AiRequest, type DecisionRequest, Unavailable } from '@norbital-ai/host-api';
-import { infer_facility, modelCall } from '../src/engine/agent/ai.ts';
+import { modelCall } from '../src/engine/agent/ai.ts';
+import { infer_facility } from '../src/engine/agent/infer.ts';
 import { AdminAi, SpendActor, type AgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { WorkspaceNotices } from '../src/engine/notifications/workspace.ts';

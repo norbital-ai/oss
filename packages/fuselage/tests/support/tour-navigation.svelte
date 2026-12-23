@@ -18,7 +18,7 @@
 	}
 	const t = (text: string) => text;
 	const model: NavModel = {
-		workspace: { handle: 'fixture', name: 'Demo', logo: null, others: [] },
+		workspace: { handle: 'fixture', name: 'Demo', logo: null, switch: null },
 		user: { name: 'Staff', role: 'Admin', email: '' },
 		sections: [],
 		utilities: [

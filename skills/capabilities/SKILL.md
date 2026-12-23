@@ -2,10 +2,10 @@
 name: capabilities
 agent: true
 authoring: true
-description: Set up existing features, connections and policies using live workspace tools.
+description: Connect a channel, mailbox, envoy, integration, MCP server or secret, and set who may use it.
 ---
 
-1. Start setup with describe_workspace({names:['system']}). Check workspace guidance before choosing settings. Use one listed form as connect arguments. The person enters credentials privately. Use the matching account state, checking only missing facts.
+1. Start setup with describe_workspace({names:['system']}). Use one listed form as connect arguments. The person enters credentials privately. Use the matching account state, checking only missing facts.
 2. For a build, identify the actor, input, decision, effect and evidence. Inspect existing operations and grants first.
 3. Models: transforms validate and derive on every write; effects react after commit; constraints and locks guard state.
 4. Automations: jobs run queued, on a cron or from an effect; calls answer at once and serve pages and agents as tools. Each runs with its own policies.

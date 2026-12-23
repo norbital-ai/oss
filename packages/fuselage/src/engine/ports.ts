@@ -511,8 +511,9 @@ export class DeadlinePort extends Context.Service<
 
 // ── run units ──
 /**
- * The kernel's meter, told as each run starts: the run begins the next unit of its wake, with a CPU budget of its own.
- * Without a host meter, a wake is one unit.
+ * The host's memory gate (`HostPorts.units`): a run of a wake waits here once, before it starts, and a system agent's
+ * turn before its first step. Work that answers a person never does, and nothing waits midway, holding memory another
+ * needs. Without a gate every run starts at once.
  */
 export const RunUnits = Context.Reference<{
 	readonly next: () => Effect.Effect<void>;

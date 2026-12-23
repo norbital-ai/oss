@@ -58,6 +58,7 @@ export * from './tools.ts';
 export * from './typing.ts';
 export * from './diagnostic.ts';
 export * from './studio.ts';
+export * from './test-results.ts';
 export * from './host.ts';
 export * from './storage.ts';
 export {

@@ -48,6 +48,7 @@ import { EMBED, embedRun } from '../integrations/embed.ts';
 import { INDEX, indexRun } from '../write/index-run.ts';
 import { MEMORY_UPKEEP_RUN } from '../agent/memory.ts';
 import { memoryUpkeepRun } from '../agent/memory-upkeep.ts';
+import { TURN_RUN } from '../agent/turns.ts';
 /** How soon a parked generation's wake asks again. */
 const PARKED_WAKE_MS = 5_000,
 	/** How often an awake database's queue is checked for a wake lost after its commit. */
@@ -110,7 +111,9 @@ export const RunsLive = Layer.effect(
 			pulseGate = yield* Semaphore.make(1),
 			/** The running automations: a planned close waits for them, and no run starts after it. */
 			parking = makeParking();
-		const capacities: Record<string, number> = {};
+		// how many runs of one automation go side by side: every reply does (one a conversation, `Agents.drain`), an
+		// authored automation's up to its concurrency; any other platform automation is absent and runs one after another
+		const capacities: Record<string, number> = { [TURN_RUN]: 2 ** 31 - 1 };
 		for (const [name, automation] of Object.entries(m.automations))
 			capacities[name] = automation.concurrency?.max ?? 1;
 		// Local permits match native admission; undeclared platform handlers keep one permit.
@@ -195,16 +198,27 @@ export const RunsLive = Layer.effect(
 					const pass = yield* daily(now);
 					let pruned = pass !== undefined;
 					if (pass?.continued !== undefined) dues.push(pass.continued);
-					let requested = false, claiming: object | undefined;
-					// an authored automation's runs side by side, up to its concurrency; a platform automation's one after another.
+					let requested = false,
+						claiming: object | undefined;
 					// Each settled run frees room in its automation: it claims again.
 					const start = (claimed: readonly Row[]) => {
 						if (claimed.some((row) => row.automation === PRUNE)) pruned = true;
 						return Effect.forEach(
 							Map.groupBy(claimed, (row) => row.automation),
-							([automation, rows]) => m.automations[automation] === undefined
-								? track(leased(rows, Effect.forEach(rows, (row) => run(automation, [row]), { discard: true })).pipe(Effect.ensuring(pulse)))
-								: Effect.forEach(rows, (row) => track(leased([row], run(automation, [row])).pipe(Effect.ensuring(pulse))), { discard: true }),
+							([automation, rows]) =>
+								capacities[automation] === undefined
+									? track(
+											leased(
+												rows,
+												Effect.forEach(rows, (row) => run(automation, [row]), { discard: true })
+											).pipe(Effect.ensuring(pulse))
+										)
+									: Effect.forEach(
+											rows,
+											(row) =>
+												track(leased([row], run(automation, [row])).pipe(Effect.ensuring(pulse))),
+											{ discard: true }
+										),
 							{ discard: true }
 						);
 					};

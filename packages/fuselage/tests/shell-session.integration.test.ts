@@ -13,7 +13,6 @@ import { HostIdentity } from '../src/engine/services.ts';
 import * as HttpServerRequest from 'effect/http/HttpServerRequest';
 import { COOKIES, cookie_names, SHELL } from '../src/shell/nav.ts';
 import { uuidv7 } from '@norbital-ai/host-api';
-import { RateLimits } from '../src/protocol/http.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { stored_file_url } from '../src/page/file-ref.ts';
 
@@ -375,7 +374,7 @@ describe('the session cookie', () => {
 								headers: { cookie: `${cookie_names(true, '/acme').session}=${encodeURIComponent(token)}` }
 							})
 						)
-					).pipe(Effect.provide(RateLimits.layer), Effect.provide(context));
+					).pipe(Effect.provide(context));
 				const marked = yield* mint(identity, id, { conversation: 'c1' }).pipe(
 					Effect.provide(context)
 				);

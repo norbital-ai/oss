@@ -5,7 +5,7 @@ import { TenantDb } from '../engine/db/tenant-db.ts';
 import { Activation, Outbound, Agents, Runs } from '../engine/services.ts';
 import { NOT_IN_PREVIEW, ShellConfig, ShellHandler } from '../shell/host.ts';
 import { FuselageError } from './errors.ts';
-import { AgentCallTable, AgentTurns, fuselage_routes, RateLimits } from './http.ts';
+import { AgentCallTable, AgentTurns, fuselage_routes } from './http.ts';
 import { files_routes } from './files.ts';
 import { ImagePreviewsLive } from './image-previews.ts';
 import { hook_routes, integration_routes } from './integrations.ts';
@@ -51,10 +51,10 @@ export const FuselageHostLive = Layer.effect(
 		const outbound = yield* Outbound,
 			runs = yield* Runs,
 			agents = yield* Agents,
-			{ overran, scope } = yield* Activation;
+			{ scope } = yield* Activation;
 		// a cold start makes no trip to the database: this waits for the first thing that needs it
 		(yield* TenantDb).owe(
-			Effect.andThen(outbound.activate, runs.boot(overran, scope)).pipe(
+			Effect.andThen(outbound.activate, runs.boot(scope)).pipe(
 				Effect.flatMap(agents.gaveUp),
 				Effect.catch((error) => (error._tag === 'DbError' ? Effect.fail(error) : Effect.die(error)))
 			)
@@ -92,10 +92,6 @@ export const FuselageHostLive = Layer.effect(
 	})
 ).pipe(
 	Layer.provideMerge(
-		Layer.mergeAll(
-			AgentCalls.pipe(Layer.provideMerge(AgentTurns.layer)),
-			RateLimits.layer,
-			ImagePreviewsLive
-		)
+		Layer.mergeAll(AgentCalls.pipe(Layer.provideMerge(AgentTurns.layer)), ImagePreviewsLive)
 	)
 );

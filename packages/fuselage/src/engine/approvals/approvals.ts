@@ -540,12 +540,25 @@ ON CONFLICT (once) DO NOTHING`
 				users: [...new Set(gates.flatMap((g) => g.users))]
 			}
 		};
-		const writer = writerOf(auth);
+		const { visitor, ...writer } = writerOf(auth);
+		const ids = records.map((record) => record.id);
 		const run: QueuedRun = {
 			automation: effectRun(a.model, a.action),
-			input: { ids: records.map((record) => record.id), changes: [], event },
+			input: { ids, changes: [], event },
 			due_at: now,
 			cause: 'effect',
+			...(visitor
+				? {
+						trigger: {
+							kind: 'system',
+							cause: 'effect',
+							model: a.model,
+							verb: a.action,
+							records: ids,
+							visitor
+						}
+					}
+				: {}),
 			...writer
 		};
 		return [run];

@@ -723,7 +723,7 @@ describe('open_ai_chat', () => {
 						{ role: 'user', content: '[conversation state: …]' }
 					],
 					files: [
-						{ mime: 'image/jpeg', bytes: new Uint8Array([2]), call: 'c1' },
+						{ mime: 'image/jpeg', bytes: new Uint8Array([2]), call: 'c1', name: 'form.pdf page 1' },
 						{ mime: 'image/png', bytes: new Uint8Array([1]), call: 'gone' }
 					]
 				});
@@ -739,7 +739,7 @@ describe('open_ai_chat', () => {
 					'user'
 				]);
 				expect(sent.messages[4]?.content).toEqual([
-					{ type: 'text', text: 'attachment-1' },
+					{ type: 'text', text: 'form.pdf page 1' },
 					{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,Ag==' } }
 				]);
 				expect(sent.messages[6]?.content).toEqual([

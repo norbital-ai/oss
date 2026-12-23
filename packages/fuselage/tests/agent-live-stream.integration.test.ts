@@ -9,7 +9,7 @@ import { Agents } from '../src/engine/services.ts';
 import { Ai } from '../src/engine/ports.ts';
 import type { AiEvent, AiRequest, AiResponse } from '@norbital-ai/host-api';
 import { Port } from '@norbital-ai/host-api';
-import { STREAM_FLUSH_MS } from '../src/engine/agent/index.ts';
+import { STREAM_FLUSH_MS } from '../src/engine/agent/limits.ts';
 import type { MessageRow } from '../src/engine/agent/schema.ts';
 import { connectTool, pairTool } from '../src/engine/agent/tools/definitions.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';

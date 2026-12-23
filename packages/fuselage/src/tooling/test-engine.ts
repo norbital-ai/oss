@@ -27,7 +27,7 @@ import type { SecureRandom } from 'effect/crypto';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 import type { PlatformError } from 'effect/PlatformError';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -167,12 +167,11 @@ import {
 	loopback_http_port,
 	loopback_mcp_port,
 	loopback_tcp_port,
-	makeTypeService,
+	makeScriptChecker,
+	script_workspace,
 	tenant_db_port,
-	typing_port,
-	type LangWorkspace
+	typing_port
 } from '@norbital-ai/host-api/node';
-import { namesFromManifest } from '../engine/agent/code-mode-names.ts';
 import { node_ports } from '../node/ports.ts';
 import { DOCS_DIR } from '../node/docs.ts';
 import { file_ref } from '../page/file-ref.ts';
@@ -180,7 +179,7 @@ import { catalog } from '../protocol/catalog.ts';
 import { FuselageError } from '../protocol/errors.ts';
 import { facility_layers } from '../protocol/facility-layers.ts';
 import { FuselageHost, FuselageHostLive } from '../protocol/host.ts';
-import { RateLimits, SessionAuthority, bindings } from '../protocol/http.ts';
+import { SessionAuthority, bindings } from '../protocol/http.ts';
 import { PublicPages, public_pages } from '../protocol/pages.ts';
 import { decode_read_request, plan_read_request, type ReadPlan } from '../protocol/read-request.ts';
 import { RowStateFields } from '../protocol/record-contracts.ts';
@@ -1356,26 +1355,24 @@ export const test_engine = <P extends TestPorts = never>(
 				agentConfig?.typeService !== undefined
 					? agentConfig.typeService
 					: yield* Effect.gen(function* () {
-							const svc = yield* makeTypeService();
 							const modules =
 								(artifact === undefined ? undefined : findModules(artifact.dir)) ??
 								findModules(dirname(fileURLToPath(import.meta.url)));
-							const files = new Map<string, string>();
-							const diskNames =
-								artifact === undefined
-									? undefined
-									: join(artifact.dir, 'workspace', '.norbital', 'names.ts');
-							if (diskNames !== undefined && existsSync(diskNames)) {
-								files.set('.norbital/names.ts', readFileSync(diskNames, 'utf8'));
-							} else {
-								files.set('.norbital/names.ts', namesFromManifest(m));
-							}
-							const ws: LangWorkspace = {
-								tenant: artifact?.artifact.hash ?? 'test',
-								files,
-								modules
-							};
-							return typing_port(svc, () => ws);
+							const scripts =
+								modules === undefined
+									? null
+									: script_workspace(
+											artifact?.artifact.hash ?? 'test',
+											// a manifest alone has no files: each request brings the names written from it
+											artifact === undefined ? modules : join(artifact.dir, 'workspace'),
+											modules
+										);
+							// the suite's machine is shared by its other files: a slow check is no fault of the script's; and the
+							// compiler is a real process, whatever time the test makes it
+							const checker = yield* makeScriptChecker({ limitMs: 60_000 }).pipe(
+								Effect.provideService(Clock.Clock, liveClock)
+							);
+							return typing_port(checker, () => scripts);
 						});
 			const base = Layer.mergeAll(
 				Layer.succeed(HostIdentity, identityHost),
@@ -1480,7 +1477,6 @@ export const test_engine = <P extends TestPorts = never>(
 				});
 
 			const shellBase = Layer.mergeAll(
-				RateLimits.layer.pipe(Layer.provide(Layer.succeed(TenantDb, db))),
 				Layer.succeed(ShellConfig, {
 					public_url,
 					workspace: () => ({ name: 'Test', handle: 'test' }),

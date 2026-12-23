@@ -255,9 +255,6 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 	studio_bundle: Schema.optionalKey(Schema.String),
 	host_surfaces: Schema.optionalKey(Schema.Array(HostSurface)),
 	notice: Schema.optionalKey(ShellNoticeSchema),
-	workspaces: Schema.optionalKey(
-		Schema.Array(Schema.Struct({ handle: Schema.String, name: Schema.String, href: Schema.String }))
-	),
 	nav: Schema.mutable(Schema.Array(NavNodeAnswer)),
 	surfaces: Schema.Struct({
 		inbox: Schema.Boolean,

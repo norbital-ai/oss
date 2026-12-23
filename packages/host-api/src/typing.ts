@@ -1,5 +1,5 @@
-// The host's unified TypeScript 7 typing port: one compiler service answers Code Mode script linting,
-// private module checks, pre-code SDK type inspection, workspace LSP queries and whole-program diagnosis.
+// The typing port: the host's TypeScript 7 checks Norbius's scripts and private modules before they run, and says what a
+// type of the workspace's is.
 
 /** One static diagnostic produced by checking a Code Mode script or private module graph. */
 export type ScriptDiagnostic = {
@@ -10,6 +10,11 @@ export type ScriptDiagnostic = {
 	readonly message: string;
 	/** The workspace names the failing `tools.<method>(…)` call referenced (model, automation, sync, MCP tool). */
 	readonly names?: readonly string[];
+	/**
+	 * Where in a tool's input a complaint left in the compiler's words stands, so the caller can say what goes there: the
+	 * tool, then each key, `['read', 'request', 'orders', 'limit']`.
+	 */
+	readonly at?: readonly string[];
 };
 
 /** Input to `TypingPort.check_script`: either an inline Code Mode script or a private `.ts` module graph. */
@@ -26,7 +31,7 @@ export type ScriptCheckInput = {
 	readonly inputNames?: readonly string[];
 	/** Private `.ts` module files (`[name, source]`) to check as a module graph instead of wrapping an inline script. */
 	readonly moduleFiles?: readonly (readonly [string, string])[];
-	/** Manifest-derived `.norbital/names.ts` fallback when a synthetic or legacy workspace carries none on disk. */
+	/** The names index written from the manifest, for a workspace whose release carries none. */
 	readonly fallbackNames?: string;
 };
 
@@ -41,24 +46,18 @@ export type TypeDescribeInput = {
 	readonly preamble: string;
 	/** TypeScript type expressions to evaluate (e.g. `"Row<'orders'>"`, `"CodeModeActInput<'orders.create'>"`). */
 	readonly expressions: readonly string[];
-	/** Manifest-derived `.norbital/names.ts` fallback when a synthetic or legacy workspace carries none on disk. */
+	/** The names index written from the manifest, for a workspace whose release carries none. */
 	readonly fallbackNames?: string;
 };
 
 /** One resolved type expression from `TypingPort.describe_types`. */
 export type DescribedType =
-	| {
-			readonly ok: true;
-			readonly type: string;
-			readonly docs: string;
-			readonly members?: readonly string[];
-	  }
+	| { readonly ok: true; readonly type: string; readonly docs: string }
 	| { readonly ok: false; readonly error: string };
 
 /**
- * The host's shared TypeScript 7 typing port handed to a Fuselage release (`HostPorts.typing`).
- * Every host (Colony, `fuselage-server`, test harnesses) backs this with the exact same TS 7 `TypeService`
- * that serves `workspace_lang` and whole-workspace type diagnosis.
+ * The typing port handed to a Fuselage release (`HostPorts.typing`). Every host (Colony, `fuselage-server`, the test kit)
+ * backs it with the one script checker (`makeScriptChecker` of `@norbital-ai/host-api/node`).
  */
 export type TypingPort = {
 	readonly check_script: (input: ScriptCheckInput, signal?: AbortSignal) => Promise<ScriptCheckResult>;

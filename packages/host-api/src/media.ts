@@ -74,6 +74,8 @@ export type ImageCrop = {
 	bottom: number;
 	/** Enlarge a small region until its longer edge reaches this many pixels, at most 4×. */
 	min_edge?: number;
+	/** As a JPEG, a third of the bytes, which a model reads sooner. Absent: a lossless PNG. */
+	jpeg?: true;
 };
 /** A preview at most `maxEdge` on its long side, EXIF-oriented; `derived: false` is the original (an APNG, a HEIC sequence). */
 export type ImagePreview = {
@@ -88,7 +90,7 @@ export type ImagePreview = {
 export interface ImagesPort {
 	facts(bytes: Uint8Array, signal: AbortSignal): Promise<ImageMetadata>;
 	jpeg(bytes: Uint8Array, maxEdge: number, signal: AbortSignal): Promise<Uint8Array>;
-	/** Lossless PNG of the selected oriented pixels, at most 5 MiB; the source stays unchanged. */
+	/** The selected oriented pixels, at most 5 MiB, as a PNG or the JPEG `box` asks for; the source stays unchanged. */
 	crop(bytes: Uint8Array, box: ImageCrop, signal: AbortSignal): Promise<Uint8Array>;
 	preview(
 		bytes: Uint8Array,

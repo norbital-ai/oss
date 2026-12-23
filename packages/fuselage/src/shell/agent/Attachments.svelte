@@ -37,38 +37,34 @@
 		file.name.includes('.') ? file.name.split('.').at(-1)?.toUpperCase() ?? t('File') : t('File');
 	const failed_images = new SvelteSet<AttachmentFile>();
 	let shown = $state<{ readonly file: AttachmentFile; error: boolean } | null>(null);
-	function open(file: AttachmentFile): void {
-		shown = { file, error: false };
-	}
-	// A draft's object URL belongs to the mounted preview, including the full-size dialog.
-	function media_source(file: AttachmentFile, full = false) {
-		return (node: HTMLImageElement | HTMLIFrameElement) => {
+	/** Loads a file into its element: a draft's own bytes, freed with that element, else the stored file (`thumbnail` px wide). */
+	function source(file: AttachmentFile, thumbnail?: number) {
+		return (node: HTMLImageElement | HTMLIFrameElement | HTMLAnchorElement) => {
+			const load = (url: string) => {
+				if (node instanceof HTMLAnchorElement) node.href = url;
+				else node.src = url;
+			};
 			if (is_draft(file)) {
 				const url = URL.createObjectURL(file);
-				node.src = url;
+				load(url);
 				return () => URL.revokeObjectURL(url);
 			}
 			const url = href(file);
-			if (url !== undefined) node.src = full ? url : `${url}${url.includes('?') ? '&' : '?'}preview=${rail ? 64 : 512}`;
+			if (url !== undefined)
+				load(thumbnail === undefined ? url : `${url}${url.includes('?') ? '&' : '?'}preview=${thumbnail}`);
 		};
 	}
-	function download_source(file: AttachmentFile) {
-		return (node: HTMLAnchorElement) => {
-			if (is_draft(file)) {
-				const url = URL.createObjectURL(file);
-				node.href = url;
-				return () => URL.revokeObjectURL(url);
-			}
-			const url = href(file);
-			if (url !== undefined) node.href = url;
-		};
-	}
+	const preview_width = $derived(rail ? 64 : 512);
+	const focusable = 'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none';
+	const tile = $derived(
+		`flex min-w-0 items-center gap-2 rounded-lg text-left ${rail ? 'flex-1 py-1.5' : 'w-48 max-w-full border border-border p-2'}`
+	);
 </script>
 
 {#snippet file_label(file: AttachmentFile)}
 	<span class="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-muted" aria-hidden="true">
 		{#if (is_draft(file) || href(file) !== undefined) && mime(file).startsWith('image/') && !failed_images.has(file)}
-			<img {@attach media_source(file)} alt="" width="40" height="40" loading="lazy" decoding="async" class="size-full object-cover" onerror={() => failed_images.add(file)} />
+			<img {@attach source(file, preview_width)} alt="" width="40" height="40" loading="lazy" decoding="async" class="size-full object-cover" onerror={() => failed_images.add(file)} />
 		{:else}<Icon name={icon(file)} class="size-5 text-muted-foreground" />{/if}
 	</span>
 	<span class="grid min-w-0 gap-0.5 text-left">
@@ -83,24 +79,24 @@
 		{@const image = mime(file).startsWith('image/')}
 		<div class={rail ? 'flex min-w-0 items-center gap-2' : 'group/media relative max-w-full shrink-0'} data-attachment={file.name}>
 			{#if !rail && image && previewable(file) && !failed_images.has(file)}
-				<button type="button" class="block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-card shadow-xs transition-colors hover:border-ring/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" aria-label={`${t('Preview')} ${file.name}`} title={file.name} onclick={() => open(file)} data-media>
-					<img {@attach media_source(file)} alt={file.name} loading="lazy" decoding="async" class={is_draft(file) ? 'h-16 w-20 object-cover' : 'aspect-video w-72 max-w-full object-cover object-top'} onerror={() => failed_images.add(file)} />
+				<button type="button" class="block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-card shadow-xs transition-colors hover:border-ring/60 {focusable}" aria-label={`${t('Preview')} ${file.name}`} title={file.name} onclick={() => (shown = { file, error: false })} data-media>
+					<img {@attach source(file, preview_width)} alt={file.name} loading="lazy" decoding="async" class={is_draft(file) ? 'h-16 w-20 object-cover' : 'aspect-video w-72 max-w-full object-cover object-top'} onerror={() => failed_images.add(file)} />
 				</button>
 			{:else if previewable(file)}
-				<button type="button" class="flex min-w-0 items-center gap-2 rounded-lg text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none {rail ? 'flex-1 py-1.5' : 'w-48 max-w-full border border-border p-2 pr-7'}" aria-label={`${t('Preview')} ${file.name}`} onclick={() => open(file)}>
+				<button type="button" class="{tile} hover:bg-muted {focusable} {rail ? '' : 'pr-7'}" aria-label={`${t('Preview')} ${file.name}`} onclick={() => (shown = { file, error: false })}>
 					{@render file_label(file)}
 				</button>
 			{:else if url !== undefined}
-				<a href={url} target="_blank" rel="noreferrer" download={file.name} class="flex min-w-0 items-center gap-2 rounded-lg hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none {rail ? 'flex-1 py-1.5' : 'w-48 max-w-full border border-border p-2'}" aria-label={`${t('Download')} ${file.name}`}>
+				<a href={url} target="_blank" rel="noreferrer" download={file.name} class="{tile} hover:bg-muted {focusable}" aria-label={`${t('Download')} ${file.name}`}>
 					{@render file_label(file)}
 				</a>
 			{:else}
-				<span class="flex min-w-0 items-center gap-2 {rail ? 'flex-1 py-1.5' : 'w-48 max-w-full rounded-lg border border-border p-2 pr-7'}">{@render file_label(file)}</span>
+				<span class="{tile} {rail ? '' : 'pr-7'}">{@render file_label(file)}</span>
 			{/if}
 			{#if on_remove !== undefined}
-				<button type="button" class="absolute top-0.5 right-0.5 grid size-6 pointer-coarse:size-11 place-items-center rounded-md bg-background/90 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" aria-label={`${t('Remove')} ${file.name}`} title={`${t('Remove')} ${file.name}`} onclick={() => on_remove?.(file)}><Icon name="lucide:x" class="size-3.5" /></button>
+				<button type="button" class="absolute top-0.5 right-0.5 grid size-6 pointer-coarse:size-11 place-items-center rounded-md bg-background/90 text-muted-foreground hover:text-foreground {focusable}" aria-label={`${t('Remove')} ${file.name}`} title={`${t('Remove')} ${file.name}`} onclick={() => on_remove?.(file)}><Icon name="lucide:x" class="size-3.5" /></button>
 			{:else if url !== undefined && (rail || previewable(file))}
-				<a href={url} target="_blank" rel="noreferrer" download={file.name} class="grid shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none {rail ? 'size-8 pointer-coarse:size-11 hover:bg-muted' : 'absolute top-1.5 right-1.5 size-7 pointer-coarse:size-11 border border-border bg-background/90 shadow-xs opacity-0 transition-opacity group-hover/media:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none'}" aria-label={`${t('Download')} ${file.name}`} title={t('Download')}><Icon name="lucide:download" class="size-3.5" /></a>
+				<a href={url} target="_blank" rel="noreferrer" download={file.name} class="grid shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground {focusable} {rail ? 'size-8 pointer-coarse:size-11 hover:bg-muted' : 'absolute top-1.5 right-1.5 size-7 pointer-coarse:size-11 border border-border bg-background/90 shadow-xs opacity-0 transition-opacity group-hover/media:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none'}" aria-label={`${t('Download')} ${file.name}`} title={t('Download')}><Icon name="lucide:download" class="size-3.5" /></a>
 			{/if}
 		</div>
 	{/each}
@@ -114,9 +110,9 @@
 			<Dialog.Title class="sr-only">{file.name}</Dialog.Title>
 			{#if preview.error}<p role="alert" class="p-4 text-sm text-muted-foreground">{t('This preview could not load. Download the file to open it.')}</p>
 			{:else if mime(file) === 'application/pdf'}
-				<iframe {@attach media_source(file, true)} title={file.name} class="h-[75dvh] w-full rounded border-0 bg-background"></iframe>
-			{:else}<img {@attach media_source(file, true)} alt={file.name} class="max-h-[calc(100dvh-9rem)] max-w-full rounded object-contain" onerror={() => { preview.error = true; }} />{/if}
-			<a href={href(file)} {@attach download_source(file)} target="_blank" rel="noreferrer" download={file.name} class="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"><span class="min-w-0 truncate">{file.name}</span><Icon name="lucide:download" class="ml-auto size-4 shrink-0" /><span>{t('Download')}</span></a>
+				<iframe {@attach source(file)} title={file.name} class="h-[75dvh] w-full rounded border-0 bg-background"></iframe>
+			{:else}<img {@attach source(file)} alt={file.name} class="max-h-[calc(100dvh-9rem)] max-w-full rounded object-contain" onerror={() => { preview.error = true; }} />{/if}
+			<a href={href(file)} {@attach source(file)} target="_blank" rel="noreferrer" download={file.name} class="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-xs text-muted-foreground hover:text-foreground {focusable}"><span class="min-w-0 truncate">{file.name}</span><Icon name="lucide:download" class="ml-auto size-4 shrink-0" /><span>{t('Download')}</span></a>
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>

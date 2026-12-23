@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { BRIEF_TIMESTAMP, date_time, handle_words, humanise, humanise_word, usd } from '../src/shell/i18n.ts';
-import { languageOf, stepView } from '../src/shell/agent/view.ts';
+import { languageOf, stepView } from '../src/shell/agent/steps.ts';
 
 describe('native shell presentation conventions', () => {
 	it('keeps agent Unicode capitals distinct from native ASCII-word label fallback without trimming or collapsing', () => {

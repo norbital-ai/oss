@@ -75,6 +75,7 @@ import { Syncs, SyncsLive } from './sync/index.ts';
 import { OutboundLive } from './integrations/outbound.ts';
 import { FacilitiesLive } from './facilities.ts';
 import { GuestLive } from './guest/runner.ts';
+import { RateLimits } from './access/limits.ts';
 import { RenderGrants } from './render.ts';
 import { TelemetryLive } from './guest/telemetry.ts';
 import { WorkspaceNotices, WorkspaceNoticesLive } from './notifications/workspace.ts';
@@ -109,6 +110,7 @@ export type EngineServices =
 	| SmartThrottle
 	| MessageQueue
 	| AgentDrains
+	| RateLimits
 	| RenderGrants
 	| WorkspaceNotices;
 export type EngineHost =
@@ -194,6 +196,7 @@ export function EngineLive(
 		TurnsLive,
 		DeadlinesLive,
 		RunHandlersLive,
+		RateLimits.layer,
 		RenderGrants.layer
 	).pipe(Layer.provideMerge(values));
 	const wake = WakeLive.pipe(Layer.provideMerge(bottom));

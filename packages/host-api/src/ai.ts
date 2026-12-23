@@ -65,16 +65,14 @@ export const DECISION_LIMITS = {
 	max_images: 16,
 	/** Maximum combined decoded byte size of inline images inside `state` (20 MiB). */
 	max_image_bytes: 20 * 1024 * 1024,
-	/** Maximum choices per `choice` question on the native Jev Decisions API. */
+	/** Maximum choices per `choice` question on OpenRouter's Decisions API. */
 	max_choices: 255,
 	/** Minimum criterion levels for a `score` question. */
 	min_score_levels: 1,
 	/** Maximum criterion levels for a `score` question. */
 	max_score_levels: 10,
 	/** Maximum questions per call on the OpenAI `/v1/decisions` wire format. */
-	openai_max_questions: 400,
-	/** Minimum choices/levels per question on the OpenAI `/v1/decisions` wire format. */
-	openai_min_options: 2
+	openai_max_questions: 400
 } as const;
 
 const Probability = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
@@ -191,11 +189,11 @@ export type AiRequest = {
 	messages: readonly AiMessage[];
 	tools?: readonly { name: string; description: string; input: Json }[];
 	output?: Json;
-	/** Images and documents for the model to see; `call` is the tool call that opened one, which it follows. */
-	files?: readonly { mime: string; bytes: Uint8Array; call?: string }[];
+	/** Images and documents for the model to see: `name` says what one shows, `call` is the tool call that opened it, which it follows. */
+	files?: readonly { mime: string; bytes: Uint8Array; name?: string; call?: string }[];
 	continuation?: string;
-	/** Reasoning effort hint for fast/structured utility calls; omitted uses the provider default. */
-	reasoning_effort?: 'low' | 'medium' | 'high';
+	/** Reasoning effort hint, `none` for no reasoning at all; omitted uses the provider default. */
+	reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
 };
 /** Bytes supplied by a host, or a stored file the provider reads itself. */
 export type EmbedInput =

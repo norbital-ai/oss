@@ -1,5 +1,6 @@
-// Rate limits: fixed windows counted first in the serving process's memory, persisted by acts as a piece of their
-// one statement (`fus_rate`), and loaded in one read at activation (`OPEN_WINDOWS_SQL`). Client addresses
+// Rate limits: fixed windows counted first in the serving process's memory, persisted as a piece of the statement of what
+// they admitted (`fus_rate`: an act, a message, a manual start), and loaded in one read at activation
+// (`OPEN_WINDOWS_SQL`). Client addresses
 // are resolved through the trusted-proxy list; IPv6 counts by its /64; an address never reaches a bucket key in plain text.
 // Limits charge requests (HTTP acts, reads, uploads, agent posts, sign-in, envoy traffic) and an automation's manual starts
 // (its own `limit`, callables/index.ts); cron and model effect runs and run bodies' acts are never limited.
@@ -151,6 +152,28 @@ export function ratePiece(
 	ON CONFLICT (rule, bucket, window_start) DO UPDATE SET n = fus_rate.n + 1
 	RETURNING rule, bucket, window_start, n`);
 	return `((SELECT count(*) FROM rate JOIN rate_in USING (rule, bucket, window_start) WHERE rate.n <= rate_in.lim) = ${charges.length})`;
+}
+
+/** Charges `RateWindows` counted and let through, and when. */
+export type Charged = { readonly charges: readonly Charge[]; readonly now: number };
+/**
+ * Saves charges memory already judged, in the statement of the work they admitted. It gates nothing; a bucket several
+ * messages charged is one row (a statement cannot touch one row twice).
+ */
+export function chargedPiece(c: Chain, { charges, now }: Charged): void {
+	if (charges.length === 0) return;
+	const rows = charges.map(({ rule, bucket, windowMs }) => ({
+		rule,
+		bucket,
+		window_start: new Date(windowStart(now, windowMs)).toISOString()
+	}));
+	c.cte(
+		'charged',
+		`INSERT INTO fus_rate (rule, bucket, window_start, n)
+	SELECT rule, bucket, window_start, count(*)::int FROM jsonb_to_recordset(${c.p(rows)}::jsonb) AS r(rule text, bucket text, window_start timestamptz)
+	GROUP BY rule, bucket, window_start
+	ON CONFLICT (rule, bucket, window_start) DO UPDATE SET n = fus_rate.n + excluded.n`
+	);
 }
 
 // ── addresses ──

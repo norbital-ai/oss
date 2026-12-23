@@ -33,41 +33,67 @@ describe('shared deadline state', () => {
 			expect(due).toBe(1);
 		})
 	);
-	it.effect('dispatches independent lanes and fences retired callbacks from newer announcements', () =>
+	it.effect('takes nothing that is no instant: it would be due for ever', () =>
 		Effect.gen(function* () {
-			yield* TestClock.setTime(100);
-			const a = yield* Deferred.make<DeadlineCompletion>();
-			const b = yield* Deferred.make<DeadlineCompletion>();
-			const wakes: DeadlineEntry<string>[] = [];
+			let woken = 0;
 			const timer = yield* DeadlineTimer.make<string>({
-				wake: (entry) => Effect.gen(function* () {
-					wakes.push(entry);
-					if (entry.subject === 'old-a') return yield* Deferred.await(a);
-					if (entry.subject === 'old-b') return yield* Deferred.await(b);
-					return idle;
-				}),
+				wake: () =>
+					Effect.sync(() => {
+						woken++;
+						return idle;
+					}),
 				pulse: () => Effect.succeed(false)
 			});
-			yield* timer.announce('a', 'old-a', 110);
-			yield* timer.announce('b', 'old-b', 115);
-			yield* TestClock.adjust(15);
-			expect(wakes).toEqual([
-				{ key: 'a', subject: 'old-a', at: 110 },
-				{ key: 'b', subject: 'old-b', at: 115 }
-			]);
-			expect(yield* timer.retire('a')).toBe(false);
-			expect(yield* timer.retire('b')).toBe(false);
-			yield* timer.announce('a', 'new-a', 130);
-			yield* Deferred.succeed(a, { callbackAtEpochMs: 500, mergeAnnouncements: false });
-			yield* Deferred.succeed(b, { callbackAtEpochMs: 101, mergeAnnouncements: true });
-			yield* TestClock.adjust(15);
-			expect(wakes).toEqual([
-				{ key: 'a', subject: 'old-a', at: 110 },
-				{ key: 'b', subject: 'old-b', at: 115 },
-				{ key: 'a', subject: 'new-a', at: 130 }
-			]);
-			expect(yield* timer.armedFor).toBeUndefined();
+			for (const taken of [
+				timer.announce('a', 'a', Number.NaN),
+				timer.settle('a', 'a', Number.NaN)
+			])
+				expect(Exit.isFailure(yield* Effect.exit(taken))).toBe(true);
+			yield* TestClock.adjust('1 day');
+			expect(woken).toBe(0);
+			yield* timer.announce('a', 'a', 0);
+			yield* TestClock.adjust(1);
+			expect(woken).toBe(1);
 		})
+	);
+	it.effect(
+		'dispatches independent lanes and fences retired callbacks from newer announcements',
+		() =>
+			Effect.gen(function* () {
+				yield* TestClock.setTime(100);
+				const a = yield* Deferred.make<DeadlineCompletion>();
+				const b = yield* Deferred.make<DeadlineCompletion>();
+				const wakes: DeadlineEntry<string>[] = [];
+				const timer = yield* DeadlineTimer.make<string>({
+					wake: (entry) =>
+						Effect.gen(function* () {
+							wakes.push(entry);
+							if (entry.subject === 'old-a') return yield* Deferred.await(a);
+							if (entry.subject === 'old-b') return yield* Deferred.await(b);
+							return idle;
+						}),
+					pulse: () => Effect.succeed(false)
+				});
+				yield* timer.announce('a', 'old-a', 110);
+				yield* timer.announce('b', 'old-b', 115);
+				yield* TestClock.adjust(15);
+				expect(wakes).toEqual([
+					{ key: 'a', subject: 'old-a', at: 110 },
+					{ key: 'b', subject: 'old-b', at: 115 }
+				]);
+				expect(yield* timer.retire('a')).toBe(false);
+				expect(yield* timer.retire('b')).toBe(false);
+				yield* timer.announce('a', 'new-a', 130);
+				yield* Deferred.succeed(a, { callbackAtEpochMs: 500, mergeAnnouncements: false });
+				yield* Deferred.succeed(b, { callbackAtEpochMs: 101, mergeAnnouncements: true });
+				yield* TestClock.adjust(15);
+				expect(wakes).toEqual([
+					{ key: 'a', subject: 'old-a', at: 110 },
+					{ key: 'b', subject: 'old-b', at: 115 },
+					{ key: 'a', subject: 'new-a', at: 130 }
+				]);
+				expect(yield* timer.armedFor).toBeUndefined();
+			})
 	);
 	it.effect('settle replaces the pending instant and null cancels it', () =>
 		Effect.gen(function* () {

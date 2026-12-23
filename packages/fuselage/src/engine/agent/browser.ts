@@ -1,9 +1,9 @@
 // The built-in `browser_*` tools: Fuselage's own, over the host's browsing facility (`Browser`). A host that supplies none
 // still offers them; each call answers that the browser facility is missing.
-import { Effect, Schema, type SchemaAST } from 'effect';
+import { Effect, Schema, Struct } from 'effect';
 import { sha256_hex } from '@norbital-ai/store';
-import type { Json } from '../../decl/values.ts';
 import type { EngineActor } from '../contracts.ts';
+import type { Json } from '../../decl/values.ts';
 import { Browser } from '../ports.ts';
 import type { AgentHostConfig } from './index.ts';
 import {
@@ -14,11 +14,11 @@ import {
 	type HostToolContext,
 	model_schema,
 	person_browser_profile,
-	type StudioRole
+	type PortFailure
 } from '@norbital-ai/host-api';
 import { CLOSED } from './tools.ts';
 
-const decodeBrowserSteps = Schema.decodeUnknownEffect(Schema.Array(BrowserStepSchema));
+const decodeSteps = Schema.decodeUnknownEffect(Schema.Array(BrowserStepSchema));
 
 const OptionalString = Schema.optionalKey(Schema.String),
 	OptionalNumber = Schema.optionalKey(Schema.Finite);
@@ -64,59 +64,6 @@ const Input = Schema.Struct({
 	close: Schema.optionalKey(Schema.Boolean)
 });
 
-type BrowserNav =
-	| { readonly kind: 'none' }
-	| { readonly kind: 'workspace'; readonly workspace: typeof Workspace.Type }
-	| { readonly kind: 'url'; readonly url: string }
-	| { readonly kind: 'go'; readonly go: 'back' | 'forward' | 'reload' };
-type BrowserOperation =
-	| { readonly kind: 'close' }
-	| {
-			readonly kind: 'visit';
-			readonly nav: BrowserNav;
-			readonly steps: typeof Input.Type['steps'];
-			readonly download: string | undefined;
-			readonly evaluate: string | undefined;
-			readonly screenshot: boolean | undefined;
-			readonly find: string | undefined;
-			readonly from: number | undefined;
-	  };
-
-const parseOperation = (
-	i: typeof Input.Type
-): BrowserOperation | { readonly error: string } => {
-	if (i.close === true) {
-		if (
-			i.workspace !== undefined ||
-			i.url !== undefined ||
-			i.go !== undefined ||
-			i.steps !== undefined ||
-			i.download !== undefined ||
-			i.evaluate !== undefined ||
-			i.screenshot !== undefined ||
-			i.find !== undefined ||
-			i.from !== undefined
-		)
-			return { error: 'close cannot be combined with navigation or page operations' };
-		return { kind: 'close' };
-	}
-	const navs: BrowserNav[] = [];
-	if (i.workspace !== undefined) navs.push({ kind: 'workspace', workspace: i.workspace });
-	if (i.url !== undefined) navs.push({ kind: 'url', url: i.url });
-	if (i.go !== undefined) navs.push({ kind: 'go', go: i.go });
-	if (navs.length > 1) return { error: 'specify at most one of workspace, url, or go' };
-	return {
-		kind: 'visit',
-		nav: navs[0] ?? { kind: 'none' },
-		steps: i.steps,
-		download: i.download,
-		evaluate: i.evaluate,
-		screenshot: i.screenshot,
-		find: i.find,
-		from: i.from
-	};
-};
-
 /** An automation's browser identity: stable per automation (its sealed sign-ins), one tab per run. */
 export const automationBrowserProfile = (automation: string, run: string): string =>
 	`${BROWSER_RUN_PROFILE}${automation}\u0000${run}`;
@@ -137,123 +84,87 @@ export const browser_profile = (actor: BrowserProfileActor, conversation: string
 const profileOf = ({ actor, conversation }: HostToolContext): string | undefined =>
 	actor.kind === 'envoy' ? undefined : browser_profile(actor, conversation);
 
-/** Input refusals and facility failures are answers the model can act on, never thrown. */
-const tool = <A, I>(
-	options: Readonly<{
-		name: string;
-		description: string;
-		input: Schema.Codec<A, I>;
-		parseOptions?: SchemaAST.ParseOptions;
-		read_only?: boolean;
-		studio?: StudioRole;
-		behavior: HostTool['behavior'];
-		confirm?: HostTool['confirm'];
-		call: (
-			input: A,
-			profile: string,
-			context: HostToolContext
-		) => Effect.Effect<Json, { message: string }>;
-	}>
-): HostTool => {
-	const decodeInput = Schema.decodeUnknownEffect(options.input, options.parseOptions);
-	return {
-		name: options.name,
-		description: options.description,
-		input: model_schema(options.input),
-		// a browser visit is data a script composes (open, read, follow): it lives in the Code Mode API
-		caller: 'script',
-		behavior: options.behavior,
-		...(options.read_only === undefined ? {} : { read_only: options.read_only }),
-		...(options.studio === undefined ? {} : { studio: options.studio }),
-		...(options.confirm === undefined ? {} : { confirm: options.confirm }),
-		call: (input, context, signal) =>
-			Effect.runPromise(
-				Effect.gen(function* () {
-					const profile = profileOf(context);
-					if (profile === undefined)
-						return { error: 'only a member, envoy or automation run can browse' };
-					const decoded = yield* decodeInput(input);
-					return yield* options.call(decoded, profile, context);
-				}).pipe(Effect.catch((failure) => Effect.succeed({ error: failure.message }))),
-				{ signal }
-			)
-	};
-};
-
 /**
  * `browser`: one call runs a whole visit, in order: open, steps, download, evaluate, screenshot. It answers the page as
  * text with a ref on every control, or `evaluate`'s value alone; `close` ends the tab.
  */
-export const browserTools = (browser: Browser['Service']): readonly HostTool[] => [
-	tool({
-		name: 'browser',
-		behavior: { data: true, downloads: true },
-		studio: 'view',
-		description:
-			"Headless browser fleet, separate from and invisible to the person's tab, with its own sign-ins. Runs in order: open a url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. download saves a URL, with its sign-ins, as the person's file ({ saved, mime, bytes }). Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",
-		input: Input,
-		parseOptions: CLOSED,
-		call: (i, profile, context) =>
-			Effect.gen(function* () {
-				const op = parseOperation(i);
-				if ('error' in op) return op;
-				if (op.kind === 'close') {
-					yield* browser.close(profile);
-					return { closed: true };
-				}
-				let page: BrowserSnapshot | undefined;
-				if (op.nav.kind === 'workspace') {
-					if (browser.openWorkspace === undefined)
-						return { error: 'This host cannot open workspace pages.' };
-					page = yield* browser.openWorkspace(profile, op.nav.workspace, {
-						actor: context.actor,
-						conversation: context.conversation,
-						...(context.agent === undefined ? {} : { agent: context.agent })
-					});
-				} else if (op.nav.kind === 'url')
-					page = yield* browser.navigate(profile, { url: op.nav.url }, op.find);
-				else if (op.nav.kind === 'go')
-					page = yield* browser.navigate(profile, { go: op.nav.go }, op.find);
-				if (op.steps !== undefined) {
-					page = yield* browser.act(profile, yield* decodeBrowserSteps(op.steps));
-				}
-				if (op.download !== undefined && context.keep === undefined)
-					return { error: 'files are kept only in a conversation with a person' };
-				const saved =
-					op.download === undefined
-						? undefined
-						: yield* browser.download(profile, op.download).pipe(
-								Effect.map((file) => {
-									context.keep?.(file);
-									return { saved: file.name, mime: file.mime, bytes: file.bytes };
-								})
-							);
-				const value =
-					op.evaluate === undefined
-						? undefined
-						: { value: yield* browser.evaluate(profile, op.evaluate) };
-				// a workspace page and an asked-for screenshot arrive as an image: the person sees it and the model reads it next step
-				if (op.screenshot === true) {
-					const bytes = yield* browser.screenshot(profile);
-					context.attach({ mime: 'image/png', bytes });
-				} else if (op.nav.kind === 'workspace') {
-					yield* browser.screenshot(profile).pipe(
-						Effect.tap((bytes) => Effect.sync(() => context.attach({ mime: 'image/png', bytes }))),
-						Effect.tapCause(Effect.logWarning),
-						Effect.catch(() => Effect.void)
-					);
-				}
-				if (value !== undefined || saved !== undefined) return { ...saved, ...value };
-				const narrowed = op.find !== undefined || op.from !== undefined;
-				return page !== undefined && !(narrowed && op.steps !== undefined)
-					? page
-					: yield* browser.snapshot(profile, {
-							...(op.find === undefined ? {} : { find: op.find }),
-							...(op.from === undefined ? {} : { from: op.from })
-						});
-			})
-	})
-];
+export const browserTools = (browser: Browser['Service']): readonly HostTool[] => {
+	const decode = Schema.decodeUnknownEffect(Input, CLOSED);
+	const visit = Effect.fnUntraced(function* (
+		i: typeof Input.Type,
+		profile: string,
+		context: HostToolContext
+	): Effect.fn.Return<Json, PortFailure | Schema.SchemaError> {
+		if (i.close === true) {
+			if (Object.keys(i).length > 1)
+				return { error: 'close cannot be combined with navigation or page operations' };
+			yield* browser.close(profile);
+			return { closed: true };
+		}
+		if (Object.keys(Struct.pick(i, ['workspace', 'url', 'go'])).length > 1)
+			return { error: 'specify at most one of workspace, url, or go' };
+		let page: BrowserSnapshot | undefined;
+		if (i.workspace !== undefined) {
+			if (browser.openWorkspace === undefined)
+				return { error: 'This host cannot open workspace pages.' };
+			page = yield* browser.openWorkspace(
+				profile,
+				i.workspace,
+				Struct.pick(context, ['actor', 'conversation', 'agent'])
+			);
+		} else if (i.url !== undefined) page = yield* browser.navigate(profile, { url: i.url }, i.find);
+		else if (i.go !== undefined) page = yield* browser.navigate(profile, { go: i.go }, i.find);
+		if (i.steps !== undefined) page = yield* browser.act(profile, yield* decodeSteps(i.steps));
+		const answer: Record<string, Json> = {};
+		if (i.download !== undefined) {
+			if (context.keep === undefined)
+				return { error: 'files are kept only in a conversation with a person' };
+			const file = yield* browser.download(profile, i.download);
+			context.keep(file);
+			Object.assign(answer, { saved: file.name, mime: file.mime, bytes: file.bytes });
+		}
+		if (i.evaluate !== undefined) answer['value'] = yield* browser.evaluate(profile, i.evaluate);
+		// a workspace page and an asked-for screenshot arrive as an image: the person sees it and the model reads it next step
+		const shoot = Effect.map(browser.screenshot(profile), (bytes) =>
+			context.attach({ mime: 'image/png', bytes })
+		);
+		if (i.screenshot === true) yield* shoot;
+		else if (i.workspace !== undefined)
+			yield* shoot.pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.catch(() => Effect.void)
+			);
+		if (i.download !== undefined || i.evaluate !== undefined) return answer;
+		const narrow = Struct.pick(i, ['find', 'from']);
+		// steps answer the whole page: a narrowed view of it is read again
+		return page !== undefined && (i.steps === undefined || Object.keys(narrow).length === 0)
+			? page
+			: yield* browser.snapshot(profile, narrow);
+	});
+	return [
+		{
+			name: 'browser',
+			description:
+				"Headless browser fleet, separate from and invisible to the person's tab, with its own sign-ins. Runs in order: open a url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. download saves a URL, with its sign-ins, as the person's file ({ saved, mime, bytes }). Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",
+			input: model_schema(Input),
+			// a browser visit is data a script composes (open, read, follow): it lives in the Code Mode API
+			caller: 'script',
+			behavior: { data: true, downloads: true },
+			studio: 'view',
+			/** Input refusals and facility failures are answers the model can act on, never thrown. */
+			call: (input, context, signal) =>
+				Effect.runPromise(
+					Effect.gen(function* () {
+						const profile = profileOf(context);
+						if (profile === undefined)
+							return { error: 'only a member, envoy or automation run can browse' };
+						return yield* visit(yield* decode(input), profile, context);
+					}).pipe(Effect.catch((failure) => Effect.succeed({ error: failure.message }))),
+					{ signal }
+				)
+		}
+	];
+};
 
 /** Fleet browsing has its own admission; workspace host tools remain web UI only. */
 export const with_browser = Effect.fnUntraced(function* (agent: AgentHostConfig) {

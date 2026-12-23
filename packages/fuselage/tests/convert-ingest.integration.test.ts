@@ -1,15 +1,15 @@
 // An authored ingest reads the stored file, decodes the host's answer and stores the images of an owned result.
 import { uuidv7 } from '@norbital-ai/host-api';
-import { Effect, Exit, Layer, Result, Schema, Scope } from 'effect';
+import { Effect, Exit, Layer, Result, Schema, Scope, Stream } from 'effect';
 import { afterAll } from 'vitest';
-import { Convert } from '../src/engine/ports.ts';
-import { type Ingested, Port } from '@norbital-ai/host-api';
+import { Ai, Convert } from '../src/engine/ports.ts';
+import { type AiRequest, FacilityFailure, type Ingested, Port } from '@norbital-ai/host-api';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { act_reply, route_fixture, type FixtureRoute } from './support/route-fixture.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { expect } from '@effect/vitest';
 import type { Json } from '../src/decl/values.ts';
-import { TestWorkspace, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
+import { respond_system_1, TestWorkspace, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
 import { layer } from '../../fuselage-cli/src/test/effect.ts';
 
 const manifest = Result.getOrThrow(
@@ -39,12 +39,18 @@ const manifest = Result.getOrThrow(
 			ops: {
 				description: 'Ops',
 				grants: { calls: { outputs: { default: {} } } },
-				capabilities: { automations: ['listen'] }
+				capabilities: { automations: ['listen', 'summarise'] }
 			}
 		},
 		automations: {
 			listen: {
 				description: 'Reads a call',
+				policies: ['ops'],
+				input: { file: { kind: 'json' }, options: { kind: 'json' } },
+				output: { kind: 'json' }
+			},
+			summarise: {
+				description: 'Summarises a call',
 				policies: ['ops'],
 				input: { file: { kind: 'json' }, options: { kind: 'json' } },
 				output: { kind: 'json' }
@@ -58,7 +64,10 @@ const caught = (effect) => effect.pipe(Effect.catch((error) => Effect.succeed(er
 	? { kind: 'unavailable', facility: error.facility, reason: error.reason }
 	: { kind: error.kind, message: error.message, ...(error.status === undefined ? {} : { status: error.status }) })));
 export default { automation: {
-	listen: { body: function* ({ file, options }, ctx) { return yield* caught(ctx.convert.ingest(file, options)); } }
+	listen: { body: function* ({ file, options }, ctx) { return yield* caught(ctx.convert.ingest(file, options)); } },
+	summarise: { body: function* ({ file }, ctx) {
+		return { answer: yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'What was said?', files: [file], output: { kind: 'text' } }) };
+	} }
 } };`);
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
@@ -81,11 +90,29 @@ type Ingest = NonNullable<Convert['Service']['ingest']>;
 const noIngest: Ingest = () => Port.unavailable('convert.ingest');
 // One workspace; each run swaps the ports the host answers with.
 let ingest = noIngest;
-const ports = Layer.succeed(Convert, {
-	targets: [],
-	convert: () => Port.unavailable('convert'),
-	ingest: (...args) => Effect.suspend(() => ingest(...args))
-});
+const asked: AiRequest[] = [];
+const ports = Layer.mergeAll(
+	Layer.succeed(Convert, {
+		targets: [],
+		convert: () => Port.unavailable('convert'),
+		ingest: (...args) => Effect.suspend(() => ingest(...args))
+	}),
+	Layer.succeed(Ai, {
+		ask: respond_system_1,
+		maxChoices: undefined,
+		models: ['default'],
+		deciders: Effect.succeed({ models: [], default: '' }),
+		catalog: Effect.succeed({ models: [{ id: 'default', label: 'Default' }], default: 'default' }),
+		embed: () => Port.unavailable('ai.embed'),
+		infer: (request) => {
+			asked.push(request);
+			return Stream.succeed({
+				_tag: 'Response',
+				response: { content: 'Two hellos.', tool_calls: [], finish: 'stop', usage: { input: 1, output: 1 } }
+			});
+		}
+	})
+);
 // one route and one stored call for the file; each run swaps the port and starts the automation
 let fixture: { route: FixtureRoute; file: Json } | undefined;
 const fileScope = Effect.runSync(Scope.make());
@@ -110,7 +137,10 @@ const prepared = Effect.gen(function* () {
 	});
 	return (fixture = { route, file });
 });
-const run = (input: (file: Json) => Json, port: { ingest?: Ingest } = {}) =>
+const run = (
+	input: (file: Json) => Json,
+	port: { ingest?: Ingest; automation?: 'listen' | 'summarise' } = {}
+) =>
 	Effect.gen(function* () {
 		ingest = port.ingest ?? noIngest;
 		const t = yield* TestWorkspace,
@@ -118,7 +148,7 @@ const run = (input: (file: Json) => Json, port: { ingest?: Ingest } = {}) =>
 		const id = uuidv7(Date.parse(t.clock.now()));
 		yield* act_reply(route, (yield* t.as(t.member(['ops']))).authority, {
 			callable: 'run',
-			input: { automation: 'listen', input: input(file), id },
+			input: { automation: port.automation ?? 'listen', input: input(file), id },
 			issued_at: t.clock.now()
 		});
 		yield* t.run_due();
@@ -234,6 +264,44 @@ layer(
 					kind: 'unavailable',
 					facility: 'convert.ingest'
 				});
+			})
+	);
+
+	it.effect(
+		'an inference reads a file it is handed as Convert reads it, and says which one could not be read',
+		() =>
+			Effect.gen(function* () {
+				const read = (port: Ingest) =>
+					Effect.gen(function* () {
+						asked.length = 0;
+						const { output } = yield* run((file) => ({ file, options: {} }), {
+							ingest: port,
+							automation: 'summarise'
+						});
+						expect(output).toEqual({ answer: 'Two hellos.' });
+						return (asked[0]?.files ?? []).map(({ name, mime, bytes }) => ({
+							name,
+							mime,
+							text: mime.startsWith('text/') ? new TextDecoder().decode(bytes) : bytes.length
+						}));
+					});
+				expect(yield* read(() => Effect.succeed(ingested))).toEqual([
+					{ name: 'call.mp3', mime: 'text/html', text: ingested.html },
+					{ name: 'call.mp3 image-1.png', mime: 'image/png', text: PNG.length }
+				]);
+				const image = { name: 'image-1.png', mime: 'image/png', bytes: PNG };
+				const crowded = yield* read(() =>
+					Effect.succeed({ ...ingested, images: Array.from({ length: 40 }, () => image) })
+				);
+				expect(crowded).toHaveLength(16);
+				expect(crowded[0]?.text).toContain('25 more pictures in this file are not shown.');
+				expect(yield* read(() => FacilityFailure.invalid('call.mp3 is password-protected'))).toEqual([
+					{
+						name: 'call.mp3',
+						mime: 'text/plain',
+						text: 'This file could not be read: call.mp3 is password-protected'
+					}
+				]);
 			})
 	);
 });

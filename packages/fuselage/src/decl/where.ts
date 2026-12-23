@@ -118,10 +118,8 @@ type ScalarOps<M, K, S extends WhereMode> = {
 	? { lt?: Val<M, K, S>; lte?: Val<M, K, S>; gt?: Val<M, K, S>; gte?: Val<M, K, S> }
 	: {}) &
 	(K extends { kind: 'text' } ? { like?: string } : {});
-type PeriodLit<K> = K extends { of: 'date' }
-	? Literal<{ kind: 'date' }>
-	: Literal<{ kind: 'instant' }>;
-type End<K, S extends WhereMode> = PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
+type PeriodLit<K, S extends WhereMode> = WhereLit<K extends { of: 'date' } ? { kind: 'date' } : { kind: 'instant' }, S>;
+type End<K, S extends WhereMode> = PeriodLit<K, S> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
 /** A period argument of `overlaps`/`contained_by`: its ends as literals or parameters. */
 type PeriodArg<K, S extends WhereMode> = K extends { of: 'date' }
 	? { from: End<K, S>; to: End<K, S> | null }
@@ -137,7 +135,7 @@ export type Ops<M, K, S extends WhereMode = false, Grant = false> = K extends { 
 	: K extends { kind: 'period' | 'point' | 'json' | 'file' | 'vector' | 'custom' }
 		? K extends { kind: 'period' }
 			? {
-					contains?: (Grant extends true ? K extends { of: 'date' } ? { var: 'today' } : never : never) | PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
+					contains?: (Grant extends true ? K extends { of: 'date' } ? { var: 'today' } : never : never) | PeriodLit<K, S> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
 					overlaps?: PeriodArg<K, S>;
 					contained_by?: PeriodArg<K, S>;
 					starts_within?: PeriodArg<K, S>;

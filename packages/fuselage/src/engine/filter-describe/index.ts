@@ -34,7 +34,9 @@ import type { EngineManifest } from '../manifest.ts';
 import type { DescribeStep, LocalFilterField } from '../../protocol/schema.ts';
 import { type EngineError } from '../errors.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
-import { infer_facility, type InferProgress, type InferTool } from '../agent/ai.ts';
+import type { InferTool } from '../agent/ai.ts';
+import type { InferProgress } from '../agent/infer-turns.ts';
+import { infer_facility } from '../agent/infer.ts';
 import { catalog_of } from '../access/pred.ts';
 import { readsAny, viewOutput } from '../access/authority.ts';
 import { midnight, startOfDate } from '../query/eval.ts';
@@ -1530,13 +1532,11 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 				Effect.succeed({
 					ok: false,
 					error:
-						error._tag === 'Unavailable'
-							? { kind: 'unavailable', facility: error.facility, reason: error.reason }
-							: {
-									kind: error.kind,
-									message: error.message,
-									...(error.status === undefined ? {} : { status: error.status })
-								}
+						{
+							kind: error.kind,
+							message: error.message,
+							...(error.status === undefined ? {} : { status: error.status })
+						}
 				})
 			)
 		);

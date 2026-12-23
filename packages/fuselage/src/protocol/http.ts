@@ -11,7 +11,6 @@ import {
 	Layer,
 	Option,
 	Queue,
-	Ref,
 	Result,
 	Schema,
 	Stream
@@ -28,19 +27,21 @@ import { bindingsAt } from '../engine/query/reader.ts';
 import { type DbError, Fenced, model_schema, OAUTH_CALLBACK, uuidv7_within } from '@norbital-ai/host-api';
 import { Conflict, IdentityRefusal, Interrupted, type EngineError } from '../engine/errors.ts';
 import { FuselageError, CODE } from './errors.ts';
-import { JUDGED_ROWS, answered_rows, ids_by_root, type PermissionScope } from './record-contracts.ts';
 import {
-	addressBucket,
+	JUDGED_ROWS,
+	answered_rows,
+	ids_by_root,
+	type PermissionScope
+} from './record-contracts.ts';
+import { RateLimits } from '../engine/access/limits.ts';
+import {
 	charges_for,
-	macKey,
-	OPEN_WINDOWS_SQL,
-	OpenWindow,
-	RateWindows,
 	resetAfter,
-	type Charge
+	type Charge,
+	type Charged,
+	type RateWindows
 } from '../engine/access/rate.ts';
 import { teamGraph } from '../engine/identity/graph.ts';
-import { lazyKeys } from '../engine/identity/session.ts';
 import {
 	admit_visitor,
 	parse_callable,
@@ -53,7 +54,8 @@ import {
 	conversationFor,
 	type AgentCallables
 } from '../engine/agent/callables.ts';
-import { isStaff, transcriptRow } from '../engine/agent/schema.ts';
+import { isStaff } from '../engine/agent/schema.ts';
+import { transcriptRow } from '../engine/agent/transcript-row.ts';
 import { mcpServers } from '../engine/agent/mcp.ts';
 import { agentSettings, allowedModel, spent } from '../engine/agent/settings.ts';
 import { previewPdf } from '../engine/facilities.ts';
@@ -91,6 +93,7 @@ import {
 	type WriteMapBody,
 	LiveBody,
 	NoticeRow,
+	OWN_CALLS,
 	OwnCall,
 	PreviewPdf,
 	PushBody,
@@ -151,43 +154,6 @@ export class AgentCallTable extends Context.Service<AgentCallTable, AgentCallabl
 		)
 	);
 }
-export class RateLimits extends Context.Service<
-	RateLimits,
-	{
-		readonly ipBucket: (address: string) => Effect.Effect<string, DbError>;
-		readonly charge: (
-			charges: Parameters<RateWindows['charge']>[0],
-			now: number
-		) => Effect.Effect<ReturnType<RateWindows['charge']>>;
-	}
->()('fuselage/RateLimits') {
-	static readonly layer = Layer.effect(
-		RateLimits,
-		Effect.gen(function* () {
-			const db = yield* TenantDb;
-			// an activation restores its persisted open windows, so a restart does not reset the acts' budgets; a
-			// cold start owes this rather than doing it, and the keys wait for the first caller who needs them
-			const loaded = new RateWindows(),
-				keys = lazyKeys(db);
-			db.owe(
-				Effect.gen(function* () {
-					loaded.load(
-						yield* db.rows(OpenWindow, { text: OPEN_WINDOWS_SQL, params: [] }),
-						yield* Clock.currentTimeMillis
-					);
-				}).pipe(Effect.catchTag('FuselageError', Effect.die))
-			);
-			const windows = yield* Ref.make(loaded);
-			return {
-				ipBucket: (address: string) =>
-					Effect.map(keys, ({ ipMac }) => macKey(ipMac, addressBucket(address))),
-				charge: (charges: Parameters<RateWindows['charge']>[0], now: number) =>
-					Ref.modify(windows, (w) => [w.charge(charges, now), w])
-			};
-		})
-	);
-}
-
 const errorJson = (
 	code: string,
 	message: string,
@@ -522,27 +488,19 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 		const input = yield* Schema.decodeUnknownEffect(agent.input)(call.input).pipe(
 			Effect.mapError((e) => invalid(String(e)))
 		);
+		let charged: Charged | undefined;
 		if (call.callable === 'sys_message.post') {
-			const verdict = yield* (yield* RateLimits).charge(
-				charges_for(authority, ['agent'], individual(authority)),
-				Date.parse(b.now)
-			);
+			charged = {
+				charges: charges_for(authority, ['agent'], individual(authority)),
+				now: Date.parse(b.now)
+			};
+			const verdict = yield* (yield* RateLimits).charge(charged.charges, charged.now);
 			if (!verdict.ok) return yield* limited(verdict.retryAfter);
 		}
-		const output = yield* agent.run(input, authority);
+		const output = yield* agent.run(input, authority, charged);
 		return { outcome: committed(output), v: yield* live.v };
 	}
-	if (
-		[
-			'run',
-			'approvals.decide',
-			'filter.options',
-			'sys_notification.mark_read',
-			'sys_notification.set_preferences',
-			'history.preview',
-			'history.restore'
-		].includes(call.callable)
-	) {
+	if (OWN_CALLS.has(call.callable)) {
 		const decoded = yield* Schema.decodeUnknownEffect(OwnCall, { onExcessProperty: 'error' })({
 			callable: call.callable,
 			input: call.input
@@ -1282,11 +1240,12 @@ export const FuselageRoutes = {
 			authority: Authority
 		) {
 			const b = yield* bindings;
-			const verdict = yield* (yield* RateLimits).charge(
-				charges_for(authority, ['agent'], individual(authority)),
-				Date.parse(b.now)
-			);
+			const limits = yield* RateLimits,
+				charges = charges_for(authority, ['agent'], individual(authority)),
+				now = Date.parse(b.now);
+			const verdict = yield* limits.charge(charges, now);
 			if (!verdict.ok) return rateLimitedResponse(verdict.retryAfter);
+			yield* limits.save({ charges, now });
 			const body = yield* requestBody(request, Describe);
 			const filters = yield* filter_describe;
 			const events = Stream.callback<DescribeStreamEvent>((queue) =>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { extractDocumentText } from '../src/node/documents.ts';
+import { WorkerCpu } from '../src/node/worker.ts';
 
 /** A one-page PDF whose content stream is `content`; offsets are computed so the xref is exact. */
 const pdf = (content: string) => {
@@ -30,6 +31,26 @@ describe('extractDocumentText', () => {
 			const typed = yield* extractDocumentText(pdf(text), 'application/pdf');
 			expect(typed.body).toContain('Colour match trial 42');
 			expect(typed.body).not.toContain('(page has images)');
+		})
+	);
+	it.live('tells the CPU of the worker that read it, as the kernel counts it', () =>
+		Effect.gen(function* () {
+			const told: bigint[] = [];
+			const before = process.cpuUsage();
+			yield* extractDocumentText(pdf(text), 'application/pdf').pipe(
+				Effect.provideService(WorkerCpu, (nanos) => told.push(nanos))
+			);
+			const { user, system } = process.cpuUsage(before);
+			expect(told).toHaveLength(1);
+			expect(Number(told[0])).toBeGreaterThan(20e6);
+			expect(Number(told[0])).toBeLessThanOrEqual((user + system) * 1000);
+			const failure = yield* Effect.flip(
+				extractDocumentText(new TextEncoder().encode('not a PDF'), 'application/pdf').pipe(
+					Effect.provideService(WorkerCpu, (nanos) => told.push(nanos))
+				)
+			);
+			expect(failure.message).toContain('Invalid PDF');
+			expect(Number(told[1])).toBeGreaterThan(20e6);
 		})
 	);
 });

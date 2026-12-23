@@ -1,4 +1,4 @@
-// The performance advice (`check/page-read-*`, `minute-clock`, `intl-per-call`, `table-ref-label`, `eager-overlay`):
+// The performance advice (`check/page-read-*`, `minute-clock`, `intl-per-call`, `table-ref-label`, `eager-overlay`, `serial-ai`):
 // each rule's tripping source beside the near miss it must leave alone.
 import { describe, expect, it } from 'vitest';
 import { performanceAdvice } from '../src/compiler/check/performance.ts';
@@ -44,8 +44,12 @@ const m: EngineManifest = {
 	custom_fields: {},
 	agent: { skills: {} }
 };
-const advice = (rule: string, sources: Record<string, string>) =>
-	performanceAdvice(m, new Map(Object.entries(sources)))
+const advice = (
+	rule: string,
+	sources: Record<string, string>,
+	automations: EngineManifest['automations'] = {}
+) =>
+	performanceAdvice({ ...m, automations }, new Map(Object.entries(sources)))
 		.filter((f) => f.code === `check/${rule}`)
 		.map((f) => `${f.path}:${f.line}`);
 const page = (script: readonly string[], markup: readonly string[] = []) =>
@@ -214,5 +218,57 @@ describe('performance advice', () => {
 			'src/app/ops/+home.page.svelte:3',
 			'src/app/ops/panel.svelte:2'
 		]);
+	});
+
+	it('a queued automation that reaches the AI and declares no concurrency (check/serial-ai)', () => {
+		const spec = { description: 'Reads one document', policies: ['desk'] } as const;
+		const asks = ["\tconst read = yield* ctx.ai.sys_2.infer({ prompt: 'Read it.' });"];
+		const automation = (body: readonly string[], ...before: readonly string[]) =>
+			[
+				"import { automation } from '@norbital-ai/fuselage';",
+				...before,
+				'export default automation(function* (input, ctx) {',
+				...body,
+				'});'
+			].join('\n');
+		const reading = ["import { reading } from '../lib/reading.ts';"];
+		expect(
+			advice(
+				'serial-ai',
+				{
+					'src/automation/+direct.automation.ts': automation(asks),
+					'src/automation/+helped.automation.ts': automation(
+						['\tyield* reading(ctx);'],
+						...reading
+					),
+					'src/lib/reading.ts': [
+						"const ask = function* (ctx) { return yield* ctx.ai.sys_2.infer({ prompt: 'Read it.' }); };",
+						'export const reading = function* (ctx) { return yield* ask(ctx); };',
+						'export const label = (name) => name.trim();'
+					].join('\n'),
+					// the helper it takes from that module asks nothing
+					'src/automation/+labels.automation.ts': automation(
+						["\tyield* ctx.act({ 'tags.create': [{ name: label(input.name) }] });"],
+						"import { label } from '../lib/reading.ts';"
+					),
+					'src/automation/+wide.automation.ts': automation(asks),
+					'src/automation/+one.automation.ts': automation(asks),
+					'src/automation/+page_call.automation.ts': automation(asks),
+					'src/automation/+kept.automation.ts': automation(
+						asks,
+						'// fuselage-check:allow serial-ai -- the readings build on each other'
+					)
+				},
+				{
+					direct: spec,
+					helped: spec,
+					labels: spec,
+					wide: { ...spec, concurrency: { max: 4 } },
+					one: { ...spec, concurrency: { max: 1 } },
+					page_call: { ...spec, mode: 'call' },
+					kept: spec
+				}
+			).toSorted()
+		).toEqual(['src/automation/+direct.automation.ts:2', 'src/automation/+helped.automation.ts:3']);
 	});
 });

@@ -5,6 +5,7 @@ import { REFERENCE } from '@norbital-ai/host-api';
 import { LIMITS } from '../engine/contracts.ts';
 import { FuselageError } from './errors.ts';
 import { charges_for, resetAfter } from '../engine/access/rate.ts';
+import { RateLimits } from '../engine/access/limits.ts';
 import { StoredUpload, upload } from '../engine/callables/upload.ts';
 import { readableFile } from '../engine/decision.ts';
 import { TenantDb } from '../engine/db/tenant-db.ts';
@@ -15,7 +16,6 @@ import {
 	header,
 	individual,
 	invalid,
-	RateLimits,
 	rateLimitedResponse,
 	requestUrl,
 	response_error,

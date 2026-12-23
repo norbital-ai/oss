@@ -3,6 +3,8 @@ import type { AgentRow } from '../../protocol/wire.ts';
 
 /** `after`: the newest stored seq when it was sent, so its stored row is the first matching person message past it. */
 export type OutboxRow = AgentRow & { readonly stored?: string; readonly after?: number };
+/** Still being sent: it has no stored row of its own yet. */
+export const is_local = (row: Pick<AgentRow, 'id'>): boolean => row.id.startsWith('local:');
 
 /**
  * Optimistic messages stay until their actual stored rows arrive; cancellation can precede the post answer, and so can the
@@ -16,23 +18,38 @@ export function message_outbox() {
 	const settled = (item: OutboxRow, stored: string) => {
 		if (item.state === null) direct.add(stored);
 	};
+	const drop = (id: string) => {
+		rows = rows.filter((row) => row.id !== id);
+	};
 	return {
-		get rows() { return rows; },
-		get direct(): ReadonlySet<string> { return direct; },
-		add(row: OutboxRow): void { rows.push(row); },
+		get rows() {
+			return rows;
+		},
+		get direct(): ReadonlySet<string> {
+			return direct;
+		},
+		add(row: OutboxRow): void {
+			rows.push(row);
+		},
 		withdraw(id: string): boolean {
-			rows = rows.filter((row) => row.id !== id);
+			drop(id);
 			return !cancelled.delete(id);
 		},
-		clear(): void { rows = []; direct.clear(); },
+		clear(): void {
+			rows = [];
+			direct.clear();
+		},
 		arrived(stored: readonly AgentRow[]): void {
 			const taken = new Set<string>();
-			const match = (item: OutboxRow) =>
+			const answers = (item: OutboxRow, row: AgentRow) =>
 				item.stored !== undefined
-					? stored.find((row) => row.id === item.stored)
-					: stored.find((row) => !taken.has(row.id) && row.role === 'user' && row.seq > (item.after ?? Infinity) && (row.text ?? '') === (item.text ?? ''));
+					? row.id === item.stored
+					: !taken.has(row.id) &&
+						row.role === 'user' &&
+						row.seq > (item.after ?? Infinity) &&
+						(row.text ?? '') === (item.text ?? '');
 			const left = rows.filter((item) => {
-				const row = match(item);
+				const row = stored.find((one) => answers(item, one));
 				if (row === undefined) return true;
 				taken.add(row.id);
 				settled(item, row.id);
@@ -40,17 +57,22 @@ export function message_outbox() {
 			});
 			if (left.length !== rows.length) rows = left;
 		},
+		/** The post answered with the stored row's id, if it has one; true when that row was cancelled meanwhile. */
 		acknowledge(local: string, stored: string | null, live: readonly AgentRow[]): boolean {
 			const item = rows.find((row) => row.id === local);
-			if (item !== undefined && stored !== null && stored !== '') settled(item, stored);
-			rows = stored === null || stored === '' || live.some((row) => row.id === stored)
-				? rows.filter((item) => item.id !== local)
-				: rows.map((item) => item.id === local ? { ...item, stored } : item);
-			return cancelled.delete(local) && stored !== null && stored !== '';
+			if (stored === null || stored === '') {
+				drop(local);
+				cancelled.delete(local);
+				return false;
+			}
+			if (item !== undefined) settled(item, stored);
+			if (live.some((row) => row.id === stored)) drop(local);
+			else rows = rows.map((row) => (row.id === local ? { ...row, stored } : row));
+			return cancelled.delete(local);
 		},
 		cancel(row: OutboxRow): void {
 			if (row.stored === undefined) cancelled.add(row.id);
-			rows = rows.filter((item) => item.id !== row.id);
+			drop(row.id);
 		}
 	};
 }

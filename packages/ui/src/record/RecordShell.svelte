@@ -174,8 +174,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { actOutcome, notify } from '../actions/outcome.js';
 	import ApprovalControls from '../approval/ApprovalControls.svelte';
 	import ChangedFields from '../approval/ChangedFields.svelte';
-	import { changed_refs } from '../approval/changed.svelte.js';
-	import { approvalOf, approvalStatus, lockText, moveText } from '../approval/row.js';
+	import { changed_refs, held_lines } from '../approval/changed.svelte.js';
+	import { approvalOf, approvalStatus, lockText, moveText, opText } from '../approval/row.js';
 	import { matchesLock } from './lock.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
@@ -687,14 +687,21 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			: null
 	);
 	const shownPast = $derived(owner ? (past ?? goneProjection) : (scrub?.past ?? null));
-	// what the open request changed on this record: the body shows the record as it now stands, so the change leads it
-	const requestedChanges = $derived(
-		shownPast !== null
-			? []
-			: (openRequest?.records ?? []).filter(
-					(r) => r.model === of && r.id === id && (r.changes?.length ?? 0) > 0
-				)
-	);
+	// what the open request changed on this record and the lines it owns: the body shows them as they now stand, so the
+	// change leads it; a request that makes the record is the record itself
+	const requestedChanges = $derived.by(() => {
+		const held = shownPast === null ? (openRequest?.records ?? []) : [];
+		if (held.some((r) => r.model === of && r.id === id && r.op === 'create')) return [];
+		const owned = new Set(
+			Object.values(kinds.catalog?.[of]?.children ?? {}).flatMap((child) => (child.owned ? [child.model] : []))
+		);
+		return held.filter((r) => {
+			const shows = (r.changes ?? []).some((c) => kinds.catalog?.[r.model]?.fields[c.field]?.hidden !== true);
+			return r.model === of ? r.id === id && shows : owned.has(r.model) && (r.op !== 'update' || shows);
+		});
+	});
+	const requestedLines = $derived(requestedChanges.filter((r) => r.model !== of));
+	const heldLine = held_lines(() => ctx, () => requestedLines);
 	const changedRef = changed_refs(() => ctx, () => requestedChanges);
 	// a valid past revision projects into the representation; an invalid one renders only its captured data
 	const row = $derived(live);
@@ -1711,19 +1718,28 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [overflow-wrap:break-word]"
 		data-record-body
 	>
-		{#each requestedChanges as r (r.id)}<div
-				class="border-tone-warning-border bg-tone-warning-bg mb-4 flex flex-none flex-col gap-1 rounded-control border px-3 py-2"
+		{#if requestedChanges.length > 0}<div
+				class="border-tone-warning-border bg-tone-warning-bg mb-4 flex max-h-60 flex-none flex-col gap-1 overflow-y-auto rounded-control border px-3 py-2"
 				data-requested-change
 			>
 				<p class="text-label">{msg(fuselage, 'approval.change')}</p>
-				<ChangedFields
-					{ctx}
-					model={of}
-					changes={r.changes ?? []}
-					refOf={changedRef}
-					row={row ?? undefined}
-				/>
-			</div>{/each}
+				{#each requestedChanges as r (`${r.model}/${r.id}`)}{@const line = heldLine(r)}<div
+						class="flex min-w-0 flex-col gap-1"
+						data-requested-row={r.model}
+					>
+						{#if r.model !== of}<p class="text-xs font-medium">
+								{(line === undefined ? '' : recordText(kinds.catalog?.[r.model], line)) || label(fuselage, r.model)}
+								{#if r.op !== 'update'}<span class="text-muted-foreground font-normal">{opText(fuselage, r.op)}</span>{/if}
+							</p>{/if}
+						<ChangedFields
+							{ctx}
+							model={r.model}
+							changes={r.changes ?? []}
+							refOf={changedRef}
+							row={r.model === of ? (row ?? undefined) : line}
+						/>
+					</div>{/each}
+			</div>{/if}
 		<!-- Keep a non-null view available to authored cleanup during teardown. -->
 		{#if children && view}
 			{#each view === null ? [] : [view] as readyView}

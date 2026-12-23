@@ -10,7 +10,7 @@ import { automation_fields } from '../decl/runtime/automation-input.ts';
 import type { ManifestItem } from './finder/manifest.ts';
 import type { ReadCatalog } from '../protocol/read-answer.ts';
 import type { OperationOutputs } from '../protocol/output-contract.ts';
-import type { HostSurface, ShellNotice, WorkspaceLink } from '@norbital-ai/host-api';
+import type { HostSurface, ShellNotice } from '@norbital-ai/host-api';
 
 type AppSpec = EngineManifest['apps'][string];
 /** Browser route metadata; agent availability comes from the authorized boot surfaces. */
@@ -195,7 +195,7 @@ export type ShellBoot = {
 	/**
 	 * `logo`: the host's first brand icon, the page's organization mark (`fuselage.org`). `environment`: the non-production
 	 * badge's label (`environment_label`), absent in production. `handle`: the tenant handle the sign-in card names; `apex`:
-	 * where "Change workspace" leads (the host's workspace picker). `organization`: the host lets an administrator edit the
+	 * where "Change workspace" and "Switch workspace" lead (the host's workspace picker). `organization`: the host lets an administrator edit the
 	 * name and logo (`ShellHostConfig.organization`). `live`: this is a preview environment; the live workspace's address. `recovery`:
 	 * where an administrator repairs the workspace when it will not open (the failure card links it). `billing`: the
 	 * host's billing page (Settings embeds it). `feedback`: the account menu offers workspace feedback;
@@ -235,8 +235,6 @@ export type ShellBoot = {
 	studio_bundle?: string;
 	/** Host-declared sidebar surfaces served by `studio_bundle` (`StudioPort.surfaces`). */
 	host_surfaces?: readonly HostSurface[];
-	/** The member's other workspaces (`ShellHost.workspaces`): the switcher's options. */
-	workspaces?: readonly WorkspaceLink[];
 	nav: NavNode[];
 	surfaces: Surfaces;
 	/** The kiosk rows the viewer may open (server-computed via `kiosk_nav`, like `nav`). */

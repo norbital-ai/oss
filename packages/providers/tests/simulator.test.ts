@@ -88,10 +88,12 @@ describe('the channel simulator', () => {
 						}
 					]
 				});
-				yield* required(h.link.send)(
+				const reply = yield* required(h.link.send)(
 					{ id: 'm1', to: '6591234567@s.whatsapp.net', text: 'Yes, it ships today' },
 					[]
 				);
+				// WhatsApp keeps the id the sender chose, so the receipt names the reference stored before the send
+				expect(h.events.at(-1)).toMatchObject({ kind: 'outbound_ref', message: 'm1', ...reply });
 				expect(running.messages().at(-1)).toMatchObject({
 					channel: 'whatsapp',
 					direction: 'out',
@@ -99,6 +101,42 @@ describe('the channel simulator', () => {
 					text: 'Yes, it ships today'
 				});
 			})
+	);
+	it.live('a WhatsApp group carries its name, who wrote, a mention and a file; the answer goes to the group', () =>
+		Effect.gen(function* () {
+			const running = yield* simulator,
+				h = yield* host(provider(running.url, 'simulated-whatsapp'), fetch);
+			yield* required(h.link.pair)({});
+			yield* connected(h);
+			const account = accountOf(h).account,
+				said = {
+					channel: 'whatsapp',
+					account,
+					from: '+65 9123 4567',
+					name: 'Ana',
+					group: { id: '120363000000000001', name: 'Acme x Us' }
+				};
+			yield* inbound(running.url, { ...said, text: 'See the form', file: { name: 'form.pdf', mime: 'application/pdf', data: Buffer.from('%PDF-1.7').toString('base64') } });
+			yield* until(() => h.events.length > 0);
+			expect(h.events[0]).toMatchObject({
+				messages: [
+					{
+						text: 'See the form',
+						thread: '120363000000000001@g.us',
+						title: 'Acme x Us',
+						group: true,
+						invocation: 'ambient',
+						from: { handle: '6591234567@s.whatsapp.net', name: 'Ana' },
+						attachments: [{ name: 'form.pdf', mime: 'application/pdf', bytes: 8, bin: 0 }]
+					}
+				]
+			});
+			yield* inbound(running.url, { ...said, text: '@us is it done?', mention: true });
+			yield* until(() => h.events.length > 1);
+			expect(h.events[1]).toMatchObject({ messages: [{ text: '@us is it done?', invocation: 'mention' }] });
+			yield* required(h.link.send)({ id: 'm1', to: '120363000000000001@g.us', text: 'Tomorrow' }, []);
+			expect(running.messages().at(-1)).toMatchObject({ direction: 'out', peer: '120363000000000001', text: 'Tomorrow' });
+		})
 	);
 	it.live('Telegram pairs, takes an update on its real webhook and answers', () =>
 		Effect.gen(function* () {

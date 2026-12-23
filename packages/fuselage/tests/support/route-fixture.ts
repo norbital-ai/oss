@@ -12,7 +12,6 @@ import {
 	AgentTurns,
 	fuselage_routes,
 	dispatch_act,
-	RateLimits,
 	SessionAuthority
 } from '../../src/protocol/http.ts';
 import {
@@ -40,7 +39,6 @@ export const route_fixture = (workspace: Context.Context<TestWorkspace | Workspa
 			Layer.mergeAll(
 				NodeCrypto.layer,
 				AgentCallTable.layer.pipe(Layer.provideMerge(AgentTurns.layer)),
-				RateLimits.layer,
 				ImagePreviewsLive
 			).pipe(Layer.provideMerge(Layer.succeedContext(workspace)))
 		);

@@ -6,7 +6,7 @@ import { node_guests } from '@norbital-ai/host-api/node';
 import { DbError, FacilityFailure, type Lock, type RawDb } from '@norbital-ai/host-api';
 import { Instant, type Json } from '../src/decl/values.ts';
 import { TenantDb, type TenantDbShape } from '../src/engine/db/tenant-db.ts';
-import { GuestIsolates, RunUnits } from '../src/engine/ports.ts';
+import { GuestIsolates } from '../src/engine/ports.ts';
 import { id_of } from '../src/decl/id.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
@@ -2097,36 +2097,43 @@ describe('durable model sync', () => {
 });
 
 /**
- * A host that meters like Colony: a run's guest bodies share one CPU budget, and `RunUnits.next` begins the next. A
- * write costs each of its changes `cost`, and `answered` for every ctx answer it takes in.
+ * A host whose guest calls each have a CPU budget of their own. A write costs each of its changes `cost`, and
+ * `answered` for every ctx answer it takes in.
  */
 const metered = (budget: number, cost: (name: string) => number, answered = 0) => {
-	let left = budget;
+	const used = new Map<string, number>();
 	const port = node_guests();
-	const spend = (amount: number) => {
-		left -= amount;
-		if (left >= 0) return;
-		left = 0;
-		throw { _tag: 'HostFailure', code: 'cpu_budget', message: 'the invocation used its 3000 ms of guest CPU' };
+	const spend = (id: string, amount: number) => {
+		const total = (used.get(id) ?? 0) + amount;
+		used.set(id, total);
+		if (total <= budget) return;
+		throw {
+			_tag: 'HostFailure',
+			code: 'cpu_budget',
+			message: 'the invocation used its 3000 ms of guest CPU'
+		};
 	};
 	const Changes = Schema.fromJsonString(
 		Schema.Array(Schema.Struct({ row: Schema.Struct({ name: Schema.String }) }))
 	);
-	return Layer.mergeAll(
-		GuestIsolates.fromAbi({
-			...port,
-			start: async (id, start, signal) => {
-				if (start.kind === 'syncWrite')
-					spend(Schema.decodeUnknownSync(Changes)(start.input).reduce((sum, { row }) => sum + cost(row.name), 0));
-				return port.start(id, start, signal);
-			},
-			give: async (id, answers, signal) => {
-				spend(answers.ids.length * answered);
-				return port.give(id, answers, signal);
-			}
-		}),
-		Layer.succeed(RunUnits, { next: () => Effect.sync(() => { left = budget; }) })
-	);
+	return GuestIsolates.fromAbi({
+		...port,
+		start: async (id, start, signal) => {
+			if (start.kind === 'syncWrite')
+				spend(
+					id,
+					Schema.decodeUnknownSync(Changes)(start.input).reduce(
+						(sum, { row }) => sum + cost(row.name),
+						0
+					)
+				);
+			return port.start(id, start, signal);
+		},
+		give: async (id, answers, signal) => {
+			spend(id, answers.ids.length * answered);
+			return port.give(id, answers, signal);
+		}
+	});
 };
 describe('a delivery past its CPU budget', () => {
 	const contacts = manifest.exposures['contacts'];

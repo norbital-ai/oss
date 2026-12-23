@@ -44,12 +44,18 @@ import type {
 import type { StartOutput, WireStartInput } from './runtime/facilities.ts';
 import type { AutomationSpecOf } from './runtime/names.ts';
 import type {
+	DatePeriod,
 	Id,
+	Instant,
+	InstantPeriod,
 	Json,
+	PlainDate,
+	PlainTime,
 	Point,
 	WireCursor,
 	WireFileObject,
-	WireId
+	WireId,
+	ZoneValue
 } from './values.ts';
 import type { OrderBy, QueryLayerWhere, QueryWhere } from './where.ts';
 
@@ -148,6 +154,7 @@ export type ApprovalsLedgerRequest = {
 	readonly model?: string;
 	readonly ids?: readonly string[];
 	readonly all?: boolean;
+	readonly limit?: number;
 };
 
 /** Request filters for the `$logs` ledger in `tools.read`. */
@@ -226,6 +233,24 @@ type CodeModeReadOption =
 	| 'history'
 	| 'approvals';
 
+type NoRowsInAggregate = 'error: aggregate answers totals in place of rows: leave this out, and sort or slice the answer in the script';
+
+/** Why a name is not a field: an object, since a list of literals holding one wrong literal would be `never` throughout. */
+type NotAField<Why extends string> = { readonly refused: Why };
+
+/** A layer's field list at `P`, each name checked on its own so a wrong one is the one named. */
+type FieldList<C, P extends string, O, F, Node> = Node extends { readonly fields: infer L extends readonly string[] }
+	? string extends L[number]
+		? readonly F[]
+		: {
+				readonly [I in keyof L]: L[I] extends F
+					? L[I]
+					: `${P}.${L[I]}` extends ReadPath<C, O>
+						? NotAField<`error: '${L[I]}' is a relation of ${P}, not a field: nest it beside fields, ${L[I]}: { fields: […] }`>
+						: NotAField<`error: '${L[I]}' is no field of ${P}${O extends 'default' ? '' : ` (output '${O & string}')`} you may read`>;
+			}
+	: readonly F[];
+
 type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}> = Node extends {
 	readonly aggregate: CodeModeJsonNode;
 }
@@ -235,19 +260,19 @@ type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}> = Node 
 			readonly aggregate: Omit<Measures<C, O>, 'where'> & {
 				readonly by?: Bucket<C, O> | readonly Bucket<C, O>[];
 			};
-			readonly fields?: never;
-			readonly search?: never;
-			readonly order_by?: never;
+			readonly fields?: NoRowsInAggregate;
+			readonly search?: NoRowsInAggregate;
+			readonly order_by?: NoRowsInAggregate;
 			readonly limit?: number;
 			readonly after?: WireCursor;
 			readonly as_of?: string;
-			readonly history?: never;
-			readonly approvals?: never;
+			readonly history?: NoRowsInAggregate;
+			readonly approvals?: NoRowsInAggregate;
 	  }
 	: {
 			readonly output?: AllowedOutputs;
 			readonly where?: QueryWhere<C, O>;
-			readonly fields?: readonly ReadField<C, O>[];
+			readonly fields?: FieldList<C, C & string, O, ReadField<C, O>, Node>;
 			readonly order_by?: OrderBy<C, O>;
 			readonly limit?: number;
 			readonly after?: WireCursor;
@@ -264,28 +289,96 @@ type CodeModeLayerRequest<C, P, O, Node = {}> = Node extends {
 	? {
 			readonly where?: QueryLayerWhere<C, P, O>;
 			readonly aggregate: LayerAggregate<C, P, O>;
-			readonly fields?: never;
-			readonly search?: never;
-			readonly order_by?: never;
+			readonly fields?: NoRowsInAggregate;
+			readonly search?: NoRowsInAggregate;
+			readonly order_by?: NoRowsInAggregate;
 			readonly limit?: number;
 	  }
 	: {
 			readonly where?: QueryLayerWhere<C, P, O>;
-			readonly fields?: readonly LayerField<C, P, O>[];
+			readonly fields?: FieldList<C, P & string, O, LayerField<C, P, O>, Node>;
 			readonly order_by?: LayerOrderBy<LayerField<C, P, O> & string>;
 			readonly limit?: number;
 			readonly search?: string;
 			readonly aggregate?: never;
 	  };
 
+/** The keys of `aggregate`, often written beside it. */
+type MeasureKey = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'by';
+
 type CodeModeRequestChildren<C, P extends string, Node, O> = {
 	readonly [Relation in Exclude<keyof Node, CodeModeReadOption>]: Relation extends string
 		? `${P}.${Relation}` extends ReadPath<C, O>
 			? CodeModeLayerRequest<C, `${P}.${Relation}`, O, Node[Relation]> &
 					CodeModeRequestChildren<C, `${P}.${Relation}`, Node[Relation], O>
-			: `error: '${P}.${Relation}' is not a read layer this output declares`
+			: Relation extends MeasureKey
+				? `error: '${Relation}' goes inside aggregate: { count: true, sum: ['<field>'], by: ['<field>'] }`
+				: `error: '${Relation}' is no relation of ${P} and no read option (fields, where, order_by, limit, search, aggregate: { count, sum, avg, min, max, by })`
 		: never;
 };
+
+/** The arms of a call's input `I` that take the names `K` fixes, `{ automation: 'close_month' }`, with those names set. */
+export type CodeModeInputFor<I, K> = I extends object ? (K extends Pick<I, keyof I & keyof K> ? I & K : never) : never;
+
+/** What an input `I` takes under the keys `Path`, a list's items by their own keys; `never` for a key it does not take. */
+export type CodeModeAt<I, Path extends readonly string[]> = Path extends readonly [
+	infer Key extends string,
+	...infer Rest extends readonly string[]
+]
+	? CodeModeAt<CodeModeUnder<I, Key>, Rest>
+	: NonNullable<I>;
+type CodeModeUnder<I, Key extends string> = I extends readonly (infer Item)[]
+	? CodeModeUnder<Item, Key>
+	: I extends { readonly [K in Key]?: infer Held }
+		? Key extends keyof I
+			? Held
+			: never
+		: never;
+
+/**
+ * What a `tools.read` request takes at `P`, a model, a ledger or a relation path below a model, all options at once
+ * beside the relations it joins: the types a request is checked by.
+ */
+export type CodeModeReadNode<Scope extends CodeModeScope, P extends string> = P extends CodeModeLedgerName
+	? CodeModeLedgerRequestMap[P]
+	: RootOf<P> extends infer C extends keyof Scope['reads'] & ReadableName
+		? ResolvedOutput<Scope, {}, C> extends infer O
+			? (P extends C
+					? Omit<CodeModeRootRequest<C, O, AllowedOutputOf<Scope, C>>, 'aggregate'> & {
+							readonly aggregate?: CodeModeRootRequest<C, O, never, { readonly aggregate: null }>['aggregate'];
+						}
+					: Omit<CodeModeLayerRequest<C, P, O>, 'aggregate'> & { readonly aggregate?: LayerAggregate<C, P, O> })
+			: never
+		: never;
+
+/**
+ * `CodeModeReadNode` as `describe_workspace` shows it: an order and a grouping take the fields listed under `fields`, which
+ * the compiler would spell out again for each.
+ */
+export type CodeModeReadShown<Scope extends CodeModeScope, P extends string> = P extends CodeModeLedgerName
+	? CodeModeReadNode<Scope, P>
+	: CodeModeReadNode<Scope, P> extends infer Node
+		? [Node] extends [never]
+			? never
+			: Omit<Node, 'order_by' | 'aggregate'> & {
+				readonly order_by?: "a field, { <field>: 'asc' | 'desc' }, { <link>: { <its field>: 'desc' } }, or a list of these";
+				readonly aggregate?: {
+					readonly count?: true;
+					readonly sum?: readonly Summed<Node>[];
+					readonly avg?: readonly Summed<Node>[];
+					readonly min?: 'a list of fields, or <link>.<its field>';
+					readonly max?: 'a list of fields, or <link>.<its field>';
+					readonly by?: 'a field, <link>.<its field>, { day | week | month | quarter | year: <date field> }, or a list of these';
+				};
+			}
+		: never;
+
+/** The model's own numbers a read node sums; those of a link are `<link>.<its field>`. */
+type Summed<Node> = Node extends { readonly aggregate?: infer A }
+	? NonNullable<A> extends { readonly sum?: readonly (infer F)[] }
+		? Exclude<F, `${string}.${string}` | 'revision'>
+		: never
+	: never;
 
 type AllowedOutputOf<Scope extends CodeModeScope, C> = C extends keyof Scope['reads']
 	? Scope['reads'][C] & OutputName<C>
@@ -297,19 +390,31 @@ type ResolvedOutput<Scope extends CodeModeScope, R, C> = C extends keyof R
 		: 'default' extends AllowedOutputOf<Scope, C>
 			? 'default'
 			: AllowedOutputOf<Scope, C>
-	: 'default';
+	: 'default' extends AllowedOutputOf<Scope, C>
+		? 'default'
+		: AllowedOutputOf<Scope, C>;
+
+type CodeModeRootSpec<Scope extends CodeModeScope, C extends keyof Scope['reads'] & ReadableName, R extends { readonly [P in C]: unknown }> =
+	CodeModeRootRequest<C, ResolvedOutput<Scope, R, C>, AllowedOutputOf<Scope, C>, R[C]> &
+		CodeModeRequestChildren<C, C, R[C], ResolvedOutput<Scope, R, C>>;
+
+/** A read under a name of its own, `late: { model: 'orders', … }`, as a request of that model alone. */
+type NamedRead<Node, M extends string> = { readonly [P in M]: Omit<Node, 'model'> };
 
 type CodeModeRequestSpec<Scope extends CodeModeScope, R> = {
 	readonly [K in keyof R]: K extends Scope['ledgers']
 		? CodeModeLedgerRequestMap[K]
-		: K extends keyof Scope['reads'] & ReadableName
-			? CodeModeRootRequest<K, ResolvedOutput<Scope, R, K>, AllowedOutputOf<Scope, K>, R[K]> &
-					CodeModeRequestChildren<K, K, R[K], ResolvedOutput<Scope, R, K>>
-			: `error: '${K & string}' is not a model or ledger you may read`;
+		: R[K] extends { readonly model: infer M extends string }
+			? M extends keyof Scope['reads'] & ReadableName
+				? { readonly model: M } & CodeModeRootSpec<Scope, M, NamedRead<R[K], M>>
+				: `error: '${M}' is no model you may read`
+			: K extends keyof Scope['reads'] & ReadableName
+				? CodeModeRootSpec<Scope, K, R>
+				: `error: '${K & string}' is no model or ledger you may read. A read under a name of your own says its model: ${K & string}: { model: '<model>', … }`;
 };
 
 /** The concrete constraint for a Code Mode `tools.read` request map (uses `CodeModeJsonNode`, never `unknown`). */
-export type CodeModeReadBase = { readonly [root: string]: { readonly [key: string]: CodeModeJsonNode | undefined } };
+export type CodeModeReadBase = { readonly [root: string]: CodeModeJsonNode | undefined };
 
 /**
  * A scoped Code Mode `tools.read` request map, checked strictly against the actor's allowed models, outputs,
@@ -332,13 +437,38 @@ type CodeModeLayerPick<Scope extends CodeModeScope, C, P, R> = AtPath<R, P> exte
 	? F & string
 	: LayerField<C, P, ResolvedOutput<Scope, R, RootOf<P>>>;
 
+/** The measures of an aggregate that name fields. */
+type FieldMeasure = 'sum' | 'avg' | 'min' | 'max';
+
+/** An aggregate row (`Row`) as its request `A` asked for it: each measure it names, by its fields, and no other. */
+type MeasuredRow<A, Row> = Simplify<
+	{ readonly [M in keyof Row & 'key']: { readonly [K in keyof Row[M]]: Plain<Row[M][K]> } } & {
+		readonly [M in keyof Row & 'count' as A extends { readonly by: unknown } | { readonly count: true } ? M : never]: number;
+	} & {
+		readonly [M in keyof Row & keyof A & FieldMeasure]: A[M] extends readonly (infer F extends string)[]
+			? { readonly [K in F & keyof NonNullable<Row[M]>]: Plain<Exclude<NonNullable<Row[M]>[K], undefined>> }
+			: never;
+	}
+>;
+
 type CodeModeSubAnswer<Scope extends CodeModeScope, C, Q extends string, R, T, S> = S extends keyof OneRels<T>
 	? CodeModeLayerRow<Scope, C, Q, R> | null
-	: AtPath<R, Q> extends { readonly aggregate: infer A }
+	: AtPath<R, Q> extends { readonly aggregate: infer A extends object }
 		? A extends { readonly by: infer By }
-			? readonly LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>, By>[]
-			: LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>>
+			? readonly MeasuredRow<A, LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>, By>>[]
+			: MeasuredRow<A, LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>>>
 		: readonly CodeModeLayerRow<Scope, C, Q, R>[];
+
+/** A row's value as a script holds it: ids, dates and instants are plain strings, as they cross the wire. */
+type Plain<V> = V extends Id<string> | PlainDate | Instant | PlainTime | ZoneValue
+	? string
+	: V extends readonly (infer I)[]
+		? readonly Plain<I>[]
+		: V extends DatePeriod
+			? { readonly from: string; readonly to: string | null }
+			: V extends InstantPeriod
+				? { readonly start: string; readonly end: string | null }
+				: V;
 
 type CodeModeLayerRow<
 	Scope extends CodeModeScope,
@@ -348,10 +478,10 @@ type CodeModeLayerRow<
 	T = PathModel<C, P>,
 	S extends string = Exclude<keyof AtPath<R, P>, CodeModeReadOption> & string
 > = Simplify<
-	{ readonly id: Id<T & string> } & {
+	{ readonly id: string } & {
 		readonly [
 			F in Exclude<CodeModeLayerPick<Scope, C, P, R>, S | 'id'> & (keyof Columns<T> | keyof OneRels<T>)
-		]: ColumnValue<T, F>;
+		]: Plain<ColumnValue<T, F>>;
 	} & { readonly [Q in S]: CodeModeSubAnswer<Scope, C, `${P}.${Q}`, R, T, Q> }
 >;
 
@@ -367,21 +497,28 @@ type CodeModeRootRow<Scope extends CodeModeScope, C extends string, R> = Simplif
 >;
 
 type CodeModeRootAnswer<Scope extends CodeModeScope, C extends string, R> = AtPath<R, C> extends {
-	readonly aggregate: infer A;
+	readonly aggregate: infer A extends object;
 }
 	? A extends { readonly by: infer B }
-		? Page<AggRow<C, B, ResolvedOutput<Scope, R, C>>>
-		: AggRow<C, never, ResolvedOutput<Scope, R, C>>
+		? Page<MeasuredRow<A, AggRow<C, B, ResolvedOutput<Scope, R, C>>>>
+		: MeasuredRow<A, AggRow<C, never, ResolvedOutput<Scope, R, C>>>
 	: AtPath<R, C> extends { readonly search: object }
 		? Page<CodeModeRootRow<Scope, C, R> & { readonly $distance: number }>
 		: Page<CodeModeRootRow<Scope, C, R>> & PageTotal<AtPath<R, C>>;
 
-/** The strongly-typed answer returned by Code Mode `tools.read({ request })`, per requested root or ledger. */
-export type CodeModeReadAnswer<Scope extends CodeModeScope, R> = {
-	readonly [K in keyof R & string]: K extends CodeModeLedgerName
-		? CodeModeLedgerAnswerMap[K]
-		: CodeModeRootAnswer<Scope, K, R>;
-};
+/**
+ * The strongly-typed answer returned by Code Mode `tools.read({ request })`, per requested root or ledger. A request the
+ * checker cannot see (a helper's untyped parameter) answers as untyped as it was asked.
+ */
+export type CodeModeReadAnswer<Scope extends CodeModeScope, R> = 0 extends 1 & R
+	? R
+	: {
+			readonly [K in keyof R & string]: K extends CodeModeLedgerName
+				? CodeModeLedgerAnswerMap[K]
+				: R[K] extends { readonly model: infer M extends string }
+					? CodeModeRootAnswer<Scope, M, NamedRead<R[K], M>>
+					: CodeModeRootAnswer<Scope, K, R>;
+		};
 
 // ── scoped writes (`tools.act`) ──
 
@@ -545,6 +682,8 @@ export type CodeModeFieldLink = {
 	readonly field: string;
 	readonly targetModel: string | readonly string[];
 	readonly value: string;
+	/** What the record it points to is called. */
+	readonly name?: string;
 	readonly decision: 'LINK' | 'CREATE' | 'UPDATE';
 };
 
@@ -570,6 +709,9 @@ export type CodeModeActResult =
 			readonly kind: 'pending_approval';
 			readonly request_id: string;
 			readonly records: readonly CodeModeWrittenRecord[];
+			/** Only a committed write stores rows, so that a script reads `stored` of either answer. */
+			readonly output?: undefined;
+			readonly stored?: undefined;
 	  };
 
 // ── scoped automations (`tools.run`) & file syncs (`tools.sync`) ──
@@ -796,7 +938,6 @@ export type CodeModeReadFileById = {
 	readonly text?: string;
 	readonly image?: number;
 	readonly page?: number;
-	readonly crops?: readonly (readonly [number, number, number, number])[];
 	readonly password?: string;
 };
 
@@ -806,8 +947,6 @@ export type CodeModeReadFileAnswer =
 	| {
 			readonly attached?: string;
 			readonly image?: string;
-			readonly crops?: number;
-			readonly zoomsLeft?: number;
 			readonly reading?: string;
 			readonly job?: string;
 			readonly note?: string;

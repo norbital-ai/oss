@@ -2,7 +2,7 @@
 import { Schema } from 'effect';
 import type { Chain } from './write/sql.ts';
 
-export const LEASE_MS = { turn: 180_000, sync: 300_000, outbound: 600_000 } as const;
+export const LEASE_MS = { sync: 300_000, outbound: 600_000 } as const;
 const QUEUES = {
 	sync: { table: 'sys_outbox', state: 'status', running: 'sending', due: 'next_attempt_at', stamp: 'claimed_at' },
 	outbound: { table: 'sys_message', state: 'status', running: 'sending', due: 'next_attempt_at', stamp: 'claimed_at' }

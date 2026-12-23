@@ -53,7 +53,6 @@ const boot = {
 	admin: true,
 	preview: { team: 'ops', name: 'Operations', by: 'u2' },
 	notice: { text: 'Trial ends', tone: 'warning', link: { href: '/billing', action: 'Upgrade' } },
-	workspaces: [{ handle: 'beta', name: 'Beta', href: '/beta' }],
 	nav: [
 		{
 			kind: 'group',

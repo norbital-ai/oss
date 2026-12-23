@@ -8,17 +8,22 @@ import type { AutomationSpec } from '../../decl/runtime/automation.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { exposed, viewOutput, type Holder } from '../access/authority.ts';
+import { SCHEDULED_RUN } from '../agent/queue.ts';
+import { THROTTLE_RUN } from '../agent/throttle.ts';
+import { TURN_RUN } from '../agent/turns.ts';
 import { Audit } from '../audit.ts';
 import { audited } from '../audit-operation.ts';
 import { decodeAutomationInput } from '../callables/decode.ts';
 import { decodeOutput } from '../callables/output.ts';
 import type { Authority, GuestOutcome, RowData } from '../contracts.ts';
+import { CHANNEL_TRIAGE } from '../conversations/store.ts';
 import { TenantDb } from '../db/tenant-db.ts';
 import { storedWireValue } from '../db/stored.ts';
 import { catalog_of } from '../access/pred.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { DbError } from '@norbital-ai/host-api';
 import { is_transient } from '../errors.ts';
+import { DELIVER } from '../integrations/outbound.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { makeParking } from '../parking.ts';
 import { Logs, RunUnits } from '../ports.ts';
@@ -110,6 +115,17 @@ const attemptOf = (c: Chain, rows: readonly Row[]): string => {
 /** How long a running attempt holds its row (`started_at` is its stamp), and how often it renews it while it runs. */
 export const RUN_LEASE_MS = 30 * 60_000;
 const HEARTBEAT_MS = RUN_LEASE_MS / 3;
+/**
+ * The runs that write or send a person their answer: none waits for the host's memory (`RunUnits`). A system agent's
+ * turn does, once its conversation is known (`makeTurnRunner`).
+ */
+const ANSWERING: ReadonlySet<string> = new Set([
+	TURN_RUN,
+	SCHEDULED_RUN,
+	THROTTLE_RUN,
+	CHANNEL_TRIAGE,
+	DELIVER
+]);
 const SettledWithNext = Schema.Struct({
 	...CapturedResult.fields,
 	next_queued: Schema.NullOr(Schema.String)
@@ -127,12 +143,22 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	/** Per-key rapid-wake timestamps for the spin-loop breaker (`LIMITS.wakeSpin`). */
 	const wakeSpins = new Map<string, number[]>();
 	let pruneSpinsAt = 0;
-	const interrupted = Effect.fn('Runs.interrupted')(function* (rows: readonly Row[], message: string) {
-			const c = new Chain();
-			runPiece(c, 'interrupted', `UPDATE sys_run s SET error = ${c.p({ code: 'interrupted', message })}::jsonb
-				WHERE s.state = 'running' AND ${attemptOf(c, rows)}`);
-			yield* nativeCommit(db.write, live.publish, c, CapturedResult);
-		});
+	/** A close cut these runs: the next generation runs them again, with no loss counted. A fired slot with no row yet gets one. */
+	const interrupted = Effect.fn('Runs.interrupted')(function* (
+		rows: readonly Row[],
+		message: string,
+		ledger: Ledger = QUEUED
+	) {
+		if (!ledger.written()) yield* ledger.record;
+		const c = new Chain();
+		runPiece(
+			c,
+			'interrupted',
+			`UPDATE sys_run s SET error = ${c.p({ code: 'interrupted', message })}::jsonb
+				WHERE s.state = 'running' AND ${attemptOf(c, rows)}`
+		);
+		yield* nativeCommit(db.write, live.publish, c, CapturedResult);
+	});
 	/**
 	 * `work` with the lease of each of `rows` renewed while it runs (a claimed batch waiting its turn included); a renewal
 	 * that fails is retried at the next beat, inside the lease.
@@ -223,29 +249,31 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			c.assert(timerCurrent(c, { id: head.id, attempt: head.attempts, records: head.trigger.records }), 'fingerprint', null, admitted);
 		const next = schedules?.length
 			? scheduleChanges(c, schedules, at, admitted, (s, due) => {
-				const spinKey = `${s.automation}:${s.key ?? ''}`;
-				let schedDue = s.self && s.key !== undefined && scheduleKey(s.automation, s.key) === head.run_key
-					? self_schedule_due_at(at, s.at, s.grainSeconds) : due;
-				if (s.self && head.cause === 'schedule' && schedDue - at < LIMITS.wakeSpin.gapMs) {
-					if (at >= pruneSpinsAt) {
-						for (const [key, times] of wakeSpins)
-							if ((times.at(-1) ?? 0) < at - LIMITS.wakeSpin.windowMs) wakeSpins.delete(key);
-						pruneSpinsAt = at + LIMITS.wakeSpin.windowMs;
+					const spinKey = `${s.automation}:${s.key ?? ''}`;
+					let schedDue =
+						s.self && s.key !== undefined && scheduleKey(s.automation, s.key) === head.run_key
+							? self_schedule_due_at(at, s.at, s.grainSeconds)
+							: due;
+					if (s.self && head.cause === 'schedule' && schedDue - at < LIMITS.wakeSpin.gapMs) {
+						if (at >= pruneSpinsAt) {
+							for (const [key, times] of wakeSpins)
+								if ((times.at(-1) ?? 0) < at - LIMITS.wakeSpin.windowMs) wakeSpins.delete(key);
+							pruneSpinsAt = at + LIMITS.wakeSpin.windowMs;
+						}
+						const recent = (wakeSpins.get(spinKey) ?? []).filter(
+							(ts) => ts >= at - LIMITS.wakeSpin.windowMs
+						);
+						recent.push(at);
+						wakeSpins.set(spinKey, recent);
+						if (recent.length >= LIMITS.wakeSpin.limit) {
+							schedDue = at + LIMITS.wakeSpin.backoffMs;
+							spinClamped = true;
+						}
+					} else if (s.self) {
+						wakeSpins.delete(spinKey);
 					}
-					const recent = (wakeSpins.get(spinKey) ?? []).filter(
-						(ts) => ts >= at - LIMITS.wakeSpin.windowMs
-					);
-					recent.push(at);
-					wakeSpins.set(spinKey, recent);
-					if (recent.length >= LIMITS.wakeSpin.limit) {
-						schedDue = at + LIMITS.wakeSpin.backoffMs;
-						spinClamped = true;
-					}
-				} else if (s.self) {
-					wakeSpins.delete(spinKey);
-				}
-				return schedDue;
-			})
+					return schedDue;
+				})
 			: undefined;
 		if (spinClamped) {
 			yield* logs.write({
@@ -326,7 +354,14 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	const execute = Effect.fn('Runs.execute')(function* (rows: readonly Row[], ledger: Ledger = QUEUED) {
 			const first = rows[0];
 			if (first === undefined) return [];
-			yield* (yield* RunUnits).next();
+			if (!ANSWERING.has(first.automation)) {
+				yield* (yield* RunUnits).next();
+				// the host found memory for a generation that is closing: the run starts in the next one
+				if (parking.parked) {
+					yield* interrupted(rows, 'The run had not started when its generation closed.', ledger);
+					return [];
+				}
+			}
 			let head = first;
 			if (first.trigger?.kind === 'system' && first.trigger.cause === 'time') {
 				const records = yield* liveTimerRecords(db, first.id, first.attempts);
@@ -451,7 +486,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 						: { kind: 'failed', error: decoded.failure };
 			}
 			if (outcome.kind === 'failed' && outcome.error.code === 'interrupted') {
-				yield* interrupted(rows, outcome.error.message);
+				yield* interrupted(rows, outcome.error.message, ledger);
 				return dues;
 			}
 			if (!ledger.written()) {
@@ -468,23 +503,29 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			if (due === 'conflict') due = yield* settle(rows, head, spec, staleSchedule, now, warnings);
 			if (typeof due === 'number') dues.push(due);
 			return dues;
-		}, (effect, rows, _ledger?: Ledger) => effect.pipe(
-			(work) => {
-				const [head] = rows;
-				return head === undefined
-					? work
-					: madeBy({ ...originOfRun(head, authored(m, head.automation)), invocation: `${head.id}:${head.attempts}` })(work);
-			},
-			Effect.onInterrupt(() =>
-				interrupted(rows, 'The run was interrupted while its generation was draining.')
-			),
-			Effect.ensuring(
-				Effect.sync(() => {
-					for (const row of rows) stopping.delete(row.id);
-					const head = rows[0];
-					if (head !== undefined) parking.leave(head.id);
-				})
+		},
+		(effect, rows, ledger?: Ledger) =>
+			effect.pipe(
+				(work) => {
+					const [head] = rows;
+					return head === undefined
+						? work
+						: madeBy({
+								...originOfRun(head, authored(m, head.automation)),
+								invocation: `${head.id}:${head.attempts}`
+							})(work);
+				},
+				Effect.onInterrupt(() =>
+					interrupted(rows, 'The run was interrupted while its generation was draining.', ledger)
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						for (const row of rows) stopping.delete(row.id);
+						const head = rows[0];
+						if (head !== undefined) parking.leave(head.id);
+					})
+				)
 			)
-		));
+	);
 	return { execute, leased };
 });

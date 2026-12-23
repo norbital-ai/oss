@@ -1,12 +1,16 @@
 import { Clock, Context, Effect, Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
-import type { Authority } from '../contracts.ts';
-import { TenantDb } from '../db/tenant-db.ts';
-import { type EngineError } from '../errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { Agents, Manifest, Turns, Wake } from '../services.ts';
 import { MemoryRef, SaveMemory } from '../../protocol/shell-schemas.ts';
 import { Audit } from '../audit.ts';
+import type { Charged } from '../access/rate.ts';
+import type { Authority } from '../contracts.ts';
+import { sql } from '../db/sql.ts';
+import { TenantDb } from '../db/tenant-db.ts';
+import type { EngineError } from '../errors.ts';
+import { Agents, Manifest, Turns, Wake } from '../services.ts';
+import { sharedConversations } from './conversation-list.ts';
+import { CONVERSATION_COLUMNS } from './conversation.ts';
 import {
 	forgetNote,
 	listMemory,
@@ -18,15 +22,22 @@ import {
 	saveMemory,
 	setMemoryUpkeep
 } from './memory.ts';
-import { Conversation, isStaff, memberAs, sharedConversations, TASK, transcriptRow } from './schema.ts';
 import { MessageQueue } from './queue.ts';
+import { FIXED } from './replies.ts';
+import { Conversation, isStaff, memberAs, signature, TASK } from './schema.ts';
 import { SmartThrottle } from './throttle.ts';
+import { transcriptRow } from './transcript-row.ts';
 
 /** Native agent and conversation callables, each with its decoded input contract. */
 export type AgentCallables = {
 	readonly [name: string]: {
 		readonly input: Schema.Codec<unknown, Json>;
-		readonly run: (input: unknown, authority: Authority) => Effect.Effect<Json, EngineError>;
+		/** `charged`: what the call already counted against its limits, saved with the message it posts. */
+		readonly run: (
+			input: unknown,
+			authority: Authority,
+			charged?: Charged
+		) => Effect.Effect<Json, EngineError>;
 	};
 };
 
@@ -37,6 +48,9 @@ export class AgentBackground extends Context.Service<
 
 /** What a caller who may not see a conversation is told: the same as when it does not exist. */
 const hidden = () => FuselageError.make('not_found', 'admission', 'Not found or no access.');
+const refused = (message: string) => FuselageError.make('forbidden', 'admission', message);
+const invalid = (message: string) => FuselageError.make('invalid', 'decode', message);
+
 /** One query decides access and returns the conversation image. */
 export const conversationFor = Effect.fn('Agents.conversationFor')(function* (
 	authority: Authority,
@@ -44,31 +58,52 @@ export const conversationFor = Effect.fn('Agents.conversationFor')(function* (
 ) {
 	const db = yield* TenantDb;
 	const member = authority.actor.kind === 'member' ? authority.actor.id : null;
-	const row = yield* db.one(Conversation, {
-		text: `SELECT c.id, c.title, c.owner, c.envoy, c.integration, c.thread, c.kind, c.parent, c.status, c.model, c.plan, c.run
-  FROM sys_conversation c WHERE c.id = $1 AND
-  ((c.integration IS NULL AND c.owner IS NOT NULL AND ($2 OR c.owner = $3)) OR
-   ${sharedConversations({ member: '$3', admin: '$2', staff: '$4' })})`,
-		params: [id, authority.admin, member, isStaff(authority)]
-	});
-	if (Option.isNone(row))
-		return yield* hidden();
+	const row = yield* db.one(
+		Conversation,
+		sql(
+			`SELECT ${CONVERSATION_COLUMNS} FROM sys_conversation c WHERE c.id = $1 AND
+			((c.integration IS NULL AND c.owner IS NOT NULL AND ($2 OR c.owner = $3)) OR
+			${sharedConversations({ member: '$3', admin: '$2', staff: '$4' })})`,
+			id,
+			authority.admin,
+			member,
+			isStaff(authority)
+		)
+	);
+	if (Option.isNone(row)) return yield* hidden();
 	return row.value;
 });
 
 const Conv = Schema.Struct({ conversation: Schema.String });
 const Msg = Schema.Struct({ message: Schema.String });
+const Attachments = Schema.Array(Schema.Json);
 const Post = Schema.Struct({
 	conversation: Schema.String,
 	text: Schema.String,
-	attachments: Schema.optionalKey(Schema.Array(Schema.Json)),
+	attachments: Schema.optionalKey(Attachments),
 	question: Schema.optionalKey(Schema.String),
 	mode: Schema.optionalKey(Schema.Literals(['agent', 'plan', 'compact'])),
 	now: Schema.optionalKey(Schema.Boolean),
 	schedule: Schema.optionalKey(Schema.String),
 	tz: Schema.optionalKey(Schema.String)
 });
-const committed = (value: Json): Json => value;
+
+const entry = <S extends Schema.Codec<unknown, Json>>(
+	input: S,
+	run: (
+		input: S['Type'],
+		authority: Authority,
+		charged?: Charged
+	) => Effect.Effect<Json, EngineError>
+) => ({
+	input,
+	run: (value: unknown, authority: Authority, charged?: Charged) =>
+		Effect.suspend(() =>
+			Schema.is(Schema.toType(input))(value)
+				? run(value, authority, charged)
+				: Effect.fail(invalid('the callable input was not decoded'))
+		)
+});
 
 /** Acquire once in the handler's generation scope; callable runners close over all services. */
 export const agentCallables = Effect.gen(function* () {
@@ -79,56 +114,100 @@ export const agentCallables = Effect.gen(function* () {
 		queue = yield* MessageQueue,
 		throttle = yield* SmartThrottle,
 		audit = yield* Audit,
-		wake = yield* Wake;
-	const started = yield* AgentBackground;
-	const memory = { db, announce: wake.at };
-	const withAudit = <A, E>(effect: Effect.Effect<A, E>) => effect.pipe(Effect.provideService(Audit, audit));
-	const context = yield* Effect.context<TenantDb | Manifest>();
+		wake = yield* Wake,
+		background = yield* AgentBackground;
+
 	const readable = (authority: Authority, id: string) =>
-		conversationFor(authority, id).pipe(Effect.provide(context));
+		conversationFor(authority, id).pipe(Effect.provideService(TenantDb, db));
+	/** An in-app conversation the caller may act on: their own, or any for an administrator. */
 	const own = Effect.fn('Agents.own')(function* (authority: Authority, id: string) {
 		const row = yield* readable(authority, id);
-		if (row.integration !== null || row.owner === null)
-			return yield* hidden();
+		if (row.integration !== null || row.owner === null) return yield* hidden();
 		return row;
 	});
-	const member = (authority: Authority) =>
-		authority.actor.kind === 'member' &&
-		(authority.actor.external ? manifest.agent.external : manifest.agent.internal) !== undefined
-			? authority.actor.id
+	/** The member the assistant serves here, if the caller is one. */
+	const member = ({ actor }: Authority) =>
+		actor.kind === 'member' &&
+		(actor.external ? manifest.agent.external : manifest.agent.internal) !== undefined
+			? actor.id
 			: null;
-	const message = Effect.fn('Agents.messageFor')(function* (authority: Authority, id: string) {
-		const conversation = yield* db.one(
-			Schema.Struct({ conversation: Schema.String }).annotate({ identifier: 'sys_message' }),
-			{ text: 'SELECT conversation FROM sys_message WHERE id = $1', params: [id] }
+	/** Only its owner speaks in a conversation, an administrator included. */
+	const mine = Effect.fn('Agents.mine')(function* (authority: Authority, id: string) {
+		const who = member(authority),
+			conversation = yield* own(authority, id);
+		if (who === null || conversation.owner !== who) return yield* hidden();
+		return { who, running: conversation.status === 'running' };
+	});
+	const conversationOf = Effect.fn('Agents.conversationOf')(function* (message: string) {
+		const found = yield* db.one(
+			Conv.annotate({ identifier: 'sys_message' }),
+			sql('SELECT conversation FROM sys_message WHERE id = $1', message)
 		);
-		if (Option.isNone(conversation))
-			return yield* hidden();
-		yield* own(authority, conversation.value.conversation);
-		return conversation.value.conversation;
+		if (Option.isNone(found)) return yield* hidden();
+		return found.value.conversation;
 	});
-	const background = <A>(effect: Effect.Effect<A, EngineError>) => started.start(effect);
-	const entry = <S extends Schema.Codec<unknown, Json>>(
-		input: S,
-		run: (input: S['Type'], authority: Authority) => Effect.Effect<Json, EngineError>
-	) => ({
-		input,
-		run: (value: unknown, authority: Authority) =>
-			Effect.suspend(() =>
-				Schema.is(Schema.toType(input))(value)
-					? run(value, authority)
-					: Effect.fail(FuselageError.make('invalid', 'decode', 'the callable input was not decoded'))
-			)
+	const ownMessage = Effect.fn('Agents.messageFor')(function* (authority: Authority, id: string) {
+		const conversation = yield* conversationOf(id);
+		yield* own(authority, conversation);
+		return conversation;
 	});
-	const control = (run: (id: string) => Effect.Effect<void, EngineError>) =>
+	const control = (
+		run: (id: string, authority: Authority) => Effect.Effect<unknown, EngineError>
+	) =>
 		entry(
 			Conv,
-			Effect.fn('Agents.control')(function* (input, authority) {
-				yield* own(authority, input.conversation);
-				yield* run(input.conversation);
-				return committed({ id: input.conversation });
+			Effect.fn('Agents.control')(function* ({ conversation }, authority) {
+				yield* own(authority, conversation);
+				yield* run(conversation, authority);
+				return { id: conversation };
 			})
 		);
+
+	const post = Effect.fn('Agents.postCallable')(function* (
+		input: typeof Post.Type,
+		authority: Authority,
+		charged?: Charged
+	) {
+		const { conversation, text, question, schedule, mode, tz } = input;
+		const { who, running } = yield* mine(authority, conversation);
+		if (text.trim() === '' && (input.attachments?.length ?? 0) === 0)
+			return yield* invalid('a post needs text or an attachment');
+		if (question !== undefined && schedule !== undefined)
+			return yield* invalid('An answer cannot be scheduled.');
+		const message = {
+			conversation,
+			as: memberAs(who, authority),
+			author: signature(who, authority),
+			text,
+			question,
+			mode,
+			tz,
+			charged,
+			files: yield* agents.attachments(who, input.attachments ?? [])
+		};
+		if (schedule !== undefined) {
+			const at = schedule === 'finish' ? null : schedule;
+			if (at !== null && !(Date.parse(at) > (yield* Clock.currentTimeMillis)))
+				return yield* invalid('Pick a time in the future.');
+			// with no turn running there is nothing to finish: it goes now
+			if (at !== null || running) return { id: (yield* queue.schedule({ ...message, at })).id };
+		}
+		// a message that arrives while the turn runs steers: queued at once, claimed at its next step, never held
+		const held =
+			throttle.inApp() &&
+			!running &&
+			input.now !== true &&
+			question === undefined &&
+			mode !== 'compact';
+		if (held) return yield* throttle.post({ ...message, mode: mode ?? 'agent' });
+		yield* turns.release(conversation);
+		const { id } = yield* agents.post(message);
+		yield* background.start(agents.kick(conversation));
+		return { id };
+	});
+
+	const memory = { db, announce: wake.at };
+	const audited = Effect.provideService(Audit, audit);
 	const table: AgentCallables = {
 		'sys_conversation.start': entry(
 			Schema.Struct({
@@ -136,252 +215,152 @@ export const agentCallables = Effect.gen(function* () {
 				model: Schema.optionalKey(Schema.String)
 			}),
 			Effect.fn('Agents.startCallable')(function* (input, authority) {
-				const who = member(authority);
-				if (who === null)
-					return yield* FuselageError.make('forbidden', 'admission', 'The assistant is not available to you here.');
-				return committed({ id: yield* agents.start({ owner: who, ...input }) });
+				const owner = member(authority);
+				if (owner === null) return yield* refused(FIXED.unavailable);
+				return { id: yield* agents.start({ owner, ...input }) };
 			})
 		),
-		'sys_message.post': entry(
-			Post,
-			Effect.fn('Agents.postCallable')(function* (input, authority) {
-				const who = member(authority),
-					conv = yield* own(authority, input.conversation);
-				if (who === null || conv.owner !== who)
-					return yield* hidden();
-				if (input.text.trim() === '' && (input.attachments?.length ?? 0) === 0)
-					return yield* FuselageError.make('invalid', 'decode', 'a post needs text or an attachment');
-				if (input.question !== undefined && input.schedule !== undefined)
-					return yield* FuselageError.make('invalid', 'decode', 'An answer cannot be scheduled.');
-				const files = yield* agents.attachments(who, input.attachments ?? []);
-				const post = {
-					conversation: input.conversation,
-					as: memberAs(who, authority),
-					text: input.text,
-					...(input.question === undefined ? {} : { question: input.question }),
-					author: authority.preview === undefined
-						? authority.actor.kind === 'member' ? (authority.actor.email ?? who) : who
-						: `${authority.preview.by} (acting as ${who})`,
-					files,
-					...(input.tz === undefined ? {} : { tz: input.tz })
-				};
-				if (input.schedule !== undefined) {
-					const at = input.schedule === 'finish' ? null : input.schedule;
-					if (at !== null && !(Date.parse(at) > (yield* Clock.currentTimeMillis)))
-						return yield* FuselageError.make('invalid', 'decode', 'Pick a time in the future.');
-					// with no turn running there is nothing to finish: it goes now
-					if (at !== null || conv.status === 'running') {
-						const row = yield* queue.schedule({
-							...post,
-							at,
-							...(input.mode === undefined ? {} : { mode: input.mode })
-						});
-						return committed({ id: row.id });
-					}
-				}
-				// a message that arrives while the turn runs steers: queued at once, claimed at its next step, never held
-				if (
-					input.mode !== 'compact' &&
-					input.question === undefined &&
-					input.now !== true &&
-					conv.status !== 'running' &&
-					throttle.inApp()
-				) {
-					const row = yield* throttle.post({
-						...post,
-						mode: input.mode === 'plan' ? 'plan' : 'agent'
-					});
-					return committed({ id: row.id });
-				}
-				yield* turns.release(input.conversation);
-				const row = yield* agents.post({
-					...post,
-					...(input.mode === undefined ? {} : { mode: input.mode })
-				});
-				yield* background(agents.kick(input.conversation));
-				return committed({ id: row.id });
-			})
-		),
+		'sys_message.post': entry(Post, post),
 		'sys_conversation.respond_now': control((id) =>
-			turns.release(id).pipe(Effect.andThen(background(agents.kick(id))))
+			Effect.andThen(turns.release(id), background.start(agents.kick(id)))
 		),
 		'sys_conversation.stop': control(agents.stop),
-		'sys_conversation.archive': entry(Conv, Effect.fn('Agents.archiveCallable')(function* (input, authority) {
-			yield* own(authority, input.conversation);
-			yield* agents.archive(input.conversation, true, authority);
-			return committed({ id: input.conversation });
-		})),
-		'sys_conversation.unarchive': entry(Conv, Effect.fn('Agents.unarchiveCallable')(function* (input, authority) {
-			yield* own(authority, input.conversation);
-			yield* agents.archive(input.conversation, false, authority);
-			return committed({ id: input.conversation });
-		})),
-		'sys_conversation.delete': entry(Conv, Effect.fn('Agents.deleteCallable')(function* (input, authority) {
-			yield* own(authority, input.conversation);
-			yield* agents.remove(input.conversation, authority);
-			return committed({ id: input.conversation });
-		})),
+		'sys_conversation.archive': control((id, by) => agents.archive(id, true, by)),
+		'sys_conversation.unarchive': control((id, by) => agents.archive(id, false, by)),
+		'sys_conversation.delete': control(agents.remove),
 		'sys_conversation.resume': control((id) =>
-			turns.release(id).pipe(Effect.andThen(background(agents.resume(id))))
+			Effect.andThen(turns.release(id), background.start(agents.resume(id)))
 		),
 		'sys_conversation.set_model': entry(
 			Schema.Struct({ conversation: Schema.String, model: Schema.String }),
-			Effect.fn('Agents.modelCallable')(function* (input, authority) {
-				yield* own(authority, input.conversation);
-				yield* agents.set_model(input.conversation, input.model);
-				return committed({ id: input.conversation, model: input.model });
+			Effect.fn('Agents.modelCallable')(function* ({ conversation, model }, authority) {
+				yield* own(authority, conversation);
+				yield* agents.set_model(conversation, model);
+				return { id: conversation, model };
 			})
 		),
 		'sys_conversation.set_notify': entry(
 			Schema.Struct({ conversation: Schema.String, notify: Schema.Boolean }),
-			Effect.fn('Agents.notifyCallable')(function* (input, authority) {
-				yield* own(authority, input.conversation);
-				if (authority.actor.kind !== 'member' || authority.actor.external)
-					return yield* Effect.fail(
-						FuselageError.make(
-							'forbidden',
-							'admission',
-							'Only staff members may subscribe to completion notifications.'
-						)
-					);
-				const result = yield* agents.set_notify(input.conversation, authority.actor.id, input.notify);
-				return committed(result);
+			Effect.fn('Agents.notifyCallable')(function* ({ conversation, notify }, authority) {
+				yield* own(authority, conversation);
+				const { actor } = authority;
+				if (actor.kind !== 'member' || actor.external)
+					return yield* refused('Only staff members may subscribe to completion notifications.');
+				return yield* agents.set_notify(conversation, actor.id, notify);
 			})
 		),
 		'sys_message.revise': entry(
-			Schema.Struct({ message: Schema.String, text: Schema.String, attachments: Schema.optionalKey(Schema.Array(Schema.Json)) }),
-			Effect.fn('Agents.reviseCallable')(function* (input, authority) {
-				const conversation = yield* message(authority, input.message);
-				const who = member(authority);
-				if (who === null)
-					return yield* FuselageError.make('forbidden', 'admission', 'Only a member can revise a message.');
-				const files = input.attachments === undefined ? undefined : yield* agents.attachments(who, input.attachments);
-				const id = yield* agents.revise(input.message, input.text, authority, files);
-				yield* background(agents.drain(conversation));
-				return committed({ id: Option.getOrNull(id) });
+			Schema.Struct({
+				message: Schema.String,
+				text: Schema.String,
+				attachments: Schema.optionalKey(Attachments)
+			}),
+			Effect.fn('Agents.reviseCallable')(function* ({ message, text, attachments }, authority) {
+				const conversation = yield* ownMessage(authority, message),
+					who = member(authority);
+				if (who === null) return yield* refused('Only a member can revise a message.');
+				const files =
+					attachments === undefined ? undefined : yield* agents.attachments(who, attachments);
+				const id = yield* agents.revise(message, text, authority, files);
+				yield* background.start(agents.drain(conversation));
+				return { id };
 			})
 		),
 		'sys_message.restart': entry(
 			Msg,
 			Effect.fn('Agents.restartCallable')(function* (input, authority) {
-				yield* message(authority, input.message);
-				if (member(authority) === null)
-					return yield* FuselageError.make('forbidden', 'admission', 'The assistant is not available to you here.');
-				const result = yield* agents.restart(input.message, authority);
-				const draft = transcriptRow(result.message, isStaff(authority), false);
+				yield* ownMessage(authority, input.message);
+				if (member(authority) === null) return yield* refused(FIXED.unavailable);
+				const { conversation, message } = yield* agents.restart(input.message, authority);
+				const draft = transcriptRow(message, isStaff(authority), false);
 				if (draft === null)
-					return yield* FuselageError.make('corrupt', 'decode', 'The restart input could not be read.');
-				return committed({ conversation: result.conversation, message: draft, mode: result.message.mode });
+					return yield* FuselageError.make(
+						'corrupt',
+						'decode',
+						'The restart input could not be read.'
+					);
+				return { conversation, message: draft, mode: message.mode };
 			})
 		),
 		'sys_message.dequeue': entry(
 			Msg,
-			Effect.fn('Agents.dequeueCallable')(function* (input, authority) {
-				yield* message(authority, input.message);
-				yield* agents.dequeue(input.message, authority);
-				return committed({ id: input.message });
+			Effect.fn('Agents.dequeueCallable')(function* ({ message }, authority) {
+				yield* ownMessage(authority, message);
+				yield* agents.dequeue(message, authority);
+				return { id: message };
 			})
 		),
 		'sys_message.reorder': entry(
 			Schema.Struct({ conversation: Schema.String, messages: Schema.Array(Schema.String) }),
-			Effect.fn('Agents.reorderCallable')(function* (input, authority) {
-				yield* own(authority, input.conversation);
-				yield* agents.reorder(input.conversation, input.messages, authority);
-				return committed({ id: input.conversation });
+			Effect.fn('Agents.reorderCallable')(function* ({ conversation, messages }, authority) {
+				yield* own(authority, conversation);
+				yield* agents.reorder(conversation, messages, authority);
+				return { id: conversation };
 			})
 		),
 		'sys_message.execute_plan': entry(
 			Conv,
-			Effect.fn('Agents.executeCallable')(function* (input, authority) {
-				const conv = yield* own(authority, input.conversation),
-					who = member(authority);
-				if (who === null || conv.owner !== who)
-					return yield* hidden();
-				yield* background(agents.execute_plan(input.conversation, memberAs(who, authority)));
-				return committed({ id: input.conversation });
+			Effect.fn('Agents.executeCallable')(function* ({ conversation }, authority) {
+				const { who } = yield* mine(authority, conversation);
+				yield* background.start(agents.execute_plan(conversation, memberAs(who, authority)));
+				return { id: conversation };
 			})
 		),
 		'sys_message.discard_plan': control(agents.discard_plan),
-		'sys_memory.list': entry(
-			Schema.Struct({}),
-			Effect.fn('Agents.memoryCallable')(function* (_input, authority) {
-				const owner = memoryOwner(authority);
-				if (owner === null) return yield* hidden();
-				return committed({ notes: yield* listMemory(db, owner) });
-			})
-		),
-		'sys_memory.owners': entry(
-			Schema.Struct({}),
-			Effect.fn('Agents.memoryOwnersCallable')(function* (_input, authority) {
-				return committed(yield* memoryOwners(db, authority));
-			})
-		),
-		'sys_memory.notes': entry(
-			Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
-			Effect.fn('Agents.memoryNotesCallable')(function* (input, authority) {
-				return committed(yield* ownerNotes(db, authority, input.owner));
-			})
-		),
-		'sys_memory.save': entry(
-			SaveMemory,
-			Effect.fn('Agents.saveMemoryCallable')(function* (input, authority) {
-				return committed(yield* withAudit(saveMemory(memory, authority, input)));
-			})
-		),
-		'sys_memory.restore': entry(
-			MemoryRef,
-			Effect.fn('Agents.restoreMemoryCallable')(function* (input, authority) {
-				return committed(yield* withAudit(restoreMemory(memory, authority, input)));
-			})
-		),
-		'sys_memory.forget': entry(
-			Schema.Struct({ id: Schema.String }),
-			Effect.fn('Agents.forgetMemoryCallable')(function* (input, authority) {
-				return committed(yield* withAudit(forgetNote(memory, authority, input.id)));
-			})
-		),
-		'sys_memory.upkeep': entry(
-			Schema.Struct({}),
-			Effect.fn('Agents.memoryUpkeepCallable')(function* (_input, authority) {
-				if (!authority.admin || memoryOwner(authority) === null) return yield* hidden();
-				return committed(yield* memoryUpkeep(db));
-			})
-		),
-		'sys_memory.set_upkeep': entry(
-			Schema.Struct({ on: Schema.Boolean }),
-			Effect.fn('Agents.setMemoryUpkeepCallable')(function* (input, authority) {
-				return committed(yield* withAudit(setMemoryUpkeep(memory, authority, input.on)));
-			})
-		),
 		'sys_message.confirm': entry(
 			Schema.Struct({
 				message: Schema.String,
 				approve: Schema.Boolean,
 				session: Schema.optionalKey(Schema.Boolean)
 			}),
-			Effect.fn('Agents.confirmCallable')(function* (input, authority) {
-				const found = yield* db.one(
-					Schema.Struct({ conversation: Schema.String }).annotate({ identifier: 'sys_message' }),
-					{ text: 'SELECT conversation FROM sys_message WHERE id = $1', params: [input.message] }
-				);
-				if (Option.isNone(found)) return yield* hidden();
-				const conv = yield* readable(authority, found.value.conversation);
+			Effect.fn('Agents.confirmCallable')(function* ({ message, approve, session }, authority) {
+				const conv = yield* readable(authority, yield* conversationOf(message));
 				const adminTask =
 					conv.kind === TASK &&
 					authority.admin &&
 					authority.actor.kind === 'member' &&
 					!authority.actor.external;
-				if (!adminTask && (conv.integration !== null || conv.owner === null)) return yield* hidden();
-				yield* background(
-					agents.confirm(
-						input.message,
-						input.approve,
-						authority,
-						input.session === true ? { session: true } : undefined
-					)
+				if (!adminTask && (conv.integration !== null || conv.owner === null))
+					return yield* hidden();
+				yield* background.start(
+					agents.confirm(message, approve, authority, { session: session === true })
 				);
-				return committed({ id: input.message });
+				return { id: message };
 			})
+		),
+		'sys_memory.list': entry(
+			Schema.Struct({}),
+			Effect.fn('Agents.memoryCallable')(function* (_input, authority) {
+				const owner = memoryOwner(authority);
+				if (owner === null) return yield* hidden();
+				return { notes: yield* listMemory(db, owner) };
+			})
+		),
+		'sys_memory.owners': entry(Schema.Struct({}), (_input, authority) =>
+			memoryOwners(db, authority)
+		),
+		'sys_memory.notes': entry(
+			Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
+			({ owner }, authority) => ownerNotes(db, authority, owner)
+		),
+		'sys_memory.save': entry(SaveMemory, (input, authority) =>
+			audited(saveMemory(memory, authority, input))
+		),
+		'sys_memory.restore': entry(MemoryRef, (input, authority) =>
+			audited(restoreMemory(memory, authority, input))
+		),
+		'sys_memory.forget': entry(Schema.Struct({ id: Schema.String }), ({ id }, authority) =>
+			audited(forgetNote(memory, authority, id))
+		),
+		'sys_memory.upkeep': entry(
+			Schema.Struct({}),
+			Effect.fn('Agents.memoryUpkeepCallable')(function* (_input, authority) {
+				if (!authority.admin || memoryOwner(authority) === null) return yield* hidden();
+				return yield* memoryUpkeep(db);
+			})
+		),
+		'sys_memory.set_upkeep': entry(Schema.Struct({ on: Schema.Boolean }), ({ on }, authority) =>
+			audited(setMemoryUpkeep(memory, authority, on))
 		)
 	};
 	return table;

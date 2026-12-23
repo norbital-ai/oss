@@ -16,7 +16,7 @@ import { expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber, Schema } from 'effect';
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { authorErrors, holdingBuildSlot, watchRebuildOptions } from '../src/cli/build.ts';
-import { suiteWorkers, testWorkspace, workers } from '../src/cli/test.ts';
+import { suiteWorkers, testFiles, testWorkspace, workers } from '../src/cli/test.ts';
 import {
 	Ai,
 	Convert,
@@ -27,6 +27,7 @@ import {
 	Render,
 	WebRead
 } from '../src/test/index.ts';
+import { TestFileResult } from '@norbital-ai/host-api';
 
 it('a failed build names its first diagnostic, never only a count', () => {
 	expect(
@@ -119,6 +120,86 @@ it.live('parallel checkouts with shared dependencies use separate Vitest module 
 		}
 		expect(new Set(seen).size).toBe(2);
 	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+);
+
+it.live(
+	'a run in parts: the files are listed, the named ones run, and a stop keeps what had finished',
+	() =>
+		Effect.gen(function* () {
+			const cwd = process.cwd();
+			const root = yield* Effect.acquireRelease(
+				Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'fuselage-test-parts-')))),
+				(created) =>
+					Effect.sync(() => {
+						process.chdir(cwd);
+						rmSync(created, { force: true, recursive: true });
+					})
+			);
+			mkdirSync(join(root, 'node_modules'));
+			mkdirSync(join(root, 'tests'));
+			symlinkSync(
+				dirname(createRequire(import.meta.url).resolve('vitest/package.json')),
+				join(root, 'node_modules', 'vitest'),
+				'dir'
+			);
+			writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }));
+			const results = join(root, 'results.jsonl');
+			const sources = {
+				'broken.test.js': `
+				import { expect, it } from 'vitest';
+				it('adds', () => expect(1 + 1).toBe(2));
+				it('subtracts', () => expect(2 - 1).toBe(3));
+			`,
+				// its process dies as a stopped machine's does, once the other file is on record
+				'stopped.test.js': `
+				import { existsSync } from 'node:fs';
+				import { it } from 'vitest';
+				it('never ends', async () => {
+					while (!existsSync(${JSON.stringify(results)})) await new Promise((next) => setImmediate(next));
+					process.kill(process.pid, 'SIGKILL');
+					await new Promise(() => {});
+				});
+			`,
+				'unnamed.test.js': `
+				import { it } from 'vitest';
+				it('is in another part', () => {});
+			`
+			};
+			for (const [name, source] of Object.entries(sources))
+				writeFileSync(join(root, 'tests', name), source);
+
+			expect(yield* testFiles(root, [])).toEqual([
+				'tests/broken.test.js',
+				'tests/stopped.test.js',
+				'tests/unnamed.test.js'
+			]);
+			expect(
+				yield* testWorkspace(
+					root,
+					['tests/broken.test.js', 'tests/stopped.test.js', '--pool=forks', '--maxWorkers=2'],
+					results
+				).pipe(Effect.flip)
+			).toMatchObject({ _tag: 'AuthorErrors' });
+			const lines = readFileSync(results, 'utf8').trimEnd().split('\n');
+			expect(
+				lines.map((line) => Schema.decodeUnknownSync(Schema.fromJsonString(TestFileResult))(line))
+			).toEqual([
+				{
+					path: 'tests/broken.test.js',
+					state: 'failed',
+					duration: expect.any(Number),
+					tests: [
+						{ name: 'adds', state: 'passed', duration: expect.any(Number) },
+						{
+							name: 'subtracts',
+							state: 'failed',
+							duration: expect.any(Number),
+							failure: expect.stringContaining('expected 1 to be 3')
+						}
+					]
+				}
+			]);
+		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 );
 
 it('watchRebuildOptions always uses migrations verify so steady-state saves never mutate migrations/', () => {

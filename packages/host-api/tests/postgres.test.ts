@@ -1,4 +1,5 @@
 // The native Postgres adapter over a fake pool of one connection: what it sends, and how it releases the connection.
+import { EventEmitter } from 'node:events';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { PostgresDb, type PgClient } from '../src/node/db/postgres.ts';
@@ -63,6 +64,29 @@ describe('PostgresDb', () => {
 				expect(new Set(f.named).size).toBe(1_000);
 				expect(f.released.slice(0, 1_000).every((destroyed) => !destroyed)).toBe(true);
 				expect(f.released[1_000]).toBe(true);
+			})
+	);
+
+	it.effect(
+		"it listens for a dropped connection only while a call holds it: idle, that is the pool's",
+		() =>
+			Effect.gen(function* () {
+				const events = new EventEmitter(),
+					listening: number[] = [];
+				const client: PgClient = {
+					query: () => {
+						listening.push(events.listenerCount('error'));
+						return Promise.resolve(EMPTY);
+					},
+					release: () => undefined,
+					on: (event, listener) => events.on(event, listener),
+					removeListener: (event, listener) => events.removeListener(event, listener)
+				};
+				const db = PostgresDb.make({ connect: async () => client });
+				yield* db.transaction({ statements: [statement] });
+				yield* db.read([statement]);
+				expect(new Set(listening)).toEqual(new Set([1]));
+				expect(events.listenerCount('error')).toBe(0);
 			})
 	);
 });

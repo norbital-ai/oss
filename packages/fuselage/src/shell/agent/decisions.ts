@@ -25,10 +25,8 @@ const Said = Schema.Struct({
 	text: Schema.optionalKey(Schema.String)
 });
 const DecisionAttributes = Schema.Struct({
-	use: Schema.optionalKey(Schema.String),
 	action: Schema.optionalKey(Schema.String),
 	error: Schema.optionalKey(Schema.String),
-	questions: Schema.optionalKey(Schema.Array(Schema.String)),
 	answers: Schema.optionalKey(Schema.Record(Schema.String, DecisionAnswer)),
 	verdicts: Schema.optionalKey(Schema.Array(Schema.String)),
 	state: Schema.optionalKey(

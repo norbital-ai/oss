@@ -15,7 +15,6 @@ import { Authorities } from '../src/engine/identity/actor.ts';
 import { actor_ref } from '../src/engine/access/actor.ts';
 import { files_routes } from '../src/protocol/files.ts';
 import { ImagePreviewsLive } from '../src/protocol/image-previews.ts';
-import { RateLimits } from '../src/protocol/http.ts';
 import { KitInvalid, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { filesOf } from '../src/engine/conversations/store.ts';
 import { with_accounts } from './support/accounts.ts';
@@ -133,11 +132,9 @@ it.live('message attachments download for the conversation, not for every member
 
 			expect(
 				Option.isNone(
-					yield* files_routes(HttpServerRequest.fromWeb(new Request('http://cell/__fuselage/q'))).pipe(
-						Effect.provide(ImagePreviewsLive),
-						Effect.provide(RateLimits.layer),
-						Effect.provide(context)
-					)
+					yield* files_routes(
+						HttpServerRequest.fromWeb(new Request('http://cell/__fuselage/q'))
+					).pipe(Effect.provide(ImagePreviewsLive), Effect.provide(context))
 				)
 			).toBe(true);
 			expect(yield* status('nobody', randomUUID())).toBe(401);

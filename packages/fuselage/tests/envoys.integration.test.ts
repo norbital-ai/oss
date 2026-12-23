@@ -9,7 +9,7 @@ import { with_envoys } from './support/envoys.ts';
 // desk admits anyone; chat replies leave
 // while the turn works, and `envoys.receive` bounds admission.
 import { expect } from '@effect/vitest';
-import { Effect, Exit, Layer, Predicate, Schema, Scope, Stream } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Layer, Predicate, Schema, Scope, Stream } from 'effect';
 import { afterAll } from 'vitest';
 import { Ai } from '../src/engine/ports.ts';
 import { type AiRequest, type AiResponse, Port } from '@norbital-ai/host-api';
@@ -18,7 +18,7 @@ import { id_of } from '../src/index.ts';
 import type { Json } from '../src/decl/values.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { NOTICES } from '../src/engine/envoys/index.ts';
-import { sharedConnections } from '../src/engine/agent/tools/read.ts';
+import { sharedConnections } from '../src/engine/agent/tools/describe.ts';
 import { simulatedProviders, startSimulator } from '../../providers/src/simulator/index.ts';
 import { hookServer, host } from '../../providers/tests/kit.ts';
 import { TestWorkspace, type Kit, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
@@ -133,6 +133,27 @@ function scriptedAi(sent: (instance: string) => string[]) {
 	const requests: AiRequest[] = [],
 		/** The newest field_wa line out when each turn's tool result came back. */
 		sentBeforeEnd: string[] = [];
+	/** The answer in hand waits for `release`; `asked` ends once the model was asked for it. */
+	type Held = {
+		readonly asked: Deferred.Deferred<void>;
+		readonly release: Deferred.Deferred<void>;
+	};
+	let holding: Held | undefined;
+	const hold = Effect.gen(function* () {
+		const held: Held = {
+			asked: yield* Deferred.make<void>(),
+			release: yield* Deferred.make<void>()
+		};
+		holding = held;
+		return held;
+	});
+	const answerable = Effect.suspend(() => {
+		const held = holding;
+		holding = undefined;
+		return held === undefined
+			? Effect.void
+			: Deferred.succeed(held.asked, undefined).pipe(Effect.andThen(Deferred.await(held.release)));
+	});
 	let n = 0;
 	const text = (c: Json) =>
 		typeof c === 'string' ? c : String(Predicate.isObject(c) ? (c['text'] ?? '') : '');
@@ -145,7 +166,7 @@ function scriptedAi(sent: (instance: string) => string[]) {
 		embed: () => Port.unavailable('ai.embed'),
 		infer: (request) =>
 			Stream.fromEffect(
-				Effect.sync<AiResponse>(() => {
+				Effect.map(answerable, (): AiResponse => {
 					requests.push(request);
 					const usage = { input: 10, output: 5 };
 					const last = present(
@@ -185,7 +206,7 @@ function scriptedAi(sent: (instance: string) => string[]) {
 				})
 			).pipe(Stream.map((response) => ({ _tag: 'Response' as const, response })))
 	});
-	return { requests, sentBeforeEnd, layer };
+	return { requests, sentBeforeEnd, hold, layer };
 }
 
 const ADA = 'u-ada',
@@ -219,7 +240,7 @@ const setup = Effect.gen(function* () {
 		});
 	kit = t;
 	t.clock.advance('1h');
-	// work an earlier case left due (a turn queued behind its lease) runs now, before this case counts model steps
+	// work an earlier case left due (a turn's durable run) runs now, before this case counts model steps
 	yield* t.run_due();
 	yield* t.settled();
 	const r = (route ??= yield* route_fixture(
@@ -293,6 +314,16 @@ const setup = Effect.gen(function* () {
 	return { t, job, status, say, paused, rows, sent, texts: sentTexts, steps };
 });
 const To = Schema.Struct({ to: Schema.String });
+/** What `read` answers once it is `done`, or in the end: the test says which. The kit's clock stands still, so it spins the event loop. */
+const eventually = <A, E, R>(read: Effect.Effect<A, E, R>, done: (answer: A) => boolean) =>
+	Effect.gen(function* () {
+		let answer = yield* read;
+		for (let spin = 0; spin < 1_000 && !done(answer); spin++) {
+			yield* Effect.promise(() => new Promise<void>((next) => setImmediate(next)));
+			answer = yield* read;
+		}
+		return answer;
+	});
 
 /** The suite's workspace runs on the real clock, as `it.live` would. */
 const LIVE = { excludeTestServices: true };
@@ -346,8 +377,14 @@ layer(
 				// a paired personal number is DM'd by everyone it knows: none of them is answered
 				expect(sent('field_wa').slice(before)).toEqual([]);
 
-				// email: the registered address matches case-blind; every email is addressed and answered in its thread
-				const mailFrom = (id: string, from: string, text: string, authenticated = true) =>
+				// email: the registered address matches case-blind; a person's email is addressed and answered in its thread
+				const mailFrom = (
+					id: string,
+					from: string,
+					text: string,
+					authenticated = true,
+					headers: { [name: string]: string } = {}
+				) =>
 					t.receive('ops_mail', {
 						id,
 						thread: null,
@@ -359,7 +396,7 @@ layer(
 						subject: 'Hi',
 						text,
 						html: null,
-						headers: {},
+						headers,
 						attachments: [],
 						authenticated
 					});
@@ -379,6 +416,13 @@ layer(
 					thread: '<d2@x>',
 					text: expect.stringContaining('from work')
 				});
+				// an automatic answer is never answered: two machines would write to each other for ever
+				const mails = sent('ops_mail').length;
+				yield* mailFrom('<d3@x>', 'dana@ws.example', 'I am on leave', true, {
+					'auto-submitted': 'auto-replied'
+				});
+				expect((yield* rows('I am on leave'))[0]).toMatchObject({ addressed: false, role: null });
+				expect(sent('ops_mail')).toHaveLength(mails);
 			})
 	);
 
@@ -460,31 +504,64 @@ layer(
 		() =>
 			Effect.gen(function* () {
 				const { t, say, rows } = yield* setup;
-				yield* t.db.write({
-					text: `UPDATE sys_conversation SET status = 'running', lease_until = $1::timestamptz + interval '1 minute' WHERE kind = 'group'`,
-					params: [t.clock.now()]
-				});
+				const { asked, release } = yield* ai.hold;
+				const turn = yield* Effect.forkChild(
+					say('field_wa', '6591234567@s.whatsapp.net', '@bot whose van is it?', {
+						...group,
+						invocation: 'mention'
+					})
+				);
+				yield* Deferred.await(asked);
 				// a reply to the envoy joins the running turn before any pause passes: the next step carries it
-				yield* t.receive('field_wa', {
-					id: 'steer-1',
-					thread: '1203@g.us',
-					group: true,
-					invocation: 'reply',
-					sent_at: t.clock.now(),
-					from: { handle: '6598765432@s.whatsapp.net', name: null },
-					text: 'and mine?',
-					attachments: []
-				});
-				expect(present((yield* rows('and mine?'))[0])).toMatchObject({
-					addressed: true,
-					role: 'user',
-					state: 'queued'
-				});
+				const steering = yield* Effect.forkChild(
+					t.receive('field_wa', {
+						id: 'steer-1',
+						thread: '1203@g.us',
+						group: true,
+						invocation: 'reply',
+						sent_at: t.clock.now(),
+						from: { handle: '6598765432@s.whatsapp.net', name: null },
+						text: 'and mine?',
+						attachments: []
+					})
+				);
+				expect(
+					(yield* eventually(rows('and mine?'), ([row]) => row?.['state'] === 'queued'))[0]
+				).toMatchObject({ addressed: true, role: 'user', state: 'queued' });
+				yield* Deferred.succeed(release, undefined);
+				yield* Fiber.join(turn);
+				yield* Fiber.join(steering);
 				yield* say('field_wa', '6598765432@s.whatsapp.net', 'lunch?', {
 					...group,
 					invocation: 'ambient'
 				});
 				expect(present((yield* rows('lunch?'))[0])).toMatchObject({ addressed: false, role: null });
+				expect((yield* rows('and mine?'))[0]).toMatchObject({ state: 'consumed' });
+			})
+	);
+
+	it.effect(
+		'a stranger’s turn is marked as theirs, so it waits behind everyone else’s; a member’s is not',
+		() =>
+			Effect.gen(function* () {
+				const { t, say } = yield* setup;
+				for (const [instance, from, visitor] of [
+					['sales_tg', '93', true],
+					['field_wa', '6598765432@s.whatsapp.net', null]
+				] as const) {
+					const { asked, release } = yield* ai.hold;
+					const turn = yield* Effect.forkChild(say(instance, from, 'any news?'));
+					yield* Deferred.await(asked);
+					expect(
+						yield* t.db.rows(Schema.Struct({ visitor: Schema.NullOr(Schema.Boolean) }), {
+							text: `SELECT DISTINCT r.trigger->'visitor' AS visitor FROM sys_run r JOIN sys_conversation c ON c.id = r.input->>'conversation'
+							WHERE r.automation = 'agent.turn' AND c.integration = $1 AND c.thread = $2`,
+							params: [instance, from]
+						})
+					).toEqual([{ visitor }]);
+					yield* Deferred.succeed(release, undefined);
+					yield* Fiber.join(turn);
+				}
 			})
 	);
 
@@ -524,6 +601,22 @@ layer(
 				})
 			);
 			expect(String(refused.message)).toContain("'dsek' is not a policy declared in source");
+		})
+	);
+	it.effect('an envoy cannot be saved with no policy: it would answer nobody', () =>
+		Effect.gen(function* () {
+			const { t } = yield* setup;
+			const admin = yield* t.as(t.admin);
+			expect(
+				yield* Effect.flip(admin.act({ 'sys_envoy.create': [{ name: 'Silent desk' }] }))
+			).toMatchObject({ _tag: 'ActRefused', field: 'policies' });
+			const made = yield* admin.act({ 'sys_envoy.create': [{ name: 'New desk', policies: ['desk'] }] });
+			const { id, revision } = present(made.records[0]);
+			const target = { id: Schema.decodeUnknownSync(id_of('sys_envoy'))(id), revision };
+			expect(
+				yield* Effect.flip(admin.act({ 'sys_envoy.update': [{ target, set: { policies: [] } }] }))
+			).toMatchObject({ _tag: 'ActRefused', field: 'policies' });
+			expect((yield* admin.act({ 'sys_envoy.update': [{ target, set: { active: false } }] })).kind).toBe('committed');
 		})
 	);
 	it.effect('a channel sees earlier writes in the same act and a refusal leaves neither parent behind', () =>

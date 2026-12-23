@@ -376,7 +376,8 @@ const facts = Effect.fn('Image.facts')(function* (bytes: Uint8Array) {
 	};
 });
 const derive = Effect.fn('Image.derive')(function* (bytes: Uint8Array, maxEdge: number) {
-	const s = shrink(yield* decode(bytes), maxEdge, 4);
+	const { raster, orientation } = yield* raster_orientation(bytes);
+	const s = orient(shrink(raster, maxEdge, 4), orientation);
 	return yield* Effect.try({ try: () => new Uint8Array(jpeg.encode(s, 85).data), catch: failed });
 });
 /** libheif already applies the primary item's irot/imir; its accompanying EXIF must not rotate that raster twice. */
@@ -569,6 +570,17 @@ const enlarged = (image: { data: Uint8Array; width: number; height: number }, mi
 	}
 	return { data: out, width: width * scale, height: height * scale };
 };
+const withAlpha = (image: Pick<Raster, 'data' | 'width' | 'height'> & { channels: number }) => {
+	const { data, width, height, channels } = image;
+	if (channels === 4) return { data, width, height };
+	const out = new Uint8Array(width * height * 4).fill(255);
+	for (let from = 0, to = 0; from < data.length; from += 3, to += 4) {
+		out[to] = data[from] ?? 0;
+		out[to + 1] = data[from + 1] ?? 0;
+		out[to + 2] = data[from + 2] ?? 0;
+	}
+	return { data: out, width, height };
+};
 const crop = Effect.fn('Image.crop')(function* (bytes: Uint8Array, box: CropBox) {
 	if (
 		![box.left, box.top, box.right, box.bottom].every(
@@ -581,31 +593,25 @@ const crop = Effect.fn('Image.crop')(function* (bytes: Uint8Array, box: CropBox)
 			failed(new Error('crop bounds must form a rectangle within zero and one'))
 		);
 	const { raster, orientation } = yield* raster_orientation(bytes);
-	let rgba = raster.data;
-	if (raster.channels === 3) {
-		rgba = new Uint8Array(raster.width * raster.height * 4);
-		for (let pixel = 0; pixel < raster.width * raster.height; pixel++) {
-			rgba.set(raster.data.subarray(pixel * 3, pixel * 3 + 3), pixel * 4);
-			rgba[pixel * 4 + 3] = 255;
-		}
-	}
-	const source = orient({ data: rgba, width: raster.width, height: raster.height }, orientation);
+	// an upright picture is cut before it is widened: a page's parts are a fraction of its pixels
+	const source =
+		orientation === 1 ? raster : { ...orient(withAlpha(raster), orientation), channels: 4 };
 	const left = Math.floor(box.left * source.width),
 		top = Math.floor(box.top * source.height);
 	const width = Math.ceil(box.right * source.width) - left;
 	const height = Math.ceil(box.bottom * source.height) - top;
-	const data = new Uint8Array(width * height * 4);
+	const { channels } = source,
+		data = new Uint8Array(width * height * channels);
 	for (let y = 0; y < height; y++) {
-		const at = ((top + y) * source.width + left) * 4;
-		data.set(source.data.subarray(at, at + width * 4), y * width * 4);
+		const at = ((top + y) * source.width + left) * channels;
+		data.set(source.data.subarray(at, at + width * channels), y * width * channels);
 	}
+	const region = enlarged(withAlpha({ data, width, height, channels }), box.min_edge ?? 0);
 	const output = yield* Effect.try({
 		try: () =>
-			encodePng({
-				...enlarged({ data, width, height }, box.min_edge ?? 0),
-				channels: 4,
-				depth: 8
-			}),
+			box.jpeg === true
+				? new Uint8Array(jpeg.encode(region, 85).data)
+				: encodePng({ ...region, channels: 4, depth: 8 }),
 		catch: failed
 	});
 	if (output.byteLength > 5 * 1024 * 1024)
@@ -649,6 +655,8 @@ const outcome: Exit.Exit<Outcome, ImageError> = await Effect.runPromiseExit(
 );
 if (Exit.isFailure(outcome)) {
 	const error = Cause.squash(outcome.cause);
-	throw new Error(error instanceof Error ? error.message : Cause.pretty(outcome.cause));
-}
-parentPort.postMessage(outcome.value);
+	parentPort.postMessage({
+		failed: error instanceof Error ? error.message : Cause.pretty(outcome.cause)
+	});
+} else parentPort.postMessage(outcome.value);
+parentPort.ref();

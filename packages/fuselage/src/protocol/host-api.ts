@@ -151,7 +151,7 @@ import {
 	CONTRACT,
 	type Artifact
 } from '../engine/artifact/read.ts';
-import { needs_guest, RateLimits, SessionAuthority } from './http.ts';
+import { needs_guest, SessionAuthority } from './http.ts';
 import { FuselageHost, FuselageHostLive } from './host.ts';
 import { PublicPages, public_pages } from './pages.ts';
 import { IntegrationManager, integration_routes } from './integrations.ts';
@@ -207,11 +207,21 @@ type PromiseRunner<R> = <A, E>(effect: Effect.Effect<A, E, R>, options?: Effect.
 const effectPromise = <R>(runner: PromiseRunner<R>) =>
 	<A, E>(effect: Effect.Effect<A, E, R>, signal?: AbortSignal): Promise<A> =>
 		runner(Effect.result(effect), signal === undefined ? undefined : { signal }).then(Result.getOrThrow);
-/** Host-interpreted answers cross with the encoded failure contract. */
+/** Host-interpreted answers cross with the encoded failure contract; a run its generation's close ends is `Interrupted`. */
 const encodedPromise = <R>(runner: PromiseRunner<R>) => {
 	const run = effectPromise(runner);
 	return <A, E>(effect: Effect.Effect<A, E, R>, signal?: AbortSignal): Promise<A> =>
-		guard(() => run(effect, signal));
+		guard(() => {
+			let interrupted = false;
+			const heard = Effect.onInterrupt(effect, () =>
+				Effect.sync(() => {
+					interrupted = true;
+				})
+			);
+			return run(heard, signal).catch((error: unknown) =>
+				Promise.reject(interrupted ? new Interrupted() : error)
+			);
+		});
 };
 /** A host call without a runtime of its own: one run, failures encoded. */
 const hostRun = encodedPromise<never>(Effect.runPromise);
@@ -304,7 +314,6 @@ const activation = (ports: HostPorts, artifact: Artifact) =>
 		release: ports.release.id,
 		public_url: ports.public_url,
 		guest: Option.some(artifact.guest),
-		...(ports.overran === undefined ? {} : { overran: ports.overran }),
 		...(ports.shell.live === undefined ? {} : { preview: true as const })
 	});
 /** Host-provided records cross only this explicit Promise ABI adapter. */
@@ -326,7 +335,8 @@ const portLayers = ({ units, ...ports }: HostPorts) =>
 		units === undefined
 			? Layer.empty
 			: Layer.succeed(RunUnits, {
-					next: () => Effect.tryPromise(() => units.next()).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+					// a wait the closing generation interrupts just ends; a gate that fails holds no run back
+					next: () => Effect.tryPromise(() => units.next()).pipe(Effect.catch(Effect.logWarning))
 				})
 	);
 const identityLayer = (
@@ -436,15 +446,12 @@ const activate = Effect.fn('fuselage.hostApi.activate')(function* (ports: HostPo
 	).pipe(Layer.provideMerge(host));
 	const shell = ShellRoutes.pipe(
 		Layer.provideMerge(
-			Layer.mergeAll(
-				Layer.succeed(ShellConfig, {
-					...ports.shell,
-					client: artifact.artifact.hashes.client,
-					public_url: ports.public_url,
-					secure: ports.public_url.startsWith('https:')
-				}),
-				RateLimits.layer
-			).pipe(Layer.provideMerge(engine))
+			Layer.succeed(ShellConfig, {
+				...ports.shell,
+				client: artifact.artifact.hashes.client,
+				public_url: ports.public_url,
+				secure: ports.public_url.startsWith('https:')
+			}).pipe(Layer.provideMerge(engine))
 		)
 	);
 	const runtime = ManagedRuntime.make(
@@ -793,12 +800,15 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 	const context = yield* bootRuntime(runtime);
 	// Requests retain their captured context runner; the other link operations keep the managed runtime's scope.
 	const requestRun = effectPromise(Effect.runPromiseWith(context));
-	const raw = effectPromise<ManagedRuntime.ManagedRuntime.Services<typeof runtime>>(runtime.runPromise);
-	const run = encodedPromise<ManagedRuntime.ManagedRuntime.Services<typeof runtime>>(runtime.runPromise);
-	const manager = Context.get(context, LinkManagerService),
-		sealed = yield* Effect.provideContext(credentials(db, Context.get(context, Secrets)), context);
+	const raw = effectPromise<ManagedRuntime.ManagedRuntime.Services<typeof runtime>>(
+		runtime.runPromise
+	);
+	const run = encodedPromise<ManagedRuntime.ManagedRuntime.Services<typeof runtime>>(
+		runtime.runPromise
+	);
+	const manager = Context.get(context, LinkManagerService);
 	const linked: WorkspaceLinks = {
-		credentials: credentialPort(sealed, run),
+		resumes: true,
 		port: {
 			send: (instance, message, signal, attachments) =>
 				raw(manager.port.send(instance, message, attachments?.map(({ url, ...attachment }) => ({
@@ -818,7 +828,6 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 			}
 		},
 		resume: ({ signal }) => run(manager.resume, signal),
-		open: () => run(manager.open),
 		close: () => guard(() => runtime.dispose()),
 		hook: (request) =>
 			run(

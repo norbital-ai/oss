@@ -1,7 +1,7 @@
 // Node's resolution over a file run's tree ("Running a file"): extensions, `index` files,
 // `package.json` `exports`, `module` and `main`, and the tree's own `node_modules`, inside `/app` only. It runs in the
-// bundler process beside rolldown, over the bytes the kernel sent: nothing on disk is consulted, so a link, a host path
-// or a path out of the tree never resolves. Self-contained: the confined process may read nothing but its own code.
+// bundler process beside rolldown, over the bytes its host sent: nothing on disk is consulted, so a link, a host path
+// or a path out of the tree never resolves. Self-contained: the process may read nothing but its own code.
 import { isBuiltin } from 'node:module';
 import { posix } from 'node:path';
 

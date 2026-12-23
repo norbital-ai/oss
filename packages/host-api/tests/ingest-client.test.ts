@@ -65,7 +65,7 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
 	res.end(JSON.stringify(body));
 };
 const jobEvent = (id: string, state: string, error: string | null = null) =>
-	`event: job\ndata: ${JSON.stringify({ id, state, error })}\n\n`;
+	`event: job\ndata: ${JSON.stringify({ id, state, error, cpuMs: state === 'running' ? 0 : 1500 })}\n\n`;
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 	const chunks: Buffer[] = [];
 	req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -89,10 +89,12 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 			});
 		else if (at.pathname === '/v1/ingest/raw') {
 			const id = jobs[name ?? ''] ?? 'j1';
+			const settled = ['j1', 'j2', 'j3'].includes(id);
 			json(res, 202, {
 				id,
-				state: ['j1', 'j2', 'j3'].includes(id) ? 'succeeded' : 'running',
-				error: null
+				state: settled ? 'succeeded' : 'running',
+				error: null,
+				cpuMs: settled ? 1500 : 0
 			});
 		} else if (at.pathname === '/v1/convert') {
 			res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -333,11 +335,31 @@ describe('document_ingester', () => {
 	});
 });
 
+it('tells the CPU of an ingest once, one that failed included', async () => {
+	const told: number[] = [];
+	const ingest = document_ingester({ url, key: 'k', onCpu: (ms) => told.push(ms) }).ingest;
+	const read = (name: string) =>
+		ingest(
+			{ sha256: 'abc', name, mime: 'application/pdf', bytes: new Uint8Array([1]) },
+			{},
+			new AbortController().signal
+		);
+	await read('tender.pdf');
+	await expect(read('failed.pdf')).rejects.toThrow();
+	expect(told).toEqual([1500, 1500]);
+});
+
 it('resumes a document conversion with its result in the event stream', async () => {
 	seen.length = 0;
+	const told: number[] = [];
 	const got = await Effect.runPromise(
-		document_converter({ url, key: 'k' }).convert({ markdown: '# Cover' }, 'pdf', {})
+		document_converter({ url, key: 'k', onCpu: (ms) => told.push(ms) }).convert(
+			{ markdown: '# Cover' },
+			'pdf',
+			{}
+		)
 	);
+	expect(told).toEqual([1500]);
 	expect(got).toEqual(new Uint8Array([1, 2, 3]));
 	expect(seen.map((one) => one.path)).toEqual(['/v1/convert', '/v1/jobs/j13/events?result']);
 });

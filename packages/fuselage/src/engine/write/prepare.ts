@@ -4,7 +4,7 @@ import { canonical } from '@norbital-ai/store';
 import { FuselageError } from '../../protocol/errors.ts';
 import { LIMITS, type Invocation, type Outcome, type RowData } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
-import { envoyChannelTransform, instanceTransform } from '../integrations/instances.ts';
+import { envoyChannelTransform, envoyTransform, instanceTransform } from '../integrations/instances.ts';
 import { prepareSysUserUpdates, type SysUserUpdateHooks } from '../identity/members.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { changeInputs, judgeSubmitted } from './admit.ts';
@@ -74,6 +74,7 @@ const ENGINE_TRANSFORMS: {
 	sys_workspace: displayNameTransform('sys_workspace'),
 	sys_integration: (m, items, lookup) =>
 		instanceTransform(m, items, (id) => lookup('sys_integration', id)),
+	sys_envoy: envoyTransform,
 	sys_envoy_channel: envoyChannelTransform
 };
 

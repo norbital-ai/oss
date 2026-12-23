@@ -1,5 +1,6 @@
 import { Effect, Semaphore } from 'effect';
 import { ConversionFailed, type Converter, type Request } from './convert.ts';
+import { SpentCpu } from './process.ts';
 
 const ORIGIN = 'http://print.invalid/';
 const POLICY =
@@ -20,6 +21,7 @@ export function layoutPdf({
 	const render = Effect.fn('Convert.layoutPdf')(function* (request: Request) {
 		if (request.from !== 'layout-html' || request.to !== 'pdf')
 			return yield* new ConversionFailed({ message: 'Layout HTML requires PDF.' });
+		const spent = yield* SpentCpu;
 		return yield* Effect.acquireUseRelease(
 			Effect.tryPromise({
 				try: async () => {
@@ -77,7 +79,22 @@ export function layoutPdf({
 					catch: (cause) => cause
 				}).pipe(Effect.catch(logFailure('render'))),
 			(browser) =>
-				Effect.tryPromise({ try: () => browser.close(), catch: (cause) => cause }).pipe(
+				Effect.tryPromise({
+					try: async () => {
+						// this browser is this conversion's alone: all its processes are its CPU
+						const session = await browser.newBrowserCDPSession();
+						const { processInfo } = await session.send('SystemInfo.getProcessInfo');
+						spent(processInfo.reduce((sum, { cpuTime }) => sum + cpuTime * 1000, 0));
+					},
+					catch: (cause) => cause
+				}).pipe(
+					Effect.timeout('2 seconds'),
+					Effect.catch((cause) =>
+						Effect.logWarning("a layout's CPU could not be read; it goes unbilled", cause)
+					),
+					Effect.andThen(
+						Effect.tryPromise({ try: () => browser.close(), catch: (cause) => cause })
+					),
 					Effect.tapCause(Effect.logWarning),
 					Effect.ignore
 				)

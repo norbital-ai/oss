@@ -2,8 +2,8 @@ import { with_accounts } from './support/accounts.ts';
 import { with_envoys } from './support/envoys.ts';
 // The smart throttle through the engine entry and the test kit: a scripted `sys_1`
 // (no vendor) decides whether admitted envoy and in-app messages hold or, in an envoy's group, are filtered. It holds at
-// most 3 s and once, never filters a direct conversation, and never wedges: whatever happens to a decision, every pending
-// message stays covered by a queued run until it leaves `pending`.
+// most 3 s and once, never filters a direct chat, leaves marketing and automated email unanswered, and never wedges:
+// whatever happens to a decision, every pending message stays covered by a queued run until it leaves `pending`.
 import { describe, expect, it } from '@effect/vitest';
 import { afterAll } from 'vitest';
 import {
@@ -32,6 +32,7 @@ const TEAMS = { 't-con': { name: 'Contractors', policies: ['contractor'] } };
 
 const runtime_accounts = [
 	{ id: 'field_wa', integration: 'whatsapp', status: { state: 'connected' } },
+	{ id: 'desk_mail', integration: 'email', status: { state: 'connected' } }
 ] as const;
 
 const manifest = Result.getOrThrow(
@@ -78,6 +79,15 @@ const runtimeEnvoys = [
 		delegation: 'disabled',
 		triage: true,
 		task: 'Keep jobs up to date.'
+	},
+	{
+		id: '0199a000-0000-7000-8000-0000000000e2',
+		accounts: ['desk_mail'],
+		audience: 'public',
+		name: 'Norbius',
+		policies: ['desk'],
+		triage: true,
+		task: 'Answer enquiries.'
 	}
 ] as const;
 
@@ -132,6 +142,7 @@ type Seen = {
 	channel_classifier?: string;
 	assistant: string;
 	pending: readonly string[];
+	mail: readonly Json[];
 	earlier: readonly { readonly text: string; readonly filtered?: boolean }[];
 	asked: readonly string[];
 	exchange?: { talkingWith: string; assistantLastMessage: string };
@@ -146,7 +157,9 @@ const seen = (r: DecisionRequest): Seen => {
 			earlier: Schema.Array(
 				Schema.Struct({ text: Schema.String, filtered: Schema.optionalKey(Schema.Boolean) })
 			),
-			pending: Schema.Array(Schema.Struct({ text: Schema.String })),
+			pending: Schema.Array(
+				Schema.Struct({ text: Schema.String, mail: Schema.optionalKey(Schema.Json) })
+			),
 			talkingWith: Schema.optionalKey(Schema.String),
 			assistantLastMessage: Schema.optionalKey(Schema.String)
 		})
@@ -158,6 +171,7 @@ const seen = (r: DecisionRequest): Seen => {
 		assistant: st.assistant,
 		earlier: st.earlier,
 		pending: st.pending.map((p) => p.text),
+		mail: st.pending.flatMap((p) => (p.mail === undefined ? [] : [p.mail])),
 		asked: Object.keys(r.questions),
 		...(st.talkingWith === undefined || st.assistantLastMessage === undefined
 			? {}
@@ -183,6 +197,9 @@ function decider() {
 		mode: 'answers',
 		ask: (r) =>
 			Effect.gen(function* () {
+				// a turn's look-up asks System 1 too: these tests script the throttle alone
+				if (!Predicate.isObject(r.state) || !('directive' in r.state))
+					return yield* Effect.fail(Port.failure('sys_1')(new Error('no look-up here')));
 				port.inputs.push(seen(r));
 				if (port.mode === 'throws')
 					return yield* Effect.fail(Port.failure('sys_1')(new Error('provider down')));
@@ -210,13 +227,17 @@ function decider() {
 							probabilities: {},
 							legend: {}
 						};
-					else
+					else {
+						// `g…` asks what the connection's description lets in, every other question who is to answer
+						const [yes, no] = id.startsWith('g') ? ['in', 'out'] : ['answer', 'filter'],
+							choice = d.action === 'ignore' ? no : yes;
 						answers[id] = {
 							type: 'choice',
-							choice: d.action === 'ignore' ? 'filter' : 'answer',
+							choice,
 							confidence: 0.9,
-							probabilities: {}
+							probabilities: { [choice]: p }
 						};
+					}
 				}
 				return { answers, cost_usd: 0.0002, provider: 'scripted' };
 			})
@@ -410,7 +431,7 @@ describe('hold: at most 3 s, once', () => {
 	);
 });
 
-describe('filter: only an envoy group', () => {
+describe('filter: an envoy group, and mail no person wrote', () => {
 	it.live('a direct message is never filtered, and is not asked whether to be', () =>
 		Effect.gen(function* () {
 			yield* open();
@@ -421,6 +442,90 @@ describe('filter: only an envoy group', () => {
 			expect((yield* row('asdfgh'))['delivered_turn']).not.toBeNull();
 		})
 	);
+	/** A mail from someone outside, and what became of it: whether its text was answered. */
+	const mail = (from: string, body: string, over: { [k: string]: Json } = {}) =>
+		Effect.gen(function* () {
+			const before = t.fakes.links.sent.length;
+			yield* t.receive('desk_mail', {
+				id: `<mail${++seq}@x>`,
+				thread: null,
+				sent_at: t.clock.now(),
+				from: { address: from, name: null },
+				subject: 'Hello',
+				text: body,
+				headers: {},
+				attachments: [],
+				authenticated: true,
+				...over
+			});
+			return { ...(yield* row(body)), replies: t.fakes.links.sent.length - before };
+		});
+
+	it.live('a marketing email is kept but not answered', () =>
+		inWorkspace(
+			Effect.gen(function* () {
+				yield* open();
+				port.script = ['ignore'];
+				expect(
+					yield* mail('offers@shop.example', 'Everything half price this week', {
+						subject: 'Our biggest sale',
+						headers: { 'list-unsubscribe': '<https://shop.example/u>', 'x-mailer': 'Blast 3' }
+					})
+				).toMatchObject({ state: null, addressed: false, delivered_turn: null, replies: 0 });
+				expect(ai.requests).toEqual([]);
+				expect(port.inputs).toMatchObject([
+					{
+						kind: 'envoy email',
+						asked: ['m0'],
+						mail: [
+							{
+								address: 'offers@shop.example',
+								subject: 'Our biggest sale',
+								headers: { 'list-unsubscribe': '<https://shop.example/u>' }
+							}
+						]
+					}
+				]);
+				expect(port.inputs[0]?.mail[0]).not.toHaveProperty('headers.x-mailer');
+			})
+		)
+	);
+
+	it.live('an email that may be from a person is answered: an unsure or failed decision too', () =>
+		inWorkspace(
+			Effect.gen(function* () {
+				yield* open();
+				expect(yield* mail('mia@buyer.example', 'Could you quote 40 chairs?')).toMatchObject({
+					replies: 1
+				});
+				port.script = [{ action: 'ignore', hold: 0, p: 0.6 }];
+				expect(
+					yield* mail('leo@buyer.example', 'We met at the fair, are you free on Friday?')
+				).toMatchObject({ replies: 1 });
+				port.mode = 'throws';
+				expect(yield* mail('kim@buyer.example', 'Is the blue one in stock?')).toMatchObject({
+					replies: 1
+				});
+			})
+		)
+	);
+
+	it.live('an email that says a machine sent it is not answered, and nobody is asked', () =>
+		inWorkspace(
+			Effect.gen(function* () {
+				yield* open();
+				expect(
+					yield* mail('noa@buyer.example', 'I am away until Monday', {
+						subject: 'Re: Your quote',
+						headers: { 'auto-submitted': 'auto-replied' }
+					})
+				).toMatchObject({ state: null, addressed: false, delivered_turn: null, replies: 0 });
+				expect(port.inputs).toEqual([]);
+				expect(ai.requests).toEqual([]);
+			})
+		)
+	);
+
 	it.live('in-app is direct, even when more than one person has posted', () =>
 		Effect.gen(function* () {
 			yield* open();
@@ -688,5 +793,84 @@ describe('never wedged', () => {
 				params: []
 			});
 		})
+	);
+});
+
+describe('what gets through: the connection’s words, then its description', () => {
+	/** A case under `classifier` settings on the WhatsApp line, on an hour of its own. */
+	const under = (classifier: Json, use: Effect.Effect<void, unknown>) =>
+		Effect.gen(function* () {
+			yield* open();
+			const set = (value: Json) =>
+				t.db.write({
+					text: `UPDATE sys_integration SET classifier = $1::jsonb WHERE id = 'field_wa'`,
+					params: [value]
+				});
+			yield* set(classifier);
+			yield* use.pipe(Effect.ensuring(Effect.orDie(set(null))));
+		});
+
+	it.live('a word that keeps out wins, one that lets in passes, and neither asks System 1 whether to', () =>
+		under(
+			{ enabled: true, let_in: ['leak'], keep_out: ['lottery'] },
+			Effect.gen(function* () {
+				yield* say(DM, 'you won the lottery, no leak');
+				expect(yield* row('you won the lottery, no leak')).toMatchObject({
+					state: null,
+					addressed: false,
+					delivered_turn: null
+				});
+				expect(port.inputs).toEqual([]);
+				// in a group, the word stands for the assistant's name
+				yield* say(CAL_WA, 'there is a leak on level 3', group(71));
+				expect(yield* row('there is a leak on level 3')).toMatchObject({
+					state: 'consumed',
+					addressed: true
+				});
+				expect(port.inputs).toEqual([]);
+			})
+		)
+	);
+
+	it.live('with words alone, only they and what follows them get through', () =>
+		under(
+			{ enabled: true, let_in: ['leak'] },
+			Effect.gen(function* () {
+				yield* say(CAL_WA, 'lovely weather today');
+				expect(yield* row('lovely weather today')).toMatchObject({ addressed: false });
+				yield* say(CAL_WA, 'we have a leak');
+				expect(yield* row('we have a leak')).toMatchObject({ state: 'consumed' });
+				yield* say(CAL_WA, 'level 3, by the lift');
+				expect(yield* row('level 3, by the lift')).toMatchObject({ state: 'consumed' });
+				// what was said, never the notes the engine writes for the model
+				expect(port.inputs.at(-1)?.earlier.map(({ text }) => text)).toEqual(
+					expect.arrayContaining(['we have a leak', 'Done.'])
+				);
+				expect(JSON.stringify(port.inputs.at(-1)?.earlier)).not.toContain('[Catalogue]');
+				t.clock.advance('2h');
+				yield* say(CAL_WA, 'good evening');
+				expect(yield* row('good evening')).toMatchObject({ addressed: false });
+			})
+		)
+	);
+
+	it.live('the description decides a direct chat and a mention; unsure or failed, they are answered', () =>
+		under(
+			{ enabled: true, guidance: 'Only repairs and leaks.' },
+			Effect.gen(function* () {
+				port.script = [{ action: 'ignore', hold: 0 }];
+				yield* say(DM, 'tell me a joke');
+				expect(port.inputs[0]?.asked).toContain('g0');
+				expect(yield* row('tell me a joke')).toMatchObject({ addressed: false });
+				yield* say(CAL_WA, '@Norbius another joke', { ...group(72), invocation: 'mention' });
+				expect(yield* row('@Norbius another joke')).toMatchObject({ addressed: false });
+				port.script = [{ action: 'ignore', hold: 0, p: 0.5 }];
+				yield* say(DM, 'the ceiling is wet');
+				expect(yield* row('the ceiling is wet')).toMatchObject({ state: 'consumed' });
+				port.mode = 'throws';
+				yield* say(DM, 'is anybody there');
+				expect(yield* row('is anybody there')).toMatchObject({ state: 'consumed' });
+			})
+		)
 	);
 });

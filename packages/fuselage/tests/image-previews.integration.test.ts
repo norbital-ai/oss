@@ -309,6 +309,23 @@ it.live(
 			expect([rotated.width, rotated.height]).toEqual([8, 8]);
 			expect(rotated.data[0]).toBeGreaterThan(200);
 			expect(rotated.data[2]).toBeLessThan(40);
+			// as a JPEG where it is asked for: what a model is shown
+			const shown = jpeg.decode(
+				yield* Effect.tryPromise(() =>
+					images_port.crop(
+						orientedJpeg(6),
+						{ left: 0, top: 0.5, right: 1, bottom: 1, min_edge: 16, jpeg: true },
+						new AbortController().signal
+					)
+				)
+			);
+			expect(shown).toMatchObject({ width: 16, height: 16 });
+			expect(shown.data[2]).toBeGreaterThan(200);
+			// a smaller JPEG has no EXIF to turn it by, so its pixels stand upright
+			const smaller = yield* Effect.tryPromise(() =>
+				images_port.jpeg(orientedJpeg(6), 16, new AbortController().signal)
+			);
+			expect(jpeg.decode(smaller)).toMatchObject({ width: 8, height: 16 });
 			for (const box of [
 				{ left: -0.1, top: 0, right: 1, bottom: 1 },
 				{ left: 0.8, top: 0, right: 0.2, bottom: 1 }

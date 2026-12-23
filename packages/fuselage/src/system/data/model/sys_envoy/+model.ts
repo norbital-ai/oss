@@ -28,7 +28,8 @@ export default bind_system_model('sys_envoy')({
 		 * The smart throttle, where the host binds System 1: each message it may answer is read against the conversation's
 		 * recent window. A message that reads partial is held at most 3 s, once (a sender typing extends it within the
 		 * cap); in a group, what is not for the assistant is filtered (a mention, a reply or its name needs no decision; a
-		 * direct conversation is never filtered). Filtered messages stay in the conversation as asides.
+		 * direct chat is never filtered). Marketing and automated email is left unanswered; when the decision is unsure or
+		 * fails, it is answered. Filtered messages stay in the conversation as asides.
 		 */
 		triage: { kind: 'bool', default: false },
 		triage_scope: {

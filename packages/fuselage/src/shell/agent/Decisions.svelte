@@ -2,8 +2,7 @@
 	import { date_time, BRIEF_TIMESTAMP } from '../i18n.ts';
 	import { answer_of, type Decided } from './decisions.ts';
 	let { decision, t }: { decision: Decided; t: (key: string) => string } = $props();
-	const event = $derived(decision.event);
-	const d = $derived(decision.d);
+	const { event, d } = $derived(decision);
 </script>
 
 	<div class="mt-2 rounded-md border border-border/70 bg-muted/20 p-2 text-xs" data-decision-matrix>

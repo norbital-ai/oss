@@ -1,4 +1,4 @@
-import { madeBy, originOfRun } from '../log.ts';
+import { madeBy, madeByCaller, originOfRun } from '../log.ts';
 import { teamGraph, teamPolicies } from '../identity/graph.ts';
 import { memberTeams, membershipModels } from '../identity/teams.ts';
 import { Authorities } from '../identity/actor.ts';
@@ -17,8 +17,11 @@ import { FuselageError } from '../../protocol/errors.ts';
 import { WriteOutcome } from '../../protocol/schema.ts';
 import type { ReadIR } from '../../protocol/reads.ts';
 import { type Holder } from '../access/authority.ts';
-import { inferArgsOf, infer_facility, type InferMessageMeta, type InferTool } from '../agent/ai.ts';
+import type { InferTool } from '../agent/ai.ts';
 import { automationBrowserProfile } from '../agent/browser.ts';
+import { inferArgsOf } from '../agent/infer-args.ts';
+import type { InferMessageMeta } from '../agent/infer-turns.ts';
+import { infer_facility } from '../agent/infer.ts';
 import { SaidContent, StepContent } from '../agent/schema.ts';
 import { type AiMessage, Port, type PortFailure, type ToolBehavior } from '@norbital-ai/host-api';
 import { readInferTool } from '../agent/tools.ts';
@@ -47,7 +50,7 @@ import { notice_sends, noticeRows } from '../notifications/notify.ts';
 import { NOTICE_DELIVER } from '../notifications/queue.ts';
 import { DELIVER } from '../integrations/outbound.ts';
 import { RenderGrants, render_record } from '../render.ts';
-import { Ai, Browser, Drivers, Files, GuestIsolates, Logs, Render, RunUnits } from '../ports.ts';
+import { Ai, Browser, Drivers, Files, GuestIsolates, Logs, Render } from '../ports.ts';
 import { ReadDeps } from '../query/engine.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { Activation, AgentHost, Automations, Callables, Facilities, Guest, Identity, Live, Manifest, Reads, Turns, Wake,
@@ -62,21 +65,6 @@ import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSch
 import { BUCKET_MS, iso } from './time.ts';
 type Starter = Holder;
 const EFFECTS = new Set(['act', 'schedule', 'unschedule', 'notify', 'send', 'request', 'progress']);
-/** External host I/O facilities whose batch loops step their CPU unit per crossing (pure JS loops still hit 3 s). */
-const STEPPED_FACILITIES = new Set([
-	'ai.embed',
-	'ai.sys_1.decide',
-	'files.image',
-	'convert.document',
-	'convert.ingest',
-	'web.fetch',
-	'web.search',
-	'browser.open',
-	'browser.act',
-	'browser.read',
-	'browser.screenshot',
-	'browser.download'
-]);
 /**
  * What a facility call is to a run's gates, decoded once from its arguments with the shapes the dispatcher takes: the
  * stored files it reads (each must be the run's to read), whether it stores a new one (then the run's own),
@@ -206,8 +194,17 @@ const starterOf = (run: AutomationExecution, holder: Holder): Starter | null =>
  * The member a model effect's notices are about, whom their team and policy recipients skip: the writer whose write ran
  * it. A run a person starts reports its results to them like anyone else; a run the system started skips no one.
  */
-const raiserOf = (m: EngineManifest, run: AutomationExecution, holder: Holder): string | undefined =>
-	effectOf(m, run.automation) !== undefined && holder.actor.kind === 'member' ? holder.actor.id : undefined;
+const raiserOf = (
+	m: EngineManifest,
+	run: AutomationExecution,
+	holder: Holder
+): string | undefined =>
+	effectOf(m, run.automation) !== undefined && holder.actor.kind === 'member'
+		? holder.actor.id
+		: undefined;
+/** Whether someone not signed in caused this run: what it writes, schedules and starts carries the mark on. */
+const visitorsRun = ({ trigger }: Pick<AutomationExecution, 'trigger'>): boolean =>
+	trigger != null && 'visitor' in trigger && trigger.visitor === true;
 /** What a run's schedule records as the scheduled run's trigger: the effect and its rows, or the scheduling run. */
 function scheduledBy(
 	m: EngineManifest,
@@ -218,12 +215,14 @@ function scheduledBy(
 ): RunTrigger {
 	const effect = effectOf(m, run.automation);
 	const images = effect === undefined ? Option.none() : effectImages(run.input);
+	const mark = visitorsRun(run) ? { visitor: true as const } : {};
 	if (!durable)
 		return {
 			kind: 'system',
 			cause: 'schedule',
 			key,
 			at: atIso,
+			...mark,
 			by: { automation: run.automation, invocation: run.id }
 		};
 	return effect !== undefined && Option.isSome(images)
@@ -233,6 +232,7 @@ function scheduledBy(
 				model: effect.model,
 				verb: effect.verb,
 				records: images.value.ids,
+				...mark,
 				by: { automation: run.automation, run: run.id }
 			}
 		: {
@@ -240,6 +240,7 @@ function scheduledBy(
 				cause: 'schedule',
 				key,
 				at: atIso,
+				...mark,
 				by: { automation: run.automation, run: run.id }
 			};
 }
@@ -357,7 +358,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							durable: job !== undefined,
 							...(timer === undefined ? {} : { timer }),
 							...(run.caller === undefined ? {} : { caller: run.caller })
-						}
+						},
+						...(visitorsRun(run) ? { visitor: true as const } : {})
 					};
 				// One optimistic read boundary per confirmed commit, retained across failures within this attempt.
 				const priorReads = makeReadGuards(activation.release);
@@ -568,7 +570,8 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									...(request.value.key === undefined ? {} : { key: request.value.key }),
 									...(taskFiles === undefined ? {} : { files: taskFiles }),
 									run: `${run.id}:${key.slice(key.indexOf(':') + 1)}`,
-									policies: authority.policies
+									policies: authority.policies,
+									...(authority.visitor === true ? { visitor: true } : {})
 								})
 								.pipe(Effect.result);
 							if (Result.isSuccess(conversation))
@@ -765,7 +768,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore);
 						};
 						return yield* infer_facility(ai, {
-							load: facilities.fileLoader,
+							load: facilities.modelFiles,
 							...(Option.isSome(guestIsolates) ? { guest: guestIsolates.value } : {}),
 							...(agentHost.typeService === undefined ? {} : { typeService: agentHost.typeService }),
 							onDraft: recorded,
@@ -830,8 +833,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									job.stop();
 									return cross_failure('stopped', 'The run was stopped.');
 								}
-								// A progress checkpoint marks a completed work item in a long batch: give the next item its own CPU unit.
-								yield* (yield* RunUnits).next();
 								return { ok: true, value: null };
 							}
 							case 'scan.checkpoint': {
@@ -851,7 +852,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										return cross_failure('stopped', 'The run was stopped.');
 									}
 								}
-								yield* (yield* RunUnits).next();
 								scanBatches++;
 								if (call.more === true && scanBatches >= LIMITS.scanContinuationBatches) {
 									job.suspension = { _tag: 'Continued' };
@@ -1067,8 +1067,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										ok: false,
 										error: { kind: 'invalid', message: 'this run cannot read file' }
 									};
-								// External host I/O steps (embeddings, image inspection, System 1, web/browser) each get a fresh CPU unit.
-								if (job !== undefined && STEPPED_FACILITIES.has(call._tag)) yield* (yield* RunUnits).next();
 								// an inference's session is per attempt: a rerun's transcript is its own
 								const got = yield* facility(call, facts, `${run.attempts}:${keyOf(call._tag, '', call.args)}`);
 								yield* rememberFile(facts, got);
@@ -1191,7 +1189,15 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		const id = yield* newId;
 		const holder: Holder = { actor: { kind: 'system', run: id, by: { automation } }, policies: spec.policies, admin: false };
 		const outcome = yield* invoke({ id, automation, input, cause: 'start', depth: 0, attempts: 1, starter: null, trigger, caller }, holder, input);
-		if (outcome.kind === 'failed') return yield* Effect.fail(outcome.error);
+		if (outcome.kind === 'failed') {
+			// a call keeps no run row, so this line is all that is left of its failure
+			yield* logs.write({
+				event: 'call.failed',
+				severity: is_transient(outcome.error) ? 'warn' : 'error',
+				attributes: { automation, message: outcome.error.message.slice(0, 500) }
+			});
+			return yield* Effect.fail(outcome.error);
+		}
 		// a write that conflicted or is unknown ended the body as a refusal naming which (`finalOf`)
 		if (outcome.kind === 'refused')
 			return yield* decodeWriteOutcome(
@@ -1225,7 +1231,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		const id = yield* newId;
 		return yield* Effect.acquireUseRelease(
 			Effect.sync(() => { if (parking.parked) return false; parking.enter(id); return true; }),
-			(entered): Effect.Effect<Outcome, EngineError> => entered ? callBody(request) : Effect.succeed({ kind: 'refused', code: 'release_changed', message: 'The workspace is switching release; try again.' }),
+			(entered): Effect.Effect<Outcome, EngineError> => entered ? callBody(request).pipe(madeByCaller(request.authority, id)) : Effect.succeed({ kind: 'refused', code: 'release_changed', message: 'The workspace is switching release; try again.' }),
 			(entered) => Effect.sync(() => { if (entered) parking.leave(id); })
 		);
 	});

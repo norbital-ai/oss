@@ -8,7 +8,6 @@ import {
 	Result,
 	Schema
 } from 'effect';
-import { SecureRandom } from 'effect/crypto';
 import * as EffectArray from 'effect/Array';
 import type { Json } from '../decl/values.ts';
 import type {
@@ -25,7 +24,8 @@ import {
 	FacilityFailure,
 	Port,
 	REFERENCE,
-	type Unavailable
+	type Unavailable,
+	uuidv7
 } from '@norbital-ai/host-api';
 import {
 	type Authority,
@@ -40,7 +40,8 @@ import { Decisions, type DecisionUse, type ReadsShape, type ShapeOf } from './se
 import { catalog_of } from './access/pred.ts';
 import { exposed, grantedArms, outputsOf } from './access/authority.ts';
 import { q } from '@norbital-ai/store';
-import { clip, PUBLIC_ENVOY } from './agent/schema.ts';
+import { PUBLIC_ENVOY } from './agent/conversation-list.ts';
+import { clip } from './agent/schema.ts';
 import { RunOutputRow, readsRunResult } from './runs/rows.ts';
 import { outputFiles } from './runs/output-files.ts';
 import * as ir from '../protocol/reads.ts';
@@ -159,32 +160,34 @@ export const decisionUsage = Effect.fn('Decisions.usage')(function* (
 		}
 	});
 });
+/** One `sys_1` call and its two log lines; `logged` is the state its event keeps, where the whole is too long to. */
+export const decide = Effect.fn('Decisions.decide')(function* (
+	{ ai, logs }: { readonly ai: ShapeOf<typeof Ai>; readonly logs: Logs['Service'] },
+	use: DecisionUse,
+	request: DecisionRequest,
+	{ ms, logged = request.state }: { readonly ms?: number; readonly logged?: DecisionRequest['state'] } = {}
+) {
+	const started = yield* Clock.currentTimeMillis;
+	const result = yield* Effect.result(ask(ai, request, ms));
+	const event = Result.isSuccess(result) ? result.success : wireFailure(result.failure);
+	const origin = yield* Origin,
+		// a decision outside any run or turn is its own invocation, its two lines one
+		invocation = origin.invocation ?? uuidv7();
+	yield* Effect.andThen(
+		decisionUsage(logs, use, request, event, (yield* Clock.currentTimeMillis) - started),
+		logs.write({
+			severity: Result.isSuccess(result) ? 'info' : 'warn',
+			event: 'decision.made',
+			attributes: decisionEvent(use, { ...request, state: logged }, event)
+		})
+	).pipe(madeBy({ ...origin, invocation }));
+	return yield* Effect.fromResult(result);
+});
 export const DecisionsLive = Layer.effect(
 	Decisions,
 	Effect.gen(function* () {
-		const ai = yield* Ai,
-			crypto = yield* SecureRandom.SecureRandom,
-			logs = yield* Logs;
-		return Decisions.of({
-			decide: Effect.fn('Decisions.decide')(function* (use, request) {
-				const started = yield* Clock.currentTimeMillis;
-				const result = yield* Effect.result(ask(ai, request));
-				const event = Result.isSuccess(result) ? result.success : wireFailure(result.failure);
-				const origin = yield* Origin,
-					// a decision outside any run or turn is its own invocation, its two lines one
-					invocation = origin.invocation ?? (yield* crypto.uuidV7());
-				yield* Effect.andThen(
-					decisionUsage(logs, use, request, event, (yield* Clock.currentTimeMillis) - started),
-					logs.write({
-						severity: Result.isSuccess(result) ? 'info' : 'warn',
-						event: 'decision.made',
-						attributes: decisionEvent(use, request, event)
-					})
-				).pipe(madeBy({ ...origin, invocation }));
-				if (Result.isFailure(result)) return yield* Effect.fail(result.failure);
-				return result.success;
-			})
-		});
+		const ports = { ai: yield* Ai, logs: yield* Logs };
+		return Decisions.of({ decide: (use, request) => decide(ports, use, request) });
 	})
 );
 

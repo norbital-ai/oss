@@ -1,7 +1,7 @@
-// Shared burst-triage scoring, attachment preparation, and System 1 decision helpers
-// used by both in-app smart throttle (`agent/throttle.ts`) and unified channel triage (`conversations/triage.ts`).
+// What a burst's triage asks System 1 and reads from its answer: whether the text has ended and how long to hold it, for
+// the in-app throttle (`agent/throttle.ts`) and channel triage (`conversations/triage.ts`), whose files it prepares.
 import { Effect, Option } from 'effect';
-import { type DecisionRequest, Port } from '@norbital-ai/host-api';
+import type { DecisionRequest } from '@norbital-ai/host-api';
 import { triageAttachments } from '../agent/attachments.ts';
 import type { FileRef } from '../agent/schema.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
@@ -11,10 +11,10 @@ import type { Ai, Files, Images, Logs } from '../ports.ts';
 type TriageDecision = Parameters<typeof decisionEvent>[2];
 
 export const WINDOW_ROWS = 30;
-/** Below this the decider is guessing, and a guessed hold is only delay. */
-export const PARTIAL_MIN_PROBABILITY = 0.7;
+/** Below this the decider is guessing: a guessed hold is only delay, and a guessed filter leaves a person unanswered. */
+const SURE_PROBABILITY = 0.7;
 
-export const COMPLETENESS = {
+const COMPLETENESS = {
 	complete: 'it can be acted on as sent: a question, request or statement, however short or casual',
 	partial:
 		'it is visibly unfinished: it stops mid-sentence, ends on a connective or a colon, or announces a next part that has not arrived'
@@ -24,10 +24,8 @@ export const COMPLETENESS = {
 export const holdLevels = (maxMs: number): readonly string[] =>
 	Array.from({ length: maxMs / 1000 + 1 }, (_, i) => `${i} s`);
 
-export const HOLD_LEVELS = holdLevels(3000);
-
 export const completenessQuestions = (
-	levels: readonly string[] = HOLD_LEVELS
+	levels: readonly string[]
 ): Pick<DecisionRequest['questions'], 'text' | 'hold'> => ({
 	text: {
 		type: 'choice',
@@ -84,10 +82,10 @@ export const prepareTriageAttachments = Effect.fn('Triage.prepareAttachments')(f
 
 /** Runs a System 1 triage decision, normalizing Unavailable and FacilityFailure into `TriageDecision`. */
 export const askTriage = (
-	ai: Ai['Service'] | undefined,
+	ai: Ai['Service'],
 	req: DecisionRequest
 ): Effect.Effect<TriageDecision> =>
-	(ai === undefined ? Port.unavailable('ai') : ask(ai, req)).pipe(
+	ask(ai, req).pipe(
 		Effect.catch((error) =>
 			Effect.succeed(
 				error._tag === 'Unavailable'
@@ -101,18 +99,22 @@ export const askTriage = (
 		)
 	);
 
-/** Whether System 1 judged the pending burst visibly unfinished with sufficient confidence. */
-export const isPartialDecision = (d: TriageDecision, bad: boolean): boolean => {
-	const text = bad ? undefined : 'answers' in d ? d.answers['text'] : undefined;
+/** Whether System 1 answered `question` with `choice` and is sure of it; a failed decision is sure of nothing. */
+export const surely = (d: TriageDecision, bad: boolean, question: string, choice: string): boolean => {
+	const answer = !bad && 'answers' in d ? d.answers[question] : undefined;
 	return (
-		text?.type === 'choice' &&
-		text.choice === 'partial' &&
-		(text.probabilities['partial'] ?? 0) >= PARTIAL_MIN_PROBABILITY
+		answer?.type === 'choice' &&
+		answer.choice === choice &&
+		(answer.probabilities[choice] ?? 0) >= SURE_PROBABILITY
 	);
 };
 
+/** Whether System 1 judged the pending burst visibly unfinished with sufficient confidence. */
+export const isPartialDecision = (d: TriageDecision, bad: boolean): boolean =>
+	surely(d, bad, 'text', 'partial');
+
 /** Clamped hold duration in seconds (at least 1 s, at most `maxMs / 1000`). */
 export const holdSeconds = (d: TriageDecision, bad: boolean, maxMs: number): number => {
-	const score = bad ? undefined : 'answers' in d ? d.answers['hold'] : undefined;
+	const score = !bad && 'answers' in d ? d.answers['hold'] : undefined;
 	return Math.min(maxMs / 1000, Math.max(1, score?.type === 'score' ? score.score : 1));
 };

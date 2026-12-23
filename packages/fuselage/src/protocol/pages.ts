@@ -5,6 +5,7 @@ import * as HttpServerResponse from 'effect/http/HttpServerResponse';
 import type { Artifact } from '../engine/artifact/read.ts';
 import type { CrossAnswer } from '../engine/contracts.ts';
 import { Activation, Guest, GuestLimits, Manifest, Reads } from '../engine/services.ts';
+import { RateLimits } from '../engine/access/limits.ts';
 import { ShellHandler, type PublicPageRoute } from '../shell/host.ts';
 import { audience_of, frame_policy, route, type ShellManifest } from '../shell/nav.ts';
 import { FuselageError } from './errors.ts';
@@ -14,8 +15,7 @@ import {
 	readAdmitted,
 	requestReadRate,
 	requestUrl,
-	response_error,
-	RateLimits
+	response_error
 } from './http.ts';
 import { PublicBoot, PublicHydration, PublicReads, toPublicBoot } from './public-page.ts';
 

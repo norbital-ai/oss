@@ -8,13 +8,13 @@ import { SYSTEM } from '../../../system/index.ts';
 import { actor_ref } from '../../access/actor.ts';
 import { outputsOf, readsAny } from '../../access/authority.ts';
 import { routesApproval } from '../../approvals/lock.ts';
-import type { Authority, Bindings, Outcome } from '../../contracts.ts';
+import type { Authority, Bindings, DeleteArm, Outcome, WriteArm } from '../../contracts.ts';
 import { stableId } from '../../conversations/store.ts';
 import type { EngineError } from '../../errors.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import type { Http } from '../../ports.ts';
 import { MODEL_FILES, type ToolAnswer } from '../ai.ts';
-import type { WorkspaceScope } from '../code-mode-lint.ts';
+import type { WorkspaceScope } from '../code-mode-scope.ts';
 import { localTime, size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
 import type { AgentEngine as Engine } from '../index.ts';
@@ -29,12 +29,19 @@ import {
 	VERBS,
 	type Spec,
 	type ToolContext,
-	type Validators
+	type Validators,
+	type OpenedFile
 } from './types.ts';
 import { failedAnswer } from './jobs.ts';
 
 export const decodeView = Schema.decodeUnknownResult(ToolView);
 const decodeJson = Schema.decodeUnknownOption(Schema.Json);
+
+/** A tool handler's steps, as `AddTool` runs them. */
+export type Handling = Effect.gen.Return<ToolAnswer, EngineError | PortFailure>;
+/** What a tool's definition decodes its input to. */
+export type InputOf<Tool extends { readonly decode: (input: unknown) => Effect.Effect<unknown, unknown> }> =
+	Effect.Success<ReturnType<Tool['decode']>>;
 
 export const ok = (result: Json): ToolAnswer => ({ result });
 
@@ -47,20 +54,19 @@ export const guard = (
 
 const PACKAGES = ': installed packages are outside the workspace: workspace_lang reads their types.';
 
-export const outsideSource = (asked: string, path: string): string | undefined =>
-	path.split('/').includes('node_modules')
-		? `${asked}${PACKAGES}`
-		: path === '.norbital' || path.startsWith('.norbital/')
-			? `${asked}: the build writes .norbital from your source (a model's binding from its +model.ts) and it is never read: workspace_lang reads its types.`
-			: undefined;
-
-export const sourcePath = (path: string) => {
-	const parts: string[] = [];
-	for (const part of path.split('/'))
-		if (part === '..') parts.pop();
-		else if (part !== '' && part !== '.') parts.push(part);
-	return parts.join('/');
+export const outsideSource = (asked: string, path: string): string | undefined => {
+	if (path.split('/').includes('node_modules')) return `${asked}${PACKAGES}`;
+	return before(path, '/') === '.norbital'
+		? `${asked}: the build writes .norbital from your source (a model's binding from its +model.ts) and it is never read: workspace_lang reads its types.`
+		: undefined;
 };
+
+export const sourcePath = (path: string) =>
+	path
+		.split('/')
+		.filter((part) => part !== '' && part !== '.')
+		.reduce<string[]>((at, part) => (part === '..' ? at.slice(0, -1) : [...at, part]), [])
+		.join('/');
 
 export const truncatedNote = (shown: number) =>
 	`(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)`;
@@ -78,177 +84,180 @@ export const linePage = (
 		: { window: w };
 };
 
-export const filePage = (path: string, text: string, offset?: number, limit?: number) => {
-	const all = sourceLines(text),
-		total = all.length,
-		most = Math.min(limit ?? READ_LINES, READ_LINES),
-		tail = offset !== undefined && offset > total,
-		from =
-			offset !== undefined && offset < 0
-				? Math.max(1, total + 1 + offset)
-				: tail
-					? Math.max(1, total + 1 - Math.min(limit ?? TAIL_LINES, TAIL_LINES))
-					: Math.max(1, offset ?? 1),
-		lines: string[] = [];
-	let bytes = 0,
-		next: number | undefined;
-	for (let n = from; n <= total; n++) {
-		const raw = all[n - 1] ?? '',
-			line = `${n}: ${raw.length > LINE_CHARS ? `${raw.slice(0, LINE_CHARS)}... (line truncated to ${LINE_CHARS} chars)` : raw}`;
-		if (lines.length === most || (lines.length > 0 && bytes + size(line) > PAGE_BYTES)) {
-			next = n;
-			break;
-		}
-		bytes += size(line) + 1;
+/** The first line a read shows: `offset`, counted from the end below 0; past the end, where the file's last lines start. */
+const firstLine = (total: number, offset = 1, limit: number) => {
+	if (offset < 0) return Math.max(1, total + 1 + offset);
+	if (offset > total) return Math.max(1, total + 1 - Math.min(limit, TAIL_LINES));
+	return Math.max(1, offset);
+};
+
+const clipped = (line: string) =>
+	line.length > LINE_CHARS
+		? `${line.slice(0, LINE_CHARS)}... (line truncated to ${LINE_CHARS} chars)`
+		: line;
+
+/** At most `most` numbered lines from `from`, and no more than a page's bytes unless the first alone is. */
+const numberedLines = (all: readonly string[], from: number, most: number): readonly string[] => {
+	const lines: string[] = [];
+	let bytes = 0;
+	for (const [at, raw] of all.slice(from - 1, from - 1 + most).entries()) {
+		const line = `${from + at}: ${clipped(raw)}`;
+		bytes += size(line);
+		if (at > 0 && bytes > PAGE_BYTES) break;
+		bytes += 1;
 		lines.push(line);
 	}
-	const to = from + lines.length - 1;
+	return lines;
+};
+
+const continued = (next: number, total: number) =>
+	next > total ? [] : [`[Output truncated. Continue reading with offset: ${next}]`];
+
+export const filePage = (path: string, text: string, offset?: number, limit = READ_LINES) => {
+	const all = sourceLines(text),
+		total = all.length,
+		from = firstLine(total, offset, limit),
+		lines = numberedLines(all, from, Math.min(limit, READ_LINES)),
+		next = from + lines.length;
+	const shown = lines.length === 0 ? '0 lines' : `lines ${from}-${next - 1}`,
+		past =
+			offset === undefined || offset <= total
+				? ''
+				: ` (offset ${offset} is past the end; the file has ${total} ${total === 1 ? 'line' : 'lines'})`;
+	return [`Read file ${path}, ${shown}${past}`, ...lines, ...continued(next, total)].join('\n');
+};
+
+/** The names directly in the folder `path`: its folders, each ending in `/`, then its files. */
+const entriesIn = (path: string, files: readonly string[]): readonly string[] => {
+	const prefix = path === '' ? '' : `${path}/`,
+		inside = files.filter((file) => file.startsWith(prefix)).map((file) => file.slice(prefix.length)),
+		folders = inside.filter((file) => file.includes('/')).map((file) => `${before(file, '/')}/`);
+	return [folders, inside.filter((file) => !file.includes('/'))].flatMap((names) =>
+		[...new Set(names)].sort((a, b) => a.localeCompare(b))
+	);
+};
+
+export const directoryPage = (path: string, files: readonly string[], offset = 1, limit = READ_LINES) => {
+	const entries = entriesIn(path, files),
+		from = Math.max(1, offset),
+		shown = entries.slice(from - 1, from - 1 + Math.min(limit, READ_LINES)),
+		next = from + shown.length;
 	return [
-		(lines.length === 0 ? `Read file ${path}, 0 lines` : `Read file ${path}, lines ${from}-${to}`) +
-			(tail
-				? ` (offset ${offset} is past the end; the file has ${total} ${total === 1 ? 'line' : 'lines'})`
-				: ''),
-		...lines,
-		...(next === undefined ? [] : [`[Output truncated. Continue reading with offset: ${next}]`])
+		`Read directory ${path || '.'}, ${shown.length === 0 ? '0 entries' : `entries ${from}-${next - 1}`}`,
+		...shown,
+		...continued(next, entries.length)
 	].join('\n');
 };
 
-export const directoryPage = (path: string, files: readonly string[], offset?: number, limit?: number) => {
-	const prefix = path === '' ? '' : `${path}/`,
-		entries = [
-			...new Set(
-				files
-					.filter((file) => file.startsWith(prefix))
-					.map((file) => {
-						const rest = file.slice(prefix.length),
-							slash = rest.indexOf('/');
-						return slash === -1 ? rest : rest.slice(0, slash + 1);
-					})
-			)
-		].sort((a, b) =>
-			a.endsWith('/') === b.endsWith('/') ? a.localeCompare(b) : a.endsWith('/') ? -1 : 1
-		),
-		from = Math.max(1, offset ?? 1),
-		shown = entries.slice(from - 1, from - 1 + Math.min(limit ?? READ_LINES, READ_LINES)),
-		next = from - 1 + shown.length < entries.length ? from + shown.length : undefined,
-		name = path === '' ? '.' : path;
-	return [
-		shown.length === 0
-			? `Read directory ${name}, 0 entries`
-			: `Read directory ${name}, entries ${from}-${from + shown.length - 1}`,
-		...shown,
-		...(next === undefined ? [] : [`[Output truncated. Continue reading with offset: ${next}]`])
-	].join('\n');
+const grepHeading = (count: number, truncated: boolean) => {
+	if (truncated) return `Showing ${count} matching lines (more exist)`;
+	return count === 0 ? 'No matches found' : `Found ${count} matches`;
 };
 
 export const grepAnswer = (
 	hits: readonly { readonly path: string; readonly line: number; readonly text: string }[],
 	truncated: boolean
 ) => {
-	const lines = [
-		truncated
-			? `Showing ${hits.length} matching lines (more exist)`
-			: hits.length === 0
-				? 'No matches found'
-				: `Found ${hits.length} matches`
-	];
-	let current = '';
-	for (const hit of hits) {
-		if (current !== hit.path) {
-			if (current !== '') lines.push('');
-			current = hit.path;
-			lines.push(`${hit.path}:`);
-		}
-		lines.push(`  Line ${hit.line}: ${hit.text}`);
-	}
-	return [...lines, ...(truncated ? ['', truncatedNote(hits.length)] : [])].join('\n');
+	// each file's hits under its path, a blank line before every file but the first
+	const lines = hits.flatMap(({ path, line, text }, at) => [
+		...(path === hits[at - 1]?.path ? [] : ['', `${path}:`]),
+		`  Line ${line}: ${text}`
+	]);
+	return [
+		grepHeading(hits.length, truncated),
+		...lines.slice(1),
+		...(truncated ? ['', truncatedNote(hits.length)] : [])
+	].join('\n');
 };
+
+/** What a glob's tokens match; any other is itself. */
+const GLOB: { readonly [token: string]: string } = {
+	'**/': '(?:.*/)?',
+	'**': '.*',
+	'*': '[^/]*',
+	'?': '[^/]',
+	'{': '(?:'
+};
+/** Inside braces a comma parts the choices and `}` ends them; outside, both are themselves. */
+const BRACED: { readonly [token: string]: string } = { ',': '|', '}': ')' };
 
 /** A glob as ripgrep's `--glob` reads it: `**`, `*`, `?` and `{a,b}`; with no `/` it matches at any depth. */
 export const globRegExp = (glob: string) => {
 	const rooted = glob.includes('/') ? glob.replace(/^\.?\//, '') : `**/${glob}`;
-	let regex = '',
-		braces = 0;
-	for (let at = 0; at < rooted.length; at++) {
-		const char = rooted[at] ?? '';
-		if (char === '*' && rooted[at + 1] === '*') {
-			at++;
-			if (rooted[at + 1] === '/') {
-				at++;
-				regex += '(?:.*/)?';
-			} else regex += '.*';
-		} else if (char === '*') regex += '[^/]*';
-		else if (char === '?') regex += '[^/]';
-		else if (char === '{') {
-			braces++;
-			regex += '(?:';
-		} else if (char === '}' && braces > 0) {
-			braces--;
-			regex += ')';
-		} else if (char === ',' && braces > 0) regex += '|';
-		else regex += char.replace(/[.+^$()|\\[\]{}]/g, '\\$&');
-	}
+	let braces = 0;
+	const regex = rooted.replace(/\*\*\/?|[*?{},.+^$()|\\[\]]/g, (token) => {
+		const braced = braces > 0 ? BRACED[token] : undefined;
+		if (token === '{') braces++;
+		if (braced === ')') braces--;
+		return braced ?? GLOB[token] ?? `\\${token}`;
+	});
 	return new RegExp(`^${regex}$`);
 };
 
-export const sourceTree = (files: readonly string[]): string => {
-	type Folder = Map<string, Folder | null>;
-	const root: Folder = new Map(),
-		noted = new Set<string>(),
-		lines = ['/  <- cwd'];
-	for (const file of files) {
-		const folders = file.split('/'),
-			name = folders.pop() ?? '';
-		let at = root;
-		for (const folder of folders) {
-			const next: Folder = at.get(folder) ?? new Map();
-			at.set(folder, next);
-			at = next;
-		}
-		at.set(name, null);
-	}
-	const walk = (folder: Folder, path: string, indent: string) => {
-		const names = [...folder.keys()].sort();
-		for (const [i, name] of names.entries()) {
-			const last = i === names.length - 1,
-				inner = folder.get(name),
-				shown = inner == null ? name : `${name}/`,
-				role = inner == null ? role_at(`${path}${name}`) : undefined,
-				note =
-					role === undefined || noted.has(role.role) ? FOLDER_NOTES[`${path}${shown}`] : role.note;
-			if (role !== undefined) noted.add(role.role);
-			lines.push(`${indent}${last ? '└── ' : '├── '}${shown}${note ? `  ${note}` : ''}`);
-			if (inner != null) walk(inner, `${path}${name}/`, `${indent}${last ? '    ' : '│   '}`);
-		}
-	};
-	walk(root, '', '');
-	return lines.join('\n');
+/** What a path of the tree is for: its role, said once by the first file that has it, else its folder's note. */
+const treeNote = (path: string, noted: Set<string>): string | undefined => {
+	const role = path.endsWith('/') ? undefined : role_at(path);
+	if (role === undefined || noted.has(role.role)) return FOLDER_NOTES[path];
+	noted.add(role.role);
+	return role.note;
 };
+
+const INNER = { branch: '├── ', stem: '│   ' } as const;
+const LAST = { branch: '└── ', stem: '    ' } as const;
+
+/** The lines of a folder's `files`, each named from that folder, whose own path is `path`. */
+const treeLines = (
+	files: readonly string[],
+	path: string,
+	indent: string,
+	noted: Set<string>
+): readonly string[] => {
+	const entries = Map.groupBy(files, (file) => before(file, '/')),
+		names = [...entries.keys()].sort();
+	return names.flatMap((name, at) => {
+		const { branch, stem } = at === names.length - 1 ? LAST : INNER,
+			inside = (entries.get(name) ?? [])
+				.filter((file) => file !== name)
+				.map((file) => file.slice(name.length + 1)),
+			shown = inside.length === 0 ? name : `${name}/`,
+			note = treeNote(`${path}${shown}`, noted);
+		return [
+			`${indent}${branch}${shown}${note ? `  ${note}` : ''}`,
+			...treeLines(inside, `${path}${shown}`, `${indent}${stem}`, noted)
+		];
+	});
+};
+
+export const sourceTree = (files: readonly string[]): string =>
+	['/  <- cwd', ...treeLines(files, '', '', new Set())].join('\n');
+
+const deletesChild = (row: Json): boolean =>
+	isObj(row) &&
+	isObj(row['set']) &&
+	Object.values(row['set']).some((v) => isObj(v) && v['delete'] !== undefined);
+const sweepingRows = (input: Json | undefined): boolean =>
+	isList(input) && (input.length > 1 || input.some(deletesChild));
+const sweepingImport = (input: Json | undefined): boolean =>
+	isObj(input) &&
+	input['dry_run'] !== true &&
+	((isList(input['rows']) && input['rows'].length > 1) || isObj(input['prune']));
 
 /**
  * A write the person confirms on a card: a delete, a batch of more than one row, an import that prunes, or an update
  * that deletes a child. One plain create or update runs directly.
  */
 export const sweeping = (callable: string, input: Json | undefined): boolean => {
-	const verb = callable.slice(callable.lastIndexOf('.') + 1);
-	if (verb === 'delete') return true;
-	if (verb === 'import')
-		return (
-			isObj(input) &&
-			input['dry_run'] !== true &&
-			((isList(input['rows']) && input['rows'].length > 1) || isObj(input['prune']))
-		);
-	if (verb !== 'create' && verb !== 'update') return false;
-	const rows = isList(input) ? input : [];
-	return (
-		rows.length > 1 ||
-		rows.some(
-			(row) =>
-				isObj(row) &&
-				isObj(row['set']) &&
-				Object.values(row['set']).some((v) => isObj(v) && v['delete'] !== undefined)
-		)
-	);
+	switch (callable.slice(callable.lastIndexOf('.') + 1)) {
+		case 'delete':
+			return true;
+		case 'import':
+			return sweepingImport(input);
+		case 'create':
+		case 'update':
+			return sweepingRows(input);
+		default:
+			return false;
+	}
 };
 
 /** Recheck the same actor and host grant at preparation and at settlement. */
@@ -299,12 +308,10 @@ const ADMIN_READS: ReadonlySet<string> = new Set([
  */
 export function readOutputs(m: EngineManifest, a: Authority, root: string): readonly string[] {
 	if (root === 'sys_run') return [];
-	return outputsOf(m, root).filter((output) => {
-		const arms = a.models[root]?.read[output]?.[root] ?? [];
-		return Object.hasOwn(SYSTEM.models, root)
-			? arms.some((arm) => arm.policy !== '$admin' || ADMIN_READS.has(root))
-			: arms.length > 0;
-	});
+	const administered = !Object.hasOwn(SYSTEM.models, root) || ADMIN_READS.has(root);
+	return outputsOf(m, root).filter((output) =>
+		(a.models[root]?.read[output]?.[root] ?? []).some((arm) => administered || arm.policy !== '$admin')
+	);
 }
 
 export const outputLayers = (m: EngineManifest, root: string, output: string) => {
@@ -324,6 +331,24 @@ export function readPaths(m: EngineManifest, a: Authority): string[] {
 	]);
 }
 
+/** The relations directly below `path` among layer paths: `lines` below `orders` in `orders.lines` and `orders.lines.item`. */
+export const relationsBelow = (paths: readonly string[], path: string): readonly string[] =>
+	paths
+		.filter((one) => one.startsWith(`${path}.`))
+		.map((one) => one.slice(path.length + 1))
+		.filter((relation) => !relation.includes('.'));
+
+/** The grants under which the actor writes `model` by `verb`; an import writes as a create or an update. */
+export const writeArms = (
+	a: Authority,
+	model: string,
+	verb: (typeof VERBS)[number]
+): readonly (WriteArm | DeleteArm)[] => {
+	const grants = a.models[model];
+	if (grants === undefined) return [];
+	return verb === 'import' ? [...grants.create, ...grants.update] : grants[verb];
+};
+
 export function mayDecide(m: Engine['manifest'], a: Authority): boolean {
 	return (
 		a.actor.kind === 'member' &&
@@ -339,23 +364,22 @@ export type FileSync = {
 	readonly modes: readonly ('import' | 'template' | 'export')[];
 };
 
+const syncModes = (a: Authority, model: string): FileSync['modes'] => [
+	...(a.admin || writeArms(a, model, 'import').length > 0 ? (['import'] as const) : []),
+	...(readsAny(a, model) ? (['template', 'export'] as const) : [])
+];
+
 /** The file syncs (`with: 'file'`) a member may run: import where they write the model, template and export where they read it. */
-export const fileSyncs = (m: EngineManifest, a: Authority): FileSync[] =>
-	a.actor.kind !== 'member'
-		? []
-		: Object.entries(m.exposures).flatMap(([model, spec]) =>
-				Object.entries(spec.syncs ?? {}).flatMap(([sync, entry]) => {
-					if (entry.with !== 'file') return [];
-					const grants = a.models[model];
-					const modes = [
-						...(a.admin || (grants?.create.length ?? 0) + (grants?.update.length ?? 0) > 0
-							? (['import'] as const)
-							: []),
-						...(readsAny(a, model) ? (['template', 'export'] as const) : [])
-					];
-					return modes.length === 0 ? [] : [{ model, sync, modes }];
-				})
-			);
+export const fileSyncs = (m: EngineManifest, a: Authority): FileSync[] => {
+	if (a.actor.kind !== 'member') return [];
+	return Object.entries(m.exposures)
+		.flatMap(([model, spec]) =>
+			Object.entries(spec.syncs ?? {})
+				.filter(([, entry]) => entry.with === 'file')
+				.map(([sync]) => ({ model, sync, modes: syncModes(a, model) }))
+		)
+		.filter(({ modes }) => modes.length > 0);
+};
 
 /** What the actor reaches of the workspace, as its Code Mode types and declarations show it. */
 export const workspaceScope = (
@@ -365,52 +389,45 @@ export const workspaceScope = (
 	syncs: readonly FileSync[],
 	settings: 'none' | 'own' | 'workspace' = a.admin ? 'workspace' : 'own'
 ): WorkspaceScope => {
-	const writableAt = (model: string, verb: 'create' | 'update', path: string) => {
+	const writable: WorkspaceScope['writable'] = (model, verb, path) => {
 		const arms = a.admin
 			? [layered(m).exposures[model]?.[verb]?.columns ?? {}]
 			: (a.models[model]?.[verb] ?? []).map((arm) => arm.columns);
 		return new Set(
 			arms.flatMap((columns) => [
 				...(columns[path] ?? []),
-				...Object.keys(columns).flatMap((p) => {
-					const relation = p.startsWith(`${path}.`) ? p.slice(path.length + 1) : '';
-					return relation === '' || relation.includes('.') ? [] : [relation];
-				})
+				...relationsBelow(Object.keys(columns), path)
 			])
 		);
 	};
 	return {
 		outputs: (model) => readOutputs(m, a, model),
-		writable: (model, verb) => writableAt(model, verb, model),
-		writableAt,
+		writable,
 		acts: new Set(acts.keys()),
 		automations: new Set(a.automations),
-		syncs: new Set(syncs.map((one) => `${one.model}.${one.sync}`)),
-		syncModes: new Map(syncs.map((one) => [`${one.model}.${one.sync}`, one.modes] as const)),
+		syncs: new Map(syncs.map((one) => [`${one.model}.${one.sync}`, one.modes] as const)),
 		admin: a.admin,
 		settings
 	};
 };
 
+/** Whether `model` takes `verb` at all: an import needs its create, and a key to match rows by. */
+const declares = (m: EngineManifest, model: string, verb: (typeof VERBS)[number]): boolean => {
+	const exposure = m.exposures[model];
+	return verb === 'import'
+		? exposure?.create !== undefined && (m.models[model]?.key?.length ?? 0) > 0
+		: exposure?.[verb] !== undefined;
+};
+
 export function callablesFor(m: EngineManifest, a: Authority): Map<string, Spec> {
 	const acts = new Map<string, Spec>();
-	for (const [c, spec] of Object.entries(m.exposures)) {
-		const ca = a.models[c];
-		for (const v of VERBS) {
-			const arms =
-				v === 'import'
-					? Math.max(ca?.create.length ?? 0, ca?.update.length ?? 0)
-					: (ca?.[v].length ?? 0);
-			const declared =
-				v === 'import'
-					? spec.create !== undefined && (m.models[c]?.key?.length ?? 0) > 0
-					: spec[v] !== undefined;
-			if (declared && (a.admin || arms > 0))
-				acts.set(
-					`${c}.${v}`,
-					Object.hasOwn(SYSTEM.models, c) && c !== 'sys_user' ? { confirm: true } : {}
-				);
-		}
+	for (const model of Object.keys(m.exposures)) {
+		const spec: Spec =
+			Object.hasOwn(SYSTEM.models, model) && model !== 'sys_user' ? { confirm: true } : {};
+		const verbs = VERBS.filter(
+			(verb) => declares(m, model, verb) && (a.admin || writeArms(a, model, verb).length > 0)
+		);
+		for (const verb of verbs) acts.set(`${model}.${verb}`, spec);
 	}
 	if (mayDecide(m, a)) acts.set(APPROVE, { confirm: true });
 	return acts;
@@ -450,18 +467,28 @@ export const requestId = (
 		...(key === undefined ? [x.turn, call] : [key])
 	);
 
-export type OpenedFile = { mime: string; bytes: Uint8Array; id?: string };
-
+const wholePicture = ({ part }: OpenedFile) => part !== true;
+const openedNow = ({ call }: OpenedFile) => call === undefined;
+/**
+ * Puts a file in the turn's view. Where there is no room, enlarged parts go first and then what earlier calls opened:
+ * the model can open either again.
+ */
 export const attach = (files: OpenedFile[], file: OpenedFile): 'shown' | 'none' => {
 	if (file.id !== undefined && files.some((f) => f.id === file.id)) return 'shown';
-	const bytes = files.reduce((sum, f) => sum + f.bytes.byteLength, 0) + file.bytes.byteLength;
-	if (files.length >= MODEL_FILES.count || bytes > MODEL_FILES.bytes) return 'none';
+	const room = () =>
+		files.length < MODEL_FILES.count &&
+		files.reduce((sum, f) => sum + f.bytes.byteLength, file.bytes.byteLength) <= MODEL_FILES.bytes;
+	for (const stays of file.part === true ? [] : [wholePicture, openedNow])
+		if (!room()) files.splice(0, files.length, ...files.filter(stays));
+	if (!room()) return 'none';
 	files.push(file);
 	return 'shown';
 };
 
 export const ATTACHED = {
-	shown: 'shown on your next step only',
+	shown: 'in view for the rest of this turn',
+	enlarged:
+		'in view for the rest of this turn as four pictures, the whole and its three parts enlarged: read it from them, no call shows more of it',
 	none: 'not shown: too many images at once'
 } as const;
 

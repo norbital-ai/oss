@@ -97,11 +97,15 @@ export const stage = Effect.fn('Fuselage.stage')(function* (
 			yield* e.log.emit(severity, event, { callable: `${r.model}.${r.verb}`, ...attributes });
 		});
 	const settled = Effect.fnUntraced(function* (o: Outcome) {
-		if (!took && e.log !== undefined && (o.kind === 'refused' || o.kind === 'conflict'))
-			yield* e.log.emit('warn', 'act.refused', {
-				callable: `${r.model}.${r.verb}`,
-				code: o.kind === 'refused' ? o.code : 'conflict'
-			});
+		if (took || e.log === undefined || (o.kind !== 'refused' && o.kind !== 'conflict')) return o;
+		const code = o.kind === 'refused' ? o.code : 'conflict',
+			// nobody refused it: the workspace's own code threw
+			threw = o.kind === 'refused' && o.code === 'internal';
+		yield* e.log.emit(threw ? 'error' : 'warn', 'act.refused', {
+			callable: `${r.model}.${r.verb}`,
+			code,
+			...(threw ? { message: o.message.slice(0, 500) } : {})
+		});
 		return o;
 	});
 	const staged = yield* r.verb === 'erase' ? erase(e, r, take) : pipeline(e, r);

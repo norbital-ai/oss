@@ -2,9 +2,10 @@
 //
 //   POST /v1/convert            { from, to, source, page?, landscape?, reference? } → Server-Sent Events: the job on
 //                               every change, then `event: result` { mime, to, bytes (base64) } once it succeeds
-//   POST /v1/convert/preview    transient PDF response with no job, result record, or shared-volume write
+//   POST /v1/convert/preview    transient PDF response with no job, result record, or shared-volume write; its CPU is
+//                               the `x-cpu-ms` header
 //   POST /v1/jobs               the same body → 202 job, for callers that watch or fetch later
-//   GET  /v1/jobs/:id           the job
+//   GET  /v1/jobs/:id           the job; once settled, `cpuMs` is the CPU its programs used, to bill the asker by
 //   GET  /v1/jobs/:id/events    the job's events, closed once it settles; `?result` streams the result too (a
 //                               /v1/convert whose connection dropped resumes here: the job lives on in the queue)
 //   GET  /v1/jobs/:id/result    the converted bytes
@@ -76,6 +77,7 @@ import {
 } from 'effect';
 import { TARGETS, pandoc, type Converter } from './convert.ts';
 import type { Reads } from './job.ts';
+import { SpentCpu } from './process.ts';
 import { spawned } from './job.ts';
 import { layoutPdf } from './layout-pdf.ts';
 import { openQueue, type Job } from './queue.ts';
@@ -250,20 +252,27 @@ export function service(o: Options) {
 				yield* Effect.tryPromise(() => writeFile(out, result));
 				return { mime: TARGETS[request.to] };
 			});
+			let cpuMs = 0;
 			run.conversion(
 				conversion.pipe(
+					Effect.provideService(SpentCpu, (ms) => {
+						cpuMs += ms;
+					}),
 					Effect.matchCauseEffect({
 						onSuccess: (outcome) =>
 							Effect.sync(() => {
-								queue.finish(claimed.id, worker, outcome);
+								queue.finish(claimed.id, worker, outcome, cpuMs);
 								unspool(claimed);
 							}),
 						onFailure: (cause) =>
 							Effect.sync(() => {
 								const error = Cause.squash(cause);
-								queue.finish(claimed.id, worker, {
-									error: error instanceof Error ? error.message : String(error)
-								});
+								queue.finish(
+									claimed.id,
+									worker,
+									{ error: error instanceof Error ? error.message : String(error) },
+									cpuMs
+								);
 								unspool(claimed);
 							})
 					}),
@@ -494,10 +503,14 @@ export function service(o: Options) {
 					if (queue.depth() > 0)
 						return send(res, 429, { error: 'The converter is busy.' }, { 'retry-after': '5' });
 					const ref = reference === undefined ? null : Buffer.from(reference, 'base64');
+					let cpuMs = 0;
 					const ran = yield* work.slots.withPermitsIfAvailable(1)(
 						Ref.update(work.active, (n) => n + 1).pipe(
 							Effect.andThen(
 								o.convert(request, ref).pipe(
+									Effect.provideService(SpentCpu, (ms) => {
+										cpuMs += ms;
+									}),
 									Effect.tap((bytes) =>
 										Effect.sync(() => {
 											if (bytes.byteLength > PREVIEW_BYTES)
@@ -506,6 +519,7 @@ export function service(o: Options) {
 												.writeHead(200, {
 													'content-type': 'application/pdf',
 													'content-length': String(bytes.byteLength),
+													'x-cpu-ms': String(Math.round(cpuMs)),
 													'cache-control': 'private, no-store'
 												})
 												.end(bytes);

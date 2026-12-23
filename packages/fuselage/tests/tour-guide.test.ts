@@ -8,8 +8,8 @@ import {
 	type WorkspacePort
 } from '@norbital-ai/host-api';
 import { makeGuidePlanner, type GuidePlannerConfig } from '../src/engine/agent/guide.ts';
-import type { InferProgress } from '../src/engine/agent/ai.ts';
-import { transcriptRow } from '../src/engine/agent/schema.ts';
+import type { InferProgress } from '../src/engine/agent/infer-turns.ts';
+import { transcriptRow } from '../src/engine/agent/transcript-row.ts';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
 import type { Authority, Bindings } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';

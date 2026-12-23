@@ -1,6 +1,29 @@
 // Scoped child-process runner shared across conversion, ingest workers, readers and audio normalisation.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { Deferred, Effect, Schema } from 'effect';
+import { constants } from 'node:os';
+import { Context, Deferred, Effect, Schema } from 'effect';
+
+/** Told the CPU, in ms, of each program a conversion or a read ran: what its workspace is billed. */
+export const SpentCpu = Context.Reference<(cpuMs: number) => void>('convert/SpentCpu', {
+	defaultValue: () => () => {}
+});
+/**
+ * Runs a program and then says what its whole process tree used, as the kernel counted it (`times`, second line). It
+ * outlives a TERM to its group, so a program stopped at its deadline is counted too; only this shell holds fd 3.
+ */
+const TIMED = 'trap : TERM; "$@" 3>&-; status=$?; times >&3; exit $status';
+const TIMES = /\n(\d+)m([\d.]+)s (\d+)m([\d.]+)s\s*$/;
+const cpuMsOf = (times: string) => {
+	const read = TIMES.exec(times);
+	if (read === null) return undefined;
+	const [userMinutes = 0, user = 0, systemMinutes = 0, system = 0] = read.slice(1).map(Number);
+	return ((userMinutes + systemMinutes) * 60 + user + system) * 1000;
+};
+/** A shell's exit code past 128 is the signal its program ended by. */
+const signalOf = (code: number | null) =>
+	code === null || code <= 128
+		? undefined
+		: Object.entries(constants.signals).find(([, number]) => number === code - 128)?.[0];
 
 export class ProcessFailed extends Schema.TaggedError<ProcessFailed>()('ProcessFailed', {
 	kind: Schema.Literals(['spawn', 'timeout', 'exit']),
@@ -13,6 +36,7 @@ export class ProcessFailed extends Schema.TaggedError<ProcessFailed>()('ProcessF
 export type ProcessOptions = {
 	readonly cwd?: string;
 	readonly input?: string | Uint8Array;
+	/** In a process group of its own, stopped whole and its CPU told to `SpentCpu`. */
 	readonly detached?: boolean;
 	readonly timeoutMs?: number;
 	readonly captureStdout?: boolean;
@@ -40,12 +64,16 @@ const killDirect = (child: ChildProcess): Effect.Effect<void> =>
 		Effect.ignore
 	);
 
-const killChild = (child: ChildProcess, detached: boolean): Effect.Effect<void> => {
+const killChild = (
+	child: ChildProcess,
+	detached: boolean,
+	signal: 'SIGTERM' | 'SIGKILL'
+): Effect.Effect<void> => {
 	if (!detached || child.pid === undefined) return killDirect(child);
 	const pid = child.pid;
 	return Effect.try({
 		try: () => {
-			process.kill(-pid, 'SIGKILL');
+			process.kill(-pid, signal);
 		},
 		catch: (cause) => cause
 	}).pipe(
@@ -59,15 +87,16 @@ const killChild = (child: ChildProcess, detached: boolean): Effect.Effect<void> 
 
 /**
  * Runs `binary` inside an Effect `acquireUseRelease` scope with optional stdin, bounded stdout/stderr capture,
- * process-group isolation (`detached`), and `Effect.timeoutOrElse`. Interruption or timeout kills the child with
- * `SIGKILL` and waits for exit before completing finalization.
+ * process-group isolation (`detached`), and `Effect.timeoutOrElse`. Interruption or timeout ends the child, a group
+ * by `SIGTERM` first so its CPU is still counted, and waits for exit before completing finalization.
  */
 export const runProcess = (
 	binary: string,
 	args: readonly string[],
 	options: ProcessOptions = {}
 ): Effect.Effect<Buffer, ProcessFailed> =>
-	Effect.suspend(() => {
+	Effect.gen(function* () {
+		const spent = yield* SpentCpu;
 		const detached = options.detached ?? false;
 		const captureStdout = options.captureStdout ?? false;
 		const maxStdoutBytes = options.maxStdoutBytes ?? 1024 * 1024 * 1024;
@@ -76,6 +105,7 @@ export const runProcess = (
 		let closed = false;
 		let spawnError: Error | undefined;
 		let stderr = '';
+		let times = '';
 		const stdoutChunks: Buffer[] = [];
 		let stdoutBytes = 0;
 
@@ -95,18 +125,25 @@ export const runProcess = (
 		const exec = Effect.acquireUseRelease(
 			Effect.try({
 				try: () => {
-					const child = spawn(binary, args, {
+					const [file, argv] = detached
+						? (['/bin/sh', ['-c', TIMED, 'timed', binary, ...args]] as const)
+						: ([binary, args] as const);
+					const child = spawn(file, argv, {
 						...(options.cwd === undefined ? {} : { cwd: options.cwd }),
 						...(detached ? { detached: true } : {}),
 						stdio: [
 							options.input === undefined ? 'ignore' : 'pipe',
 							captureStdout ? 'pipe' : 'ignore',
-							'pipe'
+							'pipe',
+							...(detached ? (['pipe'] as const) : [])
 						]
 					});
 					child.once('close', onClose);
 					child.on('error', onError);
 					child.stderr?.on('data', onStderr);
+					child.stdio[3]?.on('data', (chunk: Buffer) => {
+						times += chunk.toString('utf8');
+					});
 					child.stdin?.on('error', onStdinError);
 					return child;
 				},
@@ -152,20 +189,30 @@ export const runProcess = (
 								})
 							)
 						);
-					const done = (code: number | null, signal: NodeJS.Signals | null) =>
+					const done = (code: number | null, ended: NodeJS.Signals | null) => {
+						const signal = ended ?? (detached ? signalOf(code) : undefined) ?? null;
 						resume(
 							code === 0
 								? Effect.succeed(captureStdout ? Buffer.concat(stdoutChunks) : Buffer.alloc(0))
 								: Effect.fail(
-										new ProcessFailed({
-											kind: 'exit',
-											message: stderr.trim() || `${binary} exited with ${code ?? signal}`,
-											code,
-											signal,
-											stderr
-										})
+										detached && code === 127
+											? new ProcessFailed({
+													kind: 'spawn',
+													message: `Required program unavailable: ${binary}`,
+													code: null,
+													signal: null,
+													stderr
+												})
+											: new ProcessFailed({
+													kind: 'exit',
+													message: stderr.trim() || `${binary} exited with ${signal ?? code}`,
+													code,
+													signal,
+													stderr
+												})
 									)
 						);
+					};
 					if (spawnError !== undefined) return fail(spawnError);
 					if (closed) return done(child.exitCode, child.signalCode);
 					if (captureStdout) child.stdout?.on('data', onStdout);
@@ -186,9 +233,21 @@ export const runProcess = (
 							Deferred.doneUnsafe(exited, Effect.void);
 						};
 						child.once('close', onExit);
-						yield* killChild(child, detached);
+						if (detached) {
+							yield* killChild(child, detached, 'SIGTERM');
+							yield* Deferred.await(exited).pipe(Effect.timeoutOption('2 seconds'));
+						}
+						if (!closed) yield* killChild(child, detached, 'SIGKILL');
 						if (!closed) yield* Deferred.await(exited);
 						child.off('close', onExit);
+					}
+					if (detached) {
+						const cpuMs = cpuMsOf(times);
+						if (cpuMs === undefined)
+							yield* Effect.logWarning(
+								`${binary} was killed before its CPU was counted; it goes unbilled`
+							);
+						else spent(cpuMs);
 					}
 					child.stderr?.off('data', onStderr);
 					child.off('error', onError);
@@ -197,9 +256,9 @@ export const runProcess = (
 				})
 		);
 
-		if (options.timeoutMs === undefined) return exec;
+		if (options.timeoutMs === undefined) return yield* exec;
 		const timeoutMs = options.timeoutMs;
-		return exec.pipe(
+		return yield* exec.pipe(
 			Effect.timeoutOrElse({
 				duration: timeoutMs,
 				orElse: () =>

@@ -37,7 +37,6 @@ import {
 	integrationBody,
 	type Instance
 } from '../integrations/instances.ts';
-import { RunUnits } from '../ports.ts';
 import { ReadDeps } from '../query/engine.ts';
 import { READ_RETRY, syncActor, syncs_of, type RemoteSync, type SyncEngine } from './index.ts';
 import { remoteVersionNewer } from './version.ts';
@@ -1400,8 +1399,6 @@ export function makeRead(e: SyncEngine) {
 								if (at !== undefined) observed[s.name] = at;
 								return;
 							}
-							// each read is a unit of its own, as in a run of its own: every sync at once never spends one CPU budget
-							yield* (yield* RunUnits).next();
 							const got = yield* turn(s, inst.id).withPermitsIfAvailable(1)(
 								readSync(s, inst, start, { slot, pages: PASS_PAGES, follow: false, stamp })
 							);

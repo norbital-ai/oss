@@ -101,6 +101,7 @@ export const pandoc = ({ timeoutMs, heap }: { timeoutMs: number; heap: string })
 					yield* runProcess('pandoc', args, {
 						cwd: dir,
 						input: request.source,
+						detached: true,
 						timeoutMs
 					}).pipe(
 						Effect.mapError((failure) =>

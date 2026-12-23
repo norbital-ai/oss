@@ -9,7 +9,6 @@ export type AgentDraft = {
 	readonly selection: AgentSelection | null;
 	readonly files: readonly File[];
 	readonly stored_files: NonNullable<AgentRow['files']>;
-	readonly revising: AgentRow | null;
 	readonly mode: 'plan' | 'compact' | null;
 };
 
@@ -18,7 +17,6 @@ const Stored = Schema.fromJsonString(
 	Schema.Struct({
 		text: Schema.String,
 		stored_files: AgentRow.fields.files.schema,
-		revising: Schema.NullOr(AgentRow),
 		mode: Schema.NullOr(Schema.Literals(['plan', 'compact']))
 	})
 );
@@ -37,11 +35,8 @@ export type AgentDrafts = {
 // member's storage key, each conversation's draft is also kept in `localStorage`, so a reload restores it.
 const clients = new WeakMap<object, Map<string | undefined, AgentDrafts>>();
 export function agent_drafts(client: object, member_key?: string): AgentDrafts {
-	let members = clients.get(client);
-	if (members === undefined) {
-		members = new Map();
-		clients.set(client, members);
-	}
+	const members = clients.get(client) ?? new Map<string | undefined, AgentDrafts>();
+	clients.set(client, members);
 	const existing = members.get(member_key);
 	if (existing !== undefined) return existing;
 	const held = new Map<string | null, AgentDraft>();
@@ -52,7 +47,11 @@ export function agent_drafts(client: object, member_key?: string): AgentDrafts {
 		get: (conversation) =>
 			held.get(conversation) ??
 			Option.getOrUndefined(
-				Option.map(decode(readPreference(key(conversation))), (saved) => ({ ...saved, files: [], selection: null }))
+				Option.map(decode(readPreference(key(conversation))), (stored) => ({
+					...stored,
+					files: [],
+					selection: null
+				}))
 			),
 		set: (conversation, draft) => {
 			held.set(conversation, draft);

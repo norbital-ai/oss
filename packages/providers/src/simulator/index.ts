@@ -4,9 +4,9 @@
 // whose history can be read, for what a real one does unasked: lose a delivery, or delete a message with no event.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { Schema } from 'effect';
+import { Option, Schema } from 'effect';
 import type { ProviderDef } from '../abi.ts';
-import { baileys, type WaOpen, type WaSocket } from '../baileys/index.ts';
+import { baileys, type WaMedia, type WaOpen, type WaSocket } from '../baileys/index.ts';
 import { chatProvider, type ChatPlatform, type Incoming } from '../chat/adapter.ts';
 import { hmac, signed } from '../chat/verify.ts';
 import { telegram } from '../telegram/index.ts';
@@ -18,6 +18,32 @@ const accountOf = (creds: unknown) => {
 	const paired = Schema.decodeUnknownOption(Paired)(creds);
 	return paired._tag === 'Some' ? paired.value.me.id.split(':')[0] : undefined;
 };
+const SimulatedMedia = Schema.Struct({
+	mimetype: Schema.String,
+	fileName: Schema.optionalKey(Schema.String),
+	data: Schema.String
+});
+const WithMedia = Schema.Struct({
+	message: Schema.Struct({
+		imageMessage: Schema.optionalKey(SimulatedMedia),
+		documentMessage: Schema.optionalKey(SimulatedMedia),
+		audioMessage: Schema.optionalKey(SimulatedMedia)
+	})
+});
+/** The file a simulated message carries (`whatsappContent`). */
+const simulatedMedia = (raw: unknown): WaMedia | null => {
+	const found = Option.getOrUndefined(Schema.decodeUnknownOption(WithMedia)(raw))?.message,
+		media = found?.imageMessage ?? found?.documentMessage ?? found?.audioMessage;
+	if (media === undefined) return null;
+	const { mimetype: mime, data } = media,
+		bytes = new Uint8Array(Buffer.from(data, 'base64'));
+	return { name: media.fileName ?? `whatsapp-${randomUUID()}.${mime.split('/')[1] ?? 'bin'}`, mime, bytes: bytes.byteLength, data: bytes };
+};
+const SimulatedGroup = Schema.Struct({
+	id: Schema.String,
+	subject: Schema.String,
+	participants: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))
+});
 const closed = (statusCode: number, message: string) =>
 	Object.assign(new Error(message), { output: { statusCode } });
 
@@ -37,11 +63,11 @@ const simulatedSocket =
 		const socket: WaSocket = {
 			ev: { on: (event, listener) => void ev.on(event, listener) },
 			user: { id: `${account}:1@s.whatsapp.net` },
-			sendMessage: async (jid, content) => {
+			sendMessage: async (jid, content, { messageId }) => {
 				const response = await fetch(`${url}/whatsapp/send`, {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ account, jid, content })
+					body: JSON.stringify({ account, jid, content, id: messageId })
 				});
 				if (!response.ok) throw new Error(`the simulator refused a send: ${response.status}`);
 				return Schema.decodeUnknownPromise(
@@ -50,6 +76,13 @@ const simulatedSocket =
 						message: Schema.Unknown
 					})
 				)(await response.json());
+			},
+			groupMetadata: async (jid) => {
+				const { id, subject, participants } = await json(
+					SimulatedGroup,
+					await fetch(`${url}/whatsapp/group?id=${jid.split('@')[0]}`)
+				);
+				return { id: `${id}@g.us`, owner: undefined, subject, participants: [...participants] };
 			},
 			requestPairingCode: async () => 'SIMULATED',
 			logout: async () => {},
@@ -93,7 +126,7 @@ const simulatedSocket =
 				if (!abort.signal.aborted) end(closed(408, String(error)));
 			});
 		}, 0);
-		return { socket, media: async () => null };
+		return { socket, media: async (message) => simulatedMedia(message) };
 	};
 
 const SIMULATED = { en: 'Simulated (no real account)', zh: '模拟（无需真实账号）' };

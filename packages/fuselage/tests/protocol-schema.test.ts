@@ -305,30 +305,12 @@ describe('the own callables', () => {
 		expect(decode({ callable: 'approvals.decide', input: { requestId: 'r', decision: 'approve' } })._tag).toBe('None');
 		for (const revision of [undefined, '1', 1.5, null])
 			expect(decode({ callable: 'approvals.decide', input: { request_id: 'r', revision, decision: 'approve' } })._tag).toBe('None');
-		// a post needs text or an attachment
-		expect(
-			decode({ callable: 'sys_message.post', input: { conversation: 'c', text: '  ' } })._tag
-		).toBe('None');
-		expect(
-			decode({
-				callable: 'sys_message.post',
-				input: { conversation: 'c', text: '', attachments: [{ id: 'f' }], mode: 'shout' }
-			})
-		).toMatchObject({
-			value: { input: { conversation: 'c', text: '', attachments: [{ id: 'f' }] } }
-		});
-		expect(decode({ callable: 'sys_message.restart', input: { message: 'earlier-input' } })._tag).toBe('Some');
-		expect(decode({ callable: 'sys_message.restart', input: { conversation: 'c' } })._tag).toBe('None');
 		expect(decode({ callable: 'sys_notification.mark_read', input: { all: true } })._tag).toBe(
 			'Some'
 		);
 		expect(decode({ callable: 'sys_notification.mark_read', input: { ids: [1] } })._tag).toBe(
 			'None'
 		);
-		// starting a conversation is never refused: what does not decode takes the defaults
-		expect(decode({ callable: 'sys_conversation.start', input: null })).toMatchObject({
-			value: { input: {} }
-		});
 	});
 });
 

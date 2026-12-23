@@ -12,6 +12,9 @@ import type { Settings } from '../src/shell/settings/data.ts';
 import type { Json } from '../src/decl/values.ts';
 import { ActRefused } from '../src/decl/errors.ts';
 import ConnectCard from '../src/shell/agent/ConnectCard.svelte';
+import ClassifierEditor from '../src/shell/integration/ClassifierEditor.svelte';
+import ListeningScopeEditor from '../src/shell/integration/ListeningScopeEditor.svelte';
+import type { ClassifierConfig, ListeningScope } from '../src/engine/integrations/scope.ts';
 import { systemUiIntent, type SystemUiIntent } from '../src/protocol/system-ui.ts';
 import type { InstanceStatus } from '@norbital-ai/host-api';
 import type { ReadCatalog } from '../src/protocol/read-answer.ts';
@@ -366,6 +369,55 @@ it("a held connect card draws the definition's own setup in place of the generic
 		expect(target.querySelectorAll('input[name=api_key]')).toHaveLength(0);
 	} finally {
 		await unmount(card);
+		await dispose();
+		target.remove();
+	}
+});
+
+it('a connection takes words and exceptions one at a time, and gives each up again', async () => {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const classifiers: (ClassifierConfig | null)[] = [],
+		scopes: (ListeningScope | null)[] = [],
+		t = (key: string) => key;
+	const words = mount(ClassifierEditor, {
+		target,
+		props: {
+			value: { enabled: true, keep_out: ['lottery'], guidance: 'Repairs' },
+			on_change: (next: ClassifierConfig | null) => classifiers.push(next),
+			t
+		}
+	});
+	const scope = mount(ListeningScopeEditor, {
+		target,
+		props: {
+			driver: 'email',
+			instance: 'desk',
+			client: { ...nativeApi.integration('desk'), threads: () => Effect.succeed([]) },
+			value: { dm: { mode: 'all', except: ['@ads.example'] } },
+			on_change: (next: ListeningScope | null) => scopes.push(next),
+			t
+		}
+	});
+	try {
+		await page.getByRole('textbox', { name: 'Always let through' }).fill('leak');
+		await userEvent.keyboard('{Enter}');
+		await page.getByRole('button', { name: 'Remove lottery' }).click();
+		expect(classifiers).toEqual([
+			{ enabled: true, guidance: 'Repairs', let_in: ['leak'], keep_out: ['lottery'] },
+			{ enabled: true, guidance: 'Repairs' }
+		]);
+		await page.getByRole('textbox', { name: 'Except' }).fill('Bot@Buyer.example');
+		await userEvent.keyboard('{Enter}');
+		await page.getByRole('button', { name: 'Remove @ads.example' }).click();
+		expect(scopes).toEqual([
+			{ dm: { mode: 'all', except: ['@ads.example', 'Bot@Buyer.example'] }, groups: { mode: 'all' } },
+			null
+		]);
+	} finally {
+		await unmount(words);
+		await unmount(scope);
 		await dispose();
 		target.remove();
 	}

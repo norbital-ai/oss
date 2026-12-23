@@ -41,6 +41,8 @@ Source-mode compiler development bypasses this cache.
 
 `fuselage test` installs the offline guard in the test process and its Node workers. A blocked request fails the run even when a test handles the error. Inject a provider or start a test-owned listener on a fresh port and close it in the test scope. Browser runners need their own request routing. For a custom Node runner, preload `@norbital-ai/fuselage-cli/test/offline` and preserve inherited `NODE_OPTIONS`.
 
+A long suite runs in parts: `fuselage test --list` prints its files as a JSON array, `fuselage test . <files…>` runs those, and `--results=<file>` appends one JSON line as each file finishes, so a run that is stopped keeps what it finished. `TestFileResult` of `@norbital-ai/host-api` decodes a line; a named file without one did not finish.
+
 Use `yield* t.fail_next_read(['items'], 'temporarily unavailable')` with a TestWorkspace to fail the next matching read. Other roots and other workspaces continue normally. Test both the refusal and a retry.
 
 The compiler identifies queries or acts repeated per row, including Effect iterators. Collect keys, read them together with an `in` filter, and submit one act for an atomic group. A lookup over a group of keys is supported.

@@ -3,39 +3,35 @@ import { sha256_hex } from '@norbital-ai/store';
 import { Effect } from 'effect';
 import { LIMITS } from '../contracts.ts';
 import { sql } from '../db/sql.ts';
-import { isObj } from './json.ts';
+import { isList, isObj } from './json.ts';
+import type { Meta } from './schema.ts';
 import type { CatalogueIndex, ToolContext } from './tools/types.ts';
 
+/** The hash hints are kept under: a member's own app conversation, as themselves, with these grants; none elsewhere. */
 export function workScope({ authority: a, conv, inApp, child }: ToolContext, manifest: string) {
-	if (
-		!inApp ||
-		child ||
-		a.preview ||
-		a.kiosk ||
-		a.actor.kind !== 'member' ||
-		a.actor.external ||
-		conv.owner !== a.actor.id ||
-		conv.parent !== null ||
-		conv.envoy !== null ||
-		conv.integration !== null ||
-		conv.run != null
-	)
+	const { actor } = a;
+	if (!inApp || child || a.preview || a.kiosk || actor.kind !== 'member' || actor.external)
 		return undefined;
-	return sha256_hex(JSON.stringify([manifest, a.key, a.actor.id, a.actor.teams, a.actor.team_path, a.admin, a.policies]));
+	const own = conv.owner === actor.id && conv.parent === null && conv.run == null;
+	if (!own || conv.envoy !== null || conv.integration !== null) return undefined;
+	return sha256_hex(
+		JSON.stringify([manifest, a.key, actor.id, actor.teams, actor.team_path, a.admin, a.policies])
+	);
 }
 
-export function learnedWork(ctx: ToolContext, scope: string, index: CatalogueIndex) {
-	const keys = new Set<string>();
-	for (const receipt of ctx.receipts) {
-		if (receipt.outcome !== 'committed') continue;
-		const automation = 'automation:' + receipt.callable;
-		if (Object.hasOwn(index, automation)) keys.add(automation);
-		for (const { model } of receipt.records.slice(0, 4)) {
-			if (Object.hasOwn(index, 'model:' + model)) keys.add('model:' + model);
-		}
-		if (keys.size >= 4) break;
-	}
-	return keys.size ? { learned: { scope, keys: [...keys].slice(0, 4) } } : {};
+/** What a reply teaches: the first four automations and models its committed work used, by catalogue key. */
+export function learnedWork(
+	ctx: ToolContext,
+	scope: string,
+	index: CatalogueIndex
+): Pick<Extract<Meta, { readonly tag: 'reply' }>, 'learned'> {
+	const used = ctx.receipts.flatMap(({ outcome, callable, records }) =>
+		outcome === 'committed'
+			? [`automation:${callable}`, ...records.slice(0, 4).map(({ model }) => `model:${model}`)]
+			: []
+	);
+	const keys = [...new Set(used.filter((key) => Object.hasOwn(index, key)))].slice(0, 4);
+	return keys.length === 0 ? {} : { learned: { scope, keys } };
 }
 
 // The closing note is transient. Reuse never extends the seven-day window or creates a new observation.
@@ -61,17 +57,15 @@ export const recentWork = Effect.fn('Agents.recentWork')(function* (
 			scope
 		)
 	]);
-	const seen = new Set<string>();
-	for (const row of result?.rows ?? []) {
-		const learned = row['learned'];
-		if (!isObj(learned) || !Array.isArray(learned['keys'])) continue;
-		for (const key of learned['keys']) {
-			if (typeof key === 'string' && key.length <= 96 && Object.hasOwn(index, key)) seen.add(key);
-			if (seen.size === 3) break;
-		}
-		if (seen.size === 3) break;
-	}
-	return seen.size
-		? 'Recent committed work: ' + [...seen].join(', ') + '. Recheck current facts and permission.'
-		: undefined;
+	const learned = (result?.rows ?? []).flatMap((row) => {
+		const keys = isObj(row['learned']) ? row['learned']['keys'] : undefined;
+		return isList(keys) ? keys : [];
+	});
+	const known = learned.filter(
+		(key) => typeof key === 'string' && key.length <= 96 && Object.hasOwn(index, key)
+	);
+	const recent = [...new Set(known)].slice(0, 3);
+	return recent.length === 0
+		? undefined
+		: `Recent committed work: ${recent.join(', ')}. Recheck current facts and permission.`;
 });

@@ -4,7 +4,7 @@
 // the HTTP listener around the `ActiveWorkspace` the release answers.
 import { existsSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -58,13 +58,13 @@ import {
 	host_api_version,
 	host_file_of,
 	images_port,
-	type LangWorkspace,
 	load_host,
 	local_bundler,
-	makeTypeService,
+	makeScriptChecker,
 	mcp_port,
 	node_guests,
 	public_fetch,
+	script_workspace,
 	typing_port
 } from '@norbital-ai/host-api/node';
 import { envelope } from './envelope.ts';
@@ -370,47 +370,14 @@ export const ServerLive = (options: ServeOptions) =>
 					)
 			});
 			const mcp = yield* mcp_port;
-			const bundler = yield* local_bundler(SCOPE);
-			const typeService = yield* makeTypeService();
-			const typingWorkspace = (() => {
-				const TREE_SKIP = new Set(['node_modules', '.git', 'assets', 'build', 'dist']);
-				const TREE_GENERATED = new Set([
-					'.norbital/names.ts',
-					'.norbital/tsconfig.json',
-					'.norbital/fuselage.d.ts'
-				]);
-				const isGenerated = (p: string) =>
-					TREE_GENERATED.has(p) || /^\.norbital\/(models|integrations)(\/[^/]+\.ts)?$/.test(p);
-				const TREE_TEXT = /\.(ts|svelte|json|js|mjs)$/;
-				let held: Promise<LangWorkspace> | undefined;
-				return (): Promise<LangWorkspace> =>
-					(held ??= (async () => {
-						const root = existsSync(join(options.artifact, 'workspace', '.norbital', 'names.ts'))
-							? join(options.artifact, 'workspace')
-							: options.workspace;
-						const files = new Map<string, string>();
-						const walk = async (rel: string): Promise<void> => {
-							for (const entry of await readdir(join(root, rel), { withFileTypes: true })) {
-								const p = rel === '' ? entry.name : `${rel}/${entry.name}`;
-								if (TREE_SKIP.has(entry.name) || (p.startsWith('.norbital/') && !isGenerated(p)))
-									continue;
-								if (entry.isDirectory()) await walk(p);
-								else if (TREE_TEXT.test(entry.name)) {
-									const { size } = await stat(join(root, p));
-									if (size <= 1_048_576) files.set(p, await readFile(join(root, p), 'utf8'));
-								}
-							}
-						};
-						if (existsSync(root)) await walk('');
-						const modules = join(options.workspace, 'node_modules');
-						return {
-							tenant: header.handle || SCOPE,
-							files,
-							...(existsSync(modules) ? { modules } : {})
-						};
-					})());
-			})();
-			const typing = typing_port(typeService, typingWorkspace, { run });
+			const bundler = yield* local_bundler();
+			const built = join(options.artifact, 'workspace');
+			const scripts = script_workspace(
+				header.handle || SCOPE,
+				existsSync(join(built, '.norbital', 'names.ts')) ? built : options.workspace,
+				join(options.workspace, 'node_modules')
+			);
+			const typing = typing_port(yield* makeScriptChecker(), () => scripts, { run });
 			const draftDir = options.draftDir?.trim();
 			const draftPort: import('@norbital-ai/host-api').WorkspacePort | undefined =
 				draftDir !== undefined && draftDir !== ''

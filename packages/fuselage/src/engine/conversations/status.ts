@@ -80,7 +80,7 @@ export function status_after(current: string, kind: DeliveryKind): string {
  * auto-responders set: `X-Autoreply`, `X-Autorespond`, `Precedence: auto_reply | bulk | junk`, Exchange's
  * "Automatic reply:" subject).
  */
-export function is_auto_reply(headers: { readonly [name: string]: string }, subject = ''): boolean {
+export function is_auto_reply(headers: { readonly [name: string]: Json }, subject = ''): boolean {
 	const h = new Map(
 		Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v).trim().toLowerCase()])
 	);

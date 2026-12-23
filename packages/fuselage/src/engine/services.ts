@@ -52,8 +52,10 @@ import type { FuselageError } from '../protocol/errors.ts';
 import type { EngineManifest } from './manifest.ts';
 import type { Transport } from './ports.ts';
 import type { Holder } from './access/authority.ts';
+import type { Charged } from './access/rate.ts';
+import type { ModelFile } from './agent/ai.ts';
 import type { As, ConversationRow, MessageRow } from './agent/schema.ts';
-import type { AgentHostConfig } from './agent/shared.ts';
+import type { AgentHostConfig } from './agent/config.ts';
 import type { GuideAnswer, GuideRequest } from './agent/guide.ts';
 import type { ApprovalView, DecideInput, Decision } from './approvals/approvals.ts';
 import type { RunView } from './runs/rows.ts';
@@ -100,8 +102,6 @@ type ActivationShape = {
 	readonly release: string;
 	readonly public_url: string;
 	readonly guest: Option.Option<GuestProgram>;
-	/** `HostPorts.overran`: the previous generation stopped past a unit's CPU budget. */
-	readonly overran?: string;
 	/** A preview of the workspace (`ShellPorts.live`), whose people are the workspace's own. */
 	readonly preview?: true;
 };
@@ -381,8 +381,8 @@ export type ApprovalsShape = {
 export class Approvals extends Context.Service<Approvals, ApprovalsShape>()('fuselage/Approvals') {}
 
 // ── decisions ──
-/** Who initiated a `sys_1` decision call: conversation `triage` or workspace `author` code (`ctx.ai.sys_1.decide`). */
-export type DecisionUse = 'triage' | 'author';
+/** Who initiated a `sys_1` decision call: conversation `triage`, workspace `author` code (`ctx.ai.sys_1.decide`) or the `assistant`'s look-up. */
+export type DecisionUse = 'triage' | 'author' | 'assistant';
 export type DecisionsShape = {
 	/** One `sys_1` call: one `decision.made` event. */
 	readonly decide: (
@@ -517,13 +517,13 @@ export class RunHandlers extends Context.Service<RunHandlers, RunHandlersShape>(
 
 export type RunsShape = {
 	/**
-	 * A generation's recovery, run as it activates: the runs the previous one left `running` rerun (up to 3
-	 * leases), or fail `cpu_budget` with `overran` when it stopped past a unit's CPU budget; then `settle`. A database
-	 * that last served another environment than `scope` (a Studio preview's copy of live) holds that one's work: its
-	 * runs in flight stop here, never rerun, and its conversations stop, so a run or note that reaches one starts no
-	 * turn here; only a person's own post there does.
+	 * A generation's recovery, run as it activates, once the one before it has closed: the runs that one left `running`
+	 * rerun (up to 3 lost leases), and every reply it was writing goes on at once; then `settle`. Answers the
+	 * conversations whose turn failed for good. A database that last served another environment than `scope` (a Studio
+	 * preview's copy of live) holds that one's work: its runs in flight stop here, never rerun, and its conversations
+	 * stop, so a run or note that reaches one starts no turn here; only a person's own post there does.
 	 */
-	readonly boot: (overran?: string, scope?: string) => Effect.Effect<readonly string[], EngineError>;
+	readonly boot: (scope?: string) => Effect.Effect<readonly string[], EngineError>;
 	/** One wake: claim every due run, run them, settle with the next due time. */
 	readonly tick: Effect.Effect<void, EngineError>;
 	/** A due notification for an existing wake; false leaves it for the host's next wake. */
@@ -672,7 +672,11 @@ export type TurnsShape = {
 	readonly task: (task: SystemTask) => Effect.Effect<string, EngineError>;
 };
 /** A task as the engine starts it: automation-started (`ctx.ai.sys_2.task`) or host-started (`host: true`, `ActiveWorkspace.task`). */
-export type SystemTask = TaskStart & { readonly host?: true | undefined };
+export type SystemTask = TaskStart & {
+	readonly host?: true | undefined;
+	/** The run that starts it is a visitor's work (`visitorsWork`), and so is the task. */
+	readonly visitor?: true | undefined;
+};
 export class Turns extends Context.Service<Turns, TurnsShape>()('fuselage/Turns') {}
 
 // ── agents ──
@@ -705,6 +709,8 @@ export type AgentsShape = {
 		readonly mode?: 'agent' | 'plan' | 'compact' | undefined;
 		readonly supersedes?: string | undefined;
 		readonly tz?: string | undefined;
+		/** The limits this message was counted against, saved with it. */
+		readonly charged?: Charged | undefined;
 	}) => Effect.Effect<MessageRow, EngineError>;
 	/** Runs the conversation once its running turn (if any) ends, so input that landed as it finished is not left queued. */
 	readonly kick: (id: string) => Effect.Effect<void>;
@@ -727,8 +733,7 @@ export type AgentsShape = {
 	readonly conversation: (id: string) => Effect.Effect<ConversationRow, EngineError>;
 	readonly transcript: (
 		id: string,
-		page?:
-			{ readonly from: number } | { readonly before: number; readonly limit: number } | undefined
+		page?: { readonly before: number; readonly limit: number } | undefined
 	) => Effect.Effect<readonly MessageRow[], EngineError>;
 	/** The member's own panel uploads as stored `FileRef`s; a refused set fails with the reason. */
 	readonly attachments: (
@@ -749,13 +754,13 @@ export type AgentsShape = {
 		| { readonly subscribed: true; readonly channel: 'email' | 'sms'; readonly destination: string },
 		EngineError
 	>;
-	/** A queued input is edited in place (`none`); a consumed one is superseded by a new queued input (its id). */
+	/** Waiting input is edited in place; a consumed one is superseded by a new queued input. Answers the row that holds the text. */
 	readonly revise: (
 		messageId: string,
 		text: string,
 		by?: Authority | undefined,
 		attachments?: readonly Json[] | undefined
-	) => Effect.Effect<Option.Option<string>, EngineError>;
+	) => Effect.Effect<string, EngineError>;
 	/** An independent snapshot before the chosen input, plus that input for the new composer. */
 	readonly restart: (
 		message: string,
@@ -803,7 +808,6 @@ export type AgentsShape = {
 		},
 		EngineError
 	>;
-	readonly exportTranscript: (id: string) => Effect.Effect<string, EngineError>;
 	readonly handlers: { readonly [name: string]: RunHandler };
 };
 export class Agents extends Context.Service<Agents, AgentsShape>()('fuselage/Agents') {}
@@ -966,12 +970,7 @@ export class Telemetry extends Context.Service<Telemetry, TelemetryShape>()('fus
 export type FacilitiesShape = {
 	/** One facility crossing by its `_tag`, through the host's ports; a failure is the answer, never a failure of this Effect. */
 	readonly dispatch: (call: FacilityCall) => Effect.Effect<CrossAnswer>;
-	/** A stored file's bytes by id: the `sys_file` row, then the files port. */
-	readonly fileLoader: (
-		fileId: string
-	) => Effect.Effect<
-		{ readonly mime: string; readonly bytes: Uint8Array },
-		FacilityFailure | Unavailable
-	>;
+	/** A stored file as the parts a model reads: an image or text itself, any other what Convert reads from it. */
+	readonly modelFiles: (fileId: string) => Effect.Effect<readonly ModelFile[], FacilityFailure | Unavailable>;
 };
 export class Facilities extends Context.Service<Facilities, FacilitiesShape>()('fuselage/Facilities') {}

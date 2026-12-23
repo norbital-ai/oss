@@ -1,7 +1,22 @@
 import { expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { spawned } from '../src/job.ts';
-import { ProcessFailed, runProcess } from '../src/process.ts';
+import { ProcessFailed, runProcess, SpentCpu } from '../src/process.ts';
+
+/** A program's outcome and the CPU told for it, in ms. */
+const counted = (script: string, timeoutMs?: number) =>
+	Effect.gen(function* () {
+		const told: number[] = [];
+		const outcome = yield* runProcess(process.execPath, ['-e', script], {
+			detached: true,
+			...(timeoutMs === undefined ? {} : { timeoutMs })
+		}).pipe(
+			Effect.provideService(SpentCpu, (ms) => told.push(ms)),
+			Effect.result
+		);
+		return { outcome, told };
+	});
+const burn = 'const until = Date.now() + 400; while (Date.now() < until);';
 
 const job = { name: 'notes.txt', mime: 'text/plain', path: 'in', out: 'answer' };
 
@@ -22,6 +37,34 @@ it.effect('the job keeps the deadline and the failure category supplied by its w
 			});
 			expect((yield* Effect.flip(read(job))).message).toContain(message);
 		}
+	})
+);
+
+it.live('a program is counted by the CPU it and its children used, never by how long it took', () =>
+	Effect.gen(function* () {
+		const waits = yield* counted('setTimeout(() => {}, 1500)');
+		expect(waits.told).toHaveLength(1);
+		expect(waits.told[0]).toBeLessThan(600);
+		const works = yield* counted(
+			`${burn} require('node:child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(burn)}])`
+		);
+		expect(works.told[0]).toBeGreaterThan(600);
+	})
+);
+
+it.live('a program stopped at its deadline, or killed, still fails as it did and is counted', () =>
+	Effect.gen(function* () {
+		const stopped = yield* counted('for (;;);', 700);
+		expect(stopped.outcome).toMatchObject({ failure: { kind: 'timeout' } });
+		expect(stopped.told[0]).toBeGreaterThan(300);
+		const killed = yield* counted(`${burn} process.kill(process.pid, 'SIGKILL')`);
+		expect(killed.outcome).toMatchObject({ failure: { kind: 'exit', signal: 'SIGKILL' } });
+		expect(killed.told[0]).toBeGreaterThan(200);
+		const missing = yield* Effect.flip(runProcess('/not/installed/reader', [], { detached: true }));
+		expect(missing).toMatchObject({
+			kind: 'spawn',
+			message: expect.stringContaining('unavailable')
+		});
 	})
 );
 

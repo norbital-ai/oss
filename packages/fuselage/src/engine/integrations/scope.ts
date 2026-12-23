@@ -16,11 +16,15 @@ export function canonicalHandle(kind: HandleKind | null, value: string): string 
 	return local.trim().toLowerCase();
 }
 
+/** Handles, addresses or email domains left out of `all` and of the selected. */
+const except = Schema.optionalKey(Schema.Array(Schema.String));
+
 export const DmScope = Schema.Union([
 	Schema.Struct({ mode: Schema.Literal('off') }),
-	Schema.Struct({ mode: Schema.Literal('all') }),
+	Schema.Struct({ mode: Schema.Literal('all'), except }),
 	Schema.Struct({
 		mode: Schema.Literal('selected'),
+		except,
 		/** Teams (`sys_team` ids) whose active members (and descendant teams) are matched. */
 		teams: Schema.optionalKey(Schema.Array(Schema.String)),
 		/** Specific workspace members (`sys_user` ids). */
@@ -73,7 +77,7 @@ export const decodeListeningScopeStrict = (
 	if (Option.isNone(decoded))
 		return {
 			problem:
-				'Choose a valid listening scope ({ dm?: { mode, teams?, members?, handles? }, groups?: { mode, threads? } }).'
+				'Choose a valid listening scope ({ dm?: { mode, teams?, members?, handles?, except? }, groups?: { mode, threads? } }).'
 		};
 	return { value: normalizeListeningScope(decoded.value) };
 };
@@ -81,6 +85,12 @@ export const decodeListeningScopeStrict = (
 const uniq = (values: readonly string[] | undefined): string[] => [
 	...new Set((values ?? []).map((v) => v.trim()).filter((v) => v !== ''))
 ];
+
+/** Words as first written, each once in any case. */
+const uniqWords = (words: readonly string[] | undefined): string[] =>
+	uniq(words).filter(
+		(word, i, all) => all.findIndex((other) => other.toLowerCase() === word.toLowerCase()) === i
+	);
 
 const uniqGroups = (entries: readonly GroupEntry[] | undefined): GroupEntry[] => {
 	const seen = new Map<string, GroupEntry>();
@@ -96,6 +106,8 @@ const uniqGroups = (entries: readonly GroupEntry[] | undefined): GroupEntry[] =>
 /** Canonical stored form: trims duplicates and collapses an unrestricted all/all scope to `null`. */
 export function normalizeListeningScope(scope: ListeningScope | null): ListeningScope | null {
 	if (scope === null) return null;
+	const left = scope.dm === undefined || scope.dm.mode === 'off' ? [] : uniq(scope.dm.except),
+		without = left.length > 0 ? { except: left } : {};
 	const dm: DmScope =
 		scope.dm === undefined
 			? { mode: 'all' }
@@ -104,11 +116,12 @@ export function normalizeListeningScope(scope: ListeningScope | null): Listening
 						mode: 'selected',
 						...(uniq(scope.dm.teams).length > 0 ? { teams: uniq(scope.dm.teams) } : {}),
 						...(uniq(scope.dm.members).length > 0 ? { members: uniq(scope.dm.members) } : {}),
-						...(uniq(scope.dm.handles).length > 0 ? { handles: uniq(scope.dm.handles) } : {})
+						...(uniq(scope.dm.handles).length > 0 ? { handles: uniq(scope.dm.handles) } : {}),
+						...without
 					}
 				: scope.dm.mode === 'off'
 					? { mode: 'off' }
-					: { mode: 'all' };
+					: { mode: 'all', ...without };
 	const groups: GroupScope =
 		scope.groups === undefined
 			? { mode: 'all' }
@@ -122,7 +135,7 @@ export function normalizeListeningScope(scope: ListeningScope | null): Listening
 				: scope.groups.mode === 'off'
 					? { mode: 'off' }
 					: { mode: 'all' };
-	if (dm.mode === 'all' && groups.mode === 'all') return null;
+	if (dm.mode === 'all' && left.length === 0 && groups.mode === 'all') return null;
 	return { dm, groups };
 }
 
@@ -184,16 +197,16 @@ export function matchesListeningScope(
 	}
 	const dm = scope?.dm ?? { mode: 'all' };
 	if (dm.mode === 'off') return { matched: false, specificity: 0 };
+	const named = (patterns: readonly string[] | undefined) =>
+		(patterns ?? []).some((pattern) =>
+			input.handles.some((candidate) => handleMatches(input.handleKind, pattern, candidate))
+		);
+	if (named(dm.except)) return { matched: false, specificity: 0 };
 	if (dm.mode === 'all') {
 		const privateUnknown = input.audience === 'private' && input.members.length === 0;
 		return { matched: true, specificity: privateUnknown ? 0 : 1 };
 	}
-	if (
-		(dm.handles ?? []).some((pattern) =>
-			input.handles.some((candidate) => handleMatches(input.handleKind, pattern, candidate))
-		)
-	)
-		return { matched: true, specificity: 4 };
+	if (named(dm.handles)) return { matched: true, specificity: 4 };
 	if (input.members.some((member) => (dm.members ?? []).includes(member)))
 		return { matched: true, specificity: 3 };
 	if (input.teams.some((team) => (dm.teams ?? []).includes(team)))
@@ -269,6 +282,9 @@ export function scopeSummaryParts(
 					: t(count === 1 ? '{count} DM rule' : '{count} DM rules').replace('{count}', String(count))
 		);
 	}
+	const left = dm.mode === 'off' ? 0 : (dm.except?.length ?? 0);
+	if (left > 0)
+		parts.push(t(left === 1 ? '{count} sender left out' : '{count} senders left out').replace('{count}', String(left)));
 	if (!isEmail) {
 		const groups = scope.groups ?? { mode: 'all' };
 		if (groups.mode === 'off') parts.push(t('Groups off'));
@@ -288,15 +304,36 @@ export const scopeNeedsDirectory = (scope: ListeningScope | null | undefined): b
 	scope?.dm?.mode === 'selected' &&
 	((scope.dm.teams?.length ?? 0) > 0 || (scope.dm.members?.length ?? 0) > 0);
 
-// ── runtime channel auto-processing & guidance (`sys_integration.classifier`) ──
+// ── what gets through a channel (`sys_integration.classifier`) ──
 
 export const ClassifierConfig = Schema.Struct({
 	/** Whether captured messages flow through automatic buffering, classification and processing (`true` by default; `false` stores history only). */
 	enabled: Schema.Boolean,
-	/** Optional guidance steering what to keep or ignore during classification. */
-	guidance: Schema.optionalKey(Schema.String)
+	/** What gets through, in the administrator's words: System 1 judges by it each message the words below leave open. */
+	guidance: Schema.optionalKey(Schema.String),
+	/** Words and phrases that let a message through. Without `guidance`, only they and what follows them get through. */
+	let_in: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Words and phrases that keep a message out, `let_in` or not. */
+	keep_out: Schema.optionalKey(Schema.Array(Schema.String))
 });
 export type ClassifierConfig = typeof ClassifierConfig.Type;
+
+/** Whether `text` holds `word` in any case: as a whole word in a script with capitals, anywhere in one without (Chinese, Thai). */
+const holds = (text: string, word: string): boolean => {
+	const spaced = '[\\p{Lu}\\p{Ll}\\p{N}]',
+		edge = new RegExp(spaced, 'u'),
+		body = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+	return new RegExp(
+		`${edge.test([...word].at(0) ?? '') ? `(?<!${spaced})` : ''}${body}${edge.test([...word].at(-1) ?? '') ? `(?!${spaced})` : ''}`,
+		'iu'
+	).test(text);
+};
+
+/** What a channel's words say of a message: let `in`, kept `out`, or left `open` to its guidance. */
+export const wordsVerdict = (config: ClassifierConfig | null, text: string): 'in' | 'out' | 'open' => {
+	const any = (words: readonly string[] | undefined) => (words ?? []).some((word) => holds(text, word));
+	return any(config?.keep_out) ? 'out' : any(config?.let_in) ? 'in' : 'open';
+};
 
 export const decodeClassifierConfig = (
 	value: unknown
@@ -313,8 +350,16 @@ export const normalizeClassifierConfig = (
 ): ClassifierConfig | null => {
 	if (config === null || config === undefined) return null;
 	if (!config.enabled) return { enabled: false };
-	const guidance = config.guidance?.trim() ?? '';
-	return guidance === '' ? null : { enabled: true, guidance };
+	const guidance = config.guidance?.trim() ?? '',
+		let_in = uniqWords(config.let_in),
+		keep_out = uniqWords(config.keep_out);
+	if (guidance === '' && let_in.length === 0 && keep_out.length === 0) return null;
+	return {
+		enabled: true,
+		...(guidance === '' ? {} : { guidance }),
+		...(let_in.length === 0 ? {} : { let_in }),
+		...(keep_out.length === 0 ? {} : { keep_out })
+	};
 };
 
 export const decodeClassifierConfigStrict = (
@@ -324,7 +369,7 @@ export const decodeClassifierConfigStrict = (
 	const decoded = Schema.decodeUnknownOption(ClassifierConfig)(value, { onExcessProperty: 'error' });
 	if (Option.isNone(decoded))
 		return {
-			problem: 'Choose a valid auto-processing configuration ({ enabled: boolean, guidance?: string }).'
+			problem: 'Choose a valid auto-processing configuration ({ enabled: boolean, guidance?: string, let_in?: string[], keep_out?: string[] }).'
 		};
 	return { value: normalizeClassifierConfig(decoded.value) };
 };

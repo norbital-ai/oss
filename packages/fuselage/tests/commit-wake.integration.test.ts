@@ -80,7 +80,8 @@ it.effect(
 						platform: true
 					},
 					actor: 'system:test',
-					depth: 0
+					depth: 0,
+					visitor: false
 				},
 				rate: [],
 				runs: [],

@@ -42,7 +42,17 @@ import {
 	tree_hash,
 	type TransportPort
 } from '@norbital-ai/host-api';
-import { PgliteDb, Pristine, type PgliteClient, artifact_port, tenant_db_port, keys_port, makeTypeService, module_hash, typing_port } from '@norbital-ai/host-api/node';
+import {
+	PgliteDb,
+	Pristine,
+	type PgliteClient,
+	artifact_port,
+	tenant_db_port,
+	keys_port,
+	makeScriptChecker,
+	module_hash,
+	typing_port
+} from '@norbital-ai/host-api/node';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { DOCS_DIR } from '../src/node/docs.ts';
 import { FuselageError } from '../src/protocol/errors.ts';
@@ -574,9 +584,16 @@ describe('HOST_API conformance (D10a)', () => {
 					await built(at, sliceManifest);
 					const release = { id: `${RELEASE_ID}-linter`, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
 					const database = tenant_db_port(TenantDb.typed(PgliteDb.make(await freshClient())));
-					const typeService = await Effect.runPromise(makeTypeService().pipe(Scope.provide(typingScope)));
+					const checker = await Effect.runPromise(
+						makeScriptChecker({ limitMs: 60_000 }).pipe(Scope.provide(typingScope))
+					);
 					const modules = fileURLToPath(new URL('../../../node_modules', import.meta.url));
-					const typing = typing_port(typeService, () => ({ tenant: SCOPE, files: new Map(), modules }));
+					const typing = typing_port(checker, () => ({
+						id: SCOPE,
+						fuselage: 'checkout',
+						modules,
+						types: new Map()
+					}));
 					const asked: AiRequest[] = [];
 					const facilities: Facilities = {
 						...facilitiesOf(database, []),
@@ -776,7 +793,18 @@ describe('HOST_API conformance (D10a)', () => {
 				).toHaveLength(1);
 
 				// close: the generation's guest bodies are interrupted (an order's transform runs one)
+				// and a wake under way ends as its close, not as a defect of the release
+				const cut = side.wake().then(
+					() => null,
+					(e: unknown) => e
+				);
 				await side.close();
+				expect(await cut).toEqual({
+					_tag: 'HostFailure',
+					code: 'interrupted',
+					phase: 'admission',
+					message: 'The workspace generation is closed.'
+				});
 				const order = {
 					acts: { 'orders.create': [{ title: 'desk', region: 'north' }] },
 					issued_at: issuedAt

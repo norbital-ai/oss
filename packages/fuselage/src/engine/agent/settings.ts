@@ -5,12 +5,14 @@
 // `strong`) route distinctly instead of flattening to one model.
 import { Context, Effect, Layer, Option, Schema, Stream } from 'effect';
 import { FacilityFailure } from '@norbital-ai/host-api';
+import { AgentSettings, SYSTEM_AGENTS } from '../../protocol/shell-schemas.ts';
+import { sql } from '../db/sql.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
-import { Ai } from '../ports.ts';
+import type { EngineError } from '../errors.ts';
 import { WorkspaceNotices } from '../notifications/workspace.ts';
+import { Ai } from '../ports.ts';
 import { TASK } from './schema.ts';
 
-import { AgentSettings, SYSTEM_AGENTS } from '../../protocol/shell-schemas.ts';
 export { AgentSettings, SYSTEM_AGENTS };
 export const AGENT_KEY = 'agent';
 const NONE: AgentSettings = {
@@ -28,21 +30,25 @@ export const SpendActor = Context.Reference<
 	{ readonly member: string | null; readonly policies: readonly string[] } | undefined
 >('fuselage/SpendActor', { defaultValue: () => undefined });
 
-const SPEND_MONTH_SQL = `to_char(date_trunc('month', now() AT TIME ZONE 'UTC'), 'YYYY-MM')`;
-
 export const agentSettings = (db: Pick<TenantDbShape, 'one'>) =>
 	db
-		.one(Schema.Struct({ value: Schema.fromJsonString(AgentSettings) }), {
-			text: `SELECT value FROM sys_config WHERE key = '${AGENT_KEY}'`,
-			params: []
-		})
-		.pipe(Effect.map((row) => Option.match(row, { onNone: () => NONE, onSome: (r) => r.value })));
+		.one(
+			Schema.Struct({ value: Schema.fromJsonString(AgentSettings) }),
+			sql(`SELECT value FROM sys_config WHERE key = '${AGENT_KEY}'`)
+		)
+		.pipe(Effect.map(Option.match({ onNone: () => NONE, onSome: ({ value }) => value })));
 
 export const saveAgentSettings = (db: TenantDbShape, s: AgentSettings) =>
-	db.write({
-		text: `INSERT INTO sys_config (key, value) VALUES ('${AGENT_KEY}', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-		params: [JSON.stringify(s)]
-	});
+	db.write(
+		sql(
+			`INSERT INTO sys_config (key, value) VALUES ('${AGENT_KEY}', $1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+			JSON.stringify(s)
+		)
+	);
+
+/** The current UTC month's bucket of non-chat AI spend: the workspace's, or the `member`'s (a SQL value) when not null. */
+const spendBucket = (member: string) =>
+	`'agent.spend.' || to_char(date_trunc('month', now() AT TIME ZONE 'UTC'), 'YYYY-MM') || coalesce('.m.' || ${member}::text, '')`;
 
 /** Atomically records non-chat AI facility spend (`infer_facility`, `sys_1`, `embed`) in the current UTC month bucket. */
 export const recordSpend = Effect.fn('Agents.recordSpend')(function* (
@@ -50,48 +56,60 @@ export const recordSpend = Effect.fn('Agents.recordSpend')(function* (
 	costUsd: number,
 	member: string | null = null
 ) {
-	if (!Number.isFinite(costUsd) || costUsd <= 0) return;
-	yield* db.write({
-		text: `INSERT INTO sys_config (key, value)
-			VALUES ('agent.spend.' || ${SPEND_MONTH_SQL}, ($1::float8)::text)
-			ON CONFLICT (key) DO UPDATE SET value = ((coalesce(nullif(sys_config.value, ''), '0')::float8) + $1::float8)::text`,
-		params: [costUsd]
-	});
-	if (member !== null)
-		yield* db.write({
-			text: `INSERT INTO sys_config (key, value)
-				VALUES ('agent.spend.' || ${SPEND_MONTH_SQL} || '.m.' || $2, ($1::float8)::text)
+	for (const bucket of member === null ? [null] : [null, member])
+		yield* db.write(
+			sql(
+				`INSERT INTO sys_config (key, value) VALUES (${spendBucket('$2')}, ($1::float8)::text)
 				ON CONFLICT (key) DO UPDATE SET value = ((coalesce(nullif(sys_config.value, ''), '0')::float8) + $1::float8)::text`,
-			params: [costUsd, member]
-		});
+				costUsd,
+				bucket
+			)
+		);
 });
 
 /** What replies and AI facilities cost this calendar month (UTC): the workspace's, and `member`'s own (sub-agents included). */
 export const spent = (db: TenantDbShape, member: string | null) =>
-	db.value(Schema.Number, {
-		text: `SELECT (
-			coalesce((
+	db.value(
+		Schema.Number,
+		sql(
+			`SELECT (coalesce((
 				SELECT sum((m.meta->'usage'->>'cost')::float8)
 				FROM sys_message m JOIN sys_conversation c ON c.id = m.conversation
 				WHERE m.copied_from IS NULL AND m.meta->>'tag' IN ('reply', 'failed')
 				  AND m.created_at >= date_trunc('month', now())
 				  AND ($1::text IS NULL OR c.owner = $1)
-			), 0)
-			+ coalesce((
-				SELECT (nullif(value, ''))::float8
-				FROM sys_config
-				WHERE key = CASE
-					WHEN $1::text IS NULL THEN 'agent.spend.' || ${SPEND_MONTH_SQL}
-					ELSE 'agent.spend.' || ${SPEND_MONTH_SQL} || '.m.' || $1
-				END
-			), 0)
-		)::float8`,
-		params: [member]
-	});
+			), 0) + coalesce((
+				SELECT (nullif(value, ''))::float8 FROM sys_config WHERE key = ${spendBucket('$1')}
+			), 0))::float8`,
+			member
+		)
+	);
+
+/** What system agents' tasks cost: this calendar month (UTC) across all of them, or `task`'s alone since it began. */
+const tasksSpent = (db: TenantDbShape, task: string | null) =>
+	db.value(
+		Schema.Number,
+		sql(
+			`SELECT coalesce(sum((m.meta->'usage'->>'cost')::float8), 0)::float8
+			FROM sys_message m JOIN sys_conversation c ON c.id = m.conversation
+			WHERE c.kind = '${TASK}' AND m.copied_from IS NULL AND m.meta->>'tag' IN ('reply', 'failed')
+			  AND CASE WHEN $1::text IS NULL THEN m.created_at >= date_trunc('month', now()) ELSE c.id = $1 END`,
+			task
+		)
+	);
+
+/** Whether spend reaches a cap; what is in flight may answer it with no read. */
+const reaches = Effect.fnUntraced(function* (
+	cap: number | null,
+	inFlight: number,
+	spend: ReturnType<typeof spent>
+) {
+	return cap !== null && (inFlight >= cap || (yield* spend) + inFlight >= cap);
+});
 
 /** A member's monthly cap: the most generous of their policies' caps, else the default. */
 export const memberCap = (s: AgentSettings, policies: readonly string[]) => {
-	const caps = policies.flatMap((p) => (s.policies[p] === undefined ? [] : [s.policies[p]]));
+	const caps = policies.flatMap((policy) => s.policies[policy] ?? []);
 	return caps.length > 0 ? Math.max(...caps) : s.member;
 };
 
@@ -107,23 +125,11 @@ export const overLimit = Effect.fn('Agents.overLimit')(function* (
 	inFlightUsd: number = 0
 ) {
 	const inFlight = Number.isFinite(inFlightUsd) && inFlightUsd > 0 ? inFlightUsd : 0;
-	if (s.monthly !== null && (inFlight >= s.monthly || (yield* spent(db, null)) + inFlight >= s.monthly))
-		return 'workspace' as const;
-	const cap = memberCap(s, policies);
-	if (cap !== null && member !== null && (inFlight >= cap || (yield* spent(db, member)) + inFlight >= cap))
+	if (yield* reaches(s.monthly, inFlight, spent(db, null))) return 'workspace' as const;
+	if (member !== null && (yield* reaches(memberCap(s, policies), inFlight, spent(db, member))))
 		return 'member' as const;
 	return null;
 });
-
-/** What system agents' tasks cost: this calendar month (UTC) across all of them, or `task`'s alone since it began. */
-const tasksSpent = (db: TenantDbShape, task: string | null) =>
-	db.value(Schema.Number, {
-		text: `SELECT coalesce(sum((m.meta->'usage'->>'cost')::float8), 0)::float8
-			FROM sys_message m JOIN sys_conversation c ON c.id = m.conversation
-			WHERE c.kind = '${TASK}' AND m.copied_from IS NULL AND m.meta->>'tag' IN ('reply', 'failed')
-			  AND CASE WHEN $1::text IS NULL THEN m.created_at >= date_trunc('month', now()) ELSE c.id = $1 END`,
-		params: [task]
-	});
 
 /**
  * The system limit a task's next step would cross, or null: the month's first, then the task's own. `task` null asks
@@ -134,12 +140,10 @@ export const overTaskLimit = Effect.fn('Agents.overTaskLimit')(function* (
 	s: AgentSettings,
 	task: string | null,
 	inFlightUsd: number = 0,
-	limits?: Readonly<{ monthly: number | null; task: number | null }>
+	limits: Readonly<{ monthly: number | null; task: number | null }> = s.system
 ) {
-	const monthly = limits === undefined ? s.system.monthly : limits.monthly;
-	const each = limits === undefined ? s.system.task : limits.task;
-	if (monthly !== null && (yield* tasksSpent(db, null)) + inFlightUsd >= monthly) return 'monthly' as const;
-	if (each !== null && task !== null && (yield* tasksSpent(db, task)) + inFlightUsd >= each)
+	if (yield* reaches(limits.monthly, inFlightUsd, tasksSpent(db, null))) return 'monthly' as const;
+	if (task !== null && (yield* reaches(limits.task, inFlightUsd, tasksSpent(db, task))))
 		return 'task' as const;
 	return null;
 });
@@ -162,34 +166,20 @@ export const resolveModelClass = (
 	catalog: ModelListing | undefined,
 	deciders?: ModelListing
 ): string | undefined => {
-	if (catalog === undefined) return undefined;
-	const has = (id: string | null | undefined): id is string =>
-		id != null && catalog.models.some((m) => m.id === id);
-	if (model === 'fast') {
-		if (has(s.system1)) return s.system1;
-		if (deciders !== undefined) {
-			if (has(deciders.default)) return deciders.default;
-			const listedDecider = deciders.models.find((m) => has(m.id));
-			if (listedDecider !== undefined) return listedDecider.id;
-		}
-		return undefined;
-	}
-	if (model === 'strong') {
-		if (has(s.strong)) return s.strong;
-		if (has(s.system2)) return s.system2;
-		return undefined;
-	}
-	return has(s.system2) ? s.system2 : undefined;
+	const picks =
+		model === 'fast'
+			? [s.system1, deciders?.default, ...(deciders?.models ?? []).map(({ id }) => id)]
+			: model === 'strong'
+				? [s.strong, s.system2]
+				: [s.system2];
+	const listed = new Set(catalog?.models.map(({ id }) => id));
+	return picks.find((id) => id != null && listed.has(id)) ?? undefined;
 };
 
-const spendLimitError = (tripped: 'workspace' | 'member') =>
-	new FacilityFailure({
-		kind: 'invalid',
-		message:
-			tripped === 'member'
-				? 'Monthly member AI spending limit reached.'
-				: 'Monthly workspace AI spending limit reached.'
-	});
+/** The settings and the ledger fail as the host's AI does. */
+const upstream = Effect.mapError(
+	(error: EngineError) => new FacilityFailure({ kind: 'upstream', message: error.message })
+);
 
 /**
  * The host's AI under the administrator's picks and monthly spend caps:
@@ -206,98 +196,82 @@ export const AdminAi = Layer.effect(
 		const ai = yield* Ai,
 			db = yield* TenantDb,
 			notices = yield* WorkspaceNotices;
-		const readSettings = agentSettings(db).pipe(
-			Effect.mapError((error) => new FacilityFailure({ kind: 'upstream', message: error.message }))
-		);
-		const gate = (s: AgentSettings) =>
-			Effect.gen(function* () {
-				const actor = yield* SpendActor;
-				const tripped = yield* overLimit(db, s, actor?.member ?? null, actor?.policies ?? []).pipe(
-					Effect.mapError(
-						(error) => new FacilityFailure({ kind: 'upstream', message: error.message })
-					)
-				);
-				if (tripped !== null) return yield* Effect.fail(spendLimitError(tripped));
-				return actor;
-			});
-		const safeListing = (listing: typeof ai.catalog) =>
-			listing.pipe(
+		const settings = agentSettings(db).pipe(upstream);
+		/** Admits a non-chat call under the caps; answers the member it is charged to. */
+		const admit = Effect.fnUntraced(function* (s: AgentSettings) {
+			const { member, policies } = (yield* SpendActor) ?? { member: null, policies: [] };
+			const over = yield* overLimit(db, s, member, policies).pipe(upstream);
+			if (over !== null)
+				return yield* new FacilityFailure({
+					kind: 'invalid',
+					message: `Monthly ${over} AI spending limit reached.`
+				});
+			return member;
+		});
+		const charge = (cost: number | undefined, member: string | null) =>
+			cost === undefined || !Number.isFinite(cost) || cost <= 0
+				? Effect.void
+				: recordSpend(db, cost, member).pipe(
+						Effect.tapCause(Effect.logWarning),
+						upstream,
+						Effect.andThen(notices.spending)
+					);
+		const listing = (listed: typeof ai.catalog) =>
+			listed.pipe(
 				Effect.tapCause(Effect.logWarning),
 				Effect.catch(() => Effect.succeed({ models: [], default: '' }))
-			);
-		const persistSpend = (costUsd: number, member: string | null) =>
-			recordSpend(db, costUsd, member).pipe(
-				Effect.tapCause(Effect.logWarning),
-				Effect.mapError((error) => new FacilityFailure({ kind: 'upstream', message: error.message }))
 			);
 		const resolveClass = Effect.fn('AdminAi.resolveClass')(function* (
 			model: string,
 			s: AgentSettings
 		) {
-			if (!ai.models.includes(model)) return model;
-			if (model === 'default' && s.system2 === null) return model;
-			if (model === 'strong' && s.strong == null && s.system2 === null) return model;
-			const cat = yield* safeListing(ai.catalog);
-			const direct = resolveModelClass(model, s, cat);
+			const picked = model === 'fast' || s.system2 !== null || (model === 'strong' && s.strong != null);
+			if (!picked || !ai.models.includes(model)) return model;
+			const catalog = yield* listing(ai.catalog);
+			const direct = resolveModelClass(model, s, catalog);
 			if (direct !== undefined) return direct;
-			if (model === 'fast' && Ai.hasSystem1(ai)) {
-				const dec = yield* safeListing(ai.deciders);
-				return resolveModelClass(model, s, cat, dec) ?? model;
-			}
-			return model;
+			if (model !== 'fast' || !Ai.hasSystem1(ai)) return model;
+			return resolveModelClass(model, s, catalog, yield* listing(ai.deciders)) ?? model;
 		});
+		const ask: typeof ai.ask = (request, model) =>
+			Effect.gen(function* () {
+				const s = yield* settings,
+					member = yield* admit(s);
+				const pick = model === undefined ? s.system1 : null;
+				const listed =
+					pick !== null && (yield* ai.deciders).models.some(({ id }) => id === pick);
+				const result = yield* ai.ask(request, listed ? pick : model);
+				yield* charge(result.cost_usd, member);
+				return result;
+			});
 		return {
 			...ai,
-			ask: Ai.hasSystem1(ai)
-				? (request, model) =>
-						Effect.gen(function* () {
-							const s = yield* readSettings;
-							const actor = yield* gate(s);
-							const chosen =
-								model !== undefined
-									? model
-									: s.system1 === null
-										? undefined
-										: (yield* ai.deciders).models.some((m) => m.id === s.system1)
-											? s.system1
-											: undefined;
-							const result = yield* ai.ask(request, chosen);
-							if (Number.isFinite(result.cost_usd) && result.cost_usd > 0) {
-								yield* persistSpend(result.cost_usd, actor?.member ?? null);
-								yield* notices.spending;
-							}
-							return result;
-						})
-				: ai.ask,
+			// an unbound decision function stays the one `hasSystem1` knows
+			ask: Ai.hasSystem1(ai) ? ask : ai.ask,
 			infer: (request) =>
 				Stream.unwrap(
 					Effect.gen(function* () {
-						const s = yield* readSettings;
-						// Chat turns already enforce workspace, member, and task spend caps (including in-flight cost) in `turn.ts`
-						const actor = request.purpose === 'chat' ? undefined : yield* gate(s);
+						const s = yield* settings;
+						// Chat turns already enforce workspace, member, and task spend caps (including in-flight cost) in `turn-step.ts`
+						const member = request.purpose === 'chat' ? null : yield* admit(s);
 						const model = yield* resolveClass(request.model, s);
-						const stream = ai.infer(model === request.model ? request : { ...request, model });
-						if (request.purpose === 'chat') return stream;
-						return stream.pipe(
-							Stream.tap((event) =>
-								event._tag === 'Response' &&
-								typeof event.response.usage.cost === 'number' &&
-								Number.isFinite(event.response.usage.cost) &&
-								event.response.usage.cost > 0
-									? persistSpend(event.response.usage.cost, actor?.member ?? null).pipe(
-											Effect.andThen(notices.spending)
-										)
-									: Effect.void
-							)
-						);
+						const events = ai.infer(model === request.model ? request : { ...request, model });
+						return request.purpose === 'chat'
+							? events
+							: events.pipe(
+									Stream.tap((event) =>
+										event._tag === 'Response'
+											? charge(event.response.usage.cost, member)
+											: Effect.void
+									)
+								);
 					})
 				),
 			embed: (inputs, model, dimensions) =>
-				Effect.gen(function* () {
-					const s = yield* readSettings;
-					yield* gate(s);
-					return yield* ai.embed(inputs, model, dimensions);
-				})
+				settings.pipe(
+					Effect.flatMap(admit),
+					Effect.andThen(() => ai.embed(inputs, model, dimensions))
+				)
 		};
 	})
 );

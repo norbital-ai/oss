@@ -737,7 +737,19 @@ describe('inbound', () => {
 						}),
 						{ bins: [bytes] }
 					);
-					yield* t.receive('desk_wa', chat({ id: 'F2', thread, text: 'second' }));
+					const photo = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]);
+					yield* t.receive(
+						'desk_wa',
+						chat({
+							id: 'F2',
+							thread,
+							text: 'second',
+							attachments: [
+								{ name: 'photo', mime: 'application/octet-stream', bytes: photo.byteLength, bin: 0 }
+							]
+						}),
+						{ bins: [photo] }
+					);
 					const rows = yield* f.history();
 					expect(rows[0]?.['files']).toEqual([
 						{
@@ -747,7 +759,9 @@ describe('inbound', () => {
 							bytes: bytes.byteLength
 						}
 					]);
-					expect(f.blobs.size).toBe(1);
+					// one sent without its type is what its first bytes say
+					expect(rows[1]?.['files']).toMatchObject([{ name: 'photo', mime: 'image/jpeg' }]);
+					expect(f.blobs.size).toBe(2);
 					expect(new Set(rows.map((r) => r['conversation'])).size).toBe(1);
 					// the engine logs a link's malformed message and moves on (the kit's `receive` refuses one outright)
 					yield* f.conversations.receive('desk_wa', { kind: 'messages', messages: [{ id: 'bad' }] });

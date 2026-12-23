@@ -53,14 +53,15 @@ import { TenantDb } from '../engine/db/tenant-db.ts';
 import { attachmentsFor } from '../engine/agent/attachments.ts';
 import { decodeOne } from '../engine/db/rows.ts';
 import { Secrets } from '../engine/secrets.ts';
+import { madeBy, originOf } from '../engine/log.ts';
 import { Logs, Transport } from '../engine/ports.ts';
 import { isDeliverableEmail } from '../engine/runs/mail.ts';
 import { isDeliverablePhone } from '../engine/runs/sms.ts';
 import { RenderGrants } from '../engine/render.ts';
+import { RateLimits } from '../engine/access/limits.ts';
 import {
 	header,
 	invalid,
-	RateLimits,
 	rateLimitedResponse,
 	requestActRate,
 	requestReadRate,
@@ -291,6 +292,11 @@ const FeedbackBody = Schema.Struct({
 	text: Schema.String.check(Schema.isMaxLength(4000)),
 	attachments: Schema.optionalKey(Schema.Array(Schema.Json).check(Schema.isMaxLength(8))),
 	route: Schema.String.check(Schema.isMaxLength(200))
+});
+/** An error of an open page's own script (`page_failures`): the page's route pattern and the error's words. */
+const PageFailureBody = Schema.Struct({
+	route: Schema.String.check(Schema.isMaxLength(200)),
+	message: Schema.String.check(Schema.isMaxLength(500))
 });
 /** A batch of page views (`ShellPorts.usage`): at most 50, the rest dropped by the sender. */
 const UsageBody = Schema.Struct({
@@ -1003,35 +1009,27 @@ const makeShell = Effect.gen(function* () {
 			);
 		const s = surfaces(m, auth.actor, auth.admin, c.studio !== undefined, c.live !== undefined);
 		const noticePort = c.notice;
-		const workspacePort = c.workspaces;
 		const bundlePort = c.studio?.bundle?.bind(c.studio);
 		// none waits on another: the member's name, the workspace's and the active envoys are one trip; the inbox is the
 		// shell's live view (`INBOX_READ`), never the boot's
-		const [[users, envoys], notice, workspaces, studio_bundle, host_surfaces] =
-			yield* Effect.all(
-				[
-					db.read([
-						{
-							text: `SELECT u.name, u.email, u.phone, p.channel, p.approvals, p.alerts, (SELECT name FROM sys_workspace) AS workspace_name
+		const [[users, envoys], notice, studio_bundle, host_surfaces] = yield* Effect.all(
+			[
+				db.read([
+					{
+						text: `SELECT u.name, u.email, u.phone, p.channel, p.approvals, p.alerts, (SELECT name FROM sys_workspace) AS workspace_name
 FROM sys_user u
 LEFT JOIN fus_notification_preferences p ON p.member = u.id
 WHERE u.id = $1`,
-							params: [auth.actor.id]
-						},
-						activeEnvoysRead
-					]),
-					noticePort === undefined ? Effect.succeed(null) : hostCall(() => noticePort(auth)),
-					// never while previewing: the switcher would carry the previewed member's workspaces
-					x.preview === null && workspacePort !== undefined
-						? hostCall(() => workspacePort(auth))
-						: Effect.succeed([]),
-					s.studio && bundlePort !== undefined
-						? hostCall(() => bundlePort())
-						: Effect.succeed(null),
-					hostSurfaces(auth)
-				],
-				{ concurrency: 'unbounded' }
-			);
+						params: [auth.actor.id]
+					},
+					activeEnvoysRead
+				]),
+				noticePort === undefined ? Effect.succeed(null) : hostCall(() => noticePort(auth)),
+				s.studio && bundlePort !== undefined ? hostCall(() => bundlePort()) : Effect.succeed(null),
+				hostSurfaces(auth)
+			],
+			{ concurrency: 'unbounded' }
+		);
 		const user =
 			users === undefined
 				? Option.none()
@@ -1091,7 +1089,6 @@ WHERE u.id = $1`,
 			...(c.client === undefined ? {} : { client: c.client }),
 			...(studio_bundle === null ? {} : { studio_bundle }),
 			...(host_surfaces.length === 0 ? {} : { host_surfaces }),
-			...(workspaces.length === 0 ? {} : { workspaces }),
 			envoys: Object.fromEntries(runtimeEnvoys.map(({ id, name }) => [id, name]))
 		};
 		// the session slides in the database (a day at most between refreshes); every boot carries it to the cookie too, so a
@@ -1564,14 +1561,13 @@ WHERE u.id = $1`,
 				// a goal is Norbius's to plan
 				if (c.ai === false || !s.agent)
 					return refused('unavailable', 'Norbius is unavailable.', 503);
-				const budget = yield* rateLimits.charge(
-					charges_for(current, ['agent'], {
-						actor: auth.actor.id,
-						ip: yield* rateLimits.ipBucket(Option.getOrElse(request.remoteAddress, () => '0.0.0.0'))
-					}),
-					now
-				);
+				const charges = charges_for(current, ['agent'], {
+					actor: auth.actor.id,
+					ip: yield* rateLimits.ipBucket(Option.getOrElse(request.remoteAddress, () => '0.0.0.0'))
+				});
+				const budget = yield* rateLimits.charge(charges, now);
 				if (!budget.ok) return rateLimitedResponse(budget.retryAfter);
+				yield* rateLimits.save({ charges, now });
 				const agents = yield* Effect.serviceOption(Agents);
 				if (Option.isNone(agents)) return refused('unavailable', 'Norbius is unavailable.', 503);
 				const actorId = auth.actor.id;
@@ -2089,6 +2085,16 @@ WHERE u.id = $1`,
 				if (auth.preview !== undefined) return json({ value: null });
 				const { views } = yield* requestBody(request, UsageBody);
 				yield* hostCall(() => usage(auth, views));
+				return json({ value: null });
+			}
+			case 'POST /page-failure': {
+				const failure = yield* requestBody(request, PageFailureBody),
+					{ kind } = route(m, new URL(failure.route, url));
+				if (auth.actor.kind !== 'member' || auth.preview !== undefined || (kind !== 'page' && kind !== 'kiosk'))
+					return refused('forbidden', 'Only a member’s own page tells its failures.', 403);
+				yield* logs
+					.write({ event: 'page.failed', severity: 'error', attributes: failure })
+					.pipe(madeBy(originOf(auth.actor)));
 				return json({ value: null });
 			}
 			case 'GET /logs': {

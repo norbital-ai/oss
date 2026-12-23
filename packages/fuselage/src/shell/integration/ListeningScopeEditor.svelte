@@ -1,7 +1,7 @@
 <!--
 	Platform-native listening scope editor shared by conversation connections (`sys_integration.listen`) and
 	envoy channel bindings (`sys_envoy_channel.scope`). Lets operators scope DMs/senders (off / selected teams,
-	members, or handles / all) and groups/channels (off / selected discovered or observed threads / all), with
+	members, or handles / all, except some) and groups/channels (off / selected discovered or observed threads / all), with
 	conflict badges when multiple envoys share one channel.
 -->
 <script lang="ts">
@@ -9,6 +9,7 @@
 	import { Badge, Button, Checkbox, Combobox, Icon, Input, Spinner } from '@norbital-ai/ui';
 	import { Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
 	import type { IntegrationClient } from '../../page/integrations.ts';
+	import EntryList from './EntryList.svelte';
 	import {
 		normalizeListeningScope,
 		type DmScope,
@@ -67,6 +68,9 @@
 	const selectedHandles = $derived<readonly string[]>(
 		value?.dm?.mode === 'selected' ? (value.dm.handles ?? []) : []
 	);
+	const leftOut = $derived<readonly string[]>(
+		value?.dm === undefined || value.dm.mode === 'off' ? [] : (value.dm.except ?? [])
+	);
 	const selectedGroups = $derived<readonly GroupEntry[]>(
 		value?.groups?.mode === 'selected' ? (value.groups.threads ?? []) : []
 	);
@@ -77,7 +81,6 @@
 		return id === '' ? null : client.threads();
 	});
 
-	let handleDraft = $state('');
 	let groupSearch = $state('');
 	let manualGroupId = $state('');
 
@@ -89,7 +92,8 @@
 		mode: dmMode,
 		...(selectedTeams.length > 0 ? { teams: [...selectedTeams] } : {}),
 		...(selectedMembers.length > 0 ? { members: [...selectedMembers] } : {}),
-		...(selectedHandles.length > 0 ? { handles: [...selectedHandles] } : {})
+		...(selectedHandles.length > 0 ? { handles: [...selectedHandles] } : {}),
+		...(leftOut.length > 0 ? { except: [...leftOut] } : {})
 	});
 
 	const currentGroups = (): GroupScope => ({
@@ -106,29 +110,13 @@
 	const setMembers = (next: readonly string[]) =>
 		emit({ ...currentDm(), mode: 'selected', members: [...next] }, currentGroups());
 
-	const addHandle = (raw: string) => {
-		const trimmed = raw.trim();
-		if (trimmed === '') return;
-		if (selectedHandles.some((h) => h.toLowerCase() === trimmed.toLowerCase())) {
-			handleDraft = '';
-			return;
-		}
-		emit(
-			{ ...currentDm(), mode: 'selected', handles: [...selectedHandles, trimmed] },
-			currentGroups()
-		);
-		handleDraft = '';
-	};
+	const setHandles = (next: readonly string[]) =>
+		emit({ ...currentDm(), mode: 'selected', handles: [...next] }, currentGroups());
 
-	const removeHandle = (target: string) =>
-		emit(
-			{
-				...currentDm(),
-				mode: 'selected',
-				handles: selectedHandles.filter((h) => h !== target)
-			},
-			currentGroups()
-		);
+	const setExcept = (next: readonly string[]) => {
+		const dm = currentDm();
+		if (dm.mode !== 'off') emit({ ...dm, except: [...next] }, currentGroups());
+	};
 
 	const toggleGroup = (id: string, label?: string) => {
 		if (selectedGroupIds.has(id)) {
@@ -288,54 +276,15 @@
 				{/if}
 
 				<Stack gap="xs">
-					<span class="text-label">
-						{isEmail ? t('Addresses & domains') : t('Handles & parties')}
-					</span>
-					{#if selectedHandles.length > 0}
-						<Cluster gap="xs">
-							{#each selectedHandles as handle (handle)}
-								<span
-									class="inline-flex items-center gap-1 rounded-badge border border-border bg-background px-2 py-0.5 font-mono text-xs text-foreground"
-									data-scope-handle={handle}
-								>
-									<span>{handle}</span>
-									<button
-										type="button"
-										{disabled}
-										class="text-muted-foreground hover:text-foreground"
-										aria-label={`${t('Remove')} ${handle}`}
-										onclick={() => removeHandle(handle)}
-									>
-										<Icon name="lucide:x" class="size-3" />
-									</button>
-								</span>
-							{/each}
-						</Cluster>
-					{/if}
-					<div class="flex items-center gap-2">
-						<Input
-							class="h-8 flex-1"
-							{disabled}
-							placeholder={handlePlaceholder}
-							bind:value={handleDraft}
-							onkeydown={(event) => {
-								if (event.key === 'Enter') {
-									event.preventDefault();
-									addHandle(handleDraft);
-								}
-							}}
-							data-scope-handle-input
-						/>
-						<Button
-							type="button"
-							variant="outline"
-							disabled={disabled || handleDraft.trim() === ''}
-							onclick={() => addHandle(handleDraft)}
-							data-scope-handle-add
-						>
-							{t('Add')}
-						</Button>
-					</div>
+					<EntryList
+						name="handles"
+						label={isEmail ? t('Addresses & domains') : t('Handles & parties')}
+						placeholder={handlePlaceholder}
+						entries={selectedHandles}
+						on_change={setHandles}
+						{disabled}
+						{t}
+					/>
 					{#if suggestedDms.length > 0}
 						<Stack gap="xs" class="pt-1">
 							<span class="text-micro text-muted-foreground">{t('Recent chats on this channel')}</span>
@@ -345,7 +294,7 @@
 										type="button"
 										{disabled}
 										class="inline-flex items-center gap-1 rounded-badge border border-border-control bg-background px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-border-active hover:text-foreground"
-										onclick={() => addHandle(dm.handle)}
+										onclick={() => setHandles([...selectedHandles, dm.handle])}
 									>
 										<Icon name="lucide:plus" class="size-3" />
 										<span class="max-w-48 truncate">{dm.label}</span>
@@ -356,6 +305,17 @@
 					{/if}
 				</Stack>
 			</Stack>
+		{/if}
+		{#if dmMode !== 'off'}
+			<EntryList
+				name="except"
+				label={t('Except')}
+				placeholder={handlePlaceholder}
+				entries={leftOut}
+				on_change={setExcept}
+				{disabled}
+				{t}
+			/>
 		{/if}
 	</Stack>
 

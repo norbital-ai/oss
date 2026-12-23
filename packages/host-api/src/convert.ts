@@ -31,11 +31,14 @@ type DocumentConverterConfig = {
 	readonly url: string;
 	readonly key: string;
 	readonly fetch?: typeof fetch | undefined;
+	/** Told the CPU, in ms, of each settled job and each preview: what a host bills whoever asked for it. */
+	readonly onCpu?: ((cpuMs: number) => void) | undefined;
 };
 const Job = Schema.Struct({
 	id: Schema.String,
 	state: Schema.Literals(['queued', 'running', 'succeeded', 'failed']),
-	error: Schema.NullOr(Schema.String)
+	error: Schema.NullOr(Schema.String),
+	cpuMs: Schema.Number
 });
 const Refusal = Schema.Struct({ error: Schema.String, message: Schema.String });
 type Seen<A> = { job?: typeof Job.Type | undefined; result?: A | undefined };
@@ -157,6 +160,7 @@ const submit = <A>(
 		);
 		if (refusal !== undefined) return refusal;
 		yield* resumeEvents(config, seen, Result);
+		config.onCpu?.(seen.job?.cpuMs ?? 0);
 		return seen.result === undefined
 			? yield* Effect.fail(failure(new Error(seen.job?.error ?? 'the conversion failed')))
 			: { result: seen.result };
@@ -194,6 +198,7 @@ export function document_converter(config: DocumentConverterConfig): DocumentCon
 					await response.body?.cancel();
 					throw new Error(`The PDF preview service answered ${response.status}.`);
 				}
+				config.onCpu?.(Number(response.headers.get('x-cpu-ms')));
 				return new Uint8Array(await response.arrayBuffer());
 			}),
 		convert: (source, to, options) =>
@@ -309,6 +314,7 @@ const ingestJob = (
 		const started = yield* job(posted);
 		const seen: Seen<never> = { job: started };
 		yield* resumeEvents(config, seen);
+		config.onCpu?.(seen.job?.cpuMs ?? 0);
 		if (seen.job?.state === 'failed')
 			return yield* Effect.fail(failure(new Error(seen.job.error ?? 'the conversion failed')));
 		const done = yield* Port.attempt('convert', (signal) =>
@@ -324,8 +330,8 @@ const ingestJob = (
 /**
  * `ConvertPort.ingest` over Norbital Convert's job routes: a host constructs it from Convert's URL and key. A 415
  * answers `{ unsupported }`, and a converter with no transcription model rejects audio as `unavailable`. A password travels as
- * the `x-ingest-password` header, never the URL. The answer's `meta.stats` is the conversion's compute and audio's
- * `meta.usage` its model calls, which the host meters once per call id. The host must resolve a stored key to bytes first.
+ * the `x-ingest-password` header, never the URL. Its CPU is told to `onCpu`; audio's `meta.usage` is its model calls,
+ * which the host meters once per call id. The host must resolve a stored key to bytes first.
  */
 export function document_ingester(
 	config: DocumentConverterConfig

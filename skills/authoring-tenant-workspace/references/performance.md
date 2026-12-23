@@ -21,3 +21,4 @@ What a screen and a body may cost. Read before writing a page read, a report, a 
 ## Server
 
 11. Batch: one read with `in` or a layer for a set of keys, the two-argument batched `ctx.query` for scans (`references/data-access.md`); never a read or an act per row.
+12. A queued automation that calls the AI declares `concurrency: { max }`; without it each run waits out the model calls of the one before it. `max: 1` says that is meant. `check/serial-ai`.

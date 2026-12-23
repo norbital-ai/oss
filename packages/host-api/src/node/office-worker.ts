@@ -65,6 +65,7 @@ const parse = Effect.gen(function* () {
 	if (!body)
 		return yield* Effect.fail(new OfficeFailure({ message: 'Document has no extractable text.' }));
 	port.postMessage(OfficeResult.cases.Extracted.make({ body }));
+	port.ref();
 });
 NodeRuntime.runMain(
 	parse.pipe(
@@ -72,6 +73,7 @@ NodeRuntime.runMain(
 			Effect.sync(() => {
 				if (parentPort === null) throw error;
 				parentPort.postMessage(OfficeResult.cases.Failed.make({ message: error.message }));
+				parentPort.ref();
 			})
 		)
 	)

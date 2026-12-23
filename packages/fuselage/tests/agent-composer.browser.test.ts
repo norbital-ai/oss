@@ -1215,30 +1215,94 @@ it('keeps the draft and the caret when the network drops a send, then posts once
 	});
 });
 
+/** The live stream's transport: each connection greets once the client listens, as the host does. */
+class Source implements EventSourceLike {
+	#listener: EventSourceLike['onmessage'] = null;
+	onerror: EventSourceLike['onerror'] = null;
+	closed = false;
+	readonly #name: string;
+	constructor(opened: Source[]) {
+		this.#name = `connection-${opened.push(this)}`;
+	}
+	get onmessage(): EventSourceLike['onmessage'] {
+		return this.#listener;
+	}
+	set onmessage(listener: EventSourceLike['onmessage']) {
+		this.#listener = listener;
+		this.send(JSON.stringify({ t: 'hello', conn: this.#name, v: 0 }));
+	}
+	send(data: string) {
+		this.#listener?.(new MessageEvent('message', { data }));
+	}
+	close() {
+		this.closed = true;
+	}
+}
+
+it('a reply that arrives in lumps grows a line or so at a time, and the composer never moves', async () => {
+	const sources: Source[] = [];
+	const said = [
+		'**Three customers** owe us money past its due date, and all of it is more than a month late. ',
+		'The largest is Atlas Supply with four invoices, and North Pier has promised to pay on Friday. ',
+		'I checked every invoice against the payments received up to this morning.\n\n| Customer | Due |\n| --- | --- |\n',
+		'| Atlas Supply | 12,400.00 |\n| North Pier | 3,150.00 |\n| Juniper | 980.00 |\n\nShall I write the three reminders?'
+	].map((part, i) => (i < 2 ? part.repeat(4) : part));
+	const history = Array.from({ length: 12 }, (_, i): AgentRow => ({
+		id: `r${i}`,
+		seq: i + 1,
+		role: i % 2 === 0 ? 'user' : 'assistant',
+		text: 'Which invoices are open for this customer, and since when? '.repeat(3),
+		state: i % 2 === 0 ? 'consumed' : null,
+		tag: i % 2 === 0 ? null : 'reply'
+	}));
+	await withPanel(
+		{ status: 'running', rows: history, stream: (data) => sources.at(-1)?.send(data) },
+		async (host, { target, refresh }) => {
+			await expect.poll(() => target.querySelectorAll('[data-role]').length).toBeGreaterThan(3);
+			const composer = target.querySelector('[data-agent-composer]');
+			if (composer === null) throw new Error('Missing composer');
+			const frames: { readonly at: number; readonly top: number; readonly height: number; readonly said: number }[] = [];
+			let sampling = true;
+			const sample = (at: number) => {
+				const reply = target.querySelector('[data-streaming]');
+				frames.push({
+					at,
+					top: composer.getBoundingClientRect().top,
+					height: reply?.getBoundingClientRect().height ?? 0,
+					said: reply?.textContent.length ?? 0
+				});
+				if (sampling) requestAnimationFrame(sample);
+			};
+			let text = '';
+			for (const lump of said) {
+				text += lump;
+				host.rows = [...history, { id: 'reply', seq: 50, role: 'assistant', text, state: 'streaming', tag: 'reply' }];
+				await refresh();
+				if (frames.length === 0) {
+					await expect.poll(() => target.querySelector('[data-streaming]')).not.toBeNull();
+					sample(performance.now());
+				}
+				// the next piece lands some 36 frames on, as a model sends them
+				const until = frames.length + 36;
+				await expect.poll(() => frames.length, { interval: 16 }).toBeGreaterThan(until);
+			}
+			await expect.element(page.getByText('Shall I write the three reminders?')).toBeVisible();
+			sampling = false;
+			const grown = frames.slice(1).map((frame, i) => frame.height - (frames[i]?.height ?? 0));
+			expect(new Set(frames.map((frame) => frame.top)).size, 'composer positions').toBe(1);
+			// the text keeps its pace through a frame a busy machine drops: the next one shows what both were due
+			const due = frames.slice(1).map((frame, i) => Math.max(1, (frame.at - (frames[i]?.at ?? 0)) / (1000 / 60)));
+			expect(Math.max(...grown.map((by, i) => by / (due[i] ?? 1))), 'most a frame adds').toBeLessThan(90);
+			expect(Math.min(...grown), 'the reply never shrinks').toBeGreaterThan(-1);
+			expect(new Set(frames.map((frame) => frame.said)).size, 'steps the text grew in').toBeGreaterThan(40);
+		},
+		{},
+		{ open_stream: () => new Source(sources) }
+	);
+});
+
 it('a reply cut off by a dropped stream finishes in its own row when the stream reopens, and nothing is sent twice', async () => {
 	const sources: Source[] = [];
-	/** The live stream's transport: each connection greets once the client listens, as the host does. */
-	class Source implements EventSourceLike {
-		#listener: EventSourceLike['onmessage'] = null;
-		onerror: EventSourceLike['onerror'] = null;
-		closed = false;
-		constructor() {
-			sources.push(this);
-		}
-		get onmessage(): EventSourceLike['onmessage'] {
-			return this.#listener;
-		}
-		set onmessage(listener: EventSourceLike['onmessage']) {
-			this.#listener = listener;
-			this.send(JSON.stringify({ t: 'hello', conn: `connection-${sources.length}`, v: 0 }));
-		}
-		send(data: string) {
-			this.#listener?.(new MessageEvent('message', { data }));
-		}
-		close() {
-			this.closed = true;
-		}
-	}
 	await withPanel(
 		{ stream: (data) => sources.at(-1)?.send(data) },
 		async (host, { target, refresh }) => {
@@ -1282,7 +1346,7 @@ it('a reply cut off by a dropped stream finishes in its own row when the stream 
 			expect(host.acts).toMatchObject([{ callable: 'sys_message.post', input: { text: 'Which contracts renew this month?' } }]);
 		},
 		{},
-		{ open_stream: () => new Source() }
+		{ open_stream: () => new Source(sources) }
 	);
 });
 

@@ -44,7 +44,7 @@ replica is free converts it. If the stream drops, the job carries on: resume wit
 | `POST /v1/convert`         | `{ from: 'markdown' \| 'html' \| 'layout-html', to, source, page?, landscape?, reference? }` → the event stream above                                                           |
 | `POST /v1/convert/preview` | the same body with `to: 'pdf'` → the PDF's bytes (at most 8 MiB, `Cache-Control: private, no-store`). It needs a free slot and an empty queue (else `429`), and stores nothing. |
 | `POST /v1/jobs`            | the same body → `202` job, for callers that watch or fetch later                                                                                                                |
-| `GET /v1/jobs/:id`         | the job: `{ id, state, to, error, created, updated }`                                                                                                                           |
+| `GET /v1/jobs/:id`         | the job: `{ id, state, to, error, created, updated, cpuMs }`                                                                                                                    |
 | `GET /v1/jobs/:id/events`  | the job's events, closed once it settles; `?result` streams the result too                                                                                                      |
 | `GET /v1/jobs/:id/result`  | the converted bytes (`409` until it succeeded)                                                                                                                                  |
 | `POST /v1/ingest`          | `{ name, mime, bytes, options? }` (base64) → the event stream; `event: result` is the ingest below                                                                              |
@@ -53,6 +53,7 @@ replica is free converts it. If the stream drops, the job carries on: resume wit
 | `GET /healthz`             | `{ ok, queued, running }`; `503` while the replica drains                                                                                                                       |
 
 `POST /v1/jobs` also takes `{ op: 'ingest', name, mime, bytes }` (`202`; the result route answers the ingest as JSON).
+`cpuMs` is the processor time the job used, a failed one's included; a preview answers it in the `x-cpu-ms` header.
 Job reads, including the events endpoint, return `404` if the job is missing or belongs to another key.
 
 ## Ingest

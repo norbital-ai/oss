@@ -11,6 +11,7 @@ import { Effect, Schema } from 'effect';
 import { ConversionFailed, pandoc, processFailure, type Converter } from '../src/convert.ts';
 import { openQueue } from '../src/queue.ts';
 import { spawned } from '../src/job.ts';
+import { SpentCpu } from '../src/process.ts';
 import { service, type Options } from '../src/server.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'convert-test-'));
@@ -20,7 +21,8 @@ afterAll(() => Promise.all(running.map((s) => s.stop())));
 const Job = Schema.Struct({
 	id: Schema.String,
 	state: Schema.Literals(['queued', 'running', 'succeeded', 'failed']),
-	error: Schema.NullOr(Schema.String)
+	error: Schema.NullOr(Schema.String),
+	cpuMs: Schema.Number
 });
 const job = Schema.decodeUnknownSync(Job);
 
@@ -63,6 +65,34 @@ const echo: Converter = (r, ref) =>
 			`${r.to}:${r.source}:${r.page ?? ''}:${r.landscape ?? ''}:${ref?.length ?? 0}`
 		)
 	);
+
+test('a job says the CPU its programs used, failed or not, and a preview says it as a header', async () => {
+	const s = await start({
+		convert: (request) =>
+			Effect.gen(function* () {
+				const spent = yield* SpentCpu;
+				spent(1200.4);
+				spent(300);
+				if (request.source === 'fail')
+					return yield* new ConversionFailed({ message: 'unreadable' });
+				return new TextEncoder().encode('ok');
+			})
+	});
+	for (const source of ['fine', 'fail']) {
+		const { id, cpuMs } = job(
+			await (await s.submit({ from: 'markdown', to: 'pdf', source })).json()
+		);
+		assert.equal(cpuMs, 0);
+		const last = (await s.watch(id)).at(-1);
+		assert.equal(last?.state, source === 'fail' ? 'failed' : 'succeeded');
+		assert.equal(last?.cpuMs, 1500);
+	}
+	const preview = await s.call('/v1/convert/preview', {
+		method: 'POST',
+		body: JSON.stringify({ from: 'layout-html', to: 'pdf', source: '<p>x</p>' })
+	});
+	assert.equal(preview.headers.get('x-cpu-ms'), '1500');
+});
 
 test('a key is required on every route but the health check', async () => {
 	const s = await start({ convert: echo });
@@ -396,7 +426,7 @@ test('a job whose replica died is queued again, then failed after three attempts
 	}
 	assert.equal(q.get('o', job.id)?.state, 'failed');
 	assert.match(q.get('o', job.id)?.error ?? '', /stopped 3 times/);
-	q.finish(job.id, 'w3', { mime: 'application/pdf' });
+	q.finish(job.id, 'w3', { mime: 'application/pdf' }, 0);
 	assert.equal(q.get('o', job.id)?.state, 'failed');
 });
 

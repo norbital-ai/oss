@@ -115,6 +115,20 @@ const setup = Effect.gen(function* () {
 		embed: () => Port.unavailable('ai.embed'),
 		ask: (r) =>
 			Effect.sync(() => {
+				// a turn's look-up asks System 1 too: this counts what the throttle asks
+				if (!('text' in r.questions))
+					return {
+						answers: Object.fromEntries(
+							Object.entries(r.questions).map(([name, { type }]) => [
+								name,
+								type === 'choice'
+									? { type, choice: 'none', confidence: 1, probabilities: { none: 1 } }
+									: { type: 'noul' as const, noul: 0 }
+							])
+						),
+						cost_usd: 0,
+						provider: 'scripted'
+					};
 				states.push(r.state);
 				return {
 					answers: {
@@ -224,7 +238,7 @@ afterAll(() => Effect.runPromise(Scope.close(fileScope, Exit.void)));
 const plain = Effect.runSync(Effect.cached(setup.pipe(Scope.provide(fileScope))));
 
 describe('in-app attachments', () => {
-	it.live('an invalid image retains its reference and remains readable by read_file', () =>
+	it.live('an attached image is open before the first model call, which thinks nothing over it', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, post, put, who, requests, states, conversation } = yield* plain;
@@ -258,11 +272,11 @@ describe('in-app attachments', () => {
 				expect(row.value.files).toEqual([
 					{ id, name: 'pump.png', mime: 'image/png', bytes: PNG.length, sha256: digest }
 				]);
-				// the message names it by the id read_file takes
-				const [first, second] = requests.slice(asked);
-				if (first === undefined || second === undefined) throw new Error('attachment did not produce two model steps');
-				const firstMessage = first.messages[0],
-					attachment = second.files?.[0];
+				const answered = requests.slice(asked);
+				expect(answered).toHaveLength(1);
+				expect(answered[0]?.reasoning_effort).toBe('none');
+				const firstMessage = answered[0]?.messages[0],
+					attachment = answered[0]?.files?.[0];
 				if (firstMessage === undefined || attachment === undefined)
 					throw new Error('attachment was not passed to the model');
 				expect(String(firstMessage.content)).toContain(`] id ${id}`);

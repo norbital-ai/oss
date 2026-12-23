@@ -1,5 +1,5 @@
 import { Effect, Result } from 'effect';
-import { actor_ref } from '../access/actor.ts';
+import { actor_ref, visitorsWork } from '../access/actor.ts';
 import { runPiece } from './rows.ts';
 // The one queue: `sys_run` rows with a `due_at`. A causing write queues its free effects, write triggers, and arms
 // time triggers (`fus_timer`), freezing held effects with their approval; the accepting decision releases them.
@@ -20,6 +20,12 @@ import { duration } from './time.ts';
 import { cronFields, parse_cron } from './cron.ts';
 import { armTimers, badTrigger, boot_timers, compileTimers, timerUpsertedCtes, untriggered } from './timers.ts';
 
+/** SQL appended to a trigger: its mark when `visitor` (SQL) holds, that someone not signed in caused the run. */
+export const visitorMark = (visitor: string): string =>
+	`CASE WHEN ${visitor} THEN '{"visitor":true}'::jsonb ELSE '{}'::jsonb END`;
+/** SQL: a platform run's trigger. It has one only to carry `visitorMark`; `at` is SQL text. */
+export const visitorTrigger = (at: string, visitor: string): string =>
+	`CASE WHEN ${visitor} THEN jsonb_build_object('kind', 'system', 'cause', 'schedule', 'key', NULL, 'at', ${at}, 'visitor', true) END`;
 /** Every run INSERT belongs to this builder; the registry also supplies the commit's exact wake time. */
 const pieces = new WeakMap<Chain, string[]>();
 export function enqueue(
@@ -99,7 +105,7 @@ export function enqueue(
 			WHEN coalesce(sys_run.trigger->'by', excluded.trigger->'by') IS NOT NULL
 			THEN jsonb_build_object('by', coalesce(sys_run.trigger->'by', excluded.trigger->'by'))
 			ELSE '{}'::jsonb
-		END
+		END || ${visitorMark("sys_run.trigger ? 'visitor' AND excluded.trigger ? 'visitor'")}
 		WHERE sys_run.automation = excluded.automation AND sys_run.state = 'queued' AND sys_run.attempts = 0`
 				: options.conflict === 'keep'
 					? 'ON CONFLICT DO NOTHING'
@@ -253,13 +259,14 @@ export const PARTS = 'fus_act_parts';
 export const PARTS_TABLE = `CREATE TEMP TABLE IF NOT EXISTS ${PARTS} (part int, c text, id text, revision int, op text, cause text,
 	o jsonb, n jsonb, request uuid) ON COMMIT DROP`;
 /**
- * Who committed a write: the holder its model effects run as (`sys_run.starter`), its actor ref, and the depth the
- * effects run at (one below the run that wrote, 0 for a write outside any run).
+ * Who committed a write: the holder its model effects run as (`sys_run.starter`), its actor ref, the depth the
+ * effects run at (one below the run that wrote, 0 for a write outside any run), and whether it is a visitor's work.
  */
 export type Writer = {
 	readonly starter: Json;
 	readonly actor: string;
 	readonly depth: number;
+	readonly visitor: boolean;
 	readonly by?: TriggerBy;
 	readonly timer?: import('./timers.ts').TimerGuard;
 };
@@ -291,6 +298,7 @@ export const writerOf = (a: Authority): Writer => {
 		starter: holder,
 		actor: actor_ref(holder.actor),
 		depth: a.run === undefined ? 0 : a.run.depth + 1,
+		visitor: visitorsWork(a),
 		...(a.run?.timer === undefined ? {} : { timer: a.run.timer }),
 		...(by === undefined ? {} : { by })
 	};
@@ -419,10 +427,16 @@ export function queue_effects(
 	// built only when used: an unused parameter has no type PostgreSQL can determine
 	if (writes.length > 0) {
 		const listened = [...new Set(writes.map((w) => w.model))];
-		queue_writes(c, writes, `${c.shared('now', now)}::timestamptz`,
-			`(SELECT * FROM ${viaRows ? rows : source} x WHERE ${viaRows ? 'x.request IS NULL AND ' : ''}(x.op <> 'update' OR CASE x.c ${
-				listened.map((model) => `WHEN ${c.p(model)} THEN ${storedChange(m, c, model)}`).join(' ')} ELSE true END))`,
-			writer.depth, GATED, writer.by);
+		queue_writes(
+			c,
+			writes,
+			`${c.shared('now', now)}::timestamptz`,
+			`(SELECT * FROM ${viaRows ? rows : source} x WHERE ${viaRows ? 'x.request IS NULL AND ' : ''}(x.op <> 'update' OR CASE x.c ${listened
+				.map((model) => `WHEN ${c.p(model)} THEN ${storedChange(m, c, model)}`)
+				.join(' ')} ELSE true END))`,
+			writer.depth,
+			{ when: GATED, by: writer.by, visitor: String(writer.visitor) }
+		);
 	}
 	// Arm/disarm time triggers and dynamic-zone crons in `fus_timer` for free (non-held) committed rows
 	armTimers(m, c, now, freeSource, {
@@ -439,9 +453,11 @@ export function queue_effects(
 	const jobs = c.cte('effect_jobs',
 		`SELECT t.request,t.a AS automation,t.input,${c.shared('now', now)}::timestamptz AS due_at,'effect'::text AS cause,
 		${c.p(writer.depth)}::int AS depth,${c.p(writer.actor)}::text AS actor,${c.p(writer.starter)}::jsonb AS starter,
-		jsonb_build_object('kind','system','cause','effect','model',t.model,'verb',t.verb,'records',t.ids)${effectBy} AS trigger
-		FROM (${selects.join(' UNION ALL ')}) t`);
-	c.cte('ap_deferred_effects',
+		jsonb_build_object('kind','system','cause','effect','model',t.model,'verb',t.verb,'records',t.ids)${effectBy} || ${visitorMark(String(writer.visitor))} AS trigger
+		FROM (${selects.join(' UNION ALL ')}) t`
+	);
+	c.cte(
+		'ap_deferred_effects',
 		`INSERT INTO fus_approval_effect(request,operation,automation,input,due_at,actor,starter,depth,state)
 		SELECT request,${c.p(operation)}::text || ':' || pg_current_xact_id()::text,automation,input,due_at,actor,starter,depth,'queued'
 		FROM ${jobs} WHERE request IS NOT NULL AND ${GATED}
@@ -461,17 +477,25 @@ export function queue_writes(
 	now: string,
 	source: string,
 	depth: number,
-	when?: string,
-	by?: TriggerBy
+	/** `when` and `visitor` (whether someone not signed in made the change) are SQL. */
+	{
+		when,
+		by,
+		visitor = 'false'
+	}: {
+		readonly when?: string;
+		readonly by?: TriggerBy | undefined;
+		readonly visitor?: string;
+	} = {}
 ): void {
 	if (writes.length === 0) return;
-	const bySql = by === undefined ? '' : ` || jsonb_build_object('by', ${c.p(by)}::jsonb)`;
+	const causedBy = `${by === undefined ? '' : ` || jsonb_build_object('by', ${c.p(by)}::jsonb)`} || ${visitorMark(visitor)}`;
 	const plain = writes.filter((w) => w.batch === undefined);
 	const batched = writes.filter((w) => w.batch !== undefined);
 	const plainSelects = plain.map(
 		(w) => `SELECT ${c.p(w.automation)}::text AS automation,'{}'::jsonb AS input,${now} AS due_at,
 	'write'::text AS cause,${c.p(depth)}::int AS depth,
-	jsonb_build_object('kind','system','cause','write','model',x.c,'verb',x.op,'records',jsonb_agg(x.id ORDER BY x.id))${bySql} AS trigger
+	jsonb_build_object('kind','system','cause','write','model',x.c,'verb',x.op,'records',jsonb_agg(x.id ORDER BY x.id))${causedBy} AS trigger
 	FROM ${source} x WHERE ${writeTriggerPredicate(w, c)} GROUP BY x.c,x.op`
 	);
 	const byAutomation = new Map<string, WriteTrigger[]>();
@@ -491,7 +515,7 @@ export function queue_writes(
 		WHEN count(DISTINCT x.c) = 1 AND count(DISTINCT x.op) = 1 AND count(DISTINCT x.id) <= ${LIMITS.triggerRecords}
 		THEN jsonb_build_object('kind','system','cause','write','model',min(x.c),'verb',min(x.op),'records',jsonb_agg(DISTINCT x.id ORDER BY x.id))
 		ELSE jsonb_build_object('kind','system','cause','write','model',min(x.c),'verb',min(x.op),'records','[]'::jsonb,'overflow',true)
-	END)${bySql} AS trigger
+	END)${causedBy} AS trigger
 	FROM ${source} x WHERE (${predicates}) HAVING count(*) > 0`;
 	});
 	if (depth > LIMITS.writeDepth) {
@@ -562,7 +586,7 @@ export function settleApprovalEffects(
 		WHERE (r.c, r.id) NOT IN (SELECT c, id FROM allp)`
 	);
 	if (writes.length > 0)
-		queue_writes(c, writes, `${c.p(now)}::timestamptz`, approvedSource, depth, GATED);
+		queue_writes(c, writes, `${c.p(now)}::timestamptz`, approvedSource, depth, { when: GATED });
 	armTimers(m, c, now, approvedSource, {
 		when: GATED,
 		...(writtenZones === undefined ? {} : { writtenZones })

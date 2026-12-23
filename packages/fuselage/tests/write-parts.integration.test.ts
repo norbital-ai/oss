@@ -250,8 +250,14 @@ describe('a large delete, erasure or restore', () => {
 			now: NOW,
 			today: NOW.slice(0, 10),
 			actor: fixtureAdmin.actor,
-			writer: { starter: null, actor: 'member:restorer', depth: 0 },
-			writes: ids.map((id): Write => ({ model: 'lines', id, op: 'update', set: { label: 'restored' }, revision: 3 })),
+			writer: { starter: null, actor: 'member:restorer', depth: 0, visitor: false },
+			writes: ids.map((id): Write => ({
+				model: 'lines',
+				id,
+				op: 'update',
+				set: { label: 'restored' },
+				revision: 3
+			})),
 			rate: [],
 			runs: [],
 			output: null

@@ -2,7 +2,7 @@
 /**
  * `fuselage check`, the one diagnosis entry point: the compiler's checks, then the type check and the type-assertion lint. A repository's CI runs it
  * on each template, and the sandbox's check job runs it once per tree. The type check is one `tsc --api`
- * whole-program diagnose ("Check: one type service for every tenant") over the workspace on disk:
+ * whole-program diagnosis (`check_workspace`) over the workspace on disk:
  * every package, `svelte` and svelte2tsx's shims included, resolves from the workspace's own `node_modules`, so a
  * component and the shims type against one copy. The audit is the host's, never part of a check.
  */
@@ -54,7 +54,7 @@ const typeDiagnostics = Effect.fn('fuselage.typeDiagnostics')(function* (
 		path = yield* Path.Path,
 		kept = path.join(root, '.norbital', 'cache', 'types-state.json');
 	// a build needs no checker: load its TypeScript 7 API only when a check asks for it
-	const { type_service, DiagnosisState } = yield* Effect.tryPromise({
+	const { check_workspace, DiagnosisState } = yield* Effect.tryPromise({
 		try: () => import('@norbital-ai/host-api/node'),
 		catch: (cause) => new ToolFailure({ message: `the type check: ${String(cause)}` })
 	});
@@ -68,12 +68,10 @@ const typeDiagnostics = Effect.fn('fuselage.typeDiagnostics')(function* (
 				Effect.map(Option.getOrUndefined)
 			)
 		: undefined;
-	const answer = yield* type_service
-		.check_workspace(files, `${root}/node_modules`, {
-			basis,
-			...(prior === undefined ? {} : { prior })
-		})
-		.pipe(Effect.mapError((e) => new ToolFailure({ message: `the type check: ${e.message}` })));
+	const answer = yield* check_workspace(files, `${root}/node_modules`, {
+		basis,
+		...(prior === undefined ? {} : { prior })
+	}).pipe(Effect.mapError((e) => new ToolFailure({ message: `the type check: ${e.message}` })));
 	yield* fs.makeDirectory(path.dirname(kept), { recursive: true });
 	yield* fs.writeFileString(kept, JSON.stringify(answer.state));
 	return answer.found
@@ -97,7 +95,7 @@ const SvelteWarnings = Schema.Struct({
 });
 /**
  * The Svelte compiler's warnings (a11y, unused CSS, runes misuse) for every component, from the workspace's own
- * `svelte`: the type service sees types only, and a warning fails a check as it always has. A component that does not
+ * `svelte`: the type check sees types only, and a warning fails a check as it always has. A component that does not
  * compile is the type stage's `types/svelte` error, not repeated here.
  */
 const svelteWarnings = Effect.fn('fuselage.svelteWarnings')(function* (
@@ -215,7 +213,7 @@ export const types = Effect.fn('fuselage.types')(function* (
 	// when the caller skips the whole type stage (`--no-types`), return after writing type setup
 	if (options.types === false) return [];
 	const files = yield* workspaceFiles(root);
-	// when the warm host TS 7 service owns whole-program TS/Svelte type checking (`--no-ts-types`),
+	// when the host's editor owns whole-program TS/Svelte type checking (`--no-ts-types`),
 	// still run Svelte compiler warnings and type-assertion lint in the sandbox without spawning a cold TS 7 process
 	if (options.tsTypes === false)
 		return [...(yield* svelteWarnings(root, files)), ...(yield* assertionDiagnostics(files))];

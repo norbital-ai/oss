@@ -170,8 +170,6 @@ export type LinkManager = {
 	readonly webhook: (instance: string, request: Request) => Effect.Effect<Response, LinkError>;
 	readonly callback: (request: Request) => Effect.Effect<Response, LinkError>;
 	readonly close: Effect.Effect<void>;
-	/** How many links this manager holds open. */
-	readonly open: Effect.Effect<number>;
 };
 const PROVIDER = 'provider';
 const DURABLE = new Set<LinkStatus['state']>(['connected', 'unpaired', 'error']);
@@ -183,6 +181,8 @@ const TEST_TEXT = 'Norbital test message: this integration is connected.';
 const DAY = 86_400_000;
 /** The least time between two reconciles of a link, however often it reconnects. */
 const RECONCILE_GAP_MS = 3_600_000;
+/** `sys_config`: when a link last began to reconcile, so a line that outlives its generations still does so once a day. */
+const reconciledKey = (instance: string) => `links.reconciled:${instance}`;
 const isRequest = (definition: IntegrationSpec) => driver_of(definition).request !== undefined;
 const unavailable = (reason: string) => FuselageError.make('unavailable', 'facility', reason);
 const gone = (instance: string) =>
@@ -226,6 +226,8 @@ type Held = {
 	flow: {
 		/** Open from each connect until a reconcile takes it. */
 		readonly connects: Latch.Latch;
+		/** The host kept this line connected (`Link.resumed`) and it has reported nothing yet: its first `connected` is no connect. */
+		kept: boolean;
 		/** The last reconcile found no recent thread and no message moved since: the next has nothing to ask. */
 		idle: boolean;
 	};
@@ -514,7 +516,9 @@ export const integration_links = (
 						FuselageError.make('bad_answer', 'facility', 'the link reported an invalid status')
 					)
 				);
-				const connected = decoded.state === 'connected' && held.status.state !== 'connected';
+				const connected =
+					decoded.state === 'connected' && held.status.state !== 'connected' && !held.flow.kept;
+				held.flow.kept = false;
 				if (decoded.state !== held.status.state)
 					held.since = new Date(yield* Clock.currentTimeMillis).toISOString();
 				held.status = decoded;
@@ -565,7 +569,16 @@ export const integration_links = (
 				// before the read: a message that lands during it clears this
 				held.flow.idle = true;
 				const { since, threads } = yield* h.enter(
-					Effect.flatMap(Conversations, (conversations) => conversations.recent(held.instance))
+					Effect.gen(function* () {
+						yield* (yield* TenantDb).write({
+							text: `INSERT INTO sys_config (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+							params: [
+								reconciledKey(held.instance),
+								new Date(yield* Clock.currentTimeMillis).toISOString()
+							]
+						});
+						return yield* (yield* Conversations).recent(held.instance);
+					})
 				);
 				if (threads.length > 0) held.flow.idle = false;
 				for (const thread of threads) {
@@ -587,10 +600,41 @@ export const integration_links = (
 					);
 				}
 			});
-		/** On each connect, and once a day while connected: a webhook is a hint, and a link repairs what it missed. */
-		const reconciling = (held: Held) =>
+		/** How long a kept line still has until its daily reconcile, counted from the last one any generation began. */
+		const untilDaily = (instance: string) =>
+			h
+				.enter(
+					Effect.flatMap(TenantDb, (db) =>
+						db.one(Schema.Struct({ value: Schema.String }), {
+							text: 'SELECT value FROM sys_config WHERE key = $1',
+							params: [reconciledKey(instance)]
+						})
+					)
+				)
+				.pipe(
+					Effect.flatMap((last) =>
+						Effect.map(Clock.currentTimeMillis, (now) =>
+							Option.match(last, {
+								onNone: () => 0,
+								onSome: ({ value }) => Math.max(0, Date.parse(value) + DAY - now)
+							})
+						)
+					),
+					Effect.tapCause(Effect.logWarning),
+					Effect.orElseSucceed(() => DAY)
+				);
+		/**
+		 * On each connect, and once a day while connected: a webhook is a hint, and a link repairs what it missed. A line
+		 * the host kept (`Link.resumed`) missed nothing, so it has no connect to repair and waits for its day.
+		 */
+		const reconciling = (held: Held, resumed: boolean) =>
 			Effect.gen(function* () {
-				yield* held.flow.connects.await;
+				yield* resumed
+					? Effect.raceFirst(
+							held.flow.connects.await,
+							Effect.flatMap(untilDaily(held.instance), Effect.sleep)
+						)
+					: held.flow.connects.await;
 				yield* Effect.forever(
 					Effect.gen(function* () {
 						yield* held.flow.connects.close;
@@ -781,7 +825,7 @@ export const integration_links = (
 					written: null,
 					replaced: false,
 					boundary: { changed: false },
-					flow: { connects: yield* Latch.make(), idle: false },
+					flow: { connects: yield* Latch.make(), kept: false, idle: false },
 					stop: abort
 				};
 				const value = yield* Port.attempt('link', () =>
@@ -870,6 +914,10 @@ export const integration_links = (
 						}
 					})
 				);
+				const resumed = value.resumed === true;
+				// a report made while it opened came before this answer, and is that same line's
+				if (resumed && held.status.state === 'connected') yield* held.flow.connects.close;
+				else held.flow.kept = resumed;
 				const calls = linkCalls(value, run, instance);
 				const closeProvider = yield* Effect.cached(abort.pipe(Effect.andThen(calls.close)));
 				const opened: Held = {
@@ -908,7 +956,8 @@ export const integration_links = (
 						}).pipe(Effect.repeat({ until: (again) => !again })),
 						scope
 					);
-				if (value.reconcile !== undefined) yield* Effect.forkIn(reconciling(opened), scope);
+				if (value.reconcile !== undefined)
+					yield* Effect.forkIn(reconciling(opened, resumed), scope);
 				return opened;
 			});
 		const map = yield* RcMap.make({
@@ -945,6 +994,7 @@ export const integration_links = (
 				leases.set(instance, lease);
 				live.set(instance, opened);
 				yield* moved(opened);
+				// a resumed line's too: what was sent before this manager opened it found no link and waits a day (`LINK_DOWN`)
 				yield* resumeSends(opened);
 			});
 		/** Re-read durable state before each reopen; an account may be paused, removed or unpaired during startup. */
@@ -1134,7 +1184,6 @@ export const integration_links = (
 		return {
 			port,
 			close,
-			open: Effect.sync(() => live.size),
 			resume: h
 				.enter(
 					Effect.gen(function* () {

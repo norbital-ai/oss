@@ -8,7 +8,8 @@ import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { DbError } from '@norbital-ai/host-api';
 import { FuselageError } from '../src/protocol/errors.ts';
 import { Guest, Manifest, Reads, type ReadsShape } from '../src/engine/services.ts';
-import { FuselageRoutes, RateLimits } from '../src/protocol/http.ts';
+import { RateLimits } from '../src/engine/access/limits.ts';
+import { FuselageRoutes } from '../src/protocol/http.ts';
 import { decodeRead, type ReadIR } from '../src/protocol/reads.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import { decode_read_request, plan_read_request } from '../src/protocol/read-request.ts';
@@ -44,7 +45,8 @@ const run = (body: QBody, reads: ReadsShape) =>
 		// rate limits are rate-limits.integration.test.ts's: every read here is admitted
 		Effect.provideService(RateLimits, {
 			ipBucket: (address) => Effect.succeed(address),
-			charge: () => Effect.succeed({ ok: true })
+			charge: () => Effect.succeed({ ok: true }),
+			save: () => Effect.void
 		})
 	);
 const reply = (response: HttpServerResponse.HttpServerResponse) =>

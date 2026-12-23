@@ -132,7 +132,7 @@ function messagesOf(r: AiRequest): Wire[] {
 	// prefix holds. Dropping it at a new turn re-billed the whole conversation at each message a person sent.
 	const files = (r.files ?? []).map((f, n) => ({
 		call: f.call,
-		parts: fileParts(f, `attachment-${n + 1}`)
+		parts: fileParts(f, f.name ?? `attachment-${n + 1}`)
 	}));
 	const calls = new Set(
 		r.messages.flatMap((m) =>

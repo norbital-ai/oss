@@ -1,4 +1,4 @@
-// System 1 adapters a host binds as its `sys_1` (`System1Port`): a decisions API over HTTP (the native wire or OpenAI's)
+// System 1 adapters a host binds as its `sys_1` (`System1Port`): a decisions API over HTTP (OpenRouter's wire or OpenAI's)
 // and a chat model's structured output, with the checks both sides share: the inline-image budget and the answer's fit
 // to the offered criteria. Provider refusals and HTTP errors fail as facility failures.
 import { Effect, Predicate, Schema, Stream } from 'effect';
@@ -229,11 +229,11 @@ export const answer_criteria = (request: DecisionRequest) =>
 		)
 	);
 
-/** Wire format spoken by an HTTP Decisions API endpoint (`jev` native wire or OpenAI `/v1/decisions`). */
-export type DecisionsApiFormat = 'jev' | 'openai';
+/** Wire format spoken by an HTTP Decisions API endpoint: OpenRouter's, or OpenAI's `/v1/decisions`. */
+export type DecisionsApiFormat = 'openrouter' | 'openai';
 /** Configuration for `decisions_system_1`: endpoint URL, wire format, default model, bearer key, and optional timeout wall. */
 export type DecisionsApiConfig = {
-	/** Jev/OpenRouter by default; OpenAI native `/v1/decisions` uses its own wire format. */
+	/** OpenRouter's by default; OpenAI's native `/v1/decisions` uses its own. */
 	format?: DecisionsApiFormat;
 	url: string;
 	model: string;
@@ -274,6 +274,28 @@ const OpenAiDecisionResponse = Schema.Struct({
 });
 const entryText = (entry: Entry): string =>
 	typeof entry === 'string' ? entry : JSON.stringify(entry ?? null);
+/**
+ * The request as OpenRouter's Decisions API takes it for every model it lists: each question under a number, since a
+ * provider may refuse the characters of its own name, with instructions, and each image as a top-level item of the
+ * state, the one place all of them read it.
+ */
+const openRouterDecisionRequest = (
+	request: DecisionRequest,
+	model: string,
+	{ text, images }: Effect.Success<ReturnType<typeof decision_images>>
+): Json => ({
+	model,
+	state:
+		images.length === 0
+			? request.state
+			: [text, ...images.flatMap((image, n) => [`image-${n + 1}`, image])],
+	questions: Object.fromEntries(
+		Object.values(request.questions).map((question, n) => [
+			`q${n}`,
+			{ ...question, instructions: question.instructions ?? 'Answer from the state.' }
+		])
+	)
+});
 /** Only the adapter knows OpenAI's predicate/choices/levels spelling. */
 function openAiDecisionRequest(
 	request: DecisionRequest,
@@ -363,8 +385,17 @@ function openAiDecisionWire(response: typeof OpenAiDecisionResponse.Type) {
 		)
 	};
 }
+/** The answer of a question that offers one option or level, which no provider is asked. */
+const onlyAnswer = (question: Question): DecisionAnswer | undefined => {
+	if (question.type === 'noul') return undefined;
+	const [only, ...others] =
+		question.type === 'choice' ? Object.keys(question.criteria) : question.criteria.map((_, at) => String(at));
+	return only === undefined || others.length > 0
+		? undefined
+		: responseOf(question, { probabilities: { [only]: 1 } });
+};
 /**
- * System 1 over an HTTP decisions API (the native wire or OpenAI's format), bearer-authenticated. Provider refusals and
+ * System 1 over an HTTP decisions API (OpenRouter's or OpenAI's format), bearer-authenticated. Provider refusals and
  * HTTP errors fail as facility failures; the call is bounded by `timeout_ms` (default 3 s).
  */
 export function decisions_system_1(config: DecisionsApiConfig, options: HttpOptions = {}): System1 {
@@ -387,49 +418,31 @@ export function decisions_system_1(config: DecisionsApiConfig, options: HttpOpti
 			function* (request, chosen?: string) {
 				const model = chosen ?? config.model;
 				const media = yield* decision_images(request.state);
+				const known: Record<string, DecisionAnswer> = {},
+					questions: Record<string, Question> = {};
+				for (const [id, question] of Object.entries(request.questions)) {
+					const only = onlyAnswer(question);
+					if (only === undefined) questions[id] = question;
+					else known[id] = only;
+				}
+				if (Object.keys(questions).length === 0)
+					return { answers: known, cost_usd: 0, provider: model, model };
+				const asked: DecisionRequest = { state: request.state, questions };
 				if (
 					config.format === 'openai' &&
-					(Object.keys(request.questions).length > DECISION_LIMITS.openai_max_questions ||
-						Object.values(request.questions).some((question) =>
-							question.type === 'choice'
-								? Object.keys(question.criteria).length < DECISION_LIMITS.openai_min_options
-								: question.type === 'score' && question.criteria.length < DECISION_LIMITS.openai_min_options
-						))
+					Object.keys(questions).length > DECISION_LIMITS.openai_max_questions
 				)
-					return yield* Effect.fail(
-						new FacilityFailure({
-							kind: 'invalid',
-							message:
-								'OpenAI Decisions accepts at most 400 questions, at least two choices, and at least two score levels'
-						})
-					);
-				const payload = yield* Effect.try({
-					try: (): Json => {
-						if (config.format === 'openai')
-							return openAiDecisionRequest(request, model, media);
-						const assets = Object.fromEntries(media.images.map((image, n) => [
-							`fuselage-image-${n + 1}-${globalThis.crypto.randomUUID()}`,
-							{
-								type: 'image',
-								format: image.image_url.url.startsWith('data:image/png;') ? 'png' : 'jpeg',
-								data_base64: imageData(image)
-							}
-						]));
-						const names = Object.keys(assets);
-						let imageIndex = 0;
-						const state = walkJson(request.state, (value) => isObj(value) && value['type'] === 'image_url'
-							? names[imageIndex++] : undefined);
-						return { model, state, questions: request.questions,
-							...(media.images.length === 0 ? {} : { assets }) };
-					},
-					catch: Port.failure('sys_1')
-				});
+					return yield* FacilityFailure.invalid('OpenAI Decisions accepts at most 400 questions');
+				const payload = (config.format === 'openai' ? openAiDecisionRequest : openRouterDecisionRequest)(
+					asked,
+					model,
+					media
+				);
 				const body = yield* HttpClientRequest.bodyJson(
 					HttpClientRequest.post(config.url, {
 						headers: {
 							authorization: `Bearer ${config.api_key}`,
-							'content-type': 'application/json',
-							...(media.images.length === 0 ? {} : { 'TypeSafe-Danger-Zone-Images': 'true' })
+							'content-type': 'application/json'
 						}
 					}),
 					payload
@@ -459,15 +472,26 @@ export function decisions_system_1(config: DecisionsApiConfig, options: HttpOpti
 								),
 								Effect.flatMap(Schema.decodeUnknownEffect(Response))
 							)
-						: HttpClientResponse.schemaBodyJson(Response)(response)
+						: HttpClientResponse.schemaBodyJson(Response)(response).pipe(
+								Effect.map((native) => ({
+									...native,
+									answers: Object.fromEntries(
+										Object.keys(questions).flatMap((id, n) => {
+											const answer = native.answers[`q${n}`];
+											return answer === undefined ? [] : [[id, answer] as const];
+										})
+									)
+								}))
+							)
 				).pipe(Effect.mapError(Port.failure('sys_1')));
-				return yield* decodeProviderAnswers(request, wire.answers, 'declared', {
+				const { answers, ...rest } = yield* decodeProviderAnswers(asked, wire.answers, 'declared', {
 					cost_usd: wire.usage?.cost ?? 0,
 					provider: wire.provider ?? model,
 					model: wire.model ?? model,
 					...(wire.id === undefined ? {} : { call: wire.id }),
 					tokens: { input: wire.usage?.input_tokens ?? 0, output: wire.usage?.output_tokens ?? 0 }
 				});
+				return { ...rest, answers: { ...answers, ...known } };
 			},
 			(effect) =>
 				effect.pipe(

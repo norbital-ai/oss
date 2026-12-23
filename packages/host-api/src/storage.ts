@@ -62,7 +62,12 @@ const Instances = Schema.Struct({
 });
 /** undefined_table, undefined_column: the layout is not the contract's. */
 const UNDEFINED = new Set(['42P01', '42703']);
-const USERS = 'SELECT id, name, email, phone, active FROM sys_user';
+/** The rows are the workspace's to write: a reader takes no more of them, and of each, than people are. */
+const USERS =
+	'SELECT left(id::text, 200) AS id, left(name, 500) AS name, left(email, 320) AS email, left(phone, 64) AS phone, active FROM sys_user';
+const MOST_USERS = 20_000;
+/** What one table's applied layout may come to, in characters. */
+const MOST_LAYOUT = 1_000_000;
 
 /** `statements`' answers, read in one snapshot after `table`'s applied layout is admitted. */
 const admitted = (
@@ -73,7 +78,10 @@ const admitted = (
 ): Effect.Effect<readonly Rows[], DbError | UnknownStorage> =>
 	db
 		.read([
-			{ text: "SELECT slice -> 'tables' -> $1::text AS layout FROM fus_schema", params: [table] },
+			{
+				text: "SELECT slice -> 'tables' -> $1::text AS layout FROM fus_schema WHERE length((slice -> 'tables' -> $1::text)::text) <= $2 LIMIT 2",
+				params: [table, MOST_LAYOUT]
+			},
 			...statements
 		])
 		.pipe(
@@ -115,13 +123,19 @@ export const branch_storage = (db: RawDb) => {
 			),
 		/** Every active member with an email or a number. */
 		members: users([
-			{ text: `${USERS} WHERE active AND (email IS NOT NULL OR phone IS NOT NULL)`, params: [] }
+			{
+				text: `${USERS} WHERE active AND (email IS NOT NULL OR phone IS NOT NULL) LIMIT ${MOST_USERS}`,
+				params: []
+			}
 		]).pipe(Effect.map(([found]) => found ?? [])),
 		/** Every member, when `email` is an active administrator's; else `null`. The gate and the list share a snapshot. */
 		administered: (email: string) =>
 			users([
-				{ text: `${USERS} WHERE active AND admin AND lower(email) = lower($1) LIMIT 1`, params: [email] },
-				{ text: `${USERS} ORDER BY name, id`, params: [] }
+				{
+					text: `${USERS} WHERE active AND admin AND lower(email) = lower($1) LIMIT 1`,
+					params: [email]
+				},
+				{ text: `${USERS} ORDER BY sys_user.name, id LIMIT ${MOST_USERS}`, params: [] }
 			]).pipe(Effect.map(([gate, all]) => ((gate ?? []).length === 0 ? null : (all ?? [])))),
 		/** Whether an active instance holds credentials: the links a host reopens. */
 		paired: admitted(db, 'sys_integration', Instances, [

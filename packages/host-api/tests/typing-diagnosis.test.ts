@@ -1,10 +1,10 @@
 /// <reference types="node" />
 // A whole-program diagnosis kept by content: after an edit only the changed files and the files importing them are
-// checked again, by the warm service and by a cold check given the last state, and each answer is a cold check's.
+// checked again, by the editor and by a cold check given the last state, and each answer is a cold check's.
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { TypeService, TypeServiceLive } from '../src/node/typing/service.ts';
+import { makeEditor } from '../src/node/typing/editor.ts';
 import { check_workspace, type DiagnosisState } from '../src/node/typing/workspace.ts';
 
 const MODULES = fileURLToPath(new URL('../../../node_modules', import.meta.url));
@@ -107,17 +107,14 @@ describe('incremental whole-program diagnosis', () => {
 		'answers every edit as a cold check does, rechecking only what the edit reaches',
 		() =>
 			Effect.gen(function* () {
-				const service = yield* TypeService;
 				let tree = new Map(Object.entries(TREE));
 				let state: DiagnosisState;
-				const cold = yield* check_workspace(tree, MODULES);
+				const editor = yield* makeEditor({ files: tree, modules: MODULES });
+				const basis = 'packages';
+				const cold = yield* check_workspace(tree, MODULES, { basis });
 				expect(cold.full).toBe(true);
 				expect(cold.found).toEqual([]);
-				expect(
-					summary(
-						(yield* service.diagnoseAll({ tenant: 'kept', files: tree, modules: MODULES })).answer
-					)
-				).toEqual(summary(cold.found));
+				expect(yield* editor.diagnoseAll).toEqual(cold.found);
 				state = cold.state;
 				for (const [what, edit, full, failing] of EDITS) {
 					const next = new Map(tree);
@@ -125,20 +122,17 @@ describe('incremental whole-program diagnosis', () => {
 						if (text === null) next.delete(path);
 						else next.set(path, text);
 					tree = next;
-					const fresh = yield* check_workspace(tree, MODULES);
-					const kept = yield* check_workspace(tree, MODULES, { prior: state });
-					const warm = yield* service.diagnoseAll({
-						tenant: 'kept',
-						files: tree,
-						modules: MODULES
-					});
+					editor.change(tree);
+					const fresh = yield* check_workspace(tree, MODULES, { basis });
+					const kept = yield* check_workspace(tree, MODULES, { basis, prior: state });
+					const warm = yield* editor.diagnoseAll;
 					expect(kept.full, what).toBe(full);
 					expect(summary(kept.found), what).toEqual(summary(fresh.found));
-					expect(summary(warm.answer), what).toEqual(summary(fresh.found));
+					expect(summary(warm), what).toEqual(summary(fresh.found));
 					expect([...new Set(fresh.found.map((d) => d.path))].sort(), what).toEqual(failing);
 					state = kept.state;
 				}
-			}).pipe(Effect.provide(TypeServiceLive()), Effect.scoped),
+			}),
 		60_000
 	);
 });

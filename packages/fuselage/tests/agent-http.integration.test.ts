@@ -17,7 +17,7 @@ import { ActReply, AgentRow, WireError } from '../src/protocol/schema.ts';
 import { ActRefused } from '../src/decl/errors.ts';
 import { act_failure } from '../src/decl/errors/act.ts';
 import type { Json } from '../src/decl/values.ts';
-import { transcriptRow } from '../src/engine/agent/schema.ts';
+import { transcriptRow } from '../src/engine/agent/transcript-row.ts';
 import { conversationId } from '../src/engine/conversations/store.ts';
 import { KitInvalid, respond_system_1, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 

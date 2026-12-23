@@ -7,7 +7,7 @@ until it arrives the text is plain and the block is `aria-busy`.
 	// Markdown for reading (`MarkdownEditor readonly`, a preview, a stored document): the kit's typography, no raw HTML.
 	import type { HTMLAttributes } from 'svelte/elements';
 	import { cn } from '../primitives/utils.js';
-	import { markdown_html } from './markdown.js';
+	import { markdown_blocks } from './markdown.js';
 
 	// other attributes (`id`, `data-*`, `aria-*`) reach the rendered block
 	let {
@@ -23,20 +23,21 @@ until it arrives the text is plain and the block is `aria-busy`.
 		/** Classes for the rendered block. */
 		class?: string;
 	} & Omit<HTMLAttributes<HTMLDivElement>, 'class'> = $props();
-	const html = $derived(markdown_html(value, breaks));
+	// a block whose HTML did not change keeps its elements, so text that grows redraws only its last one
+	const blocks = $derived(markdown_blocks(value, breaks));
 </script>
 
-<!-- markdown_html escapes raw HTML and neuters script-capable hrefs; busy until it can, so a print waits for the Markdown -->
+<!-- markdown_blocks escapes raw HTML and neuters script-capable hrefs; busy until it can, so a print waits for the Markdown -->
 <div
 	{...rest}
 	class={cn(
 		// a wide table scrolls across inside itself; the page keeps the one vertical scroll
 		'prose prose-sm max-w-none min-w-0 [overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_table]:block [&_table]:w-max [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:normal]',
-		html === undefined && 'whitespace-pre-wrap',
+		blocks === undefined && 'whitespace-pre-wrap',
 		className
 	)}
-	aria-busy={html === undefined || undefined}
+	aria-busy={blocks === undefined || undefined}
 	data-markdown
 >
-	{#if html === undefined}{value}{:else}{@html html}{/if}
+	{#if blocks === undefined}{value}{:else}{#each blocks as html, at (at)}{@html html}{/each}{/if}
 </div>

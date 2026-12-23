@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { Button, Dialog, Icon } from '@norbital-ai/ui';
+	import { Button, Dialog } from '@norbital-ai/ui';
+	import IconButton from './IconButton.svelte';
 
 	let {
 		t,
@@ -21,6 +22,11 @@
 
 	let note = $state.raw<State>({ kind: 'idle' });
 	const maxDurationMs = 5 * 60_000;
+	const EXTENSIONS: { readonly [type: string]: string } = {
+		'audio/mp4': 'm4a',
+		'audio/webm': 'webm',
+		'audio/ogg': 'ogg'
+	};
 	const supported =
 		typeof MediaRecorder !== 'undefined' &&
 		typeof navigator !== 'undefined' &&
@@ -75,16 +81,9 @@
 				if (note !== active) return;
 				release(recorder.stream);
 				if (!chunks.length) return fail();
-				const type = (recorder.mimeType || chunks[0]?.type || '').split(';')[0];
-				const extension =
-					type === 'audio/mp4'
-						? 'm4a'
-						: type === 'audio/webm'
-							? 'webm'
-							: type === 'audio/ogg'
-								? 'ogg'
-								: null;
-				if (!extension || !type) return fail();
+				const type = (recorder.mimeType || chunks[0]?.type || '').split(';')[0] ?? '';
+				const extension = EXTENSIONS[type];
+				if (extension === undefined) return fail();
 				const file = new File(chunks, 'voice-' + Date.now() + '.' + extension, { type });
 				note = { kind: 'preview', file, url: URL.createObjectURL(file) };
 			};
@@ -108,18 +107,14 @@
 	}}
 />
 {#if supported}
-	<Button
-		type="button"
-		size="icon"
-		variant="ghost"
+	<IconButton
 		class="size-8 shrink-0 text-muted-foreground pointer-coarse:size-11"
-		aria-label={t('Record voice note')}
-		title={t('Record voice note')}
+		label={t('Record voice note')}
+		icon="lucide:mic"
+		icon_class="size-4"
 		{disabled}
 		onclick={start}
-	>
-		<Icon name="lucide:mic" class="size-4" />
-	</Button>
+	/>
 	<Dialog.Root
 		open={note.kind !== 'idle'}
 		on_open_change={(open) => {
@@ -134,11 +129,10 @@
 				<p role="alert">{note.message}</p>
 			{:else if note.kind === 'recording'}
 				<p role="status">{t('Recording…')}</p>
-				<Button type="button" onclick={stop}>{t('Stop recording')}</Button>
+				<Button onclick={stop}>{t('Stop recording')}</Button>
 			{:else if note.kind === 'preview'}
 				<audio class="w-full" src={note.url} controls></audio>
 				<Button
-					type="button"
 					{disabled}
 					onclick={() => {
 						if (note.kind === 'preview') on_attach([note.file]);
@@ -148,7 +142,7 @@
 					{t('Attach voice note')}
 				</Button>
 			{/if}
-			<Button type="button" variant="outline" onclick={close}>
+			<Button variant="outline" onclick={close}>
 				{note.kind === 'recording' || note.kind === 'preview'
 					? t('Discard recording')
 					: t('Cancel')}

@@ -94,38 +94,59 @@ it.live('a recovery lookup distinguishes a missing chat from an unavailable data
 	}))
 );
 
-it.live('an outage while recording a failed turn retains its lease and queued takeover, which later produces its answer', () =>
-	Effect.scoped(Effect.gen(function* () {
-		const { context, t, agent, conversation, fault, outage } = yield* recoverable_agent();
-		yield* Effect.gen(function* () {
-			fault.during_model = true;
-			expect(yield* Effect.flip(agent.drain(conversation))).toBe(outage);
-			expect(yield* t.db.rows(Schema.Struct({ status: Schema.String, leased: Schema.Boolean }), {
-				text: `SELECT status, lease_until IS NOT NULL AS leased FROM sys_conversation WHERE id = $1`, params: [conversation]
-			})).toEqual([{ status: 'running', leased: true }]);
-			expect(yield* t.db.value(Schema.Number, {
-				text: `SELECT count(*)::int FROM sys_run WHERE automation = $1 AND state = 'queued' AND input->>'conversation' = $2`,
-				params: [TURN_RUN, conversation]
-			})).toBe(1);
-			expect(yield* t.db.value(Schema.Number, {
-				text: `SELECT count(*)::int FROM sys_message WHERE conversation = $1 AND role = 'assistant'`, params: [conversation]
-			})).toBe(0);
-			fault.unavailable = false;
-			t.clock.advance('4min');
-			yield* (yield* RunHandlers).register({
-				[TURN_RUN]: (input) => agent.turnRun(input, (id) => agent.drain(id))
-			});
-			expect((yield* t.run_due()).failed).toEqual([]);
-			expect(yield* t.db.rows(Schema.Struct({ status: Schema.String, lease_until: Schema.Null }), {
-				text: `SELECT status, lease_until FROM sys_conversation WHERE id = $1`, params: [conversation]
-			})).toEqual([{ status: 'idle', lease_until: null }]);
-			expect((yield* agent.transcript(conversation)).filter((row) => row.role === 'assistant').map((row) => row.text)).toEqual(['Recovered answer.']);
-			expect(yield* t.db.value(Schema.Number, {
-				text: `SELECT count(*)::int FROM sys_run WHERE automation = $1 AND state = 'queued' AND input->>'conversation' = $2`,
-				params: [TURN_RUN, conversation]
-			})).toBe(0);
-		}).pipe(Effect.provide(context));
-	}))
+it.live(
+	'an outage while recording a failed turn keeps the chat running and its durable run, which later produces its answer',
+	() =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { context, t, agent, conversation, fault, outage } = yield* recoverable_agent();
+				yield* Effect.gen(function* () {
+					fault.during_model = true;
+					expect(yield* Effect.flip(agent.drain(conversation))).toBe(outage);
+					expect(
+						yield* t.db.rows(Schema.Struct({ status: Schema.String, claimed: Schema.Boolean }), {
+							text: `SELECT status, lease_turn IS NOT NULL AS claimed FROM sys_conversation WHERE id = $1`,
+							params: [conversation]
+						})
+					).toEqual([{ status: 'running', claimed: true }]);
+					expect(
+						yield* t.db.value(Schema.Number, {
+							text: `SELECT count(*)::int FROM sys_run WHERE automation = $1 AND state = 'queued' AND input->>'conversation' = $2`,
+							params: [TURN_RUN, conversation]
+						})
+					).toBe(1);
+					expect(
+						yield* t.db.value(Schema.Number, {
+							text: `SELECT count(*)::int FROM sys_message WHERE conversation = $1 AND role = 'assistant'`,
+							params: [conversation]
+						})
+					).toBe(0);
+					fault.unavailable = false;
+					t.clock.advance('4min');
+					yield* (yield* RunHandlers).register({
+						[TURN_RUN]: (input) => agent.turnRun(input, (id) => agent.drain(id))
+					});
+					expect((yield* t.run_due()).failed).toEqual([]);
+					expect(
+						yield* t.db.rows(Schema.Struct({ status: Schema.String, lease_turn: Schema.Null }), {
+							text: `SELECT status, lease_turn FROM sys_conversation WHERE id = $1`,
+							params: [conversation]
+						})
+					).toEqual([{ status: 'idle', lease_turn: null }]);
+					expect(
+						(yield* agent.transcript(conversation))
+							.filter((row) => row.role === 'assistant')
+							.map((row) => row.text)
+					).toEqual(['Recovered answer.']);
+					expect(
+						yield* t.db.value(Schema.Number, {
+							text: `SELECT count(*)::int FROM sys_run WHERE automation = $1 AND state = 'queued' AND input->>'conversation' = $2`,
+							params: [TURN_RUN, conversation]
+						})
+					).toBe(0);
+				}).pipe(Effect.provide(context));
+			})
+		)
 );
 
 it.live('native transient database attempts retry with SQLSTATE evidence while permanent decode failures stop after one attempt', () =>

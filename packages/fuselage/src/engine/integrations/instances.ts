@@ -220,6 +220,17 @@ export function instanceTransform(
 	return out;
 }
 
+/** An envoy answers under its policies alone, so one saved with none would stay silent. */
+export function envoyTransform(_m: EngineManifest, items: readonly Item[]): readonly Item[] | Refused {
+	for (const { change: c } of items) {
+		if (c.model !== 'sys_envoy' || c.op === 'delete') continue;
+		const policies = (c.op === 'update' ? c.set : c.values)['policies'];
+		if (Array.isArray(policies) ? policies.length === 0 : c.op !== 'update')
+			return refuse(c.path, 'policies', 'An envoy with no policy answers nobody.');
+	}
+	return items;
+}
+
 /** Validates `sys_envoy_channel` creates and updates: active envoy, workspace conversation channel, and valid scope. */
 export function envoyChannelTransform(
 	m: EngineManifest,

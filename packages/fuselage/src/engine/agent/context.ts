@@ -3,7 +3,7 @@
 // prompt that is static per conversation (kernel, the Code Mode API, brief, envoy task, identity and policies; no date
 // or conversation state). Every tool result enters it through `bound`.
 // Each user row carries its sender header, which says whom the turn serves; plan and mode ride a closing note.
-import { Predicate, Result } from 'effect';
+import { Result } from 'effect';
 
 import type { Json } from '../../decl/values.ts';
 import type { AiMessage } from '@norbital-ai/host-api';
@@ -32,6 +32,12 @@ export const outputText = (v: Json) => (typeof v === 'string' ? v : JSON.stringi
 export const wholeResult = (call: string) =>
 	`Narrow the call, or read the whole result with tools.read_output({ call: "${call}" }) in run_js.`;
 
+/** The start of the character at `at`, looking `step` by `step`: a cut never splits one. */
+const charStart = (bytes: Uint8Array, at: number, step: 1 | -1): number => {
+	let start = at;
+	while (((bytes[start] ?? 0) & 0xc0) === 0x80) start += step;
+	return start;
+};
 /**
  * A result as the transcript takes it: whole within `RESULT_BYTES`; past it, the head and tail of its text (a string as
  * it is, anything else as JSON), half each, around one marker that says how much was left out and `more`, the way to
@@ -44,10 +50,8 @@ export function bound(result: Json, more: string): Json {
 	const bytes = utf8.encode(text);
 	if (bytes.length <= RESULT_BYTES) return result;
 	const room = Math.floor((RESULT_BYTES - 200 - utf8.encode(more).length) / 2);
-	let head = room,
-		tail = bytes.length - room;
-	while (head > 0 && ((bytes[head] ?? 0) & 0xc0) === 0x80) head--;
-	while (tail < bytes.length && ((bytes[tail] ?? 0) & 0xc0) === 0x80) tail++;
+	const head = charStart(bytes, room, -1),
+		tail = charStart(bytes, bytes.length - room, 1);
 	return `${decoder.decode(bytes.subarray(0, head))}\n\n[${tail - head} of ${bytes.length} bytes left out. ${more}]\n\n${decoder.decode(bytes.subarray(tail))}`;
 }
 
@@ -56,7 +60,8 @@ const KERNEL = `Fuselage models live in source. Policies govern access. Automati
 
 - Default run limits: ${LIMITS.guestCpuMs / 1000} s CPU, ${LIMITS.guestMemoryMiB} MiB. Bound batches. Use cheap, verified models. Offload only if authorized.
 - Check peak live bytes, work and retained output separately. For over-budget requests, decline in ONE sentence comparing a proven minimum to its limit. No other estimates, alternatives or offers.
-- Use the most specific skill. Consult references for remaining gaps.
+- A look-up, a total, a setting or one change needs no skill. For other work, use the most specific one. Consult references for remaining gaps.
+- Answer as soon as the rows do, in as few steps as you can: no second check, no breakdown nobody asked for. Give a vague question its plain reading and say which.
 - Decide routine details. Ask only for missing facts or consequential choices, then wait. Reads authorize no writes.
 - Reads reflect this person's access. Qualify coverage. Empty or failed searches cannot prove absence.
 - On refusal, explain the boundary. Do not probe other models or source files.
@@ -73,7 +78,7 @@ For UI, read product-ux and references/ui-standard.md first. Use workspace-eval 
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */
 const codeMode = (api: string) => `# Code Mode
-Use one \`run_js\` TypeScript script per step for \`tools.*\` calls below; call other tools (\`describe_workspace\`, \`skill\`, \`ask\`, \`wait\`, \`connect\`, \`workspace_*\`) directly, never via \`tools.*\`. Get exact types via \`describe_workspace\`. Filter logs, aggregate at source and return only needed results.
+Use one \`run_js\` TypeScript script per step for the \`tools.*\` calls below, the whole API. Call every other tool directly. Write the script at once from the note [Looked up for this request]: what its models' rows are, join and take. For any other model or write, first call \`describe_workspace { names: ['tools.read.<model>', 'tools.act.<model>.<verb>'] }\` with all of them: the catalogue does not say what a join or a write takes. A refused script changed nothing. Read everything the answer needs in one script, a change with its read. Filter, join and total in the request; return only what the answer says: of a long list, its total and the 10 rows that matter most.
 
 \`\`\`ts
 ${api}
@@ -100,170 +105,136 @@ const PLAN_MODE =
 	'Plan mode: discuss the approach and use update_plan to write the draft plan. You may only read and update the plan. Only the person can start execution; on execution the plan replaces this discussion, so put everything the executor needs in it, with its steps as an ordered list and its acceptance checks.';
 export const COMPACT_FORMAT = `Summarize the conversation so far so the work can continue from the summary alone. Return a Markdown table with the rows Goal, Progress, What we learned, What's left. Keep decisions, constraints, exact ids and the next action. At most 800 words, in text, with no tool call.`;
 
+/** States of a row no turn has taken, or never will. */
+const UNREAD: ReadonlySet<MessageRow['state']> = new Set(['pending', 'queued', 'scheduled', 'cancelled']);
+type Planned = Pick<ConversationRow, 'plan'>;
+type ToolRow = Extract<MessageRow, { readonly role: 'tool' }>;
+type SaidRow = Exclude<MessageRow, ToolRow>;
+/** Whether a row without a role is a message that went out, and still stands. */
+const wentOut = (r: MessageRow) =>
+	r.direction === 'outbound' && confirmed_send(r.status) && r.deleted_at == null;
+/** The newest compaction checkpoint. */
+const checkpointOf = (rows: readonly MessageRow[]) => {
+	const row = rows.findLast((r) => r.meta?.tag === 'compact');
+	return row?.meta?.tag === 'compact' ? { id: row.id, ...row.meta } : undefined;
+};
+/** The last seq an executed plan stands for; a draft stands for none. */
+const planFloor = ({ plan }: Planned) =>
+	plan === null || plan.status === 'draft' ? 0 : plan.checkpoint;
 /** The model's stable row projection; a sender's earlier asides are appended separately when claimed. */
-export function projection(
-	rows: readonly MessageRow[],
-	conv: Pick<ConversationRow, 'plan'>
-): MessageRow[] {
-	const superseded = new Set(rows.flatMap((r) => (r.supersedes === null ? [] : [r.supersedes])));
-	let out = rows.filter(
-		(r) =>
-			!superseded.has(r.id) &&
-			!ambient(r) && (r.role !== null || (r.direction === 'outbound' && confirmed_send(r.status) && r.deleted_at == null)) &&
-			r.state !== 'queued' &&
-			r.state !== 'scheduled' &&
-			r.state !== 'pending' &&
-			r.state !== 'cancelled'
+export function projection(rows: readonly MessageRow[], conv: Planned): MessageRow[] {
+	const superseded = new Set(rows.map((r) => r.supersedes)),
+		executed = planFloor(conv);
+	const live = rows.filter(
+		(r) => !superseded.has(r.id) && !ambient(r) && !UNREAD.has(r.state) && (r.role !== null || wentOut(r))
 	);
-	const checkpoint = out.findLast((r) => r.meta?.tag === 'compact');
-	if (checkpoint?.meta?.tag === 'compact') {
-		const { cutoff, keep } = checkpoint.meta;
-		out = out.filter((r) => r.seq > cutoff || r.id === checkpoint.id || keep.includes(r.id));
-	}
-	const plan = conv.plan;
-	if (plan !== null && plan.status !== 'draft') out = out.filter((r) => r.seq > plan.checkpoint);
-	return out;
+	const checkpoint = checkpointOf(live),
+		cutoff = checkpoint?.cutoff ?? 0,
+		kept = new Set(checkpoint && [checkpoint.id, ...checkpoint.keep]);
+	return live.filter((r) => r.seq > executed && (r.seq > cutoff || kept.has(r.id)));
 }
 
 /** A row's words: a bare prompt, or its content's `text` (an unadmitted inbound row's own text); a tool step has none. */
-const text = (r: MessageRow): string =>
-	r.role === 'tool'
-		? ''
-		: typeof r.content === 'string'
-			? r.content
-			: (r.content?.text ?? r.text ?? '');
+const text = (r: MessageRow): string => {
+	if (r.role === 'tool') return '';
+	return typeof r.content === 'string' ? r.content : (r.content?.text ?? r.text ?? '');
+};
 export const filesOf = (r: MessageRow): readonly FileRef[] => r.files ?? [];
 
-/** One line per attached file (a FileRef `{ id, name, mime, bytes }`; no `id` when its bytes never arrived): the id `read_file` reads and a file field takes. */
-function fileLines(r: MessageRow): string[] {
-	return filesOf(r).map((f) => {
-		const name = f.name ?? 'file',
-			mime = f.mime ?? '';
-		return `[attachment: ${name}${mime === '' ? '' : ` · ${mime}`}${f.bytes === undefined ? '' : ` · ${f.bytes} bytes`}] ${
-			f.id === undefined ? 'not received; ask the sender to send it again' : `id ${f.id}`
-		}`;
-	});
-}
+/** One attached file (a FileRef `{ id, name, mime, bytes }`; no `id` when its bytes never arrived): the id `read_file` reads and a file field takes. */
+const attachment = ({ id, name = 'file', mime = '', bytes }: FileRef): string => {
+	const type = mime === '' ? '' : ` · ${mime}`,
+		size = bytes === undefined ? '' : ` · ${bytes} bytes`,
+		way = id === undefined ? 'not received; ask the sender to send it again' : `id ${id}`;
+	return `[attachment: ${name}${type}${size}] ${way}`;
+};
+const fileLines = (r: MessageRow): string[] => filesOf(r).map(attachment);
 /** Whether an envoy's sender is linked, and to which member; what the turn may do is the closing note's (`turnFacts`). */
-function linkage(r: MessageRow): string[] {
-	const e = r.as !== null && 'envoy' in r.as ? r.as.envoy : null;
-	return e === null ? [] : [e.member === null ? 'not linked' : `linked member ${e.member}`];
-}
+const linkage = ({ as }: MessageRow): string[] => {
+	if (as === null || !('envoy' in as)) return [];
+	const { member } = as.envoy;
+	return [member === null ? 'not linked' : `linked member ${member}`];
+};
+/** The message a quote-reply is about, its text and files. */
+const quoted = (id: string | null | undefined, all: readonly MessageRow[]): string[] => {
+	if (id == null) return [];
+	const row = all.find((x) => x.provider_id === id);
+	if (row === undefined) return [`[replying to message ${id}, not in this chat's history]`];
+	const ours = row.role === 'assistant' || row.direction === 'outbound',
+		who = authorOf(row) ?? (ours ? 'you' : 'someone');
+	return [`[replying to ${who} · seq ${row.seq} · message ${id}] ${text(row)}`, ...fileLines(row)];
+};
 /** The inbound envelope (`inboundAgentInput`): sent time, sender, invocation, provider ids, linkage, the mail subject, and
- * the message it quotes (its text and files), which a quote-reply is about even when it is ambient and never input itself. */
+ * the message it quotes, which a quote-reply is about even when it is ambient and never input itself. */
 function envelope(r: MessageRow, all: readonly MessageRow[]): string {
 	const head = [
-		r.sent_at ?? undefined,
-		authorOf(r) ?? undefined,
-		r.invocation ?? undefined,
+		r.sent_at,
+		authorOf(r),
+		r.invocation,
 		`chat ${r.conversation}`,
-		r.provider_id === null || r.provider_id === undefined ? undefined : `message ${r.provider_id}`,
-		r.sender === null || r.sender === undefined ? undefined : `sender ${r.sender}`,
+		r.provider_id == null ? null : `message ${r.provider_id}`,
+		r.sender == null ? null : `sender ${r.sender}`,
 		...linkage(r)
-	];
-	const subject =
-		Predicate.isObject(r.email) && typeof r.email['subject'] === 'string'
-			? `Subject: ${r.email['subject']}`
-			: undefined;
-	const quoted =
-		r.reply_to === null || r.reply_to === undefined
-			? undefined
-			: all.find((x) => x.provider_id === r.reply_to);
-	const quote =
-		r.reply_to === null || r.reply_to === undefined
-			? []
-			: quoted === undefined
-				? [`[replying to message ${r.reply_to}, not in this chat's history]`]
-				: [
-						`[replying to ${authorOf(quoted) ?? (quoted.role === 'assistant' || quoted.direction === 'outbound' ? 'you' : 'someone')} · seq ${quoted.seq} · message ${r.reply_to}] ${text(quoted)}`,
-						...fileLines(quoted)
-					];
+	].filter((part) => part != null);
+	const subject = isObj(r.email) ? r.email['subject'] : undefined;
 	return [
-		`[${head.filter((p) => p !== undefined).join(' · ')}]`,
-		subject,
-		...quote,
+		`[${head.join(' · ')}]`,
+		typeof subject === 'string' ? `Subject: ${subject}` : '',
+		...quoted(r.reply_to, all),
 		text(r),
 		...fileLines(r)
 	]
-		.filter((p) => p !== undefined && p !== '')
+		.filter((line) => line !== '')
 		.join('\n');
 }
 
+const UI_KEYS: ReadonlySet<string> = new Set([
+	'resumed',
+	'approval_result',
+	'approval_id',
+	'args',
+	'assistant',
+	'trace'
+]);
 /** Delivery/approval UI metadata is kept outside the immutable tool answer sent to a model. */
-const asSent = (content: MessageRow['content']): MessageRow['content'] => {
-	if (!isObj(content)) return content;
-	return Object.fromEntries(
-		Object.entries(content).filter(
-			([key]) => !['resumed', 'approval_result', 'approval_id', 'args', 'assistant', 'trace'].includes(key)
-		)
-	);
+const asSent = (content: { readonly [key: string]: Json }): Json =>
+	Object.fromEntries(Object.entries(content).filter(([key]) => !UI_KEYS.has(key)));
+/** An assistant row's messages: one for each part of a reply its provider cut. */
+const partsOf = ({ content }: SaidRow): readonly Json[] =>
+	(typeof content === 'object' ? content?.segments : undefined) ?? [content];
+/** What a person wrote: an inbound row under its envelope, a posted one under its sender header, if it has one. */
+const received = (row: SaidRow, all: readonly MessageRow[]): Json => {
+	if (row.provider_id != null) return envelope(row, all);
+	const author = authorOf(row),
+		head = [...(author === null ? [] : [author]), ...linkage(row)],
+		files = fileLines(row);
+	if (head.length === 0 && files.length === 0) return row.content;
+	const said = head.length === 0 ? text(row) : `[${head.join(' · ')}] ${text(row)}`;
+	return [said, ...files].join('\n');
+};
+const messagesOf = (row: MessageRow, all: readonly MessageRow[]): readonly AiMessage[] => {
+	switch (row.role) {
+		case 'tool':
+			if (row.state !== null) throw new Error('An unsettled tool has no model result.');
+			return [{ role: 'tool', content: asSent(row.content) }];
+		case 'assistant':
+			return partsOf(row).map((content): AiMessage => ({ role: 'assistant', content }));
+		case 'system': {
+			const tag = row.meta?.tag === 'compact' ? 'context checkpoint' : 'note';
+			return [{ role: 'user', content: `[${tag}]\n${text(row)}` }];
+		}
+		default:
+			if (row.role === 'user' || row.direction !== 'outbound')
+				return [{ role: 'user', content: received(row, all) }];
+			return wentOut(row) ? [{ role: 'assistant', content: text(row) }] : [];
+	}
 };
 /** Rows as model messages. Inbound conversation rows carry their envelope, posted rows their sender header; notes travel as user text.
- * `all` is the conversation's rows, projected or not, where a quote-reply finds the message it quotes; without `reasoning`
- * a reply goes without its reasoning (what a reviewer reads). */
-export function messages(
+ * `all` is the conversation's rows, projected or not, where a quote-reply finds the message it quotes. */
+export const messages = (
 	rows: readonly MessageRow[],
-	all: readonly MessageRow[] = rows,
-	reasoning = true
-): AiMessage[] {
-	return rows.flatMap((row): AiMessage[] => {
-		if (row.role === null && row.direction === 'outbound')
-			return confirmed_send(row.status) && row.deleted_at == null
-				? [{ role: 'assistant', content: text(row) }]
-				: [];
-		switch (row.role) {
-			case null:
-			case 'user': {
-				if (row.provider_id !== undefined && row.provider_id !== null) return [{ role: 'user', content: envelope(row, all) }];
-				const author = authorOf(row), head = [...(author === null ? [] : [author]), ...linkage(row)], files = fileLines(row);
-				return [
-					{
-						role: 'user',
-						content:
-							head.length === 0 && files.length === 0
-								? row.content
-								: [
-										head.length === 0 ? text(row) : `[${head.join(' · ')}] ${text(row)}`,
-										...files
-									].join('\n')
-					}
-				];
-			}
-			case 'assistant': {
-				if (
-					row.content !== null &&
-					typeof row.content === 'object' &&
-					row.content.segments !== undefined
-				)
-					return row.content.segments.map((segment): AiMessage => ({
-						role: 'assistant',
-						content: reasoning
-							? segment
-							: Object.fromEntries(Object.entries(segment).filter(([key]) => key !== 'reasoning'))
-					}));
-				return [
-					{
-						role: 'assistant',
-						content:
-							reasoning || row.content === null || typeof row.content !== 'object'
-								? row.content
-								: Object.fromEntries(Object.entries(row.content).filter(([key]) => key !== 'reasoning'))
-					}
-				];
-			}
-			case 'tool':
-				if (row.state !== null) throw new Error('An unsettled tool has no model result.');
-				return [{ role: 'tool', content: asSent(row.content) }];
-			case 'system':
-				return [
-					{
-						role: 'user',
-						content: `[${row.meta?.tag === 'compact' ? 'context checkpoint' : 'note'}]\n${text(row)}`
-					}
-				];
-		}
-	});
-}
+	all: readonly MessageRow[] = rows
+): AiMessage[] => rows.flatMap((row) => messagesOf(row, all));
 
 /** The `context` tool's clock: the local date and time in `tz` (the instant itself for an unknown zone). */
 export function localTime(now: string, tz: string): string {
@@ -279,20 +250,26 @@ export function localTime(now: string, tz: string): string {
 	);
 }
 
+const actorName = (x: Authority['actor']): string => {
+	switch (x.kind) {
+		case 'member': {
+			const team = x.team_path.length > 0 ? `, team ${x.team_path.join(' › ')}` : '';
+			return `${x.email ?? x.id} (member id ${x.id})${team}${x.external ? ', external' : ''}`;
+		}
+		case 'envoy':
+			return `envoy ${x.envoy} on ${x.instance}, for the sender of the newest message`;
+		default:
+			return x.kind;
+	}
+};
 /**
  * Whom the agent acts as and the policies that are its whole authority: the same for a conversation, so it rides the
  * cached system prompt, after everything the workspace's conversations share. An envoy's sender changes per message
  * and stays in the closing note.
  */
 function identity(a: Authority): string {
-	const x = a.actor;
-	const who =
-		x.kind === 'member'
-			? `${x.email ?? x.id} (member id ${x.id})${x.team_path.length > 0 ? `, team ${x.team_path.join(' › ')}` : ''}${x.external ? ', external' : ''}`
-			: x.kind === 'envoy'
-				? `envoy ${x.envoy} on ${x.instance}, for the sender of the newest message`
-				: x.kind;
-	const policies = a.policies.length === 0 ? 'none' : a.policies.join(', ');
+	const who = actorName(a.actor),
+		policies = a.policies.length === 0 ? 'none' : a.policies.join(', ');
 	return a.admin
 		? `# Who you are\nYou act as ${who}, an administrator. Administrators hold full access across all workspace models and settings regardless of team policies (team policies: ${policies}).`
 		: `# Who you are\nYou act as ${who}. Your policies: ${policies}.`;
@@ -327,145 +304,116 @@ export function system(parts: {
 		.join('\n\n');
 }
 
-/** A received file at its message's position: what read_file takes, once, never rewritten. */
-const fileLine = (f: FileRef, r: MessageRow) =>
-	`[file: ${f.name ?? 'file'} ${f.mime ?? ''} ${f.id === undefined ? 'not received' : `id:${f.id}`} from ${authorOf(r) ?? 'someone'}${ambient(r) ? ' (not addressed to you)' : ''}]`;
 /** The last seq behind a compaction checkpoint or an executed plan's checkpoint. */
-const floorOf = (shown: readonly MessageRow[], conv: Pick<ConversationRow, 'plan'>) => {
-	const checkpoint = shown.findLast((row) => row.meta?.tag === 'compact');
-	return Math.max(checkpoint?.meta?.tag === 'compact' ? checkpoint.meta.cutoff : 0, conv.plan !== null && conv.plan.status !== 'draft' ? conv.plan.checkpoint : 0);
-};
+const floorOf = (shown: readonly MessageRow[], conv: Planned) =>
+	Math.max(checkpointOf(shown)?.cutoff ?? 0, planFloor(conv));
 /** A sender's own earlier unaddressed messages, copied once at the end of the transcript. */
-export function senderAsides(
-	rows: readonly MessageRow[],
-	conv: Pick<ConversationRow, 'plan'>,
-	sender: string | undefined
-) {
+export function senderAsides(rows: readonly MessageRow[], conv: Planned, sender: string | undefined) {
 	if (sender === undefined) return [];
 	const floor = floorOf(projection(rows, conv), conv);
 	const copied = new Set(
 		rows.flatMap((row) => (row.meta?.tag === 'aside' ? [row.meta.message] : []))
 	);
+	const waits = (row: MessageRow) =>
+		row.seq > floor && !UNREAD.has(row.state) && row.deleted_at == null && !copied.has(row.id);
 	return rows
-		.filter(
-			(row) =>
-				ambient(row) &&
-				row.sender === sender &&
-				row.seq > floor &&
-				!['pending', 'queued', 'scheduled', 'cancelled'].includes(row.state ?? '') &&
-				(row.deleted_at ?? null) === null &&
-				!copied.has(row.id)
-		)
+		.filter((row) => ambient(row) && row.sender === sender && waits(row))
 		.map((row) => ({
-		message: row.id,
-		text: `[Earlier message from the person this turn serves; source ${row.seq}]\n${outputText(messages([row], rows)[0]?.content ?? null)}`
-	}));
+			message: row.id,
+			text: `[Earlier message from the person this turn serves; source ${row.seq}]\n${outputText(messages([row], rows)[0]?.content ?? null)}`
+		}));
 }
 
+const turnOf = (row: MessageRow) => row.delivered_turn ?? row.turn;
+const isInput = (row: MessageRow) => row.role === 'user' || row.role === null;
+/** The last seq another turn wrote before `turn` first did: where the input of `turn` belongs at the earliest. */
+const turnStart = (rows: readonly MessageRow[], turn: string): number => {
+	const { own = [], others = [] } = Object.groupBy(rows, (row) =>
+		turnOf(row) === turn ? 'own' : 'others'
+	);
+	const wrote = own.reduce((least, row) => (isInput(row) ? least : Math.min(least, row.seq)), Infinity);
+	return others.reduce((most, { seq }) => (seq < wrote ? Math.max(most, seq) : most), -1);
+};
 /**
  * Orders rows monotonically by emission order so a delayed/SmartThrottle user message whose `seq` predates
  * an earlier turn's output appends after that earlier turn instead of retroactively splicing into its cached prefix.
  */
 function monotonicRows(rows: readonly MessageRow[]): readonly MessageRow[] {
-	const turnOf = (row: MessageRow) => row.delivered_turn ?? row.turn;
-	const turnAnchor = new Map<string, number>();
-	for (const row of rows) {
-		const t = turnOf(row);
-		if (t !== null && row.role !== 'user' && row.role !== null) {
-			const prev = turnAnchor.get(t);
-			if (prev === undefined || row.seq < prev) turnAnchor.set(t, row.seq);
-		}
-	}
-	const floorByTurn = new Map<string, number>();
-	const floorFor = (t: string): number => {
-		const cached = floorByTurn.get(t);
-		if (cached !== undefined) return cached;
-		const anchor = turnAnchor.get(t) ?? Number.POSITIVE_INFINITY;
-		let maxBefore = -1;
-		for (const other of rows) {
-			if (turnOf(other) === t) continue;
-			if (other.seq < anchor && other.seq > maxBefore) maxBefore = other.seq;
-		}
-		floorByTurn.set(t, maxBefore);
-		return maxBefore;
+	const starts = new Map<string, number>();
+	const startOf = (row: MessageRow): number => {
+		const turn = isInput(row) ? turnOf(row) : null;
+		if (turn === null) return -1;
+		const start = starts.get(turn) ?? turnStart(rows, turn);
+		starts.set(turn, start);
+		return start;
 	};
-	let moved = false;
-	const keyed = rows.map((row) => {
-		const t = turnOf(row);
-		if (t !== null && (row.role === 'user' || row.role === null)) {
-			const floor = floorFor(t);
-			if (row.seq < floor) {
-				moved = true;
-				return { row, primary: floor, secondary: 1, seq: row.seq };
-			}
-		}
-		return { row, primary: row.seq, secondary: 0, seq: row.seq };
+	const placed = rows.map((row) => {
+		const start = startOf(row);
+		return { row, at: Math.max(row.seq, start), late: Number(row.seq < start) };
 	});
-	if (!moved) return rows;
-	keyed.sort((a, b) => a.primary - b.primary || a.secondary - b.secondary || a.seq - b.seq);
-	return keyed.map((entry) => entry.row);
+	if (placed.every(({ late }) => late === 0)) return rows;
+	return placed
+		.sort((a, b) => a.at - b.at || a.late - b.late || a.row.seq - b.row.seq)
+		.map(({ row }) => row);
 }
 
+/** A received file at its message's position: what read_file takes, once, never rewritten. */
+const fileNote = (f: FileRef, r: MessageRow) =>
+	`[file: ${f.name ?? 'file'} ${f.mime ?? ''} ${f.id === undefined ? 'not received' : `id:${f.id}`} from ${authorOf(r) ?? 'someone'}${ambient(r) ? ' (not addressed to you)' : ''}]`;
+/** The fixed note an aside or a cancelled message leaves where it stood, with its files. */
+const hiddenNote = (row: MessageRow, floor: number): AiMessage[] => {
+	const aside = ambient(row);
+	const told = row.seq > floor && isInput(row) && row.state !== 'pending' && row.deleted_at == null;
+	if (!told || (!aside && row.state !== 'cancelled')) return [];
+	const lines = filesOf(row).map((file) => fileNote(file, row));
+	if (aside)
+		lines.unshift(`[1 message not addressed to you; read_messages { before: ${row.seq + 1} } to view]`);
+	return lines.length === 0 ? [] : [{ role: 'user', content: lines.join('\n') }];
+};
+const callsOf = (row: MessageRow): readonly { readonly id: string }[] =>
+	(row.role === 'assistant' && typeof row.content === 'object'
+		? row.content?.toolCalls
+		: undefined) ?? [];
+/** The results of an assistant row's calls (`stored`), in the calls' order; none at all while one is unsettled. */
+const resultsOf = (row: MessageRow, stored: readonly ToolRow[]): readonly ToolRow[] | undefined => {
+	const left = new Set(stored),
+		results: ToolRow[] = [];
+	for (const { id } of callsOf(row)) {
+		const result = [...left].find((tool) => tool.content.id === id);
+		if (result === undefined || result.state !== null) return undefined;
+		left.delete(result);
+		results.push(result);
+	}
+	return results;
+};
+/** A result whose call is no longer shown. */
+const earlierResult = ({ content }: ToolRow): AiMessage => ({
+	role: 'user',
+	content: `[Earlier tool result]\n${outputText(asSent(content))}`
+});
 /** Complete call/result groups and fixed per-message aside notes keep every emitted prefix stable. */
-export function modelTranscript(
-	rows: readonly MessageRow[],
-	conv: Pick<ConversationRow, 'plan'>,
-	reasoning = true
-): AiMessage[] {
+export function modelTranscript(rows: readonly MessageRow[], conv: Planned): AiMessage[] {
 	const ordered = monotonicRows(rows);
 	const shown = projection(ordered, conv),
 		ids = new Set(shown.map((row) => row.id)),
 		floor = floorOf(shown, conv);
-	const tools = ordered.flatMap((row) => (row.role === 'tool' ? [row] : []));
-	const emitted = new Set<string>(),
+	const stored = Map.groupBy(
+		ordered.filter((row) => row.role === 'tool'),
+		(tool) => tool.content.assistant
+	);
+	const answered = new Set<string>(),
 		out: AiMessage[] = [];
 	for (const row of ordered) {
-		if (emitted.has(row.id)) continue;
-		if (ids.has(row.id)) {
-			if (row.role === 'assistant') {
-				const calls =
-					typeof row.content === 'object' && row.content !== null
-						? (row.content.toolCalls ?? [])
-						: [];
-				const matched = new Set<string>();
-				const results = calls.map((call) => {
-					const tool = tools.find(
-						(tool) =>
-							tool.content.assistant === row.id &&
-							tool.content.id === call.id &&
-							!emitted.has(tool.id) &&
-							!matched.has(tool.id)
-					);
-					if (tool !== undefined) matched.add(tool.id);
-					return tool;
-				});
-				if (results.some((tool) => tool === undefined || tool.state !== null)) break;
-				out.push(...messages([row], ordered, reasoning));
-				for (const tool of results) if (tool !== undefined) { out.push(...messages([tool], ordered, reasoning)); emitted.add(tool.id); }
-			} else if (row.role === 'tool') {
-				if (row.state !== null) break;
-				out.push({
-					role: 'user',
-					content: `[Earlier tool result]\n${outputText(asSent(row.content))}`
-				});
-			} else out.push(...messages([row], ordered, reasoning));
+		if (answered.has(row.id)) continue;
+		if (!ids.has(row.id)) {
+			out.push(...hiddenNote(row, floor));
 			continue;
 		}
-		if (
-			row.seq <= floor ||
-			(row.role !== null && row.role !== 'user') ||
-			row.state === 'pending' ||
-			(row.deleted_at ?? null) !== null ||
-			(!ambient(row) && row.state !== 'cancelled')
-		)
-			continue;
-		const lines = [
-			...(ambient(row)
-				? [`[1 message not addressed to you; read_messages { before: ${row.seq + 1} } to view]`]
-				: []),
-			...filesOf(row).map((file) => fileLine(file, row))
-		];
-		if (lines.length > 0) out.push({ role: 'user', content: lines.join('\n') });
+		const results = resultsOf(row, stored.get(row.id) ?? []);
+		// an unsettled call ends the transcript: what follows it waits for its result
+		if (results === undefined || (row.role === 'tool' && row.state !== null)) break;
+		out.push(...(row.role === 'tool' ? [earlierResult(row)] : messages([row, ...results], ordered)));
+		for (const { id } of results) answered.add(id);
 	}
 	return out;
 }
@@ -474,7 +422,7 @@ export function modelTranscript(
 export const STATE_NOTE = '[conversation state';
 /** The conversation's state for this step (plan, mode), sent as a closing note, never in the system prompt. */
 export function state(
-	conv: Pick<ConversationRow, 'plan'>,
+	conv: Planned,
 	mode: 'agent' | 'plan',
 	facts?: string
 ): string | undefined {
@@ -499,21 +447,14 @@ export function state(
  */
 export function withStateNote(
 	rows: readonly MessageRow[],
-	conv: Pick<ConversationRow, 'plan'>,
+	conv: Planned,
 	note: string | undefined,
-	options: { readonly continuing?: boolean; readonly reasoning?: boolean } = {}
+	{ continuing = false }: { readonly continuing?: boolean } = {}
 ): AiMessage[] {
-	const history = modelTranscript(rows, conv, options.reasoning);
+	const history = modelTranscript(rows, conv);
 	if (note === undefined) return history;
-	if (options.continuing === true && history.at(-1)?.role === 'assistant') {
-		const tail = projection(rows, conv).at(-1);
-		const segments =
-			tail?.role === 'assistant' && tail.content !== null && typeof tail.content === 'object'
-				? (tail.content.segments?.length ?? 1)
-				: 1;
-		history.splice(Math.max(0, history.length - segments), 0, { role: 'user', content: note });
-		return history;
-	}
-	history.push({ role: 'user', content: note });
-	return history;
+	const said: AiMessage = { role: 'user', content: note };
+	if (!continuing || history.at(-1)?.role !== 'assistant') return [...history, said];
+	const tail = projection(rows, conv).at(-1);
+	return history.toSpliced(tail?.role === 'assistant' ? -partsOf(tail).length : -1, 0, said);
 }

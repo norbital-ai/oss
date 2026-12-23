@@ -15,7 +15,9 @@ import { jsonbOrder } from '../db/wire.ts';
 import { instantOrder, storedField, storedOrder } from '../db/stored.ts';
 import { syncs_of } from '../sync/index.ts';
 import { approvable } from '../approvals/lock.ts';
-import { conversationRow, ConversationListRow, CONVERSATIONS, isStaff, listed, Message, transcriptRow } from '../agent/schema.ts';
+import { conversationRow, ConversationListRow, CONVERSATIONS, listed } from '../agent/conversation-list.ts';
+import { isStaff, Message } from '../agent/schema.ts';
+import { transcriptRow } from '../agent/transcript-row.ts';
 import { INBOX_LIMIT, noticeProjector, StoredNotice } from '../notifications/rows.ts';
 import { RunImageRow, listedImage } from '../runs/rows.ts';
 

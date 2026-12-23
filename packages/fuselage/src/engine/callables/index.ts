@@ -1,5 +1,5 @@
 import { connectionChanges } from '../integrations/instances.ts';
-import { actor_id, actor_ref } from '../access/actor.ts';
+import { actor_id, actor_ref, visitorsWork } from '../access/actor.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 // Generated-verb batches and queued run starts are reachable only by policy. A batch plans guarded generated verbs and
 // commits their writes in one statement under its idempotency key. A start queues runs without executing them.
@@ -55,7 +55,8 @@ import {
 } from '../contracts.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { RATE_LIMITED } from '../../protocol/wire.ts';
-import { parse_rate, RateWindows, type Charge } from '../access/rate.ts';
+import { RateLimits } from '../access/limits.ts';
+import { chargedPiece, parse_rate, type Charge } from '../access/rate.ts';
 import { catalog_of } from '../access/pred.ts';
 import { readsAny, viewOutput } from '../access/authority.ts';
 
@@ -78,6 +79,7 @@ type CallablesConfig = {
 	live: ShapeOf<typeof Live>;
 	wake: ShapeOf<typeof Wake>;
 	links: ShapeOf<typeof Links>;
+	limits: Pick<RateLimits['Service'], 'charge'>;
 	telemetry: ShapeOf<typeof Telemetry>;
 	identity?: IdentityHost | undefined;
 };
@@ -118,6 +120,7 @@ export const triggerOf = (
 				cause: 'schedule',
 				key: null,
 				at: now,
+				...(visitorsWork(a) ? { visitor: true } : {}),
 				by:
 					agent !== undefined
 						? { conversation: agent.conversation }
@@ -134,7 +137,8 @@ export const triggerOf = (
 		: {
 				kind: 'person',
 				actor: a.actor,
-				...(agent === undefined ? {} : { agent: { conversation: agent.conversation } })
+				...(agent === undefined ? {} : { agent: { conversation: agent.conversation } }),
+				...(visitorsWork(a) ? { visitor: true } : {})
 			};
 /** A start's due time: now, rounded as every due time is. */
 function scheduledAt(now: string): string {
@@ -564,9 +568,16 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 	const e = config.engine,
 		m = e.manifest,
 		cat = catalog_of(m);
-	// only manual starts (the `start` callable, Run now, the agent) come through here; cron and model effect
-	// runs, and the acts a run's body performs, are never rate limited
-	const starts = new RateWindows();
+	/**
+	 * Only manual starts (the `start` callable, Run now, the agent) are charged; cron and model effect runs, and the acts
+	 * a run's body performs, are never rate limited. A queued start is saved with its run; a call queues none, and its
+	 * minute's count lives in memory.
+	 */
+	const mayStart = (automation: string, r: Pick<StartRequest, 'authority' | 'bindings'>) =>
+		Effect.map(
+			config.limits.charge([startCharge(automation, r.authority)], Date.parse(r.bindings.now)),
+			({ ok }) => ok
+		);
 	const publish = (answer: CommitAnswer) =>
 		committed(answer).pipe(
 			Effect.provideService(Live, config.live),
@@ -589,8 +600,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 	const admitAutomation = Effect.fn('Callables.admitAutomation')(function* (
 		r: Omit<AutomationRequest, 'input'> & { readonly inputs: readonly Json[] }
 	): Effect.fn.Return<readonly Json[] | Refused, import('../errors.ts').EngineError> {
-		if (!starts.charge([startCharge(r.automation, r.authority)], Date.parse(r.bindings.now)).ok)
-			return refused('rate_limited', RATE_LIMITED);
+		if (!(yield* mayStart(r.automation, r))) return refused('rate_limited', RATE_LIMITED);
 		const no = startable(r.automation, r.authority);
 		if (no !== null) return no;
 		const spec = m.automations[r.automation];
@@ -670,6 +680,10 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 			trigger = triggerOf(r.authority, r.agent ?? r.authority.agent, r.bindings.now);
 		const actor = actor_ref(r.authority.actor);
 		const chain = new Chain();
+		chargedPiece(chain, {
+			charges: [startCharge(r.automation, r.authority)],
+			now: Date.parse(r.bindings.now)
+		});
 		const inserted = enqueue(
 			chain,
 			r.runs.map((run) => ({
@@ -726,8 +740,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		const entry = m.exposures[r.model]?.syncs?.[r.sync];
 		if (entry === undefined) return refused('not_found', 'This model has no such sync.');
 		const automation = `${r.model}.sync.${r.sync}`;
-		if (!starts.charge([startCharge(automation, r.authority)], Date.parse(r.bindings.now)).ok)
-			return refused('rate_limited', RATE_LIMITED);
+		if (!(yield* mayStart(automation, r))) return refused('rate_limited', RATE_LIMITED);
 		let input: Json;
 		if (entry.with === 'file') {
 			if (!fileSyncAdmits(r.authority, r.model, r.input))
@@ -863,6 +876,7 @@ export const CallablesLive = Layer.effect(
 		const live = yield* Live,
 			wake = yield* Wake,
 			links = yield* Links,
+			limits = yield* RateLimits,
 			telemetry = yield* Telemetry,
 			transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport)),
 			identity = Option.getOrUndefined(yield* Effect.serviceOption(HostIdentity));
@@ -879,6 +893,7 @@ export const CallablesLive = Layer.effect(
 			live,
 			wake,
 			links,
+			limits,
 			telemetry,
 			identity
 		});

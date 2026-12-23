@@ -2,6 +2,7 @@ import { expect } from '@effect/vitest';
 import { Effect } from 'effect';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { AgentDrains } from '../src/engine/agent/index.ts';
+import { RateLimits } from '../src/engine/access/limits.ts';
 import { envoys, type EnvoysConfig } from '../src/engine/envoys/index.ts';
 import { Conversations, Live } from '../src/engine/services.ts';
 import { manifest } from './catalogue-fixture.ts';
@@ -13,6 +14,7 @@ const configuration = Effect.gen(function* () {
 		engine: { manifest: t.manifest, db: t.db, live: yield* Live },
 		conversations: yield* Conversations,
 		agents: yield* AgentDrains,
+		limits: yield* RateLimits,
 		deliver: Effect.void,
 		announce: () => Effect.void
 	} satisfies EnvoysConfig;

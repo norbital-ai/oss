@@ -1,6 +1,6 @@
 # Hosts and facilities
 
-Hosts run bundles and provide facilities (database, files, logs, mail, AI, network, sandbox, secrets key; interfaces are Promise + AbortSignal).
+Hosts run bundles and provide facilities (database, files, logs, mail, AI, network, builds and checks, secrets key; interfaces are Promise + AbortSignal).
 
 - **Tethered (default):** Colony supplies every facility; templates write no host code, keys or env vars.
 - **Untethered:** `norbital.host.ts` (or `--host=<file>`, never in a release) default-exports `satisfies Facilities` (optional `serving`). Required: `database`, `files`, `mail` (sign-in codes, invitations, and `fuselage.mail` inbox notification emails), logs, `keys`; omit optional members explicitly with `off` (no defaults/env reads inside Fuselage; adapters live in host code).

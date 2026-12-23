@@ -168,7 +168,7 @@
 				{/if}
 				{#if conversation}
 					<Field {ctx} name="listen" label={t('Listening scope')} editor={listenEditor} />
-					<Field {ctx} name="classifier" label={t('Auto-processing')} editor={classifierEditor} />
+					<Field {ctx} name="classifier" label={t('What gets through')} editor={classifierEditor} />
 				{/if}
 			</Stack>
 		</Form>

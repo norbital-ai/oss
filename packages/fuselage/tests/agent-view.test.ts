@@ -1,34 +1,36 @@
 // The agent panel's projections: pure functions of the transcript rows.
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { rowsOf, transcriptRow } from '../src/engine/agent/schema.ts';
+import { rowsOf } from '../src/engine/agent/schema.ts';
+import { transcriptRow } from '../src/engine/agent/transcript-row.ts';
 import type { Json } from '../src/decl/values.ts';
 import type { AgentRow } from '../src/protocol/wire.ts';
+import { scopeWords } from '../src/shell/agent/confirm.ts';
+import { captionOf, currentPreview, previewsOf } from '../src/shell/agent/preview.ts';
 import {
-	background,
 	checkOf,
-	checkpointSections,
-	childStatus,
 	collapseScriptTrace,
 	compressTraceFlow,
-	contextView,
-	currentPreview,
 	doingOf,
 	failedVerbs,
 	failureOf,
-	modelDividers,
-	orbState,
-	captionOf,
-	previewsOf,
 	reportView,
-	revisable,
-	runState,
-	scopeWords,
 	stepArgs,
 	stepView
+} from '../src/shell/agent/steps.ts';
+import {
+	background,
+	checkpointSections,
+	childStatus,
+	contextView,
+	modelDividers,
+	orbState,
+	revisable,
+	runState
 } from '../src/shell/agent/view.ts';
 import type { StudioChangeSet, ToolBehavior } from '@norbital-ai/host-api';
-import { checkRounds, NUDGE } from '../src/engine/agent/index.ts';
+import { NUDGE } from '../src/engine/agent/replies.ts';
+import { checkRounds } from '../src/engine/agent/turn-guard.ts';
 
 const row = (seq: number, o: Partial<AgentRow> = {}): AgentRow => ({
 	id: `m${seq}`,
@@ -286,10 +288,6 @@ describe('source edits on the panel', () => {
 		expect(doingOf([row(1, { role: 'assistant', reasoning: 'thinking' })], same)).toBe('Working…');
 	});
 	it('names each agent tool by its own name and input', () => {
-		expect(stepView('read_file', { id: 'f1', crops: [[0, 0, 1, 1]] })).toMatchObject({
-			verb: 'Zoomed into a page',
-			target: '1 regions'
-		});
 		expect(stepView('read_file', { id: 'f1', image: 1 })).toMatchObject({
 			verb: 'Viewed an image',
 			target: ''
@@ -329,7 +327,6 @@ describe('the context view', () => {
 		];
 		const view = contextView(rows, null);
 		expect([...view.outside]).toEqual(['m1', 'm2']);
-		expect(view.origin).toBe('requested');
 	});
 	it('marks superseded user messages outside context and superseded', () => {
 		const rows = [row(1), reply(2), row(3, { supersedes: 'm1' })];

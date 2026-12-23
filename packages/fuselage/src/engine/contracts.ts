@@ -206,6 +206,8 @@ export type Authority = {
 	agent?: { readonly conversation: string };
 	/** Set on a render grant's requests (`RenderGrants`): the run's reads, every write and start stripped. */
 	render?: true;
+	/** Set on a run's or an agent task's authority that someone not signed in caused (`visitorsWork`). */
+	visitor?: true;
 	/**
 	 * Set inside an automation or effect run (runs/index.ts `invoke`): the run's chain depth, identity and the holder
 	 * it runs as, which the model effects and write triggers its writes queue chain from (`writerOf`).

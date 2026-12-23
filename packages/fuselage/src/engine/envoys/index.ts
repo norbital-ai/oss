@@ -6,8 +6,10 @@
 // per sender/subject and `agent` desk-wide), and promotes admitted rows into the agent transcript.
 import { sql } from '../db/sql.ts';
 import { Clock, Context, Effect, FiberSet, Layer, Schema } from 'effect';
-import { charges_for, RateWindows } from '../access/rate.ts';
-import { AGENT_LIMITS, AgentDrains, type As } from '../agent/index.ts';
+import { RateLimits } from '../access/limits.ts';
+import { chargedPiece, charges_for, type Charge } from '../access/rate.ts';
+import { AgentDrains, type As } from '../agent/index.ts';
+import { visitorAs } from '../agent/schema.ts';
 import { enqueueTurn } from '../agent/turns.ts';
 import {
 	Conversations as ConversationsTag,
@@ -42,6 +44,7 @@ export type EnvoysConfig = {
 	/** The outbound area's delivery (`integrations.deliver`): shipped replies leave at once. */
 	deliver: Effect.Effect<unknown, EngineError>;
 	agents: AgentDrains['Service'];
+	limits: Pick<RateLimits['Service'], 'charge'>;
 	authorities?: Authorities;
 	clock?: Effect.Effect<string>;
 	announce: (at: string) => Effect.Effect<void>;
@@ -70,20 +73,18 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 	const clock =
 		cfg.clock ?? Clock.currentTimeMillis.pipe(Effect.map((now) => new Date(now).toISOString()));
 	const authorities = cfg.authorities ?? new Authorities(m, 'envoys');
-	const windows = new RateWindows();
 	/** One limited-message notice per sender per window, so a flood is never answered by a flood. */
 	const warned = new Set<string>();
 	const inflight = yield* FiberSet.make<unknown, EngineError>();
 
 	/**
-	 * Every limit is the envoy's own: `envoys.*` per sender and per subject, and the default `agent` limit keyed by the
-	 * envoy, so a desk's turns share one budget whoever sends. A member's policies never add limits.
+	 * What one message charges. Every limit is the envoy's own: `envoys.*` per sender and per subject, and the default
+	 * `agent` limit keyed by the envoy, so a desk's turns share one budget whoever sends. A member's policies never add
+	 * limits.
 	 */
-	const charge = Effect.fn('Envoys.charge')(function* (
+	const chargesOf = Effect.fn('Envoys.chargesOf')(function* (
 		batch: EnvoyBatch,
-		row: EnvoyBatchRow,
-		key: 'envoys.receive',
-		turn: boolean = false
+		row: EnvoyBatchRow
 	) {
 		const desk = yield* authorities.envoy(db, cfg.engine.live.publish, {
 			envoy: batch.envoy,
@@ -100,16 +101,13 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 					`'${batch.instance}' no longer serves the envoy ${batch.envoy}`
 				)
 			);
-		return windows.charge(
-			[
-				...charges_for(desk, [key], {
-					sender: canonicalHandle(batch.handle, row.sender),
-					subject: batch.envoy
-				}),
-				...(turn ? charges_for(desk, ['agent'], { actor: batch.envoy }) : [])
-			],
-			Date.parse(yield* clock)
-		);
+		return [
+			...charges_for(desk, ['envoys.receive'], {
+				sender: canonicalHandle(batch.handle, row.sender),
+				subject: batch.envoy
+			}),
+			...charges_for(desk, ['agent'], { actor: batch.envoy })
+		];
 	});
 
 	/** A fixed reply in the sender's conversation: the chat, or the mail thread (to the sender, `Re:` its subject). */
@@ -152,8 +150,8 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 	/**
 	 * Admits a settled batch of live inbound messages into an envoy's conversation.
 	 * Audience and rate limits run per row; every row commits in one statement: the ignored and refused rows settled, the
-	 * admitted ones promoted together with the conversation's `agent.turn` backstop run. A rate-limited sender's notice
-	 * follows the commit.
+	 * admitted ones promoted together with the conversation's `agent.turn` backstop run, and every charge saved. A
+	 * rate-limited sender's notice follows the commit.
 	 */
 	const admitMessages = Effect.fn('Envoys.admitMessages')(function* (batch: EnvoyBatch) {
 		const outcomes: EnvoyOutcome[] = [];
@@ -165,6 +163,8 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 			readonly refused: 'unregistered' | 'rate_limited' | null;
 		}[] = [];
 		const limited: EnvoyBatchRow[] = [];
+		const charges: Charge[] = [];
+		const now = Date.parse(yield* clock);
 		const subject = yield* subjects(batch);
 		for (const row of batch.rows) {
 			const as = subject(row);
@@ -179,7 +179,9 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 				outcomes.push('unregistered');
 				continue;
 			}
-			const bounded = yield* charge(batch, row, 'envoys.receive', true);
+			const owed = yield* chargesOf(batch, row);
+			charges.push(...owed);
+			const bounded = yield* cfg.limits.charge(owed, now);
 			if (!bounded.ok && !row.addressed) {
 				settled.push({ id: row.id, addressed: false, refused: null });
 				outcomes.push('ambient');
@@ -187,7 +189,7 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 			}
 			if (!bounded.ok) {
 				settled.push({ id: row.id, addressed: true, refused: 'rate_limited' });
-				const key = `${batch.envoy}\u0000${row.sender}\u0000${Math.floor(Date.parse(yield* clock) / 1000) + bounded.retryAfter}`;
+				const key = `${batch.envoy}\u0000${row.sender}\u0000${Math.floor(now / 1000) + bounded.retryAfter}`;
 				if (!warned.has(key)) {
 					warned.add(key);
 					limited.push(row);
@@ -199,6 +201,7 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 			outcomes.push('queued');
 		}
 		const chain = new Chain();
+		chargedPiece(chain, { charges, now });
 		if (settled.length > 0)
 			messagePiece(
 				chain,
@@ -208,8 +211,6 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 				'm.id'
 			);
 		if (admitted.length > 0) {
-			const now = yield* clock;
-			const due = new Date(Date.parse(now) + AGENT_LIMITS.leaseMs).toISOString();
 			const entries = admitted.map((entry) => ({ id: entry.id, as: entry.as }));
 			const source = messagePiece(
 				chain,
@@ -219,7 +220,13 @@ export const envoys = Effect.fn('Envoys.make')(function* (cfg: EnvoysConfig) {
 				 WHERE m.id = v.id AND m.role IS NULL AND m.deleted_at IS NULL`,
 				'm.id'
 			);
-			enqueueTurn(chain, batch.conversation, due, `EXISTS (SELECT 1 FROM ${source})`);
+			enqueueTurn(
+				chain,
+				batch.conversation,
+				new Date(now).toISOString(),
+				`EXISTS (SELECT 1 FROM ${source})`,
+				admitted.every(({ as }) => visitorAs(as))
+			);
 		}
 		if (settled.length > 0 || admitted.length > 0) {
 			const result = yield* nativeCommit(
@@ -331,6 +338,7 @@ export const EnvoysLive = Layer.effect(
 			conversations = yield* ConversationsTag,
 			outbound = yield* Outbound,
 			agents = yield* AgentDrains,
+			limits = yield* RateLimits,
 			registry = yield* TurnHandlers,
 			wake = yield* Wake;
 		const config = yield* EnvoyConfig;
@@ -340,6 +348,7 @@ export const EnvoysLive = Layer.effect(
 			conversations,
 			deliver: outbound.deliver,
 			agents,
+			limits,
 			announce: wake.at
 		});
 		yield* registry.register('Envoy', api.drain);

@@ -60,7 +60,9 @@ import type {
  * executes as the reserved system identity holding its automation's `policies`. A `person` started it by hand (Run now,
  * the `start` callable, an envoy), `agent` set when Norbius started it in that conversation for them; else the `system`
  * did: a `cron`, a model `effect` after `verb` on `records`, a `write` (a committed `verb` on `model`'s `records`),
- * a `time` trigger on `model`'s `field` at `offset`, or a `schedule` from code (`key`, `at`, `by`).
+ * a `time` trigger on `model`'s `field` at `offset`, or a `schedule` from code (`key`, `at`, `by`). `visitor` is set when
+ * someone not signed in caused the run (a public page or form, a public chat), however many runs lie between: it waits
+ * behind everyone else's due runs.
  */
 /** Which run, call invocation, or agent conversation triggered a downstream run. */
 export type TriggerBy =
@@ -72,6 +74,7 @@ export type RunTrigger =
 			readonly kind: 'person';
 			readonly actor: Exclude<Actor, { kind: 'system' }>;
 			readonly agent?: { readonly conversation: string };
+			readonly visitor?: true;
 	  }
 	| CronTrigger
 	| {
@@ -80,6 +83,7 @@ export type RunTrigger =
 			readonly model: ModelName;
 			readonly verb: 'create' | 'update' | 'delete';
 			readonly records: readonly string[];
+			readonly visitor?: true;
 			readonly by?: TriggerBy;
 	  }
 	| WriteTrigger
@@ -105,6 +109,7 @@ export type WriteTrigger<M extends string = ModelName, V extends 'create' | 'upd
 	readonly verb: V;
 	readonly records: readonly Id<M>[];
 	readonly overflow?: true;
+	readonly visitor?: true;
 	readonly by?: TriggerBy;
 };
 /** A time trigger fired for `records` of `model` on `field` at `offset` (narrowed to declared literals). */
@@ -123,6 +128,7 @@ export type ScheduleTrigger = {
 	readonly cause: 'schedule';
 	readonly key: string | null;
 	readonly at: Instant;
+	readonly visitor?: true;
 	readonly by?: TriggerBy;
 };
 /** The input declared by an automation. Sync controls are native operations, never authored starts. */
@@ -519,6 +525,10 @@ type InferBase = {
 	model?: AiModelClass;
 	system?: string;
 	prompt: string;
+	/**
+	 * Files the model reads: an image as itself, text as text, any other as `ctx.convert.ingest` reads it (a document's text
+	 * with its pictures, a workbook's rows, a recording's words). One that cannot be read says so to the model.
+	 */
 	files?: readonly FileRef[];
 	/**
 	 * Names this inference's transcript: an administrator reads it in the agent panel, read-only, as

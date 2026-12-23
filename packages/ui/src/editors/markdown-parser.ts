@@ -36,6 +36,10 @@ const marked = new Marked({
 			token.href = '#';
 	}
 });
-/** Markdown to HTML; `breaks` keeps each typed newline a line break. */
-export const markdown_html = (text: string, breaks: boolean): string =>
-	marked.parse(text, { async: false, breaks });
+/** Markdown to HTML, one string a top-level block; `breaks` keeps each typed newline a line break. */
+export const markdown_blocks = (text: string, breaks: boolean): readonly string[] => {
+	const options = { ...marked.defaults, async: false, breaks } as const;
+	const tokens = marked.lexer(text, options);
+	if (options.walkTokens) marked.walkTokens(tokens, options.walkTokens);
+	return tokens.flatMap((token) => (token.type === 'space' || token.type === 'def' ? [] : [marked.parser([token], options)]));
+};

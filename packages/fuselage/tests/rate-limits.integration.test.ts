@@ -2,14 +2,18 @@
 // refusal is pinned exactly as the client receives it (status, body, Retry-After). No model call is made.
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Effect, Layer, Result, Schema } from 'effect';
+import { Effect, Exit, Layer, Result, Schema, Scope, Stream } from 'effect';
 import { RateWindows } from '../src/engine/access/rate.ts';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
+import { Ai } from '../src/engine/ports.ts';
 import { RATE_LIMITED } from '../src/protocol/wire.ts';
-import { uuidv7 } from '@norbital-ai/host-api';
+import { Port, uuidv7 } from '@norbital-ai/host-api';
+import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { SHELL } from '../src/shell/nav.ts';
 import { KitInvalid, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
+import { with_accounts } from './support/accounts.ts';
+import { with_envoys } from './support/envoys.ts';
 import { team_rows } from './support/teams.ts';
 
 const TEAMS = {
@@ -464,5 +468,161 @@ layer(Layer.unwrap(automations))('automation limits', (it) => {
 				expect(yield* count('t')).toBeGreaterThanOrEqual(6);
 				expect(yield* count('r')).toBeGreaterThanOrEqual(3);
 			})
+	);
+});
+
+// An engine closes seconds after its last request, and the next one opens with an empty memory: what each request, message
+// and start charged is in the database.
+const counted = Result.getOrThrow(
+	decode_projected_manifest({
+		workspace: {
+			tz: 'UTC',
+			locale: 'en',
+			agent: { triage: false },
+			limits: {
+				worker: { agent: [{ rate: '2/min', per: 'actor' }] },
+				desk: { 'envoys.receive': [{ rate: '2/min', per: 'sender' }] }
+			}
+		},
+		models: {
+			notes: {
+				description: 'A note',
+				record_label: 'record.title',
+				fields: { title: { kind: 'text' } }
+			}
+		},
+		relationships: {},
+		exposures: { notes: { outputs: { default: { notes: { fields: 'all' } } } } },
+		integrations: {},
+		policies: {
+			worker: {
+				description: 'Talks to the assistant and starts the manual automation',
+				grants: { notes: { outputs: { default: {} } } },
+				capabilities: { automations: ['manual'] }
+			},
+			desk: { description: 'The public desk', grants: {} }
+		},
+		automations: { manual: { description: 'Does nothing', policies: ['worker'] } },
+		mcp: {},
+		apps: {},
+		custom_fields: {},
+		agent: { internal: 'You help.', external: 'You help.', skills: {} }
+	})
+);
+const answering = Layer.succeed(Ai, {
+	ask: Ai.noSystem1,
+	maxChoices: undefined,
+	models: ['default'],
+	deciders: Effect.succeed({ models: [], default: '' }),
+	catalog: Port.unavailable('ai.catalog'),
+	embed: () => Port.unavailable('ai.embed'),
+	infer: () =>
+		Stream.succeed({
+			_tag: 'Response',
+			response: {
+				content: 'Noted.',
+				tool_calls: [],
+				finish: 'stop',
+				usage: { input: 1, output: 1 }
+			}
+		})
+});
+describe('limits across a close', () => {
+	it.live('the engine that opens next still counts this minute’s messages and starts', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				// this minute, which the database's own clock calls open, and well inside it
+				const now = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 10_000).toISOString();
+				const guest = yield* program(
+						'export default { automation: { manual: { body: function* () {} } } };'
+					),
+					db = Layer.succeedContext(yield* Layer.build(TestDb.layer(counted)));
+				const engine = () =>
+					TestWorkspace.layer({
+						manifest: counted,
+						guest,
+						db,
+						ports: answering,
+						host: { public_url: ORIGIN },
+						now
+					});
+				const start = (cookie: string) =>
+					act(cookie, 'run', { automation: 'manual', id: uuidv7(Date.parse(now)), input: {} });
+				const post = (cookie: string, conversation: string) =>
+					act(cookie, 'sys_message.post', { conversation, text: 'hi' });
+				/** A stranger writes to the public desk: what became of the message. */
+				const receive = Effect.fnUntraced(function* (id: string) {
+					const t = yield* TestWorkspace;
+					yield* t.receive('front', {
+						id,
+						thread: '777',
+						sent_at: t.clock.now(),
+						from: { handle: '777', name: null },
+						text: id,
+						attachments: []
+					});
+					t.clock.advance('2s');
+					yield* t.run_due();
+					return yield* t.db.rows(
+						Schema.Struct({
+							role: Schema.NullOr(Schema.String),
+							refused: Schema.NullOr(Schema.String)
+						}),
+						{
+							text: `SELECT role, refused FROM sys_message WHERE direction = 'inbound' AND text = $1`,
+							params: [id]
+						}
+					);
+				});
+				const admitted = [{ role: 'user', refused: null }];
+
+				const first = yield* Effect.acquireRelease(Scope.make(), (held) =>
+					Scope.close(held, Exit.void)
+				);
+				const before = yield* Layer.build(
+					with_envoys(
+						with_accounts(engine(), [
+							{ id: 'front', integration: 'telegram', status: { state: 'connected' } }
+						]),
+						[
+							{
+								id: '0199a000-0000-7000-8000-0000000000e1',
+								accounts: ['front'],
+								audience: 'public',
+								name: 'Norbius',
+								policies: ['desk']
+							}
+						]
+					)
+				).pipe(Scope.provide(first));
+				const { cookie, conversation } = yield* Effect.gen(function* () {
+					const t = yield* TestWorkspace;
+					const cookie = yield* t.session(t.member(['worker'], { teams: ['Workers'] }).id);
+					const { body } = yield* act(cookie, 'sys_conversation.start', {});
+					const { outcome } = yield* Schema.decodeUnknownEffect(
+						Schema.Struct({
+							outcome: Schema.Struct({ output: Schema.Struct({ id: Schema.String }) })
+						})
+					)(body);
+					const conversation = outcome.output.id;
+					expect(
+						statuses([yield* post(cookie, conversation), yield* post(cookie, conversation)])
+					).toEqual([200, 200]);
+					const starts = yield* Effect.forEach(Array.from({ length: 30 }), () => start(cookie));
+					expect(statuses(starts).every((status) => status < 400)).toBe(true);
+					expect(yield* receive('one')).toEqual(admitted);
+					expect(yield* receive('two')).toEqual(admitted);
+					yield* t.settled();
+					return { cookie, conversation };
+				}).pipe(Effect.provide(before));
+				yield* Scope.close(first, Exit.void);
+
+				yield* Effect.gen(function* () {
+					expect((yield* post(cookie, conversation)).status).toBe(429);
+					expect((yield* start(cookie)).status).toBe(429);
+					expect(yield* receive('three')).toEqual([{ role: null, refused: 'rate_limited' }]);
+				}).pipe(Effect.provide(engine()));
+			})
+		)
 	);
 });

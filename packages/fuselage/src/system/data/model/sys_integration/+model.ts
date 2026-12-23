@@ -21,7 +21,7 @@ export default bind_system_model('sys_integration')({
 		import_start: { kind: 'json', optional: true },
 		/** Connection-level capture scope (`ListeningScope`) for conversation integrations; null captures all. */
 		listen: { kind: 'json', optional: true },
-		/** Connection-level classifier & automation settings (`ClassifierConfig`) for conversation integrations; null defaults to smart mode. */
+		/** What gets through a conversation integration (`ClassifierConfig`), for its envoys and automations alike; null lets everything through. */
 		classifier: { kind: 'json', optional: true },
 		status: { kind: 'json', optional: true },
 		epoch: { kind: 'text', optional: true },

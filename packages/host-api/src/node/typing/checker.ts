@@ -1,0 +1,640 @@
+/// <reference types="node" />
+// The script checker: one compiler for every workspace's scripts. Norbius's scripts are checked before they run and are
+// never run here. What one Fuselage version's scripts share, its declarations, stays loaded; a workspace's own types are
+// loaded for a check and dropped after it, so what the checker holds does not grow with the workspaces it answers.
+// Workspaces take turns, one check at a time. A check past its limit can only be stopped by ending the compiler: its
+// caller is told to write a simpler script, and those still waiting are asked of the next compiler.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isUnionType, TypeFlags } from '@typescript/native/unstable/async';
+import type { SourceFile } from '@typescript/native/unstable/ast';
+import { Deferred, Duration, Effect, Exit, Option, Queue } from 'effect';
+import type {
+	DescribedType,
+	ScriptCheckInput,
+	ScriptCheckResult,
+	ScriptDiagnostic,
+	TypeDescribeInput
+} from '../../typing.ts';
+import { startCompiler, TypingError, type Compiler } from './process.ts';
+import {
+	ANSWER_BY_MODEL,
+	arithmeticOperandOffsets,
+	constantsGiven,
+	givenToOwn,
+	isUntypedValueDiagnostic,
+	lintScriptAst,
+	namesAtOffset,
+	REQUEST_BY_MODEL,
+	scriptLineCol,
+	scriptMessage,
+	spreadTargetOffset,
+	stripScriptToJs,
+	triedBesideAnother,
+	WIDENED
+} from './script.ts';
+import { aliases, language, type Language } from './view.ts';
+import {
+	CONFIG,
+	config_of,
+	filesystem,
+	holder,
+	mount,
+	NAMES,
+	PROBE,
+	type Held
+} from './workspace.ts';
+
+/** A workspace as its scripts see it, as data. */
+export type ScriptWorkspace = {
+	/** Whose turn a check waits for. */
+	readonly id: string;
+	/** The Fuselage version its release is built on. */
+	readonly fuselage: string;
+	/** The `node_modules` that version is installed in, one place for every workspace on it. */
+	readonly modules: string;
+	/** Its generated type files by workspace-relative path: `.norbital/names.ts` and what stands beside it. */
+	readonly types: ReadonlyMap<string, string>;
+};
+
+/** An answer and the CPU the compiler spent on it, a start after an overrun included. */
+export type Metered<A> = { readonly answer: A; readonly cpuMs: number };
+
+/** What one checker may take: time for a check, and how long its compiler waits for the next. */
+export type ScriptCheckerOptions = {
+	/** What a check may take, its workspace's types included. Default 2 s. */
+	readonly limitMs?: number;
+	/** The compiler ends this long after its last check. Default 10 minutes. */
+	readonly idleMs?: number;
+	/** Near this its collector works harder; a server that caps the checker gives less than the cap. Default 2048. */
+	readonly memoryMiB?: number;
+	/** What the checker has spent, in microseconds, counted from outside (its Linux group's `usage_usec`). */
+	readonly cpu?: () => Promise<bigint>;
+};
+
+/** The compiler that checks the scripts Norbius writes, one for every workspace of a host. */
+export type ScriptChecker = {
+	/** Checks an inline script (types and safety rules, answering its JavaScript) or a private `.ts` module graph. */
+	readonly check: (
+		workspace: ScriptWorkspace,
+		input: ScriptCheckInput
+	) => Effect.Effect<Metered<ScriptCheckResult>, TypingError>;
+	/** Resolves type expressions under one preamble. */
+	readonly describe: (
+		workspace: ScriptWorkspace,
+		input: TypeDescribeInput
+	) => Effect.Effect<Metered<readonly DescribedType[]>, TypingError>;
+	/** The compiler's process and the projects it holds between checks; none while it is stopped. */
+	readonly compiler: () =>
+		{ readonly pid: number; readonly projects: readonly string[] } | undefined;
+};
+
+/** Versions whose declarations stay loaded: a server moves its workspaces from one release to the next. */
+const VERSIONS = 2;
+/** The declarations scripts need, in a version that ships them (`fuselage/scripts/script-types.ts`). */
+const SHIPPED = '@norbital-ai/fuselage/build/script-types.d.ts';
+const LOAD = Duration.seconds(30);
+const FILE_TYPES = '.norbital/fuselage.d.ts';
+const SCOPE = '.norbital/code-mode-scope.d.ts';
+const SCRIPT = '.norbital/code-mode-script.ts';
+const PRIVATE = '.norbital/private/';
+
+const COMMON = {
+	target: 'ES2024',
+	module: 'ESNext',
+	moduleResolution: 'bundler',
+	skipLibCheck: true,
+	noEmit: true,
+	lib: ['ES2024'],
+	types: []
+};
+/** One check's project beside the workspace's types, and what is asked of it. */
+type Question<A> = {
+	readonly files: readonly (readonly [string, string])[];
+	/** What the project opens from, where it exists; the rest is reached by imports. */
+	readonly entries: readonly string[];
+	readonly options: Readonly<Record<string, boolean>>;
+	readonly answer: (s: Language, root: string) => Promise<A>;
+	readonly tooMuch: A;
+};
+
+/** One Fuselage version as loaded: a project of its declarations alone, and a filesystem without any other version's. */
+type Version = {
+	readonly base: Held;
+	readonly roots: Map<string, Held>;
+	readonly files: ReturnType<typeof filesystem>;
+	/** Where `@norbital-ai/fuselage` is one file; else its package answers. */
+	readonly paths: { readonly paths?: Readonly<Record<string, readonly string[]>> };
+};
+
+/** The checker, its compiler ended with the scope. */
+export const makeScriptChecker = Effect.fn('hostApi.scriptChecker')(function* (
+	options: ScriptCheckerOptions = {}
+) {
+	const { limitMs = 2000, idleMs = 600_000, memoryMiB = 2048, cpu } = options;
+	let compiler: Compiler | undefined;
+	/** By version and place, least recently used first. */
+	const versions = new Map<string, Version>();
+	/** The version being read: a compiler's callbacks do not say for which project they ask. */
+	let reading: Version['files'] = filesystem(new Map());
+	/** Every root has a name of its own, so nothing the compiler remembers of one is another's. */
+	let roots = 0;
+	/** CPU of the compilers that ended. */
+	let endedMs = 0;
+
+	const spentMs =
+		cpu === undefined
+			? Effect.suspend(() => compiler?.cpuMs ?? Effect.succeed(0)).pipe(
+					Effect.map((now) => endedMs + now)
+				)
+			: Effect.promise(cpu).pipe(Effect.map((microseconds) => Number(microseconds) / 1000));
+	const stop = Effect.gen(function* () {
+		if (compiler === undefined) return;
+		endedMs += yield* compiler.cpuMs;
+		yield* compiler.stop;
+		compiler = undefined;
+		versions.clear();
+	});
+	const running = Effect.gen(function* () {
+		return (compiler ??= yield* startCompiler(
+			{
+				readFile: (path) => reading.readFile(path),
+				fileExists: (path) => reading.fileExists(path),
+				directoryExists: (path) => reading.directoryExists(path),
+				getAccessibleEntries: (path) => reading.getAccessibleEntries(path),
+				realpath: (path) => reading.realpath(path)
+			},
+			memoryMiB
+		));
+	});
+
+	/** The workspace's version, its declarations loaded when they are not. */
+	const load = async (on: Compiler, { fuselage, modules }: ScriptWorkspace) => {
+		const key = `${fuselage}\0${modules}`,
+			known = versions.get(key);
+		if (known !== undefined) {
+			versions.delete(key);
+			versions.set(key, known);
+			reading = known.files;
+			return known;
+		}
+		for (const [old, { base }] of versions) {
+			if (versions.size < VERSIONS) break;
+			versions.delete(old);
+			await on.update({ closeProjects: [config_of(base)] });
+		}
+		const base = holder(`fuselage-${roots++}`, modules),
+			shipped = join(modules, SHIPPED),
+			small = existsSync(shipped);
+		const entry = small ? 'script-types.d.ts' : 'fuselage.ts',
+			text = small ? readFileSync(shipped, 'utf8') : "import '@norbital-ai/fuselage';\n";
+		const file = `${base.root}/${entry}`,
+			config = JSON.stringify({ compilerOptions: COMMON, files: [file] });
+		mount(
+			base,
+			new Map([
+				[entry, text],
+				[CONFIG, config]
+			])
+		);
+		const held = new Map([[base.root, base]]);
+		const version: Version = {
+			base,
+			roots: held,
+			files: filesystem(held),
+			paths: small ? { paths: { '@norbital-ai/fuselage': [file] } } : {}
+		};
+		reading = version.files;
+		await on.update({ openProjects: [config_of(base)] });
+		versions.set(key, version);
+		return version;
+	};
+
+	/** Opens the workspace's types and the question's files as a project, asks it, and drops them. */
+	const asked = async <A>(
+		on: Compiler,
+		version: Version,
+		types: ReadonlyMap<string, string>,
+		question: Question<A>
+	) => {
+		const held = holder(`check-${roots++}`, version.base.modules),
+			files = new Map([...types, ...question.files]);
+		const compilerOptions = { ...COMMON, ...version.paths, ...question.options },
+			entries = question.entries
+				.filter((rel) => files.has(rel))
+				.map((rel) => `${held.root}/${rel}`);
+		files.set(CONFIG, JSON.stringify({ compilerOptions, files: entries }));
+		mount(held, files);
+		version.roots.set(held.root, held);
+		const config = config_of(held),
+			paths = [...held.lower.values()];
+		await on.update({ openProjects: [config], fileChanges: { created: paths } });
+		const answer = await question.answer(language(on.project(config), held), held.root);
+		version.roots.delete(held.root);
+		await on.update({ closeProjects: [config], fileChanges: { deleted: paths } });
+		return answer;
+	};
+
+	/** A compiler with the workspace's version loaded: no script's doing, so with a limit of its own. */
+	const ready = (workspace: ScriptWorkspace) =>
+		Effect.gen(function* () {
+			const on = yield* running;
+			const version = yield* on
+				.ask(() => load(on, workspace))
+				.pipe(
+					Effect.timeoutOrElse({
+						duration: LOAD,
+						orElse: () =>
+							Effect.fail(
+								new TypingError({
+									reason: 'timeout',
+									message: `Fuselage ${workspace.fuselage} took over 30 s to load.`
+								})
+							)
+					})
+				);
+			return { on, version };
+		});
+	/** `none` past the limit. */
+	const attempt = <A>(
+		workspace: ScriptWorkspace,
+		types: ReadonlyMap<string, string>,
+		question: Question<A>
+	) =>
+		ready(workspace).pipe(
+			Effect.flatMap(({ on, version }) =>
+				on
+					.ask(() => asked(on, version, types, question))
+					.pipe(Effect.timeoutOption(Duration.millis(limitMs)))
+			)
+		);
+	const stopped = (error: TypingError) => error.reason === 'stopped';
+	const turn = <A>(
+		workspace: ScriptWorkspace,
+		types: ReadonlyMap<string, string>,
+		question: Question<A>
+	) =>
+		Effect.gen(function* () {
+			const once = attempt(workspace, types, question);
+			const answer = yield* once.pipe(
+				// what ended the compiler need not be this check: it is asked once more
+				Effect.catchIf(stopped, () => stop.pipe(Effect.andThen(once))),
+				Effect.catchIf(stopped, () => Effect.succeedNone)
+			);
+			if (Option.isNone(answer)) {
+				// what the next compiler loads again is this check's cost, not the next one's
+				yield* stop;
+				yield* ready(workspace).pipe(
+					Effect.catch((error) =>
+						Effect.logWarning('the next compiler is not ready', error).pipe(Effect.andThen(stop))
+					)
+				);
+			}
+			return Option.getOrElse(answer, () => question.tooMuch);
+		}).pipe(Effect.onError(() => stop));
+
+	/** What checks cost whose asker did not stay for the answer, by workspace: its next answer says so. */
+	const owed = new Map<string, number>();
+	/** Each workspace's checks in order, and the workspaces in the order of their turns, each in it once. */
+	const waiting = new Map<string, Effect.Effect<unknown>[]>();
+	const turns = yield* Queue.unbounded<string>();
+	const closed = yield* Deferred.make<never, TypingError>();
+	const ask = <A>(
+		workspace: ScriptWorkspace,
+		fallbackNames: string | undefined,
+		names: Iterable<string>,
+		question: Question<A>
+	): Effect.Effect<Metered<A>, TypingError> =>
+		Effect.gen(function* () {
+			const { id, types } = workspace;
+			for (const name of [...types.keys(), ...names])
+				if (!name.split('/').every((part) => /^[^\\\0]+$/.test(part) && !/^\.\.?$/.test(part)))
+					return yield* new TypingError({
+						reason: 'refused',
+						message: `${JSON.stringify(name)} is no file name.`
+					});
+			const own =
+				fallbackNames === undefined || types.has(NAMES)
+					? types
+					: new Map([...types, [NAMES, fallbackNames] as const]);
+			const answer = yield* Deferred.make<Metered<A>, TypingError>();
+			let left = false;
+			const job = Effect.gen(function* () {
+				const before = yield* spentMs;
+				const exit = yield* Effect.exit(turn(workspace, own, question));
+				const cpuMs = (owed.get(id) ?? 0) + (yield* spentMs) - before;
+				if (left || Exit.isFailure(exit)) owed.set(id, cpuMs);
+				else owed.delete(id);
+				yield* Deferred.done(
+					answer,
+					Exit.map(exit, (answer) => ({ answer, cpuMs }))
+				);
+			});
+			const line = waiting.get(id);
+			if (line === undefined) {
+				waiting.set(id, [job]);
+				yield* Queue.offer(turns, id);
+			} else line.push(job);
+			return yield* Effect.raceFirst(Deferred.await(answer), Deferred.await(closed)).pipe(
+				Effect.onInterrupt(() =>
+					Effect.sync(() => {
+						left = true;
+						const line = waiting.get(id) ?? [];
+						if (line.includes(job)) line.splice(line.indexOf(job), 1);
+					})
+				)
+			);
+		});
+	const serve = Effect.gen(function* () {
+		const next =
+			compiler === undefined
+				? Option.some(yield* Queue.take(turns))
+				: yield* Queue.take(turns).pipe(Effect.timeoutOption(Duration.millis(idleMs)));
+		if (Option.isNone(next)) return yield* stop;
+		const line = waiting.get(next.value) ?? [],
+			job = line.shift();
+		if (line.length === 0) waiting.delete(next.value);
+		else yield* Queue.offer(turns, next.value);
+		if (job !== undefined) yield* job;
+	});
+	yield* Effect.addFinalizer(() =>
+		Deferred.fail(
+			closed,
+			new TypingError({ reason: 'stopped', message: 'The checker closed.' })
+		).pipe(Effect.andThen(stop))
+	);
+	yield* serve.pipe(Effect.forever, Effect.forkScoped);
+
+	return {
+		check: (workspace, input) =>
+			input.moduleFiles === undefined
+				? scriptChecked(input, (question) => ask(workspace, input.fallbackNames, [], question))
+				: ask(
+						workspace,
+						input.fallbackNames,
+						input.moduleFiles.map(([name]) => name),
+						modulesQuestion(input.scopeDts, input.moduleFiles)
+					),
+		describe: (workspace, input) =>
+			input.expressions.length === 0
+				? Effect.succeed({ answer: [], cpuMs: 0 })
+				: ask(workspace, input.fallbackNames, [], typesQuestion(input)),
+		compiler: () =>
+			compiler === undefined ? undefined : { pid: compiler.pid, projects: compiler.projects() }
+	} satisfies ScriptChecker;
+});
+
+export const refusal = (code: string, message: string): ScriptCheckResult => ({
+	ok: false,
+	diagnostics: [{ code, severity: 'error', line: 1, column: 1, message }]
+});
+const TOO_MUCH = refusal(
+	'code-mode/check-stopped',
+	'This script was too much for the type check, which stopped. Write a simpler script: fewer steps, and shorter expressions.'
+);
+
+/** Text without where the host keeps things: the check's own root and the package store. */
+const placeless = (text: string, root: string) =>
+	text.replaceAll(`${root}/`, '').replace(/[^\s"'`(]*node_modules\//g, '');
+
+const modulesQuestion = (
+	scopeDts: string,
+	modules: readonly (readonly [string, string])[]
+): Question<ScriptCheckResult> => ({
+	files: [
+		[SCOPE, scopeDts],
+		...modules.map(([name, text]) => [`${PRIVATE}${name}`, text] as const)
+	],
+	entries: [SCOPE, ...modules.map(([name]) => `${PRIVATE}${name}`)],
+	options: { strict: false, allowImportingTsExtensions: true, noUncheckedSideEffectImports: true },
+	tooMuch: TOO_MUCH,
+	answer: async (s, root) => {
+		for (const [name] of modules) {
+			const found = (await s.diagnostics([`${root}/${PRIVATE}${name}`])).filter(
+				(d) => d.category === 'error'
+			);
+			if (found.length > 0)
+				return {
+					ok: false,
+					diagnostics: found.slice(0, 8).map((d): ScriptDiagnostic => ({
+						code: `TS${d.code}`,
+						severity: 'error',
+						line: d.line,
+						column: d.column,
+						message: `${name}:${d.line}:${d.column} ${placeless(d.message, root).slice(0, 500)}`
+					}))
+				};
+		}
+		return { ok: true, js: '', warnings: [] };
+	}
+});
+
+const typesQuestion = (input: TypeDescribeInput): Question<readonly DescribedType[]> => ({
+	files: [[PROBE, aliases(input.preamble, input.expressions)]],
+	entries: [NAMES, PROBE],
+	options: { strict: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true },
+	tooMuch: input.expressions.map((): DescribedType => ({
+		ok: false,
+		error:
+			'These types were too much for the type check, which stopped. Ask for fewer or simpler types.'
+	})),
+	answer: async (s, root) => {
+		const file = `${root}/${PROBE}`;
+		const errors = (await s.diagnostics([file])).filter((d) => d.category === 'error');
+		const out: DescribedType[] = [];
+		for (const [index, expression] of input.expressions.entries()) {
+			const alias = await s.aliased(file, index);
+			const own =
+				alias === undefined
+					? errors
+					: errors.filter((d) => d.line >= alias.from && d.line <= alias.to);
+			const found = own.length > 0 ? undefined : await alias?.takes();
+			if (found === undefined) {
+				const said = own.map((d) => placeless(d.message, root)).join('; ');
+				out.push({ ok: false, error: said || `Could not resolve type '${expression}'.` });
+			} else out.push({ ok: true, type: placeless(found.type, root), docs: found.docs });
+		}
+		return out;
+	}
+});
+
+/** The checker's codes for a name its value does not have, by dot or by key. */
+const NO_SUCH_NAME: ReadonlySet<number> = new Set([2339, 2551, 7053]);
+/** The checker's codes for an argument its function does not take. */
+const WRONG_ARGUMENT: ReadonlySet<number> = new Set([2345, 2769]);
+
+/** Whether the compiler's error stands against code that runs as meant: scripts read untyped data freely. */
+const harmless = async (
+	{ project: { checker } }: Language,
+	file: string,
+	source: SourceFile,
+	{ code, pos, end }: { readonly code: number; readonly pos: number; readonly end: number },
+	missing: readonly number[]
+) => {
+	if (WRONG_ARGUMENT.has(code)) return givenToOwn(source, pos, end);
+	if (NO_SUCH_NAME.has(code)) return triedBesideAnother(source, pos, end, missing);
+	if (code === 2698) {
+		const offset = spreadTargetOffset(source, pos, end);
+		const type = offset === undefined ? undefined : await checker.getTypeAtPosition(file, offset);
+		return (
+			type !== undefined &&
+			((type.flags & TypeFlags.Unknown) !== 0 ||
+				((type.flags & TypeFlags.Object) !== 0 &&
+					(await checker.getPropertiesOfType(type)).length === 0))
+		);
+	}
+	if (code === 2362 || code === 2363 || code === 2365)
+		for (const offset of arithmeticOperandOffsets(source, pos, end)) {
+			const type = await checker.getTypeAtPosition(file, offset);
+			if (type === undefined || !isUnionType(type)) continue;
+			const arms = await type.getTypes();
+			if (
+				arms.some((arm) => (arm.flags & TypeFlags.StringLike) !== 0) &&
+				arms.some((arm) => (arm.flags & TypeFlags.NumberLike) !== 0)
+			)
+				return true;
+		}
+	return false;
+};
+
+/** The compiler's errors on a script, in the words its writer needs. */
+const scriptErrors = async (
+	s: Language,
+	{
+		file,
+		root,
+		source,
+		wrapped
+	}: {
+		readonly file: string;
+		readonly root: string;
+		readonly source: SourceFile;
+		readonly wrapped: string;
+	}
+): Promise<readonly ScriptDiagnostic[]> => {
+	const { program } = s.project;
+	const raw = [
+		...(await program.getSyntacticDiagnostics(file)),
+		...(await program.getSemanticDiagnostics(file))
+	];
+	const missing = raw.filter(({ code }) => NO_SUCH_NAME.has(code)).map(({ pos }) => pos);
+	const out: ScriptDiagnostic[] = [];
+	for (const d of raw) {
+		const flat = placeless([d.text, ...(d.messageChain ?? []).map((m) => m.text)].join(' '), root);
+		if (isUntypedValueDiagnostic(d.code, flat) || (await harmless(s, file, source, d, missing)))
+			continue;
+		const { line, column } = scriptLineCol(wrapped, d.pos),
+			{ message, at } = scriptMessage(flat, source, d.pos),
+			names = namesAtOffset(source, d.pos) ?? [];
+		if (out.some((one) => one.line === line && one.message === message)) continue;
+		out.push({
+			code: `TS${d.code}`,
+			severity: 'error',
+			line,
+			column,
+			message,
+			...(names.length === 0 ? {} : { names }),
+			...(at === undefined ? {} : { at })
+		});
+	}
+	const shadow = out.find((d) => d.code === 'TS2300' && d.message.includes("'input'"));
+	if (shadow !== undefined)
+		return [
+			{
+				...shadow,
+				message:
+					"'input' already names this script's own input (input.files): call your variable something else."
+			}
+		];
+	// a request keyed by its models is one mistake, however many answers it spoils
+	const misKeyed = out.findIndex((d) => d.message === REQUEST_BY_MODEL);
+	return misKeyed < 0
+		? out
+		: out.filter(
+				({ message }, at) =>
+					!message.startsWith(ANSWER_BY_MODEL) && (message !== REQUEST_BY_MODEL || at === misKeyed)
+			);
+};
+
+/** A script's answer, and where in it the constants its calls are given end, when it is refused. */
+type ScriptAnswer = { readonly result: ScriptCheckResult; readonly apart: readonly number[] };
+const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptAnswer> => {
+	const names = (input.inputNames ?? []).map((name) => `readonly ${name}: string;`).join(' ');
+	const inputs =
+		names === ''
+			? ''
+			: /(?:^|\n)\s*(?:import|export)\b/.test(input.scopeDts)
+				? `\ndeclare global { const inputs: { ${names} }; }\n`
+				: `\ndeclare const inputs: { ${names} };\n`;
+	const opening = 'async function __codeModeMain(input: CodeModeInput) {\n',
+		wrapped = `${opening}${code}\n}\n`;
+	return {
+		files: [
+			[SCOPE, `${input.scopeDts}${inputs}`],
+			[SCRIPT, wrapped]
+		],
+		entries: [NAMES, FILE_TYPES, SCOPE, SCRIPT],
+		// `noImplicitAny`, so an empty list grows with what is pushed; the script's own implicit `any` is no error
+		options: { strict: true },
+		tooMuch: { result: TOO_MUCH, apart: [] },
+		answer: async (s, root) => {
+			const file = `${root}/${SCRIPT}`,
+				source = await s.source(file);
+			if (source === undefined) throw new Error('the script did not open');
+			const linted = lintScriptAst(source, {
+				http: input.http,
+				...(input.allowMultiMutation === undefined
+					? {}
+					: { allowMultiMutation: input.allowMultiMutation })
+			});
+			const types = (await scriptErrors(s, { file, root, source, wrapped })).filter(
+				(d) =>
+					!(
+						((d.code === 'TS2322' && d.message.includes("not assignable to type 'never'")) ||
+							d.code === 'TS2353') &&
+						linted.ledgerDiagnosticLines.has(d.line)
+					)
+			);
+			const all = [...types, ...linted.diagnostics];
+			const errors = all.filter((d) => d.severity === 'error'),
+				warnings = all.filter((d) => d.severity === 'warning');
+			return errors.length > 0
+				? {
+						result: { ok: false, diagnostics: [...errors, ...warnings] },
+						apart: constantsGiven(source).map((end) => end - opening.length)
+					}
+				: {
+						result: {
+							ok: true,
+							js: stripScriptToJs(wrapped, code, linted.implicitFinalExpr),
+							warnings
+						},
+						apart: []
+					};
+		}
+	};
+};
+
+/**
+ * A script's check. One refused is checked again with the constants its calls are given held as written: it runs the
+ * same, and only what is still wrong then is a mistake.
+ */
+const scriptChecked = (
+	input: ScriptCheckInput,
+	ask: (question: Question<ScriptAnswer>) => Effect.Effect<Metered<ScriptAnswer>, TypingError>
+): Effect.Effect<Metered<ScriptCheckResult>, TypingError> =>
+	Effect.gen(function* () {
+		const first = yield* ask(scriptQuestion(input, input.code)),
+			{ result, apart } = first.answer;
+		if (result.ok || apart.length === 0) return { answer: result, cpuMs: first.cpuMs };
+		const starts = [0, ...apart],
+			exact = starts.map((start, i) => input.code.slice(start, starts[i + 1])).join(' as const');
+		const again = yield* ask(scriptQuestion(input, exact)),
+			held = again.answer.result;
+		// (held as written, a value says which part of it is wrong)
+		const better =
+			held.ok ||
+			held.diagnostics.length < result.diagnostics.length ||
+			result.diagnostics.some(({ message }) => message.includes(WIDENED));
+		return { answer: better ? held : result, cpuMs: first.cpuMs + again.cpuMs };
+	});

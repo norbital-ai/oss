@@ -24,7 +24,7 @@ export const SearchInput = Schema.Struct({
 		Schema.isMinLength(1),
 		Schema.isMaxLength(SEARCH_QUERY_CHARS)
 	).annotate({
-		description: 'what to search for; quoted phrases and -site: work in it'
+		description: `what to search for, at most ${SEARCH_QUERY_CHARS} characters with sites and dates; quoted phrases and -site: work in it`
 	}),
 	count: Schema.optionalKey(
 		Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 20 })).annotate({

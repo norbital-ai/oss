@@ -15,7 +15,7 @@ Use synthetic records and grants, a test clock and scripted providers. Restrict 
 ## Protocol
 
 1. Name a plausible fault and the observation that would expose it. Choose the boundary in `references/coverage-rules.md`.
-2. Discover the kit via `keyof typeof import('@norbital-ai/fuselage-cli/test')` and `workspace_lang`.
+2. Copy the kit's shapes from `starters/test.md` and `test.md` of `fuselage-contract`. Ask `workspace_lang` only for a member they leave out.
 3. Fuzz a small reproducible set. Vary one factor across a boundary, then combine two. Keep the seed and shortest failure.
 4. Check persisted outcomes independently. Pair an allowed action with refusal through the same route. Change scope before and during a write, then read as each affected actor. Replay an interrupted effect and count it.
 5. Run unchanged tests against the original defect or one reversible fault in isolated source. Require the predicted assertion to fail. A setup error, skipped case or passing mutant proves nothing. Strengthen weak tests. Restore the correct source and run the same cases with workspace_test or fuselage test. Report the failing case and passing revision, or mark sensitivity unverified.

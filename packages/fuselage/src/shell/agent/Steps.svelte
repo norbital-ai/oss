@@ -6,11 +6,14 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
 	import { create_stick_to_bottom } from '@norbital-ai/ui/behaviors';
-	import { CodeEditor, Icon, type UiContext } from '@norbital-ai/ui';
+	import { Icon, type UiContext } from '@norbital-ai/ui';
 	import type { AgentRow } from '../../protocol/wire.ts';
-	import ToolBody from './ToolBody.svelte';
 	import Attachments from './Attachments.svelte';
-	import { checkOf, failureOf, reportView, stepArgs, stepView, type StepView } from './view.ts';
+	import Chevron from './Chevron.svelte';
+	import CodePane from './CodePane.svelte';
+	import Shimmer from './Shimmer.svelte';
+	import ToolBody from './ToolBody.svelte';
+	import { checkOf, failedCalls, failureOf, reportView, stepping, toolView } from './steps.ts';
 
 	let {
 		ctx,
@@ -36,27 +39,34 @@
 	} = $props();
 
 	const tail = create_stick_to_bottom({ threshold: 24 });
-	const viewOf = (s: AgentRow): StepView =>
-		s.tool === undefined
-			? { icon: 'lucide:brain', verb: 'Thought', target: '' }
-			: stepView(s.tool.name, stepArgs(s.tool.args), s.tool.view, s.tool.trace);
-	const active = (s: AgentRow) => s.tool?.running === true || s.state === 'streaming';
+	const failures = $derived(failedCalls(steps));
+	const thought = { icon: 'lucide:brain', verb: 'Thought', target: '' };
+	/** `retried`: a call that failed and later succeeded in the same group, which stays quiet. */
+	const stateOf = (s: AgentRow): 'running' | 'failed' | 'retried' | 'done' =>
+		stepping(s)
+			? 'running'
+			: failures.has(s.id)
+				? 'failed'
+				: s.tool?.failed === true && checkOf(s.tool) === null
+					? 'retried'
+					: 'done';
+	/** What a check found, in words; '' for any other step and for a clean check. */
+	const findings = (tool: AgentRow['tool']) => {
+		const check = checkOf(tool);
+		if (check === null) return '';
+		return [
+			check.typeErrors > 0 ? `${check.typeErrors} ${t('type errors')}` : '',
+			check.testsFailed ? t('Tests failed') : ''
+		]
+			.filter((part) => part !== '')
+			.join(' · ');
+	};
 	const duration = (ms: number) =>
-		ms < 1000 ? `${Math.round(ms)}ms` : ms < 10_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`;
-	/** A failed tool call that was retried and succeeded later in the same group stays quiet. */
-	const retriedIds = $derived.by(() => {
-		const out = new Set<string>();
-		const succeededLater = new Set<string>();
-		for (let i = steps.length - 1; i >= 0; i--) {
-			const step = steps[i];
-			const tool = step?.tool;
-			if (step === undefined || tool === undefined) continue;
-			if (!tool.failed && tool.running !== true) succeededLater.add(tool.name);
-			else if (tool.failed && checkOf(tool) === null && succeededLater.has(tool.name))
-				out.add(step.id);
-		}
-		return out;
-	});
+		ms < 1000
+			? `${Math.round(ms)}ms`
+			: ms < 10_000
+				? `${(ms / 1000).toFixed(1)}s`
+				: `${Math.round(ms / 1000)}s`;
 </script>
 
 <ol
@@ -69,78 +79,69 @@
 	data-steps-list
 >
 	{#each steps as s (s.id)}
-		{@const report = reportView(s)}
-		{@const v = report ?? viewOf(s)}
 		{@const tool = s.tool}
-		{@const check = checkOf(tool)}
-		{@const rawFailed = tool?.failed === true && check === null}
-		{@const retried = rawFailed && retriedIds.has(s.id)}
-		{@const failed = rawFailed && !retried}
+		{@const report = reportView(s)}
+		{@const v = report ?? (tool === undefined ? thought : toolView(tool))}
+		{@const state = stateOf(s)}
 		{@const reason = failureOf(tool)}
-		{@const found =
-			check === null
-				? ''
-				: [
-						check.typeErrors > 0 ? `${check.typeErrors} ${t('type errors')}` : '',
-						check.testsFailed ? t('Tests failed') : ''
-					]
-						.filter((part) => part !== '')
-						.join(' · ')}
+		{@const found = findings(tool)}
+		{@const target = found || v.target}
 		<li
 			data-step
 			data-tool={tool?.name}
 			data-report={s.report?.conversation}
 			data-step-icon={v.icon}
-			data-step-retried={retried || undefined}
-			data-step-state={active(s) ? 'running' : failed ? 'failed' : 'done'}
+			data-step-retried={state === 'retried' || undefined}
+			data-step-state={state === 'retried' ? 'done' : state}
 		>
 			<details
-				class="group/step min-w-0 w-full"
+				class="min-w-0 w-full"
 				open={opened.has(s.id)}
 				ontoggle={(e) => (e.currentTarget.open ? opened.add(s.id) : opened.delete(s.id))}
 			>
 				<summary
 					class="flex min-w-0 min-h-7 w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center rounded-md transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden {activity
 						? 'gap-3 py-2.5 text-sm'
-						: 'gap-2 -ml-1.5 px-1.5 py-1 text-xs'} {failed
+						: 'gap-2 -ml-1.5 px-1.5 py-1 text-xs'} {state === 'failed'
 						? 'text-destructive'
-						: retried
+						: state === 'retried'
 							? 'text-muted-foreground/75 hover:text-foreground'
 							: 'text-muted-foreground hover:text-foreground'}"
 				>
 					<Icon
-						name={failed
+						name={state === 'failed'
 							? 'lucide:circle-alert'
-							: retried
+							: state === 'retried'
 								? 'lucide:rotate-ccw'
-								: active(s)
+								: state === 'running'
 									? 'lucide:loader-circle'
 									: found !== ''
 										? 'lucide:shield-alert'
 										: v.icon}
-						class="shrink-0 {activity ? 'size-4.5' : 'size-3.5'} {active(s)
+						class="shrink-0 {activity ? 'size-4.5' : 'size-3.5'} {state === 'running'
 							? 'animate-spin text-brand motion-reduce:animate-none'
 							: ''} {found !== '' ? 'text-tone-warning-text' : ''}"
 					/>
-					{#if failed}
+					{#if state === 'failed'}
 						<span class="min-w-0 truncate font-medium" title={reason}>{reason}</span>
 					{:else}
-						<span
-							class="shrink-0 {activity ? '' : 'font-medium'} {active(s)
-								? 'agent-shimmer'
-								: retried
+						{#if state === 'running'}
+							<Shimmer class="shrink-0 {activity ? '' : 'font-medium'}">{t(v.verb)}</Shimmer>
+						{:else}
+							<span
+								class="shrink-0 {activity ? '' : 'font-medium'} {state === 'retried'
 									? 'text-muted-foreground/75'
-									: 'text-foreground'}"
-							>{t(v.verb)}</span
-						>
-						{#if (found || v.target) !== ''}<span
+									: 'text-foreground'}">{t(v.verb)}</span
+							>
+						{/if}
+						{#if target !== ''}<span
 								class="min-w-0 truncate {activity
 									? 'opacity-80'
 									: 'rounded border border-border/60 bg-muted/60 px-1.5 py-0 font-mono text-[11px] text-muted-foreground'}"
-								title={found || v.target}
-								data-step-found={found !== '' || undefined}>{found || v.target}</span
+								title={target}
+								data-step-found={found !== '' || undefined}>{target}</span
 							>{/if}
-						{#if retried}
+						{#if state === 'retried'}
 							<span
 								class="shrink-0 rounded bg-tone-warning-bg px-1.5 py-0 font-mono text-[11px] text-tone-warning-text"
 								title={reason}
@@ -149,47 +150,35 @@
 							</span>
 						{/if}
 						{#if on_open_subagent !== undefined && tool?.child !== undefined}
-							{@const childId = tool.child}
+							{@const child = tool.child}
 							<button
 								type="button"
 								class="shrink-0 rounded border border-border bg-transparent px-1.5 py-0 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 								onclick={(event) => {
 									event.preventDefault();
-									on_open_subagent(childId);
+									on_open_subagent(child);
 								}}
-								data-inspect-subagent={childId}>{t('Inspect')}</button
+								data-inspect-subagent={child}>{t('Inspect')}</button
 							>
 						{/if}
 					{/if}
-					{#if tool?.ms !== undefined && tool.ms >= 10}<span
-							class="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground/75 tabular-nums">{duration(tool.ms)}</span
-						>{:else}<span class="ml-auto"></span>{/if}
-					{#if !activity}<Icon
-							name="lucide:chevron-right"
-							class="size-3 shrink-0 opacity-45 transition-transform duration-[var(--motion-base)] ease-spring-snappy group-open/step:rotate-90 motion-reduce:transition-none"
-						/>{/if}
+					<span class="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground/75 tabular-nums"
+						>{tool?.ms !== undefined && tool.ms >= 10 ? duration(tool.ms) : ''}</span
+					>
+					{#if !activity}<Chevron class="size-3 opacity-45" />{/if}
 				</summary>
 				{#if opened.has(s.id)}
 					<div class="mt-1 mb-2 grid min-w-0 w-full grid-cols-1 gap-1.5 text-xs">
 						{#if report !== null}
-							<div class="max-h-56 overflow-auto rounded-md text-micro" data-step-pane="output">
-								<CodeEditor
-									value={report.message}
-									readonly
-									wrap
-									min_height="0"
-									language="plaintext"
-									aria-label={t('Output')}
-								/>
-							</div>
+							<CodePane value={report.message} label={t('Output')} pane="output" />
 						{:else if tool === undefined}
 							<p class="whitespace-pre-wrap wrap-anywhere text-muted-foreground italic" data-reasoning>
 								{s.reasoning}
 							</p>
 						{:else}
-							<ToolBody {ctx} {tool} view={v} {t} />
-							{#if file_href !== undefined && (s.files?.length ?? 0) > 0}
-								<Attachments files={s.files ?? []} {file_href} {t} />
+							<ToolBody {ctx} {tool} {t} />
+							{#if file_href !== undefined && s.files !== undefined && s.files.length > 0}
+								<Attachments files={s.files} {file_href} {t} />
 							{/if}
 						{/if}
 					</div>
@@ -198,34 +187,3 @@
 		</li>
 	{/each}
 </ol>
-
-<style>
-	/* the active step's words: a light band sweeping across muted text (still under reduced motion) */
-	.agent-shimmer {
-		background: linear-gradient(
-				90deg,
-				var(--color-muted-foreground) 35%,
-				var(--color-foreground) 50%,
-				var(--color-muted-foreground) 65%
-			)
-			0 0 / 250% 100%;
-		-webkit-background-clip: text;
-		background-clip: text;
-		color: transparent;
-		animation: agent-shimmer 1.8s linear infinite;
-	}
-	@keyframes agent-shimmer {
-		from {
-			background-position: 100% 0;
-		}
-		to {
-			background-position: -150% 0;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.agent-shimmer {
-			animation: none;
-			color: var(--color-muted-foreground);
-		}
-	}
-</style>

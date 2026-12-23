@@ -10,6 +10,7 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { ancestors, teamGraph } from '../identity/graph.ts';
 import { memberTeams } from '../identity/teams.ts';
 import { canonicalHandle } from '../integrations/scope.ts';
+import type { Chain } from '../write/sql.ts';
 /**
  * A handle kind's member column in SQL, in its canonical form (the same rule as `canonicalHandle`): an email by its
  * `lower(email)` index (a stored address holds no whitespace), a phone by its `phone_key` index (the number's digits), as
@@ -53,6 +54,17 @@ export const membersByHandle = Effect.fn('Agents.membersByHandle')(function* (
 	}
 	return named;
 });
+
+/** SQL: no active member has any of these handles, so what they sent is from people not signed in here. */
+export const unknownSenders = (
+	c: Chain,
+	kind: HandleKind | null,
+	handles: readonly string[]
+): string =>
+	kind === null
+		? 'true'
+		: `NOT EXISTS (SELECT 1 FROM sys_user u WHERE u.active
+			AND ${CANONICAL[kind]} = ANY(ARRAY(SELECT jsonb_array_elements_text(${c.p(handles.map((handle) => canonicalHandle(kind, handle)))}::jsonb))))`;
 
 export type DirectoryMatches = {
 	readonly members: readonly string[];

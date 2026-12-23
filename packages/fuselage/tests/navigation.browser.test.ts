@@ -15,7 +15,7 @@ it('a preview shows application modules without account, search or workspace con
 			name: 'Preview',
 			handle: 'preview',
 			logo: null,
-			others: [{ handle: 'other', name: 'Other workspace', href: 'https://other.test' }]
+			switch: 'https://platform.test/pick'
 		},
 		user: { name: 'Admin', email: 'admin@example.test', role: 'Administrator' },
 		sections: [
@@ -65,7 +65,9 @@ it('a preview shows application modules without account, search or workspace con
 			.element(page.getByRole('button', { name: 'More', exact: true }))
 			.not.toBeInTheDocument();
 		expect(target.querySelector('[data-testid="workspace-omni-trigger"]')).toBeNull();
-		expect(target.querySelector('[role="combobox"]')).toBeNull();
+		await expect
+			.element(page.getByRole('link', { name: /Switch workspace/ }))
+			.not.toBeInTheDocument();
 		await page.getByText('Sales', { exact: true }).click();
 		expect(visited).toEqual(['/app/sales']);
 	} finally {
@@ -76,7 +78,7 @@ it('a preview shows application modules without account, search or workspace con
 
 it('account menu renders the multi-language Globe picker for declared languages and hides it for single-language workspaces', async () => {
 	const model: NavModel = {
-		workspace: { name: 'Acme', handle: 'acme', logo: null, others: [] },
+		workspace: { name: 'Acme', handle: 'acme', logo: null, switch: 'https://platform.test/pick' },
 		user: { name: 'Ada', email: 'ada@example.test', role: 'Administrator' },
 		sections: [
 			{
@@ -104,6 +106,10 @@ it('account menu renders the multi-language Globe picker for declared languages 
 		}
 	});
 	try {
+		// the host's page says which others there are, never this workspace
+		await expect
+			.element(page.getByRole('link', { name: 'Acme: Switch workspace' }))
+			.toHaveAttribute('href', 'https://platform.test/pick');
 		await page.getByRole('button', { name: 'Open account menu' }).click();
 		const langButton = page.getByRole('button', { name: 'Switch language' });
 		await expect.element(langButton).toBeVisible();
@@ -168,7 +174,7 @@ it('account menu renders the multi-language Globe picker for declared languages 
 
 it('account menu names a build on the local Fuselage as the local build, and a published one by its version', async () => {
 	const model: NavModel = {
-		workspace: { name: 'Acme', handle: 'acme', logo: null, others: [] },
+		workspace: { name: 'Acme', handle: 'acme', logo: null, switch: null },
 		user: { name: 'Ada', email: 'ada@example.test', role: 'Administrator' },
 		sections: [],
 		utilities: []
@@ -231,7 +237,7 @@ it('localizes the rename, remembers dismissal per member and revision, and expir
 			target,
 			props: {
 				model: {
-					workspace: { name: 'Sales', handle: 'sales', logo: null, others: [] },
+					workspace: { name: 'Sales', handle: 'sales', logo: null, switch: null },
 					user: { name: 'Ada', email: 'ada@example.test', role: 'Administrator' },
 					sections: [],
 					utilities: []

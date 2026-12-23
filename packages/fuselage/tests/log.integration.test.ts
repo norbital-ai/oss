@@ -5,7 +5,7 @@ import { Context, Effect, Layer, Predicate, Result, Schema } from 'effect';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import type { Holder } from '../src/engine/access/authority.ts';
 import { writeStatus } from '../src/engine/integrations/instances.ts';
-import { Callables } from '../src/engine/services.ts';
+import { Automations, Callables } from '../src/engine/services.ts';
 import type { Json } from '../src/decl/values.ts';
 import { one_act } from './support/act-one.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
@@ -25,7 +25,7 @@ const manifest = Result.getOrThrow(
 		exposures: {
 			items: {
 				outputs: { default: { items: { fields: 'all' } } },
-				create: { columns: { items: ['title'] } }
+				create: { columns: { items: ['title'] }, transform: true }
 			}
 		},
 		integrations: {
@@ -45,7 +45,7 @@ const manifest = Result.getOrThrow(
 		policies: {
 			filer: {
 				description: 'Files items',
-				capabilities: { automations: ['tidy'], personal_connections: ['diary'] },
+				capabilities: { automations: ['tidy', 'count'], personal_connections: ['diary'] },
 				grants: { items: { outputs: { default: {} }, create: { columns: { items: ['title'] } } } }
 			}
 		},
@@ -54,7 +54,8 @@ const manifest = Result.getOrThrow(
 				description: 'Tidy up',
 				input: { fail: { kind: 'bool' } },
 				policies: ['filer']
-			}
+			},
+			count: { mode: 'call', description: 'Counts', input: {}, policies: ['filer'] }
 		},
 		mcp: {},
 		custom_fields: {},
@@ -65,7 +66,11 @@ const manifest = Result.getOrThrow(
 
 const setup = Effect.gen(function* () {
 	const guest = yield* program(`export default {
-	automation: { tidy: { body: function* (input, ctx) {
+	model: { items: { bodies: { create: function* (changes) {
+		if (changes[0].set.title === 'glass') throw new Error('the shelf broke');
+		return changes.map(({ set }) => set);
+	} } } },
+	automation: { count: { body: function* () { throw new Error('lost count'); } }, tidy: { body: function* (input, ctx) {
 		console.log('tidying', { person: 'somebody else', by: 'person' });
 		if (input.fail) throw new Error('the broom broke');
 		yield* ctx.act({ 'items.create': [{ title: 'tidied' }] });
@@ -106,6 +111,8 @@ const setup = Effect.gen(function* () {
 				const key = randomUUID();
 				return calls.acts(one_act({ model, verb, input, key, invocationId: key, ...at() }));
 			},
+			call: (automation: string) =>
+				Context.get(context, Automations).call({ automation, input: {}, authority, bindings: at().bindings }),
 			start: (input: Json) => {
 				const id = randomUUID();
 				return calls.start({ automation: 'tidy', runs: [{ id, input }], ...at() });
@@ -149,6 +156,32 @@ it.live("a person's save, the run they start and what its code prints all name t
 				person: 'ana',
 				message: expect.stringContaining('the broom broke')
 			});
+		})
+	)
+);
+
+it.live('what the workspace’s own code throws behind a call or a save is an error line of its own words', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { said, page, ana } = yield* setup;
+			const caller = yield* page(ana);
+			expect(yield* Effect.flip(caller.call('count'))).toMatchObject({ message: expect.stringContaining('lost count') });
+			expect(said()).toMatchObject([
+				{ event: 'call.failed', severity: 'error', automation: 'count', by: 'person', person: 'ana', message: expect.stringContaining('lost count') }
+			]);
+			yield* caller.act('items', 'create', [{ title: 'glass' }]);
+			expect(said()).toMatchObject([
+				{
+					event: 'act.refused',
+					severity: 'error',
+					callable: 'items.create',
+					person: 'ana',
+					message: expect.stringContaining('the shelf broke')
+				}
+			]);
+			// a refusal is nobody's fault
+			yield* caller.act('items', 'create', [{ title: 1 }]);
+			expect(said()).toMatchObject([{ event: 'act.refused', severity: 'warn', code: 'invalid_input' }]);
 		})
 	)
 );

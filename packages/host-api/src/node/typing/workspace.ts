@@ -1,17 +1,22 @@
 /// <reference types="node" />
-// A workspace as TypeScript 7's API server (`tsc --api`, `@typescript/native`) reads it, for `fuselage check` and for a
-// host's language service: source arrives as data through the server's virtual filesystem (nothing is checked out or
-// written). Each workspace is a virtual root holding its text files, `.svelte` components as svelte2tsx shadows, and
-// `node_modules` mapped onto the host's package store at its canonical paths, so workspaces on the same packages share
-// parsed dependency files. This module owns that mapping and the whole-program check; the host owns processes and answers.
+// A workspace as TypeScript 7's API server (`tsc --api`, `@typescript/native`) reads it: source arrives as data through
+// the server's virtual filesystem (nothing is checked out or written). Each workspace is a virtual root holding its text
+// files, `.svelte` components as svelte2tsx shadows, and `node_modules` mapped onto the host's package store at its
+// canonical paths, so roots on the same packages share parsed dependency files. This module owns that mapping, positions
+// in it and the whole-program check (`fuselage check`); `checker.ts` and `editor.ts` own their processes and answers.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Diagnostic, DiagnosticCategory, Project } from '@typescript/native/unstable/async';
+import {
+	DiagnosticCategory,
+	type Diagnostic,
+	type Project
+} from '@typescript/native/unstable/async';
 import type { SourceFile } from '@typescript/native/unstable/ast';
-import { Duration, Effect, Hash, Predicate, Schema } from 'effect';
+import { Duration, Effect, Predicate, Schema } from 'effect';
+import { startCompiler, TypingError, type CompilerFiles } from './process.ts';
 import { componentOf, redirectOf, redirectText, shadow, shims, type Shadow } from './svelte.ts';
 
 /** An editor's position: workspace-relative path, 1-based line and column. A dependency's path is `node_modules/…`. */
@@ -29,18 +34,11 @@ export type LangDiagnostic = LangPosition & {
 
 const ROOTS = '/__norbital_lang';
 const SHIMS = 'node_modules/.svelte2tsx-language-server-files';
-const CONFIG = 'tsconfig.lang.json';
-const SCRIPT_CONFIG = 'tsconfig.script.json';
-const MODULES_CONFIG = 'tsconfig.modules.json';
+export const CONFIG = 'tsconfig.lang.json';
 export const PROBE = '.norbital/lang-probe.ts';
-export const SCRIPT = '.norbital/code-mode-script.ts';
-export const SCOPE_DTS = '.norbital/code-mode-scope.d.ts';
-export const PRIVATE_PREFIX = '.norbital/private/';
+export const NAMES = '.norbital/names.ts';
 const EMPTY = 'export {};\n';
 const DIAGNOSTICS = 500;
-const SYNTHETIC_FILES = new Set([PROBE, SCRIPT, SCOPE_DTS]);
-const isSyntheticRel = (rel: string): boolean =>
-	SYNTHETIC_FILES.has(rel) || rel.startsWith(PRIVATE_PREFIX);
 
 const DEFAULT_TSCONFIG = JSON.stringify({
 	compilerOptions: {
@@ -55,37 +53,34 @@ const DEFAULT_TSCONFIG = JSON.stringify({
 
 // ── a workspace held in a process: its virtual root ──
 
-/** A workspace held in a TypeScript API server process: its virtual root, source files, Svelte shadows, directory index and lifecycle state. */
+/** A workspace as one compiler process reads it: its virtual root, source files, Svelte shadows and directory index. */
 export type Held = {
-	readonly tenant: string;
-	readonly key: string;
 	readonly root: string;
-	readonly config: string;
-	readonly scriptConfig: string;
-	readonly modulesConfig: string;
+	/** The locked `node_modules` in the host's package store. */
+	readonly modules: string | undefined;
 	files: ReadonlyMap<string, string>;
-	modules: string | undefined;
 	/** Component path → its shadow. */
-	shadows: Map<string, Shadow>;
-	/** Absolute path → text: shadows, redirects, shims, the configs, probe and script files. */
-	virtual: Map<string, string>;
+	shadows: ReadonlyMap<string, Shadow>;
+	/** Absolute path → text: shadows, redirects, shims, the config and the probe. */
+	virtual: ReadonlyMap<string, string>;
 	/** Directory → its entries, as the server lists them (components as their shadows). */
-	entries: Map<string, { files: Set<string>; directories: Set<string> }>;
+	entries: ReadonlyMap<string, { readonly files: Set<string>; readonly directories: Set<string> }>;
 	/** Lowercased absolute path → as served: a case-insensitive host hands back canonical (lowercased) paths. */
-	lower: Map<string, string>;
-	open: boolean;
-	scriptOpen: boolean;
-	modulesOpen: boolean;
-	usedAt: number;
+	lower: ReadonlyMap<string, string>;
 };
 
-export const root_of = (key: string) =>
-	`${ROOTS}/${
-		key
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, '-')
-			.slice(0, 40) || 'w'
-	}-${(Hash.string(key) >>> 0).toString(36)}`;
+/** An empty root, `name` its folder. */
+export const holder = (name: string, modules: string | undefined): Held => ({
+	root: `${ROOTS}/${name}`,
+	modules,
+	files: new Map(),
+	shadows: new Map(),
+	virtual: new Map(),
+	entries: new Map(),
+	lower: new Map()
+});
+/** What opens a root's project. */
+export const config_of = (held: Held) => `${held.root}/${CONFIG}`;
 const parentOf = (rel: string) => rel.slice(0, Math.max(0, rel.lastIndexOf('/')));
 
 const digest = (text: string) => createHash('sha1').update(text).digest('base64');
@@ -108,14 +103,46 @@ const shadowOf = (path: string, text: string) => {
 	return made;
 };
 
-/** Rebuilds `held` for `files`, returning what the server must re-read. */
+/** Puts these files at `held`'s root, in place of what it held. */
+export function mount(
+	held: Held,
+	files: Held['files'],
+	shadows: Held['shadows'] = new Map(),
+	virtual: Held['virtual'] = new Map()
+) {
+	const entries = new Map<string, { files: Set<string>; directories: Set<string> }>();
+	const entry = (dir: string) => {
+		let at = entries.get(dir);
+		if (at === undefined) {
+			at = { files: new Set(), directories: new Set() };
+			entries.set(dir, at);
+			if (dir !== '') entry(parentOf(dir)).directories.add(dir.slice(dir.lastIndexOf('/') + 1));
+		}
+		return at;
+	};
+	entry('');
+	if (held.modules !== undefined) entry('node_modules');
+	const served = [
+		...[...files.keys()].filter((rel) => !rel.endsWith('.svelte')),
+		...[...virtual.keys()].map((path) => path.slice(held.root.length + 1))
+	];
+	for (const rel of served) entry(parentOf(rel)).files.add(rel.slice(rel.lastIndexOf('/') + 1));
+	const lower = new Map(
+		served.map((rel) => [`${held.root}/${rel}`.toLowerCase(), `${held.root}/${rel}`])
+	);
+	held.files = files;
+	held.shadows = shadows;
+	held.virtual = virtual;
+	held.entries = entries;
+	held.lower = lower;
+}
+
+/** Rebuilds a whole workspace's root for `files`, returning what the server must re-read. */
 export function refresh(
 	held: Held,
 	files: ReadonlyMap<string, string>,
-	modules: string | undefined,
-	probe: string | undefined,
-	extraVirtual?: ReadonlyMap<string, string>
-): { changed: string[]; created: string[]; deleted: string[] } | { invalidateAll: true } {
+	probe?: string
+): { changed: string[]; created: string[]; deleted: string[] } {
 	const abs = (rel: string) => `${held.root}/${rel}`;
 	const before = held.virtual,
 		old = held.files;
@@ -133,108 +160,26 @@ export function refresh(
 		virtual.set(s.path, s.code);
 		virtual.set(redirectOf(abs(rel)), redirectText(abs(rel), s.ts));
 	}
-	const html = modules !== undefined && existsSync(join(modules, 'svelte', 'svelte-html.d.ts'));
+	const html =
+		held.modules !== undefined && existsSync(join(held.modules, 'svelte', 'svelte-html.d.ts'));
 	const shimFiles = shadows.size === 0 ? new Map<string, string>() : shims(html);
 	for (const [name, text] of shimFiles) virtual.set(abs(`${SHIMS}/${name}`), text);
 	virtual.set(abs(PROBE), probe ?? before.get(abs(PROBE)) ?? EMPTY);
-	const prevScope = before.get(abs(SCOPE_DTS));
-	if (prevScope !== undefined) virtual.set(abs(SCOPE_DTS), prevScope);
-	const prevScript = before.get(abs(SCRIPT));
-	if (prevScript !== undefined) virtual.set(abs(SCRIPT), prevScript);
 	if (!files.has('tsconfig.json')) virtual.set(abs('tsconfig.json'), DEFAULT_TSCONFIG);
-	const privateFiles: string[] = [];
-	if (extraVirtual !== undefined) {
-		for (const [rel, text] of extraVirtual) {
-			virtual.set(abs(rel), text);
-			if (rel.startsWith(PRIVATE_PREFIX)) privateFiles.push(abs(rel));
-		}
-	}
-	const hasNames = files.has('.norbital/names.ts') || virtual.has(abs('.norbital/names.ts'));
-	const hasFuselageDts =
-		files.has('.norbital/fuselage.d.ts') || virtual.has(abs('.norbital/fuselage.d.ts'));
-	const hasScopeDts = virtual.has(abs(SCOPE_DTS));
-	const hasScript = virtual.has(abs(SCRIPT));
 	virtual.set(
-		held.config,
+		config_of(held),
 		JSON.stringify({
 			extends: './tsconfig.json',
 			compilerOptions: { allowArbitraryExtensions: true, noEmit: true },
 			files: [
-				...(hasNames ? [abs('.norbital/names.ts')] : []),
+				...(files.has(NAMES) ? [abs(NAMES)] : []),
 				...(shadows.size > 0 && html ? [abs('node_modules/svelte/svelte-html.d.ts')] : []),
 				...[...shimFiles.keys()].map((name) => abs(`${SHIMS}/${name}`)),
 				abs(PROBE)
 			]
 		})
 	);
-	virtual.set(
-		held.scriptConfig,
-		JSON.stringify({
-			compilerOptions: {
-				target: 'ES2024',
-				module: 'ESNext',
-				moduleResolution: 'bundler',
-				strict: true,
-				strictNullChecks: true,
-				noImplicitAny: false,
-				exactOptionalPropertyTypes: false,
-				noUncheckedIndexedAccess: false,
-				skipLibCheck: true,
-				noEmit: true,
-				lib: ['ES2024'],
-				types: []
-			},
-			files: [
-				...(hasNames ? [abs('.norbital/names.ts')] : []),
-				...(hasFuselageDts ? [abs('.norbital/fuselage.d.ts')] : []),
-				...(hasScopeDts ? [abs(SCOPE_DTS)] : []),
-				...(hasScript ? [abs(SCRIPT)] : [])
-			]
-		})
-	);
-	virtual.set(
-		held.modulesConfig,
-		JSON.stringify({
-			compilerOptions: {
-				target: 'ES2024',
-				module: 'ESNext',
-				moduleResolution: 'bundler',
-				allowImportingTsExtensions: true,
-				noUncheckedSideEffectImports: true,
-				strict: false,
-				noImplicitAny: false,
-				strictNullChecks: false,
-				skipLibCheck: true,
-				noEmit: true,
-				lib: ['ES2024'],
-				types: []
-			},
-			files: [...(hasScopeDts ? [abs(SCOPE_DTS)] : []), ...privateFiles]
-		})
-	);
-	const entries = new Map<string, { files: Set<string>; directories: Set<string> }>();
-	const entry = (dir: string) => {
-		let at = entries.get(dir);
-		if (at === undefined) {
-			at = { files: new Set(), directories: new Set() };
-			entries.set(dir, at);
-			if (dir !== '') entry(parentOf(dir)).directories.add(dir.slice(dir.lastIndexOf('/') + 1));
-		}
-		return at;
-	};
-	entry('');
-	if (modules !== undefined) entry('node_modules');
-	const served = [
-		...[...files.keys()].filter((rel) => !rel.endsWith('.svelte')),
-		...[...virtual.keys()].map((path) => path.slice(held.root.length + 1))
-	];
-	for (const rel of served) entry(parentOf(rel)).files.add(rel.slice(rel.lastIndexOf('/') + 1));
-	const lower = new Map(served.map((rel) => [abs(rel).toLowerCase(), abs(rel)]));
-
-	const wasModules = held.modules;
-	Object.assign(held, { files, modules, shadows, virtual, entries, lower });
-	if (wasModules !== modules && (held.open || held.scriptOpen || held.modulesOpen))
-		return { invalidateAll: true };
+	mount(held, files, shadows, virtual);
 	const changed: string[] = [],
 		created: string[] = [],
 		deleted: string[] = [];
@@ -380,7 +325,7 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 		}
 	};
 	return {
-		readFile(path: string): string | null | undefined {
+		readFile(path) {
 			// Svelte's ambient `declare module '*.svelte'` would shadow every component's shadow
 			if (path.endsWith('/svelte/types/ambient.d.ts')) return '';
 			const at = locate(path);
@@ -393,7 +338,7 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 			if (real === undefined) return null;
 			return read(real);
 		},
-		fileExists(path: string): boolean | undefined {
+		fileExists(path) {
 			const at = locate(path);
 			if (at === undefined) return disk(path) === undefined ? false : undefined;
 			if (at.held === undefined) return false;
@@ -401,7 +346,7 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 			const real = store(at.held, at.rel);
 			return real !== undefined && (stat(real)?.isFile() ?? false);
 		},
-		directoryExists(path: string): boolean | undefined {
+		directoryExists(path) {
 			const at = locate(path);
 			if (at === undefined) return disk(path) === undefined ? false : undefined;
 			if (at.held === undefined) return path === ROOTS;
@@ -409,7 +354,7 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 			const real = store(at.held, at.rel);
 			return real !== undefined && (stat(real)?.isDirectory() ?? false);
 		},
-		getAccessibleEntries(path: string): { files: string[]; directories: string[] } | undefined {
+		getAccessibleEntries(path) {
 			const at = locate(path);
 			if (at === undefined)
 				return disk(path) === undefined ? { files: [], directories: [] } : undefined;
@@ -432,38 +377,15 @@ export function filesystem(roots: ReadonlyMap<string, Held>) {
 				}
 			return { files: [...files], directories: [...directories] };
 		},
-		realpath(path: string): string | undefined {
+		realpath(path) {
 			const at = locate(path);
 			if (at?.held === undefined) return at === undefined ? (disk(path) ?? path) : path;
 			const real = store(at.held, at.rel);
 			if (real === undefined) return path;
 			return disk(real) ?? path;
 		}
-	};
+	} satisfies CompilerFiles;
 }
-
-/** A fresh holder for `key`'s workspace, not yet open in any process. */
-export const holder = (tenant: string, key: string): Held => {
-	const root = root_of(key);
-	return {
-		tenant,
-		key,
-		root,
-		config: `${root}/${CONFIG}`,
-		scriptConfig: `${root}/${SCRIPT_CONFIG}`,
-		modulesConfig: `${root}/${MODULES_CONFIG}`,
-		files: new Map(),
-		modules: undefined,
-		shadows: new Map(),
-		virtual: new Map(),
-		entries: new Map(),
-		lower: new Map(),
-		open: false,
-		scriptOpen: false,
-		modulesOpen: false,
-		usedAt: Date.now()
-	};
-};
 
 /** A position → its file as the server holds it (a component's shadow) and offset; `null` inside generated markup. */
 export const offset_in = (
@@ -486,18 +408,12 @@ const lineColumn = (text: string, offset: number) => {
 	const before = text.slice(0, offset).split('\n');
 	return { line: before.length, column: (before.at(-1) ?? '').length + 1 };
 };
-// The checker loads on first use: importing `@norbital-ai/host-api/node` must not start TypeScript.
-let native: Promise<typeof import('@typescript/native/unstable/async')> | undefined;
-const typescript = () => (native ??= import('@typescript/native/unstable/async'));
-const categoryOf = (
-	categories: typeof DiagnosticCategory,
-	c: DiagnosticCategory
-): LangDiagnostic['category'] =>
-	c === categories.Error
+const categoryOf = (c: DiagnosticCategory): LangDiagnostic['category'] =>
+	c === DiagnosticCategory.Error
 		? 'error'
-		: c === categories.Warning
+		: c === DiagnosticCategory.Warning
 			? 'warning'
-			: c === categories.Suggestion
+			: c === DiagnosticCategory.Suggestion
 				? 'suggestion'
 				: 'message';
 const messageOf = (d: Diagnostic, depth = 0): string =>
@@ -552,7 +468,6 @@ export function view(project: Project, held: Held) {
 	/** The compiler's diagnostics as the editor reads them: outside the workspace or before any mapped markup, none. */
 	const located = async (found: readonly Diagnostic[]): Promise<LangDiagnostic[]> => {
 		const out: LangDiagnostic[] = [];
-		const { DiagnosticCategory: categories } = await typescript();
 		for (const d of found) {
 			const at =
 				d.fileName === undefined
@@ -562,7 +477,7 @@ export function view(project: Project, held: Held) {
 			out.push({
 				...at,
 				code: d.code,
-				category: categoryOf(categories, d.category),
+				category: categoryOf(d.category),
 				message: messageOf(d)
 			});
 		}
@@ -739,10 +654,7 @@ export async function diagnosis(
 	const inProgram = new Set(own),
 		textOf = (rel: string) => held.virtual.get(`${root}${rel}`) ?? held.files.get(rel) ?? '';
 	// configs: the workspace's own and the virtual one it is opened by
-	const configs = [
-		...[...held.files.keys()].filter((rel) => CONFIGURATION.test(rel)),
-		held.config.slice(root.length)
-	];
+	const configs = [...[...held.files.keys()].filter((rel) => CONFIGURATION.test(rel)), CONFIG];
 	const aliased = ['paths', 'baseUrl', 'rootDirs'].some(
 		(option) => option in v.project.compilerOptions
 	);
@@ -772,7 +684,7 @@ export async function diagnosis(
 	if (dirty.size > 0)
 		for (const [rel, file] of now) if (file.imports === 'unknown') reached.add(rel);
 	for (const rel of reached) for (const by of importers.get(rel) ?? []) reached.add(by);
-	const checkable = own.filter((rel) => !isSyntheticRel(rel)),
+	const checkable = own.filter((rel) => rel !== PROBE),
 		// past half the files, one whole-program check costs no more than file by file
 		full =
 			before === undefined ||
@@ -826,83 +738,37 @@ export async function diagnosis(
 	};
 }
 
-class TypeCheckError extends Schema.TaggedError<TypeCheckError>()('TypeCheckError', {
-	message: Schema.String
-}) {}
-
+const CHECK = Duration.minutes(10);
 /**
- * The whole program's diagnostics in a `tsc --api` process of its own, closed when it answers, and the state from which
- * a check of an edited tree (`prior`, on the same `basis`) rechecks only the changed files and the files reaching them.
+ * The whole program's diagnostics in a compiler of its own, ended when it answers, and the state from which a check of an
+ * edited tree (`prior`, on the same `basis`: the package graph's content) rechecks only the changed files and the files
+ * reaching them.
  */
 export const check_workspace = Effect.fn('fuselage.check_workspace')(function* (
 	files: ReadonlyMap<string, string>,
-	modules: string | undefined,
-	options: {
-		readonly timeout_ms?: number;
-		readonly tsserver_path?: string;
-		/** What the answers stand on besides the files (the package graph's content); default `modules`. */
-		readonly basis?: string;
-		readonly prior?: DiagnosisState;
-	} = {}
+	modules: string,
+	options: { readonly basis: string; readonly prior?: DiagnosisState }
 ) {
-	const timeoutMs = options.timeout_ms ?? 600_000;
-	const held = holder('check', 'check');
+	const held = holder('check', modules);
+	refresh(held, files);
 	return yield* Effect.acquireUseRelease(
-		Effect.tryPromise({
-			try: async () =>
-				new (await typescript()).API({
-					cwd: '/',
-					fs: filesystem(new Map([[held.root, held]])),
-					...(options.tsserver_path === undefined ? {} : { tsserverPath: options.tsserver_path })
-				}),
-			catch: (cause) => new TypeCheckError({ message: String(cause) })
-		}),
-		(api) =>
-			Effect.tryPromise({
-				try: async () => {
-					refresh(held, files, modules, undefined);
-					const snapshot = await api.updateSnapshot({ openProjects: [held.config] });
-					held.open = true;
-					const project = snapshot.getProject(held.config);
-					if (project === undefined) throw new Error("the workspace's tsconfig.json did not open");
-					return diagnosis(view(project, held), options.basis ?? modules ?? '', options.prior);
-				},
-				catch: (cause) => new TypeCheckError({ message: String(cause) })
-			}).pipe(
-				Effect.timeoutOrElse({
-					duration: Duration.millis(timeoutMs),
-					orElse: () =>
-						Effect.fail(
-							new TypeCheckError({ message: `the check took over ${timeoutMs / 1000} s` })
-						)
+		startCompiler(filesystem(new Map([[held.root, held]]))),
+		(compiler) =>
+			compiler
+				.ask(async () => {
+					await compiler.update({ openProjects: [config_of(held)] });
+					const opened = view(compiler.project(config_of(held)), held);
+					return diagnosis(opened, options.basis, options.prior);
 				})
-			),
-		(api) =>
-			Effect.tryPromise({ try: () => api.close(), catch: (cause) => cause }).pipe(
-				Effect.tapCause(Effect.logWarning),
-				Effect.ignore,
-				Effect.timeoutOption(Duration.seconds(5))
-			)
+				.pipe(
+					Effect.timeoutOrElse({
+						duration: CHECK,
+						orElse: () =>
+							Effect.fail(
+								new TypingError({ reason: 'timeout', message: 'the check took over 10 minutes' })
+							)
+					})
+				),
+		(compiler) => compiler.stop
 	);
 });
-
-/**
- * A host's language service over these workspaces: `holder` a workspace, `refresh` it, serve it through `filesystem`,
- * read it through `view`, diagnose its whole program by `diagnosis`; `check_workspace` checks a whole program in a process
- * of its own. Positions, diagnostics and
- * holders derive from these (`Parameters<typeof type_service.offset_in>[1]`, `ReturnType<typeof type_service.holder>`).
- */
-export const type_service = {
-	PROBE,
-	SCRIPT,
-	SCOPE_DTS,
-	PRIVATE_PREFIX,
-	root_of,
-	refresh,
-	filesystem,
-	holder,
-	offset_in,
-	view,
-	diagnosis,
-	check_workspace
-};

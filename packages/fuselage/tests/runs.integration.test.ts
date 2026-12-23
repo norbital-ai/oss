@@ -656,42 +656,50 @@ describe('run browser scope', () => {
 				w.db.write({
 					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, started_at)
 					VALUES ($1, 'classify', '{}'::jsonb, $2::timestamptz, 'manual', 0, 'running', 0, $2::timestamptz)`,
-					params: [id, iso(T0)]
+						params: [id, iso(T0)]
+					});
+				const state = (id: string) =>
+					w.sql(`SELECT state, error->>'code' AS code FROM sys_run WHERE id = $1`, [id]);
+				// live restarting, on the same branch or a new one, picks up its own work
+				yield* runs.boot('acme/live');
+				yield* running('own');
+				yield* runs.boot('acme/live');
+				expect(yield* state('own')).toEqual([{ state: 'queued', code: null }]);
+				// a preview's copy of live leaves live's work to live
+				yield* running('copied');
+				yield* w.db.write({
+					text: `UPDATE sys_conversation SET status = 'running' WHERE id = $1`,
+					params: [conversation]
 				});
-			const state = (id: string) =>
-				w.sql(`SELECT state, error->>'code' AS code FROM sys_run WHERE id = $1`, [id]);
-			// live restarting, on the same branch or a new one, picks up its own work
-			yield* runs.boot(undefined, 'acme/live');
-			yield* running('own');
-			yield* runs.boot(undefined, 'acme/live');
-			expect(yield* state('own')).toEqual([{ state: 'queued', code: null }]);
-			// a preview's copy of live leaves live's work to live
-			yield* running('copied');
-			yield* w.db.write({
-				text: `UPDATE sys_conversation SET status = 'running', lease_until = $2::timestamptz WHERE id = $1`,
-				params: [conversation, iso(T0)]
-			});
-			const idle = yield* agents.start({ owner: randomUUID() });
-			yield* runs.boot(undefined, 'acme/preview-1');
-			expect(yield* state('copied')).toEqual([{ state: 'stopped', code: 'copied' }]);
-			const statuses = w.sql(`SELECT status FROM sys_conversation WHERE id IN ($1, $2)`, [conversation, idle]);
-			expect(yield* statuses).toEqual([{ status: 'stopped' }, { status: 'stopped' }]);
-			// a run the agent's browser started here names live's conversation: its end leaves a note and starts no turn
-			yield* w.db.write({
-				text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, started_at, trigger)
+				const idle = yield* agents.start({ owner: randomUUID() });
+				yield* runs.boot('acme/preview-1');
+				expect(yield* state('copied')).toEqual([{ state: 'stopped', code: 'copied' }]);
+				const statuses = w.sql(`SELECT status FROM sys_conversation WHERE id IN ($1, $2)`, [
+					conversation,
+					idle
+				]);
+				expect(yield* statuses).toEqual([{ status: 'stopped' }, { status: 'stopped' }]);
+				// a run the agent's browser started here names live's conversation: its end leaves a note and starts no turn
+				yield* w.db.write({
+					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, leases, started_at, trigger)
 				VALUES ('tried', 'classify', '{}'::jsonb, $1::timestamptz, 'manual', 0, 'running', 3, $1::timestamptz, $2::jsonb)`,
-				params: [iso(T0), JSON.stringify({ kind: 'person', agent: { conversation: idle } })]
-			});
-			const notes = w.sql(`SELECT state FROM sys_message WHERE conversation = $1 AND meta->>'run' = 'tried'`, [idle]);
-			yield* runs.boot(undefined, 'acme/preview-1');
-			yield* until(Effect.map(notes, (rows) => rows.length > 0));
-			for (let spin = 0; spin < 100; spin++) yield* Effect.yieldNow;
-			expect(yield* notes).toEqual([{ state: 'queued' }]);
-			expect(yield* statuses).toEqual([{ status: 'stopped' }, { status: 'stopped' }]);
-			expect(
-				yield* w.sql(`SELECT id FROM sys_run WHERE automation = 'agent.turn' AND state IN ('queued', 'running')`)
-			).toEqual([]);
-		})
+					params: [iso(T0), JSON.stringify({ kind: 'person', agent: { conversation: idle } })]
+				});
+				const notes = w.sql(
+					`SELECT state FROM sys_message WHERE conversation = $1 AND meta->>'run' = 'tried'`,
+					[idle]
+				);
+				yield* runs.boot('acme/preview-1');
+				yield* until(Effect.map(notes, (rows) => rows.length > 0));
+				for (let spin = 0; spin < 100; spin++) yield* Effect.yieldNow;
+				expect(yield* notes).toEqual([{ state: 'queued' }]);
+				expect(yield* statuses).toEqual([{ status: 'stopped' }, { status: 'stopped' }]);
+				expect(
+					yield* w.sql(
+						`SELECT id FROM sys_run WHERE automation = 'agent.turn' AND state IN ('queued', 'running')`
+					)
+				).toEqual([]);
+			})
 	);
 	it.effect('a sub-agent whose turn died with its host reports to its parent', () =>
 		Effect.gen(function* () {
@@ -793,6 +801,63 @@ describe('lost leases', () => {
 			]);
 			// the wake comes back soon, to land on the next generation
 			expect(shared.next).toBe(T0 + 5_000);
+		})
+	);
+});
+
+describe('work someone not signed in caused', () => {
+	const caused = (w: World, id: string, due: number, visitor: boolean, input: Json = {}) =>
+		w.db.write({
+			text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, trigger)
+			VALUES ($1, 'classify', $2::jsonb, $3::timestamptz, 'schedule', 0, $4::jsonb)`,
+			params: [
+				id,
+				JSON.stringify(input),
+				iso(due),
+				JSON.stringify({
+					kind: 'system',
+					cause: 'schedule',
+					key: null,
+					at: iso(due),
+					...(visitor ? { visitor } : {})
+				})
+			]
+		});
+	it.effect('runs after every other due run, however long it has waited', () =>
+		Effect.gen(function* () {
+			const w = yield* world(base, { classify: () => Effect.void });
+			yield* caused(w, 'stranger', T0 - 60_000, true);
+			yield* caused(w, 'first', T0 - 2_000, false);
+			yield* caused(w, 'second', T0 - 1_000, false);
+			yield* w.r.tick;
+			expect(w.calls.map((call) => call.ctx.run?.id)).toEqual(['first', 'second', 'stranger']);
+		})
+	);
+	it.effect('hands its mark to what it writes and schedules', () =>
+		Effect.gen(function* () {
+			for (const visitor of [true, false]) {
+				const w = yield* world(base, {
+					classify: (input, ctx) =>
+						Predicate.hasProperty(input, 'more')
+							? ctx
+									.act({ 'quotes.create': [{ title: 'asked for' }] })
+									.pipe(Effect.andThen(ctx.schedule('classify', {})))
+							: Effect.void,
+					'quotes.effect.create': () => Effect.void
+				});
+				yield* caused(w, 'cause', T0, visitor, { more: true });
+				yield* w.r.tick;
+				yield* w.until(T0);
+				const mark = visitor ? true : null;
+				expect(
+					yield* w.sql(
+						`SELECT automation, state, trigger->'visitor' AS visitor FROM sys_run WHERE id <> 'cause' ORDER BY automation`
+					)
+				).toEqual([
+					{ automation: 'classify', state: 'succeeded', visitor: mark },
+					{ automation: 'quotes.effect.create', state: 'succeeded', visitor: mark }
+				]);
+			}
 		})
 	);
 });

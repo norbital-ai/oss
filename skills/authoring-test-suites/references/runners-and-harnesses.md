@@ -4,7 +4,7 @@ Kit: `@norbital-ai/fuselage-cli/test`; engine types: `@norbital-ai/fuselage/engi
 
 ## Runners & time
 
-- Realm root: `bun run test [paths…]`; inside a template: `fuselage test`; UI controls: `oss/packages/ui` happy-dom; Chromium tests: `oss/packages/fuselage` browser mode. Never add `.svelte` mounts, browser launchers or custom pools to templates (native-memory suites use `pool: 'forks'`).
+- Realm root: `bun run test [paths…]`; inside a template: `fuselage test` (a long suite in parts: `--list` prints its files as JSON, named files run alone, `--results=<file>` keeps one JSON line per finished file); UI controls: `oss/packages/ui` happy-dom; Chromium tests: `oss/packages/fuselage` browser mode. Never add `.svelte` mounts, browser launchers or custom pools to templates (native-memory suites use `pool: 'forks'`).
 - `it.effect` uses `TestClock` (`TestClock.adjust`); `it.live` only for real loopback signals.
 
 ## `TestWorkspace.layer({ root })`

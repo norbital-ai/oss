@@ -6,7 +6,7 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Schema } from 'effect';
+import { Option, Schema } from 'effect';
 import { parse } from '../chat/http.ts';
 
 type SimulatedMessage = {
@@ -36,7 +36,13 @@ export const SimulatedChatMessage = Schema.Struct({
 export type SimulatedChatMessage = typeof SimulatedChatMessage.Type;
 type Chat = { url: string; secret: string; readonly history: SimulatedChatMessage[] };
 
-const BODY_BYTES = 1_048_576;
+const Group = Schema.Struct({ id: Schema.String, name: Schema.String });
+const SimulatedFile = Schema.Struct({ name: Schema.String, mime: Schema.String, data: Schema.String });
+/** What a WhatsApp message may carry past its text: the group it is written in, a mention of the account, a base64 file. */
+const groupIn = Schema.decodeUnknownOption(Group),
+	fileIn = Schema.decodeUnknownOption(SimulatedFile);
+
+const BODY_BYTES = 16 * 1_048_576;
 const REPLY_MS = 60_000;
 const digits = (value: unknown) => String(value).replace(/\D/g, '');
 const named = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback);
@@ -89,11 +95,28 @@ body:JSON.stringify({channel,account,from:document.getElementById('from').value,
 new EventSource('/state?stream=1').onmessage=e=>refresh(JSON.parse(e.data));
 </script>`;
 
+/** A message's content as WhatsApp writes it; a file's bytes ride beside its description, for `simulatedMedia` to read. */
+const whatsappContent = (
+	account: string,
+	text: string,
+	mention: boolean,
+	file: Option.Option<typeof SimulatedFile.Type>
+) => {
+	const contextInfo = mention ? { contextInfo: { mentionedJid: [`${account}@s.whatsapp.net`] } } : {};
+	if (Option.isNone(file)) return mention ? { extendedTextMessage: { text, ...contextInfo } } : { conversation: text };
+	const { name, mime, data } = file.value,
+		media = { mimetype: mime, fileLength: Buffer.byteLength(data, 'base64'), caption: text, data, ...contextInfo };
+	if (mime.startsWith('image/')) return { imageMessage: media };
+	if (mime.startsWith('audio/')) return { audioMessage: media };
+	return { documentMessage: { ...media, fileName: name } };
+};
+
 /** Listens on loopback at `port` (0 picks one); `url` is what a host's `simulatedProviders` connect to. */
 export async function startSimulator(port = 0) {
 	const streams = new Map<string, Set<ServerResponse>>(),
 		bots = new Map<string, Bot>(),
 		chats = new Map<string, Chat>(),
+		groups = new Map<string, { subject: string; readonly participants: Map<string, string> }>(),
 		log: SimulatedMessage[] = [],
 		stateStreams = new Set<ServerResponse>(),
 		replyListeners = new Map<string, (text: string) => void>();
@@ -144,19 +167,29 @@ export async function startSimulator(port = 0) {
 		replyListeners.set(key, listen);
 		return { promise, close: () => finish([]) };
 	};
-	const whatsappIn = ({ account, from, name, text }: Json) => {
+	const whatsappIn = ({ account, from, name, text, group, mention, file }: Json) => {
 		const open = streams.get(named(account, ''));
 		if (open === undefined || open.size === 0) return false;
-		// what Baileys hands the link for a plain text message
+		const sender = `${digits(from)}@s.whatsapp.net`,
+			pushName = named(name, 'Simulated customer'),
+			chat = Option.getOrUndefined(groupIn(group));
+		if (chat !== undefined) {
+			const known = groups.get(chat.id) ?? { subject: chat.name, participants: new Map() };
+			known.subject = chat.name;
+			known.participants.set(sender, pushName);
+			groups.set(chat.id, known);
+		}
+		// what Baileys hands the link for a message
 		const raw = {
 			key: {
 				id: randomUUID().replaceAll('-', '').slice(0, 20).toUpperCase(),
-				remoteJid: `${digits(from)}@s.whatsapp.net`,
-				fromMe: false
+				remoteJid: chat === undefined ? sender : `${chat.id}@g.us`,
+				fromMe: false,
+				...(chat === undefined ? {} : { participant: sender })
 			},
 			messageTimestamp: Math.floor(Date.now() / 1000),
-			pushName: named(name, 'Simulated customer'),
-			message: { conversation: named(text, '') }
+			pushName,
+			message: whatsappContent(named(account, ''), named(text, ''), mention === true, fileIn(file))
 		};
 		for (const stream of open) stream.write(`data: ${JSON.stringify(raw)}\n\n`);
 		return true;
@@ -269,6 +302,16 @@ export async function startSimulator(port = 0) {
 					)
 				});
 			}
+			if (req.method === 'GET' && path === '/whatsapp/group') {
+				const id = url.searchParams.get('id') ?? '',
+					group = groups.get(id);
+				if (group === undefined) return send(res, 404, { error: 'no such group' });
+				return send(res, 200, {
+					id,
+					subject: group.subject,
+					participants: [...group.participants].map(([sender, name]) => ({ id: sender, name }))
+				});
+			}
 			if (req.method === 'GET' && path === '/whatsapp/stream') {
 				const account = url.searchParams.get('account') ?? '',
 					open = streams.get(account) ?? new Set();
@@ -293,7 +336,6 @@ export async function startSimulator(port = 0) {
 			if (req.method !== 'POST') return send(res, 404, { error: 'no such route' });
 			const body = await bodyOf(req);
 			if (path === '/whatsapp/send') {
-				sent += 1;
 				const content = body['content'],
 					text =
 						typeof content === 'object' && content !== null && 'text' in content
@@ -307,7 +349,7 @@ export async function startSimulator(port = 0) {
 					text
 				});
 				return send(res, 200, {
-					key: { id: `SIM${sent}` },
+					key: { id: named(body['id'], '') },
 					message: { conversation: text }
 				});
 			}
@@ -351,7 +393,8 @@ export async function startSimulator(port = 0) {
 							? body['channel']
 							: 'whatsapp',
 					account = named(body['account'], ''),
-					peer = digits(body['from']),
+					group = Option.getOrUndefined(groupIn(body['group'])),
+					peer = group?.id ?? digits(body['from']),
 					wait = body['wait_for_reply'] === true,
 					reply = wait ? replyTo(channel, account, peer) : undefined;
 				if (wait && reply === undefined)

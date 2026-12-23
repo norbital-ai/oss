@@ -22,7 +22,7 @@ import {
 	type Built,
 	type Log
 } from './build.ts';
-import { testWorkspace } from './test.ts';
+import { testFiles, testWorkspace } from './test.ts';
 import { operationsEndpoint, seedWorkspace, type SeedTarget } from './seed.ts';
 
 const print = (errors: readonly CheckDiagnostic[]) =>
@@ -58,7 +58,9 @@ const noTypes = Flag.Boolean('no-types').pipe(
 	Flag.withDefault(false)
 );
 const noTsTypes = Flag.Boolean('no-ts-types').pipe(
-	Flag.withDescription('skip the cold TS/Svelte whole-program type check; a warm host TypeService answers it while keeping Svelte warnings and assertion lint'),
+	Flag.withDescription(
+		'skip the cold TS/Svelte whole-program type check; the host’s editor answers it, keeping Svelte warnings and assertion lint'
+	),
 	Flag.withDefault(false)
 );
 /** A job reads a failed run's errors from the last stderr line, `{"errors":[…]}`. */
@@ -268,17 +270,30 @@ const devCommand = Command.make(
  * pack (`seed/test/`, built once per source hash), never from `base` or bank rows. Run it before a commit and in CI.
  * Exit 0 ok, 1 author errors or failing tests, 2 tool failure.
  *
+ * A long suite runs in parts: `--list` prints its test files as a JSON array, a run given files runs those, and
+ * `--results=<file>` appends one JSON line (`TestFileResult` of `@norbital-ai/host-api`) as each file
+ * finishes, so a run that is stopped keeps the files it finished.
+ *
  * @example fuselage test . tests/payroll.test.ts
+ * @example fuselage test . --results=results.jsonl tests/payroll.test.ts tests/leave.test.ts
  */
 const testCommand = Command.make(
 	'test',
 	{
 		dir,
+		list: Flag.Boolean('list').pipe(
+			Flag.withDescription('print the suite’s test files as a JSON array and run none'),
+			Flag.withDefault(false)
+		),
+		results: Flag.String('results').pipe(
+			Flag.withDescription('append one JSON line to this file as each test file finishes'),
+			Flag.optional
+		),
 		args: Argument.variadic(Argument.String('args')).pipe(
 			Argument.withDescription('passed to Vitest: test file filters and flags')
 		)
 	},
-	({ dir, args }) =>
+	({ dir, list, results, args }) =>
 		Effect.gen(function* () {
 			// the first positional is the workspace directory, never a test file: a file there would become a build root
 			if (statSync(dir, { throwIfNoEntry: false })?.isFile() === true)
@@ -288,7 +303,12 @@ const testCommand = Command.make(
 					})
 				);
 			// no build: the kit checks the source and builds its test pack once per source hash, as checkpoints
-			yield* testWorkspace(resolve(dir), args);
+			if (list) return yield* Console.log(JSON.stringify(yield* testFiles(resolve(dir), args)));
+			yield* testWorkspace(
+				resolve(dir),
+				args,
+				Option.getOrUndefined(Option.map(results, (file) => resolve(file)))
+			);
 		})
 );
 /**
@@ -348,10 +368,12 @@ const seedCommand = Command.make(
 		})
 );
 const testArgv = (rest: readonly string[]): string[] => {
-	const [first, ...more] = rest;
+	const own = (a: string) => a === '--list' || a.startsWith('--results=');
+	const theirs = rest.filter((a) => a !== '--' && !own(a));
+	const [first, ...more] = theirs;
 	return first === undefined || first.startsWith('-')
-		? ['test', '.', '--', ...rest.filter((a) => a !== '--')]
-		: ['test', first, '--', ...more.filter((a) => a !== '--')];
+		? ['test', ...rest.filter(own), '.', '--', ...theirs]
+		: ['test', ...rest.filter(own), first, '--', ...more];
 };
 /**
  * `fuselage`: the workspace CLI, the workspace's own pinned `@norbital-ai/fuselage-cli` (a devDependency at its Fuselage's
@@ -377,7 +399,7 @@ export const main = (argv: readonly string[]) =>
 			readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
 		).version
 	})(
-		// `fuselage test [dir] [vitest args…]`: everything after the workspace directory is Vitest's
+		// `fuselage test [dir] [vitest args…]`: all but the directory, `--list` and `--results=` is Vitest's
 		argv[0] === 'test' ? testArgv(argv.slice(1)) : argv
 	).pipe(
 		Effect.as(0),

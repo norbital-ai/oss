@@ -1,5 +1,5 @@
 /// <reference types="node" />
-// `fuselage check`'s type stage ("Check: one type service for every tenant"): the type service over the
+// `fuselage check`'s type stage: the whole program's diagnosis over the
 // workspace on disk, every package (svelte2tsx's shims' `svelte` included) from the workspace's own `node_modules`.
 import {
 	cpSync,
@@ -111,7 +111,7 @@ it.live(
 			);
 			expect(yield* diagnostics()).toEqual([]);
 
-			// the Svelte compiler's warnings fail a check too (the type service sees types only)
+			// the Svelte compiler's warnings fail a check too (the type check sees types only)
 			write('src/Photo.svelte', '<img src="photo.png" />\n');
 			expect(yield* diagnostics()).toEqual(['src/Photo.svelte:1:svelte/a11y_missing_attribute']);
 			write('src/Photo.svelte', '<p>fine</p>\n');

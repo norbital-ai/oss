@@ -19,7 +19,7 @@
 	import { Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import type { MemoryNote, MemoryScope } from '../../protocol/shell-schemas.ts';
 	import type { ShellApi } from '../api-types.ts';
-	import { refused } from './actions.ts';
+	import { problem_of, type Act } from './acts.svelte.ts';
 
 	let {
 		api,
@@ -73,12 +73,9 @@
 		text = target.kind === 'note' ? target.note.text : '';
 		error = null;
 	};
-	const settle = Effect.fn('Memory.settle')(function* (
-		target: Target,
-		act: ReturnType<ShellApi['agent']['save_memory']>
-	) {
+	const settle = Effect.fn('Memory.settle')(function* (target: Target, act: Act) {
 		view = { kind: 'saving', target };
-		error = refused(yield* Effect.result(act));
+		error = yield* problem_of(act);
 		if (error !== null) {
 			view = { kind: 'open', target };
 			return;
@@ -121,7 +118,7 @@
 					bind:value={find}
 				/>
 				{#if create !== null}
-					<Button type="button" onclick={() => open({ kind: 'new', scope: create })}>
+					<Button onclick={() => open({ kind: 'new', scope: create })}>
 						<Icon name="lucide:plus" class="size-3.5" />{t('Add a note')}
 					</Button>
 				{/if}
@@ -224,12 +221,11 @@
 			</Stack>
 			<Inline gap="sm" class="mt-auto border-t pt-3">
 				{#if note !== null}
-					<Button type="button" variant="outline" disabled={saving} onclick={() => fork(remove(note))}>
+					<Button variant="outline" disabled={saving} onclick={() => fork(remove(note))}>
 						{t('Remove')}
 					</Button>
 					{#if note.status !== 'current'}
 						<Button
-							type="button"
 							variant="outline"
 							disabled={saving}
 							onclick={() => fork(settle(target, api.agent.restore_memory(note.id, note.revision)))}
@@ -239,7 +235,7 @@
 					{/if}
 				{/if}
 				<span class="flex-1"></span>
-				<Button type="button" variant="outline" disabled={saving} onclick={() => (view = { kind: 'list' })}>
+				<Button variant="outline" disabled={saving} onclick={() => (view = { kind: 'list' })}>
 					{t('Cancel')}
 				</Button>
 				<Button type="submit" disabled={saving || title.trim() === '' || text.trim() === ''}>

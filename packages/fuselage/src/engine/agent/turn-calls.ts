@@ -1,33 +1,17 @@
-// Step tool-call execution: running/settled rows, replay and repeat-failure skips, confirmation cards, question replies and turn guards.
+// A step's tool calls: which may run side by side, the row each call and its answer share, the card one waits on, and
+// how the step ends.
 import { Clock, Effect } from 'effect';
-import type { Json } from '../../decl/values.ts';
-import type { EngineError } from '../errors.ts';
+import type { AgentQuestion } from '../../protocol/schema.ts';
 import type { ToolAnswer } from './ai.ts';
-import { permissionScopeOf } from './code-mode-lint.ts';
+import { callKey } from './calls.ts';
+import { permissionScopeOf } from './permission-scope.ts';
 import { bound, wholeResult } from './context.ts';
 import { isObj } from './json.ts';
-import type { AgentStore } from './messages.ts';
-import {
-	clip,
-	type As,
-	type ConversationRow,
-	type MessageRow,
-	type Meta,
-	type ToolCall
-} from './schema.ts';
-import {
-	AGENT_LIMITS,
-	callKey,
-	clearToolFailures,
-	failedResult,
-	NUDGE,
-	stepKey,
-	turnGuard,
-	type TurnState
-} from './shared.ts';
-import type { catalogue } from './tools.ts';
+import { clip, type MessageRow, type Meta, type ToolCall } from './schema.ts';
+import { invalidCall } from './step.ts';
 import { CallOrigin } from './tools/types.ts';
-import type { TurnIo } from './turn-io.ts';
+import { finalReply, halt, rewrite, settle, wrote } from './turn-io.ts';
+import { Turn, type Step } from './turn-state.ts';
 
 const PARALLEL_CONCURRENCY = 6;
 /** Pure read-only tools that never mutate state, trigger confirmations, or pause the turn. */
@@ -54,307 +38,215 @@ const editPathOf = (call: ToolCall): string | null => {
 
 /** Partition consecutive calls into safe concurrent batches while preserving exact call order. */
 export const batchCalls = (calls: readonly ToolCall[]): readonly (readonly ToolCall[])[] => {
-	const batches: ToolCall[][] = [];
-	let currentBatch: ToolCall[] = [];
-	let mode: 'none' | 'read' | 'edit' = 'none';
-	let editPaths = new Set<string>();
-	const flush = () => {
-		if (currentBatch.length > 0) {
-			batches.push(currentBatch);
-			currentBatch = [];
-			mode = 'none';
-			editPaths = new Set();
+	const batches: {
+		readonly lane: 'read' | 'edit' | 'alone';
+		readonly calls: ToolCall[];
+		readonly paths: Set<string>;
+	}[] = [];
+	for (const call of calls) {
+		const path = editPathOf(call),
+			reads = call.invalid === undefined && PARALLEL_READS.has(call.name),
+			lane = path !== null ? 'edit' : reads ? 'read' : 'alone';
+		const last = batches.at(-1);
+		if (last?.lane !== lane || lane === 'alone' || (path !== null && last.paths.has(path))) {
+			batches.push({ lane, calls: [call], paths: new Set(path === null ? [] : [path]) });
+			continue;
+		}
+		last.calls.push(call);
+		if (path !== null) last.paths.add(path);
+	}
+	return batches.map((batch) => batch.calls);
+};
+
+/** The call's running row, and why it will not run if it will not. */
+const prepare = Effect.fn('Agents.prepareCall')(function* (
+	{ toolset }: Step,
+	reply: MessageRow,
+	call: ToolCall
+) {
+	const { agent, id, turn, state } = yield* Turn;
+	const startedAt = yield* Clock.currentTimeMillis,
+		args = clip(call.input, 8000),
+		{ name, input, behavior, studio, view } = toolset.presentation(call.name, call.input);
+	const content = {
+		id: call.id,
+		name: call.name,
+		assistant: reply.id,
+		args,
+		behavior,
+		...(studio === undefined ? {} : { studio }),
+		...(view === undefined ? {} : { view }),
+		...(name === call.name ? {} : { display: { name, args: clip(input, 8000) } })
+	};
+	const row = yield* agent.store.insert({
+		conversation: id,
+		role: 'tool',
+		content,
+		state: 'running',
+		turn
+	});
+	const key = callKey(call.name, call.input),
+		repeats = state.guard.refuses(key, call.name, args, behavior.pure === true),
+		offered = toolset.direct.some((tool) => tool.name === call.name),
+		scripted = toolset.available.some(
+			(tool) => tool.name === call.name && tool.caller === 'script'
+		);
+	const missing = scripted
+		? `'${call.name}' runs inside run_js: await tools.${call.name}(input).`
+		: `No tool '${call.name}'.`;
+	const refusal = !offered
+		? { error: missing }
+		: (invalidCall(call) ?? (repeats === undefined ? undefined : { error: repeats }));
+	return {
+		call,
+		key,
+		startedAt,
+		content,
+		row,
+		refusal,
+		check: behavior.progress_check === true,
+		skipped: !offered || repeats !== undefined
+	};
+});
+type Prepared = Effect.Success<ReturnType<typeof prepare>>;
+
+/** The card a held call waits on: the call as approval runs it, and how a script's own inner call reads. */
+const cardOf = (
+	{ toolset, sender }: Step,
+	call: ToolCall,
+	held: Extract<ToolAnswer, { readonly confirm: true }>
+) => {
+	const { inner, revision } = held,
+		stored = held.input === undefined ? call : { ...call, input: held.input },
+		asked = inner ?? stored,
+		scope = held.scope ?? permissionScopeOf(asked.name, asked.input),
+		shown = inner === undefined ? undefined : toolset.presentation(inner.name, inner.input);
+	const meta: Meta = {
+		tag: 'confirm',
+		call: stored,
+		...(revision === undefined ? {} : { revision }),
+		...(inner === undefined ? {} : { inner }),
+		// a host-started admin task takes a person's approval call by call: "Allow similar" is never offered
+		scope: 'run' in sender && sender.admin === true ? `task:${scope}` : scope
+	};
+	return {
+		meta,
+		role: {
+			...(shown?.view === undefined ? {} : { view: shown.view }),
+			...(shown?.studio === undefined ? {} : { studio: shown.studio })
 		}
 	};
-	for (const call of calls) {
-		if (call.invalid === undefined && PARALLEL_READS.has(call.name)) {
-			if (mode !== 'read') flush();
-			mode = 'read';
-			currentBatch.push(call);
-			continue;
+};
+
+/** Finishes a call's running row in place with its answer; answers whether the turn now waits for the person. */
+const finish = Effect.fn('Agents.finishCall')(function* (
+	step: Step,
+	entry: Prepared,
+	answer: ToolAnswer
+) {
+	const { state } = yield* Turn;
+	const { call, row } = entry,
+		{ toolset, conv } = step,
+		trace = answer.trace ?? [],
+		content = { ...entry.content, ...(trace.length === 0 ? {} : { trace }) },
+		ms = (yield* Clock.currentTimeMillis) - entry.startedAt;
+	// what the call opened goes right after the call's result, on the next request
+	for (const file of state.files) file.call ??= call.id;
+	if ('confirm' in answer) {
+		if (conv.parent !== null) {
+			const error =
+				"This needs the person's confirmation; hand it back to the delegating agent.";
+			yield* wrote(yield* rewrite(row, { content: { ...entry.content, ms, result: { error } } }));
+			return false;
 		}
-		const path = editPathOf(call);
-		if (path !== null) {
-			if (mode !== 'edit' || editPaths.has(path)) flush();
-			mode = 'edit';
-			editPaths.add(path);
-			currentBatch.push(call);
-			continue;
-		}
-		flush();
-		batches.push([call]);
+		const { meta, role } = cardOf(step, call, answer);
+		yield* wrote(
+			yield* rewrite(row, {
+				content: { ...content, ...role },
+				meta,
+				state: 'confirm',
+				as: step.sender
+			})
+		);
+		return true;
 	}
-	flush();
-	return batches;
-};
-
-export type TurnCallsDeps = {
-	readonly id: string;
-	readonly turn: string;
-	readonly store: AgentStore;
-	readonly io: TurnIo;
-	readonly current: TurnState;
-	readonly settle: () => Effect.Effect<boolean, EngineError>;
-};
-
-export const makeExecuteCalls = (deps: TurnCallsDeps) => {
-	const { id, turn, store, io, current, settle } = deps;
-
-	return Effect.fn('Agents.calls')(function* (
-		conv: ConversationRow,
-		sender: As,
-		toolset: Effect.Success<ReturnType<typeof catalogue>>,
-		tools: readonly { readonly name: string }[],
-		row: MessageRow,
-		calls: readonly ToolCall[],
-		window: number,
-		origin: string
-	) {
-		let waiting = false,
-			failed = 0;
-
-		const prepare = Effect.fn('Agents.prepareCall')(function* (call: ToolCall) {
-			const invalid =
-				call.invalid === undefined
-					? undefined
-					: {
-							error: `Not run: the arguments were not valid JSON (${call.invalid}). Call ${call.name} again with valid JSON arguments.`
-						};
-			const started = yield* Clock.currentTimeMillis,
-				args = clip(call.input, 8000);
-			const operation = toolset.presentation(call.name, call.input);
-			const role = {
-				behavior: operation.behavior,
-				...(operation.studio === undefined ? {} : { studio: operation.studio }),
-				...(operation.view === undefined ? {} : { view: operation.view }),
-				...(operation.name === call.name
-					? {}
-					: {
-							display: { name: operation.name, args: clip(operation.input, 8000) }
-						})
-			};
-			const step = yield* store.insert({
-				conversation: id,
-				role: 'tool',
-				content: { id: call.id, name: call.name, assistant: row.id, args, ...role },
-				state: 'running',
-				turn
-			});
-			const tool = tools.find((t) => t.name === call.name),
-				key = callKey(call.name, call.input);
-			// a call the dead generation made (its result never recorded) is not made again unless it changes nothing
-			// (`pure`); nor one that already failed this often
-			const replayed = current.replayed.delete(stepKey(call.name, args));
-			const skipped =
-				replayed && operation.behavior.pure !== true
-					? NUDGE.replayed
-					: (current.failures.get(key) ?? 0) >= AGENT_LIMITS.sameFailure
-						? 'Not run: this call hit a limit or already failed several times this turn.'
-						: undefined;
-			const skip = tool === undefined || skipped !== undefined;
-			return { call, invalid, started, args, operation, role, step, tool, key, skipped, skip };
-		});
-
-		type Prepared = Effect.Success<ReturnType<typeof prepare>>;
-
-		const invoke = Effect.fn('Agents.invokeCall')(function* (entry: Prepared): Effect.fn.Return<ToolAnswer, EngineError> {
-			const { call, invalid, tool, skipped } = entry;
-			if (tool === undefined)
-				return {
-					result: {
-						error: toolset.available.some((t) => t.name === call.name && t.caller === 'script')
-							? `'${call.name}' runs inside run_js: await tools.${call.name}(input).`
-							: `No tool '${call.name}'.`
-					}
-				};
-			if (invalid !== undefined) return { result: invalid };
-			if (skipped !== undefined) return { result: { error: skipped } };
-			return yield* toolset.run(call.name, call.input, call.id).pipe(
-				Effect.provideService(CallOrigin, { turn: origin, message: entry.step.id })
-			);
-		});
-
-		const finishEntry = Effect.fn('Agents.finishCall')(function* (entry: Prepared, answer: ToolAnswer) {
-			const { call, started, args, operation, role, step, key, skip } = entry;
-			/** The running row finished in place with the call's answer. */
-			const finish = Effect.fnUntraced(function* (
-				result?: Json,
-				meta: Meta | null = null,
-				extra: { state?: 'confirm'; as?: As } = {},
-				trace?: readonly import('../../protocol/schema.ts').ScriptTraceEntry[],
-				contentExtra?: Readonly<Record<string, Json>>
-			) {
-				const ms = (yield* Clock.currentTimeMillis) - started;
-				const content = {
-					id: call.id,
-					name: call.name,
-					...role,
-					...(contentExtra ?? {}),
-					args,
-					...(trace === undefined || trace.length === 0 ? {} : { trace }),
-					...(result === undefined ? {} : { ms, result })
-				};
-				yield* io.wrote(yield* io.rewrite(step, content, null, meta, extra));
-			});
-			// what the call opened goes right after the call's result, on the next request
-			for (const file of current.files) file.call ??= call.id;
-			if ('confirm' in answer && conv.parent !== null)
-				yield* finish({
-					error: "This needs the person's confirmation; hand it back to the delegating agent."
-				});
-			else if ('confirm' in answer) {
-				waiting = true;
-				const storedCall = answer.input === undefined ? call : { ...call, input: answer.input };
-				const rawScope =
-					answer.scope ??
-					permissionScopeOf(
-						answer.inner?.name ?? storedCall.name,
-						answer.inner?.input ?? storedCall.input
-					);
-				// Host-started admin system tasks require explicit per-call human approval: never offer "Allow similar".
-				const scope =
-					sender !== null && 'run' in sender && sender.admin === true
-						? `task:${rawScope}`
-						: rawScope;
-				const innerPresentation =
-					answer.inner === undefined
-						? undefined
-						: toolset.presentation(answer.inner.name, answer.inner.input);
-				const innerRole: Record<string, Json> = {};
-				if (innerPresentation?.view !== undefined) innerRole['view'] = innerPresentation.view;
-				if (innerPresentation?.studio !== undefined) innerRole['studio'] = innerPresentation.studio;
-				yield* finish(
-					undefined,
-					{
-						tag: 'confirm',
-						call: storedCall,
-						...(answer.revision === undefined ? {} : { revision: answer.revision }),
-						...(answer.inner === undefined ? {} : { inner: answer.inner }),
-						scope
-					},
-					{ state: 'confirm', as: sender },
-					answer.trace,
-					innerRole
-				);
-			} else {
-				const result = answer.result;
-				const isProgressCheck =
-					operation.behavior.progress_check === true ||
-					(call.name === 'run_js' &&
-						(answer.trace ?? []).some(
-							(t) => toolset.presentation(t.tool, {}).behavior.progress_check === true
-						));
-				if (failedResult(result)) {
-					// Progress-check tools (diagnose/test) are governed by per-tool `recordCheckProgress` rather than `sameFailure`.
-					if (call.name === 'run_js' && typeof result['limit'] === 'string') {
-						// Success on another tool cannot make this same workload fit.
-						current.failures.set(key, AGENT_LIMITS.sameFailure);
-						current.failureTools.delete(key);
-					} else if (!isProgressCheck) {
-						current.failures.set(key, (current.failures.get(key) ?? 0) + 1);
-						if (call.name === 'run_js' && (answer.trace?.length ?? 0) > 0) {
-							current.failureTools.set(
-								key,
-								new Set((answer.trace ?? []).map((t) => t.tool))
-							);
-						}
-					}
-					failed++;
-					current.tool_errors++;
-					if (!skip || current.lastError === '') current.lastError = String(result['error']); // staff see the real failure, not the cut-short
-				} else if (call.name === 'run_js') {
-					current.failures.delete(key);
-					current.failureTools.delete(key);
-					const succeededTools = new Set(
-						(answer.trace ?? []).filter((t) => t.ok).map((t) => t.tool)
-					);
-					if (succeededTools.size > 0) {
-						for (const [failedKey, tools] of current.failureTools) {
-							for (const tool of tools) {
-								if (succeededTools.has(tool)) {
-									current.failures.delete(failedKey);
-									current.failureTools.delete(failedKey);
-									break;
-								}
-							}
-						}
-					}
-				} else clearToolFailures(current.failures, call.name); // only this tool's progress clears its earlier failures
-				// the transcript takes the result within its bound; a cut one keeps the whole for `read_output`
-				const shown = bound(result, wholeResult(call.id));
-				// a live approval card is a direct call's (`workspace_merge`, `workspace_rollback`): its result names it
-				const approvalId =
-					conv.parent === null &&
-					isObj(result) &&
-					isObj(result['approval']) &&
-					typeof result['approval']['id'] === 'string'
-						? result['approval']['id']
-						: undefined;
-				yield* finish(
-					shown,
-					shown === result ? null : { tag: 'output', full: result },
-					{},
-					answer.trace,
-					approvalId === undefined ? undefined : { approval_id: approvalId }
-				);
-				// a live approval card (e.g. workspace_merge / workspace_rollback) pauses the main turn until the person decides
-				if (approvalId !== undefined) waiting = true;
-			}
-		});
-
-		for (const batch of batchCalls(calls)) {
-			const prepared = yield* Effect.forEach(batch, prepare);
-			const answers = yield* Effect.forEach(prepared, invoke, { concurrency: PARALLEL_CONCURRENCY });
-			for (const [index, entry] of prepared.entries()) {
-				const answer = answers[index];
-				if (answer !== undefined) yield* finishEntry(entry, answer);
-			}
-		}
-		if (waiting) {
-			if (!(yield* store.active(id, turn))) yield* store.declinePending(id, turn);
-			current.phase = { _tag: 'Idle' };
-			return true;
-		}
-		// Channels receive the same question in plain words; the shell retains its structured controls.
-		if (current.phase._tag === 'Asking') {
-			const question = current.phase.question;
-			const structuredItems = question.items;
-			const text =
-				structuredItems.length > 1 || structuredItems[0].prompt !== question.question
-					? [
-							...(question.question && question.question !== structuredItems[0]?.prompt
-								? [question.question]
-								: []),
-							...structuredItems.map((item, idx) =>
-								[
-									`${idx + 1}. ${item.prompt}${item.kind === 'multiple' ? ' (select all that apply)' : ''}`,
-									...(item.options ?? []).map((opt, optIdx) => `   ${String.fromCharCode(97 + optIdx)}) ${opt}`)
-								].join('\n')
-							)
-						].join('\n\n')
-					: [
-							question.question,
-							...(structuredItems[0].options ?? []).map((option, index) => `${index + 1}. ${option}`)
-						].join('\n\n');
-			current.phase = {
-				_tag: 'Replied',
-				row: yield* io.reply(null, { text, toolCalls: [] }, text, {
-					tag: 'reply',
-					receipts: [...current.receipts],
-					asked: true,
-					question,
-					usage: { ...current.usage, context: current.lastInput, window, model: conv.model }
-				})
-			};
-			current.receipts.length = 0;
-			return yield* settle();
-		}
-		const guard = turnGuard(current, calls.length, failed);
-		if (guard !== undefined) {
-			yield* io.fail(conv, guard.text, guard.code, current.lastError);
-			yield* store.cancelQueued(id);
-			return true;
-		}
-		return false;
+	const { result } = answer;
+	state.guard.settled({ key: entry.key, name: call.name }, result, trace, {
+		check:
+			entry.check ||
+			(call.name === 'run_js' &&
+				trace.some(({ tool }) => toolset.presentation(tool, {}).behavior.progress_check === true)),
+		skipped: entry.skipped
 	});
+	// the transcript takes the result within its bound; a cut one keeps the whole for `read_output`
+	const shown = bound(result, wholeResult(call.id));
+	// a live approval card (`workspace_merge`, `workspace_rollback`) pauses the main turn until the person decides
+	const approval = conv.parent === null && isObj(result) ? result['approval'] : undefined,
+		approval_id = isObj(approval) ? approval['id'] : undefined,
+		waits = typeof approval_id === 'string';
+	yield* wrote(
+		yield* rewrite(row, {
+			content: { ...content, ms, result: shown, ...(waits ? { approval_id } : {}) },
+			meta: shown === result ? null : { tag: 'output', full: result }
+		})
+	);
+	return waits;
+});
+
+/** Channels receive the same question in plain words; the shell retains its structured controls. */
+const questionText = ({ question, items }: AgentQuestion): string => {
+	const [first] = items;
+	if (items.length === 1 && first.prompt === question)
+		return [question, ...(first.options ?? []).map((option, at) => `${at + 1}. ${option}`)].join(
+			'\n\n'
+		);
+	const listed = items.map(({ prompt, kind, options }, at) =>
+		[
+			`${at + 1}. ${prompt}${kind === 'multiple' ? ' (select all that apply)' : ''}`,
+			...(options ?? []).map((option, n) => `   ${String.fromCharCode(97 + n)}) ${option}`)
+		].join('\n')
+	);
+	return [...(question && question !== first.prompt ? [question] : []), ...listed].join('\n\n');
 };
+
+/** Runs the calls of the step's `reply`: the turn goes on with their answers, waits for the person, asks, or stops. */
+export const executeCalls = Effect.fn('Agents.calls')(function* (
+	step: Step,
+	reply: MessageRow,
+	calls: readonly ToolCall[]
+) {
+	const { agent, id, turn, state } = yield* Turn;
+	const { guard } = state,
+		failedBefore = guard.failed,
+		heard = step.rows.findLast((row) => row.state === 'consumed' && row.delivered_turn != null),
+		origin = heard?.delivered_turn ?? turn;
+	const invoke = ({ call, row, refusal }: Prepared): Effect.Effect<ToolAnswer> =>
+		refusal !== undefined
+			? Effect.succeed({ result: refusal })
+			: step.toolset
+					.run(call.name, call.input, call.id)
+					.pipe(Effect.provideService(CallOrigin, { turn: origin, message: row.id }));
+	let waiting = false;
+	for (const batch of batchCalls(calls)) {
+		const prepared = yield* Effect.forEach(batch, (call) => prepare(step, reply, call));
+		const answered = yield* Effect.forEach(
+			prepared,
+			(entry) => Effect.map(invoke(entry), (answer) => ({ entry, answer })),
+			{ concurrency: PARALLEL_CONCURRENCY }
+		);
+		for (const { entry, answer } of answered)
+			if (yield* finish(step, entry, answer)) waiting = true;
+	}
+	if (waiting) {
+		if (!(yield* agent.store.active(id, turn))) yield* agent.store.declinePending(id, turn);
+		return state.end();
+	}
+	if (state.phase._tag === 'Asking') {
+		const { question } = state.phase;
+		const said = { text: questionText(question), toolCalls: [] };
+		yield* finalReply(step, null, said, { asked: true, question });
+		return yield* settle;
+	}
+	const stop = guard.stops(calls.length, guard.failed - failedBefore);
+	if (stop !== undefined) yield* halt(step.conv, stop.text, stop.code, guard.lastError);
+});

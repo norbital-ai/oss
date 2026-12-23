@@ -1,8 +1,7 @@
 /// <reference types="node" />
-// The confined bundler process ("Running a file"): rolldown over a tree the kernel sends, one
-// bundle per message. Every byte it bundles arrives over IPC and every import is answered by `resolver.ts`, so it reads
-// nothing from disk but its own code and rolldown's; the kernel confines it so it cannot (`index.ts`). In:
-// `{ id, entry, files }` (paths in the tree); out: `{ id, code, map }` or `{ id, errors }`. Its replies are untrusted.
+// The bundler's process ("Running a file"): rolldown over the one tree its host sends. Every byte it
+// bundles arrives over IPC and every import is answered by `resolver.ts`, so it reads nothing from disk but its own code
+// and rolldown's. In: `{ entry, files }` (paths in the tree); out: `{ code, map }` or `{ errors }`.
 import { posix } from 'node:path';
 import { rolldown, type Plugin } from 'rolldown';
 import { APP, array, record, resolver } from './resolver.ts';
@@ -139,19 +138,16 @@ const bundle = async (entry: string, files: ReadonlyMap<string, Uint8Array>) => 
 process.on('message', (message: unknown) => {
 	if (
 		!record(message) ||
-		!('id' in message) ||
 		!('entry' in message) ||
 		!('files' in message) ||
 		typeof message.entry !== 'string' ||
 		!array(message.files)
 	)
 		return;
-	const id = message.id,
-		sent: readonly unknown[] = message.files,
-		files = new Map<string, Uint8Array>();
-	for (const file of sent) {
+	const files = new Map<string, Uint8Array>();
+	for (const file of message.files) {
 		const [path, bytes] = array(file) ? file : [];
 		if (typeof path === 'string' && bytes instanceof Uint8Array) files.set(`${APP}/${path}`, bytes);
 	}
-	void bundle(message.entry, files).then((reply) => process.send?.({ id, ...reply }));
+	void bundle(message.entry, files).then((reply) => process.send?.(reply));
 });

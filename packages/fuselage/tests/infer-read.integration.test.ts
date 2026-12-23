@@ -11,7 +11,7 @@ import type { Json } from '../src/decl/values.ts';
 import type { ActOutcome as Outcome } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { uuidv7 } from '@norbital-ai/host-api';
-import { Ai, RunUnits } from '../src/engine/ports.ts';
+import { Ai } from '../src/engine/ports.ts';
 import { TestWorkspace, respond_system_1, type Kit } from '../../fuselage-cli/src/test/index.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { act_reply, q_reply, route_fixture, type FixtureRoute } from './support/route-fixture.ts';
@@ -263,19 +263,14 @@ describe("sys_2.infer tools: ['read']", () => {
 							amount: 120
 						}
 					]);
-					let units = 0;
-					yield* t
-						.run_due()
-						.pipe(Effect.provideService(RunUnits, { next: () => Effect.sync(() => void units++) }));
+					yield* t.run_due();
 					expect(yield* note(t, route, id)).toBe(JSON.stringify({ matched: true, po: 'PO-1' }));
 					expect(ai.requests).toHaveLength(3);
-					// each model call is a step with a CPU budget of its own, beside the run's
-					expect(units).toBeGreaterThanOrEqual(1 + ai.requests.length);
 					const offered = required(required(ai.requests[0]).tools);
 					// CodeModeInfer offers `run_js` plus finishing tools (`submit`, `refuse`); `tools.read` is inside `run_js`
 					expect(offered.map((tool) => tool.name)).toEqual(['run_js', 'submit', 'refuse']);
 					// Static Code Mode instructions, the read-only tools' API and compact JSON Schema sit in `system` for prompt-cache reuse.
-					expect(required(ai.requests[0]).system).toContain('readonly read:');
+					expect(required(ai.requests[0]).system).toContain('  read(input');
 					expect(required(ai.requests[0]).system).not.toContain('CodeModeLedger');
 					// one page of the matcher's `matching` output: the Acme order only, no margin
 					const [pageRaw] = toolResults(required(ai.requests[1]));

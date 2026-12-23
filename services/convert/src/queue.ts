@@ -15,6 +15,8 @@ export type Job = {
 	state: State;
 	to: string;
 	error: string | null;
+	/** The CPU its programs used, in ms, whether it succeeded or not: what the asker is billed. */
+	cpuMs: number;
 	created: string;
 	updated: string;
 };
@@ -23,6 +25,7 @@ const RowSchema = Schema.Struct({
 	state: StateSchema,
 	target: Schema.String,
 	error: Schema.NullOr(Schema.String),
+	cpu_ms: Schema.Number,
 	created: Schema.Number,
 	updated: Schema.Number
 });
@@ -48,6 +51,7 @@ const job = (r: Row): Job => ({
 	state: r.state,
 	to: r.target,
 	error: r.error,
+	cpuMs: r.cpu_ms,
 	created: new Date(r.created).toISOString(),
 	updated: new Date(r.updated).toISOString()
 });
@@ -63,12 +67,19 @@ export function openQueue(file: string, maxAttempts = 3, clock: () => number = D
 			created INTEGER NOT NULL, updated INTEGER NOT NULL);
 		CREATE INDEX IF NOT EXISTS job_state ON job (state, created);
 		CREATE INDEX IF NOT EXISTS job_lane ON job (state, lane);`);
+	if (
+		!db
+			.prepare('PRAGMA table_info(job)')
+			.all()
+			.some((column) => column['name'] === 'cpu_ms')
+	)
+		db.exec('ALTER TABLE job ADD COLUMN cpu_ms INTEGER NOT NULL DEFAULT 0');
 	const q = {
 		insert: db.prepare(
 			`INSERT INTO job (id, owner, state, target, request, reference, lane, priority, created, updated) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`
 		),
 		get: db.prepare(
-			`SELECT id, state, target, error, created, updated FROM job WHERE id = ? AND owner = ?`
+			`SELECT id, state, target, error, cpu_ms, created, updated FROM job WHERE id = ? AND owner = ?`
 		),
 		result: db.prepare(
 			`SELECT mime, target FROM job WHERE id = ? AND owner = ? AND state = 'succeeded'`
@@ -79,7 +90,7 @@ export function openQueue(file: string, maxAttempts = 3, clock: () => number = D
 				(SELECT count(*) FROM job r WHERE r.state = 'running' AND r.lane = q.lane), priority, created LIMIT 1)
 			RETURNING id, request, reference`),
 		finish:
-			db.prepare(`UPDATE job SET state = ?, mime = ?, error = ?, reference = NULL, worker = NULL, lease_until = NULL, updated = ?
+			db.prepare(`UPDATE job SET state = ?, mime = ?, error = ?, cpu_ms = cpu_ms + ?, reference = NULL, worker = NULL, lease_until = NULL, updated = ?
 			WHERE id = ? AND worker = ? AND state = 'running'`),
 		renew: db.prepare(`UPDATE job SET lease_until = ? WHERE worker = ? AND state = 'running'`),
 		recover: db.prepare(`UPDATE job SET worker = NULL, lease_until = NULL, updated = ?,
@@ -101,7 +112,15 @@ export function openQueue(file: string, maxAttempts = 3, clock: () => number = D
 			const id = randomUUID(),
 				now = clock();
 			q.insert.run(id, owner, to, request, reference, lane, priority, now, now);
-			return job({ id, state: 'queued', target: to, error: null, created: now, updated: now });
+			return job({
+				id,
+				state: 'queued',
+				target: to,
+				error: null,
+				cpu_ms: 0,
+				created: now,
+				updated: now
+			});
 		},
 		get: (owner: string, id: string) => {
 			const raw = q.get.get(id, owner);
@@ -120,13 +139,15 @@ export function openQueue(file: string, maxAttempts = 3, clock: () => number = D
 		finish(
 			id: string,
 			worker: string,
-			outcome: { mime: string } | { error: string }
+			outcome: { mime: string } | { error: string },
+			cpuMs: number
 		) {
 			const ok = 'mime' in outcome;
 			q.finish.run(
 				ok ? 'succeeded' : 'failed',
 				ok ? outcome.mime : null,
 				ok ? null : outcome.error,
+				Math.round(cpuMs),
 				clock(),
 				id,
 				worker

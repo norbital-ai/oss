@@ -9,7 +9,7 @@ import {
 	type ImagePreviewMime,
 	type ImagesPort
 } from '../index.ts';
-import { runWorker, upstreamFailure } from './worker.ts';
+import { runWorker, upstreamFailure, WorkerCpu } from './worker.ts';
 
 const failed = (error: unknown) => upstreamFailure(error, 'the image worker failed');
 const bytesSchema = Schema.declare(
@@ -21,7 +21,8 @@ export const ImageCrop = Schema.Struct({
 	top: Schema.Number,
 	right: Schema.Number,
 	bottom: Schema.Number,
-	min_edge: Schema.optionalKey(Schema.Number)
+	min_edge: Schema.optionalKey(Schema.Number),
+	jpeg: Schema.optionalKey(Schema.Literal(true))
 });
 const ImagePreviewSchema = Schema.Struct({
 	bytes: bytesSchema,
@@ -72,16 +73,21 @@ const image = <A>(
 		)
 	);
 
-/** The `ImagesPort` for Node hosts: facts, JPEG, crop and preview, each in a memory-capped worker under the image wall. */
-export const images_port: ImagesPort = {
-	facts: (bytes, signal) =>
-		Effect.runPromise(image(bytes, { kind: 'facts' }, ImageMetadataSchema), { signal }),
-	jpeg: (bytes, maxEdge, signal) =>
-		Effect.runPromise(image(bytes, { kind: 'jpeg', maxEdge }, bytesSchema), { signal }),
-	crop: (bytes, crop, signal) =>
-		Effect.runPromise(image(bytes, { kind: 'crop', crop }, bytesSchema), { signal }),
-	preview: (bytes, mime, maxEdge, signal) =>
-		Effect.runPromise(image(bytes, { kind: 'preview', maxEdge, mime }, ImagePreviewSchema), {
-			signal
-		})
+/**
+ * An `ImagesPort` for Node hosts: facts, JPEG, crop and preview, each in a memory-capped worker under the image wall,
+ * whose CPU is told to `onCpu`.
+ */
+export const make_images_port = (onCpu: (nanos: bigint) => void): ImagesPort => {
+	const run = <A>(work: Effect.Effect<A, unknown>, signal: AbortSignal) =>
+		Effect.runPromise(work.pipe(Effect.provideService(WorkerCpu, onCpu)), { signal });
+	return {
+		facts: (bytes, signal) => run(image(bytes, { kind: 'facts' }, ImageMetadataSchema), signal),
+		jpeg: (bytes, maxEdge, signal) =>
+			run(image(bytes, { kind: 'jpeg', maxEdge }, bytesSchema), signal),
+		crop: (bytes, crop, signal) => run(image(bytes, { kind: 'crop', crop }, bytesSchema), signal),
+		preview: (bytes, mime, maxEdge, signal) =>
+			run(image(bytes, { kind: 'preview', maxEdge, mime }, ImagePreviewSchema), signal)
+	};
 };
+/** The one for a host that bills nobody. */
+export const images_port: ImagesPort = make_images_port(() => {});

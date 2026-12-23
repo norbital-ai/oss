@@ -74,6 +74,17 @@ const parse = Effect.scoped(
 			pages.push(section);
 		}
 		port.postMessage({ body: pages.join('\n\n'), pageCount: document.numPages });
+		port.ref();
 	})
 );
-NodeRuntime.runMain(parse);
+NodeRuntime.runMain(
+	parse.pipe(
+		Effect.catchTag('PdfFailure', (error) =>
+			Effect.sync(() => {
+				if (parentPort === null) throw error;
+				parentPort.postMessage({ failed: error.message });
+				parentPort.ref();
+			})
+		)
+	)
+);

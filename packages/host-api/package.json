@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/host-api",
-	"version": "0.0.27",
+	"version": "0.0.28",
 	"description": "The Host API: the versioned contract between a host and a Fuselage release \u2014 HOST_API version, port types, boundary Schemas, a conformance kit and the Node port implementations every host shares (`./node`).",
 	"type": "module",
 	"sideEffects": false,
@@ -14,9 +14,9 @@
 			"types": "./build/node.d.ts",
 			"default": "./build/node.js"
 		},
-		"./node/guest-hooks": {
-			"types": "./build/node/guest-hooks.d.ts",
-			"default": "./build/node/guest-hooks.js"
+		"./node/*": {
+			"types": "./build/node/*.d.ts",
+			"default": "./build/node/*.js"
 		}
 	},
 	"files": [

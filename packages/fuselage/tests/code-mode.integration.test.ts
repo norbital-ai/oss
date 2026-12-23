@@ -4,21 +4,15 @@
 // - Each tool in one place: direct tools in `tools[]`, script tools in the Code Mode API
 // - Pause-and-ask permission from inside `run_js` + session-scoped "allow similar" grants
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
-import { afterAll } from 'vitest';
-import { Context, Effect, Exit, Layer, Result, Schema, Scope, Stream } from 'effect';
+import { Context, Effect, Layer, Result, Schema, Stream } from 'effect';
 import { where } from '@norbital-ai/store';
 import type { AiEvent, AiRequest, AiResponse } from '@norbital-ai/host-api';
 import { Port } from '@norbital-ai/host-api';
-import {
-	makeTypeService,
-	type LangWorkspace,
-	type TypeServiceShape
-} from '@norbital-ai/host-api/node';
+import type { TypingError } from '@norbital-ai/host-api/node';
 import { exposed } from '../src/engine/access/authority.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import { decodeAutomationInput, decodeInput } from '../src/engine/callables/decode.ts';
@@ -30,19 +24,22 @@ import { importPlan } from '../src/engine/write/import.ts';
 import {
 	automationSignatures,
 	buildCodeModeScopeDts,
-	buildTypeQueryPreamble,
-	codeModeApi,
-	expandPermissionScope,
+	inputType,
+	type WorkspaceScope
+} from '../src/engine/agent/code-mode-scope.ts';
+import { codeModeApi } from '../src/engine/agent/code-mode-sdk.ts';
+import {
 	formatCodeModeFailure,
 	formatCodeModeSuccess,
-	lintCodeModeResult,
+	resultWarnings
+} from '../src/engine/agent/code-mode-result.ts';
+import {
+	expandPermissionScope,
 	permissionScopeOf,
 	permissionScopesOf,
-	scopeMatches,
-	typeExpressionsForName,
-	type WorkspaceScope
-} from '../src/engine/agent/code-mode-lint.ts';
-import { namesFromManifest } from '../src/engine/agent/code-mode-names.ts';
+	scopeMatches
+} from '../src/engine/agent/permission-scope.ts';
+import { LayerRequestSchema } from '../src/protocol/read-request.ts';
 import { sessionScoped } from '../src/protocol/schema.ts';
 import type { AgentTool } from '../src/engine/agent/tools/types.ts';
 import {
@@ -50,34 +47,33 @@ import {
 	parseInputBlocks
 } from '../src/engine/agent/code-mode-input-blocks.ts';
 import { hiddenEditToolsForModel, usesPatchModel } from '../src/engine/agent/model-policy.ts';
-import { transcriptRow } from '../src/engine/agent/schema.ts';
-import { stepView } from '../src/shell/agent/view.ts';
+import { transcriptRow } from '../src/engine/agent/transcript-row.ts';
+import { stepView } from '../src/shell/agent/steps.ts';
 import { respond_system_1, TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
+import {
+	fullModules,
+	OSS_MODULES,
+	scriptChecker,
+	scriptWorkspace
+} from './support/script-checker.ts';
 
-const OSS_MODULES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'node_modules');
-let typingScope: Scope.Closeable | undefined;
-let typingService: TypeServiceShape | undefined;
-const getTypeService = async (): Promise<TypeServiceShape> => {
-	if (typingService !== undefined) return typingService;
-	const scope = Effect.runSync(Scope.make());
-	typingScope = scope;
-	const svc = await Effect.runPromise(makeTypeService().pipe(Effect.provideService(Scope.Scope, scope)));
-	typingService = svc;
-	return svc;
+const checker = scriptChecker();
+const FULL_MODULES = fullModules();
+/** Every script and type below is asked twice, over the small type file and over the full declarations: one answer. */
+const bothTypes = async <A>(
+	ask: (modules: string) => Effect.Effect<{ readonly answer: A }, TypingError>
+) => {
+	expect(existsSync(join(OSS_MODULES, '@norbital-ai/fuselage/build/script-types.d.ts'))).toBe(true);
+	const { answer } = await Effect.runPromise(ask(OSS_MODULES));
+	expect(answer).toEqual((await Effect.runPromise(ask(FULL_MODULES))).answer);
+	return answer;
 };
-afterAll(async () => {
-	if (typingScope !== undefined) {
-		await Effect.runPromise(Scope.close(typingScope, Exit.void));
-		typingScope = undefined;
-		typingService = undefined;
-	}
-});
 
 /** A manifest with every output, write, automation and file sync in reach, its system models' included. */
 const everything = (manifest: EngineManifest): WorkspaceScope => ({
 	outputs: (model) => Object.keys(layered(manifest).exposures[model]?.outputs ?? {}),
-	writable: (model, verb) => new Set(layered(manifest).exposures[model]?.[verb]?.columns[model] ?? []),
+	writable: (model, verb, path) => new Set(layered(manifest).exposures[model]?.[verb]?.columns[path] ?? []),
 	acts: new Set(
 		Object.entries(layered(manifest).exposures).flatMap(([model, exposure]) => [
 			...(exposure.create === undefined ? [] : [`${model}.create`, `${model}.import`]),
@@ -86,21 +82,24 @@ const everything = (manifest: EngineManifest): WorkspaceScope => ({
 		])
 	),
 	automations: new Set(Object.keys(manifest.automations ?? {})),
-	syncs: new Set(
+	syncs: new Map(
 		Object.entries(manifest.exposures).flatMap(([model, exposure]) =>
-			Object.entries(exposure.syncs ?? {}).flatMap(([sync, entry]) => (entry.with === 'file' ? [`${model}.${sync}`] : []))
+			Object.entries(exposure.syncs ?? {}).flatMap(([sync, entry]) =>
+				entry.with === 'file' ? [[`${model}.${sync}`, ['import'] as const] as const] : []
+			)
 		)
 	),
-	admin: true
+	admin: true,
+	settings: 'workspace'
 });
 
 type ScopeSpec = {
 	readonly scopeDts: string;
-	readonly fallbackNames?: string;
+	readonly manifest: EngineManifest | undefined;
 	readonly tenant: string;
 };
 
-/** Builds the actor-scoped `CodeModeScope` `.d.ts` + virtual `.norbital/names.ts` for the unified TS 7 service. */
+/** The scope an actor's scripts are checked in, and the manifest its names are written from. */
 const scopeFor = (
 	tools: readonly AgentTool[],
 	m?: EngineManifest,
@@ -112,12 +111,11 @@ const scopeFor = (
 	tenant = 'code-mode-test'
 ): ScopeSpec => ({
 	scopeDts: buildCodeModeScopeDts(
-		m,
-		m === undefined ? undefined : everything(m),
+		m === undefined ? undefined : { manifest: m, scope: everything(m) },
 		tools.filter((tool) => tool.caller === 'script'),
-		options
+		{ ledgers: ['$runs', '$approvals', '$logs', '$audit'], ...options }
 	),
-	...(m === undefined ? {} : { fallbackNames: namesFromManifest(m) }),
+	manifest: m,
 	tenant
 });
 
@@ -132,15 +130,10 @@ const lintScript = async (
 		readonly appendScopeDts?: string;
 	} = { http: false }
 ) => {
-	const svc = await getTypeService();
-	const ws: LangWorkspace = {
-		tenant: spec.tenant,
-		files: spec.fallbackNames === undefined ? new Map() : new Map([['.norbital/names.ts', spec.fallbackNames]]),
-		modules: OSS_MODULES
-	};
+	const service = await Effect.runPromise(checker);
 	const scopeDts = `${options.prependScopeDts ?? ''}${spec.scopeDts}${options.appendScopeDts ?? ''}`;
-	const { answer } = await Effect.runPromise(
-		svc.checkScript(ws, {
+	return bothTypes((modules) =>
+		service.check(scriptWorkspace(spec.tenant, spec.manifest, modules), {
 			code,
 			scopeDts,
 			http: options.http,
@@ -148,32 +141,29 @@ const lintScript = async (
 			...(options.inputNames === undefined ? {} : { inputNames: options.inputNames })
 		})
 	);
-	return answer;
 };
 
-const describeTypeExpr = async (
+/** What one call takes, as `describe_workspace` shows it; undefined for a call this scope does not hold. */
+const inputOf = async (
 	tools: readonly AgentTool[],
 	m: EngineManifest,
-	expr: string,
+	path: string,
 	tenant = 'code-mode-describe'
-): Promise<string> => {
-	const svc = await getTypeService();
-	const preamble = buildTypeQueryPreamble(
-		buildCodeModeScopeDts(
-			m,
-			everything(m),
-			tools.filter((tool) => tool.caller === 'script'),
-			{ http: true, files: true, includeGlobals: false, target: 'module' }
-		)
+): Promise<string | undefined> => {
+	const scripted = tools.filter((tool) => tool.caller === 'script'),
+		type = inputType(path, everything(m), scripted);
+	if (type === undefined) return undefined;
+	const spec = scopeFor(tools, m, { http: true, files: true }, tenant),
+		service = await Effect.runPromise(checker);
+	const answer = await bothTypes((modules) =>
+		service.describe(scriptWorkspace(tenant, m, modules), {
+			preamble: spec.scopeDts,
+			expressions: [type.shown]
+		})
 	);
-	const ws: LangWorkspace = {
-		tenant,
-		files: new Map([['.norbital/names.ts', namesFromManifest(m)]]),
-		modules: OSS_MODULES
-	};
-	const { answer } = await Effect.runPromise(svc.describeTypes(ws, { preamble, expressions: [expr] }));
-	const first = answer[0];
-	return first !== undefined && first.ok ? first.type : '';
+	const shown = answer[0];
+	if (shown?.ok !== true) throw new Error(`${path}: ${shown?.error}`);
+	return shown.type;
 };
 
 describe('code-mode static script & result linter', () => {
@@ -221,10 +211,23 @@ describe('code-mode static script & result linter', () => {
 			],
 			{ http: false }
 		);
-		expect(api).toMatch(/readonly look_up: \(input: \{ readonly q: string \}\) => Promise<\{ readonly results: /);
+		expect(api).toMatch(/look_up\(input: \{ q: string \}\): Promise<\{ results: /);
 		expect(api).not.toMatch(/\b(any|unknown)\b/);
 		expect(api).not.toContain('CodeModeRead');
 		expect(api).not.toContain('CodeModeLedger');
+	});
+
+	it('leaves a long host input to describe_workspace where the turn holds it', () => {
+		const steps = Array.from({ length: 30 }, (_, i) => `step_${i}`);
+		const tool = {
+			name: 'browser',
+			description: 'Opens a page.',
+			input: { type: 'object', properties: { steps: { type: 'array', items: { enum: steps } } } }
+		};
+		expect(codeModeApi([tool], { http: false })).toContain('"step_29"');
+		expect(codeModeApi([tool], { http: false, described: true })).toContain(
+			"browser(input?: Input /* describe_workspace 'tools.browser' */): Promise<Json>;"
+		);
 	});
 
 	it('refuses http() before running when its run_js call did not enable HTTP', async () => {
@@ -296,10 +299,17 @@ describe('code-mode static script & result linter', () => {
 			spec,
 			{ http: false }
 		);
-		expect(!aliased.ok && aliased.diagnostics.some((d) => d.message.includes("'pending' is not a model"))).toBe(true);
-		// a request declared apart from its call widens its literals; the refusal says so and how to keep them
-		const apart = await lintScript(
+		expect(!aliased.ok && aliased.diagnostics.some((d) => d.message.includes("'pending' is no model"))).toBe(true);
+		// a request declared apart from its call is held as written; one the script changes later widens, and the refusal
+		// says how to keep it
+		const kept = await lintScript(
 			`const req = { quotes: { fields: ['title'] } }; return await tools.read({ request: req });`,
+			spec,
+			{ http: false }
+		);
+		expect(kept).toMatchObject({ ok: true, js: expect.not.stringContaining('as const') });
+		const apart = await lintScript(
+			`const fields = ['title']; fields.push('amount'); return await tools.read({ request: { quotes: { fields } } });`,
 			spec,
 			{ http: false }
 		);
@@ -467,7 +477,7 @@ describe('code-mode static script & result linter', () => {
 				expect(importSecret.diagnostics.some((d) => d.code === 'TS2304')).toBe(true);
 			}
 
-			// 3. Cross-tenant isolation on the unified TypeService: tenant A globals never leak into tenant B
+			// 3. Isolation in the one checker: tenant A globals never leak into tenant B
 			const tenantA = await lintScript(
 				`return TENANT_A_ONLY;`,
 				{ ...spec, tenant: 'cm-tenant-a' },
@@ -537,14 +547,14 @@ describe('code-mode static script & result linter', () => {
 		const api = codeModeApi(fakeTools.filter((tool) => tool.caller === 'script'), { http: false });
 		for (const name of direct) {
 			expect(dts).not.toContain(`"${name}"`);
-			expect(api).not.toContain(`readonly ${name}:`);
+			expect(api).not.toMatch(new RegExp(`\\b${name}\\(input`));
 		}
 		for (const name of ['read', 'act']) {
 			expect(dts).toContain(`"${name}"`);
-			expect(api).toContain(`readonly ${name}:`);
+			expect(api).toMatch(new RegExp(`\\b${name}\\(`));
+			// a script tool's declaration carries its description as its doc
+			expect(api).toContain(`${name} tool`);
 		}
-		// a script tool's declaration carries its description as its doc
-		expect(api).toContain('  /** act tool */\n  readonly act:');
 
 		const dup = parseInputBlocks("// @input: a <<'E'\nx\nE\n// @input: a <<'E'\ny\nE\nreturn inputs.a;");
 		expect(dup.ok).toBe(false);
@@ -603,16 +613,7 @@ describe('code-mode static script & result linter', () => {
 		expect(typoBlock.ok).toBe(false);
 	});
 
-	it('lints empty returns but never sizes or clips a result, and derives tight permission scopes', () => {
-		const empty = lintCodeModeResult(null);
-		expect(empty.ok).toBe(false);
-
-		// size is the transcript's bound: a large answer passes whole, its long strings unclipped
-		const rows = Array.from({ length: 300 }, (_, i) => ({ id: `row-${i}`, blob: 'x'.repeat(200) }));
-		expect(lintCodeModeResult(rows)).toEqual({ ok: true, value: rows, warnings: [] });
-		const long = { summary: 'ok', raw: 'a'.repeat(100_000) };
-		expect(lintCodeModeResult(long)).toEqual({ ok: true, value: long, warnings: [] });
-
+	it('derives tight permission scopes', () => {
 		expect(permissionScopeOf('act', { acts: { 'quotes.create': [{ title: 'A' }] } })).toBe(
 			'act:quotes.create'
 		);
@@ -702,6 +703,91 @@ describe('code-mode static script & result linter', () => {
 			{ http: false }
 		);
 		expect(badUpdateShape.ok).toBe(false);
+	});
+
+	it('takes what a person would write, and says what to write for each shape the assistant guessed wrong', async () => {
+		const strict = scopeFor(sampleTools, manifest, { http: false, files: true }, 'cm-strict');
+		const lint = (code: string) => lintScript(code, strict, { http: false });
+		for (const [what, code] of [
+			['a date built from parts', "const m = 3; const d = `2026-${String(m).padStart(2, '0')}-01T00:00:00Z`; return (await tools.read({ request: { quotes: { where: { created_at: { gte: d } } } } })).quotes.rows;"],
+			['a map keyed by a row id', "const { quotes } = await tools.read({ request: { quotes: { fields: ['title'] } } }); const by = new Map(quotes.rows.map((q) => [q.id, q.title])); return by.get(quotes.rows[0]?.id ?? '') ?? null;"],
+			['an aggregate left out', "const { quotes } = await tools.read({ request: { quotes: { fields: ['title'], aggregate: undefined } } }); return { total: quotes.total, rows: quotes.rows };"],
+			['what an aggregate asked for', "const { quotes } = await tools.read({ request: { quotes: { aggregate: { count: true, max: ['title'], by: { month: 'created_at' } } } } }); return quotes.rows.map((row) => [row.key.created_at.slice(0, 7), row.count + 1, row.max.title]);"],
+			['rows put in a list of its own and changed there', "let rows = []; const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); if (r.quotes.total > 0) rows = r.quotes.rows; for (const row of r.quotes.rows) row.title = row.title?.trim() ?? null; return rows;"],
+			['counts kept by a field that may be empty', "const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); const by = {}; for (const row of r.quotes.rows) by[row.title] = (by[row.title] ?? 0) + 1; return by;"],
+			['an answer sorted in place', "const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); r.quotes.rows.sort((a, b) => String(a.title).localeCompare(String(b.title))); r.quotes.rows.reverse(); return r.quotes.rows.slice(0, 5);"],
+			['conditions kept apart from their calls', "const newest = { where: { or: [{ title: { like: '%a%' } }, { amount: { gt: 0 } }] }, order_by: { title: 'desc' } }; const [a, b] = await Promise.all([tools.read({ request: { quotes: { ...newest, limit: 5 } } }), tools.read({ request: { quotes: { where: { ...newest.where, title: { is_null: false } }, aggregate: { count: true } } } })]); return { a: a.quotes.rows, b: b.quotes.count };"],
+			['a list filled later', "const out = []; for (const q of (await tools.read({ request: { quotes: { fields: ['title'] } } })).quotes.rows) out.push(q.title); return out;"],
+			[
+				'a second read of one model under a name of its own',
+				"const a = await tools.read({ request: { quotes: { fields: ['title'], limit: 5 }, dear: { model: 'quotes', where: { amount: { gt: 9 } }, aggregate: { count: true, sum: ['amount'] } } } }); return [a.quotes.rows[0]?.title.length, a.dear.count, a.dear.sum.amount];"
+			],
+			[
+				'values that may be missing, given to functions of its own',
+				"const r = await tools.read({ request: { quotes: { fields: ['id', 'title'] } } }); const by = new Map(r.quotes.rows.map((q) => [q.id, q.title])); const short = (text: string) => text?.slice(0, 5); return r.quotes.rows.map((q) => [short(q.title), by.get(q.title), String(q.title).replace(/[&<]/g, (c) => ({ '&': '&amp;', '<': '&lt;' })[c])]);"
+			],
+			[
+				'a name tried beside one the answer has',
+				"const r = await tools.read({ request: { quotes: { aggregate: { count: true, by: ['title'] } } } }); return r.quotes.rows.map((row) => row.key.name ?? row.key.title ?? '?');"
+			],
+			[
+				'a list the script filtered itself',
+				"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); const titles = r.quotes.rows.map((q) => q.title || null).filter(Boolean); return await tools.read({ request: { quotes: { where: { title: { in: titles } } } } });"
+			],
+			[
+				'a list it filtered of what may be missing',
+				"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); const titles = r.quotes.rows.map((q) => (q.title === '' ? undefined : q.title)).filter(Boolean); return await tools.read({ request: { quotes: { where: { title: { in: titles } } } } });"
+			],
+			[
+				'a list gathered from an answer cast to any',
+				"const ids = [...new Set((input as any).rows)]; return await tools.read({ request: { quotes: { where: { id: { in: ids } }, limit: 5 } } });"
+			]
+		] as const) {
+			const res = await lint(code);
+			expect(res.ok, `${what}: ${JSON.stringify(res)}`).toBe(true);
+		}
+		for (const [code, said] of [
+			["return await tools.read({ request: { model: 'quotes', fields: ['title'] } });", /keyed by model name/],
+			["return await tools.read({ request: { quotes: { select: ['title'] } } });", /'select' is no relation .* read option \(fields, where/],
+			["return await tools.read({ request: { quotes: { group_by: 'title' } } });", /'group_by' is no relation .* aggregate: \{ count, sum, avg, min, max, by \}/],
+			["return await tools.read({ request: { quotes: { aggregate: { count: true, by: 'title' }, order_by: 'title' } } });", /aggregate answers totals in place of rows/],
+			["return (await tools.read({ request: { quotes: { aggregate: { count: true } } } })).count;", /A read answers by model: .*\.quotes\.count/],
+			["return (await tools.read({ request: { quotes: { aggregate: { count: true } } } })).quotes.max;", /'max' does not exist on type '\{ readonly count: number; \}'/],
+			["return (await tools.read({ request: { quotes: { fields: ['title'] } } })).rows;", /A read answers by model: \.quotes\.rows/],
+			["const [q] = await tools.read({ request: { quotes: { fields: ['title'] } } }); return q;", /\.quotes\.rows, .* not the answer itself/],
+			["return await tools.read({ request: { quotes: { fields: ['id', 'titel'] } } });", /^'titel' is no field of quotes you may read/m],
+			["return await tools.read({ request: { quotes: { fields: { title: true } } } });", /fields is a list of field names/],
+			["return await tools.read({ request: { quotes: { columns: { title: true } } } });", /'columns' is no relation of quotes and no read option/],
+			["return await tools.read({ request: { quotes: { aggregate: { count: true }, by: ['title'] } } });", /'by' goes inside aggregate/],
+			["return await tools.read({ request: { quotes: { limit: 1 }, dear: { where: { amount: { gt: 9 } } } } });", /'dear' is no model or ledger you may read\. A read under a name of your own says its model: dear: \{ model:/],
+			["return await tools.read({ request: { dear: { model: 'quote', limit: 1 } } });", /'quote' is no model you may read/],
+			["return await tools.read({ request: { dear: { model: 'quotes', fields: ['titel'] } } });", /'titel' is no field of quotes you may read/],
+			["return (await tools.read({ request: { dear: { model: 'quotes', aggregate: { count: true } } } })).dear.max;", /'max' does not exist on type/],
+			["const newest = { order_by: { title: 'newest' } }; return await tools.read({ request: { quotes: newest } });", /newest/],
+			["const { quotes } = await tools.read({ request: { quotes: { fields: ['title'], limit: 5 } } }); return quotes.rows.map((q) => q.title.name);", /A link listed in fields is its id: join it/]
+		] as const) {
+			const res = await lint(code);
+			expect(res.ok, code).toBe(false);
+			const text = res.ok ? '' : res.diagnostics.map((d) => d.message).join('\n');
+			expect(text, code).toMatch(said);
+			expect(text.length, code).toBeLessThan(600);
+		}
+		const kept = await lint("const req = { quotes: { fields: ['title', 'cost'] } }; return (await tools.read({ request: req })).quotes.rows;");
+		expect(kept.ok ? [] : kept.diagnostics.map(({ message }) => message)).toEqual([expect.stringContaining('write it inside the call')]);
+		// a name no answer has is no fallback
+		for (const code of [
+			"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((row) => row.name ?? '?');",
+			"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((row) => row.name ?? row.label);",
+			"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((row) => row.customer.name ?? row.title);"
+		])
+			expect((await lint(code)).ok, code).toBe(false);
+		// a mistake in a read under a name of its own is told where that model takes it
+		const named = await lint(
+			"return await tools.read({ request: { dear: { model: 'quotes', where: { amount: { over: 9 } } } } });"
+		);
+		expect(named.ok ? [] : named.diagnostics.map(({ at }) => at)).toEqual([
+			['read', 'request', 'quotes', 'where', 'amount', 'over']
+		]);
 	});
 
 	it('types where by kind, an aggregate root by its measures, and only the writes and answers the tools have', async () => {
@@ -821,18 +907,11 @@ describe('code-mode static script & result linter', () => {
 			}
 		}
 
-		// Result linter fuzzing: NaN / Infinity / deep nesting / hostile strings
-		const nonFinite = lintCodeModeResult({
-			total: Number.NaN,
-			ratio: 'Infinity'
-		});
-		expect(nonFinite.ok).toBe(true);
-		if (nonFinite.ok) {
-			expect(nonFinite.warnings.some((d) => d.code === 'result/non-finite-number')).toBe(true);
-		}
+		// a number that is not one is warned of, at any depth; a deep value is not
+		expect(resultWarnings({ total: Number.NaN, ratio: 'Infinity' }).map((d) => d.code)).toContain('result/non-finite-number');
 		let deep: import('../src/decl/values.ts').Json = { leaf: 'ok' };
 		for (let i = 0; i < 12; i++) deep = { child: deep };
-		expect(lintCodeModeResult(deep).ok).toBe(true);
+		expect(resultWarnings(deep)).toEqual([]);
 	});
 
 	it('statically rejects invalid ledger filter keys ($runs.state, $logs.fields) and allows many:true file arrays in tools.act', async () => {
@@ -905,9 +984,9 @@ describe('code-mode static script & result linter', () => {
 			{ http: false }
 		);
 		expect(goodLedgersAndFiles.ok).toBe(true);
-		// each rule has one home: the read grammar and the ledger filters in `read`'s declaration, crops in `read_file`'s; zero any/unknown
-		expect(api).toContain('each root once');
-		expect(api).toContain('crops');
+		// a ledger's filters are its own hover's; the reference says they are flat
+		expect(api).toContain('no where or fields');
+		expect(api).not.toContain('crops');
 		expect(api).not.toMatch(/\b(any|unknown)\b/);
 	});
 
@@ -1634,9 +1713,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
 		const spec = scopeFor(sampleTools, manifest, { http: true, files: true }, 'cm-ledger-pipe');
 		expect(fixedTools('staff', false, { source: true, delegation: true }).find((tool) => tool.name === 'task')?.caller).toBe('direct');
-		const quotesActType = await describeTypeExpr(sampleTools, manifest, 'NonNullable<CodeModeActs<__CodeModeScope>["quotes.create"]>', 'cm-ledger-pipe');
-		expect(quotesActType).toContain('title');
-		expect(quotesActType).not.toMatch(/\b(any|unknown)\b/);
+		expect(await inputOf(sampleTools, manifest, 'tools.act.quotes.create', 'cm-ledger-pipe')).toMatch(/^\(?\{ .*\btitle\b.*\}\)?\[\]/);
 		expect(spec.scopeDts).toContain('"$logs"');
 
 		const ledgerOk = await lintScript(
@@ -1749,49 +1826,41 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
 		const richScope = everything(richManifest);
 		const spec = scopeFor(sampleTools, richManifest, { http: false, files: true }, 'cm-rich');
-		const sigs = automationSignatures(richManifest, richScope);
 		const scripted = sampleTools.filter((tool) => tool.caller === 'script');
-		// the catalogue's automation line and TS 7 resolved declarations match runtime decoders with zero any/unknown
-		expect(sigs.get('allocate')).toContain('mode: "fifo" | "pro_rata"');
-		const allocateType = await describeTypeExpr(
-			sampleTools,
-			richManifest,
-			typeExpressionsForName(richManifest, richScope, scripted, 'allocate')[0]?.expr ?? '',
-			'cm-rich'
-		);
-		expect(allocateType).toContain('automation: "allocate"');
-		expect(allocateType).not.toMatch(/\b(any|unknown)\b/);
-		expect(typeExpressionsForName(richManifest, richScope, scripted, 'hidden_internal')).toEqual([]);
-		// only file syncs are declared: a remote sync is never the agent's
-		const sheetType = await describeTypeExpr(
-			sampleTools,
-			richManifest,
-			typeExpressionsForName(richManifest, richScope, scripted, 'quotes.sheet')[0]?.expr ?? '',
-			'cm-rich'
-		);
-		expect(sheetType).toContain('mode: "import"');
-		expect(sheetType).toContain('file:');
-		expect(sheetType).not.toMatch(/\b(any|unknown)\b/);
-		expect(typeExpressionsForName(richManifest, richScope, scripted, 'quotes.erp')).toEqual([]);
-		expect(typeExpressionsForName(richManifest, richScope, scripted, 'quotes.push_only')).toEqual([]);
-		// Pre-code `typeof tools` & `QueryWhere<'quotes'>` inspect exact editor shapes with zero `any` or `unknown`
-		for (const expr of [
-			'typeof tools',
-			'typeof tools.act',
-			'typeof tools.read',
-			'QueryWhere<"quotes">',
-			'Row<"quotes">'
-		]) {
-			const resolved = await describeTypeExpr(sampleTools, richManifest, expr, 'cm-rich');
-			expect(resolved.length, `${expr} must resolve`).toBeGreaterThan(0);
-			expect(resolved, `${expr} must not contain any or unknown`).not.toMatch(/\b(any|unknown)\b/);
+		expect(automationSignatures(richManifest, richScope).get('allocate')).toContain('mode: "fifo" | "pro_rata"');
+		// one call's input is spelled out before a script is written: every name a literal may set, no alias left unopened
+		const takes = (path: string) => inputOf(sampleTools, richManifest, path, 'cm-rich');
+		const shown = {
+			read: await takes('tools.read.quotes'),
+			create: await takes('tools.act.quotes.create'),
+			run: await takes('tools.run.allocate'),
+			sync: await takes('tools.sync.quotes.sheet'),
+			runs: await takes('tools.read.$runs'),
+			document: await takes('tools.document')
+		};
+		for (const [path, text = ''] of Object.entries(shown)) {
+			expect(text, path).toMatch(/^\(?\{ /);
+			expect(text, path).not.toMatch(/\b(any|unknown|never|undefined)\b|error:|__@|CodeMode|ScalarOps|\u0001/);
 		}
-		// the canonical filter operators ride `read`'s declaration (no invented `neq` / `starts_with`)
+		expect(shown.read).toMatch(/\bwhere\?: \{ .*\btitle\?/);
+		expect(shown.read).toContain('in?: ("draft" | "sent")[]');
+		for (const option of Object.keys(LayerRequestSchema.fields)) expect(shown.read).toMatch(new RegExp(`\\b${option}\\b`));
+		expect(shown.create).toContain('status?: "draft" | "sent"');
+		expect(shown.run).toContain('automation: "allocate"');
+		expect(shown.run).toContain('mode: "fifo" | "pro_rata"');
+		expect(shown.sync).toContain('mode: "import"; file: ');
+		expect(shown.document).toContain('landscape?: boolean');
+		// nothing for what the actor cannot start: a remote sync, an automation kept from agents, a tool or model it does not hold
+		for (const path of ['tools.sync.quotes.erp', 'tools.sync.quotes.push_only', 'tools.act.quotes.approve', 'tools.nope'])
+			expect(await takes(path), path).toBeUndefined();
+		expect(await takes('tools.read.ghost')).toBe('never');
 		const api = codeModeApi(scripted, { http: false });
-		expect(api).toContain('eq|ne|lt|lte|gt|gte|in|is_null');
-		expect(api).toContain('like:');
+		// the canonical filter operators ride the reference (no invented `neq` / `starts_with`), with every option a read takes
+		expect(api).toContain('in');
+		expect(api).toContain('like');
 		expect(api).not.toContain('neq');
 		expect(api).not.toMatch(/\bstarts_with\b/);
+		for (const option of Object.keys(LayerRequestSchema.fields)) expect(api, option).toMatch(new RegExp(`\\b${option}\\??:`));
 
 		// Valid automation calls (required input, input_file, no-input automation)
 		expect(

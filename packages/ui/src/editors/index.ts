@@ -11,5 +11,5 @@ export type { CommandItem, CommandTrigger } from './command-menu.js';
 export { default as MarkdownEditor, type MarkdownEditorProps } from './markdown-editor.svelte';
 export { default as ReadonlyMarkdown } from './readonly-markdown.svelte';
 export { default as RichMarkdownEditor } from './rich-markdown-editor.svelte';
-export { markdown_html } from './markdown.js';
+export { markdown_blocks } from './markdown.js';
 export { highlighted_line } from './highlight.svelte.js';
