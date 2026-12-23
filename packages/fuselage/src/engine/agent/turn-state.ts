@@ -115,6 +115,7 @@ export class TurnState {
 	readonly guard = new CallGuard();
 	readonly receipts: Receipt[];
 	readonly files: ToolContext['files'];
+	readonly looks: ToolContext['looks'] = new Map();
 	mcpTools: Listed<McpTool> | null = null;
 	hostTools: Listed<HostTool> | null = null;
 

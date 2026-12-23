@@ -96,7 +96,7 @@ export class MessageDraft {
 				: new File([file], file.name, { type, lastModified: file.lastModified });
 		});
 		this.#acts.problem = typed.some((file) => !acceptsAttachment(file.type) || file.size === 0)
-			? t('Attach a nonempty document, image, recording, archive, 3D model or text file.')
+			? t('Attach a nonempty document, image, recording, video, archive, 3D model or text file.')
 			: this.#files + typed.length > MOST_FILES
 				? t('Attach at most 8 files.')
 				: typed.some((file) => file.size > ATTACHMENT_BYTES)

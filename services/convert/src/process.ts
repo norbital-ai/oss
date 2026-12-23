@@ -40,6 +40,8 @@ export type ProcessOptions = {
 	readonly detached?: boolean;
 	readonly timeoutMs?: number;
 	readonly captureStdout?: boolean;
+	/** What it wrote to stderr is the answer. */
+	readonly answersStderr?: boolean;
 	readonly maxStdoutBytes?: number;
 	readonly maxStderrChars?: number;
 };
@@ -193,7 +195,11 @@ export const runProcess = (
 						const signal = ended ?? (detached ? signalOf(code) : undefined) ?? null;
 						resume(
 							code === 0
-								? Effect.succeed(captureStdout ? Buffer.concat(stdoutChunks) : Buffer.alloc(0))
+								? Effect.succeed(
+										captureStdout
+											? Buffer.concat(stdoutChunks)
+											: Buffer.from(options.answersStderr === true ? stderr : '')
+									)
 								: Effect.fail(
 										detached && code === 127
 											? new ProcessFailed({

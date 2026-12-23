@@ -338,18 +338,19 @@ const lessons = ({ ctx, toolset }: Step, { guard }: TurnState, manifestHash: str
 const openAttached = Effect.fnUntraced(function* (step: Step) {
 	const { turn, state } = yield* Turn;
 	const { inputs } = state,
-		{ available } = step.toolset;
+		{ available } = step.toolset,
+		has = (tool: string) => available.some(({ name }) => name === tool);
 	if (inputs === state.opened) return false;
 	state.opened = inputs;
 	const reads = step.rows
 		.filter((row) => inputs.includes(row.id))
 		.flatMap(filesOf)
-		.flatMap(({ id, mime = '', name = '' }) =>
-			id === undefined || route(mime, name) === 'unsupported'
-				? []
-				: [`tools.read_file({ id: ${JSON.stringify(id)} })`]
-		);
-	if (reads.length === 0 || !available.some(({ name }) => name === 'read_file')) return false;
+		.flatMap(({ id, mime = '', name = '' }) => {
+			const how = route(mime, name),
+				opens = how === 'video' ? has('ffmpeg') : how !== 'unsupported';
+			return id !== undefined && opens ? [`tools.read_file({ id: ${JSON.stringify(id)} })`] : [];
+		});
+	if (reads.length === 0 || !has('read_file')) return false;
 	const code =
 			reads.length === 1
 				? `return await ${reads[0]};`

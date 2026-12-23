@@ -59,7 +59,7 @@ type Totals = { count: number; sum: { [Field]: string | null }; avg; min; max };
 /** Written values, by the kind the catalogue gives a field. */
 const ACT_TYPES = `/** Values: date "2026-01-31", instant ISO with zone, decimal and money text or number, link and file the id, period { from, to } ({ start, end } of instants), point { lat, lng }, null to clear. */
 type Act = {
-  "<model>.create"?: NewRow[]; // give id: crypto.randomUUID() to refer to it in the same act
+  "<model>.create"?: NewRow[]; // give id: crypto.randomUUID() to refer to it further down the same act
   "<model>.update"?: { target: { id, revision }; set: Changes }[]; // revision as last read
   "<model>.delete"?: { target: { id, revision } }[];
   "<model>.import"?: { rows: NewRow[]; on_conflict: "update" | "keep" | "refuse"; dry_run?: true }; // matches rows by the model's key
@@ -84,7 +84,9 @@ const SIGNATURES: { readonly [tool: string]: string } = {
 	read_file:
 		'read_file(input: { id: string; path?: string; offset?: number; limit?: number; text?: string; image?: number; page?: number; password?: string } | { name: string }): Promise<string | { text?, lines?, sheets?, entries?, attached?, note? }>',
 	read_output: 'read_output(input: { call: string }): Promise<string>',
-	document: `document(input: { to: ${CONVERT_TARGETS.map((to) => `"${to}"`).join(' | ')}; name: string; markdown: string; page?: ${PAPER_SIZES.map((size) => `"${size}"`).join(' | ')}; landscape?: boolean }): Promise<{ files: { id, name, mime, size }[] }>`,
+	ffmpeg:
+		'ffmpeg(input: { args: string[]; save?: boolean }): Promise<{ files: { id, name, mime, size }[]; shown?: string; log?: string }> // ["-i", id, "-vf", "crop=iw/2:ih/4:0:ih/2,scale=1600:-1", "a.jpg"]',
+	convert: `convert(input: { name: string; markdown: string; to: "pdf"; page?: ${PAPER_SIZES.map((size) => `"${size}"`).join(' | ')}; landscape?: boolean } | { name: string; markdown: string; to: ${CONVERT_TARGETS.filter((to) => to !== 'pdf').map((to) => `"${to}"`).join(' | ')} } | { id: string; to: "pdf"; name?: string }): Promise<{ files: { id, name, mime, size }[] }>`,
 	download: 'download(input: { url: string }): Promise<{ file: { id, name, mime, size } }>',
 	history:
 		'history(input: { query: string; scope?: "this" | "mine"; limit?: number }): Promise<{ hits: { conversation, seq, role, author, text, at }[] }>',

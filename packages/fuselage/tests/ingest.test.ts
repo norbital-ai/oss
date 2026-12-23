@@ -50,7 +50,7 @@ describe('route', () => {
 		expect(route('text/plain', 'notes.txt')).toBe('text');
 		for (const mime of ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg'])
 			expect(route(mime, 'a')).toBe('audio');
-		expect(route('video/mp4', 'site.mp4')).toBe('unsupported');
+		expect(route('video/mp4', 'site.mp4')).toBe('video');
 		expect(route('application/acad', 'plan.dwg')).toBe('unsupported');
 		expect(route('application/zip', 'a.zip')).toBe('convert');
 		expect(route('application/octet-stream', 'src.tar.gz')).toBe('convert');
@@ -60,7 +60,7 @@ describe('route', () => {
 		expect(route('', 'records.CSV')).toBe('convert');
 		expect(route('application/octet-stream', 'readings.tsv')).toBe('convert');
 		expect(route('', 'shape.glb')).toBe('unsupported');
-		expect(route('video/mp4', 'notes.csv')).toBe('unsupported');
+		expect(route('video/mp4', 'notes.csv')).toBe('video');
 		expect(route('', 'constructor')).toBe('unsupported');
 		expect(route('application/octet-stream', 'plan.dwg')).toBe('unsupported');
 		// what happened, never which tool to reach for

@@ -899,6 +899,35 @@ describe('in-app turns', () => {
 			expect(ai.requests).toHaveLength(1);
 		}))
 	);
+	it.live('a file a script makes for the person shows on its step, whatever the script answers', () =>
+		Effect.scoped(Effect.gen(function* () {
+			const { agent, user, context } = yield* setup([]);
+			const ann = yield* user('script-files', { admin: true });
+			const c = yield* agent.start({ owner: ann });
+			const ai = cassette([
+				use('run_js', {
+					code: `const made = await tools.convert({ name: 'Offer', markdown: '# Offer', to: 'docx' });
+						return { offer: made.files[0]?.id, words: 1 };`
+				}),
+				say('Here it is.')
+			]);
+			const other = yield* Layer.build(TestWorkspace.layer({
+				manifest, guest: yield* guest, now: new Date().toISOString(),
+				ports: Layer.merge(ai.layer, Convert.fromAbi({
+					targets: ['docx'], convert: () => Promise.resolve(new TextEncoder().encode('PK docx'))
+				})),
+				db: Layer.succeed(TenantDb, Context.get(context, TenantDb))
+			}));
+			yield* agent.post({ conversation: c, as: { member: ann }, text: 'Write the offer' });
+			yield* Context.get(other, Agents).drain(c);
+			const rows = (yield* agent.transcript(c)).flatMap((row) => transcriptRow(row, true, false) ?? []);
+			expect(rows.filter(({ role }) => role === 'tool').map(({ files }) => files)).toEqual([
+				[{ id: expect.any(String), name: expect.stringContaining('Offer'), mime: expect.stringContaining('wordprocessingml') }]
+			]);
+			// the model is told what its script answered, and nothing twice
+			expect(JSON.stringify(toolResults(required(ai.requests.at(-1))))).not.toContain('"made"');
+		}))
+	);
 	it.live('Stop on another worker fences a late model write before dispatch', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, context, t } = yield* setup([]);

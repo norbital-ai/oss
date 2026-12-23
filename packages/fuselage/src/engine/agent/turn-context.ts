@@ -386,6 +386,7 @@ export const buildToolContext = Effect.fn('Agents.context')(function* (
 		reading: agent.reading,
 		validators: agent.validators,
 		files: state.files,
+		looks: state.looks,
 		jobs: work,
 		inlineMs: config.host_inline_ms,
 		model,

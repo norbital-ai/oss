@@ -44,7 +44,7 @@ export type AgentEngine = {
 	approvals: ApprovalsShape;
 	files?: Files['Service'] | undefined;
 	images?: Images['Service'] | undefined;
-	/** The host's document converter: the `document` tool, and its ingest port `read_file`. */
+	/** The host's converter: the `convert` and `ffmpeg` tools, and its ingest port `read_file`. */
 	convert?: Convert['Service'] | undefined;
 	/** Run ends as they are written (`RunEnds`): a run the agent started is a job that ends with it. */
 	runEnds?: PubSub.PubSub<readonly string[]> | undefined;

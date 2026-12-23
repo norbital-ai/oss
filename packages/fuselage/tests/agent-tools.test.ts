@@ -34,11 +34,14 @@ import {
 	type HttpRequest,
 	type HttpResponse,
 	type Ingested,
+	type IngestFile,
 	type LogRow,
 	off,
 	Port,
 	type RawDb,
 	REFERENCE,
+	type Transform,
+	type Transformed,
 	type WorkspacePort
 } from '@norbital-ai/host-api';
 import type { Authority } from '../src/engine/contracts.ts';
@@ -46,7 +49,7 @@ import { FuselageError } from '../src/protocol/errors.ts';
 import { sessionScoped } from '../src/protocol/schema.ts';
 import { conversationFiles, storeFile } from '../src/engine/agent/tools/files.ts';
 import { RESULT_BYTES, system } from '../src/engine/agent/context.ts';
-import { HIT_CHARS, OVERVIEW_BYTES } from '../src/engine/agent/tools/types.ts';
+import { CallOrigin, HIT_CHARS, OVERVIEW_BYTES } from '../src/engine/agent/tools/types.ts';
 import type { AgentEngine } from '../src/engine/agent/config.ts';
 import {
 	catalogue,
@@ -294,6 +297,7 @@ const ctx = (
 			reading: new Set(),
 			validators: new WeakMap(),
 			files: [],
+			looks: new Map(),
 			jobs: yield* jobs(),
 			setPlan: () => Effect.void,
 			ask: () => true,
@@ -350,6 +354,70 @@ const result = (x: ToolContext, name: string, input: Json) =>
 	Effect.flatMap(catalogue(x), (c) => c.run(name, input, 'call')).pipe(
 		madeBy({ by: 'assistant', conversation: x.conv.id, turn: x.turn, invocation: x.turn })
 	);
+const HTML = [
+	'<h1>Cover</h1>',
+	'<p>Tender for site works</p>',
+	'<h2>Pricing</h2>',
+	'<table>',
+	'<tr><td>Lot</td><td>Rate</td></tr>',
+	'<tr><td>7</td><td>12.50</td></tr>',
+	'</table>',
+	'<p><img src="image-1.png" alt="site plan"></p>',
+	'<p>End</p>'
+].join('\n');
+const PNG = encodePng({
+	width: 2,
+	height: 1,
+	channels: 4,
+	depth: 8,
+	data: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255])
+});
+const tender: Ingested = {
+	kind: 'document',
+	html: HTML,
+	images: [{ name: 'image-1.png', mime: 'image/png', bytes: PNG }],
+	meta: { stats: { pages: 2, bytes: 100, cpuMs: 40, wallMs: 90 } }
+};
+/** A context whose conversation holds one file of the person's. */
+const holding = (
+	conversation: string,
+	file: { name: string; mime: string; bytes: Uint8Array },
+	over: Parameters<typeof ctx>[0] = {},
+	engine: Parameters<typeof ctx>[1] = {}
+) =>
+	Effect.gen(function* () {
+		const x = yield* ctx({
+			attachments: { read: () => Effect.die('read through ingest') },
+			...over
+		}, engine);
+		x.conv = { ...x.conv, id: conversation };
+		const files = required(x.engine.files);
+		const blob = yield* files.put(file.bytes, file);
+		const id = randomUUID();
+		yield* x.engine.db.write({
+			text: `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by) VALUES ($1,$2,$3,$4,$5,$6,'sys_conversation.inputs',now(),'ann')`,
+			params: [id, file.name, file.mime, file.bytes.length, blob.key, blob.sha256]
+		});
+		yield* x.engine.db.write({
+			text: `INSERT INTO sys_conversation (id, owner, inputs) VALUES ($1, 'ann', $2::jsonb)`,
+			params: [conversation, JSON.stringify([{ id, name: file.name, mime: file.mime }])]
+		});
+		return { x, id };
+	});
+/** A converter that makes files of files as `make` answers. */
+const transforming = (
+	make: (files: readonly IngestFile[], how: Transform) => Transformed
+): { convert: NonNullable<AgentEngine['convert']> } => ({
+	convert: {
+		targets: ['pdf', 'docx'],
+		convert: () => Effect.die('converts files alone'),
+		transform: (files, how) =>
+			Effect.try({
+				try: () => make(files, how),
+				catch: (cause) => (cause instanceof FacilityFailure ? cause : FacilityFailure.invalid(String(cause)))
+			})
+	}
+});
 /** describe_workspace's whole answer for one name: its summary and its card. */
 const described = (x: ToolContext, name: string) =>
 	Effect.map(
@@ -2888,55 +2956,7 @@ it.effect('system discovery names a provider that could not list its models, nev
 );
 
 describe('read_file parses a file: filed in the outputs, read in windows', () => {
-	const HTML = [
-		'<h1>Cover</h1>',
-		'<p>Tender for site works</p>',
-		'<h2>Pricing</h2>',
-		'<table>',
-		'<tr><td>Lot</td><td>Rate</td></tr>',
-		'<tr><td>7</td><td>12.50</td></tr>',
-		'</table>',
-		'<p><img src="image-1.png" alt="site plan"></p>',
-		'<p>End</p>'
-	].join('\n');
-	const PNG = encodePng({
-		width: 2,
-		height: 1,
-		channels: 4,
-		depth: 8,
-		data: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255])
-	});
-	const tender: Ingested = {
-		kind: 'document',
-		html: HTML,
-		images: [{ name: 'image-1.png', mime: 'image/png', bytes: PNG }],
-		meta: { stats: { pages: 2, bytes: 100, cpuMs: 40, wallMs: 90 } }
-	};
 	/** A conversation `conversation` holding one uploaded file as its input; its context reads it. */
-	const holding = (
-		conversation: string,
-		file: { name: string; mime: string; bytes: Uint8Array },
-		over: Parameters<typeof ctx>[0] = {}
-	) =>
-		Effect.gen(function* () {
-			const x = yield* ctx({
-				attachments: { read: () => Effect.die('read through ingest') },
-				...over
-			});
-			x.conv = { ...x.conv, id: conversation };
-			const files = required(x.engine.files);
-			const blob = yield* files.put(file.bytes, file);
-			const id = randomUUID();
-			yield* x.engine.db.write({
-				text: `INSERT INTO sys_file (id, name, mime, size, key, sha256, field, created_at, created_by) VALUES ($1,$2,$3,$4,$5,$6,'sys_conversation.inputs',now(),'ann')`,
-				params: [id, file.name, file.mime, file.bytes.length, blob.key, blob.sha256]
-			});
-			yield* x.engine.db.write({
-				text: `INSERT INTO sys_conversation (id, owner, inputs) VALUES ($1, 'ann', $2::jsonb)`,
-				params: [conversation, JSON.stringify([{ id, name: file.name, mime: file.mime }])]
-			});
-			return { x, id };
-		});
 	const outputs = (x: ToolContext) =>
 		Effect.map(
 			x.engine.db.read([
@@ -3124,7 +3144,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 				{ attachments: { read: () => Effect.succeed({ mime: 'image/png', bytes: PNG }) } }
 			);
 			expect(yield* result(imgX, 'read_file', { id: imgId })).toEqual({
-				result: { attached: 'in view for the rest of this turn' }
+				result: { attached: '2×1 px, in view for the rest of this turn' }
 			});
 			expect(imgX.files[0]?.mime).toBe('image/png');
 		})
@@ -3226,10 +3246,13 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 			yield* result(x, 'read_file', { id, offset: 1, limit: 1 });
 			x.files.length = 0;
 			const enlarged =
-				'in view for the rest of this turn as four pictures, the whole and its three parts enlarged: read it from them, no call shows more of it';
+				'in view for the rest of this turn as four pictures, the whole and its three parts enlarged: read it from them';
 			for (const image of [1, 2, 1])
 				expect(yield* result(x, 'read_file', { id: 'o1', image })).toEqual({
-					result: { image: `image-${image}.png`, attached: enlarged }
+					result: {
+						image: `image-${image}.png`,
+						attached: `${image === 1 ? '1000×1300' : '1300×1000'} px, ${enlarged}`
+					}
 				});
 			const parts = (n: number) =>
 				[1, 2, 3].map((part) => `o1 image-${n}.png, part ${part} of 3 enlarged`);
@@ -3329,7 +3352,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 						'Read tender.pdf (ingested) (o1), lines 8-9 of 9',
 						'8: <p><img src="image-1.png" alt="site plan"></p>',
 						'9: End',
-						'image-1.png: in view for the rest of this turn'
+						'image-1.png: 2×1 px, in view for the rest of this turn'
 					].join('\n')
 				});
 				expect(x.files.map((f) => f.mime)).toEqual(['image/png']);
@@ -3546,6 +3569,26 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 			});
 			expect(yield* result(x, 'read_file', { id: 'o1' })).toMatchObject({
 				result: { error: expect.stringContaining('the PDF is encrypted') }
+			});
+		})
+	);
+	it.effect('a recording without words says so: an empty transcript reads as silence', () =>
+		Effect.gen(function* () {
+			const { x, id } = yield* holding(
+				`c-${randomUUID()}`,
+				{ name: 'hum.mp3', mime: 'audio/mpeg', bytes: new TextEncoder().encode(randomUUID()) },
+				{
+					ingest: () =>
+						Effect.succeed({
+							kind: 'document',
+							html: '',
+							images: [],
+							meta: { stats: { pages: null, bytes: 36, cpuMs: 0, wallMs: 900 } }
+						})
+				}
+			);
+			expect(yield* result(x, 'read_file', { id })).toMatchObject({
+				result: expect.stringMatching(/^No words were heard in it/)
 			});
 		})
 	);
@@ -3809,6 +3852,32 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 			expect(yield* result(video.x, 'read_file', { id: video.id })).toEqual({
 				result: { error: 'site.mp4 (video/mp4, 1 bytes): binary; no parser for this format.' }
 			});
+			// a host whose converter runs ffmpeg shows its frames over its length, each with its time
+			const asked: (readonly string[])[] = [];
+			let length = '00:00:30.00';
+			Object.assign(
+				video.x.engine,
+				transforming((_, how) => {
+					const args = 'ffmpeg' in how ? how.ffmpeg : [];
+					asked.push(args);
+					return args.length > 2
+						? { files: [{ name: 'frames.jpg', bytes: PNG }], log: '' }
+						: { files: [], log: `  Duration: ${length}, start: 0\n  Stream #0:0: Video: h264\n  encoder: x` };
+				})
+			);
+			expect(yield* result(video.x, 'read_file', { id: video.id })).toMatchObject({
+				result: {
+					attached: expect.stringMatching(/in view.*: 12 frames in reading order, one every 2\.5 s/),
+					lines: ['Duration: 00:00:30.00, start: 0', 'Stream #0:0: Video: h264'],
+					note: expect.stringContaining('-ss and -t before -i')
+				}
+			});
+			expect(asked[1]?.join(' ')).toContain('fps=12/30:round=up');
+			expect(video.x.files.map(({ name }) => name)).toEqual(['site.mp4, 12 frames']);
+			// an hour is not decoded whole
+			length = '01:00:00.00';
+			yield* result(video.x, 'read_file', { id: video.id });
+			expect(asked.at(-1)?.slice(0, 2)).toEqual(['-skip_frame', 'nokey']);
 		})
 	);
 	it.effect('a text attachment past its window says how to read on by line offset', () =>
@@ -4251,7 +4320,7 @@ describe('wait', () => {
 		})
 	);
 });
-describe('document', () => {
+describe('convert', () => {
 	it.effect('converts the markdown it is given and stores the file for the person', () =>
 		Effect.gen(function* () {
 			const asked: string[] = [];
@@ -4269,16 +4338,147 @@ describe('document', () => {
 				}
 			);
 			expect(
-				yield* result(x, 'document', { to: 'pdf', name: 'Report.pdf', markdown: '# Hi' })
+				yield* result(x, 'convert', { to: 'pdf', name: 'Report.pdf', markdown: '# Hi' })
 			).toMatchObject({
 				result: { files: [{ name: 'Report.pdf', mime: 'application/pdf', size: 4 }] }
 			});
 			expect(asked).toEqual(['pdf:# Hi']);
 			expect(
-				yield* result(x, 'document', { to: 'pdf', name: 'x.pdf', markdown: ' ' })
+				yield* result(x, 'convert', { to: 'pdf', name: 'x.pdf', markdown: ' ' })
 			).toMatchObject({
 				result: { error: expect.stringContaining('markdown') }
 			});
+		})
+	);
+	it.effect('prints a stored Office file to PDF by its id, and nothing the caller cannot read', () =>
+		Effect.gen(function* () {
+			const asked: string[] = [];
+			const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+			const { x, id } = yield* holding(
+				`c-${randomUUID()}`,
+				{ name: 'Quote.docx', mime, bytes: new Uint8Array([80, 75, 3, 4]) },
+				{},
+				transforming((files, how) => {
+					asked.push(JSON.stringify([files.map(({ name }) => name), how]));
+					return { files: [{ name: 'Quote.pdf', bytes: new Uint8Array([37, 80, 68, 70, 45]) }], log: '' };
+				})
+			);
+			expect(yield* result(x, 'convert', { id, to: 'pdf', name: 'Quote v2.pdf' })).toMatchObject({
+				result: { files: [{ name: 'Quote v2.pdf', mime: 'application/pdf', size: 5 }] }
+			});
+			expect(asked).toEqual(['[["Quote.docx"],{"to":"pdf"}]']);
+			expect(yield* result(x, 'convert', { id, to: 'pdf' })).toMatchObject({
+				result: { files: [{ name: 'Quote.pdf' }] }
+			});
+			for (const [input, why] of [
+				[{ id, to: 'docx' }, 'converts to pdf'],
+				[{ id, to: 'pdf', markdown: '# Hi' }, 'not both'],
+				[{ id: randomUUID(), to: 'pdf' }, 'No file you can read']
+			] as const)
+				expect(yield* result(x, 'convert', { name: 'a', ...input })).toMatchObject({
+					result: { error: expect.stringContaining(why) }
+				});
+			expect(asked).toHaveLength(2);
+		})
+	);
+});
+describe('ffmpeg', () => {
+	const photo = { name: 'site.png', mime: 'image/png', bytes: encodePng({ width: 4, height: 4, channels: 1, depth: 8, data: new Uint8Array(16) }) };
+	/** The calls of one step: the message that made them. */
+	const step = (message: string) => Effect.provideService(CallOrigin, { turn: 't', message, made: [] });
+	it.effect('what it writes comes into view, or is saved where asked; sound always is', () =>
+		Effect.gen(function* () {
+			const asked: Json[] = [];
+			let written: { name: string; bytes: Uint8Array }[] = [{ name: 'top.png', bytes: PNG }];
+			const { x, id } = yield* holding(
+				`c-${randomUUID()}`,
+				photo,
+				{},
+				transforming((files, how) => {
+					asked.push([files.map(({ name, mime, key }) => [name, mime, key !== undefined]), 'ffmpeg' in how ? [...how.ffmpeg] : []]);
+					return { files: written, log: written.length === 0 ? 'Duration: 00:00:02' : '' };
+				})
+			);
+			const args = ['-i', id, '-vf', 'crop=iw:ih/2:0:0', 'top.png'];
+			expect(yield* result(x, 'ffmpeg', { args })).toEqual({
+				result: { files: [], shown: 'top.png: 2×1 px, in view for the rest of this turn, not saved' }
+			});
+			expect(asked).toEqual([[[[id, 'image/png', true]], args]]);
+			expect(x.files.map(({ name, mime }) => [name, mime])).toEqual([[`top.png, made from ${id}`, 'image/png']]);
+			expect(yield* result(x, 'ffmpeg', { args, save: true })).toMatchObject({
+				result: {
+					files: [{ id: expect.any(String), name: 'top.png', mime: 'image/png' }],
+					shown: 'top.png: 2×1 px, in view for the rest of this turn'
+				}
+			});
+			written = [{ name: 'note.mp3', bytes: new TextEncoder().encode('ID3 sound') }];
+			expect(yield* result(x, 'ffmpeg', { args })).toMatchObject({
+				result: { files: [{ name: 'note.mp3', mime: 'audio/mpeg' }] }
+			});
+			expect(x.files).toHaveLength(1);
+			written = [];
+			expect(yield* result(x, 'ffmpeg', { args: ['-i', id], save: true })).toEqual({
+				result: { files: [], log: 'Duration: 00:00:02' }
+			});
+		})
+	);
+	it.effect('a page of a PDF is an input of its own; a file it cannot read, or no file, is refused', () =>
+		Effect.gen(function* () {
+			const asked: string[] = [];
+			const { x, id } = yield* holding(
+				`c-${randomUUID()}`,
+				{ name: 'plans.pdf', mime: 'application/pdf', bytes: new TextEncoder().encode(`%PDF ${randomUUID()}`) },
+				{
+					ingest: (_, read) =>
+						Effect.succeed({
+							...tender,
+							images: [{ name: `page-${read?.page}.png`, mime: 'image/png', bytes: PNG }]
+						})
+				},
+				transforming((files) => {
+					for (const { name, mime, bytes } of files)
+						asked.push(`${name.replace(id, 'plans')} ${mime} ${bytes instanceof Uint8Array}`);
+					return { files: [{ name: 'a.png', bytes: PNG }], log: '' };
+				})
+			);
+			expect(yield* result(x, 'ffmpeg', { args: ['-i', `${id}#page=2`, 'a.png'] })).toMatchObject({
+				result: { shown: expect.stringContaining('in view') }
+			});
+			expect(asked).toEqual(['plans#page=2 image/png true']);
+			for (const [args, why] of [
+				[['-i', id, 'a.png'], `#page=1`],
+				[['-i', randomUUID(), 'a.png'], 'no file you can read'],
+				[['-version'], 'after an -i']
+			] as const)
+				expect(yield* result(x, 'ffmpeg', { args })).toMatchObject({
+					result: { error: expect.stringContaining(why) }
+				});
+		})
+	);
+	it.effect('a fourth step does not look closer at the same picture, and its own words tell why a run failed', () =>
+		Effect.gen(function* () {
+			let fails = false;
+			const { x, id } = yield* holding(
+				`c-${randomUUID()}`,
+				photo,
+				{},
+				transforming(() => {
+					if (fails) throw FacilityFailure.invalid("No such filter: 'zoom'");
+					return { files: [{ name: 'a.png', bytes: PNG }], log: '' };
+				})
+			);
+			const look = result(x, 'ffmpeg', { args: ['-i', id, 'a.png'] });
+			for (const message of ['m1', 'm1', 'm1', 'm2', 'm3'])
+				expect(yield* look.pipe(step(message))).toMatchObject({ result: { files: [] } });
+			expect(yield* look.pipe(step('m4'))).toMatchObject({
+				result: { error: expect.stringContaining('uncertain') }
+			});
+			// a file for the person is no look
+			expect(
+				yield* result(x, 'ffmpeg', { args: ['-i', id, 'a.png'], save: true }).pipe(step('m5'))
+			).toMatchObject({ result: { files: [{ name: 'a.png' }] } });
+			fails = true;
+			expect(yield* look.pipe(step('m2'))).toEqual({ result: { error: "No such filter: 'zoom'" } });
 		})
 	);
 });

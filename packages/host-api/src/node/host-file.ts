@@ -231,13 +231,15 @@ const serving = (input: unknown): Serving => {
 		...(port.browser === undefined ? {} : { browser: browser(port.browser) })
 	};
 };
+const Transformed = Schema.Struct({ files: Schema.Array(Schema.Struct({ name: Schema.String, bytes: Schema.Uint8Array })), log: Schema.String });
 const converter = (input: unknown): NonNullable<Serving['convert']> => {
-	const port = decode(Schema.Struct({ targets: Schema.Array(Schema.Literals(['pdf', 'docx', 'pptx', 'odt', 'epub', 'html'])), convert: Callback, preview_pdf: Schema.optionalKey(Callback), ingest: Schema.optionalKey(Callback) }))(input);
+	const port = decode(Schema.Struct({ targets: Schema.Array(Schema.Literals(['pdf', 'docx', 'pptx', 'odt', 'epub', 'html'])), convert: Callback, preview_pdf: Schema.optionalKey(Callback), ingest: Schema.optionalKey(Callback), transform: Schema.optionalKey(Callback) }))(input);
 	return {
 		targets: port.targets,
 		convert: call(input, port.convert, Schema.Uint8Array),
 		...(port.preview_pdf === undefined ? {} : { preview_pdf: call(input, port.preview_pdf, Schema.Uint8Array) }),
-		...(port.ingest === undefined ? {} : { ingest: call(input, port.ingest, Schema.Union([IngestedSchema, Schema.Struct({ unsupported: Schema.String })])) })
+		...(port.ingest === undefined ? {} : { ingest: call(input, port.ingest, Schema.Union([IngestedSchema, Schema.Struct({ unsupported: Schema.String })])) }),
+		...(port.transform === undefined ? {} : { transform: call(input, port.transform, Transformed) })
 	};
 };
 const renderer = (input: unknown): NonNullable<Serving['render']> => {

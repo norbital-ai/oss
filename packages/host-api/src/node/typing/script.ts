@@ -6,6 +6,7 @@ import {
 	isArrayLiteralExpression,
 	isArrowFunction,
 	isBinaryExpression,
+	isBlock,
 	isBreakStatement,
 	isCallExpression,
 	isCatchClause,
@@ -21,6 +22,7 @@ import {
 	isMethodDeclaration,
 	isNoSubstitutionTemplateLiteral,
 	isObjectLiteralExpression,
+	isParenthesizedExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isReturnStatement,
@@ -284,17 +286,41 @@ function changedName(node: Node): string | undefined {
 	return of !== undefined && isIdentifier(of) ? of.text : undefined;
 }
 
+/** The objects and lists a value is written as: itself, or what each row of a `.map(…)` becomes. */
+function literalsOf(value: Expression): readonly Expression[] {
+	if (isParenthesizedExpression(value)) return literalsOf(value.expression);
+	if (isObjectLiteralExpression(value)) return value.properties.length === 0 ? [] : [value];
+	if (isArrayLiteralExpression(value)) return value.elements.length === 0 ? [] : [value];
+	if (!isCallExpression(value) || !isPropertyAccessExpression(value.expression)) return [];
+	const [each] = value.arguments;
+	if (!/^(?:map|flatMap)$/.test(value.expression.name.text) || each === undefined || !isArrowFunction(each)) return [];
+	if (!isBlock(each.body)) return literalsOf(each.body);
+	return each.body.statements.flatMap((one) =>
+		isReturnStatement(one) && one.expression !== undefined ? literalsOf(one.expression) : []
+	);
+}
+
 /**
  * Where the objects and lists a `tools` call is given by name end, those they name in turn too: declared apart from the
  * call, their literals widen (`'open'` to `string`), and `as const` there holds them as written. One the script changes
- * is no constant.
+ * is no constant, but what it pushes to a list is.
  */
 export function constantsGiven(sf: SourceFile): readonly number[] {
 	const declared = new Map<string, Expression>(),
 		given = new Set<string>(),
-		changed = new Set<string | undefined>();
+		changed = new Set<string | undefined>(),
+		pushed = new Map<string, readonly Expression[]>();
 	const visit = (node: Node, inCall: boolean): void => {
 		changed.add(changedName(node));
+		if (
+			isCallExpression(node) &&
+			isPropertyAccessExpression(node.expression) &&
+			node.expression.name.text === 'push' &&
+			isIdentifier(node.expression.expression)
+		) {
+			const { text } = node.expression.expression;
+			pushed.set(text, [...(pushed.get(text) ?? []), ...node.arguments]);
+		}
 		if (isVariableDeclaration(node) && isIdentifier(node.name) && node.type === undefined && node.initializer !== undefined)
 			declared.set(node.name.text, node.initializer);
 		if (inCall && isIdentifier(node)) given.add(node.text);
@@ -306,13 +332,13 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 	// (a name found below is visited in its turn)
 	for (const name of given) {
 		const value = declared.get(name);
-		if (value === undefined || changed.has(name)) continue;
-		const parts = isObjectLiteralExpression(value) ? value.properties : isArrayLiteralExpression(value) ? value.elements : [];
-		if (parts.length === 0) continue;
-		ends.push(value.getEnd());
-		visit(value, true);
+		if (value === undefined) continue;
+		for (const literal of (changed.has(name) ? (pushed.get(name) ?? []) : [value]).flatMap(literalsOf)) {
+			ends.push(literal.getEnd());
+			visit(literal, true);
+		}
 	}
-	return ends.sort((a, b) => a - b);
+	return [...new Set(ends)].sort((a, b) => a - b);
 }
 
 /** Said once for a request keyed by anything else: what reads its answer then fails for the same reason. */

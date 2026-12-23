@@ -224,7 +224,7 @@ export const readFileTool = defineTool('read_file', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
-		"Read by id or reference/path. Name alone lists recent versions. Cite repo, revision, lines. Page or search docs, audio, archives via offset/limit/text. Sheets show columns, counts, sample rows. View image, PDF page or image n: it stays in view this turn, a large one with its parts enlarged.",
+		"Read by id or reference/path. Name alone lists recent versions. Cite repo, revision, lines. Page or search docs, audio, archives via offset/limit/text. Sheets show columns, counts, sample rows. View image, PDF page, image n or a video's frames: it stays in view this turn, a large one with its parts enlarged.",
 	parameters: Schema.Struct({
 		id: Schema.optionalKey(Schema.String),
 		name: Schema.optionalKey(Schema.String),
@@ -444,17 +444,29 @@ export const waitTool = defineTool('wait', {
 	})
 });
 
-export const documentTool = defineTool('document', {
+export const convertTool = defineTool('convert', {
 	caller: 'script',
 	policy: { audiences: PEOPLE },
 	description:
-		"Saves immediately, even if discarded. Only for requested Pandoc conversions. Markdown: separate blocks, pipe tables, data URI images. Raw HTML only in html/epub. Avoid wide tables. pptx: ## per slide. File fields take id.",
+		"Saves a document the person asked for, even if discarded: from markdown (Pandoc: separate blocks, pipe tables, data URI images, no wide tables; raw HTML only in html/epub; pptx: ## per slide), or a stored Office file's id to pdf. File fields take id.",
 	parameters: Schema.Struct({
 		to: Schema.Literals(CONVERT_TARGETS),
-		name: Schema.String,
-		markdown: Schema.String,
+		name: Schema.optionalKey(Schema.String),
+		markdown: Schema.optionalKey(Schema.String),
+		id: Schema.optionalKey(Schema.String),
 		page: Schema.optionalKey(Schema.Literals(PAPER_SIZES)),
 		landscape: Schema.optionalKey(Schema.Boolean)
+	})
+});
+
+export const ffmpegTool = defineTool('ffmpeg', {
+	caller: 'script',
+	behavior: { data: true },
+	description:
+		"Runs ffmpeg 8 on pictures, video and sound. args as on its command line: after each -i a file id ('<id>#page=2' of a PDF, '<id>#image=1' of a document), last a plain output name; -i alone describes a file, -f null - answers a filter's log. Crop by fractions of iw and ih: a view is scaled down. transpose=1 turns clockwise, 2 counterclockwise. Pictures come into view; save: true also gives them to the person, once they look right; sound and video are always given. A file you opened is in view already: look closer only at what you could not read, all in one step.",
+	parameters: Schema.Struct({
+		args: Schema.Array(Schema.String),
+		save: Schema.optionalKey(Schema.Boolean)
 	})
 });
 
@@ -491,7 +503,8 @@ const allTools = (manage: boolean) => [
 	globSource,
 	listSource,
 	taskTool,
-	documentTool,
+	convertTool,
+	ffmpegTool,
 	downloadTool,
 	runJsTool({ bundler: 'module', http: 'send', files: true }),
 	askTool,

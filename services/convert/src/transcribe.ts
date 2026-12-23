@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Schedule, Schema } from 'effect';
+import { HEARD, opens } from './opens.ts';
 import { runProcess } from './process.ts';
 
 export type Segment = { speaker: string; start: number; end: number; text: string };
@@ -306,6 +307,7 @@ export function transcriber(c: TranscriberConfig): Transcriber {
 							'-loglevel',
 							'error',
 							'-nostdin',
+							...opens(HEARD),
 							'-i',
 							join(dir, 'in'),
 							'-vn',

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from '@effect/vitest';
+import { Schema } from 'effect';
 import type { AiRequest } from '@norbital-ai/host-api';
 import { codeModeApi } from '../src/engine/agent/code-mode-sdk.ts';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
@@ -10,10 +11,10 @@ import { requestEvidence, sequenceRanges } from '../src/engine/agent/request.ts'
 it('bounds fixed operations and serialized context across audiences', () => {
 	const names = new Set<string>();
 	for (const [audience, parent, child] of [
-		['staff', [13835, 14421, 15761, 16347], [8847, 8847, 10773, 10773]],
-		['member', [10399, 10985, 10399, 10985], [8546, 8546, 8546, 8546]],
-		['channel', [10282, 10868, 10282, 10868], [8847, 8847, 8847, 8847]],
-		['system', [8745, 9331, 10671, 11257], [7113, 7113, 9039, 9039]]
+		['staff', [14716, 15302, 16642, 17228], [9718, 9718, 11644, 11644]],
+		['member', [11280, 11866, 11280, 11866], [9417, 9417, 9417, 9417]],
+		['channel', [11163, 11749, 11163, 11749], [9718, 9718, 9718, 9718]],
+		['system', [9515, 10101, 11441, 12027], [7873, 7873, 9799, 9799]]
 	] as const) {
 		for (const nested of [false, true]) {
 			for (const [index, limit] of (nested ? child : parent).entries()) {
@@ -36,7 +37,22 @@ it('bounds fixed operations and serialized context across audiences', () => {
 			}
 		}
 	}
-	expect(names.size).toBeLessThanOrEqual(28);
+	expect(names.size).toBeLessThanOrEqual(29);
+});
+
+const Inputs = Schema.Struct({
+	properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
+});
+it('declares every input a script tool takes', () => {
+	const tools = fixedTools('staff', false, { source: true, delegation: true }).filter(
+		(tool) => tool.caller === 'script'
+	);
+	for (const tool of tools) {
+		const declared = codeModeApi([{ ...tool, description: '' }], { http: false }),
+			{ properties = {} } = Schema.decodeUnknownSync(Inputs)(tool.input);
+		for (const name of Object.keys(properties))
+			expect(declared, tool.name).toMatch(new RegExp(`\\b${name}\\??:`));
+	}
 });
 
 const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');

@@ -1,5 +1,5 @@
 // The open-source `ConvertPort` over Norbital Convert (oss/services/convert): document conversion, PDF previews and ingest.
-import { Effect, Schedule, Schema, Stream } from 'effect';
+import { Effect, Option, Schedule, Schema, Stream } from 'effect';
 import { Base64, Sse } from 'effect/encoding';
 import { FacilityFailure, type PortFailure } from './errors.ts';
 import {
@@ -8,6 +8,7 @@ import {
 	type ConvertSource,
 	type ConvertTarget,
 	HOST_LIMITS,
+	type IngestFile,
 	type IngestOptions,
 	type PreviewPdfOptions
 } from './facilities.ts';
@@ -56,13 +57,17 @@ const readEvents = <A>(response: Response, seen: Seen<A>, Result?: Schema.Decode
 	Effect.gen(function* () {
 		const body = response.body;
 		if (!response.ok || body === null) {
-			yield* Port.attempt('convert', () => body?.cancel() ?? Promise.resolve()).pipe(
-				Effect.tapCause(Effect.logWarning),
-				Effect.ignore
+			// what a request got wrong is in the answer; without one its status says it
+			const refused = yield* Port.attempt('convert', () => response.json()).pipe(
+				Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ error: Schema.String }))),
+				Effect.option
 			);
 			return yield* new FacilityFailure({
 				kind: 'upstream',
-				message: `the converter answered ${response.status}`,
+				message: Option.match(refused, {
+					onNone: () => `the converter answered ${response.status}`,
+					onSome: ({ error }) => error
+				}),
 				status: response.status
 			});
 		}
@@ -229,6 +234,73 @@ export function document_converter(config: DocumentConverterConfig): DocumentCon
 	};
 }
 
+/** Whether Convert still holds a caller's file by its digest. */
+const isKept = (config: DocumentConverterConfig, sha256: string) =>
+	Port.attempt('convert', (signal) =>
+		(config.fetch ?? fetch)(`${config.url.replace(/\/$/, '')}/v1/kept/${sha256}`, {
+			headers: { authorization: `Bearer ${config.key}` },
+			signal
+		})
+	).pipe(Effect.map((response) => response.ok));
+const unresolved = () => FacilityFailure.invalid('Resolve the stored file to bytes first.');
+/** A body `fetch` sends: a streamed one is half duplex (Node requires saying so). */
+const sent = (body: Uint8Array | ReadableStream<Uint8Array>) =>
+	body instanceof Uint8Array
+		? { body: new Uint8Array(body) }
+		: Object.assign({ body }, { duplex: 'half' });
+/** Sends a file Convert does not hold, for any later job to name. */
+const keep = (config: DocumentConverterConfig, { sha256, bytes }: IngestFile) =>
+	Effect.gen(function* () {
+		if (bytes === undefined) return yield* unresolved();
+		if (yield* isKept(config, sha256)) {
+			if (bytes instanceof ReadableStream) yield* Port.attempt('convert', () => bytes.cancel());
+			return;
+		}
+		const response = yield* Port.attempt('convert', (signal) =>
+			(config.fetch ?? fetch)(`${config.url.replace(/\/$/, '')}/v1/kept/${sha256}`, {
+				method: 'PUT',
+				signal,
+				headers: {
+					authorization: `Bearer ${config.key}`,
+					'content-type': 'application/octet-stream'
+				},
+				...sent(bytes)
+			})
+		);
+		if (!response.ok)
+			return yield* failure(new Error(`the converter answered ${response.status} to a file`));
+	});
+const WireTransformed = Schema.Struct({
+	files: Schema.Array(Schema.Struct({ name: Schema.String, bytes: Schema.Uint8ArrayFromBase64 })),
+	log: Schema.String
+});
+/** `ConvertPort.transform` over Norbital Convert, whose refusal (ffmpeg's own words) is the failure's message. */
+export function file_transformer(
+	config: DocumentConverterConfig
+): Required<Pick<ConvertPort, 'transform'>> {
+	return {
+		transform: (files, how, signal) =>
+			Effect.runPromise(
+				Effect.forEach(files, (file) => keep(config, file), { concurrency: 4, discard: true }).pipe(
+					Effect.andThen(
+						submit(
+							config,
+							`/v1/transform?lane=${encodeURIComponent(files[0]?.lane ?? '')}`,
+							{ files: files.map(({ name, mime, sha256 }) => ({ name, mime, sha256 })), ...how },
+							WireTransformed
+						)
+					),
+					Effect.flatMap((answer) =>
+						'result' in answer
+							? Effect.succeed(answer.result)
+							: Effect.fail(failure(new Error('the converter answered no files')))
+					)
+				),
+				{ signal }
+			)
+	};
+}
+
 const WireIngest = ingest_answer(Schema.Uint8ArrayFromBase64);
 const WireResult = Schema.fromJsonString(WireIngest);
 
@@ -270,11 +342,7 @@ const ingestJob = (
 				/\.(zip|tar|tgz|gz)$/i.test(file.name))
 				? file.sha256
 				: undefined;
-		const kept =
-			sha256 !== undefined &&
-			(yield* Port.attempt('convert', (signal) =>
-				fetcher(`${base}/v1/kept/${sha256}`, { headers, signal })
-			).pipe(Effect.map((response) => response.ok)));
+		const kept = sha256 !== undefined && (yield* isKept(config, sha256));
 		const body = kept ? new Uint8Array() : bytes;
 		if (kept && bytes instanceof ReadableStream)
 			yield* Port.attempt('convert', () => bytes.cancel());
@@ -295,10 +363,7 @@ const ingestJob = (
 					// a header, never the URL a log keeps
 					...(password === undefined ? {} : { 'x-ingest-password': Base64.encode(password) })
 				},
-				...(body instanceof Uint8Array
-					? { body: new Uint8Array(body) }
-					: // a streamed request body is half duplex (Node requires saying so)
-						Object.assign({ body }, { duplex: 'half' }))
+				...sent(body)
 			})
 		);
 		if (posted.status === 415 || posted.status === 503) {
@@ -340,9 +405,7 @@ export function document_ingester(
 		ingest: (file, options, signal) =>
 			Effect.runPromise(
 				(file.bytes === undefined
-					? Effect.fail(
-							FacilityFailure.invalid('Resolve the stored file to bytes before ingestion.')
-						)
+					? Effect.fail(unresolved())
 					: ingestJob(config, file, file.bytes, options)
 				).pipe(
 					Effect.flatMap(

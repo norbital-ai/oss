@@ -174,6 +174,79 @@ parser('audio-only and video mp4 are transcribed', async () => {
 	assert.match(await audio.text(), /"kind":"document","html":"<section data-speaker=\\"S1\\" data-start=\\"0\\" data-end=\\"2\\"><time>00:00:00<\/time> hello<\/section>","images":\[\],"meta":\{"usage":/);
 });
 
+/** One second of tone as `args` encode it, beside a test pattern where they map one. */
+const made = (name: string, ...args: string[]) => {
+	const out = join(dir, name);
+	execFileSync('ffmpeg', [
+		'-hide_banner', '-loglevel', 'error', '-y',
+		'-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+		'-f', 'lavfi', '-i', 'testsrc=duration=1:size=128x128:rate=5',
+		...args, out
+	]);
+	return readFileSync(out);
+};
+/** What the real ffmpeg makes of a recording: how long it was heard for, and everything ffmpeg opened to read it. */
+const listen = async (bytes: Uint8Array) => {
+	const report = join(dir, `report-${crypto.randomUUID()}`);
+	process.env['FFREPORT'] = `file=${report}:level=48`;
+	try {
+		const { transcript } = await Effect.runPromise(
+			transcriber({
+				baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'm',
+				fetch: async () => Response.json({ choices: [{ message: { content: '{"language":"en","speakers":[],"segments":[]}' } }] })
+			})(bytes, {})
+		);
+		return { ms: transcript.durationMs, opened: readFileSync(report, 'utf8') };
+	} finally {
+		delete process.env['FFREPORT'];
+	}
+};
+const SOUND = ['-map', '0:a'];
+const FILM = ['-map', '0:a', '-map', '1:v', '-pix_fmt', 'yuv420p'];
+
+// Ubuntu's ffmpeg carries many decoders nothing here needs: a file never chooses what decodes it.
+parser('a film is heard without decoding its picture, whatever drew it', async () => {
+	for (const [decoder, name, ...args] of [
+		['magicyuv', 'magic.mkv', '-map', '0:a', '-map', '1:v', '-c:v', 'magicyuv', '-c:a', 'flac'],
+		['h264', 'call.mp4', ...FILM, '-c:v', 'libx264', '-c:a', 'aac'],
+		['hevc', 'phone.mov', ...FILM, '-c:v', 'libx265', '-c:a', 'aac'],
+		['vp9', 'tab.webm', ...FILM, '-c:v', 'libvpx-vp9', '-c:a', 'libopus'],
+		['mjpeg', 'cover.mp3', '-map', '0:a', '-map', '1:v', '-vf', 'select=eq(n\\,0)', '-c:v', 'mjpeg', '-c:a', 'libmp3lame']
+	] as const) {
+		const { ms, opened } = await listen(made(name, ...args));
+		assert.ok(Math.abs(ms - 1000) < 250, `${name} was heard for ${ms} ms`);
+		assert.match(opened, new RegExp(`Codec \\((lib)?${decoder}(-vp9)?\\) not on whitelist`), name);
+		assert.doesNotMatch(opened, /\[magicyuv @ \w+\] (?!Codec)/, name);
+	}
+});
+parser('the recordings people send are heard', async () => {
+	const amr = Buffer.concat([Buffer.from('#!AMR\n'), ...Array.from({ length: 50 }, () => Buffer.from([0x3c, ...new Array<number>(31).fill(0)]))]);
+	for (const [name, bytes] of [
+		['voice.ogg', made('voice.ogg', ...SOUND, '-c:a', 'libopus')],
+		['vorbis.ogg', made('vorbis.ogg', ...SOUND, '-c:a', 'libvorbis')],
+		['memo.m4a', made('memo.m4a', ...SOUND, '-c:a', 'aac')],
+		['lossless.m4a', made('lossless.m4a', ...SOUND, '-c:a', 'alac')],
+		['raw.aac', made('raw.aac', ...SOUND, '-c:a', 'aac')],
+		['song.mp3', made('song.mp3', ...SOUND, '-c:a', 'libmp3lame')],
+		['song.flac', made('song.flac', ...SOUND, '-c:a', 'flac')],
+		['pcm.wav', made('pcm.wav', ...SOUND, '-c:a', 'pcm_s16le')],
+		['float.wav', made('float.wav', ...SOUND, '-c:a', 'pcm_f32le')],
+		['call.wav', made('call.wav', ...SOUND, '-ar', '8000', '-c:a', 'pcm_mulaw')],
+		['adpcm.wav', made('adpcm.wav', ...SOUND, '-c:a', 'adpcm_ima_wav')],
+		['mac.aiff', made('mac.aiff', ...SOUND, '-c:a', 'pcm_s16be')],
+		['mac.caf', made('mac.caf', ...SOUND, '-c:a', 'pcm_s16le')],
+		['camera.mp4', made('camera.mp4', ...SOUND, '-c:a', 'ac3')],
+		['phone.amr', amr]
+	] as const) {
+		const { ms } = await listen(bytes);
+		assert.ok(Math.abs(ms - 1000) < 250, `${name} was heard for ${ms} ms`);
+	}
+});
+parser('a container no recorder writes is refused', async () => {
+	const film = made('film.avi', '-map', '0:a', '-map', '1:v', '-c:v', 'magicyuv', '-c:a', 'pcm_s16le');
+	await assert.rejects(listen(film), /could not read the audio/);
+});
+
 test('generated overlapping windows cover every instant and make forward progress', () => {
 	for (let seed = 1; seed <= 512; seed++) {
 		const duration = (seed * 29) % 701 + 1;

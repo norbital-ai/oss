@@ -69,6 +69,8 @@ const reads =
 	(icon: string, verb: string, target: (a: JsonObject) => string = () => ''): View =>
 	(a) => ({ icon, verb, target: target(a) });
 const field = (key: string) => (a: JsonObject) => text_of(a[key]);
+/** A command's last argument: the file it writes. */
+const lastArgument = (a: JsonObject) => (Array.isArray(a['args']) ? text_of(a['args'].at(-1)) : '');
 const counted = (key: string, what: string) => (a: JsonObject) =>
 	Array.isArray(a[key]) ? `${a[key].length} ${what}` : '';
 
@@ -145,7 +147,11 @@ const VIEWS: { readonly [tool: string]: View } = {
 					? reads('lucide:bot', 'Started a subagent', field('description'))
 					: reads('lucide:send', 'Sent a message to a subagent', field('description')))(a),
 	wait: reads('lucide:hourglass', 'Waited for background work'),
-	document: reads('lucide:file-plus', 'Made a document', field('name')),
+	convert: reads('lucide:file-plus', 'Made a document', field('name')),
+	ffmpeg: (a) =>
+		(a['save'] === true
+			? reads('lucide:clapperboard', 'Edited media', lastArgument)
+			: reads('lucide:scan-search', 'Looked closer'))(a),
 	describe_workspace: reads('lucide:map', 'Looked up the workspace', (a) =>
 		Array.isArray(a['names']) ? a['names'].map(text_of).join(', ') : ''
 	),

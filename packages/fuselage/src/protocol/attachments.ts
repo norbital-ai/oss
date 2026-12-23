@@ -23,6 +23,7 @@ const types = new Map(Object.entries({
 	...documents, ...models,
 	heic: 'image/heic', heif: 'image/heif',
 	mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg',
+	mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
 	xml: 'application/xml', txt: 'text/plain', md: 'text/markdown', log: 'text/plain', yaml: 'text/plain', yml: 'text/plain'
 }));
 
@@ -34,11 +35,11 @@ export const attachmentMime = (mime: string, name: string): string => {
 };
 /** Native mobile pickers use types and desktop browsers may need explicit extensions. */
 export const attachmentAccept = [
-	'image/*', 'audio/*', 'text/*', 'application/pdf', 'application/json', 'application/xml',
+	'image/*', 'audio/*', 'video/*', 'text/*', 'application/pdf', 'application/json', 'application/xml',
 	...Object.values(models), ...Array.from(types.keys(), (ext) => '.' + ext)
 ].join(',');
 export const acceptsAttachment = (mime: string) =>
-	/^(image|text|audio|application)\/[\w.+-]+$/.test(mime) || mime === models.glb || mime === models.gltf;
+	/^(image|text|audio|video|application)\/[\w.+-]+$/.test(mime) || mime === models.glb || mime === models.gltf;
 
 const archiveTypes = new Set([...Object.values(archives), 'application/x-zip-compressed', 'application/x-gzip', 'application/x-gtar', 'application/x-compressed-tar']);
 const workbookTypes = new Set(Object.values(books));

@@ -137,8 +137,8 @@ export type IngestOptions = IngestCommonOptions &
 		  }
 	);
 /**
- * A file submitted to `ConvertPort.ingest`: either raw `bytes` the caller holds or a stored `key` the host resolves
- * to bytes, so the release never holds a large file.
+ * A file submitted to `ConvertPort.ingest` or `transform`: either raw `bytes` the caller holds or a stored `key` the host
+ * resolves to bytes, so the release never holds a large file.
  */
 export type IngestFile = {
 	readonly sha256: string;
@@ -151,11 +151,22 @@ export type IngestFile = {
 	| { readonly key: string; readonly bytes?: never }
 );
 /**
+ * What `ConvertPort.transform` does to files: `ffmpeg`'s own arguments, each file named by its `name` after an `-i`, or one
+ * Office file (Word, PowerPoint, Excel and their OpenDocument kin) printed to PDF.
+ */
+export type Transform = { readonly ffmpeg: readonly string[] } | { readonly to: 'pdf' };
+/** The files a transform wrote, or what ffmpeg said where it wrote none (`-i <file>` alone describes it). */
+export type Transformed = {
+	readonly files: readonly { readonly name: string; readonly bytes: Uint8Array }[];
+	readonly log: string;
+};
+/**
  * The document converter behind `ctx.convert.document` (optional; absent → `unavailable`). `targets` is what this host
  * serves, checked at start against `workspace.convert.to`. `reference` is the bytes of a styling document (docx, pptx, odt).
  * `ingest` reads one file to `Ingested` for the agent's `read_file` and `ctx.convert.ingest`, or answers
  * `unsupported` (the format has no parser: CAD); absent, neither ingests. A video container is heard from its audio
- * track; a converter without a transcription model rejects audio as `unavailable`.
+ * track; a converter without a transcription model rejects audio as `unavailable`. `transform` makes files of files (the
+ * agent's `ffmpeg`, and its `convert` of a stored file): arguments are run with no network and no file but those given.
  */
 export interface ConvertPort {
 	readonly targets: readonly ConvertTarget[];
@@ -176,6 +187,11 @@ export interface ConvertPort {
 		options: IngestOptions,
 		signal: AbortSignal
 	): Promise<Ingested | { readonly unsupported: string }>;
+	transform?(
+		files: readonly IngestFile[],
+		how: Transform,
+		signal: AbortSignal
+	): Promise<Transformed>;
 }
 /**
  * The host's headless browser printing one workspace page to PDF (`ctx.convert.record`). `path` is under the

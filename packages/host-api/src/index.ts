@@ -69,5 +69,10 @@ export {
 } from './deadline-timer.ts';
 export { model_schema } from './json-schema.ts';
 export * from './system-1.ts';
-export { document_converter, document_ingester, type DocumentConverter } from './convert.ts';
+export {
+	document_converter,
+	document_ingester,
+	file_transformer,
+	type DocumentConverter
+} from './convert.ts';
 export { tree_digest, tree_hash } from './digest.ts';

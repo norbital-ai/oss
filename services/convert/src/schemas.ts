@@ -96,4 +96,19 @@ export const WorkerJob = Schema.fromJsonString(
 	})
 );
 
+const Digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+/** Files in, files out. `ffmpeg` names each file after an `-i`; a kept file (`PUT /v1/kept/<sha256>`) is named by its digest. */
+const transform = <const F extends Schema.Struct.Fields>(where: F) => {
+	const File = Schema.Struct({ name: Schema.NonEmptyString, mime: Schema.String, ...where });
+	return Schema.Union([
+		Schema.Struct({
+			files: Schema.Array(File).check(Schema.isMaxLength(16)),
+			ffmpeg: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(200))
+		}),
+		Schema.Struct({ files: Schema.Tuple([File]), to: Schema.Literal('pdf') })
+	]);
+};
+export const TransformBody = transform({ sha256: Digest });
+export const StoredTransform = transform({ path: Schema.String });
+
 export const isIngest = Schema.is(Schema.Struct({ op: Schema.Literal('ingest') }));

@@ -71,6 +71,8 @@ import {
 	type Ingested,
 	IngestedSchema,
 	type IngestFile,
+	type Transform,
+	type Transformed,
 	type IngestOptions,
 	is_off,
 	type KeysPort,
@@ -147,13 +149,18 @@ export class Files extends Context.Service<
 /** `reference` is the bytes of a styling document (docx, pptx, odt). */
 type ConvertSettings = Parameters<ConvertPort['convert']>[2];
 
+const TransformedSchema = Schema.Struct({
+	files: Schema.Array(Schema.Struct({ name: Schema.String, bytes: Schema.Uint8Array })),
+	log: Schema.String
+});
 const IngestAnswered = Schema.Union([
 	IngestedSchema,
 	Schema.Struct({ unsupported: Schema.String })
 ]);
 /**
  * The document converter behind `ctx.convert.document`; `targets` is what this host serves (none when unavailable).
- * `ingest` (the agent's `read_file`, `ctx.convert.ingest`) is absent when the host's converter does not ingest.
+ * `ingest` (the agent's `read_file`, `ctx.convert.ingest`) is absent when the host's converter does not ingest, and
+ * `transform` (the agent's `ffmpeg`, and `convert` of a stored file) when it makes no files of files.
  */
 export class Convert extends Context.Service<
 	Convert,
@@ -172,11 +179,16 @@ export class Convert extends Context.Service<
 			file: IngestFile,
 			options: IngestOptions
 		) => Effect.Effect<Ingested | { readonly unsupported: string }, PortFailure>;
+		readonly transform?: (
+			files: readonly IngestFile[],
+			how: Transform
+		) => Effect.Effect<Transformed, PortFailure>;
 	}
 >()('fuselage/Convert') {
 	static fromAbi(port: ConvertPort | Off): Layer.Layer<Convert> {
 		const previewPdf = is_off(port) ? undefined : port.preview_pdf,
-			ingester = is_off(port) ? undefined : port.ingest?.bind(port);
+			ingester = is_off(port) ? undefined : port.ingest?.bind(port),
+			transformer = is_off(port) ? undefined : port.transform?.bind(port);
 		return Layer.succeed(Convert, {
 			...(is_off(port)
 				? { targets: [], convert: () => turnedOff('convert') }
@@ -197,6 +209,16 @@ export class Convert extends Context.Service<
 								(signal) => ingester(file, options, signal),
 								IngestAnswered,
 								'convert.ingest'
+							)
+					}),
+			...(transformer === undefined
+				? {}
+				: {
+						transform: (files, how) =>
+							Port.fromPromise(
+								(signal) => transformer(files, how, signal),
+								TransformedSchema,
+								'convert.transform'
 							)
 					})
 		});

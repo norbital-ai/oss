@@ -31,7 +31,7 @@ const manifest = Result.getOrThrow(
 				fields: { line: { kind: 'text' } }
 			}
 		},
-		relationships: {},
+		relationships: { 'logs.quote': { to: 'quotes', optional: true, on_delete: 'restrict' } },
 		exposures: {
 			quotes: {
 				outputs: { default: { quotes: { fields: 'all' } } },
@@ -39,7 +39,7 @@ const manifest = Result.getOrThrow(
 			},
 			logs: {
 				outputs: { default: { logs: { fields: 'all' } } },
-				create: { columns: { logs: ['line'] } }
+				create: { columns: { logs: ['line', 'quote'] } }
 			}
 		},
 		policies: {
@@ -107,7 +107,17 @@ const workspace = Layer.unwrap(
 								{ code: `return await tools.run(${JSON.stringify({ automation: 'quotes_mark', input: { title: 'Chair' } })});` },
 								'k1'
 							),
-							say('Marked.')
+							say('Marked.'),
+							// the run's end, told to the same conversation
+							say('The chair is marked.'),
+							use(
+								'run_js',
+								{
+									code: `const id = crypto.randomUUID(); return await tools.act({ acts: { 'quotes.create': [{ id, title: 'Desk' }], 'logs.create': Array.from({ length: 60 }, (_, n) => ({ line: 'part ' + n, quote: id })) } });`
+								},
+								'k2'
+							),
+							say('Filed.')
 						].map((step) => step())
 					}
 				}
@@ -272,6 +282,33 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 						params: []
 					})
 				).toEqual([{ state: 'succeeded', output: quoteId }]);
+			})
+		);
+
+		it.effect('runs a confirmed write map in the order it was written, a row after the one it links to', () =>
+			Effect.gen(function* () {
+				const { t, fuselage, user, act, transcript } = yield* setup();
+				yield* fuselage.settled;
+				const gil = yield* user('gil');
+				const c = output(yield* act(gil, 'sys_conversation.start', { title: 'File' })).id;
+				yield* act(gil, 'sys_message.post', { conversation: c, text: 'file the desk and its parts' });
+				yield* fuselage.settled;
+				const held = required(
+					required((yield* transcript(gil, c)).rows).find((r) => r.state === 'confirm')
+				);
+				yield* act(gil, 'sys_message.confirm', { message: held.id, approve: true });
+				yield* fuselage.settled;
+				expect(required(required((yield* transcript(gil, c)).rows).at(-1))).toMatchObject({
+					text: 'Filed.',
+					receipts: [{ outcome: 'committed' }]
+				});
+				expect(
+					yield* t.db.value(Schema.Int, {
+						text: "SELECT count(*)::int FROM logs l JOIN quotes q ON q.id = l.quote WHERE q.title = 'Desk'",
+						params: []
+					})
+				).toBe(60);
+				yield* t.run_due();
 			})
 		);
 

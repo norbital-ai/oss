@@ -91,8 +91,11 @@ const scriptFiles = Schema.decodeUnknownOption(
 );
 const filesField = (value: unknown): readonly unknown[] | undefined =>
 	Predicate.isObject(value) && Array.isArray(value['files']) ? value['files'] : undefined;
-/** The files a step made. Script data can use names like `preview` or `results` for unrelated values, so they are found on their own. */
-const filesMade = ({ name, answer, outcome }: Step): readonly FileRef[] => {
+/**
+ * The files a step made: those it stored, then those its answer lists. Script data can use names like `preview` or
+ * `results` for unrelated values, so they are found on their own.
+ */
+const filesMade = ({ name, answer, outcome, made = [] }: Step): readonly FileRef[] => {
 	const settled = outcome.settled?.result;
 	const listed =
 		name === 'run_js' && Array.isArray(answer)
@@ -103,9 +106,10 @@ const filesMade = ({ name, answer, outcome }: Step): readonly FileRef[] => {
 		filesField(answer) ??
 		filesField(Predicate.isObject(answer) ? answer['answer'] : undefined) ??
 		(Predicate.isObject(settled) ? [settled, ...Object.values(settled)] : []);
-	return offered.filter(
+	const answered = offered.filter(
 		(file): file is FileRef => isFileRef(file) && file.id !== undefined && file.mime !== undefined
 	);
+	return [...made, ...answered.filter(({ id }) => !made.some((file) => file.id === id))];
 };
 
 /** The runs one `act` write started (`run`) and queued (`runs`); a write of another shape started none. */

@@ -20,9 +20,11 @@ import {
 	type Challenge,
 	document_converter,
 	document_ingester,
+	file_transformer,
 	type Facilities,
 	FacilityFailure,
 	type FilesPort,
+	type IngestFile,
 	type LogRow,
 	off,
 	Port,
@@ -375,18 +377,22 @@ export const host: (
 					const endpoint = { url: converter.endpoint, key: converter.credential };
 					const documents = document_converter(endpoint);
 					const { ingest } = document_ingester(endpoint);
+					const { transform } = file_transformer(endpoint);
+					// Match the agent's 256 MiB limit for a file held in memory.
+					const held = async (file: IngestFile, signal: AbortSignal): Promise<IngestFile> => {
+						if (file.bytes !== undefined) return file;
+						const { key, ...meta } = file;
+						return { ...meta, bytes: await filesPort.get(key, 256 * 1024 * 1024, signal) };
+					};
 					return {
 						targets: documents.targets,
 						convert: (source, to, o, signal) => run(documents.convert(source, to, o), { signal }),
 						preview_pdf: (source, options, signal) =>
 							run(documents.previewPdf(source, options), { signal }),
-						ingest: async (file, options, signal) => {
-							if (file.bytes !== undefined) return ingest(file, options, signal);
-							const { key, ...meta } = file;
-							// Match the agent's 256 MiB limit for in-memory ingestion.
-							const bytes = await filesPort.get(key, 256 * 1024 * 1024, signal);
-							return ingest({ ...meta, bytes }, options, signal);
-						}
+						ingest: async (file, options, signal) =>
+							ingest(await held(file, signal), options, signal),
+						transform: async (files, how, signal) =>
+							transform(await Promise.all(files.map((file) => held(file, signal))), how, signal)
 					};
 				})();
 	const geo =

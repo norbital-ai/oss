@@ -150,7 +150,7 @@ const addIngest = Effect.fnUntraced(function* (x: ToolContext, entry: Json, stat
 /** What is read, and how: `path` is a file inside an archive. */
 type Reading = {
 	readonly file: SourceFile;
-	readonly how: Exclude<Route, 'unsupported'>;
+	readonly how: Exclude<Route, 'video' | 'unsupported'>;
 	readonly password: string | undefined;
 	readonly path: string | undefined;
 };
@@ -237,9 +237,12 @@ const linesOf = Effect.fnUntraced(function* (files: Files, made: Stash, how: Rea
 			`  Compute from it with run_js, never retype: ${runOf(made.main)}`
 		];
 	}
-	const typed = made.files.find((f) => f.name.endsWith('/transcript.json'));
+	const typed = made.files.find((f) => f.name.endsWith('/transcript.json')),
+		heard = how === 'audio' ? transcriptOf(yield* main) : undefined;
+	if (how === 'audio' && heard === undefined)
+		return ['  No words were heard in it: that is no silence, it may hold music or other sounds.'];
 	return [
-		`  ${summary(made.index, how === 'audio' ? transcriptOf(yield* main) : undefined)}`,
+		`  ${summary(made.index, heard)}`,
 		`  Map: ${outlineMap(made.index)}`,
 		...(typed === undefined
 			? []

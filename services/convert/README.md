@@ -1,10 +1,10 @@
 # Norbital Convert
 
 Markdown or HTML to **pdf, docx, pptx, odt, epub or html** over HTTP, and any supported file to **clean HTML or typed
-JSON plus its images** (ingest). One Docker image: pandoc writes every format,
+JSON plus its images** (ingest), and **ffmpeg on pictures, video and sound** (transform). One Docker image: pandoc writes every format,
 Typst typesets the PDFs, and a Node server puts API keys and a durable job queue in front. A Fuselage host binds it as
-its converter (`document_converter` and `document_ingester` in `@norbital-ai/host-api`), which is what
-`ctx.convert.document`, `ctx.convert.ingest` and the workspace agent's file reading call.
+its converter (`document_converter`, `document_ingester` and `file_transformer` in `@norbital-ai/host-api`), which is what
+`ctx.convert.document`, `ctx.convert.ingest` and the workspace agent's file tools (`read_file`, `convert`, `ffmpeg`) call.
 
 ```bash
 image=ghcr.io/norbital-ai/convert:latest
@@ -49,12 +49,29 @@ replica is free converts it. If the stream drops, the job carries on: resume wit
 | `GET /v1/jobs/:id/result`  | the converted bytes (`409` until it succeeded)                                                                                                                                  |
 | `POST /v1/ingest`          | `{ name, mime, bytes, options? }` (base64) → the event stream; `event: result` is the ingest below                                                                              |
 | `POST /v1/ingest/raw`      | `?name&mime&options&sha256&lane`, the file itself as the body → `202` job, for a file too large for base64                                                                      |
-| `GET /v1/kept/:sha256`     | `200` while that PDF or archive is still held, `404` when it must be sent again                                                                                                 |
+| `GET /v1/kept/:sha256`     | `200` while that file is still held, `404` when it must be sent again                                                                                                           |
+| `PUT /v1/kept/:sha256`     | the file itself as the body → `201`: held for the transforms that name it                                                                                                       |
+| `POST /v1/transform`       | `?lane`, `{ files: [{ name, mime, sha256 }], ffmpeg: string[] }` or `{ files: [one], to: 'pdf' }` → the event stream; `event: result` is the transform below                    |
 | `GET /healthz`             | `{ ok, queued, running }`; `503` while the replica drains                                                                                                                       |
 
 `POST /v1/jobs` also takes `{ op: 'ingest', name, mime, bytes }` (`202`; the result route answers the ingest as JSON).
 `cpuMs` is the processor time the job used, a failed one's included; a preview answers it in the `x-cpu-ms` header.
 Job reads, including the events endpoint, return `404` if the job is missing or belongs to another key.
+
+## Transform
+
+Files made of files the caller sent first (`PUT /v1/kept/:sha256`, held for an hour past their last use, by caller; a
+transform that names one no longer held answers `404`). `event: result` is `{ files: [{ name, bytes }], log }`, base64.
+
+- **`ffmpeg`**: its own arguments, up to 200, with a file's `name` after each `-i` and plain output names, such as
+  `["-i", "photo", "-vf", "transpose=1", "turned.jpg"]`. Every file it writes is answered, up to 100 and 64 MiB in all;
+  asked to write none, it answers `log`: `-i photo` alone describes the file, and `-f null -` tells what a filter
+  measured. A run that fails answers ffmpeg's own words.
+- **`to: 'pdf'`**: a Word, PowerPoint, Excel or OpenDocument file printed by LibreOffice.
+
+The arguments are a stranger's, so ffmpeg runs under a lock (`src/confined.ts`): no network (its own namespace), no file but
+the ones given and its own empty directory (Landlock), no environment, and the decoders listed in `src/opens.ts`. This
+needs `seccomp.json`, as layout HTML does, and Linux 5.13 or later.
 
 ## Ingest
 
@@ -133,7 +150,8 @@ painted on many pages is one image. A pattern fill's tiles are no pictures.
 (`CONVERT_TRANSCRIBE_MODEL` at `CONVERT_AI_BASE_URL`'s chat completions, JSON-schema answers) hears it in 300 s chunks
 overlapping by 15 s; the speakers heard so far go into each chunk's prompt so labels carry, overlaps are merged once, and
 a 429 or 5xx is retried twice. A container (mp4, m4a, webm, ogg or an `audio/*` type) is read from its audio track; a
-video's picture is ignored. `options` is `{ diarize?, language?, speakers?, prompt? }`. The `html` is one
+video's picture is never decoded. ffmpeg opens only the containers (mp4, mov, 3gp, webm, ogg, wav, mp3, aac, flac, amr, aiff,
+caf) and sounds listed in `src/opens.ts`; anything else, such as avi or wma, is refused. `options` is `{ diarize?, language?, speakers?, prompt? }`. The `html` is one
 `<section data-speaker="S1" data-start="12.3" data-end="15"><time>00:00:12</time> text</section>` per segment (seconds,
 one decimal); the model's usage, summed over the chunks as the provider reports it, is `meta.usage`.
 

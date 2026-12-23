@@ -194,6 +194,7 @@ const UI_KEYS: ReadonlySet<string> = new Set([
 	'approval_id',
 	'args',
 	'assistant',
+	'made',
 	'trace'
 ]);
 /** Delivery/approval UI metadata is kept outside the immutable tool answer sent to a model. */

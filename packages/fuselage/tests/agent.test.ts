@@ -34,7 +34,7 @@ import type { MessageRow } from '../src/engine/agent/schema.ts';
 import { keyedSerial } from '../src/engine/agent/throttle.ts';
 import { callKey } from '../src/engine/agent/calls.ts';
 import { AGENT_LIMITS, STREAM_FLUSH_MS } from '../src/engine/agent/limits.ts';
-import { clearToolFailures, recordCheckProgress } from '../src/engine/agent/turn-guard.ts';
+import { CallGuard, clearToolFailures, recordCheckProgress } from '../src/engine/agent/turn-guard.ts';
 import { makeStreamer } from '../src/engine/agent/turn-io.ts';
 import {
 	collectFullTranscript,
@@ -1919,6 +1919,28 @@ describe('progress-check red circuit breaker', () => {
 		}
 		expect(checks.has('workspace_diagnose')).toBe(false);
 		expect(checks.get('workspace_test')).toBeGreaterThan(AGENT_LIMITS.failingSteps);
+	});
+
+	it('stops scripts that catch the failure of every call they make, step after step', () => {
+		const guard = new CallGuard(),
+			step = (at: number, ...oks: readonly boolean[]) => {
+				const before = guard.failed,
+					trace = oks.map((ok, seq) => ({ seq, tool: 'read_file', ms: 1, ok }));
+				guard.settled({ key: `script ${at}`, name: 'run_js' }, { err: 'no answer' }, trace, {
+					check: false,
+					skipped: false
+				});
+				return guard.stops(1, guard.failed - before);
+			};
+		for (let at = 0; at < AGENT_LIMITS.failingSteps; at++) expect(step(at, false)).toBeUndefined();
+		// one call that worked is progress, and so is a script that only computes
+		expect(step(10, false, true)).toBeUndefined();
+		for (let at = 20; at < 20 + AGENT_LIMITS.failingSteps; at++)
+			expect(step(at, false, false)).toBeUndefined();
+		expect(step(30)).toBeUndefined();
+		for (let at = 40; at < 40 + AGENT_LIMITS.failingSteps; at++) step(at, false);
+		expect(step(50, false)).toMatchObject({ code: 'toolFailures' });
+		expect(guard.lastError).toContain('no answer');
 	});
 
 	it('clearToolFailures clears only the succeeded tool, leaving other tools failures intact', () => {

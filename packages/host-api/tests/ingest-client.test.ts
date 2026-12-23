@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { afterAll, beforeAll } from 'vitest';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { document_converter, document_ingester } from '../src/convert.ts';
+import { document_converter, document_ingester, file_transformer } from '../src/convert.ts';
 
 const result = {
 	kind: 'document',
@@ -79,7 +79,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 		});
 		const name = at.searchParams.get('name');
 		if (at.pathname.startsWith('/v1/kept/'))
-			json(res, at.pathname.endsWith('/abc') ? 404 : 200, {});
+			json(res, req.method === 'PUT' ? 201 : at.pathname.endsWith('/abc') ? 404 : 200, {});
 		else if (at.pathname === '/v1/ingest/raw' && name === 'plan.dwg')
 			json(res, 415, { error: 'unsupported', message: 'no parser for CAD drawings' });
 		else if (at.pathname === '/v1/ingest/raw' && name === 'mute.m4a')
@@ -99,6 +99,13 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 		} else if (at.pathname === '/v1/convert') {
 			res.writeHead(200, { 'content-type': 'text/event-stream' });
 			res.end(jobEvent('j13', 'running'));
+		} else if (at.pathname === '/v1/transform') {
+			res.writeHead(200, { 'content-type': 'text/event-stream' });
+			res.end(
+				seen.at(-1)?.body.includes('"bad"')
+					? jobEvent('j14', 'failed', "No such filter: 'bad'")
+					: `${jobEvent('j14', 'succeeded')}event: result\ndata: {"files":[{"name":"top.png","bytes":"AQID"}],"log":""}\n\n`
+			);
 		} else if (at.pathname === '/v1/jobs/j12/events') {
 			json(res, 404, { error: 'No such job.' });
 		} else if (at.pathname.endsWith('/events')) {
@@ -149,7 +156,7 @@ describe('document_ingester', () => {
 			)
 		).rejects.toMatchObject({
 			kind: 'invalid',
-			message: 'Resolve the stored file to bytes before ingestion.'
+			message: 'Resolve the stored file to bytes first.'
 		});
 		expect(seen).toEqual([]);
 	});
@@ -230,7 +237,7 @@ describe('document_ingester', () => {
 	it('returns a failed job or a permanent watch refusal without fetching a result', async () => {
 		for (const { name, id, message } of [
 			{ name: 'failed.pdf', id: 'j11', message: 'could not read the file' },
-			{ name: 'missing.pdf', id: 'j12', message: 'the converter answered 404' }
+			{ name: 'missing.pdf', id: 'j12', message: 'No such job.' }
 		]) {
 			seen.length = 0;
 			await expect(
@@ -347,6 +354,56 @@ it('tells the CPU of an ingest once, one that failed included', async () => {
 	await read('tender.pdf');
 	await expect(read('failed.pdf')).rejects.toThrow();
 	expect(told).toEqual([1500, 1500]);
+});
+
+it("says what the converter said was wrong with a request, not its status alone", async () => {
+	const refusing = async (body: string) => {
+		const { convert } = document_converter({
+			url,
+			key: 'k',
+			fetch: async () => new Response(body, { status: 400 })
+		});
+		return Effect.runPromise(Effect.flip(convert({ markdown: '# A' }, 'docx', {})));
+	};
+	expect(await refusing('{"error":"page is a pdf\'s."}')).toMatchObject({ message: "page is a pdf's." });
+	expect(await refusing('<html>')).toMatchObject({ message: 'the converter answered 400' });
+});
+
+it('makes files of files: sends only what the converter does not hold, and answers its own refusal', async () => {
+	seen.length = 0;
+	const { transform } = file_transformer({ url, key: 'k' }),
+		{ signal } = new AbortController();
+	const photo = { name: 'f1', mime: 'image/png', lane: 'acme', bytes: new Uint8Array([7]) };
+	const files = [
+		{ ...photo, sha256: 'abc' },
+		{ ...photo, name: 'f2', sha256: 'held' }
+	];
+	const args = ['-i', 'f1', '-i', 'f2', 'top.png'];
+	expect(await transform(files, { ffmpeg: args }, signal)).toEqual({
+		files: [{ name: 'top.png', bytes: new Uint8Array([1, 2, 3]) }],
+		log: ''
+	});
+	expect(seen.filter(({ body }) => body.length > 0).map(({ path }) => path)).toEqual([
+		'/v1/kept/abc',
+		'/v1/transform?lane=acme'
+	]);
+	expect(JSON.parse(seen.at(-1)?.body.toString() ?? '')).toEqual({
+		files: [
+			{ name: 'f1', mime: 'image/png', sha256: 'abc' },
+			{ name: 'f2', mime: 'image/png', sha256: 'held' }
+		],
+		ffmpeg: args
+	});
+	await expect(transform(files, { ffmpeg: ['bad'] }, signal)).rejects.toThrow(
+		"No such filter: 'bad'"
+	);
+	await expect(
+		transform(
+			[{ name: 'f1', mime: 'image/png', sha256: 'abc', key: 'stored' }],
+			{ to: 'pdf' },
+			signal
+		)
+	).rejects.toThrow('Resolve the stored file');
 });
 
 it('resumes a document conversion with its result in the event stream', async () => {

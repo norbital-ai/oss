@@ -13,6 +13,7 @@ import { err, guard, ok } from './helpers.ts';
 import { type ReadFileInput, readIngest } from './ingest-view.ts';
 import { decodeReport, findIngest, ingestsOf, startIngest } from './ingests.ts';
 import { jobFailed, JOBS } from './jobs.ts';
+import { showVideo } from './media.ts';
 import { showPicture } from './picture.ts';
 import { readReference } from './references.ts';
 import type { AddTool, AttachmentPort, ToolContext } from './types.ts';
@@ -143,7 +144,10 @@ const readFile = Effect.fn('AgentTool.readFile')(function* (
 
 	const { how, sniffed } = yield* routeOf(x, file),
 		files = x.engine.files;
-	if (how === 'unsupported') return err(unparsed(file.name, file.mime, file.size));
+	if (how === 'video' && x.engine.convert?.transform !== undefined)
+		return yield* showVideo(x, x.engine.convert.transform, file);
+	if (how === 'video' || how === 'unsupported')
+		return err(unparsed(file.name, file.mime, file.size));
 	const part = [path, i.offset, i.limit, i.text, i.page].some((asked) => asked !== undefined);
 	const converts = how === 'convert' || how === 'audio';
 	if (!converts && !sniffed && !part && i.image === undefined)

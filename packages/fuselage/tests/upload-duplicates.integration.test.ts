@@ -53,17 +53,17 @@ it.live('a panel attachment the host stored over the limit is refused, never rec
 	expect(yield* t.db.rows(Schema.Struct({ size: Schema.Int }), { text: 'SELECT size FROM sys_file', params: [] })).toEqual([{ size: ATTACHMENT_BYTES }]);
 })));
 
-it.live('model attachments keep the original bytes and media type while video stays unsupported', () => Effect.scoped(Effect.gen(function* () {
+it.live('model attachments keep the original bytes and media type', () => Effect.scoped(Effect.gen(function* () {
 	const context = yield* Layer.build(TestWorkspace.layer({ manifest }));
 	const t = Context.get(context, TestWorkspace);
 	const actor = yield* t.as(t.member([]));
-	for (const [name, mime] of [['sample.glb', 'model/gltf-binary'], ['scene.gltf', 'model/gltf+json']] as const) {
+	for (const [name, mime] of [['sample.glb', 'model/gltf-binary'], ['scene.gltf', 'model/gltf+json'], ['movie.mp4', 'video/mp4']] as const) {
 		const bytes = new TextEncoder().encode('fixture');
 		const saved = yield* actor.upload('sys_conversation.inputs', { name, mime, bytes });
 		expect(saved).toMatchObject({ kind: 'committed', output: { name, mime, bytes: bytes.length } });
 	}
-	const movie = yield* Effect.flip(actor.upload('sys_conversation.inputs', {
-		name: 'movie.mp4', mime: 'video/mp4', bytes: new Uint8Array([1, 2])
+	const font = yield* Effect.flip(actor.upload('sys_conversation.inputs', {
+		name: 'brand.ttf', mime: 'font/ttf', bytes: new Uint8Array([1, 2])
 	}));
-	expect(movie).toMatchObject({ _tag: 'ActRefused', code: 'invalid_input' });
+	expect(font).toMatchObject({ _tag: 'ActRefused', code: 'invalid_input' });
 })));

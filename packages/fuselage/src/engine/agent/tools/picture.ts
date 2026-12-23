@@ -3,7 +3,7 @@ import { pixelSize } from '@norbital-ai/host-api';
 import { Effect } from 'effect';
 import { image_jpeg, imageCrop } from '../../files/image.ts';
 import { Images } from '../../ports.ts';
-import { attach, ATTACHED } from './helpers.ts';
+import { attach, told } from './helpers.ts';
 import type { OpenedFile, ToolContext } from './types.ts';
 
 /** About as many pixels as a model keeps of an image, whatever its size: small print and handwriting past them are lost. */
@@ -52,9 +52,9 @@ export const showPicture = Effect.fn('AgentTool.showPicture')(function* (
 		size = pixelSize(picture.bytes),
 		partOf = (n: number) => `${picture.id}#part-${n}`;
 	const inParts = () => x.files.some(({ id }) => id === partOf(1));
-	if (inParts()) return ATTACHED.enlarged;
+	if (inParts()) return told(picture.bytes, 'enlarged');
 	if (images === undefined || size === undefined || size.width * size.height <= KEPT_PIXELS)
-		return ATTACHED[attach(x.files, picture)];
+		return told(picture.bytes, attach(x.files, picture));
 	const { whole, parts } = yield* enlarge(picture, longest(size)).pipe(
 		Effect.provideService(Images, images),
 		// a picture the host cannot decode is shown as it is stored
@@ -70,5 +70,5 @@ export const showPicture = Effect.fn('AgentTool.showPicture')(function* (
 			id: partOf(n + 1),
 			part: true
 		});
-	return inParts() ? ATTACHED.enlarged : ATTACHED[seen];
+	return told(picture.bytes, inParts() ? 'enlarged' : seen);
 });

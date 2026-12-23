@@ -119,6 +119,12 @@ const outputRef = (x: ToolContext, turn: string, file: Output) => {
 	return { id, name: file.name, mime: file.mime, size: file.bytes };
 };
 
+/** A stored file, listed with what its call made. */
+const offered = <R extends { readonly id: string }>(origin: typeof CallOrigin.Service, ref: R) => {
+	if (origin !== undefined && !origin.made.some(({ id }) => id === ref.id)) origin.made.push(ref);
+	return ref;
+};
+
 const registered = Effect.fnUntraced(function* (x: ToolContext, id: string, file: Output) {
 	const row = yield* x.engine.db.one(Schema.Struct({ saved: Schema.Boolean }), {
 		text: `SELECT EXISTS (SELECT 1 FROM sys_file f WHERE f.id = $1 AND f.field = 'sys_conversation.outputs'
@@ -161,9 +167,9 @@ export const recordFile = Effect.fn('Agents.recordFile')(function* (x: ToolConte
 	if (Result.isFailure(commit)) {
 		if (commit.failure._tag !== 'DbError' || !commit.failure.outcome_unknown)
 			return yield* commit.failure;
-	} else if (commit.success.captured.length > 0) return ref;
+	} else if (commit.success.captured.length > 0) return offered(origin, ref);
 	// A competing registration and an uncertain commit need the same durable proof.
-	if (yield* registered(x, ref.id, file)) return ref;
+	if (yield* registered(x, ref.id, file)) return offered(origin, ref);
 	return yield* Result.isFailure(commit)
 		? commit.failure
 		: FuselageError.make('corrupt', 'commit', 'export conflicts with an existing file');
@@ -182,7 +188,7 @@ export const storeFile = Effect.fn('Agents.storeFile')(function* (
 	const leader = flight(x.engine.live, ref.id);
 	return yield* Effect.gen(function* () {
 		if (leader.wait !== undefined) yield* Deferred.await(leader.wait);
-		if (yield* registered(x, ref.id, file)) return ref;
+		if (yield* registered(x, ref.id, file)) return offered(origin, ref);
 		const blob = yield* files.put(f.bytes, { name: f.name, mime: f.mime });
 		return yield* recordFile(x, { ...blob, name: f.name, mime: f.mime });
 	}).pipe(Effect.ensuring(leader.done));

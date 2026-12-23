@@ -50,7 +50,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends binutil
 
 FROM ubuntu:26.04 AS runtime
 # One CJK family (Noto Sans CJK, regular and bold) so Chinese in a PDF is not empty boxes; the Serif files go.
-# ffmpeg normalises audio for transcription, and ffprobe finds a video track. MuPDF and Poppler read PDFs.
+# ffmpeg normalises audio for transcription, and edits pictures, video and sound (src/confined.ts); src/opens.ts lists all it opens. MuPDF and Poppler read PDFs.
 # Chromium's headless shell links ATK and its AT-SPI bridge, AT-SPI and two X extensions the rest does not bring.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends tini util-linux fonts-noto-cjk fonts-dejavu-core ffmpeg \
 		poppler-utils poppler-data mupdf-tools libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \

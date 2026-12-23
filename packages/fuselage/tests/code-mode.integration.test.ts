@@ -507,7 +507,7 @@ describe('code-mode static script & result linter', () => {
 				'Line with ${interpolation}',
 				'C:\\work\\file',
 				'END',
-				'await tools.document({ to: "pdf", name: "report.pdf", markdown: inputs.report });'
+				'await tools.convert({ to: "pdf", name: "report.pdf", markdown: inputs.report });'
 			].join('\n')
 		);
 		expect(parsed.ok).toBe(true);
@@ -518,7 +518,7 @@ describe('code-mode static script & result linter', () => {
 			// Block lines are replaced with empty lines so line 6 stays line 6
 			expect(parsed.code.split('\n')).toHaveLength(6);
 			expect(parsed.code.split('\n')[5]).toBe(
-				'await tools.document({ to: "pdf", name: "report.pdf", markdown: inputs.report });'
+				'await tools.convert({ to: "pdf", name: "report.pdf", markdown: inputs.report });'
 			);
 		}
 
@@ -876,10 +876,29 @@ describe('code-mode static script & result linter', () => {
 		expect(
 			(
 				await lint(
-					`const made = await tools.document({ to: 'pdf', name: 'a.pdf', markdown: '# A' }); return made.files[0]?.id;`
+					`const made = await tools.convert({ to: 'pdf', name: 'a.pdf', markdown: '# A' }); return made.files[0]?.id;`
 				)
 			).ok
 		).toBe(true);
+		// a stored file prints to pdf alone; what ffmpeg wrote is typed as `convert`'s files are
+		for (const [code, ok] of [
+			[`return (await tools.convert({ to: 'pdf', name: 'a.pdf', id: '1' })).files;`, true],
+			[`return (await tools.convert({ to: 'docx', name: 'a.docx', id: '1' })).files;`, false],
+			// rows made apart from their call keep their literals, mapped or pushed; a wrong one is still refused
+			[`const docs = ['a'].map((name) => ({ name, markdown: name, to: 'pdf' })); return await tools.convert(docs[0]);`, true],
+			[`const docs = ['a'].map((name) => { return { name, markdown: name, to: 'pdf' }; }); return await tools.convert(docs[0]);`, true],
+			[`const docs = []; for (const name of ['a']) docs.push({ name, markdown: name, to: 'pdf' }); return await tools.convert(docs[0]);`, true],
+			[`const docs = ['a'].map((name) => ({ name, markdown: name, to: 'xls' })); return await tools.convert(docs[0]);`, false],
+			// a paper size is a PDF's
+			[`return (await tools.convert({ to: 'pdf', name: 'a', markdown: 'a', page: 'A4' })).files;`, true],
+			[`return (await tools.convert({ to: 'docx', name: 'a', markdown: 'a', page: 'A4' })).files;`, false],
+			[
+				`const { files, shown, log } = await tools.ffmpeg({ args: ['-i', '1', 'a.png'], save: true }); return [files[0]?.id, shown, log];`,
+				true
+			],
+			[`return await tools.ffmpeg({ args: '-i 1 a.png' });`, false]
+		] as const)
+			expect((await lint(code)).ok, code).toBe(ok);
 	});
 
 	it('blocks sandbox-escape patterns, dynamic import, unbounded loops, and hostile result payloads (fuzz)', async () => {
@@ -1836,7 +1855,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			run: await takes('tools.run.allocate'),
 			sync: await takes('tools.sync.quotes.sheet'),
 			runs: await takes('tools.read.$runs'),
-			document: await takes('tools.document')
+			document: await takes('tools.convert')
 		};
 		for (const [path, text = ''] of Object.entries(shown)) {
 			expect(text, path).toMatch(/^\(?\{ /);

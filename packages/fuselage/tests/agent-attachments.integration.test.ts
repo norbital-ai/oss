@@ -304,10 +304,11 @@ describe('in-app attachments', () => {
 					const ann = yield* who('ann'),
 						bob = yield* who('bob'),
 						c = yield* conversation();
-					expect(yield* put(ann, 'a.mp4', 'video/mp4', PNG)).toMatchObject({
+					expect(yield* put(ann, 'a.ttf', 'font/ttf', PNG)).toMatchObject({
 						kind: 'refused',
 						code: 'invalid_input'
 					});
+					expect(fileOf(yield* put(ann, 'a.mp4', 'video/mp4', PNG))).toMatchObject({ mime: 'video/mp4' });
 					const bobs = fileOf(yield* put(bob, 'b.png', 'image/png', PNG));
 					expect(
 						yield* Effect.flip(

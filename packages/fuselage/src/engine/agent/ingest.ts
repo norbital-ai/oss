@@ -45,14 +45,15 @@ export const isValidUtf8 = (bytes: Uint8Array): boolean => {
 const TEXT_CONTROLS = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x1b]);
 export const isUtf8Text = (bytes: Uint8Array) =>
 	!bytes.some((b) => b < 0x20 && !TEXT_CONTROLS.has(b)) && isValidUtf8(bytes);
-/** How a file is ingested: Convert (a document; audio as a transcript), here (an image, plain text), or not at all. */
-export type Route = 'convert' | 'image' | 'text' | 'audio' | 'unsupported';
-/** By media type, then (for an unnamed type) by extension. A video track has no parser; `audio/mp4` (m4a) is audio. */
+/** How a file is read: by Convert (a document; audio as a transcript; a video's frames), here (an image, plain text), or not at all. */
+export type Route = 'convert' | 'image' | 'text' | 'audio' | 'video' | 'unsupported';
+/** By media type, then (for an unnamed type) by extension. `audio/mp4` (m4a) is audio. */
 export function route(type: string, name: string): Route {
 	const mime = attachmentMime(type, name);
 	if (convertedTypes.has(mime)) return 'convert';
 	if (mime.startsWith('image/')) return 'image';
 	if (mime.startsWith('audio/')) return 'audio';
+	if (mime.startsWith('video/')) return 'video';
 	if (TEXT_MIME.test(mime)) return 'text';
 	return 'unsupported';
 }

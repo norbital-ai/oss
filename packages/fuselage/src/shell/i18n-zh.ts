@@ -374,8 +374,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Approvals: '审批',
 	Approve: '批准',
 	'Ask Norbius': '询问 Norbius',
-	'Attach a nonempty document, image, recording, archive, 3D model or text file.':
-		'请附加非空的文档、图片、录音、压缩包、三维模型或文本文件。',
+	'Attach a nonempty document, image, recording, video, archive, 3D model or text file.':
+		'请附加非空的文档、图片、录音、视频、压缩包、三维模型或文本文件。',
 	'Attach at most 8 files.': '最多附加 8 个文件。',
 	'A file is at most {size} MiB.': '单个文件最大 {size} MiB。',
 	'Attached message': '附加的消息',
@@ -498,6 +498,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Asks the main agent': '向主智能体提问',
 	Default: '默认',
 	'Made a document': '生成了文档',
+	'Edited media': '编辑了媒体文件',
+	'Looked closer': '放大查看',
 	'Every model': '所有模型',
 	'Add a model': '添加模型',
 	'Models members may use': '成员可使用的模型',

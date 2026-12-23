@@ -13,13 +13,13 @@ import { crossing, errorIn, summarizeCrossing } from './code-mode-trace.ts';
 import { bound, wholeResult } from './context.ts';
 import { given, isObj, j } from './json.ts';
 import { ANSWERED, FIXED } from './replies.ts';
-import { AgentRefusal, memberAs, storable, type As, type MessageRow } from './schema.ts';
+import { AgentRefusal, memberAs, storable, type As, type FileRef, type MessageRow } from './schema.ts';
 import { executeFrozenHttp } from './script-http.ts';
 import { catalogue, connectionFact } from './tools.ts';
 import { FIXED_NAMES } from './tools/definitions.ts';
 import { scriptHttp } from './tools/helpers.ts';
 import type { Jobs } from './tools/jobs.ts';
-import type { ToolContext } from './tools/types.ts';
+import { CallOrigin, type ToolContext } from './tools/types.ts';
 import { sharedConnections } from './tools/describe.ts';
 import {
 	buildToolContext,
@@ -44,6 +44,7 @@ const SETUP_CANCELLED = {
 type Outcome = {
 	readonly whole: Json;
 	readonly trace?: readonly ScriptTraceEntry[];
+	readonly made?: readonly FileRef[];
 	readonly sessionAuthority?: string;
 };
 
@@ -55,6 +56,17 @@ const rightOf = (by: Authority, as: As): 'person' | 'administrator' | undefined 
 		return canonical(as) === canonical(memberAs(actor.id, by)) ? 'person' : undefined;
 	const administers = admin && !actor.external && preview === undefined;
 	return administers && 'run' in as && as.admin === true ? 'administrator' : undefined;
+};
+/** A held call with its write map back in the order it was written. */
+const asWritten = <C extends { readonly input: Json }>(call: C, order: readonly string[] = []): C => {
+	const { input } = call,
+		acts = isObj(input) ? input['acts'] : undefined;
+	if (!isObj(input) || !isObj(acts)) return call;
+	const ordered = order.flatMap((name) => {
+		const rows = acts[name];
+		return rows === undefined ? [] : [[name, rows] as const];
+	});
+	return { ...call, input: { ...input, acts: { ...Object.fromEntries(ordered), ...acts } } };
 };
 /** The card a member may answer: its held call (`target`, a paused script's own `inner` one), and by what right. */
 const cardOf = Effect.fnUntraced(function* (row: MessageRow | undefined, by: Authority) {
@@ -71,7 +83,8 @@ const cardOf = Effect.fnUntraced(function* (row: MessageRow | undefined, by: Aut
 					? 'only a workspace administrator can confirm a system task write'
 					: 'only the person this turn serves can confirm it'
 		});
-	return { row, as, meta, call, inner, target: inner ?? call, member: by.actor.id, right };
+	const target = asWritten(inner ?? call, meta.acts);
+	return { row, as, meta, call, inner, target, member: by.actor.id, right };
 });
 type Card = Effect.Success<ReturnType<typeof cardOf>>;
 /** A card as it is answered. */
@@ -207,19 +220,23 @@ const runSaved = Effect.fnUntraced(function* (
 	yield* claim(answering);
 	if (inner?.name === 'http') return yield* sendSaved(ctx, card, inner.input);
 	const from = yield* Clock.currentTimeMillis;
-	const executed = yield* toolset.run(target.name, target.input, call.id);
+	const made = [...(row.content.made ?? [])];
+	const executed = yield* toolset
+		.run(target.name, target.input, call.id)
+		.pipe(Effect.provideService(CallOrigin, { turn: ctx.turn, message: row.id, made }));
 	for (const file of state.files) file.call ??= call.id;
 	if ('confirm' in executed)
 		return { whole: { error: 'This call could not be executed after approval.' } };
 	const { result, trace } = executed,
 		sessionAuthority = consentAfter(answering, authority, result);
-	if (inner === undefined) return given({ whole: result, trace, sessionAuthority });
+	if (inner === undefined) return given({ whole: result, trace, made, sessionAuthority });
 	const failed = errorIn(result),
 		said = isObj(result) && failed !== undefined ? result : { answer: result },
 		summary = summarizeCrossing(inner.name, inner.input, result);
 	return given({
 		whole: { ...said, rest: REST_NOT_RUN },
 		trace: yield* traceTo(card, from, { ok: failed === undefined, summary }),
+		made,
 		sessionAuthority
 	});
 });
@@ -239,7 +256,7 @@ const outcomeOf = (
 const settle = Effect.fnUntraced(function* (
 	{ agent, card, held }: Answering,
 	startedAt: number,
-	{ whole, trace = [], sessionAuthority }: Outcome,
+	{ whole, trace = [], made = [], sessionAuthority }: Outcome,
 	approved: boolean
 ) {
 	const shown = bound(whole, wholeResult(card.call.id));
@@ -247,6 +264,7 @@ const settle = Effect.fnUntraced(function* (
 		...card.row.content,
 		ms: (yield* Clock.currentTimeMillis) - startedAt,
 		...(trace.length === 0 ? {} : { trace }),
+		...(made.length === 0 ? {} : { made }),
 		result: shown
 	});
 	return yield* agent.store.changed(

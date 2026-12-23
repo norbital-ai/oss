@@ -520,7 +520,12 @@ const scriptErrors = async (
 	const missing = raw.filter(({ code }) => NO_SUCH_NAME.has(code)).map(({ pos }) => pos);
 	const out: ScriptDiagnostic[] = [];
 	for (const d of raw) {
-		const flat = placeless([d.text, ...(d.messageChain ?? []).map((m) => m.text)].join(' '), root);
+		// a call with overloads says only that none matched: what is wrong stands under its last one
+		const said = (d.code === 2769 ? d.messageChain?.at(-1)?.messageChain?.at(-1) : undefined) ?? d,
+			flat = placeless(
+				[said.text, ...(said.messageChain ?? []).map((m) => m.text)].join(' '),
+				root
+			);
 		if (isUntypedValueDiagnostic(d.code, flat) || (await harmless(s, file, source, d, missing)))
 			continue;
 		const { line, column } = scriptLineCol(wrapped, d.pos),

@@ -7,7 +7,7 @@ import { callKey } from './calls.ts';
 import { permissionScopeOf } from './permission-scope.ts';
 import { bound, wholeResult } from './context.ts';
 import { isObj } from './json.ts';
-import { clip, type MessageRow, type Meta, type ToolCall } from './schema.ts';
+import { clip, type FileRef, type MessageRow, type Meta, type ToolCall } from './schema.ts';
 import { invalidCall } from './step.ts';
 import { CallOrigin } from './tools/types.ts';
 import { finalReply, halt, rewrite, settle, wrote } from './turn-io.ts';
@@ -101,6 +101,7 @@ const prepare = Effect.fn('Agents.prepareCall')(function* (
 		call,
 		key,
 		startedAt,
+		made: new Array<FileRef>(),
 		content,
 		row,
 		refusal,
@@ -126,6 +127,9 @@ const cardOf = (
 		call: stored,
 		...(revision === undefined ? {} : { revision }),
 		...(inner === undefined ? {} : { inner }),
+		...(isObj(asked.input) && isObj(asked.input['acts'])
+			? { acts: Object.keys(asked.input['acts']) }
+			: {}),
 		// a host-started admin task takes a person's approval call by call: "Allow similar" is never offered
 		scope: 'run' in sender && sender.admin === true ? `task:${scope}` : scope
 	};
@@ -145,10 +149,14 @@ const finish = Effect.fn('Agents.finishCall')(function* (
 	answer: ToolAnswer
 ) {
 	const { state } = yield* Turn;
-	const { call, row } = entry,
+	const { call, row, made } = entry,
 		{ toolset, conv } = step,
 		trace = answer.trace ?? [],
-		content = { ...entry.content, ...(trace.length === 0 ? {} : { trace }) },
+		content = {
+			...entry.content,
+			...(trace.length === 0 ? {} : { trace }),
+			...(made.length === 0 ? {} : { made })
+		},
 		ms = (yield* Clock.currentTimeMillis) - entry.startedAt;
 	// what the call opened goes right after the call's result, on the next request
 	for (const file of state.files) file.call ??= call.id;
@@ -220,12 +228,12 @@ export const executeCalls = Effect.fn('Agents.calls')(function* (
 		failedBefore = guard.failed,
 		heard = step.rows.findLast((row) => row.state === 'consumed' && row.delivered_turn != null),
 		origin = heard?.delivered_turn ?? turn;
-	const invoke = ({ call, row, refusal }: Prepared): Effect.Effect<ToolAnswer> =>
+	const invoke = ({ call, row, made, refusal }: Prepared): Effect.Effect<ToolAnswer> =>
 		refusal !== undefined
 			? Effect.succeed({ result: refusal })
 			: step.toolset
 					.run(call.name, call.input, call.id)
-					.pipe(Effect.provideService(CallOrigin, { turn: origin, message: row.id }));
+					.pipe(Effect.provideService(CallOrigin, { turn: origin, message: row.id, made }));
 	let waiting = false;
 	for (const batch of batchCalls(calls)) {
 		const prepared = yield* Effect.forEach(batch, (call) => prepare(step, reply, call));

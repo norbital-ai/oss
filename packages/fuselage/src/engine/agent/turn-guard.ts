@@ -73,10 +73,16 @@ export class CallGuard {
 	): void {
 		const { key, name } = call,
 			script = name === 'run_js';
-		if (failedResult(result)) {
+		const error = failedResult(result)
+			? String(result['error'])
+			: // a script that caught the failure of every call it made got no further than one that threw
+				script && trace.length > 0 && trace.every(({ ok }) => !ok)
+				? JSON.stringify(result).slice(0, 500)
+				: undefined;
+		if (error !== undefined) {
 			this.failed++;
-			if (!skipped || this.lastError === '') this.lastError = String(result['error']);
-			if (script && typeof result['limit'] === 'string') {
+			if (!skipped || this.lastError === '') this.lastError = error;
+			if (script && isObj(result) && typeof result['limit'] === 'string') {
 				// another tool's success cannot make this same workload fit
 				this.#failures.set(key, AGENT_LIMITS.sameFailure);
 				this.#called.delete(key);

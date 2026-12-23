@@ -24,7 +24,7 @@ import type { NotifyChannel, NotifySubscription } from '../completion-notice.ts'
 import type { AgentEngine as Engine } from '../index.ts';
 import type { McpSessions, McpTool } from '../mcp.ts';
 import type { ModelListing } from '../models.ts';
-import type { ConversationRow, MessageRow, Receipt } from '../schema.ts';
+import type { ConversationRow, FileRef, MessageRow, Receipt } from '../schema.ts';
 import type { Jobs } from './jobs.ts';
 
 /** A skill the agent may read and whose scripts it may run: its tree's listing, and each file's bytes by its path. */
@@ -75,9 +75,9 @@ export type Spec = { confirm?: true };
 /** The catalogue note's lines by key: `skill:`, `model:`, `native:`, `automation:`, `sync:` (a file sync) and `mcp:`. */
 export type CatalogueIndex = { readonly [key: string]: string };
 
-/** The input's original turn survives takeover. The message identifies the exact running tool. */
+/** The input's original turn survives takeover. The message identifies the exact running tool, and `made` lists the files it stored for the person. */
 export const CallOrigin = Context.Reference<
-	{ readonly turn: string; readonly message: string } | undefined
+	{ readonly turn: string; readonly message: string; readonly made: FileRef[] } | undefined
 >('fuselage/CallOrigin', { defaultValue: () => undefined });
 
 /** A file in the turn's view, after the `call` that opened it; `name` tells the model what the picture shows. */
@@ -144,6 +144,8 @@ export type ToolContext = {
 		| undefined;
 	/** What the last step's calls opened, for the next request alone. */
 	files: OpenedFile[];
+	/** The steps of this turn that looked closer (`ffmpeg`) at each input. */
+	looks: Map<string, Set<string>>;
 	jobs: Jobs;
 	inlineMs?: number | undefined;
 	/** Resolved concrete model ID for OpenCode model-policy tool routing (`workspace_patch` vs `workspace_edit`+`workspace_write`). */

@@ -77,6 +77,18 @@ describe('example/norbital.host.ts', () => {
 				expect(url.searchParams.has('key')).toBe(false);
 				expect(new Uint8Array(yield* Effect.promise(() => request.arrayBuffer()))).toEqual(bytes);
 			}
+
+			const transform = serving.convert?.transform;
+			if (!transform) return yield* Effect.fail(new Error('Missing file transforms'));
+			const kept = yield* Effect.promise((signal) => files.put(bytes, meta, signal));
+			const refused = yield* Effect.tryPromise({
+				try: (signal) => transform([{ ...meta, sha256, key: kept.key }], { to: 'pdf' }, signal),
+				catch: String
+			}).pipe(Effect.flip);
+			expect(refused).toContain('answered 415');
+			const [asked, sent] = requests.slice(2);
+			expect([asked?.method, sent?.method]).toEqual(['GET', 'PUT']);
+			expect(new Uint8Array(yield* Effect.promise(async () => (await sent?.arrayBuffer()) ?? new ArrayBuffer()))).toEqual(bytes);
 		}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 	);
 });

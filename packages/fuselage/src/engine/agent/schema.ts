@@ -146,6 +146,8 @@ const MetaSchema = Schema.Union([
 		tag: Schema.Literal('confirm'),
 		call: AiToolCallSchema,
 		inner: Schema.optionalKey(Schema.Struct({ name: Schema.String, input: Schema.Json })),
+		/** The held write map's callables in the order written, which `jsonb` does not keep: a row may link to one before it. */
+		acts: Schema.optionalKey(Schema.Array(Schema.String)),
 		revision: Schema.optionalKey(Schema.String),
 		scope: Schema.optionalKey(Schema.String),
 		full: Schema.optionalKey(Schema.Json),
@@ -219,6 +221,8 @@ const ToolResultFields = {
 	studio: Schema.optionalKey(Schema.String),
 	view: Schema.optionalKey(ToolView),
 	trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry)),
+	/** The files it stored for the person, whatever a script answered of them. */
+	made: Schema.optionalKey(Schema.Array(FileRef)),
 	ms: Schema.optionalKey(Schema.Number)
 };
 export const StepContent = Schema.StructWithRest(Schema.Struct(ToolResultFields), Rest);

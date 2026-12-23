@@ -18,6 +18,9 @@
 //                               what claims stay fair across; `x-ingest-password` (base64 of its UTF-8) opens a locked
 //                               PDF or Office file. The job row holds it until the job is pruned
 //   GET  /v1/kept/:sha256       200 while that file is kept, 404 when it must be sent
+//   PUT  /v1/kept/:sha256       the file as the body, kept an hour past its last use
+//   POST /v1/transform          ?lane, { files: [{ name, mime, sha256 }], ffmpeg: [arguments] | to: 'pdf' } over kept files → the
+//                               same stream; `event: result` is { files: [{ name, bytes (base64) }], log }
 //   GET  /healthz               unauthenticated liveness and queue depth
 //
 // Every route but /healthz takes one of two credentials, whichever the server is started with:
@@ -88,8 +91,11 @@ import {
 	IngestBody,
 	isIngest,
 	StoredIngest,
-	StoredRequest
+	StoredRequest,
+	StoredTransform,
+	TransformBody
 } from './schemas.ts';
+import { transformer, type Transformer } from './transform.ts';
 
 export type Options = {
 	/** API keys: shared secrets a caller sends as `Bearer`. */
@@ -99,6 +105,7 @@ export type Options = {
 	database: string;
 	convert: Converter;
 	ingest?: Reads;
+	transform?: Transformer;
 	/** The ingester transcribes audio; without it audio answers 503. */
 	transcribes?: boolean;
 	concurrency?: number;
@@ -120,6 +127,7 @@ const WATCH_MS = 1000;
 const PREVIEW_BYTES = 8 * 1024 * 1024;
 /** How far a signed request's own time may be from this server's. */
 const SIGNED_WINDOW_MS = 60_000;
+const StoredTransformJob = Schema.fromJsonString(StoredTransform);
 const digest = (s: string) => createHash('sha256').update(s).digest();
 const settled = (j: Job) => j.state === 'succeeded' || j.state === 'failed';
 class HttpFailed extends Schema.TaggedError<HttpFailed>()('HttpFailed', {
@@ -245,6 +253,13 @@ export function service(o: Options) {
 					if (!o.ingest) return yield* Effect.fail(new Error('This replica does not ingest.'));
 					const { spool: path, op: _, ...asked } = ingest.success;
 					yield* o.ingest({ ...asked, path, out });
+					return { mime: 'application/json' };
+				}
+				const transform = Schema.decodeUnknownResult(StoredTransformJob)(claimed.request);
+				if (Result.isSuccess(transform)) {
+					if (!o.transform) return yield* Effect.fail(new Error('This replica does not transform.'));
+					const made = yield* o.transform(transform.success);
+					yield* Effect.tryPromise(() => writeFile(out, JSON.stringify(made)));
 					return { mime: 'application/json' };
 				}
 				const request = yield* Schema.decodeUnknownEffect(StoredRequest)(claimed.request);
@@ -411,6 +426,44 @@ export function service(o: Options) {
 			)
 		);
 
+	/** A request's body streamed to the volume, and its path there: refused unless it is the one its caller named. */
+	const received = Effect.fn('Convert.received')(function* (req: IncomingMessage, sha256?: string) {
+		const path = join(spool, randomUUID()),
+			hash = createHash('sha256');
+		yield* Effect.tryPromise({
+			try: () =>
+				pipeline(
+					req,
+					async function* (source: AsyncIterable<Buffer>) {
+						for await (const chunk of source) {
+							hash.update(chunk);
+							yield chunk;
+						}
+					},
+					createWriteStream(path)
+				),
+			catch: httpFailed
+		});
+		const read = hash.digest('hex'),
+			stated = req.headers['x-body-sha256'];
+		// a caller that held the file whole signed its digest: another body was changed on the way
+		const other =
+			typeof stated === 'string' && stated !== read
+				? 'x-body-sha256'
+				: sha256 !== undefined && sha256 !== read
+					? 'sha256'
+					: undefined;
+		if (other === undefined) return path;
+		rmSync(path, { force: true });
+		return yield* new HttpFailed({ status: 400, message: `The body does not match ${other}.` });
+	});
+	/** Whether a file is kept, and then for an hour more. */
+	const keeps = (path: string) => {
+		if (!existsSync(path)) return false;
+		const now = new Date();
+		utimesSync(path, now, now);
+		return true;
+	};
 	const disconnectedOf = (res: ServerResponse) =>
 		Effect.callback<void>((resume) => {
 			if (res.destroyed || res.writableEnded) return resume(Effect.void);
@@ -453,7 +506,7 @@ export function service(o: Options) {
 						);
 						if (Option.isSome(bytes) && !res.destroyed && !res.writableEnded) {
 							res.write(
-								`event: result\ndata: ${out.target === 'ingest' ? bytes.value.toString('utf8') : JSON.stringify({ mime: out.mime, to: out.target, bytes: bytes.value.toString('base64') })}\n\n`
+								`event: result\ndata: ${out.mime === 'application/json' ? bytes.value.toString('utf8') : JSON.stringify({ mime: out.mime, to: out.target, bytes: bytes.value.toString('base64') })}\n\n`
 							);
 						}
 						return;
@@ -538,12 +591,29 @@ export function service(o: Options) {
 				}
 				const keptFile = /^\/v1\/kept\/([0-9a-f]{64})$/.exec(url.pathname);
 				const keptSha = keptFile?.[1];
-				if (req.method === 'GET' && keptSha !== undefined) {
-					const kept = keptPath(who, keptSha);
-					if (!existsSync(kept)) return send(res, 404, { error: 'not kept' });
-					const now = new Date();
-					utimesSync(kept, now, now);
-					return send(res, 200, { kept: true });
+				if (req.method === 'GET' && keptSha !== undefined)
+					return keeps(keptPath(who, keptSha))
+						? send(res, 200, { kept: true })
+						: send(res, 404, { error: 'not kept' });
+				if (req.method === 'PUT' && keptSha !== undefined) {
+					if (!roomy()) return send(res, 429, { error: 'The queue is full.' }, { 'retry-after': '30' });
+					renameSync(yield* received(req, keptSha), keptPath(who, keptSha));
+					return send(res, 201, { kept: true });
+				}
+				if (req.method === 'POST' && url.pathname === '/v1/transform') {
+					if (yield* Ref.get(work.stopping))
+						return send(res, 503, { error: 'This replica is shutting down.' });
+					if (queue.depth() >= maxQueued || !roomy())
+						return send(res, 429, { error: 'The queue is full.' }, { 'retry-after': '30' });
+					const asked = Schema.decodeUnknownResult(TransformBody)(yield* body(req, maxBytes));
+					if (Result.isFailure(asked)) return send(res, 400, { error: asked.failure.message });
+					const files = asked.success.files.map(({ sha256, ...file }) => ({ ...file, path: keptPath(who, sha256) })),
+						missing = files.find(({ path }) => !keeps(path));
+					if (missing !== undefined) return send(res, 404, { error: `${missing.name} is not kept: send it first.` });
+					// someone waits for it: ahead of any bulk read
+					const job = queue.submit(who, 'transform', JSON.stringify({ ...asked.success, files }), null, url.searchParams.get('lane') ?? '', 0);
+					yield* pump;
+					return yield* watch(res, who, job.id, true);
 				}
 				// a file as the body, for a job: base64 in JSON cannot hold one past a few hundred MiB
 				if (req.method === 'POST' && url.pathname === '/v1/ingest/raw') {
@@ -581,34 +651,8 @@ export function service(o: Options) {
 					const kept = keep ? keptPath(who, sha256) : undefined;
 					let path = kept ?? '';
 					if (kept === undefined || !existsSync(kept)) {
-						path = join(spool, randomUUID());
-						const hash = createHash('sha256');
-						yield* Effect.tryPromise({
-							try: () =>
-								pipeline(
-									req,
-									async function* (source: AsyncIterable<Buffer>) {
-										for await (const chunk of source) {
-											hash.update(chunk);
-											yield chunk;
-										}
-									},
-									createWriteStream(path)
-								),
-							catch: httpFailed
-						});
-						const read = hash.digest('hex'),
-							stated = req.headers['x-body-sha256'];
-						// a caller that held the file whole signed its digest: another body was changed on the way
-						if (typeof stated === 'string' && stated !== read) {
-							rmSync(path, { force: true });
-							return send(res, 400, { error: 'The body does not match x-body-sha256.' });
-						}
+						path = yield* received(req, kept === undefined ? undefined : (sha256 ?? undefined));
 						if (kept !== undefined) {
-							if (read !== sha256) {
-								rmSync(path, { force: true });
-								return send(res, 400, { error: 'The body does not match sha256.' });
-							}
 							renameSync(path, kept);
 							path = kept;
 						}
@@ -682,7 +726,7 @@ export function service(o: Options) {
 				res.writeHead(200, {
 					'content-type': out.mime,
 					'content-length': String(statSync(file).size),
-					'content-disposition': `attachment; filename="${id}.${out.target === 'ingest' ? 'json' : out.target}"`
+					'content-disposition': `attachment; filename="${id}.${out.mime === 'application/json' ? 'json' : out.target}"`
 				});
 				yield* Effect.tryPromise({ try: () => pipeline(createReadStream(file), res), catch: httpFailed });
 			}).pipe(
@@ -765,6 +809,7 @@ if (import.meta.main && process.argv[2] === 'keygen') {
 		clients: list(env['CONVERT_CLIENT_KEYS']),
 		database: join(env['CONVERT_DATA'] ?? '/var/lib/convert', 'jobs.db'),
 		convert: (request, reference) => request.from === 'layout-html' && print ? print(request, reference) : document(request, reference),
+		transform: transformer(timeoutMs),
 		ingest: spawned((int('CONVERT_INGEST_TIMEOUT_S') ?? 1800) * 1000),
 		transcribes: Boolean(env['CONVERT_AI_API_KEY'] && env['CONVERT_TRANSCRIBE_MODEL']),
 		...(concurrency === undefined ? {} : { concurrency }),

@@ -335,7 +335,7 @@ describe('document_converter (Norbital Convert)', () => {
 							.convert({ markdown: 'x' }, 'odt', {})
 							.pipe(Effect.timeout('10 seconds'))
 					)).message
-				).toMatch(/answered 401/);
+				).toMatch(/^An API key .* is required\.$/);
 			})
 		)
 	);

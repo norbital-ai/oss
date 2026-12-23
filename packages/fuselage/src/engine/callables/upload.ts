@@ -143,7 +143,7 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 		return refuse(
 			'invalid_input',
 			panel
-				? 'Attach a nonempty document, image, recording, archive, 3D model or text file.'
+				? 'Attach a nonempty document, image, recording, video, archive, 3D model or text file.'
 				: `${u.field} accepts ${parsers !== null ? acceptOf(parsers) : kind.accept.join(', ')}.`
 		);
 	// bytes the host stored never entered the engine, so only the field's own cap applies to them

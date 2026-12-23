@@ -23,6 +23,7 @@ import { briefing } from './tools/facts.ts';
 import { callablesFor, fileSyncs, ok, scriptHttp, workspaceScope } from './tools/helpers.ts';
 import { bindContributedTools } from './tools/host.ts';
 import { ledgerRoots } from './tools/ledgers.ts';
+import { bindMedia } from './tools/media.ts';
 import { bindNewFiles } from './tools/new-files.ts';
 import { readTool } from './tools/read.ts';
 import { bindReadFile } from './tools/read-file.ts';
@@ -102,6 +103,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	bindReadMessages(x, add);
 	bindReadFile(x, add);
 	bindNewFiles(x, add, consent);
+	bindMedia(x, add);
 	bindGeocode(x, add);
 	bindSourceTools(x, visibleSource(x), add);
 	if (agent) bindTask(x, add);

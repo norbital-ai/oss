@@ -9,7 +9,7 @@ import { FIXED_NAMES } from './definitions.ts';
 import { conversationFiles, namedFiles, recordFile, storeFile } from './files.ts';
 import { attach, err, type Handling, mcpName, ok, validatorFor } from './helpers.ts';
 import { jobId, JOBS } from './jobs.ts';
-import type { AddTool, ToolContext } from './types.ts';
+import { type AddTool, CallOrigin, type ToolContext } from './types.ts';
 
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** Why a contributed tool is not offered under its name. */
@@ -97,7 +97,12 @@ const withFiles = Effect.fnUntraced(function* (x: ToolContext, { shown, kept }: 
 	const store = x.engine.files;
 	if (!isObj(result)) return result;
 	const pictures =
-		store === undefined ? [] : yield* Effect.forEach(shown, (file) => storeFile(x, store, file));
+		store === undefined
+			? []
+			: yield* Effect.forEach(shown, (file) => storeFile(x, store, file)).pipe(
+					// what the model looks at is no file of the person's
+					Effect.updateService(CallOrigin, (origin) => origin && { ...origin, made: [] })
+				);
 	const stored = [...pictures, ...(yield* Effect.forEach(kept, (file) => recordFile(x, file)))];
 	return stored.length === 0 ? result : { ...result, files: stored };
 });

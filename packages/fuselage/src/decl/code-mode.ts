@@ -826,7 +826,7 @@ export type CodeModeSyncInput<Scope extends CodeModeScope> = {
 	}[keyof Scope['syncs'][M] & string];
 }[keyof Scope['syncs'] & string];
 
-// ── native script tools (`decide`, `settings`, `read_file`, `document`, `download`, `history`, `memory`, `read_messages`, `geocode`) ──
+// ── native script tools (`decide`, `settings`, `read_file`, `convert`, `ffmpeg`, `download`, `history`, `memory`, `read_messages`, `geocode`) ──
 
 /** Input for `tools.decide`. */
 export type CodeModeDecideInput = {
@@ -913,7 +913,7 @@ export type CodeModeSettingsResult =
 			readonly output: Json;
 	  };
 
-/** Stored file metadata returned by `tools.document` and `tools.download`. */
+/** Stored file metadata returned by `tools.convert`, `tools.ffmpeg` and `tools.download`. */
 export type CodeModeFileRef = {
 	readonly id: Id<'sys_file'>;
 	readonly name: string;
@@ -968,13 +968,45 @@ export type CodeModeReadFileAnswer =
 			readonly entries?: readonly string[];
 	  };
 
-/** Input for `tools.document`. */
-export type CodeModeDocumentInput = {
-	readonly to: ConvertTarget;
-	readonly name: string;
-	readonly markdown: string;
-	readonly page?: PaperSize;
-	readonly landscape?: boolean;
+/** Input for `tools.convert`: markdown to any target, or a stored Office file to PDF. `page` and `landscape` are a PDF's. */
+export type CodeModeConvertInput =
+	| {
+			readonly name: string;
+			readonly markdown: string;
+			readonly id?: never;
+			readonly to: 'pdf';
+			readonly page?: PaperSize;
+			readonly landscape?: boolean;
+	  }
+	| {
+			readonly name: string;
+			readonly markdown: string;
+			readonly id?: never;
+			readonly to: Exclude<ConvertTarget, 'pdf'>;
+	  }
+	| {
+			readonly id: WireId<'sys_file'>;
+			readonly markdown?: never;
+			readonly to: 'pdf';
+			/** Default the file's own name, as a PDF. */
+			readonly name?: string;
+	  };
+
+/** Input for `tools.ffmpeg`: its command line's arguments, a file's id after each `-i`. */
+export type CodeModeFfmpegInput = {
+	readonly args: readonly string[];
+	/** Also keeps the pictures it writes as the person's files. */
+	readonly save?: boolean;
+};
+
+/** Result of `tools.ffmpeg`. */
+export type CodeModeFfmpegResult = {
+	/** What it saved: sound and video, and pictures where `save` asked for them. */
+	readonly files: readonly CodeModeFileRef[];
+	/** The pictures now in view. */
+	readonly shown?: string;
+	/** What ffmpeg said of its inputs, where it wrote nothing. */
+	readonly log?: string;
 };
 
 /** Result of `tools.history`. */
@@ -1116,9 +1148,10 @@ type NativeCodeModeTools<Scope extends CodeModeScope> = {
 		(input: CodeModeReadFileById): Promise<CodeModeReadFileAnswer>;
 	};
 	readonly read_output: (input: { readonly call: string }) => Promise<string>;
-	readonly document: (
-		input: CodeModeDocumentInput
+	readonly convert: (
+		input: CodeModeConvertInput
 	) => Promise<{ readonly files: readonly CodeModeFileRef[] }>;
+	readonly ffmpeg: (input: CodeModeFfmpegInput) => Promise<CodeModeFfmpegResult>;
 	readonly download: (input: { readonly url: string }) => Promise<{
 		readonly saved: string;
 		readonly mime: string;

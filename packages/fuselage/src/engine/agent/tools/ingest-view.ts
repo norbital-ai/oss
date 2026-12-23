@@ -1,5 +1,6 @@
 // What `read_file` shows of an ingest: its lines or the lines that hold a text, its data's summary, a page or an image.
 import { Effect, Option, Schema } from 'effect';
+import { FacilityFailure } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import { dataSummary, grep, imagesIn, StoredFile, WINDOW_IMAGES } from '../ingest.ts';
 import type { readFileTool } from './definitions.ts';
@@ -12,29 +13,62 @@ import type { ToolContext } from './types.ts';
 
 export type ReadFileInput = Effect.Success<ReturnType<typeof readFileTool.decode>>;
 
-const showPage = Effect.fnUntraced(function* (
+/** One page of a stored PDF as a picture. */
+export const pagePicture = Effect.fn('AgentTool.pagePicture')(function* (
 	x: ToolContext,
-	entry: {
-		readonly id: string;
-		readonly name: string;
-		readonly source: string;
-	},
+	source: string,
 	page: number,
-	{ password }: ReadFileInput
+	password?: string
 ) {
-	const source = yield* sourceFile(x, entry.source);
-	if (source === undefined || x.ingest === undefined) return err('The file is no longer stored.');
-	const got = yield* x.ingest(source, { page, ...(password === undefined ? {} : { password }) });
+	const file = yield* sourceFile(x, source);
+	if (file === undefined || x.ingest === undefined)
+		return yield* FacilityFailure.invalid('The file is no longer stored.');
+	const got = yield* x.ingest(file, { page, ...(password === undefined ? {} : { password }) });
 	const picture = 'unsupported' in got ? undefined : got.images[0];
-	if (picture === undefined) return err(`${entry.name} has no page ${page} to show.`);
-	const { mime, bytes } = picture;
-	const attached = yield* showPicture(x, {
-		mime,
-		bytes,
-		name: `${entry.name} page ${page}`,
-		id: `${entry.id}#page-${page}`
+	return picture ?? (yield* FacilityFailure.invalid(`${file.name} has no page ${page} to show.`));
+});
+
+/** The stored files of an ingest that ended: its text or data, and its images by name in their order. */
+const storedOf = Effect.fnUntraced(function* (x: ToolContext, entry: Ingest) {
+	const { ingest, name } = entry;
+	if (!('files' in entry)) {
+		const reason = ingest.status === 'failed' ? ingest.error : undefined;
+		return yield* FacilityFailure.invalid(
+			`The ingest of ${name} failed: ${reason ?? 'its files are not stored'}.`
+		);
+	}
+	const rows = yield* x.engine.db.rows(StoredFile, {
+		text: `SELECT id, name, mime, size, key FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
+		params: [JSON.stringify(entry.files.map((f) => f.id))]
 	});
-	return ok({ page, attached });
+	const byId = new Map(rows.map((f) => [f.id, f])),
+		main = byId.get(entry.id);
+	if (main === undefined)
+		return yield* FacilityFailure.invalid(
+			`The ingest ${ingest.output} is no longer stored: ingest the file again.`
+		);
+	const images = new Map(
+		entry.files.flatMap(({ id }) => {
+			const file = byId.get(id),
+				image = file?.name.split('/images/')[1];
+			return file === undefined || image === undefined ? [] : [[image, file] as const];
+		})
+	);
+	return { id: entry.id, main, images };
+});
+/** The `n`th image of a document that was read (1-based). */
+export const imageOf = Effect.fn('AgentTool.imageOf')(function* (
+	x: ToolContext,
+	entry: Ingest,
+	n: number
+) {
+	const { id, images } = yield* storedOf(x, entry),
+		[image, file] = [...images][n - 1] ?? [];
+	if (image === undefined || file === undefined)
+		return yield* FacilityFailure.invalid(
+			`${entry.ingest.output} has ${images.size} images; image is 1-based.`
+		);
+	return { id, image, file };
 });
 
 /** A data ingest at a glance: a sheet is named as the data file names it, so a script reading the file finds the same key. */
@@ -86,48 +120,36 @@ export const readIngest = Effect.fn('AgentTool.readIngest')(function* (
 	entry: Ingest,
 	i: ReadFileInput
 ) {
-	const { db, files } = x.engine,
+	const { files } = x.engine,
 		{ name, ingest } = entry,
 		o = ingest.output;
 	if (ingest.status === 'ingesting')
 		return ok({
 			note: `Still being read: wait { jobs: ['${ingest.job ?? o}'] } returns when it ends.`
 		});
-	if (!('files' in entry) || files === undefined) {
-		const reason = ingest.status === 'failed' ? ingest.error : undefined;
-		return err(`The ingest of ${name} failed: ${reason ?? 'its files are not stored'}.`);
-	}
-	const rows = yield* db.rows(StoredFile, {
-		text: `SELECT id, name, mime, size, key FROM sys_file WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))`,
-		params: [JSON.stringify(entry.files.map((f) => f.id))]
-	});
-	const byId = new Map(rows.map((f) => [f.id, f])),
-		main = byId.get(entry.id);
-	if (main === undefined) return err(`The ingest ${o} is no longer stored: ingest the file again.`);
-	const images = new Map(
-		entry.files.flatMap(({ id }) => {
-			const file = byId.get(id),
-				image = file?.name.split('/images/')[1];
-			return file === undefined || image === undefined ? [] : [[image, file] as const];
-		})
-	);
+	if (files === undefined) return err('This host stores no files.');
+	const { id, main, images } = yield* storedOf(x, entry);
 	const show = Effect.fn('AgentTool.showImage')(function* (image: string, file: StoredFile) {
 		const bytes = yield* files.get(file.key, file.size);
 		return yield* showPicture(x, {
 			mime: file.mime,
 			bytes,
 			name: `${o} ${image}`,
-			id: `${entry.id}#${image}`
+			id: `${id}#${image}`
 		});
 	});
-	if (i.page !== undefined)
-		return yield* showPage(x, { id: entry.id, name, source: ingest.source }, i.page, i);
-
+	if (i.page !== undefined) {
+		const picture = yield* pagePicture(x, ingest.source, i.page, i.password);
+		const attached = yield* showPicture(x, {
+			mime: picture.mime,
+			bytes: picture.bytes,
+			name: `${name} page ${i.page}`,
+			id: `${id}#page-${i.page}`
+		});
+		return ok({ page: i.page, attached });
+	}
 	if (i.image !== undefined) {
-		const image = [...images.keys()][i.image - 1],
-			file = image === undefined ? undefined : images.get(image);
-		if (image === undefined || file === undefined)
-			return err(`${o} has ${images.size} images; image is 1-based.`);
+		const { image, file } = yield* imageOf(x, entry, i.image);
 		return ok({ image, attached: yield* show(image, file) });
 	}
 

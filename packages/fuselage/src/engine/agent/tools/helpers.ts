@@ -1,6 +1,6 @@
 import { Validator } from '@cfworker/json-schema';
 import { Effect, Option, Result, Schema } from 'effect';
-import { FacilityFailure, type PortFailure, ToolView } from '@norbital-ai/host-api';
+import { FacilityFailure, pixelSize, type PortFailure, ToolView } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
 import { FOLDER_NOTES, role_at } from '../../../decl/layout.ts';
 import type { Json } from '../../../decl/values.ts';
@@ -485,12 +485,18 @@ export const attach = (files: OpenedFile[], file: OpenedFile): 'shown' | 'none' 
 	return 'shown';
 };
 
-export const ATTACHED = {
+const ATTACHED = {
 	shown: 'in view for the rest of this turn',
 	enlarged:
-		'in view for the rest of this turn as four pictures, the whole and its three parts enlarged: read it from them, no call shows more of it',
+		'in view for the rest of this turn as four pictures, the whole and its three parts enlarged: read it from them',
 	none: 'not shown: too many images at once'
 } as const;
+
+/** What the model is told of a picture in its view: the file's own size, which the view may show scaled down, and how. */
+export const told = (picture: Uint8Array, seen: keyof typeof ATTACHED): string => {
+	const size = pixelSize(picture);
+	return `${size === undefined ? '' : `${size.width}×${size.height} px, `}${ATTACHED[seen]}`;
+};
 
 export const validatorOf = (json: { readonly [k: string]: Json }) => {
 	const validator = new Validator(json, '2020-12', false);
