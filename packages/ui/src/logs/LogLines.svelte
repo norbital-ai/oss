@@ -100,7 +100,7 @@
 	<div class="relative" style:height="{win.total}px" {@attach win.anchor}>
 		<div class="absolute inset-x-0 top-0" style:transform="translateY({win.before}px)">
 			{#each win.slice(shown) as row (row.id)}
-				<!-- a row is 22px: a 44px floor on its expand button would cover the rows beside it -->
+				<!-- a row is 22px: a touch floor on its expand button would cover the rows beside it -->
 				<div
 					class="hover:bg-muted/50 grid h-[22px] grid-cols-[auto_3.5rem_minmax(0,1fr)] items-start gap-x-3 px-3 py-px [--hit-target:0px] @max-md:grid-cols-[3.5rem_minmax(0,1fr)]"
 					data-log-level={row.level}

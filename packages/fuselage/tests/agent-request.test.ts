@@ -11,7 +11,7 @@ import { requestEvidence, sequenceRanges } from '../src/engine/agent/request.ts'
 it('bounds fixed operations and serialized context across audiences', () => {
 	const names = new Set<string>();
 	for (const [audience, parent, child] of [
-		['staff', [14716, 15302, 16642, 17228], [9718, 9718, 11644, 11644]],
+		['staff', [14786, 15372, 16712, 17298], [9718, 9718, 11644, 11644]],
 		['member', [11280, 11866, 11280, 11866], [9417, 9417, 9417, 9417]],
 		['channel', [11163, 11749, 11163, 11749], [9718, 9718, 9718, 9718]],
 		['system', [9515, 10101, 11441, 12027], [7873, 7873, 9799, 9799]]

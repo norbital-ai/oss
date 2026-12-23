@@ -1,9 +1,12 @@
 <!-- A held call the person allows or declines: one flat surface, its answers in the header and what it would do under a hairline. -->
 <script lang="ts">
 	import { Button, type UiContext } from '@norbital-ai/ui';
+	import { fork } from '@norbital-ai/ui/effect';
 	import { Inline } from '@norbital-ai/ui/layout';
-	import { sessionScoped } from '../../protocol/schema.ts';
-	import type { AgentRow } from '../../protocol/wire.ts';
+	import { Effect } from 'effect';
+	import { sessionScoped, type HeldCall as Call } from '../../protocol/schema.ts';
+	import type { CardApproval } from '../api-types.ts';
+	import { ActCard } from './act-card.svelte.ts';
 	import { scopeWords } from './confirm.ts';
 	import HeldCall from './HeldCall.svelte';
 	import { collapseScriptTrace } from './steps.ts';
@@ -18,16 +21,32 @@
 		t
 	}: {
 		ctx: UiContext;
-		call: NonNullable<AgentRow['call']>;
+		call: Call;
 		/** It is being carried out. */
 		approved: boolean;
 		busy: boolean;
 		problem: string | null;
-		/** `session` allows the same scope until the conversation's session ends. */
-		answer: (approve: boolean, session?: boolean) => void;
+		answer: (approve: boolean, approval?: CardApproval) => void;
 		t: (key: string) => string;
 	} = $props();
 	const scope = $derived(scopeWords(call.scope, t));
+	const card = new ActCard();
+	/** What Approve found in the card's forms: it waits for their uploads and rules first. */
+	let review = $state<'idle' | 'checking' | 'invalid'>('idle');
+	const held = $derived(busy || review === 'checking');
+	function approve(session: boolean): void {
+		review = 'checking';
+		fork(
+			card.review().pipe(
+				Effect.map((reviewed) => {
+					review = reviewed.status === 'invalid' ? 'invalid' : 'idle';
+					if (reviewed.status === 'ready') answer(true, { session, edits: reviewed.edits });
+				}),
+				// a rule of the form that throws leaves the card answerable
+				Effect.onError(() => Effect.sync(() => (review = 'idle')))
+			)
+		);
+	}
 	/** What the script had done before it paused on this call. */
 	const before = $derived(collapseScriptTrace(call.pre_trace ?? []));
 </script>
@@ -36,27 +55,33 @@
 	<p class="text-xs font-medium text-foreground">
 		{approved ? t('Approved') : t('Allow Norbius to do this?')}
 	</p>
-	<Inline gap="xs" align="center">
+	<Inline gap="sm" align="center">
 		{#if busy}<span class="text-xs text-muted-foreground" role="status">
 				{approved ? t('Working on it… you can keep using the app.') : t('Saving…')}
 			</span>
 		{:else}
-			<Button variant="ghost" class="h-7 px-2 text-xs" onclick={() => answer(false)}>
+			<Button
+				variant="ghost"
+				disabled={held}
+				onclick={() => answer(false)}
+			>
 				{t('Decline')}
 			</Button>
 			{#if call.scope === undefined || sessionScoped(call.scope)}
 				<Button
 					variant="outline"
-					class="h-7 px-2.5 text-xs"
+					disabled={held}
 					title={scope === ''
 						? undefined
 						: t('Allow {scope} for this session').replace('{scope}', scope)}
-					onclick={() => answer(true, true)}
+					onclick={() => approve(true)}
 				>
 					{t('Allow similar')}
 				</Button>
 			{/if}
-			<Button class="h-7 px-2.5 text-xs" onclick={() => answer(true)}>{t('Approve')}</Button>
+			<Button disabled={held} onclick={() => approve(false)}>
+				{t('Approve')}
+			</Button>
 		{/if}
 	</Inline>
 </div>
@@ -76,10 +101,10 @@
 		{/each}
 	</div>
 {/if}
-<div class="border-t border-border/70"><HeldCall {ctx} {call} {t} /></div>
-{#if problem !== null}<p
+<div class="border-t border-border/70"><HeldCall {ctx} {call} {card} {busy} {t} /></div>
+{#if review === 'invalid' || problem !== null}<p
 		class="border-t border-border/70 px-3 py-2 text-xs text-destructive"
 		role="alert"
 	>
-		{problem}
+		{review === 'invalid' ? t('Correct the form before you approve it.') : problem}
 	</p>{/if}

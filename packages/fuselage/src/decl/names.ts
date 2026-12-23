@@ -89,7 +89,7 @@ export type AppName = keyof NamesPart<'apps'> & string;
 /** The automation names (`src/automation/+<a>.automation.ts`). */
 export type AutomationName = keyof NamesPart<'automations'> & string;
 type Definitions = NamesPart<'integrations'> & SystemNames['integrations'];
-/** The integration definitions: the workspace's (`src/integration/<name>/`) and fuselage's built-in definitions (conversation channels and `github`). */
+/** The integration definitions: the workspace's (`src/integration/<name>/`) and fuselage's built-in definitions (conversation channels and MCP servers). */
 export type IntegrationName = keyof Definitions & string;
 /** The literal of definition `D`. */
 export type IntegrationSpecOf<D> = D extends keyof Definitions

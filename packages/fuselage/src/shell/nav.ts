@@ -198,7 +198,7 @@ export type ShellBoot = {
 	 * where "Change workspace" and "Switch workspace" lead (the host's workspace picker). `organization`: the host lets an administrator edit the
 	 * name and logo (`ShellHostConfig.organization`). `live`: this is a preview environment; the live workspace's address. `recovery`:
 	 * where an administrator repairs the workspace when it will not open (the failure card links it). `billing`: the
-	 * host's billing page (Settings embeds it). `feedback`: the account menu offers workspace feedback;
+	 * host's billing page (Settings embeds it). `skills`: the host keeps skills an administrator installs. `feedback`: the account menu offers workspace feedback;
 	 * `usage`: it takes page views (`ShellPorts.usage`).
 	 */
 	workspace: {
@@ -214,6 +214,7 @@ export type ShellBoot = {
 		recovery?: string;
 		billing?: string;
 		organization?: true;
+		skills?: true;
 		feedback?: true;
 		usage?: true;
 	};

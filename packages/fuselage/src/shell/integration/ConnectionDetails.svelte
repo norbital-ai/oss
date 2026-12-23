@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { Option, Schema } from 'effect';
 	import { Button, Field, Form, Spinner, Tabs, type FieldEditor, type TabItem, type UiContext } from '@norbital-ai/ui';
-	import { Stack } from '@norbital-ai/ui/layout';
+	import { Grid, Stack } from '@norbital-ai/ui/layout';
 	import type { Fields } from '@norbital-ai/store/kind';
 	import { ImportStart as ImportStartSchema, type ImportStartInput, type ProviderChoice } from '@norbital-ai/host-api';
 	import type { IntegrationClient } from '../../page/integrations.ts';
@@ -88,7 +88,10 @@
 </script>
 
 {#snippet activityTab()}
-	<ConnectionActivity {ctx} instance={connection.id} source={activity} {locale} t={(key) => (translate(key) === key ? t(key) : translate(key))} />
+	<!-- a log is read in a window of its own, however long it grows -->
+	<div class="h-[26rem] max-h-[60dvh]">
+		<ConnectionActivity {ctx} instance={connection.id} source={activity} {locale} t={(key) => (translate(key) === key ? t(key) : translate(key))} />
+	</div>
 {/snippet}
 {#snippet importStartEditor(field: FieldEditor)}
 	{#if importProvider !== undefined}
@@ -109,7 +112,13 @@
 {/snippet}
 {#snippet configurationEditor(field: FieldEditor)}
 	{#if driver === 'mcp'}
-		<McpSettings {client} {policies} {field} {t} />
+		<McpSettings
+			{client}
+			connected={source.status?.state === 'connected'}
+			{policies}
+			{field}
+			{t}
+		/>
 	{:else}
 	<ConfigurationFields
 		{ctx}
@@ -164,15 +173,16 @@
 			on_reset={() => (importDraft = null)}
 		>
 			<Stack gap="lg">
-				<div class="grid gap-4 @xl:grid-cols-[minmax(0,1fr)_auto] @xl:gap-8">
+				<Grid minimum="compact" gap="md">
 					<Field {ctx} name="name" label={t('Name')} />
 					<Field {ctx} name="active" label={t('Turned on')} />
-				</div>
+				</Grid>
 				{#if importProvider !== undefined}
 					<Field {ctx} name="import_start" label={t('Import start')} editor={importStartEditor} />
 				{/if}
 				{#if Object.keys(configuration).length > 0}
-					<Field {ctx} name="configuration" label={t('What it does')} editor={configurationEditor} />
+					<!-- its fields stand as the connection's own, beside its name: one label each -->
+					<Field {ctx} name="configuration" label="" editor={configurationEditor} />
 				{/if}
 				{#if conversation}
 					<Field {ctx} name="listen" label={t('Listening scope')} editor={listenEditor} />
@@ -183,7 +193,7 @@
 	</div>
 {/snippet}
 {#snippet accountTab()}
-	<div class="flex h-full min-w-0 flex-col gap-5 overflow-y-auto">
+	<div class="flex min-w-0 flex-col gap-5">
 		<Setup {...source} {ui} controls={false} />
 		{#if disconnect !== undefined || uninstall !== undefined}
 			<div class="flex flex-wrap gap-2 border-t border-border/60 pt-3">
@@ -198,7 +208,7 @@
 	</div>
 {/snippet}
 {#snippet messagesTab()}
-	<div class="flex h-full min-h-0 flex-col">
+	<div class="flex h-[26rem] max-h-[60dvh] min-h-0 flex-col">
 		<ConnectionHistory {ctx} {driver} instance={connection.id} load={(before) => client.messages(before)} {locale} {t} />
 	</div>
 {/snippet}
@@ -215,9 +225,9 @@
 	{/await}
 {/snippet}
 
-<!-- one height for every tab, so moving between them moves nothing else on the page -->
+<!-- as tall as what it shows: the page is the one scroll, and every edge inside the card lines up with the card's own -->
 <Tabs
-	class="h-[34rem] max-h-[75dvh]"
+	class="h-auto"
 	tabs={[
 		{ name: 'activity', title: t('Activity'), icon: 'lucide:activity', body: activityTab },
 		{ name: 'settings', title: t('Settings'), icon: 'lucide:settings-2', body: settingsTab, keep_alive: true },

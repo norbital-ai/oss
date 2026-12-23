@@ -1415,7 +1415,7 @@
 			<div class="flex flex-wrap items-center gap-1 text-xs max-md:flex-nowrap max-md:overflow-x-auto max-md:snap-x max-md:snap-proximity max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start" data-view-chips>
 				{#each chips as c (c.i)}
 					<span
-						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-11 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
+						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-9 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
 						data-filter-chip
 					>
 						<FilterSummary parts={c.parts} />
@@ -1430,7 +1430,7 @@
 				{/each}
 				{#each view?.order ?? [] as k, i (k.field)}
 					<span
-						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-11 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
+						class="bg-muted/60 inline-flex h-6 max-w-full items-center gap-1 rounded-full border pr-1 pl-2 pointer-coarse:h-9 pointer-coarse:rounded-overlay pointer-coarse:pr-0 pointer-coarse:pl-3"
 						data-sort-chip
 					>
 						<span class="min-w-0 truncate"

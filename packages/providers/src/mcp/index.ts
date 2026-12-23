@@ -42,8 +42,47 @@ const WORKSPACE = 'workspace';
 const LIST_MS = 86_400_000;
 /** The most tool pages read of one server. */
 const LIST_PAGES = 20;
-/** Issuers the host may hold a client for. */
-const VENDORS: Readonly<Record<string, OAuthVendor>> = { 'https://accounts.google.com': 'google' };
+/** Issuers the host may hold a client for, and what each takes that its metadata does not say. */
+const VENDORS: Readonly<
+	Record<
+		string,
+		{
+			readonly vendor: OAuthVendor;
+			/** Set on the address a person signs in at. */
+			readonly ask: Readonly<Record<string, string>>;
+			/** How the client's secret is sent, where the metadata names no way. */
+			readonly secret?: 'client_secret_post';
+		}
+	>
+> = {
+	// a refresh token comes only when asked for offline access with consent
+	'https://accounts.google.com': {
+		vendor: 'google',
+		ask: { access_type: 'offline', prompt: 'consent' }
+	},
+	// an OAuth App reads private repositories only with `repo` (a GitHub App's own permissions decide instead);
+	// `offline_access` gives either a token that expires and one to refresh it with
+	'https://github.com/login/oauth': {
+		vendor: 'github',
+		ask: { scope: 'repo read:org offline_access' },
+		secret: 'client_secret_post'
+	}
+};
+const GITHUB_TOKEN = 'https://github.com/login/oauth/access_token';
+const decodeRefusal = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Struct({ error: Schema.String }))
+);
+/** GitHub refuses a spent refresh token with a 200 and its own word; the client signs in again only on the standard's. */
+const standardRefusals =
+	(send: typeof fetch): typeof fetch =>
+	async (input, init) => {
+		const response = await send(input, init);
+		if ((input instanceof Request ? input.url : String(input)) !== GITHUB_TOKEN) return response;
+		const refusal = Option.getOrUndefined(decodeRefusal(await response.clone().text()));
+		return refusal?.error === 'bad_refresh_token'
+			? Response.json({ error: 'invalid_grant' }, { status: 400 })
+			: response;
+	};
 
 const Configuration = Schema.Struct({
 	url: Schema.String,
@@ -120,7 +159,8 @@ export function mcp(): ProviderDef {
 		id: 'mcp',
 		name: { en: 'MCP server', zh: 'MCP 服务器' },
 		icon: 'lucide:plug-zap',
-		label: { en: 'MCP server (address and sign-in)', zh: 'MCP 服务器（地址与登录）' },
+		// what its one button says: a server that asks for a sign-in opens it from there
+		label: { en: 'Connect', zh: '连接' },
 		description: {
 			en: 'Tools of another service for Norbius',
 			zh: '供 Norbius 使用的其他服务的工具'
@@ -132,6 +172,7 @@ export function mcp(): ProviderDef {
 
 const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 	const run = yield* ProviderRuntime;
+	const signFetch = standardRefusals(ctx.fetch);
 	const writes = yield* Semaphore.make(1);
 	const pairs = yield* Semaphore.make(1);
 	const loaded = yield* hostCall('read MCP credentials', () => ctx.credentials.load());
@@ -242,13 +283,14 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 		...(document === undefined ? {} : { clientMetadataUrl: document }),
 		...(attempt === undefined ? {} : { state: () => attempt.state }),
 		clientInformation: async (at) => {
+			const known = at === undefined ? undefined : VENDORS[at.issuer],
+				method = known?.secret === undefined ? {} : { token_endpoint_auth_method: known.secret };
 			if (registered !== undefined && (registered.issuer ?? at?.issuer) === at?.issuer)
-				return registered;
-			const vendor = at === undefined ? undefined : VENDORS[at.issuer];
-			const held = vendor === undefined ? undefined : await ctx.oauth_client(vendor);
+				return { ...registered, ...method };
+			const held = known === undefined ? undefined : await ctx.oauth_client(known.vendor);
 			return held === undefined
 				? undefined
-				: { client_id: held.id, client_secret: held.secret, issuer: at?.issuer ?? '' };
+				: { client_id: held.id, client_secret: held.secret, issuer: at?.issuer ?? '', ...method };
 		},
 		saveClientInformation: (information, at) =>
 			run(
@@ -280,11 +322,8 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			),
 		redirectToAuthorization: (url) => {
 			if (attempt === undefined) return;
-			if (discovery?.authorizationServerMetadata?.issuer === 'https://accounts.google.com') {
-				// Google gives a refresh token only when asked for offline access with consent
-				url.searchParams.set('access_type', 'offline');
-				url.searchParams.set('prompt', 'consent');
-			}
+			const ask = VENDORS[discovery?.authorizationServerMetadata?.issuer ?? '']?.ask ?? {};
+			for (const [name, value] of Object.entries(ask)) url.searchParams.set(name, value);
 			attempt.entry.url = url;
 		},
 		saveCodeVerifier: (verifier) => {
@@ -343,7 +382,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			yield* sdk('connect to the MCP server', (signal) =>
 				client.connect(
 					new StreamableHTTPClientTransport(new URL(to.url), {
-						fetch: ctx.fetch,
+						fetch: signFetch,
 						...(how === 'header' && header !== undefined
 							? { requestInit: { headers: { [header.name]: header.value } } }
 							: {}),
@@ -454,7 +493,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 	const connected = (to: Configuration): LinkStatus => ({
 		state: 'connected',
 		account: null,
-		about: { url: to.url, account: to.account, tools: Object.keys(approved?.tools ?? {}).length }
+		about: { address: to.url, tools: Object.keys(approved?.tools ?? {}).length }
 	});
 	const report = (status: LinkStatus) => hostCall('report MCP status', () => ctx.status(status));
 
@@ -472,7 +511,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				try: () =>
 					auth(oauthFor(principal, document, { state, entry }), {
 						serverUrl: to.url,
-						fetchFn: ctx.fetch
+						fetchFn: signFetch
 					}),
 				catch: (error) =>
 					new ProviderUnavailable({ message: `The sign-in could not start: ${messageOf(error)}` })
@@ -500,8 +539,8 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			const issuer = metadata.issuer;
 			if (registered !== undefined && (registered.issuer ?? issuer) === issuer)
 				return 'known' as const;
-			if (VENDORS[issuer] !== undefined) {
-				const vendor = VENDORS[issuer];
+			const vendor = VENDORS[issuer]?.vendor;
+			if (vendor !== undefined) {
 				const held = yield* hostCall('read the host OAuth client', () => ctx.oauth_client(vendor));
 				if (held !== undefined) return 'known' as const;
 			}
@@ -649,7 +688,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 								serverUrl: to.url,
 								authorizationCode: query.get('code') ?? '',
 								...(iss === null ? {} : { iss }),
-								fetchFn: ctx.fetch
+								fetchFn: signFetch
 							}),
 						catch: (error) => new ProviderUnavailable({ message: messageOf(error) })
 					});

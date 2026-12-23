@@ -61,6 +61,9 @@ export function scopeWords(
 			return t('{name} tools').replace('{name}', humanise(name));
 		case 'tool:':
 			return words;
+		// an administrator's task asks for the same scopes, for its one call
+		case 'task:':
+			return scopeWords(name, t);
 		default:
 			return handle_words(scope);
 	}

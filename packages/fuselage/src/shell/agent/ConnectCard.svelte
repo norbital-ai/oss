@@ -45,7 +45,14 @@
 		integration_ui?: ShellFuselage['integration_ui'] | undefined;
 		locale?: string | undefined;
 	} = $props();
-	const request = $derived(Predicate.isObject(input) ? setupRequest(input['setup'], input['record'], input['integration']) : undefined);
+	const request = $derived(
+		Predicate.isObject(input)
+			? setupRequest(input['setup'], input['record'], input['integration'], {
+					name: input['name'],
+					configuration: input['configuration']
+				})
+			: undefined
+	);
 	const held = $derived(Option.getOrUndefined(decodeHeldConnect(input)));
 	const client = $derived(held === undefined ? undefined : api.integration(held.instance));
 	const ui = $derived(held === undefined ? undefined : integration_ui?.(held.integration));
@@ -55,6 +62,7 @@
 	<p class="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
 		{t(SYSTEM_UI[request.capability].label)}
 		{#if 'integration' in request}<bdi>{driverLabel(request.integration, t)}</bdi>{/if}
+		{#if 'name' in request && request.name !== undefined}<bdi class="text-muted-foreground">{request.name}</bdi>{/if}
 		{#if 'record' in request}
 			<bdi class="text-muted-foreground">{Predicate.isObject(input) && typeof input['target'] === 'string' ? input['target'] : request.record}</bdi>
 		{/if}
@@ -76,14 +84,14 @@
 		/>
 	</div>
 {/if}
-<Cluster gap="xs" class="mt-2" align="center">
+<Cluster gap="sm" class="mt-3" align="center">
 	{#if request && !busy}
-		<a href={based(systemUiPath(request))} target="_blank" rel="noopener noreferrer"
-			class="inline-flex min-h-11 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
-		>{t('Open setup')}</a>
-		<Button variant="outline" class="min-h-11" onclick={() => answer(true)}>{t('Resume chat')}</Button>
+		<Button href={based(systemUiPath(request))} target="_blank" rel="noopener noreferrer"
+			>{t('Open setup')}</Button
+		>
+		<Button variant="outline" onclick={() => answer(true)}>{t('Resume chat')}</Button>
 	{/if}
-	<Button variant="outline" class="min-h-11" disabled={busy} onclick={() => answer(false)}>{t('Decline')}</Button>
+	<Button variant="ghost" disabled={busy} onclick={() => answer(false)}>{t('Decline')}</Button>
 	{#if busy}<span class="text-xs text-muted-foreground" role="status">{t('Working on it… you can keep using the app.')}</span>{/if}
 </Cluster>
 {#if problem !== null}<p class="mt-2 text-sm text-destructive" role="alert">{problem}</p>{/if}

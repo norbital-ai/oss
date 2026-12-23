@@ -185,7 +185,18 @@ const manifest: EngineManifest = {
 		}
 	},
 	relationships: {},
-	integrations: {},
+	integrations: {
+		forge: {
+			description: 'The code host.',
+			driver: 'http',
+			credential: { token: { kind: 'text' } },
+			http: {
+				base_url: 'https://forge.example/',
+				auth: { bearer: 'token' },
+				allow: { methods: ['GET'], paths: ['/repos/{owner}/{repo}', '/repos/{owner}/{repo}/tarball/{ref}'] }
+			}
+		}
+	},
 	agent: { skills: {} },
 	policies: {
 		staff: {
@@ -966,7 +977,7 @@ describe('fewer calls for the common paths', () => {
 					line = '01950000-0000-7000-8000-000000000002';
 				const child = { id: line, value: 'Known source', task, member: 'ann' };
 				const x = yield* ctx(
-					{},
+					{ approved: () => true },
 					{
 						manifest: model,
 						acts: () =>
@@ -2396,13 +2407,11 @@ describe('describe_workspace', () => {
 		const catalog = describeWorkspace(lab, matcher, declared(lab, matcher), [
 			'email',
 			'personal_email',
-			'github'
+			'forge'
 		]);
 		expect(catalog).toMatch(/^email .* · owner workspace$/m);
 		expect(catalog).toMatch(/^personal_email .* · owner me$/m);
-		expect(catalog).toMatch(
-			/^github .*Contents read.*No issues or pull requests\..* · owner workspace$/m
-		);
+		expect(catalog).toMatch(/^forge .*The code host\..* · owner workspace$/m);
 	});
 	it.effect('maps what the caller reaches, and nothing it cannot', () =>
 		Effect.gen(function* () {
@@ -2844,14 +2853,15 @@ it.effect(
 			}
 			const system = yield* described(x, 'system');
 			expect(system).toContain(
-				JSON.stringify({ request: { capability: 'integration.create', integration: 'github' } })
+				JSON.stringify({ request: { capability: 'integration.create', integration: 'forge' } })
 			);
 			const forms = system.split('\n').filter((line) => line.startsWith('{"request":'));
 			const available = new Set<string>();
 			for (const line of forms) {
 				const args = Schema.decodeUnknownSync(
 					Schema.fromJsonString(Schema.Struct({ request: SystemUiRequest }))
-				)(line.slice(0, line.indexOf('}}') + 2));
+					// the request ends where its description begins: a form's settings nest inside it
+				)(line.slice(0, line.lastIndexOf('} ') + 1));
 				const { request } = args;
 				available.add(request.capability);
 				const url = new URL(systemUiPath(request), 'https://workspace.example');
@@ -5576,7 +5586,50 @@ describe('confirmation coverage', () => {
 		...member(),
 		actor: { kind: 'envoy', envoy: 'desk', instance: 'wa', sender: '6591234567', member: null }
 	};
-	it('a delete, a batch, a pruning import and a nested delete hold; one plain create or update does not', () => {
+	it.effect('one plain create or update holds for the member in the app, and runs where their chat has no card', () =>
+		Effect.gen(function* () {
+			let sent = 0;
+			const acts: AgentEngine['calls']['acts'] = () =>
+				Effect.sync(() => {
+					sent++;
+					return {
+						v: 1,
+						captured: [],
+						outcome: { kind: 'committed', output: null, records: [] }
+					};
+				});
+			const engine = {
+				acts,
+				manifest: {
+					...manifest,
+					exposures: {
+						tasks: {
+							outputs: { default: { tasks: { fields: 'all' as const } } },
+							create: { columns: { tasks: ['title'] } },
+							update: { columns: { tasks: ['title'] } }
+						}
+					}
+				}
+			};
+			const create = { acts: { 'tasks.create': [{ title: 'one' }] } },
+				update = {
+					acts: { 'tasks.update': [{ target: { id: 't1', revision: 1 }, set: { title: 'two' } }] }
+				};
+			for (const input of [create, update]) {
+				expect(yield* result(yield* ctx({}, engine), 'act', input)).toMatchObject({
+					confirm: true
+				});
+				expect(sent).toBe(0);
+				for (const over of [{ approved: () => true }, { inApp: false }])
+					expect(yield* result(yield* ctx(over, engine), 'act', input)).toMatchObject({
+						result: { kind: 'committed' }
+					});
+				expect(sent).toBe(2);
+				sent = 0;
+			}
+		})
+	);
+	it('a delete, a batch, a pruning import and a nested delete need a person; one plain create or update does not', () => {
 		expect(sweeping('jobs.delete', [{ target: { id: 'j1', revision: 1 } }])).toBe(true);
 		expect(
 			sweeping('jobs.update', [
@@ -5812,141 +5865,49 @@ describe('run_js over a repository reference', () => {
 			"const { add } = require('./lib/add');\nconsole.log(JSON.stringify({ sum: add(2, 3), fetch: typeof fetch }));\n",
 		'src/lib/add.js': 'module.exports.add = (a, b) => a + b;\n'
 	});
-	it.effect(
-		'rechecks the exact grant and revision before reading or bundling a private reference',
-		() =>
-			Effect.gen(function* () {
-				const native = yield* workspace;
-				const db = Context.get(native, TenantDb);
-				const sealed = yield* credentials(db, Context.get(native, Secrets)).pipe(
-					Effect.provide(NodeCrypto.layer)
-				);
-				const instance = randomUUID();
-				yield* db.write({
-					text: "INSERT INTO sys_integration (id, integration, name, active) VALUES ($1, 'github', 'source', true)",
-					params: [instance]
+	it.effect('reads only its owner’s snapshot of a public repository', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx();
+			const files = x.engine.files;
+			if (!files) return yield* Effect.die(new Error('No file store'));
+			const source = yield* files.put(new TextEncoder().encode('the text'), {
+				name: 'main.ts',
+				mime: 'text/plain'
+			});
+			const save = (repository: string, access: Json) =>
+				storeFile(x, files, {
+					name: `${repository}@${COMMIT.slice(0, 12)}`,
+					mime: REFERENCE.mime,
+					bytes: new TextEncoder().encode(
+						JSON.stringify({
+							...(access === null ? {} : { access }),
+							repository: `https://github.com/east/${repository}`,
+							commit: COMMIT,
+							digest: repository,
+							files: [{ path: 'main.ts', key: source.key, bytes: source.bytes }]
+						})
+					)
 				});
-				yield* sealed.write(instance, null, new Map([['credential', { token: 'source' }]]));
-				let remote = COMMIT;
-				const asked: HttpRequest[] = [];
-				const bundled: string[] = [];
-				const x = yield* ctx(
-					{},
-					{
-						credentials: sealed,
-						http: {
-							fetch: (request) =>
-								Effect.sync(() => {
-									asked.push(request);
-									return {
-										status: remote ? 200 : 404,
-										headers: [],
-										body: new TextEncoder().encode(remote + '\n')
-									};
-								})
-						},
-						bundler: {
-							bundle: (request) =>
-								Effect.sync(() => {
-									bundled.push(request.entry);
-									return { errors: [] };
-								})
-						}
-					}
-				);
-				const files = x.engine.files;
-				if (!files) return yield* Effect.die(new Error('No file store'));
-				const source = yield* files.put(new TextEncoder().encode('private result'), {
-					name: 'main.ts',
-					mime: 'text/plain'
+			const open = yield* save('open', 'public');
+			expect(yield* result(x, 'read_file', { id: open.id, path: 'main.ts' })).toMatchObject({
+				result: expect.stringContaining('the text')
+			});
+			const bob = { ...x, authority: member({ id: 'bob', admin: true }) };
+			expect(yield* result(bob, 'read_file', { id: open.id, path: 'main.ts' })).toMatchObject({
+				result: { error: expect.any(String) }
+			});
+			for (const kept of [
+				yield* save('closed', { integration: 'forge', instance: 'east' }),
+				yield* save('unsaid', null)
+			]) {
+				expect(yield* result(x, 'read_file', { id: kept.id, path: 'main.ts' })).toMatchObject({
+					result: { error: expect.stringContaining('Fetch it again') }
 				});
-				const access = {
-					integration: 'github',
-					instance,
-					epoch: null,
-					path: '/repos/east/private/commits/main',
-					accept: 'application/vnd.github.sha'
-				};
-				const snapshot = {
-					repository: 'https://github.com/east/private',
-					commit: COMMIT,
-					digest: 'private',
-					files: [{ path: 'main.ts', key: source.key, bytes: source.bytes }]
-				};
-				const save = (index: Json) =>
-					storeFile(x, files, {
-						name: 'private@' + COMMIT.slice(0, 12),
-						mime: REFERENCE.mime,
-						bytes: new TextEncoder().encode(JSON.stringify(index))
-					});
-				const { id } = yield* save({ ...snapshot, access });
-				const system: Authority = {
-					...member({ admin: true }),
-					actor: { kind: 'system', run: 'r1', by: { automation: 'triage' } }
-				};
-				for (const authority of [
-					system,
-					member({ id: 'bob', admin: true }),
-					member({ external: true })
-				]) {
-					const other = { ...x, authority };
-					expect(yield* result(other, 'read_file', { id, text: 'private' })).toMatchObject({
-						result: { error: expect.any(String) }
-					});
-					expect(yield* result(other, 'run_js', { file: id + '/main.ts' })).toMatchObject({
-						result: { error: expect.any(String) }
-					});
-				}
-				expect(asked).toEqual([]);
-				const read = () => result(x, 'read_file', { id, path: 'main.ts' });
-				const run = () => result(x, 'run_js', { file: id + '/main.ts' });
-				expect(yield* read()).toMatchObject({ result: expect.stringContaining('private result') });
-				expect(asked.map((r) => r.url)).toEqual([
-					'https://api.github.com/repos/east/private/commits/main'
-				]);
-				expect(Object.fromEntries(first(asked).headers)['accept']).toBe(access.accept);
-				remote = 'b'.repeat(40);
-				const stale = { result: { error: expect.stringContaining('changed') } };
-				expect(yield* read()).toMatchObject(stale);
-				expect(yield* run()).toMatchObject(stale);
-				remote = '';
-				const denied = { result: { error: expect.stringContaining('access') } };
-				expect(yield* read()).toMatchObject(denied);
-				expect(yield* run()).toMatchObject(denied);
-				expect(asked).toHaveLength(5);
-				yield* db.write({
-					text: 'UPDATE sys_integration SET active = false WHERE id = $1',
-					params: [instance]
+				expect(yield* result(x, 'run_js', { file: kept.id + '/main.ts' })).toMatchObject({
+					result: { error: expect.any(String) }
 				});
-				remote = COMMIT;
-				expect(yield* read()).toMatchObject(denied);
-				expect(yield* run()).toMatchObject(denied);
-				expect(asked).toHaveLength(5);
-				yield* db.write({
-					text: 'UPDATE sys_integration SET active = true WHERE id = $1',
-					params: [instance]
-				});
-				yield* sealed.write(
-					instance,
-					null,
-					new Map([['credential', { token: 'replacement' }]]),
-					true
-				);
-				expect(yield* read()).toMatchObject(denied);
-				expect(yield* run()).toMatchObject(denied);
-				expect(asked).toHaveLength(5);
-				expect(bundled).toEqual([]);
-				const raw = yield* result(x, 'run_js', {
-					files: [{ id }],
-					code: 'return input.files[0].size;'
-				});
-				expect(raw).toMatchObject({ result: { error: expect.any(String) } });
-				const unscoped = yield* save(snapshot);
-				expect(yield* result(x, 'read_file', { id: unscoped.id })).toMatchObject({
-					result: { error: expect.stringContaining('reference') }
-				});
-				yield* db.write({ text: 'DELETE FROM sys_integration WHERE id = $1', params: [instance] });
-			})
+			}
+		})
 	);
 	it.effect('pins a reference by its file id when two repositories use the same short name', () =>
 		Effect.gen(function* () {
@@ -6679,7 +6640,7 @@ describe('host web search', () => {
 							)(input)
 						};
 						expect(context.scoped_requests).toBe(true);
-						const answer = await context.request?.('github', request, signal);
+						const answer = await context.request?.('forge', request, signal);
 						return { status: answer?.status ?? null };
 					},
 					input: { type: 'object', properties: { instance: { type: 'string' } } }
@@ -6692,7 +6653,7 @@ describe('host web search', () => {
 					[east, 'east']
 				] as const) {
 					yield* db.write({
-						text: "INSERT INTO sys_integration (id, integration, name, active) VALUES ($1, 'github', $2, true)",
+						text: "INSERT INTO sys_integration (id, integration, name, active) VALUES ($1, 'forge', $2, true)",
 						params: [id, name]
 					});
 					yield* sealed.write(id, null, new Map([['credential', { token: name }]]));
@@ -6751,9 +6712,9 @@ describe('host web search', () => {
 					Effect.provide(NodeCrypto.layer)
 				);
 				const instance = randomUUID(),
-					TOKEN = 'github_pat_TEST_0000000000000000000000';
+					TOKEN = 'TEST-0000000000';
 				yield* db.write({
-					text: `INSERT INTO sys_integration (id, integration, name, active) VALUES ($1, 'github', 'GitHub', true)`,
+					text: `INSERT INTO sys_integration (id, integration, name, active) VALUES ($1, 'forge', 'Forge', true)`,
 					params: [instance]
 				});
 				yield* sealed.write(instance, null, new Map([['credential', { token: TOKEN }]]));
@@ -6787,11 +6748,11 @@ describe('host web search', () => {
 					...host('probe'),
 					call: async (_, context) => ({
 						keys: Object.keys(context).toSorted(),
-						tarball: await attempt(context, 'github', 'GET', '/repos/acme/calc/tarball/main'),
-						post: await attempt(context, 'github', 'POST', '/repos/acme/calc/issues'),
-						issues: await attempt(context, 'github', 'GET', '/repos/acme/calc/issues'),
-						escape: await attempt(context, 'github', 'GET', '../user/repos'),
-						gitlab: await attempt(context, 'gitlab', 'GET', '/')
+						tarball: await attempt(context, 'forge', 'GET', '/repos/acme/calc/tarball/main'),
+						post: await attempt(context, 'forge', 'POST', '/repos/acme/calc/issues'),
+						issues: await attempt(context, 'forge', 'GET', '/repos/acme/calc/issues'),
+						escape: await attempt(context, 'forge', 'GET', '../user/repos'),
+						absent: await attempt(context, 'absent', 'GET', '/')
 					})
 				};
 				const x = yield* ctx({ host_tools: [probe] }, { credentials: sealed, http });
@@ -6802,7 +6763,7 @@ describe('host web search', () => {
 						post: expect.stringContaining('does not allow POST /repos/acme/calc/issues'),
 						issues: expect.stringContaining('does not allow GET /repos/acme/calc/issues'),
 						escape: expect.stringContaining("leaves the integration's base URL"),
-						gitlab: 'not connected'
+						absent: 'not connected'
 					}
 				});
 				// the tool's context holds no credential, and nothing it answered names the token
@@ -6812,7 +6773,7 @@ describe('host web search', () => {
 				expect(
 					sent.map((r) => [r.method, r.url, Object.fromEntries(r.headers)['authorization']])
 				).toEqual([
-					['GET', 'https://api.github.com/repos/acme/calc/tarball/main', `Bearer ${TOKEN}`]
+					['GET', 'https://forge.example/repos/acme/calc/tarball/main', `Bearer ${TOKEN}`]
 				]);
 				// a paused connection holds nothing
 				yield* db.write({
@@ -6850,7 +6811,11 @@ describe('approvals, record history and the audit trail', () => {
 					})
 				})
 			})
-		)(yield* result(x, 'act', { acts: { 'tasks.create': [{ title: 'audited' }] } }));
+		)(
+			yield* result({ ...x, approved: () => true }, 'act', {
+				acts: { 'tasks.create': [{ title: 'audited' }] }
+			})
+		);
 		return first(answer.result.stored.tasks.rows).id;
 	});
 	it.effect(
@@ -7107,11 +7072,21 @@ describe('the catalogue', () => {
 					})
 				);
 				expect(listed(planning)).not.toContain('workspace_lang');
-				expect(planning.index['mcp:search__web_search']).toBeUndefined();
+				expect(planning.index['mcp:search']).toBeUndefined();
 				expect(planning.available.map((t) => t.name)).not.toContain('search__web_search');
-				// the catalogue names the MCP tool on one line; its schema is its declaration's
-				expect(offered.index['mcp:search__web_search']).toBe('search__web_search — Search');
+				// the catalogue names the server on one line with the calls it answers to; what each does is read on request
+				expect(offered.index['mcp:search']).toBe('search (Search) — 1 tool: search__web_search');
 				expect(offered.api).not.toContain('search__web_search');
+				expect(yield* offered.run('describe_workspace', { names: ['mcp:search'] }, 'list')).toEqual({
+					result:
+						"Search: 1 of 1 tools. describe_workspace 'tools.<name>' gives one's input.\n- tools.search__web_search — Search"
+				});
+				expect(yield* offered.run('describe_workspace', { names: ['mcp:search nothing'] }, 'none')).toEqual({
+					result: "Search: 0 of 1 tools hold 'nothing'. describe_workspace 'tools.<name>' gives one's input."
+				});
+				expect(yield* offered.run('describe_workspace', { names: ['mcp:other'] }, 'other')).toEqual({
+					result: "No MCP server named 'other' that you can use."
+				});
 				expect(
 					yield* offered.run('describe_workspace', { names: ['search__web_search'] }, 'describe')
 				).toEqual({
@@ -7169,20 +7144,20 @@ describe('the catalogue', () => {
 		const base = {
 			'skill:pricing': 'pricing — How we price',
 			'model:tasks': 'tasks(title: text) writes create',
-			'mcp:search__web_search': 'search__web_search — Search'
+			'mcp:search': 'search (Search) — 1 tool: search__web_search'
 		};
-		// the first note lists every line, the MCP tools among them
+		// the first note lists every line, the MCP servers among them
 		expect(catalogueNote(base, undefined)).toBe(
-			"[Catalogue]\nSkills (skill reads one):\n- pricing — How we price\nModels (name(fields) nests relations. `link to` joins its model under that field name, `id of` is only the id. Workspace models also have id, revision, created_at, updated_at, created_by, updated_by. Only listed writes are available):\n- tasks(title: text) writes create\nMCP tools (tools.<name>; describe_workspace gives a tool's input):\n- search__web_search — Search"
+			"[Catalogue]\nSkills (skill reads one):\n- pricing — How we price\nModels (name(fields) nests relations. `link to` joins its model under that field name, `id of` is only the id. Workspace models also have id, revision, created_at, updated_at, created_by, updated_by. Only listed writes are available):\n- tasks(title: text) writes create\nMCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input):\n- search (Search) — 1 tool: search__web_search"
 		);
 		expect(catalogueNote(base, base)).toBeUndefined();
 		const merged = {
 			'skill:pricing': 'pricing — How we price now',
 			'model:tasks': 'tasks(title: text) writes create',
-			'mcp:search__news': 'search__news — News'
+			'mcp:news': 'news (News) — 1 tool: news__latest'
 		};
 		expect(catalogueNote(merged, base)).toBe(
-			"[Catalogue changed]\nSkills (skill reads one):\n- pricing — How we price now\nMCP tools (tools.<name>; describe_workspace gives a tool's input):\n- search__news — News\nRemoved: search__web_search"
+			"[Catalogue changed]\nSkills (skill reads one):\n- pricing — How we price now\nMCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input):\n- news (News) — 1 tool: news__latest\nRemoved: search"
 		);
 		const many = Object.fromEntries(
 			Array.from({ length: 11 }, (_, n) => [`skill:s${n}`, `s${n} — x`])
@@ -7367,7 +7342,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				const x = yield* ctx({ turn: 'setup-offer' }, { manifest: layered(manifest) });
 				const count = () => x.engine.db.read([{ text: 'SELECT id FROM sys_envoy', params: [] }]);
 				const before = yield* count();
-				const preset = { capability: 'integration.create', integration: 'github' };
+				const preset = { capability: 'integration.create', integration: 'forge' };
 				expect(yield* result(x, 'connect', { request: preset })).toEqual({
 					confirm: true,
 					input: { setup: preset.capability, integration: preset.integration }
@@ -7386,10 +7361,10 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				for (const invalid of [
 					{ capability: 'integration.create', integration: 'absent' },
 					{ capability: 'integration.create', integration: 'personal_email' },
-					{ capability: 'member.invite', integration: 'github' },
+					{ capability: 'member.invite', integration: 'forge' },
 					{ capability: 'channel.create', record: 'absent' },
 					{ capability: 'envoy.create', record: 'bogus' },
-					{ capability: 'envoy.create', owner: 'workspace', integration: 'github' },
+					{ capability: 'envoy.create', owner: 'workspace', integration: 'forge' },
 					{ capability: 'envoy.create', configuration: { name: 'Unexpected' } },
 					{ capability: 'channel.create', record: randomUUID(), owner: 'workspace' },
 					{ instance: randomUUID(), name: 'Ignored' },
@@ -7433,21 +7408,21 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 			params: [id, email, admin]
 		});
 	it.effect(
-		'creates a workspace GitHub connection through the guarded write and holds a card; no credential in the answer',
+		'creates a workspace connection through the guarded write and holds a card; no credential in the answer',
 		() =>
 			Effect.gen(function* () {
-				const x = yield* ctx({ turn: 'connect-github' }, { manifest: layered(manifest) });
+				const x = yield* ctx({ turn: 'connect-forge' }, { manifest: layered(manifest) });
 				const answer = yield* result(x, 'connect', {
 					request: {
-						integration: 'github',
+						integration: 'forge',
 						owner: 'workspace',
-						name: 'Org GitHub'
+						name: 'Our code'
 					}
 				});
 				const held = Schema.decodeUnknownSync(Held)(answer);
-				expect(held.input.integration).toBe('github');
+				expect(held.input.integration).toBe('forge');
 				expect(yield* row(x, held.input.instance)).toEqual([
-					{ integration: 'github', owner: null }
+					{ integration: 'forge', owner: null }
 				]);
 				expect(JSON.stringify(answer)).not.toMatch(/credential|token|secret/i);
 				// a channel sender never gets the tool; nor does a turn with no card to show
@@ -7546,7 +7521,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 			).toEqual(unavailable);
 			expect(
 				yield* result(x, 'connect', {
-					request: { instance: held.input.instance, integration: 'github' }
+					request: { instance: held.input.instance, integration: 'forge' }
 				})
 			).toEqual(unavailable);
 			expect(yield* result(x, 'connect', { request: { instance: held.input.instance } })).toEqual(
@@ -7568,7 +7543,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				params: []
 			});
 			const answer = yield* result(x, 'connect', {
-				request: { integration: 'github', owner: 'workspace' }
+				request: { integration: 'forge', owner: 'workspace' }
 			});
 			expect(Schema.is(Held)(answer)).toBe(false);
 			expect(
@@ -7668,7 +7643,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 					expect(yield* names(offered)).not.toContain('connect');
 					for (const request of [
 						{ integration: 'personal_email', owner: 'me' },
-						{ integration: 'github', owner: 'workspace' },
+						{ integration: 'forge', owner: 'workspace' },
 						{ instance: 'absent' }
 					] as const)
 						expect(yield* result(offered, 'connect', { request })).toEqual({
@@ -7748,13 +7723,13 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				yield* seed_accounts(x.engine.db, [
 					{
 						id: 'connect-revoked',
-						integration: 'github',
+						integration: 'forge',
 						status: { state: 'error', error: 'The grant was revoked.', code: 'loggedOut' }
 					}
 				]);
 				expect(yield* connectionFact(x.engine, x.authority, 'connect-revoked')).toEqual({
 					instance: 'connect-revoked',
-					integration: 'github',
+					integration: 'forge',
 					owner: 'workspace',
 					state: 'error',
 					error: 'The grant was revoked.'
@@ -7797,6 +7772,11 @@ describe('capability identity: one advertised name, one operation', () => {
 		ask: true
 	});
 	type McpCall = { server: string; tool: string };
+	/** The names a catalogue's MCP tools are called by, in the order they were bound: what it offers beyond one with no server. */
+	const mcpNames = Effect.fnUntraced(function* (c: { readonly available: readonly { readonly name: string }[] }) {
+		const plain = new Set((yield* catalogue(yield* ctx())).available.map((tool) => tool.name));
+		return c.available.map((tool) => tool.name).filter((name) => !plain.has(name));
+	});
 	const recording = (calls: McpCall[]): ToolContext['mcp'] => ({
 		tools: () => Effect.succeed([]),
 		call: ({ server, name: tool }) =>
@@ -7875,7 +7855,7 @@ describe('capability identity: one advertised name, one operation', () => {
 					})
 				);
 				expect(clash.available.filter((t) => t.name === 'kagi__web_search')).toEqual([]);
-				expect(clash.index['mcp:kagi__web_search']).toBeUndefined();
+				expect(clash.index['mcp:kagi']).toBeUndefined();
 				expect(clash.api).not.toContain('kagi__web_search');
 				expect(yield* clash.run('kagi__web_search', {}, 'c1')).toMatchObject(
 					unavailable('kagi__web_search')
@@ -7908,11 +7888,7 @@ describe('capability identity: one advertised name, one operation', () => {
 					approved: () => true
 				})
 			);
-			const mcpOf = (c: typeof offered) =>
-				Object.keys(c.index)
-					.filter((k) => k.startsWith('mcp:'))
-					.map((k) => k.slice('mcp:'.length));
-			const listed = mcpOf(offered);
+			const listed = yield* mcpNames(offered);
 			expect(new Set(listed).size).toBe(pairs.length);
 			for (const name of listed) expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
 			// readable where it reads back to one pair; otherwise its readable start and a digest of the pair
@@ -7934,16 +7910,14 @@ describe('capability identity: one advertised name, one operation', () => {
 					mcpTools: [...pairs].reverse().map(([server, name]) => mcpTool(server, name))
 				})
 			);
-			expect(mcpOf(again)).toEqual([...listed].reverse());
+			expect(yield* mcpNames(again)).toEqual([...listed].reverse());
 		})
 	);
 	it.effect("an approval, the advertised name and the server's call identify the same tool", () =>
 		Effect.gen(function* () {
 			const calls: McpCall[] = [];
 			const tools = [mcpTool('s', 'a.b'), mcpTool('s', 'a_b')];
-			const [dotted, plain] = Object.keys((yield* catalogue(yield* ctx({ mcpTools: tools }))).index)
-				.filter((k) => k.startsWith('mcp:'))
-				.map((k) => k.slice('mcp:'.length));
+			const [dotted, plain] = yield* mcpNames(yield* catalogue(yield* ctx({ mcpTools: tools })));
 			const offered = yield* catalogue(
 				yield* ctx({ mcpTools: tools, mcp: recording(calls), approved: (name) => name === dotted })
 			);
@@ -7965,11 +7939,18 @@ describe('capability identity: one advertised name, one operation', () => {
 			const offered = yield* catalogue(
 				yield* ctx({ mcpTools: [...listed].reverse(), mcp: recording(calls), approved: () => true })
 			);
-			const mcpOf = (c: typeof offered) =>
-				Object.keys(c.index)
-					.filter((k) => k.startsWith('mcp:'))
-					.map((k) => k.slice('mcp:'.length));
-			expect(mcpOf(offered).sort()).toEqual(advertised);
+			expect((yield* mcpNames(offered)).sort()).toEqual(advertised);
+			// two hundred tools are one line of the catalogue, and the model reads them a few at a time
+			expect(offered.index['mcp:s']).toBe('s (s) — 200 tools');
+			const some = yield* offered.run('describe_workspace', { names: ['mcp:s'] }, 'list');
+			expect('result' in some && typeof some.result === 'string' ? some.result.split('\n') : []).toEqual([
+				"s: 200 of 200 tools. describe_workspace 'tools.<name>' gives one's input.",
+				...advertised.slice(0, 40).map((name) => `- tools.${name} — ${name.slice('s__'.length)}`),
+				"160 more: put words after the server's name to narrow them ('mcp:s <words>')."
+			]);
+			expect(yield* offered.run('describe_workspace', { names: ['mcp:s t199'] }, 'one')).toEqual({
+				result: "s: 1 of 200 tools hold 't199'. describe_workspace 'tools.<name>' gives one's input.\n- tools.s__t199 — t199"
+			});
 			const last = required(advertised.at(-1));
 			expect(offered.available.map((tool) => tool.name)).toContain(last);
 			expect(yield* offered.run(last, {}, 'c1')).toEqual({ result: { server: 's', tool: 't199' } });

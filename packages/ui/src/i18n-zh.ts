@@ -11,6 +11,8 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	save: '保存',
 	saving: '保存中…',
 	requestApproval: '提交审批',
+	proposalBeyond: '同时写入（此表单未显示）',
+	proposalWritesElsewhere: '此表单还会更改其他记录，请在该记录自己的页面上进行此更改。',
 	cancel: '取消',
 	clear: '清空',
 	create: '新建',

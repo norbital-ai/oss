@@ -127,7 +127,8 @@ export function resolveConnectionState(input: ConnectionFsmInput): ConnectionSna
 			cta: {
 				action: 'install',
 				label: busy ? 'Installing…' : 'Install',
-				variant: 'default',
+				// a slot waiting to be set up is no call to action: the page's own stays the one filled button
+				variant: 'outline',
 				disabled: busy || !available || locked
 			}
 		};

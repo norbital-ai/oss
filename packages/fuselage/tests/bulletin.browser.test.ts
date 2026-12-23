@@ -163,7 +163,11 @@ it('renders and settles pending tenant-write confirmation cards in-place inside 
 			await page.getByRole('button', { name: 'Show full description' }).click();
 			await expect.element(page.getByRole('button', { name: 'Show less' })).toBeVisible();
 			await expect.element(page.getByText('Allow Norbius to do this?')).toBeVisible();
-			await expect.element(page.getByText('settings')).toBeVisible();
+			// the panel's own card: its words for the call, and no standing permission on an administrator's task
+			await expect.element(page.getByText('Invite members')).toBeVisible();
+			await expect
+				.element(page.getByRole('button', { name: 'Allow similar' }))
+				.not.toBeInTheDocument();
 			await page.getByRole('button', { name: 'Approve' }).click();
 			await expect.poll(() => confirmed.at(-1)).toMatch(/\/__fuselage\/act$/);
 		},
@@ -183,7 +187,8 @@ it('renders and settles pending tenant-write confirmation cards in-place inside 
 									state: 'confirm',
 									call: {
 										name: 'settings',
-										input: { op: 'invite', input: { invitations: [{ email: 'lc@example.com' }] } }
+										scope: 'task:settings:inviteMany',
+										input: { op: 'inviteMany', input: { invitations: [{ email: 'lc@example.com' }] } }
 									}
 								}
 							]

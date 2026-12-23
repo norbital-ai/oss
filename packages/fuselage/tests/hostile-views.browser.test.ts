@@ -255,8 +255,8 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 			await expect.poll(() => target.querySelector('[data-part=table] [data-filter-chip]')).not.toBeNull();
 			const chip = get('[data-part=table] [data-filter-chip]');
 			const remove = required(chip.querySelector('button'));
-			expect(box(remove).width).toBeGreaterThanOrEqual(44);
-			expect(box(remove).height).toBeGreaterThanOrEqual(44);
+			expect(box(remove).width).toBeGreaterThanOrEqual(36);
+			expect(box(remove).height).toBeGreaterThanOrEqual(36);
 			expect(box(chip).height).toBeGreaterThanOrEqual(box(remove).height);
 			for (const selector of ['[data-part=table] [data-table-list]', '[data-part=pager]', '[data-part=app-header-compact]']) {
 				const part = get(selector);
@@ -271,8 +271,8 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 			expect(getComputedStyle(metrics).gridTemplateColumns.split(' ')).toHaveLength(2);
 			const node = get('[data-view=approval-timeline] [data-node]');
 			const marker = required(node.querySelector<HTMLElement>('[data-step-marker]'));
-			expect(box(node).width).toBeGreaterThanOrEqual(44);
-			expect(box(node).height).toBeGreaterThanOrEqual(44);
+			expect(box(node).width).toBeGreaterThanOrEqual(36);
+			expect(box(node).height).toBeGreaterThanOrEqual(36);
 			expect(box(marker).width).toBe(24);
 			expect(box(marker).height).toBe(24);
 		});
@@ -289,16 +289,17 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 				expect(status.querySelector('input, button')).toBeNull();
 				expect(box(status).bottom).toBeLessThanOrEqual(box(required(target.querySelector<HTMLElement>('[data-section=main]'))).top);
 				const tab = required(target.querySelector<HTMLElement>('[role=tab]'));
-				expect(box(tab).height).toBe(44);
-				expect(box(required(tab.parentElement)).height).toBe(44);
+				expect(box(tab).height).toBe(36);
+				expect(box(required(tab.parentElement)).height).toBe(36);
 				if (mode === 'view') {
 					const field = required(target.querySelector<HTMLElement>('[data-field=title]'));
 					expect(field.querySelector('[data-copy-value]')?.textContent?.trim()).toBe(value);
 					expect(field.querySelectorAll('button').length).toBe(1);
 				} else {
 					const input = required(target.querySelector<HTMLElement>('[data-field=title] input'));
-					expect(box(input).height).toBe(44);
-					expect(parseFloat(getComputedStyle(input).fontSize)).toBeGreaterThanOrEqual(16);
+					expect(box(input).height).toBe(36);
+					// a field keeps its own text size on touch; only iOS, which zooms the page under 16px, takes more
+					expect(parseFloat(getComputedStyle(input).fontSize)).toBe(13);
 					const amount = required(target.querySelector<HTMLElement>('[data-column-cell=amount] [data-copy-value]'));
 					const remove = required(target.querySelector<HTMLElement>('[data-row-trailing] button'));
 					expect(box(amount).right).toBeLessThanOrEqual(box(remove).left);
@@ -308,7 +309,7 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 					const grid = required(target.querySelector<HTMLElement>('[data-child-grid] [data-table-wide]'));
 					expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth + 1);
 					const editable = required(grid.querySelector<HTMLInputElement>('input'));
-					expect(box(editable).height).toBeGreaterThanOrEqual(44);
+					expect(box(editable).height).toBeGreaterThanOrEqual(36);
 					expect(getComputedStyle(editable).borderTopWidth).toBe('0px');
 					expect(box(required(grid.querySelector('tbody tr'))).height).toBeLessThanOrEqual(46);
 				}

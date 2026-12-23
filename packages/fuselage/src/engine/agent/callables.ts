@@ -1,6 +1,7 @@
 import { Clock, Context, Effect, Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
+import { ActEdits } from '../../protocol/schema.ts';
 import { MemoryRef, SaveMemory } from '../../protocol/shell-schemas.ts';
 import { Audit } from '../audit.ts';
 import type { Charged } from '../access/rate.ts';
@@ -11,6 +12,7 @@ import type { EngineError } from '../errors.ts';
 import { Agents, Manifest, Turns, Wake } from '../services.ts';
 import { sharedConversations } from './conversation-list.ts';
 import { CONVERSATION_COLUMNS } from './conversation.ts';
+import { given } from './json.ts';
 import {
 	forgetNote,
 	listMemory,
@@ -311,9 +313,13 @@ export const agentCallables = Effect.gen(function* () {
 			Schema.Struct({
 				message: Schema.String,
 				approve: Schema.Boolean,
-				session: Schema.optionalKey(Schema.Boolean)
+				session: Schema.optionalKey(Schema.Boolean),
+				edits: Schema.optionalKey(ActEdits)
 			}),
-			Effect.fn('Agents.confirmCallable')(function* ({ message, approve, session }, authority) {
+			Effect.fn('Agents.confirmCallable')(function* (
+				{ message, approve, session, edits },
+				authority
+			) {
 				const conv = yield* readable(authority, yield* conversationOf(message));
 				const adminTask =
 					conv.kind === TASK &&
@@ -323,7 +329,10 @@ export const agentCallables = Effect.gen(function* () {
 				if (!adminTask && (conv.integration !== null || conv.owner === null))
 					return yield* hidden();
 				yield* background.start(
-					agents.confirm(message, approve, authority, { session: session === true })
+					agents.confirm(message, approve, authority, {
+						session: session === true,
+						...given({ edits })
+					})
 				);
 				return { id: message };
 			})

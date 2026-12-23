@@ -20,7 +20,7 @@ A workspace is tenant source compiled by Fuselage into a running app with an iso
 | System columns, revisions, restore, rollback, audit, logs, live reads                                                                                    | `references/records-history-and-audit.md` |
 | What an agent can do, its tools, authority, native setup, honesty rules                                                                                  | `references/agent-capabilities.md`        |
 | Where a change lives: source or runtime                                                                                                                  | `references/where-changes-live.md`        |
-| Where an administrator changes members, invitations, sessions, teams, assistant limits, retention, connections, envoys, API keys, MCP servers or secrets | `references/workspace-administration.md`  |
+| Where an administrator changes members, invitations, sessions, teams, assistant limits, retention, connections, envoys, API keys, MCP servers, installed skills or secrets | `references/workspace-administration.md`  |
 
 Authoring these files: `fuselage-primer`, `authoring-tenant-workspace`.
 

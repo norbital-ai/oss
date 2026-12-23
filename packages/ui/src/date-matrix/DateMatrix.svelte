@@ -1239,7 +1239,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 								}}
 								ondblclick={() => beginEdit(r, c)}
 								class={[
-									'relative px-2 py-0 outline-none pointer-coarse:h-11',
+									'relative px-2 py-0 outline-none pointer-coarse:h-9',
 									numeric ? 'text-right font-mono tabular-nums' : 'text-center',
 									isLocked ? 'cursor-default' : 'cursor-cell hover:bg-[color-mix(in_oklab,var(--color-brand)_6%,var(--color-card))]!',
 									isLocked && err === null && 'bg-muted! text-muted-foreground',
@@ -1350,13 +1350,13 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 						{@const lock = lockReasonAt(r, safeIndex)}
 						{@const err = errorAt(r, safeIndex)}
 						{@const val = displayAt(r, safeIndex)}
-						<div class="flex min-h-9 items-center justify-between gap-2 ps-2 pointer-coarse:min-h-11">
+						<div class="flex min-h-9 items-center justify-between gap-2 ps-2 pointer-coarse:min-h-9">
 							<div class="min-w-0">
 								<div class="truncate text-sm font-medium">{row.label}</div>
 								{#if row.sublabel}<div class="text-muted-foreground truncate text-xs">{row.sublabel}</div>{/if}
 							</div>
 							{#if lock !== null}
-								<span class="bg-muted text-muted-foreground inline-flex min-h-9 w-24 shrink-0 items-center justify-end gap-1 truncate px-2 text-xs pointer-coarse:min-h-11">
+								<span class="bg-muted text-muted-foreground inline-flex min-h-9 w-24 shrink-0 items-center justify-end gap-1 truncate px-2 text-xs pointer-coarse:min-h-9">
 									<Glyph name="lock" class="size-3" />
 									{val || '—'}
 								</span>

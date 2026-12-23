@@ -6,6 +6,7 @@ import { FuselageError } from '../../../protocol/errors.ts';
 import { exposed } from '../../access/authority.ts';
 import { decode_acts } from '../../callables/parse.ts';
 import type { Outcome } from '../../contracts.ts';
+import { unwritableFile } from '../../decision.ts';
 import { layers, type EngineManifest } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
 import type { ActsRequest } from '../../services.ts';
@@ -40,12 +41,27 @@ const WHOLE_ROWS = 5;
 /** The verbs whose rows may name files. */
 const FILED: ReadonlySet<string> = new Set(['create', 'update', 'import']);
 
+/** Whether the caller may file `id` in the field `owner`: a file they read, or their own upload for that field. */
+const canFile = Effect.fnUntraced(function* (x: ToolContext, owner: string, id: string) {
+	if (yield* canRead(x, id)) return true;
+	const { manifest, db, read } = x.engine;
+	const refused = yield* unwritableFile(
+		{ manifest, db, read, authority: x.authority, bindings: x.bindings },
+		[{ id, owner }]
+	);
+	return refused === undefined;
+});
+
 /** The file a field names by its id (or `{ id }`), as the row stores it. */
-const fileRef = Effect.fn('AgentTool.fileRef')(function* (x: ToolContext, named: Json) {
+const fileRef = Effect.fn('AgentTool.fileRef')(function* (
+	x: ToolContext,
+	owner: string,
+	named: Json
+) {
 	const id = isObj(named) ? named['id'] : named;
 	if (typeof id !== 'string') return named;
 	const file = yield* sourceFile(x, id);
-	if (file === undefined || !(yield* canRead(x, file.id)))
+	if (file === undefined || !(yield* canFile(x, owner, file.id)))
 		return yield* FacilityFailure.invalid(`No file ${id} you can read.`);
 	return { id: file.id, name: file.name, mime: file.mime, size: file.size };
 });
@@ -53,6 +69,7 @@ const fileRef = Effect.fn('AgentTool.fileRef')(function* (x: ToolContext, named:
 /** `columns` with each of its file `fields` as the row stores it. */
 const fileRow = Effect.fn('AgentTool.fileRow')(function* (
 	x: ToolContext,
+	model: string,
 	fields: readonly string[],
 	columns: Json
 ) {
@@ -61,9 +78,10 @@ const fileRow = Effect.fn('AgentTool.fileRow')(function* (
 	for (const field of fields) {
 		const value = columns[field];
 		if (value === undefined) continue;
+		const owner = `${model}.${field}`;
 		out[field] = isList(value)
-			? yield* Effect.forEach(value, (one) => fileRef(x, one))
-			: yield* fileRef(x, value);
+			? yield* Effect.forEach(value, (one) => fileRef(x, owner, one))
+			: yield* fileRef(x, owner, value);
 	}
 	return out;
 });
@@ -71,30 +89,32 @@ const fileRow = Effect.fn('AgentTool.fileRow')(function* (
 /** A row of a write with its files filed: an update's are in its `set`. */
 const filedRow = Effect.fnUntraced(function* (
 	x: ToolContext,
+	model: string,
 	fields: readonly string[],
 	verb: string,
 	row: Json
 ) {
-	const filed = yield* fileRow(x, fields, row);
+	const filed = yield* fileRow(x, model, fields, row);
 	if (verb !== 'update' || !isObj(filed) || !isObj(filed['set'])) return filed;
-	return { ...filed, set: yield* fileRow(x, fields, filed['set']) };
+	return { ...filed, set: yield* fileRow(x, model, fields, filed['set']) };
 });
 
 /** `input` with each file field's id (or `{ id }`) replaced by what the row stores of that file. */
-const withFiles = Effect.fn('AgentTool.fileRefs')(function* (
+export const withFiles = Effect.fn('AgentTool.fileRefs')(function* (
 	x: ToolContext,
 	callable: string,
 	input: Json
 ) {
 	const dot = callable.lastIndexOf('.'),
 		verb = callable.slice(dot + 1),
-		fields = x.engine.manifest.models[callable.slice(0, dot)]?.fields ?? {},
+		model = callable.slice(0, dot),
+		fields = x.engine.manifest.models[model]?.fields ?? {},
 		files = Object.keys(fields).filter((field) => fields[field]?.kind === 'file');
 	if (files.length === 0 || !FILED.has(verb)) return input;
 	const whole = verb === 'import' && isObj(input) ? input : undefined,
 		rows = whole === undefined ? input : whole['rows'];
 	if (!isList(rows)) return input;
-	const filed = yield* Effect.forEach(rows, (row) => filedRow(x, files, verb, row));
+	const filed = yield* Effect.forEach(rows, (row) => filedRow(x, model, files, verb, row));
 	return whole === undefined ? filed : { ...whole, rows: filed };
 });
 
@@ -153,9 +173,9 @@ const refusedReach = (consent: Consent, { sweeps, setup }: Reach) => {
 		? consent.refused("change the workspace's setup")
 		: undefined;
 };
-const waitsForCard = ({ attendance }: Consent, { writes, sweeps, setup }: Reach): boolean => {
+const waitsForCard = ({ attendance }: Consent, { writes, setup }: Reach): boolean => {
 	if (attendance === 'administrator') return writes;
-	return attendance === 'person' && (setup || sweeps);
+	return attendance === 'person' && (writes || setup);
 };
 
 function* act(

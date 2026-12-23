@@ -125,7 +125,14 @@ const manifest: EngineManifest = {
 			}
 		}
 	},
-	integrations: {},
+	integrations: {
+		forge: {
+			description: 'The code host.',
+			driver: 'http',
+			http: { base_url: 'https://forge.example', auth: { bearer: 'token' } },
+			credential: { token: { kind: 'text' } }
+		}
+	},
 	automations: {
 		quotes_mark: {
 			description: 'Mark a quote',
@@ -587,6 +594,16 @@ const quotes = (t: Kit, title: string) =>
 		text: 'SELECT title, created_by FROM quotes WHERE title = $1',
 		params: [title]
 	});
+
+/** Approves the write the conversation waits on, as its person does on the card; the turn then goes on. */
+const approveHeld = Effect.fnUntraced(function* (
+	{ agent, authority }: Pick<Effect.Success<ReturnType<typeof setup>>, 'agent' | 'authority'>,
+	conversation: string,
+	member: string
+) {
+	const held = required((yield* agent.transcript(conversation)).find((r) => r.state === 'confirm'));
+	return yield* agent.confirm(held.id, true, yield* authority(member));
+});
 
 describe('in-app turns', () => {
 	it.live(
@@ -1577,7 +1594,7 @@ describe('in-app turns', () => {
 	it.live('resume reports the current shared account separately from successful pairing', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, authority, t } = yield* setup([
-				use('connect', { request: { capability: 'integration.create', integration: 'github' } }),
+				use('connect', { request: { capability: 'integration.create', integration: 'forge' } }),
 				say('Checked.')
 			]);
 			const ann = yield* user('form-admin', { admin: true });
@@ -1587,7 +1604,7 @@ describe('in-app turns', () => {
 			const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
 			yield* t.db.write({
 				text: `INSERT INTO sys_integration(id, name, integration, owner) VALUES
-					('shared-account','Shared','github',null),('personal-account','Personal','personal_email',$1)`,
+					('shared-account','Shared','forge',null),('personal-account','Personal','personal_email',$1)`,
 				params: [ann]
 			});
 			yield* agent.confirm(held.id, true, yield* authority(ann));
@@ -1595,7 +1612,7 @@ describe('in-app turns', () => {
 			const delivered = toolResults(required(sharedAi.requests.at(-1))).at(-1);
 			expect(delivered).toEqual({
 				resumed: true,
-				workspaceConnections: [{ id: 'shared-account', name: 'Shared', integration: 'github', state: 'unpaired', envoys: [] }]
+				workspaceConnections: [{ id: 'shared-account', name: 'Shared', integration: 'forge', state: 'unpaired', envoys: [] }]
 			});
 			expect(message.content).toMatchObject({ result: delivered });
 		}))
@@ -1606,7 +1623,7 @@ describe('in-app turns', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const { agent, user, authority, t } = yield* setup([
-						use('connect', { request: { integration: 'github', owner: 'workspace', name: 'Org GitHub' } }),
+						use('connect', { request: { integration: 'forge', owner: 'workspace', name: 'Our code' } }),
 						say('Checked.')
 					]);
 					const ann = yield* user('connect-admin', { admin: true });
@@ -1616,7 +1633,7 @@ describe('in-app turns', () => {
 					const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
 					if (held.meta?.tag !== 'confirm') throw new Error('Expected a connect card');
 					const input = Schema.decodeUnknownSync(
-						Schema.Struct({ instance: Schema.String, integration: Schema.Literal('github') })
+						Schema.Struct({ instance: Schema.String, integration: Schema.Literal('forge') })
 					)(held.meta.call.input);
 					// Simulate host status independently of the answer on the card.
 					yield* t.db.write({
@@ -1634,7 +1651,7 @@ describe('in-app turns', () => {
 					if (scenario === 'revoked') expect(result).toEqual({ error: expect.stringContaining('access') });
 					else if (scenario === 'cancelled') expect(result).toEqual({ declined: true, reason: expect.any(String) });
 					else expect(result).toEqual({
-						instance: input.instance, integration: 'github', owner: 'workspace', state: scenario
+						instance: input.instance, integration: 'forge', owner: 'workspace', state: scenario
 					});
 					expect(rows.at(-1)).toMatchObject({ role: 'assistant', text: 'Checked.' });
 					expect(JSON.stringify(rows)).not.toMatch(/"(credential|token)"/);
@@ -1647,13 +1664,13 @@ describe('in-app turns', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const { agent, user, authority, t } = yield* setup([
-						use('connect', { request: { integration: 'github', owner: 'workspace', name: 'Declined GitHub' } }),
+						use('connect', { request: { integration: 'forge', owner: 'workspace', name: 'Declined' } }),
 						use('describe_workspace', { names: ['system'] }),
 						say('Cancelled.')
 					]);
 					const ann = yield* user('connect-decline', { admin: true });
 					const c = yield* agent.start({ owner: ann });
-					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Connect GitHub' });
+					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Connect the code host' });
 					yield* agent.drain(c);
 					const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
 					if (held.meta?.tag !== 'confirm') throw new Error('Expected a connect card');
@@ -2430,7 +2447,7 @@ describe('in-app turns', () => {
 	);
 	it.live('learns from committed work across chats and forgets on expiry, withdrawal or a different actor', () =>
 		Effect.scoped(Effect.gen(function* () {
-			const { agent, ai, t, user } = yield* setup([
+			const { agent, ai, authority, t, user } = yield* setup([
 				useJs('act', { acts: { 'quotes.create': [{ title: 'Private desk' }] } }),
 				say('Done.')
 			]);
@@ -2443,6 +2460,7 @@ describe('in-app turns', () => {
 				return conversation;
 			});
 			const original = yield* run(ann);
+			yield* approveHeld({ agent, authority }, original, ann);
 			const sees = (member: string) => Effect.gen(function* () {
 				ai.arm([say('Ready.')]);
 				yield* run(member);
@@ -2471,7 +2489,7 @@ describe('in-app turns', () => {
 		}))
 	);
 
-	it.live('acts as the member, records tool rows, and ends on a reply carrying its receipts', () =>
+	it.live('acts as the member once approved, records tool rows, and ends on a reply carrying its receipts', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
@@ -2489,7 +2507,9 @@ describe('in-app turns', () => {
 							text: 'Make a quote for a desk',
 							author: 'Ann'
 						});
-						const { reply } = yield* agent.drain(c);
+						yield* agent.drain(c);
+						expect(yield* quotes(t, 'Desk')).toEqual([]);
+						const { reply } = yield* approveHeld(fixture, c, ann);
 						expect(yield* quotes(t, 'Desk')).toEqual([{ title: 'Desk', created_by: ann }]);
 						expect(reply?.text).toBe('Created the Desk quote.');
 						expect(reply?.meta).toMatchObject({
@@ -2503,7 +2523,7 @@ describe('in-app turns', () => {
 						expect(required(ai.requests[0]).system).toContain('Staff brief.');
 						expect(required(ai.requests[0]).system).not.toContain('Customer brief.');
 						expect(jsonResult(toolResults(required(ai.requests[1]))[0])).toMatchObject({
-							kind: 'committed'
+							answer: { kind: 'committed' }
 						});
 						// the conversation's status reaches the live lane as the turn runs and settles
 						yield* published.settled;
@@ -3812,6 +3832,7 @@ describe('a replayed ingest takes its fewest calls', () => {
 							text: 'Set up the Company A form; the sales person is Ivo.'
 						});
 						yield* agent.drain(c);
+						yield* approveHeld(fixture, c, root);
 						expect(ai.requests).toHaveLength(3);
 						// the catalogue note gives each readable model with its fields: no describe step first
 						const note = catalogueNotes(ai.requests[0]).join('\n');
@@ -3822,7 +3843,7 @@ describe('a replayed ingest takes its fewest calls', () => {
 							quotes: { rows: [] }
 						});
 						expect(jsonResult(toolResults(required(ai.requests[2])).at(-1))).toMatchObject({
-							kind: 'committed'
+							answer: { kind: 'committed' }
 						});
 					}).pipe(Effect.provide(fixture.context));
 				})
@@ -4017,11 +4038,14 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 							text: `SELECT text FROM sys_message WHERE conversation = $1 AND role = 'assistant' AND meta->>'tag' = 'reply' ORDER BY seq`,
 							params: [c]
 						});
-						let got = yield* replies;
-						for (let n = 0; got.length < 2 && n < 20_000; n++) {
+						// the woken turn holds its one write for the person's card
+						let held = false;
+						for (let n = 0; !held && n < 20_000; n++) {
 							yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
-							got = yield* replies;
+							held = (yield* agent.transcript(c)).some((row) => row.state === 'confirm');
 						}
+						yield* approveHeld(fixture, c, root);
+						const got = yield* replies;
 						expect(got.at(-1)?.text).toBe(
 							'Filed Lot 7 at 12.50 and read it back against the table.'
 						);
@@ -4259,6 +4283,7 @@ describe('a tool answer that stops short says so in itself', () => {
 					const c = yield* agent.start({ owner: root });
 					yield* agent.post({ conversation: c, as: { member: root }, text: 'Long quotes?' });
 					yield* agent.drain(c);
+					yield* approveHeld(fixture, c, root);
 					expect(JSON.stringify(toolResults(required(ai.requests[2])).at(-1))).toContain('read_output');
 					expect(JSON.stringify(ai.requests[2]?.messages)).not.toContain('too large and you saw');
 				}).pipe(Effect.provide(fixture.context));
@@ -4295,6 +4320,7 @@ describe('a tool answer that stops short says so in itself', () => {
 					const c = yield* agent.start({ owner: root });
 					yield* agent.post({ conversation: c, as: { member: root }, text: 'Long quotes?' });
 					yield* agent.drain(c);
+					yield* approveHeld(fixture, c, root);
 					const results = toolResults(required(ai.requests[5]));
 					expect(results.at(-4)).toBe(String(RESULT_BYTES + 1_005));
 					expect(JSON.stringify(results.at(-3))).toContain("tools.read_output({ call: \\\"long-read\\\" })");

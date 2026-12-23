@@ -58,7 +58,10 @@ it.live('FormState derive tracks fn() on create, locks on user set(), persists o
 		let sourceDate: string | undefined | null = '2026-12-19';
 		let withinWindow = true;
 		const storageKey = 'test:derive:create';
-		const form = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, storageKey);
+		const form = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, {
+			kind: 'save',
+			draft: storageKey
+		});
 		form.register_derive('estimated_delivery_date', {
 			fn: () => sourceDate,
 			source: 'Latest batch'
@@ -106,7 +109,7 @@ it.live('FormState derive tracks fn() on create, locks on user set(), persists o
 			text,
 			undefined,
 			undefined,
-			storageKey
+			{ kind: 'save', draft: storageKey }
 		);
 		reloaded.register_derive('reserved', { fn: () => true });
 		reloaded.sync_derived();

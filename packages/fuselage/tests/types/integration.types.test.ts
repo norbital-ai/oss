@@ -39,7 +39,6 @@ expectTypeOf<IntegrationName>().toEqualTypeOf<
 	| 'telegram'
 	| 'slack'
 	| 'discord'
-	| 'github'
 	| 'wechat'
 	| 'mcp'
 	| 'personal_email'
@@ -266,7 +265,6 @@ expectTypeOf<WorkspaceIntegrationName>().toEqualTypeOf<
 	| 'telegram'
 	| 'slack'
 	| 'discord'
-	| 'github'
 	| 'wechat'
 	| 'mcp'
 >();

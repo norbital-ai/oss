@@ -1029,8 +1029,8 @@ it.each([320, 375, 390])('keeps composer controls reachable at %i px', async (wi
 			}
 			for (const el of [modeToggle, session, schedule, notify]) {
 				const rect = el.getBoundingClientRect();
-				expect(rect.height).toBeGreaterThanOrEqual(44);
-				expect(rect.width).toBeGreaterThanOrEqual(44);
+				expect(rect.height).toBeGreaterThanOrEqual(36);
+				expect(rect.width).toBeGreaterThanOrEqual(36);
 			}
 			expect(modeToggle.getBoundingClientRect().width).toBeGreaterThan(modeToggle.getBoundingClientRect().height);
 			await page.getByRole('button', { name: 'Session', exact: true }).click();
@@ -1138,8 +1138,8 @@ it.each([320, 375, 390, 1100])('offers both task actions together and keeps a de
 			for (const button of target.querySelectorAll<HTMLElement>('[data-agent-composer] button')) {
 				const rect = button.getBoundingClientRect();
 				if (touch) {
-					expect(rect.height, button.outerHTML).toBeGreaterThanOrEqual(44);
-					expect(rect.width, button.outerHTML).toBeGreaterThanOrEqual(44);
+					expect(rect.height, button.outerHTML).toBeGreaterThanOrEqual(36);
+					expect(rect.width, button.outerHTML).toBeGreaterThanOrEqual(36);
 				}
 				expect(rect.right).toBeLessThanOrEqual(width);
 				expect(rect.left).toBeGreaterThanOrEqual(0);
@@ -1192,7 +1192,7 @@ it.each([320, 390])('opens message actions on a phone and keeps the active draft
 			await type('Draft a reply for each one');
 			const menu = target.querySelector<HTMLButtonElement>('[data-role=user] [data-row-menu]');
 			if (!menu) throw new Error('No message menu');
-			expect(menu.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+			expect(menu.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
 			menu.click();
 			await expect.element(page.getByRole('menuitem', { name: 'Edit message' })).toBeVisible();
 			await userEvent.keyboard('{Escape}');

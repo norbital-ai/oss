@@ -243,7 +243,7 @@ it('keeps the source picker and read actions in reach on a phone', () =>
 			await expect.element(page.getByText('Order approved')).not.toBeInTheDocument();
 			await expect.element(page.getByText('Workspace deployed')).toBeVisible();
 			const mark = page.getByRole('button', { name: 'Mark all read' }).element();
-			expect(mark.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+			expect(mark.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
 			expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
 		},
 		320, true

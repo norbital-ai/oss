@@ -247,7 +247,7 @@
 			{/snippet}
 			{@render region(form)}
 			<div class="flex shrink-0 items-center gap-2 pt-3">
-				<Button type="submit" class="h-7 px-3 text-xs" disabled={busy || answer === ''}
+				<Button type="submit" disabled={busy || answer === ''}
 					>{t(busy ? 'Sending…' : 'Send answer')}</Button
 				>
 				<span class="text-xs text-muted-foreground" role="status"

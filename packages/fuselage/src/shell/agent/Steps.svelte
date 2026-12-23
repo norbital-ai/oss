@@ -100,7 +100,7 @@
 				ontoggle={(e) => (e.currentTarget.open ? opened.add(s.id) : opened.delete(s.id))}
 			>
 				<summary
-					class="flex min-w-0 min-h-7 w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center rounded-md transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden {activity
+					class="flex min-w-0 min-h-7 w-full pointer-coarse:min-h-9 cursor-pointer list-none items-center rounded-md transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden {activity
 						? 'gap-3 py-2.5 text-sm'
 						: 'gap-2 -ml-1.5 px-1.5 py-1 text-xs'} {state === 'failed'
 						? 'text-destructive'

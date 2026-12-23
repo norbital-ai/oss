@@ -26,7 +26,7 @@ WhatsApp Web provider, and each chat platform's own SDK is an optional peer, loa
 ## MCP servers
 
 The `mcp` provider (`src/mcp/`) serves the built-in `mcp` integration: an administrator adds a server by its address
-under Settings → Integrations → Connections, and no source declares one. It speaks streamable HTTP through the official
+under Settings → Connections → MCP servers, and no source declares one. It speaks streamable HTTP through the official
 `@modelcontextprotocol/client`.
 
 - **Sign-in.** A server that asks for none connects at once. One that takes a key stores it sealed. One that uses OAuth

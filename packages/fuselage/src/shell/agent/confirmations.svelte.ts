@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { SvelteMap } from 'svelte/reactivity';
 import type { AgentRow } from '../../protocol/wire.ts';
+import type { CardApproval } from '../api-types.ts';
 import { problem_of } from './acts.svelte.ts';
 import type { Chat } from './chat.svelte.ts';
 
@@ -22,12 +23,12 @@ export class Confirmations {
 		const answer = this.#answers.get(row.id);
 		return answer?.status === 'failed' ? answer.problem : null;
 	}
-	answer(row: AgentRow, approve: boolean, session?: boolean): void {
+	answer(row: AgentRow, approve: boolean, approval?: CardApproval): void {
 		const { acts, open, props } = this.#chat;
 		if (!open.writable || this.busy(row)) return;
 		this.#answers.set(row.id, { status: 'answering' });
 		acts.run(
-			Effect.map(problem_of(props.api.agent.confirm(row.id, approve, session)), (problem) => {
+			Effect.map(problem_of(props.api.agent.confirm(row.id, approve, approval)), (problem) => {
 				// once it is taken the card stays busy until the server's `approved` state replaces its buttons
 				if (problem !== null) this.#answers.set(row.id, { status: 'failed', problem });
 			})

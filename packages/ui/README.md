@@ -39,7 +39,7 @@ calendar's view switch, a `Split` switch) is the same compact size: a 1.75rem tr
 underline and chips, differ in appearance only; the nesting level picks the type (`level` overrides
 it). `Tabs` (a strip with bodies) and `TabStrip` (a strip alone: page links, or buttons switching a
 view the caller renders) are the only tab implementations: never hand-roll a `role="tab"` strip or
-restyle a trigger's height, padding or font. Touch targets grow to at least 44px on coarse pointers. Horizontal
+restyle a trigger's height, padding or font. On coarse pointers a control keeps its face inside a 36px touch target. Horizontal
 strips move overflow into More. One choice of a few that moves nowhere (a filter, a list or a
 board, a field's value) is a `SegmentedControl`, never a strip.
 
@@ -49,7 +49,7 @@ every input (text, number, money, date, time, period, tags, file), a textarea's 
 select or combobox (`Combobox`, `Picker`, a place picker), filter chips and the
 toolbar search, and `Button` (`default` and `icon`; `lg` only for a lone call to action outside forms
 and toolbars, such as a kiosk). There are no other sizes: a caller sets a width, never a control's
-height, padding or font. On coarse pointers the shared minimum target is 44px.
+height, padding or font. On coarse pointers the shared minimum target is 36px.
 On phones the titled toolbar keeps New beside the title and puts tools below. A labelled
 `SegmentedControl` with at least three choices becomes a picker with the same values and counts.
 On a phone, boards page horizontally one full lane at a time, even with desktop `columns`.

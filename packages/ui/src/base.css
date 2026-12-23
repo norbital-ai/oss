@@ -276,13 +276,14 @@
 		0.9967,
 		1
 	);
-	/* Touch density: a phone thumb needs 44px; the tokens flip under (pointer: coarse) below. */
+	/* Touch density: a control on a touch screen is 36px tall and paints the same 32px face it has under a mouse; the
+	   tokens flip under (pointer: coarse) below. */
 	--hit-target: 0px;
 }
 
 @media (pointer: coarse) {
 	:root {
-		--hit-target: 2.75rem;
+		--hit-target: 2.25rem;
 	}
 }
 
@@ -1119,6 +1120,15 @@
 		scrollbar-color: transparent transparent;
 	}
 }
+/* A page whose tabs are its body (`data-page-tabs`): the panel under the strip is the page's scroll. Its bar stands
+	beside the content, in the page's side inset, whether or not there is more to scroll, so the strip and what is under
+	it end on one line. Only where the bar has the width set above: iOS draws its own over the content and takes none. */
+@supports selector(::-webkit-scrollbar) and (not (-webkit-touch-callout: none)) {
+	[data-page-tabs] [data-tabs-orientation] > [role='tabpanel']:not([role='tabpanel'] [role='tabpanel']) {
+		overflow-y: scroll;
+		margin-inline-end: -8px;
+	}
+}
 /* Bounded inline `Scroll` regions (`size="content"` with edge fade) rely on the fade alone: hiding
 	the native classic scrollbar prevents Windows/Linux from allocating a layout gutter that macOS
 	overlay scrollbars never take, and stops `mask-image` from slicing a classic thumb. */
@@ -1479,7 +1489,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 }
 @media (pointer: coarse) {
 	[data-child-grid][data-save-scope=parent] table[data-matrix] td[data-column-cell]:not(:has(~ td[data-column-cell])) {
-		padding-inline-end: 3rem;
+		padding-inline-end: calc(var(--hit-target) + 0.25rem);
 	}
 }
 @media (width < 48rem) {
@@ -1529,7 +1539,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[data-generated-fields]:has(> [data-field]:not([data-readonly])) > [data-field][data-readonly]:not([data-field-large]) {
 		grid-template-rows: auto minmax(0, 1fr);
 	}
-	/* The field body paints a compact frame within the full-size native hit area. */
+	/* The field body paints the 32px frame within the 36px native hit area. */
 	[data-field-body]:has(> :is(input[data-slot=input]:not([type=file]), [data-selector-trigger]):only-child, > div:only-child > input[data-slot=input]:not([type=file])) {
 		position: relative;
 		isolation: isolate;
@@ -1537,7 +1547,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[data-field-body]:has(> :is(input[data-slot=input]:not([type=file]), [data-selector-trigger]):only-child, > div:only-child > input[data-slot=input]:not([type=file]))::before {
 		content: '';
 		position: absolute;
-		inset: 4px 0;
+		inset: 2px 0;
 		border: 1px solid var(--border-control);
 		background: var(--surface-input);
 		border-radius: var(--radius-control);
@@ -1555,15 +1565,12 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		border: 0;
 		box-shadow: none;
 	}
-	/* A compact face inside the full native hit area. Transparent edges preserve
+	/* The 32px face inside the native hit area. Transparent edges preserve
 	   variant colours, press feedback and the browser's focus rectangle. */
-	[data-button-size=default] {
-		font-size: 0.8125rem;
-	}
 	[data-button-size=default]:is([data-button-variant=default], [data-button-variant=brand], [data-button-variant=destructive], [data-button-variant=secondary]) {
-		border-block: 5px solid transparent;
+		border-block: 2px solid transparent;
 		background-clip: padding-box;
-		border-radius: var(--radius-control) / calc(var(--radius-control) + 5px);
+		border-radius: var(--radius-control) / calc(var(--radius-control) + 2px);
 	}
 	[data-button-size=default][data-button-variant=outline] {
 		position: relative;
@@ -1575,7 +1582,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		content: '';
 		position: absolute;
 		z-index: -1;
-		inset: 5px 0;
+		inset: 2px 0;
 		border-radius: var(--radius-control);
 		background: var(--surface-input);
 		border: 1px solid var(--border-control);
@@ -1603,10 +1610,9 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 [data-field-body] {
 	min-height: max(2rem, var(--hit-target));
 }
-/* A thumb needs 44px. Tokens, so a component that must stay dense can zero `--hit-target`.
-   Text entry under 16px makes iOS zoom the page on focus; the floor is unlayered so it wins
-   over any `text-sm` utility a primitive still carries. */
-@media (pointer: coarse) {
+/* Text entry under 16px makes iOS zoom the page on focus, and only iOS: there the floor is unlayered so it wins over
+   any text utility a primitive carries. Everywhere else a field keeps the size it has under a mouse. */
+@supports (-webkit-touch-callout: none) {
 	input:not([type='checkbox']):not([type='radio']):not([type='range']),
 	textarea,
 	select,
@@ -1617,6 +1623,9 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	[data-field-body] > [data-selector-trigger] {
 		font-size: max(1rem, 1em);
 	}
+}
+/* A thumb gets 36px. Tokens, so a component that must stay dense can zero `--hit-target`. */
+@media (pointer: coarse) {
 	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox]:not([data-field-body] > [data-selector-trigger]:only-child), [data-date-input], [data-money-input]):not([data-slot=input-group] *, table *, [data-date-input] button) {
 		position: relative;
 		border: 0;
@@ -1626,7 +1635,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	:is([data-field-body], [data-view-controls], [data-dense-control]) :is(button[role=combobox]:not([data-field-body] > [data-selector-trigger]:only-child), [data-date-input], [data-money-input]):not([data-slot=input-group] *, table *, [data-date-input] button)::before {
 		content: '';
 		position: absolute;
-		inset: 4px 0;
+		inset: 2px 0;
 		border-radius: var(--radius-control);
 		border: 1px solid var(--border-control);
 		pointer-events: none;
@@ -1639,7 +1648,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		border-color: var(--destructive);
 	}
 	[data-field-body] [data-money-input] > span {
-		height: calc(100% - 8px);
+		height: calc(100% - 4px);
 	}
 	/* Chips share an inset outline, leaving the entire remove button tappable. */
 	[data-view-chips] > :is([data-filter-chip], [data-sort-chip]) {
@@ -1667,7 +1676,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup'])::before {
 		content: '';
 		position: absolute;
-		inset: 4px 0;
+		inset: 2px 0;
 		z-index: -1;
 		border-radius: var(--radius-touch);
 		background: var(--surface-track);
@@ -1683,7 +1692,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	:is([data-tabs-variant='default'], [data-segmented-control][role='radiogroup']) > :is([data-state='active'], [aria-checked='true'])::before {
 		content: '';
 		position: absolute;
-		inset: 6px 0;
+		inset: 4px 0;
 		z-index: -1;
 		border-radius: var(--radius-control);
 		background: var(--surface-active);
@@ -1704,7 +1713,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 		min-block-size: var(--hit-target);
 		min-inline-size: var(--hit-target);
 	}
-	/* a checkbox keeps its box; its 44px reaches out around it */
+	/* a checkbox keeps its box; its 36px reaches out around it */
 	/* Leave explicitly positioned checkboxes anchored to their card. */
 	@layer base {
 		[role='checkbox'] {
@@ -1833,7 +1842,7 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	}
 	@media (pointer: coarse) {
 		[data-slot='input-group']:has(> [data-slot='input-group-control'] > [data-slot='input-group-addon']) {
-			grid-auto-rows: 2.75rem;
+			grid-auto-rows: var(--hit-target);
 		}
 	}
 }

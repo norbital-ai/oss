@@ -8,7 +8,7 @@ import type { Json } from 'effect/Schema';
 import { TestClock } from 'effect/testing';
 import { Fenced, Port, type HttpPort, type IntegrationDefinition } from '@norbital-ai/host-api';
 import { http_port } from '@norbital-ai/host-api/node';
-import { github_token, http_request, type HttpInstance } from '../src/http.ts';
+import { http_request, type HttpInstance } from '../src/http.ts';
 const servers: HttpServer[] = [];
 afterAll(() => {
 	for (const s of servers) s.close();
@@ -401,14 +401,13 @@ describe('a token endpoint that fails, or a refresh that loses a race', () => {
 			})
 	);
 });
-describe('a read-only GitHub connection', () => {
-	// Fuselage's built-in `github` definition (`src/system/integration/github`)
-	const github: IntegrationDefinition = {
-		description: 'GitHub',
+describe('a connection that allows only some requests', () => {
+	const readOnly: IntegrationDefinition = {
+		description: 'A code host',
 		driver: 'http',
 		credential: { token: {} },
 		http: {
-			base_url: 'https://api.github.com/',
+			base_url: 'https://api.example.com/',
 			auth: { bearer: 'token' },
 			allow: {
 				methods: ['GET', 'HEAD'],
@@ -424,7 +423,7 @@ describe('a read-only GitHub connection', () => {
 			}
 		}
 	};
-	const TOKEN = 'github_pat_TEST_0000000000000000000000';
+	const TOKEN = 'TEST-0000000000';
 	let reads = 0;
 	class CountingCredentials extends Map<string, Json> {
 		override get(name: string) {
@@ -437,7 +436,7 @@ describe('a read-only GitHub connection', () => {
 		credentials: new CountingCredentials([['credential', { token: TOKEN }]])
 	};
 	const refused = (op: Json, calls: { url: string; headers: Headers }[]) =>
-		Effect.flip(request(github, instance, op, seen(calls))).pipe(
+		Effect.flip(request(readOnly, instance, op, seen(calls))).pipe(
 			Effect.tap((error) =>
 				Effect.sync(() => {
 					expect(error).toMatchObject({ _tag: 'FacilityFailure', kind: 'unsupported' });
@@ -481,64 +480,15 @@ describe('a read-only GitHub connection', () => {
 				'/repos/o/r/contents',
 				'/repos/o/r/git/trees/abc'
 			])
-				yield* request(github, instance, { method: 'GET', path }, seen(calls));
+				yield* request(readOnly, instance, { method: 'GET', path }, seen(calls));
 			expect(calls.map((c) => c.url)).toEqual([
-				'https://api.github.com/repos/o/r/tarball/main',
-				'https://api.github.com/repos/o/r',
-				'https://api.github.com/user',
-				'https://api.github.com/repos/o/r/contents',
-				'https://api.github.com/repos/o/r/git/trees/abc'
+				'https://api.example.com/repos/o/r/tarball/main',
+				'https://api.example.com/repos/o/r',
+				'https://api.example.com/user',
+				'https://api.example.com/repos/o/r/contents',
+				'https://api.example.com/repos/o/r/git/trees/abc'
 			]);
 			expect(calls[0]?.headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
 		})
-	);
-	/** GitHub's `GET /user` answering `status` with `scopes`, or failing with an error naming the token. */
-	const user = (
-		answer: { status: number; scopes?: string } | 'throws',
-		calls: string[]
-	): HttpPort => ({
-		fetch: async (r) => {
-			calls.push(`${r.method} ${r.url}`);
-			if (answer === 'throws') throw new Error(`connect failed with Bearer ${TOKEN}`);
-			return {
-				status: answer.status,
-				headers: answer.scopes === undefined ? [] : [['x-oauth-scopes', answer.scopes]],
-				body: new TextEncoder().encode('{}')
-			};
-		}
-	});
-	it.effect('pairs a fine-grained token that GET /user accepts with no write scope', () =>
-		Effect.gen(function* () {
-			const calls: string[] = [];
-			yield* github_token(TOKEN, user({ status: 200 }, calls));
-			expect(calls).toEqual(['GET https://api.github.com/user']);
-		})
-	);
-	it.effect('refuses a classic token on connect, before any request', () =>
-		Effect.gen(function* () {
-			const calls: string[] = [];
-			const classic = 'ghp_TEST000000000000000000000000000000';
-			const error = yield* Effect.flip(github_token(classic, user({ status: 200 }, calls)));
-			expect(error.message).toMatch(/classic token/);
-			expect(error.message).not.toContain(classic);
-			expect(calls).toEqual([]);
-		})
-	);
-	it.effect(
-		'never names the token in a refusal: write scopes, a refused token, an unreachable GitHub',
-		() =>
-			Effect.gen(function* () {
-				const calls: string[] = [];
-				const messages: string[] = [];
-				for (const answer of [
-					{ status: 200, scopes: 'read:user, repo' },
-					{ status: 401 },
-					{ status: 500 },
-					'throws'
-				] as const)
-					messages.push((yield* Effect.flip(github_token(TOKEN, user(answer, calls)))).message);
-				expect(messages[0]).toMatch(/write scopes \(repo\)/);
-				for (const message of messages) expect(message).not.toContain(TOKEN);
-			})
 	);
 });

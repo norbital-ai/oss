@@ -7,6 +7,8 @@ import {
 	MemberTicketDetail,
 	MemberTicketsResponseSchema
 } from '../../protocol/bulletin.ts';
+import { HeldCall } from '../../protocol/schema.ts';
+import { card_answer, type CardApproval } from '../api-types.ts';
 
 /** A call that failed or was refused, in words the person can read. */
 class BulletinCallFailed extends Schema.TaggedError<BulletinCallFailed>()('BulletinCallFailed', {
@@ -43,7 +45,7 @@ const decodeOutcome = Schema.decodeUnknownEffect(
 const PendingConfirm = Schema.Struct({
 	id: Schema.String,
 	state: Schema.Literals(['confirm', 'approved']),
-	call: Schema.Struct({ name: Schema.String, input: Schema.Json })
+	call: HeldCall
 });
 export type PendingConfirm = typeof PendingConfirm.Type;
 
@@ -139,10 +141,10 @@ export const bulletin_api = (
 			send(decodePendingConfirms, `${base}/__fuselage/q`, {
 				reads: [{ m: 'transcript', a: [conversation, { tail: 40 }] }]
 			}),
-		confirmMessage: (message: string, approve: boolean) =>
+		confirmMessage: (message: string, approve: boolean, approval?: CardApproval) =>
 			send(decodeOutcome, `${base}/__fuselage/act`, {
 				callable: 'sys_message.confirm',
-				input: { message, approve }
+				input: card_answer(message, approve, approval)
 			})
 	};
 };

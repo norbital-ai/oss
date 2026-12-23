@@ -94,9 +94,9 @@
 				<span class="{tile} {rail ? '' : 'pr-7'}">{@render file_label(file)}</span>
 			{/if}
 			{#if on_remove !== undefined}
-				<button type="button" class="absolute top-0.5 right-0.5 grid size-6 pointer-coarse:size-11 place-items-center rounded-md bg-background/90 text-muted-foreground hover:text-foreground {focusable}" aria-label={`${t('Remove')} ${file.name}`} title={`${t('Remove')} ${file.name}`} onclick={() => on_remove?.(file)}><Icon name="lucide:x" class="size-3.5" /></button>
+				<button type="button" class="absolute top-0.5 right-0.5 grid size-6 pointer-coarse:size-9 place-items-center rounded-md bg-background/90 text-muted-foreground hover:text-foreground {focusable}" aria-label={`${t('Remove')} ${file.name}`} title={`${t('Remove')} ${file.name}`} onclick={() => on_remove?.(file)}><Icon name="lucide:x" class="size-3.5" /></button>
 			{:else if url !== undefined && (rail || previewable(file))}
-				<a href={url} target="_blank" rel="noreferrer" download={file.name} class="grid shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground {focusable} {rail ? 'size-8 pointer-coarse:size-11 hover:bg-muted' : 'absolute top-1.5 right-1.5 size-7 pointer-coarse:size-11 border border-border bg-background/90 shadow-xs opacity-0 transition-opacity group-hover/media:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none'}" aria-label={`${t('Download')} ${file.name}`} title={t('Download')}><Icon name="lucide:download" class="size-3.5" /></a>
+				<a href={url} target="_blank" rel="noreferrer" download={file.name} class="grid shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground {focusable} {rail ? 'size-8 pointer-coarse:size-9 hover:bg-muted' : 'absolute top-1.5 right-1.5 size-7 pointer-coarse:size-9 border border-border bg-background/90 shadow-xs opacity-0 transition-opacity group-hover/media:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none'}" aria-label={`${t('Download')} ${file.name}`} title={t('Download')}><Icon name="lucide:download" class="size-3.5" /></a>
 			{/if}
 		</div>
 	{/each}

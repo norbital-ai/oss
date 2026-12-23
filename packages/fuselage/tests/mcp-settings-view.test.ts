@@ -66,6 +66,7 @@ function show(listing: McpLinkTools | null, configuration: { readonly [field: st
 								}),
 							sign_in: () => Effect.succeed({ signed_in: true as const })
 						},
+			connected: listing !== null,
 			policies: ['support', 'sales'],
 			t: (key: string) => key,
 			field: {
@@ -93,8 +94,8 @@ const rows = (el: HTMLElement) =>
 	[...el.querySelectorAll<HTMLElement>('[data-mcp-tool]')].map((row) => [
 		row.dataset['mcpTool'],
 		row.dataset['state'],
-		row.querySelector('button')?.textContent?.trim(),
-		row.querySelector('button')?.disabled
+		row.querySelector('[role="radio"][aria-checked="true"]')?.textContent?.trim(),
+		row.querySelector<HTMLButtonElement>('[role="radio"]')?.disabled
 	]);
 
 it('writes the address into the configuration and shows no tools before the connection exists', async () => {
@@ -111,6 +112,18 @@ it('writes the address into the configuration and shows no tools before the conn
 		url: 'https://tools.example/mcp'
 	});
 	expect(el.querySelector('[data-mcp-tools]')).toBeNull();
+});
+
+it('names the plugin a server came with, and an edit keeps it', async () => {
+	const { el, state } = show(null, { account: 'workspace', plugin: 'desk' });
+	await settle();
+	expect(el.querySelector('[data-mcp-plugin]')?.textContent).toBe('From the plugin desk');
+	const address = required(el.querySelector<HTMLInputElement>('input[type="url"]'));
+	address.value = 'https://tools.example/mcp';
+	address.dispatchEvent(new Event('input', { bubbles: true }));
+	await settle();
+	expect(state.value).toMatchObject({ plugin: 'desk', url: 'https://tools.example/mcp' });
+	expect(show(null, { account: 'workspace' }).el.querySelector('[data-mcp-plugin]')).toBeNull();
 });
 
 it('shows each tool as it runs, holds a new one until it is looked at, and tells the host what was seen', async () => {
@@ -134,14 +147,15 @@ it('shows each tool as it runs, holds a new one until it is looked at, and tells
 		}
 	);
 	await settle();
-	// reading runs, changing asks, the administrator's own choice stands, a changed tool asks, a new one is off and held
+	// reading runs, changing asks, the administrator's own choice stands, a changed tool asks, a new one has no rule yet
 	expect(rows(el)).toEqual([
 		['find_issue', 'seen', 'Allow', false],
 		['close_issue', 'seen', 'Ask first', false],
 		['comment', 'seen', 'Off', false],
 		['search', 'changed', 'Ask first', false],
-		['archive_all', 'new', 'Off', true]
+		['archive_all', 'new', undefined, undefined]
 	]);
+	expect(el.querySelector('[data-mcp-tool="archive_all"]')?.textContent).toContain('New');
 	// only the first line of a description is shown
 	expect(el.textContent).toContain('find_issue: first line');
 	expect(el.textContent).not.toContain('second line');

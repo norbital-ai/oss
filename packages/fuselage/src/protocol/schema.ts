@@ -591,6 +591,20 @@ export const sessionScoped = (scope: string): boolean =>
 			.map((callable) => callable.trim())
 			.some((callable) => SETUP_MODELS.includes(callable.slice(0, callable.lastIndexOf('.'))))
 	);
+/** The rows a person approves in place of a held write's own, by callable: each the one row of a single create or update. */
+export const ActEdits = Schema.Record(
+	Schema.String,
+	Schema.Tuple([Schema.Record(Schema.String, Schema.Json)])
+).check(Schema.isMinProperties(1));
+export type ActEdits = typeof ActEdits.Type;
+/** A held call as its card shows it, with what a script did before it paused on it. */
+export const HeldCall = Schema.Struct({
+	name: Schema.String,
+	input: Schema.Json,
+	scope: Schema.optionalKey(Schema.String),
+	pre_trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
+});
+export type HeldCall = typeof HeldCall.Type;
 /** One transcript row as the agent panel shows it (`pending` awaits a triage decision); a held call (`state: 'confirm'`) carries the call it would make. */
 export const AgentRow = Schema.Struct({
 	id: Schema.String,
@@ -620,14 +634,7 @@ export const AgentRow = Schema.Struct({
 	/** When set, this message is an edited revision superseding an earlier user message id. */
 	supersedes: Schema.optionalKey(Schema.String),
 	tag: Schema.NullOr(Schema.String),
-	call: Schema.optionalKey(
-		Schema.Struct({
-			name: Schema.String,
-			input: Schema.Json,
-			scope: Schema.optionalKey(Schema.String),
-			pre_trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
-		})
-	),
+	call: Schema.optionalKey(HeldCall),
 	receipts: Schema.optionalKey(
 		Schema.Array(
 			Schema.Struct({
@@ -869,7 +876,7 @@ export const IntegrationOffer = Schema.Struct({
 	/** Explicit display title declared in `+workspace.ts` `connections` for built-in workspace connections. */
 	title: Schema.optionalKey(Schema.String),
 	description: Schema.String,
-	/** The workspace's accounts (Settings → Integrations → Connections) or each member's own (`/connections`), never both. */
+	/** The workspace's accounts (Settings → Connections) or each member's own (`/connections`), never both. */
 	scope: IntegrationScope,
 	/** `true` for workspace-declared integrations (`src/integration/`), `false` for Fuselage built-ins. */
 	custom: Schema.optionalKey(Schema.Boolean),

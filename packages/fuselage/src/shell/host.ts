@@ -29,6 +29,8 @@ import {
 	type LogQuery,
 	type Off,
 	type ShellPorts,
+	SkillInstall,
+	SkillSource,
 	StudioInspectInput,
 	StudioOp,
 	studio_view,
@@ -51,6 +53,8 @@ import { workspaceBulletin } from '../engine/bulletin.ts';
 import { WorkspaceNotices } from '../engine/notifications/workspace.ts';
 import { TenantDb } from '../engine/db/tenant-db.ts';
 import { attachmentsFor } from '../engine/agent/attachments.ts';
+import { PLATFORM_SKILLS } from '../engine/agent/skills.ts';
+import { skillOf } from '../engine/agent/tools/helpers.ts';
 import { decodeOne } from '../engine/db/rows.ts';
 import { Secrets } from '../engine/secrets.ts';
 import { madeBy, originOf } from '../engine/log.ts';
@@ -76,6 +80,7 @@ import { sseResponse } from '../protocol/sse.ts';
 import type { Handler } from '../protocol/host.ts';
 import { requestKiosk, kioskAuthority, kioskBoot, KIOSK_PATH } from './public/kiosk.ts';
 import type { EngineManifest } from '../engine/manifest.ts';
+import type { Json } from '../decl/values.ts';
 import type { Authority } from '../engine/contracts.ts';
 import { type EngineError } from '../engine/errors.ts';
 import { FuselageError, CODES, PHASES } from '../protocol/errors.ts';
@@ -287,6 +292,27 @@ const RunId = Schema.Struct({ id: Schema.String });
 const Branding = Schema.Struct({
 	logo: Schema.optionalKey(Schema.NullOr(Schema.String))
 });
+/** What an administrator does with the workspace's skills (`ShellPorts.skills`). */
+const SkillsOp = Schema.Union([
+	Schema.Struct({ op: Schema.Literal('review'), source: SkillSource }),
+	Schema.Struct({ op: Schema.Literal('check'), name: Schema.String }),
+	Schema.Struct({ op: Schema.Literal('install'), install: SkillInstall }),
+	Schema.Struct({
+		op: Schema.Literal('set_active'),
+		name: Schema.String,
+		active: Schema.Boolean
+	}),
+	Schema.Struct({ op: Schema.Literal('remove'), name: Schema.String })
+]);
+type SkillsChange = Exclude<typeof SkillsOp.Type, { op: 'review' | 'check' }>;
+/** A change to the skills as the audit trail keeps it: a zip by its name, never its bytes. */
+const skillsAudit = (change: SkillsChange): Json => {
+	if (change.op !== 'install') return change;
+	const { source, ...reviewed } = change.install;
+	if (source.kind === 'git') return { op: change.op, source, ...reviewed };
+	const { base64: _, ...zip } = source;
+	return { op: change.op, source: zip, ...reviewed };
+};
 /** The Feedback dialog's post: `attachments` are the member's own panel uploads, `route` the page's pattern. */
 const FeedbackBody = Schema.Struct({
 	text: Schema.String.check(Schema.isMaxLength(4000)),
@@ -315,7 +341,7 @@ const ForeignFailure = Schema.Struct({
 	phase: Schema.Literals(PHASES),
 	message: Schema.String
 });
-const hostCall = <A>(run: () => Promise<A>) =>
+const hostCall = <A>(run: (signal: AbortSignal) => Promise<A>) =>
 	Effect.tryPromise({
 		try: run,
 		catch: (error) => {
@@ -903,6 +929,7 @@ const makeShell = Effect.gen(function* () {
 			...(c.recovery === undefined ? {} : { recovery: c.recovery }),
 			...(c.billing === undefined ? {} : { billing: c.billing }),
 			...(c.organization === undefined ? {} : { organization: true as const }),
+			...(c.skills === undefined ? {} : { skills: true as const }),
 			feedback: true,
 			...(c.usage === undefined ? {} : { usage: true as const })
 		};
@@ -1476,6 +1503,7 @@ WHERE u.id = $1`,
 			c.live !== undefined &&
 			(path === `${SHELL}/settings` ||
 				path === `${SHELL}/organization` ||
+				path === `${SHELL}/skills` ||
 				path === `${SHELL}/alerts`)
 		)
 			return refused('forbidden', NOT_IN_PREVIEW, 403);
@@ -2042,6 +2070,50 @@ WHERE u.id = $1`,
 				const organization = c.organization,
 					branding = { logo: b.logo ?? null };
 				yield* hostCall(() => organization.write(auth, branding));
+				return json({ value: null });
+			}
+			case 'GET /skills':
+			case 'POST /skills': {
+				const skills = c.skills;
+				if (skills === undefined)
+					return refused('unavailable', 'This host does not keep installed skills.', 503);
+				if (!auth.admin)
+					return refused('forbidden', 'Only an administrator manages the workspace’s skills.', 403);
+				if (request.method === 'GET')
+					return json({
+						value: {
+							installed: yield* hostCall(() => skills.list(auth)),
+							platform: Object.entries(PLATFORM_SKILLS).map(([name, { text }]) => ({
+								name,
+								description: skillOf(text).description
+							}))
+						}
+					});
+				const op = yield* requestBody(request, SkillsOp);
+				if (op.op === 'review')
+					return json({ value: yield* hostCall((signal) => skills.review(auth, op.source, signal)) });
+				if (op.op === 'check')
+					return json({ value: yield* hostCall((signal) => skills.check(auth, op.name, signal)) });
+				yield* audited(
+					h.db,
+					{
+						category: 'integration',
+						action: `skills.${op.op}`,
+						...auditContext(auth, skillsAudit(op))
+					},
+					hostCall((signal) => {
+						switch (op.op) {
+							case 'install':
+								return skills.install(auth, op.install, signal);
+							case 'set_active':
+								return skills.set_active(auth, op.name, op.active);
+							case 'remove':
+								return skills.remove(auth, op.name);
+						}
+					}).pipe(Effect.as(null)),
+					// the host keeps the skills: no statement of the workspace's database carries a receipt
+					() => false
+				).pipe(Effect.provideService(Audit, audit));
 				return json({ value: null });
 			}
 			case 'GET /feedback':

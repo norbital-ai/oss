@@ -13,6 +13,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import type { FormProps } from '../form/form.svelte';
 	import type { RunsForProps } from '../runs/RunsFor.svelte';
 	import type { RecordSection } from '../form/section.svelte';
+	import { FormState } from '../form/form-state.svelte.js';
+	import type { ProposalHost } from '../form/proposal.js';
 	import type { RecordHistoryConfig } from './history.js';
 	import type { RecordView } from './types.js';
 	export type { RecordHistoryConfig, RecordHistorySource } from './history.js';
@@ -55,6 +57,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		mode?: 'view' | 'edit' | 'create';
 		/** Create mode: the pre-filled values (a page's scope). */
 		values?: Partial<InsertOf<C>>;
+		/** Kit-only: `RecordProposal` sends the write itself. */
+		proposal?: ProposalHost;
 		/** Generated view: create offers these beyond `values`' keys; update shows only these, in this order (else every field). */
 		fields?: FormProps<C>['fields'];
 		/** Pure draft rules, shared with the model's guarded write. */
@@ -186,11 +190,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		register_shortcut_scope,
 		watch as changes
 	} from '../behaviors/index.js';
-	import {
-		FormState,
-		provideRecordController,
-		use_record_controller
-	} from '../form/form-state.svelte.js';
+	import { provideRecordController, use_record_controller } from '../form/form-state.svelte.js';
 	import { changed, draftKey, formSpec, locked } from '../form/draft.js';
 	import { pendingUnload } from '../form/unload.js';
 	import { mapped, queryState, type ReadState } from '../read/state.js';
@@ -215,6 +215,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		id,
 		mode = 'view',
 		values,
+		proposal,
 		fields = [],
 		validate,
 		sections = [],
@@ -299,6 +300,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				readonly permission: RecordReading['permission'];
 				readonly permission_error: RecordReading['permission_error'];
 				readonly approvals: Approvals;
+				readonly proposing: boolean;
 				readonly auto_save?: AutoSaveState;
 				scrub?: Scrub;
 				history?: { set(config: RecordHistoryConfig): void };
@@ -313,6 +315,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	// with the header and footer, even when there is no surrounding Bound.
 	if (framed) reset_inset(true);
 	const sameRecord = $derived(inside === of && parent?.id === id);
+	const proposing = untrack(
+		() => proposal !== undefined || (sameRecord && parent?.proposing === true)
+	);
 	// A representation can decorate its record, but the outer shell always owns the bounded native frame.
 	let decorations = $state.raw<readonly Decoration[]>([]);
 	const decoration = $derived(decorations.at(-1));
@@ -391,6 +396,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		get approvals() {
 			return requests;
 		},
+		proposing,
 		get auto_save() {
 			return autoSaveState;
 		},
@@ -736,10 +742,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const NAME = Symbol.for('ui.sheet.name');
 	// the owner's toggle and scrubber sit in the sheet's title bar beside full screen and close; no shell below claims them
 	const CHROME = Symbol.for('ui.sheet.chrome');
-	const toChrome = getContext<((c: { tools: Snippet } | null) => void) | undefined>(CHROME);
-	const aroundSheet = getContext<((s: Snippet | null) => void) | undefined>(SHEET);
-	const aroundEyebrow = getContext<((text: string | null) => void) | undefined>(EYEBROW);
-	const aroundName = getContext<((text: string | null) => void) | undefined>(NAME);
+	// a proposal is a part of its host's sheet, whose title bar stays the host's
+	const sheet = <T,>(key: symbol): T | undefined =>
+		framed && proposing ? undefined : getContext<T | undefined>(key);
+	const toChrome = sheet<(c: { tools: Snippet } | null) => void>(CHROME);
+	const aroundSheet = sheet<(s: Snippet | null) => void>(SHEET);
+	const aroundEyebrow = sheet<(text: string | null) => void>(EYEBROW);
+	const aroundName = sheet<(text: string | null) => void>(NAME);
 	// a page-level record (no sheet around it) frames itself the way a sheet does: an eyebrow row, then the heading the
 	// framed shell claims beside the owner's toggles
 	// In a nested phone drawer, size containment on the whole create frame can suppress
@@ -880,11 +889,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			current.spec.target.id !== id;
 		if (created) {
 			latchedAutoSave =
-				mode !== 'create' && resolveAutoSave(decoration?.auto_save ?? auto_save) !== null;
+				!proposing &&
+				mode !== 'create' &&
+				resolveAutoSave(decoration?.auto_save ?? auto_save) !== null;
 			// a create's prefill (the opener's contexts) is kept in the history entry: a reload has no contexts to carry it
 			const given: Readonly<Record<string, FieldValue | undefined>> = {
-				...(mode === 'create' ? remembered_create(of) : {}),
-				...(mode === 'create' ? carriedCreateValues : {}),
+				...(mode === 'create' && !proposing ? remembered_create(of) : {}),
+				...(mode === 'create' && !proposing ? carriedCreateValues : {}),
 				...values
 			};
 			const prefill = Object.fromEntries(
@@ -892,7 +903,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					value === undefined ? [] : [[field, value]]
 				)
 			);
-			if (mode === 'create') remember_create(of, prefill);
+			if (mode === 'create' && !proposing) remember_create(of, prefill);
 			localController = new FormState(
 				spec,
 				live,
@@ -907,10 +918,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				},
 				(field) => locked(exposure?.fields ?? {}, live, exposure?.locks)(field),
 				undefined,
-				draftKey(fuselage.actor, spec, prefill)
+				proposal === undefined
+					? { kind: 'save', draft: draftKey(fuselage.actor, spec, prefill) }
+					: { kind: 'proposal', values: proposal.values, children: proposal.children }
 			);
 			localController.on_outcome(done);
-			if (mode !== 'create' && (mode !== 'edit' || spec.readonly || modelLocked)) {
+			proposal?.on_form(localController);
+			if (!proposing && mode !== 'create' && (mode !== 'edit' || spec.readonly || modelLocked)) {
 				// a draft left on this record reopens in edit, unless the record has locked since: then it can never be saved
 				if (latchedAutoSave && !spec.readonly && !modelLocked && lock === undefined) {
 					localController.mode = 'edit';
@@ -935,7 +949,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const beforeUnload = pendingUnload(() => localController?.pending === true);
 	const editing = $derived(controller?.mode === 'edit');
 	const autoSaveDelay = $derived(
-		mode === 'create' ? null : resolveAutoSave(decoration?.auto_save ?? auto_save)
+		mode === 'create' || proposing ? null : resolveAutoSave(decoration?.auto_save ?? auto_save)
 	);
 	changes(
 		() => autoSaveDelay !== null && mode !== 'create',
@@ -1278,7 +1292,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 	/** The view's own create, its representation's say first; `undefined`: the record's draft is what is sent. */
 	const creates = $derived(mode === 'create' ? (decoration?.create ?? create) : undefined);
-	if (framed) {
+	if (framed && !proposing) {
 		create_shortcuts(() => [
 			{
 				keys: 'mod+s',
@@ -2061,8 +2075,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				/>{/if}
 		{:else}<Tabs
 				tabs={tabItems}
-				value={lastTab.get(`${of}/${id}`)}
-				on_value_change={(v) => lastTab.set(`${of}/${id}`, v)}
+				value={proposing ? undefined : lastTab.get(`${of}/${id}`)}
+				on_value_change={(v) => {
+					if (!proposing) lastTab.set(`${of}/${id}`, v);
+				}}
 			/>{/if}
 	{/if}
 {/snippet}
@@ -2109,7 +2125,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				)}
 			{:else}{@render content()}{/if}
 		</fieldset>
-		<footer
+		{#if !proposing}<footer
 			class="sheet-bleed flex min-h-11 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
 			data-record-foot
 		>
@@ -2126,7 +2142,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 					on_outcome={decided}
 				/>
 			{/if}
-		</footer>
+		</footer>{/if}
 	</article>
 {:else}
 	<!-- A nested shell supplies body/tabs and contributes chrome, without another native frame or footer. -->

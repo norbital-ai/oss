@@ -166,7 +166,7 @@ const Workspace = Schema.Struct({
 		model: Schema.String,
 		bundles: Schema.optionalKey(Schema.Struct({ assignments: Schema.String, levels: Schema.String }))
 	})),
-	/** Built-in workspace integrations declared for Settings → Integrations → Connections with explicit title and description. */
+	/** Built-in workspace integrations declared for Settings → Connections → Channels with explicit title and description. */
 	connections: Schema.optionalKey(
 		Schema.Array(
 			Schema.Struct({

@@ -208,13 +208,13 @@
 		</svelte:element>
 	{/if}
 	{#if dense}
-		<div class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch])]:flex-1">
+		<div class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch]):not([role=radiogroup][data-segmented-control])]:flex-1">
 			{@render children()}
 		</div>
 	{:else if !wide}
 		<div
 			data-field-body
-			class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch])]:flex-1"
+			class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch]):not([role=radiogroup][data-segmented-control])]:flex-1"
 		>
 			{@render children()}
 		</div>

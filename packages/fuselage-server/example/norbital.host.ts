@@ -16,7 +16,8 @@
 //   `FUSELAGE_AI_SYS_2_MODELS` and `FUSELAGE_AI_EMBED_MODELS` (JSON maps). Members pick from what the `AI_SYS_2` endpoint lists;
 //   each `FUSELAGE_AI_SYS_2_MODELS` model must be listed with a price, which charges a call the endpoint reports no cost for.
 //   Transcription is Norbital Convert's (`CONVERT`).
-// - Optional pairs: `FUSELAGE_GOOGLE_OAUTH_CLIENT_ID`/`_SECRET`, `FUSELAGE_VAPID_PUBLIC_KEY`/`_PRIVATE_KEY`,
+// - Optional pairs: `FUSELAGE_GOOGLE_OAUTH_CLIENT_ID`/`_SECRET`, `FUSELAGE_GITHUB_OAUTH_CLIENT_ID`/`_SECRET` (a GitHub
+//   App, to sign in to GitHub's MCP server), `FUSELAGE_VAPID_PUBLIC_KEY`/`_PRIVATE_KEY`,
 //   `FUSELAGE_TURNSTILE_SITE_KEY`/`_SECRET`; `FUSELAGE_APNS_KEYS` (JSON by team id); `FUSELAGE_ENVIRONMENT` (the shell's badge).
 // - `FUSELAGE_RENDER` (optional): `chromium` launches headless Chromium for `ctx.convert.record`, a `ws://`/`http://` URL
 //   connects to a running one over CDP; unset, record printing is off.
@@ -192,6 +193,7 @@ const transactional: HostSettings['transactional'] = {
 };
 
 const google = both('FUSELAGE_GOOGLE_OAUTH_CLIENT_ID', 'FUSELAGE_GOOGLE_OAUTH_CLIENT_SECRET');
+const github = both('FUSELAGE_GITHUB_OAUTH_CLIENT_ID', 'FUSELAGE_GITHUB_OAUTH_CLIENT_SECRET');
 const vapid = both('FUSELAGE_VAPID_PUBLIC_KEY', 'FUSELAGE_VAPID_PRIVATE_KEY');
 const turnstile = both('FUSELAGE_TURNSTILE_SITE_KEY', 'FUSELAGE_TURNSTILE_SECRET');
 const settings: HostSettings = {
@@ -200,6 +202,7 @@ const settings: HostSettings = {
 	files,
 	master_key,
 	google_oauth: google === null ? null : { id: google[0], secret: google[1] },
+	...(github === null ? {} : { github_oauth: { id: github[0], secret: github[1] } }),
 	transactional,
 	providers,
 	ai: {

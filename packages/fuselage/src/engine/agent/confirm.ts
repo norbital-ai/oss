@@ -3,7 +3,7 @@ import type { PortFailure } from '@norbital-ai/host-api';
 import { canonical, sha256_hex } from '@norbital-ai/store';
 import { Clock, Effect, type Scope } from 'effect';
 import type { Json } from '../../decl/values.ts';
-import { sessionScoped, type ScriptTraceEntry } from '../../protocol/schema.ts';
+import { sessionScoped, type ActEdits, type ScriptTraceEntry } from '../../protocol/schema.ts';
 import { setupRequest, type SystemUiRequest } from '../../protocol/system-ui.ts';
 import type { Authority } from '../contracts.ts';
 import { sql } from '../db/sql.ts';
@@ -11,9 +11,18 @@ import type { EngineError } from '../errors.ts';
 import { failedResult } from './calls.ts';
 import { crossing, errorIn, summarizeCrossing } from './code-mode-trace.ts';
 import { bound, wholeResult } from './context.ts';
+import { changedActs, checkEdits, editedCall } from './edits.ts';
 import { given, isObj, j } from './json.ts';
 import { ANSWERED, FIXED } from './replies.ts';
-import { AgentRefusal, memberAs, storable, type As, type FileRef, type MessageRow } from './schema.ts';
+import {
+	AgentRefusal,
+	clip,
+	memberAs,
+	storable,
+	type As,
+	type FileRef,
+	type MessageRow
+} from './schema.ts';
 import { executeFrozenHttp } from './script-http.ts';
 import { catalogue, connectionFact } from './tools.ts';
 import { FIXED_NAMES } from './tools/definitions.ts';
@@ -33,6 +42,8 @@ import { TurnState, type AgentRuntime } from './turn-state.ts';
 /** A paused script's approved call answers alone: what the script would have done after it never ran. */
 const REST_NOT_RUN =
 	'The script stopped at this call to ask the person: only this call ran, and nothing after it in the script did.';
+const EDITED =
+	'The person approved this write in the record’s form with values that differ from yours. These rows ran in place of yours.';
 const STALE = { error: FIXED.stale };
 const DECLINED = { declined: true };
 const SETUP_CANCELLED = {
@@ -93,7 +104,11 @@ type Answering = {
 	readonly card: Card;
 	/** Whether the answer is meant for similar calls of the session too. */
 	readonly session: boolean;
+	/** What the person changed of the card's writes before approving them. */
+	readonly edits: ActEdits | undefined;
 	readonly state: TurnState;
+	/** The call approval runs: the card's own, with the person's edits. */
+	target: Card['target'];
 	/** The card as this answer left it: once `approved` its call may have run, so it always gets a receipt. */
 	held: 'confirm' | 'approved';
 };
@@ -119,14 +134,14 @@ const connected = Effect.fnUntraced(function* (
 	const { engine } = config;
 	const authority = yield* resolve(as);
 	if (authority === null || !isObj(input)) return STALE;
-	const { setup, record, instance, integration } = input,
+	const { setup, record, instance, integration, name, configuration } = input,
 		{ actor, admin } = authority;
 	if (typeof setup !== 'string') {
 		if (typeof instance !== 'string' || typeof integration !== 'string') return STALE;
 		return (yield* connectionFact(engine, authority, instance, integration)) ?? STALE;
 	}
 	if (!admin || actor.kind !== 'member' || actor.external) return STALE;
-	const request = setupRequest(setup, record, integration);
+	const request = setupRequest(setup, record, integration, { name, configuration });
 	if (request === undefined) return STALE;
 	const query = connectionsAfter(request);
 	if (query === undefined) return { resumed: true };
@@ -139,13 +154,26 @@ const stillHolds = ({ actor, admin }: Authority, { member, right }: Card): boole
 	if (actor.kind !== 'member' || actor.id !== member) return false;
 	return right === 'person' || (admin && !actor.external);
 };
+/** The card's call as the person's edits left it, for its receipt and its step; none when it ran as it was written. */
+const editedReceipt = ({ card, target }: Answering) => {
+	if (target === card.target) return undefined;
+	const { call, inner } = card,
+		{ name, input } = target;
+	return inner === undefined
+		? { meta: { call: { ...call, input } }, content: { display: { name, args: clip(input, 8000) } } }
+		: { meta: { inner: { name, input } }, content: {} };
+};
+
 /** Preparation is read-only. Stop or another answer can win until this dispatch claim. */
 const claim = Effect.fnUntraced(function* (answering: Answering) {
+	const edited = editedReceipt(answering);
 	const won = yield* answering.agent.store.changed(
 		sql(
-			`UPDATE sys_message m SET state = 'approved' WHERE id = $1 AND state = 'confirm'
+			`UPDATE sys_message m SET state = 'approved', meta = m.meta || COALESCE($2::jsonb, '{}'::jsonb)
+			 WHERE id = $1 AND state = 'confirm'
 			 AND EXISTS (SELECT 1 FROM sys_conversation c WHERE c.id = m.conversation AND c.status <> 'stopped')`,
-			answering.card.row.id
+			answering.card.row.id,
+			edited === undefined ? null : j(storable(edited.meta))
 		)
 	);
 	if (won.length === 0) return yield* new AgentRefusal({ message: ANSWERED });
@@ -153,7 +181,7 @@ const claim = Effect.fnUntraced(function* (answering: Answering) {
 });
 /** The paused script's trace: its calls before the card, then the card's own, begun at `from`. */
 const traceTo = Effect.fnUntraced(function* (
-	{ row, target }: Card,
+	{ card: { row }, target }: Answering,
 	from: number,
 	came: { readonly ok: boolean; readonly summary: string | undefined }
 ) {
@@ -164,7 +192,7 @@ const traceTo = Effect.fnUntraced(function* (
 /** The HTTP request a script paused at, sent exactly as the card displayed it. */
 const sendSaved = Effect.fnUntraced(function* (
 	ctx: ToolContext,
-	card: Card,
+	answering: Answering,
 	input: Json
 ): Effect.fn.Return<Outcome> {
 	const http = ctx.child ? undefined : scriptHttp(ctx);
@@ -172,15 +200,15 @@ const sendSaved = Effect.fnUntraced(function* (
 	const from = yield* Clock.currentTimeMillis;
 	const sent = yield* executeFrozenHttp(http, input);
 	const said = sent.ok ? { answer: sent.value } : { error: sent.error };
-	return { whole: { ...said, rest: REST_NOT_RUN }, trace: yield* traceTo(card, from, sent) };
+	return { whole: { ...said, rest: REST_NOT_RUN }, trace: yield* traceTo(answering, from, sent) };
 });
 /** Consent can follow only a successful call under this exact member, preview and grants. */
 const consentAfter = (
-	{ card, session, state }: Answering,
+	{ card, session, state, target }: Answering,
 	authority: Authority,
 	result: Json
 ): string | undefined => {
-	const { meta, right, target } = card;
+	const { meta, right } = card;
 	const asked = session && right === 'person' && meta.scope !== undefined && sessionScoped(meta.scope);
 	if (!asked || failedResult(result)) return undefined;
 	const wrote = target.name !== 'act' || state.receipts.length > 0;
@@ -191,7 +219,7 @@ const runSaved = Effect.fnUntraced(function* (
 	answering: Answering
 ): Effect.fn.Return<Outcome, EngineError | PortFailure | AgentRefusal, Scope.Scope> {
 	const { agent, card, state } = answering,
-		{ as, call, inner, member, meta, right, row, target } = card,
+		{ as, call, inner, member, meta, right, row } = card,
 		{ conversation } = row,
 		{ db } = agent.config.engine;
 	const authority = yield* agent.resolve(right === 'administrator' ? { member } : as);
@@ -199,7 +227,7 @@ const runSaved = Effect.fnUntraced(function* (
 	const conv = yield* agent.store.conversation(conversation);
 	// Reserved names cannot collide with contributed tools. Dynamic names still need
 	// fresh discovery, schema checks and collision detection at the point of use.
-	if (FIXED_NAMES.has(target.name) || inner?.name === 'http')
+	if (FIXED_NAMES.has(card.target.name) || inner?.name === 'http')
 		state.mcpTools = { for: authority.key, tools: [] };
 	const { mcp, work } = yield* openTools(agent, conversation, state);
 	const add: Jobs['add'] = (label, effect, o) => work.add(label, effect, { ...o, detach: true });
@@ -210,7 +238,10 @@ const runSaved = Effect.fnUntraced(function* (
 		{ agent, id: conversation, turn: row.turn ?? row.id, state, mcp, work: { ...work, add } },
 		{ conv, sender: as, authority, rows, ...(yield* servedBy(db, conv, authority)) }
 	);
-	// Match only the exact saved request. Repeat detection normalizes text and cannot authorize a write.
+	if (answering.edits !== undefined)
+		answering.target = yield* editedCall(ctx, card.target, answering.edits);
+	const { target } = answering;
+	// Match only the exact saved request, or the one the person edited. Repeat detection normalizes text and cannot authorize a write.
 	const granted = new Set([canonical([target.name, target.input])]);
 	const toolset = yield* catalogue({
 		...ctx,
@@ -218,7 +249,7 @@ const runSaved = Effect.fnUntraced(function* (
 		approved: (name, input) => granted.delete(canonical([name, input]))
 	});
 	yield* claim(answering);
-	if (inner?.name === 'http') return yield* sendSaved(ctx, card, inner.input);
+	if (inner?.name === 'http') return yield* sendSaved(ctx, answering, inner.input);
 	const from = yield* Clock.currentTimeMillis;
 	const made = [...(row.content.made ?? [])];
 	const executed = yield* toolset
@@ -228,14 +259,19 @@ const runSaved = Effect.fnUntraced(function* (
 	if ('confirm' in executed)
 		return { whole: { error: 'This call could not be executed after approval.' } };
 	const { result, trace } = executed,
-		sessionAuthority = consentAfter(answering, authority, result);
-	if (inner === undefined) return given({ whole: result, trace, made, sessionAuthority });
+		sessionAuthority = consentAfter(answering, authority, result),
+		acts = changedActs(card.target, target),
+		edited = acts === undefined ? {} : { edited: { note: EDITED, acts } };
+	if (inner === undefined) {
+		const whole = acts === undefined ? result : { ...edited, ...(isObj(result) ? result : { result }) };
+		return given({ whole, trace, made, sessionAuthority });
+	}
 	const failed = errorIn(result),
 		said = isObj(result) && failed !== undefined ? result : { answer: result },
-		summary = summarizeCrossing(inner.name, inner.input, result);
+		summary = summarizeCrossing(target.name, target.input, result);
 	return given({
-		whole: { ...said, rest: REST_NOT_RUN },
-		trace: yield* traceTo(card, from, { ok: failed === undefined, summary }),
+		whole: { ...edited, ...said, rest: REST_NOT_RUN },
+		trace: yield* traceTo(answering, from, { ok: failed === undefined, summary }),
 		made,
 		sessionAuthority
 	});
@@ -254,14 +290,17 @@ const outcomeOf = (
 
 /** Writes the card's receipt; no row when the card moved on under this answer. */
 const settle = Effect.fnUntraced(function* (
-	{ agent, card, held }: Answering,
+	answering: Answering,
 	startedAt: number,
 	{ whole, trace = [], made = [], sessionAuthority }: Outcome,
 	approved: boolean
 ) {
-	const shown = bound(whole, wholeResult(card.call.id));
+	const { agent, card, held } = answering,
+		edited = editedReceipt(answering),
+		shown = bound(whole, wholeResult(card.call.id));
 	const receipt = storable({
 		...card.row.content,
+		...edited?.content,
 		ms: (yield* Clock.currentTimeMillis) - startedAt,
 		...(trace.length === 0 ? {} : { trace }),
 		...(made.length === 0 ? {} : { made }),
@@ -291,18 +330,22 @@ export const makeConfirm = (agent: AgentRuntime) =>
 		messageId: string,
 		approve: boolean,
 		by: Authority,
-		options?: { readonly session?: boolean }
+		options?: { readonly session?: boolean; readonly edits?: ActEdits }
 	) {
-		const { config, store } = agent;
+		const { config, store } = agent,
+			edits = options?.edits;
 		const [row] = yield* messagesWhere(config.engine.db, 'id = $1', messageId);
 		const card = yield* cardOf(row, by),
 			{ conversation } = card.row,
 			state = new TurnState({ as: card.as });
+		if (edits !== undefined) yield* checkEdits(config.engine.manifest, card.target, edits);
 		const answering: Answering = {
 			agent,
 			card,
 			session: options?.session === true,
+			edits,
 			state,
+			target: card.target,
 			held: 'confirm'
 		};
 		yield* store.withConfirmation(

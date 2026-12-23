@@ -85,8 +85,16 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 					url: 'https://linear.example/mcp',
 					account: 'workspace',
 					policies: ['support'],
-					tools: { close_issue: 'allow', delete_issue: 'off' }
+					tools: { close_issue: 'allow', delete_issue: 'off' },
+					plugin: 'desk'
 				});
+				// it remembers the plugin that named it
+				expect(
+					yield* t.db.value(Schema.String, {
+						text: `SELECT configuration->>'plugin' FROM sys_integration WHERE id = $1`,
+						params: [linear]
+					})
+				).toBe('desk');
 				const notes = yield* add('Notes', {
 					url: 'https://notes.example/mcp',
 					account: 'personal'

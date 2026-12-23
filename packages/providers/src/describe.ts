@@ -1,7 +1,7 @@
 // How a provider reads for one definition, by `<driver>:<id>`: the ones whose label or setup depends on it. Plain data
 // and no driver, so a host whose engine runs apart from its drivers can answer `Provider.describe` beside the engine.
 import type { DriverOpen, Provider, SetupDescription, SetupField } from '@norbital-ai/host-api';
-import { GITHUB_TOKEN_HINT, github_read_only, http_oauth } from './http.ts';
+import { http_oauth } from './http.ts';
 import { mailbox_description } from './imap-smtp/setup.ts';
 
 type Definition = DriverOpen['definition'];
@@ -31,9 +31,7 @@ const httpSetup = (d: Definition): SetupDescription =>
 			: {
 					kind: 'form',
 					steps: [],
-					fields: credentialFields(d).map((field) =>
-						field.name === github_read_only(d) ? { ...field, hint: GITHUB_TOKEN_HINT } : field
-					),
+					fields: credentialFields(d),
 					...(d.webhook === undefined ? {} : { webhook: true })
 				};
 

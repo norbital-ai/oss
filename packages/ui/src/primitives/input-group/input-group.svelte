@@ -63,7 +63,7 @@ from. While one is open, a press on its neighbour or Left and Right slides that 
 	data-state={joined.state.kind}
 	data-invalid={invalid ? 'true' : undefined}
 	class={cn(
-		'group/input-group inline-flex h-8 pointer-coarse:h-11 max-w-full min-w-0 items-stretch overflow-clip rounded-control border border-border-control bg-surface-input shadow-xs',
+		'group/input-group inline-flex h-8 pointer-coarse:h-9 max-w-full min-w-0 items-stretch overflow-clip rounded-control border border-border-control bg-surface-input shadow-xs',
 		// one ring for the whole group while the focus is in it or in a panel it opened; an outline, so that no label or
 		// segment fill paints over it
 		'-outline-offset-4 focus-within:outline-3 data-[state=open]:outline-3',

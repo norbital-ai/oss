@@ -199,6 +199,8 @@ export function makeGuidePlanner(
 					engine: e,
 					authority,
 					bindings,
+					// a guide reads the workspace and calls no MCP tool
+					mcpTools: [],
 					inApp: true,
 					child: false,
 					aiModels: modelListings(config.ai)

@@ -1,6 +1,6 @@
 # Workspace administration
 
-Where an administrator changes each setting, and what it does. Settings (`/settings/organization`, `/settings/integrations`, `/settings/secrets`) and every Command center tab except Queue open only for administrators. Nothing here needs a release. An administrator's agent can make the changes marked † once they confirm (operations: the `records` skill). It can open the forms for connections (an MCP server is one), envoys, API keys and secrets, never fill in a credential.
+Where an administrator changes each setting, and what it does. Settings (`/settings/organization`, `/settings/integrations`, `/settings/secrets`) and every Command center tab except Queue open only for administrators. Nothing here needs a release. An administrator's agent can make the changes marked † once they confirm (operations: the `records` skill). It can also install and remove skills. It can open the forms for connections (an MCP server is one), envoys, API keys and secrets, never fill in a credential.
 
 ## People and access
 
@@ -30,10 +30,11 @@ Where an administrator changes each setting, and what it does. Settings (`/setti
 
 | Change                    | Screen                                | What it does                                                                                                                                                     |
 | ------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shared accounts           | Settings → Integrations → Connections | Pair, pause, settings, log. Members manage their own accounts at `/connections`.                                                                                 |
-| Envoys and their channels | Settings → Integrations → Envoys      | Name, audience, task, policies, and which channel each envoy answers on.                                                                                         |
-| API keys                  | Settings → Integrations → API keys    | A key holds the policies of the team chosen for it. Each key has a member's rate limits, counted on its own. It is shown once; rotate or revoke it from its row. |
-| MCP servers               | Settings → Integrations → Connections | Add one by its address and sign in; source declares none. Choose the policies that may use it, and whether each tool asks first, runs or is off.                 |
+| Shared accounts           | Settings → Connections → Channels, Integrations | Pair, pause, settings, log. Members manage their own accounts at `/connections`.                                                                                 |
+| Envoys and their channels | Settings → Connections → Envoys      | Name, audience, task, policies, and which channel each envoy answers on.                                                                                         |
+| API keys                  | Settings → Connections → API keys    | A key holds the policies of the team chosen for it. Each key has a member's rate limits, counted on its own. It is shown once; rotate or revoke it from its row. |
+| MCP servers               | Settings → Connections → MCP servers  | Add one by its address and sign in; source declares none. Choose the policies that may use it, and whether each tool asks first, runs or is off.                 |
+| Skills and plugins †      | Settings → Connections → Skills      | Installed for every member of staff, from the address of a public repository on GitHub, GitLab or Codeberg or a zip (a private repository's too), after a review of what it brings; envoys and external members have none. Switch one off, check for an update, or remove it with the rest of its plugin. A plugin's MCP servers become connections to sign in to; its hooks, sub-agents and local programs are left out. At most 32. |
 | Secrets                   | Settings → Secrets                    | Source declares the names. Set or clear a value; none is ever shown.                                                                                             |
 
 ## In source only

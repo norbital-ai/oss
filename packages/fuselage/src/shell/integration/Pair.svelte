@@ -538,7 +538,7 @@
 						confirm_action({
 							title: t('Disconnect {name}?').replace(
 								'{name}',
-								choice === undefined ? '' : say(choice.label)
+								choice === undefined ? '' : say(choice.name ?? choice.label)
 							),
 							body: t('This logs the account out and deletes its stored credentials.'),
 							confirm_label: t('Disconnect'),

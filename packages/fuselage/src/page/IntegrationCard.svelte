@@ -172,7 +172,8 @@
 		{ group: 'sends', title: 'Sends in the last day' }
 	];
 	const ago = (at: string): string => time_ago(at, locale);
-	const lineOf = (line: HealthLine): string => {
+	/** What is wrong with a connected account, as its badge says it; none while it is fine. */
+	const troubleOf = (line: HealthLine): string | null => {
 		switch (line.kind) {
 			case 'sync_failing':
 				return t('Sync failing · {when}').replace('{when}', ago(line.since));
@@ -183,11 +184,8 @@
 			case 'sends_retrying':
 				return t('{count} retrying to send').replace('{count}', String(line.count));
 			case 'sent':
-				return t('{count} sent in the last day').replace('{count}', String(line.count));
 			case 'healthy':
-				return line.since === null
-					? t('Healthy')
-					: t('Healthy · connected {when}').replace('{when}', ago(line.since));
+				return null;
 		}
 	};
 	const valueOf = (value: HealthValue): string => {
@@ -533,7 +531,8 @@
 		data-connector={driver}
 		data-connector-phase={snapshot.phase}
 	>
-		<div class="flex min-w-0 flex-col gap-4 p-4 @2xl:flex-row @2xl:items-center">
+		<!-- one row at every width: what the card is, then what to do with it; the badge drops under the name before they part -->
+		<div class="flex min-w-0 items-start gap-3 p-4">
 			<div class="flex min-w-0 flex-1 items-start gap-3">
 				<span class="grid size-9 shrink-0 place-items-center rounded-control border border-border bg-background">
 					<Icon name={displayIcon} class="size-5" />
@@ -548,7 +547,56 @@
 						>
 							{displayName}
 						</p>
-						{@render statusBadge(snapshot.label, snapshot.tone, snapshot.phase)}
+						{#if health !== null}
+							<!-- connected, the badge says how it is doing and opens the rest: one mark, not a badge and a line -->
+							{@const trouble = troubleOf(health.line)}
+							{@const tone = trouble === null ? snapshot.tone : health.tone}
+							<Popover.Root
+								on_open_change={(opened) => {
+									if (opened) readSync();
+								}}
+							>
+								<!-- a badge keeps its box on a touch screen; its 36px reaches out around it, as a checkbox's does -->
+								<Popover.Trigger
+									class="relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-badge border px-2 py-0.5 text-xs font-medium outline-hidden [--hit-target:0px] before:absolute before:inset-x-0 before:top-1/2 before:h-9 before:-translate-y-1/2 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:before:content-[''] {BADGE_CLASS[tone]}"
+									aria-label={`${trouble ?? t(snapshot.label)} · ${t('Health details')}`}
+									data-connector-state={snapshot.phase}
+									data-connection-health={health.tone}
+								>
+									<span class="size-1.5 rounded-full {DOT_CLASS[tone]}" aria-hidden="true"></span>
+									<span>{trouble ?? t(snapshot.label)}</span>
+								</Popover.Trigger>
+							<Popover.Content align="start" class="w-72 max-w-[calc(100vw-2rem)] p-3" data-connection-health-details>
+									<Stack gap="md">
+										{#each HEALTH_GROUPS as { group, title } (group)}
+											{@const facts = health.facts.filter((fact) => fact.group === group)}
+											{#if facts.length > 0}
+												<Stack gap="xs">
+													<h4 class="text-overline">{t(title)}</h4>
+													<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+														{#each facts as fact (fact.label)}
+															<dt class="text-muted-foreground">{t(fact.label)}</dt>
+															<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">
+																{valueOf(fact.value)}
+															</dd>
+														{/each}
+													</dl>
+												</Stack>
+											{/if}
+										{/each}
+										{#if syncRead._tag === 'loading'}
+											<p role="status" aria-busy="true" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+												<Spinner class="size-3.5" />{t('Loading…')}
+											</p>
+										{:else if syncRead._tag === 'failed'}
+											<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{t(syncRead.message)}</p>
+										{/if}
+									</Stack>
+								</Popover.Content>
+							</Popover.Root>
+						{:else}
+							{@render statusBadge(snapshot.label, snapshot.tone, snapshot.phase)}
+						{/if}
 					</div>
 					{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}
 						<p class="truncate text-meta" data-connection-success={transition === 'paired_now' ? '' : undefined}>
@@ -558,52 +606,6 @@
 						<p class="truncate text-meta">{t('Not available on this host')}</p>
 					{:else if displayDescription !== ''}
 						<p class="line-clamp-2 text-meta">{displayDescription}</p>
-					{/if}
-
-					{#if health !== null}
-						{@const line = lineOf(health.line)}
-						<Popover.Root
-							on_open_change={(opened) => {
-								if (opened) readSync();
-							}}
-						>
-							<Popover.Trigger
-								class="inline-flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm text-xs text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-								aria-label={t('Health details')}
-								title={line}
-								data-connection-health={health.tone}
-							>
-								<span class="size-1.5 shrink-0 rounded-full {DOT_CLASS[health.tone]}" aria-hidden="true"></span>
-								<span class="truncate">{line}</span>
-							</Popover.Trigger>
-							<Popover.Content align="start" class="w-72 max-w-[calc(100vw-2rem)] p-3" data-connection-health-details>
-								<Stack gap="md">
-									{#each HEALTH_GROUPS as { group, title } (group)}
-										{@const facts = health.facts.filter((fact) => fact.group === group)}
-										{#if facts.length > 0}
-											<Stack gap="xs">
-												<h4 class="text-overline">{t(title)}</h4>
-												<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-													{#each facts as fact (fact.label)}
-														<dt class="text-muted-foreground">{t(fact.label)}</dt>
-														<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">
-															{valueOf(fact.value)}
-														</dd>
-													{/each}
-												</dl>
-											</Stack>
-										{/if}
-									{/each}
-									{#if syncRead._tag === 'loading'}
-										<p role="status" aria-busy="true" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-											<Spinner class="size-3.5" />{t('Loading…')}
-										</p>
-									{:else if syncRead._tag === 'failed'}
-										<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{t(syncRead.message)}</p>
-									{/if}
-								</Stack>
-							</Popover.Content>
-						</Popover.Root>
 					{/if}
 
 					{#if meta !== undefined}
@@ -618,7 +620,7 @@
 				</Stack>
 			</div>
 
-			<div class="flex shrink-0 items-center justify-end gap-2 @max-2xl:border-t @max-2xl:border-border/60 @max-2xl:pt-3">
+			<div class="flex shrink-0 items-center gap-2">
 				{#if id !== null && (on_manage !== undefined || details !== undefined)}
 					<Button
 						variant="ghost"

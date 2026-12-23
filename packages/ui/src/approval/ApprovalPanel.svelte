@@ -259,7 +259,7 @@ reason and confirm.
 				>
 					{#if !last}<span
 							class={[
-								'absolute top-3.5 left-1/2 h-0.5 w-full -translate-y-1/2 @max-sm:top-5.5 pointer-coarse:top-5.5',
+								'absolute top-3.5 left-1/2 h-0.5 w-full -translate-y-1/2 @max-sm:top-5.5 pointer-coarse:top-4.5',
 								node.look === 'done' && steps[i + 1]?.look !== 'later' ? 'bg-success' : 'bg-border'
 							]}
 							aria-hidden="true"
@@ -276,7 +276,7 @@ reason and confirm.
 							close_delay={150}
 							aria-label={`${node.label}: ${lookText(node.look)}`}
 							data-node={node.look}
-							class="focus-visible:ring-ring/40 relative z-10 grid size-7 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:outline-none @max-sm:size-11 pointer-coarse:size-11"
+							class="focus-visible:ring-ring/40 relative z-10 grid size-7 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:outline-none @max-sm:size-11 pointer-coarse:size-9"
 							onpointerdown={() => {
 								pointing = true;
 							}}

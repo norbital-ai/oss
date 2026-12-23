@@ -19,7 +19,7 @@ import type { ModelListing } from '../models.ts';
 import { fieldKinds, joinsText, modelCard, nested, said } from './catalogue.ts';
 import { internal } from './consent.ts';
 import { connectTool, describeTool, grepSource, skillTool } from './definitions.ts';
-import { before, callablesFor, err, ok, readOutputs, readPaths, skillOf } from './helpers.ts';
+import { before, callablesFor, err, mcpName, ok, readOutputs, readPaths, skillOf } from './helpers.ts';
 import type { readTool } from './read.ts';
 import { OVERVIEW_BYTES, type AddTool, type Skill, type ToolContext } from './types.ts';
 
@@ -87,15 +87,27 @@ function forms(
 			const record = 'record' in ui ? { record: ui.record } : {};
 			return `${JSON.stringify({ request: { capability: setup, ...record } })} ${ui.label}`;
 		}),
-		'Shared providers. No source edits needed.',
+		'Shared providers. No source edits needed. Give "name" and, of "configuration", what the person already told you; never a credential.',
 		...integrationChoices(m)
 			.filter(workspaceChoice)
-			.map(
-				({ integration, description }) =>
-					JSON.stringify({ request: { capability: 'integration.create', integration } }) +
+			.map(({ integration, description, definition }) => {
+				// the settings its form asks for, so that what the person already said opens in it
+				const asked = Object.entries(definition.configuration ?? {}).filter(
+					([, kind]) => kind.optional !== true && kind.default === undefined
+				);
+				const configuration = Object.fromEntries(asked.map(([name, kind]) => [name, `<${kind.kind}>`]));
+				return (
+					JSON.stringify({
+						request: {
+							capability: 'integration.create',
+							integration,
+							...(asked.length === 0 ? {} : { name: '<name>', configuration })
+						}
+					}) +
 					' ' +
 					description.split('\n', 1)[0]?.slice(0, 240)
-			)
+				);
+			})
 	];
 }
 
@@ -364,7 +376,7 @@ const inputsOf = Effect.fnUntraced(function* (
 
 type DescribeContext = Pick<
 	ToolContext,
-	'authority' | 'bindings' | 'inApp' | 'child' | 'aiModels' | 'typeService'
+	'authority' | 'bindings' | 'inApp' | 'child' | 'aiModels' | 'typeService' | 'mcpTools'
 > & {
 	readonly engine: Pick<ToolContext['engine'], 'manifest' | 'read'> & {
 		readonly db: Pick<ToolContext['engine']['db'], 'read' | 'one'>;
@@ -455,6 +467,40 @@ const rowTotals = Effect.fnUntraced(function* (
 	);
 });
 
+/** As many of a server's tools as one answer lists: words after the server's name narrow the rest. */
+const MCP_LISTED = 40;
+/**
+ * An MCP server's tools, a line each with what it does (`mcp:<server>`). Words after the name keep the tools that hold
+ * them all (`mcp:github pull request`): a server with hundreds of tools is read a few at a time, never whole.
+ */
+function mcpReport(x: DescribeContext, asked: string, offers: (tool: string) => boolean): string {
+	const [server = '', ...words] = asked.slice('mcp:'.length).trim().split(/\s+/);
+	const tools = x.mcpTools
+		.flatMap((tool) => {
+			const call = mcpName(tool.server, tool.name);
+			return tool.server === server && offers(call) ? [{ call, tool }] : [];
+		})
+		.sort((a, b) => (a.call < b.call ? -1 : a.call > b.call ? 1 : 0));
+	const [first] = tools;
+	if (first === undefined) return `No MCP server named '${server}' that you can use.`;
+	const wanted = words.map((word) => word.toLowerCase());
+	const matched = tools.filter(({ call, tool }) => {
+		const text = `${call} ${tool.description}`.toLowerCase();
+		return wanted.every((word) => text.includes(word));
+	});
+	const lines = matched
+		.slice(0, MCP_LISTED)
+		.map(({ call, tool }) => `- tools.${call} — ${clipped(before(tool.description, '\n').trim())}`);
+	const more = matched.length - lines.length;
+	return [
+		`${first.tool.label}: ${matched.length} of ${tools.length} tools${wanted.length === 0 ? '' : ` hold '${words.join(' ')}'`}. describe_workspace 'tools.<name>' gives one's input.`,
+		...lines,
+		...(more > 0
+			? [`${more} more: put words after the server's name to narrow them ('mcp:${server} <words>').`]
+			: [])
+	].join('\n');
+}
+
 export function bindDescribeWorkspaceTool(
 	x: DescribeContext,
 	read: ReturnType<typeof readTool>,
@@ -470,10 +516,14 @@ export function bindDescribeWorkspaceTool(
 			calls = names.filter(
 				(name) => name.startsWith('tools.') || declared.inputOf(name) !== undefined
 			),
-			other = names.filter((name) => !SYSTEM_NAMES.has(name) && !calls.includes(name));
-		const setup = names.some((name) => SYSTEM_NAMES.has(name))
-			? [yield* systemReport(x, names, offers)]
-			: [];
+			servers = names.filter((name) => name.startsWith('mcp:')),
+			other = names.filter(
+				(name) => !SYSTEM_NAMES.has(name) && !calls.includes(name) && !servers.includes(name)
+			);
+		const setup = [
+			...servers.map((name) => mcpReport(x, name, offers)),
+			...(names.some((name) => SYSTEM_NAMES.has(name)) ? [yield* systemReport(x, names, offers)] : [])
+		];
 		const inputs = yield* inputsOf(x.typeService, declared, calls, (path) =>
 			joinsText(manifest, a, path)
 		);

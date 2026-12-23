@@ -20,7 +20,6 @@ import type { CallTypes } from '../code-mode-takes.ts';
 import {
 	APPROVE,
 	VERBS,
-	type AgentTool,
 	type CatalogueIndex,
 	type Skill,
 	type Spec
@@ -411,14 +410,14 @@ const personalLine = (m: EngineManifest, admin: boolean, notices: string): Line 
 
 /**
  * The catalogue's lines by key, one per thing this actor may use: skills, models, native operations, automations (each
- * with the `run` input the checker types, `signatures`), file syncs and MCP tools (each with its description's first line).
+ * with the `run` input the checker types, `signatures`), file syncs and MCP servers (each one line, however many tools).
  * `settings` is what this actor's `settings` changes: nothing, their own notices, or an administrator's workspace too.
  */
 export function catalogueIndex(
 	m: EngineManifest,
 	a: Authority,
 	skills: { readonly [name: string]: Skill },
-	mcp: readonly AgentTool[],
+	mcp: readonly McpServerLine[],
 	acts: ReadonlyMap<string, Spec>,
 	signatures: ReadonlyMap<string, string>,
 	syncs: readonly FileSync[],
@@ -456,13 +455,24 @@ export function catalogueIndex(
 		...(a.admin ? [WORKSPACE] : []),
 		...(personal ? [personalLine(m, a.admin, notices)] : []),
 		...(settings === 'workspace' ? [settingsLine(m)] : []),
-		...mcp.map(({ name, description }): Line => [
-			`mcp:${name}`,
-			`${name} — ${before(description, '\n').trim()}`
-		])
+		...mcp.map((server): Line => [`mcp:${server.server}`, mcpLine(server)])
 	];
 	return Object.fromEntries(lines);
 }
+
+/** One MCP server as the catalogue names it: the calls its tools answer to. What each does is read when it is asked. */
+export type McpServerLine = {
+	readonly server: string;
+	readonly label: string;
+	readonly tools: readonly string[];
+};
+/** As many characters of tool names as a server's line carries: past it the line says how many, and no more. */
+const MCP_NAMES = 320;
+/** A server costs one line of the catalogue, with three tools or three hundred. */
+const mcpLine = ({ server, label, tools }: McpServerLine): string => {
+	const names = tools.join(', ');
+	return `${server} (${label}) — ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}${names.length <= MCP_NAMES ? `: ${names}` : ''}`;
+};
 
 const SECTIONS = [
 	['skill:', 'Skills (skill reads one)'],
@@ -473,7 +483,10 @@ const SECTIONS = [
 	['native:', 'Native operations'],
 	['automation:', 'Automations (tools.run)'],
 	['sync:', 'File syncs (tools.sync)'],
-	['mcp:', "MCP tools (tools.<name>; describe_workspace gives a tool's input)"]
+	[
+		'mcp:',
+		"MCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input)"
+	]
 ] as const;
 
 const NOTE_CHANGES = 10;

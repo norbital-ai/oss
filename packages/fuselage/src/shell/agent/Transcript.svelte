@@ -300,7 +300,7 @@
 							approved={row.state === 'approved'}
 							busy={confirmations.busy(row)}
 							problem={confirmations.problem(row)}
-							answer={(approve, session) => confirmations.answer(row, approve, session)}
+							answer={(approve, approval) => confirmations.answer(row, approve, approval)}
 							{t}
 						/>
 					</li>

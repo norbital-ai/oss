@@ -93,7 +93,7 @@ type WorkspaceBase = {
 	 * changes on the next request. Bundles optionally join assignments (member, role, until) to levels (role, team).
 	 */
 	memberships?: Memberships<string>;
-	/** Built-in workspace integrations offered under Settings → Integrations → Connections (custom `src/integration/*` are listed automatically); each entry must state its explicit `title` and `description`. */
+	/** Built-in workspace integrations offered under Settings → Connections → Channels (custom `src/integration/*` are listed automatically, under Integrations); each entry must state its explicit `title` and `description`. */
 	connections?: readonly {
 		readonly type: string;
 		readonly title: string;
@@ -161,7 +161,7 @@ type WorkspaceFor = {
 	/** Self sign-up by a proven email or mobile number; the build checks `party.match` names text fields. */
 	signup?: SignupFor;
 	memberships?: Memberships<ModelName>;
-	/** Built-in workspace integrations offered under Settings → Integrations → Connections (custom `src/integration/*` are listed automatically); `title` and `description` are required so users always see what each connection is for. */
+	/** Built-in workspace integrations offered under Settings → Connections → Channels (custom `src/integration/*` are listed automatically, under Integrations); `title` and `description` are required so users always see what each connection is for. */
 	connections?: readonly {
 		readonly type: WorkspaceIntegrationName;
 		readonly title: StaticMsg;

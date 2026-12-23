@@ -17,11 +17,11 @@
 		<button
 			{...props}
 			type="button"
-			class={cn(className, 'ml-auto')}
+			class={cn(className, 'ml-auto min-w-0')}
 			data-tabs-more
 			data-state={active ? 'active' : 'inactive'}
 		>
-			<Icon name="lucide:ellipsis" class={TAB_ICON} /><span>{label}</span>
+			<Icon name="lucide:ellipsis" class={TAB_ICON} /><span class="truncate">{label}</span>
 		</button>
 	{/snippet}
 </Popover.Trigger>

@@ -4,9 +4,11 @@ A card's conversation as an administrator reads it: what its agent, the administ
 moves, and the writes its agent waits to be allowed. Team comments are never part of it.
 -->
 <script lang="ts">
-	import { Badge, Button, Icon, Spinner, StructuredData, type UiContext } from '@norbital-ai/ui';
+	import { Badge, Icon, Spinner, type UiContext } from '@norbital-ai/ui';
 	import { Inline } from '@norbital-ai/ui/layout';
 	import { Effect } from 'effect';
+	import ConfirmCard from '../agent/ConfirmCard.svelte';
+	import type { CardApproval } from '../api-types.ts';
 	import { questionIn, type CardPart, type PendingConfirms, type Said } from './card.ts';
 	import { age, OUTCOME, type Mark } from './labels.ts';
 	import StructuredQuestions from './StructuredQuestions.svelte';
@@ -68,8 +70,12 @@ moves, and the writes its agent waits to be allowed. Team comments are never par
 
 	const asked = $derived(questionIn(thread, said));
 	const waiting = $derived(confirms.status === 'ready' ? confirms.items : []);
-	const answer = (message: string, approve: boolean) =>
-		act((id) => api.confirmMessage(message, approve).pipe(Effect.andThen(api.improvement(id))));
+	const answer = (message: string, approve: boolean, approval?: CardApproval) =>
+		act((id) =>
+			api
+				.confirmMessage(message, approve, approval)
+				.pipe(Effect.andThen(api.improvement(id)))
+		);
 </script>
 
 <section
@@ -157,42 +163,15 @@ moves, and the writes its agent waits to be allowed. Team comments are never par
 			data-pending-confirm={confirm.id}
 			class="overflow-hidden rounded-md border border-warning/40 bg-warning/5"
 		>
-			<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-				<Inline gap="xs" class="min-w-0">
-					<Icon name="lucide:shield-alert" class="size-3.5 shrink-0 text-warning" />
-					<span class="text-xs font-medium text-foreground">{t('Allow Norbius to do this?')}</span>
-					<Badge variant="outline" class="font-mono text-micro">{confirm.call.name}</Badge>
-				</Inline>
-				<Inline gap="xs">
-					{#if confirm.state === 'confirm'}
-						<Button
-							variant="ghost"
-							class="h-7 px-2 text-xs"
-							disabled={busy}
-							onclick={() => answer(confirm.id, false)}
-						>
-							{t('Decline')}
-						</Button>
-						<Button
-							class="h-7 px-2.5 text-xs"
-							disabled={busy}
-							onclick={() => answer(confirm.id, true)}
-						>
-							{t('Approve')}
-						</Button>
-					{:else}
-						<span
-							class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-							role="status"
-						>
-							<Spinner class="size-3" />{t('Applying…')}
-						</span>
-					{/if}
-				</Inline>
-			</div>
-			<div class="max-h-56 overflow-auto border-t border-warning/20 bg-background/70 px-3 py-2">
-				<StructuredData {ctx} value={confirm.call.input} name={confirm.call.name} frame={false} />
-			</div>
+			<ConfirmCard
+				{ctx}
+				call={confirm.call}
+				approved={confirm.state === 'approved'}
+				busy={busy || confirm.state === 'approved'}
+				problem={null}
+				answer={(approve, approval) => answer(confirm.id, approve, approval)}
+				{t}
+			/>
 		</div>
 	{/each}
 </section>

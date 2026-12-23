@@ -26,5 +26,5 @@ Read `references/ui-standard.md` (composition, acceptance) and `references/inter
 12. **Editable outputs.** Formal documents are versioned templates, inputs on the record, preview in place.
 13. **Simplest layout wins.** Check scroll, media, console, forms, worst-case values and narrow widths in every theme and language. Delete unused UI.
 14. **Phone first.** Lead with identity, exception and one labelled verb. Group standalone fields at top; keep rare actions one tap away; preserve drafts and selection.
-15. **Kit defaults.** Let the kit adapt. Preserve touch targets, capability-gated hover, 16px coarse inputs, safe areas and tap/keyboard paths for drag and hover.
+15. **Kit defaults.** Let the kit adapt. Preserve compact touch targets, capability-gated hover, iOS-only 16px inputs, safe areas and tap/keyboard paths for drag and hover.
 16. **Hierarchy.** Use typography tokens, tabular figures for comparable/updating data and monospace for code. Keep help with its field, one primary action and wrapping footer links. Test errors, long translations, keyboard focus and touch at narrow widths.

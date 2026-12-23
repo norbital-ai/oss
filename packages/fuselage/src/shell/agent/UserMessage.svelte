@@ -131,7 +131,7 @@
 		</div>
 	{/if}
 	<div
-		class="flex h-7 items-center gap-0.5 text-xs text-muted-foreground pointer-coarse:h-11 {read
+		class="flex h-7 items-center gap-0.5 text-xs text-muted-foreground pointer-coarse:h-9 {read
 			? 'opacity-0 transition-opacity duration-100 group-hover/msg:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100'
 			: ''}"
 		data-message-actions
@@ -223,7 +223,7 @@
 						onclick={() => edit.begin(row)}
 					/>{/if}
 				{#if changeable}<IconButton
-						class="size-7 pointer-coarse:size-11"
+						class="size-7 pointer-coarse:size-9"
 						label={t('Restart in a new chat from this message')}
 						icon={restarting && restarted ? 'lucide:loader-circle' : 'lucide:git-branch'}
 						icon_class="size-3.5 {restarting && restarted

@@ -23,7 +23,8 @@
 		guilds: t('Servers'),
 		inviteUrl: t('Invite link'),
 		account: t('Account'),
-		from: t('Sender')
+		from: t('Sender'),
+		tools: t('Tools')
 	});
 	// facts are the provider's published JSON: a list member that names itself reads as its name
 	const named = Schema.is(Schema.Struct({ name: Schema.String }));

@@ -221,17 +221,8 @@ export const REFERENCE = {
 } as const;
 /** Schema of a repository reference file: repository, commit, tree digest and each file's path, blob key and size. */
 export const ReferenceIndex = Schema.Struct({
-	/** A private snapshot requires a successful, same-instance revision check on every use. */
-	access: Schema.Union([
-		Schema.Literal('public'),
-		Schema.Struct({
-			integration: Schema.NonEmptyString,
-			instance: Schema.NonEmptyString,
-			epoch: Schema.NullOr(Schema.NonEmptyString),
-			path: Schema.NonEmptyString,
-			accept: Schema.NonEmptyString
-		})
-	]),
+	/** Only a public repository is kept as a reference; a snapshot of any other source is not read. */
+	access: Schema.Literal('public'),
 	repository: Schema.String,
 	commit: Schema.NullOr(Schema.String),
 	/** `tree_digest` of the tree: the bundler's cache key. */

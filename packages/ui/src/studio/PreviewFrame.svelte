@@ -100,7 +100,7 @@
 
 	const narrow = new MediaQuery('max-width: 47.999rem');
 	const touch = new MediaQuery('pointer: coarse');
-	// a 44px thumb floor overruns one line; a mouse keeps the line and truncates the label
+	// a 36px thumb floor overruns one line; a mouse keeps the line and truncates the label
 	const Row = $derived(touch.current ? Cluster : Inline);
 	// a phone has no device buttons to leave a remembered desktop size with
 	let size = $state<Size>(narrow.current ? PRESETS[0].size : persistedSize.current);
@@ -263,7 +263,7 @@
 	/>
 	<Row
 		gap="xs"
-		class="min-h-9 border-b border-border/60 px-4 text-micro text-muted-foreground pointer-coarse:min-h-11"
+		class="min-h-9 border-b border-border/60 px-4 text-micro text-muted-foreground pointer-coarse:min-h-9"
 	>
 		<strong class="min-w-0 truncate text-xs font-medium text-foreground"
 			>{label ?? t('Preview')}</strong

@@ -24,6 +24,8 @@ import {
 
 const SERVER = 'https://tools.example/mcp',
 	AUTH = 'https://auth.example',
+	GITHUB = 'https://github.com/login/oauth',
+	GITHUB_CLIENT = { id: 'host-github', secret: 'shh' },
 	DOCUMENT = new URL(MCP_CLIENT_METADATA_PATH, REDIRECT).href;
 type Tool = { name: string; description: string; readOnly?: boolean };
 type Options = {
@@ -33,12 +35,17 @@ type Options = {
 	registration?: boolean;
 	documents?: boolean;
 	issuer?: string;
+	/** Shaped as GitHub's: it registers nobody, wants the client's secret in the form, and refuses with a 200 in its own words. */
+	github?: boolean;
 	tools?: Tool[];
 };
 /** A server, its authorization server, and the host's own client metadata document. */
 const world = (options: Options = {}) => {
 	const guard = options.guard ?? 'oauth',
-		issuer = options.issuer ?? AUTH;
+		github = options.github === true,
+		issuer = options.issuer ?? (github ? GITHUB : AUTH);
+	const { origin, pathname } = new URL(issuer),
+		metadata = `${origin}/.well-known/oauth-authorization-server${pathname === '/' ? '' : pathname}`;
 	const token: URLSearchParams[] = [],
 		revoked: string[] = [],
 		calls: { name: string; who: string }[] = [];
@@ -118,8 +125,23 @@ const world = (options: Options = {}) => {
 	const authorization: Route = (call) => {
 		if (guard !== 'oauth') return undefined;
 		if (call.url === 'https://tools.example/.well-known/oauth-protected-resource/mcp')
-			return json({ resource: SERVER, authorization_servers: [issuer] });
-		if (call.url === `${issuer}/.well-known/oauth-authorization-server`)
+			return json({
+				resource: SERVER,
+				authorization_servers: [issuer],
+				...(github ? { scopes_supported: ['repo', 'read:org', 'gist', 'notifications'] } : {})
+			});
+		if (call.url === metadata && github)
+			return json({
+				issuer,
+				authorization_endpoint: `${issuer}/authorize`,
+				token_endpoint: `${issuer}/access_token`,
+				response_types_supported: ['code'],
+				grant_types_supported: ['authorization_code', 'refresh_token'],
+				code_challenge_methods_supported: ['S256'],
+				authorization_response_iss_parameter_supported: true,
+				scopes_supported: ['offline_access']
+			});
+		if (call.url === metadata)
 			return json({
 				issuer,
 				authorization_endpoint: `${issuer}/authorize`,
@@ -144,9 +166,15 @@ const world = (options: Options = {}) => {
 			state.revoked.push(new URLSearchParams(call.body).get('token') ?? '');
 			return new Response(null, { status: 200 });
 		}
-		if (call.url === `${issuer}/token`) {
+		if (call.url === `${issuer}/${github ? 'access_token' : 'token'}`) {
 			const form = new URLSearchParams(call.body);
 			state.token.push(form);
+			const refuse = (standard: string, own: string) =>
+				github ? json({ error: own }) : json({ error: standard }, 400);
+			if (github && call.headers['accept'] !== 'application/json')
+				return new Response('error=not_acceptable');
+			if (github && form.get('client_secret') !== GITHUB_CLIENT.secret)
+				return refuse('invalid_client', 'incorrect_client_credentials');
 			const grant = (person: string) => {
 				const access = `access-${++state.serial}`,
 					refresh = `refresh-${state.serial}`;
@@ -162,7 +190,7 @@ const world = (options: Options = {}) => {
 			if (form.get('grant_type') === 'refresh_token') {
 				const person = state.refreshes.get(form.get('refresh_token') ?? '');
 				return state.refuseRefresh || person === undefined
-					? json({ error: 'invalid_grant' }, 400)
+					? refuse('invalid_grant', 'bad_refresh_token')
 					: grant(person);
 			}
 			const code = state.codes.get(form.get('code') ?? '');
@@ -173,7 +201,7 @@ const world = (options: Options = {}) => {
 					.digest('base64url') === code.challenge &&
 				form.get('client_id') === code.client;
 			return code === undefined || !proven
-				? json({ error: 'invalid_grant' }, 400)
+				? refuse('invalid_grant', 'bad_verification_code')
 				: grant(code.who);
 		}
 		return undefined;
@@ -191,12 +219,14 @@ const fixture = Effect.fn('McpTest.fixture')(function* (
 		stored?: { [name: string]: Json };
 		serve?: boolean;
 		google?: { id: string; secret: string };
+		github?: { id: string; secret: string };
 	} = {}
 ) {
 	const fetch = fakeFetch([...w.routes, ...(o.serve === true ? [w.document] : [])]);
 	const h = yield* host(mcp(), fetch, o.stored ?? {}, {
 		configuration: { url: SERVER, account: o.account ?? 'workspace', policies: [], tools: {} },
-		...(o.google === undefined ? {} : { google: o.google })
+		...(o.google === undefined ? {} : { google: o.google }),
+		...(o.github === undefined ? {} : { github: o.github })
 	});
 	return { h, link: h.link, fetch };
 });
@@ -335,6 +365,51 @@ describe('an MCP server as a connection', () => {
 				);
 				expect(h.values.has('client')).toBe(false);
 			})
+	);
+
+	it.effect(
+		'signs in to a server behind GitHub with the client the host holds, its secret in the form, and renews it',
+		() =>
+			Effect.gen(function* () {
+				const w = world({ github: true });
+				const { h, link } = yield* fixture(w, { github: GITHUB_CLIENT });
+				yield* required(link.pair)({});
+				const url = oauthUrl(h);
+				expect(url.origin + url.pathname).toBe(`${GITHUB}/authorize`);
+				expect(url.searchParams.get('client_id')).toBe('host-github');
+				expect(url.searchParams.get('scope')).toBe('repo read:org offline_access');
+				expect((yield* back(h, url, consent(w, url), GITHUB)).status).toBe(200);
+				expect(h.status?.state).toBe('connected');
+				expect(h.values.has('client')).toBe(false);
+				yield* tools(h, { op: 'approve', tools: ['find_issue'] });
+				w.state.accepted.clear();
+				expect(yield* call(h, 'find_issue')).toEqual({
+					result: { content: [{ type: 'text', text: 'find_issue ran for ada' }] }
+				});
+				// a refresh token GitHub no longer takes ends the sign-in, and the administrator can make it again
+				w.state.accepted.clear();
+				w.state.refuseRefresh = true;
+				expect(Exit.isFailure(yield* call(h, 'find_issue').pipe(Effect.exit))).toBe(true);
+				expect(h.status).toMatchObject({ state: 'error', code: 'loggedOut' });
+				yield* required(link.pair)({});
+				const again = oauthUrl(h);
+				expect((yield* back(h, again, consent(w, again), GITHUB)).status).toBe(200);
+				expect(h.status?.state).toBe('connected');
+			})
+	);
+
+	it.effect('asks for a client where the host holds none for GitHub, and signs in with it', () =>
+		Effect.gen(function* () {
+			const w = world({ github: true });
+			const { h, link } = yield* fixture(w, { google: { id: 'host-google', secret: 'other' } });
+			yield* required(link.pair)({});
+			expect(required(h.pairing).kind).toBe('form');
+			yield* required(link.pair)({ client_id: 'typed-in', client_secret: GITHUB_CLIENT.secret });
+			const url = oauthUrl(h);
+			expect(url.searchParams.get('client_id')).toBe('typed-in');
+			expect((yield* back(h, url, consent(w, url), GITHUB)).status).toBe(200);
+			expect(h.status?.state).toBe('connected');
+		})
 	);
 
 	it.effect('refuses a callback that names another issuer, or a state it did not mint', () =>

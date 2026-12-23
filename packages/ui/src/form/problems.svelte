@@ -45,7 +45,7 @@ it. Its place in the row is always kept, so a refused save moves nothing; the li
 </script>
 
 <div
-	class="relative flex h-8 min-w-16 shrink-0 items-center justify-end pointer-coarse:h-11"
+	class="relative flex h-8 min-w-16 shrink-0 items-center justify-end pointer-coarse:h-9"
 	data-form-problems
 >
 	{#if problems.length > 0}

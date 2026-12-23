@@ -4,7 +4,7 @@ import { Effect, Fiber, FiberSet, Option, Schema } from 'effect';
 import { flushSync, getContext, setContext, untrack } from 'svelte';
 
 import { equal_json } from '@norbital-ai/store/kind';
-import { value_object, type Value } from '../kinds/kind.js';
+import { default_ui_text, value_object, type Value } from '../kinds/kind.js';
 import { randomId } from '../utilities/url.js';
 import type { IdOf } from '../model/types.js';
 import type { RecordCapabilities, RecordRestriction } from '../record/types.js';
@@ -22,6 +22,7 @@ import {
 	type Row
 } from './draft.js';
 import { ChildOperationSchema, childOperations, type ChildOperation } from './child-operations.js';
+import { proposedValues, split, type FormPurpose } from './proposal.js';
 import { resubmits } from '../approval/row.js';
 
 const decodeDraftChildren = Schema.decodeUnknownOption(
@@ -144,8 +145,16 @@ export class FormState {
 	children = $state<Record<string, readonly ChildOperation[]>>({});
 	/** Native child controllers survive a custom body or historical snapshot unmounting. */
 	child_forms = new Map<string, FormState>();
-	/** A draft restored from this browser's storage, so a page does not replace it with fresh defaults. */
+	/** A draft restored from this browser's storage, or a proposal, so a page does not replace it with fresh defaults. */
 	restored = false;
+	readonly purpose: FormPurpose;
+	/** A proposal's values for this form's own fields. */
+	readonly #own: Row;
+	/** A proposal's values this form has no field for, written as they were given. */
+	readonly beyond: Row;
+	/** What a proposal opened with over `base`: its own values, and each value the form itself filled since. */
+	#opened = $state.raw<Row>({});
+	#opened_children = $state.raw<Readonly<Record<string, readonly ChildOperation[]>>>({});
 	readonly #child_seeds: Readonly<Record<string, readonly Row[]>>;
 	readonly #storageKey: string | undefined;
 	/** Fields the row's state lock leaves read-only (advice; the host enforces). */
@@ -159,6 +168,14 @@ export class FormState {
 		Object.keys(changed(this.base, this.values)).length > 0 ||
 			Object.values(this.children).some((operations) => operations.length > 0) ||
 			Object.keys(this.#extraActs).length > 0
+	);
+	/** Whether the person changed what a proposal opened with. */
+	readonly edited = $derived(
+		Object.keys(changed({ ...this.base, ...this.#opened }, this.values)).length > 0 ||
+			[...new Set([...Object.keys(this.children), ...Object.keys(this.#opened_children)])].some(
+				(relation) =>
+					!equal_json(this.children[relation] ?? [], this.#opened_children[relation] ?? [])
+			)
 	);
 	/** The draft over the row it starts from (the record, else the prefill): a money field reads its currency sibling here even when that is no input. */
 	#around = $state.raw<Row>({});
@@ -212,25 +229,35 @@ export class FormState {
 		text: NoticeText,
 		locked: (field: string) => boolean = () => false,
 		start?: ViewFuselage['run'],
-		storageKey?: string
+		purpose: FormPurpose = { kind: 'save' }
 	) {
 		this.spec = spec;
+		this.purpose = purpose;
+		const { own, beyond } =
+			purpose.kind === 'proposal' ? split(spec, purpose.values) : { own: {}, beyond: {} };
+		this.#own = own;
+		this.beyond = beyond;
 		this.mode =
 			spec.target.of === 'automation' || spec.target.mode === 'create' ? 'create' : 'edit';
 		this.#around = record ?? prefill;
 		this.#revision = typeof record?.['revision'] === 'number' ? record['revision'] : undefined;
 		this.base = startValues(spec, record, prefill);
-		this.values = { ...this.base };
+		this.#propose();
 		this.#act = act;
 		this.#start = start;
 		this.#text = text;
-		this.#storageKey = storageKey;
+		this.#storageKey = purpose.kind === 'save' ? purpose.draft : undefined;
 		// a create form's child rows can be seeded from values (`components`), the same way its scalar fields are
 		this.#child_seeds =
 			spec.target.of === 'model' && spec.target.mode === 'create'
 				? Object.fromEntries(
 						Object.entries(spec.children ?? {}).flatMap(([relation]) => {
-							const seeded = prefill[relation];
+							const seeded =
+								purpose.kind === 'proposal'
+									? purpose.children[relation]?.flatMap((operation) =>
+											operation.action === 'create' ? [operation.values] : []
+										)
+									: prefill[relation];
 							return Array.isArray(seeded)
 								? [[relation, seeded.filter(value_object)] as const]
 								: [];
@@ -248,6 +275,18 @@ export class FormState {
 		};
 		this.#key = randomId();
 		this.#restore();
+	}
+
+	/** Starts the draft at what it opened with: `base`, and a proposal's own values and children over it. */
+	#propose(): void {
+		const children = this.purpose.kind === 'proposal' ? this.purpose.children : {};
+		this.#opened = this.#own;
+		this.#opened_children = children;
+		// a derived rule leaves what the proposal set
+		this.#overridden = new Set(Object.keys(this.#own));
+		this.values = { ...this.base, ...this.#own };
+		this.children = children;
+		this.restored = this.purpose.kind === 'proposal';
 	}
 
 	/** The storage key for one child row's draft: the parent form's key, the relation and the row id. */
@@ -400,6 +439,7 @@ export class FormState {
 		if (!this.spec.readonly && this.mode === 'view') transitionLayout(() => (this.mode = 'edit'));
 	}
 	view(): void {
+		if (this.purpose.kind === 'proposal') return;
 		transitionLayout(() => {
 			this.reset();
 			this.mode = 'view';
@@ -539,6 +579,11 @@ export class FormState {
 		}
 		if (this.#refused && !Object.is(this.values[name], value)) this.#clearRefusal();
 		this.values[name] = value;
+		// an editor that writes a relation whole replaces what a proposal queued for it
+		if (this.purpose.kind === 'proposal' && this.children[name] !== undefined) {
+			const { [name]: _replaced, ...children } = this.children;
+			this.children = children;
+		}
 		if (!this.#touched.has(name)) this.#touched = new Set([...this.#touched, name]);
 		// a field's own problem clears as it is edited; the rest stay until the next submit
 		if (this.errors.size > 0)
@@ -557,6 +602,7 @@ export class FormState {
 			return;
 		if (equal_json(this.values[name] ?? null, value ?? null)) return;
 		if (this.#refused) this.#clearRefusal();
+		if (!this.#touched.has(name)) this.#opened = { ...this.#opened, [name]: value };
 		this.values[name] = value;
 		if (this.errors.size > 0)
 			this.errors = new Map(
@@ -739,6 +785,15 @@ export class FormState {
 		this.children = { ...this.children, [relation]: operations };
 		this.#persist();
 	}
+	/** What a proposal does to `relation`, as its editor writes it. */
+	opened_children(relation: string): readonly ChildOperation[] {
+		return this.#opened_children[relation] ?? [];
+	}
+	/** Queues a proposal's children as their own editor writes them, which is no edit of the person's. */
+	open_children(relation: string, operations: readonly ChildOperation[]): void {
+		this.#opened_children = { ...this.#opened_children, [relation]: operations };
+		this.queue_children(relation, operations);
+	}
 	validate(): boolean {
 		this.submitted = true;
 		this.#refused = false;
@@ -787,18 +842,61 @@ export class FormState {
 		for (const receive of this.#beforeOutcomes) receive(outcome);
 		for (const receive of this.#outcomes) receive(outcome);
 	}
+	/** Waits for uploads, then asks every rule of the form: `false` leaves its problems on the fields. */
+	#ready = Effect.gen({ self: this }, function* () {
+		yield* this.#drain;
+		const valid = yield* Effect.forEach([...this.#validators], (validate) => validate(), {
+			concurrency: 'unbounded'
+		});
+		if (!this.validate() || valid.some((value) => !value)) return false;
+		for (const ask of this.#confirms) if (!(yield* ask())) return false;
+		return true;
+	});
+	/** What this draft writes of its row: a create's values or an update's changes, and what a proposal gave beyond the form. */
+	writes(): Record<string, Value> {
+		if (this.purpose.kind === 'proposal')
+			return { ...this.beyond, ...proposedValues(this.spec, this.base, this.values, this.#own) };
+		return this.spec.target.of === 'model' && this.spec.target.mode === 'update'
+			? changed(this.base, this.values)
+			: Object.fromEntries(Object.entries(this.values).filter(([, value]) => value !== null));
+	}
+	/** A proposal's row as its form shows it now: a create's values, an update's `{ target, set }`. */
+	proposed_row(): Row {
+		const target = this.spec.target,
+			id = target.of === 'model' ? target.id : undefined,
+			mode = id === undefined ? 'create' : 'update';
+		const row = { ...this.writes(), ...childOperations(this.children, mode).set };
+		if (id === undefined)
+			return this.create_id === undefined ? row : { id: this.create_id, ...row };
+		const revision = this.#revision;
+		return { target: { id, ...(revision === undefined ? {} : { revision }) }, set: row };
+	}
+	/** `proposed_row` once the form is valid, for its host to send; `null` while it has a problem to fix. */
+	propose(): Effect.Effect<Row | null> {
+		return Effect.gen({ self: this }, function* () {
+			if (this.pending) return null;
+			this.pending = true;
+			this.notice = null;
+			if (!(yield* this.#ready)) return null;
+			if (Object.keys(this.#extraActs).length > 0) {
+				this.notice = { tone: 'danger', text: (this.#text.t ?? default_ui_text)('proposalWritesElsewhere') };
+				return null;
+			}
+			return this.proposed_row();
+		}).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					this.pending = false;
+				})
+			)
+		);
+	}
 	/** Sends the draft; the draft stays until the outcome settles it. Resolves `null` when nothing was sent. */
 	submit(): Effect.Effect<Outcome | null> {
 		return Effect.gen({ self: this }, function* () {
-			if (this.pending) return null;
-			if (!this.can_submit) return null;
+			if (this.purpose.kind === 'proposal' || this.pending || !this.can_submit) return null;
 			this.pending = true;
-			yield* this.#drain;
-			const valid = yield* Effect.forEach([...this.#validators], (validate) => validate(), {
-				concurrency: 'unbounded'
-			});
-			if (!this.validate() || valid.some((value) => !value)) return null;
-			for (const ask of this.#confirms) if (!(yield* ask())) return null;
+			if (!(yield* this.#ready)) return null;
 			const scalar = payload(this.spec, this.base, this.values, this.#revision);
 			const target = this.spec.target;
 			if (target.of === 'automation') {
@@ -881,18 +979,15 @@ export class FormState {
 	}
 	reset(): void {
 		this.#key = randomId();
-		this.values = { ...this.base };
+		this.#propose();
 		this.errors = new Map();
 		this.#refused = false;
 		this.submitted = false;
 		this.#touched = new Set();
-		this.#overridden = new Set();
 		this.#settledDerives.clear();
 		this.notice = null;
 		this.run = null;
 		this.#startAttempt = undefined;
-		this.children = {};
-		this.restored = false;
 		for (const form of this.child_forms.values()) form.reset();
 		this.child_forms.clear();
 		this.#clearStorage();

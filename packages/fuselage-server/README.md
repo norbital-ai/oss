@@ -67,7 +67,8 @@ edited: a later change needs a new migration.
 - Connections reopen at start, and again when their configuration changes.
 - An MCP server is a connection too, added by its address. For a server that takes a client by its address, this server
   answers `<public URL>/hooks/oauth/client.json` with its client metadata document; it is used when the public URL is
-  https, and dynamic registration otherwise.
+  https, and dynamic registration otherwise. GitHub's (`https://api.githubcopilot.com/mcp/`) takes neither: register a
+  GitHub App with the callback above and give its client as `serving.oauth.github`, or an administrator types one in.
 
 ## Notices, logs and audit
 

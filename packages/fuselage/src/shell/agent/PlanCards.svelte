@@ -77,14 +77,13 @@
 					class="max-h-[50dvh] overflow-auto border-t border-border px-3 py-2.5 text-xs"
 				>
 					<ReadonlyMarkdown value={plan.body} />
-					<div class="mt-2.5 flex justify-end gap-1 border-t border-border/70 pt-2">
+					<div class="mt-2.5 flex justify-end gap-2 border-t border-border/70 pt-2">
 						{#if !verified}<Button
 								variant="ghost"
-								class="h-7 px-2 text-xs"
 								disabled={!empty}
 								onclick={leave(on_revise)}>{t('Revise plan')}</Button
 							>{/if}
-						<Button variant="ghost" class="h-7 px-2 text-xs" onclick={leave(on_discard)}
+						<Button variant="ghost" onclick={leave(on_discard)}
 							>{t('Delete plan')}</Button
 						>
 					</div>
@@ -119,7 +118,7 @@
 				onclick={on_discard}
 			/>
 			<Button
-				class="h-6 shrink-0 px-2 text-xs"
+				class="shrink-0"
 				aria-label={starting ? t('Starting…') : t('Execute plan')}
 				disabled={starting || running || !empty}
 				onclick={on_execute}

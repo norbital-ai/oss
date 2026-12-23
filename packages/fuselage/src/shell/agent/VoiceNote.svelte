@@ -108,7 +108,7 @@
 />
 {#if supported}
 	<IconButton
-		class="size-8 shrink-0 text-muted-foreground pointer-coarse:size-11"
+		class="size-8 shrink-0 text-muted-foreground pointer-coarse:size-9"
 		label={t('Record voice note')}
 		icon="lucide:mic"
 		icon_class="size-4"

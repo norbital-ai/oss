@@ -233,11 +233,11 @@
 	}
 
 	const ROW =
-		'relative flex w-full min-w-0 items-center gap-2 overflow-hidden pointer-coarse:min-h-11 rounded-md text-left outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
+		'relative flex w-full min-w-0 items-center gap-2 overflow-hidden pointer-coarse:min-h-9 rounded-md text-left outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
 	const PILL =
 		'min-w-3.5 rounded-full bg-primary px-1 text-center text-[8px] leading-3.5 font-medium text-primary-foreground';
 	const SUB =
-		'flex h-7 w-full min-w-0 pointer-coarse:min-h-11 items-center gap-2 overflow-hidden rounded-md py-0 pr-2 pl-1.5 text-left text-xs text-sidebar-foreground outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
+		'flex h-7 w-full min-w-0 pointer-coarse:min-h-9 items-center gap-2 overflow-hidden rounded-md py-0 pr-2 pl-1.5 text-left text-xs text-sidebar-foreground outline-hidden ring-sidebar-ring focus-visible:ring-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground';
 	const LABEL = 'min-w-0 flex-1 truncate text-xs font-normal';
 	const TOOL = 'size-8 rounded-md p-0 hover:bg-accent data-[state=open]:bg-accent';
 </script>
@@ -458,7 +458,7 @@
 			title={t('Switch workspace')}
 			aria-label={`${model.workspace.name}: ${t('Switch workspace')}`}
 			class={cn(
-				'flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 pointer-coarse:min-h-11',
+				'flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 pointer-coarse:min-h-9',
 				expanded ? 'h-8 w-full px-2' : 'size-8 shrink-0 justify-center p-0'
 			)}
 		>

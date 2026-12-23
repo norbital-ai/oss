@@ -100,6 +100,8 @@ export type HostOptions = {
 	secrets?: { readonly [name: string]: string };
 	/** The host's own Google client, used where the definition names none. */
 	google?: OAuthClient;
+	/** The host's own GitHub client. */
+	github?: OAuthClient;
 	/** Before an event is recorded; a rejection is the engine refusing it. */
 	emit?: (e: DriverEvent) => Promise<void>;
 	/** Before a credential write lands; a rejection is the write refused (a fence). */
@@ -160,7 +162,7 @@ export const host = Effect.fn('ProviderTest.host')(function* (
 					? { id, secret }
 					: vendor === undefined
 						? undefined
-						: o.google;
+						: o[vendor];
 			},
 			credentials: {
 				load: () => Promise.resolve(new Map(values)),

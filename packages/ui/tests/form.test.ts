@@ -649,17 +649,26 @@ it.live('a draft survives a reload keyed to the form, and each changed field say
 		localStorage.clear();
 		const spec = specOf('quotes', exposure, 'create');
 		const key = 'norbital.form:test:quotes:new';
-		const form = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, key);
+		const form = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, {
+			kind: 'save',
+			draft: key
+		});
 		assert.equal(form.dirty, false);
 		form.set('title', 'Paint');
 		assert.equal(form.field_dirty('title'), true);
 		assert.equal(form.field_dirty('total'), false);
-		const restored = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, key);
+		const restored = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, {
+			kind: 'save',
+			draft: key
+		});
 		assert.equal(restored.get('title'), 'Paint');
 		assert.equal(restored.field_dirty('title'), true);
 		const childKey = form.child_storage_key('lines', 'l1');
 		assert.ok(childKey);
-		const child = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, childKey);
+		const child = new FormState(spec, null, {}, fuselage.act, text, undefined, undefined, {
+			kind: 'save',
+			draft: childKey
+		});
 		child.set('title', 'Unmounted child');
 		const unrelatedKey = `${key}-other`;
 		const unrelated = new FormState(
@@ -670,7 +679,7 @@ it.live('a draft survives a reload keyed to the form, and each changed field say
 			text,
 			undefined,
 			undefined,
-			unrelatedKey
+			{ kind: 'save', draft: unrelatedKey }
 		);
 		unrelated.set('title', 'Other draft');
 		restored.reset();

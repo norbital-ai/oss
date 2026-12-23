@@ -7,6 +7,9 @@ export const UI_TEXT = {
 	save: 'Save',
 	saving: 'Saving…',
 	requestApproval: 'Request approval',
+	proposalBeyond: 'Also written, though not in this form',
+	proposalWritesElsewhere:
+		'This form also changes other records. Make this change on the record’s own page.',
 	cancel: 'Cancel',
 	clear: 'Clear',
 	create: 'Create',

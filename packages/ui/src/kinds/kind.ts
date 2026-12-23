@@ -14,7 +14,8 @@ import { KINDS, sortable } from './registry.js';
 export type { Fields, FileRef, Json, Kind, KindOf, Point, Value };
 /** Chrome string lookup passed to advisory validators (`ui_text()`). */
 export type UiTextLookup = (key: UiTextKey) => string;
-const defaultUiText: UiTextLookup = (key) => UI_TEXT[key];
+/** The chrome's English words, for a rule asked outside a component. */
+export const default_ui_text: UiTextLookup = (key) => UI_TEXT[key];
 
 /** The custom renderer registered for a built-in or tenant field. */
 export function field_name(kind: Kind): string | undefined {
@@ -147,7 +148,7 @@ function sizeBytes(size: string): number {
 export function fileProblem(
 	kind: KindOf<'file'>,
 	file: { readonly type: string; readonly size: number; readonly name: string },
-	t: UiTextLookup = defaultUiText
+	t: UiTextLookup = default_ui_text
 ): string | null {
 	const ok = kind.accept.some(
 		(p) =>
@@ -398,7 +399,7 @@ function dateText(s: string, locale: string): string {
 
 // ── parsing typed text (text-shaped editors) ──
 export type Parsed = { value: Value } | { error: string };
-export function parse(kind: Kind, text: string, ui: UiTextLookup = defaultUiText): Parsed {
+export function parse(kind: Kind, text: string, ui: UiTextLookup = default_ui_text): Parsed {
 	const t = text.trim();
 	if (t === '') return { value: null };
 	switch (kind.kind) {
@@ -429,7 +430,7 @@ export function moneyProblem(
 	amount: string,
 	currency: string | undefined,
 	scale?: number,
-	t: UiTextLookup = defaultUiText
+	t: UiTextLookup = default_ui_text
 ): string | null {
 	const places = amount.split('.')[1]?.replace(/0+$/, '').length ?? 0;
 	if (scale !== undefined) return places > scale ? fill(t('valMaxDecimals'), { scale }) : null;
@@ -448,7 +449,7 @@ export const required = (kind: Kind): boolean =>
 export function problem(
 	kind: Kind,
 	value: Value | undefined,
-	t: UiTextLookup = defaultUiText
+	t: UiTextLookup = default_ui_text
 ): string | null {
 	const v = value ?? null;
 	if (
@@ -532,7 +533,7 @@ export function problems(
 	kind: Kind,
 	value: Value | undefined,
 	at = '',
-	t: UiTextLookup = defaultUiText
+	t: UiTextLookup = default_ui_text
 ): Map<string, string> {
 	const out = new Map<string, string>();
 	const walk = (k: Kind, v: Value | undefined, path: string) => {

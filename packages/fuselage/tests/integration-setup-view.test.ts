@@ -361,8 +361,8 @@ it('offers shared services on an empty workspace and reserves undeclared channel
 
 it('distinguishes services sharing a transport while preserving personal provider names', () => {
 	const transport = { driver: 'http' };
-	const names = ['github', 'inventory', 'dispatch'].map((name) => connectionLabel(name, transport));
+	const names = ['mcp', 'inventory', 'dispatch'].map((name) => connectionLabel(name, transport));
 	expect(new Set(names).size).toBe(3);
-	expect(names[0]).toBe('GitHub');
+	expect(names[0]).toBe('MCP server');
 	expect(connectionLabel('personal_whatsapp', { driver: 'whatsapp', scope: 'personal' })).toBe('WhatsApp');
 });

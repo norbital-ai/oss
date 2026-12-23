@@ -958,7 +958,6 @@ describe('the built-in layer is compiled as a workspace is', () => {
 					'chat:chat:workspace',
 					'discord:discord:workspace',
 					'email:email:workspace',
-					'github:http:workspace',
 					'mcp:mcp:workspace',
 					'personal_email:email:personal',
 					'personal_whatsapp:whatsapp:personal',

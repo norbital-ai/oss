@@ -1,8 +1,9 @@
-<!-- The administrator's workspace connections (workspace integrations only; a member's own accounts are theirs, at
-`/connections`), each a row that opens in place (`ConnectionDetails`), or the envoys and their channels. -->
+<!-- One tab of Settings → Connections: the workspace's connections of one kind (channels, integrations or MCP servers;
+a member's own accounts are theirs, at `/connections`), each a row that opens in place (`ConnectionDetails`), or the
+envoys and their channels. -->
 <script lang="ts">
 	import { fork, observe_once } from '@norbital-ai/ui/effect';
-	import { Effect } from 'effect';
+	import { Effect, Predicate } from 'effect';
 	import type { Value } from '@norbital-ai/store/kind';
 	import type { InstanceState } from '@norbital-ai/host-api';
 	import { create_radio_group, watch } from '@norbital-ai/ui/behaviors';
@@ -23,12 +24,14 @@
 	import ConnectionDetails from './ConnectionDetails.svelte';
 	import McpSettings from './McpSettings.svelte';
 	import {
+		connectionKind,
 		connectionLabel,
 		driverIcon,
 		instanceMade,
 		workspaceChoice,
 		workspaceConnection,
 		type ConnectionDetailsProps,
+		type ConnectionKind,
 		type IntegrationUi
 	} from './setup.ts';
 	import type { Json } from '../../decl/values.ts';
@@ -47,7 +50,7 @@
 		locale,
 		integration_uis,
 		reload,
-		connections = false,
+		show,
 		configuration = null
 	}: {
 		ctx: UiContext;
@@ -60,7 +63,8 @@
 		integration_uis?: { readonly [integration: string]: IntegrationUi } | undefined;
 		/** Re-reads the settings after a write. */
 		reload: () => Effect.Effect<void>;
-		connections?: boolean;
+		/** The kind of connection this tab lists, or the envoys. */
+		show: ConnectionKind | 'envoys';
 		configuration?: SystemUiIntent | null;
 	} = $props();
 
@@ -76,16 +80,18 @@
 			.filter((ec) => ec.integration === instanceId)
 			.map((ec) => settings.envoys.find((e) => e.id === ec.envoy))
 			.filter((e): e is NonNullable<typeof e> => e !== undefined);
-	/** Programmatic workspace connections (`owner === null`, excluding envoy-only channels). */
+	/** This tab's workspace connections (`owner === null`, excluding envoy-only channels). */
 	const workspaceInstances = $derived(
-		settings.instances.filter((i) =>
-			workspaceConnection(i, settings.envoy_channels, declaredIntegrations)
+		settings.instances.filter(
+			(i) =>
+				workspaceConnection(i, settings.envoy_channels, declaredIntegrations) &&
+				connectionKind(definition(i.integration)) === show
 		)
 	);
-	/** Workspace choices include built-in services, with custom definitions first. */
+	/** What this tab can add, the workspace's own definitions first. */
 	const workspaceDefinitions = $derived(
 		settings.integrations
-			.filter(workspaceChoice)
+			.filter((d) => workspaceChoice(d) && connectionKind(d) === show)
 			.toSorted((a, b) => Number(b.custom === true) - Number(a.custom === true) || a.name.localeCompare(b.name))
 	);
 	const memberChoices = $derived(
@@ -99,38 +105,53 @@
 			}))
 	);
 	const installedDefinitions = $derived(new Set(workspaceInstances.map((i) => i.integration)));
-	/** What a connection is for: messages in and out, another system's data, or tools for Norbius. */
-	const GROUPS = [
-		{
-			kind: 'channel',
+	/** Each tab in the person's words: what it holds, and what adding to it is called. */
+	const TABS = {
+		channel: {
 			title: 'Channels',
-			hint: 'Where messages come in and go out. Envoys answer on them, and automations send through them.'
+			hint: 'Where messages come in and go out. Envoys answer on them, and automations send through them.',
+			add: 'Add channel',
+			none: 'No channels yet',
+			none_hint: 'A channel is an account messages arrive on: a chat number or a mailbox.'
 		},
-		{
-			kind: 'integration',
+		integration: {
 			title: 'Integrations',
-			hint: 'Other systems this workspace reads from and writes to.'
+			hint: 'The other systems this workspace’s own source declares. It reads from them and writes to them.',
+			add: 'Add account',
+			none: 'No integrations yet',
+			none_hint: 'An integration is declared in this workspace’s source, then connected here.'
 		},
-		{
-			kind: 'mcp',
+		mcp: {
 			title: 'MCP servers',
-			hint: 'Tool servers Norbius can use, added by their address.'
+			hint: 'Tool servers Norbius can use, added by their address.',
+			add: 'Add MCP server',
+			none: 'No MCP servers yet',
+			none_hint: 'Add a server by its address. Norbius is offered its tools once you have looked at them.'
 		}
-	] as const;
-	const kindOf = (def: Definition | undefined): (typeof GROUPS)[number]['kind'] =>
-		def?.driver === 'mcp' ? 'mcp' : def?.conversation === true ? 'channel' : 'integration';
-	/** Each group's connections, then what it can still add: a workspace adds any number of MCP servers. */
-	const groups = $derived(
-		GROUPS.map((group) => ({
-			...group,
-			instances: workspaceInstances.filter(
-				(i) => kindOf(definition(i.integration)) === group.kind
-			),
-			available: workspaceDefinitions.filter(
-				(d) => kindOf(d) === group.kind && (group.kind === 'mcp' || !installedDefinitions.has(d.name))
-			)
-		})).filter((group) => group.instances.length + group.available.length > 0)
+	} as const;
+	const tab = $derived(show === 'envoys' ? null : TABS[show]);
+	/**
+	 * A declared channel or integration that has no account yet stands in the list, to be set up. MCP servers are added
+	 * by address alone, so theirs is the one Add button.
+	 */
+	const unset = $derived(
+		show === 'mcp' ? [] : workspaceDefinitions.filter((d) => !installedDefinitions.has(d.name))
 	);
+	/** Adding opens the one definition there is, or the choice between several. */
+	const add = () => {
+		const [only, ...more] = workspaceDefinitions;
+		pickedNewDef = undefined;
+		filled = {};
+		view =
+			only !== undefined && more.length === 0
+				? { kind: 'create_configure', definition: only.name, request: { status: 'idle' } }
+				: { kind: 'create_pick' };
+	};
+	/** An MCP server is told from the next by where it is: its address, in place of the same sentence under each. */
+	const addressOf = (configuration: Json): string => {
+		const url = Predicate.isObject(configuration) ? configuration['url'] : undefined;
+		return typeof url === 'string' ? url : '';
+	};
 	const defTitle = (def: Definition) => (def.title ? t(def.title) : connectionLabel(def.name, def, t));
 	const hasRequiredConfig = (def: Definition) =>
 		Object.values(def.configuration).some((field) => field.optional !== true && field.default === undefined);
@@ -149,6 +170,9 @@
 	const open = $derived(view.kind === 'open' ? view.instanceId : null);
 	const creating = $derived(view.kind === 'create_pick' || view.kind === 'create_configure');
 	let pickedNewDef = $state<string | undefined>(undefined);
+	/** What Norbius's request already holds of the connection being added: its form opens on it. */
+	type Filled = { readonly name?: string; readonly configuration?: { readonly [key: string]: Json } };
+	let filled = $state.raw<Filled>({});
 	const chosenNewDef = $derived(pickedNewDef ?? workspaceDefinitions[0]?.name);
 	const newDefRadio = create_radio_group({
 		items: () => workspaceDefinitions.map((item) => item.name),
@@ -276,9 +300,11 @@
 
 	let configured = $state<string | null>(null);
 	watch([() => configuration, () => settings], ([intent, current]) => {
-		if (intent?.request.capability === 'integration.create' && connections && configured !== intent.key) {
+		if (intent?.request.capability === 'integration.create' && show !== 'envoys' && configured !== intent.key) {
 			configured = intent.key;
 			const selected = intent.request.integration;
+			const { name, configuration: given } = intent.request;
+			filled = { ...(name === undefined ? {} : { name }), ...(given === undefined ? {} : { configuration: given }) };
 			pickedNewDef = workspaceDefinitions.find((item) => item.name === selected)?.name;
 			view = pickedNewDef === undefined
 				? { kind: 'create_pick' }
@@ -297,7 +323,7 @@
 			current.instances.some(
 				(instance) =>
 					instance.id === record &&
-					workspaceConnection(instance, current.envoy_channels, declared) === connections
+					workspaceConnection(instance, current.envoy_channels, declared) === (show !== 'envoys')
 			)
 		) {
 			configured = intent.key;
@@ -363,7 +389,11 @@
 	<IntegrationCard
 		driver={def?.driver ?? instance.integration}
 		name={instance.name}
-		description={def?.description ? t(def.description) : ''}
+		description={show === 'mcp'
+			? addressOf(instance.configuration)
+			: def?.description
+				? t(def.description)
+				: ''}
 		{providers}
 		providers_ready={!offers.loading}
 		instance={{ id: instance.id, status: instance.status, active: instance.active }}
@@ -385,63 +415,45 @@
 	/>
 {/snippet}
 
-{#if connections}
-	<Stack gap="lg" data-workspace-connections>
-		<div class="flex flex-wrap items-center justify-between gap-3">
-			<Stack gap="xs" class="min-w-0">
-				<h3 class="text-sm font-medium text-foreground">{t('Workspace connections')}</h3>
-				<p class="text-meta">
-					{t('Accounts the whole workspace shares, set up once by an administrator. Members connect their own accounts under My connections.')}
-				</p>
-			</Stack>
-			<Button
-				variant="outline"
-				onclick={() => {
-					pickedNewDef = undefined;
-					view = { kind: 'create_pick' };
-				}}
-			>
-				<Icon name="lucide:plus" class="size-4" />{t('Add connection')}
-			</Button>
-		</div>
+{#if tab !== null}
+	<Stack gap="md" data-workspace-connections={show}>
+		<Stack gap="xs">
+			<div class="flex min-h-8 min-w-0 items-center justify-between gap-3">
+				<h3 class="min-w-0 truncate text-sm font-medium text-foreground">{t(tab.title)}</h3>
+				{#if workspaceDefinitions.length > 0 && unset.length < workspaceDefinitions.length}
+					<Button variant="outline" class="shrink-0" onclick={add} data-connection-add>
+						<Icon name="lucide:plus" class="size-4" />{t(tab.add)}
+					</Button>
+				{/if}
+			</div>
+			<p class="text-meta">{t(tab.hint)}</p>
+		</Stack>
 
 		{#if offers.error !== undefined}
 			<p role="alert" class="text-sm text-destructive">{t(offers.error.message)}</p>
 		{/if}
 
-		{#each groups as group (group.kind)}
-			<Stack gap="sm">
-				<Stack gap="xs">
-					<h4 class="text-overline">{t(group.title)}</h4>
-					<p class="text-meta">{t(group.hint)}</p>
-				</Stack>
-				{#each group.instances as instance (instance.id)}
-					{@render connection(instance)}
-				{/each}
-				{#each group.available as def (def.name)}
-					<IntegrationCard
-						driver={def.driver}
-						name={defTitle(def)}
-						description={def.description ? t(def.description) : ''}
-						providers={offerOf(def.name)?.providers ?? []}
-						providers_ready={!offers.loading}
-						instance={null}
-						client={(id) => api.integration(id)}
-						create={() => installDefinition(def)}
-						ui={integration_uis?.[def.name]}
-						{t}
-						{locale}
-					/>
-				{/each}
-			</Stack>
-		{:else}
-			<EmptyState
-				variant="inset"
-				icon="link"
-				title={t('Workspace connections')}
-				hint={t('Choose an integration, name the account, then pair its provider.')}
+		{#each workspaceInstances as instance (instance.id)}
+			{@render connection(instance)}
+		{/each}
+		{#each unset as def (def.name)}
+			<IntegrationCard
+				driver={def.driver}
+				name={defTitle(def)}
+				description={def.description ? t(def.description) : ''}
+				providers={offerOf(def.name)?.providers ?? []}
+				providers_ready={!offers.loading}
+				instance={null}
+				client={(id) => api.integration(id)}
+				create={() => installDefinition(def)}
+				ui={integration_uis?.[def.name]}
+				{t}
+				{locale}
 			/>
 		{/each}
+		{#if workspaceInstances.length === 0 && unset.length === 0}
+			<EmptyState variant="inset" icon="link" title={t(tab.none)} hint={t(tab.none_hint)} />
+		{/if}
 	</Stack>
 
 	{#snippet newConnectionFooter()}
@@ -473,7 +485,7 @@
 				view = { kind: 'list' };
 			}
 		}}
-		title={t('New connection')}
+		title={t(tab.add)}
 		memory="settings-new-connection"
 		class={new_definition && Object.keys(new_definition.configuration).length === 0 ? '[--sheet-h:auto]' : ''}
 		footer={new_definition === undefined && workspaceDefinitions.length > 0
@@ -522,24 +534,26 @@
 					</Grid>
 				{:else}
 					{@const creating_fields = new_definition.configuration}
-					<Inline gap="sm" align="center" justify="between">
-						<Inline gap="sm" align="center" class="min-w-0">
-							<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
-								<Icon name={driverIcon(new_definition.driver)} class="size-4" />
-							</span>
-							<span class="truncate text-sm font-medium text-foreground">
-								{defTitle(new_definition)}
-							</span>
+					{#if workspaceDefinitions.length > 1}
+						<Inline gap="sm" align="center" justify="between">
+							<Inline gap="sm" align="center" class="min-w-0">
+								<span class="grid size-8 shrink-0 place-items-center rounded-control border border-border bg-background">
+									<Icon name={driverIcon(new_definition.driver)} class="size-4" />
+								</span>
+								<span class="truncate text-sm font-medium text-foreground">
+									{defTitle(new_definition)}
+								</span>
+							</Inline>
+							<Button
+								variant="ghost"
+								onclick={() => {
+									view = { kind: 'create_pick' };
+								}}>{t('Change')}</Button
+							>
 						</Inline>
-						<Button
-							variant="ghost"
-							onclick={() => {
-								view = { kind: 'create_pick' };
-							}}>{t('Change')}</Button
-						>
-					</Inline>
-					{#if new_definition.description}
-						<p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">{t(new_definition.description)}</p>
+						{#if new_definition.description}
+							<p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">{t(new_definition.description)}</p>
+						{/if}
 					{/if}
 					{#key new_definition.name}
 						{#await integration_uis?.[new_definition.name]?.setup?.()}
@@ -563,9 +577,15 @@
 									mode="create"
 									values={{
 										integration: new_definition.name,
-										name: defTitle(new_definition)
+										// a server is named for what it is; any other account takes its definition's name
+										...(filled.name !== undefined
+											? { name: filled.name }
+											: show === 'mcp'
+												? {}
+												: { name: defTitle(new_definition) }),
+										...(filled.configuration === undefined ? {} : { configuration: filled.configuration })
 									}}
-									submit={t('Create connection')}
+									submit={t(tab.add)}
 									on_outcome={(outcome) => {
 										if (outcome.kind !== 'committed') return;
 										const record = outcome.records.find((row) => row.model === 'sys_integration');
@@ -576,7 +596,7 @@
 								>
 									<Field {ctx} name="name" label={t('Name')} />
 									{#if Object.keys(creating_fields).length > 0}
-										<Field {ctx} name="configuration" label={t('Configuration')}>
+										<Field {ctx} name="configuration" label="">
 											{#snippet editor(field)}
 												{#if new_definition.driver === 'mcp'}
 													<McpSettings client={null} policies={settings.policies} {field} {t} />

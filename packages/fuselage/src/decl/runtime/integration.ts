@@ -6,7 +6,7 @@ export type { CalendarEvent } from '@norbital-ai/host-api';
 // on and the inline `test` and `check` bodies.
 // What a connection exchanges is declared on the models it syncs (`model(…).syncs`, `./sync.ts`). Fuselage's workspace
 // conversation definitions (whatsapp, email, telegram, slack, discord, wechat, chat), its personal ones (personal_email,
-// personal_whatsapp) and built-in `github` (`http`) are this same declaration in its system layer.
+// personal_whatsapp) and `mcp` are this same declaration in its system layer.
 import type { Actor, Handle } from '../access/actor.ts';
 import { Record as EffectRecord, Schema } from 'effect';
 import { FieldData } from '../field-data.ts';
@@ -609,7 +609,7 @@ export type Integration<N extends string, S> = {
  * scope) and `classifier` (smart/all/off intake mode, verbal instructions and per-connection automation toggles) fields
  * on `sys_integration`. What it exchanges is declared on models:
  * `sync('<model>', '<sync>', { with: '<name>', read?, write? })` in the model's `+<sync>.sync.ts`. `name` must equal the folder name. The definition carries no provider protocol:
- * conversation platforms (and built-in `github` over `http`) live in the system layer and use host-registered providers, which a workspace cannot supply.
+ * conversation platforms and MCP servers live in the system layer and use host-registered providers, which a workspace cannot supply.
  * @returns Declaration metadata and its attached bodies.
  * @example
  * import { integration } from '@norbital-ai/fuselage';

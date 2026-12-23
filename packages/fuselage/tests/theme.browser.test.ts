@@ -96,10 +96,10 @@ it('keeps a compact desktop button and gives the same action a thumb-sized targe
 		let changes = 0;
 		coarse.addEventListener('change', () => changes++);
 		await touch(true);
-		await expect.poll(() => button.offsetHeight).toBeGreaterThanOrEqual(44);
+		await expect.poll(() => button.offsetHeight).toBeGreaterThanOrEqual(36);
 		// Only this query and the desktop fixture's touch detector can relay the switch.
 		expect(changes).toBeLessThanOrEqual(2);
-		expect(button.offsetWidth).toBeGreaterThanOrEqual(44);
+		expect(button.offsetWidth).toBeGreaterThanOrEqual(36);
 		expect(getComputedStyle(document.documentElement).touchAction).toBe('manipulation');
 	} finally {
 		await touch(false);

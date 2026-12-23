@@ -436,7 +436,7 @@ export interface LinksPort {
 /** The host path an OAuth provider redirects back to after a link's consent. */
 export const OAUTH_CALLBACK = '/hooks/oauth/callback';
 /** An OAuth provider a host holds a client for. */
-export type OAuthVendor = 'google';
+export type OAuthVendor = 'google' | 'github';
 /** A host's OAuth client: its id and secret. */
 export type OAuthClient = { readonly id: string; readonly secret: string };
 /** One configuration or credential field a definition declares, as a provider reads it: its label and whether it may be left out. */

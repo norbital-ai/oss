@@ -151,7 +151,7 @@ answers in words, one numbered paragraph a question.
 			</fieldset>
 		{/each}
 		<div class="flex items-center justify-end gap-2 pt-0.5">
-			<Button type="submit" class="h-7 px-3 text-xs" disabled={off}>{t('Answer & resume')}</Button>
+			<Button type="submit" disabled={off}>{t('Answer & resume')}</Button>
 		</div>
 	</form>
 {:else}

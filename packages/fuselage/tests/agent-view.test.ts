@@ -801,6 +801,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 
 	it('formats permission scopes into plain English and localized Chinese', () => {
 		expect(scopeWords('act:activities.create')).toBe('Create activities');
+		expect(scopeWords('task:act:activities.create')).toBe('Create activities');
 		expect(scopeWords('act:sales_order.create,order_line.create')).toBe(
 			'Create sales order, Create order line'
 		);

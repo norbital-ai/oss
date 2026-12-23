@@ -22,7 +22,7 @@
 </script>
 
 <li
-	class="flex h-7 items-center gap-1.5 text-xs text-muted-foreground pointer-coarse:h-11 {working
+	class="flex h-7 items-center gap-1.5 text-xs text-muted-foreground pointer-coarse:h-9 {working
 		? ''
 		: 'invisible'}"
 	aria-hidden={!working || undefined}

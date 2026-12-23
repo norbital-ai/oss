@@ -217,7 +217,7 @@ export function navigation_model(
 								leaf('organization', 'Organization', 'concept:workspace', '/settings/organization'),
 								leaf(
 									'integrations',
-									'Integrations',
+									'Connections',
 									'concept:integrations',
 									'/settings/integrations'
 								),

@@ -39,7 +39,7 @@ control's height.
 	<Editor {...props} />
 {:else if pending !== undefined}
 	{#await pending}
-		<div class="h-8 w-full pointer-coarse:min-h-11" aria-busy="true"></div>
+		<div class="h-8 w-full pointer-coarse:min-h-9" aria-busy="true"></div>
 	{:then Editor}
 		<Editor {...props} />
 	{:catch error}

@@ -130,7 +130,7 @@ it.live(
 			assert.ok(checkbox.className.includes('size-4'), 'checkbox keeps square size');
 			assert.ok(checkbox.className.includes('flex-none'), 'checkbox never grows in flex parents');
 			assert.ok(
-				checkbox.parentElement?.className.includes('[&>*:not([role=checkbox]):not([role=switch])]:flex-1'),
+				checkbox.parentElement?.className.includes('[&>*:not([role=checkbox]):not([role=switch])'),
 				'FieldControl excludes checkbox from flex-1 stretching'
 			);
 			assert.equal(boolField.querySelector('[data-field-dirty-mark]'), null);

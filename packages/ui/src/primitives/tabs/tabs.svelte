@@ -114,6 +114,11 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 		key: (tab) => tab.name,
 		active: () => active
 	});
+	/** What the overflow's trigger says: the selected tab when it holds it, so the strip always names where you are. */
+	const overflowLabel = $derived(
+		(strip.active_in_hidden ? tabs.find((tab) => tab.name === active)?.title : undefined) ??
+			t('moreTabs')
+	);
 	const roving = create_roving_focus({
 		items: () => strip.visible.map((tab) => tab.name),
 		active: () => active,
@@ -210,7 +215,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 				{/each}
 				{#if strip.has_overflow}
 					<Popover.Root bind:open={strip.more_open}>
-						<OverflowTrigger active={strip.active_in_hidden} label={t('moreTabs')} class={triggerClass} />
+						<OverflowTrigger active={strip.active_in_hidden} label={overflowLabel} class={triggerClass} />
 						<Popover.Content align="end" class="flex w-56 flex-col gap-0.5 p-1">
 							{#each strip.hidden as tab (tab.name)}
 								<button
@@ -236,7 +241,7 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 					{#each tabs as tab (tab.name)}<span class={triggerClass}>{@render label(tab)}</span
 						>{/each}
 					<span class={triggerClass}
-						><Icon name="lucide:ellipsis" class={TAB_ICON} /><span>{t('moreTabs')}</span></span
+						><Icon name="lucide:ellipsis" class={TAB_ICON} /><span>{overflowLabel}</span></span
 					>
 				</div>
 			</div>

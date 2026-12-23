@@ -61,7 +61,7 @@ A selectable value. Touch users can tap plain text to copy. Links and other cont
 			type="button"
 			data-copy-value
 			aria-label={t('copy') + ' ' + text}
-			class="relative isolate flex max-w-full min-w-0 items-center rounded-inset text-start select-text [--hit-target:0px] before:absolute before:start-0 before:top-1/2 before:-z-10 before:h-11 before:w-full before:min-w-11 before:-translate-y-1/2 focus-visible:outline-2 focus-visible:outline-ring active:bg-surface-track"
+			class="relative isolate flex max-w-full min-w-0 items-center rounded-inset text-start select-text [--hit-target:0px] before:absolute before:start-0 before:top-1/2 before:-z-10 before:h-9 before:w-full before:min-w-9 before:-translate-y-1/2 focus-visible:outline-2 focus-visible:outline-ring active:bg-surface-track"
 			onclick={copy}
 		>
 			{@render value()}

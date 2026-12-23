@@ -191,14 +191,27 @@ it.each(['en', 'zh'])('an overflow tab keeps its selection with %s chrome', asyn
 		flushSync();
 		const strip = [...target.querySelectorAll('[role=tab]')].map((e) => e.textContent?.trim());
 		expect(strip).toEqual(['Leave']);
+		// the overflow names the selected tab it holds, so the strip always says where you are
 		const more = target.querySelector<HTMLButtonElement>('[data-tabs-more]');
-		expect(more?.textContent?.trim()).toBe(locale === 'zh' ? '更多' : 'More');
+		expect(more?.textContent?.trim()).toBe('Suspension');
 		expect(more?.dataset['state']).toBe('active');
 		more?.click();
 		await tick();
 		flushSync();
 		expect(document.querySelector('[aria-current=page]')?.textContent?.trim()).toBe('Suspension');
 		await unmount(view);
+		// with the selection in the strip, it is More in the chrome's language
+		const other = mount(Tabs, {
+			target,
+			props: { tabs, value: 'Leave' },
+			context: new Map([[Symbol.for('norbital.ui.text'), ui_text_for(locale)]])
+		});
+		await tick();
+		flushSync();
+		const rest = target.querySelector<HTMLButtonElement>('[data-tabs-more]');
+		expect(rest?.textContent?.trim()).toBe(locale === 'zh' ? '更多' : 'More');
+		expect(rest?.dataset['state']).toBe('inactive');
+		await unmount(other);
 	} finally {
 		if (width) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width);
 		if (room) Object.defineProperty(HTMLElement.prototype, 'clientWidth', room);

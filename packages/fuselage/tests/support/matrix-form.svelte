@@ -52,7 +52,7 @@
 			</InputGroup>
 		</FieldControl>
 	</Grid>
-	<div class="flex min-h-8 items-center justify-between pointer-coarse:min-h-11">
+	<div class="flex min-h-8 items-center justify-between pointer-coarse:min-h-9">
 		<h3 class="font-medium">Schedule</h3>
 		{#if !readonly}
 			<Button size="icon" variant="outline" aria-label="Add"><Icon icon="lucide:plus" class="size-4" /></Button>

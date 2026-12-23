@@ -1,6 +1,6 @@
 <!--
 	Built-in message & delivery history for any conversation connection (`sys_message`), shared by
-	personal `/connections` and administrator Settings → Integrations → Connections.
+	personal `/connections` and administrator Settings → Connections.
 -->
 <script lang="ts">
 	import { Effect } from 'effect';

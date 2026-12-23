@@ -243,8 +243,8 @@ const sweepingImport = (input: Json | undefined): boolean =>
 	((isList(input['rows']) && input['rows'].length > 1) || isObj(input['prune']));
 
 /**
- * A write the person confirms on a card: a delete, a batch of more than one row, an import that prunes, or an update
- * that deletes a child. One plain create or update runs directly.
+ * A write refused where no person can confirm it: a delete, a batch of more than one row, an import that prunes, or an
+ * update that deletes a child.
  */
 export const sweeping = (callable: string, input: Json | undefined): boolean => {
 	switch (callable.slice(callable.lastIndexOf('.') + 1)) {

@@ -4271,7 +4271,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 													numeric(col.field) && 'text-right font-mono tabular-nums',
 													ci === 0 && 'text-[13px] font-medium',
 													embedded && 'align-middle',
-													row_trailing && ci === ordered.length - 1 && 'pr-9! pointer-coarse:pr-12!'
+													row_trailing && ci === ordered.length - 1 && 'pr-9! pointer-coarse:pr-10!'
 												]}
 												style={[
 													sized(w),

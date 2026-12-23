@@ -88,7 +88,7 @@ export function tourTargets(
 	};
 	if (b.admin && b.surfaces.settings) {
 		utility('organization', 'Organization', '/settings/organization');
-		utility('integrations', 'Integrations', '/settings/integrations');
+		utility('integrations', 'Connections', '/settings/integrations');
 		targets.push({
 			id: 'envoys',
 			label: 'New envoy',

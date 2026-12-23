@@ -118,7 +118,7 @@
 					},
 					(field) => locked(model_fields, record, spec.locks)(field),
 					(automation, input) => fuselage.run(automation, input),
-					storageKey
+					{ kind: 'save', draft: storageKey }
 				);
 	if (matching) untrack(() => form.prefill(values));
 	// a shared (RecordShell-owned) form takes this view's acts too: its one footer Save commits them
@@ -192,7 +192,8 @@
 	);
 	const update = $derived(spec.target.of === 'model' && spec.target.mode === 'update');
 	// A matching record's standard controls belong to its fixed native footer; independent forms own their submit.
-	const ownSubmit = $derived(!matching || (!update && nativeSubmit === undefined));
+	const proposed = form.purpose.kind === 'proposal';
+	const ownSubmit = $derived(!matching || (!update && nativeSubmit === undefined && !proposed));
 	const exposure = $derived(
 		spec.target.of === 'model' ? ctx.ui.kinds.catalog?.[spec.target.model] : undefined
 	);
@@ -297,7 +298,7 @@
 					>
 				{/if}
 				<!-- what a save was refused for stands beside the buttons, where it moves nothing; without them it is told here -->
-				{#if form.notice && (form.notice.tone === 'info' || (ownSubmit && !saves))}
+				{#if form.notice && (form.notice.tone === 'info' || proposed || (ownSubmit && !saves))}
 					<Alert
 						variant={form.notice.tone === 'danger' ? 'destructive' : form.notice.tone}
 						role={form.notice.tone === 'danger' ? 'alert' : 'status'}
@@ -314,8 +315,9 @@
 					/>{/if}
 			</div>
 		</div>
-		<!-- the action footer : a hairline above, unsaved changes said beside the buttons; none on a readonly form without actions -->
-		{#if saves || actions}<footer
+		<!-- the action footer : a hairline above, unsaved changes said beside the buttons; none on a readonly form without
+		     actions, nor on a proposal, whose host sends it -->
+		{#if saves || (actions && !proposed)}<footer
 				class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t py-3"
 				data-form-footer
 			>

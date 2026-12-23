@@ -1,7 +1,8 @@
 <!-- What a held call would do, in the form its kind reads best: rows of an act, notes, an HTTP request, else its input. -->
 <script lang="ts">
 	import { Badge, Icon, StructuredData, type UiContext } from '@norbital-ai/ui';
-	import type { AgentRow } from '../../protocol/wire.ts';
+	import type { HeldCall } from '../../protocol/schema.ts';
+	import type { ActCard } from './act-card.svelte.ts';
 	import ActInput from './ActInput.svelte';
 	import Chevron from './Chevron.svelte';
 	import { memoryNotes, scopeWords } from './confirm.ts';
@@ -11,17 +12,22 @@
 	let {
 		ctx,
 		call,
+		card,
+		busy,
 		t
 	}: {
 		ctx: UiContext;
-		call: NonNullable<AgentRow['call']>;
+		call: HeldCall;
+		/** An act's rows, as the person has them open. */
+		card: ActCard;
+		busy: boolean;
 		t: (key: string) => string;
 	} = $props();
 	const request = $derived(call.name === 'http' && is_object(call.input) ? call.input : null);
 </script>
 
 {#if call.name === 'act'}
-	<ActInput {ctx} input={call.input} {t} />
+	<ActInput {ctx} input={call.input} {card} {busy} {t} />
 {:else if call.name === 'memory'}
 	<ul class="divide-y divide-border/60" data-confirm-memory>
 		{#each memoryNotes(call.input) as { scope, title, text } (`${scope}:${title}`)}

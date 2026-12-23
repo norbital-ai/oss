@@ -35,11 +35,19 @@
 	import type { Act } from '../Acts.svelte';
 	import Acts from '../Acts.svelte';
 	import { chosenLocale, usd } from '../i18n.ts';
-	import { workspaceChoice, workspaceConnection, type IntegrationUi } from '../integration/setup.ts';
+	import {
+		CONNECTION_KINDS,
+		connectionKind,
+		workspaceChoice,
+		workspaceConnection,
+		type ConnectionKind,
+		type IntegrationUi
+	} from '../integration/setup.ts';
 	import { SYSTEM_UI, type SystemUiIntent } from '../../protocol/system-ui.ts';
 	import DetailSheet from '../DetailSheet.svelte';
 	import SecretInput from '../SecretInput.svelte';
 	import Integrations from '../integration/Integrations.svelte';
+	import Skills from './Skills.svelte';
 	import Teams from './Teams.svelte';
 	import SystemPage from '../SystemPage.svelte';
 	import organizationBanner from '../assets/banners/organization.jpg';
@@ -75,7 +83,7 @@
 	const secretInputId = `fuselage-secret-value-${settingsUid}`;
 	const TITLES: { readonly [k in SettingsTab]: string } = {
 		organization: 'Organization',
-		integrations: 'Integrations',
+		integrations: 'Connections',
 		secrets: 'Secrets'
 	};
 	const ICONS: { readonly [k in SettingsTab]: string } = {
@@ -85,7 +93,7 @@
 	};
 	const DESCRIPTIONS: { readonly [k in SettingsTab]: string } = {
 		organization: 'Workspace identity, branding and assistant limits.',
-		integrations: 'Connections, envoys and API keys for this workspace.',
+		integrations: 'Channels, integrations, MCP servers, skills, envoys and API keys for this workspace.',
 		secrets: 'Write-only values the workspace source reads by name.'
 	};
 	const BANNERS: { readonly [k in SettingsTab]: string } = {
@@ -129,10 +137,19 @@
 	const declaredIntegrations = $derived(
 		new Set((s?.integrations ?? []).filter((d) => d.declared).map((d) => d.name))
 	);
-	const hasConnections = $derived(
-		s !== null &&
-			(s.integrations.some(workspaceChoice) ||
-				s.instances.some((i) => workspaceConnection(i, s.envoy_channels, declaredIntegrations)))
+	/** The kinds of connection this workspace can hold or holds: each is a tab. */
+	const connectionTabs = $derived(
+		s === null
+			? []
+			: CONNECTION_KINDS.filter(
+					(kind) =>
+						s.integrations.some((d) => workspaceChoice(d) && connectionKind(d) === kind) ||
+						s.instances.some(
+							(i) =>
+								workspaceConnection(i, s.envoy_channels, declaredIntegrations) &&
+								connectionKind(s.integrations.find((d) => d.name === i.integration)) === kind
+						)
+				)
 	);
 	let mutationError = $state<string | null>(null);
 	let brandSave = $state<
@@ -317,7 +334,7 @@
 	watch(
 		() => tourPanel,
 		(intent) => {
-			if (intent) integrationTab = intent.panel;
+			if (intent) integrationTab = intent.panel === 'connections' ? connectionTabs[0] : intent.panel;
 		}
 	);
 	let configured = $state<string | null>(null);
@@ -326,15 +343,24 @@
 		configured = intent.key;
 		const request = intent.request;
 		const declared = new Set(settings.integrations.filter((d) => d.declared).map((d) => d.name));
+		const kindOf = (integration: string | undefined) =>
+			connectionKind(settings.integrations.find((d) => d.name === integration));
+		const managed =
+			request.capability === 'integration.manage'
+				? settings.instances.find(
+						(instance) =>
+							instance.id === request.record &&
+							workspaceConnection(instance, settings.envoy_channels, declared)
+					)
+				: undefined;
 		integrationTab =
-			request.capability === 'integration.manage' &&
-			settings.instances.some(
-				(instance) =>
-					instance.id === request.record &&
-					workspaceConnection(instance, settings.envoy_channels, declared)
-			)
-				? 'connections'
-				: SYSTEM_UI[request.capability].tab;
+			managed !== undefined
+				? kindOf(managed.integration)
+				: request.capability === 'integration.create'
+					? 'integration' in request
+						? kindOf(request.integration)
+						: connectionTabs[0]
+					: SYSTEM_UI[request.capability].tab;
 		if (request.capability === 'api_key.create') {
 			keyDialog = { kind: 'form', keyName: '', keyTeam: '', submitting: false };
 		} else if (request.capability === 'api_key.manage') open = { kind: 'key', id: request.record };
@@ -938,9 +964,25 @@
 		/>
 		</div>
 	{:else if tab === 'integrations'}
-		{#snippet connectionsTab()}
+		{#snippet connectionsOf(show: ConnectionKind)}
 			<Integrations {ctx}
-				connections
+				{show}
+				configuration={integrationTab === show ? configuration : null}
+				{api}
+				{fuselage}
+				{t}
+				settings={s}
+				locale={chosenLocale(workspace.locale)}
+				{integration_uis}
+				reload={load}
+			/>
+		{/snippet}
+		{#snippet channelsTab()}{@render connectionsOf('channel')}{/snippet}
+		{#snippet integrationsTab()}{@render connectionsOf('integration')}{/snippet}
+		{#snippet mcpTab()}{@render connectionsOf('mcp')}{/snippet}
+		{#snippet envoysTab()}
+			<Integrations {ctx}
+				show="envoys"
 				{configuration}
 				{api}
 				{fuselage}
@@ -951,15 +993,14 @@
 				reload={load}
 			/>
 		{/snippet}
-		{#snippet envoysTab()}
-			<Integrations {ctx}
-				{configuration}
+		{#snippet skillsTab()}
+			<Skills
+				{ctx}
 				{api}
 				{fuselage}
 				{t}
 				settings={s}
 				locale={chosenLocale(workspace.locale)}
-				{integration_uis}
 				reload={load}
 			/>
 		{/snippet}
@@ -995,22 +1036,22 @@
 				{/snippet}
 			</Table>
 		{/snippet}
-		<div class="contents" {@attach primaryTabAnchor('integrations')} {@attach tourAnchor('shared', '[role="tab"][id$="-tab-connections"]')}>
+		<div class="contents" {@attach primaryTabAnchor('integrations')} {@attach tourAnchor('shared', `[role="tab"][id$="-tab-${connectionTabs[0] ?? 'envoys'}"]`)}>
 		<Tabs
 			class="min-h-0 flex-1"
-			value={integrationTab ?? (hasConnections ? 'connections' : 'envoys')}
+			value={integrationTab ?? connectionTabs[0] ?? 'envoys'}
 			on_value_change={(value) => (integrationTab = value)}
 			orientation="horizontal"
 			tabs={[
-				...(hasConnections
-					? [
-							{
-								name: 'connections',
-								title: t('Connections'),
-								icon: 'concept:integrations',
-								body: connectionsTab
-							}
-						]
+				...connectionTabs.map((kind) =>
+					kind === 'channel'
+						? { name: kind, title: t('Channels'), icon: 'lucide:messages-square', body: channelsTab }
+						: kind === 'integration'
+							? { name: kind, title: t('Integrations'), icon: 'concept:integrations', body: integrationsTab }
+							: { name: kind, title: t('MCP servers'), icon: 'lucide:plug-zap', body: mcpTab }
+				),
+				...(workspace.skills === true
+					? [{ name: 'skills', title: t('Skills'), icon: 'lucide:package', body: skillsTab }]
 					: []),
 				{ name: 'envoys', title: t('Envoys'), icon: 'lucide:bot', body: envoysTab },
 				{ name: 'keys', title: t('API keys'), icon: 'lucide:key-round', body: keysTab }

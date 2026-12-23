@@ -247,7 +247,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	{@const period = kind.kind === 'period'}
 	<span data-calendar-value class={cn('flex min-w-0 items-center gap-2 font-normal', className)}>
 		<Icon icon={period ? 'lucide:calendar-range' : 'lucide:calendar'} class="size-4 shrink-0 text-muted-foreground" />
-		<CopyText tap_to_copy {id} {text} class={cn('items-center', period ? 'text-sm' : 'text-xs pointer-coarse:text-sm')}>
+		<CopyText tap_to_copy {id} {text} class={cn('items-center', period ? 'text-sm' : 'text-xs pointer-coarse:text-[0.8125rem]')}>
 			<span class="block truncate" title={text}>{text}</span>
 		</CopyText>
 	</span>

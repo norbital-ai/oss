@@ -6,7 +6,7 @@ description: Protocol for deciding when to create a personal or workspace skill 
 ---
 
 1. Write a skill only for a repeatable procedure or decision protocol that recurs across turns. Standing workspace rules belong in `+agent.md` / `+agent.external.md`; deterministic writes, transactions and schedules belong in transforms, effects or automations; tunable rules and catalogues live in runtime records. Skills are procedure, never authority or secret storage.
-2. Choose the narrowest authorized home. When offered, personal_skill saves one person's private procedure. Version shared instructions in src/agent/skill/<name>/+skill.md. Check existing skills before adding one.
+2. Choose the narrowest authorized home. When offered, personal_skill saves one person's private procedure. An administrator's workspace_skills installs a published one for all staff. Version shared instructions in src/agent/skill/<name>/+skill.md. Check existing skills before adding one.
 3. Describe inputs, expected outcome, decision points and handoff. Compose the current catalogue. Read live definitions, policies, versions and configuration before reuse. Never freeze a provider list, role, field value, example or routing rule into general guidance.
 4. Make frontmatter `description:` a concrete trigger contract (when to load and what procedure it governs), since the catalogue shows only name and description before reading.
 5. Keep protocols short, numbered and general: imperative steps, decision criteria, refusals and required verification evidence. Never turn one example into a universal rule or embed customer data, sample records, IDs or code blocks.

@@ -32,6 +32,7 @@ import type {
 import type { MigrationImpact } from './migration-impact.ts';
 import type { Off } from './off.ts';
 import type { Release, Signal } from './ports.ts';
+import type { SkillsPort } from './skills.ts';
 import type { StudioPort } from './studio.ts';
 import type { TypingPort } from './typing.ts';
 import type { SupportedHostApiVersion } from './version.ts';
@@ -63,7 +64,7 @@ export type ShellNotice = {
 		readonly action?: string;
 	};
 };
-/** The shell's host parts; `studio` and `organization.write` may reject with an encoded `HostFailure`. */
+/** The shell's host parts; `studio`, `organization.write` and `skills` may reject with an encoded `HostFailure`. */
 export type ShellPorts = {
 	/** Read on every request: the host may rename or rebrand the workspace while it serves. */
 	readonly workspace: () => {
@@ -85,6 +86,8 @@ export type ShellPorts = {
 	readonly organization?: {
 		write(auth: Authority, branding: { logo: string | null }): Promise<void>;
 	};
+	/** The skills the workspace installed. A host that keeps none sets none, and Settings has no Skills tab. */
+	readonly skills?: SkillsPort;
 	/** The host's apex origin (sign-in hand-off, the workspace switcher). */
 	readonly apex?: string;
 	/** Set when this shell serves a preview environment: the live workspace's address (top-level preview loads redirect there). */
@@ -191,7 +194,10 @@ export type AgentPorts = {
 		| ((a: Authority, subject: ToolSubject) => Promise<readonly HostTool[]>);
 	/** A system agent's task ended (`ActiveWorkspace.task`, `ctx.ai.sys_2.task`): told once, whatever ended it. */
 	readonly task_ended?: (end: TaskEnd) => Promise<void>;
-	/** Host skills merged into `skill` on in-app staff turns: the platform authoring skill, the person's own skills. */
+	/**
+	 * Host skills merged into `skill` on in-app staff turns and system agents' tasks: the platform authoring skill, the
+	 * person's own skills and the workspace's installed ones (`SkillsPort`).
+	 */
 	readonly skills?: (a: Authority) => Promise<{ readonly [name: string]: HostSkill }>;
 	/** Reject pending host tool approvals from the previous turn; return only IDs actually rejected. */
 	readonly on_turn_start?: (conversation: string) => Promise<readonly string[]>;
@@ -315,7 +321,7 @@ export type LinkHost = {
 	 */
 	readonly oauth_callback?: { readonly url: string; readonly tenant: string };
 	readonly providers: readonly Provider[];
-	/** The host's OAuth clients (Google), signing in every definition that names none of its own. */
+	/** The host's OAuth clients (Google, GitHub), signing in every definition that names none of its own. */
 	readonly oauth?: Partial<Record<OAuthVendor, OAuthClient>>;
 	/** Runs `work` on the scope's current generation, outside compute admission (a link's ingest). */
 	enter<T>(work: (workspace: ActiveWorkspace) => Promise<T>): Promise<T>;

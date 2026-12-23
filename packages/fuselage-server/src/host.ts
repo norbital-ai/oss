@@ -93,6 +93,8 @@ export type HostSettings = {
 	master_key: Buffer;
 	/** Host Google app shared by Gmail and Calendar where the workspace declares none of its own. */
 	google_oauth: { id: string; secret: string } | null;
+	/** Host GitHub App (or OAuth App) that signs in to GitHub's MCP server, which registers no client by itself. */
+	github_oauth?: { id: string; secret: string };
 	transactional: Transactional;
 	providers: FacilityProviders;
 	/**
@@ -407,7 +409,10 @@ export const host: (
 			: yield* chromium_render(config.public_url, config.render.cdp);
 	const serving: Serving = {
 		providers: yield* to_drivers(drivers(), run),
-		...(config.google_oauth === null ? {} : { oauth: { google: config.google_oauth } }),
+		oauth: {
+			...(config.google_oauth === null ? {} : { google: config.google_oauth }),
+			...(config.github_oauth === undefined ? {} : { github: config.github_oauth })
+		},
 		...(convert === undefined ? {} : { convert }),
 		...(geo === undefined
 			? {}

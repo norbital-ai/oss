@@ -2,11 +2,11 @@
 // party's) depends on this package, never on Fuselage's engine; a release's Fuselage depends on it and answers it. It owns
 // every type that crosses: the `HostApi` a release answers (`host.ts`), the facilities and ports a host supplies
 // (`facilities.ts`, `ai.ts`, `browser.ts`, `guest.ts`, `media.ts`, `integrations.ts`, `db.ts`, `logs.ts`, `audit.ts`),
-// the authority a host reads (`authority.ts`), what a host adds to the agent (`tools.ts`) and Studio's port
-// (`studio.ts`), with the failures they share (`errors.ts`), the `Port` helpers that call them and the SQL wire both
-// database adapters and the engine share (`wire.ts`). It also holds the adapters every host binds the same way: System 1
-// (`system-1.ts`), Norbital Convert (`convert.ts`), the deadline timer (`deadline-timer.ts`) and the recovery storage
-// contract's reads of a branch without its release (`storage.ts`).
+// the authority a host reads (`authority.ts`), what a host adds to the agent (`tools.ts`), the skills a workspace
+// installs (`skills.ts`) and Studio's port (`studio.ts`), with the failures they share (`errors.ts`), the `Port` helpers
+// that call them and the SQL wire both database adapters and the engine share (`wire.ts`). It also holds the adapters
+// every host binds the same way: System 1 (`system-1.ts`), Norbital Convert (`convert.ts`), the deadline timer
+// (`deadline-timer.ts`) and the recovery storage contract's reads of a branch without its release (`storage.ts`).
 //
 // Versioning: `HOST_API_VERSION` is the current protocol integer, bumped on any wire change either side could misread;
 // `SUPPORTED_HOST_API_VERSIONS` (`SupportedHostApiVersion`) lists every major version this package speaks, mapped to
@@ -56,6 +56,7 @@ export * from './integrations.ts';
 export * from './mcp-link.ts';
 export * from './facilities.ts';
 export * from './tools.ts';
+export * from './skills.ts';
 export * from './typing.ts';
 export * from './diagnostic.ts';
 export * from './studio.ts';

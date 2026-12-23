@@ -88,7 +88,7 @@
 		ontoggle={(event) => (event.currentTarget.open ? opened.add(id) : opened.delete(id))}
 	>
 		<summary
-			class="inline-flex min-h-7 w-fit max-w-full pointer-coarse:min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-md -ml-1 px-1 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden"
+			class="inline-flex min-h-7 w-fit max-w-full pointer-coarse:min-h-9 cursor-pointer list-none items-center gap-1.5 rounded-md -ml-1 px-1 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden"
 			data-working={working || undefined}
 		>
 			{#if working}

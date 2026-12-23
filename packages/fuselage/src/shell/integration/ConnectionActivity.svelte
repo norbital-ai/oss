@@ -113,10 +113,11 @@
 </script>
 
 <div class="flex h-full min-h-0 min-w-0 flex-col gap-3" data-connection-activity {@attach attach(() => every)}>
-	<p class="min-h-5 max-w-full min-w-0 shrink-0 truncate text-meta" aria-live="polite" data-connection-freshness>
-		{said.join(' · ')}{#if health.error !== undefined}{t(health.error.message)}{/if}
-	</p>
 	{#if source.sync !== undefined}
+		<!-- its line is kept while the first read is out, so what follows does not move when it lands -->
+		<p class="min-h-5 max-w-full min-w-0 shrink-0 truncate text-meta" aria-live="polite" data-connection-freshness>
+			{said.join(' · ')}{#if health.error !== undefined}{t(health.error.message)}{/if}
+		</p>
 		{#if health.current?.webhooks_quiet}
 			<p class="text-sm text-warning">
 				{t('The other side has stopped telling us about changes; we find them by checking instead.')}

@@ -50,6 +50,7 @@ A related-record grid with explicit child operations, original revisions and par
 	import { changed, formSpec, locked } from '../form/draft.js';
 	import { pendingUnload } from '../form/unload.js';
 	import type { ChildOperation } from '../form/child-operations.js';
+	import type { FormPurpose } from '../form/proposal.js';
 	import { Button } from '../primitives/button/index.js';
 	import { confirm_action } from '../primitives/dialog/confirm.js';
 	import { ui_text } from '../primitives/utils.js';
@@ -194,6 +195,10 @@ A related-record grid with explicit child operations, original revisions and par
 			() => owner?.children[relation]?.filter((operation) => operation.action === 'link') ?? []
 		)
 	);
+	/** The record's form shows a proposal: this grid opens on what it does to these rows. */
+	const proposing = untrack(() => save === 'parent' && owner?.purpose.kind === 'proposal');
+	/** What the proposal does to rows this grid has not read yet: each joins its row once that is read. */
+	let waiting = $state.raw<readonly Exclude<ChildOperation, { action: 'create' }>[]>([]);
 	const linkedLabels = new SvelteMap<string, string>();
 	let linkBusy = $state(false);
 	let active = true;
@@ -208,6 +213,29 @@ A related-record grid with explicit child operations, original revisions and par
 	onDestroy(() => {
 		active = false;
 	});
+	/** The new rows a draft starts with: a restored draft's or a proposal's own, else a create form's values. */
+	function seed(): void {
+		if (owner === null || owner === undefined) return;
+		const persisted = owner.restored
+			? (owner.children[relation] ?? []).flatMap((operation) =>
+					operation.action === 'create' ? [operation.values] : []
+				)
+			: owner.child_seeds(relation);
+		for (const [index, values] of persisted.entries()) {
+			const key = `draft:restored:${index}`;
+			const entry = make(
+				{
+					id: key,
+					...(id === undefined || identity === undefined ? {} : { [identity.parent]: id }),
+					...values
+				},
+				true,
+				key,
+				proposing ? values : undefined
+			);
+			if (entry !== null) drafts.set(key, entry);
+		}
+	}
 	untrack(() => {
 		if (save !== 'parent' || owner === null || owner === undefined) return;
 		for (const [key, form] of owner.child_forms) {
@@ -226,32 +254,19 @@ A related-record grid with explicit child operations, original revisions and par
 					: {})
 			});
 		}
-		// a restored draft's created rows come back with it; otherwise a create form's values seed the first rows
+		if (proposing)
+			waiting = (owner.children[relation] ?? []).flatMap((operation) =>
+				operation.action === 'create' || operation.action === 'link' || drafts.has(operation.id)
+					? []
+					: [operation]
+			);
 		const already = [...owner.child_forms].some(
 			([key, form]) =>
 				key.startsWith(`${relation}:`) &&
 				form.spec.target.of === 'model' &&
 				form.spec.target.mode === 'create'
 		);
-		if (already) return;
-		const persisted = owner.restored
-			? (owner.children[relation] ?? []).flatMap((operation) =>
-					operation.action === 'create' ? [operation.values] : []
-				)
-			: owner.child_seeds(relation);
-		for (const [index, values] of persisted.entries()) {
-			const key = `draft:restored:${index}`;
-			const entry = make(
-				{
-					id: key,
-					...(id === undefined || identity === undefined ? {} : { [identity.parent]: id }),
-					...values
-				},
-				true,
-				key
-			);
-			if (entry !== null) drafts.set(key, entry);
-		}
+		if (!already) seed();
 	});
 	const dirty = $derived(
 		linkBusy ||
@@ -261,7 +276,7 @@ A related-record grid with explicit child operations, original revisions and par
 					entry.created || entry.removed !== undefined || entry.form.dirty || entry.form.pending
 			)
 	);
-	function make(row: Row, created: boolean, key = row.id): Draft | null {
+	function make(row: Row, created: boolean, key = row.id, proposed?: Values): Draft | null {
 		const target = created ? 'create' : 'update';
 		const selected = strategy[target];
 		const catalog =
@@ -291,6 +306,10 @@ A related-record grid with explicit child operations, original revisions and par
 							.map(([name]) => [name, owner.get(name)])
 					)
 				: {};
+		const purpose: FormPurpose =
+			proposed === undefined
+				? { kind: 'save', draft: created ? undefined : owner?.child_storage_key(relation, key) }
+				: { kind: 'proposal', values: proposed, children: {} };
 		const form =
 			save === 'parent'
 				? (owner?.child_forms.get(`${relation}:${key}`) ??
@@ -302,7 +321,7 @@ A related-record grid with explicit child operations, original revisions and par
 						text,
 						(field) => locked(exposure?.fields ?? {}, row, exposure?.locks)(field),
 						undefined,
-						created ? undefined : owner?.child_storage_key(relation, key)
+						purpose
 					))
 				: new FormState(
 						spec,
@@ -338,7 +357,10 @@ A related-record grid with explicit child operations, original revisions and par
 			for (const row of rows) {
 				const key = row.id,
 					known = drafts.get(key),
-					entry = known ?? make(row, false);
+					proposed = waiting.find((operation) => operation.id === key),
+					entry =
+						known ??
+						make(row, false, key, proposed?.action === 'update' ? proposed.set : undefined);
 				if (entry === null) continue;
 				if (known === undefined && judged !== undefined) entry.form.expect_capabilities();
 				entry.form.refresh(row);
@@ -353,6 +375,7 @@ A related-record grid with explicit child operations, original revisions and par
 						: entry
 				);
 			}
+			waiting = waiting.filter((operation) => !drafts.has(operation.id));
 		}
 	);
 	// the rows' permissions follow them
@@ -384,14 +407,13 @@ A related-record grid with explicit child operations, original revisions and par
 	function commands(): ChildOperation[] {
 		return [
 			...links,
+			...waiting,
 			...[...drafts].flatMap(([key, entry]): ChildOperation[] => {
 				if (entry.created)
 					return [
 						{
 							action: 'create',
-							values: Object.fromEntries(
-								Object.entries(entry.form.values).filter(([, value]) => value !== null)
-							),
+							values: entry.form.writes(),
 							...(entry.form.requesting_approval ? { proposal: true as const } : {})
 						}
 					];
@@ -414,7 +436,7 @@ A related-record grid with explicit child operations, original revisions and par
 						}
 					];
 				}
-				const set = changed(entry.form.base, entry.form.values);
+				const set = entry.form.writes();
 				return Object.keys(set).length === 0
 					? []
 					: [
@@ -429,30 +451,61 @@ A related-record grid with explicit child operations, original revisions and par
 			})
 		];
 	}
+	/** Which rows `operations` add, link and take away; what they write is each row's own form's. */
+	const outline = (operations: readonly ChildOperation[]) =>
+		JSON.stringify(
+			operations
+				.flatMap((operation) => {
+					if (operation.action === 'update') return [];
+					return operation.action === 'create' ? ['create'] : [`${operation.action}:${operation.id}`];
+				})
+				.sort()
+		);
+	function queue(): void {
+		if (save !== 'parent' || owner === null || owner === undefined) return;
+		const operations = commands();
+		const edited =
+			!proposing ||
+			outline(operations) !== outline(owner.opened_children(relation)) ||
+			[...drafts.values()].some(
+				({ form, created }) => form.edited || (created && form.purpose.kind === 'save')
+			);
+		if (edited) owner.queue_children(relation, operations);
+		else owner.open_children(relation, operations);
+	}
 	changes(
 		() => [
 			links,
+			waiting,
 			[...drafts].map(([key, entry]) => [key, entry.removed, { ...entry.form.values }])
 		],
 		() => {
-			if (save === 'parent' && owner !== null && owner !== undefined && contract !== undefined)
-				owner.queue_children(relation, commands());
+			if (contract !== undefined) queue();
 		}
 	);
 	function reset() {
-		links = [];
+		const opened = proposing ? (owner?.opened_children(relation) ?? []) : [];
+		links = opened.filter((operation) => operation.action === 'link');
 		linkedLabels.clear();
 		for (const [key, entry] of drafts) {
 			if (entry.created) drafts.delete(key);
 			else {
 				entry.form.reset();
+				const removal = opened.find(
+					(operation) => operation.action !== 'create' && operation.id === key
+				);
 				drafts.set(key, {
 					form: entry.form,
 					row: entry.row,
-					created: false
+					created: false,
+					...(removal?.action === 'delete' || removal?.action === 'unlink'
+						? { removed: removal.action }
+						: {})
 				});
+				if (proposing) owner?.child_forms.set(`${relation}:${key}`, entry.form);
 			}
 		}
+		if (proposing) seed();
 	}
 	if (owner !== null && owner !== undefined && untrack(() => save) === 'parent') {
 		onDestroy(owner.on_reset(reset));
@@ -475,7 +528,7 @@ A related-record grid with explicit child operations, original revisions and par
 						},
 						{ concurrency: 'unbounded' }
 					);
-					owner.queue_children(relation, commands());
+					queue();
 					if (valid.some((value) => !value))
 						notice = { kind: 'error', message: msg(fuselage, 'child.reviewDraft') };
 					return valid.every(Boolean);
@@ -874,7 +927,7 @@ A related-record grid with explicit child operations, original revisions and par
 {/snippet}
 
 <section class="grid min-w-0 gap-1 md:gap-2" data-child-grid={relation} data-save-scope={save}>
-	<div class="flex min-h-7 flex-wrap items-center justify-between gap-2 pointer-coarse:min-h-11 has-[>h3.sr-only+div:empty]:hidden">
+	<div class="flex min-h-7 flex-wrap items-center justify-between gap-2 pointer-coarse:min-h-9 has-[>h3.sr-only+div:empty]:hidden">
 		<h3 class={repeated ? 'sr-only' : 'min-w-0 text-sm font-semibold wrap-anywhere'}>{heading}</h3>
 		<div class="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
 			{#if editing && allowCreate && strategy.create !== undefined}<Button

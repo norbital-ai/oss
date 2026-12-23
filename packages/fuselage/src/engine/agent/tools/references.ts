@@ -3,8 +3,7 @@ import { Effect, Option, Schema } from 'effect';
 import { FacilityFailure, REFERENCE, ReferenceIndex } from '@norbital-ai/host-api';
 import { row as systemRow } from '../../system/rows.ts';
 import { grep } from '../ingest.ts';
-import { viaConnection } from './connection.ts';
-import { internal, memberId } from './consent.ts';
+import { memberId } from './consent.ts';
 import { fileId } from './files.ts';
 import { ok } from './helpers.ts';
 import { pageOf } from './page.ts';
@@ -19,7 +18,7 @@ const BATCH = 8;
 /** Whether `name` names a reference: `repository@revision`, or its index's file id, which pins one snapshot. */
 export const referenceHandle = (name: string) => name.includes('@') || fileId(name);
 
-/** The snapshot `name` stands for, once the caller's access to its source holds as it did when they fetched it. */
+/** The caller's own snapshot `name` stands for. */
 const openReference = Effect.fn('Agents.referenceIndex')(function* (x: ToolContext, name: string) {
 	const { db, files } = x.engine,
 		member = memberId(x.authority);
@@ -45,28 +44,7 @@ const openReference = Effect.fn('Agents.referenceIndex')(function* (x: ToolConte
 		return yield* FacilityFailure.invalid(
 			'This reference has no valid source information. Fetch it again.'
 		);
-	const index = decoded.value,
-		{ access, commit } = index;
-	if (access !== 'public') {
-		const denied = () =>
-			FacilityFailure.invalid(
-				'Cannot verify access to this reference. Check the original connection.'
-			);
-		if (commit === null || !x.inApp || !internal(x.authority)) return yield* denied();
-		const check = yield* viaConnection(x, access.integration, {
-			instance: access.instance,
-			epoch: access.epoch,
-			method: 'GET',
-			path: access.path,
-			accept: access.accept,
-			max_bytes: 256
-		}).pipe(Effect.option);
-		if (Option.isNone(check) || check.value?.status !== 200) return yield* denied();
-		if (new TextDecoder().decode(check.value.body).trim() !== commit)
-			return yield* FacilityFailure.invalid(
-				'The source revision changed. Fetch the reference again before using it.'
-			);
-	}
+	const index = decoded.value;
 	return {
 		index,
 		read: (file: (typeof index.files)[number]) => files.get(file.key, file.bytes)

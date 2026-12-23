@@ -174,7 +174,7 @@ const link = (input: unknown): Link => {
 const provider = (input: unknown): Provider => {
 	const port = decode(Schema.Struct({
 		...ProviderChoice.fields, driver: Schema.String, open: Callback, validate_import_start: Schema.optionalKey(Callback),
-		personal: Schema.optionalKey(Schema.Boolean), oauth: Schema.optionalKey(Schema.Literal('google')),
+		personal: Schema.optionalKey(Schema.Boolean), oauth: Schema.optionalKey(Schema.Literals(['google', 'github'])),
 		test: Schema.optionalKey(TestSend), idempotent_sends: Schema.optionalKey(Schema.Boolean), describe: Schema.optionalKey(Callback)
 	}))(input);
 	const { open, describe, validate_import_start, ...choice } = port;
@@ -209,10 +209,11 @@ const hostTools = (input: unknown): NonNullable<Serving['host_tools']> => {
 	}
 	return decode(Schema.Array(Schema.Unknown))(input).map(hostTool);
 };
+const OAuthClient = Schema.Struct({ id: Schema.String, secret: Schema.String });
 const serving = (input: unknown): Serving => {
 	const port = decode(Schema.Struct({
 		providers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
-		oauth: Schema.optionalKey(Schema.Struct({ google: Schema.optionalKey(Schema.Struct({ id: Schema.String, secret: Schema.String })) })),
+		oauth: Schema.optionalKey(Schema.Struct({ google: Schema.optionalKey(OAuthClient), github: Schema.optionalKey(OAuthClient) })),
 		convert: Schema.optionalKey(Schema.Unknown), render: Schema.optionalKey(Schema.Unknown), host_tools: Schema.optionalKey(Schema.Unknown),
 		geocoder: Schema.optionalKey(Schema.Unknown), web: Schema.optionalKey(Schema.Unknown), browser: Schema.optionalKey(Schema.Unknown),
 		shell: Schema.optionalKey(Schema.Struct({ environment: Schema.optionalKey(Schema.String), push: Schema.optionalKey(Schema.Struct({ public_key: Schema.String })) })),

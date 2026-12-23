@@ -11,7 +11,7 @@ A button (or a link, with `href`) in a variant and size.
 	import { type VariantProps, tv } from 'tailwind-variants';
 
 	export const button_variants = tv({
-		base: 'focus-visible:ring-ring inline-flex items-center justify-center-safe gap-1.5 whitespace-nowrap rounded-sm text-xs font-medium pointer-coarse:rounded-touch pointer-coarse:text-sm transition-[color,background-color,border-color,box-shadow,scale] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50',
+		base: 'focus-visible:ring-ring inline-flex items-center justify-center-safe gap-1.5 whitespace-nowrap rounded-sm text-xs font-medium pointer-coarse:rounded-touch pointer-coarse:text-[0.8125rem] transition-[color,background-color,border-color,box-shadow,scale] duration-[var(--motion-fast)] ease-spring-snappy active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50',
 		variants: {
 			variant: {
 				default: 'bg-primary text-primary-foreground hover:bg-primary/90',

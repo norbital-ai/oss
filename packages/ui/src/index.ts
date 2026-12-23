@@ -16,6 +16,9 @@ export {
 export { default as RecordShell } from './record/RecordShell.svelte';
 /** A record view that is one form: `RecordShell` around the model's `Form`, laid out by the representation's own `Section`s and `Field`s. */
 export { default as RecordForm } from './record/RecordForm.svelte';
+/** A write proposed for the person's approval, in the record's own form; the host reads it with `record_proposal` and sends it itself. */
+export { default as RecordProposal } from './record/RecordProposal.svelte';
+export { record_proposal } from './form/proposal.js';
 /** A typed table over model rows, a query or local values, with kind-aware cells, paging, filters, sorting and permitted row actions. */
 export { default as Table } from './table/Table.svelte';
 /** Flush indented nested table for `<Table>` `row_detail` bands with sibling column alignment and synced horizontal scroll. */

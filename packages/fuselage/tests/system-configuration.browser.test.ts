@@ -1436,10 +1436,10 @@ it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('ope
 			await expect.element(page.getByRole('radio', { name: /Main WhatsApp/ })).toBeVisible();
 			return;
 		}
-		await page.getByRole('tab', { name: 'Connections', exact: true }).click();
-		await expect.element(page.getByText('Channels', { exact: true })).toBeVisible();
+		await page.getByRole('tab', { name: 'Channels', exact: true }).click();
+		await expect.element(page.getByRole('heading', { name: 'Channels', exact: true })).toBeVisible();
 		await expect.element(page.getByText('Main WhatsApp', { exact: true })).toBeVisible();
-		// Undeclared built-ins and envoy-only channels must NOT appear under Connections
+		// Undeclared built-ins and envoy-only channels must NOT appear under Channels
 		await expect.element(page.getByText('Undeclared Discord')).not.toBeInTheDocument();
 		await expect.element(page.getByText('Analyst Discord')).not.toBeInTheDocument();
 

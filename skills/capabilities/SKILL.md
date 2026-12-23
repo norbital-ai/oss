@@ -2,7 +2,7 @@
 name: capabilities
 agent: true
 authoring: true
-description: Connect a channel, mailbox, envoy, integration, MCP server or secret, and set who may use it.
+description: Connect a channel, mailbox, envoy, integration, MCP server or secret, install a published skill or plugin for everyone, and set who may use it.
 ---
 
 1. Start setup with describe_workspace({names:['system']}). Use one listed form as connect arguments. The person enters credentials privately. Use the matching account state, checking only missing facts.
@@ -14,4 +14,5 @@ description: Connect a channel, mailbox, envoy, integration, MCP server or secre
 7. For structured external data, use integration-sync to choose a local projection or a live read. Check the definition's scope. Members own personal connections. Administrators manage shared ones.
 8. Policies and approvals: grants decide who may do what; a verdict can route a write for approval.
 9. Use the permitted TypeScript tools for bounded computation. Reuse existing policies and operations. A visible procedure grants no access.
-10. For repeated work, use skill-authoring for a procedure or a private typed module. Use a workspace automation for shared effects, schedules or durable work. Verify the chosen boundary and failure recovery.
+10. For a published skill or plugin, an administrator's workspace_skills reviews its address or zip, then installs exactly that. Say what it brings, which files run and what is left out before asking. Add the MCP servers it names with connect. Without that tool, name Settings → Connections → Skills.
+11. For repeated work, use skill-authoring for a procedure or a private typed module. Use a workspace automation for shared effects, schedules or durable work. Verify the chosen boundary and failure recovery.

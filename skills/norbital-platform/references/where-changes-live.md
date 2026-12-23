@@ -27,6 +27,7 @@ Inspect the declaration and configuration model before deciding whether a change
 | Business catalogues, rates, formulas, extraction schemas, templates                                                               | validated runtime configuration models                              |
 | Secret values                                                                                                                     | Settings (sealed store)                                             |
 | Personal settings & workspace display name                                                                                        | `sys_user` (`personal`) & `sys_workspace` — see `records` skill     |
+| Skills and plugins installed for all staff                                                                                        | Settings → Connections → Skills, or `workspace_skills`             |
 | Personal skills                                                                                                                   | `personal_skill` tool (private, never in releases)                  |
 
 Each administrator screen, its defaults and its effect: `references/workspace-administration.md`.

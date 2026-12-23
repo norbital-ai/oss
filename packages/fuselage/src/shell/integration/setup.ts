@@ -109,7 +109,18 @@ export type IntegrationUi = {
 
 export { workspaceChoice } from '../../protocol/system-ui.ts';
 
-/** Workspace-owned accounts shown in Settings → Connections: non-envoy accounts, plus shared channels whose definition is declared as a workspace connection. */
+/**
+ * What a workspace's connection carries, and so which tab of Settings → Connections holds it: a channel carries
+ * messages, an integration is another system the workspace's own source declares, an MCP server gives Norbius tools.
+ */
+export const CONNECTION_KINDS = ['channel', 'integration', 'mcp'] as const;
+export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
+export const connectionKind = (
+	definition: { readonly driver: string; readonly conversation: boolean } | undefined
+): ConnectionKind =>
+	definition?.driver === 'mcp' ? 'mcp' : definition?.conversation === true ? 'channel' : 'integration';
+
+/** Workspace-owned accounts shown in Settings → Connections, each under its kind's tab: non-envoy accounts, plus shared channels whose definition is declared as a workspace connection. */
 export const workspaceConnection = (
 	instance: { readonly id: string; readonly owner: string | null; readonly integration: string },
 	envoyChannels: readonly { readonly integration: string }[] = [],
@@ -180,7 +191,6 @@ const BRANDS: { readonly [driver: string]: string } = {
 	discord: 'Discord',
 	email: 'Email',
 	http: 'HTTP',
-	github: 'GitHub',
 	sqlserver: 'SQL Server',
 	calendar: 'Calendar',
 	mcp: 'MCP server'

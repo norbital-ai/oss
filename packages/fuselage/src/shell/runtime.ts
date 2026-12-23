@@ -41,6 +41,8 @@ import {
 	VerifiedAnswer,
 	WorkspaceAlerts,
 	WorkspaceAlertsState,
+	card_answer,
+	WorkspaceSkills,
 	type ShellApi
 } from './api-types.ts';
 import { MemoryList, MemoryOwners, MemoryUpkeep, type SaveMemory } from '../protocol/shell-schemas.ts';
@@ -52,6 +54,7 @@ import {
 	AuditPage,
 	AuditRecord,
 	SentFeedback,
+	SkillReview,
 	StudioInspection,
 	StudioView,
 	uuidv7
@@ -337,6 +340,13 @@ export function shell_api(
 			integration_offers({ base: based(`${FUSELAGE}/integrations/`), fetch: f }),
 		/** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL), an administrator's. */
 		organization: (logo: string | null) => done('POST', `${SHELL}/organization`, { logo }),
+		skills: () => call(WorkspaceSkills, 'GET', `${SHELL}/skills`),
+		review_skills: (source) => call(SkillReview, 'POST', `${SHELL}/skills`, { op: 'review', source }),
+		check_skill: (name) => call(SkillReview, 'POST', `${SHELL}/skills`, { op: 'check', name }),
+		install_skills: (install) => done('POST', `${SHELL}/skills`, { op: 'install', install }),
+		set_skill_active: (name, active) =>
+			done('POST', `${SHELL}/skills`, { op: 'set_active', name, active }),
+		remove_skill: (name) => done('POST', `${SHELL}/skills`, { op: 'remove', name }),
 		feedback: (text, attachments, route) =>
 			done('POST', `${SHELL}/feedback`, { text, attachments: [...attachments], route }),
 		feedback_sent: () => call(Schema.Array(SentFeedback), 'GET', `${SHELL}/feedback`),
@@ -469,12 +479,8 @@ export function shell_api(
 						})
 					),
 			respond_now: (conversation: string) => act('sys_conversation.respond_now', { conversation }),
-			confirm: (message: string, approve: boolean, session?: boolean) =>
-				act('sys_message.confirm', {
-					message,
-					approve,
-					...(session === true ? { session: true } : {})
-				}),
+			confirm: (message, approve, approval) =>
+				act('sys_message.confirm', card_answer(message, approve, approval)),
 			stop: (conversation: string) => act('sys_conversation.stop', { conversation }),
 			set_notify: (conversation: string, notify: boolean) =>
 				act('sys_conversation.set_notify', { conversation, notify }),

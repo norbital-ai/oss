@@ -71,10 +71,23 @@ const targeted = {
 } as const;
 export const SYSTEM_UI = { ...standalone, ...provider, ...targeted };
 const identifier = Schema.NonEmptyString.check(Schema.isMaxLength(512));
+/**
+ * What the person already said of a new connection, so its form opens holding it: a name and its plain settings (an
+ * address, whose account). Never a credential: the person types those into the form themselves.
+ */
+const Filled = Schema.Struct({
+	name: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(120))),
+	configuration: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json))
+});
+type Filled = typeof Filled.Type;
+/** A link carries them, so together they stay small. */
+const FILLED_MAX = 2000;
+const filledJson = Schema.decodeUnknownOption(Schema.fromJsonString(Filled.fields.configuration.schema));
 export const SystemUiRequest = Schema.Union([
 	Schema.Struct({
 		capability: Schema.Literals(Struct.keys(provider)),
-		integration: Schema.optionalKey(identifier)
+		integration: Schema.optionalKey(identifier),
+		...Filled.fields
 	}),
 	Schema.Struct({ capability: Schema.Literals(Struct.keys(standalone)) }),
 	Schema.Struct({
@@ -86,12 +99,21 @@ export type SystemUiRequest = typeof SystemUiRequest.Type;
 export type SystemUiIntent = { readonly key: string; readonly request: SystemUiRequest };
 const decode = Schema.decodeUnknownOption(SystemUiRequest, { onExcessProperty: 'error' });
 
-export function setupRequest(setup: unknown, record: unknown, integration?: unknown): SystemUiRequest | undefined {
+export function setupRequest(
+	setup: unknown,
+	record: unknown,
+	integration?: unknown,
+	filled: { readonly name?: unknown; readonly configuration?: unknown } = {}
+): SystemUiRequest | undefined {
+	const { name, configuration } = filled;
+	if (configuration !== undefined && JSON.stringify(configuration).length > FILLED_MAX) return undefined;
 	return Option.getOrUndefined(
 		decode({
 			capability: setup,
 			...(record === undefined ? {} : { record }),
-			...(integration === undefined ? {} : { integration })
+			...(integration === undefined ? {} : { integration }),
+			...(name === undefined ? {} : { name }),
+			...(configuration === undefined ? {} : { configuration })
 		})
 	);
 }
@@ -100,6 +122,9 @@ export function systemUiPath(request: SystemUiRequest): string {
 	const params = new URLSearchParams({ setup: request.capability });
 	if ('record' in request) params.set('record', request.record);
 	if ('integration' in request) params.set('integration', request.integration);
+	if ('name' in request && request.name !== undefined) params.set('name', request.name);
+	if ('configuration' in request && request.configuration !== undefined)
+		params.set('configuration', JSON.stringify(request.configuration));
 	return SYSTEM_UI[request.capability].path + '?' + params.toString();
 }
 
@@ -108,7 +133,15 @@ export function systemUiIntent(url: URL): SystemUiIntent | null {
 	if (capability === null) return null;
 	const record = url.searchParams.get('record');
 	const integration = url.searchParams.get('integration');
-	const request = setupRequest(capability, record ?? undefined, integration ?? undefined);
+	const name = url.searchParams.get('name');
+	const configuration = url.searchParams.get('configuration');
+	const request = setupRequest(capability, record ?? undefined, integration ?? undefined, {
+		...(name === null ? {} : { name }),
+		...(configuration === null
+			? {}
+			: // what does not read as settings fits no form: the link then opens nothing
+				{ configuration: Option.getOrNull(filledJson(configuration)) })
+	});
 	if (request === undefined || SYSTEM_UI[request.capability].path !== url.pathname) return null;
 	return {
 		key: url.searchParams.get('setupRequest') ?? `${capability}:${record ?? integration ?? ''}`,

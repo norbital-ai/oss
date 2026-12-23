@@ -28,7 +28,7 @@ import type {
 	TaskStart,
 	Unavailable
 } from '@norbital-ai/host-api';
-import type { Frame } from '../protocol/schema.ts';
+import type { ActEdits, Frame } from '../protocol/schema.ts';
 import type { HandleKind } from '../decl/runtime/integration.ts';
 import type { EffectEvent } from '../protocol/effect-events.ts';
 import type { ApprovalFilter, ReadIR } from '../protocol/reads.ts';
@@ -797,7 +797,7 @@ export type AgentsShape = {
 		messageId: string,
 		approve: boolean,
 		by: Authority,
-		options?: { readonly session?: boolean }
+		options?: { readonly session?: boolean; readonly edits?: ActEdits }
 	) => Effect.Effect<TurnResult, EngineError>;
 	/** System 2's listed models and default; `deciders` System 1's (empty when the host binds none). */
 	readonly models: Effect.Effect<

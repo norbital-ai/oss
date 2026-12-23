@@ -12,12 +12,16 @@ import {
 	AiCatalogSchema,
 	AiModelSchema,
 	HostSurface,
+	InstalledSkill,
 	type AuditPage,
 	type AuditQuery,
 	type AuditRecord,
 	type LogQuery,
 	type LogRow,
 	type SentFeedback,
+	type SkillInstall,
+	type SkillReview,
+	type SkillSource,
 	type StudioInspectInput,
 	type StudioInspection,
 	type StudioOp,
@@ -42,6 +46,7 @@ import {
 } from '../protocol/shell-schemas.ts';
 import { RunAttempt, RunError } from '../engine/runs/attempt.ts';
 import {
+	type ActEdits,
 	AgentConversation,
 	AgentRow,
 	Driver,
@@ -66,6 +71,15 @@ import { ReadCatalog } from '../protocol/read-answer.ts';
 import { OperationOutputs } from '../protocol/output-contract.ts';
 
 const Optional = Schema.optionalKey(Schema.String);
+/** How a held call's card is approved: `session` allows similar calls too, `edits` are the rows the person changed. */
+export type CardApproval = { readonly session: boolean; readonly edits: ActEdits | undefined };
+/** The `sys_message.confirm` input of a card's answer. */
+export const card_answer = (message: string, approve: boolean, approval?: CardApproval) => ({
+	message,
+	approve,
+	...(approval?.session === true ? { session: true } : {}),
+	...(approval?.edits === undefined ? {} : { edits: approval.edits })
+});
 export const RestartChat = Schema.Struct({
 	conversation: Schema.String,
 	message: AgentRow,
@@ -85,8 +99,14 @@ export const ShellWorkspace = Schema.Struct({
 	recovery: Optional,
 	billing: Optional,
 	organization: Schema.optionalKey(Schema.Literal(true)),
+	skills: Schema.optionalKey(Schema.Literal(true)),
 	feedback: Schema.optionalKey(Schema.Literal(true)),
 	usage: Schema.optionalKey(Schema.Literal(true))
+});
+/** The skills Norbius has for a workspace's staff: what an administrator installed, and what every release brings. */
+export const WorkspaceSkills = Schema.Struct({
+	installed: Schema.Array(InstalledSkill),
+	platform: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String }))
 });
 /** A shell route refused the call: its code and message, the HTTP status (`0`: unreachable), and the workspace when signed out. */
 export class ShellError extends Schema.TaggedError<ShellError>()('ShellError', {
@@ -601,6 +621,13 @@ export type ShellApi = {
 	integration_offers(): ReturnType<typeof integration_offers>;
 	/** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL), an administrator's. */
 	organization(logo: string | null): Call<void>;
+	/** The workspace's skills and what an administrator does with them (`ShellPorts.skills`). */
+	skills(): Call<typeof WorkspaceSkills.Type>;
+	review_skills(source: SkillSource): Call<SkillReview>;
+	check_skill(name: string): Call<SkillReview>;
+	install_skills(install: SkillInstall): Call<void>;
+	set_skill_active(name: string, active: boolean): Call<void>;
+	remove_skill(name: string): Call<void>;
 	/** The Feedback dialog's words and images (panel uploads) for the host (`ShellPorts.feedback`), from `route`'s page. */
 	feedback(
 		text: string,
@@ -656,7 +683,12 @@ export type ShellApi = {
 		/** One panel attachment stored to `/__fuselage/files/sys_conversation.inputs`. */
 		upload(file: File): Call<Required<Attachment>>;
 		respond_now(conversation: string): AgentAct;
-		confirm(message: string, approve: boolean, session?: boolean): AgentAct;
+		/** Answers a held call's card. */
+		confirm(
+			message: string,
+			approve: boolean,
+			approval?: CardApproval
+		): AgentAct;
 		stop(conversation: string): AgentAct;
 		set_notify(conversation: string, notify: boolean): AgentAct;
 		set_model(conversation: string, model: string): AgentAct;

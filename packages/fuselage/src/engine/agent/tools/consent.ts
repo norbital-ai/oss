@@ -24,7 +24,7 @@ export const throughAgent = ({
 
 /** Who answers a call's card, fixed for the step. */
 type Attendance =
-	/** The member in the app: what sweeps rows or changes the setup waits for them. */
+	/** The member in the app: every write waits for them. */
 	| 'person'
 	/** The administrator of a host-started admin task, who holds its read and tool rights: every write waits for them. */
 	| 'administrator'
