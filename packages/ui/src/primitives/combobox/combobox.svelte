@@ -102,7 +102,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		ui_text,
 		use_controls
 	} from '../utils.js';
-	import { create_listbox, virtual_list } from '../../behaviors/index.js';
+	import { create_listbox, virtual_list, watch } from '../../behaviors/index.js';
 
 	const GHOST = `${CONTROL_SIZE} flex items-center justify-between rounded-md bg-transparent text-left font-normal outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:text-destructive`;
 
@@ -178,8 +178,11 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		clearable && (isMultiple(props) || opened_held) ? [null, ...shown] : shown
 	);
 	const rowKey = (row: ComboboxOption<V> | null) => (row === null ? NONE_KEY : row.value);
-	/** Where the highlight starts as the list opens or filters: a list of many, whose clear row is always there, on its first option. */
-	const firstRow = () => (isMultiple(props) ? (rows.find((r) => r !== null) ?? rows[0]) : rows[0]);
+	/** Where the highlight starts as the list opens or filters: a search, or a list of many, whose clear row is always there, on its first option. */
+	const firstRow = () =>
+		isMultiple(props) || query !== '' ? (rows.find((r) => r !== null) ?? rows[0]) : rows[0];
+	/** From a typed search until the person moves the highlight, it stays on the first answer, however late that comes. */
+	let on_first = false;
 	const lb = create_listbox({
 		id: id ?? undefined,
 		items: () =>
@@ -205,6 +208,13 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 			choose(row);
 		}
 	});
+	watch(
+		() => shown,
+		() => {
+			const first = firstRow();
+			if (on_first && first !== undefined) lb.highlight(rowKey(first));
+		}
+	);
 	const active = $derived(
 		lb.active === undefined
 			? 0
@@ -248,6 +258,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		on_open_change?.(next);
 		if (!next) return;
 		query = '';
+		on_first = false;
 		on_search?.('');
 		const match = rows.find(
 			(r) =>
@@ -290,10 +301,13 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		)
 			return;
 		if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+			on_first = false;
 			lb.input_attrs(open).onkeydown(e);
 			void tick().then(() => reveal(active));
 		} else if (e.key === 'Enter') {
-			lb.input_attrs(open).onkeydown(e);
+			// the rows still answer the search before this one
+			if (on_first && status === 'loading') e.preventDefault();
+			else lb.input_attrs(open).onkeydown(e);
 		}
 	}
 </script>
@@ -374,6 +388,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 					value={query}
 					oninput={(e) => {
 						query = e.currentTarget.value;
+						on_first = true;
 						const first = firstRow();
 						if (first !== undefined) lb.highlight(rowKey(first));
 						on_search?.(query);
@@ -438,7 +453,10 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 									row?.description ? 'h-12' : 'h-8',
 									i === active && 'bg-accent text-accent-foreground'
 								)}
-								onmousemove={() => lb.highlight(key)}
+								onmousemove={() => {
+									on_first = false;
+									lb.highlight(key);
+								}}
 								onclick={() => choose(row)}
 							>
 								{#if row === null}

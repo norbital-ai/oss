@@ -6,6 +6,7 @@ import { coarsePointer } from '../src/primitives/utils.ts';
 import Chrome from './combobox-chrome.svelte';
 import Grouped from './combobox-group-harness.svelte';
 import Multiple from './combobox-harness.svelte';
+import Search from './combobox-search-harness.svelte';
 import Single from './combobox-single-harness.svelte';
 
 const options = [
@@ -123,6 +124,12 @@ it('group headings keep filtered keyboard rows and the clear choice aligned', as
 	expect(
 		[...document.querySelectorAll('[role=option]')].map((row) => row.getAttribute('data-value'))
 	).toEqual(['', 'b']);
+	const marked = () =>
+		document.querySelector('[data-highlighted]')?.getAttribute('data-value') ?? null;
+	expect(marked()).toBe('b');
+	search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+	await settle();
+	expect(marked()).toBe('');
 	search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 	await settle();
 	search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -316,7 +323,8 @@ it('a pick adds no clearing row to the list it closes; the row is there when the
 	const target = document.body.appendChild(document.createElement('div'));
 	const view = mount(Single, { target });
 	flushSync();
-	const rows = () => [...document.querySelectorAll('[role=option]')].map((row) => row.textContent?.trim());
+	const rows = () =>
+		[...document.querySelectorAll('[role=option]')].map((row) => row.textContent?.trim());
 	const trigger = () => target.querySelector<HTMLButtonElement>('[role=combobox]')?.click();
 	trigger();
 	await settle();
@@ -372,4 +380,48 @@ it('a multiple pick never slides the rows: the clear row is there from the start
 	expect(rowsOf()).toEqual(before);
 	unmount(none.view);
 	none.target.remove();
+});
+
+it('a searched list marks its first answer, so Enter never picks one the search left behind', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const picked: (string | null)[] = [];
+	const view = mount(Search, {
+		target,
+		props: { value: 'b', on_change: (next: string | null) => picked.push(next) }
+	});
+	flushSync();
+	target.querySelector<HTMLButtonElement>('[role=combobox]')?.click();
+	await settle();
+	const input = document.querySelector<HTMLInputElement>('input');
+	if (input === null) throw new Error('no search input');
+	const press = async (key: string) => {
+		input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+		await settle();
+	};
+	const marked = () =>
+		document.querySelector('[data-highlighted]')?.getAttribute('data-value') ?? null;
+	input.value = 'al';
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	await settle();
+	await press('Enter');
+	expect(picked).toEqual([]);
+	view.answer([
+		{ value: 'c', label: 'Alan' },
+		{ value: 'd', label: 'Alma' },
+		{ value: 'a', label: 'Alice' }
+	]);
+	await settle();
+	expect(marked()).toBe('c');
+	await press('ArrowDown');
+	view.answer([
+		{ value: 'c', label: 'Alan' },
+		{ value: 'e', label: 'Alba' },
+		{ value: 'd', label: 'Alma' }
+	]);
+	await settle();
+	expect(marked()).toBe('d');
+	await press('Enter');
+	expect(picked).toEqual(['d']);
+	await unmount(view);
+	target.remove();
 });
