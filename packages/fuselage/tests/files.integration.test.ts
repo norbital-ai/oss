@@ -33,7 +33,6 @@ const manifest = {
 	agent: { internal: 'Staff brief.', external: 'External brief.', skills: {} },
 	integrations: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	needs: []

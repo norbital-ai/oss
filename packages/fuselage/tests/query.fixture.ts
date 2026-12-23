@@ -95,7 +95,6 @@ export const manifest: EngineManifest = {
 	integrations: {},
 	policies: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }
@@ -187,7 +186,7 @@ export const rep: Authority = {
 		notes: arm({ notes: TRUE })
 	},
 	automations: [],
-	capabilities: { apps: [], syncs: [], tools: [], mcp: [], personal_connections: [] },
+	capabilities: { apps: [], syncs: [], tools: [], personal_connections: [] },
 	limits: [],
 	teamTree: ['t1', 't2']
 };

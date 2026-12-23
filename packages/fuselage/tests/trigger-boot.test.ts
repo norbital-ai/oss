@@ -29,7 +29,6 @@ const declaring = (on: NonNullable<Job['on']>, batch?: Job['batch']): EngineMani
 	automations: {
 		remind: { description: 'Remind', policies: ['ops'], on, ...(batch === undefined ? {} : { batch }) }
 	},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

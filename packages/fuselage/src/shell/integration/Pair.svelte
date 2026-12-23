@@ -14,7 +14,15 @@
 	import type { ProviderChoice, SetupField } from '@norbital-ai/host-api';
 	import Facts from './Facts.svelte';
 	import SecretInput from '../SecretInput.svelte';
-	import { aboutOf, driverIcon, reserveSignIn, sayOf, signInTo, type IntegrationSetupProps } from './setup.ts';
+	import {
+		aboutOf,
+		driverIcon,
+		releaseSignIn,
+		reserveSignIn,
+		sayOf,
+		signInTo,
+		type IntegrationSetupProps
+	} from './setup.ts';
 	import { watch } from '@norbital-ai/ui/behaviors';
 
 	let {
@@ -119,6 +127,13 @@
 		() => signIn,
 		(url) => {
 			if (url !== null) signInTo(url);
+		}
+	);
+	// the provider asks for something typed first (a key, a client): the window a click kept for a sign-in closes
+	watch(
+		() => pairing?.kind,
+		(kind) => {
+			if (kind !== undefined && kind !== 'oauth') releaseSignIn();
 		}
 	);
 	/** Starts pairing for `target` (defaults to `choice`). */

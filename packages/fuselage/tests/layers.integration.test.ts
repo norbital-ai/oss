@@ -123,7 +123,6 @@ const manifest: EngineManifest = {
 		}
 	},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

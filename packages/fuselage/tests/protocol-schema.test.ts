@@ -396,7 +396,6 @@ const workspace: EngineManifest = {
 	integrations: {},
 	policies: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	groups: {},
 	custom_fields: {},

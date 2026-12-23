@@ -151,7 +151,6 @@ const m: EngineManifest = {
 	automations: {
 		nightly: { description: '', policies: ['auditor'] }
 	},
-	mcp: {},
 	apps: {
 		careers: {
 			title: 'Careers',

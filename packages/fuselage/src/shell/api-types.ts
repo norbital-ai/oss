@@ -380,15 +380,6 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 			})
 		)
 	),
-	mcp: Schema.mutable(
-		Schema.Array(
-			Schema.Struct({
-				name: Schema.String,
-				url: Schema.Json,
-				secrets: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String)))
-			})
-		)
-	),
 	integrations: Schema.mutable(
 		Schema.Array(
 			Schema.Struct({
@@ -486,7 +477,7 @@ export const RunDetailAnswer: Schema.Decoder<RunDetail> = Schema.Union([
 	Schema.Struct({ ...RunViewBriefFields, ...RunDetailExtras }),
 	Schema.Struct({ ...RunViewSummaryFields, ...RunDetailExtras })
 ]);
-/** The models the member may pick and the one a new conversation runs; the MCP servers its policies name. */
+/** The models the member may pick and the one a new conversation runs; the connected MCP servers they may use. */
 export const AgentModels = Schema.Struct({
 	models: Schema.Array(AiModelSchema),
 	default: Schema.String,

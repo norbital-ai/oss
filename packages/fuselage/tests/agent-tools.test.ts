@@ -163,7 +163,7 @@ const member = (
 				).models
 			: {},
 	automations: [],
-	capabilities: { apps: [], tools: o.tools ?? [], mcp: [], syncs: [], personal_connections: [] },
+	capabilities: { apps: [], tools: o.tools ?? [], syncs: [], personal_connections: [] },
 	limits: [],
 	teamTree: []
 });
@@ -195,7 +195,6 @@ const manifest: EngineManifest = {
 	},
 	automations: {},
 
-	mcp: {},
 	apps: {},
 	custom_fields: {}
 };
@@ -2800,7 +2799,7 @@ it.effect(
 		Effect.gen(function* () {
 			const x = yield* ctx();
 			const initial = yield* described(x, 'system');
-			for (const line of ['connections: []', 'envoys: []', 'secrets: none', 'mcp: none'])
+			for (const line of ['connections: []', 'envoys: []', 'secrets: none'])
 				expect(initial).toContain(line);
 			// each envoy with its settings and revision, and each channel binding a card may update or delete
 			const envoy = randomUUID(),
@@ -2862,7 +2861,7 @@ it.effect(
 			}
 			expect([...available].sort()).toEqual(
 				Object.keys(SYSTEM_UI)
-					.filter((key) => key !== 'mcp.configure' && key !== 'secret.set')
+					.filter((key) => key !== 'secret.set')
 					.sort()
 			);
 			const rows = (label: string) =>
@@ -5659,14 +5658,22 @@ describe('confirmation coverage', () => {
 	});
 	const mcp = (calls: Json[]): ToolContext['mcp'] => ({
 		tools: () => Effect.succeed([]),
-		call: (_server: string, _tool: string, input: Json) =>
+		call: (_tool, input) =>
 			Effect.sync(() => {
 				calls.push(input);
-				return { ok: true };
+				return { result: { ok: true } };
 			})
 	});
 	const mcpTools = [
-		{ server: 'kagi', name: 'web_search', description: 'Kagi', input: { type: 'object' } }
+		{
+			instance: 'kagi',
+			server: 'kagi',
+			label: 'Kagi',
+			name: 'web_search',
+			description: 'Kagi',
+			input: { type: 'object' },
+			ask: true
+		}
 	];
 	it.effect(
 		"an MCP call holds for the person's card, runs once approved and is refused to an envoy",
@@ -5696,13 +5703,47 @@ describe('confirmation coverage', () => {
 			})
 	);
 	it.effect(
+		'an MCP tool the administrator lets run takes no card, and a call that needs the person’s own sign-in says where',
+		() =>
+			Effect.gen(function* () {
+				const calls: Json[] = [];
+				const reads = mcpTools.map((tool) => ({ ...tool, name: 'lookup', ask: false }));
+				expect(
+					yield* result(yield* ctx({ mcpTools: reads, mcp: mcp(calls) }), 'kagi__lookup', { q: 'x' })
+				).toEqual({ result: { ok: true } });
+				expect(calls).toEqual([{ q: 'x' }]);
+				// where nobody attends, even a tool that asks nothing is not called
+				expect(
+					yield* result(
+						yield* ctx({ mcpTools: reads, mcp: mcp(calls), authority: envoy, inApp: false }),
+						'kagi__lookup',
+						{ q: 'y' }
+					)
+				).toEqual({ result: { error: expect.stringContaining('An envoy cannot') } });
+				expect(calls).toEqual([{ q: 'x' }]);
+				const unsigned = yield* ctx({
+					mcpTools: reads,
+					mcp: {
+						tools: () => Effect.succeed([]),
+						call: () => Effect.succeed({ sign_in: 'https://auth.example/authorize?state=s' })
+					}
+				});
+				expect(yield* result(unsigned, 'kagi__lookup', { q: 'z' })).toEqual({
+					result: { error: expect.stringContaining('https://auth.example/authorize?state=s') }
+				});
+			})
+	);
+	it.effect(
 		'MCP failures use one bounded text reason and never return a partial payload as success',
 		() =>
 			Effect.gen(function* () {
 				const run = Effect.fnUntraced(function* (reply: Json) {
 					const x = yield* ctx({
 						mcpTools,
-						mcp: { tools: () => Effect.succeed([]), call: () => Effect.succeed(reply) },
+						mcp: {
+							tools: () => Effect.succeed([]),
+							call: () => Effect.succeed({ result: reply })
+						},
 						approved: () => true
 					});
 					return yield* result(x, 'kagi__web_search', {});
@@ -6182,7 +6223,15 @@ describe('a sub-agent', () => {
 					yield* ctx({
 						child: true,
 						mcpTools: [
-							{ server: 'ext', name: 'send', description: 'send', input: { type: 'object' } }
+							{
+								instance: 'ext',
+								server: 'ext',
+								label: 'Ext',
+								name: 'send',
+								description: 'send',
+								input: { type: 'object' },
+								ask: true
+							}
 						],
 						host_tools: [
 							{
@@ -6513,7 +6562,15 @@ describe('host web search', () => {
 				yield* ctx({
 					host_tools,
 					mcpTools: [
-						{ server: 'kagi', name: 'web_search', description: 'Kagi', input: { type: 'object' } }
+						{
+							instance: 'kagi',
+							server: 'kagi',
+							label: 'Kagi',
+							name: 'web_search',
+							description: 'Kagi',
+							input: { type: 'object' },
+							ask: true
+						}
 					]
 				})
 			);
@@ -6995,10 +7052,13 @@ describe('the catalogue', () => {
 					}
 				};
 				const external = {
+					instance: 'search',
 					server: 'search',
+					label: 'Search',
 					name: 'web_search',
 					description: 'Search',
-					input: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] }
+					input: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+					ask: true
 				};
 				const x = yield* ctx({
 					typeService: yield* typingPortFor(manifest),
@@ -7008,10 +7068,10 @@ describe('the catalogue', () => {
 					approved: () => true,
 					mcp: {
 						tools: () => Effect.succeed([external]),
-						call: (server, tool, input) =>
+						call: (tool, input) =>
 							Effect.sync(() => {
-								mcp_calls.push({ server, tool, input });
-								return { ok: true };
+								mcp_calls.push({ server: tool.server, tool: tool.name, input });
+								return { result: { ok: true } };
 							})
 					}
 				});
@@ -7206,15 +7266,15 @@ it('round trips setup identities without interpreting them as navigation or a se
 		'a'.repeat(511)
 	]) {
 		const record = 'a' + suffix;
-		const request = required(setupRequest('mcp.configure', record));
+		const request = required(setupRequest('api_key.manage', record));
 		const url = new URL(systemUiPath(request), 'https://workspace.example');
 		expect(url.pathname).toBe('/settings/integrations');
-		expect(systemUiIntent(url)?.request).toEqual({ capability: 'mcp.configure', record });
+		expect(systemUiIntent(url)?.request).toEqual({ capability: 'api_key.manage', record });
 		url.pathname = '/settings/secrets';
 		expect(systemUiIntent(url)).toBeNull();
 	}
 	for (const record of [undefined, '', 'a'.repeat(513), 123])
-		expect(setupRequest('mcp.configure', record)).toBeUndefined();
+		expect(setupRequest('api_key.manage', record)).toBeUndefined();
 });
 
 describe('connect: the agent makes the connection, the person pairs it on a card', () => {
@@ -7268,8 +7328,7 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				{ capability: 'envoy.create' },
 				{ capability: 'channel.create', record: 'missing' },
 				{ capability: 'integration.manage', record: 'missing' },
-				{ capability: 'secret.set', record: 'toString' },
-				{ capability: 'mcp.configure', record: 'absent' }
+				{ capability: 'secret.set', record: 'toString' }
 			]) {
 				expect(initial).not.toContain('{"request":{"capability":"' + args.capability + '"');
 				expect(yield* result(x, 'connect', { request: args })).toMatchObject({
@@ -7309,7 +7368,6 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 					input: { setup: request.capability }
 				});
 				for (const invalid of [
-					{ capability: 'mcp.configure', record: 'absent' },
 					{ capability: 'integration.create', integration: 'absent' },
 					{ capability: 'integration.create', integration: 'personal_email' },
 					{ capability: 'member.invite', integration: 'github' },
@@ -7699,39 +7757,6 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 				).toContainEqual({ id: 'connect-revoked', state: 'error' });
 			})
 	);
-	it.effect(
-		'a declared MCP server is listed with its setup form, and connect holds that form: no secret is stored on offer',
-		() =>
-			Effect.gen(function* () {
-				const hq = { description: 'HQ tools', url: 'HQ_URL', auth: { bearer: 'HQ_TOKEN' } };
-				const x = yield* ctx(
-					{ turn: 'mcp-configure' },
-					{ manifest: layered({ ...manifest, mcp: { hq } }) }
-				);
-				const secrets = x.engine.db.rows(Schema.Struct({ n: Schema.Number }), {
-					text: "SELECT count(*)::int AS n FROM sys_config WHERE key LIKE 'secret:%'",
-					params: []
-				});
-				const before = yield* secrets;
-				const system = (yield* described(x, 'system')).split('\n');
-				expect(system).toContain(
-					'{"request":{"capability":"mcp.configure","record":"<MCP name>"}} MCP server'
-				);
-				expect(system).toContain('mcp: hq');
-				expect(
-					yield* result(x, 'connect', { request: { capability: 'mcp.configure', record: 'hq' } })
-				).toEqual({
-					confirm: true,
-					input: { setup: 'mcp.configure', record: 'hq' }
-				});
-				expect(
-					yield* result(x, 'connect', { request: { capability: 'mcp.configure', record: 'down' } })
-				).toEqual({
-					result: { error: 'Choose a declared MCP server.' }
-				});
-				expect(yield* secrets).toEqual(before);
-			})
-	);
 });
 
 describe('capability identity: one advertised name, one operation', () => {
@@ -7747,18 +7772,21 @@ describe('capability identity: one advertised name, one operation', () => {
 		}
 	});
 	const mcpTool = (server: string, name: string) => ({
+		instance: server,
 		server,
+		label: server,
 		name,
 		description: name,
-		input: { type: 'object' }
+		input: { type: 'object' },
+		ask: true
 	});
 	type McpCall = { server: string; tool: string };
 	const recording = (calls: McpCall[]): ToolContext['mcp'] => ({
 		tools: () => Effect.succeed([]),
-		call: (server: string, tool: string) =>
+		call: ({ server, name: tool }) =>
 			Effect.sync(() => {
 				calls.push({ server, tool });
-				return { server, tool };
+				return { result: { server, tool } };
 			})
 	});
 	const unavailable = (name: string) => ({

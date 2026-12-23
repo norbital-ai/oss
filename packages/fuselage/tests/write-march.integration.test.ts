@@ -54,7 +54,6 @@ const manifest: EngineManifest = {
 	automations: {},
 	integrations: {},
 	custom_fields: {},
-	mcp: {},
 	agent: { skills: {} }
 };
 const guest = program(`export default {

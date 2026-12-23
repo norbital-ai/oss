@@ -47,7 +47,6 @@ const m: EngineManifest = {
 	integrations: {},
 	policies: { sales: { description: '', grants: {} }, finance: { description: '', grants: {} } },
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

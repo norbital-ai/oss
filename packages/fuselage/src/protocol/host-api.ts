@@ -4,7 +4,7 @@
 // Layer or service key of one copy is not one of the other. So the contract is plain: Promise + AbortSignal +
 // Schema-encoded JSON, failures included. `Request`, `Response`, `AbortSignal` and `Uint8Array` are the realm's own and
 // cross as they are; a port is a record of Promise functions, the engine's Node dependencies (the release's files, the
-// database, keys, guest isolates, http, images, mcp) among them. The test kit composes Fuselage's layers directly;
+// database, keys, guest isolates, http, images) among them. The test kit composes Fuselage's layers directly;
 // `host-api.conformance.integration.test.ts` runs one slice through both entries.
 //
 // Two rules at the edge: an answer the host interprets rejects with an encoded `HostApiFailure`, never this release's
@@ -107,7 +107,6 @@ import {
 	Images,
 	Docs,
 	Keys,
-	Mcp,
 	Render,
 	WebRead,
 	Browser,
@@ -330,7 +329,6 @@ const portLayers = ({ units, ...ports }: HostPorts) =>
 		Drivers.fromAbi(ports.links),
 		Images.fromAbi(ports.images),
 		Docs.fromAbi(ports.release.artifact),
-		Mcp.fromAbi(ports.mcp),
 		...(is_off(ports.bundler) ? [] : [Bundler.fromAbi(ports.bundler)]),
 		units === undefined
 			? Layer.empty

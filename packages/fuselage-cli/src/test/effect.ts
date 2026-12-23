@@ -55,7 +55,7 @@ export type NativeReadAnswer = Effect.Success<ReturnType<Caller['query']>>;
 /** A native map-write outcome, with each import result decoded using its actual model. */
 export type NativeActAnswer = Effect.Success<ReturnType<Caller['act']>>;
 type EngineOptions<P extends TestPorts> = Parameters<typeof test_engine<P>>[0];
-/** Host port service keys a test may replace with native Layers, including file storage, conversion, web, geography, transport, AI, outbound HTTP, images and MCP. */
+/** Host port service keys a test may replace with native Layers, including file storage, conversion, web, geography, transport, AI, outbound HTTP and images. */
 export type TestPorts = Layer.Success<NonNullable<Parameters<typeof test_engine>[0]['ports']>>;
 /** Failures while acquiring or operating a test workspace: invalid fixtures, engine faults, port failures and platform I/O errors. */
 type KitFailure = Layer.Error<ReturnType<typeof test_engine>>;

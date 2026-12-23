@@ -64,7 +64,6 @@ const manifest: EngineManifest = {
 	},
 	integrations: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

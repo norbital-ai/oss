@@ -43,7 +43,6 @@ import {
 	Images,
 	Keys,
 	Logs,
-	Mcp,
 	Render,
 	Transport,
 	WebRead
@@ -132,7 +131,6 @@ export type EngineHost =
 	| Keys
 	| Http
 	| Images
-	| Mcp
 	| Logs
 	| FileSystem.FileSystem
 	| Path.Path;

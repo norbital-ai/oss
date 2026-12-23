@@ -57,7 +57,6 @@ const manifest = Result.getOrThrow(
 			},
 			count: { mode: 'call', description: 'Counts', input: {}, policies: ['filer'] }
 		},
-		mcp: {},
 		custom_fields: {},
 		agent: { skills: {} },
 		apps: {}

@@ -96,7 +96,6 @@ export const salesRep = policy({
 	capabilities: {
 		apps: ['sales'],
 		tools: ['browser'],
-		mcp: ['erp'],
 		automations: ['nightly', 'orders_submit', 'orders_renote'],
 		syncs: ['products.ledger']
 	}
@@ -324,9 +323,6 @@ policy({ description: 'x', grants: {}, capabilities: { apps: ['ops'] } });
 // @ts-expect-error A33 an unknown app
 // prettier-ignore
 policy({ description: 'x', grants: {}, capabilities: { apps: ['crm'] } });
-// @ts-expect-error A34 an unknown MCP server
-// prettier-ignore
-policy({ description: 'x', grants: {}, capabilities: { mcp: ['sap'] } });
 // @ts-expect-error A35 an unknown limit key
 // prettier-ignore
 workspace({ tz: 'UTC', locale: 'en', limits: { sales_rep: { unknown_limit: '600/min' } } });

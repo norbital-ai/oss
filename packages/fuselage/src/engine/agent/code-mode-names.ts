@@ -142,17 +142,6 @@ export function namesFromManifest(
 		);
 	}
 
-	const mcpEntries = Object.entries(manifest.mcp);
-	if (mcpEntries.length > 0) {
-		lines.set(
-			'mcp',
-			record(
-				mcpEntries.map(([name, spec]) => [name, literal(spec, `${t}\t`)]),
-				t
-			)
-		);
-	}
-
 	lines.set('workspace', literal(manifest.workspace, t));
 
 	const text = `// Virtual names index derived from EngineManifest.\ndeclare module ${key(fuselage)} {\n\tinterface Names {\n${[...lines]

@@ -23,7 +23,6 @@ import type {
 	ReadsShape,
 	TurnResult
 } from '../services.ts';
-import type { McpHost } from './mcp.ts';
 import type { As, MessageRow, Receipt } from './schema.ts';
 import type { AttachmentPort, ToolContext } from './tools.ts';
 
@@ -84,7 +83,6 @@ export type AgentConfig = AgentPorts & {
 	bindings: Effect.Effect<Bindings>;
 	/** A message's authority; default: members from `sys_user`, public senders and policy sets by the manifest. */
 	resolve?: (as: As) => Effect.Effect<Authority | null, EngineError>;
-	mcp?: McpHost;
 	attachments?: AttachmentPort;
 	media: { files: Files['Service']; images: Images['Service'] };
 	geocoder?: Geo['Service'];

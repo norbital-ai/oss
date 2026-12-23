@@ -145,7 +145,6 @@ it.live(
 								policies: ['filer']
 							}
 						},
-						mcp: {},
 						custom_fields: {},
 						agent: { skills: {} },
 						apps: {}

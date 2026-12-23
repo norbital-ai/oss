@@ -14,7 +14,6 @@ const withCron = (cron: string): EngineManifest => ({
 	integrations: {},
 	policies: { ops: { description: 'Ops', grants: {} } },
 	automations: { tick: { description: 'Ticks', on: [{ cron }], policies: ['ops'] } },
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

@@ -115,7 +115,7 @@ export const dev = Effect.fn('fuselage.dev')(function* (
 	const io = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 	const { facilities, serving } = yield* load_host(hostFile);
 	const public_url = `http://127.0.0.1:${options.port}`;
-	const native = yield* node_ports();
+	const native = node_ports();
 	const guests = node_guests();
 	// read for each check: a build renews the generated types in place
 	const typing = typing_port(yield* makeScriptChecker(), () =>

@@ -50,7 +50,6 @@ const manifest = Result.getOrThrow(
 		},
 		automations: { tidy: { description: 'Tidy', policies: ['p'] } },
 		integrations: {},
-		mcp: {},
 		apps: {},
 		custom_fields: {},
 		agent: { skills: {} }

@@ -39,7 +39,7 @@ const authority = (admin: boolean): Authority => ({
 	policies: admin ? ['*'] : ['sales'],
 	models: {},
 	automations: ['transcribe_meeting'],
-	capabilities: { apps: ['crm'], tools: [], syncs: [], mcp: [], personal_connections: [] },
+	capabilities: { apps: ['crm'], tools: [], syncs: [], personal_connections: [] },
 	limits: [],
 	teamTree: []
 });
@@ -88,7 +88,6 @@ const manifest: EngineManifest = {
 	},
 	policies: {},
 	integrations: {},
-	mcp: {},
 	needs: [],
 	agent: {
 		internal: '# CRM\nYou are Norbius, the assistant of this CRM workspace.',

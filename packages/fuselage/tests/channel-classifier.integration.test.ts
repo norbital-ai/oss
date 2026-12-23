@@ -88,7 +88,6 @@ const manifest = Result.getOrThrow(
 				input: { key: { kind: 'text' }, note: { kind: 'text' } }
 			}
 		},
-		mcp: {},
 		apps: {},
 		custom_fields: {},
 		agent: { internal: 'Staff brief.', skills: {} }

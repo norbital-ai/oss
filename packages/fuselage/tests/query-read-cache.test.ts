@@ -88,7 +88,6 @@ const manifest: EngineManifest = {
 	},
 	integrations: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }
@@ -431,7 +430,6 @@ describe('read_engine parameterized & cross-user SQL plan cache', () => {
 					},
 					integrations: {},
 					automations: {},
-					mcp: {},
 					apps: {},
 					custom_fields: {},
 					agent: { skills: {} }

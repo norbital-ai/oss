@@ -99,18 +99,14 @@ const dir = mkdtempSync(join(tmpdir(), 'fuselage-host-api-')),
 	needsDir = mkdtempSync(join(tmpdir(), 'fuselage-host-api-needs-'));
 const databases: { dispose(): Promise<void> }[] = [];
 const native = ManagedRuntime.make(NodeServices.layer);
-const hosts = Effect.runSync(Scope.make());
 afterAll(async () => {
 	for (const database of databases) await database.dispose();
-	await Effect.runPromise(Scope.close(hosts, Exit.void));
 	await native.dispose();
 	rmSync(dir, { recursive: true, force: true });
 	rmSync(needsDir, { recursive: true, force: true });
 });
-/** The same-graph host's ports (guest isolates, http, images, mcp), built once and alive until the suite ends. */
-let ports: Promise<NodePorts> | undefined;
-const hostPorts = (): Promise<NodePorts> =>
-	(ports ??= Effect.runPromise(node_ports().pipe(Scope.provide(hosts))));
+/** The same-graph host's ports (http, images). */
+const hostPorts = node_ports();
 class NativeDatabase extends Context.Service<NativeDatabase, PgliteClient>()(
 	'test/HostApiPglite'
 ) {}
@@ -285,7 +281,7 @@ const portsOf = (
 	geocoder: off,
 	web: off,
 	browser: off,
-	mcp: host.mcp,
+	mcp: off,
 	links: off,
 	shell: { workspace: () => ({ name: 'Acme', handle: 'acme' }), ai: false },
 	agent: {}
@@ -300,7 +296,6 @@ const viaHostApi = async (
 ): Promise<Side> => {
 	const calls: string[] = [],
 		sent: string[] = [];
-	const host = await hostPorts();
 	const release = { id, artifact: artifact_port(at, fileURLToPath(DOCS_DIR)) };
 	const database = tenant_db_port(TenantDb.typed(PgliteDb.make(client)));
 	const facilities = facilitiesOf(database, sent);
@@ -311,7 +306,7 @@ const viaHostApi = async (
 	await branch.schema.migrate({ signal });
 	const founder = await branch.identity.founder(EMAIL, { at: new Date().toISOString(), signal });
 	if (founder._tag !== 'Founded') throw new Error('The fixture founder was not created.');
-	const workspace = await HOST_API.activate(portsOf(facilities, release, host, calls, scope), { signal });
+	const workspace = await HOST_API.activate(portsOf(facilities, release, hostPorts, calls, scope), { signal });
 	// Preview handoffs use the activated host's identity, outside the shell's sign-in handler.
 	expect((await workspace.identity.mint(founder.user, { signal }))?.user).toBe(founder.user);
 	return {
@@ -622,7 +617,7 @@ describe('HOST_API conformance (D10a)', () => {
 					const ended = Promise.withResolvers<void>();
 					const workspace = await HOST_API.activate(
 						{
-							...portsOf(facilities, release, await hostPorts(), []),
+							...portsOf(facilities, release, hostPorts, []),
 							typing,
 							agent: { task_ended: async () => ended.resolve() }
 						},
@@ -654,7 +649,7 @@ describe('HOST_API conformance (D10a)', () => {
 					const database = tenant_db_port(TenantDb.typed(PgliteDb.make(await freshClient())));
 					const closed = async () => {
 						const workspace = await HOST_API.activate(
-							portsOf(facilitiesOf(database, []), release, await hostPorts(), []),
+							portsOf(facilitiesOf(database, []), release, hostPorts, []),
 							{ signal }
 						);
 						await workspace.close();
@@ -820,7 +815,7 @@ describe('HOST_API conformance (D10a)', () => {
 				const release = { id: `${RELEASE_ID}-needs`, artifact: artifact_port(needsDir, fileURLToPath(DOCS_DIR)) };
 				const database = tenant_db_port(TenantDb.typed(PgliteDb.make(client)));
 				const refused = await HOST_API.activate(
-					portsOf(facilitiesOf(database, []), release, await hostPorts(), []),
+					portsOf(facilitiesOf(database, []), release, hostPorts, []),
 					{ signal }
 				).then(
 					() => null,

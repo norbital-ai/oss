@@ -321,13 +321,12 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		apps: new Set<string>(),
 		syncs: new Set<string>(),
 		tools: new Set<string>(),
-		mcp: new Set<string>(),
 		personal_connections: new Set<string>()
 	};
 	const automations = new Set<string>();
 	const declared: LimitRule[] = [];
 	for (const { name: policyName, spec } of policySpecs) {
-		for (const k of ['apps', 'syncs', 'tools', 'mcp', 'personal_connections'] as const)
+		for (const k of ['apps', 'syncs', 'tools', 'personal_connections'] as const)
 			for (const x of spec.capabilities?.[k] ?? []) caps[k].add(x);
 		// a visitor holds only the calls its public policies name: never a job, a run or its result
 		for (const x of spec.capabilities?.automations ?? [])
@@ -382,7 +381,6 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 			apps: list(caps.apps),
 			syncs: list(caps.syncs),
 			tools: list(caps.tools),
-			mcp: list(caps.mcp),
 			personal_connections:
 				holder.actor.kind === 'member' && !holder.actor.external
 					? list(caps.personal_connections)

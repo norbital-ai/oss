@@ -59,7 +59,6 @@ const manifest = {
 			policies: ['rep']
 		}
 	},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },

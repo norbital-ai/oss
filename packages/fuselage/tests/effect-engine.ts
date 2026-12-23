@@ -1,5 +1,5 @@
 // Test acquisition uses the same native graph and the caller's scope; it never adds a Promise facade.
-import { Effect, Layer, Option } from 'effect';
+import { Layer, Option } from 'effect';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import * as NodePath from '@effect/platform-node/NodePath';
@@ -16,7 +16,6 @@ import {
 	Docs,
 	GuestIsolates,
 	Images,
-	Mcp,
 	Render,
 	WebRead
 } from '../src/engine/ports.ts';
@@ -46,77 +45,72 @@ const page = (profile: string): BrowserSnapshot => {
  * `off`. Merge a service after it to replace one (`Layer.merge(bare_host(db), Layer.succeed(Ai, ai))`).
  */
 export const bare_host = (db: TenantDbShape, options: { readonly guest?: GuestProgram } = {}) =>
-	Layer.unwrap(
-		Effect.map(node_ports(), (ports) =>
-			Layer.mergeAll(
-				facility_layers({
-					storage: {
-						database: tenant_db_port(db),
-						files: refused_files
-					},
-					logs: { runtime: { write: () => {}, query: async () => [] }, audit: memory_audit().port },
-					transactional: {
-						mail: { send: refused('email') },
-						sms: off,
-						phone: off,
-						push: off,
-						challenge: off,
-						fixed_codes: false
-					},
-					intelligence: { system1: off, system2: off, embed: off },
-					ports: { webhooks: off, outbound: off },
-					keys: keys_port(randomBytes(32))
-				}),
-				GuestIsolates.fromAbi(guests),
-				Images.fromAbi(ports.images),
-				Docs.fromAbi(artifact_port(fileURLToPath(DOCS_DIR), fileURLToPath(DOCS_DIR))),
-				Mcp.fromAbi(ports.mcp),
-				Convert.fromAbi(off),
-				Render.fromAbi(off),
-				Browser.fromAbi({
-					open: async (profile) => {
-						pages.set(profile, { url: 'about:blank', title: null, text: '' });
-					},
-					navigate: async (profile, to) => {
-						const url = 'url' in to ? to.url : to.go;
-						browser_probe.calls.push({ profile, url });
-						const current = { ...page(profile), url: 'url' in to ? to.url : page(profile).url };
-						pages.set(profile, current);
-						return current;
-					},
-					snapshot: async (profile) => page(profile),
-					act: async (profile) => page(profile),
-					evaluate: async () => null,
-					screenshot: async () => new Uint8Array(),
-					download: async () => ({
-						key: 'k',
-						sha256: 'a'.repeat(64),
-						name: 'file',
-						mime: 'image/png',
-						bytes: 1
-					}),
-					close: async (profile) => {
-						pages.delete(profile);
-						browser_probe.closes.push(profile);
-					}
-				}),
-				WebRead.fromAbi(off),
-				Geo.fromAbi(off),
-				Drivers.fromAbi(off),
-				DeadlinePort.fromAbi({ announce: async () => {}, settle: async () => {}, teardown: async () => {} }),
-				NodeCrypto.layer,
-				NodeFileSystem.layer,
-				NodePath.layer,
-				Layer.succeed(TenantDb, db),
-				Layer.succeed(Activation, {
-					scope: 'test',
-					epoch: '',
-					release: 'test',
-					public_url: 'http://localhost',
-					guest: Option.fromNullishOr(options.guest)
-				})
-			)
-		)
+	Layer.mergeAll(
+		facility_layers({
+			storage: {
+				database: tenant_db_port(db),
+				files: refused_files
+			},
+			logs: { runtime: { write: () => {}, query: async () => [] }, audit: memory_audit().port },
+			transactional: {
+				mail: { send: refused('email') },
+				sms: off,
+				phone: off,
+				push: off,
+				challenge: off,
+				fixed_codes: false
+			},
+			intelligence: { system1: off, system2: off, embed: off },
+			ports: { webhooks: off, outbound: off },
+			keys: keys_port(randomBytes(32))
+		}),
+		GuestIsolates.fromAbi(guests),
+		Images.fromAbi(node_ports().images),
+		Docs.fromAbi(artifact_port(fileURLToPath(DOCS_DIR), fileURLToPath(DOCS_DIR))),
+		Convert.fromAbi(off),
+		Render.fromAbi(off),
+		Browser.fromAbi({
+			open: async (profile) => {
+				pages.set(profile, { url: 'about:blank', title: null, text: '' });
+			},
+			navigate: async (profile, to) => {
+				const url = 'url' in to ? to.url : to.go;
+				browser_probe.calls.push({ profile, url });
+				const current = { ...page(profile), url: 'url' in to ? to.url : page(profile).url };
+				pages.set(profile, current);
+				return current;
+			},
+			snapshot: async (profile) => page(profile),
+			act: async (profile) => page(profile),
+			evaluate: async () => null,
+			screenshot: async () => new Uint8Array(),
+			download: async () => ({
+				key: 'k',
+				sha256: 'a'.repeat(64),
+				name: 'file',
+				mime: 'image/png',
+				bytes: 1
+			}),
+			close: async (profile) => {
+				pages.delete(profile);
+				browser_probe.closes.push(profile);
+			}
+		}),
+		WebRead.fromAbi(off),
+		Geo.fromAbi(off),
+		Drivers.fromAbi(off),
+		DeadlinePort.fromAbi({ announce: async () => {}, settle: async () => {}, teardown: async () => {} }),
+		NodeCrypto.layer,
+		NodeFileSystem.layer,
+		NodePath.layer,
+		Layer.succeed(TenantDb, db),
+		Layer.succeed(Activation, {
+			scope: 'test',
+			epoch: '',
+			release: 'test',
+			public_url: 'http://localhost',
+			guest: Option.fromNullishOr(options.guest)
+		})
 	);
 
 export const acquire_engine = (manifest: EngineManifest, db: TenantDbShape, guest?: GuestProgram) =>

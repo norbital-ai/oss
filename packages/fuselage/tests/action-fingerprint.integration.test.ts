@@ -61,7 +61,6 @@ const manifest: EngineManifest = {
 	},
 	integrations: {},
 	custom_fields: {},
-	mcp: {},
 	agent: { skills: {} }
 };
 const guest = program(`import { Effect } from 'effect';

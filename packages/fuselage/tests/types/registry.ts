@@ -516,13 +516,6 @@ declare module '../../src/index.ts' {
 				};
 			};
 		};
-		mcp: {
-			erp: {
-				description: 'Product documentation';
-				url: 'MCP_URL';
-				tools: readonly ['search_docs'];
-			};
-		};
 		layers: {
 			orders: { 'orders.customer': 'customers'; 'orders.lines': 'order_lines' };
 		};
@@ -942,7 +935,6 @@ declare module '../../src/index.ts' {
 				capabilities: {
 					apps: readonly ['sales'];
 					tools: readonly ['browser'];
-					mcp: readonly ['erp'];
 					automations: readonly ['nightly', 'orders_submit', 'orders_renote'];
 					syncs: readonly ['products.ledger'];
 				};
@@ -1041,9 +1033,6 @@ declare module '../../src/index.ts' {
 			};
 			ERP_TOKEN: {
 				label: 'ERP API token';
-			};
-			MCP_URL: {
-				label: 'Docs MCP server';
 			};
 			HOOK_SECRET: {
 				label: 'Webhook signing secret';

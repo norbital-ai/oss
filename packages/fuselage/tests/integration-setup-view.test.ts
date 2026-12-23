@@ -173,6 +173,31 @@ it('omits prose instruction walls and Import start from the pairing view, keepin
 	expect(paired).toEqual([{}]);
 });
 
+it('closes the window a click kept for a sign-in when the provider asks for something typed instead', async () => {
+	const kept: (Window | null)[] = [];
+	const open = window.open.bind(window);
+	vi.spyOn(window, 'open').mockImplementation((...args) => {
+		const made = open(...args);
+		kept.push(made);
+		return made;
+	});
+	const signIn: ProviderChoice = { id: 'mcp', label: 'MCP server', setup: { kind: 'oauth', steps: [] } };
+	const { el, state, waitPair } = show({ connection: base({ providers: [signIn] }) });
+	await settle();
+	required(button(el, 'MCP server')).click();
+	await waitPair();
+	const popup = required(kept[0]);
+	expect(popup.closed).toBe(false);
+	// the server takes a key, not a sign-in: the provider publishes a form
+	state.connection = base({
+		state: 'pairing',
+		providers: [signIn],
+		pairing: { kind: 'form', fields: [{ name: 'value', label: 'Header value', secret: true }] }
+	});
+	await settle();
+	expect(popup.closed).toBe(true);
+});
+
 it('sends the form’s fields with the chosen provider, and shows the host’s refusal verbatim', async () => {
 	const { el, paired, state, waitPair } = show({ connection: base() });
 	await settle();

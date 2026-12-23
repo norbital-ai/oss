@@ -35,7 +35,7 @@ const memberAuth = (id: string, teams: readonly string[], previewBy?: string): A
 	key: `m:${id}`,
 	models: {},
 	automations: [],
-	capabilities: { apps: [], syncs: [], tools: [], mcp: [], personal_connections: [] },
+	capabilities: { apps: [], syncs: [], tools: [], personal_connections: [] },
 	limits: [],
 	teamTree: teams,
 	...(previewBy === undefined ? {} : { preview: { by: previewBy, team: null, impersonate: true } })

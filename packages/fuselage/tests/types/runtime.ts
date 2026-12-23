@@ -1,6 +1,6 @@
 // Type corpus for the runtime roles. Each `@ts-expect-error` line
 // is a planted mistake; a clean tsc proves every valid line compiles and every mistake is refused at its literal.
-import { app, automation, group, id_of, mcp, secrets, sync, workspace } from '../../src/index.ts';
+import { app, automation, group, id_of, secrets, sync, workspace } from '../../src/index.ts';
 import type { Actor, CurrencyCode, FileRef, Id, InstanceId, Instant, Row } from '../../src/index.ts';
 import type { RunInput, RunOutput } from '../../src/decl/runtime/automation.ts';
 import type { SkillFrontmatter } from '../../src/decl/runtime/agent.ts';
@@ -342,13 +342,7 @@ automation({
 	}
 });
 
-// ── MCP servers and skills ──
-// @ts-expect-error MC1 a literal URL where a secret name belongs
-mcp({ description: 'x', url: 'https://mcp.example.com' });
-// @ts-expect-error MC2 oauth credentials must be secret names
-mcp({ description: 'x', url: 'MCP_URL', auth: { oauth: { client_id: 'abc' } } });
-// @ts-expect-error MC3 an unknown key
-mcp({ description: 'x', url: 'MCP_URL', transport: 'sse' });
+// ── skills ──
 const skill: SkillFrontmatter = { description: 'Quote a customer' };
 // @ts-expect-error SK1 a skill's frontmatter is its description only
 const skill2: SkillFrontmatter = { description: 'x', tools: ['read'] };

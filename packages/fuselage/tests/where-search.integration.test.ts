@@ -59,7 +59,6 @@ const manifest = Result.getOrThrow(
 		},
 		integrations: {},
 		automations: {},
-		mcp: {},
 		apps: {},
 		custom_fields: {},
 		agent: { skills: {} }

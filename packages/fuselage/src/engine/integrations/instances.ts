@@ -79,7 +79,10 @@ export function integrationChoices(m: EngineManifest) {
 			integration, definition, custom, scope,
 			...(entry === undefined ? {} : { title: entry.title }),
 			description: entry?.description ?? definition.description,
-			declared: scope === 'workspace' && (custom || entry !== undefined),
+			// a connection that lends the agent tools serves no app: every workspace offers it, none has to declare it
+			declared:
+				scope === 'workspace' &&
+				(custom || entry !== undefined || driver_of(definition).tools !== undefined),
 			conversation: conversational(definition)
 		};
 	});

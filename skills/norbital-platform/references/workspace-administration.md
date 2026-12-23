@@ -1,6 +1,6 @@
 # Workspace administration
 
-Where an administrator changes each setting, and what it does. Settings (`/settings/organization`, `/settings/integrations`, `/settings/secrets`) and every Command center tab except Queue open only for administrators. Nothing here needs a release. An administrator's agent can make the changes marked † once they confirm (operations: the `records` skill). It can open the forms for connections, envoys, API keys, MCP servers and secrets, never fill in a credential.
+Where an administrator changes each setting, and what it does. Settings (`/settings/organization`, `/settings/integrations`, `/settings/secrets`) and every Command center tab except Queue open only for administrators. Nothing here needs a release. An administrator's agent can make the changes marked † once they confirm (operations: the `records` skill). It can open the forms for connections (an MCP server is one), envoys, API keys and secrets, never fill in a credential.
 
 ## People and access
 
@@ -33,7 +33,7 @@ Where an administrator changes each setting, and what it does. Settings (`/setti
 | Shared accounts           | Settings → Integrations → Connections | Pair, pause, settings, log. Members manage their own accounts at `/connections`.                                                                                 |
 | Envoys and their channels | Settings → Integrations → Envoys      | Name, audience, task, policies, and which channel each envoy answers on.                                                                                         |
 | API keys                  | Settings → Integrations → API keys    | A key holds the policies of the team chosen for it. Each key has a member's rate limits, counted on its own. It is shown once; rotate or revoke it from its row. |
-| MCP servers               | Settings → Integrations → MCP servers | Source declares them; this screen sets their secrets.                                                                                                            |
+| MCP servers               | Settings → Integrations → Connections | Add one by its address and sign in; source declares none. Choose the policies that may use it, and whether each tool asks first, runs or is off.                 |
 | Secrets                   | Settings → Secrets                    | Source declares the names. Set or clear a value; none is ever shown.                                                                                             |
 
 ## In source only

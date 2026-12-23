@@ -228,7 +228,6 @@ export type Authority = {
 		apps: readonly string[];
 		syncs: readonly string[];
 		tools: readonly string[];
-		mcp: readonly string[];
 		personal_connections: readonly string[];
 	};
 	limits: readonly LimitRule[];

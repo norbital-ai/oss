@@ -34,7 +34,7 @@ export class ModelChoice {
 	get several(): boolean {
 		return this.#offered.models.length > 1;
 	}
-	/** The MCP servers this member's policies name. */
+	/** The connected MCP servers this member may use. */
 	get connectors(): (typeof AgentModels.Type)['mcp'] {
 		return this.#offered.mcp;
 	}

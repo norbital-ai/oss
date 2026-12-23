@@ -183,7 +183,6 @@ it.effect('the declaration functions are documented, and spec parameters list th
 		'integration',
 		'is_instance',
 		'is_zone',
-		'mcp',
 		'message_import_allows',
 		'message_import_where',
 		'messages',

@@ -49,7 +49,6 @@ const manifest: EngineManifest = Result.getOrThrow(
 			}
 		},
 		automations: {},
-		mcp: {},
 		apps: {},
 		custom_fields: {},
 		agent: { skills: {} }

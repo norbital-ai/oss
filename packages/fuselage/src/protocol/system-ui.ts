@@ -56,12 +56,6 @@ const targeted = {
 		tab: 'members',
 		record: '<member id>'
 	},
-	'mcp.configure': {
-		label: 'MCP server',
-		path: '/settings/integrations',
-		tab: 'mcp',
-		record: '<MCP name>'
-	},
 	'secret.set': {
 		label: 'Set secret',
 		path: '/settings/secrets',

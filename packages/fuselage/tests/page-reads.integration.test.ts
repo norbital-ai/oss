@@ -81,7 +81,6 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		automations: {},
-		mcp: {},
 		custom_fields: {
 			probe_window: {
 				description: 'A synthetic probe window',

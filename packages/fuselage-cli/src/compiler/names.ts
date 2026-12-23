@@ -78,7 +78,6 @@ const PARTS: { part: string; role: Discovered['role']; shape: 'each' | 'spec' | 
 	{ part: 'automations', role: 'automation', shape: 'spec' },
 	{ part: 'integrations', role: 'integration_definition', shape: 'spec' },
 	{ part: 'custom_fields', role: 'custom_field', shape: 'spec' },
-	{ part: 'mcp', role: 'mcp', shape: 'each' },
 	{ part: 'locales', role: 'locale', shape: 'each' },
 	{ part: 'messages', role: 'messages', shape: 'one' },
 	{ part: 'policies', role: 'policy', shape: 'each' },

@@ -44,7 +44,6 @@ const manifest = {
 	integrations: {},
 	policies: { sales: { description: 'Sales', grants: {} } },
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

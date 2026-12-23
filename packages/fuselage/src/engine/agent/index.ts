@@ -7,20 +7,8 @@
 // One process runs a workspace's turns, one a conversation (`drain`), as many conversations at once as there are. A
 // claimed turn stands on a queued platform run, `agent.turn`: once its generation has closed, the next one starts it
 // again at once, and `lease_turn` refuses what an older attempt still writes.
-import { Port } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
-import {
-	Clock,
-	Config,
-	ConfigProvider,
-	Context,
-	Effect,
-	FiberSet,
-	Layer,
-	Option,
-	PubSub,
-	Redacted
-} from 'effect';
+import { Clock, Context, Effect, FiberSet, Layer, Option, PubSub } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import type { Json } from '../../decl/values.ts';
 import { Audit } from '../audit.ts';
@@ -39,12 +27,12 @@ import {
 	GuestIsolates,
 	Http,
 	Images,
+	Drivers,
 	Logs,
-	Mcp,
 	Transport
 } from '../ports.ts';
 import { bindingsAt } from '../query/reader.ts';
-import { Secrets, type SecretsShape } from '../secrets.ts';
+import { Secrets } from '../secrets.ts';
 import {
 	AgentHost,
 	Agents,
@@ -67,7 +55,6 @@ import { makeConfirm } from './confirm.ts';
 import { makeConversationCommands } from './conversation-commands.ts';
 import { makeGuidePlanner } from './guide.ts';
 import { makeAgentLifecycle } from './lifecycle.ts';
-import type { McpHost } from './mcp.ts';
 import { makeAgentStore } from './messages.ts';
 import { modelCatalog } from './models.ts';
 import { MessageQueue, messageQueue, SCHEDULED_RUN } from './queue.ts';
@@ -85,7 +72,7 @@ export type { As } from './schema.ts';
 export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	const { engine, ai } = config,
 		{ db, manifest } = engine,
-		mcpPort = yield* Mcp,
+		drivers = yield* Drivers,
 		logs = yield* Logs,
 		transport = Option.getOrUndefined(yield* Effect.serviceOption(Transport));
 	const manifestHash = sha256_hex(JSON.stringify(manifest)),
@@ -150,7 +137,7 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 
 	const runtime = {
 		config,
-		mcpPort,
+		drivers,
 		logs,
 		workspaceSkills,
 		resolve,
@@ -205,16 +192,6 @@ export const agents = Effect.fn('Agents.make')(function* (config: AgentConfig) {
 	};
 });
 
-/** The MCP servers' secret names resolve through the workspace's sealed secrets, not the host process environment. */
-const sealedMcp = (secrets: SecretsShape): McpHost => ({
-	secret: (name) =>
-		Config.option(Config.Redacted(name)).pipe(
-			Effect.provideService(ConfigProvider.ConfigProvider, secrets.config),
-			Effect.map((value) => Option.getOrUndefined(Option.map(value, Redacted.value))),
-			Effect.mapError(Port.failure('mcp.configuration'))
-		)
-});
-
 export const AgentsLive = Layer.effectContext(
 	Effect.gen(function* () {
 		const manifest = yield* Manifest,
@@ -239,7 +216,6 @@ export const AgentsLive = Layer.effectContext(
 		const api = yield* agents({
 			...host,
 			...(bulletin === undefined ? {} : { host_tools: bulletin.withFeedback(host.host_tools) }),
-			mcp: host.mcp ?? sealedMcp(secrets),
 			typing: host.typing ?? linkTyping,
 			engine: {
 				identity: Option.getOrUndefined(yield* Effect.serviceOption(HostIdentity)),

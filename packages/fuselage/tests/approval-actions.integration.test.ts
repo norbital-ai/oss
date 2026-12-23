@@ -50,7 +50,6 @@ const manifest: EngineManifest = {
 	},
 	automations: {},
 	integrations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

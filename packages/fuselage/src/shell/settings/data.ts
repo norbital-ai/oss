@@ -132,7 +132,6 @@ export type Settings = {
 		revision: number;
 		delivery: Delivery;
 	}[];
-	mcp: { name: string; url: Json; secrets?: readonly string[] }[];
 	/**
 	 * The definitions an instance is created of, the workspace's and fuselage's conversation ones: whether it carries a
 	 * conversation (an envoy may answer it), may be a member's own account (`personal`), sends outbound, and the
@@ -318,23 +317,6 @@ export const settings = Effect.fn('shell.settings')(function* (
 			...i,
 			configuration: i.configuration ?? {},
 			delivery: delivery.get(i.id) ?? idle
-		})),
-		mcp: Object.entries(m.mcp).map(([name, s]) => ({
-			name,
-			url: s.url ?? null,
-			secrets: [
-				...new Set([
-					s.url,
-					...(s.auth === undefined
-						? []
-						: 'bearer' in s.auth
-							? [s.auth.bearer]
-							: [
-									s.auth.oauth.client_id,
-									...(s.auth.oauth.client_secret === undefined ? [] : [s.auth.oauth.client_secret])
-								])
-				])
-			]
 		})),
 		// a workspace definition never takes a built-in's name (discover/reserved-name), so the spread loses none
 		integrations: Object.entries({ ...SYSTEM.integrations, ...m.integrations })

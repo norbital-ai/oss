@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { install } from '../src/decl/runtime/guest.ts';
-import { app, automation, group, integration, mcp, sync, workspace } from '../src/index.ts';
+import { app, automation, group, integration, sync, workspace } from '../src/index.ts';
 import { with_syncs } from '../src/decl/runtime/sync.ts';
 import * as rt from './types/fixture/runtime.ts';
 import * as models from './types/fixture/models.ts';
@@ -19,8 +19,6 @@ describe('runtime declarations', () => {
 			locale: 'en'
 		} as const;
 		expect(workspace(ws)).toBe(ws);
-		const server = { description: 'Docs', url: 'MCP_URL' } as const;
-		expect(mcp(server)).toBe(server);
 	});
 
 	it('keeps app and group literals and attaches automation bodies', () => {

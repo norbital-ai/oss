@@ -109,7 +109,6 @@ const manifest = {
 	integrations: {},
 	policies: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },
@@ -151,7 +150,7 @@ const caller = (
 	automations: [],
 	limits: [],
 	teamTree: [],
-	capabilities: { apps: [], syncs: [], tools: [], mcp: [], personal_connections: [] },
+	capabilities: { apps: [], syncs: [], tools: [], personal_connections: [] },
 	actor: {
 		kind: 'member',
 		id: 'u1',

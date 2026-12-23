@@ -7,11 +7,11 @@ import type { Authority } from '../contracts.ts';
 import type { EnvoySpec } from '../envoys/spec.ts';
 import type { EngineError } from '../errors.ts';
 import type { makeParking } from '../parking.ts';
-import type { Logs, Mcp } from '../ports.ts';
+import type { Drivers, Logs } from '../ports.ts';
 import type { TurnResult } from '../services.ts';
 import type { AgentConfig, DrainOptions } from './config.ts';
 import { AGENT_LIMITS } from './limits.ts';
-import type { McpSessions, McpTool } from './mcp.ts';
+import type { McpConnections, McpTool } from './mcp.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue as AgentMessageQueue } from './queue.ts';
 import type { As, ConversationRow, MessageRow, Receipt, Usage } from './schema.ts';
@@ -23,7 +23,7 @@ import { CallGuard } from './turn-guard.ts';
 /** What every turn and confirmed call of one agent engine shares. */
 export type AgentRuntime = {
 	readonly config: AgentConfig;
-	readonly mcpPort: Mcp['Service'];
+	readonly drivers: Drivers['Service'];
 	readonly logs: Logs['Service'];
 	readonly workspaceSkills: ToolContext['skills'];
 	readonly resolve: (as: As) => Effect.Effect<Authority | null, EngineError>;
@@ -230,7 +230,7 @@ export type Attended<A extends AgentRuntime = AgentRuntime> = {
 	readonly id: string;
 	readonly turn: string;
 	readonly state: TurnState;
-	readonly mcp: McpSessions;
+	readonly mcp: McpConnections;
 	readonly work: Jobs;
 };
 /** The claimed turn, for everything its steps run. */

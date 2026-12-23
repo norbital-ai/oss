@@ -11,8 +11,9 @@ import { wechat } from './wechat/index.ts';
 import { mailbox } from './imap-smtp/index.ts';
 import { googleCalendar } from './google-calendar/index.ts';
 import { chatProviders } from './chat/index.ts';
+import { mcp } from './mcp/index.ts';
 
-/** Every conversation and calendar provider; each instance still pairs with its own account. OAuth apps come from the workspace's secrets. */
+/** Every conversation, calendar and MCP provider; each instance still pairs with its own account. OAuth apps come from the workspace's secrets. */
 export function default_providers(): readonly ProviderDef[] {
 	return [
 		baileys(),
@@ -24,6 +25,7 @@ export function default_providers(): readonly ProviderDef[] {
 		wechat(),
 		...mailbox(),
 		googleCalendar(),
+		mcp(),
 		...chatProviders()
 	];
 }
@@ -34,3 +36,5 @@ export { twilio, type TwilioAccount } from './twilio/client.ts';
 // the shared OAuth grant (PKCE S256, a `state` that lives `STATE_MS`) a host's own oauth driver signs in with (the shared `http` driver)
 export { attempt, authorizeUrl, grant, STATE_MS, type OAuthApp } from './oauth.ts';
 export { same, field, hostCall, withFetch } from './util.ts';
+// what a host serves of our MCP client
+export { MCP_CLIENT_METADATA_PATH, mcp_client_document } from './mcp/client.ts';

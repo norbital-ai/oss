@@ -243,7 +243,6 @@ describe('next compiler: discover', () => {
 				'integration_definition erp',
 				'integration_definition mail',
 				'locale ms',
-				'mcp hq',
 				'messages ',
 				'model customers',
 				'model notices',
@@ -550,7 +549,6 @@ describe('next compiler: seed packs', () => {
 		integrations: {},
 		automations: {},
 
-		mcp: {},
 		apps: {},
 		custom_fields: {},
 		agent: { skills: {} }

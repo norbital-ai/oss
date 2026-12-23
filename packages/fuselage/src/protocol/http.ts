@@ -1150,7 +1150,10 @@ export const FuselageRoutes = {
 				value: {
 					models,
 					default: allowedModel(settings, settings.system2 ?? catalog.default),
-					mcp: mcpServers(m, authority),
+					mcp: (yield* mcpServers(db, authority)).map(({ server, label }) => ({
+						name: server,
+						description: label
+					})),
 					...(authority.admin
 						? {
 								admin: {

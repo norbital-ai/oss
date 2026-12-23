@@ -3,7 +3,7 @@ install();
 import { Effect, Result } from 'effect';
 // The runtime roles of the type corpus workspace: what a template puts in +workspace.ts, +secrets.ts, src/integration,
 // src/automation and src/agent. Every body sits in its literal, typed from `../registry.ts` by its name.
-import { automation, integration, mcp, secrets, workspace } from '../../../src/index.ts';
+import { automation, integration, secrets, workspace } from '../../../src/index.ts';
 import type { InstanceId } from '../../../src/index.ts';
 
 // runtime instances (a body reads its `sys_integration` row; never evaluated here)
@@ -13,7 +13,6 @@ declare const whatsapp_account: InstanceId<'whatsapp'>;
 export const secretNames = secrets({
 	ERP_URL: { label: 'ERP base URL' },
 	ERP_TOKEN: { label: 'ERP API token' },
-	MCP_URL: { label: 'Docs MCP server' },
 	HOOK_SECRET: { label: 'Webhook signing secret', description: 'Signs inbound webhooks.' },
 	CALENDAR_CLIENT: { label: 'Calendar OAuth client' },
 	CALENDAR_SECRET: { label: 'Calendar OAuth secret' }
@@ -78,12 +77,6 @@ export const calendar = integration('calendar', {
 	scope: 'personal',
 	oauth: { client: 'CALENDAR_CLIENT', secret: 'CALENDAR_SECRET' },
 	configuration: { calendars: { kind: 'text', many: true, default: [] } }
-});
-
-export const erp_mcp = mcp({
-	description: 'Product documentation',
-	url: 'MCP_URL',
-	tools: ['search_docs']
 });
 
 export const nightly = automation({

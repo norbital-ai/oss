@@ -80,9 +80,6 @@ import {
 	type LogPort,
 	type LogQuery,
 	type LogRow,
-	type McpPort,
-	type McpServer,
-	type McpToolInfo,
 	type Off,
 	Port,
 	type PortFailure,
@@ -989,41 +986,6 @@ export class Images extends Context.Service<
 	}
 }
 
-/** One connected MCP server's session; closed with its scope. */
-export type McpSession = {
-	readonly tools: Effect.Effect<readonly McpToolInfo[], PortFailure>;
-	readonly call: (tool: string, input: Json) => Effect.Effect<Json, PortFailure>;
-};
-/** MCP over streamable HTTP (`McpPort`), the server resolved by the engine; the wall is the caller's. */
-export class Mcp extends Context.Service<
-	Mcp,
-	{
-		readonly connect: (server: McpServer) => Effect.Effect<McpSession, PortFailure, Scope.Scope>;
-	}
->()('fuselage/Mcp') {
-	static fromAbi(port: McpPort | Off): Layer.Layer<Mcp> {
-		return is_off(port)
-			? Layer.succeed(Mcp, { connect: () => turnedOff('mcp') })
-			: Layer.succeed(Mcp, {
-					connect: (server) =>
-						Effect.acquireRelease(
-							Port.attempt('mcp', (signal) => port.connect(server, signal)),
-							(session) =>
-								Port.attempt('mcp.close', () => port.close(session)).pipe(
-									Effect.tapCause(Effect.logWarning),
-									Effect.ignore
-								),
-							{ interruptible: true }
-						).pipe(
-							Effect.map((session): McpSession => ({
-								tools: Port.attempt('mcp', (signal) => port.tools(session, signal)),
-								call: (tool, input) =>
-									Port.attempt('mcp', (signal) => port.call(session, tool, input, signal))
-							}))
-						)
-				});
-	}
-}
 /**
  * The release's docs corpus for the agent's `docs` tool, read through its artifact port (`../docs/<file>`) once per
  * activation on first use: the index, then every namespace and skill it lists.

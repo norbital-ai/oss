@@ -63,7 +63,6 @@ const manifest = Result.getOrThrow(
 		},
 		agent: { internal: 'Staff brief.', skills: {} },
 		integrations: {},
-		mcp: {},
 		apps: {},
 		custom_fields: {}
 	})

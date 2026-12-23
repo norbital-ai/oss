@@ -80,7 +80,6 @@ const PolicyData = Schema.Struct({
 			apps: Schema.optionalKey(Schema.Array(Schema.String)),
 			automations: Schema.optionalKey(Schema.Array(Schema.String)),
 			syncs: Schema.optionalKey(Schema.Array(Schema.String)),
-			mcp: Schema.optionalKey(Schema.Array(Schema.String)),
 			tools: Schema.optionalKey(Schema.Array(Schema.String)),
 			personal_connections: Schema.optionalKey(Schema.Array(Schema.String))
 		})
@@ -91,17 +90,6 @@ const IntegrationData = Schema.Struct({ ...IntegrationSpec.fields, test: Marker,
 const CustomFieldData = Schema.Struct({
 	description: Schema.String, shape: FieldData,
 	label: Schema.optionalKey(Schema.String), search: Marker, check: Marker
-});
-const McpData = Schema.Struct({
-	description: Schema.String, url: Schema.String,
-	auth: Schema.optionalKey(Schema.Union([
-		Schema.Struct({ bearer: Schema.String }),
-		Schema.Struct({ oauth: Schema.Struct({
-			client_id: Schema.String, client_secret: Schema.optionalKey(Schema.String),
-			scopes: Schema.optionalKey(Schema.Array(Schema.String))
-		}) })
-	])),
-	tools: Schema.optionalKey(Schema.Array(Schema.String))
 });
 const ReadLayers = Schema.Record(
 	Schema.String,
@@ -254,7 +242,6 @@ const manifestFields = {
 	integrations: Schema.Record(Schema.String, IntegrationData),
 	policies: Schema.Record(Schema.String, PolicyData),
 	automations: Schema.Record(Schema.String, AutomationData),
-	mcp: Schema.Record(Schema.String, McpData),
 	apps: Schema.Record(Schema.String, AppData),
 	/** `+group.ts` literals: nav groups of apps. */
 	groups: Schema.optionalKey(Schema.Record(Schema.String, GroupSpec)),
@@ -471,7 +458,6 @@ export function project_manifest(m: LoadedManifest): unknown {
 			Object.entries(m.policy).map(([name, v]) => [name, policyData(literal(v), relationships)])
 		),
 		automations: marked(m.automation, 'run'),
-		mcp: specs(m.mcp),
 		apps: m.app,
 		groups: m.group,
 		custom_fields: marked(m.custom_field, 'validate', 'check'),

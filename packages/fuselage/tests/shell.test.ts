@@ -152,7 +152,7 @@ const member = (
 		party: null,
 		...over
 	},
-	capabilities: { apps, syncs: [], tools: [], mcp: [], personal_connections: [] }
+	capabilities: { apps, syncs: [], tools: [], personal_connections: [] }
 });
 const names = (ns: ReturnType<typeof nav>): unknown[] =>
 	ns.map((n) => (n.kind === 'group' ? { [n.name]: names(n.children) } : n.name));
@@ -1540,7 +1540,6 @@ describe('Studio port boundary', () => {
 				policies: { rep: { description: 'Representative', grants: {} } },
 
 				automations: { nightly: { description: 'Nightly task', policies: ['rep'] } },
-				mcp: { docs: { description: 'Documentation tools', url: 'API' } },
 				integrations: {
 					mail: { description: 'Mailbox', driver: 'email' },
 					stripe: {
@@ -1561,7 +1560,6 @@ describe('Studio port boundary', () => {
 				'src/access_control/policy/+rep.policy.ts',
 				'src/automation/+nightly.automation.ts',
 				'src/integration/stripe/+integration.ts',
-				'src/agent/mcp/+docs.mcp.ts',
 				'src/integration/mail/+integration.ts'
 			].map((p) => [p, { bytes: 0 }])
 		);
@@ -1617,7 +1615,6 @@ describe('Studio port boundary', () => {
 
 				automations: {},
 
-				mcp: {},
 				integrations: {}
 			} satisfies EngineManifest)
 		);

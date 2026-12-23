@@ -67,7 +67,6 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		messages: { 'errors.nothing_to_pay': 'Nothing to pay this month' },
-		mcp: {},
 		custom_fields: {},
 		agent: { skills: {} }
 	})

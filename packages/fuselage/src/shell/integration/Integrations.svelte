@@ -21,6 +21,7 @@
 	import type { ActivitySource } from './ConnectionActivity.svelte';
 	import ConfigurationFields from './ConfigurationFields.svelte';
 	import ConnectionDetails from './ConnectionDetails.svelte';
+	import McpSettings from './McpSettings.svelte';
 	import {
 		connectionLabel,
 		driverIcon,
@@ -323,6 +324,7 @@
 			shared_with={envoys}
 			teams={settings.teams}
 			members={memberChoices}
+			policies={settings.policies}
 			on_saved={() => fork(reload())}
 			translate={(key) => fuselage.t(key)}
 			{t}
@@ -552,6 +554,9 @@
 									{#if Object.keys(creating_fields).length > 0}
 										<Field {ctx} name="configuration" label={t('Configuration')}>
 											{#snippet editor(field)}
+												{#if new_definition.driver === 'mcp'}
+													<McpSettings client={null} policies={settings.policies} {field} {t} />
+												{:else}
 												<ConfigurationFields
 													{ctx}
 													{page}
@@ -563,6 +568,7 @@
 													{t}
 													translate={(key) => fuselage.t(key)}
 												/>
+												{/if}
 											{/snippet}
 										</Field>
 									{/if}

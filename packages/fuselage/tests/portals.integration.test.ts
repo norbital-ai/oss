@@ -142,7 +142,6 @@ const source = {
 		}
 	},
 	automations: {},
-	mcp: {},
 	custom_fields: {},
 	agent: { skills: {} }
 };

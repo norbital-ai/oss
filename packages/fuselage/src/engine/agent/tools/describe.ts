@@ -34,23 +34,13 @@ export type Declarations = {
 	readonly layerOf: CallTypes['layerOf'];
 };
 
-/** The setups that open one declared entry, by capability: the entries there are, and the refusal of any other. */
-const declaredSetups = (m: EngineManifest) =>
-	new Map([
-		['mcp.configure', { names: Object.keys(m.mcp), refusal: 'Choose a declared MCP server.' }],
-		[
-			'secret.set',
-			{ names: Object.keys(m.workspace.secrets ?? {}), refusal: 'Choose a declared secret.' }
-		]
-	]);
-
 // A settings link must have a usable destination, including in a blank workspace.
 export function setupBlock(m: EngineManifest, setup: string, record?: string) {
 	if (setup === 'envoy.create' && !Object.keys(m.policies).length) return envoyPolicyHint;
-	const declared = declaredSetups(m).get(setup);
-	if (declared === undefined) return undefined;
-	const usable = record === undefined ? declared.names.length > 0 : declared.names.includes(record);
-	return usable ? undefined : declared.refusal;
+	if (setup !== 'secret.set') return undefined;
+	const secrets = Object.keys(m.workspace.secrets ?? {});
+	const usable = record === undefined ? secrets.length > 0 : secrets.includes(record);
+	return usable ? undefined : 'Choose a declared secret.';
 }
 
 /** Why a form opens nothing yet: it needs an envoy or a shared connection to attach to, else `setupBlock`'s reason. */
@@ -441,8 +431,7 @@ const systemReport = Effect.fnUntraced(function* (
 		`envoy channels: ${JSON.stringify(channels?.rows ?? [])}`,
 		...(yield* settingsNow(db)),
 		...(models.length ? models : ["Describe 'system.models' for available model IDs."]),
-		`secrets: ${Object.keys(manifest.workspace.secrets ?? {}).join(', ') || 'none'}`,
-		`mcp: ${Object.keys(manifest.mcp).join(', ') || 'none'}`
+		`secrets: ${Object.keys(manifest.workspace.secrets ?? {}).join(', ') || 'none'}`
 	].join('\n');
 });
 

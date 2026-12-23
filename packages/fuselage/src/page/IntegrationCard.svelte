@@ -242,6 +242,8 @@
 		status: InstanceStatus | null
 	) => {
 		if (state === 'connected') {
+			// connected with no sign-in to make (a server that asks for none): the window a click kept for one closes
+			releaseSignIn();
 			if (previous !== undefined && previous !== 'connected' && previous !== 'reconnecting') {
 				transition = 'paired_now';
 				pairing = false;

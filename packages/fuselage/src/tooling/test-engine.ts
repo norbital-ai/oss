@@ -130,7 +130,6 @@ import {
 	Images,
 	Keys,
 	Logs,
-	Mcp,
 	Transport,
 	WebRead,
 	type TransportMessage
@@ -165,7 +164,6 @@ import {
 	artifact_port,
 	keys_port,
 	loopback_http_port,
-	loopback_mcp_port,
 	loopback_tcp_port,
 	makeScriptChecker,
 	script_workspace,
@@ -368,7 +366,6 @@ type DefaultPorts =
 	| Files
 	| Http
 	| Images
-	| Mcp
 	| Convert
 	| Render
 	| WebRead
@@ -1295,7 +1292,7 @@ export const test_engine = <P extends TestPorts = never>(
 								f.links.page(instance, sync, partition, cursor),
 							changed: () => Effect.void
 						});
-			const native = yield* node_ports(artifact === undefined ? {} : { release: artifact.dir });
+			const native = node_ports(artifact === undefined ? {} : { release: artifact.dir });
 			const ports = Layer.mergeAll(
 				facility_layers(facilities),
 				GuestIsolates.fromAbi(options.guests),
@@ -1305,8 +1302,6 @@ export const test_engine = <P extends TestPorts = never>(
 				Docs.fromAbi(
 					native.artifact ?? artifact_port(fileURLToPath(DOCS_DIR), fileURLToPath(DOCS_DIR))
 				),
-				// the kit's MCP servers are this machine's
-				Mcp.fromAbi(yield* loopback_mcp_port),
 				Convert.fromAbi(off),
 				Render.fromAbi(off),
 				WebRead.fromAbi(off),

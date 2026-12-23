@@ -122,7 +122,6 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		automations: {},
-		mcp: {},
 		custom_fields: {},
 		agent: { internal: 'You help.', skills: {} }
 	})

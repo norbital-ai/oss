@@ -89,7 +89,6 @@ const manifest = {
 			configuration: { lag: { kind: 'int', default: 15 } }
 		}
 	},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },

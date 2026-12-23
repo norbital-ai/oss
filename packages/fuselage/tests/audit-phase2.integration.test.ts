@@ -17,7 +17,6 @@ const manifest: EngineManifest = {
 	integrations: {},
 	policies: { ops: { description: 'Ops', grants: {} } },
 	automations: { browse: { description: 'Reads a supplier page', policies: ['ops'] } },
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

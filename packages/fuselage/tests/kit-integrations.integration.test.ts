@@ -41,7 +41,6 @@ const manifest = {
 		}
 	},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },

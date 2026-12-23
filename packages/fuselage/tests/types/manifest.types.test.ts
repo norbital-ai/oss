@@ -5,7 +5,6 @@ import { expectTypeOf } from '@effect/vitest';
 import type { custom_field } from '../../src/decl/custom-field.ts';
 import type { ExposureSpec, ModelParts, ModelSpec } from '../../src/decl/model.ts';
 import type { RelationshipSpec } from '../../src/decl/names.ts';
-import type { McpBase } from '../../src/decl/runtime/agent.ts';
 import type { AppSpec, GroupSpec, secrets, workspace } from '../../src/decl/runtime/app.ts';
 import type { AutomationSpec } from '../../src/decl/runtime/automation.ts';
 import type { IntegrationSpec } from '../../src/decl/runtime/integration.ts';
@@ -41,7 +40,6 @@ expectTypeOf<Same<Part<'exposures'>, ExposureSpec>>().toEqualTypeOf<true>();
 expectTypeOf<Same<Omit<Part<'integrations'>, 'test'>, IntegrationSpec>>().toEqualTypeOf<true>();
 expectTypeOf<Part<'integrations'>['test']>().toEqualTypeOf<true | undefined>();
 expectTypeOf<Same<Part<'automations'>, AutomationSpec>>().toEqualTypeOf<true>();
-expectTypeOf<Same<Part<'mcp'>, McpBase>>().toEqualTypeOf<true>();
 expectTypeOf<Part<'apps'>>().toEqualTypeOf<AppSpec>();
 expectTypeOf<Part<'groups'>>().toEqualTypeOf<GroupSpec>();
 expectTypeOf<

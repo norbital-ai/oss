@@ -77,10 +77,17 @@ function bindMcpTool(
 		function* (asked) {
 			const input = validatorFor(x.validators, schema)(asked);
 			if (typeof input === 'string') return err(input);
-			const held = consent.hold(name, input, 'call an MCP tool');
+			if (!isObj(input)) return err('tool arguments must be an object');
+			// nobody attends an envoy's or a task's turn to confirm a call or to sign in
+			const held = consent.refused('call an MCP tool') ?? (tool.ask ? consent.card(name, input) : undefined);
 			if (held) return held;
-			const reply = yield* x.mcp.call(tool.server, tool.name, input, x.authority);
-			return isObj(reply) && reply['isError'] === true ? err(mcpFailure(reply)) : ok(reply);
+			const reply = yield* x.mcp.call(tool, input, x.authority);
+			if ('sign_in' in reply)
+				return err(
+					`${tool.label} takes each person's own sign-in. Give the person this link to sign in, then call it again: ${reply.sign_in}`
+				);
+			const { result } = reply;
+			return isObj(result) && result['isError'] === true ? err(mcpFailure(result)) : ok(result);
 		},
 		{ mcp: true }
 	);
@@ -204,7 +211,7 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 		const name = mcpName(tool.server, tool.name);
 		return {
 			name,
-			what: `MCP tool '${tool.name}' of ${tool.server}`,
+			what: `MCP tool '${tool.name}' of ${tool.label}`,
 			bind: () => bindMcpTool(x, add, consent, name, tool)
 		};
 	});

@@ -92,7 +92,9 @@ export type HandleKind = (typeof HANDLE_KINDS)[number];
  * `address` a member's handle is sent to (`{}` stands for the handle: `'@{}'`; the handle itself by default); `items`,
  * what it pushes; `oauth`, the host may run an OAuth grant with the definition's `oauth` client; `personal`, a member's
  * own account syncs (never sends a message, never an envoy; a sync `write` may write back to it); `call`, what
- * `ctx.request` takes through a pushing driver's standing link (its provider's own API under its sign-in).
+ * `ctx.request` takes through a pushing driver's standing link (its provider's own API under its sign-in); `tools`,
+ * whose tools its instances lend the agent (an MCP server's): such a connection serves no app, so every workspace
+ * offers it, and server code reaches nothing through it.
  */
 export const DriverContract = Schema.Struct({
 	read: Schema.Literals(['cursor', 'deliveries', 'items']),
@@ -102,6 +104,7 @@ export const DriverContract = Schema.Struct({
 	oauth: Schema.optionalKey(Schema.Literal(true)),
 	personal: Schema.optionalKey(Schema.Literal(true)),
 	items: Schema.optionalKey(Schema.Literal('calendar')),
+	tools: Schema.optionalKey(Schema.Literal('mcp')),
 	conversation: Schema.optionalKey(Schema.Struct({
 		kind: Schema.Literals(['chat', 'email']),
 		handle: Schema.NullOr(Schema.Literals(HANDLE_KINDS)),
@@ -119,7 +122,9 @@ export const DRIVERS = {
 	email: { read: 'deliveries', conversation: { kind: 'email', handle: 'email' }, personal: true },
 	/** Any chat platform the host's providers name: a connection picks one. */
 	chat: { read: 'deliveries', conversation: { kind: 'chat', handle: null } },
-	calendar: { read: 'items', items: 'calendar', oauth: true, personal: true, call: 'http' }
+	calendar: { read: 'items', items: 'calendar', oauth: true, personal: true, call: 'http' },
+	/** An MCP server, added by its address: it reads no sync, and its sign-in is the provider's to make. */
+	mcp: { read: 'cursor', tools: 'mcp' }
 } as const satisfies Record<string, DriverContract>;
 /** One of Fuselage's own driver kinds. */
 export type DriverName = keyof typeof DRIVERS;

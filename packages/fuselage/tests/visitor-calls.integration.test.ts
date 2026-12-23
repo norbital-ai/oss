@@ -55,7 +55,6 @@ const manifest = Result.getOrThrow(
 			},
 			resync: { description: 'A job', policies: ['tracker'] }
 		},
-		mcp: {},
 		custom_fields: {},
 		agent: { skills: {} },
 		apps: {

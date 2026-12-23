@@ -19,7 +19,6 @@ const manifest = Result.getOrThrow(
 		integrations: {},
 		policies: {},
 		automations: {},
-		mcp: {},
 		apps: {},
 		custom_fields: {},
 		agent: { skills: {} }
@@ -78,7 +77,6 @@ it.live("a bank row's `{ asset }` file value restores as the file reference the 
 				integrations: {},
 				policies: {},
 				automations: {},
-				mcp: {},
 				apps: {},
 				custom_fields: {},
 				agent: { skills: {} }

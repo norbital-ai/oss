@@ -29,7 +29,6 @@ const manifest = Result.getOrThrow(
 		apps: {},
 		automations: {},
 
-		mcp: {},
 		custom_fields: {},
 		agent: { skills: {} }
 	})
@@ -98,7 +97,7 @@ describe('/runs', () => {
 						admin: false,
 						party: null
 					},
-					capabilities: { apps: [], syncs: [], tools: [], mcp: [], personal_connections: [] }
+					capabilities: { apps: [], syncs: [], tools: [], personal_connections: [] }
 				});
 				const holder = yield* runList(t.db, who('u1', ['export'], true), 10, 'export');
 				expect(holder.map((r) => [r.automation, r.error])).toEqual([

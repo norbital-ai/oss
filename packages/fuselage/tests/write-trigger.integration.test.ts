@@ -64,7 +64,6 @@ const manifest = Result.getOrThrow(
 				on: [{ model: 'sys_user', verbs: ['update'] }]
 			}
 		},
-		mcp: {},
 		custom_fields: {},
 		agent: { skills: {} }
 	})

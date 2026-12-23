@@ -78,7 +78,6 @@ const base: EngineManifest = {
 	integrations: {},
 
 
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },

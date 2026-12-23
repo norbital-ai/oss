@@ -53,6 +53,7 @@ export * from './browser.ts';
 export * from './guest.ts';
 export * from './media.ts';
 export * from './integrations.ts';
+export * from './mcp-link.ts';
 export * from './facilities.ts';
 export * from './tools.ts';
 export * from './typing.ts';

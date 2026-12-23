@@ -34,7 +34,6 @@ const empty: EngineManifest = {
 	integrations: {},
 	policies: { ops: { description: 'Ops', grants: {} } },
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

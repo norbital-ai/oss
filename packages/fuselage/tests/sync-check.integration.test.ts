@@ -65,7 +65,6 @@ const manifest = {
 		asker: { description: 'Asks for a place', grants: { places: { outputs: { default: {} }, create: { verdict: true } } } }
 	},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },

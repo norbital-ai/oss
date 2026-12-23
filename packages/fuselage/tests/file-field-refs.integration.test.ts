@@ -27,7 +27,6 @@ const manifest = {
 	agent: { skills: {} },
 	integrations: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	needs: []

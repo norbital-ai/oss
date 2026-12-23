@@ -61,7 +61,6 @@ import {
 	load_host,
 	local_bundler,
 	makeScriptChecker,
-	mcp_port,
 	node_guests,
 	public_fetch,
 	script_workspace,
@@ -369,7 +368,6 @@ export const ServerLive = (options: ServeOptions) =>
 						Effect.flatMap(({ workspace }) => call((signal) => workspace.pulse({ signal })))
 					)
 			});
-			const mcp = yield* mcp_port;
 			const bundler = yield* local_bundler();
 			const built = join(options.artifact, 'workspace');
 			const scripts = script_workspace(
@@ -434,7 +432,7 @@ export const ServerLive = (options: ServeOptions) =>
 								teardown: (scope) => run(deadlines.teardown(scope))
 							},
 							images: images_port,
-							mcp,
+							mcp: off,
 							bundler,
 							typing,
 							convert: serving.convert ?? off,

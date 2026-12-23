@@ -2,7 +2,7 @@
 import { type HostSkill, Port, type SearchRequest, type WorkspaceNote } from '@norbital-ai/host-api';
 import { Effect, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
-import type { Authority } from '../contracts.ts';
+import { LIMITS, type Authority } from '../contracts.ts';
 import { MSG } from '../conversations/store.ts';
 import { sql } from '../db/sql.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
@@ -11,7 +11,7 @@ import type { EngineError } from '../errors.ts';
 import { type Authorities, preview_as } from '../identity/actor.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { hears } from '../notifications/workspace.ts';
-import { type Convert, Mcp } from '../ports.ts';
+import { type Convert, Drivers } from '../ports.ts';
 import type { LiveShape } from '../services.ts';
 import { approvedSessionScopes } from './calls.ts';
 import { scopeMatches } from './permission-scope.ts';
@@ -19,7 +19,7 @@ import type { AgentConfig } from './config.ts';
 import { delegation } from './delegation.ts';
 import { j } from './json.ts';
 import { AGENT_LIMITS } from './limits.ts';
-import { mcpSessions } from './mcp.ts';
+import { mcpConnections } from './mcp.ts';
 import { modelListings } from './models.ts';
 import {
 	inApp,
@@ -187,14 +187,14 @@ export const newestSender = (db: TenantDbShape, conversation: string, role: 'use
 		role
 	);
 
-/** The MCP sessions and jobs of one turn or confirmed call; a job that outlives it queues its report and wakes it. */
+/** The MCP servers and jobs of one turn or confirmed call; a job that outlives it queues its report and wakes it. */
 export const openTools = Effect.fnUntraced(function* (
-	{ config, mcpPort, store, detached, watched, steer }: AgentRuntime,
+	{ config, drivers, store, detached, watched, steer }: AgentRuntime,
 	id: string,
 	state: TurnState
 ) {
-	const mcp = yield* mcpSessions(config.engine.manifest, config.mcp).pipe(
-		Effect.provideService(Mcp, mcpPort)
+	const mcp = yield* mcpConnections(config.engine.db, LIMITS.callMs.tool).pipe(
+		Effect.provideService(Drivers, drivers)
 	);
 	const work = yield* jobs({
 		detached,

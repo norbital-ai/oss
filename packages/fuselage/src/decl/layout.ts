@@ -82,7 +82,6 @@ export const ROLES = [
 		file: '+skill.md',
 		note: 'agent skill'
 	},
-	{ role: 'mcp', dir: 'agent/mcp', file: '+*.mcp.ts', note: 'MCP server' },
 	{
 		role: 'automation',
 		dir: 'automation',

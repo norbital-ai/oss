@@ -57,7 +57,6 @@ const settings: Settings = {
 		}
 	],
 	secrets: [{ name: 'TOKEN', label: 'Fixture token', set: false }],
-	mcp: [{ name: 'remote', url: 'TOKEN', secrets: ['TOKEN'] }],
 	integrations: [
 		{
 			name: 'erp',
@@ -77,7 +76,7 @@ const settings: Settings = {
 };
 const nativeApi = shell_api(async () => Response.json({ value: [] }));
 
-it.each(['secret', 'key', 'mcp', 'integration'] as const)(
+it.each(['secret', 'key', 'integration'] as const)(
 	'a typed %s request opens the native form and waits for the person',
 	async (kind) => {
 		const runtime = ManagedRuntime.make(Layer.empty),
@@ -175,11 +174,9 @@ it.each(['secret', 'key', 'mcp', 'integration'] as const)(
 			request:
 				kind === 'key'
 					? { capability: 'api_key.create' }
-					: kind === 'mcp'
-						? { capability: 'mcp.configure', record: 'remote' }
-						: kind === 'integration'
-							? { capability: 'integration.manage', record: 'erp' }
-							: { capability: 'secret.set', record: 'TOKEN' }
+					: kind === 'integration'
+						? { capability: 'integration.manage', record: 'erp' }
+						: { capability: 'secret.set', record: 'TOKEN' }
 		};
 		const target = document.createElement('div');
 		target.style.width = '280px';
@@ -238,8 +235,6 @@ it.each(['secret', 'key', 'mcp', 'integration'] as const)(
 					.toBeVisible();
 				expect(writes).toEqual([{ name: 'issueKey', input: { name: 'Fixture key', team: null } }]);
 			} else {
-				if (kind === 'mcp')
-					await page.getByRole('button', { name: 'Set TOKEN', exact: true }).click();
 				await expect.element(page.getByLabelText('New value')).toBeVisible();
 				expect(writes).toEqual([]);
 				await page.getByLabelText('New value').fill('synthetic-user-input');

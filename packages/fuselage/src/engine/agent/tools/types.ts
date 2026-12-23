@@ -22,7 +22,7 @@ import { LayerRequestSchema } from '../../../protocol/read-request.ts';
 import type { ToolAnswer } from '../ai.ts';
 import type { NotifyChannel, NotifySubscription } from '../completion-notice.ts';
 import type { AgentEngine as Engine } from '../index.ts';
-import type { McpSessions, McpTool } from '../mcp.ts';
+import type { McpConnections, McpTool } from '../mcp.ts';
 import type { ModelListing } from '../models.ts';
 import type { ConversationRow, FileRef, MessageRow, Receipt } from '../schema.ts';
 import type { Jobs } from './jobs.ts';
@@ -114,7 +114,7 @@ export type ToolContext = {
 	delegation: boolean;
 	/** A sub-agent's turn: no plan of its own and no sub-agents (one level deep). */
 	child: boolean;
-	mcp: McpSessions;
+	mcp: McpConnections;
 	/** The host's runtime log (`logs`, `automation_runs { id }`). */
 	logs: LogsShape;
 	mcpTools: readonly McpTool[];

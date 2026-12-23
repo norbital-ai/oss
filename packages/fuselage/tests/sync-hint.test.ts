@@ -26,7 +26,6 @@ const manifest = (syncs: ExposureSpec['syncs']) =>
 
 			policies: {},
 			automations: {},
-			mcp: {},
 			apps: {},
 			custom_fields: {},
 			agent: { skills: {} }

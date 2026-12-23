@@ -17,6 +17,7 @@
 	import ConnectionHistory from './ConnectionHistory.svelte';
 	import ImportStart from './ImportStart.svelte';
 	import ListeningScopeEditor from './ListeningScopeEditor.svelte';
+	import McpSettings from './McpSettings.svelte';
 	import Setup from './Setup.svelte';
 	import { importStartDraft, toImportStart } from './import-start.ts';
 	import type { ConnectionContext, ConnectionDetailsProps, IntegrationUi } from './setup.ts';
@@ -36,6 +37,7 @@
 		shared_with = [],
 		teams,
 		members,
+		policies = [],
 		source,
 		disconnect,
 		uninstall,
@@ -65,6 +67,8 @@
 			readonly email: string | null;
 			readonly phone: string | null;
 		}[];
+		/** The workspace's policies, for a connection whose use is granted by policy (an MCP server). */
+		policies?: readonly string[];
 		on_saved?: (() => void) | undefined;
 		/** The workspace's own messages: field labels, the definition's tab titles. */
 		translate: (key: string) => string;
@@ -104,6 +108,9 @@
 	{/if}
 {/snippet}
 {#snippet configurationEditor(field: FieldEditor)}
+	{#if driver === 'mcp'}
+		<McpSettings {client} {policies} {field} {t} />
+	{:else}
 	<ConfigurationFields
 		{ctx}
 		{page}
@@ -115,6 +122,7 @@
 		{t}
 		{translate}
 	/>
+	{/if}
 {/snippet}
 {#snippet listenEditor(field: FieldEditor)}
 	<ListeningScopeEditor

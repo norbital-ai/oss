@@ -16,7 +16,6 @@ const manifest: EngineManifest = {
 	policies: { server: { description: 'Server configuration fixture', grants: {} } },
 	automations: { check: { description: 'Check server configuration', policies: ['server'] } },
 	integrations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }

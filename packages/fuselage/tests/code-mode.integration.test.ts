@@ -1247,7 +1247,6 @@ const manifest: EngineManifest = {
 	agent: { internal: 'Staff brief.', external: 'Customer brief.', skills: {} },
 	integrations: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {}
 };

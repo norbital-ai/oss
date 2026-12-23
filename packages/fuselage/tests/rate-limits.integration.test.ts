@@ -62,7 +62,6 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		automations: {},
-		mcp: {},
 		apps: {
 			site: {
 				title: 'Site',
@@ -406,7 +405,6 @@ const runs = Result.getOrThrow(
 				policies: ['worker']
 			}
 		},
-		mcp: {},
 		apps: {},
 		custom_fields: {},
 		agent: { internal: 'You help.', skills: {} }
@@ -503,7 +501,6 @@ const counted = Result.getOrThrow(
 			desk: { description: 'The public desk', grants: {} }
 		},
 		automations: { manual: { description: 'Does nothing', policies: ['worker'] } },
-		mcp: {},
 		apps: {},
 		custom_fields: {},
 		agent: { internal: 'You help.', external: 'You help.', skills: {} }

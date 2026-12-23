@@ -33,7 +33,6 @@ const manifest = Result.getOrThrow(
 		},
 		automations: {},
 		integrations: {},
-		mcp: {},
 		apps: {},
 		groups: {},
 		custom_fields: {},

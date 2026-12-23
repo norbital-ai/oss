@@ -39,7 +39,6 @@ type NamesShape = {
 	policies: { [policy: string]: unknown };
 	apps: { [app: string]: unknown };
 	automations: { [automation: string]: unknown };
-	mcp: { [server: string]: unknown };
 	skills: { [skill: string]: unknown };
 	/** Each app (its folder path) → the union of its `+<page>.page.svelte` names. */
 	pages: { [app: string]: string };
@@ -118,8 +117,6 @@ export type InstanceId<D extends string = IntegrationName> = Id<'sys_integration
 export type WireInstanceId<D extends string = IntegrationName> = WireId<'sys_integration'> & {
 	readonly [definition]?: D;
 };
-/** The MCP server names (`src/agent/mcp/+<n>.mcp.ts`). */
-export type McpName = keyof NamesPart<'mcp'> & string;
 /** The host tools a policy's `capabilities.tools` may name (the host's Foundry and browser tools). */
 export type HostToolName = keyof NamesPart<'host_tools'> & string;
 export type CustomShape<F> = F extends keyof CustomFields

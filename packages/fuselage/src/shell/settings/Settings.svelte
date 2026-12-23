@@ -1,4 +1,4 @@
-<!-- Settings: the organization, its integrations (envoys, API keys, MCP servers) and its secrets. -->
+<!-- Settings: the organization, its integrations (connections, envoys, API keys) and its secrets. -->
 <script lang="ts">
 	import { primaryTabAnchor, tourAnchor } from '../tour-dom.ts';
 	import { observe, fork } from '@norbital-ai/ui/effect';
@@ -85,7 +85,7 @@
 	};
 	const DESCRIPTIONS: { readonly [k in SettingsTab]: string } = {
 		organization: 'Workspace identity, branding and assistant limits.',
-		integrations: 'Connections, envoys, API keys and MCP servers for this workspace.',
+		integrations: 'Connections, envoys and API keys for this workspace.',
 		secrets: 'Write-only values the workspace source reads by name.'
 	};
 	const BANNERS: { readonly [k in SettingsTab]: string } = {
@@ -166,7 +166,6 @@
 			yield* load();
 			return result.success;
 		});
-	const str = (v: Json | undefined) => (v === null || v === undefined ? '' : String(v));
 	const when = (v: Json | undefined) =>
 		typeof v === 'string' && v !== ''
 			? format({ kind: 'instant' }, v, { locale: fuselage.locale })
@@ -184,14 +183,6 @@
 			created_at: k.created_at,
 			last_used_at: k.last_used_at || null,
 			revoked: k.revoked_at !== null
-		}))
-	);
-	const remotes = $derived(
-		(s?.mcp ?? []).map((remote) => ({
-			id: remote.name,
-			name: remote.name,
-			url: str(remote.url),
-			secrets: remote.secrets ?? []
 		}))
 	);
 	const secrets = $derived(
@@ -241,12 +232,8 @@
 	// ── the open row (one sheet at a time) and the create dialog ──
 	type Open =
 		| { readonly kind: 'key'; readonly id: string }
-		| { readonly kind: 'remote'; readonly id: string }
 		| { readonly kind: 'secret'; readonly id: string; value: string };
 	let open = $state<Open | null>(null);
-	const show = (kind: 'key' | 'remote') => (row: { id: string }) => {
-		open = { kind, id: row.id };
-	};
 	type KeyDialog =
 		| { readonly kind: 'form'; keyName: string; keyTeam: string; submitting: boolean }
 		| { readonly kind: 'issued'; readonly key: string };
@@ -351,7 +338,6 @@
 		if (request.capability === 'api_key.create') {
 			keyDialog = { kind: 'form', keyName: '', keyTeam: '', submitting: false };
 		} else if (request.capability === 'api_key.manage') open = { kind: 'key', id: request.record };
-		else if (request.capability === 'mcp.configure') open = { kind: 'remote', id: request.record };
 		else if (request.capability === 'secret.set') {
 			open = { kind: 'secret', id: request.record, value: '' };
 		}
@@ -981,7 +967,9 @@
 			<Table {ctx}
 				of={keys}
 				key="keys"
-				on_open={show('key')}
+				on_open={(k) => {
+					open = { kind: 'key', id: k.id };
+				}}
 				toolbar={{
 					title: t('API keys'),
 					description: t('Keys for programmatic access. A new key is shown once.'),
@@ -1007,32 +995,6 @@
 				{/snippet}
 			</Table>
 		{/snippet}
-		{#snippet mcpTab()}
-			<Table {ctx}
-				of={remotes}
-				key="mcp-servers"
-				on_open={show('remote')}
-				toolbar={{
-					title: t('MCP servers'),
-					description: t('MCP servers this workspace connects to.'),
-					new: false,
-					export: false
-				}}
-				columns={[
-					{ field: 'name', label: t('Name') },
-					{ field: 'url', label: t('URL') }
-				]}
-			>
-				{#snippet empty()}
-					<EmptyState
-						variant="inset"
-						icon="links"
-						title={t('No MCP servers')}
-						hint={t('The workspace declares no MCP servers.')}
-					/>
-				{/snippet}
-			</Table>
-		{/snippet}
 		<div class="contents" {@attach primaryTabAnchor('integrations')} {@attach tourAnchor('shared', '[role="tab"][id$="-tab-connections"]')}>
 		<Tabs
 			class="min-h-0 flex-1"
@@ -1051,8 +1013,7 @@
 						]
 					: []),
 				{ name: 'envoys', title: t('Envoys'), icon: 'lucide:bot', body: envoysTab },
-				{ name: 'keys', title: t('API keys'), icon: 'lucide:key-round', body: keysTab },
-				{ name: 'mcp', title: t('MCP servers'), icon: 'lucide:server', body: mcpTab }
+				{ name: 'keys', title: t('API keys'), icon: 'lucide:key-round', body: keysTab }
 			]}
 		/>
 		</div>
@@ -1103,21 +1064,6 @@
 					{ label: t('Last used'), value: when(k.last_used_at) },
 					{ label: t('Status'), value: k.revoked ? t('revoked') : t('active') }
 				]}
-			/>
-		{/if}
-	{:else if open.kind === 'remote'}
-		{@const r = remotes.find((x) => x.id === open?.id)}
-		{#if r !== undefined}
-			<DetailSheet {ctx} memory="setting"
-				title={r.name}
-				on_close={close}
-				fields={[{ label: t('URL secret'), value: r.url }]}
-				acts={r.secrets.map((name) => ({
-					label: t('Set {name}').replace('{name}', name),
-					run: () => {
-						open = { kind: 'secret', id: name, value: '' };
-					}
-				}))}
 			/>
 		{/if}
 	{:else if open.kind === 'secret'}

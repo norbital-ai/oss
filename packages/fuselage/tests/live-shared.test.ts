@@ -75,7 +75,6 @@ const manifest: EngineManifest = {
 	},
 	integrations: {},
 	automations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} }
@@ -536,7 +535,6 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 					},
 					integrations: {},
 					automations: {},
-					mcp: {},
 					apps: {},
 					custom_fields: {},
 					agent: { skills: {} }

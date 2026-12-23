@@ -104,7 +104,6 @@ const manifest = {
 		}
 	},
 
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },

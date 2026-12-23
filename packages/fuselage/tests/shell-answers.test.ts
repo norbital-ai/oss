@@ -245,7 +245,6 @@ const settings = {
 			}
 		}
 	],
-	mcp: [{ name: 'docs', url: 'https://docs.example.test' }],
 	integrations: [
 		{
 			name: 'mail',

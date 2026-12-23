@@ -182,7 +182,8 @@ const BRANDS: { readonly [driver: string]: string } = {
 	http: 'HTTP',
 	github: 'GitHub',
 	sqlserver: 'SQL Server',
-	calendar: 'Calendar'
+	calendar: 'Calendar',
+	mcp: 'MCP server'
 };
 const DRIVER_ICONS: { readonly [driver: string]: string } = {
 	whatsapp: 'simple-icons:whatsapp',
@@ -194,7 +195,8 @@ const DRIVER_ICONS: { readonly [driver: string]: string } = {
 	email: 'lucide:mail',
 	calendar: 'lucide:calendar',
 	http: 'lucide:globe',
-	sqlserver: 'lucide:database'
+	sqlserver: 'lucide:database',
+	mcp: 'lucide:plug-zap'
 };
 /** A driver as its brand's name (`whatsapp` → `WhatsApp`), localized when `t` is given. */
 export const driverLabel = (driver: string, t: (key: string) => string = (key) => key): string =>

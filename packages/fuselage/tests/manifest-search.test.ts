@@ -14,7 +14,6 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {},
 	integrations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },

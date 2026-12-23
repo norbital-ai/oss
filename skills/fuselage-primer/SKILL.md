@@ -17,7 +17,7 @@ A `+` file is a compiler role default-exporting its declaration; its path is its
 - `automation/+<name>.automation.ts` `automation(spec)`: job (`mode: 'job'`, default) or RPC (`mode: 'call'`); requires `policies`; `agent` controls tool exposure
 - `integration/<name>/+integration.ts` `integration('<name>', spec)`, optional `+integration.svelte` (its own pairing), `+settings.svelte` (its own settings), `+<view>.view.svelte` (a tab of its own)
 - `app/<app>/+app.ts` `app(spec)` (`shell: 'kiosk'` for shared devices), `+group.ts` `group(spec)`, `app/<app>/+<page>.page.svelte` (takes `ctx`)
-- `agent/+agent.md`, `agent/+agent.external.md`, `agent/skill/<s>/+skill.md`, `agent/mcp/+<n>.mcp.ts` `mcp(spec)` (envoys are runtime `sys_envoy` rows)
+- `agent/+agent.md`, `agent/+agent.external.md`, `agent/skill/<s>/+skill.md` (envoys are runtime `sys_envoy` rows; an MCP server is a connection an administrator adds in Settings)
 - `i18n/+messages.ts` `messages(spec)`, `+<locale>.messages.ts` (pass `messages(entries, { partial: true })` for opt-in sparse locale overrides)
 
 Beside `src/`: `seed/+seeder.ts` `seeder(spec)`, `seed/public/**/<model>.json`, `seed/test/**/<model>.json`, `tests/*.test.ts`, `assets/`.

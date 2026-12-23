@@ -127,7 +127,6 @@ export const scopeKind = (scope: SearchScope) =>
 		integration: 'Integration',
 		connection: 'Connection',
 		envoy: 'Envoy',
-		mcp: 'MCP server',
 		policy: 'Policy',
 		relationship: 'Relationship',
 		field: 'Field type',

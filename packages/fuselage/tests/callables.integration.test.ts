@@ -162,7 +162,6 @@ const manifest = Result.getOrThrow(
 			}
 		},
 
-		mcp: {},
 		custom_fields: {},
 		agent: { skills: {} },
 		apps: {

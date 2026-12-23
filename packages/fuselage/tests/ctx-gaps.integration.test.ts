@@ -49,7 +49,6 @@ const manifest = Result.getOrThrow(
 				policies: ['rep']
 			}
 		},
-		mcp: {},
 		custom_fields: {},
 		agent: { skills: {} },
 		apps: {},

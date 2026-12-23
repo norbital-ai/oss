@@ -1,7 +1,7 @@
 import { required } from './support/required.ts';
 import { with_accounts } from './support/accounts.ts';
 import { with_envoys } from './support/envoys.ts';
-// Native agent turns over scoped PGlite workspaces, provider streams and a local MCP ABI fixture.
+// Native agent turns over scoped PGlite workspaces, provider streams and a local HTTP fixture.
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it } from '@effect/vitest';
@@ -17,7 +17,6 @@ import {
 	Option,
 	Predicate,
 	Queue,
-	Result,
 	Schema,
 	Scope,
 	Stream
@@ -25,7 +24,6 @@ import {
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import type { Json } from '../src/decl/values.ts';
 import { RUN_JS } from '../src/engine/agent/run-js.ts';
-import { mcpServers, mcpSessions } from '../src/engine/agent/mcp.ts';
 import {
 	type AiRequest,
 	type AiResponse,
@@ -53,10 +51,10 @@ import { requestEvidence } from '../src/engine/agent/request.ts';
 import type { MessageRow } from '../src/engine/agent/schema.ts';
 import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
-import { Ai, Bundler, Convert, Files, Mcp, RunUnits } from '../src/engine/ports.ts';
+import { Ai, Bundler, Convert, Files, RunUnits } from '../src/engine/ports.ts';
 import type { AiEvent, TaskEnd } from '@norbital-ai/host-api';
 import { open_ai_chat } from '../../providers/src/openai/index.ts';
-import { loopback_mcp_port, machine_bundler, web_search_tool } from '@norbital-ai/host-api/node';
+import { machine_bundler, web_search_tool } from '@norbital-ai/host-api/node';
 import { Agents, Live, RunHandlers, Runs } from '../src/engine/services.ts';
 import { Audit } from '../src/engine/audit.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
@@ -111,15 +109,11 @@ const manifest: EngineManifest = {
 		rep: {
 			description: 'Rep',
 			grants: { quotes: { outputs: { default: {} }, create: {}, update: {} } },
-			capabilities: { mcp: ['hq'], automations: ['quotes_mark'] }
+			capabilities: { automations: ['quotes_mark'] }
 		},
 		reader: { description: 'Reads quotes', grants: { quotes: { outputs: { default: {} } } } }
 	},
 
-	mcp: {
-		hq: { description: 'HQ tools', url: 'HQ_URL', auth: { bearer: 'HQ_TOKEN' } },
-		down: { description: 'Gone', url: 'DOWN_URL' }
-	},
 	agent: {
 		internal: 'Staff brief.',
 		external: 'Customer brief.',
@@ -305,14 +299,8 @@ const keyed: Provider = {
 };
 
 // The local Node HTTP server is an explicit ABI edge; its lifetime and callback fibers are scope-owned.
-const mcpFixture = Effect.gen(function* () {
-	let lists = 0;
-	const calls: Json[] = [];
-	const started = yield* Deferred.make<void>(),
-		release = yield* Deferred.make<void>(),
-		closed = yield* Deferred.make<void>();
+const httpFixture = Effect.gen(function* () {
 	const run = yield* FiberSet.makeRuntimePromise();
-	const fork = yield* FiberSet.makeRuntime();
 	const sends: string[] = [];
 	const accepted = yield* Deferred.make<void>(), finish = yield* Deferred.make<void>();
 	const server = createServer(async (request, response) => {
@@ -338,84 +326,7 @@ const mcpFixture = Effect.gen(function* () {
 			else response.writeHead(201).end('received');
 			return;
 		}
-		if (request.url === '/unavailable') {
-			response.writeHead(503).end();
-			return;
-		}
-		if (request.headers.authorization !== 'Bearer s3cret') {
-			response.writeHead(401).end();
-			return;
-		}
-		if (request.method !== 'POST') {
-			response.writeHead(405).end();
-			return;
-		}
-		let body = '';
-		for await (const part of request) body += String(part);
-		const message = Schema.decodeUnknownSync(
-			Schema.fromJsonString(
-				Schema.Struct({
-					id: Schema.optionalKey(Schema.Number),
-					method: Schema.String,
-					params: Schema.optionalKey(
-						Schema.Struct({
-							protocolVersion: Schema.optionalKey(Schema.String),
-							name: Schema.optionalKey(Schema.String),
-							arguments: Schema.optionalKey(
-								Schema.Struct({ text: Schema.optionalKey(Schema.String) })
-							)
-						})
-					)
-				})
-			)
-		)(body);
-		if (message.method === 'tools/list') lists++;
-		if (message.id === undefined) {
-			response.writeHead(202).end();
-			return;
-		}
-		if (
-			message.method === 'tools/call' &&
-			message.params?.arguments?.text === 'hold-native-close'
-		) {
-			response.on('close', () => {
-				fork(Deferred.succeed(closed, undefined));
-			});
-			await run(Deferred.succeed(started, undefined));
-			await run(Deferred.await(release));
-		}
-		const result =
-			message.method === 'initialize'
-				? {
-						protocolVersion: message.params?.protocolVersion,
-						capabilities: { tools: {} },
-						serverInfo: { name: 'hq', version: '1' }
-					}
-				: message.method === 'tools/list'
-					? {
-							tools: [
-								{
-									name: 'echo',
-									description: 'Echo text',
-									inputSchema: { type: 'object', properties: { text: { type: 'string' } } }
-								}
-							]
-						}
-					: message.method === 'tools/call'
-						? (calls.push(Schema.decodeUnknownSync(Schema.Json)(message.params)),
-							message.params?.arguments?.text === 'denied'
-								? { isError: true, content: [{ type: 'text', text: 'Access denied' }] }
-								: { content: [{ type: 'text', text: `echo: ${message.params?.arguments?.text}` }] })
-						: undefined;
-		response
-			.writeHead(200, { 'content-type': 'application/json' })
-			.end(
-				JSON.stringify(
-					result === undefined
-						? { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'no such method' } }
-						: { jsonrpc: '2.0', id: message.id, result }
-				)
-			);
+		response.writeHead(404).end();
 	});
 	yield* Effect.acquireRelease(
 		Effect.tryPromise({
@@ -424,7 +335,6 @@ const mcpFixture = Effect.gen(function* () {
 		}),
 		() =>
 			Effect.gen(function* () {
-				yield* Deferred.succeed(release, undefined);
 				yield* Deferred.succeed(finish, undefined);
 				server.closeAllConnections();
 				yield* Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -432,41 +342,9 @@ const mcpFixture = Effect.gen(function* () {
 	);
 	const address = server.address();
 	if (address === null || typeof address === 'string')
-		return yield* Effect.fail(new KitInvalid({ message: 'the MCP fixture has no TCP address' }));
-	return { url: `http://127.0.0.1:${address.port}/mcp`, lists: () => lists, calls, sends, accepted, finish, started, release, closed };
+		return yield* Effect.fail(new KitInvalid({ message: 'the HTTP fixture has no TCP address' }));
+	return { url: `http://127.0.0.1:${address.port}/`, sends, accepted, finish };
 });
-
-it.live('SDK close aborts an already-running MCP request without a second drain owner', () =>
-	Effect.scoped(
-		Effect.gen(function* () {
-			const { hq, user, authority } = yield* shared;
-			const actor = yield* authority(yield* user('mcp-close', { admin: true }));
-			const scope = yield* Scope.make();
-			yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
-			const mcp = Mcp.fromAbi(yield* loopback_mcp_port);
-			const sessions = yield* mcpSessions(manifest, {
-				secret: (name) => Effect.succeed(name === 'HQ_URL' ? hq.url : 's3cret')
-			}).pipe(Scope.provide(scope), Effect.provide(mcp));
-			const call = yield* Effect.forkChild(
-				sessions.call('hq', 'echo', { text: 'hold-native-close' }, actor).pipe(Effect.result)
-			);
-			yield* Deferred.await(hq.started).pipe(Effect.timeout('5 seconds'));
-			yield* Scope.close(scope, Exit.void);
-			const result = yield* Fiber.join(call);
-			expect(Result.isFailure(result)).toBe(true);
-			if (Result.isFailure(result))
-				expect(result.failure).toMatchObject({
-					kind: 'upstream',
-					message: expect.stringContaining('Connection closed')
-				});
-			yield* Deferred.await(hq.closed).pipe(Effect.timeout('5 seconds'));
-			expect(yield* Effect.flip(sessions.call('hq', 'echo', {}, actor))).toMatchObject({
-				_tag: 'Unavailable'
-			});
-			yield* Deferred.succeed(hq.release, undefined);
-		})
-	)
-);
 
 /** What the fake ingest port answers for every document, once `ingestGate` opens. */
 let ingestGate: Promise<void> = Promise.resolve();
@@ -495,12 +373,7 @@ const build = (
 	providers: readonly Provider[] = []
 ) =>
 	Effect.gen(function* () {
-		const hq = yield* mcpFixture;
-		const values: Record<string, string> = {
-			HQ_URL: hq.url,
-			HQ_TOKEN: 's3cret',
-			DOWN_URL: new URL('/unavailable', hq.url).href
-		};
+		const hq = yield* httpFixture;
 		const context = yield* Layer.build(
 			with_envoys(
 				with_accounts(TestWorkspace.layer({
@@ -521,7 +394,7 @@ const build = (
 					),
 					// the host clock starts at the wall clock, as a turn drained from a live test reads it
 					now: new Date().toISOString(),
-					host: { agent: { ...host, mcp: { secret: (name) => Effect.succeed(values[name]) } } }
+					host: { agent: host }
 				}), runtime_accounts),
 				runtimeEnvoys
 			)
@@ -794,12 +667,8 @@ describe('in-app turns', () => {
 				yield* agent.drain(c);
 				const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
 				if (stage === 'received') {
-					const lists = hq.lists();
-					expect(lists).toBeGreaterThan(0);
 					const sent = yield* Effect.forkChild(agent.confirm(held.id, true, actor));
 					yield* Deferred.await(hq.accepted);
-					// The unrelated MCP server need not answer for a frozen native send.
-					expect(hq.lists()).toBe(lists);
 					yield* agent.stop(c);
 					yield* Deferred.succeed(hq.finish, undefined);
 					yield* Fiber.join(sent);
@@ -870,7 +739,7 @@ describe('in-app turns', () => {
 	it.live('Stop during a script prevents its next nested write', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, context, t } = yield* setup([]);
-			const provider = yield* mcpFixture;
+			const provider = yield* httpFixture;
 			const ann = yield* user('stop-script', { admin: true });
 			const c = yield* agent.start({ owner: ann });
 			const url = new URL('/paused', provider.url).href, title = randomUUID();
@@ -1016,7 +885,7 @@ describe('in-app turns', () => {
 				const reviewer = yield* authority(member);
 				const ai = change === 'local' ? localAi : cassette();
 				const agent = change === 'local' ? local : Context.get(yield* Layer.build(TestWorkspace.layer({
-					manifest: { ...manifest, mcp: {} }, guest: yield* guest, ports: ai.layer,
+					manifest, guest: yield* guest, ports: ai.layer,
 					now: new Date().toISOString(), db: Layer.succeed(TenantDb, Context.get(context, TenantDb))
 				})), Agents);
 				const ids = [randomUUID(), randomUUID()];
@@ -1815,41 +1684,43 @@ describe('in-app turns', () => {
 				})
 			)
 	);
-	for (const request of [{ capability: 'envoy.create' }, { capability: 'mcp.configure', record: 'hq' }] as const)
-		it.live(`a declined ${request.capability} card creates no envoy, channel, connection or secret`, () =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const { agent, user, authority, t } = yield* setup([use('connect', { request }), say('Stopped.')]);
-					const ann = yield* user('setup-decline', { admin: true });
-					const counts = t.db.rows(
-						Schema.Struct({
-							envoys: Schema.Number,
-							channels: Schema.Number,
-							connections: Schema.Number,
-							secrets: Schema.Number
-						}),
-						{
-							text: `SELECT (SELECT count(*)::int FROM sys_envoy) AS envoys,
-								(SELECT count(*)::int FROM sys_envoy_channel) AS channels,
-								(SELECT count(*)::int FROM sys_integration) AS connections,
-								(SELECT count(*)::int FROM sys_config WHERE key LIKE 'secret:%') AS secrets`,
-							params: []
-						}
-					);
-					const before = yield* counts;
-					const c = yield* agent.start({ owner: ann });
-					yield* agent.post({ conversation: c, as: { member: ann }, text: 'Open the form' });
-					yield* agent.drain(c);
-					const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
-					yield* agent.confirm(held.id, false, yield* authority(ann));
-					expect(toolResults(required(sharedAi.requests.at(-1))).at(-1)).toEqual({
-						declined: true,
-						reason: expect.any(String)
-					});
-					expect(yield* counts).toEqual(before);
-				})
-			)
-		);
+	it.live('a declined envoy.create card creates no envoy, channel, connection or secret', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { agent, user, authority, t } = yield* setup([
+					use('connect', { request: { capability: 'envoy.create' } }),
+					say('Stopped.')
+				]);
+				const ann = yield* user('setup-decline', { admin: true });
+				const counts = t.db.rows(
+					Schema.Struct({
+						envoys: Schema.Number,
+						channels: Schema.Number,
+						connections: Schema.Number,
+						secrets: Schema.Number
+					}),
+					{
+						text: `SELECT (SELECT count(*)::int FROM sys_envoy) AS envoys,
+							(SELECT count(*)::int FROM sys_envoy_channel) AS channels,
+							(SELECT count(*)::int FROM sys_integration) AS connections,
+							(SELECT count(*)::int FROM sys_config WHERE key LIKE 'secret:%') AS secrets`,
+						params: []
+					}
+				);
+				const before = yield* counts;
+				const c = yield* agent.start({ owner: ann });
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Open the form' });
+				yield* agent.drain(c);
+				const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
+				yield* agent.confirm(held.id, false, yield* authority(ann));
+				expect(toolResults(required(sharedAi.requests.at(-1))).at(-1)).toEqual({
+					declined: true,
+					reason: expect.any(String)
+				});
+				expect(yield* counts).toEqual(before);
+			})
+		)
+	);
 	it.live(
 		'a connection pairs on its card: unpaired without a key, connected as the stored account, paused, unavailable once deleted, connected again; the model reads each count and never the key',
 		() =>
@@ -2744,44 +2615,18 @@ describe('in-app turns', () => {
 			)
 	);
 
-	it.live('an approved MCP tool failure reaches the model as an error without a successful answer', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const fixture = yield* setup([useJs('hq__echo', { text: 'denied' }), say('Cannot read it.')]);
-				yield* Effect.gen(function* () {
-					const { ai, agent, user, authority, hq } = fixture;
-					const owner = yield* user('mcp-denied', { team: 'rep' });
-					const conversation = yield* agent.start({ owner });
-					yield* agent.post({ conversation, as: { member: owner }, text: 'ask hq' });
-					yield* agent.drain(conversation);
-					const held = required((yield* agent.transcript(conversation)).find((row) => row.state === 'confirm'));
-					const count = hq.calls.length;
-					yield* agent.confirm(held.id, true, yield* authority(owner));
-					expect(hq.calls).toHaveLength(count + 1);
-					const result = toolResults(required(ai.requests[1])).at(-1);
-					expect(result).toMatchObject({ error: expect.stringContaining('Access denied') });
-					expect(result).not.toHaveProperty('answer');
-				}).pipe(Effect.provide(fixture.context));
-			})
-		)
-	);
-
 	it.live(
-		"lists only the MCP servers the actor's capabilities name, every skill to everyone, and calls the MCP tool once the person approves it",
+		'lists every skill to everyone, within the first-turn budget',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
-					const fixture = yield* setup([
-						useJs('hq__echo', { text: 'hi' }),
-						say('HQ said hi.'),
-						say('Nothing to add.')
-					]);
+					const fixture = yield* setup([say('Hello.'), say('Nothing to add.')]);
 					return yield* Effect.gen(function* () {
-						const { ai, agent, user, authority, hq } = fixture;
+						const { ai, agent, user } = fixture;
 						const ann = yield* user('ann', { team: 'rep' });
 						const bob = yield* user('bob', { team: 'reader' });
 						const c = yield* agent.start({ owner: ann });
-						yield* agent.post({ conversation: c, as: { member: ann }, text: 'ask hq' });
+						yield* agent.post({ conversation: c, as: { member: ann }, text: 'hello' });
 						yield* agent.drain(c);
 						expect(toolNames(ai.requests[0])).toEqual(
 							expect.arrayContaining(['run_js', 'describe_workspace', 'task'])
@@ -2790,71 +2635,19 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
 						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(16217);
-						const annCatalogue = catalogueNotes(ai.requests[0]).join('\n');
-						// the Code Mode API rides the system prompt; the skill tool is direct; the note names the MCP tool
+						// the Code Mode API rides the system prompt; the skill tool is direct
 						expect(ai.requests[0]?.system).toContain('  read(input');
 						expect(ai.requests[0]?.system).toContain('  act(input');
 						expect(toolNames(ai.requests[0])).toContain('skill');
-						expect(annCatalogue).toContain('- hq__echo — Echo text');
-						// an unreachable server is unavailable, never a failed turn
-						expect(annCatalogue).not.toContain('down__');
-						// an MCP call holds for the person's card; nothing reaches the server before they approve
-						const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
-						if (held === undefined) throw new Error('Expected an MCP confirmation card');
-						expect(hq.calls).not.toContainEqual({ name: 'echo', arguments: { text: 'hi' } });
-						yield* agent.confirm(held.id, true, yield* authority(ann));
-						// approval executes the stored MCP call directly without a second model echo round-trip
-						expect(toolResults(required(ai.requests[1])).at(-1)).toMatchObject({
-							answer: { content: [{ type: 'text', text: 'echo: hi' }] }
-						});
-						const echo = JSON.stringify({ name: 'echo', arguments: { text: 'hi' } });
-						expect(hq.calls.filter((call) => JSON.stringify(call) === echo)).toHaveLength(1);
 						const d = yield* agent.start({ owner: bob });
 						yield* agent.post({ conversation: d, as: { member: bob }, text: 'anything?' });
 						yield* agent.drain(d);
-						const bobCatalogue = catalogueNotes(ai.requests[2]).join('\n');
+						const bobCatalogue = catalogueNotes(ai.requests[1]).join('\n');
 						// a skill is procedure, not authority: every actor may load every workspace skill
-						expect(toolNames(ai.requests[2])).toContain('skill');
+						expect(toolNames(ai.requests[1])).toContain('skill');
 						expect(bobCatalogue).toContain('- pricing — ');
-						expect(ai.requests[2]?.system).not.toContain('pricing');
-						expect(bobCatalogue).not.toContain('hq__');
-						expect(firstTurnBytes(required(ai.requests[2]))).toBeLessThanOrEqual(15799);
-						expect({ mcp: mcpServers(manifest, yield* authority(ann)) }).toMatchObject({
-							mcp: [{ name: 'hq' }]
-						});
-					}).pipe(Effect.provide(fixture.context));
-				})
-			)
-	);
-
-	it.live(
-		'an approved MCP call authorizes with the stored secret; neither the secret nor the server address reaches the model or a stored message',
-		() =>
-			Effect.scoped(
-				Effect.gen(function* () {
-					const fixture = yield* setup([useJs('hq__echo', { text: 'sealed' }), say('HQ answered.')]);
-					return yield* Effect.gen(function* () {
-						const { ai, agent, user, authority, hq, t } = fixture;
-						const owner = yield* user('mcp-sealed', { team: 'rep' });
-						const conversation = yield* agent.start({ owner });
-						yield* agent.post({ conversation, as: { member: owner }, text: 'ask hq' });
-						yield* agent.drain(conversation);
-						const held = required(
-							(yield* agent.transcript(conversation)).find((row) => row.state === 'confirm')
-						);
-						yield* agent.confirm(held.id, true, yield* authority(owner));
-						// the fixture answers 401 without its bearer token: a recorded call is one it authorized
-						expect(hq.calls).toContainEqual({ name: 'echo', arguments: { text: 'sealed' } });
-						expect(toolResults(required(ai.requests[1])).at(-1)).toMatchObject({
-							answer: { content: [{ type: 'text', text: 'echo: sealed' }] }
-						});
-						const kept = yield* t.db.rows(Schema.Struct({ row: Schema.String }), {
-							text: 'SELECT to_jsonb(m)::text AS row FROM sys_message m WHERE m.conversation = $1',
-							params: [conversation]
-						});
-						expect(kept.length).toBeGreaterThan(0);
-						const told = JSON.stringify(ai.requests) + kept.map((message) => message.row).join('');
-						for (const hidden of ['s3cret', hq.url, new URL(hq.url).host]) expect(told).not.toContain(hidden);
+						expect(ai.requests[1]?.system).not.toContain('pricing');
+						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(15799);
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
@@ -3070,7 +2863,6 @@ describe('in-app turns', () => {
 						});
 						const composeManifest: EngineManifest = {
 							...manifest,
-							mcp: {},
 							policies: {
 								...manifest.policies,
 								reader: {

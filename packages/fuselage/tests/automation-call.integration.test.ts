@@ -16,7 +16,7 @@ const manifest = Result.getOrThrow(decode_projected_manifest({
 	automations: { file: {
 		mode: 'call', description: 'File an item once', input: { title: { kind: 'text' } }, output: { kind: 'text' }, policies: ['filer']
 	} },
-	mcp: {}, custom_fields: {}, agent: { skills: {} }, apps: {}
+	custom_fields: {}, agent: { skills: {} }, apps: {}
 }));
 
 it.live('of two calls at once that read the same rows, one writes and the other hears that they changed', () =>

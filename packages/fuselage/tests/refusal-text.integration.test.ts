@@ -38,7 +38,6 @@ const manifest = {
 		}
 	},
 	automations: { restock: { description: 'Restocks', policies: ['ops'] } },
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	integrations: {},

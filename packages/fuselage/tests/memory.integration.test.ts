@@ -33,7 +33,6 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {},
 	policies: {},
-	mcp: {},
 	agent: { internal: 'Staff brief.', skills: {} },
 	integrations: {},
 	automations: {},

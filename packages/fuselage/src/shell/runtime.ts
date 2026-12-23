@@ -414,7 +414,7 @@ export function shell_api(
 					...(title === undefined ? {} : { title }),
 					...(model === undefined ? {} : { model })
 				}),
-			/** The models the member may pick and the one a new conversation runs, and the MCP servers its policies name (their conversations are the live `conversations` read). */
+			/** The models the member may pick and the one a new conversation runs, and the connected MCP servers they may use (their conversations are the live `conversations` read). */
 			models: () => call(AgentModels, 'GET', `${PATHS.agent}/models`),
 			/** `mode`: the composer's `/plan` or `/compact`. */
 			post: (

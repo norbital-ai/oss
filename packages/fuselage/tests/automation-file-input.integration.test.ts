@@ -29,7 +29,6 @@ const manifest = {
 		}
 	},
 	integrations: {},
-	mcp: {},
 	apps: {},
 	custom_fields: {},
 	agent: { skills: {} },

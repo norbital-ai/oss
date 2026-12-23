@@ -17,7 +17,6 @@ import type {
 	Columns,
 	HostToolName,
 	LayerColumn,
-	McpName,
 	OutputName,
 	PathModel,
 	PersonalIntegrationName,
@@ -285,7 +284,6 @@ interface PolicyFor<C extends Grantable> {
 		syncs?: readonly SyncKey[];
 		apps?: readonly (AppName | GroupName)[];
 		tools?: readonly HostToolName[];
-		mcp?: readonly McpName[];
 		/** Personal integration definitions holders may connect and manage as their own accounts. */
 		personal_connections?: readonly PersonalIntegrationName[];
 	};
@@ -295,7 +293,7 @@ type PolicyBase = {
 	description: string;
 	/** Per model, the granted outputs and their scopes and history, and the admitted model verbs. */
 	grants: { readonly [model: string]: object } & VerdictSlots;
-	/** The apps, manual automation starts, remote `syncs`, host tools, MCP servers and `personal_connections` holders may use; every agent skill is open to all. */
+	/** The apps, manual automation starts, remote `syncs`, host tools and `personal_connections` holders may use; every agent skill is open to all. */
 	capabilities?: { readonly [k: string]: readonly string[] };
 };
 
@@ -304,7 +302,7 @@ type PolicyBase = {
  * the default and named `outputs` and a row filter per layer of each, `create`, `update` and `delete`
  * with the `fields` they admit per layer and a `verdict` returning `allow` or `approve`, or refusing, and `erase: {}` on a
  * model that declares `erase`), the
- * automations they may start, remote `syncs` they may refresh and capabilities (`apps`, `tools`, `mcp`, `personal_connections`).
+ * automations they may start, remote `syncs` they may refresh and capabilities (`apps`, `tools`, `personal_connections`).
  * A public audience's policy grants only narrow outputs, creates and `mode: 'call'` automations, each of which answers
  * its visitors its declared output and grants them no read.
  * A model's policy guards every caller request at its access points and every layer under them; rows a write callback

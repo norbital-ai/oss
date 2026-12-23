@@ -15,7 +15,7 @@ type SecretDeclFor = { label: StaticMsg; description?: StaticMsg };
 /**
  * Declares secret names and their Settings labels in `src/+secrets.ts`. This is metadata, never a place for values.
  * Administrators supply values at runtime; the host seals them in the tenant store. Refer to a declared name when
- * configuring an integration or MCP connection rather than copying its value into source or browser code. Once the
+ * configuring an integration rather than copying its value into source or browser code. Once the
  * declaration is live, administrators configure values in native Settings → Secrets (write-only form); the value is
  * never read back or sent through chat.
  * @param spec UPPER_SNAKE names with labels and optional help text.
@@ -208,7 +208,7 @@ export type LimitKey = 'act' | 'read' | 'agent' | 'register' | 'upload' | 'conve
  * src/access_control/policy/+<name>.policy.ts
  * src/integration/<name>/+integration.ts, +integration.svelte, +settings.svelte, +<view>.view.svelte
  * src/automation/+<name>.automation.ts
- * src/agent/+agent.md, +agent.external.md, skill/<name>/+skill.md, mcp/+<name>.mcp.ts
+ * src/agent/+agent.md, +agent.external.md, skill/<name>/+skill.md
  * src/app/, src/i18n/+messages.ts, src/lib/ (ordinary helpers)
  * seed/ (public/ ships in the release, test/ serves fuselage test, +seeder.ts)
  * migrations/ (generated, editable SQL and its proofs), tests/

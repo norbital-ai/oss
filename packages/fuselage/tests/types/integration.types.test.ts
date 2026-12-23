@@ -41,6 +41,7 @@ expectTypeOf<IntegrationName>().toEqualTypeOf<
 	| 'discord'
 	| 'github'
 	| 'wechat'
+	| 'mcp'
 	| 'personal_email'
 	| 'personal_whatsapp'
 >();
@@ -267,6 +268,7 @@ expectTypeOf<WorkspaceIntegrationName>().toEqualTypeOf<
 	| 'discord'
 	| 'github'
 	| 'wechat'
+	| 'mcp'
 >();
 integration('calendar', { description: 'x', driver: 'calendar', scope: 'personal' });
 // @ts-expect-error there is no 'both': a shared mailbox and members' own are two definitions
