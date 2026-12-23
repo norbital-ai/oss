@@ -458,9 +458,11 @@ test('select-all: the card list selects its page, then every matching row', asyn
 	);
 	const card = element(t, '[data-table-card]');
 	const before = [...card.children];
-	const page = t.querySelector<HTMLInputElement>('[data-select-page]');
-	assert.ok(page, 'the card list has its own page checkbox');
-	page.click();
+	// a card shows no checkbox: Select turns selecting on, then offers the page
+	assert.equal(t.querySelector('[data-select-page]'), null);
+	element(t, '[data-select-mode]').click();
+	await settle();
+	element(t, '[data-select-page]').click();
 	await settle();
 	assert.equal(element(t, '[data-selected-count]').textContent, '25 selected');
 	// the selection sits in the footer in place of the range: nothing is inserted above the rows

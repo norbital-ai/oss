@@ -46,7 +46,7 @@ matching row" and clear; with nothing selected, the range.
 		on_matching: () => void;
 		/** Clear the selection. */
 		on_clear: () => void;
-		/** Enter or exit mobile selection mode. */
+		/** Enter or exit mobile selection mode: given while the rows are cards, which show no checkbox. */
 		on_toggle_mode?: (active: boolean) => void;
 		/** Selected record context to hand off to the workspace assistant when `ctx.ui.ask_agent` is available. */
 		ask?: AgentSelection;
@@ -56,8 +56,8 @@ matching row" and clear; with nothing selected, the range.
 	const text = $derived(words_of(ctx));
 </script>
 
-<!-- a size container has no width of its own: in a footer's row it takes the room beside the pager, at least 12rem -->
-<div class="@container flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-x-2.5 gap-y-1 px-1" data-selection>
+<!-- in a footer's row it takes the room beside the pager, at least 12rem -->
+<div class="flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-x-2.5 gap-y-1 px-1" data-selection>
 	{#if count > 0}
 		<span class="text-foreground font-medium tabular-nums" data-selected-count
 			>{msg(text, 'table.selected', { n: count })}</span
@@ -122,22 +122,23 @@ matching row" and clear; with nothing selected, the range.
 		{#if on_toggle_mode}
 			<Button
 				variant="link"
-				class="text-muted-foreground hover:text-foreground ml-auto h-auto gap-1 px-0 text-xs @md:hidden"
+				class="text-muted-foreground hover:text-foreground ml-auto h-auto gap-1 px-0 text-xs"
 				onclick={() => on_toggle_mode(true)}
 				data-select-mode
 			>
 				<Glyph name="circleCheck" class="size-3.5" />
 				{msg(text, 'table.select')}
 			</Button>
+		{:else}
+			<Button
+				variant="link"
+				class="text-muted-foreground hover:text-foreground h-auto px-0 text-xs"
+				onclick={() => on_page(true)}
+				aria-label={msg(text, 'table.selectPage')}
+				data-select-page
+			>
+				{msg(text, 'table.selectAll')}
+			</Button>
 		{/if}
-		<Button
-			variant="link"
-			class={on_toggle_mode ? 'text-muted-foreground hover:text-foreground hidden h-auto px-0 text-xs @md:inline-flex' : 'text-muted-foreground hover:text-foreground h-auto px-0 text-xs'}
-			onclick={() => on_page(true)}
-			aria-label={msg(text, 'table.selectPage')}
-			data-select-page
-		>
-			{msg(text, 'table.selectAll')}
-		</Button>
 	{/if}
 </div>

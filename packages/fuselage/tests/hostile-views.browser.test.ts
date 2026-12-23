@@ -275,11 +275,6 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 			expect(box(node).height).toBeGreaterThanOrEqual(44);
 			expect(box(marker).width).toBe(24);
 			expect(box(marker).height).toBe(24);
-			const mode = get('[data-part=table] [data-select-mode]');
-			expect(mode.offsetWidth).toBeGreaterThan(0);
-			expect(get('[data-part=table] [data-select-page]').offsetWidth).toBe(0);
-			mode.click();
-			await expect.poll(() => get('[data-part=table] [data-select-page]').offsetWidth).toBeGreaterThan(0);
 		});
 		for (const mode of ['view', 'edit'] as const) {
 			await withPage(320, async (target, dispose) => {
@@ -322,6 +317,22 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 	} finally {
 		await clientBrowser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
 	}
+});
+
+test.each([320, 640])('a card list %i wide offers Select, since its rows show no checkbox', async (width) => {
+	await withPage(width, async (target, dispose) => {
+		const value = 'Supply orders';
+		const fixture = await client(value);
+		dispose.push(fixture.dispose);
+		const view = mount(Views, { target, props: { fuselage: fixture.fuselage, catalog, value, width, anywhere: false } });
+		dispose.push(() => unmount(view));
+		const shown = (selector: string) =>
+			(target.querySelector<HTMLElement>(`[data-part=table] ${selector}`)?.offsetWidth ?? 0) > 0;
+		await expect.poll(() => shown('[data-table-list]')).toBe(true);
+		expect([shown('[data-select-mode]'), shown('[data-select-page]')]).toEqual([true, false]);
+		required(target.querySelector<HTMLElement>('[data-part=table] [data-select-mode]')).click();
+		await expect.poll(() => shown('[data-select-page]')).toBe(true);
+	});
 });
 
 test('record tabs share the frame edge and a matrix editor keeps one stable focus box', async () => {

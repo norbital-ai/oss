@@ -3041,10 +3041,12 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					on_page={(on) => togglePage(rows, on)}
 					on_matching={selectMatching}
 					on_clear={clearSelection}
-					on_toggle_mode={(active) => {
-						mobileSelectMode = active;
-						if (!active) clearSelection();
-					}}
+					on_toggle_mode={grid && !mobileSelectMode
+						? undefined
+						: (active) => {
+								mobileSelectMode = active;
+								if (!active) clearSelection();
+							}}
 				>
 					{#snippet actions()}
 						{#if kind === 'model'}
