@@ -1057,6 +1057,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Attach media or files': '附加媒体或文件',
 	'Jump to latest': '跳到最新',
 	'Waiting for your answer': '等待您的回答',
+	'{n} of {total} answered': '已回答 {n}/{total} 题',
 	'Workspace update': '工作区更新',
 	'Change details': '更改详情',
 	'Change summary': '更改摘要',

@@ -86,7 +86,7 @@ const SIGNATURES: { readonly [tool: string]: string } = {
 	read_output: 'read_output(input: { call: string }): Promise<string>',
 	ffmpeg:
 		'ffmpeg(input: { args: string[]; save?: boolean }): Promise<{ files: { id, name, mime, size }[]; shown?: string; log?: string }> // ["-i", id, "-vf", "crop=iw/2:ih/4:0:ih/2,scale=1600:-1", "a.jpg"]',
-	convert: `convert(input: { name: string; markdown: string; to: "pdf"; page?: ${PAPER_SIZES.map((size) => `"${size}"`).join(' | ')}; landscape?: boolean } | { name: string; markdown: string; to: ${CONVERT_TARGETS.filter((to) => to !== 'pdf').map((to) => `"${to}"`).join(' | ')} } | { id: string; to: "pdf"; name?: string }): Promise<{ files: { id, name, mime, size }[] }>`,
+	convert: `convert(input: { id: string; to: "pdf"; name?: string } | { name: string; markdown: string; to: "pdf"; page?: ${PAPER_SIZES.map((size) => `"${size}"`).join(' | ')}; landscape?: boolean } | { name: string; markdown: string; to: ${CONVERT_TARGETS.filter((to) => to !== 'pdf').map((to) => `"${to}"`).join(' | ')} }): Promise<{ files: { id, name, mime, size }[] }>`,
 	download: 'download(input: { url: string }): Promise<{ file: { id, name, mime, size } }>',
 	history:
 		'history(input: { query: string; scope?: "this" | "mine"; limit?: number }): Promise<{ hits: { conversation, seq, role, author, text, at }[] }>',

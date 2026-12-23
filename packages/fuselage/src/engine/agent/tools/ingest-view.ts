@@ -71,13 +71,17 @@ export const imageOf = Effect.fn('AgentTool.imageOf')(function* (
 	return { id, image, file };
 });
 
-/** A data ingest at a glance: a sheet is named as the data file names it, so a script reading the file finds the same key. */
+/**
+ * A data ingest at a glance: a sheet is named as the data file names it, so a script reading the file finds the same key.
+ * `source`: the stored file it was read from, when this turn may print it to PDF as it is laid out.
+ */
 const summaryOf = (
 	output: string,
 	name: string,
 	file: StoredFile,
 	text: string,
-	images: number
+	images: number,
+	source: string | undefined
 ) => {
 	const json = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(text);
 	if (Option.isNone(json))
@@ -91,7 +95,7 @@ const summaryOf = (
 		...(Array.isArray(summary)
 			? {
 					sheets: summary,
-					note: `its rows: ${run}; input.files[0].bytes hold JSON { sheets: [{ name, columns, rows }] }${pictures}`
+					note: `its rows: ${run}; input.files[0].bytes hold JSON { sheets: [{ name, columns, rows }] }${source === undefined ? '' : `; the sheet itself as a PDF: tools.convert({ id: '${source}', to: 'pdf' })`}${pictures}`
 				}
 			: { data: summary, note: `its data: ${run}${pictures}` })
 	});
@@ -153,11 +157,15 @@ export const readIngest = Effect.fn('AgentTool.readIngest')(function* (
 		return ok({ image, attached: yield* show(image, file) });
 	}
 
-	const text = new TextDecoder().decode(yield* files.get(main.key, main.size));
+	const text = new TextDecoder().decode(yield* files.get(main.key, main.size)),
+		printable =
+			x.mode === 'agent' &&
+			x.engine.convert?.transform !== undefined &&
+			ingest.entry === undefined;
 	if (main.mime === 'application/json')
 		return i.text
 			? err(`${o} is data, not lines: find it with run_js { files: [{ id: '${main.id}' }] }.`)
-			: summaryOf(o, name, main, text, images.size);
+			: summaryOf(o, name, main, text, images.size, printable ? ingest.source : undefined);
 	if (i.text) return ok(hitsOf(o, text, i.text, i));
 	const lines = yield* pageOf({ heading: `Read ${name} (${o})`, id: o, text, format: 'html' }, i),
 		inLines = imagesIn(lines, [...images.keys()]),

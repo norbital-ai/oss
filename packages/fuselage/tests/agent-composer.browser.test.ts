@@ -695,10 +695,14 @@ it('renders multi-question MCQ, MRQ, and free-text forms and submits structured 
 		async (host) => {
 			const send = page.getByRole('button', { name: 'Send answer', exact: true });
 			await expect.element(send).toBeDisabled();
+			await expect.element(page.getByText('0 of 3 answered', { exact: true })).toBeVisible();
 			await page.getByPlaceholder('rep@example.com').fill('rep.a@example.com');
 			await page.getByRole('radio', { name: /Sales/ }).click();
+			await expect.element(page.getByText('2 of 3 answered', { exact: true })).toBeVisible();
+			await expect.element(send).toBeDisabled();
 			await page.getByRole('checkbox', { name: /SG/ }).click();
 			await page.getByRole('checkbox', { name: /MY/ }).click();
+			await expect.element(page.getByText('3 of 3 answered', { exact: true })).toBeVisible();
 			await expect.element(send).toBeEnabled();
 			await send.click();
 			await expect.poll(() => host.acts.filter((act) => act.callable === 'sys_message.post')).toHaveLength(1);
@@ -711,6 +715,46 @@ it('renders multi-question MCQ, MRQ, and free-text forms and submits structured 
 				}
 			});
 			await expect.element(page.getByText('Answered', { exact: true })).toBeVisible();
+		}
+	);
+});
+
+it('says a question once when the heading of several repeats the first', async () => {
+	const prompt = 'Which customer is this for?';
+	await withPanel(
+		{
+			rows: [
+				{
+					id: 'question-same',
+					seq: 1,
+					role: 'assistant',
+					text: null,
+					state: null,
+					tag: 'reply',
+					asked: true,
+					question: {
+						question: prompt,
+						items: [
+							{ prompt, kind: 'text' },
+							{ prompt: 'Which warehouse?', kind: 'single', options: ['North', 'South'] }
+						]
+					}
+				}
+			]
+		},
+		async (_host, { target }) => {
+			await expect.element(page.getByText('0 of 2 answered', { exact: true })).toBeVisible();
+			const card = target.querySelector<HTMLElement>('[data-question="question-same"]');
+			if (card === null) throw new Error('Missing question card');
+			const said = () => card.textContent.split(prompt).length - 1;
+			expect(said()).toBe(1);
+			expect(document.getElementById(card.getAttribute('aria-labelledby') ?? '')?.textContent).toContain(prompt);
+			await page.getByPlaceholder('Your answer').fill('Company A');
+			await page.getByRole('radio', { name: /South/ }).click();
+			await page.getByRole('button', { name: 'Send answer', exact: true }).click();
+			await expect.element(page.getByText('Answered', { exact: true })).toBeVisible();
+			expect(said()).toBe(1);
+			expect(document.getElementById(card.getAttribute('aria-labelledby') ?? '')?.textContent).toContain(prompt);
 		}
 	);
 });

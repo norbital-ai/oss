@@ -448,7 +448,7 @@ export const convertTool = defineTool('convert', {
 	caller: 'script',
 	policy: { audiences: PEOPLE },
 	description:
-		"Saves a document the person asked for, even if discarded: from markdown (Pandoc: separate blocks, pipe tables, data URI images, no wide tables; raw HTML only in html/epub; pptx: ## per slide), or a stored Office file's id to pdf. File fields take id.",
+		"Saves a document the person asked for, even if discarded: a stored Office file's id to pdf, else markdown (Pandoc: separate blocks, pipe tables, data URI images, no wide tables; raw HTML only in html/epub; pptx: ## per slide). File fields take id.",
 	parameters: Schema.Struct({
 		to: Schema.Literals(CONVERT_TARGETS),
 		name: Schema.optionalKey(Schema.String),

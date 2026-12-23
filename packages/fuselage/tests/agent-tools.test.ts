@@ -3118,6 +3118,16 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 				expect(yield* result(x, 'read_file', { id: 'o1', text: 'Labour' })).toEqual({
 					result: { error: expect.stringContaining('o1 is data, not lines: find it with run_js') }
 				});
+				// where a stored file prints, the summary names the call; a plan makes no files
+				const { convert } = transforming(() => ({ files: [], log: '' })),
+					printing = { ...x, engine: { ...x.engine, convert } },
+					call = `tools.convert({ id: '${id}', to: 'pdf' })`;
+				expect(yield* result(printing, 'read_file', { id: 'o1' })).toEqual({
+					result: { ...parsed, note: expect.stringContaining(call) }
+				});
+				expect(yield* result({ ...printing, mode: 'plan' }, 'read_file', { id: 'o1' })).toEqual({
+					result: parsed
+				});
 				expect(yield* result(x, 'read_file', { id: 'o1', image: 1 })).toMatchObject({
 					result: { image: 'image-1.png' }
 				});

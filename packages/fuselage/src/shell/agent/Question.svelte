@@ -33,10 +33,8 @@
 	} = $props();
 
 	const items = $derived(question.items);
-	const headed = $derived(
-		question.question.trim() !== '' &&
-			(items.length > 1 || question.question.trim() !== items[0].prompt.trim())
-	);
+	/** The first question may stand in the heading's place, and is then said once. */
+	const headed = $derived(!['', items[0].prompt.trim()].includes(question.question.trim()));
 
 	/** `text` is the whole answer to a text question, or the person's own choice while `other` is picked. */
 	type Draft = {
@@ -73,8 +71,8 @@
 		// The message protocol carries text. A JSON array keeps punctuation inside each choice.
 		return all.length === 0 ? '' : JSON.stringify(all);
 	};
+	const answers = $derived(items.map(answer_to));
 	const answer = $derived.by(() => {
-		const answers = items.map(answer_to);
 		if (answers.includes('')) return '';
 		if (items.length === 1) return answers[0] ?? '';
 		return items
@@ -138,10 +136,10 @@
 	>
 		<legend
 			id={heads ? `question-${id}` : undefined}
-			class="mb-1 flex flex-wrap items-baseline gap-1.5 text-sm font-medium whitespace-pre-wrap wrap-anywhere"
+			class="mb-1 text-sm font-medium whitespace-pre-wrap wrap-anywhere"
 		>
 			{#if items.length > 1}
-				<span class="shrink-0 text-xs text-muted-foreground tabular-nums">{index + 1}.</span>
+				<span class="mr-0.5 text-xs text-muted-foreground tabular-nums">{index + 1}.</span>
 			{/if}
 			<span>{item.prompt}</span>
 			{#if item.kind === 'multiple'}
@@ -253,7 +251,11 @@
 					>{t(busy ? 'Sending…' : 'Send answer')}</Button
 				>
 				<span class="text-xs text-muted-foreground" role="status"
-					>{t('Waiting for your answer')}</span
+					>{items.length === 1
+						? t('Waiting for your answer')
+						: t('{n} of {total} answered')
+								.replace('{n}', String(answers.filter((given) => given !== '').length))
+								.replace('{total}', String(items.length))}</span
 				>
 			</div>
 			{#if submission.kind === 'failed'}<p
@@ -274,7 +276,10 @@
 				<ol class="mt-2 grid gap-2">
 					{#each items as { prompt, options }, index (index)}
 						<li class="grid gap-1 text-xs">
-							<span class="font-medium text-foreground">{index + 1}. {prompt}</span>
+							<span
+								id={!headed && index === 0 ? `question-${id}` : undefined}
+								class="font-medium text-foreground">{index + 1}. {prompt}</span
+							>
 							{#if !response && options}
 								<div class="flex flex-wrap gap-1">
 									{#each options as option (option)}<Badge variant="outline">{option}</Badge>{/each}
