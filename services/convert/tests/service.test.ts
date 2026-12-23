@@ -107,7 +107,10 @@ test('a key is required on every route but the health check', async () => {
 test('a listed client signs its requests: each is answered once, and only as it was signed', async () => {
 	const client = () => {
 		const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
-		return { key: privateKey, listed: publicKey.export({ format: 'raw-public' }).toString('base64url') };
+		return {
+			key: privateKey,
+			listed: publicKey.export({ format: 'raw-public' }).toString('base64url')
+		};
 	};
 	const mine = client(),
 		other = client();
@@ -137,7 +140,10 @@ test('a listed client signs its requests: each is answered once, and only as it 
 	assert.equal((await post(once)).status, 401);
 	// signed for another route, carrying another body than the one signed, or a body whose digest was never stated
 	assert.equal((await post(signed('POST', '/v1/convert', body))).status, 401);
-	assert.equal((await post(signed('POST', '/v1/jobs', body), body.replace('# x', '# y'))).status, 400);
+	assert.equal(
+		(await post(signed('POST', '/v1/jobs', body), body.replace('# x', '# y'))).status,
+		400
+	);
 	assert.equal((await post(signed('POST', '/v1/jobs'))).status, 400);
 	// a client sees its own jobs, never another's
 	const { id } = job(await answered.json());
@@ -217,7 +223,11 @@ test('returns preview bytes without inserting a job or spooling the document', a
 	const s = await start({ database, convert: echo });
 	const source = { from: 'layout-html', to: 'pdf', source: '<p>Private preview</p>', page: 'A4' };
 	const post = (body: object, key?: string) =>
-		s.call('/v1/convert/preview', { method: 'POST', body: JSON.stringify(body), ...(key ? { key } : {}) });
+		s.call('/v1/convert/preview', {
+			method: 'POST',
+			body: JSON.stringify(body),
+			...(key ? { key } : {})
+		});
 	assert.equal((await post(source, 'wrong')).status, 401);
 	assert.equal((await post({ ...source, to: 'html' })).status, 400);
 	const out = await post(source);
@@ -614,6 +624,53 @@ parser('a table column is as wide as what it holds, whatever its heading dashes 
 	assert.match(text, /Amount \(CNY\)/);
 });
 
+parser(
+	'a table too wide for the page keeps every amount whole and apart from the next, in smaller text',
+	async () => {
+		const heading =
+			'| 10月排名 | 客户 | 10月订单数 | 10月下单金额（CNY） | 9月下单金额（CNY） | 环比变化 | 9月排名 |';
+		const source = `${heading}
+|:---:|---|---:|---:|---:|---:|:---:|
+| 1 | 示例甲工程塑料实业有限公司 | 11 | 8,312,820.00 | 342,900.00 | **+7,969,920.00（+2,324%）** | 93 |
+| 2 | 示例乙国际贸易有限公司 | 27 | 5,567,257.50 | 6,211,932.50 | -644,675.00（-10.4%） | 3 |
+| — | **前三合计** | **49** | **19,119,477.50** | **13,894,055.00** | **+5,225,422.50（+37.6%）** | — |`;
+		const pdfPath = join(dir, 'too-wide.pdf');
+		writeFileSync(
+			pdfPath,
+			await Effect.runPromise(
+				pandoc({ timeoutMs: 30_000, heap: '512m' })({ from: 'markdown', to: 'pdf', source }, null)
+			)
+		);
+		const text = execFileSync('pdftotext', ['-layout', pdfPath, '-']).toString();
+		assert.match(text, /49\s+19,119,477\.50\s+13,894,055\.00\s+\+5,225,422\.50\s/);
+		assert.match(text, /\+7,969,920\.00\s/);
+		assert.match(text, /644,675\.00\s/);
+		assert.match(text, /（[-−]10\.4%）/);
+		assert.match(text, /10\s?月排名/);
+	}
+);
+
+parser('a table that fits the page is left to its contents', async () => {
+	const source = `| No. | Item | Qty |
+|---|---|---:|
+| 1 | Resin A | 2 MT |`;
+	const typst = execFileSync(
+		'pandoc',
+		[
+			'-f',
+			'markdown',
+			'-t',
+			'typst',
+			`--lua-filter=${join(import.meta.dirname, '../src/convert.lua')}`
+		],
+		{
+			input: source
+		}
+	).toString();
+	assert.match(typst, /columns: 3,/);
+	assert.doesNotMatch(typst, /text\(size/);
+});
+
 test('a PDF read from disk stays by its hash: a page of it needs no second upload, and a wrong hash is refused', async () => {
 	const body = new TextEncoder().encode('%PDF stand-in'),
 		sha256 = createHash('sha256').update(body).digest('hex'),
@@ -627,10 +684,13 @@ test('a PDF read from disk stays by its hash: a page of it needs no second uploa
 			})
 	});
 	const page = (options: object, hash: string, sent: BodyInit) =>
-		call(`/v1/ingest/raw?name=a.pdf&mime=application/pdf&options=${encodeURIComponent(JSON.stringify(options))}&sha256=${hash}`, {
-			method: 'POST',
-			body: sent
-		});
+		call(
+			`/v1/ingest/raw?name=a.pdf&mime=application/pdf&options=${encodeURIComponent(JSON.stringify(options))}&sha256=${hash}`,
+			{
+				method: 'POST',
+				body: sent
+			}
+		);
 	assert.equal((await call(`/v1/kept/${sha256}`)).status, 404);
 	assert.equal((await page({ page: 1 }, 'b'.repeat(64), body)).status, 400);
 	await watch(job(await (await page({ pictures: false }, sha256, body)).json()).id);
@@ -661,12 +721,13 @@ test('a password rides its header to the job, never the URL', async () => {
 
 test('a burst from one tenant queues behind itself, and its interactive work goes first', () => {
 	const q = openQueue(join(dir, `db-${n++}.db`));
-	const job = (lane: string, priority = 1) => q.submit('o', 'ingest', '{}', null, lane, priority).id;
+	const job = (lane: string, priority = 1) =>
+		q.submit('o', 'ingest', '{}', null, lane, priority).id;
 	const bulk = [job('a'), job('a'), job('a')],
 		other = job('b'),
 		page = job('a', 0);
 	const claim = () => q.claim('w', 60_000)?.id;
-	assert.equal(claim(), page, 'a page looked at, ahead of its tenant\'s bulk');
+	assert.equal(claim(), page, "a page looked at, ahead of its tenant's bulk");
 	assert.equal(claim(), other, 'another tenant, ahead of the tenant already running');
 	assert.deepEqual([claim(), claim(), claim()], bulk, 'the rest in order');
 	assert.equal(claim(), undefined);
@@ -690,11 +751,21 @@ test('invalid ingest/raw options JSON or schema answers 400', async () => {
 	assert.equal(badSchema.status, 400);
 });
 
-parser('a read past its wall is killed alone: its job fails, and the server answers on', async () => {
-	const fifo = join(dir, `hung-${n++}`);
-	execFileSync('mkfifo', [fifo]);
-	const hung = await Effect.runPromise(
-		Effect.flip(spawned(1500)({ name: 'a.txt', mime: 'text/plain', path: fifo, out: join(dir, `out-${n++}`) }))
-	);
-	assert.match(hung.message, /longer than 2 s/);
-});
+parser(
+	'a read past its wall is killed alone: its job fails, and the server answers on',
+	async () => {
+		const fifo = join(dir, `hung-${n++}`);
+		execFileSync('mkfifo', [fifo]);
+		const hung = await Effect.runPromise(
+			Effect.flip(
+				spawned(1500)({
+					name: 'a.txt',
+					mime: 'text/plain',
+					path: fifo,
+					out: join(dir, `out-${n++}`)
+				})
+			)
+		);
+		assert.match(hung.message, /longer than 2 s/);
+	}
+);

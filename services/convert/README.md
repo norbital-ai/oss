@@ -182,7 +182,7 @@ comparing PDF geometry. Embed fonts and images as data URIs. The renderer blocks
 scripts, local files and network requests.
 
 `src/convert.lua` runs on every conversion: Chinese falls back to Noto Sans CJK SC (the image's one CJK family) in a PDF,
-a long table breaks across pages, a table column is as wide as what it holds, a long identifier or timestamp in a table cell wraps inside its column, a table cell starting `- `, `+ `, `1. `, `= ` or `/ ` stays text, and a data-URI image
+a long table breaks across pages, a table column is as wide as what it holds (a table too wide for the page goes into smaller text, its amounts whole and its names wrapped), a long identifier or timestamp in a table cell wraps inside its column, a table cell starting `- `, `+ `, `1. `, `= ` or `/ ` stays text, and a data-URI image
 is not its own description in a docx, pptx or odt.
 
 ```bash
