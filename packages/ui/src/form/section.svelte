@@ -94,7 +94,8 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	export type SectionHeadingContext = {
 		readonly title: string | undefined;
 		readonly sole: boolean;
-		readonly register: (id: string) => () => void;
+		/** `marks`: what the heading shows for the control while it is the control's label (unsaved, an error). */
+		readonly register: (id: string, marks?: () => Snippet | undefined) => () => void;
 	};
 	/** The enclosing section's heading and direct field-control count, so a sole matching field does not repeat the section's title. */
 	export const useSectionHeading = () =>
@@ -135,7 +136,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	import { contentMotion } from './content-motion.js';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { flushSync, onDestroy, untrack } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap } from 'svelte/reactivity';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { cn, use_controls } from '../primitives/utils.js';
 	import { use_model_key } from '../model/context.js';
@@ -175,7 +176,10 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		observer.observe(node, { childList: true, subtree: true });
 		return () => observer.disconnect();
 	});
-	const sectionControls = new SvelteSet<string>();
+	const sectionControls = new SvelteMap<string, (() => Snippet | undefined) | undefined>();
+	const soleMarks = $derived(
+		sectionControls.size === 1 ? [...sectionControls.values()][0]?.() : undefined
+	);
 	setContext<SectionHeadingContext>(SECTION_TITLE, {
 		get title() {
 			return lone ? undefined : title;
@@ -183,8 +187,8 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		get sole() {
 			return sectionControls.size === 1;
 		},
-		register(controlId: string) {
-			sectionControls.add(controlId);
+		register(controlId, marks) {
+			sectionControls.set(controlId, marks);
 			return () => {
 				sectionControls.delete(controlId);
 			};
@@ -386,6 +390,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 						</p>{/snippet}
 				</Tooltip>
 			{/if}
+			{@render soleMarks?.()}
 			{@render trailing?.()}
 			{#if actions}<span class="flex max-w-full shrink-0 flex-wrap items-center gap-2">
 					{@render actions(form)}

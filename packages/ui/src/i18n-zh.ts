@@ -405,6 +405,7 @@ export const VIEW_ZH: { readonly [k in `ui.${keyof typeof MESSAGES}`]: string } 
 	'ui.form.discard': '放弃',
 	'ui.form.discardDraft': '放弃未保存的更改？',
 	'ui.form.pending_approval': '已提交审批',
+	'ui.form.problems': '问题：{n}',
 	'ui.form.running': '仍在处理中，将在后台继续完成。',
 	'ui.form.unknown': '操作结果尚未确认，请重试以查询该请求的状态。',
 	'ui.map.addStop': '添加途经点',

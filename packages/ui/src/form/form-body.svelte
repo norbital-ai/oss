@@ -13,6 +13,7 @@
 	import { wideKind, type Fields } from '../kinds/kind.js';
 	import { draftKey, locked, type FormSpec, type Row } from './draft.js';
 	import Field from './field.svelte';
+	import Problems from './problems.svelte';
 	import Grid from '../layout/grid.svelte';
 	import { follow_run } from '../runs/follow.js';
 	import RunStatus from '../runs/RunStatus.svelte';
@@ -222,6 +223,8 @@
 				return field === undefined || field.readonly || form.locked(f) || !form.readable(f);
 			})
 	);
+	/** This form's own footer has the button that saves it. */
+	const saves = $derived(!readonly && !settled && ownSubmit);
 	watch(
 		() => nativeSubmit,
 		(owner) => owner?.add({
@@ -293,7 +296,8 @@
 						>{#each visible as name (name)}<Field {ctx} {name} editor={editors?.[name]} view={viewers?.[name]} />{/each}</Grid
 					>
 				{/if}
-				{#if form.notice && !(matching && scope?.auto_save === true && form.notice.tone !== 'info')}
+				<!-- what a save was refused for stands beside the buttons, where it moves nothing; without them it is told here -->
+				{#if form.notice && (form.notice.tone === 'info' || (ownSubmit && !saves))}
 					<Alert
 						variant={form.notice.tone === 'danger' ? 'destructive' : form.notice.tone}
 						role={form.notice.tone === 'danger' ? 'alert' : 'status'}
@@ -311,21 +315,22 @@
 			</div>
 		</div>
 		<!-- the action footer : a hairline above, unsaved changes said beside the buttons; none on a readonly form without actions -->
-		{#if (!readonly && !settled && ownSubmit) || actions}<footer
+		{#if saves || actions}<footer
 				class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t py-3"
 				data-form-footer
 			>
 				{#if !readonly && update && form.dirty && !form.pending}<span
-						class="text-meta mr-auto"
+						class="text-meta min-w-0 flex-1 truncate"
 						role="status">{t('unsaved')}</span
 					>{/if}
 				{@render actions?.(form)}
+				{#if saves}<Problems {ctx} {form} opens />{/if}
 				{#if !readonly && !update && ownSubmit}<Button
 						variant="outline"
 						disabled={form.pending || controls.disabled}
 						onclick={() => form.reset()}>{t('clear')}</Button
 					>{/if}
-				{#if !readonly && !settled && ownSubmit}
+				{#if saves}
 					{@const idleSubmit = form.resubmitting
 						? msg(fuselage, 'record.resubmit')
 						: form.requesting_approval

@@ -107,6 +107,7 @@ export const MESSAGES = {
 	'form.discard': 'Discard',
 	'form.discardDraft': 'Discard unsaved changes?',
 	'form.pending_approval': 'Pending approval',
+	'form.problems': 'Problems: {n}',
 	'form.running': 'Still working: this continues in the background.',
 	'form.unknown': 'The outcome is unknown. Retry to check the same request.',
 	'map.addStop': 'Add a stop',

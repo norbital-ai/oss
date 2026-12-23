@@ -65,22 +65,24 @@
 	const sectionHeading = parentPresentation === undefined ? useSectionHeading() : undefined;
 	$effect(() => {
 		if (sectionHeading === undefined) return;
-		return sectionHeading.register(id);
+		return sectionHeading.register(id, () => (titled ? marks : undefined));
 	});
 	// A sole field directly under a titled section does not repeat the section's title as a second visible label.
-	const redundantLabel = $derived(
-		label.trim() === '' ||
-			(sectionHeading !== undefined &&
-				sectionHeading.sole &&
-				sectionHeading.title !== undefined &&
-				label.trim().toLowerCase() === sectionHeading.title.trim().toLowerCase())
+	// The section's heading is then its label, and shows its marks: a row of their own would push the field down.
+	const titled = $derived(
+		!dense &&
+			sectionHeading !== undefined &&
+			sectionHeading.sole &&
+			sectionHeading.title !== undefined &&
+			['', sectionHeading.title.trim().toLowerCase()].includes(label.trim().toLowerCase())
 	);
+	const redundantLabel = $derived(titled || label.trim() === '');
 	const showDirty = $derived(!readonly && dirty);
 	const showAutoTrack = $derived(!readonly && !dense && auto_track !== undefined);
 	const showTracking = $derived(showAutoTrack && auto_track?.tracking === true);
 	const showHint = $derived(Boolean(description) && !dense);
 	const showHeader = $derived(
-		(!dense && !redundantLabel) || showDirty || showAutoTrack || showHint
+		!titled && ((!dense && !redundantLabel) || showDirty || showAutoTrack || showHint)
 	);
 	// svelte-ignore state_referenced_locally -- field id is stable for the control lifetime
 	const field = create_field({
@@ -96,6 +98,53 @@
 		}
 	});
 </script>
+
+{#snippet marks()}
+	{#if showDirty}<span
+			class="size-1.5 shrink-0 rounded-full bg-warning"
+			title={t('unsaved')}
+			aria-label={t('unsaved')}
+			data-field-dirty-mark
+		></span>{/if}
+	{#if showAutoTrack && auto_track}
+		<Tooltip
+			text={auto_track.tooltip}
+			side="top"
+			content_class="max-w-72 whitespace-pre-line"
+		>
+			{#snippet trigger({ props })}
+				{@const { onclick: onTipClick, ...tipProps } = props as {
+					onclick?: (event: MouseEvent) => void;
+				} & Record<string, unknown>}
+				<button
+					{...tipProps}
+					type="button"
+					class={cn(
+						'-my-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+						auto_track.tracking
+							? 'bg-brand/10 text-brand-text border-brand/25 hover:bg-brand/20 border'
+							: 'text-muted-foreground hover:bg-accent hover:text-foreground'
+					)}
+					aria-label={auto_track.label}
+					aria-pressed={auto_track.tracking}
+					data-field-tracking-toggle={auto_track.tracking ? 'on' : 'off'}
+					onclick={(event) => {
+						onTipClick?.(event);
+						auto_track.toggle();
+					}}
+				>
+					<Glyph name={auto_track.tracking ? 'link' : 'unlink'} class="size-3" />
+				</button>
+			{/snippet}
+		</Tooltip>
+	{/if}
+	{#if showHint && description}
+		<!-- as tall as the label's line; an error with no help before it takes no width either, so a long label never wraps for it -->
+		<span class={cn('-my-0.5 -ms-1 flex justify-end', help === undefined ? 'min-w-0 shrink-[99999]' : 'shrink-0')}>
+			<DescriptionHint text={description} class={cn('ms-1', error && 'text-destructive')} />
+		</span>
+	{/if}
+{/snippet}
 
 <div
 	{...rest}
@@ -146,48 +195,7 @@
 						>*</span
 					>{/if}
 			</svelte:element>
-			{#if showDirty}<span
-					class="size-1.5 shrink-0 rounded-full bg-warning"
-					title={t('unsaved')}
-					aria-label={t('unsaved')}
-					data-field-dirty-mark
-				></span>{/if}
-			{#if showAutoTrack && auto_track}
-				<Tooltip
-					text={auto_track.tooltip}
-					side="top"
-					content_class="max-w-72 whitespace-pre-line"
-				>
-					{#snippet trigger({ props })}
-						{@const { onclick: onTipClick, ...tipProps } = props as {
-							onclick?: (event: MouseEvent) => void;
-						} & Record<string, unknown>}
-						<button
-							{...tipProps}
-							type="button"
-							class={cn(
-								'-my-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
-								auto_track.tracking
-									? 'bg-brand/10 text-brand-text border-brand/25 hover:bg-brand/20 border'
-									: 'text-muted-foreground hover:bg-accent hover:text-foreground'
-							)}
-							aria-label={auto_track.label}
-							aria-pressed={auto_track.tracking}
-							data-field-tracking-toggle={auto_track.tracking ? 'on' : 'off'}
-							onclick={(event) => {
-								onTipClick?.(event);
-								auto_track.toggle();
-							}}
-						>
-							<Glyph name={auto_track.tracking ? 'link' : 'unlink'} class="size-3" />
-						</button>
-					{/snippet}
-				</Tooltip>
-			{/if}
-			{#if showHint && description}<DescriptionHint
-					text={description}
-					class={error ? 'text-destructive' : undefined}
-				/>{/if}
+			{@render marks()}
 		</div>
 	{:else}
 		<svelte:element

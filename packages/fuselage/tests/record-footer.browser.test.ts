@@ -9,6 +9,7 @@ import type { KindsHost } from '../../ui/src/kinds/context.ts';
 import Harness from '../../ui/tests/record-footer-harness.svelte';
 import type { Outcome } from '../../ui/src/client/contract.ts';
 import { scriptedFuselage } from '../../ui/tests/scripted-fuselage.ts';
+import { positions, settled } from './support/positions.ts';
 import { required } from './support/required.ts';
 import './support/shell.css';
 
@@ -50,6 +51,8 @@ type Options = {
 	on_native_action?: () => void;
 	on_form_action?: () => void;
 	on_done?: (outcome: Outcome) => void;
+	/** Every write is refused, for this reason. */
+	refused?: { readonly message: string; readonly field?: string };
 	width?: number;
 	height?: number;
 };
@@ -68,7 +71,7 @@ const withRecord = async (
 	let formActions = 0;
 	// the fuselage build reads through the package edge; the source harness mounts its own
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
-	const { width: _width, height: _height, rows: records, ...props } = options;
+	const { width: _width, height: _height, rows: records, refused, ...props } = options;
 	const data: Record<string, Json[]> = records ?? { jobs: [options.catalog === readonlyCatalog ? longRow : ROW] };
 	const fixture = await scriptedFuselage({
 		catalog: options.catalog ?? catalog,
@@ -89,6 +92,7 @@ const withRecord = async (
 			if (!['jobs.create', 'jobs.update', 'notes.create'].includes(callable))
 				throw new Error(`Unexpected footer fixture write ${callable}`);
 			acts.push({ callable, input });
+			if (refused !== undefined) return { kind: 'refused', code: 'refused', ...refused };
 			return { kind: 'committed', output: null, records: [{ model: callable === 'notes.create' ? 'notes' : 'jobs', id: 'j1', revision: 4 }] };
 		}
 	});
@@ -447,4 +451,77 @@ it('keeps the footer Edit button mounted across same-record refreshes while capa
 		await dispose();
 		target.remove();
 	}
+});
+
+const LIMIT = 'Daily limit: 5 of 20 MT left on 23 Dec, this is 25 MT.';
+const PLACED = '[data-field], [data-field] input, [data-long-detail] p, form, [data-record-main], [data-record-foot], :is(form, [data-record-foot]) button:not([data-form-problems] *, [data-field-description]), [data-form-footer]';
+const problems = (footer: HTMLElement) => footer.querySelector<HTMLButtonElement>('[data-form-problems] button');
+it.each([
+	{ save: 'Create', representation: 'generated', mode: 'create', width: 1200 },
+	{ save: 'Create', representation: 'generated', mode: 'create', width: 393 },
+	{ save: 'Create named job', representation: 'decorated', mode: 'create', width: 1200 },
+	{ save: 'Create named job', representation: 'decorated', mode: 'create', width: 393 },
+	{ save: 'Save', representation: 'decorated', mode: 'view', width: 1200 },
+	{ save: 'Save', representation: 'decorated', mode: 'view', width: 393 },
+	{ save: 'Save', representation: 'generated', mode: 'view', width: 320 },
+	{ save: 'Create independent note', representation: 'decorated', mode: 'create', width: 1200 },
+	{ save: 'Create independent note', representation: 'decorated', mode: 'create', width: 393 }
+] as const)('a refused "$save" ($representation, $width px) moves nothing and says why beside the button', async ({ save, representation, mode, width }) => {
+	const browser = cdp();
+	await browser.send('Emulation.setTouchEmulationEnabled', { enabled: width < 768 });
+	try {
+		await withRecord({ representation, mode, width, independent_form: true, refused: { message: LIMIT } }, async (target, acts) => {
+			if (mode === 'view') await page.getByRole('button', { name: 'Edit', exact: true }).click();
+			const own = save === 'Create independent note';
+			const input = () => [...target.querySelectorAll<HTMLInputElement>('form [data-field=title] input')].at(own ? -1 : 0);
+			await expect.poll(input).toBeDefined();
+			await settled();
+			const untouched = positions(target, PLACED);
+			await page.elementLocator(required(input())).fill('Too much');
+			const button = page.getByRole('button', { name: save, exact: true });
+			await expect.element(button).toBeEnabled();
+			button.element().scrollIntoView({ block: 'nearest' });
+			await settled();
+			const before = positions(target, PLACED);
+			if (representation === 'generated') expect(before).toEqual(untouched);
+			const footer = required(target.querySelector<HTMLElement>(own ? 'form:last-of-type [data-form-footer]' : '[data-record-foot]'));
+			expect(problems(footer)).toBeNull();
+			await button.click();
+			await expect.poll(() => acts.length).toBe(1);
+			await expect.poll(() => [...target.querySelectorAll('[role=alert]')].map((node) => node.textContent?.trim())).toContain(LIMIT);
+			await settled();
+			expect(positions(target, PLACED)).toEqual(before);
+			expect(problems(footer)?.textContent?.trim()).toBe('1');
+			// the reason is announced once in the form, and read again from the icon after the toast is gone
+			expect([...footer.querySelectorAll('[role=alert]')].map((node) => node.textContent?.trim())).toEqual([LIMIT]);
+			const list = () => document.querySelector('[data-form-problem-list]')?.textContent?.trim();
+			if (!own) {
+				expect(list()).toBeUndefined();
+				await page.elementLocator(required(problems(footer))).click();
+			}
+			await expect.poll(list).toBe(LIMIT);
+			expect(positions(target, PLACED)).toEqual(before);
+		});
+	} finally {
+		await browser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+	}
+});
+
+it('a field the host refuses is named in the footer list until it is changed', async () => {
+	await withRecord({ mode: 'create', representation: 'generated', refused: { message: 'Crew B is on leave', field: 'crew' } }, async (target, acts) => {
+		await page.elementLocator(required(target.querySelector<HTMLInputElement>('[data-field=title] input'))).fill('Paint v4');
+		await settled();
+		const before = positions(target, PLACED);
+		await page.getByRole('button', { name: 'Create', exact: true }).click();
+		await expect.poll(() => acts.length).toBe(1);
+		const { footer } = chrome(target);
+		await expect.poll(() => problems(footer)?.textContent?.trim()).toBe('1');
+		expect(positions(target, PLACED)).toEqual(before);
+		await page.elementLocator(required(problems(footer))).click();
+		await expect.poll(() => document.querySelector('[data-form-problem-list]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Crew: Crew B is on leave');
+		await userEvent.keyboard('{Escape}');
+		await page.elementLocator(required(target.querySelector<HTMLInputElement>('[data-field=crew] input'))).fill('A');
+		await expect.poll(() => problems(footer)).toBeNull();
+		expect(positions(target, PLACED)).toEqual(before);
+	});
 });

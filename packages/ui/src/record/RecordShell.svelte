@@ -152,6 +152,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { TAB_LEVEL, Tabs, type TabItem } from '../primitives/tabs/index.js';
 	import Form from '../form/form.svelte';
 	import FormBody from '../form/form-body.svelte';
+	import Problems from '../form/problems.svelte';
 	import ChildGrid from '../relations/ChildGrid.svelte';
 	import Alert from '../primitives/alert/alert.svelte';
 	import { fields_text, format, type Value as FieldValue } from '../kinds/kind.js';
@@ -1496,8 +1497,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			)}
 		</div>
 	{:else}
-		<span class="text-meta mr-auto min-w-0 truncate" role="status">
-			{#if !autoEdit && inEdit && draft?.dirty && !draft.pending}{formText('unsaved')}
+		{@const unsaved = !autoEdit && inEdit && draft?.dirty === true}
+		<!-- "Unsaved changes" takes only the room the buttons leave: typing never wraps the row -->
+		<span class={['text-meta min-w-0 truncate', unsaved ? 'flex-1' : 'mr-auto']} role="status">
+			{#if unsaved}{#if !draft.pending}{formText('unsaved')}{/if}
 			{:else if typeof footer === 'string'}{footer}
 			{:else if footer}{@render footer()}
 			{:else if openRequest?.status === 'ChangesRequested' && openRequest.mine}{msg(
@@ -1507,6 +1510,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		</span>
 	{/if}
 	{@render footer_actions?.()}
+	{#if draft !== null && matches && !autoEdit && (inEdit || mode === 'create')}<Problems {ctx} form={draft} />{/if}
 	{#if lockedHere}
 		<Tooltip text={lockReason}>
 			{#snippet trigger({ props })}
