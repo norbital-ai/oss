@@ -95,6 +95,7 @@ export const ShellWorkspace = Schema.Struct({
 	environment: Optional,
 	handle: Optional,
 	apex: Optional,
+	sso: Optional,
 	live: Optional,
 	recovery: Optional,
 	billing: Optional,

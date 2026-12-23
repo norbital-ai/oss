@@ -195,7 +195,8 @@ export type ShellBoot = {
 	/**
 	 * `logo`: the host's first brand icon, the page's organization mark (`fuselage.org`). `environment`: the non-production
 	 * badge's label (`environment_label`), absent in production. `handle`: the tenant handle the sign-in card names; `apex`:
-	 * where "Change workspace" and "Switch workspace" lead (the host's workspace picker). `organization`: the host lets an administrator edit the
+	 * where "Change workspace" and "Switch workspace" lead (the host's workspace picker). `sso`: optional host SSO entry
+	 * URL for email sign-in so one platform login carries across workspaces. `organization`: the host lets an administrator edit the
 	 * name and logo (`ShellHostConfig.organization`). `live`: this is a preview environment; the live workspace's address. `recovery`:
 	 * where an administrator repairs the workspace when it will not open (the failure card links it). `billing`: the
 	 * host's billing page (Settings embeds it). `skills`: the host keeps skills an administrator installs. `feedback`: the account menu offers workspace feedback;
@@ -210,6 +211,7 @@ export type ShellBoot = {
 		environment?: string;
 		handle?: string;
 		apex?: string;
+		sso?: string;
 		live?: string;
 		recovery?: string;
 		billing?: string;

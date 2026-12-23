@@ -28,7 +28,7 @@ export interface NavItem {
 	readonly section?: string;
 }
 export interface NavModel {
-	/** The switcher's workspace: its handle, name and logo (the host's brand icon), else initials; `others` are its options. */
+	/** The switcher's workspace: its handle, name, logo (the host's brand icon, else initials) and host switcher URL. */
 	readonly workspace: {
 		readonly handle: string | null;
 		readonly name: string;

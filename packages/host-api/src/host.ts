@@ -90,6 +90,8 @@ export type ShellPorts = {
 	readonly skills?: SkillsPort;
 	/** The host's apex origin (sign-in hand-off, the workspace switcher). */
 	readonly apex?: string;
+	/** Optional host SSO entry URL for email sign-in so one platform login carries across workspaces. */
+	readonly sso?: string;
 	/** Set when this shell serves a preview environment: the live workspace's address (top-level preview loads redirect there). */
 	readonly live?: string;
 	/**

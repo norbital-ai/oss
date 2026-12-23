@@ -1,8 +1,9 @@
 <!--
-	The workspace sidebar,  the workspace switcher with the finder and the collapse toggle; the model's
-	sections as icon-tile rows (Norbius wears its strip); and the account footer — its label, the environment badge, the
-	sync dot, the bell and the Settings/System/Kiosks menu, then the account card whose menu holds language, appearance,
-	feedback (where the host takes it), team preview and sign-out. Collapsed (`expanded` false) it is a 3rem icon rail with tooltips.
+	The workspace sidebar: the workspace switcher (an isolated popover framing the host's picker origin) with the finder
+	and the collapse toggle; the model's sections as icon-tile rows (Norbius wears its strip); and the account footer —
+	its label, the environment badge, the sync dot, the bell and the Settings/System/Kiosks menu, then the account card
+	whose menu holds language, appearance, feedback (where the host takes it), team preview and sign-out. Collapsed
+	(`expanded` false) it is a 3rem icon rail with tooltips.
 -->
 <script lang="ts">
 	import { tourAnchor } from './tour-dom.ts';
@@ -200,10 +201,35 @@
 
 	type NavPopover =
 		| { readonly _tag: 'closed' }
+		| { readonly _tag: 'switcher'; readonly loaded: boolean }
 		| { readonly _tag: 'more' }
 		| { readonly _tag: 'account'; readonly langOpen: boolean };
 	let popover = $state<NavPopover>({ _tag: 'closed' });
 	const langOpen = $derived(popover._tag === 'account' && popover.langOpen);
+	const switchFrame = $derived.by(() => {
+		if (model.workspace.switch === null) return null;
+		const parsed = URL.parse(
+			model.workspace.switch,
+			typeof location === 'undefined' ? 'http://localhost' : location.href
+		);
+		if (parsed === null || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:'))
+			return null;
+		parsed.searchParams.set('embed', '1');
+		parsed.searchParams.set('theme', theme);
+		parsed.searchParams.set('lang', /^zh\b/i.test(activeLanguage) ? 'zh' : 'en');
+		return { src: parsed.toString(), origin: parsed.origin };
+	});
+	$effect(() => {
+		if (popover._tag !== 'switcher' || switchFrame === null || typeof window === 'undefined') return;
+		const origin = switchFrame.origin;
+		const onMessage = (event: MessageEvent) => {
+			if (event.origin === origin && event.data === 'norbital:switcher:close') {
+				popover = { _tag: 'closed' };
+			}
+		};
+		window.addEventListener('message', onMessage);
+		return () => window.removeEventListener('message', onMessage);
+	});
 	let teams = $state<Promise<readonly { id: string; name: string }[]> | null>(null);
 	watch(
 		() => tourMenu,
@@ -441,7 +467,7 @@
 {/snippet}
 
 {#snippet switcher()}
-	{#if pinned || app_only || model.workspace.switch === null}
+	{#if pinned || app_only || switchFrame === null}
 		<div
 			data-testid="workspace-identity"
 			class={cn(
@@ -452,22 +478,69 @@
 			{@render identity()}
 		</div>
 	{:else}
-		<!-- which others the person may open is the host's to say, never this workspace's -->
-		<a
-			href={model.workspace.switch}
-			title={t('Switch workspace')}
-			aria-label={`${model.workspace.name}: ${t('Switch workspace')}`}
-			class={cn(
-				'flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 pointer-coarse:min-h-9',
-				expanded ? 'h-8 w-full px-2' : 'size-8 shrink-0 justify-center p-0'
-			)}
+		<!-- which others the person may open is the host's to say, isolated on the host's own origin -->
+		<Popover.Root
+			bind:open={
+				() => popover._tag === 'switcher',
+				(o) => {
+					if (o) popover = { _tag: 'switcher', loaded: false };
+					else if (popover._tag === 'switcher') popover = { _tag: 'closed' };
+				}
+			}
 		>
-			{@render identity()}
-			{#if expanded}<Icon
-					name="lucide:chevrons-up-down"
-					class="size-3.5 shrink-0 text-muted-foreground"
-				/>{/if}
-		</a>
+			<Popover.Trigger>
+				{#snippet child({ props })}
+					<button
+						{...props}
+						type="button"
+						title={t('Switch workspace')}
+						aria-label={`${model.workspace.name}: ${t('Switch workspace')}`}
+						class={cn(
+							'flex min-w-0 items-center gap-2 rounded-md text-sm outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground pointer-coarse:min-h-9',
+							expanded ? 'h-8 w-full px-2' : 'size-8 shrink-0 justify-center p-0'
+						)}
+					>
+						{@render identity()}
+						{#if expanded}<Icon
+								name="lucide:chevrons-up-down"
+								class="size-3.5 shrink-0 text-muted-foreground"
+							/>{/if}
+					</button>
+				{/snippet}
+			</Popover.Trigger>
+			<Popover.Content
+				side={expanded ? 'bottom' : 'right'}
+				align="start"
+				side_offset={6}
+				class="w-64 overflow-hidden p-0"
+			>
+				{#if popover._tag === 'switcher'}
+					<div class="relative h-72 w-full bg-popover">
+						{#if !popover.loaded}
+							<div
+								class="pointer-events-none absolute inset-0 flex items-center justify-center"
+								role="status"
+								aria-label={t('Switch workspace')}
+							>
+								<Spinner class="size-4 text-muted-foreground" />
+							</div>
+						{/if}
+						<iframe
+							src={switchFrame.src}
+							title={t('Switch workspace')}
+							referrerpolicy="origin"
+							class={cn(
+								'block size-full border-0 bg-transparent transition-opacity duration-150',
+								popover.loaded ? 'opacity-100' : 'opacity-0'
+							)}
+							onload={() => {
+								if (popover._tag === 'switcher') popover = { _tag: 'switcher', loaded: true };
+							}}
+						></iframe>
+					</div>
+				{/if}
+			</Popover.Content>
+		</Popover.Root>
 	{/if}
 {/snippet}
 

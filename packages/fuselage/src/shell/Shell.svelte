@@ -1030,7 +1030,7 @@
 			toast.error(t(r.failure.message));
 			return;
 		}
-		location.assign(based('/sign-in'));
+		location.assign(based(workspace?.sso !== undefined ? '/sign-in?signed_out=1' : '/sign-in'));
 	});
 	const endPreview = Effect.fn('Shell.endPreview')(function* () {
 		const r = yield* Effect.result(api.preview(null));
@@ -1661,6 +1661,7 @@
 					next={current.next ?? '/'}
 					workspace={workspace?.name ?? config.workspace_name}
 					handle={workspace?.handle}
+					sso={device.pinned ? undefined : workspace?.sso}
 				/>
 			{:else if current.kind === 'invite'}
 				<Invite

@@ -66,6 +66,9 @@ it('a preview shows application modules without account, search or workspace con
 			.not.toBeInTheDocument();
 		expect(target.querySelector('[data-testid="workspace-omni-trigger"]')).toBeNull();
 		await expect
+			.element(page.getByRole('button', { name: /Switch workspace/ }))
+			.not.toBeInTheDocument();
+		await expect
 			.element(page.getByRole('link', { name: /Switch workspace/ }))
 			.not.toBeInTheDocument();
 		await page.getByText('Sales', { exact: true }).click();
@@ -77,8 +80,9 @@ it('a preview shows application modules without account, search or workspace con
 });
 
 it('account menu renders the multi-language Globe picker for declared languages and hides it for single-language workspaces', async () => {
+	const switchBase = `${location.origin}/__platform/pick`;
 	const model: NavModel = {
-		workspace: { name: 'Acme', handle: 'acme', logo: null, switch: 'https://platform.test/pick' },
+		workspace: { name: 'Acme', handle: 'acme', logo: null, switch: switchBase },
 		user: { name: 'Ada', email: 'ada@example.test', role: 'Administrator' },
 		sections: [
 			{
@@ -106,10 +110,31 @@ it('account menu renders the multi-language Globe picker for declared languages 
 		}
 	});
 	try {
-		// the host's page says which others there are, never this workspace
+		// the host's own origin renders the switcher inside an isolated iframe; this workspace never sees the list
+		const switcherTrigger = page.getByRole('button', { name: 'Acme: Switch workspace' });
+		await expect.element(switcherTrigger).toBeVisible();
+		expect(document.querySelector('iframe[title="Switch workspace"]')).toBeNull();
+		await switcherTrigger.click();
+		const frame = document.querySelector('iframe[title="Switch workspace"]');
+		if (!(frame instanceof HTMLIFrameElement)) throw new Error('Missing switcher iframe');
+		expect(frame.getAttribute('referrerpolicy')).toBe('origin');
+		const frameUrl = new URL(frame.src);
+		expect(`${frameUrl.origin}${frameUrl.pathname}`).toBe(switchBase);
+		expect(frameUrl.searchParams.get('embed')).toBe('1');
+		expect(frameUrl.searchParams.get('theme')).toBe('system');
+		expect(frameUrl.searchParams.get('lang')).toBe('en');
+		// close messages from any other origin are ignored; the host origin closes the popover
+		window.dispatchEvent(
+			new MessageEvent('message', { data: 'norbital:switcher:close', origin: 'https://evil.test' })
+		);
+		await new Promise(requestAnimationFrame);
+		expect(document.querySelector('iframe[title="Switch workspace"]')).not.toBeNull();
+		window.dispatchEvent(
+			new MessageEvent('message', { data: 'norbital:switcher:close', origin: location.origin })
+		);
 		await expect
-			.element(page.getByRole('link', { name: 'Acme: Switch workspace' }))
-			.toHaveAttribute('href', 'https://platform.test/pick');
+			.poll(() => document.querySelector('iframe[title="Switch workspace"]'))
+			.toBeNull();
 		await page.getByRole('button', { name: 'Open account menu' }).click();
 		const langButton = page.getByRole('button', { name: 'Switch language' });
 		await expect.element(langButton).toBeVisible();

@@ -1,4 +1,4 @@
-import { expect, it } from '@effect/vitest';
+import { beforeEach, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { page, userEvent } from 'vitest/browser';
@@ -6,10 +6,14 @@ import { mount, tick, unmount } from 'svelte';
 import { alpha, contrast, painted_background } from './support/contrast.ts';
 import { required } from './support/required.ts';
 import { shell_api } from '../src/shell/runtime.ts';
-import { ShellError, type Invitation } from '../src/shell/api-types.ts';
+import { ShellError, type Invitation, type ShellApi } from '../src/shell/api-types.ts';
 import type { SignInMethods } from '../src/shell/host.ts';
 import AccessCard from './support/access-card.svelte';
 import './support/shell.css';
+
+beforeEach(() => {
+	localStorage.removeItem('fuselage.signin.recent');
+});
 
 const api = shell_api(async (url) =>
 	Response.json({
@@ -408,5 +412,64 @@ it('links the code label to the field and returns to the saved address for corre
 		target.remove();
 		await dispose();
 		await page.viewport(previous.width, previous.height);
+	}
+});
+
+it('renders Gmail-style saved accounts on sign-in, supports 1-tap code send and account pill switching', async () => {
+	localStorage.setItem('fuselage.signin.recent', JSON.stringify(['dion@norbital.ai', 'alt@norbital.ai']));
+	const sent: string[] = [];
+	const localApi: ShellApi = {
+		...api,
+		send_code: (target) =>
+			Effect.sync(() => {
+				sent.push(target);
+			})
+	};
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const view = mount(AccessCard, { target, props: { api: localApi } });
+	try {
+		await expect.element(page.getByRole('heading', { name: 'Choose an account' })).toBeVisible();
+		await expect.element(page.getByText('Last used')).toBeVisible();
+		await page.getByRole('button', { name: /dion@norbital\.ai.*Last used/ }).click();
+		expect(sent).toEqual(['dion@norbital.ai']);
+		await expect.element(page.getByRole('heading', { name: 'Enter your code' })).toBeVisible();
+		const pill = page.getByRole('button', { name: 'dion@norbital.ai: Switch account' });
+		await expect.element(pill).toBeVisible();
+		await pill.click();
+		await page.getByRole('button', { name: 'alt@norbital.ai' }).click();
+		expect(sent).toEqual(['dion@norbital.ai', 'alt@norbital.ai']);
+	} finally {
+		await unmount(view);
+		target.remove();
+		await dispose();
+		localStorage.clear();
+	}
+});
+
+it('hands email-only workspace sign-in off to host SSO when configured', async () => {
+	const handed: string[] = [];
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const { default: SignIn } = await import('../src/shell/auth/SignIn.svelte');
+	const view = mount(SignIn, {
+		target,
+		props: {
+			api,
+			t: (key: string) => key,
+			next: '/',
+			workspace: 'Acme',
+			sso: '/__colony/switch?to=acme',
+			on_sso: (href: string) => handed.push(href)
+		}
+	});
+	try {
+		await expect.poll(() => handed).toEqual(['/__colony/switch?to=acme']);
+	} finally {
+		await unmount(view);
+		target.remove();
+		await dispose();
 	}
 });
