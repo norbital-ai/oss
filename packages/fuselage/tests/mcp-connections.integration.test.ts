@@ -1,12 +1,14 @@
 // MCP servers as connections, on the engine's side, over real `sys_integration` rows and the kit's links: who may use a
 // server (administrators, and holders of a policy its row names), which of its tools a turn is offered (none the
-// administrator has not seen or turned off) and which ask first, and that a call is judged again when it is made.
+// administrator has not seen or turned off) and which ask first, what a task nobody attends is left with, and that a
+// call is judged again when it is made.
 import { Effect, Result, Schema } from 'effect';
 import { describe } from 'vitest';
 import { type McpLinkTool, Unavailable } from '@norbital-ai/host-api';
 import { expect, it, layer, TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import { id_of } from '../src/decl/id.ts';
 import type { Json } from '../src/decl/values.ts';
+import { compile_authority } from '../src/engine/access/authority.ts';
 import { mcpConnections, mcpServers } from '../src/engine/agent/mcp.ts';
 import { ruleOf } from '../src/engine/agent/mcp-rule.ts';
 import { decode_manifest, type EngineManifest } from '../src/engine/manifest.ts';
@@ -162,6 +164,59 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 					'Notes'
 				]);
 				expect(yield* mcpServers(t.db, sales.authority)).toEqual([]);
+				// a task nobody attends uses the workspace's account, and only what runs without asking
+				const task = yield* compile_authority(
+					manifest,
+					{
+						actor: { kind: 'system', run: 'r1', by: { automation: 'meeting_notes' } },
+						admin: false,
+						policies: ['support']
+					},
+					'task'
+				);
+				const unattended = yield* mcp.tools(task);
+				expect(unattended.map(({ server, name }) => [server, name])).toEqual([
+					['linear-work', 'find_issue'],
+					['linear-work', 'close_issue']
+				]);
+				const comment = (yield* mcp.tools(support.authority)).find(
+					({ name }) => name === 'comment'
+				);
+				if (comment === undefined) return yield* Effect.die(new Error('comment was not offered'));
+				expect(yield* Effect.flip(mcp.call(comment, {}, task))).toMatchObject({
+					_tag: 'Unavailable',
+					reason: 'comment asks a person first'
+				});
+				const unaided = yield* compile_authority(
+					manifest,
+					{
+						actor: { kind: 'system', run: 'r2', by: { automation: 'meeting_notes' } },
+						admin: false,
+						policies: ['sales']
+					},
+					'unaided'
+				);
+				expect(yield* mcp.tools(unaided)).toEqual([]);
+				// an envoy's sender reaches no server
+				const sender = yield* compile_authority(
+					manifest,
+					{
+						actor: { kind: 'envoy', envoy: 'e1', instance: 'i1', sender: 's1', member: null },
+						admin: false,
+						policies: ['support']
+					},
+					'sender'
+				);
+				expect(yield* mcp.tools(sender)).toEqual([]);
+				const offeredClose = (yield* mcp.tools(support.authority)).find(
+					({ name }) => name === 'close_issue'
+				);
+				if (offeredClose === undefined)
+					return yield* Effect.die(new Error('close_issue was not offered'));
+				expect(yield* Effect.flip(mcp.call(offeredClose, {}, sender))).toMatchObject({
+					_tag: 'Unavailable',
+					reason: 'no access to this MCP server'
+				});
 				// a server that does not answer is left out; the others stay
 				notesDown = true;
 				expect([...new Set((yield* mcp.tools(admin.authority)).map(({ label }) => label))]).toEqual(
@@ -185,6 +240,15 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 					{
 						instance: linear,
 						op: { op: 'call', tool: 'close_issue', arguments: { number: 7 }, member }
+					}
+				]);
+				// a task's call is the workspace's own: it names no member
+				asked.length = 0;
+				expect(yield* mcp.call(close, { number: 8 }, task)).toEqual({ result: { ok: true } });
+				expect(asked).toEqual([
+					{
+						instance: linear,
+						op: { op: 'call', tool: 'close_issue', arguments: { number: 8 }, member: null }
 					}
 				]);
 				// a personal account's call that finds no sign-in answers where to make it

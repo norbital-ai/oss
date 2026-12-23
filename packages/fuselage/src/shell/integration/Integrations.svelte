@@ -99,8 +99,37 @@
 			}))
 	);
 	const installedDefinitions = $derived(new Set(workspaceInstances.map((i) => i.integration)));
-	const uninstalledDefinitions = $derived(
-		workspaceDefinitions.filter((d) => !installedDefinitions.has(d.name))
+	/** What a connection is for: messages in and out, another system's data, or tools for Norbius. */
+	const GROUPS = [
+		{
+			kind: 'channel',
+			title: 'Channels',
+			hint: 'Where messages come in and go out. Envoys answer on them, and automations send through them.'
+		},
+		{
+			kind: 'integration',
+			title: 'Integrations',
+			hint: 'Other systems this workspace reads from and writes to.'
+		},
+		{
+			kind: 'mcp',
+			title: 'MCP servers',
+			hint: 'Tool servers Norbius can use, added by their address.'
+		}
+	] as const;
+	const kindOf = (def: Definition | undefined): (typeof GROUPS)[number]['kind'] =>
+		def?.driver === 'mcp' ? 'mcp' : def?.conversation === true ? 'channel' : 'integration';
+	/** Each group's connections, then what it can still add: a workspace adds any number of MCP servers. */
+	const groups = $derived(
+		GROUPS.map((group) => ({
+			...group,
+			instances: workspaceInstances.filter(
+				(i) => kindOf(definition(i.integration)) === group.kind
+			),
+			available: workspaceDefinitions.filter(
+				(d) => kindOf(d) === group.kind && (group.kind === 'mcp' || !installedDefinitions.has(d.name))
+			)
+		})).filter((group) => group.instances.length + group.available.length > 0)
 	);
 	const defTitle = (def: Definition) => (def.title ? t(def.title) : connectionLabel(def.name, def, t));
 	const hasRequiredConfig = (def: Definition) =>
@@ -380,44 +409,39 @@
 			<p role="alert" class="text-sm text-destructive">{t(offers.error.message)}</p>
 		{/if}
 
-		{#if workspaceInstances.length === 0 && uninstalledDefinitions.length === 0}
+		{#each groups as group (group.kind)}
+			<Stack gap="sm">
+				<Stack gap="xs">
+					<h4 class="text-overline">{t(group.title)}</h4>
+					<p class="text-meta">{t(group.hint)}</p>
+				</Stack>
+				{#each group.instances as instance (instance.id)}
+					{@render connection(instance)}
+				{/each}
+				{#each group.available as def (def.name)}
+					<IntegrationCard
+						driver={def.driver}
+						name={defTitle(def)}
+						description={def.description ? t(def.description) : ''}
+						providers={offerOf(def.name)?.providers ?? []}
+						providers_ready={!offers.loading}
+						instance={null}
+						client={(id) => api.integration(id)}
+						create={() => installDefinition(def)}
+						ui={integration_uis?.[def.name]}
+						{t}
+						{locale}
+					/>
+				{/each}
+			</Stack>
+		{:else}
 			<EmptyState
 				variant="inset"
 				icon="link"
 				title={t('Workspace connections')}
 				hint={t('Choose an integration, name the account, then pair its provider.')}
 			/>
-		{:else}
-			{#if workspaceInstances.length > 0}
-				<Stack gap="sm">
-					<h4 class="text-overline">{t('Installed')}</h4>
-					{#each workspaceInstances as instance (instance.id)}
-						{@render connection(instance)}
-					{/each}
-				</Stack>
-			{/if}
-
-			{#if uninstalledDefinitions.length > 0}
-				<Stack gap="sm">
-					<h4 class="text-overline">{t('Available')}</h4>
-					{#each uninstalledDefinitions as def (def.name)}
-						<IntegrationCard
-							driver={def.driver}
-							name={defTitle(def)}
-							description={def.description ? t(def.description) : ''}
-							providers={offerOf(def.name)?.providers ?? []}
-							providers_ready={!offers.loading}
-							instance={null}
-							client={(id) => api.integration(id)}
-							create={() => installDefinition(def)}
-							ui={integration_uis?.[def.name]}
-							{t}
-							{locale}
-						/>
-					{/each}
-				</Stack>
-			{/if}
-		{/if}
+		{/each}
 	</Stack>
 
 	{#snippet newConnectionFooter()}

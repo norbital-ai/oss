@@ -281,7 +281,6 @@ const portsOf = (
 	geocoder: off,
 	web: off,
 	browser: off,
-	mcp: off,
 	links: off,
 	shell: { workspace: () => ({ name: 'Acme', handle: 'acme' }), ai: false },
 	agent: {}

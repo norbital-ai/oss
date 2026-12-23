@@ -1,23 +1,30 @@
 // A release's `HOST_API` export (its Fuselage's `build/host-api.js`) decoded as the version it declares. Only the shape is
 // decoded: what its functions answer is the release's own, and each host decodes what it acts on.
 import { Schema } from 'effect';
-import type { CodeModeLinter, HostApiV2, HostApiV3, HostApiV4, HostApiV5 } from '../host.ts';
+import type {
+	CodeModeLinter,
+	HostApiV2,
+	HostApiV3,
+	HostApiV4,
+	HostApiV5,
+	HostApiV6
+} from '../host.ts';
 
 const fn = <F>() => Schema.declare((u: unknown): u is F => typeof u === 'function');
 const fields = {
 	contract: Schema.String,
 	cookies: Schema.Struct({ session: Schema.String, preview: Schema.String }),
-	cookie_site: fn<HostApiV5['cookie_site']>(),
-	needs_guest: fn<HostApiV5['needs_guest']>(),
-	verify: fn<HostApiV5['verify']>(),
-	describe: fn<HostApiV5['describe']>(),
-	frame_policy: fn<HostApiV5['frame_policy']>(),
+	cookie_site: fn<HostApiV6['cookie_site']>(),
+	needs_guest: fn<HostApiV6['needs_guest']>(),
+	verify: fn<HostApiV6['verify']>(),
+	describe: fn<HostApiV6['describe']>(),
+	frame_policy: fn<HostApiV6['frame_policy']>(),
 	schema: Schema.Struct({
-		slice: fn<HostApiV5['schema']['slice']>(),
-		destructive: fn<HostApiV5['schema']['destructive']>(),
-		carry: fn<HostApiV5['schema']['carry']>()
+		slice: fn<HostApiV6['schema']['slice']>(),
+		destructive: fn<HostApiV6['schema']['destructive']>(),
+		carry: fn<HostApiV6['schema']['carry']>()
 	}),
-	links: fn<HostApiV5['links']>()
+	links: fn<HostApiV6['links']>()
 };
 const before_v4 = {
 	...fields,
@@ -50,6 +57,15 @@ export const host_api_v5: (raw: unknown) => HostApiV5 = Schema.decodeUnknownSync
 		version: Schema.Literal(5),
 		activate: fn<HostApiV5['activate']>(),
 		branch: fn<HostApiV5['branch']>()
+	})
+);
+/** Decodes a `HOST_API` that declares version 6. */
+export const host_api_v6: (raw: unknown) => HostApiV6 = Schema.decodeUnknownSync(
+	Schema.Struct({
+		...fields,
+		version: Schema.Literal(6),
+		activate: fn<HostApiV6['activate']>(),
+		branch: fn<HostApiV6['branch']>()
 	})
 );
 const declared = Schema.decodeUnknownOption(Schema.Struct({ version: Schema.Number }));

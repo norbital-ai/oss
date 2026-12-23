@@ -5703,7 +5703,7 @@ describe('confirmation coverage', () => {
 			})
 	);
 	it.effect(
-		'an MCP tool the administrator lets run takes no card, and a call that needs the person’s own sign-in says where',
+		'an MCP tool the administrator lets run takes no card, for a person or a task, and a call that needs the person’s own sign-in says where',
 		() =>
 			Effect.gen(function* () {
 				const calls: Json[] = [];
@@ -5712,15 +5712,31 @@ describe('confirmation coverage', () => {
 					yield* result(yield* ctx({ mcpTools: reads, mcp: mcp(calls) }), 'kagi__lookup', { q: 'x' })
 				).toEqual({ result: { ok: true } });
 				expect(calls).toEqual([{ q: 'x' }]);
-				// where nobody attends, even a tool that asks nothing is not called
-				expect(
-					yield* result(
-						yield* ctx({ mcpTools: reads, mcp: mcp(calls), authority: envoy, inApp: false }),
-						'kagi__lookup',
-						{ q: 'y' }
+				// a task nobody attends calls what asks nothing, and is refused what asks
+				const task = {
+					audience: 'system',
+					inApp: false,
+					authority: yield* compile_authority(
+						manifest,
+						{
+							actor: { kind: 'system', run: 'r-task', by: { automation: 'nightly' } },
+							admin: false,
+							policies: []
+						},
+						'sys-task'
 					)
-				).toEqual({ result: { error: expect.stringContaining('An envoy cannot') } });
-				expect(calls).toEqual([{ q: 'x' }]);
+				} as const;
+				expect(
+					yield* result(yield* ctx({ ...task, mcpTools: reads, mcp: mcp(calls) }), 'kagi__lookup', {
+						q: 'y'
+					})
+				).toEqual({ result: { ok: true } });
+				expect(
+					yield* result(yield* ctx({ ...task, mcpTools, mcp: mcp(calls) }), 'kagi__web_search', {
+						q: 'z'
+					})
+				).toEqual({ result: { error: expect.stringContaining('A system agent cannot') } });
+				expect(calls).toEqual([{ q: 'x' }, { q: 'y' }]);
 				const unsigned = yield* ctx({
 					mcpTools: reads,
 					mcp: {

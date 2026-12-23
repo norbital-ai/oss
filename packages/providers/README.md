@@ -10,8 +10,8 @@ import { drivers } from '@norbital-ai/providers';
 Entries:
 
 - `@norbital-ai/providers` — `default_providers()` (WhatsApp Web/Twilio, Telegram, Slack, Discord,
-  WeChat, IMAP/SMTP mailbox, Google Calendar, and every platform under `src/chat/`), OAuth helpers and
-  the shared HTTP answer decoding; `drivers()` also includes guarded HTTP and SQL Server adapters.
+  WeChat, IMAP/SMTP mailbox, Google Calendar, MCP servers, and every platform under `src/chat/`), OAuth
+  helpers and the shared HTTP answer decoding; `drivers()` also includes guarded HTTP and SQL Server adapters.
   `push()` and `apns()` deliver notices through Web Push and Apple Push Notification service
 - `@norbital-ai/providers/abi` — the provider ABI and `to_drivers()`
 - `@norbital-ai/providers/simulator` — `simulatedProviders()` and `startSimulator()` for running WhatsApp, Telegram and simulated-chat providers against the local channel simulator
@@ -22,6 +22,22 @@ Entries:
 Each integration instance pairs with its own account and seals its credentials on the host; the
 package reads no host environment. `@whiskeysockets/baileys` is an optional dependency of the
 WhatsApp Web provider, and each chat platform's own SDK is an optional peer, loaded on first use.
+
+## MCP servers
+
+The `mcp` provider (`src/mcp/`) serves the built-in `mcp` integration: an administrator adds a server by its address
+under Settings → Integrations → Connections, and no source declares one. It speaks streamable HTTP through the official
+`@modelcontextprotocol/client`.
+
+- **Sign-in.** A server that asks for none connects at once. One that takes a key stores it sealed. One that uses OAuth
+  is discovered from its address (RFC 9728 and 8414) and signed in with PKCE. The provider names itself, in this
+  order: the host's own client for a known issuer, a client the administrator typed in, the client metadata document
+  the host serves at `MCP_CLIENT_METADATA_PATH` (`mcp_client_document`), then dynamic registration.
+- **Whose account.** A `workspace` server holds one sign-in everyone uses; a `personal` one holds a sign-in per member.
+  Both are sealed in the connection's own state.
+- **Tools.** A tool is offered only after an administrator has seen its definition. A changed definition keeps the seen
+  one and asks again; a new tool stays off. The list is read again once a day, on use.
+- **Unpairing** revokes the tokens where the server offers revocation.
 
 Embedding hosts bind `open_ai_embeddings`'s `files(key, max)` to their tenant-scoped file reader.
 The engine sends stored-file metadata; the provider loads each batch in the host, so image bytes

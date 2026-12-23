@@ -16,7 +16,6 @@ import type {
 	FilesPort,
 	GeocoderPort,
 	KeysPort,
-	McpPort,
 	RenderPort,
 	TcpPort,
 	WebReadPort
@@ -245,7 +244,6 @@ export type HostPorts = {
 	readonly geocoder: GeocoderPort | Off;
 	readonly web: WebReadPort | Off;
 	readonly browser: BrowserPort | Off;
-	readonly mcp: McpPort | Off;
 	/** The environment's live integration links. */
 	readonly links: LinksPort | Off;
 	readonly shell: ShellPorts;
@@ -554,13 +552,12 @@ export const CarriedMigration = Schema.Union([
 ]);
 export type CarriedMigration = typeof CarriedMigration.Type;
 /**
- * HOST_API v5, the contract a release built on this package answers: the boundary a host drives it through, Promise +
+ * HOST_API v6, the contract a release built on this package answers: the boundary a host drives it through, Promise +
  * AbortSignal calls with Schema JSON answers, so hosts and releases on different module graphs interoperate.
- * v5 adds `HostPorts.typing`, unifying Code Mode linting, pre-code SDK type inspection, workspace LSP and diagnosis
- * on the host's single TypeScript 7 service.
+ * v6 takes no `HostPorts.mcp`: an MCP server is a connection, reached through `HostPorts.links` like any other.
  */
-export type HostApiV5 = {
-	readonly version: 5;
+export type HostApiV6 = {
+	readonly version: 6;
 	/** The artifact contract this release implements. */
 	readonly contract: string;
 	readonly cookies: { readonly session: string; readonly preview: string };
@@ -599,11 +596,21 @@ export type HostApiV5 = {
 	links(host: LinkHost, options: Signal): Promise<WorkspaceLinks>;
 };
 
-// ── the earlier versions a host still serves, as each differs from v5 ──
+// ── the earlier versions a host still serves, as each differs from the one after it ──
+/** The MCP port a release before v6 takes. No workspace declared a server, so a host hands every such release `off`. */
+type McpOff = { readonly mcp: Off };
+/**
+ * HOST_API v5: `HostPorts.typing` unifies Code Mode linting, pre-code SDK type inspection, workspace LSP and diagnosis
+ * on the host's single TypeScript 7 service, and the release still takes an MCP port for servers its source declares.
+ */
+export type HostApiV5 = Omit<HostApiV6, 'version' | 'activate'> & {
+	readonly version: 5;
+	activate(ports: HostPorts & McpOff, options: Signal): Promise<ActiveWorkspace>;
+};
 /** HOST_API v4: checks scripts internally and takes no `HostPorts.typing`. */
 export type HostApiV4 = Omit<HostApiV5, 'version' | 'activate'> & {
 	readonly version: 4;
-	activate(ports: Omit<HostPorts, 'typing'>, options: Signal): Promise<ActiveWorkspace>;
+	activate(ports: Omit<HostPorts, 'typing'> & McpOff, options: Signal): Promise<ActiveWorkspace>;
 };
 /** A release's own script linter, opaque to its host. */
 export type CodeModeLinter = (code: string, options: object) => unknown;
@@ -617,9 +624,10 @@ export type HostApiV3 = Omit<HostApiV4, 'version' | 'activate' | 'branch'> & {
 	readonly guest_execution: 'source';
 	readonly codeModeLinter?: CodeModeLinter;
 	activate(
-		ports: Omit<HostPorts, 'agent' | 'typing'> & {
-			readonly agent: AgentPorts & { readonly codeModeLinter?: CodeModeLinter };
-		},
+		ports: Omit<HostPorts, 'agent' | 'typing'> &
+			McpOff & {
+				readonly agent: AgentPorts & { readonly codeModeLinter?: CodeModeLinter };
+			},
 		options: Signal
 	): Promise<ActiveWorkspace>;
 	branch(ports: Omit<BranchPorts, 'scope'>, options: Signal): Promise<WorkspaceBranch>;
@@ -627,4 +635,4 @@ export type HostApiV3 = Omit<HostApiV4, 'version' | 'activate' | 'branch'> & {
 /** HOST_API v2: v3's, from a release that reads no `HostTool.caller`. */
 export type HostApiV2 = Omit<HostApiV3, 'version'> & { readonly version: 2 };
 /** A release as a host drives it: the current contract, whichever version it speaks (an earlier one past its adapter). */
-export type HostApi = Omit<HostApiV5, 'version'> & { readonly version: SupportedHostApiVersion };
+export type HostApi = Omit<HostApiV6, 'version'> & { readonly version: SupportedHostApiVersion };

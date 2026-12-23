@@ -8,7 +8,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'The workspace’s: one sign-in for everyone': '工作区的账号：一次登录，所有人共用',
 	'Each person’s own': '每个人自己的账号',
 	'Who Norbius may use it for': 'Norbius 可以为谁使用',
-	'Administrators always may.': '管理员始终可以使用。',
+	'Administrators always may. A task an automation starts uses the workspace’s account, and only tools that run without asking.':
+		'管理员始终可以使用。自动化启动的任务使用工作区的账户，并且只使用无需询问即可运行的工具。',
 	Tools: '工具',
 	'Use these tools': '使用这些工具',
 	'Check for changes': '检查更改',
@@ -1201,6 +1202,12 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'您自己的账号：由您连接，只为您同步，绝不会代您发送消息。',
 	'No personal connections are configured for your role.': '您的角色未配置个人连接。',
 	'Workspace connections': '工作区连接',
+	Channels: '渠道',
+	'Where messages come in and go out. Envoys answer on them, and automations send through them.':
+		'消息进出的地方。渠道助手在这里回复，自动化通过它们发送。',
+	'Other systems this workspace reads from and writes to.': '此工作区读取和写入的其他系统。',
+	'MCP servers': 'MCP 服务器',
+	'Tool servers Norbius can use, added by their address.': 'Norbius 可使用的工具服务器，按地址添加。',
 	'Accounts the whole workspace shares, set up once by an administrator. Members connect their own accounts under My connections.':
 		'整个工作区共用的账号，由管理员设置一次。成员在“我的连接”中连接自己的账号。',
 	'Health details': '健康详情',
@@ -1216,8 +1223,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'{count} failed to send in the last day': '过去一天有 {count} 条发送失败',
 	'{count} retrying to send': '{count} 条正在重试发送',
 	'{count} sent in the last day': '过去一天已发送 {count} 条',
-	Installed: '已安装',
-	Available: '可安装',
 	'Existing workspace connection': '现有工作区连接',
 	'Share channel': '共享渠道',
 	Shared: '共享',

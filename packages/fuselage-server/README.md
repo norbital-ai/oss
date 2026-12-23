@@ -65,6 +65,9 @@ edited: a later change needs a new migration.
   `<public URL>/hooks/oauth/callback`: register that URI once. Gmail and Google Calendar share the host's Google application
   (`serving.oauth`) when the workspace declares none.
 - Connections reopen at start, and again when their configuration changes.
+- An MCP server is a connection too, added by its address. For a server that takes a client by its address, this server
+  answers `<public URL>/hooks/oauth/client.json` with its client metadata document; it is used when the public URL is
+  https, and dynamic registration otherwise.
 
 ## Notices, logs and audit
 

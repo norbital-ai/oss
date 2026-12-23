@@ -61,7 +61,7 @@ import {
 	type FounderAnswer,
 	HOST_API_VERSION,
 	type HostApiFailure,
-	type HostApiV5,
+	type HostApiV6,
 	type HostCredentials,
 	HostFailure,
 	type HostPorts,
@@ -872,8 +872,8 @@ class LinkManagerService extends Context.Service<
 	import('../engine/integrations/links.ts').LinkManager
 >()('fuselage/HostApiLinks') {}
 
-/** This release's `HostApiV5` implementation, the one value a host imports from a release. */
-export const HOST_API: HostApiV5 = {
+/** This release's `HostApiV6` implementation, the one value a host imports from a release. */
+export const HOST_API: HostApiV6 = {
 	version: HOST_API_VERSION,
 	contract: CONTRACT,
 	cookies: { session: COOKIES.session, preview: COOKIES.preview },

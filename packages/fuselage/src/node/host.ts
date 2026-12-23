@@ -130,7 +130,6 @@ export const serve_release = Effect.fn('fuselage.serve_release')(function* (opti
 						teardown: (scope) => run(deadlines.teardown(scope))
 					},
 					images: options.native.images,
-					mcp: off,
 					bundler,
 					typing: options.typing ?? off,
 					convert: serving.convert ?? off,

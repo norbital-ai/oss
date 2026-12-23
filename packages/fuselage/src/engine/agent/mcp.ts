@@ -2,7 +2,8 @@
 // through its link (`Drivers.request`). The link's provider holds the sign-ins and the tool definitions the
 // administrator has seen. Decided here: who may use a server (administrators, and holders of a policy its row names),
 // which of its tools a turn is offered (none the administrator has not seen, none they turned off), and which of those
-// ask the person first (every tool that may change something, unless the administrator allowed it).
+// ask the person first (every tool that may change something, unless the administrator allowed it). A task nobody
+// attends has no person to ask or to sign in: it uses the workspace's account only, and no tool that asks.
 import { Effect, Option, Schema } from 'effect';
 import {
 	type Fenced,
@@ -51,9 +52,17 @@ const serverName = (name: string): string =>
 		.replace(/[^a-z0-9]+/g, '-')
 		.replace(/^-+|-+$/g, '') || 'server';
 
-/** Only a member's own turn reaches an MCP server: a call may need their confirmation or their own sign-in. */
+/** A task nobody attends: an automation's agent, with no person to confirm a call. An administrator's task has them. */
+const unattended = (authority: Authority): boolean =>
+	authority.actor.kind === 'system' && !authority.admin;
+
+/**
+ * A member's own turn reaches a server they administer or hold a named policy for. A system agent reaches one on the
+ * workspace's account, where no person's own sign-in is needed. An envoy's sender reaches none.
+ */
 const granted = (authority: Authority, configuration: Configuration): boolean =>
-	authority.actor.kind === 'member' &&
+	(authority.actor.kind === 'member' ||
+		(authority.actor.kind === 'system' && configuration.account === 'workspace')) &&
 	(authority.admin || configuration.policies.some((policy) => authority.policies.includes(policy)));
 
 const unavailable = (server: string, reason: string) =>
@@ -123,7 +132,7 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 				if (Option.isNone(listed)) return [];
 				return listed.value.tools.flatMap((tool): McpTool[] => {
 					const rule = ruleOf(configuration.tools[tool.name], tool);
-					return rule === 'off'
+					return rule === 'off' || (rule === 'ask' && unattended(authority))
 						? []
 						: [
 								{
@@ -156,8 +165,10 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 			return yield* unavailable(tool.server, 'the connection is not connected');
 		if (!granted(authority, now.configuration))
 			return yield* unavailable(tool.server, 'no access to this MCP server');
-		if (now.configuration.tools[tool.name] === 'off')
-			return yield* unavailable(tool.server, `${tool.name} is turned off`);
+		const chosen = now.configuration.tools[tool.name];
+		if (chosen === 'off') return yield* unavailable(tool.server, `${tool.name} is turned off`);
+		if (unattended(authority) && (tool.ask || chosen === 'ask'))
+			return yield* unavailable(tool.server, `${tool.name} asks a person first`);
 		const answer = yield* ask(tool.instance, tool.server, {
 			op: 'call',
 			tool: tool.name,

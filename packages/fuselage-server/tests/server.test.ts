@@ -21,7 +21,7 @@ import {
 import { conformance, HOST_API_VERSION, SUPPORTED_HOST_API_VERSIONS } from '@norbital-ai/host-api';
 import {
 	artifact_port,
-	host_api_v5,
+	host_api_v6,
 	keys_port,
 	PgliteDb,
 	Pristine,
@@ -154,6 +154,7 @@ export const HOST_API = {
 	activate: (ports, options) =>
 		expect(!('typing' in ports), 'a typing port came to pre-v5') ??
 		expect(ports.agent.codeModeLinter === codeModeLinter, 'no linter came back') ??
+		expect(ports.mcp?._tag === 'Off', 'no MCP port came to pre-v6') ??
 		expect((typeof ports.bundler.bundle === 'function') === ${process.platform === 'darwin' ? existsSync('/usr/bin/sandbox-exec') : process.platform === 'linux' && existsSync('/usr/bin/bwrap')}, 'unexpected file-run capability') ??
 		current.activate({ ...ports, typing: { _tag: 'Off' } }, options),
 	branch: (ports, options) =>
@@ -168,9 +169,22 @@ export const HOST_API = {
 	version: 4,
 	activate: (ports, options) =>
 		expect(!('typing' in ports), 'a typing port came to v4') ??
+		expect(ports.mcp?._tag === 'Off', 'no MCP port came to v4') ??
 		current.activate({ ...ports, typing: { _tag: 'Off' } }, options),
 	branch: (ports, options) =>
 		expect('scope' in ports, 'no scope came to v4') ?? current.branch(ports, options)
+};
+`;
+const as_v5 = () => `
+import { HOST_API as current } from ${JSON.stringify(pathToFileURL(`${FUSELAGE}/build/host-api.js`).href)};
+const expect = (ok, message) => ok ? undefined : Promise.reject({ _tag: 'HostDefect', message });
+export const HOST_API = {
+	...current,
+	version: 5,
+	activate: (ports, options) =>
+		expect('typing' in ports, 'no typing port came to v5') ??
+		expect(ports.mcp?._tag === 'Off', 'no MCP port came to v5') ??
+		current.activate(ports, options)
 };
 `;
 
@@ -190,7 +204,7 @@ describe('a release served through its runtime', () => {
 			const mod: unknown = yield* Effect.promise(
 				() => import(pathToFileURL(path.join(FUSELAGE, 'build', 'host-api.js')).href)
 			);
-			const api = host_api_v5(
+			const api = host_api_v6(
 				typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod
 			);
 			const scope = yield* Scope.Scope;
@@ -249,6 +263,14 @@ describe('a release served through its runtime', () => {
 							const { url } = Context.get(context, Server);
 							const response = yield* Effect.promise(() => fetch(`${url}/manifest.webmanifest`));
 							expect(response.status).toBe(200);
+							// who this server is to an MCP server's authorization server: one public document beside the callback
+							const client = yield* Effect.promise(() =>
+								fetch(`${url}/hooks/oauth/client.json`).then((answer) => answer.json())
+							);
+							expect(client).toMatchObject({
+								client_name: 'Norbital',
+								token_endpoint_auth_method: 'none'
+							});
 							const released = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String }))(
 								yield* Effect.promise(() => response.json())
 							).name;
@@ -273,6 +295,7 @@ describe('a release served through its runtime', () => {
 						yield* name(yield* workspaceOn(dir, `speaks-${version}`, before_v4(version)))
 					).toBe('Release fixture');
 				expect(yield* name(yield* workspaceOn(dir, 'speaks-4', as_v4()))).toBe('Release fixture');
+				expect(yield* name(yield* workspaceOn(dir, 'speaks-5', as_v5()))).toBe('Release fixture');
 			}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 	);
 

@@ -37,6 +37,8 @@ import {
 	type HostApiV2,
 	type HostApiV3,
 	type HostApiV4,
+	type HostApiV5,
+	OAUTH_CALLBACK,
 	HOST_LIMITS,
 	HostApiFailure,
 	type HostProtocolRegistry,
@@ -55,6 +57,7 @@ import {
 	host_api_v3,
 	host_api_v4,
 	host_api_v5,
+	host_api_v6,
 	host_api_version,
 	host_file_of,
 	images_port,
@@ -66,6 +69,7 @@ import {
 	script_workspace,
 	typing_port
 } from '@norbital-ai/host-api/node';
+import { MCP_CLIENT_METADATA_PATH, mcp_client_document } from '@norbital-ai/providers';
 import { envelope } from './envelope.ts';
 
 export type ServeOptions = {
@@ -104,23 +108,31 @@ const before_v4 = (api: HostApiV2 | HostApiV3): HostApi => {
 		...api,
 		activate: (ports, options) =>
 			api.activate(
-				{ ...Struct.omit(ports, ['typing']), agent: { ...ports.agent, ...linter } },
+				{ ...Struct.omit(ports, ['typing']), ...MCP_OFF, agent: { ...ports.agent, ...linter } },
 				options
 			),
 		branch: (ports, options) => api.branch(Struct.omit(ports, ['scope']), options)
 	};
 };
+/** A release before v6 takes an MCP port for servers its source declares; none did, so it is handed `off`. */
+const MCP_OFF = { mcp: off };
 /** A v4 release takes no `typing` port. */
 const adapt_v4 = (api: HostApiV4): HostApi => ({
 	...api,
-	activate: (ports, options) => api.activate(Struct.omit(ports, ['typing']), options)
+	activate: (ports, options) =>
+		api.activate({ ...Struct.omit(ports, ['typing']), ...MCP_OFF }, options)
+});
+const adapt_v5 = (api: HostApiV5): HostApi => ({
+	...api,
+	activate: (ports, options) => api.activate({ ...ports, ...MCP_OFF }, options)
 });
 /** Exhaustive compile-time-checked protocol dispatch across all supported HOST_API major versions. */
 const HOST_PROTOCOLS = {
 	2: { version: 2, decode: host_api_v2, adapt: before_v4 },
 	3: { version: 3, decode: host_api_v3, adapt: before_v4 },
 	4: { version: 4, decode: host_api_v4, adapt: adapt_v4 },
-	5: { version: 5, decode: host_api_v5, adapt: (api) => api }
+	5: { version: 5, decode: host_api_v5, adapt: adapt_v5 },
+	6: { version: 6, decode: host_api_v6, adapt: (api) => api }
 } as const satisfies HostProtocolRegistry;
 
 const dispatchProtocol = (raw: unknown, supported: string): HostApi => {
@@ -142,6 +154,8 @@ const dispatchProtocol = (raw: unknown, supported: string): HostApi => {
 			return HOST_PROTOCOLS[4].adapt(HOST_PROTOCOLS[4].decode(raw));
 		case 5:
 			return HOST_PROTOCOLS[5].adapt(HOST_PROTOCOLS[5].decode(raw));
+		case 6:
+			return HOST_PROTOCOLS[6].adapt(HOST_PROTOCOLS[6].decode(raw));
 	}
 };
 
@@ -432,7 +446,6 @@ export const ServerLive = (options: ServeOptions) =>
 								teardown: (scope) => run(deadlines.teardown(scope))
 							},
 							images: images_port,
-							mcp: off,
 							bundler,
 							typing,
 							convert: serving.convert ?? off,
@@ -475,8 +488,14 @@ export const ServerLive = (options: ServeOptions) =>
 			/** Integration hooks, the integrations admin, then the workspace: guest work in the interactive lane. */
 			const route = (request: Request, path: string, address: string) =>
 				Effect.gen(function* () {
-					if (path.startsWith('/hooks/integration/') || path === '/hooks/oauth/callback')
+					if (path.startsWith('/hooks/integration/') || path === OAUTH_CALLBACK)
 						return (yield* call(() => links.hook(request))) ?? missing();
+					// who this server is to an MCP server's authorization server that takes a client by its address
+					if (request.method === 'GET' && path === MCP_CLIENT_METADATA_PATH)
+						return Response.json(
+							mcp_client_document(new URL(OAUTH_CALLBACK, public_url).href),
+							{ headers: { 'cache-control': 'public, max-age=3600' } }
+						);
 					if (path === '/__fuselage/integrations' || path.startsWith('/__fuselage/integrations/'))
 						return (yield* call(() => links.admin(request))) ?? missing();
 					const guest = yield* call(() => api.needs_guest(request.clone())).pipe(

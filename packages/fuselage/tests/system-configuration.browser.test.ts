@@ -1437,7 +1437,7 @@ it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('ope
 			return;
 		}
 		await page.getByRole('tab', { name: 'Connections', exact: true }).click();
-		await expect.element(page.getByText('Installed', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('Channels', { exact: true })).toBeVisible();
 		await expect.element(page.getByText('Main WhatsApp', { exact: true })).toBeVisible();
 		// Undeclared built-ins and envoy-only channels must NOT appear under Connections
 		await expect.element(page.getByText('Undeclared Discord')).not.toBeInTheDocument();

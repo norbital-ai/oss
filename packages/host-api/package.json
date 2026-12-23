@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/host-api",
-	"version": "0.0.30",
+	"version": "0.0.31",
 	"description": "The Host API: the versioned contract between a host and a Fuselage release \u2014 HOST_API version, port types, boundary Schemas, a conformance kit and the Node port implementations every host shares (`./node`).",
 	"type": "module",
 	"sideEffects": false,
@@ -33,7 +33,6 @@
 		"@electric-sql/pglite": "^0.6.1",
 		"@electric-sql/pglite-pgvector": "^0.1.1",
 		"@jridgewell/trace-mapping": "^0.3.31",
-		"@modelcontextprotocol/client": "2.4.0",
 		"@norbital-ai/store": "workspace:*",
 		"@typescript/native": "npm:typescript@7.0.2",
 		"effect": "catalog:",

@@ -392,37 +392,6 @@ export type Bundled =
 export interface BundlerPort {
 	bundle(request: BundleRequest, signal: AbortSignal): Promise<Bundled>;
 }
-/** An MCP server as the release resolved it from the workspace's secrets: URL, headers, and its authorization. */
-export type McpServer = {
-	readonly url: string;
-	readonly headers: { readonly [name: string]: string };
-	readonly auth?:
-		| { readonly bearer: string }
-		| {
-				readonly client: {
-					readonly id: string;
-					readonly secret: string;
-					readonly scopes?: readonly string[];
-				};
-		  };
-};
-/** One tool an MCP server lists: its name, description and input JSON Schema. */
-export type McpToolInfo = {
-	readonly name: string;
-	readonly description: string;
-	readonly input_schema: Json;
-};
-/**
- * MCP over streamable HTTP on the current protocol revision: `connect` answers an opaque session id, `call`
- * answers `{ content, structured?, isError? }`; `close` ends the session (idempotent).
- */
-export interface McpPort {
-	connect(server: McpServer, signal: AbortSignal): Promise<string>;
-	tools(session: string, signal: AbortSignal): Promise<readonly McpToolInfo[]>;
-	call(session: string, tool: string, input: Json, signal: AbortSignal): Promise<Json>;
-	close(session: string): Promise<void>;
-}
-
 // ── the facility record ──
 /** A member the host may leave out, explicitly. */
 type Optional<T> = T | Off;

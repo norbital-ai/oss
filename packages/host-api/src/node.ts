@@ -27,7 +27,6 @@ export { artifact_port } from './node/artifact.ts';
 export { images_port, make_images_port } from './node/images.ts';
 export { WorkerCpu } from './node/worker.ts';
 export { keys_port } from './node/keys.ts';
-export { loopback_mcp_port, mcp_port } from './node/mcp.ts';
 export {
 	download_media,
 	store_media,
@@ -81,6 +80,7 @@ export {
 	host_api_v3,
 	host_api_v4,
 	host_api_v5,
+	host_api_v6,
 	host_api_version
 } from './node/host-api.ts';
 export { cron_clock } from './node/cron-clock.ts';

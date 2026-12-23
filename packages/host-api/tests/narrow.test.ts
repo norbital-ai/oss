@@ -31,7 +31,7 @@ const engineAuthority = {
 		}
 	},
 	automations: [],
-	capabilities: { apps: [], syncs: [], tools: [], mcp: [] },
+	capabilities: { apps: [], syncs: [], tools: [] },
 	limits: [],
 	teamTree: [],
 	scopes: {}

@@ -78,8 +78,9 @@ function bindMcpTool(
 			const input = validatorFor(x.validators, schema)(asked);
 			if (typeof input === 'string') return err(input);
 			if (!isObj(input)) return err('tool arguments must be an object');
-			// nobody attends an envoy's or a task's turn to confirm a call or to sign in
-			const held = consent.refused('call an MCP tool') ?? (tool.ask ? consent.card(name, input) : undefined);
+			const held = tool.ask
+				? consent.hold(name, input, 'call an MCP tool that asks first')
+				: undefined;
 			if (held) return held;
 			const reply = yield* x.mcp.call(tool, input, x.authority);
 			if ('sign_in' in reply)

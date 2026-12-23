@@ -135,7 +135,9 @@ not offered, and a changed one asks, until "Use these tools" says they were look
 			disabled={field.disabled}
 			on_change={(next) => set('policies', Array.isArray(next) ? next : [])}
 		/>
-		<span class="text-meta">{t('Administrators always may.')}</span>
+		<span class="text-meta">{t(
+				'Administrators always may. A task an automation starts uses the workspace’s account, and only tools that run without asking.'
+			)}</span>
 	</label>
 	{#if client !== null}
 		<Stack gap="sm" data-mcp-tools>
