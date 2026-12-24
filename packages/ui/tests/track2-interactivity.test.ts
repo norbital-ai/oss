@@ -13,7 +13,6 @@ import { gl, reset } from './maplibre.ts';
 import { browser, viewFixture } from './view-fixture.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
-const { default: DateMatrix } = await import('../src/date-matrix/DateMatrix.svelte');
 const { default: EventCalendar } = await import('../src/event-calendar/event-calendar.svelte');
 const { default: MapView } = await import('../src/map/Map.svelte');
 const { toasts } = await import('../src/toast/toast.svelte.ts');
@@ -40,41 +39,6 @@ afterEach(async () => {
 	toasts.splice(0);
 	reset();
 	vi.restoreAllMocks();
-});
-
-describe('DateMatrix Repeat previous', () => {
-	it.live('stages what on_repeat_previous returns', () =>
-		Effect.gen(function* () {
-			const disposeEdge = mount_edge(ManagedRuntime.make(Layer.empty));
-			mounted.push(disposeEdge);
-
-			const target = document.body.appendChild(document.createElement('div'));
-			const app = mount(DateMatrix, {
-				target,
-				props: {
-					rows: [{ id: 'e1', label: 'Ada' }],
-					columns: [
-						{ id: 'd1', label: 'Mon' },
-						{ id: 'd2', label: 'Tue' }
-					],
-					value: () => '',
-					on_repeat_previous: async () => [{ row: 'e1', column: 'd1', value: 'AM' }],
-					on_save: () => {}
-				}
-			});
-			mounted.push(async () => {
-				await unmount(app);
-				target.remove();
-			});
-			yield* browser(settle);
-
-			element<HTMLButtonElement>(target, '[data-matrix-repeat]').click();
-			yield* browser(settle);
-			const c0 = element<HTMLTableCellElement>(target, 'td[data-cell-row="0"][data-cell-col="0"]');
-			expect(c0.dataset['cellDirty']).toBe('true');
-			expect(c0.textContent).toContain('AM');
-		})
-	);
 });
 
 describe('EventCalendar model-bound mode & inline quick-edit popover', () => {

@@ -3,13 +3,12 @@ import './dom.ts';
 import assert from 'node:assert/strict';
 import { it, afterEach } from '@effect/vitest';
 import { vi } from 'vitest';
-import { Effect } from 'effect';
 import { browser, required } from './view-fixture.ts';
 import { confirmDialog, element } from './elements.ts';
 import type { ComponentProps } from 'svelte';
 import { openSheets, popSheet, pushSheet } from '../src/primitives/sheet/sheet.svelte';
 import { navigates } from '../src/primitives/sheet/drawer.svelte';
-import { logPreview, wantsOlder, type LogLine } from '../src/logs/logs.ts';
+import { logPreview, type LogLine } from '../src/logs/logs.ts';
 import { SizeTree, treeWindowOf } from '../src/primitives/virtual/virtual.ts';
 
 // after the DOM hook: static imports link before it registers
@@ -183,7 +182,7 @@ it.live('drawer: closes on a nav tap and on a route change, not on other clicks'
 	})
 );
 
-it.live('logs: a virtual window; older pages near the top', () =>
+it.live('logs: a virtual window', () =>
 	browser(async () => {
 		const heights = [20, 60, 20, 20, 20]; // row 1 wrapped to three lines
 		const tree = new SizeTree();
@@ -194,10 +193,6 @@ it.live('logs: a virtual window; older pages near the top', () =>
 		);
 		assert.deepEqual(treeWindowOf(tree, 70, 20, 0), { start: 1, end: 3 });
 		assert.deepEqual(treeWindowOf(tree, 0, 1000, 2), { start: 0, end: 5 });
-		assert.equal(wantsOlder(100, true, false), true);
-		assert.equal(wantsOlder(100, true, true), false);
-		assert.equal(wantsOlder(900, true, false), false);
-		assert.equal(wantsOlder(0, false, false), false);
 	})
 );
 
@@ -217,7 +212,7 @@ it('logs: a JSON payload previews compact and highlighted, also when JSON-encode
 	assert.equal(text(`big ${JSON.stringify({ a: 'x'.repeat(1000) })}`).length, 404);
 });
 
-it.live('logs: 10k rows render a window and load an older page on scroll to top', () =>
+it.live('logs: 10k rows render a window', () =>
 	browser(async () => {
 		const rows = Array.from({ length: 10_000 }, (_, i): LogLine => ({
 			id: String(i),
@@ -226,34 +221,12 @@ it.live('logs: 10k rows render a window and load an older page on scroll to top'
 			message: `line ${i}`,
 			source: null
 		}));
-		let calls = 0;
-		const v = show({
-			part: 'logs',
-			rows,
-			hasOlder: true,
-			loadOlder: () =>
-				Effect.sync(() => {
-					calls++;
-					v.state.rows = [
-						{ id: 'old', at: -1, level: 'info', message: 'older', source: null },
-						...required(v.state.rows)
-					];
-				})
-		});
-		const { target } = v;
-		const lines = target.querySelectorAll('[data-log-level]');
+		const v = show({ part: 'logs', rows });
+		const lines = v.target.querySelectorAll('[data-log-level]');
 		assert.ok(
 			lines.length > 0 && lines.length < 100,
 			`virtualized: ${lines.length} rows in the DOM`
 		);
-		const port = element<HTMLElement>(target, '[role=log]');
-		port.scrollTop = 0;
-		port.dispatchEvent(new Event('scroll'));
-		await vi.waitFor(() => {
-			flushSync();
-			assert.equal(calls, 1);
-		});
-		assert.equal(required(v.state.rows).length, 10_001);
 		await v.done();
 	})
 );

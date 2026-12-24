@@ -1,15 +1,9 @@
-// A collapsed section's one line (`summary`), what it holds while closed: the set values, a text's first words, a file
-// count. The words are ui's own keys (`ui.summary.*`), English outside a catalog.
+// A collapsed section's one line (`summary`), what it holds while closed: a text's first words or a file count.
+// The words are ui's own keys (`ui.summary.*`), English outside a catalog.
 import type { ViewFuselage } from '../client/contract.js';
 import { msg } from '../text/messages.js';
 
 type Text = Pick<ViewFuselage, 't'>;
-
-/** The set values joined by ` · `, or "Not set". */
-export function joined_summary(fuselage: Text, values: readonly unknown[]): string {
-	const set = values.filter((v) => v !== null && v !== undefined && v !== '').map(String);
-	return set.length === 0 ? msg(fuselage, 'summary.notSet') : set.join(' · ');
-}
 
 /** A text's first 60 characters (an ellipsis past them), or "None". */
 export function notes_summary(fuselage: Text, value: unknown): string {

@@ -92,15 +92,14 @@ The controller retains its field permissions, state locks, drafts and native chi
    it saves with the parent).
 2. Custom content goes through props and snippets: `RecordShell` and `Form` take `editors` and `viewers` (a field's
    own editor or readonly view by name), `Board` takes `card` and `lane_header`, `Map` takes `card` and `item`.
-3. The parts the views are built from are exported: `TablePager`, `RowMenu`, `SelectionBar`, `ColumnMenu`,
-   `RowCard`, `CellValue`, `CellOverflow`, `ReadGate`, `ReadOnce`, `ApprovalAccent`, `FieldControl`, `RunsFor`,
-   `BoardLane` and `Timeline`.
+3. The parts a page composes its own view from are exported: `RowMenu`, `CellOverflow`, `ApprovalAccent`,
+   `FieldControl`, `RunsFor` and `Timeline`.
 4. Size comes from the layout primitives, never a class: `Table`, `Board`, `Map` and `Chart` fill their parent and
    scroll inside, down to `min(18rem, 100%)`; `Form` and `CodeEditor` take `size` (`fill` or `content`); `Field`
    takes `wide` to span its grid's row.
 5. A row or card opens its own record: no open button or expand control inside it. A row that stands for another
    record passes `on_open` (`Table`, `Board`, `Map`).
-6. A custom grid sits under `CustomView`'s toolbar; `LogView` and `WorkspaceOperations` do.
+6. A custom grid sits under `CustomView`'s toolbar; `WorkspaceOperations` does.
 
 A page's write is one call: `const save = use_act(ctx)`, then `save.run(ctx.act({ … }), { saved, then, catch })`.
 `save.pending` is true while it runs; the commit, the hold or the typed failure is toasted in the shared words, then

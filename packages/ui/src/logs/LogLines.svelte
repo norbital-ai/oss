@@ -1,44 +1,17 @@
 <script lang="ts">
-	// LogView's lines: the rows its toolbar leaves, virtualized, following the tail and loading older pages near the top.
-	import { Effect } from 'effect';
+	// LogView's lines: the rows its toolbar leaves, virtualized, following the tail.
 	import type { LogViewProps } from './LogView.svelte';
-	import { observe_once } from '../effect/index.js';
-	import { tick } from 'svelte';
 	import { create_stick_to_bottom, virtual_list, watch } from '../behaviors/index.js';
 	import Overflow from '../cell/Overflow.svelte';
 	import { words_of } from '../client/context.js';
-	import { cn, narrowViewport, ui_text } from '../primitives/utils.js';
-	import { ROW_HEIGHT, logPreview, wantsOlder, type LogLevel } from './logs.js';
+	import { cn, narrowViewport } from '../primitives/utils.js';
+	import { ROW_HEIGHT, logPreview, type LogLevel } from './logs.js';
 
 	let {
 		ctx,
 		rows: shown,
-		load_older,
-		has_older = false,
 		follow = $bindable(true)
-	}: Pick<LogViewProps, 'ctx' | 'rows' | 'load_older' | 'has_older' | 'follow'> = $props();
-	let port = $state<HTMLDivElement>();
-	const t = ui_text();
-	let olderRequest = $state.raw<{
-		load: NonNullable<LogViewProps['load_older']>;
-		port: HTMLDivElement;
-		before: number;
-	} | null>(null);
-	const olderPage = observe_once(() => {
-		const request = olderRequest;
-		return request === null || request.load !== load_older
-			? null
-			: request.load().pipe(
-					Effect.andThen(Effect.tryPromise(tick)),
-					Effect.tap(() =>
-						Effect.sync(() => {
-							if (port === request.port) request.port.scrollTop += win.total - request.before;
-						})
-					)
-				);
-	});
-	const loading = $derived(olderPage.loading);
-	const notice = $derived(olderPage.error?.message ?? null);
+	}: Pick<LogViewProps, 'ctx' | 'rows' | 'follow'> = $props();
 
 	// Fixed-stride O(1) virtualization with directional overscan; rendered via GPU translateY.
 	const win = virtual_list({
@@ -74,24 +47,10 @@
 	watch([() => win.total, () => follow], ([, want]) => {
 		if (want) tail.scroll_to_bottom();
 	});
-
-	function older() {
-		if (port === undefined || load_older === undefined || loading) return;
-		olderRequest = { load: load_older, port, before: win.total };
-	}
-
-	function onscroll() {
-		if (!port) return;
-		if (wantsOlder(port.scrollTop, has_older && !!load_older, loading)) void older();
-	}
 </script>
 
-{#if loading}<span class="text-muted-foreground text-xs">{t('loadingOlder')}</span>{/if}
-{#if notice}<span role="alert" class="text-destructive text-xs">{notice}</span>{/if}
 <div
-	bind:this={port}
 	{@attach tail.viewport}
-	{onscroll}
 	role="log"
 	aria-live="off"
 	class="@container min-h-0 flex-1 overflow-auto rounded-md border bg-card font-mono text-xs leading-5 [overflow-anchor:none]"

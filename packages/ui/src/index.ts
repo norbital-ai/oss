@@ -84,32 +84,16 @@ export {
 	type SumQuantityByUnitOptions
 } from './table/aggregations.js';
 // The parts the built-in views are assembled from, for a page composing its own.
-/** A paged view's page size, previous and next, and "Page X of Y". */
-export { default as TablePager } from './table/TablePager.svelte';
 /** A row's actions: one as its button, two or more folded into one menu. */
 export { default as RowMenu } from './table/RowMenu.svelte';
-/** A view's selection line: the page's checkbox, the count, select every matching row, clear. */
-export { default as SelectionBar } from './table/SelectionBar.svelte';
-/** A column heading's menu: pin, hide, move, reset width, show a hidden column. */
-export { default as ColumnMenu } from './table/ColumnMenu.svelte';
-/** A row as a phone card: its title and three fields, the whole card opening the record. */
-export { default as RowCard } from './table/RowCard.svelte';
-/** A value as a view's cell shows it, by its kind. */
-export { default as CellValue } from './cell/Value.svelte';
 /** A dense value on one line; wider than its cell, an expand button shows it whole (`expand="never"` in a row). */
 export { default as CellOverflow } from './cell/Overflow.svelte';
-/** A view's loading, no-access and error states around its ready content. */
-export { default as ReadGate } from './read/ReadGate.svelte';
-/** One read's pending and ready states. */
-export { default as ReadOnce } from './read/ReadOnce.svelte';
 /** The accent a row or card carries while an open approval request holds its record. */
 export { default as ApprovalAccent } from './approval/ApprovalAccent.svelte';
 /** A field's label, help, required and dirty marks and error around its control. */
 export { default as FieldControl } from './form/field-control.svelte';
 /** The latest runs of one automation matching `where`, each with its `RunStatus`. */
 export { default as RunsFor, type RunsForProps } from './runs/RunsFor.svelte';
-/** One board lane's cards: live keyset pages, the next loading as the lane scrolls near its end. */
-export { default as BoardLane } from './board/BoardLane.svelte';
 export type { BoardProps, Lane } from './board/Board.svelte';
 /** A vertical timeline for approvals, record history, dated contracts/facts, change logs and activity streams. */
 export { default as Timeline } from './timeline/Timeline.svelte';
@@ -165,7 +149,7 @@ export { download_blob, type DownloadBlobOptions } from './utilities/download.js
 /** A PDF in the browser's own frame with Download and Open: a URL, its bytes, or a `source` Effect it renders. */
 export { default as PdfPreview } from './media/PdfPreview.svelte';
 export { begin_workspace_navigation } from './utilities/workspace-navigation.js';
-export { files_summary, joined_summary, notes_summary } from './utilities/summary.js';
+export { files_summary, notes_summary } from './utilities/summary.js';
 export {
 	TimeInput,
 	Editor,
@@ -189,7 +173,6 @@ export {
 	type KindsHost,
 	enum_text,
 	format,
-	format_value,
 	value_object,
 	type Fields,
 	type Value,
@@ -304,7 +287,6 @@ export { default as PreviewFrame } from './studio/PreviewFrame.svelte';
 export { default as TestResults } from './studio/TestResults.svelte';
 export { elapsed_text } from './studio/elapsed.js';
 /** The same tenant operational surface in Foundry and a host's operator console. */
-export { default as LogView } from './logs/LogView.svelte';
 export { default as WorkspaceOperations } from './workspaces/WorkspaceOperations.svelte';
 export type {
 	WorkspaceOperationsData,

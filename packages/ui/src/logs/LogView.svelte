@@ -1,11 +1,10 @@
 <!--
 @component
 A dense log: one fixed-height line per event (a JSON payload previewed, highlighted and truncated), oldest first,
-following the tail and loading older pages on request, under CustomView's toolbar (search, filter and sort over its
+following the tail, under CustomView's toolbar (search, filter and sort over its
 level, message and source). It fills its parent.
 -->
 <script lang="ts" module>
-	import { Effect } from 'effect';
 	import type { Snippet } from 'svelte';
 	import type { UiContext } from '../client/contract.js';
 	import type { LogLine } from './logs.js';
@@ -16,10 +15,6 @@ level, message and source). It fills its parent.
 		ctx: UiContext;
 		/** Oldest first; new events append. */
 		rows: readonly LogLine[];
-		/** Loads the next older page (the caller holds the cursor) and prepends it to `rows`. */
-		load_older?: () => Effect.Effect<unknown, Error>;
-		/** Whether an older page is still available to load when scrolling to the top. */
-		has_older?: boolean;
 		/** Keep the newest line in view; scrolling up pauses it. */
 		follow?: boolean;
 		/** The toolbar's view-local controls, before search (a title, a scope picker, a run picker). */
@@ -39,8 +34,6 @@ level, message and source). It fills its parent.
 	let {
 		ctx,
 		rows,
-		load_older,
-		has_older = false,
 		follow = $bindable(true),
 		controls,
 		trailing,
@@ -68,5 +61,5 @@ level, message and source). It fills its parent.
 	toolbar={{ title: false, description: false, controls, trailing: tail }}
 	empty={empty ?? false}
 >
-	{#snippet children(shown)}<LogLines {ctx} rows={shown} {load_older} {has_older} bind:follow />{/snippet}
+	{#snippet children(shown)}<LogLines {ctx} rows={shown} bind:follow />{/snippet}
 </CustomView>

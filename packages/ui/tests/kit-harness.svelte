@@ -8,7 +8,6 @@
 	import Sheet from '../src/primitives/sheet/sheet.svelte';
 	import LogView from '../src/logs/LogView.svelte';
 	import type { LogLine } from '../src/logs/logs.js';
-	import type { LogViewProps } from '../src/logs/LogView.svelte';
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
 
 	let {
@@ -16,17 +15,13 @@
 		sheetOpen = $bindable(false),
 		drawerOpen = $bindable(false),
 		path = '/a',
-		rows = [],
-		loadOlder,
-		hasOlder = false
+		rows = []
 	}: {
 		part: 'sheet' | 'drawer' | 'logs';
 		sheetOpen?: boolean;
 		drawerOpen?: boolean;
 		path?: string;
 		rows?: readonly LogLine[];
-		loadOlder?: LogViewProps['load_older'];
-		hasOlder?: boolean;
 	} = $props();
 </script>
 
@@ -50,6 +45,6 @@
 	</Drawer>
 {:else}
 	<div style="height: 200px">
-		<LogView ctx={{ ui: { kinds: {} } }} {rows} load_older={loadOlder} has_older={hasOlder} />
+		<LogView ctx={{ ui: { kinds: {} } }} {rows} />
 	</div>
 {/if}

@@ -49,11 +49,3 @@ export function logPreview(message: string): readonly LogToken[] {
 		...(payload()?.json_tokens(json) ?? [{ text: json, cls: '' }])
 	];
 }
-
-/** Whether scrolling here asks for the next older page. */
-export const wantsOlder = (
-	scrollTop: number,
-	hasOlder: boolean,
-	loading: boolean,
-	threshold = 200
-): boolean => hasOlder && !loading && scrollTop <= threshold;

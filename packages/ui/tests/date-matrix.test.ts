@@ -6,7 +6,7 @@ import { vi } from 'vitest';
 import { active_shortcut_scopes } from '../src/behaviors/shortcuts.svelte.ts';
 import { mount_edge } from '../src/effect/index.ts';
 import { UI_ZH } from '../src/i18n-zh.ts';
-import type { DateMatrixChange, DateMatrixProps } from '../src/date-matrix/DateMatrix.svelte';
+import type { DateMatrixProps } from '../src/date-matrix/DateMatrix.svelte';
 import { element } from './elements.ts';
 import { browser } from './view-fixture.ts';
 
@@ -103,7 +103,6 @@ const columns = [
 
 it.live('DateMatrix speaks the viewer’s language: edits, locks, toasts and shortcuts', () =>
 	Effect.gen(function* () {
-		let previous: readonly DateMatrixChange[] = [];
 		let saves = 0;
 		const target = yield* show(
 			{
@@ -112,7 +111,6 @@ it.live('DateMatrix speaks the viewer’s language: edits, locks, toasts and sho
 				numeric: true,
 				value: () => '100',
 				validate: (_row, _column, raw) => (/^\d+$/.test(raw) ? null : '请输入数字'),
-				on_repeat_previous: () => previous,
 				on_save: () => {
 					saves += 1;
 					return saves === 1
@@ -141,11 +139,6 @@ it.live('DateMatrix speaks the viewer’s language: edits, locks, toasts and sho
 		expect(target.textContent).toContain('合计');
 		expect(english(target)).toEqual([]);
 
-		element<HTMLButtonElement>(target, '[data-matrix-repeat]').click();
-		yield* browser(settle);
-		previous = [{ row: 'r2', column: 'd2', value: '7' }];
-		element<HTMLButtonElement>(target, '[data-matrix-repeat]').click();
-		yield* browser(settle);
 		yield* select(cell);
 		window.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
 		cell.dispatchEvent(
@@ -158,9 +151,7 @@ it.live('DateMatrix speaks the viewer’s language: edits, locks, toasts and sho
 		);
 		yield* browser(settle);
 		yield* press(cell, 'd');
-		expect(toasts.map((toast) => toast.text).join(' ')).toMatch(
-			/已粘贴.*已复制.*上一期没有可沿用的值.*已沿用.*已填充/s
-		);
+		expect(toasts.map((toast) => toast.text).join(' ')).toMatch(/已粘贴.*已复制.*已填充/s);
 		element<HTMLButtonElement>(target, '[data-dirty-save]').click();
 		yield* browser(settle);
 		expect(toasts.map((toast) => toast.text)).toContain(UI_ZH.conflict);

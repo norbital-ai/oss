@@ -1,11 +1,10 @@
 <!--
 @component
-An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards, capacity schedules) with 2D cell selection, drag-fill, Excel TSV copy/paste, per-cell validation, explicit/auto save modes, locks, grants, Repeat previous, and mobile day-strip reflow.
+An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards, capacity schedules) with 2D cell selection, drag-fill, Excel TSV copy/paste, per-cell validation, locks, grants, and mobile day-strip reflow.
 
 Like every view it fills a bounded parent, and its grid scrolls inside its card, so the dates and the entities stay in view. Where nothing bounds it, the window does.
 -->
 <script lang="ts" module>
-	import type { Snippet } from 'svelte';
 	import { Effect, Predicate } from 'effect';
 	import type { ActionGrant } from '../kinds/context.js';
 
@@ -46,20 +45,12 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	};
 	/** Props of the prebuilt `DateMatrix` operational grid primitive. */
 	export type DateMatrixProps = {
-		/** Optional heading shown at the top-left of the matrix toolbar. */
-		readonly title?: string;
 		/** Optional syntactic/semantic validator; returning a message marks the cell red and blocks Save. */
 		readonly validate?: (rowId: string, colId: string, raw: string) => string | null;
 		/** Optional per-cell lock reason (in addition to column `locked`); returning a reason locks the cell. */
 		readonly cell_locked?: (rowId: string, colId: string) => string | null;
 		/** Right-align values in tabular monospace and display numeric selection Sum in the footer. */
 		readonly numeric?: boolean;
-		/** How edits commit: `'explicit'` stages dirty cells until Save/⌘S (default); `'auto'` debounces saves. */
-		readonly save_mode?: 'explicit' | 'auto';
-		/** Debounce delay in ms when `save_mode="auto"`. Default 800. */
-		readonly auto_save_ms?: number;
-		/** Extra controls rendered at the right edge of the matrix header (e.g. month switcher). */
-		readonly header_actions?: Snippet;
 		/** Entity rows on the vertical axis (sticky left column). */
 		readonly rows: readonly DateMatrixRow[];
 		/** Date columns on the horizontal axis. */
@@ -72,22 +63,16 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		readonly on_save?: (
 			changes: readonly DateMatrixChange[]
 		) => Effect.Effect<unknown, Error> | Promise<unknown> | void;
-		/** Optional provider returning previous-period cell values to stage when clicking `Repeat previous`. */
-		readonly on_repeat_previous?: () =>
-			| readonly DateMatrixChange[]
-			| Promise<readonly DateMatrixChange[]>;
 	};
 </script>
 
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
 	import { adjacentCell, editKey } from '../behaviors/matrix.js';
 	import { async_action } from '../effect/index.js';
 	import {
 		create_cell_range,
 		create_grid_focus,
 		create_inline_edit,
-		Debounced,
 		format_shortcut,
 		register_shortcut_scope,
 		text_to_cells,
@@ -103,19 +88,14 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	import { toast } from '../toast/toast.svelte.js';
 
 	let {
-		title,
 		validate,
 		cell_locked,
 		numeric = false,
-		save_mode = 'explicit',
-		auto_save_ms = 800,
-		header_actions,
 		rows,
 		columns,
 		value,
 		grant = 'allow',
-		on_save,
-		on_repeat_previous
+		on_save
 	}: DateMatrixProps = $props();
 	const t = ui_text();
 
@@ -136,7 +116,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	const isConditional = $derived(grant === 'conditional');
 	const isReadonlyTable = $derived(!canWrite);
 	const canSave = $derived(on_save !== undefined);
-	const canRepeatPrevious = $derived(canWrite && on_repeat_previous !== undefined);
 	const stagedCount = $derived(staged.size);
 	const errorCount = $derived(cellErrors.size);
 
@@ -202,7 +181,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 
 	function stageBatch(
 		edits: readonly { readonly row: number; readonly col: number; readonly raw: string }[],
-		done?: 'matrixFilled' | 'matrixPasted' | 'matrixRepeated'
+		done?: 'matrixFilled' | 'matrixPasted'
 	): { readonly applied: number; readonly skipped: number; readonly invalid: number } {
 		if (!canWrite || edits.length === 0) return { applied: 0, skipped: edits.length, invalid: 0 };
 		const next = new Map(staged);
@@ -244,11 +223,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 			const parts = [fill(t(done), { n: applied })];
 			if (invalid > 0) parts.push(fill(t('matrixInvalid'), { n: invalid }));
 			if (skipped > 0) parts.push(fill(t('matrixLocked'), { n: skipped }));
-			parts.push(
-				save_mode === 'auto'
-					? t('matrixAutoSaving')
-					: fill(t('matrixSaveHint'), { keys: format_shortcut('mod+s') })
-			);
+			parts.push(fill(t('matrixSaveHint'), { keys: format_shortcut('mod+s') }));
 			toast.success(parts.join(' · '));
 		}
 		return { applied, skipped, invalid };
@@ -344,62 +319,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		if (changes.length === 0) return;
 		saveAction.run(changes);
 	}
-
-	// ── Repeat previous period ──
-	const repeatAction = async_action<void, readonly DateMatrixChange[], Error>(() => {
-		const provider = on_repeat_previous;
-		if (provider === undefined) return Effect.succeed([]);
-		return Effect.tryPromise({
-			try: () => Promise.resolve(provider()),
-			catch: (err) => (err instanceof Error ? err : new Error(String(err)))
-		});
-	});
-	const repeating = $derived(repeatAction.phase.status === 'running');
-	watch(
-		() => repeatAction.phase,
-		(phase) => {
-			if (phase.status === 'succeeded') {
-				const rowIndex = new Map(rows.map((r, i) => [r.id, i]));
-				const colIndex = new Map(columns.map((c, i) => [c.id, i]));
-				const b = cellRange.bounds;
-				const edits: { row: number; col: number; raw: string }[] = [];
-				for (const ch of phase.value) {
-					const r = rowIndex.get(ch.row);
-					const c = colIndex.get(ch.column);
-					if (r === undefined || c === undefined) continue;
-					if (b !== null && (r < b.top || r > b.bottom || c < b.left || c > b.right)) continue;
-					edits.push({ row: r, col: c, raw: ch.value });
-				}
-				if (edits.length === 0) {
-					toast.info(t('matrixRepeatNone'));
-				} else {
-					stageBatch(edits, 'matrixRepeated');
-				}
-				repeatAction.reset();
-			} else if (phase.status === 'failed') {
-				toast.error(phase.error.message);
-				repeatAction.reset();
-			}
-		}
-	);
-	function repeatPrevious() {
-		if (!canRepeatPrevious || repeating) return;
-		repeatAction.run(undefined);
-	}
-
-	const autoSavePending = new Debounced(
-		() => (save_mode === 'auto' && !saving && stagedCount > 0 && errorCount === 0 ? staged : null),
-		untrack(() => Math.max(150, auto_save_ms))
-	);
-	onDestroy(autoSavePending.cancel);
-	watch(
-		() => autoSavePending.current,
-		(snap) => {
-			if (save_mode === 'auto' && snap !== null && snap === staged && stagedCount > 0 && errorCount === 0 && !saving) {
-				saveAll();
-			}
-		}
-	);
 
 	const rangeSummary = $derived.by(() => {
 		const b = cellRange.bounds;
@@ -573,27 +492,15 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	class="@container bg-card border-border flex h-full min-h-72 min-w-0 flex-1 flex-col overflow-hidden rounded-md border"
 	data-view="date-matrix"
 >
-	{#if title || header_actions || isReadonlyTable}
-		<header class="border-border flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
-			<div class="flex min-w-0 items-center gap-2">
-				{#if title}
-					<h2 class="truncate text-sm font-semibold" data-view-title>{title}</h2>
-				{/if}
-				{#if isReadonlyTable}
-					<span
-						data-view-locked
-						class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
-					>
-						<Glyph name="lock" class="size-2.5 shrink-0" />
-						<span>{t('readOnly')}</span>
-					</span>
-				{/if}
-			</div>
-			{#if header_actions}
-				<div class="flex flex-wrap items-center gap-1.5">
-					{@render header_actions()}
-				</div>
-			{/if}
+	{#if isReadonlyTable}
+		<header class="border-border flex border-b px-3 py-2">
+			<span
+				data-view-locked
+				class="border-border bg-muted/50 text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium"
+			>
+				<Glyph name="lock" class="size-2.5 shrink-0" />
+				<span>{t('readOnly')}</span>
+			</span>
 		</header>
 	{/if}
 
@@ -963,18 +870,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 					{fill(t('matrixSize'), { rows: rows.length, dates: columns.length })}
 				</span>
 			{/if}
-			{#if canRepeatPrevious}
-				<Button
-					variant="ghost"
-					class="text-muted-foreground hover:text-foreground h-6 gap-1 px-2 text-xs"
-					disabled={repeating}
-					data-matrix-repeat
-					onclick={repeatPrevious}
-				>
-					<Glyph name="rotateCcw" class="size-3" />
-					{repeating ? t('matrixRepeating') : t('matrixRepeat')}
-				</Button>
-			{/if}
 		</div>
 		{#if stagedCount > 0 || errorCount > 0}
 			<div class="flex flex-wrap items-center gap-1.5" data-dirty-bar>
@@ -988,7 +883,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 					<span class="text-warning inline-flex items-center gap-1 font-medium tabular-nums" data-dirty-count>
 						<span class="bg-warning size-1.5 rounded-full"></span>
 						{fill(t('matrixUnsaved'), { n: stagedCount })}
-						{#if save_mode === 'auto' && !saving}· {t('matrixAutoSaving')}{/if}
 					</span>
 				{/if}
 				{#if undoStack.length > 0}
@@ -997,7 +891,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				<Button variant="ghost" class="h-6 px-1.5 text-xs" data-dirty-discard disabled={saving} onclick={discardAll}>
 					{t('discard')}
 				</Button>
-				{#if save_mode === 'explicit' && stagedCount > 0 && canSave}
+				{#if stagedCount > 0 && canSave}
 					{@const idleSave = isConditional ? t('requestApproval') : t('save')}
 					{@const pendingSave = t('saving')}
 					<Button
