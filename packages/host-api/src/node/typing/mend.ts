@@ -16,7 +16,9 @@ import {
 	isIdentifier,
 	isObjectLiteralExpression,
 	isPropertyAccessExpression,
-	isPropertyAssignment
+	isPropertyAssignment,
+	isPropertySignatureDeclaration,
+	isTypeLiteralNode
 } from '@typescript/native/unstable/ast/is';
 import { propKeyName, stringTextOf, toolMethodOf } from './script.ts';
 
@@ -118,6 +120,45 @@ const chosen = (value: Expression): string | undefined => {
 	return [`fields: ${JSON.stringify(fields.length === 0 ? ['id'] : fields)}`, ...joins].join(', ');
 };
 const COMPARES: ReadonlySet<string> = new Set(['ne', 'lt', 'lte', 'gt', 'gte']);
+/** The filters given a period, and how its ends are named: days `from` one `to` another, a time from its `start` to its `end`. */
+const OF_PERIOD: ReadonlySet<string> = new Set(['overlaps', 'contained_by', 'starts_within', 'ends_within']);
+const ENDS = [['from', 'to'], ['start', 'end']] as const;
+/** A period with its ends under the names of the other kind. */
+const otherEnds = (period: Expression): { readonly named: string; readonly edits: readonly Edit[] } | undefined => {
+	if (!isObjectLiteralExpression(period)) return undefined;
+	const written = period.properties.filter(isPropertyAssignment),
+		keys = written.map(({ name }) => propKeyName(name)),
+		at = ENDS.findIndex((ends) => keys.length > 0 && keys.every((key) => ends.some((end) => end === key))),
+		ends = ENDS[at],
+		others = ENDS[1 - at];
+	if (ends === undefined || others === undefined) return undefined;
+	return {
+		named: `{ ${others.join(', ')} }`,
+		edits: written.flatMap(({ name }, i) => {
+			const other = others[ends.findIndex((end) => end === keys[i])];
+			return other === undefined ? [] : [{ start: name.getStart(), end: name.getEnd(), text: quoted(other) }];
+		})
+	};
+};
+/** `limit` written beside the models of a request, inside each of them that states none. */
+const limitWithin = (request: ObjectLiteralExpression, limit: PropertyAssignment, sf: SourceFile): readonly Edit[] => {
+	const at = request.properties.findIndex((one) => one === limit),
+		before = request.properties[at - 1],
+		after = request.properties[at + 1];
+	return [
+		{
+			start: before?.getEnd() ?? limit.getStart(sf),
+			end: before === undefined ? (after?.getStart(sf) ?? limit.getEnd()) : limit.getEnd(),
+			text: ''
+		},
+		...request.properties.flatMap((one) => {
+			const read = isPropertyAssignment(one) && one !== limit ? one.initializer : undefined;
+			if (read === undefined || !isObjectLiteralExpression(read) || valuesOf(read)?.has('limit') !== false) return [];
+			const inside = read.getStart(sf) + 1;
+			return [{ start: inside, end: inside, text: ` limit: ${limit.initializer.getText(sf)},` }];
+		})
+	];
+};
 
 /** What a request says in a form of its own, by the property a complaint stands at. */
 const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | undefined => {
@@ -130,6 +171,21 @@ const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | und
 	const whole = (text: string): Edit => ({ start: at.getStart(sf), end: at.getEnd(), text });
 	const value = at.initializer;
 
+	const request = around.at(-2);
+	if (
+		key === 'limit' &&
+		around.length === 2 &&
+		request !== undefined &&
+		propKeyName(request.name) === 'request' &&
+		isObjectLiteralExpression(request.initializer)
+	)
+		return mend('limit goes inside each model', ...limitWithin(request.initializer, at, sf));
+	const filter = around.findIndex(({ name }) => OF_PERIOD.has(propKeyName(name) ?? '')),
+		field = around[filter - 1],
+		period = around[filter],
+		ends = field === undefined || period === undefined ? undefined : otherEnds(period.initializer);
+	if (field !== undefined && ends !== undefined)
+		return mend(`${propKeyName(field.name)} is ${ends.named}`, ...ends.edits);
 	const order = around.find(({ name }) => propKeyName(name) === 'order_by');
 	if (order !== undefined)
 		return mend('order_by is { <field>: "asc" | "desc" }', ...orders(sf, order.initializer));
@@ -186,6 +242,20 @@ const leftOut = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] =
 			edits: [{ start: list.getStart(sf) + 1, end: list.getStart(sf) + 1, text: `${quoted(name)}, ` }],
 			said: `the script reads ${name}, so fields lists it too`
 		}));
+};
+
+/** A name no row of the read has, put in the answer beside others they do have: null there. */
+const nothingThere = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	const name = /^The rows of this read do not have '(\w+)'/.exec(message)?.[1],
+		edits: Edit[] = [];
+	if (name === undefined) return [];
+	everyNode(sf, (node) => {
+		if (!isPropertyAccessExpression(node) || node.name.getStart(sf) !== pos) return;
+		const { parent } = node;
+		if (isPropertyAssignment(parent) && isObjectLiteralExpression(parent.parent) && parent.parent.properties.length > 1)
+			edits.push({ start: node.getStart(sf), end: node.getEnd(), text: 'null' });
+	});
+	return edits.map((edit) => ({ at: pos, edits: [edit], said: `the rows of this read have no '${name}': null in the answer` }));
 };
 
 /** What the script reads of a link its request answers as an id, where it never uses the id itself: the link joined. */
@@ -256,6 +326,44 @@ const noField = (sf: SourceFile, { pos, message }: Complaint, all: readonly Comp
 	});
 };
 
+/** The models a scope says may be read, from its declarations. */
+export function modelsRead(scope: SourceFile): readonly string[] {
+	const names: string[] = [];
+	everyNode(scope, (node) => {
+		if (!isPropertySignatureDeclaration(node) || propKeyName(node.name) !== 'reads') return;
+		if (node.type !== undefined && isTypeLiteralNode(node.type))
+			names.push(...node.type.members.flatMap((one) => (isPropertySignatureDeclaration(one) ? (propKeyName(one.name) ?? []) : [])));
+	});
+	return names;
+}
+/** How many words of a read's own name begin a word of the model's: `docs` and `site_documents`. */
+const alike = (own: string, model: string): number =>
+	own.split('_').filter((word) => {
+		const start = word.replace(/s$/, '');
+		return start.length > 2 && model.split('_').some((one) => one.startsWith(start));
+	}).length;
+/** How many models a read under a name of its own is tried as. */
+const TRIED = 3;
+/** A read under a name of its own that says no model but lists its fields: each model it may mean, the likeliest first. */
+const modelMeant = (sf: SourceFile, { pos, message }: Complaint, models: readonly string[]): readonly Mend[] => {
+	const own = /says its model: (\w+): \{ model: '<model>'/.exec(message)?.[1],
+		read = propertiesAt(sf, pos).at(-1)?.initializer;
+	if (own === undefined || read === undefined || !isObjectLiteralExpression(read)) return [];
+	const fields = valuesOf(read)?.get('fields'),
+		inside = read.getStart(sf) + 1;
+	if (fields === undefined || !isArrayLiteralExpression(fields)) return [];
+	return models
+		.map((model) => ({ model, words: alike(own, model) }))
+		.filter(({ words }) => words > 0)
+		.sort((a, b) => b.words - a.words || a.model.length - b.model.length)
+		.slice(0, TRIED)
+		.map(({ model }) => ({
+			at: pos,
+			edits: [{ start: inside, end: inside, text: ` model: ${quoted(model)},` }],
+			said: `${own} read as ${own}: { model: ${quoted(model)}, … }`
+		}));
+};
+
 /** `read_file({ path })` names a file of the workspace's source, which another tool reads. */
 const sourceFile = (sf: SourceFile, { pos, message }: Complaint): Mend | undefined => {
 	if (!message.endsWith("required in type 'CodeModeReadFileById'.")) return undefined;
@@ -280,13 +388,19 @@ const sourceFile = (sf: SourceFile, { pos, message }: Complaint): Mend | undefin
 };
 
 /** The slips among a refused script's complaints: of several readings of one place, the likeliest first. */
-export function mendsOf(sf: SourceFile, complaints: readonly Complaint[]): readonly Mend[] {
+export function mendsOf(
+	sf: SourceFile,
+	complaints: readonly Complaint[],
+	models: readonly string[]
+): readonly Mend[] {
 	const found = complaints.flatMap((one) => [
 		...[askedOtherwise(sf, one) ?? sourceFile(sf, one)].filter((mend) => mend !== undefined),
+		...modelMeant(sf, one, models),
 		...linkNamed(sf, one),
 		...leftOut(sf, one),
 		...linkRead(sf, one),
-		...noField(sf, one, complaints)
+		...noField(sf, one, complaints),
+		...nothingThere(sf, one)
 	]);
 	const taken = new Set<string>();
 	return found.filter(({ edits }) => {

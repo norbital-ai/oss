@@ -5,6 +5,7 @@ import { SyntaxKind, type CallExpression, type Expression, type Node, type Prope
 import {
 	isArrayLiteralExpression,
 	isArrowFunction,
+	isAsExpression,
 	isBinaryExpression,
 	isBlock,
 	isBreakStatement,
@@ -20,6 +21,7 @@ import {
 	isFunctionExpression,
 	isIdentifier,
 	isMethodDeclaration,
+	isNewExpression,
 	isNoSubstitutionTemplateLiteral,
 	isObjectLiteralExpression,
 	isParenthesizedExpression,
@@ -31,6 +33,7 @@ import {
 	isSpreadElement,
 	isStringLiteral,
 	isThrowStatement,
+	isTypeReferenceNode,
 	isVariableDeclaration,
 	isWhileStatement
 } from '@typescript/native/unstable/ast/is';
@@ -285,18 +288,23 @@ function changedName(node: Node): string | undefined {
 	return of !== undefined && isIdentifier(of) ? of.text : undefined;
 }
 
-/** The objects and lists a value is written as: itself, or what each row of a `.map(…)` becomes. */
-function literalsOf(value: Expression): readonly Expression[] {
+/** The objects and lists a value is written as: itself, what a function answers, or what each row of a `.map(…)` becomes. */
+function literalsOf(value: Node): readonly Expression[] {
 	if (isParenthesizedExpression(value)) return literalsOf(value.expression);
+	if (isArrowFunction(value) || isFunctionExpression(value) || isFunctionDeclaration(value)) {
+		const { body } = value;
+		if (body === undefined || !isBlock(body)) return body === undefined ? [] : literalsOf(body);
+		return body.statements.flatMap((one) =>
+			isReturnStatement(one) && one.expression !== undefined ? literalsOf(one.expression) : []
+		);
+	}
 	if (isObjectLiteralExpression(value)) return value.properties.length === 0 ? [] : [value];
 	if (isArrayLiteralExpression(value)) return value.elements.length === 0 ? [] : [value];
 	if (!isCallExpression(value) || !isPropertyAccessExpression(value.expression)) return [];
 	const [each] = value.arguments;
-	if (!/^(?:map|flatMap)$/.test(value.expression.name.text) || each === undefined || !isArrowFunction(each)) return [];
-	if (!isBlock(each.body)) return literalsOf(each.body);
-	return each.body.statements.flatMap((one) =>
-		isReturnStatement(one) && one.expression !== undefined ? literalsOf(one.expression) : []
-	);
+	return /^(?:map|flatMap)$/.test(value.expression.name.text) && each !== undefined && isArrowFunction(each)
+		? literalsOf(each)
+		: [];
 }
 
 /** The list a loop or a callback goes through by name, and what it binds of each: `for (const [k, a] of tasks)`, `tasks.map(([k, a]) => …)`. */
@@ -317,11 +325,11 @@ function namesIn(node: Node): readonly string[] {
 
 /**
  * Where the objects and lists a `tools` call is given by name end, those they name in turn too: declared apart from the
- * call, their literals widen (`'open'` to `string`), and `as const` there holds them as written. One the script changes
- * is no constant, but what it pushes to a list is.
+ * call, their literals widen (`'open'` to `string`), and `as const` there holds them as written. A function the call is
+ * given through is what it answers. One the script changes is no constant, but what it pushes to a list is.
  */
 export function constantsGiven(sf: SourceFile): readonly number[] {
-	const declared = new Map<string, Expression>(),
+	const declared = new Map<string, Node>(),
 		given = new Set<string>(),
 		changed = new Set<string | undefined>(),
 		pushed = new Map<string, readonly Expression[]>(),
@@ -342,6 +350,7 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 		}
 		if (isVariableDeclaration(node) && isIdentifier(node.name) && node.type === undefined && node.initializer !== undefined)
 			declared.set(node.name.text, node.initializer);
+		if (isFunctionDeclaration(node) && node.name !== undefined) declared.set(node.name.text, node);
 		if (inCall && isIdentifier(node)) given.add(node.text);
 		const inside = inCall || (isCallExpression(node) && toolMethodOf(node) !== undefined);
 		node.forEachChild((child) => visit(child, inside));
@@ -361,6 +370,20 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 	}
 	return [...new Set(ends)].sort((a, b) => a - b);
 }
+
+/** The casts in what a `tools` call is given (`as any`), which hide from the check what does not fit. */
+export function castsGiven(sf: SourceFile): readonly { readonly start: number; readonly end: number }[] {
+	const casts: { readonly start: number; readonly end: number }[] = [];
+	const visit = (node: Node, inCall: boolean): void => {
+		if (inCall && isAsExpression(node) && HIDES.has(node.type.kind))
+			casts.push({ start: node.expression.getEnd(), end: node.getEnd() });
+		const inside = inCall || (isCallExpression(node) && toolMethodOf(node) !== undefined);
+		node.forEachChild((child) => visit(child, inside));
+	};
+	visit(sf, false);
+	return casts;
+}
+const HIDES: ReadonlySet<SyntaxKind> = new Set([SyntaxKind.AnyKeyword, SyntaxKind.UnknownKeyword, SyntaxKind.NeverKeyword]);
 
 /** Said once for a request keyed by anything else: what reads its answer then fails for the same reason. */
 export const REQUEST_BY_MODEL = 'request is keyed by model name: { "<model>": { fields, where } }.';
@@ -891,11 +914,19 @@ export function insideToolCall(sf: SourceFile, start: number, end: number): bool
 	return node !== undefined;
 }
 
-/** Whether `[start, end]` is given to a function of the script's own or of JavaScript, which takes what it is given, not to a tool. */
-export function givenToOwn(sf: SourceFile, start: number, end: number): boolean {
+/** What `[start, end]` is given to: a tool, or a function or class of the script's own or of JavaScript, which takes what it is given. */
+export function givenTo(sf: SourceFile, start: number, end: number): 'tool' | 'date' | 'own' {
 	let node = nodeAtSpan(sf, start, end);
-	while (node !== undefined && !isCallExpression(node)) node = node.parent;
-	return node !== undefined && toolMethodOf(node) === undefined;
+	while (node !== undefined && !isCallExpression(node) && !isNewExpression(node)) node = node.parent;
+	if (node === undefined) return 'own';
+	if (isCallExpression(node)) return toolMethodOf(node) === undefined ? 'own' : 'tool';
+	return isIdentifier(node.expression) && node.expression.text === 'Date' ? 'date' : 'own';
+}
+/** Whether `[start, end]` names a type, which is gone when the script runs. */
+export function namesType(sf: SourceFile, start: number, end: number): boolean {
+	let node = nodeAtSpan(sf, start, end);
+	while (node !== undefined && !isTypeReferenceNode(node)) node = node.parent;
+	return node !== undefined;
 }
 
 /** Source offset of the spread operand for TS2698 (`Spread types may only be created from object types`). */
@@ -906,18 +937,19 @@ export function spreadTargetOffset(sf: SourceFile, start: number, end: number): 
 	return target.getStart(sf);
 }
 
-/** Source offsets of arithmetic operand(s) for TS2362/TS2363/TS2365. */
-export function arithmeticOperandOffsets(
+/** The operand(s) a complaint about arithmetic at `[start, end]` is of, and whether they are put together by `+`. */
+export function arithmeticOperands(
 	sf: SourceFile,
 	start: number,
 	end: number
-): readonly number[] {
+): { readonly operands: readonly Node[]; readonly adds: boolean } {
 	const node = nodeAtSpan(sf, start, end);
-	if (node === undefined) return [];
+	if (node === undefined) return { operands: [], adds: false };
 	return isBinaryExpression(node)
-		? [node.left.getStart(sf), node.right.getStart(sf)]
-		: [node.getStart(sf)];
+		? { operands: [node.left, node.right], adds: ADDS.has(node.operatorToken.kind) }
+		: { operands: [node], adds: false };
 }
+const ADDS: ReadonlySet<SyntaxKind> = new Set([SyntaxKind.PlusToken, SyntaxKind.PlusEqualsToken]);
 
 /** Strips TypeScript types from the wrapped Code Mode script into ES2024 JS body text via Rolldown's native transformer. */
 export function stripScriptToJs(

@@ -865,6 +865,106 @@ describe('code-mode static script & result linter', () => {
 		}
 	});
 
+	/** The shop, whose orders are also delivered in a slot of time and hold for a term of days. */
+	const booked: EngineManifest = {
+		...shop,
+		models: {
+			...shop.models,
+			orders: {
+				...shop.models.orders,
+				fields: {
+					...shop.models.orders.fields,
+					slot: { kind: 'period', of: 'instant' },
+					term: { kind: 'period', of: 'date' }
+				}
+			}
+		}
+	};
+
+	it('runs what JavaScript runs, and refuses what would stop it or answer wrongly', async () => {
+		const spec = scopeFor(sampleTools, booked, { http: false, files: true }, 'cm-plain');
+		const lint = (code: string) => lintScript(code, spec, { http: false });
+		const rows = "const r = await tools.read({ request: { orders: { fields: ['title', 'net', 'slot', 'due_on'] } } });\n";
+		for (const [what, code] of [
+			['a time between two dates', `${rows}const asof = new Date('2026-01-31T00:00:00Z'); return r.orders.rows.map((o) => Math.floor((asof - new Date(o.due_on + 'T00:00:00Z')) / 86400000));`],
+			['minutes added up from two ends', `${rows}const m = {}; for (const o of r.orders.rows) { const x = (m[o.title] ??= { minutes: 0 }); x.minutes += (new Date(o.slot.start) - new Date('2026-01-01')) / 60000; } return m;`],
+			['a date before a number', `${rows}return r.orders.rows.filter((o) => new Date(o.slot.start) < Date.now()).length;`],
+			['a name written twice in an answer', `${rows}return { latest: r.orders.rows.length, total: r.orders.total, latest: r.orders.rows.slice(0, 5) };`],
+			['a fallback for what is never empty', `${rows}return r.orders.rows.map((o) => (o.net + 1) ?? 0);`],
+			['a type the script never declared', `${rows}const label = (o: OrderRow): string => o.title; return r.orders.rows.map(label);`],
+			['a function given less than it takes', `${rows}const money = (v, unit) => v + (unit ?? ''); return r.orders.rows.map((o) => money(o.net));`],
+			['ids gathered in a set, and what was read by them', `${rows}const seen = new Set(); for (const o of r.orders.rows) seen.add(o.id); const l = await tools.read({ request: { l: { model: 'lines', where: { order: { in: [...seen] } }, fields: ['quantity'], product: { fields: ['name'] } } } }); return l.l.rows.map((x) => [x.quantity, x.product?.name]);`],
+			['a request a function of its own writes', "const net = (from, to) => ({ where: { due_on: { gte: from, lte: to } }, aggregate: { count: true, sum: ['net'], by: ['title'] } }); const r = await tools.read({ request: { now: { model: 'orders', ...net('2026-01-01', '2026-03-31') }, then: { model: 'orders', ...net('2025-01-01', '2025-03-31') } } }); return [r.now.rows.length, r.then.rows.length];"],
+			['one a declared function writes', "function late(day) { return { where: { due_on: { lt: day } }, fields: ['title'], order_by: { due_on: 'asc' } }; } return (await tools.read({ request: { orders: late('2026-01-31') } })).orders.rows;"]
+		] as const) {
+			const res = await lint(code);
+			expect(res.ok ? res.warnings : res, what).toEqual([]);
+		}
+		for (const [what, code, said] of [
+			['a name nothing declares', `${rows}return r.orders.rows.map((o) => titel(o));`, /Cannot find name 'titel'/],
+			['a value called as a function', `${rows}return r.orders.total();`, /not callable/],
+			['a date added to a number', `${rows}return r.orders.rows.map((o) => new Date(o.slot.start) + 86400000);`, /Operator '\+' cannot be applied/],
+			['a text taken from a text', `${rows}return r.orders.rows.map((o) => o.due_on - o.title);`, /arithmetic operation/],
+			['a wait where none is allowed', `${rows}return r.orders.rows.map((o) => await tools.read({ request: { lines: { limit: 1 } } }));`, /'await' expressions are only allowed/],
+			['a constant set again', `${rows}const n = 0; for (const o of r.orders.rows) n = o.net; return n;`, /constant/],
+			['a comparison never true', `${rows}return r.orders.rows.filter((o) => o.net === 'none');`, /no overlap/],
+			['what a tool does not take', `${rows}return await tools.read({ request: { orders: { limit: 'all' } } });`, /not assignable/]
+		] as const) {
+			const res = await lint(code);
+			expect(res.ok ? res.js : res.diagnostics.map(({ message }) => message).join('\n'), what).toMatch(said);
+		}
+		// an end that is still open is no time: it runs, and the answer says so
+		const open = await lint(`${rows}return r.orders.rows.map((o) => (new Date(o.slot.end) - new Date(o.slot.start)) / 60000);`);
+		expect(open.ok ? open.warnings.map(({ message }) => message) : open).toEqual([expect.stringContaining('new Date(null) is 1 January 1970')]);
+	});
+
+	it('reads a period by either name of its ends, a limit beside the models, and a name no row has as nothing', async () => {
+		const spec = scopeFor(sampleTools, booked, { http: false, files: true }, 'cm-ends');
+		const lint = (code: string) => lintScript(code, spec, { http: false });
+		for (const [code, runs, said] of [
+			[
+				"return (await tools.read({ request: { orders: { where: { slot: { overlaps: { from: '2026-01-01T00:00:00.000Z', to: null } } } } } })).orders.rows;",
+				'{ "start": "2026-01-01T00:00:00.000Z", "end": null }',
+				'slot is { start, end }'
+			],
+			[
+				"return (await tools.read({ request: { orders: { where: { term: { contained_by: { start: '2026-01-01', end: '2026-01-31' } } } } } })).orders.rows;",
+				'{ "from": "2026-01-01", "to": "2026-01-31" }',
+				'term is { from, to }'
+			],
+			[
+				"const r = await tools.read({ request: { orders: { fields: ['title'] }, lines: { fields: ['quantity'], limit: 5 }, limit: 200 } }); return [r.orders.rows, r.lines.rows];",
+				'orders: { limit: 200, fields: ["title"] }, lines: { fields: ["quantity"], limit: 5 } }',
+				'limit goes inside each model'
+			],
+			[
+				"const r = await tools.read({ request: { orders: { fields: ['title'] }, limit: 200 } as any }); return r.orders.rows;",
+				'orders: { limit: 200, fields: ["title"] }',
+				'limit goes inside each model'
+			],
+			[
+				"const r = await tools.read({ request: { prods: { fields: ['code', 'spec'], limit: 9 } } }); return r.prods.rows.map((p) => p.spec);",
+				'prods: { model: "products", fields: ["code", "spec"], limit: 9 }',
+				'prods read as prods: { model: "products", … }'
+			],
+			[
+				"const r = await tools.read({ request: { orders: { fields: ['title', 'net'] } } }); return r.orders.rows.map((o) => ({ number: o.number, title: o.title, net: o.net }));",
+				'({ number: null, title: o.title, net: o.net })',
+				"no 'number'"
+			]
+		] as const) {
+			const res = await lint(code);
+			expect(res.ok ? res.js.replace(/\s+/g, ' ').replaceAll("'", '"') : res, code).toContain(runs);
+			expect(res.ok ? res.warnings.map(({ message }) => message) : [], code).toEqual([expect.stringContaining(said)]);
+		}
+		// a cast says nothing where what it covers fits, and one that covers a mistake no reading settles still runs as written
+		for (const code of [
+			"const r = await tools.read({ request: { orders: { fields: ['title'] } } as any }); return r.orders.rows;",
+			"const r = await tools.read({ request: { orders: { fields: ['colour'] } } as any }); return r.orders.rows;"
+		])
+			expect(await lint(code), code).toMatchObject({ ok: true, warnings: [] });
+	});
+
 	it('types where by kind, an aggregate root by its measures, and only the writes and answers the tools have', async () => {
 		const ranged: EngineManifest = {
 			...manifest,
