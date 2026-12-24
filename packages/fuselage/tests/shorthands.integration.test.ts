@@ -407,6 +407,66 @@ describe('Phase 4A authoring shorthands', () => {
 		)
 	);
 
+	it.live('a row read through one policy and outside what the policy that writes reads is refused in that policy’s words', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const loaded = emptyLoaded();
+				loaded.workspace[''] = { tz: 'UTC', locale: 'en' };
+				loaded.messages[''] = { not_owner: 'Only the owner may change this note.' };
+				loaded.model['notes'] = {
+					name: 'notes',
+					spec: {
+						description: 'Notes',
+						record_label: 'record.title',
+						fields: {
+							title: { kind: 'text' },
+							owner: { kind: 'ref', to: 'sys_user', default: { var: 'actor.id' } }
+						},
+						outputs: { default: 'all' },
+						create: { fields: 'all' },
+						update: { fields: 'all' },
+						delete: {}
+					}
+				};
+				const own = { owner: { eq: { var: 'actor.id' } } } as const;
+				loaded.policy['reader'] = { description: 'Every note', grants: { notes: { read: true } } };
+				loaded.policy['writer'] = {
+					description: 'Writes their own notes, and reads no other',
+					grants: {
+						notes: {
+							read: { where: own },
+							create: {},
+							update: { where: own, refuse: 'not_owner' },
+							delete: { where: own, refuse: 'not_owner' }
+						}
+					}
+				};
+				const context = yield* Layer.build(
+					TestWorkspace.layer({ manifest: engine_manifest(loaded), now: NOW })
+				);
+				const t = Context.get(context, TestWorkspace);
+				const alice = yield* t.as(t.member(['reader', 'writer'], { email: 'alice@example.com' }));
+				const bob = yield* t.as(t.member(['reader', 'writer'], { email: 'bob@example.com' }));
+				const made = yield* alice.act(untyped({ 'notes.create': [{ title: 'Hers' }] }));
+				if (made.kind !== 'committed') throw new Error(made.kind);
+				const target = made.records[0];
+				for (const act of [
+					{ 'notes.update': [{ target, set: { title: 'His' } }] },
+					{ 'notes.delete': [{ target }] }
+				]) {
+					const refusal = yield* bob.act(untyped(act)).pipe(Effect.flip);
+					expect(refusal).toMatchObject({
+						_tag: 'ActRefused',
+						code: 'refused',
+						key: 'not_owner',
+						message: 'Only the owner may change this note.',
+						row: 0
+					});
+				}
+			})
+		)
+	);
+
 	it.live('records fingerprints and SHARE ROW EXCLUSIVE table locks for declarative evalWriteWhere writes and rejects unsupported create relation predicates cleanly', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

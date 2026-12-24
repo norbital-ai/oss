@@ -5,6 +5,7 @@
 import { Effect, Predicate, Schema } from 'effect';
 import { type Catalog } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
+import { message_text } from '../../decl/errors/refusal.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { SYSTEM } from '../../system/index.ts';
@@ -437,8 +438,13 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 				!nested &&
 				(auth.models[c.model]?.[verb].length ?? 0) > 0 &&
 				!writableBy(auth, verb, c.model, row, writable)
-			)
-				return refused('forbidden', 'You may not change this record.', c.path);
+			) {
+				// outside what a policy that grants this write reads: the same words as outside its `where`
+				const key = auth.models[c.model]?.[verb].find(({ refuse }) => refuse !== undefined)?.refuse;
+				return key === undefined
+					? refused('forbidden', 'You may not change this record.', c.path)
+					: { ...refused('refused', message_text(m.messages, key), c.path), key };
+			}
 			if (it.belongs === 'parent' && (it.parent === undefined || row[it.parent.fk] !== it.parent.id))
 				return refused('not_found', 'The record does not belong here.', c.path);
 		}
