@@ -1261,7 +1261,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
 							}).pipe(
 								Effect.flatMap((output) => {
-									if (output === undefined) return Effect.void;
+									// a handler typed `() => void` may still return a value
+									if (!Effect.isEffect(output)) return Effect.void;
 									return starts_run(output)
 										? Effect.tap(output, () => Effect.sync(() => follow_run(ctx, output)))
 										: output;

@@ -43,9 +43,9 @@
 	type IdIn<R> = R extends { readonly id: infer I extends string } ? I : string;
 	/**
 	 * An author's actions-menu item: an icon, a name, a line of description and the handler itself. The menu owns
-	 * the rest: a promise the handler returns is the item's pending state, a rejection or a refused outcome its error (in
+	 * the rest: an Effect the handler returns is the item's pending state, its failure or a refused outcome its error (in
 	 * place and as a toast), an `Outcome` (`ctx.act`) is toasted, and a run handle (`ctx.run`) shows its run under the
-	 * toolbar. A handler that returns nothing closes the menu (it opened a sheet or a file picker of its own).
+	 * toolbar. A handler that returns no Effect closes the menu (it opened a sheet or a file picker of its own).
 	 */
 	export type ToolbarItem<R = Row> = {
 		/** An Iconify id (`lucide:upload`). */
@@ -669,16 +669,15 @@
 	): void {
 		if (status[key]?.state === 'pending' || fibers === null) return;
 		const owned = fibers;
-		const work = Effect.try({
-			try: action,
-			catch: (cause) =>
-				new ToolbarActionFailed({
-					cause,
-					message: cause instanceof Error ? cause.message : String(cause)
-				})
-		}).pipe(
+		const broke = (cause: unknown) =>
+			new ToolbarActionFailed({
+				cause,
+				message: cause instanceof Error ? cause.message : String(cause)
+			});
+		const work = Effect.try({ try: action, catch: broke }).pipe(
 			Effect.flatMap((output): Effect.Effect<void, E | ProtocolFailure> => {
-				if (output === undefined) {
+				// a handler typed `() => void` may still return a value
+				if (!Effect.isEffect(output)) {
 					menuOpen = false;
 					return Effect.void;
 				}
@@ -699,6 +698,8 @@
 					? track(output).pipe(Effect.tap(finish), Effect.asVoid)
 					: output.pipe(Effect.tap(finish), Effect.asVoid);
 			}),
+			// nothing watches this fiber: a defect left alone would keep the row pending for good
+			Effect.catchDefect((defect) => Effect.fail(broke(defect))),
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					const tag = errorTag(error);

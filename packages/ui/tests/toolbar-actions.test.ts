@@ -308,6 +308,41 @@ it.live(
 );
 
 it.live(
+	'a handler typed to return nothing may return a value and still closes the menu; one that breaks shows its error',
+	() =>
+		Effect.gen(function* () {
+			let modal = '';
+			const pick: () => void = () => (modal = 'history');
+			const broken = (): Effect.Effect<void> => Effect.die(new Error('No period is open'));
+			yield* browser(() =>
+				show({
+					actions: [
+						{ icon: 'lucide:x', name: 'History', run: pick },
+						{ icon: 'lucide:x', name: 'Close period', run: broken }
+					]
+				})
+			);
+			yield* browser(open);
+			yield* browser(() => press('item:History'));
+			assert.equal(modal, 'history');
+			assert.equal(document.querySelectorAll('[data-view-menu]').length, 0);
+
+			yield* browser(open);
+			assert.equal(row('item:History').dataset.status, undefined);
+			yield* browser(() => press('item:Close period'));
+			assert.equal(row('item:Close period').dataset.status, 'failed');
+			assert.equal(
+				textOf(element<HTMLElement>(row('item:Close period'), '[data-menu-error]')),
+				'No period is open'
+			);
+			assert.deepEqual(
+				toasts.map((t) => [t.tone, t.text]),
+				[['error', 'No period is open']]
+			);
+		})
+);
+
+it.live(
 	'a handler returning a run handle shows the run and closes the menu; sync starts the declared model sync by name',
 	() =>
 		Effect.gen(function* () {
