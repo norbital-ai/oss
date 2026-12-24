@@ -121,7 +121,7 @@ it.live('select all uses record IDs rather than local row positions', () =>
 				{ id: 'run-b', name: 'February' }
 			])
 		);
-		element<HTMLButtonElement>(target, '[data-table-footer] [data-select-page]').click();
+		element<HTMLInputElement>(target, '[data-table-select-all]').click();
 		yield* browser(() => settle());
 		yield* browser(() => menu());
 		required(button('Export selected')).click();
@@ -300,6 +300,42 @@ it.live('a phone card is its title and three fields; the row opens the rest', ()
 			)
 		);
 		assert.ok(textOf(element<HTMLElement>(open, '[data-row-card]')).includes('Resin A'));
+	})
+);
+
+it.live('a phone card carries its own tick box, and once one is ticked a tap on a card selects it', () =>
+	Effect.gen(function* () {
+		phoneWidth();
+		const opened: Value[] = [];
+		const { target } = yield* browser(() =>
+			show(
+				[
+					{ id: 'a', name: 'Resin A' },
+					{ id: 'b', name: 'Resin B' }
+				],
+				['name'],
+				(row) => opened.push(row)
+			)
+		);
+		const boxes = () => [
+			...target.querySelectorAll<HTMLInputElement>('[data-table-list] [data-row-select] input')
+		];
+		const cards = [...target.querySelectorAll<HTMLElement>('[data-table-list] [data-row-card]')];
+		const ticked = () => boxes().map((box) => box.checked);
+		assert.deepEqual(ticked(), [false, false], 'every card shows its box before anything is selected');
+		required(boxes()[1]).click();
+		yield* browser(settle);
+		assert.deepEqual(ticked(), [false, true]);
+		assert.equal(textOf(element(target, '[data-selected-count]')), '1 selected');
+		required(cards[0]).click();
+		yield* browser(settle);
+		assert.deepEqual(ticked(), [true, true]);
+		assert.equal(opened.length, 0, 'neither tap opened a record');
+		for (const card of cards) card.click();
+		yield* browser(settle);
+		assert.equal(target.querySelector('[data-selected-count]'), null);
+		required(cards[0]).click();
+		assert.equal(opened.length, 1, 'with nothing selected a card opens again');
 	})
 );
 

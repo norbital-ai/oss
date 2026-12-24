@@ -129,7 +129,7 @@ const row = (key: string) =>
 	element<HTMLElement>(document, `[data-view-menu] [data-menu-item="${key}"]`);
 const button = (key: string) => element<HTMLButtonElement>(row(key), 'button');
 const selectAll = async (target: ParentNode) => {
-	element<HTMLButtonElement>(target, '[data-table-footer] [data-select-page]').click();
+	element<HTMLInputElement>(target, '[data-table-select-all]').click();
 	await settle();
 };
 

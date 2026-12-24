@@ -8,6 +8,8 @@ import type { KindsHost } from '../../ui/src/kinds/context.ts';
 import type { RecordCapabilities } from '../../ui/src/record/types.ts';
 import Record from '../../ui/tests/hostile-record-harness.svelte';
 import Views from '../../ui/tests/hostile-views-harness.svelte';
+import View from '../../ui/tests/view-harness.svelte';
+import Table from '../../ui/src/table/Table.svelte';
 import { scriptedFuselage } from '../../ui/tests/scripted-fuselage.ts';
 import { toast, toasts } from '../../ui/src/toast/toast.svelte.ts';
 import { HOSTILE, misrendered } from './support/hostile.ts';
@@ -320,21 +322,78 @@ test('a narrow touch view keeps filter buttons, selection and the pager inside t
 	}
 });
 
-test.each([320, 640])('a card list %i wide offers Select, since its rows show no checkbox', async (width) => {
-	await withPage(width, async (target, dispose) => {
-		const value = 'Supply orders';
-		const fixture = await client(value);
-		dispose.push(fixture.dispose);
-		const view = mount(Views, { target, props: { fuselage: fixture.fuselage, catalog, value, width, anywhere: false } });
-		dispose.push(() => unmount(view));
-		const shown = (selector: string) =>
-			(target.querySelector<HTMLElement>(`[data-part=table] ${selector}`)?.offsetWidth ?? 0) > 0;
-		await expect.poll(() => shown('[data-table-list]')).toBe(true);
-		expect([shown('[data-select-mode]'), shown('[data-select-page]')]).toEqual([true, false]);
-		required(target.querySelector<HTMLElement>('[data-part=table] [data-select-mode]')).click();
-		await expect.poll(() => shown('[data-select-page]')).toBe(true);
+/** 25 orders of 334, which the reader may edit, delete and hand to the assistant: the fullest footer a selection has. */
+const orders = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, revision: 1, title: `Order ${i + 1}`, note: 'Supply', total: '12', status: 'active' }));
+for (const touch of [false, true])
+	test.each([320, 375, 600, 720, 1100])(`selecting moves nothing in a %ipx table (${touch ? 'touch' : 'mouse'})`, async (width) => {
+		const browser = cdp();
+		if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+		try {
+			await withPage(width, async (target, dispose) => {
+				target.style.cssText = `width:${width}px;height:600px;display:flex;flex-direction:column`;
+				const fixture = await scriptedFuselage({
+					catalog,
+					answer: () => ({ jobs: { rows: orders, next: 'more', total: 334 } })
+				});
+				dispose.push(fixture.dispose);
+				const all = { ...catalog, jobs: { ...catalog.jobs, delete: true } };
+				const table = mount(View, {
+					target,
+					props: {
+						part: 'table',
+						view: Table,
+						fuselage: fixture.fuselage,
+						catalog: all,
+						ask_agent: () => {},
+						props: { of: 'jobs', columns: ['title', 'note'], toolbar: { select: true }, key: 'steady' }
+					}
+				});
+				dispose.push(() => unmount(table));
+				const cards = innerWidth < 768;
+				const rows = () => [...target.querySelectorAll<HTMLElement>(cards ? '[data-table-list] > li' : '[data-table-wide] tbody tr')];
+				await expect.poll(() => rows().length).toBeGreaterThan(5);
+				const footer = required(target.querySelector<HTMLElement>('[data-table-footer]'));
+				const place = (element: Element) => {
+					const { x, y, width: w, height } = box(element);
+					return [x, y, w, height].map(Math.round);
+				};
+				// one box for the page: a table's stands in its header, a card list's in the footer
+				const boxes = target.querySelectorAll<HTMLInputElement>('[data-select-page], [data-table-select-all]');
+				expect(boxes.length).toBe(1);
+				const pageBox = required(boxes[0]);
+				const next = required([...footer.querySelectorAll('[data-pager] button')].at(-1));
+				const layout = () => [footer, next, pageBox, ...rows().slice(0, 6)].map(place);
+				const before = layout();
+				const steady = async (state: string) => {
+					await shoot(target, `select-${touch ? 'touch' : 'mouse'}-${width}-${state}`, HOSTILE[0] ?? '');
+					expect(layout(), state).toEqual(before);
+					expect(footer.scrollWidth, `${state}: the footer holds its row`).toBeLessThanOrEqual(footer.clientWidth);
+				};
+				await steady('none');
+				if (cards) {
+					const first = required(rows()[0]);
+					const tick = required(first.querySelector<HTMLElement>('[data-row-select]'));
+					// a thumb's width, the card's whole height, and the page's box in the same column
+					expect(box(tick).width).toBeGreaterThanOrEqual(36);
+					expect(box(tick).height).toBeGreaterThanOrEqual(box(first).height - 2);
+					expect(Math.abs(box(required(tick.querySelector('input'))).x - box(pageBox).x)).toBeLessThanOrEqual(2);
+					tick.click();
+				} else required(rows()[0]?.querySelector<HTMLInputElement>('input[type=checkbox]')).click();
+				await expect.poll(() => footer.querySelector('[data-selected-count]')?.textContent).toBe('1 selected');
+				if (cards) expect(pageBox.indeterminate).toBe(true);
+				await steady('one');
+				pageBox.click();
+				await expect.poll(() => footer.querySelector('[data-selected-count]')?.textContent).toBe('25 selected');
+				expect(required(footer.querySelector('[data-select-matching]')).textContent).toBe('Select all 334');
+				await steady('page');
+				required(footer.querySelector<HTMLElement>('[data-select-clear]')).click();
+				await expect.poll(() => footer.querySelector('[data-selected-count]')).toBeNull();
+				await steady('cleared');
+			});
+		} finally {
+			if (touch) await browser.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		}
 	});
-});
 
 test('record tabs share the frame edge and a matrix editor keeps one stable focus box', async () => {
 	await withPage(1100, async (target, dispose) => {

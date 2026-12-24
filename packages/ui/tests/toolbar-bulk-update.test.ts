@@ -103,7 +103,7 @@ async function show(
 	return target;
 }
 async function openEditor(target: HTMLElement) {
-	element<HTMLButtonElement>(target, '[data-table-footer] [data-select-page]').click();
+	element<HTMLInputElement>(target, '[data-table-select-all]').click();
 	await settle();
 	element<HTMLButtonElement>(target, '[data-table-footer] [data-bulk-edit]').click();
 	await settle();

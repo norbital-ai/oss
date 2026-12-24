@@ -245,7 +245,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import ColumnResizeHandle from './ColumnResizeHandle.svelte';
 	import RowCard from './RowCard.svelte';
 	import RowMenu from './RowMenu.svelte';
-	import SelectionBar from './SelectionBar.svelte';
+	import SelectionBar, { SELECT_BOX } from './SelectionBar.svelte';
 	import TablePager from './TablePager.svelte';
 	import {
 		create_nested_table_coordinator,
@@ -1179,10 +1179,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		kind === 'local' ? local.length : kind === 'model' && probe === null ? count : null
 	);
 	let matchingRequest = $state<symbol | null>(null);
-	let mobileSelectMode = $state(false);
 	function clearSelection() {
 		matchingRequest = null;
-		mobileSelectMode = false;
 		selected.clear();
 	}
 	onDestroy(() => {
@@ -1196,9 +1194,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			keys: [],
 			disabled: () => !selectable || !recordRow(row),
 			on_hold: () => {
-				if (!recordRow(row)) return;
-				mobileSelectMode = true;
-				toggleRowCheck(row.id, true, false);
+				if (recordRow(row)) toggleRowCheck(row.id, true, false);
 			}
 		});
 	function selectMatching() {
@@ -2473,7 +2469,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		if (
 			selectable &&
 			recordRow(row) &&
-			(selected.size > 0 || mobileSelectMode || e.metaKey || e.ctrlKey || e.shiftKey)
+			(selecting || e.metaKey || e.ctrlKey || e.shiftKey)
 		) {
 			toggleRowCheck(row.id, !selected.has(row.id), e.shiftKey);
 			return;
@@ -3025,8 +3021,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
      above the rows, so choosing a row never moves the header or the rows under the pointer -->
 {#snippet footer(rows: readonly RowIn<S>[])}
 	<footer
-		class="text-muted-foreground flex shrink-0 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t px-2 py-1 text-xs"
+		class={[
+			'text-muted-foreground group/foot @container/foot flex shrink-0 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t py-1 pr-2 text-xs',
+			// a card list's footer starts with the page's box, under the cards' own
+			(grid || !selectable) && 'pl-2'
+		]}
 		data-table-footer
+		data-selecting={selecting || undefined}
 	>
 		{#if customFooter}{@render customFooter()}{:else}
 			{#if selectable && !(kind === 'local' && on_change)}<SelectionBar
@@ -3036,17 +3037,10 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					{matching}
 					busy={matchingRequest !== null}
 					range={range ?? ''}
-					selecting={mobileSelectMode}
 					ask={model !== '' ? { model, ids: selectedIds } : undefined}
-					on_page={(on) => togglePage(rows, on)}
+					on_page={grid ? undefined : (on) => togglePage(rows, on)}
 					on_matching={selectMatching}
 					on_clear={clearSelection}
-					on_toggle_mode={grid && !mobileSelectMode
-						? undefined
-						: (active) => {
-								mobileSelectMode = active;
-								if (!active) clearSelection();
-							}}
 				>
 					{#snippet actions()}
 						{#if kind === 'model'}
@@ -3061,13 +3055,13 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						{/if}
 						<Button
 							variant="outline"
-							class="h-6 gap-1 px-2 text-xs"
+							class="h-7 gap-1 px-2 text-xs"
 							aria-label={msg(text, 'table.copy')}
 							data-bulk-copy
 							onclick={copySelected}
 						>
-							<Glyph name="copy" class="size-3" />
-							{msg(text, 'table.copy')}
+							<Glyph name="copy" class="size-3.5" />
+							<span class="hidden @[27rem]/acts:inline">{msg(text, 'table.copy')}</span>
 						</Button>
 					{/snippet}
 				</SelectionBar>{:else}<span class="px-1 whitespace-nowrap tabular-nums" data-range>{range}</span>{/if}
@@ -3940,7 +3934,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 												!inlineEditEnabled ||
 												(selectable &&
 													recordRow(row) &&
-													(selecting || mobileSelectMode || e.metaKey || e.ctrlKey))
+													(selecting || e.metaKey || e.ctrlKey))
 											) {
 												rowPress(e, row);
 											}
@@ -4822,6 +4816,21 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								{@attach win.measure(winKey(displayIndex))}
 							>
 								<ApprovalAccent {ctx} {row} />
+								{#if selectable && recordRow(row)}
+									<!-- the whole start of the card is the box's, so a thumb need not aim; the footer's box stands under it -->
+									<label
+										class="-my-2.5 -mr-2 -ml-3 flex w-10 shrink-0 cursor-pointer items-center justify-center self-stretch"
+										data-row-select
+									>
+										<input
+											type="checkbox"
+											class={SELECT_BOX}
+											aria-label={msg(text, 'table.select')}
+											checked={selected.has(row.id)}
+											onchange={(e) => toggleRowCheck(row.id, e.currentTarget.checked, false)}
+										/>
+									</label>
+								{/if}
 								{#if collapsible_detail && rowHasDetail(row)}
 									{@const dKey = detailKeyOf(row, i)}
 									{@const dOpen = isDetailOpen(row, i)}
@@ -4847,19 +4856,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 										/>
 									</button>
 								{/if}
-								{#if selectable && recordRow(row)}
-									<input
-										class="sr-only"
-										type="checkbox"
-										aria-label={msg(text, 'table.select')}
-										checked={selected.has(row.id)}
-										onchange={(e) => toggleRowCheck(row.id, e.currentTarget.checked, false)}
-									/>
-								{/if}
-								<!-- a phone has no hover: the card itself opens the record (or toggles selection while selecting) -->
+								<!-- the card opens the record; once a row is selected it selects, as a row of the grid does -->
 								<RowCard
 									{opens}
-									selected={isSelected}
 									fields={fields.map((c) => ({ field: c.field, label: colLabel(c), card_label: c.card_label }))}
 									on_press={(e) => rowPress(e, row)}
 									on_open={() => open(row)}

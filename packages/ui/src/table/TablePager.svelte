@@ -47,6 +47,8 @@ A paged view's pager: the page size, previous and next, and "Page X of Y" (`page
 		on_next: () => void;
 	} = $props();
 	const text = $derived(words_of(ctx));
+	/** A narrow footer stays one row: the size and the position show where there is room beside its range, or its selection's actions. */
+	const DETAIL = '@max-[38rem]/foot:hidden group-data-selecting/foot:@max-[52rem]/foot:hidden';
 	const pager = create_pagination({
 		page: () => page,
 		total_pages: () => pages,
@@ -59,17 +61,25 @@ A paged view's pager: the page size, previous and next, and "Page X of Y" (`page
 	});
 </script>
 
+<!-- the arrows end the row, so they stay put when the size and the position give way -->
 <div class="flex max-w-full min-w-0 items-center gap-1 text-xs max-md:gap-0" data-pager>
-	<Combobox
-		variant="ghost"
-		class="w-24 shrink-0"
-		readonly={false}
-		aria-label={msg(text, 'table.pageSize')}
-		searchable={false}
-		options={sizes.map((n) => ({ value: String(n), label: msg(text, 'table.perPage', { n }) }))}
-		value={String(size)}
-		on_change={(v) => v !== null && on_size(Number(v))}
-	/>
+	<div class={['flex min-w-0 items-center gap-1 max-md:gap-0', DETAIL]}>
+		<Combobox
+			variant="ghost"
+			class="w-24 shrink-0 pointer-coarse:w-28"
+			readonly={false}
+			aria-label={msg(text, 'table.pageSize')}
+			searchable={false}
+			options={sizes.map((n) => ({ value: String(n), label: msg(text, 'table.perPage', { n }) }))}
+			value={String(size)}
+			on_change={(v) => v !== null && on_size(Number(v))}
+		/>
+		<span class="min-w-0 flex-1 text-center text-xs leading-tight tabular-nums wrap-anywhere" data-page
+			>{pager.pages === null
+				? msg(text, 'table.page', { page: pager.page })
+				: msg(text, 'table.pageOf', { page: pager.page, pages: pager.pages })}</span
+		>
+	</div>
 	<Button
 		size="icon"
 		variant="ghost"
@@ -77,11 +87,6 @@ A paged view's pager: the page size, previous and next, and "Page X of Y" (`page
 		aria-label={msg(text, 'table.prev')}
 		disabled={!pager.has_previous}
 		onclick={() => pager.previous()}><Glyph name="left" /></Button
-	>
-	<span class="min-w-0 flex-1 text-center text-xs leading-tight tabular-nums wrap-anywhere" data-page
-		>{pager.pages === null
-			? msg(text, 'table.page', { page: pager.page })
-			: msg(text, 'table.pageOf', { page: pager.page, pages: pager.pages })}</span
 	>
 	<Button
 		size="icon"

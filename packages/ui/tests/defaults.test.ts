@@ -458,10 +458,6 @@ test('select-all: the card list selects its page, then every matching row', asyn
 	);
 	const card = element(t, '[data-table-card]');
 	const before = [...card.children];
-	// a card shows no checkbox: Select turns selecting on, then offers the page
-	assert.equal(t.querySelector('[data-select-page]'), null);
-	element(t, '[data-select-mode]').click();
-	await settle();
 	element(t, '[data-select-page]').click();
 	await settle();
 	assert.equal(element(t, '[data-selected-count]').textContent, '25 selected');
@@ -472,7 +468,7 @@ test('select-all: the card list selects its page, then every matching row', asyn
 	assert.equal(t.querySelectorAll('[data-table-list] input[type=checkbox]:checked').length, 25);
 	assert.equal(t.querySelector('[data-table-wide]'), null, 'one layout renders');
 	const more = element(t, '[data-select-matching]');
-	assert.match(more.textContent ?? '', /Select all 30 matching/);
+	assert.match(more.textContent ?? '', /Select all 30/);
 	more.click();
 	await settle();
 	assert.equal(element(t, '[data-selected-count]').textContent, '30 selected');
@@ -509,7 +505,7 @@ test('select-all discards a matching result from before the search changed', asy
 		fuselage,
 		{ ...jobs, jobs: { ...jobs.jobs, search: ['title'] } }
 	);
-	element<HTMLInputElement>(target, '[data-select-page]').click();
+	element<HTMLInputElement>(target, '[data-table-select-all]').click();
 	await settle();
 	element(target, '[data-select-matching]').click();
 	await requested.promise;

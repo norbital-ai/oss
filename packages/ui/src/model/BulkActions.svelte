@@ -377,8 +377,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 
 <span hidden {@attach lifetime}></span>
 {#if showEdit || showDelete}
-	<span class="bg-border h-3 w-px shrink-0" aria-hidden="true"></span>
-	<span class="inline-flex max-w-full flex-wrap items-center gap-1.5" data-bulk-actions>
+	<span class="inline-flex shrink-0 items-center gap-1.5" data-bulk-actions>
 		{#if showEdit}
 			{#if canUpdate}
 				<Popover.Root
@@ -400,7 +399,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 											{...tipProps}
 											{...popoverProps}
 											variant="outline"
-											class="h-6 gap-1 border-dashed px-2 text-xs"
+											class="h-7 gap-1 border-dashed px-2 text-xs"
 											aria-label={msg(words, 'view.editSelected')}
 											aria-busy={updateState.state === 'pending'}
 											disabled={updateState.state === 'pending'}
@@ -410,8 +409,8 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 											{#if updateState.state === 'pending'}<Spinner
 													class="size-3"
 													label={msg(words, 'view.running')}
-												/>{:else}<Glyph name="pencil" class="size-3" />{/if}
-											{msg(words, 'view.editButton')}
+												/>{:else}<Glyph name="pencil" class="size-3.5" />{/if}
+											<span class="hidden @[27rem]/acts:inline">{msg(words, 'view.editButton')}</span>
 										</Button>
 									{/snippet}
 								</Tooltip>
@@ -419,7 +418,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 								<Button
 									{...popoverProps}
 									variant="outline"
-									class="h-6 gap-1 px-2 text-xs"
+									class="h-7 gap-1 px-2 text-xs"
 									aria-label={msg(words, 'view.editSelected')}
 									aria-busy={updateState.state === 'pending'}
 									disabled={updateState.state === 'pending'}
@@ -429,8 +428,8 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 									{#if updateState.state === 'pending'}<Spinner
 											class="size-3"
 											label={msg(words, 'view.running')}
-										/>{:else}<Glyph name="pencil" class="size-3" />{/if}
-									{msg(words, 'view.editButton')}
+										/>{:else}<Glyph name="pencil" class="size-3.5" />{/if}
+									<span class="hidden @[27rem]/acts:inline">{msg(words, 'view.editButton')}</span>
 								</Button>
 							{/if}
 						{/snippet}
@@ -570,14 +569,14 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 						<span {...props} class="inline-flex">
 							<Button
 								variant="outline"
-								class="text-muted-foreground h-6 gap-1 px-2 text-xs opacity-50"
+								class="text-muted-foreground h-7 gap-1 px-2 text-xs opacity-50"
 								aria-label={msg(words, 'view.editSelected')}
 								disabled
 								data-bulk-edit
 								data-grant={editGrant}
 							>
-								<Glyph name="pencil" class="size-3" />
-								{msg(words, 'view.editButton')}
+								<Glyph name="pencil" class="size-3.5" />
+								<span class="hidden @[27rem]/acts:inline">{msg(words, 'view.editButton')}</span>
 							</Button>
 						</span>
 					{/snippet}
@@ -592,7 +591,7 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 							<Button
 								{...props}
 								variant="outline"
-								class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-6 gap-1 border-dashed px-2 text-xs"
+								class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-7 gap-1 border-dashed px-2 text-xs"
 								aria-label={msg(words, 'table.delete')}
 								aria-busy={deleteState.state === 'pending'}
 								disabled={deleteState.state === 'pending'}
@@ -604,15 +603,15 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 								{#if deleteState.state === 'pending'}<Spinner
 										class="size-3"
 										label={msg(words, 'view.running')}
-									/>{:else}<Glyph name="trash" class="size-3" />{/if}
-								{msg(words, 'view.deleteButton')}
+									/>{:else}<Glyph name="trash" class="size-3.5" />{/if}
+								<span class="hidden @[27rem]/acts:inline">{msg(words, 'view.deleteButton')}</span>
 							</Button>
 						{/snippet}
 					</Tooltip>
 				{:else}
 					<Button
 						variant="outline"
-						class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-6 gap-1 px-2 text-xs"
+						class="border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive h-7 gap-1 px-2 text-xs"
 						aria-label={msg(words, 'table.delete')}
 						aria-busy={deleteState.state === 'pending'}
 						disabled={deleteState.state === 'pending'}
@@ -624,8 +623,8 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 						{#if deleteState.state === 'pending'}<Spinner
 								class="size-3"
 								label={msg(words, 'view.running')}
-							/>{:else}<Glyph name="trash" class="size-3" />{/if}
-						{msg(words, 'view.deleteButton')}
+							/>{:else}<Glyph name="trash" class="size-3.5" />{/if}
+						<span class="hidden @[27rem]/acts:inline">{msg(words, 'view.deleteButton')}</span>
 					</Button>
 				{/if}
 			{:else}
@@ -634,14 +633,14 @@ Contextual bulk record actions (`Edit`, `Delete`) rendered inside a view's selec
 						<span {...props} class="inline-flex">
 							<Button
 								variant="outline"
-								class="text-muted-foreground h-6 gap-1 px-2 text-xs opacity-50"
+								class="text-muted-foreground h-7 gap-1 px-2 text-xs opacity-50"
 								aria-label={msg(words, 'table.delete')}
 								disabled
 								data-bulk-delete
 								data-grant={deleteGrant}
 							>
-								<Glyph name="trash" class="size-3" />
-								{msg(words, 'view.deleteButton')}
+								<Glyph name="trash" class="size-3.5" />
+								<span class="hidden @[27rem]/acts:inline">{msg(words, 'view.deleteButton')}</span>
 							</Button>
 						</span>
 					{/snippet}

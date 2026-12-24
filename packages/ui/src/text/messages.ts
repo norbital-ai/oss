@@ -333,7 +333,7 @@ export const MESSAGES = {
 	'table.searching': 'Searching…',
 	'table.select': 'Select',
 	'table.selectAll': 'Select all',
-	'table.selectMatching': 'Select all {n} matching',
+	'table.selectMatching': 'Select all {n}',
 	'table.selectPage': 'Select this page',
 	'table.selected': '{n} selected',
 	'table.shortcuts': 'Table',

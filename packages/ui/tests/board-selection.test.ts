@@ -332,7 +332,7 @@ it.live('select loaded and all matching preserve author and viewer scope across 
 		assert.equal(select(target, 'a').getAttribute('aria-checked'), 'true');
 		assert.equal(select(target, 'c').getAttribute('aria-checked'), 'true');
 		const matching = element<HTMLButtonElement>(target, '[data-select-matching]');
-		assert.match(textOf(matching), /Select all 3 matching/);
+		assert.match(textOf(matching), /Select all 3/);
 		matching.click();
 		yield* browser(settle);
 		const all = required(reads.findLast(everyRow));

@@ -631,7 +631,7 @@ export const VIEW_ZH: { readonly [k in `ui.${keyof typeof MESSAGES}`]: string } 
 	'ui.table.searching': '搜索中…',
 	'ui.table.select': '选择',
 	'ui.table.selectAll': '全选',
-	'ui.table.selectMatching': '选择全部 {n} 条匹配记录',
+	'ui.table.selectMatching': '全选 {n} 条',
 	'ui.table.selectPage': '选择本页',
 	'ui.table.selected': '已选择 {n} 条',
 	'ui.table.shortcuts': '表格',

@@ -1033,7 +1033,7 @@ in Google Maps; it does not invent road paths or travel times. The map fills its
 			</div>
 			{#if interactive && picked.size > 0}
 				<div
-					class="bg-popover/95 text-popover-foreground border-border absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs shadow-deep backdrop-blur-sm"
+					class="bg-popover/95 text-popover-foreground border-border absolute bottom-3 left-1/2 z-20 flex w-[min(38rem,calc(100%-1.5rem))] -translate-x-1/2 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs shadow-deep backdrop-blur-sm"
 					data-map-selection-dock
 				>
 					<SelectionBar
