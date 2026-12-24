@@ -2,7 +2,12 @@
 // Every call is a complete SQL batch in one PGlite transaction, the only way to hold its connection exclusively.
 // The 20 s wall requests rollback between native statements. A running WASM statement cannot be forcibly cancelled;
 // interruption waits for its native transaction to settle before the database can be released.
-import { parse as protocolResults, PGlite, protocol } from '@electric-sql/pglite';
+import {
+	parse as protocolResults,
+	PGlite,
+	protocol,
+	type Extensions
+} from '@electric-sql/pglite';
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { Context, Duration, Effect, Layer, Option, Predicate, Schema, type Scope } from 'effect';
@@ -66,8 +71,12 @@ async function run(db: Querier, s: NativeSql): Promise<NativeRows> {
 	return { rows: r.rows, affected: r.affectedRows };
 }
 const { serialize } = protocol;
-/** Distinct statements a session keeps parsed before it closes them all. */
+/**
+ * Distinct statements a session keeps parsed before it closes them all, and their text: a plan takes some seventy times
+ * its text, and a WASM Postgres answers "out of memory" at 1 GiB.
+ */
 const NAMED = 2_000;
+const NAMED_TEXT = 8 * 1024 ** 2;
 /**
  * Named statements, as the PostgreSQL adapter's: each text is parsed and analysed once per session, then only bound
  * and executed (its plan cached once a generic one is as cheap), one protocol call each. Called inside the batch's
@@ -78,10 +87,11 @@ const namedRunner = (
 	parsers: PGlite['parsers']
 ): ((s: NativeSql) => Promise<NativeRows>) => {
 	const names = new Map<string, string>();
+	let held = 0;
 	return async (s) => {
 		let name = names.get(s.text);
 		if (name === undefined) {
-			if (names.size >= NAMED) {
+			if (names.size >= NAMED || (names.size > 0 && held + s.text.length > NAMED_TEXT)) {
 				// only its own: the session may hold others' (the test kit's)
 				await execProtocol(
 					Buffer.concat([
@@ -91,6 +101,7 @@ const namedRunner = (
 					{ syncToFs: false }
 				);
 				names.clear();
+				held = 0;
 			}
 			name = `fus_${createHash('sha1').update(s.text).digest('hex')}`;
 			await execProtocol(
@@ -100,6 +111,7 @@ const namedRunner = (
 				}
 			);
 			names.set(s.text, name);
+			held += s.text.length;
 		}
 		const { messages } = await execProtocol(
 			Buffer.concat([
@@ -233,7 +245,10 @@ export class Pristine extends Context.Service<Pristine, Effect.Effect<Blob, DbEr
  * A PGlite with the extensions the schema may name (vector, btree_gist), in UTC: fresh, at a directory, or a copy of a
  * `pg.dumpDataDir()` (a test suite seeds once and copies the seeded database per test).
  */
-const create = (from: PgliteSource | undefined): Effect.Effect<PGlite, DbError, Pristine> =>
+const create = (
+	from: PgliteSource | undefined,
+	more: Extensions | undefined
+): Effect.Effect<PGlite, DbError, Pristine> =>
 	Effect.gen(function* () {
 		const at =
 			from === undefined
@@ -245,7 +260,7 @@ const create = (from: PgliteSource | undefined): Effect.Effect<PGlite, DbError, 
 						: { loadDataDir: from };
 		return yield* Effect.tryPromise({
 			try: async () => {
-				const pg = new Pglite({ ...at, extensions, parsers });
+				const pg = new Pglite({ ...at, extensions: { ...extensions, ...more }, parsers });
 				await pg.waitReady;
 				return pg;
 			},
@@ -355,8 +370,12 @@ export const PgliteDb = {
 	/** The open database as a dump to load (`PgliteSource`), checkpointed first so loading it replays no WAL. */
 	dump: checkpointed,
 	/** Scope-owned PGlite; close settles uninterruptibly and an uncertain close remains a canonical DbError defect. */
-	open: (from?: PgliteSource): Effect.Effect<PGlite, DbError, Pristine | Scope.Scope> =>
-		Effect.acquireRelease(create(from), closed).pipe(
+	open: (
+		from?: PgliteSource,
+		/** Extensions of the opener's own, beside those a schema may name. */
+		more?: Extensions
+	): Effect.Effect<PGlite, DbError, Pristine | Scope.Scope> =>
+		Effect.acquireRelease(create(from, more), closed).pipe(
 			Effect.tap((pg) =>
 				Effect.tryPromise({ try: () => pg.exec(`set time zone 'UTC'`), catch: db_error }).pipe(
 					Effect.uninterruptible

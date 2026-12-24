@@ -4,6 +4,7 @@
 // A database whose catalogs changed (a test ran DDL or kept a temp table) is closed and loaded afresh instead.
 import { APPLIED, AppliedRow } from '@norbital-ai/store';
 import type { PGlite } from '@electric-sql/pglite';
+import { pg_surgery } from '@electric-sql/pglite/contrib/pg_surgery';
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import { Effect, Exit, FileSystem, Layer, Option, Schema, Scope } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
@@ -35,9 +36,9 @@ const KEPT_IMAGES = 256;
 const IDLE = 4;
 /**
  * A released database's heap past which it is closed: a WASM Postgres never gives memory back, its plans stay from test
- * to test, and at 1 GiB it answers "out of memory". What is left below that is for one test to grow into.
+ * to test (the adapter holds them to a size), and at 1 GiB it answers "out of memory".
  */
-const DATABASE_MEMORY = 640 * 1024 ** 2;
+const DATABASE_MEMORY = 900 * 1024 ** 2;
 const TABLES = `select format('%I.%I', n.nspname, c.relname) as name,
 	coalesce((select string_agg(format('%I', a.attname), ', ' order by a.attnum) from pg_attribute a
 		where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''), '') as cols
@@ -177,8 +178,12 @@ const SESSION = [
  * The checkpoint's rows copied into session temp tables (they outlive every test), and the restore. A table is as the
  * checkpoint left it while it holds as many rows and none newer than the last restore (an insert or update leaves a
  * newer `xmin`, a delete a smaller count): only the others are emptied and refilled.
+ *
+ * No trigger or foreign key fires, so rows return exactly as the checkpoint held them. `pg_surgery` empties a table that
+ * way and keeps the session's plans; `session_replication_role` drops them all, so it is set only where rows go back in.
  */
 const capture = async (pg: PGlite, { tables, counts, sequences }: Shape) => {
+	await pg.exec('create extension pg_surgery schema pg_catalog;');
 	await pg.exec(`prepare fus_kit_fingerprint as ${FINGERPRINT}`);
 	await pg.exec(
 		'create temp table fus_kit_base (x bigint); insert into pg_temp.fus_kit_base values (0);'
@@ -211,13 +216,15 @@ const capture = async (pg: PGlite, { tables, counts, sequences }: Shape) => {
 		const dirty = tables.flatMap((t, i) =>
 			changed[String(i)] === true ? [[i, t.name] as const] : []
 		);
+		const back = dirty.flatMap(([i]) => refill.get(i) ?? []);
 		await pg.exec(
 			[
 				'begin;',
-				// no trigger or foreign key fires: rows return exactly as the checkpoint held them
-				'set local session_replication_role = replica;',
-				...dirty.map(([, name]) => `delete from ${name};`),
-				...dirty.flatMap(([i]) => refill.get(i) ?? []),
+				...dirty.map(
+					([, name]) =>
+						`select heap_force_kill('${name}'::regclass, k.at) from (select array_agg(ctid) as at from ${name}) k where k.at is not null;`
+				),
+				...(back.length === 0 ? [] : ['set local session_replication_role = replica;', ...back]),
 				rewind,
 				'commit;',
 				SESSION,
@@ -242,7 +249,7 @@ const load = <E>(
 		const checkpoint = yield* source;
 		const scope = yield* Scope.make();
 		return yield* Effect.gen(function* () {
-			const pg = yield* PgliteDb.open(checkpoint.blob).pipe(
+			const pg = yield* PgliteDb.open(checkpoint.blob, { pg_surgery }).pipe(
 				Scope.provide(scope),
 				Effect.provide(Pristine.layer)
 			);
