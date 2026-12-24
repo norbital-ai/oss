@@ -249,8 +249,20 @@ function parseCronPart(part: string, min: number, max: number, wrap7: boolean): 
 	}
 	return out.size > 0 ? out : undefined;
 }
+/** Each cron's last slot worked out, by its fields and zone, and the time it was worked out from. */
+const slots = new Map<string, { readonly from: number; readonly slot: string }>();
 /** Next matching minute strictly after `afterMs` for a 5-field cron in IANA `zone` (zero Effect Cron bundle cost). */
 export function nextCronSlot(fields: string, zone: string, afterMs: number): string | null {
+	const key = `${fields} ${zone}`,
+		known = slots.get(key);
+	// it is the next one of every moment between the two: a yearly cron's is far, and every start asks for it
+	if (known !== undefined && known.from <= afterMs && afterMs < Date.parse(known.slot))
+		return known.slot;
+	const slot = searchCronSlot(fields, zone, afterMs);
+	if (slot !== null) slots.set(key, { from: afterMs, slot });
+	return slot;
+}
+function searchCronSlot(fields: string, zone: string, afterMs: number): string | null {
 	const parts = fields.trim().split(/\s+/);
 	if (parts.length !== 5 || !is_zone(zone)) return null;
 	const [pMin, pHr, pDom, pMon, pDow] = parts;

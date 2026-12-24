@@ -11,7 +11,6 @@ import type {} from 'vitest/config';
 import type { Reporter, TestCase, TestModule } from 'vitest/node';
 import { EDITOR_SINGLETONS } from '../compiler/editor-dependencies.ts';
 import { EXT } from '../compiler/fuselage.ts';
-import { WORKER_MEMORY } from '../test/checkpoint.ts';
 import { lintTree } from '../test/lint.ts';
 import type { TestFileResult } from '@norbital-ai/host-api';
 import { writeTypeSetup } from '../compiler/names.ts';
@@ -21,6 +20,8 @@ import { AuthorErrors, ToolFailure } from './build.ts';
 const own = (path: string) => join(dirname(fileURLToPath(import.meta.url)), '..', `${path}${EXT}`);
 /** The machine's workers, one per core but one: `fuselage templates test` shares them with `--maxWorkers`. */
 export const workers = Math.max(1, availableParallelism() - 1);
+/** What a worker of the largest suite holds on average (at 3 GiB, `WORKER_MEMORY`, it closes databases). */
+export const WORKER_SHARE = 2 * 1024 ** 3;
 /**
  * One suite's default workers at the machine's load: the cores left free that half its memory holds, at least 4. A
  * worker's cold start (module graph, PGlite and its checkpoint, the guest compile: ~4 s of CPU) outweighs most files'
@@ -30,7 +31,7 @@ export const workers = Math.max(1, availableParallelism() - 1);
 export const suiteWorkers = (load: number) =>
 	Math.min(
 		workers,
-		Math.max(4, Math.min(Math.floor(workers - load), Math.floor(totalmem() / 2 / WORKER_MEMORY)))
+		Math.max(4, Math.min(Math.floor(workers - load), Math.floor(totalmem() / 2 / WORKER_SHARE)))
 	);
 
 type Runner = Pick<typeof import('vitest/node'), 'createVitest' | 'parseCLI' | 'startVitest'>;

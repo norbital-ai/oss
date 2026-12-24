@@ -16,8 +16,7 @@ import { expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber, Schema } from 'effect';
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { authorErrors, holdingBuildSlot, watchRebuildOptions } from '../src/cli/build.ts';
-import { suiteWorkers, testFiles, testWorkspace, workers } from '../src/cli/test.ts';
-import { WORKER_MEMORY } from '../src/test/checkpoint.ts';
+import { WORKER_SHARE, suiteWorkers, testFiles, testWorkspace, workers } from '../src/cli/test.ts';
 import {
 	Ai,
 	Convert,
@@ -38,7 +37,7 @@ it('a failed build names its first diagnostic, never only a count', () => {
 });
 
 it('a suite forks a worker per free core its memory holds, and only 4 on a busy machine', () => {
-	const held = Math.max(4, Math.floor(totalmem() / 2 / WORKER_MEMORY));
+	const held = Math.max(4, Math.floor(totalmem() / 2 / WORKER_SHARE));
 	expect(suiteWorkers(0)).toBe(Math.min(workers, held));
 	expect(suiteWorkers(80)).toBe(Math.min(workers, 4));
 	expect(suiteWorkers(workers - 6)).toBe(Math.min(workers, 6, held));

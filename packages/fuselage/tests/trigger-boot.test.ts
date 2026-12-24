@@ -4,7 +4,7 @@ import { Effect, Exit, Layer } from 'effect';
 import { TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { boot_triggers, triggers_of } from '../src/engine/runs/queue.ts';
-import { compileTimers } from '../src/engine/runs/timers.ts';
+import { compileTimers, nextCronSlot } from '../src/engine/runs/timers.ts';
 
 type Job = Extract<EngineManifest['automations'][string], { readonly mode?: 'job' }>;
 const declaring = (on: NonNullable<Job['on']>, batch?: Job['batch']): EngineManifest => ({
@@ -105,4 +105,19 @@ describe('declared triggers', () => {
 			})
 		)
 	);
+});
+
+it('a cron’s next slot is the same whatever was asked before it', () => {
+	const ask = (at: string) => nextCronSlot('0 9 1 1 *', 'Asia/Singapore', Date.parse(at));
+	const first = '2027-01-01T01:00:00.000Z',
+		second = '2028-01-01T01:00:00.000Z';
+	const at = [
+		['2026-12-25T00:00:00Z', first],
+		['2027-01-01T00:59:59Z', first],
+		// strictly after: at the slot itself it is the year after
+		[first, second],
+		['2026-03-01T00:00:00Z', first],
+		['2027-06-01T00:00:00Z', second]
+	] as const;
+	for (const [asked, slot] of at) expect(ask(asked)).toBe(slot);
 });

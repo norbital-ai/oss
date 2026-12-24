@@ -15,12 +15,8 @@ export type SqlReadCaptureService = {
 };
 /** Set on the work a generation owes its database, so its own statements do not wait for it. */
 const SqlOwed = Context.Reference<boolean>('fuselage/SqlOwed', { defaultValue: () => false });
-/** A statement that writes people or sessions; one that only reads `sys_user` (a notice's recipients) is none. */
-const IDENTITY = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_(?:user|session)\b/i;
-/** A statement that can add, activate, deactivate or update an integration connection. */
-const INTEGRATION = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_integration\b/i;
-/** A statement that writes a team; one that only reads `sys_team` (the approval lock names teams) is none. */
-const TEAM = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_team\b/i;
+/** The people, sessions, connections and teams a statement writes; one that only reads them (a notice's recipients) names none. */
+const WRITTEN = /\b(?:INTO|UPDATE|DELETE FROM)\s+"?sys_(user|session|integration|team)\b/gi;
 /** A database touched this recently is taken as still awake, so one more read costs no wake. */
 const AWAKE_MILLIS = 5 * 60_000;
 export const SqlReadCapture = Context.Reference<SqlReadCaptureService | undefined>(
@@ -132,9 +128,12 @@ export class TenantDb extends Context.Service<TenantDb, TenantDbShape>()('fusela
 			Effect.gen(function* () {
 				if (yield* SqlOwed) return;
 				writes++;
-				if (texts.some((text) => IDENTITY.test(text))) identity++;
-				if (texts.some((text) => INTEGRATION.test(text))) integrations++;
-				if (texts.some((text) => TEAM.test(text))) teams++;
+				const written = new Set(
+					texts.flatMap((text) => Array.from(text.matchAll(WRITTEN), ([, name]) => name?.toLowerCase()))
+				);
+				if (written.has('user') || written.has('session')) identity++;
+				if (written.has('integration')) integrations++;
+				if (written.has('team')) teams++;
 			});
 		const raw: RawDb = {
 			read: (statements) => Effect.andThen(settled, adapter.read(statements)).pipe(
