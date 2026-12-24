@@ -23,7 +23,8 @@ const failed = (error: ActFailure | ReadError): OutcomeFeedback =>
  * follow-up): `pending` is true until all of it ends; a run asked for meanwhile is dropped, never queued, so a
  * repeated click writes once (disable its control on `pending`). The commit, the hold or the typed failure is toasted
  * in the shared words (`saved` replaces "Saved"), then `then` receives the success or `catch` the failure: a refusal, a
- * conflict, an unknown outcome, or a request of the chain (an upload, a read) that failed. A job (`save.run(ctx.run(…))`)
+ * conflict, an unknown outcome, or a request of the chain (an upload, a read) that failed. Either may start the next
+ * run. A job (`save.run(ctx.run(…))`)
  * succeeds once it is queued, and how it ended is toasted when it has, wherever the person is by then (`follow_run`).
  * A fiber ends with the mounted edge.
  */
@@ -46,6 +47,12 @@ export function use_act(ctx: UiContext) {
 			pending = true;
 			fork(
 				effect.pipe(
+					// free before `then` or `catch` hears of it: either may start the next run
+					Effect.ensuring(
+						Effect.sync(() => {
+							pending = false;
+						})
+					),
 					Effect.tap((success) =>
 						Effect.sync(() => {
 							notify(
@@ -61,11 +68,6 @@ export function use_act(ctx: UiContext) {
 						Effect.sync(() => {
 							notify(fuselage, failed(error));
 							options.catch?.(error);
-						})
-					),
-					Effect.ensuring(
-						Effect.sync(() => {
-							pending = false;
 						})
 					)
 				)

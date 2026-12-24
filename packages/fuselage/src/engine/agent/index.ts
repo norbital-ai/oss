@@ -1,8 +1,8 @@
 // The agent engine: a turn is a loop over a conversation's rows. Each step claims the queued inputs
 // (a steer joins at the next step and acts as its own sender), builds the context, makes one model request (60 s to its
 // first byte, then the 20 s idle wall) and runs the tool calls it asks for as the actor. A turn ends on a reply with no tool calls, a confirmation
-// card or a stop, or at the step cap; guards end it earlier when it makes no progress. An executed plan is checked by a verifier on the
-// turn's own cached prefix; a sub-agent is a
+// card or a stop. It takes as many steps as the work needs: only a spend limit, or guards once it makes no progress, end
+// it earlier. An executed plan is checked by a verifier on the turn's own cached prefix; a sub-agent is a
 // child conversation run under the delegating turn's `as`, never wider. Hosts drive `drain`; nothing here names a host.
 // One process runs a workspace's turns, one a conversation (`drain`), as many conversations at once as there are. A
 // claimed turn stands on a queued platform run, `agent.turn`: once its generation has closed, the next one starts it

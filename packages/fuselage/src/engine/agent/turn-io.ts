@@ -226,12 +226,12 @@ const ending = (reply: MessageRow | null): string => {
 	const meta = reply?.meta;
 	if (meta?.tag === 'reply') return meta.asked === true ? 'question' : 'reply';
 	if (meta?.tag !== 'failed') return 'question';
-	return meta.code === 'spendLimit' ? 'limit' : meta.code === 'stepCap' ? 'steps' : 'failed';
+	return meta.code === 'spendLimit' ? 'limit' : 'failed';
 };
 /**
  * The turn's one closing line (`agent.turn`): who it served, what it took and how it ended, never its words or its
- * people. `stopped`: `reply`, `question` (asked, or waiting on a confirmation), `failed`, `stopped` (by a person),
- * `limit` (a spend limit) or `steps` (the step cap).
+ * people. `stopped`: `reply`, `question` (asked, or waiting on a confirmation), `failed`, `stopped` (by a person) or
+ * `limit` (a spend limit).
  */
 export const summary = Effect.fn('Agents.turnSummary')(function* (
 	stopped: boolean,

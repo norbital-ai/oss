@@ -31,8 +31,6 @@ export const FIXED = {
 		'I stopped here: the assistant reached its spending limit for this month. An administrator can raise it in Settings.',
 	unreported:
 		'Work was interrupted. Some changes may have gone through. Check what was saved before retrying.',
-	steps:
-		'I stopped here: this request took more steps than one turn allows. Tell me how to continue.',
 	overflow:
 		'This conversation is too long for the model and could not be compacted further. Start a fresh conversation (or run /compact), then ask again: the work already done stays in the workspace.'
 } as const;

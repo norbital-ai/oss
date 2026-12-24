@@ -170,7 +170,9 @@ export const RunsLive = Layer.effect(
 					const dues: number[] = [];
 					const track = (work: Effect.Effect<void, EngineError>) =>
 						Effect.sync(() => {
-							fork(work.pipe(
+							// in the set before it starts, so a close that comes meanwhile waits for its end
+							fork(Effect.yieldNow.pipe(
+								Effect.andThen(work),
 								Effect.catchCause((cause) =>
 									Effect.sync(() => {
 										errors = Cause.combine(errors, cause);

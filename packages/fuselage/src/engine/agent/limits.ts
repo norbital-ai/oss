@@ -11,8 +11,6 @@ export const AGENT_LIMITS = {
 	window: 200000,
 	/** Sub-agents one conversation may have running at once; each is a full agent loop in this host. */
 	subagents: 4,
-	/** Model steps one turn may take: a turn making distinct successful calls stops here rather than at the spend cap. */
-	steps: 150,
 	sameFailure: 3,
 	failingSteps: 4,
 	/** The newest workspace events one step hears; older unheard ones are dropped. */

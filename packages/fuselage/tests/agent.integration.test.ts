@@ -41,7 +41,6 @@ import {
 import { callKey } from '../src/engine/agent/calls.ts';
 import type { AgentHostConfig } from '../src/engine/agent/config.ts';
 import { conversationRow } from '../src/engine/agent/conversation-list.ts';
-import { AGENT_LIMITS } from '../src/engine/agent/limits.ts';
 import { FIXED } from '../src/engine/agent/replies.ts';
 import { memberAs } from '../src/engine/agent/schema.ts';
 import { transcriptRow } from '../src/engine/agent/transcript-row.ts';
@@ -4618,20 +4617,22 @@ describe('a conversation keeps its prefix, its steps and its verifier bounded', 
 				})
 			)
 	);
-	it.live('a turn of distinct successful calls stops at the step cap', () =>
+	it.live('a turn takes as many steps as its work needs', () =>
 		Effect.scoped(Effect.gen(function* () {
-			const { agent, user, ai, context } = yield* setupHost(
-				Array.from({ length: AGENT_LIMITS.steps + 5 }, (_, n) => useJs('fixture_read', { n }))
-			);
+			const steps = 160;
+			const { agent, user, ai, context } = yield* setupHost([
+				...Array.from({ length: steps }, (_, n) => useJs('fixture_read', { n })),
+				say('All read.')
+			]);
 			return yield* Effect.gen(function* () {
-				const ann = yield* user('steps-cap', { admin: true });
+				const ann = yield* user('steps-many', { admin: true });
 				const c = yield* agent.start({ owner: ann });
 				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Read on' });
 				yield* agent.drain(c);
-				expect(ai.requests).toHaveLength(AGENT_LIMITS.steps);
+				expect(ai.requests).toHaveLength(steps + 1);
 				const last = (yield* agent.transcript(c)).at(-1);
-				expect(last?.meta).toMatchObject({ tag: 'failed', code: 'stepCap' });
-				expect(last?.text).toBe(FIXED.steps);
+				expect(last?.meta).toMatchObject({ tag: 'reply' });
+				expect(last?.text).toBe('All read.');
 			}).pipe(Effect.provide(context));
 		}))
 	);

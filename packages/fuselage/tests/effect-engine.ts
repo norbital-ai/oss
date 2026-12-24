@@ -76,7 +76,12 @@ export const bare_host = (db: TenantDbShape, options: { readonly guest?: GuestPr
 			navigate: async (profile, to) => {
 				const url = 'url' in to ? to.url : to.go;
 				browser_probe.calls.push({ profile, url });
-				const current = { ...page(profile), url: 'url' in to ? to.url : page(profile).url };
+				const current = {
+					title: null,
+					text: '',
+					...pages.get(profile),
+					url: 'url' in to ? to.url : page(profile).url
+				};
 				pages.set(profile, current);
 				return current;
 			},

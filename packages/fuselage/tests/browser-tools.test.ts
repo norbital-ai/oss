@@ -143,6 +143,33 @@ describe('built-in browser tools', () => {
 			expect(closed).toBe(1);
 		})
 	);
+	it.effect('a run that never browses opens no tab: its first call does', () =>
+		Effect.gen(function* () {
+			const calls: string[] = [];
+			const port: BrowserPort = {
+				open: async () => void calls.push('open'),
+				navigate: async () => {
+					calls.push('navigate');
+					return page('https://a.test/');
+				},
+				snapshot: async () => page(),
+				act: async () => page(),
+				evaluate: async () => null,
+				screenshot: async () => new Uint8Array(),
+				download: async () => {
+					throw new Error('unused download');
+				},
+				close: async () => {}
+			};
+			yield* Effect.gen(function* () {
+				const browser = yield* Browser;
+				const session = yield* browser.scoped('run');
+				expect(calls).toEqual([]);
+				yield* session.navigate({ url: 'https://a.test/' });
+				expect(calls).toEqual(['navigate']);
+			}).pipe(Effect.provide(Browser.fromAbi(port)), Effect.scoped);
+		})
+	);
 	it.effect('closes its tab through browser { close }', () =>
 		Effect.gen(function* () {
 			let closed = 0;

@@ -74,8 +74,8 @@
 	class={activity
 		? 'min-w-0 w-full space-y-1'
 		: working
-			? 'mt-1.5 ml-1 max-h-72 min-w-0 space-y-0.5 overflow-y-auto overscroll-contain border-l border-border pl-3 pr-1'
-			: 'mt-1.5 ml-1 min-w-0 space-y-0.5 border-l border-border pl-3 pr-1'}
+			? 'mt-1.5 max-h-72 min-w-0 space-y-0.5 overflow-y-auto overscroll-contain pr-1'
+			: 'mt-1.5 min-w-0 space-y-0.5 pr-1'}
 	data-steps-list
 >
 	{#each steps as s (s.id)}
@@ -103,7 +103,7 @@
 				<summary
 					class="flex min-w-0 min-h-7 w-full pointer-coarse:min-h-9 cursor-pointer list-none items-center rounded-md transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden {activity
 						? 'gap-3 py-2.5 text-sm'
-						: 'gap-2 -ml-1.5 px-1.5 py-1 text-xs'} {state === 'failed'
+						: 'gap-2 py-1 text-xs'} {state === 'failed'
 						? 'text-destructive'
 						: state === 'retried'
 							? 'text-muted-foreground/75 hover:text-foreground'

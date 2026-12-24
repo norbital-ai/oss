@@ -117,7 +117,7 @@ const limitOf = Effect.fnUntraced(function* (
 		(yield* overLimit(db, settings, conv.owner, policies, inFlight)) ??
 		(conv.kind === TASK ? yield* overTaskLimit(db, settings, id, inFlight) : null);
 	if (over !== null) return { text: FIXED.limit, code: 'spendLimit' };
-	return state.steps >= AGENT_LIMITS.steps ? { text: FIXED.steps, code: 'stepCap' } : undefined;
+	return undefined;
 });
 
 /** Whom the step serves and the transcript it goes on from; none when the turn may not serve them, or no further. */

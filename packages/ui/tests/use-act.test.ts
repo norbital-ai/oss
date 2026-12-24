@@ -71,6 +71,41 @@ it.live('a refusal is toasted and reaches `catch`; a run asked for meanwhile is 
 	})
 );
 
+it.live('`then` and `catch` may start the next run, which holds `pending` until it ends', () =>
+	Effect.gen(function* () {
+		const answer = yield* Deferred.make<void>();
+		let sent = 0;
+		const { save, write } = yield* page((body) => {
+			sent++;
+			if (sent === 1) return committed(body);
+			return Effect.as(Deferred.await(answer), {
+				kind: 'refused',
+				code: 'check',
+				message: 'Too small'
+			} satisfies WireOutcome);
+		});
+		const began = yield* Deferred.make<void>(),
+			again = yield* Deferred.make<void>();
+		save.run(write(), {
+			then: () => {
+				save.run(write(), {
+					catch: () => save.run(write(), { catch: () => Deferred.doneUnsafe(again, Effect.void) })
+				});
+				Deferred.doneUnsafe(began, Effect.void);
+			}
+		});
+		yield* Deferred.await(began);
+		yield* browser(settle);
+		assert.equal(sent, 2);
+		assert.equal(save.pending, true);
+		yield* Deferred.succeed(answer, undefined);
+		yield* Deferred.await(again);
+		yield* browser(settle);
+		assert.equal(sent, 3);
+		assert.equal(save.pending, false);
+	})
+);
+
 it.live('a chain is one run: a later request that fails is toasted, reaches `catch` and ends `pending`', () =>
 	Effect.gen(function* () {
 		const { save, write } = yield* page(committed);

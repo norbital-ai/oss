@@ -364,13 +364,10 @@ export class Browser extends Context.Service<
 					screenshot: () => shape.screenshot(profile),
 					download: (url) => shape.download(profile, url)
 				};
+				// the first call opens the tab: a run that never browses holds no browser
 				return Effect.acquireRelease(Effect.succeed(session), () => shape.close(profile).pipe(
 					Effect.tapError((error) => Effect.logWarning('Browser.close_failed', error)), Effect.ignore
-				)).pipe(
-					Effect.tap(() => Port.attempt('browser', (signal) => port.open(profile, signal)).pipe(
-						Port.call('browser', LIMITS.callMs.http)
-					))
-				);
+				));
 			}
 		});
 	}

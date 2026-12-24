@@ -43,13 +43,11 @@ it.live('a run drives its own tab through the host port and the tab closes when 
 				return page;
 			};
 			const host = Browser.fromAbi({
-				open: async (profile) => {
+				open: async () => {
 					seen.push('open');
-					tabs.set(profile, { url: 'about:blank', title: null, text: '' });
 				},
 				navigate: async (profile, to) => {
 					seen.push(`navigate ${'url' in to ? to.url : to.go}`);
-					tab(profile);
 					const page = { url: 'url' in to ? to.url : 'about:blank', title: 'Item', text: 'Price 10' };
 					tabs.set(profile, page);
 					return page;
@@ -87,7 +85,6 @@ it.live('a run drives its own tab through the host port and the tab closes when 
 				expect.objectContaining({ automation: 'browse', error: expect.stringContaining('the price moved: Price 10') })
 			]);
 			expect(seen).toEqual([
-				'open',
 				'navigate https://shop.test/item',
 				'snapshot Price',
 				'act [{"click":"e1"}]',
