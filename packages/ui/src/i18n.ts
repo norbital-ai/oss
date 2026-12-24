@@ -2,7 +2,6 @@
 export const UI_TEXT = {
 	close: 'Close',
 	expand: 'Expand',
-	collapse: 'Collapse',
 	resize: 'Resize',
 	save: 'Save',
 	saving: 'Saving…',
@@ -192,7 +191,6 @@ export const UI_TEXT = {
 	loadingPdf: 'Loading PDF…',
 	noPdfAvailable: 'No PDF available',
 	noPdfAvailableHint: 'Provide PDF bytes or a document URL to preview.',
-	autoTracked: 'Auto-tracking',
 	reattachDerived: 'Enable auto-tracking',
 	detachDerived: 'Switch to manual',
 	deriveTrackingHint: 'Auto-tracking on · click to switch to manual',
@@ -208,7 +206,6 @@ export const UI_TEXT = {
 	envLocal: 'local',
 	envStaging: 'staging',
 	envPreview: 'preview',
-	envProduction: 'production',
 	markdownWrite: 'Write',
 	markdownChecklist: 'Checklist',
 	markdownTable: 'Table',

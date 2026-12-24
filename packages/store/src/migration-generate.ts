@@ -15,13 +15,6 @@ import {
 } from './schema/plan.ts';
 import type { SchemaSpec } from './schema/spec.ts';
 import type { SchemaObject } from './schema/ddl.ts';
-import type { Sql } from './read/sql.ts';
-
-/** Explicit factory reset of a dedicated namespace, including objects left by older declarations. */
-export const destroy_namespace = (namespace: string): readonly Sql[] => [
-	{ text: `DROP SCHEMA IF EXISTS ${q(namespace)} CASCADE`, params: [] },
-	{ text: `CREATE SCHEMA ${q(namespace)}`, params: [] }
-];
 
 const refuse = (code: 'migration_invalid', message: string) =>
 	Effect.fail(StoreError.of(code, 'admission', message));

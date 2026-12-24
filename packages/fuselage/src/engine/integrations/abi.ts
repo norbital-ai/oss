@@ -1,17 +1,15 @@
 // The driver ABI, the engine's side. A provider is the host's, from another module graph, so a link stays the
-// Promise + AbortSignal + JSON contract of `driver.ts`. `openLink` and `linkCalls` are the one adapter: every call is an
+// Promise + AbortSignal + JSON contract of `driver.ts`. `linkCalls` is the one adapter: every call is an
 // Effect whose interruption aborts the provider's signal; an answer is decoded, a rejection keeps its fence or becomes
 // a facility failure (a send's refusal its `SendRefused`), and a missing operation fails `Unavailable`.
 // Unpair's optional provider cleanup ends locally when the provider has no remote sign-out operation.
-import { Effect, FiberSet, Option, Schema, type Scope } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import {
-	type DriverOpen,
 	FacilityFailure,
 	Fenced,
 	type Link,
 	Port,
 	type PortFailure,
-	type Provider,
 	SendReceipt,
 	SendRefused,
 	Unavailable
@@ -230,25 +228,3 @@ export function linkCalls(link: Link, run: UrlRunner, instance: string): LinkCal
 				: (r) => Port.attempt('link', () => webhook(r))
 	};
 }
-
-/**
- * Opens `provider`'s link for one instance in the current scope: `DriverOpen.signal` is the scope's, and closing the
- * scope closes the link (a failed close is logged; the scope still ends).
- */
-export const openLink = (
-	provider: Provider,
-	ctx: Omit<DriverOpen, 'signal'>
-): Effect.Effect<LinkCalls, PortFailure, Scope.Scope> =>
-	Effect.gen(function* () {
-		const signal = yield* Effect.abortSignal;
-		const run = yield* FiberSet.makeRuntimePromise<never>();
-		const calls = linkCalls(
-			yield* Port.attempt('link', () => provider.open({ ...ctx, signal })),
-			run,
-			ctx.instance
-		);
-		yield* Effect.addFinalizer(() =>
-			calls.close.pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
-		);
-		return calls;
-	});

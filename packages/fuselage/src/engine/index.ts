@@ -18,7 +18,6 @@ export {
 	type PortFailure,
 	type Provider
 } from '@norbital-ai/host-api';
-export { validate_database_request } from './integrations/database.ts';
 export type { PushMessage } from './ports.ts';
 export { TenantDb, type TenantDbShape } from './db/tenant-db.ts';
 export {
@@ -45,7 +44,3 @@ export {
 	read_migrations,
 	type MigrationBundle
 } from './schema/migrations.ts';
-// ── exports: agent ──
-export { output_type, RUN_JS } from './agent/run-js.ts';
-// ── exports: protocol ──
-export { wire_error } from '../protocol/wire.ts';

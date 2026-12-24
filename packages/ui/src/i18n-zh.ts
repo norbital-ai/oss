@@ -6,7 +6,6 @@ import type { MESSAGES } from './text/messages.js';
 export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	close: '关闭',
 	expand: '展开',
-	collapse: '收起',
 	resize: '调整大小',
 	save: '保存',
 	saving: '保存中…',
@@ -195,7 +194,6 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	loadingPdf: '正在加载 PDF…',
 	noPdfAvailable: '暂无可预览的 PDF',
 	noPdfAvailableHint: '请提供 PDF 文件数据或文档链接以预览。',
-	autoTracked: '自动同步',
 	reattachDerived: '开启自动同步',
 	detachDerived: '切换为手动',
 	deriveTrackingHint: '已开启自动同步 · 点击切换为手动',
@@ -211,7 +209,6 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	envLocal: '本地',
 	envStaging: '预发布',
 	envPreview: '预览',
-	envProduction: '生产',
 	markdownWrite: '编辑',
 	markdownChecklist: '任务列表',
 	markdownTable: '表格',

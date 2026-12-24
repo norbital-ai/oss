@@ -204,8 +204,6 @@ export type { DatabaseRequest, DatabaseResult } from '@norbital-ai/host-api';
 export type { CustomFieldView, RecordView } from './shell/runtime.ts'; // a representation's and a custom field's view props
 
 export {
-	ClassifierConfigSchema,
-	ImportStartSchema,
 	files_of,
 	handle_key,
 	message_import_allows,

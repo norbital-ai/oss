@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
-import { INTROSPECT, IntrospectRow, MIGRATIONS_TABLE, MIGRATION_ROLE, MIGRATION_ROLE_ENTER, MIGRATION_ROLE_EXIT, MIGRATION_ROLE_PREPARE, build, check_file, checksum_of, destructive_steps, destroy_namespace, executable, generate, is_extension_statement, lock_of, migration_guard, pending, plan, read_lock, read_snapshot, schema_snapshot, snapshot_of, verify, type FieldSpec, type MigrationFile, type Plan, type StoreError } from '../src/index.ts';
+import { INTROSPECT, IntrospectRow, MIGRATIONS_TABLE, MIGRATION_ROLE, MIGRATION_ROLE_ENTER, MIGRATION_ROLE_EXIT, MIGRATION_ROLE_PREPARE, build, check_file, checksum_of, destructive_steps, executable, generate, is_extension_statement, lock_of, migration_guard, pending, plan, read_lock, read_snapshot, schema_snapshot, snapshot_of, verify, type FieldSpec, type MigrationFile, type Plan, type StoreError } from '../src/index.ts';
 import { database, schema, script, table } from './support.ts';
 
 const destructiveOf = (p: Plan) => p.steps.filter((s) => s.class === 'destructive');
@@ -92,35 +92,6 @@ describe('editable migration files', () => {
 		)
 	);
 
-	it.live('factory reset clears the whole owned namespace and leaves other namespaces usable', () =>
-		Effect.scoped(
-			Effect.gen(function* () {
-				const pg = yield* database;
-				yield* script(
-					pg,
-					`create schema owned; create schema retained;
-				create table owned.stale (id int); insert into owned.stale values (1);
-				create function owned.stale_fn() returns int language sql as 'select 1';
-				create table retained.entry (id int); insert into retained.entry values (2);`
-				);
-				for (const sql of destroy_namespace('owned')) yield* script(pg, sql.text);
-				expect(yield* Effect.promise(() => pg.query('select * from retained.entry'))).toMatchObject(
-					{ rows: [{ id: 2 }] }
-				);
-				expect(
-					yield* Effect.promise(() =>
-						pg.query(
-							`select count(*)::int as n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='owned'`
-						)
-					)
-				).toMatchObject({ rows: [{ n: 0 }] });
-				yield* script(pg, 'create table owned.stale (id int); insert into owned.stale values (3);');
-				expect(yield* Effect.promise(() => pg.query('select * from owned.stale'))).toMatchObject({
-					rows: [{ id: 3 }]
-				});
-			})
-		)
-	);
 	it.live(
 		'migration guards compare the exact ledger and both directions of native definitions',
 		() =>

@@ -1,8 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Option, Result, Schema } from 'effect';
 import {
-	ClassifierConfigSchema,
-	ImportStartSchema,
 	files_of,
 	handle_key,
 	id_of,
@@ -13,6 +11,7 @@ import {
 	sha256_hex,
 	type MessageImportCtx
 } from '../src/index.ts';
+import { ClassifierConfigSchema, ImportStartSchema } from '../src/decl/message-import.ts';
 import { Refusal } from '../src/decl/errors/refusal.ts';
 import { Verdict } from '../src/decl/access/policy.ts';
 import { resolveImportStart } from '../src/engine/integrations/import-start.ts';

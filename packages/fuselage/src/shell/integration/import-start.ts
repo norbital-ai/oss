@@ -101,23 +101,3 @@ export const toImportStart = (
 	if (Option.isNone(at) || DateTime.formatIsoDate(at.value) !== input.date) return null;
 	return { kind: 'since', at: DateTime.formatIso(at.value), zone: input.zone, origin: 'date' };
 };
-
-export const importStartLabel = (
-	start: ImportStart | null | undefined,
-	t: (key: string) => string,
-	locale = 'en'
-): string => {
-	if (start?.kind === 'native') return t('Provider import position');
-	if (start?.kind !== 'since') return t('All available history');
-	const at = new Intl.DateTimeFormat(locale, {
-		timeZone: start.zone,
-		year: 'numeric',
-		month: 'short',
-		day: 'numeric',
-		hour: '2-digit',
-		minute: '2-digit',
-		second: '2-digit',
-		hourCycle: 'h23'
-	}).format(new Date(start.at));
-	return t('Since {at} ({zone})').replace('{at}', at).replace('{zone}', start.zone);
-};

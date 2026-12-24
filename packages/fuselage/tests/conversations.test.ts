@@ -1,5 +1,5 @@
 // engine/conversations and engine/envoys, the pure half: the inbound decode at the trust boundary, the runtime `SendInput`
-// check, the delivery status order and the sender handle rule. The provider codecs are `@norbital-ai/providers`' tests.
+// check, automatic replies and the sender handle rule. The provider codecs are `@norbital-ai/providers`' tests.
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import type { Json } from '../src/decl/values.ts';
@@ -9,7 +9,7 @@ import slack from '../src/system/integration/slack/+integration.ts';
 import telegram from '../src/system/integration/telegram/+integration.ts';
 import wechat from '../src/system/integration/wechat/+integration.ts';
 import whatsapp from '../src/system/integration/whatsapp/+integration.ts';
-import { is_auto_reply, status_after } from '../src/engine/conversations/status.ts';
+import { is_auto_reply } from '../src/engine/conversations/status.ts';
 import { InboundMessage, normalizeInbound } from '../src/engine/conversations/inbound.ts';
 import { canonicalHandle } from '../src/engine/integrations/scope.ts';
 
@@ -210,22 +210,7 @@ describe('the inbound decode and the outbound check', () => {
 	);
 });
 
-describe('delivery status order (status.ts)', () => {
-	it('advances by rank, terminal failures win, auto_replied and a lower rank change nothing', () => {
-		expect(status_after('queued', 'sent')).toBe('sent');
-		expect(status_after('sent', 'deferred')).toBe('deferred');
-		expect(status_after('deferred', 'delivered')).toBe('delivered');
-		expect(status_after('delivered', 'deferred')).toBe('delivered');
-		expect(status_after('delivered', 'read')).toBe('read');
-		expect(status_after('read', 'opened')).toBe('read');
-		expect(status_after('opened', 'replied')).toBe('replied');
-		expect(status_after('replied', 'auto_replied')).toBe('replied');
-		expect(status_after('delivered', 'bounced')).toBe('bounced');
-		expect(status_after('bounced', 'delivered')).toBe('bounced');
-		expect(status_after('failed', 'replied')).toBe('failed');
-		expect(status_after('uncertain', 'sent')).toBe('sent');
-		expect(status_after('uncertain', 'delivered')).toBe('delivered');
-	});
+describe('automatic replies (status.ts)', () => {
 	it("an auto-reply is told by RFC 3834 and the common markers, a person's reply is not", () => {
 		expect(is_auto_reply({ 'Auto-Submitted': 'auto-replied' })).toBe(true);
 		expect(is_auto_reply({ 'auto-submitted': 'no' })).toBe(false);

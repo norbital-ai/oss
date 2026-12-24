@@ -774,7 +774,7 @@ const refOps = Effect.fnUntraced(function* (
 export const read_where = (cat: Catalog, m: string, w: unknown): Effect.Effect<Pred, StoreError> =>
 	where(cat, m, w, 0, 'where', 0, true);
 
-/** In the browser (`fuselage.decode`): each top-level condition and sort key is kept or dropped alone. */
+/** In the browser, for a view's saved filter: each top-level condition and sort key is kept or dropped alone. */
 export const decode_view = /*#__PURE__*/ Effect.fnUntraced(function* (
 	cat: Catalog,
 	model: string,

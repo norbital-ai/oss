@@ -1,19 +1,10 @@
 // The driver ABI, the engine's side: a provider's Promise link as Effects. Interrupting a call aborts the
 // provider's signal, an answer is decoded, a send's refusal is the engine's `SendRefused` (from any module graph, by
-// name), a member the provider lacks is `Unavailable`, and closing the link's scope closes it and aborts its signal.
+// name), and a member the provider lacks is `Unavailable`.
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Fiber, FiberSet, Scope, Exit } from 'effect';
-import {
-	type DriverOpen,
-	FacilityFailure,
-	type Link,
-	type Provider,
-	SendRefused,
-	Unavailable
-} from '@norbital-ai/host-api';
-import { linkCalls, openLink } from '../src/engine/integrations/abi.ts';
-import type { Json } from '../src/decl/values.ts';
-import { loopback_tcp_port } from '@norbital-ai/host-api/node';
+import { Effect, Fiber, FiberSet } from 'effect';
+import { FacilityFailure, type Link, SendRefused, Unavailable } from '@norbital-ai/host-api';
+import { linkCalls } from '../src/engine/integrations/abi.ts';
 
 describe('the driver ABI, engine side', () => {
 	it.effect('interrupting a call aborts the signal the provider was given', () =>
@@ -130,51 +121,6 @@ describe('the driver ABI, engine side', () => {
 				kind: 'upstream',
 				message: 'link answered something that is not its result'
 			});
-		})
-	);
-
-	it.effect('openLink hands the scope its signal, and closing the scope closes the link', () =>
-		Effect.gen(function* () {
-			let closed = false,
-				signal: AbortSignal | undefined;
-			const provider: Provider = {
-				id: 'p',
-				label: 'P',
-				setup: { kind: 'none', steps: [] },
-				driver: 'email',
-				open: async (ctx) => {
-					signal = ctx.signal;
-					return {
-						close: async () => {
-							closed = true;
-						}
-					};
-				}
-			};
-			const scope = yield* Scope.make();
-			yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
-			const context: Omit<DriverOpen, 'signal'> = {
-				instance: 'test',
-				definition: { description: 'A mailbox', driver: 'email' },
-				syncs: [],
-				personal: false,
-				configuration: {},
-				webhook_url: 'https://test.example/hooks/test',
-				redirect_url: 'https://test.example/hooks/oauth/callback',
-				state: async () => 'test-state',
-				fetch: globalThis.fetch,
-				tcp: loopback_tcp_port,
-				oauth_client: async () => undefined,
-				credentials: { load: async () => new Map<string, Json>(), write: async () => undefined },
-				emit: async () => undefined,
-				status: async () => undefined,
-				pairing: () => undefined
-			};
-			yield* openLink(provider, context).pipe(Scope.provide(scope));
-			expect(signal?.aborted).toBe(false);
-			yield* Scope.close(scope, Exit.void);
-			expect(closed).toBe(true);
-			expect(signal?.aborted).toBe(true);
 		})
 	);
 });

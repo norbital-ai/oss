@@ -64,18 +64,6 @@ export const confirmed_send = (status: string | null | undefined): boolean =>
 	status != null && (RANK[status] ?? 0) >= 1;
 
 /**
- * The status after `kind` is reported on a message at `current`:
- * `queued < sent < deferred < delivered < read | opened < replied`; `bounced`, `failed`, `complained` are terminal (a later
- * `delivered` never overrides a `bounced`); `auto_replied` never changes it; `read` and `opened` do not replace each other.
- */
-export function status_after(current: string, kind: DeliveryKind): string {
-	if (kind === 'auto_replied' || TERMINAL.has(current)) return current;
-	if (TERMINAL.has(kind)) return kind;
-	const rank = RANK[kind];
-	return rank !== undefined && rank > (RANK[current] ?? 0) ? kind : current;
-}
-
-/**
  * Whether an inbound mail is an automatic answer, not a person's (RFC 3834 `Auto-Submitted`, and the markers common
  * auto-responders set: `X-Autoreply`, `X-Autorespond`, `Precedence: auto_reply | bulk | junk`, Exchange's
  * "Automatic reply:" subject).

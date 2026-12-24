@@ -146,7 +146,10 @@ const entry = (e: DeliveryEntry): string => {
 		raw === undefined || raw.length <= 4096 ? e : { ...e, raw: raw.slice(0, 4096) }
 	);
 };
-/** The status after kind `k` in SQL, `status_after`'s rule (status.ts): terminal wins, `auto_replied` never moves it, else the higher rank. */
+/**
+ * The status after kind `k` in SQL: `queued < sent < deferred < delivered < read | opened < replied`; `bounced`, `failed`
+ * and `complained` are terminal (a later `delivered` never overrides a `bounced`), and `auto_replied` never moves it.
+ */
 const AFTER = (
 	col: string,
 	k: string,

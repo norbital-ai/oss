@@ -12,19 +12,7 @@ export type { PageFuselage } from './page-fuselage.ts';
 export type { PageSnapshotHost } from './fuselage.ts';
 export { file_ref } from './file-ref.ts';
 export { default as Connections } from './Connections.svelte';
-export { default as IntegrationCard } from './IntegrationCard.svelte';
 export { default as IntegrationSetup } from './IntegrationSetup.svelte';
-export {
-	decodeStoredStatus,
-	resolveConnectionState,
-	type ConnectionAction,
-	type ConnectionCta,
-	type ConnectionFsmInput,
-	type ConnectionPhase,
-	type ConnectionSnapshot,
-	type ConnectionTone,
-	type StoredStatus
-} from './connection-fsm.ts';
 export type { IntegrationOffer } from '../protocol/schema.ts';
 export type { IntegrationSetupProps, IntegrationUi } from '../shell/integration/setup.ts';
 import type * as Own from '../shell/integration/setup.ts';

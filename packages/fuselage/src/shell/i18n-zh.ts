@@ -516,8 +516,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Since a chosen date': '从指定日期开始',
 	'All available history': '全部可用历史记录',
 	'Start date': '开始日期',
-	'Since {at} ({zone})': '自 {at}（{zone}）开始',
-	'Provider import position': '服务商导入位置',
 	'Sign in with Microsoft': '使用 Microsoft 登录',
 	'Sign in with Google': '使用 Google 登录',
 	'Redirect URI': '重定向 URI',

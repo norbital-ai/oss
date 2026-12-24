@@ -26,7 +26,7 @@ export {
 	exposure_of
 } from './catalog.ts';
 export { q, literal } from './sql.ts';
-export { type Cursor, CursorValue } from './cursor.ts';
+export type { Cursor } from './cursor.ts';
 export {
 	argument_list,
 	can_aggregate_where,
@@ -151,4 +151,4 @@ export {
 	IntrospectRow,
 	verify
 } from './migrate.ts';
-export { destroy_namespace, generate, generate_squash } from './migration-generate.ts';
+export { generate, generate_squash } from './migration-generate.ts';

@@ -850,20 +850,6 @@ export function admit_visitor(auth: Authority, s: Surface): Refused | null {
 					: false;
 	return ok ? null : refused('forbidden', 'Visitors may not do this.');
 }
-/**
- * Only `ctx.refuse` and mapped constraint messages reach members; public and API-key actors receive codes
- * only. A visitor gets codes and messages, and a proposed create no request id.
- */
-export function for_actor(
-	o: Outcome,
-	actor: EngineActor
-): Outcome | { kind: 'pending_approval'; records: import('../contracts.ts').Written } {
-	if (o.kind === 'refused' && (actor.kind === 'envoy' || actor.kind === 'api_key'))
-		return { kind: 'refused', code: o.code, message: o.code };
-	if (o.kind === 'pending_approval' && actor.kind === 'visitor')
-		return { kind: 'pending_approval', records: o.records };
-	return o;
-}
 
 export const CallablesLive = Layer.effect(
 	Callables,

@@ -76,7 +76,6 @@ it('UI_ZH and VIEW_ZH follow the canonical Chinese glossary and typography rules
 	assert.equal(UI_ZH.envStaging, '预发布');
 	assert.equal(UI_ZH.envLocal, '本地');
 	assert.equal(UI_ZH.envPreview, '预览');
-	assert.equal(UI_ZH.envProduction, '生产');
 
 	const allZh: readonly [string, string][] = [
 		...Object.entries(UI_ZH).map(([k, v]): [string, string] => [`UI_ZH.${k}`, v]),

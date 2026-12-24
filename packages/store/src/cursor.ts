@@ -22,14 +22,3 @@ export const CursorPayload = Schema.String.check(
 		)
 	)
 );
-
-const decodePayload = Schema.decodeUnknownResult(CursorPayload);
-
-/** A page's opaque cursor, validated without requiring its query's private hash or key count. */
-export const CursorValue = Schema.String.pipe(
-	Schema.decodeTo(
-		Schema.declare<Cursor>((value): value is Cursor => Result.isSuccess(decodePayload(value)), {
-			title: 'Cursor'
-		})
-	)
-);

@@ -17,7 +17,6 @@ import type { Authority } from '../src/engine/contracts.ts';
 import type { ActOutcome as Outcome } from '../src/engine/contracts.ts';
 import { ActConflict } from '../src/decl/errors.ts';
 import { act_failure } from '../src/decl/errors/act.ts';
-import { for_actor } from '../src/engine/callables/index.ts';
 import { TestWorkspace, type TestOptions } from '../../fuselage-cli/src/test/index.ts';
 import type { ActOptions } from '../src/decl/ctx.ts';
 
@@ -719,35 +718,3 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 		);
 	}
 );
-
-describe('refusal messages by actor', () => {
-	it('public and API-key actors receive codes only', () => {
-		const no: Outcome = {
-			kind: 'refused',
-			code: 'refused',
-			message: 'Shady is blocked',
-			field: 'customer'
-		};
-		expect(for_actor(no, { kind: 'api_key', key: 'k' })).toEqual({
-			kind: 'refused',
-			code: 'refused',
-			message: 'refused'
-		});
-		expect(
-			for_actor(no, { kind: 'envoy', envoy: 'e', instance: 'c', sender: 's', member: null })
-		).toEqual({ kind: 'refused', code: 'refused', message: 'refused' });
-		expect(
-			for_actor(no, {
-				kind: 'member',
-				id: 'u',
-				email: null,
-				phone: null,
-				external: false,
-				teams: [],
-				team_path: [],
-				admin: false,
-				party: null
-			})
-		).toEqual(no);
-	});
-});

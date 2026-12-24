@@ -1,15 +1,16 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Schema } from 'effect';
 import { Base64Url } from 'effect/encoding';
-import { CursorValue, encode_cursor, type Cursor } from '@norbital-ai/store';
+import { encode_cursor } from '@norbital-ai/store';
+import { CursorPayload } from '../../store/src/cursor.ts';
 
 describe('page cursor codec', () => {
-	it('retains issued cursors with Unicode and null keys through the nominal boundary', () => {
+	it('retains issued cursors with Unicode and null keys', () => {
 		for (const keys of [[], [null], ["quoted ' note \\ 🔒", '東京', null]]) {
 			const wire = encode_cursor('query-hash', keys);
-			const cursor: Cursor = Schema.decodeUnknownSync(CursorValue)(wire);
-			expect(cursor).toBe(wire);
-			expect(Schema.encodeSync(CursorValue)(cursor)).toBe(wire);
+			const payload = Schema.decodeUnknownSync(CursorPayload)(wire);
+			expect(payload).toEqual({ h: 'query-hash', k: keys });
+			expect(Schema.encodeSync(CursorPayload)(payload)).toBe(wire);
 		}
 	});
 
@@ -38,6 +39,6 @@ describe('page cursor codec', () => {
 			),
 			...malformed.map((value) => Base64Url.encode(JSON.stringify(value)))
 		])
-			expect(() => Schema.decodeUnknownSync(CursorValue)(value)).toThrow();
+			expect(() => Schema.decodeUnknownSync(CursorPayload)(value)).toThrow();
 	});
 });
