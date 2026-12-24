@@ -297,20 +297,23 @@ export function effectOf(
 }
 
 /**
- * Whether row `x` (images `x.o`, `x.n`) of `model` changed a stored value: never a roll-up, computed or system column.
- * Update effects and write triggers share it, so a cascade or roll-up row that changes nothing stored runs neither.
+ * What of `model` a write stores: never a roll-up, computed or system column. Update effects and write triggers share
+ * it, so a cascade or roll-up row that changes nothing stored runs neither.
  */
-function storedChange(m: EngineManifest, c: Chain, model: string): string {
+const storedColumns = (m: EngineManifest, model: string): readonly string[] => {
 	const info = catalog_of(m).models.get(model);
-	if (info === undefined) return 'true';
-	const fields = [
-		...[...info.fields.values()]
-			.filter((f) => !f.derived && !f.computed && !SYSTEM_COLUMN_SET.has(f.name))
-			.map((f) => f.column),
-		...[...info.one.keys()].filter((k) => !info.fields.has(k))
-	];
-	return `(${fields.map((f) => `(x.o -> ${c.p(f)}::text) IS DISTINCT FROM (x.n -> ${c.p(f)}::text)`).join(' OR ') || 'false'})`;
-}
+	return info === undefined
+		? []
+		: [
+				...[...info.fields.values()]
+					.filter((f) => !f.derived && !f.computed && !SYSTEM_COLUMN_SET.has(f.name))
+					.map((f) => f.column),
+				...[...info.one.keys()].filter((k) => !info.fields.has(k))
+			];
+};
+/** Whether row `x` (images `x.o`, `x.n`) changed one of `columns`, a JSON array of names in SQL. */
+const changedAmong = (columns: string): string =>
+	`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${columns}) f WHERE (x.o -> f) IS DISTINCT FROM (x.n -> f))`;
 
 const whereOverImage = (model: string, where: RowWhere, image: string, c: Chain): string =>
 	`(CASE WHEN jsonb_typeof(${image}) = 'object' THEN EXISTS (SELECT 1 FROM jsonb_populate_record(NULL::${q(model)}, ${image}) AS __r WHERE ${rowSql(where, '__r', c)}) ELSE false END)`;
@@ -372,20 +375,8 @@ export function queue_effects(
 		SELECT ${part.index},c,id,revision,op,cause,o,n,request FROM (${own}) x WHERE ${GATED}`);
 		return;
 	}
-	const selects = Object.entries(m.exposures).flatMap(([model, spec]) =>
-		EFFECT_VERBS.filter((verb) => spec[verb]?.effect === true).map((verb) => {
-			const changed = verb === 'update' ? storedChange(m, c, model) : 'true';
-			const before = storedImageSql(catalog, [model], 'x.o');
-			const after = storedImageSql(catalog, [model], 'x.n');
-			const set = verb === 'delete' ? "'{}'::jsonb" : verb === 'create' ? after
-				: `(SELECT coalesce(jsonb_object_agg(v.key, v.value), '{}'::jsonb) FROM jsonb_each(${after}) v WHERE (${before} -> v.key) IS DISTINCT FROM v.value)`;
-			return `SELECT x.request,${c.p(effectRun(model, verb))}::text AS a,${c.p(model)}::text AS model,${c.p(verb)}::text AS verb,
-			jsonb_agg(x.id ORDER BY x.id) AS ids,
-			jsonb_build_object('ids', jsonb_agg(x.id ORDER BY x.id), 'changes',
-				jsonb_agg(jsonb_build_object('before', ${before}, 'set', ${set}, 'after', ${after}) ORDER BY x.id)) AS input
-			FROM ${rows} x WHERE x.c = ${c.p(model)} AND x.op = '${verb}' AND ${changed}
-			GROUP BY x.request HAVING count(*) > 0`;
-		})
+	const effects = Object.entries(m.exposures).flatMap(([model, spec]) =>
+		EFFECT_VERBS.filter((verb) => spec[verb]?.effect === true).map((verb) => ({ model, verb }))
 	);
 	// a split act's rows, each once: as the act's first statement found it, as its last left it
 	if (part !== undefined) {
@@ -394,7 +385,7 @@ export function queue_effects(
 		c.cte(rows, `SELECT f.c,f.id,l.revision,f.op,f.cause,f.o,l.n,f.request
 		FROM (SELECT DISTINCT ON (c,id) * FROM (${all}) a ORDER BY c,id,part) f
 		JOIN (SELECT DISTINCT ON (c,id) c,id,revision,n FROM (${all}) a ORDER BY c,id,part DESC) l USING (c,id)`);
-	} else if (requests !== null || selects.length > 0) c.cte(rows, own);
+	} else if (requests !== null || effects.length > 0) c.cte(rows, own);
 	if (requests !== null)
 		c.assert(`NOT EXISTS (SELECT c,id FROM ${rows} GROUP BY c,id HAVING count(*)>1)`,
 			'under_approval', 'A changed record belongs to more than one approval request.');
@@ -403,17 +394,17 @@ export function queue_effects(
 	const { writes } = triggers_of(m);
 	// built only when used: an unused parameter has no type PostgreSQL can determine
 	if (writes.length > 0) {
-		const listened = [...new Set(writes.map((w) => w.model))];
-		queue_writes(
-			c,
-			writes,
-			`${c.shared('now', now)}::timestamptz`,
-			`(SELECT * FROM ${viaRows ? rows : source} x WHERE ${viaRows ? 'x.request IS NULL AND ' : ''}(x.op <> 'update' OR CASE x.c ${listened
-				.map((model) => `WHEN ${c.p(model)} THEN ${storedChange(m, c, model)}`)
-				.join(' ')} ELSE true END))`,
-			writer.depth,
-			{ when: GATED, by: writer.by, visitor: String(writer.visitor) }
+		const listened = Object.fromEntries(writes.map((w) => [w.model, storedColumns(m, w.model)]));
+		// said once: every listening automation reads it
+		const heard = c.cte(
+			'heard_rows',
+			`SELECT * FROM ${viaRows ? rows : source} x WHERE ${viaRows ? 'x.request IS NULL AND ' : ''}(x.op <> 'update' OR ${changedAmong(`${c.p(listened)}::jsonb -> x.c`)})`
 		);
+		queue_writes(c, writes, `${c.shared('now', now)}::timestamptz`, heard, writer.depth, {
+			when: GATED,
+			by: writer.by,
+			visitor: String(writer.visitor)
+		});
 	}
 	// Arm/disarm time triggers and dynamic-zone crons in `fus_timer` for free (non-held) committed rows
 	armTimers(m, c, now, freeSource, {
@@ -421,9 +412,23 @@ export function queue_effects(
 		...(timerContext?.touchedModels === undefined ? {} : { touchedModels: timerContext.touchedModels }),
 		...(timerContext?.writtenZones === undefined ? {} : { writtenZones: timerContext.writtenZones })
 	});
-	if (selects.length === 0) return;
+	if (effects.length === 0) return;
+	// one run per changed model and verb, in the order the models declare them
+	const models = [...new Set(effects.map(({ model }) => model))],
+		places = `${c.p(Object.fromEntries(effects.map(({ model, verb }, place) => [effectRun(model, verb), place])))}::jsonb`,
+		run = `x.c || '.effect.' || x.op`;
+	const jobsOf = `SELECT x.request,${run} AS a,x.c AS model,x.op AS verb,jsonb_agg(x.id ORDER BY x.id) AS ids,
+		jsonb_build_object('ids', jsonb_agg(x.id ORDER BY x.id), 'changes',
+			jsonb_agg(jsonb_build_object('before', i.before, 'set', CASE x.op WHEN 'delete' THEN '{}'::jsonb WHEN 'create' THEN i.after ELSE
+				(SELECT coalesce(jsonb_object_agg(v.key, v.value), '{}'::jsonb) FROM jsonb_each(i.after) v WHERE (i.before -> v.key) IS DISTINCT FROM v.value)
+			END, 'after', i.after) ORDER BY x.id)) AS input
+		FROM ${rows} x CROSS JOIN LATERAL (
+			SELECT ${storedImageSql(catalog, models, 'x.o')} AS before, ${storedImageSql(catalog, models, 'x.n')} AS after OFFSET 0
+		) i
+		WHERE ${places} ? (${run}) AND (x.op <> 'update' OR ${changedAmong(`${c.p(Object.fromEntries(models.map((model) => [model, storedColumns(m, model)])))}::jsonb -> x.c`)})
+		GROUP BY x.request,x.c,x.op ORDER BY (${places} ->> (${run}))::int`;
 	if (writer.depth > LIMITS.writeDepth) {
-		refuseDeep(c, selects.join(' UNION ALL '), GATED);
+		refuseDeep(c, jobsOf, GATED);
 		return;
 	}
 	const effectBy = writer.by === undefined ? '' : ` || jsonb_build_object('by', ${c.p(writer.by)}::jsonb)`;
@@ -431,7 +436,7 @@ export function queue_effects(
 		`SELECT t.request,t.a AS automation,t.input,${c.shared('now', now)}::timestamptz AS due_at,'effect'::text AS cause,
 		${c.p(writer.depth)}::int AS depth,${c.p(writer.actor)}::text AS actor,${c.p(writer.starter)}::jsonb AS starter,
 		jsonb_build_object('kind','system','cause','effect','model',t.model,'verb',t.verb,'records',t.ids)${effectBy} || ${visitorMark(String(writer.visitor))} AS trigger
-		FROM (${selects.join(' UNION ALL ')}) t`
+		FROM (${jobsOf}) t`
 	);
 	c.cte(
 		'ap_deferred_effects',
