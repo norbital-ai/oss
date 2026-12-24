@@ -134,7 +134,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	const m = e.manifest,
 		cat = catalog_of(m),
 		b = r.bindings;
-	const { sync, sink, pending } = r.mode;
+	const { sync, sink, pending, carriedBy } = r.mode;
 	const auth = r.authority;
 	const spec = m.exposures[r.model];
 	if (spec === undefined)
@@ -143,11 +143,14 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		);
 	const sel: Sel | undefined = sync
 		? { columns: sync.fields }
-		: r.verb === 'update'
-			? spec.update && layerSel(m, cat, spec.update.columns, 'update', r.model)
-			: r.verb === 'delete'
-				? spec.delete && { columns: [] }
-				: spec.create && layerSel(m, cat, spec.create.columns, 'create', r.model);
+		: // what a callback carries is the workspace's own, held for approval or not: no writer's fields bound it
+			carriedBy !== undefined
+			? 'any'
+			: r.verb === 'update'
+				? spec.update && layerSel(m, cat, spec.update.columns, 'update', r.model)
+				: r.verb === 'delete'
+					? spec.delete && { columns: [] }
+					: spec.create && layerSel(m, cat, spec.create.columns, 'create', r.model);
 	const key0 = modelKey(m, r.model);
 	const byId = r.verb === 'upsert';
 	if (

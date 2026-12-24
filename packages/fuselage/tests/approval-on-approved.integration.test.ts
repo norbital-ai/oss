@@ -35,12 +35,12 @@ const manifest: EngineManifest = {
 		holds: {
 			description: 'Holds',
 			record_label: 'record.name',
-			fields: { name: { kind: 'text' } }
+			fields: { name: { kind: 'text' }, stamp: { kind: 'text', optional: true } }
 		},
 		postings: {
 			description: 'Postings',
 			record_label: 'record.source',
-			fields: { source: { kind: 'text' }, carrier: { kind: 'text', optional: true } }
+			fields: { source: { kind: 'text' }, carrier: { kind: 'text', optional: true }, mark: { kind: 'text', optional: true } }
 		}
 	},
 	relationships: { 'steps.leaf': { to: 'leaves', inverse: 'steps', owned: true } },
@@ -89,6 +89,16 @@ const source = `export default { model: {
 			if (rows.some((row) => row.name === 'counted')) {
 				const { leaves } = yield* ctx.query({ leaves: { as_of: 'act', where: { name: { eq: 'counted' } } } });
 				if (leaves.rows.length !== 1) return yield* ctx.refuse('The act read lost its row.');
+			}
+			if (ctx.approving && rows.some((row) => row.name === 'stamped')) {
+				const { holds } = yield* ctx.query({ holds: { where: { name: { eq: 'hold stamped' } } } });
+				return {
+					sets: changes.map(({ set }) => set),
+					on_approved: {
+						postings: { create: [{ source: 'stamped', mark: 'approved' }] },
+						holds: { update: holds.rows.map(({ id, revision }) => ({ target: { id, revision }, set: { stamp: 'approved' } })) }
+					}
+				};
 			}
 			return {
 				sets: changes.map(({ set }) => set),
@@ -228,6 +238,22 @@ layer(workspace, { excludeTestServices: true })('on_approved', (it) => {
 			expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
 			expect(yield* f.postings('annual')).toEqual([{ source: 'annual', carrier: null }]);
 			expect(yield* f.heard(id)).toEqual([{ verb: 'create', records: [id] }]);
+		})
+	);
+
+	it.effect('writes any stored field in the decision, as when nothing holds the write', () =>
+		Effect.gen(function* () {
+			const f = yield* fixture;
+			const t = yield* TestWorkspace;
+			const request = held(yield* f.act('create', [{ name: 'stamped' }]));
+			expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
+			// no writer may set `postings.mark`, and nobody may update a hold: the callback's rows are the workspace's own
+			expect(
+				yield* t.db.rows(Schema.Struct({ mark: Schema.NullOr(Schema.String), stamp: Schema.NullOr(Schema.String) }), {
+					text: "SELECT p.mark, h.stamp FROM postings p, holds h WHERE p.source = 'stamped' AND h.name = 'hold stamped'",
+					params: []
+				})
+			).toEqual([{ mark: 'approved', stamp: 'approved' }]);
 		})
 	);
 
