@@ -12,7 +12,6 @@ import type {
 	LayerAggRow,
 	LayerOrderBy,
 	Measures,
-	Page,
 	PageTotal,
 	Revision
 } from './ctx.ts';
@@ -284,12 +283,13 @@ type FieldList<C, P extends string, O, F, Node> = Node extends { readonly fields
 			}
 	: readonly F[];
 
-type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = never> = Node extends {
+/** `Reach`: whether a filter through a link takes what the link's layer offers (`'none'`), or its own model's read too (`'own'`). */
+type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = never, Reach extends 'none' | 'own' = 'none'> = Node extends {
 	readonly aggregate: CodeModeJsonNode;
 }
 	? {
 			readonly output?: AllowedOutputs;
-			readonly where?: QueryWhere<C, O>;
+			readonly where?: QueryWhere<C, O, Reach>;
 			readonly aggregate: Omit<Measures<C, O>, 'where'> & {
 				readonly by?: Bucket<C, O> | readonly Bucket<C, O>[];
 			};
@@ -304,7 +304,7 @@ type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = n
 	  }
 	: {
 			readonly output?: AllowedOutputs;
-			readonly where?: QueryWhere<C, O>;
+			readonly where?: QueryWhere<C, O, Reach>;
 			readonly fields?: FieldList<C, C & string, O, ReadField<C, O> | Own, Node>;
 			readonly order_by?: OrderBy<C, O>;
 			readonly limit?: number;
@@ -316,11 +316,11 @@ type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = n
 			readonly approvals?: boolean;
 	  };
 
-type CodeModeLayerRequest<C, P, O, Node = {}, Own = never> = Node extends {
+type CodeModeLayerRequest<C, P, O, Node = {}, Own = never, Reach extends 'none' | 'own' = 'none'> = Node extends {
 	readonly aggregate: CodeModeJsonNode;
 }
 	? {
-			readonly where?: QueryLayerWhere<C, P, O>;
+			readonly where?: QueryLayerWhere<C, P, O, Reach>;
 			readonly aggregate: LayerAggregate<C, P, O>;
 			readonly fields?: NoRowsInAggregate;
 			readonly search?: NoRowsInAggregate;
@@ -328,7 +328,7 @@ type CodeModeLayerRequest<C, P, O, Node = {}, Own = never> = Node extends {
 			readonly limit?: number;
 	  }
 	: {
-			readonly where?: QueryLayerWhere<C, P, O>;
+			readonly where?: QueryLayerWhere<C, P, O, Reach>;
 			readonly fields?: FieldList<C, P & string, O, LayerField<C, P, O> | Own, Node>;
 			readonly order_by?: LayerOrderBy<LayerField<C, P, O> & string>;
 			readonly limit?: number;
@@ -365,7 +365,8 @@ type CodeModeJoin<Scope extends CodeModeScope, C, P extends string, Node, O> = C
 	P,
 	O,
 	Node,
-	OwnFields<Scope, PathModel<C, P>>
+	OwnFields<Scope, PathModel<C, P>>,
+	'own'
 > &
 	CodeModeRequestChildren<Scope, C, P, Node, O>;
 
@@ -447,7 +448,7 @@ type ResolvedOutput<Scope extends CodeModeScope, R, C> = C extends keyof R
 		: AllowedOutputOf<Scope, C>;
 
 type CodeModeRootSpec<Scope extends CodeModeScope, C extends keyof Scope['reads'] & ReadableName, R extends { readonly [P in C]: unknown }> =
-	CodeModeRootRequest<C, ResolvedOutput<Scope, R, C>, AllowedOutputOf<Scope, C>, R[C], OwnFields<Scope, C>> &
+	CodeModeRootRequest<C, ResolvedOutput<Scope, R, C>, AllowedOutputOf<Scope, C>, R[C], OwnFields<Scope, C>, 'own'> &
 		CodeModeRequestChildren<Scope, C, C, R[C], ResolvedOutput<Scope, R, C>>;
 
 /** A read under a name of its own, `late: { model: 'orders', … }`, as a request of that model alone. */
@@ -456,6 +457,10 @@ type NamedRead<Node, M extends string> = { readonly [P in M]: Omit<Node, 'model'
 type CodeModeRequestSpec<Scope extends CodeModeScope, R> = {
 	readonly [K in keyof R]: K extends Scope['ledgers']
 		? CodeModeLedgerRequestMap[K]
+		: R[K] extends { readonly ledger: infer L extends string }
+			? L extends Scope['ledgers']
+				? { readonly ledger: L } & CodeModeLedgerRequestMap[L]
+				: `error: '${L}' is no ledger you may read`
 		: R[K] extends { readonly model: infer M extends string }
 			? M extends keyof Scope['reads'] & ReadableName
 				? { readonly model: M } & CodeModeRootSpec<Scope, M, NamedRead<R[K], M>>
@@ -498,7 +503,7 @@ type MeasuredRow<A, Row> = Simplify<
 		readonly [M in keyof Row & 'count' as A extends { readonly by: unknown } | { readonly count: true } ? M : never]: number;
 	} & {
 		readonly [M in keyof Row & keyof A & FieldMeasure]: A[M] extends readonly (infer F extends string)[]
-			? { readonly [K in F & keyof NonNullable<Row[M]>]: Plain<Exclude<NonNullable<Row[M]>[K], undefined>> }
+			? { readonly [K in F & keyof NonNullable<Row[M]>]: M extends 'sum' | 'avg' ? Amount | null : Plain<Exclude<NonNullable<Row[M]>[K], undefined>> }
 			: never;
 	}
 >;
@@ -507,9 +512,9 @@ type CodeModeSubAnswer<Scope extends CodeModeScope, C, Q extends string, R, T, S
 	? CodeModeLayerRow<Scope, C, Q, R> | null
 	: AtPath<R, Q> extends { readonly aggregate: infer A extends object }
 		? A extends { readonly by: infer By }
-			? readonly MeasuredRow<A, LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>, By>>[]
+			? MeasuredRow<A, LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>, By>>[]
 			: MeasuredRow<A, LayerAggRow<C, Q, ResolvedOutput<Scope, R, C>>>
-		: readonly CodeModeLayerRow<Scope, C, Q, R>[];
+		: CodeModeLayerRow<Scope, C, Q, R>[];
 
 /** A row's value as a script holds it: ids, dates and instants are plain strings, as they cross the wire. */
 type Plain<V> = V extends Id<string> | PlainDate | Instant | PlainTime | ZoneValue
@@ -522,6 +527,15 @@ type Plain<V> = V extends Id<string> | PlainDate | Instant | PlainTime | ZoneVal
 				? { readonly start: string; readonly end: string | null }
 				: V;
 
+/** An amount as a script holds it: exact decimal text, a type of its own because arithmetic (but for `+`) takes it as it is. */
+type Amount = `${number}`;
+/** Field `F` of a row, as a script holds it. */
+type PlainColumn<T, F> = F extends keyof Columns<T>
+	? Columns<T>[F] extends { readonly kind: 'decimal' | 'money' | 'sum'; readonly many?: false }
+		? Amount | Extract<ColumnValue<T, F>, null>
+		: Plain<ColumnValue<T, F>>
+	: Plain<ColumnValue<T, F>>;
+
 type CodeModeLayerRow<
 	Scope extends CodeModeScope,
 	C,
@@ -533,7 +547,7 @@ type CodeModeLayerRow<
 	{ readonly id: string } & {
 		readonly [
 			F in Exclude<CodeModeLayerPick<Scope, C, P, R>, S | 'id'> & (keyof Columns<T> | keyof OneRels<T>)
-		]: Plain<ColumnValue<T, F>>;
+		]: PlainColumn<T, F>;
 	} & {
 		readonly [Q in S]: `${P}.${Q}` extends ReadPath<C, ResolvedOutput<Scope, R, C>>
 			? CodeModeSubAnswer<Scope, C, `${P}.${Q}`, R, T, Q>
@@ -559,6 +573,8 @@ type CodeModeRootRow<Scope extends CodeModeScope, C extends string, R> = Simplif
 	CodeModeLayerRow<Scope, C, C, R> & RowState<C> & CodeModeRootExtras<AtPath<R, C>>
 >;
 
+/** A page as a script holds it: its rows are the script's own, to sort where they stand. */
+type Page<T> = { readonly rows: T[]; readonly next: string | null };
 type CodeModeRootAnswer<Scope extends CodeModeScope, C extends string, R> = AtPath<R, C> extends {
 	readonly aggregate: infer A extends object;
 }
@@ -573,15 +589,18 @@ type CodeModeRootAnswer<Scope extends CodeModeScope, C extends string, R> = AtPa
  * The strongly-typed answer returned by Code Mode `tools.read({ request })`, per requested root or ledger. A request the
  * checker cannot see (a helper's untyped parameter) answers as untyped as it was asked.
  */
-export type CodeModeReadAnswer<Scope extends CodeModeScope, R> = 0 extends 1 & R
-	? R
-	: {
-			readonly [K in keyof R & string]: K extends CodeModeLedgerName
-				? CodeModeLedgerAnswerMap[K]
-				: R[K] extends { readonly model: infer M extends string }
-					? CodeModeRootAnswer<Scope, M, NamedRead<R[K], M>>
-					: CodeModeRootAnswer<Scope, K, R>;
-		};
+export type CodeModeReadAnswer<Scope extends CodeModeScope, R> = 0 extends 1 & R ? R : ReadAnswers<Scope, R>;
+// `in out`: two answers are told apart by what was asked. Without it one mistake in a `Promise.all` has the compiler work
+// out how every model's rows vary with the scope, which takes it half a minute.
+type ReadAnswers<in out Scope extends CodeModeScope, in out R> = {
+	readonly [K in keyof R & string]: K extends CodeModeLedgerName
+		? CodeModeLedgerAnswerMap[K]
+		: R[K] extends { readonly ledger: infer L extends CodeModeLedgerName }
+			? CodeModeLedgerAnswerMap[L]
+			: R[K] extends { readonly model: infer M extends string }
+				? CodeModeRootAnswer<Scope, M, NamedRead<R[K], M>>
+				: CodeModeRootAnswer<Scope, K, R>;
+};
 
 // ── scoped writes (`tools.act`) ──
 

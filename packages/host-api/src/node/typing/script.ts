@@ -23,6 +23,7 @@ import {
 	isMethodDeclaration,
 	isNewExpression,
 	isNoSubstitutionTemplateLiteral,
+	isNumericLiteral,
 	isObjectLiteralExpression,
 	isParenthesizedExpression,
 	isPropertyAccessExpression,
@@ -281,8 +282,9 @@ const CHANGES_LIST: ReadonlySet<string> = new Set(['push', 'pop', 'shift', 'unsh
 /** The name a statement changes in place: `x` in `x.a.b = 1` and `x.list.push(1)`. */
 function changedName(node: Node): string | undefined {
 	let of: Node | undefined;
-	if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.EqualsToken) of = node.left;
-	else if (isCallExpression(node) && isPropertyAccessExpression(node.expression) && CHANGES_LIST.has(node.expression.name.text))
+	// (a member set later, `request.orders.after = next`, leaves the rest as written)
+	if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.EqualsToken) return isIdentifier(node.left) ? node.left.text : undefined;
+	if (isCallExpression(node) && isPropertyAccessExpression(node.expression) && CHANGES_LIST.has(node.expression.name.text))
 		of = node.expression.expression;
 	while (of !== undefined && (isPropertyAccessExpression(of) || isElementAccessExpression(of))) of = of.expression;
 	return of !== undefined && isIdentifier(of) ? of.text : undefined;
@@ -439,9 +441,10 @@ function ownWords(message: string, path: readonly string[], beside: Spot['beside
 	const unread = /^Property '([^']+)' does not exist on type '\{ readonly (?:\$label\?|id): /.exec(message)?.[1];
 	if (unread !== undefined)
 		return `The rows of this read do not have '${unread}': name it in the read's fields, or join it if it is a link.`;
-	const answer = /^(?:Property '([^']+)' does not exist on type|Type) '\{ readonly "?(\$?\w+)"?: (?:Page<|\{ readonly (?:count|sum|avg|min|max):)/.exec(message);
+	const answer = /^(?:Property '([^']+)' does not exist on type|Type) '(?:ReadAnswers<CodeModeScope, \{ readonly "?(\$?\w+)"?: |\{ readonly "?(\$?\w+)"?: (?:Page<|\{ readonly (?:count|sum|avg|min|max):))/.exec(message),
+		model = answer?.[2] ?? answer?.[3];
 	if (answer !== null && (answer[1] !== undefined || message.includes('[Symbol.iterator]')))
-		return `${ANSWER_BY_MODEL}.${answer[2]}.rows, or .${answer[2]}.count and .sum of an aggregate, not ${answer[1] === undefined ? 'the answer itself' : `.${answer[1]}`}.`;
+		return `${ANSWER_BY_MODEL}.${model}.rows, or .${model}.count and .sum of an aggregate, not ${answer[1] === undefined ? 'the answer itself' : `.${answer[1]}`}.`;
 	const key = path.at(-1),
 		of = path.at(-2);
 	// what the types refuse as a whole (`never`) or in words cut short: the keys say which
@@ -860,6 +863,16 @@ function nodeAtSpan(sf: SourceFile, start: number, end: number): Node | undefine
 	return covering(sf);
 }
 
+/** Whether the code at `[start, end)` says how a `sort` compares two of its rows. */
+export function inSort(sf: SourceFile, start: number, end: number): boolean {
+	for (let at = nodeAtSpan(sf, start, end); at?.parent !== undefined; at = at.parent)
+		if (isArrowFunction(at) || isFunctionExpression(at)) {
+			const call = at.parent;
+			return isCallExpression(call) && isPropertyAccessExpression(call.expression) && /^(?:sort|toSorted)$/.test(call.expression.name.text);
+		}
+	return false;
+}
+
 const isAccess = (node: Node) => isPropertyAccessExpression(node) || isElementAccessExpression(node);
 const isFallback = (node: Node) =>
 	isBinaryExpression(node) &&
@@ -950,6 +963,63 @@ export function arithmeticOperands(
 		: { operands: [node], adds: false };
 }
 const ADDS: ReadonlySet<SyntaxKind> = new Set([SyntaxKind.PlusToken, SyntaxKind.PlusEqualsToken]);
+
+/** The operators that compare two texts letter by letter. */
+const BY_SIZE: ReadonlySet<SyntaxKind> = new Set([
+	SyntaxKind.LessThanToken,
+	SyntaxKind.LessThanEqualsToken,
+	SyntaxKind.GreaterThanToken,
+	SyntaxKind.GreaterThanEqualsToken
+]);
+/** What `+` puts together in `node`, however many: `a + (b + c)` is three. */
+const addends = (node: Expression): readonly Expression[] => {
+	if (isParenthesizedExpression(node)) return addends(node.expression);
+	return isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.PlusToken
+		? [...addends(node.left), ...addends(node.right)]
+		: [node];
+};
+/** The total a `reduce` that starts at a number carries on: `s` in `rows.reduce((s, row) => s + …, 0)`. */
+const runningTotal = (node: Expression): boolean => {
+	if (!isIdentifier(node)) return false;
+	for (let at: Node = node; at.parent !== undefined; at = at.parent) {
+		if (!isArrowFunction(at) && !isFunctionExpression(at)) continue;
+		const names = at.parameters.map(({ name }) => (isIdentifier(name) ? name.text : undefined)),
+			call = at.parent;
+		if (!names.includes(node.text)) continue;
+		return (
+			names[0] === node.text &&
+			isCallExpression(call) &&
+			isPropertyAccessExpression(call.expression) &&
+			call.expression.name.text === 'reduce' &&
+			call.arguments[1] !== undefined &&
+			isNumericLiteral(call.arguments[1])
+		);
+	}
+	return false;
+};
+/** Whether a value is a number by how the script writes it, whatever the check makes of it: `x ?? 0`, a `reduce`'s total. */
+export const numberAsWritten = (node: Expression): boolean =>
+	runningTotal(node) ||
+	(isBinaryExpression(node) &&
+		(node.operatorToken.kind === SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === SyntaxKind.BarBarToken) &&
+		isNumericLiteral(node.right));
+/** Each sum of a script with all it adds up, a sum of sums as one, and the two sides of each comparison by size. */
+export function sumsAndComparisons(
+	sf: SourceFile
+): readonly { readonly of: readonly Expression[]; readonly adds: boolean }[] {
+	const found: { readonly of: readonly Expression[]; readonly adds: boolean }[] = [];
+	const visit = (node: Node, within: boolean): void => {
+		const kind = isBinaryExpression(node) ? node.operatorToken.kind : undefined,
+			adds = kind !== undefined && ADDS.has(kind);
+		if (isBinaryExpression(node) && adds && !within)
+			found.push({ of: [...addends(node.left), ...addends(node.right)], adds });
+		if (isBinaryExpression(node) && kind !== undefined && BY_SIZE.has(kind))
+			found.push({ of: [node.left, node.right], adds });
+		node.forEachChild((child) => visit(child, adds || (within && isParenthesizedExpression(node))));
+	};
+	visit(sf, false);
+	return found;
+}
 
 /** Strips TypeScript types from the wrapped Code Mode script into ES2024 JS body text via Rolldown's native transformer. */
 export function stripScriptToJs(

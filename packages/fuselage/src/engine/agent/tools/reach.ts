@@ -1,6 +1,6 @@
 // What a read asks of a joined record that its layer does not offer: the record's own model answers it, by the row's id,
 // as the same actor. A layer answers what its owner declared for pages; a person who may read a product may ask its name
-// wherever it is joined.
+// wherever it is joined, and filter by it wherever it is linked.
 import type { Json } from '../../../decl/values.ts';
 import { exposed } from '../../access/authority.ts';
 import type { Authority } from '../../contracts.ts';
@@ -39,10 +39,13 @@ export const linkedModel = (m: EngineManifest, a: Authority, model: string, fiel
 	return typeof to === 'string' && readOutputs(m, a, to).length > 0 ? to : undefined;
 };
 
+/** The model whose rows stand at `path`, a root or a layer declared below it. */
+const modelAt = (m: EngineManifest, root: string, path: string) => (path === root ? root : layers(m)[root]?.[path]);
+
 /** What the actor's own read of the model behind `path` offers beyond the layer `output` declares there. */
 export function beyondLayer(m: EngineManifest, a: Authority, path: string, output: string) {
 	const [root = ''] = path.split('.', 1),
-		model = path === root ? root : layers(m)[root]?.[path],
+		model = modelAt(m, root, path),
 		own = model === undefined ? undefined : ownRead(m, a, model);
 	if (model === undefined || own === undefined) return undefined;
 	const offered = new Set(exposed(m, root, path, model, output)),
@@ -60,6 +63,32 @@ export function beyondLayer(m: EngineManifest, a: Authority, path: string, outpu
 			})
 		)
 	};
+}
+
+/** The fields and links a filter names of its own rows. */
+const filters = (where: Json): readonly string[] =>
+	isObj(where)
+		? Object.entries(where).flatMap(([key, value]) =>
+				key === 'and' || key === 'or' || key === 'not' ? [value].flat().flatMap(filters) : [key]
+			)
+		: [];
+
+/**
+ * The read that answers `where`, a filter of the rows at `path` through their `link`, when the layer joined there does not
+ * offer all it names: the actor's own, of the model the link leads to. `undefined` where the layer answers it, or where the
+ * rows do not say which record they link.
+ */
+export function filteredApart(m: EngineManifest, a: Authority, path: string, output: string, link: string, where: Json) {
+	const [root = ''] = path.split('.', 1),
+		model = modelAt(m, root, path);
+	if (model === undefined || !exposed(m, root, path, model, output).includes(link)) return undefined;
+	const to = linkedModel(m, a, model, link),
+		own = to === undefined ? undefined : ownRead(m, a, to);
+	if (to === undefined || own === undefined) return undefined;
+	const more = beyondLayer(m, a, `${path}.${link}`, output);
+	return more === undefined || filters(where).some((name) => more.fields.includes(name) || more.joins.includes(name))
+		? { model: to, output: own.output }
+		: undefined;
 }
 
 /** `node`, a read of `root`, as its layers answer it, with the second reads of what they do not offer. */

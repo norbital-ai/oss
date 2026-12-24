@@ -10,6 +10,7 @@ import type { Json } from '../src/decl/values.ts';
 import { Ai } from '../src/engine/ports.ts';
 import { Agents } from '../src/engine/services.ts';
 import { respond_system_1, TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
+import type { EngineManifest } from '../src/engine/manifest.ts';
 import { shop } from './support/shop.ts';
 
 const reply = (content: string, tool_calls: AiResponse['tool_calls'] = []): AiResponse => ({
@@ -20,11 +21,11 @@ const reply = (content: string, tool_calls: AiResponse['tool_calls'] = []): AiRe
 });
 
 /** The answer a script of `member`'s assistant gets for `request`. */
-const asked = Effect.gen(function* () {
+const asked = Effect.fnUntraced(function* (manifest: EngineManifest = shop) {
 	const queue: AiResponse[] = [];
 	const context = yield* Layer.build(
 		TestWorkspace.layer({
-			manifest: shop,
+			manifest,
 			now: '2026-02-01T00:00:00.000Z',
 			ports: Layer.succeed(Ai, {
 				ask: respond_system_1,
@@ -40,11 +41,9 @@ const asked = Effect.gen(function* () {
 	);
 	const t = Context.get(context, TestWorkspace),
 		agent = Context.get(context, Agents);
-	const read = Effect.fnUntraced(function* (member: string, request: Json) {
+	const script = Effect.fnUntraced(function* (member: string, code: string) {
 		queue.push(
-			reply('', [
-				{ id: randomUUID(), name: 'run_js', input: { code: `return await tools.read({ request: ${JSON.stringify(request)} });` } }
-			]),
+			reply('', [{ id: randomUUID(), name: 'run_js', input: { code } }]),
 			reply('done')
 		);
 		const conversation = yield* agent.start({ owner: member });
@@ -53,34 +52,41 @@ const asked = Effect.gen(function* () {
 		const rows = yield* agent.transcript(conversation);
 		return JSON.stringify(required(rows.find(({ role }) => role === 'tool')).content);
 	});
-	return { t, read };
+	const read = (member: string, request: Json) =>
+		script(member, `return await tools.read({ request: ${JSON.stringify(request)} });`);
+	return { t, read, script };
+});
+
+/** `asked` over two orders, one of bowls from a depot and one of cups, with an administrator and a clerk to ask. */
+const stocked = Effect.gen(function* () {
+	const { t, read, script } = yield* asked();
+	const [admin, clerk] = [randomUUID(), randomUUID()];
+	yield* t.db.write({
+		text: "INSERT INTO sys_user (id, email, name, admin, kind) VALUES ($1,'admin@x.test','Admin',true,'staff'), ($2,'clerk@x.test','Clerk',false,'staff')",
+		params: [admin, clerk]
+	});
+	const team = randomUUID();
+	yield* t.db.write({
+		text: "INSERT INTO sys_team (id, name, policies) VALUES ($1,'Clerks',ARRAY['clerk'])",
+		params: [team]
+	});
+	yield* t.db.write({ text: 'UPDATE sys_user SET team = $1 WHERE id = $2', params: [team, clerk] });
+	const [maker, depot, bowl, cup, first, second] = Array.from({ length: 6 }, () => randomUUID());
+	for (const [text, ...params] of [
+		["INSERT INTO makers (id, name, country) VALUES ($1,'Kiln','SG')", maker],
+		["INSERT INTO depots (id, name) VALUES ($1,'North')", depot],
+		["INSERT INTO products (id, code, name, spec, maker) VALUES ($1,'P-1','Bowl','20 cm',$3), ($2,'P-2','Cup','8 cm',$3)", bowl, cup, maker],
+		["INSERT INTO orders (id, title, net, depot) VALUES ($1,'First',5,$3), ($2,'Second',7,NULL)", first, second, depot],
+		['INSERT INTO lines (id, "order", product, quantity) VALUES (gen_random_uuid(),$1,$3,1), (gen_random_uuid(),$1,$3,2), (gen_random_uuid(),$2,$4,3)', first, second, bowl, cup]
+	] as const)
+		yield* t.db.write({ text, params: params.map((id) => required(id)) });
+	return { t, read, script, admin, clerk };
 });
 
 it.live('a joined record answers what its own read gives, and refuses what the person may not read', () =>
 	Effect.scoped(
 		Effect.gen(function* () {
-			const { t, read } = yield* asked;
-			const [admin, clerk] = [randomUUID(), randomUUID()];
-			yield* t.db.write({
-				text: "INSERT INTO sys_user (id, email, name, admin, kind) VALUES ($1,'admin@x.test','Admin',true,'staff'), ($2,'clerk@x.test','Clerk',false,'staff')",
-				params: [admin, clerk]
-			});
-			const team = randomUUID();
-			yield* t.db.write({
-				text: "INSERT INTO sys_team (id, name, policies) VALUES ($1,'Clerks',ARRAY['clerk'])",
-				params: [team]
-			});
-			yield* t.db.write({ text: 'UPDATE sys_user SET team = $1 WHERE id = $2', params: [team, clerk] });
-			const [maker, depot, bowl, cup, first, second] = Array.from({ length: 6 }, () => randomUUID());
-			for (const [text, ...params] of [
-				["INSERT INTO makers (id, name, country) VALUES ($1,'Kiln','SG')", maker],
-				["INSERT INTO depots (id, name) VALUES ($1,'North')", depot],
-				["INSERT INTO products (id, code, name, spec, maker) VALUES ($1,'P-1','Bowl','20 cm',$3), ($2,'P-2','Cup','8 cm',$3)", bowl, cup, maker],
-				["INSERT INTO orders (id, title, net, depot) VALUES ($1,'First',5,$3), ($2,'Second',7,NULL)", first, second, depot],
-				['INSERT INTO lines (id, "order", product, quantity) VALUES (gen_random_uuid(),$1,$3,1), (gen_random_uuid(),$1,$3,2), (gen_random_uuid(),$2,$4,3)', first, second, bowl, cup]
-			] as const)
-				yield* t.db.write({ text, params: params.map((id) => required(id)) });
-
+			const { read, admin, clerk } = yield* stocked;
 			const whole = yield* read(admin, {
 				orders: {
 					fields: ['title'],
@@ -108,6 +114,117 @@ it.live('a joined record answers what its own read gives, and refuses what the p
 			expect(hidden).not.toContain('Cup');
 			// a model the clerk does not read at all joins nowhere
 			expect(yield* read(clerk, { orders: { depot: { fields: ['name'] } } })).not.toContain('North');
+		})
+	)
+);
+
+it.live('a link is filtered by what its own read gives, and finds only what the person may read', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { read, admin, clerk } = yield* stocked;
+			const titles = (member: string, where: Json) =>
+				Effect.map(read(member, { orders: { fields: ['title'], where } }), (answer) =>
+					['First', 'Second'].filter((title) => answer.includes(title))
+				);
+			const cup: Json = { lines: { some: { product: { is: { name: { eq: 'Cup' } } } } } };
+			// the layer joins a product by its code alone
+			expect(yield* titles(admin, cup)).toEqual(['Second']);
+			expect(yield* titles(admin, { not: cup })).toEqual(['First']);
+			expect(yield* titles(admin, { or: [cup, { title: { eq: 'First' } }] })).toEqual(['First', 'Second']);
+			// no layer joins a depot at all, and a product's maker answers its name alone
+			expect(yield* titles(admin, { depot: { is: { name: { eq: 'North' } } } })).toEqual(['First']);
+			// (an order without a depot is not one of the North depot)
+			expect(yield* titles(admin, { not: { depot: { is: { name: { eq: 'North' } } } } })).toEqual(['Second']);
+			expect(
+				yield* titles(admin, { lines: { some: { product: { is: { maker: { is: { country: { eq: 'MY' } } } } } } } })
+			).toEqual([]);
+			const bowls = yield* read(admin, {
+				orders: {
+					fields: ['title'],
+					lines: { where: { product: { is: { name: { eq: 'Bowl' } } } }, aggregate: { count: true } }
+				}
+			});
+			expect(bowls.replaceAll('\\', '')).toContain('"lines":{"count":2},"title":"First"');
+
+			// the clerk reads products of one code: what they may not read matches nothing, by name or by its absence
+			expect(yield* titles(clerk, cup)).toEqual([]);
+			expect(yield* titles(clerk, { lines: { some: { product: { is: { name: { eq: 'Bowl' } } } } } })).toEqual(['First']);
+			// a model they do not read at all filters nothing
+			expect(yield* read(clerk, { orders: { where: { depot: { is: { name: { eq: 'North' } } } } } })).not.toContain('First');
+		})
+	)
+);
+
+it.live('a read of more rows than a page holds answers its first page, and says so unless the script reads on', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { t, script, admin } = yield* stocked;
+			yield* t.db.write({
+				text: "INSERT INTO products (id, code, name, spec, maker) SELECT gen_random_uuid(), 'X-' || n, 'Plate', '', (SELECT id FROM makers) FROM generate_series(1, 10001) n",
+				params: []
+			});
+			const said = 'products: the first 10000 of 10003 rows alone were read';
+			expect(
+				yield* script(admin, "const r = await tools.read({ request: { products: { fields: ['code'] } } }); return r.products.rows.length;")
+			).toContain(said);
+			const whole = yield* script(
+				admin,
+				"let after, count = 0; do { const r = await tools.read({ request: { products: { fields: ['code'], ...(after ? { after } : {}) } } }); count += r.products.rows.length; after = r.products.next; } while (after); return { count };"
+			);
+			expect(whole).toContain('10003');
+			expect(whole).not.toContain('alone were read');
+			// a limit the script states is what it asked for
+			expect(
+				yield* script(admin, "const r = await tools.read({ request: { products: { fields: ['code'], limit: 5 } } }); return r.products.rows.length;")
+			).not.toContain('alone were read');
+		})
+	)
+);
+
+/** The shop, whose orders are each priced in a currency of their own. */
+const abroad: EngineManifest = {
+	...shop,
+	models: {
+		...shop.models,
+		orders: {
+			...shop.models.orders,
+			fields: {
+				...shop.models.orders.fields,
+				price: { kind: 'money', currency: 'currency', optional: true },
+				currency: { kind: 'currency' }
+			}
+		}
+	}
+};
+it.live('a total over several currencies says each one, and the answer says why', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { t, script } = yield* asked(abroad);
+			const admin = randomUUID();
+			yield* t.db.write({
+				text: "INSERT INTO sys_user (id, email, name, admin, kind) VALUES ($1,'admin@x.test','Admin',true,'staff')",
+				params: [admin]
+			});
+			yield* t.db.write({
+				text: "INSERT INTO orders (id, title, net, price, currency) VALUES (gen_random_uuid(),'A',1,10,'SGD'), (gen_random_uuid(),'A',1,5,'SGD'), (gen_random_uuid(),'A',1,3,'USD'), (gen_random_uuid(),'B',1,7,'USD'), (gen_random_uuid(),'C',1,NULL,'SGD')",
+				params: []
+			});
+			const totals = (aggregate: string, rest = '') =>
+				Effect.map(
+					script(admin, `const r = await tools.read({ request: { orders: { aggregate: ${aggregate}${rest} } } }); return r.orders;`),
+					(answer) => answer.replaceAll('\\', '')
+				);
+			const whole = yield* totals("{ count: true, sum: ['price', 'net'] }");
+			expect(whole).toMatch(/"price":"15(\.0+)? SGD, 10(\.0+)? USD"/);
+			expect(whole).toContain('orders: price is in several currencies');
+			const grouped = yield* totals("{ count: true, sum: ['price'], max: ['price'], by: ['title'] }");
+			for (const part of [/"title":"A"\}.*?"max":\{"price":"10(\.0+)? SGD, 3(\.0+)? USD"\}/, /"price":"7(\.0+)? USD"/, /"price":null/])
+				expect(grouped).toMatch(part);
+			// grouped by it, or held to one, an amount is a number again
+			for (const one of [yield* totals("{ sum: ['price'], by: ['title', 'currency'] }"), yield* totals("{ sum: ['price'] }", ", where: { currency: { eq: 'SGD' } }")]) {
+				expect(one).toMatch(/"price":"15(\.0+)?"/);
+				expect(one).not.toContain('several currencies');
+			}
 		})
 	)
 );

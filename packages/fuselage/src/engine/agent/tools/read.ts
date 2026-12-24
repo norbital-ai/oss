@@ -15,7 +15,7 @@ import { given, isObj } from '../json.ts';
 import { currencyOf } from './catalogue.ts';
 import { recordsTool } from './definitions.ts';
 import { before, err, guard, ok, readPaths } from './helpers.ts';
-import { apart, recordsAt, rowsAt, type Beyond } from './reach.ts';
+import { apart, filteredApart, recordsAt, rowsAt, type Beyond } from './reach.ts';
 import { ReadInput, ReadOptions, type ReadToolContext } from './types.ts';
 
 export const readAs = (x: ReadToolContext) => (ir: ReadIR) =>
@@ -56,7 +56,12 @@ const heldToOne = (where: unknown, path: readonly string[]): boolean => {
 };
 
 /** A measure that may add unlike amounts: the currency its rows name, and how to group it. */
-type Mixed = { readonly key: string; readonly message: string };
+type Mixed = {
+	readonly key: string;
+	readonly message: string;
+	readonly measure: (typeof MEASURES)[number];
+	readonly money: string;
+};
 /** Why `measure` over `path` adds unlike amounts, said with how to group it; `undefined` when it does not. */
 const mixedMeasure = (
 	m: EngineManifest,
@@ -76,10 +81,13 @@ const mixedMeasure = (
 		? undefined
 		: {
 				key,
+				measure,
+				money: path,
 				message: `'${path}' is money in each row's own currency ('${key}'): a ${measure} across currencies adds unlike amounts. Group it by that currency: aggregate: { ${measure}: ['${path}'], by: ['${key}'] }.`
 			};
 };
 
+type JsonObject = { readonly [key: string]: Json };
 /** Each node of a read request under its path, an outer one before those it nests. */
 const nodesOf = (
 	path: string,
@@ -158,15 +166,102 @@ const refusalsOf = (x: ReadToolContext, request: ReadRequestJson, failure: Fusel
 /** An answer, or why the actor has none. */
 type Answered = Result.Result<Json, string>;
 
+/** The keys of a filter that say how, not what: what they hold is of the rows they stand on. */
+const JOINS_FILTERS: ReadonlySet<string> = new Set(['and', 'or', 'not', 'is', 'some', 'none', 'every']);
+/**
+ * `where`, a filter of the rows at `path`, with each link filtered by what its layer does not offer held to the ids of the
+ * records the actor's own read finds.
+ */
+const linksHeld: (
+	x: ReadToolContext,
+	path: string,
+	output: string,
+	where: Json,
+	at: { readonly as_of?: Json }
+) => Effect.Effect<Answered, EngineError> = Effect.fnUntraced(function* (x, path, output, where, at) {
+	if (Array.isArray(where))
+		return Result.all(yield* Effect.forEach(where, (one: Json) => linksHeld(x, path, output, one, at)));
+	if (!isObj(where)) return Result.succeed(where);
+	const held: [string, Json][] = [];
+	for (const [key, value] of Object.entries(where)) {
+		const is = isObj(value) ? value['is'] : undefined,
+			own = is === undefined ? undefined : filteredApart(x.engine.manifest, x.authority, path, output, key, is);
+		const below: Answered =
+			own === undefined || is === undefined
+				? yield* linksHeld(x, JOINS_FILTERS.has(key) ? path : `${path}.${key}`, output, value, at)
+				: Result.map(yield* idsWhere(x, own, is, at), (ids) => ({ in: ids }));
+		if (Result.isFailure(below)) return below;
+		held.push([key, below.success]);
+	}
+	return Result.succeed(Object.fromEntries(held));
+});
+
+/** The ids of the records of `model` the actor reads that match `where`. */
+const idsWhere = Effect.fnUntraced(function* (
+	x: ReadToolContext,
+	{ model, output }: { readonly model: string; readonly output: string },
+	where: Json,
+	at: { readonly as_of?: Json }
+): Effect.fn.Return<Result.Result<readonly string[], string>, EngineError> {
+	const got: Answered = yield* readRequest(x, { [model]: { output, fields: ['id'], where, limit: READ_LIMIT, ...at } });
+	if (Result.isFailure(got)) return Result.fail(got.failure);
+	const ids: string[] = [];
+	rowsAt(got.success, [model, 'rows'], (row) => {
+		if (typeof row['id'] === 'string') ids.push(row['id']);
+		return row;
+	});
+	return ids.length < READ_LIMIT
+		? Result.succeed(ids)
+		: Result.fail(`${READ_LIMIT} or more ${model} rows match: filter them more narrowly, or read from ${model} itself.`);
+});
+
+/** A read of the rows at `path` with every filter in it, its own and its relations', as `linksHeld` gives it. */
+const nodeHeld: (
+	x: ReadToolContext,
+	path: string,
+	output: string,
+	node: Json,
+	at: { readonly as_of?: Json }
+) => Effect.Effect<Answered, EngineError> = Effect.fnUntraced(function* (x, path, output, node, at) {
+	if (!isObj(node)) return Result.succeed(node);
+	const held: [string, Json][] = [];
+	for (const [key, value] of Object.entries(node)) {
+		const each: Answered =
+			key === 'where'
+				? yield* linksHeld(x, path, output, value, at)
+				: Object.hasOwn(ReadOptions.fields, key)
+					? Result.succeed(key === 'limit' && typeof value === 'number' ? Math.min(value, READ_LIMIT) : value)
+					: yield* nodeHeld(x, `${path}.${key}`, output, value, at);
+		if (Result.isFailure(each)) return each;
+		held.push([key, each.success]);
+	}
+	return Result.succeed(Object.fromEntries(held));
+});
+
 const readRequest = Effect.fn('AgentTool.read')(function* (
 	x: ReadToolContext,
-	request: ReadRequestJson
+	asked: ReadRequestJson
 ): Effect.fn.Return<Answered, EngineError> {
-	// rows that all name one currency are one amount: only those of several are refused
-	for (const { path, key, message, where, output } of mixedCurrency(x.engine.manifest, request)) {
-		const several = path.includes('.') || (yield* currenciesOf(x, path, key, { where, output })) > 1;
-		if (several) return Result.fail(message);
+	const request: Record<string, Json> = {};
+	for (const [root, node] of Object.entries(asked)) {
+		const output = isObj(node) && typeof node['output'] === 'string' ? node['output'] : 'default',
+			held = yield* nodeHeld(x, root, output, node, isObj(node) && node['as_of'] !== undefined ? { as_of: node['as_of'] } : {});
+		if (Result.isFailure(held)) return held;
+		// a page and its `next`, as the tool says, where the engine would refuse a read of more rows than one page holds
+		request[root] =
+			isObj(held.success) && held.success['limit'] === undefined && held.success['aggregate'] === undefined
+				? { ...held.success, limit: READ_LIMIT }
+				: held.success;
 	}
+	// rows that all name one currency are one amount; of several, a root's are told by currency, a relation's are refused
+	const told: { readonly root: string; readonly node: JsonObject; readonly mixed: Mixed }[] = [];
+	for (const { path, where, output, ...mixed } of mixedCurrency(x.engine.manifest, request)) {
+		if (path.includes('.')) return Result.fail(mixed.message);
+		const node = request[path];
+		if (!isObj(node) || (yield* currenciesOf(x, path, mixed.key, { where, output })) < 2) continue;
+		told.push({ root: path, node, mixed });
+	}
+	for (const { root, mixed } of told) request[root] = unmeasured(request[root] ?? {}, mixed);
 	const parts = Object.entries(request).map(([root, node]) => ({
 		root,
 		...apart(x.engine.manifest, x.authority, root, node)
@@ -186,7 +281,71 @@ const readRequest = Effect.fn('AgentTool.read')(function* (
 			if (Result.isFailure(rows)) return rows;
 			whole = rows.success;
 		}
+	for (const { root, node, mixed } of told) {
+		const each = yield* byCurrency(x, whole, root, node, mixed);
+		if (Result.isFailure(each)) return each;
+		whole = each.success;
+	}
 	return Result.succeed(whole);
+});
+
+/** A read of totals without one measure, counting at least. */
+const unmeasured = (node: Json, { measure, money }: Mixed): Json => {
+	if (!isObj(node) || !isObj(node['aggregate'])) return node;
+	const { [measure]: asked, ...rest } = node['aggregate'],
+		others = texts(asked).filter((one) => one !== money);
+	return { ...node, aggregate: { count: true, ...rest, ...(others.length === 0 ? {} : { [measure]: others }) } };
+};
+/**
+ * `answer` with one measure of the totals at `root` over rows of several currencies, each said with its own: `12.50 CNY,
+ * 3.00 USD`, which no arithmetic takes for a number.
+ */
+const byCurrency = Effect.fnUntraced(function* (
+	x: ReadToolContext,
+	answer: Json,
+	root: string,
+	{ where, output, as_of, aggregate }: JsonObject,
+	{ key, measure, money, message }: Mixed
+): Effect.fn.Return<Answered, EngineError> {
+	const by = isObj(aggregate) && aggregate['by'] !== undefined ? [aggregate['by']].flat() : [],
+		got = yield* answerOf(x, {
+			[root]: {
+				...given({ where, output, as_of }),
+				aggregate: { by: [...by, key], [measure]: [money] },
+				limit: READ_LIMIT
+			}
+		}),
+		page = isObj(got) ? got[root] : undefined;
+	if (!isObj(page) || !Array.isArray(page['rows']) || typeof page['next'] === 'string') return Result.fail(message);
+	const groupOf = (of: Json | undefined) =>
+			JSON.stringify(
+				Object.entries(isObj(of) ? of : {})
+					.filter(([name]) => name !== key)
+					.sort(([a], [b]) => (a < b ? -1 : 1))
+			),
+		amounts = new Map<string, string[]>();
+	for (const row of page['rows']) {
+		if (!isObj(row) || !isObj(row['key']) || !isObj(row[measure])) continue;
+		const amount = row[measure][money];
+		if (amount === null || amount === undefined) continue;
+		const group = groupOf(row['key']);
+		amounts.set(group, [...(amounts.get(group) ?? []), `${String(amount)} ${String(row['key'][key])}`]);
+	}
+	const measured = (row: JsonObject): JsonObject => ({
+		...row,
+		[measure]: {
+			...(isObj(row[measure]) ? row[measure] : {}),
+			[money]: amounts.get(groupOf(row['key']))?.join(', ') ?? null
+		}
+	});
+	const totals = isObj(answer) ? answer[root] : undefined;
+	if (!isObj(answer) || !isObj(totals)) return Result.succeed(answer);
+	return Result.succeed({
+		...answer,
+		[root]: Array.isArray(totals['rows'])
+			? { ...totals, rows: totals['rows'].map((row: Json) => (isObj(row) ? measured(row) : row)) }
+			: measured(totals)
+	});
 });
 
 /** `answer` with what a second read asks of the rows of `root` it stands below, read by their ids from their own model. */

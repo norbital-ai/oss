@@ -50,14 +50,14 @@ export function bindRead(
 ): void {
 	if (records === undefined && names.length === 0) return;
 	add(recordsTool, function* ({ request }) {
-		// a read under a name of its own says its model, so that one request reads a model more than once (a ledger's
-		// `model` is a filter)
+		// a read under a name of its own says its model or its ledger, so that one request reads one more than once (a
+		// ledger's `model` is a filter)
 		const {
 			ledger = [],
 			named = [],
 			models = []
 		} = Object.groupBy(Object.entries(request), ([root, node]) =>
-			root.startsWith('$') ? 'ledger' : typeof node['model'] === 'string' ? 'named' : 'models'
+			root.startsWith('$') || typeof node['ledger'] === 'string' ? 'ledger' : typeof node['model'] === 'string' ? 'named' : 'models'
 		);
 		const parts: Part[] = [];
 		if (models.length + named.length > 0) {
@@ -76,10 +76,11 @@ export function bindRead(
 				});
 			}
 		}
-		for (const [root, node] of ledger) {
-			const answer = ledgers[root]?.(node);
+		for (const [root, { ledger: named, ...node }] of ledger) {
+			const name = typeof named === 'string' ? named : root,
+				answer = ledgers[name]?.(node);
 			if (answer === undefined)
-				return err(`No '${root}' you may read. Ledgers: ${names.join(', ') || 'none'}`);
+				return err(`No '${name}' you may read. Ledgers: ${names.join(', ') || 'none'}`);
 			parts.push({ answer, placed: (result) => ({ [root]: result }) });
 		}
 		const answers = yield* Effect.all(

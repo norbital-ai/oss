@@ -745,7 +745,6 @@ describe('code-mode static script & result linter', () => {
 			["return await tools.read({ request: { model: 'quotes', fields: ['title'] } });", /keyed by model name/],
 			["return await tools.read({ request: { quotes: { choose: ['title'] } } });", /'choose' is no relation .* read option \(fields, where/],
 			["return await tools.read({ request: { quotes: { group_by: 'title' } } });", /'group_by' is no relation .* aggregate: \{ count, sum, avg, min, max, by \}/],
-			["return await tools.read({ request: { quotes: { aggregate: { count: true, by: 'title' }, order_by: 'title' } } });", /aggregate answers totals in place of rows/],
 			["return (await tools.read({ request: { quotes: { aggregate: { count: true } } } })).count;", /A read answers by model: .*\.quotes\.count/],
 			["return (await tools.read({ request: { quotes: { aggregate: { count: true } } } })).quotes.max;", /'max' does not exist on type '\{ readonly count: number; \}'/],
 			["return (await tools.read({ request: { quotes: { fields: ['title'] } } })).rows;", /A read answers by model: \.quotes\.rows/],
@@ -753,7 +752,6 @@ describe('code-mode static script & result linter', () => {
 			["return await tools.read({ request: { quotes: { fields: ['id', 'titel'] } } });", /^'titel' is no field of quotes you may read/m],
 			["return await tools.read({ request: { quotes: { fields: { title: 1 } } } });", /fields is a list of field names/],
 			["return await tools.read({ request: { quotes: { columns: { title: true } } } });", /'columns' is no relation of quotes and no read option/],
-			["return await tools.read({ request: { quotes: { aggregate: { count: true }, by: ['title'] } } });", /'by' goes inside aggregate/],
 			["return await tools.read({ request: { quotes: { limit: 1 }, dear: { where: { amount: { gt: 9 } } } } });", /'dear' is no model or ledger you may read\. A read under a name of your own says its model: dear: \{ model:/],
 			["return await tools.read({ request: { dear: { model: 'quote', limit: 1 } } });", /'quote' is no model you may read/],
 			["return await tools.read({ request: { dear: { model: 'quotes', fields: ['titel'] } } });", /'titel' is no field of quotes you may read/],
@@ -794,6 +792,8 @@ describe('code-mode static script & result linter', () => {
 			"const r = await tools.read({ request: { orders: { fields: ['title'], lines: { fields: ['quantity'], product: { fields: ['code', 'name', 'spec'], maker: { fields: ['name'] } } } } } }); return r.orders.rows.flatMap((o) => o.lines.map((l) => `${l.product?.name.trim()} ${l.product?.maker?.name.trim()}`));",
 			"const r = await tools.read({ request: { orders: { fields: ['title'], depot: { fields: ['name'] } } } }); return r.orders.rows.map((o) => o.depot?.name.trim());",
 			"const r = await tools.read({ request: { products: { maker: { fields: ['country'] } } } }); return r.products.rows.map((p) => p.maker?.country.trim());",
+			// a filter by what the link's own read gives
+			"return await tools.read({ request: { orders: { where: { lines: { some: { product: { is: { name: { eq: 'a' } } } } } } } } });",
 			// a named output answers its model's other fields too
 			"const r = await tools.read({ request: { orders: { output: 'brief', fields: ['title', 'net'] } } }); return r.orders.rows.map((o) => [o.title, o.net]);"
 		]) {
@@ -804,8 +804,8 @@ describe('code-mode static script & result linter', () => {
 			["return await tools.read({ request: { orders: { lines: { product: { fields: ['colour'] } } } } });", /^'colour' is no field of orders\.lines\.product you may read/],
 			["const r = await tools.read({ request: { orders: { lines: { product: { fields: ['name'] } } } } }); return r.orders.rows[0]?.lines[0]?.product?.colour;", /^The rows of this read do not have 'colour'/],
 			["return await tools.read({ request: { orders: { depot: { fields: ['name'], where: { name: { eq: 'a' } } } } } });", /this link takes fields and the joins below it/],
-			// a filter still crosses only what the layers declare
-			["return await tools.read({ request: { orders: { where: { lines: { some: { product: { is: { name: { eq: 'a' } } } } } } } } });", /./]
+			// a filter crosses to what either of them gives, and to nothing else
+			["return await tools.read({ request: { orders: { where: { lines: { some: { product: { is: { colour: { eq: 'a' } } } } } } } } });", /./]
 		] as const) {
 			const res = await lint(code);
 			expect(res.ok ? '' : res.diagnostics[0]?.message, code).toMatch(said);
@@ -844,7 +844,16 @@ describe('code-mode static script & result linter', () => {
 				"'maker_id' is maker"
 			],
 			[read("{ products: { fields: ['name', '$sync'] } }"), '["name", "id"]', "products has no '$sync': left out"],
-			[read('{ runs: { "$runs": { limit: 1 } } }'), '{ "$runs": { limit: 1 } }', 'a ledger is read under its own name, "$runs"'],
+			[read('{ runs: { "$runs": { limit: 1 } } }'), 'runs: { ledger: "$runs", limit: 1 }', 'runs read as runs: { ledger: "$runs", … }'],
+			[read('{ runs: { "$runs": { limit: 1 } } }', 'return r.$runs.rows;'), '{ request: { "$runs": { limit: 1 } } }', 'a ledger is read under its own name, "$runs"'],
+			[read("{ orders: { aggregate: { count: true }, by: ['title'] } }", 'return r.orders.rows;'), 'aggregate: { by: ["title"], count: true }', 'by goes inside aggregate'],
+			[read("{ orders: { fields: ['title'], aggregate: { count: true, by: ['title'] } } }"), 'orders: { aggregate: {', 'aggregate answers totals, without fields'],
+			[read("{ orders: { aggregate: { sum: ['net'], by: ['title'] }, limit: 3, order_by: [{ net: 'desc' }] } }"), 'by: ["title"] } } } });', 'aggregate answers every group, unsorted'],
+			[read("{ orders: { aggregate: { count: true, by: ['title'] } } }", 'return r.orders.total;'), 'r.orders.rows.length', 'an aggregate has no total'],
+			[read("{ products: { fields: ['name', 'maker'] } }", 'return r.products.rows.map((p) => [p.maker?.id ?? p.maker, p.maker?.name]);'), '"maker": { fields: ["id", "name"] }', 'maker is an id in fields'],
+			["const q = { orders: { where: { title: { eq: 'a' } }, order_by: { net: 'desc' }, fields: ['title'] } };\nlet after; do { if (after) q.orders.after = after; const r = await tools.read({ request: q }); after = r.orders.next; } while (after); return 1;", 'q.orders.after = after', 'N+1'],
+			[read('{ runs: { model: "$runs", limit: 1 } }'), 'runs: { ledger: "$runs", limit: 1 }', '$runs is a ledger: runs: { ledger: "$runs", … }'],
+			[read("{ products: { where: { maker: { name: { eq: 'Kiln' } } } } }"), 'maker: { is: { name: { eq: "Kiln" } } }', 'a filter through a link is maker: { is: … }'],
 			["return await tools.read_file({ path: 'src/+workspace.ts' });", 'tools.workspace_read({ path:', 'workspace_read reads a source file by path']
 		] as const) {
 			const res = await lint(code);
@@ -858,7 +867,6 @@ describe('code-mode static script & result linter', () => {
 			[read("{ orders: { fields: ['title', 'colour'] } }", 'return r.orders.rows.map((o) => o.colour);'), /^'colour' is no field of orders you may read/],
 			[read("{ orders: { filter: { net: { gt: 1 } } } }"), /'filter' is no relation of orders and no read option/],
 			[read("{ products: { fields: ['maker'] } }", 'return r.products.rows.map((p) => [p.maker, p.maker?.name]);'), /A link listed in fields is its id/],
-			[read("{ orders: { aggregate: { count: true, by: ['title'] }, limit: 3, order_by: { net: 'desc' } } }"), /aggregate answers totals in place of rows/]
 		] as const) {
 			const res = await lint(code);
 			expect(res.ok ? res.js : res.diagnostics[0]?.message, code).toMatch(said);
@@ -875,7 +883,9 @@ describe('code-mode static script & result linter', () => {
 				fields: {
 					...shop.models.orders.fields,
 					slot: { kind: 'period', of: 'instant' },
-					term: { kind: 'period', of: 'date' }
+					term: { kind: 'period', of: 'date' },
+					price: { kind: 'decimal', scale: 2 },
+					cost: { kind: 'decimal', scale: 2 }
 				}
 			}
 		}
@@ -888,6 +898,9 @@ describe('code-mode static script & result linter', () => {
 		for (const [what, code] of [
 			['a time between two dates', `${rows}const asof = new Date('2026-01-31T00:00:00Z'); return r.orders.rows.map((o) => Math.floor((asof - new Date(o.due_on + 'T00:00:00Z')) / 86400000));`],
 			['minutes added up from two ends', `${rows}const m = {}; for (const o of r.orders.rows) { const x = (m[o.title] ??= { minutes: 0 }); x.minutes += (new Date(o.slot.start) - new Date('2026-01-01')) / 60000; } return m;`],
+			['sums over amounts', "const r = await tools.read({ request: { orders: { fields: ['price', 'cost'] } } }); return r.orders.rows.map((o) => [o.price * 1.09, (o.price - o.cost) / o.price, o.price > 100, o.cost === '' ? 0 : -o.cost]);"],
+			['totals over amounts', "const r = await tools.read({ request: { orders: { aggregate: { sum: ['price', 'cost'], by: ['title'] } } } }); return r.orders.rows.map((o) => [o.key.title, o.sum.price - o.sum.cost, o.sum.price / o.count]).sort((a, b) => b[1] - a[1]);"],
+			['one ledger read twice', "const r = await tools.read({ request: { failed: { ledger: '$runs', limit: 1 }, last: { ledger: '$runs', limit: 2 } } }); return [r.failed, r.last];"],
 			['a date before a number', `${rows}return r.orders.rows.filter((o) => new Date(o.slot.start) < Date.now()).length;`],
 			['a name written twice in an answer', `${rows}return { latest: r.orders.rows.length, total: r.orders.total, latest: r.orders.rows.slice(0, 5) };`],
 			['a fallback for what is never empty', `${rows}return r.orders.rows.map((o) => (o.net + 1) ?? 0);`],
@@ -913,6 +926,26 @@ describe('code-mode static script & result linter', () => {
 			const res = await lint(code);
 			expect(res.ok ? res.js : res.diagnostics.map(({ message }) => message).join('\n'), what).toMatch(said);
 		}
+		const sorted = await lint(`${rows}return r.orders.rows.map((o) => o.title).sort((a, b) => a - b);`);
+		expect(sorted.ok ? sorted.warnings.map(({ message }) => message) : sorted).toEqual([expect.stringContaining('a.localeCompare(b)')]);
+		// an amount is text to + and <: it is read as the number it is, and the answer says so
+		const prices = "const r = await tools.read({ request: { orders: { fields: ['title', 'price', 'cost'] } } });\n";
+		for (const [code, runs] of [
+			['let sum = 0; for (const o of r.orders.rows) sum += o.price; return sum;', 'sum += Number(o.price)'],
+			['return r.orders.rows.reduce((s, o) => s + o.price, 0);', 's + Number(o.price)'],
+			['const m = {}; for (const o of r.orders.rows) m[o.title] = (m[o.title] ?? 0) + o.price; return m;', '+ Number(o.price)'],
+			['return r.orders.rows.map((o) => o.price + (o.cost + 1));', 'Number(o.price) + (Number(o.cost) + 1)'],
+			['return r.orders.rows.sort((a, b) => (a.price < b.price ? 1 : -1));', 'Number(a.price) < Number(b.price)'],
+			['return r.orders.rows.map((o) => o.price.toFixed(1));', 'Number(o.price).toFixed(1)']
+		] as const) {
+			const res = await lint(`${prices}${code}`);
+			expect(res.ok ? res.js : res, code).toContain(runs);
+			expect(res.ok ? res.warnings.map(({ message }) => message) : [], code).toEqual([expect.stringContaining('an amount is exact text')]);
+		}
+		const unsure = await lint(`${prices}const m = {}; for (const o of r.orders.rows) (m[o.title] ??= { sum: 0 }).sum += o.price; return m;`);
+		expect(unsure.ok ? unsure.warnings.map(({ message }) => message) : unsure).toEqual([expect.stringContaining('Number(x) first')]);
+		const words = await lint(`${prices}return r.orders.rows.map((o) => o.title + ': ' + o.price + (o.price > 100 ? '!' : ''));`);
+		expect(words.ok ? words.warnings : words).toEqual([]);
 		// an end that is still open is no time: it runs, and the answer says so
 		const open = await lint(`${rows}return r.orders.rows.map((o) => (new Date(o.slot.end) - new Date(o.slot.start)) / 60000);`);
 		expect(open.ok ? open.warnings.map(({ message }) => message) : open).toEqual([expect.stringContaining('new Date(null) is 1 January 1970')]);
@@ -1184,7 +1217,7 @@ describe('code-mode static script & result linter', () => {
 		expect(api).not.toMatch(/\b(any|unknown)\b/);
 	});
 
-	it('statically enforces declared output relation layers, exposed nested fields, and aggregate-vs-fields exclusivity', async () => {
+	it('statically enforces declared output relation layers, exposed nested fields, and totals without fields', async () => {
 		const relManifest: EngineManifest = {
 			...manifest,
 			models: {
@@ -1246,13 +1279,15 @@ describe('code-mode static script & result linter', () => {
 		);
 		expect(badNestedField.ok).toBe(false);
 
-		// Combining fields + aggregate on the same layer rejected at static lint time
-		const badAggFields = await lintScript(
+		// Fields beside an aggregate on the same layer are left out, and the answer says so
+		const aggFields = await lintScript(
 			`const r = await tools.read({ request: { projects: { fields: ["title"], aggregate: { count: true } } } }); return { agg: r.projects };`,
 			spec,
 			{ http: false }
 		);
-		expect(badAggFields.ok).toBe(false);
+		expect(aggFields.ok ? aggFields.warnings.map(({ message }) => message) : aggFields).toEqual([
+			'aggregate answers totals, without fields'
+		]);
 
 		// Valid declared nested relation + separate aggregate read both pass
 		const good = await lintScript(

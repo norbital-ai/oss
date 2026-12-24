@@ -57,6 +57,8 @@ const {
 	after: _after,
 	...AUDIT_FILTERS
 } = AuditQuery.fields;
+/** The most events one page holds, however many are asked, as of every ledger. */
+const AUDIT_PAGE = 200;
 const AuditNode = Schema.Struct({
 	id: Schema.optionalKey(Schema.String),
 	after: Schema.optionalKey(Schema.NonEmptyString),
@@ -242,7 +244,8 @@ const readAudit = Effect.fn('AgentTool.audit')(function* (
 	audit: NonNullable<ToolContext['engine']['audit']>,
 	node: unknown
 ) {
-	const { id, ...query } = yield* ledgerNode(AuditNode, '$audit', node);
+	const asked = isObj(node) && typeof node['limit'] === 'number' ? { ...node, limit: Math.min(node['limit'], AUDIT_PAGE) } : node,
+		{ id, ...query } = yield* ledgerNode(AuditNode, '$audit', asked);
 	if (id === undefined) return ok(yield* audit.query({ order: 'newest', ...query }));
 	const event = yield* audit.detail(id);
 	return event === null ? err(`$audit: no event ${id}.`) : ok({ rows: [event], next: null });

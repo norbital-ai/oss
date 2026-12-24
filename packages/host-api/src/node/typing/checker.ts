@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isUnionType, TypeFlags, type Type } from '@typescript/native/unstable/async';
-import type { SourceFile } from '@typescript/native/unstable/ast';
+import type { Expression, SourceFile } from '@typescript/native/unstable/ast';
 import { Deferred, Duration, Effect, Exit, Option, Queue } from 'effect';
 import type {
 	DescribedType,
@@ -17,18 +17,20 @@ import type {
 	TypeDescribeInput
 } from '../../typing.ts';
 import { startCompiler, TypingError, type Compiler } from './process.ts';
-import { mended, mendsOf, modelsRead, type Mend } from './mend.ts';
+import { asNumber, mended, mendsOf, modelsRead, type Mend } from './mend.ts';
 import {
 	ANSWER_BY_MODEL,
 	arithmeticOperands,
 	castsGiven,
 	constantsGiven,
 	givenTo,
+	inSort,
 	insideToolCall,
 	isUntypedValueDiagnostic,
 	lintScriptAst,
 	namesAtOffset,
 	namesType,
+	numberAsWritten,
 	placesSet,
 	REQUEST_BY_MODEL,
 	scriptLineCol,
@@ -36,6 +38,7 @@ import {
 	setByScript,
 	spreadTargetOffset,
 	stripScriptToJs,
+	sumsAndComparisons,
 	triedBesideAnother,
 	WIDENED
 } from './script.ts';
@@ -507,6 +510,8 @@ const verdictOn = async (
 ): Promise<Verdict> => {
 	const when = (stands: boolean): Verdict => (stands ? 'stands' : 'runs');
 	if (code < GRAMMAR_ENDS) return when(code !== WRITTEN_TWICE);
+	// (an amount asked whether it is empty is no mistake)
+	if (message.includes(AMOUNT) && message.includes(`'""'`)) return 'runs';
 	if (BREAKS.has(code)) return when(!namesType(source, pos, end) && !message.includes(ONE_OF_MANY));
 	if (NO_SUCH_NAME.has(code))
 		return when(!setByScript(source, pos, end, places) && !triedBesideAnother(source, pos, end, missing));
@@ -519,7 +524,11 @@ const verdictOn = async (
 	if (ARITHMETIC.has(code)) {
 		const { operands, adds } = arithmeticOperands(source, pos, end),
 			types = await checker.getTypeAtLocation(operands);
-		for (const type of types) if (!(await counts(checker, type, adds))) return 'stands';
+		for (const type of types)
+			if (!(await counts(checker, type, adds)))
+				return inSort(source, pos, end)
+					? { says: 'a - b sorts numbers, and this is text: the order was left as it came. Text sorts by a.localeCompare(b)' }
+					: 'stands';
 		return 'runs';
 	}
 	// what holds no names of its own (a number, a text) spreads to nothing
@@ -534,15 +543,60 @@ const verdictOn = async (
 	}
 	return when(insideToolCall(source, pos, end));
 };
-/** Whether a value is a number to JavaScript's arithmetic: one that may be, or a date, which `+` alone writes out as text. */
+/** The type of an amount a script holds: exact decimal text. */
+const AMOUNT = '`${number}`';
+const AMOUNT_AS_TEXT = 'An amount is exact text, which + and < take as text: Number(x) first.';
+/** What a value is to JavaScript's arithmetic: `untold` where the check cannot say. */
+const arithmeticKind = async (
+	checker: Language['project']['checker'],
+	type: Type | undefined
+): Promise<'number' | 'amount' | 'date' | 'untold' | 'other'> => {
+	if (type === undefined) return 'other';
+	const arms = (isUnionType(type) ? await type.getTypes() : [type]).filter(
+		({ flags }) => (flags & (TypeFlags.Null | TypeFlags.Undefined)) === 0
+	);
+	if (arms.length === 0) return 'other';
+	if (arms.some(({ flags }) => (flags & (TypeFlags.Any | TypeFlags.Unknown)) !== 0)) return 'untold';
+	const rest = arms.filter(({ flags }) => (flags & (TypeFlags.NumberLike | TypeFlags.BigIntLike)) === 0),
+		named = await Promise.all(rest.map((arm) => checker.typeToString(arm)));
+	if (named.length === 0) return 'number';
+	if (named.every((name) => name === AMOUNT)) return 'amount';
+	return named.every((name) => name === 'Date') ? 'date' : 'other';
+};
+/** Whether a value is a number to JavaScript's arithmetic: one that may be, or a date or an amount, which `+` alone takes as text. */
 const counts = async (checker: Language['project']['checker'], type: Type | undefined, adds: boolean): Promise<boolean> => {
 	if (type === undefined) return false;
 	const arms = isUnionType(type) ? await type.getTypes() : [type];
 	if (arms.some((arm) => (arm.flags & (TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.Any | TypeFlags.Unknown)) !== 0))
 		return true;
-	if (adds) return false;
-	const named = await Promise.all(arms.map((arm) => checker.typeToString(arm)));
-	return named.includes('Date') && named.every((name) => name === 'Date' || name === 'null' || name === 'undefined');
+	const kind = await arithmeticKind(checker, type);
+	return !adds && (kind === 'date' || kind === 'amount');
+};
+
+/** The amounts a script adds up or compares by size as they are, which JavaScript does as text: `told`, where all beside one are numbers. */
+const amountsAsText = async (
+	{ project: { checker } }: Language,
+	source: SourceFile
+): Promise<readonly { readonly node: Expression; readonly told: boolean }[]> => {
+	const asked = sumsAndComparisons(source),
+		types = await checker.getTypeAtLocation(asked.flatMap(({ of }) => of));
+	const found: { readonly node: Expression; readonly told: boolean }[] = [];
+	let at = 0;
+	for (const { of, adds } of asked) {
+		const kinds = await Promise.all(
+			of.map(async (node, i) => {
+				const kind = await arithmeticKind(checker, types[at + i]);
+				return { node, kind: kind !== 'amount' && numberAsWritten(node) ? 'number' : kind };
+			})
+		);
+		at += of.length;
+		const amounts = kinds.filter(({ kind }) => kind === 'amount');
+		// (one amount beside a number is compared as a number)
+		if (amounts.length < (adds ? 1 : 2) || kinds.some(({ kind }) => kind === 'other' || kind === 'date')) continue;
+		const told = kinds.every(({ kind }) => kind !== 'untold');
+		found.push(...amounts.map(({ node }) => ({ node, told })));
+	}
+	return found;
 };
 
 /** The compiler's errors on a script, in the words its writer needs. */
@@ -600,8 +654,19 @@ const scriptErrors = async (
 			...(at === undefined ? {} : { at })
 		});
 	}
+	const amounts = await amountsAsText(s, source);
+	for (const { node, told } of amounts) {
+		const pos = node.getStart(source),
+			{ line, column } = scriptLineCol(wrapped, pos);
+		if (told) complaints.push({ pos, message: AMOUNT_AS_TEXT });
+		if (out.some((one) => one.line === line && one.message === AMOUNT_AS_TEXT)) continue;
+		out.push({ code: 'code-mode/amount-as-text', severity: told ? 'error' : 'warning', line, column, message: AMOUNT_AS_TEXT });
+	}
 	const scope = complaints.length === 0 ? undefined : await s.source(`${root}/${SCOPE}`),
-		mends = mendsOf(source, complaints, scope === undefined ? [] : modelsRead(scope));
+		mends = [
+			...amounts.flatMap(({ node, told }) => (told ? [asNumber(source, node)] : [])),
+			...mendsOf(source, complaints, scope === undefined ? [] : modelsRead(scope))
+		];
 	const found = (errors: readonly ScriptDiagnostic[]) => ({
 		errors,
 		mends,

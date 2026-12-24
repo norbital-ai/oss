@@ -12,6 +12,7 @@ import {
 } from '@typescript/native/unstable/ast';
 import {
 	isArrayLiteralExpression,
+	isBinaryExpression,
 	isCallExpression,
 	isIdentifier,
 	isObjectLiteralExpression,
@@ -160,6 +161,38 @@ const limitWithin = (request: ObjectLiteralExpression, limit: PropertyAssignment
 	];
 };
 
+/** A property of a read left out, with the comma after it. */
+const leaving = (sf: SourceFile, one: Node): Edit => {
+	const comma = /^\s*,/.exec(sf.text.slice(one.getEnd()))?.[0].length ?? 0;
+	return { start: one.getStart(sf), end: one.getEnd() + comma, text: '' };
+};
+/** What a read says beside its `aggregate`, which answers groups: `by` goes inside, rows' fields and their order go. */
+const besideTotals = (
+	sf: SourceFile,
+	at: PropertyAssignment,
+	key: string
+): { readonly said: string; readonly edits: readonly Edit[] } | undefined => {
+	const { parent } = at;
+	if (!isObjectLiteralExpression(parent)) return undefined;
+	const aggregate = valuesOf(parent)?.get('aggregate');
+	if (aggregate === undefined || !isObjectLiteralExpression(aggregate)) return undefined;
+	if (key === 'by' && valuesOf(aggregate)?.has('by') === false) {
+		const inside = aggregate.getStart(sf) + 1;
+		return {
+			said: 'by goes inside aggregate',
+			edits: [leaving(sf, at), { start: inside, end: inside, text: ` by: ${at.initializer.getText(sf)},` }]
+		};
+	}
+	if (key === 'fields') return { said: 'aggregate answers totals, without fields', edits: [leaving(sf, at)] };
+	if (key !== 'order_by') return undefined;
+	// (the first of unsorted groups are not the ones it asks for)
+	const limit = parent.properties.find((one) => isPropertyAssignment(one) && propKeyName(one.name) === 'limit');
+	return {
+		said: 'aggregate answers every group, unsorted: sort and slice them in the script',
+		edits: [at, ...(limit === undefined ? [] : [limit])].map((one) => leaving(sf, one))
+	};
+};
+
 /** What a request says in a form of its own, by the property a complaint stands at. */
 const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | undefined => {
 	const around = propertiesAt(sf, pos),
@@ -180,6 +213,8 @@ const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | und
 		isObjectLiteralExpression(request.initializer)
 	)
 		return mend('limit goes inside each model', ...limitWithin(request.initializer, at, sf));
+	const totals = besideTotals(sf, at, key);
+	if (totals !== undefined) return mend(totals.said, ...totals.edits);
 	const filter = around.findIndex(({ name }) => OF_PERIOD.has(propKeyName(name) ?? '')),
 		field = around[filter - 1],
 		period = around[filter],
@@ -199,6 +234,18 @@ const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | und
 			text: value.getText(sf)
 		});
 	}
+	const linked = around.at(-2);
+	if (
+		linked !== undefined &&
+		around.slice(0, -2).some(({ name }) => propKeyName(name) === 'where') &&
+		/ has no '|to type 'never'/.test(message) &&
+		isObjectLiteralExpression(linked.initializer)
+	)
+		return mend(`a filter through a link is ${propKeyName(linked.name)}: { is: … }`, {
+			start: linked.initializer.getStart(sf),
+			end: linked.initializer.getEnd(),
+			text: `{ is: ${linked.initializer.getText(sf)} }`
+		});
 	if (key.includes('.') && around.some(({ name }) => propKeyName(name) === 'where'))
 		return mend(
 			`a filter through a link is ${under(key.split('.'), '…', 'is')}`,
@@ -222,12 +269,27 @@ const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | und
 			text: ` model: ${quoted(model)},`
 		});
 	}
-	const [ledger] = value.properties;
-	if (value.properties.length === 1 && ledger !== undefined && 'name' in ledger && message.includes('is no model or ledger')) {
-		const name = isPropertyAssignment(ledger) ? propKeyName(ledger.name) : undefined;
-		if (name?.startsWith('$') === true)
-			return mend(`a ledger is read under its own name, ${quoted(name)}`, whole(ledger.getText(sf)));
+	const [only] = value.properties,
+		under$ = value.properties.length === 1 && only !== undefined && isPropertyAssignment(only) ? only : undefined,
+		held = under$ && propKeyName(under$.name);
+	if (under$ !== undefined && held?.startsWith('$') === true && isObjectLiteralExpression(under$.initializer)) {
+		// (read back as `r.$runs`, it is under its own name)
+		if (sf.text.includes(`.${held}`)) return mend(`a ledger is read under its own name, ${quoted(held)}`, whole(under$.getText(sf)));
+		const filters = under$.initializer.properties.map((one) => one.getText(sf));
+		return mend(`${key} read as ${key}: { ledger: ${quoted(held)}, … }`, {
+			start: value.getStart(sf),
+			end: value.getEnd(),
+			text: `{ ${[`ledger: ${quoted(held)}`, ...filters].join(', ')} }`
+		});
 	}
+	const asModel = value.properties.filter(isPropertyAssignment).find(({ name }) => propKeyName(name) === 'model'),
+		ledger = asModel && stringTextOf(asModel.initializer);
+	if (asModel !== undefined && ledger?.startsWith('$') === true)
+		return mend(`${ledger} is a ledger: ${key}: { ledger: ${quoted(ledger)}, … }`, {
+			start: asModel.getStart(sf),
+			end: asModel.getEnd(),
+			text: `ledger: ${quoted(ledger)}`
+		});
 	return undefined;
 };
 
@@ -269,7 +331,9 @@ const linkRead = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] 
 			link = node.name.text;
 		if (isPropertyAccessExpression(parent) && parent.expression === node)
 			reads.push({ link, of: parent.name.text, pos: parent.name.getStart(sf) });
-		else alone.add(link);
+		// (`row.party?.id ?? row.party` is the id either way)
+		else if (!(isBinaryExpression(parent) && parent.right === node && new RegExp(`\\.${link}\\??\\.id$`).test(parent.left.getText(sf))))
+			alone.add(link);
 	});
 	const link = reads.find((one) => one.pos === pos)?.link;
 	if (link === undefined || alone.has(link)) return [];
@@ -336,11 +400,15 @@ export function modelsRead(scope: SourceFile): readonly string[] {
 	});
 	return names;
 }
-/** How many words of a read's own name begin a word of the model's: `docs` and `site_documents`. */
+/** How many words of a read's own name begin a word of the model's (`docs` and `site_documents`), or are its initials (`ol` and `order_lines`). */
 const alike = (own: string, model: string): number =>
 	own.split('_').filter((word) => {
-		const start = word.replace(/s$/, '');
-		return start.length > 2 && model.split('_').some((one) => one.startsWith(start));
+		const start = word.replace(/s$/, ''),
+			words = model.split('_');
+		return (
+			(start.length > 2 && words.some((one) => one.startsWith(start))) ||
+			(words.length > 1 && word === words.map((one) => one.slice(0, 1)).join(''))
+		);
 	}).length;
 /** How many models a read under a name of its own is tried as. */
 const TRIED = 3;
@@ -363,6 +431,31 @@ const modelMeant = (sf: SourceFile, { pos, message }: Complaint, models: readonl
 			said: `${own} read as ${own}: { model: ${quoted(model)}, … }`
 		}));
 };
+
+/** An amount taken as the number it is. */
+export const asNumber = (sf: SourceFile, node: Node): Mend => ({
+	at: node.getStart(sf),
+	edits: [
+		{ start: node.getStart(sf), end: node.getStart(sf), text: 'Number(' },
+		{ start: node.getEnd(), end: node.getEnd(), text: ')' }
+	],
+	said: 'an amount is exact text: read as Number(x) where it is added, compared or rounded'
+});
+/** A number's own method asked of an amount: `net.toFixed(2)`. */
+const rounded = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	if (!/\b(toFixed|toLocaleString|toPrecision)\b/.test(message)) return [];
+	const found: Mend[] = [];
+	everyNode(sf, (node) => {
+		if (isPropertyAccessExpression(node) && node.name.getStart(sf) === pos) found.push({ ...asNumber(sf, node.expression), at: pos });
+	});
+	return found;
+};
+
+/** The `total` of a page of groups: how many there are. */
+const groupsCounted = ({ pos, message }: Complaint): readonly Mend[] =>
+	/^Property 'total' does not exist on type 'Page<\{[^}]*\bcount\b/.test(message)
+		? [{ at: pos, edits: [{ start: pos, end: pos + 'total'.length, text: 'rows.length' }], said: 'an aggregate has no total: read as how many groups there are' }]
+		: [];
 
 /** `read_file({ path })` names a file of the workspace's source, which another tool reads. */
 const sourceFile = (sf: SourceFile, { pos, message }: Complaint): Mend | undefined => {
@@ -395,6 +488,8 @@ export function mendsOf(
 ): readonly Mend[] {
 	const found = complaints.flatMap((one) => [
 		...[askedOtherwise(sf, one) ?? sourceFile(sf, one)].filter((mend) => mend !== undefined),
+		...rounded(sf, one),
+		...groupsCounted(one),
 		...modelMeant(sf, one, models),
 		...linkNamed(sf, one),
 		...leftOut(sf, one),

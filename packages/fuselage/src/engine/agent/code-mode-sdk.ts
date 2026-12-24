@@ -48,7 +48,7 @@ type Where = {
 };
 type Aggregate = {
   count?: true; min?: Field[]; max?: Field[]; // "link.field" reaches through one link
-  sum?: Field[]; avg?: Field[]; // of money: its currency field must be in by
+  sum?: Field[]; avg?: Field[]; // of money: put its currency field in by
   by?: Group | Group[]; // Group = Field | "link.field" | { day | week | month | quarter | year: Field }
 };
 /** A decimal or money value and every sum is text: Number(x) to compute. */

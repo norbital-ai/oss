@@ -83,9 +83,11 @@ type WrongVar<V extends ScalarVar, Rule = never> = V extends ScalarVar
 	? { var: V; error: [Rule] extends [never] ? `${V} matches only ${VarRule[V]}` : Rule }
 	: never;
 // Operands a value position admits, by kind; S = static (check, unique, ref `where`), 'none' = pure value query (no actor vars).
-type WhereMode = boolean | 'none';
-type WhereLit<K, S extends WhereMode> = Literal<K, S extends 'none' ? 'act' : false>;
-type Dyn<K, S extends WhereMode> = S extends 'none'
+// 'own' = a pure value query whose links also take what the linked model's own read offers.
+type PureMode = 'none' | 'own';
+type WhereMode = boolean | PureMode;
+type WhereLit<K, S extends WhereMode> = Literal<K, S extends PureMode ? 'act' : false>;
+type Dyn<K, S extends WhereMode> = S extends PureMode
 	? never
 	: S extends true
 		? WrongVar<ScalarVar, 'a check, unique or ref where takes no actor variable; filter by actor in a policy output or a read'>
@@ -99,7 +101,7 @@ type DynOk<K> =
 	/** The instance an envoy turn arrived on, or a sync body runs for; null for every other actor. */
 	| (K extends { kind: 'ref'; to: 'sys_integration' } ? { var: 'actor.instance' } : never)
 	| (K extends { kind: 'ref' } ? { var: 'actor.party' } : never);
-type DynList<K, S extends WhereMode> = S extends true | 'none'
+type DynList<K, S extends WhereMode> = S extends true | PureMode
 	? never
 	: K extends { kind: 'ref'; to: 'sys_team' }
 		? { var: 'actor.teams' | 'actor.team_tree' }
@@ -170,6 +172,8 @@ type Hop<X, R> = X extends 'model' ? 'model' : `${X & string}.${R & string}`;
 type Next<T, X, R, O, S extends WhereMode> = X extends 'model'
 	? ModelWhere<T, O>
 	: WhereOver<T, Hop<X, R>, O, S>;
+/** A linked record's filter by its own model's read, whatever the layer that joins it offers. */
+type OwnWhere<T> = T extends ModelName ? WhereOver<T, T, 'default', 'own'> : never;
 type RefWhere<M, R, X, O, S extends WhereMode> =
 	OneTarget<M, R> extends infer T extends string
 		? [T] extends [TargetName]
@@ -181,6 +185,7 @@ type RefWhere<M, R, X, O, S extends WhereMode> =
 type OneRelWhere<M, R, X, O, S extends WhereMode> = [RefWhere<M, R, X, O, S>] extends [never]
 	? | (R extends Visible<M, X, R, O> ? IdOps<OneTarget<M, R>, S> : never)
 		| (R extends Crossable<X, R, O> ? { is: Next<OneTarget<M, R>, X, R, O, S> } : never)
+		| (S extends 'own' ? (R extends Visible<M, X, R, O> ? { is: OwnWhere<OneTarget<M, R>> } : never) : never)
 	: RefWhere<M, R, X, O, S>;
 type CmpOps<V> = { eq?: V; ne?: V; lt?: V; lte?: V; gt?: V; gte?: V };
 type Summable = { kind: 'int' | 'decimal' | 'money' };
@@ -258,9 +263,9 @@ export type Where<C, O = 'default'> = [C] extends [infer D]
 		: never
 	: never;
 /** A read's root predicate over model `C` as output `O` using pure wire values without policy `actor.*` variables. */
-export type QueryWhere<C, O = 'default'> = [C] extends [infer D]
+export type QueryWhere<C, O = 'default', S extends PureMode = 'none'> = [C] extends [infer D]
 	? D extends ModelName
-		? WhereOver<D, D, O, 'none'>
+		? WhereOver<D, D, O, S>
 		: never
 	: never;
 /** A predicate over layer `P` of `C`'s output `O`: only the fields that layer exposes (the root: `Where<C, O>`). */
@@ -270,9 +275,9 @@ export type LayerWhere<C, P, O = 'default'> = [PathModel<C, P>] extends [infer T
 		: never
 	: never;
 /** A layer predicate over layer `P` of `C`'s output `O` using pure wire values without policy `actor.*` variables. */
-export type QueryLayerWhere<C, P, O = 'default'> = [PathModel<C, P>] extends [infer T]
+export type QueryLayerWhere<C, P, O = 'default', S extends PureMode = 'none'> = [PathModel<C, P>] extends [infer T]
 	? T extends TargetName
-		? WhereOver<T, P, O, 'none'>
+		? WhereOver<T, P, O, S>
 		: never
 	: never;
 /** A predicate over a model with no exposure filter (an `id` input's picker filter). */

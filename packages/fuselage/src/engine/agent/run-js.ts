@@ -143,8 +143,50 @@ export type PendingInnerConfirm = {
 };
 /** The catalogue's tools, for a script. */
 export type Tool = (name: string, input: unknown) => Effect.Effect<ToolAnswer>;
-/** What an inline run's calls leave: their trace, and the one that paused it for the person. */
-type Crossings = { readonly trace: ScriptTraceEntry[]; paused: PendingInnerConfirm | undefined };
+/** What an inline run's calls leave: their trace, what its reads need said, and the call that paused it for the person. */
+type Crossings = {
+	readonly trace: ScriptTraceEntry[];
+	readonly notes: Map<string, string>;
+	paused: PendingInnerConfirm | undefined;
+};
+/** Totals `read` says by currency: `12.50 CNY, 3.00 USD`. */
+const WITH_CURRENCY = /^-?\d[\d.]* [A-Z]{3}(?:, |$)/;
+const saidByCurrency = (rows: readonly Json[]): ReadonlySet<string> =>
+	new Set(
+		rows.flatMap((row) =>
+			(isObj(row) ? [row['sum'], row['avg'], row['min'], row['max']] : []).flatMap((of) =>
+				Object.entries(isObj(of) ? of : {}).flatMap(([money, value]) =>
+					typeof value === 'string' && WITH_CURRENCY.test(value) ? [money] : []
+				)
+			)
+		)
+	);
+/**
+ * Notes what a read's answer alone may not show: totals said by currency, and a page that holds fewer rows than were
+ * asked, until the script asks for the next.
+ */
+const noteRead = ({ notes }: Crossings, input: Json, result: Json): void => {
+	const request = isObj(input) ? input['request'] : undefined;
+	if (!isObj(request) || !isObj(result)) return;
+	for (const [name, node] of Object.entries(request)) {
+		const page = result[name];
+		if (!isObj(node) || !isObj(page)) continue;
+		if (typeof node['after'] === 'string') notes.delete(node['after']);
+		const rows = isList(page['rows']) ? page['rows'] : [page],
+			{ limit } = node;
+		for (const money of saidByCurrency(rows))
+			notes.set(
+				`${name}.${money}`,
+				`${name}: ${money} is in several currencies, so its totals are text that names each ("12.50 CNY, 3.00 USD"). For numbers, add its currency to by`
+			);
+		if (typeof page['next'] !== 'string' || (typeof limit === 'number' && limit <= rows.length)) continue;
+		const of = typeof page['total'] === 'number' ? ` of ${page['total']}` : '';
+		notes.set(
+			page['next'],
+			`${name}: the first ${rows.length}${of} rows alone were read. Page on with after: <the answer's next>, or total them with aggregate`
+		);
+	}
+};
 const pause = (left: Crossings, inner: PendingInnerConfirm): Answer => {
 	left.paused ??= inner;
 	return refuse('__confirm_pause__');
@@ -172,6 +214,7 @@ const callTool = Effect.fnUntraced(function* (
 		failed = errorIn(result);
 	const summary = summarizeCrossing(name, input, result);
 	left.trace.push(crossing(left.trace, { name, input }, { ms, ok: failed === undefined, summary }));
+	if (name === 'read') noteRead(left, input, result);
 	// a failed call throws at its line with the tool's own words, never a value the script reads on past
 	return failed === undefined ? answered(result) : refuse(`${name}: ${failed}`);
 });
@@ -494,7 +537,7 @@ export type RunJsOutcome =
 export const runJs = Effect.fn('Agents.runJs')(function* (
 	run: RunJs
 ): Effect.fn.Return<RunJsOutcome, PortFailure> {
-	const left: Crossings = { trace: [], paused: undefined },
+	const left: Crossings = { trace: [], notes: new Map(), paused: undefined },
 		{ trace } = left;
 	const script = yield* checkScript(run.code, run.http !== undefined, run);
 	if ('refused' in script) return { kind: 'done', trace, value: script.refused };
@@ -522,7 +565,7 @@ export const runJs = Effect.fn('Agents.runJs')(function* (
 		!outcome.ok && outcome.error.startsWith('SyntaxError:')
 			? { ...outcome, error: explainInputBlockCollision(blocks, outcome.error) }
 			: outcome;
-	return { kind: 'done', trace, value: yield* scriptResult(result, run.keep, printed(log), trace, warnings) };
+	return { kind: 'done', trace, value: yield* scriptResult(result, run.keep, printed(log), trace, warnings, [...left.notes.values()]) };
 });
 
 const NO_FILES: Kept = { kept: [], refused: [] };
@@ -547,7 +590,8 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 	keep: Keep,
 	{ console, dropped }: Printed,
 	trace: readonly ScriptTraceEntry[] = [],
-	warnings: readonly ScriptDiagnostic[] = []
+	warnings: readonly ScriptDiagnostic[] = [],
+	notes: readonly string[] = []
 ): Effect.fn.Return<Json> {
 	const logs = given({ logs: console, dropped });
 	const failure = (error: string) => ({ error: formatCodeModeFailure({ error, trace, ...logs }) });
@@ -563,6 +607,7 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 		value,
 		warnings: [
 			...warnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
+			...notes.map((message) => ({ code: 'read', message })),
 			...resultWarnings(value).map((w) => ({ code: w.code, message: `(${w.path || 'root'}) ${w.message}` }))
 		],
 		...logs,

@@ -1138,7 +1138,7 @@ describe('fewer calls for the common paths', () => {
 			})
 	);
 	it.effect(
-		"money says its currency, and a measure over money in each row's own currency must group by it",
+		"money says its currency, and a measure over money in several says each one's",
 		() =>
 			Effect.gen(function* () {
 				const reads: Parameters<AgentEngine['read']>[0][number][] = [];
@@ -1167,7 +1167,7 @@ describe('fewer calls for the common paths', () => {
 								reads.push(...irs);
 								return [
 									{
-										tasks: { rows: currencies.map((currency) => ({ key: { currency }, count: 1 })) }
+										tasks: { rows: currencies.map((currency) => ({ key: { currency }, count: 1, sum: { amount: '1.00' } })) }
 									}
 								];
 							})
@@ -1178,11 +1178,9 @@ describe('fewer calls for the common paths', () => {
 				expect(listed).toContain("amount: money in each row's currency");
 				expect(
 					yield* result(x, 'read', { request: { tasks: { aggregate: { sum: ['amount'] } } } })
-				).toEqual({
-					result: { error: expect.stringContaining("by: ['currency']") }
-				});
-				// refused once their currencies are counted, and only where there are several
-				expect(reads.splice(0)).toHaveLength(1);
+				).toMatchObject({ result: { tasks: { rows: [{ sum: { amount: '1.00 SGD, 1.00 USD' } }, {}] } } });
+				// (told apart once their currencies are counted, and only where there are several)
+				expect(reads.splice(0)).toHaveLength(3);
 				currencies = ['SGD'];
 				expect(
 					yield* result(x, 'read', { request: { tasks: { aggregate: { sum: ['amount'] } } } })
@@ -1211,7 +1209,7 @@ describe('fewer calls for the common paths', () => {
 							}
 						}
 					})
-				).toEqual({ result: { error: expect.stringContaining("by: ['currency']") } });
+				).toMatchObject({ result: { tasks: { rows: [{ sum: { amount: '1.00 SGD, 1.00 USD' } }, {}] } } });
 			})
 	);
 	it.effect(
