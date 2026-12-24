@@ -599,7 +599,7 @@ describe('HOST_API conformance (D10a)', () => {
 								catalog: async () => ({ models: [{ id: 'default', label: 'Default' }], default: 'default' }),
 								infer: async (request) => {
 									asked.push(request);
-									const script = { id: 'call-1', name: 'run_js', input: { code: "const n: number = 'one'; return n;" } };
+									const script = { id: 'call-1', name: 'run_js', input: { code: "return await tools.nothing();" } };
 									return {
 										content: asked.length === 1 ? '' : 'Done.',
 										tool_calls: asked.length === 1 ? [script] : [],

@@ -65,7 +65,7 @@ export const recordsTool = defineTool('read', {
 });
 
 export const describeTool = defineTool('describe_workspace', {
-	caller: 'direct',
+	caller: 'any',
 	behavior: { data: true },
 	description:
 		"Apps, models, automations and row counts. With names: a model's card (fields, relations, searches, writes), an automation, or a call's exact input: 'tools.read.<model>[.<relation>]', 'tools.act.<model>.<verb>', 'tools.run.<automation>', 'tools.sync.<model>.<sync>', 'tools.<name>'. 'system': settings, connections, envoys and channel setup.",
@@ -175,7 +175,7 @@ export const updatePlanTool = defineTool('update_plan', {
 });
 
 export const skillTool = defineTool('skill', {
-	caller: 'direct',
+	caller: 'any',
 	behavior: { data: true },
 	description: 'Read a skill or one of its listed files.',
 	parameters: Schema.Struct({
@@ -264,7 +264,7 @@ export const geocodeTool = defineTool('geocode', {
 });
 
 export const readSource = defineTool('workspace_read', {
-	caller: 'direct',
+	caller: 'any',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
 	description:
@@ -281,7 +281,7 @@ export const readSource = defineTool('workspace_read', {
 });
 
 export const grepSource = defineTool('workspace_grep', {
-	caller: 'direct',
+	caller: 'any',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
 	description:
@@ -310,7 +310,7 @@ export const grepSource = defineTool('workspace_grep', {
 });
 
 export const globSource = defineTool('workspace_glob', {
-	caller: 'direct',
+	caller: 'any',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
 	description: 'Find workspace paths by glob.',
@@ -329,7 +329,7 @@ export const globSource = defineTool('workspace_glob', {
 });
 
 export const listSource = defineTool('workspace_list_dir', {
-	caller: 'direct',
+	caller: 'any',
 	policy: { audiences: ['staff', 'system'], needs: 'source' },
 	behavior: { pure: true, data: true },
 	description: 'List workspace source tree under path (default: root) with folder roles.',

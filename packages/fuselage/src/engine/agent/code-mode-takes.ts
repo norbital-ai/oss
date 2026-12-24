@@ -14,11 +14,17 @@ export type CallTypes = {
 	readonly scopeDts: string;
 	readonly fallbackNames?: string;
 	readonly inputOf: (path: string) => InputType | undefined;
-	/** What a read offers at a model or a relation path below it, in the first output held or the one named; `undefined` for any other. */
-	readonly layerOf: (
-		path: string,
-		output?: string
-	) => { readonly fields: readonly string[]; readonly joins: readonly string[] } | undefined;
+	/**
+	 * What a read offers at a model or a relation path below it, in the first output held or the one named, and of its
+	 * fields those a total of its root may take; `undefined` for any other.
+	 */
+	readonly layerOf: (path: string, output?: string) =>
+		| {
+				readonly fields: readonly string[];
+				readonly joins: readonly string[];
+				readonly totals: readonly string[];
+		  }
+		| undefined;
 };
 /** Said for this many errors of one script: past them the first ones explain the rest. */
 const EXPLAINED = 4;
@@ -88,9 +94,9 @@ const sayWhatIsOffered = (
 /** A total or a grouping by `<link>.<field>` the link does not offer: its type is only a pattern, which this fits. */
 const sayWhatLinkOffers = (message: string, call: string, layerOf: CallTypes['layerOf']) => {
 	for (const [, link, field = ''] of (givenIn(message) ?? '').matchAll(/"([^".]+)\.([^".]+)"/g)) {
-		const offered = layerOf(`${call.slice(READS.length)}.${link}`)?.fields;
+		const offered = layerOf(`${call.slice(READS.length)}.${link}`)?.totals;
 		if (offered !== undefined && !offered.includes(field))
-			return `'${link}.${field}' is no field you may read. ${link} offers only ${offered.join(', ')}.`;
+			return `'${link}.${field}' is no field a total takes. ${link} offers it only ${offered.join(', ')}.`;
 	}
 	return undefined;
 };

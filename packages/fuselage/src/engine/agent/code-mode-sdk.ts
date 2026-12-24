@@ -26,7 +26,7 @@ type Layer = {
   limit?: number; // 1 to 10,000, the default
   search?: string; // ranks by these words
   aggregate?: Aggregate; // totals instead of rows, without fields, order_by or search
-  [Relation]: Layer; // joins it: an object or null for a link (named as its field), an array for a many-relation
+  [Relation]: Layer; // joins its whole model: an object or null for a link (named as its field), else an array
 };
 /** On the model itself, beside its Layer. */
 type Root = {

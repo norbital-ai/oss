@@ -7,7 +7,7 @@ import { element } from './elements.ts';
 const { flushSync, mount, unmount } = await import('svelte');
 const { default: Harness } = await import('./field-control-harness.svelte');
 
-it('the label names the first kit input beneath, whichever kind it is, and no other', async () => {
+it('the label names the first kit input beneath, whichever kind it is, and no other; an unsaved mark takes no row', async () => {
 	const target = document.body.appendChild(document.createElement('div'));
 	const app = mount(Harness, { target });
 	flushSync();
@@ -24,6 +24,11 @@ it('the label names the first kit input beneath, whichever kind it is, and no ot
 	const given = element(target, '[data-given]');
 	expect(named(given)).toEqual([element(given, 'textarea')]);
 	expect(element(given, 'input').id).toBe('');
+
+	// the unsaved mark stands in the label's line, or over an editor that labels itself: it never pushes one down
+	const line = (field: string) => element(target, `${field} [data-field-dirty-mark]`).parentElement?.classList;
+	expect(line('[data-labelled]')?.contains('absolute')).toBe(false);
+	expect(line('[data-unlabelled]')?.contains('absolute')).toBe(true);
 	await unmount(app);
 	target.remove();
 });

@@ -6,37 +6,11 @@
 // /out is write-only and crosses back once (`out`) when the program ends. `fetch` (only for a run granted HTTP) is the
 // `fetch` crossing. No clock, sockets or other programs: the guest prelude's globals are all there is.
 // Kept as `String.raw` with no backtick and no `${`.
-export const NODE_SHIM = String.raw`
+
+/** `Buffer`, which an inline script that names it is given too. */
+export const BUFFER_SHIM = String.raw`
 ;(() => {
 'use strict';
-const G = globalThis, call = G[Symbol.for('norbital.fuselage.call')];
-const OUT_BYTES = 64 * 1024 * 1024;
-const failure = (code, message) => Object.assign(new Error(code + ': ' + message), { code });
-
-// ── path: posix, relative to /app ──
-const cwd = '/app';
-const normalize = (p) => {
-	const absolute = p.startsWith('/'), parts = [];
-	for (const s of p.split('/')) {
-		if (s === '' || s === '.') continue;
-		if (s === '..') { if (parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop(); else if (!absolute) parts.push('..'); }
-		else parts.push(s);
-	}
-	return (absolute ? '/' : '') + parts.join('/') || (absolute ? '/' : '.');
-};
-const path = {
-	sep: '/', delimiter: ':', normalize, isAbsolute: (p) => String(p).startsWith('/'),
-	join: (...a) => normalize(a.filter((s) => s !== '').join('/')),
-	resolve: (...a) => { let r = ''; for (let i = a.length - 1; i >= 0 && !r.startsWith('/'); i--) if (a[i]) r = a[i] + (r ? '/' + r : ''); return normalize(r.startsWith('/') ? r : cwd + '/' + r); },
-	relative: (from, to) => { const f = path.resolve(from).split('/').filter(Boolean), t = path.resolve(to).split('/').filter(Boolean); let i = 0; while (i < f.length && f[i] === t[i]) i++; return [...f.slice(i).map(() => '..'), ...t.slice(i)].join('/'); },
-	dirname: (p) => { const n = normalize(String(p)), i = n.lastIndexOf('/'); return i < 0 ? '.' : i === 0 ? '/' : n.slice(0, i); },
-	basename: (p, ext) => { const b = normalize(String(p)).split('/').pop() || ''; return ext && b.endsWith(ext) && b !== ext ? b.slice(0, -ext.length) : b; },
-	extname: (p) => { const b = path.basename(p), i = b.lastIndexOf('.'); return i <= 0 ? '' : b.slice(i); },
-	parse: (p) => { const base = path.basename(p), ext = path.extname(p); return { root: String(p).startsWith('/') ? '/' : '', dir: path.dirname(p), base, ext, name: ext ? base.slice(0, -ext.length) : base }; },
-	format: (o) => (o.dir ? o.dir + '/' : o.root || '') + (o.base || (o.name || '') + (o.ext || ''))
-};
-path.posix = path;
-
 // ── Buffer: a Uint8Array with Node's encodings and readers ──
 const ENCODINGS = ['utf8', 'utf-8', 'hex', 'base64', 'base64url', 'latin1', 'binary', 'ascii', 'ucs2', 'ucs-2', 'utf16le', 'utf-16le'];
 const encodingOf = (e) => { const n = String(e || 'utf8').toLowerCase(); if (!ENCODINGS.includes(n)) throw new TypeError('Unknown encoding: ' + e); return n === 'utf-8' ? 'utf8' : n === 'binary' ? 'latin1' : n === 'ucs-2' || n === 'utf16le' || n === 'utf-16le' ? 'ucs2' : n; };
@@ -125,6 +99,41 @@ for (const name of Object.getOwnPropertyNames(Buffer.prototype)) {
 	const lower = name.replace('UInt', 'Uint');
 	if (lower !== name) Buffer.prototype[lower] = Buffer.prototype[name];
 }
+Object.defineProperty(globalThis, 'Buffer', { value: Buffer, writable: true, configurable: true });
+})();`;
+
+export const NODE_SHIM = BUFFER_SHIM + String.raw`
+;(() => {
+'use strict';
+const G = globalThis, call = G[Symbol.for('norbital.fuselage.call')];
+const OUT_BYTES = 64 * 1024 * 1024;
+const failure = (code, message) => Object.assign(new Error(code + ': ' + message), { code });
+
+// ── path: posix, relative to /app ──
+const cwd = '/app';
+const normalize = (p) => {
+	const absolute = p.startsWith('/'), parts = [];
+	for (const s of p.split('/')) {
+		if (s === '' || s === '.') continue;
+		if (s === '..') { if (parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop(); else if (!absolute) parts.push('..'); }
+		else parts.push(s);
+	}
+	return (absolute ? '/' : '') + parts.join('/') || (absolute ? '/' : '.');
+};
+const path = {
+	sep: '/', delimiter: ':', normalize, isAbsolute: (p) => String(p).startsWith('/'),
+	join: (...a) => normalize(a.filter((s) => s !== '').join('/')),
+	resolve: (...a) => { let r = ''; for (let i = a.length - 1; i >= 0 && !r.startsWith('/'); i--) if (a[i]) r = a[i] + (r ? '/' + r : ''); return normalize(r.startsWith('/') ? r : cwd + '/' + r); },
+	relative: (from, to) => { const f = path.resolve(from).split('/').filter(Boolean), t = path.resolve(to).split('/').filter(Boolean); let i = 0; while (i < f.length && f[i] === t[i]) i++; return [...f.slice(i).map(() => '..'), ...t.slice(i)].join('/'); },
+	dirname: (p) => { const n = normalize(String(p)), i = n.lastIndexOf('/'); return i < 0 ? '.' : i === 0 ? '/' : n.slice(0, i); },
+	basename: (p, ext) => { const b = normalize(String(p)).split('/').pop() || ''; return ext && b.endsWith(ext) && b !== ext ? b.slice(0, -ext.length) : b; },
+	extname: (p) => { const b = path.basename(p), i = b.lastIndexOf('.'); return i <= 0 ? '' : b.slice(i); },
+	parse: (p) => { const base = path.basename(p), ext = path.extname(p); return { root: String(p).startsWith('/') ? '/' : '', dir: path.dirname(p), base, ext, name: ext ? base.slice(0, -ext.length) : base }; },
+	format: (o) => (o.dir ? o.dir + '/' : o.root || '') + (o.base || (o.name || '') + (o.ext || ''))
+};
+path.posix = path;
+
+const Buffer = G.Buffer, encode = (s, e) => Buffer.from(s, e);
 const bytesOf = (data, encoding) => typeof data === 'string' ? encode(data, encoding) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice() : data instanceof ArrayBuffer ? new Uint8Array(data.slice(0)) : encode(String(data), encoding);
 const buffer = { Buffer, kMaxLength: 2 ** 31 - 1, constants: { MAX_LENGTH: 2 ** 31 - 1 } };
 
@@ -228,7 +237,6 @@ const util = {
 };
 const BUILTINS = { fs, 'fs/promises': promises, path, buffer, process, util };
 const builtin = (name) => BUILTINS[String(name).replace(/^node:/, '')];
-Object.defineProperty(G, 'Buffer', { value: Buffer, writable: true, configurable: true });
 Object.defineProperty(G, 'process', { value: process, writable: true, configurable: true });
 Object.defineProperty(G, 'global', { value: G, writable: true, configurable: true });
 // a require() the bundle could not resolve ahead of time: built-ins only

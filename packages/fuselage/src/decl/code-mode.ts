@@ -28,6 +28,7 @@ import type {
 	ModelName,
 	OmittableOnInsert,
 	OneRels,
+	OneTarget,
 	OutputName,
 	OwnedInverse,
 	PathModel,
@@ -238,6 +239,38 @@ type NoRowsInAggregate = 'error: aggregate answers totals in place of rows: leav
 /** Why a name is not a field: an object, since a list of literals holding one wrong literal would be `never` throughout. */
 type NotAField<Why extends string> = { readonly refused: Why };
 
+/**
+ * The model `T` of a joined record (or of a root read in a named output) as its own read answers this actor: `tools.read`
+ * takes from there what the layer it is joined by does not offer, by the row's id.
+ */
+type OwnRead<Scope extends CodeModeScope, T> = T extends keyof Scope['reads'] & ReadableName
+	? { readonly model: T; readonly output: ResolvedOutput<Scope, {}, T> }
+	: never;
+type OwnFields<Scope extends CodeModeScope, T> =
+	OwnRead<Scope, T> extends { readonly model: infer M; readonly output: infer O } ? ReadField<M, O> : never;
+/** Whether `T`'s own read joins `Relation`. */
+type OwnJoin<Scope extends CodeModeScope, T, Relation extends string> =
+	OwnRead<Scope, T> extends { readonly model: infer M extends string; readonly output: infer O }
+		? `${M}.${Relation}` extends ReadPath<M, O>
+			? true
+			: false
+		: false;
+
+/** The model a link `Relation` of `T` names, where this actor may read it: joined, though no layer declares it. */
+type OwnLink<Scope extends CodeModeScope, T, Relation extends string> = Relation extends OwnFields<Scope, T>
+	? Extract<OneTarget<T, Relation>, keyof Scope['reads'] & ReadableName>
+	: never;
+/** A read of `M` for the record a link names: which of its fields, and what it joins in turn. */
+type CodeModeLinkRequest<Scope extends CodeModeScope, M, Node> = {
+	readonly fields?: FieldList<M, M & string, OwnRead<Scope, M>['output'], OwnFields<Scope, M>, Node>;
+	readonly where?: LinkOnly;
+	readonly order_by?: LinkOnly;
+	readonly limit?: LinkOnly;
+	readonly search?: LinkOnly;
+	readonly aggregate?: LinkOnly;
+} & CodeModeRequestChildren<Scope, M, M & string, Node, OwnRead<Scope, M>['output']>;
+type LinkOnly = "error: this link takes fields and the joins below it: filter by its id, or read its own model";
+
 /** A layer's field list at `P`, each name checked on its own so a wrong one is the one named. */
 type FieldList<C, P extends string, O, F, Node> = Node extends { readonly fields: infer L extends readonly string[] }
 	? string extends L[number]
@@ -251,7 +284,7 @@ type FieldList<C, P extends string, O, F, Node> = Node extends { readonly fields
 			}
 	: readonly F[];
 
-type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}> = Node extends {
+type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = never> = Node extends {
 	readonly aggregate: CodeModeJsonNode;
 }
 	? {
@@ -272,7 +305,7 @@ type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}> = Node 
 	: {
 			readonly output?: AllowedOutputs;
 			readonly where?: QueryWhere<C, O>;
-			readonly fields?: FieldList<C, C & string, O, ReadField<C, O>, Node>;
+			readonly fields?: FieldList<C, C & string, O, ReadField<C, O> | Own, Node>;
 			readonly order_by?: OrderBy<C, O>;
 			readonly limit?: number;
 			readonly after?: WireCursor;
@@ -283,7 +316,7 @@ type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}> = Node 
 			readonly approvals?: boolean;
 	  };
 
-type CodeModeLayerRequest<C, P, O, Node = {}> = Node extends {
+type CodeModeLayerRequest<C, P, O, Node = {}, Own = never> = Node extends {
 	readonly aggregate: CodeModeJsonNode;
 }
 	? {
@@ -296,7 +329,7 @@ type CodeModeLayerRequest<C, P, O, Node = {}> = Node extends {
 	  }
 	: {
 			readonly where?: QueryLayerWhere<C, P, O>;
-			readonly fields?: FieldList<C, P & string, O, LayerField<C, P, O>, Node>;
+			readonly fields?: FieldList<C, P & string, O, LayerField<C, P, O> | Own, Node>;
 			readonly order_by?: LayerOrderBy<LayerField<C, P, O> & string>;
 			readonly limit?: number;
 			readonly search?: string;
@@ -306,16 +339,35 @@ type CodeModeLayerRequest<C, P, O, Node = {}> = Node extends {
 /** The keys of `aggregate`, often written beside it. */
 type MeasureKey = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'by';
 
-type CodeModeRequestChildren<C, P extends string, Node, O> = {
+type CodeModeRequestChildren<Scope extends CodeModeScope, C, P extends string, Node, O> = {
 	readonly [Relation in Exclude<keyof Node, CodeModeReadOption>]: Relation extends string
 		? `${P}.${Relation}` extends ReadPath<C, O>
-			? CodeModeLayerRequest<C, `${P}.${Relation}`, O, Node[Relation]> &
-					CodeModeRequestChildren<C, `${P}.${Relation}`, Node[Relation], O>
-			: Relation extends MeasureKey
-				? `error: '${Relation}' goes inside aggregate: { count: true, sum: ['<field>'], by: ['<field>'] }`
-				: `error: '${Relation}' is no relation of ${P} and no read option (fields, where, order_by, limit, search, aggregate: { count, sum, avg, min, max, by })`
+			? CodeModeJoin<Scope, C, `${P}.${Relation}`, Node[Relation], O>
+			: OwnJoin<Scope, PathModel<C, P>, Relation> extends true
+				? CodeModeJoin<
+						Scope,
+						PathModel<C, P>,
+						`${PathModel<C, P> & string}.${Relation}`,
+						Node[Relation],
+						OwnRead<Scope, PathModel<C, P>>['output']
+					>
+			: [OwnLink<Scope, PathModel<C, P>, Relation>] extends [never]
+				? CodeModeNoRelation<P, Relation>
+				: CodeModeLinkRequest<Scope, OwnLink<Scope, PathModel<C, P>, Relation>, Node[Relation]>
 		: never;
 };
+type CodeModeNoRelation<P extends string, Relation extends string> = Relation extends MeasureKey
+	? `error: '${Relation}' goes inside aggregate: { count: true, sum: ['<field>'], by: ['<field>'] }`
+	: `error: '${Relation}' is no relation of ${P} and no read option (fields, where, order_by, limit, search, aggregate: { count, sum, avg, min, max, by })`;
+
+type CodeModeJoin<Scope extends CodeModeScope, C, P extends string, Node, O> = CodeModeLayerRequest<
+	C,
+	P,
+	O,
+	Node,
+	OwnFields<Scope, PathModel<C, P>>
+> &
+	CodeModeRequestChildren<Scope, C, P, Node, O>;
 
 /** The arms of a call's input `I` that take the names `K` fixes, `{ automation: 'close_month' }`, with those names set. */
 export type CodeModeInputFor<I, K> = I extends object ? (K extends Pick<I, keyof I & keyof K> ? I & K : never) : never;
@@ -347,7 +399,7 @@ export type CodeModeReadNode<Scope extends CodeModeScope, P extends string> = P 
 					? Omit<CodeModeRootRequest<C, O, AllowedOutputOf<Scope, C>>, 'aggregate'> & {
 							readonly aggregate?: CodeModeRootRequest<C, O, never, { readonly aggregate: null }>['aggregate'];
 						}
-					: Omit<CodeModeLayerRequest<C, P, O>, 'aggregate'> & { readonly aggregate?: LayerAggregate<C, P, O> })
+					: Omit<CodeModeLayerRequest<C, P, O, {}, OwnFields<Scope, PathModel<C, P>>>, 'aggregate'> & { readonly aggregate?: LayerAggregate<C, P, O> })
 			: never
 		: never;
 
@@ -395,8 +447,8 @@ type ResolvedOutput<Scope extends CodeModeScope, R, C> = C extends keyof R
 		: AllowedOutputOf<Scope, C>;
 
 type CodeModeRootSpec<Scope extends CodeModeScope, C extends keyof Scope['reads'] & ReadableName, R extends { readonly [P in C]: unknown }> =
-	CodeModeRootRequest<C, ResolvedOutput<Scope, R, C>, AllowedOutputOf<Scope, C>, R[C]> &
-		CodeModeRequestChildren<C, C, R[C], ResolvedOutput<Scope, R, C>>;
+	CodeModeRootRequest<C, ResolvedOutput<Scope, R, C>, AllowedOutputOf<Scope, C>, R[C], OwnFields<Scope, C>> &
+		CodeModeRequestChildren<Scope, C, C, R[C], ResolvedOutput<Scope, R, C>>;
 
 /** A read under a name of its own, `late: { model: 'orders', … }`, as a request of that model alone. */
 type NamedRead<Node, M extends string> = { readonly [P in M]: Omit<Node, 'model'> };
@@ -410,7 +462,7 @@ type CodeModeRequestSpec<Scope extends CodeModeScope, R> = {
 				: `error: '${M}' is no model you may read`
 			: K extends keyof Scope['reads'] & ReadableName
 				? CodeModeRootSpec<Scope, K, R>
-				: `error: '${K & string}' is no model or ledger you may read. A read under a name of your own says its model: ${K & string}: { model: '<model>', … }`;
+				: `error: '${K & string}' is no model or ledger you may read. A read under a name of your own says its model: ${K & string}: { model: '${`${K & string}s` extends keyof Scope['reads'] ? `${K & string}s` : '<model>'}', … }`;
 };
 
 /** The concrete constraint for a Code Mode `tools.read` request map (uses `CodeModeJsonNode`, never `unknown`). */
@@ -482,8 +534,19 @@ type CodeModeLayerRow<
 		readonly [
 			F in Exclude<CodeModeLayerPick<Scope, C, P, R>, S | 'id'> & (keyof Columns<T> | keyof OneRels<T>)
 		]: Plain<ColumnValue<T, F>>;
-	} & { readonly [Q in S]: CodeModeSubAnswer<Scope, C, `${P}.${Q}`, R, T, Q> }
+	} & {
+		readonly [Q in S]: `${P}.${Q}` extends ReadPath<C, ResolvedOutput<Scope, R, C>>
+			? CodeModeSubAnswer<Scope, C, `${P}.${Q}`, R, T, Q>
+			: OwnJoin<Scope, T, Q> extends true
+				? CodeModeSubAnswer<Scope, T, `${T & string}.${Q}`, OwnAsk<T, AtPath<R, P>>, T, Q>
+				: CodeModeLinkRow<Scope, OwnLink<Scope, T, Q>, AtPath<R, `${P}.${Q}`>>;
+	}
 >;
+type CodeModeLinkRow<Scope extends CodeModeScope, M, Node> =
+	| CodeModeLayerRow<Scope, M, M & string, OwnAsk<M, Node>>
+	| null;
+/** What a joined record is asked, as a read of its own model asks it. */
+type OwnAsk<T, Node> = { readonly [M in T & string]: Omit<Node, 'output'> };
 
 type CodeModeRootExtras<Node> = (Node extends { readonly history: true }
 	? { readonly $history: readonly CodeModeHistoryRevision[] }

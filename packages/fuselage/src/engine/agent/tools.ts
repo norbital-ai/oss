@@ -118,7 +118,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const offered = table.tools('workspace'),
 		mcpTools = table.tools('mcp'),
 		scripted = offered.filter((tool) => tool.caller === 'script'),
-		callable = [...scripted, ...mcpTools],
+		callable = [...offered.filter((tool) => tool.caller !== 'direct'), ...mcpTools],
 		administers = a.admin && e.identity !== undefined ? 'workspace' : 'own',
 		scope = workspaceScope(e.manifest, a, acts, syncs, table.get('settings') === undefined ? 'none' : administers);
 	declared = {
@@ -134,7 +134,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	};
 
 	return {
-		direct: offered.filter((tool) => tool.caller === 'direct'),
+		direct: offered.filter((tool) => tool.caller !== 'script'),
 		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, ledgers: ledgerNames, described: true }),
 		available: [...offered, ...mcpTools],
 		index: catalogueIndex(

@@ -58,6 +58,8 @@ import {
 	scriptWorkspace
 } from './support/script-checker.ts';
 
+import { shop } from './support/shop.ts';
+
 const checker = scriptChecker();
 const FULL_MODULES = fullModules();
 /** Every script and type below is asked twice, over the small type file and over the full declarations: one answer. */
@@ -112,7 +114,7 @@ const scopeFor = (
 ): ScopeSpec => ({
 	scopeDts: buildCodeModeScopeDts(
 		m === undefined ? undefined : { manifest: m, scope: everything(m) },
-		tools.filter((tool) => tool.caller === 'script'),
+		tools.filter((tool) => tool.caller !== 'direct'),
 		{ ledgers: ['$runs', '$approvals', '$logs', '$audit'], ...options }
 	),
 	manifest: m,
@@ -286,13 +288,6 @@ describe('code-mode static script & result linter', () => {
 			http: false
 		});
 		expect(wrong.ok).toBe(false);
-		// the common guess at a sort key is refused naming its wrong key
-		const guessed = await lintScript(
-			`return await tools.read({ request: { quotes: { order_by: { field: 'title', direction: 'desc' } } } });`,
-			spec,
-			{ http: false }
-		);
-		expect(!guessed.ok && guessed.diagnostics.some((d) => d.message.includes('field'))).toBe(true);
 		// a root named for its meaning, not a model, is refused naming that root
 		const aliased = await lintScript(
 			`return await tools.read({ request: { quotes: { aggregate: { count: true } }, pending: { fields: ['id'], limit: 1 } } });`,
@@ -748,7 +743,7 @@ describe('code-mode static script & result linter', () => {
 		}
 		for (const [code, said] of [
 			["return await tools.read({ request: { model: 'quotes', fields: ['title'] } });", /keyed by model name/],
-			["return await tools.read({ request: { quotes: { select: ['title'] } } });", /'select' is no relation .* read option \(fields, where/],
+			["return await tools.read({ request: { quotes: { choose: ['title'] } } });", /'choose' is no relation .* read option \(fields, where/],
 			["return await tools.read({ request: { quotes: { group_by: 'title' } } });", /'group_by' is no relation .* aggregate: \{ count, sum, avg, min, max, by \}/],
 			["return await tools.read({ request: { quotes: { aggregate: { count: true, by: 'title' }, order_by: 'title' } } });", /aggregate answers totals in place of rows/],
 			["return (await tools.read({ request: { quotes: { aggregate: { count: true } } } })).count;", /A read answers by model: .*\.quotes\.count/],
@@ -756,7 +751,7 @@ describe('code-mode static script & result linter', () => {
 			["return (await tools.read({ request: { quotes: { fields: ['title'] } } })).rows;", /A read answers by model: \.quotes\.rows/],
 			["const [q] = await tools.read({ request: { quotes: { fields: ['title'] } } }); return q;", /\.quotes\.rows, .* not the answer itself/],
 			["return await tools.read({ request: { quotes: { fields: ['id', 'titel'] } } });", /^'titel' is no field of quotes you may read/m],
-			["return await tools.read({ request: { quotes: { fields: { title: true } } } });", /fields is a list of field names/],
+			["return await tools.read({ request: { quotes: { fields: { title: 1 } } } });", /fields is a list of field names/],
 			["return await tools.read({ request: { quotes: { columns: { title: true } } } });", /'columns' is no relation of quotes and no read option/],
 			["return await tools.read({ request: { quotes: { aggregate: { count: true }, by: ['title'] } } });", /'by' goes inside aggregate/],
 			["return await tools.read({ request: { quotes: { limit: 1 }, dear: { where: { amount: { gt: 9 } } } } });", /'dear' is no model or ledger you may read\. A read under a name of your own says its model: dear: \{ model:/],
@@ -789,6 +784,85 @@ describe('code-mode static script & result linter', () => {
 		expect(named.ok ? [] : named.diagnostics.map(({ at }) => at)).toEqual([
 			['read', 'request', 'quotes', 'where', 'amount', 'over']
 		]);
+	});
+
+	it('answers any field and join of a joined record that its own read gives, at any depth', async () => {
+		const spec = scopeFor(sampleTools, shop, { http: false, files: true }, 'cm-shop');
+		const lint = (code: string) => lintScript(code, spec, { http: false });
+		for (const code of [
+			// a field the layer leaves out, beside one it has; a join of the record's own model; a link no layer joins
+			"const r = await tools.read({ request: { orders: { fields: ['title'], lines: { fields: ['quantity'], product: { fields: ['code', 'name', 'spec'], maker: { fields: ['name'] } } } } } }); return r.orders.rows.flatMap((o) => o.lines.map((l) => `${l.product?.name.trim()} ${l.product?.maker?.name.trim()}`));",
+			"const r = await tools.read({ request: { orders: { fields: ['title'], depot: { fields: ['name'] } } } }); return r.orders.rows.map((o) => o.depot?.name.trim());",
+			"const r = await tools.read({ request: { products: { maker: { fields: ['country'] } } } }); return r.products.rows.map((p) => p.maker?.country.trim());",
+			// a named output answers its model's other fields too
+			"const r = await tools.read({ request: { orders: { output: 'brief', fields: ['title', 'net'] } } }); return r.orders.rows.map((o) => [o.title, o.net]);"
+		]) {
+			const res = await lint(code);
+			expect(res.ok ? res.warnings : res, code).toEqual([]);
+		}
+		for (const [code, said] of [
+			["return await tools.read({ request: { orders: { lines: { product: { fields: ['colour'] } } } } });", /^'colour' is no field of orders\.lines\.product you may read/],
+			["const r = await tools.read({ request: { orders: { lines: { product: { fields: ['name'] } } } } }); return r.orders.rows[0]?.lines[0]?.product?.colour;", /^The rows of this read do not have 'colour'/],
+			["return await tools.read({ request: { orders: { depot: { fields: ['name'], where: { name: { eq: 'a' } } } } } });", /this link takes fields and the joins below it/],
+			// a filter still crosses only what the layers declare
+			["return await tools.read({ request: { orders: { where: { lines: { some: { product: { is: { name: { eq: 'a' } } } } } } } } });", /./]
+		] as const) {
+			const res = await lint(code);
+			expect(res.ok ? '' : res.diagnostics[0]?.message, code).toMatch(said);
+		}
+	});
+
+	it('reads a slip that has one meaning as that, and says so with the answer', async () => {
+		const spec = scopeFor(
+			[...sampleTools, ...fixedTools('staff', false, { source: true, delegation: true }).filter(({ caller }) => caller === 'any')],
+			shop,
+			{ http: false, files: true },
+			'cm-slips'
+		);
+		const lint = (code: string) => lintScript(code, spec, { http: false });
+		const read = (request: string, then = 'return r;') =>
+			`const r = await tools.read({ request: ${request} });\n${then}`;
+		for (const [code, runs, said] of [
+			[read("{ orders: { fields: ['title', 'lines'] } }"), '"lines": {}', 'lines is a relation: beside fields, lines: {}'],
+			[read("{ orders: { order_by: [{ field: 'net', dir: 'desc' }] } }"), '{ "net": "desc" }', 'order_by is { <field>: "asc" | "desc" }'],
+			[read("{ orders: { order_by: { field: 'net', direction: 'DESC' } } }"), '{ "net": "desc" }', 'order_by is'],
+			[read("{ products: { where: { 'maker.name': { eq: 'Kiln' } } } }"), '"maker": { is: { "name": { eq: "Kiln" } } }', 'a filter through a link is'],
+			[read("{ orders: { where: { due_on: { lt: { eq: '2026-01-31' } } } } }"), 'lt: "2026-01-31"', 'lt takes the value itself'],
+			[read("{ order: { fields: ['title'] } }", 'return r.order.rows[0]?.title;'), 'model: "orders"', 'order read as order: { model: "orders", … }'],
+			[read("{ products: { select: { name: true, maker: { name: true } } } }"), 'fields: ["name"], "maker": { fields: ["name"] }', 'fields is a list of names'],
+			[read("{ products: { select: ['name'] } }"), 'fields: ["name"]', 'fields is a list of names'],
+			[read("{ orders: { fields: ['title'] } }", 'return r.orders.rows.map((o) => o.net);'), '["net", "title"]', 'the script reads net, so fields lists it too'],
+			[read("{ products: { fields: ['name', 'maker'] } }", 'return r.products.rows.map((p) => p.maker?.name);'), '"maker": { fields: ["name"] }', 'maker is an id in fields'],
+			[read("{ products: { fields: ['name', 'maker_id'] } }", 'return r.products.rows.map((p) => p.maker_id);'), 'p.maker)', "'maker_id' is maker"],
+			// (the script's own data keeps the name it came with)
+			[
+				read(
+					"{ products: { fields: ['name', 'maker_id'] } }",
+					`const given = JSON.parse('[{"maker_id":"a"}]'); return r.products.rows.filter((p) => p.maker_id === given[0].maker_id);`
+				),
+				'p.maker === given[0].maker_id',
+				"'maker_id' is maker"
+			],
+			[read("{ products: { fields: ['name', '$sync'] } }"), '["name", "id"]', "products has no '$sync': left out"],
+			[read('{ runs: { "$runs": { limit: 1 } } }'), '{ "$runs": { limit: 1 } }', 'a ledger is read under its own name, "$runs"'],
+			["return await tools.read_file({ path: 'src/+workspace.ts' });", 'tools.workspace_read({ path:', 'workspace_read reads a source file by path']
+		] as const) {
+			const res = await lint(code);
+			expect(res.ok ? res.js.replace(/\s+/g, ' ') : res, code).toContain(runs);
+			expect(res.ok ? res.warnings.map(({ message }) => message) : [], code).toEqual([expect.stringContaining(said)]);
+		}
+		// one that has no such meaning is refused as it was written
+		for (const [code, said] of [
+			[read("{ orders: { order_by: { field: 'worth', dir: 'desc' } } }"), /field/],
+			[read("{ orders: { fields: ['colour'] } }"), /^'colour' is no field of orders you may read/],
+			[read("{ orders: { fields: ['title', 'colour'] } }", 'return r.orders.rows.map((o) => o.colour);'), /^'colour' is no field of orders you may read/],
+			[read("{ orders: { filter: { net: { gt: 1 } } } }"), /'filter' is no relation of orders and no read option/],
+			[read("{ products: { fields: ['maker'] } }", 'return r.products.rows.map((p) => [p.maker, p.maker?.name]);'), /A link listed in fields is its id/],
+			[read("{ orders: { aggregate: { count: true, by: ['title'] }, limit: 3, order_by: { net: 'desc' } } }"), /aggregate answers totals in place of rows/]
+		] as const) {
+			const res = await lint(code);
+			expect(res.ok ? res.js : res.diagnostics[0]?.message, code).toMatch(said);
+		}
 	});
 
 	it('types where by kind, an aggregate root by its measures, and only the writes and answers the tools have', async () => {
@@ -1058,9 +1132,15 @@ describe('code-mode static script & result linter', () => {
 		);
 		expect(badRel.ok).toBe(false);
 
-		// Unexposed nested field ("stage" on projects.company, which only exposes ["name"]) rejected at static lint time
+		// A nested field the layer leaves out is answered by the company's own read; one no read has is refused
+		const ownField = await lintScript(
+			`const r = await tools.read({ request: { projects: { fields: ["title"], company: { fields: ["stage"] } } } }); return r.projects.rows.map((p) => p.company?.stage === "lead");`,
+			spec,
+			{ http: false }
+		);
+		expect(ownField.ok).toBe(true);
 		const badNestedField = await lintScript(
-			`const r = await tools.read({ request: { projects: { fields: ["title"], company: { fields: ["stage"] } } } }); return { n: r.projects.rows.length };`,
+			`const r = await tools.read({ request: { projects: { fields: ["title"], company: { fields: ["phase"] } } } }); return { n: r.projects.rows.length };`,
 			spec,
 			{ http: false }
 		);
@@ -1091,7 +1171,7 @@ describe('code-mode static script & result linter', () => {
 		expect(good.ok).toBe(true);
 
 		// When a model exposes `fields: 'all'`, own FK columns (e.g. `finding_id`) are valid in `fields`,
-		// while inverse/many relations (`law_changes`) are still rejected.
+		// while inverse/many relations (`law_changes`) are no field.
 		const fkAllManifest: EngineManifest = {
 			...relManifest,
 			models: {
@@ -1159,27 +1239,30 @@ describe('code-mode static script & result linter', () => {
 			{ http: false }
 		);
 		expect(expandedOk.ok).toBe(true);
+		// read as a record, the id is joined
 		const unexpandedObjRead = await lintScript(
 			`const r = await tools.read({ request: { changes: { fields: ["effective_from", "finding_id"], limit: 10 } } }); return r.changes.rows.map((c) => c.finding_id.title);`,
 			fkSpec,
 			{ http: false }
 		);
-		expect(!unexpandedObjRead.ok && unexpandedObjRead.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
+		expect(unexpandedObjRead).toMatchObject({
+			ok: true,
+			warnings: [{ message: expect.stringContaining('finding_id is an id in fields') }]
+		});
 		const plain = await lintScript(
 			`const r = await tools.read({ request: { findings: { fields: ["title"], limit: 10 } } }); return r.findings.rows.map((f) => f.title.id);`,
 			fkSpec,
 			{ http: false }
 		);
 		expect(!plain.ok && plain.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
+		// (a field no read has is left out where the others stand, and the answer says so)
 		expect(
-			(
-				await lintScript(
-					`const r = await tools.read({ request: { findings: { fields: ["title", "law_changes"], limit: 10 } } }); return { n: r.findings.rows.length };`,
-					fkSpec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
+			await lintScript(
+				`const r = await tools.read({ request: { findings: { fields: ["title", "law_changes"], limit: 10 } } }); return { n: r.findings.rows.length };`,
+				fkSpec,
+				{ http: false }
+			)
+		).toMatchObject({ ok: true, warnings: [{ message: "findings has no 'law_changes': left out" }] });
 		// System models also derive their fields from `tables_of` + `exposed`
 		const exposedTeam = exposed(fkAllManifest, 'sys_team', 'sys_team', 'sys_team', 'default');
 		expect(

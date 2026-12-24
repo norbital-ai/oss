@@ -23,3 +23,6 @@
 >
 <FieldControl label="Code" data-own><Input id="own" /><Input /></FieldControl>
 <FieldControl id="by-hand" label="Remarks" data-given><Textarea id="by-hand" /><Input /></FieldControl>
+<!-- an editor that labels its own fields, unsaved: its mark takes no row -->
+<FieldControl label="" dirty data-unlabelled><Input aria-label="Address" /></FieldControl>
+<FieldControl label="Address" dirty data-labelled><Input /></FieldControl>

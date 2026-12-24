@@ -201,7 +201,7 @@ it.live(
 					'left "Not yet paid"',
 					'open "Waiting for goods"',
 					'product: { fields: [any of products] }',
-					'no join, only an id: spare (products); read those after, in the same script: where: { id: { in: ids } }'
+					'spare: { fields: [any of products] }'
 				])
 					expect(note).toContain(line);
 				// a label that says no more than its name is left out, and a question tells no writes

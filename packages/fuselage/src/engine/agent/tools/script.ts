@@ -15,19 +15,9 @@ import { referenceHandle, referenceTree } from './references.ts';
 import type { ToolTable } from './table.ts';
 import type { AddTool, ToolContext } from './types.ts';
 
-const MODULE_BUFFER = `declare class Buffer extends Uint8Array {
-	static from(value: string, encoding?: string): Buffer;
-	static from(value: ArrayBuffer | ArrayBufferView | readonly number[]): Buffer;
-	static alloc(size: number, fill?: number | string, encoding?: string): Buffer;
-	static allocUnsafe(size: number): Buffer;
-	static concat(list: readonly Uint8Array[], totalLength?: number): Buffer;
-	static isBuffer(value: object | string | number | boolean | null | undefined): value is Buffer;
-	toString(encoding?: string, start?: number, end?: number): string;
-}`;
 /** What a private module is type-checked against. */
 const MODULE_GLOBALS = [
 	SCRIPT_GLOBALS,
-	MODULE_BUFFER,
 	...MODULE_NAMES.split(', ').map((name) => `declare module ${JSON.stringify(name)};`)
 ].join('\n');
 const MODULES = MODULE_SOURCES.map(

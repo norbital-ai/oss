@@ -56,7 +56,6 @@ export const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([
 	'setImmediate',
 	'eval',
 	'Function',
-	'Buffer',
 	'__dirname',
 	'__filename'
 ]);
@@ -82,7 +81,7 @@ const LEDGER_ALLOWED_KEYS: Readonly<
 	}
 };
 
-const stringTextOf = (node: Node): string | undefined =>
+export const stringTextOf = (node: Node): string | undefined =>
 	isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node) ? node.text : undefined;
 
 const isLoopNode = (node: Node): boolean =>
@@ -103,7 +102,7 @@ const isLoopCallback = (node: Node, parent: Node | undefined): boolean => {
 const isParameterNode = (node: Node | undefined): node is Node & { readonly name: Node } =>
 	node !== undefined && node.kind === SyntaxKind.Parameter && 'name' in node;
 
-function propKeyName(name: PropertyName | undefined): string | undefined {
+export function propKeyName(name: PropertyName | undefined): string | undefined {
 	if (name === undefined) return undefined;
 	if (isIdentifier(name) || isStringLiteral(name) || isNoSubstitutionTemplateLiteral(name)) {
 		return name.text;
@@ -111,7 +110,7 @@ function propKeyName(name: PropertyName | undefined): string | undefined {
 	return undefined;
 }
 
-function toolMethodOf(call: CallExpression): string | undefined {
+export function toolMethodOf(call: CallExpression): string | undefined {
 	const expr = call.expression;
 	if (
 		isPropertyAccessExpression(expr) &&
@@ -300,6 +299,22 @@ function literalsOf(value: Expression): readonly Expression[] {
 	);
 }
 
+/** The list a loop or a callback goes through by name, and what it binds of each: `for (const [k, a] of tasks)`, `tasks.map(([k, a]) => …)`. */
+function eachOf(node: Node): readonly [list: string, bound: Node] | undefined {
+	if (isForOfStatement(node)) return isIdentifier(node.expression) ? [node.expression.text, node.initializer] : undefined;
+	if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression)) return undefined;
+	const [each] = node.arguments,
+		list = node.expression.expression,
+		bound = each !== undefined && isArrowFunction(each) ? each.parameters[0] : undefined;
+	return isIdentifier(list) && bound !== undefined ? [list.text, bound] : undefined;
+}
+function namesIn(node: Node): readonly string[] {
+	if (isIdentifier(node)) return [node.text];
+	const names: string[] = [];
+	node.forEachChild((child) => void names.push(...namesIn(child)));
+	return names;
+}
+
 /**
  * Where the objects and lists a `tools` call is given by name end, those they name in turn too: declared apart from the
  * call, their literals widen (`'open'` to `string`), and `as const` there holds them as written. One the script changes
@@ -309,9 +324,13 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 	const declared = new Map<string, Expression>(),
 		given = new Set<string>(),
 		changed = new Set<string | undefined>(),
-		pushed = new Map<string, readonly Expression[]>();
+		pushed = new Map<string, readonly Expression[]>(),
+		/** Each name a loop or a callback binds, by the list it is taken from. */
+		taken = new Map<string, string>();
 	const visit = (node: Node, inCall: boolean): void => {
 		changed.add(changedName(node));
+		const [list, bound] = eachOf(node) ?? [];
+		if (list !== undefined && bound !== undefined) for (const name of namesIn(bound)) taken.set(name, list);
 		if (
 			isCallExpression(node) &&
 			isPropertyAccessExpression(node.expression) &&
@@ -331,7 +350,9 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 	const ends: number[] = [];
 	// (a name found below is visited in its turn)
 	for (const name of given) {
-		const value = declared.get(name);
+		const value = declared.get(name),
+			list = taken.get(name);
+		if (list !== undefined) given.add(list);
 		if (value === undefined) continue;
 		for (const literal of (changed.has(name) ? (pushed.get(name) ?? []) : [value]).flatMap(literalsOf)) {
 			ends.push(literal.getEnd());
@@ -391,7 +412,8 @@ function ownWords(message: string, path: readonly string[], beside: Spot['beside
 	const read = /^Property '([^']+)' does not exist on type 'string'\.$/.exec(message)?.[1];
 	if (read !== undefined)
 		return `Property '${read}' does not exist on type 'string'. A link listed in fields is its id: join it to read more, { <link>: { fields: ["${read}"] } }.`;
-	const unread = /^Property '([^']+)' does not exist on type '\{ readonly \$label\?: /.exec(message)?.[1];
+	// (a model's own row starts with its label, a joined record with its id)
+	const unread = /^Property '([^']+)' does not exist on type '\{ readonly (?:\$label\?|id): /.exec(message)?.[1];
 	if (unread !== undefined)
 		return `The rows of this read do not have '${unread}': name it in the read's fields, or join it if it is a link.`;
 	const answer = /^(?:Property '([^']+)' does not exist on type|Type) '\{ readonly "?(\$?\w+)"?: (?:Page<|\{ readonly (?:count|sum|avg|min|max):)/.exec(message);
@@ -839,6 +861,34 @@ export function triedBesideAnother(
 	return operands(chain).some(
 		(one) => isAccess(one) && !missing.some((at) => at >= one.getStart(sf) && at < one.getEnd())
 	);
+}
+
+/**
+ * Every place the script itself sets (`out.total = …`), as written: a name put on a value after it was made is no name
+ * the value lacks.
+ */
+export function placesSet(sf: SourceFile): ReadonlySet<string> {
+	const places = new Set<string>();
+	const visit = (node: Node): void => {
+		if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.EqualsToken && isAccess(node.left))
+			places.add(node.left.getText(sf));
+		node.forEachChild(visit);
+	};
+	visit(sf);
+	return places;
+}
+/** Whether the name at `[start, end]` is one the script itself sets there. */
+export function setByScript(sf: SourceFile, start: number, end: number, places: ReadonlySet<string>): boolean {
+	const name = nodeAtSpan(sf, start, end),
+		place = name === undefined || isAccess(name) ? name : name.parent;
+	return place !== undefined && isAccess(place) && places.has(place.getText(sf));
+}
+
+/** Whether `[start, end]` is in what a tool is asked with. */
+export function insideToolCall(sf: SourceFile, start: number, end: number): boolean {
+	let node = nodeAtSpan(sf, start, end);
+	while (node !== undefined && !(isCallExpression(node) && toolMethodOf(node) !== undefined)) node = node.parent;
+	return node !== undefined;
 }
 
 /** Whether `[start, end]` is given to a function of the script's own or of JavaScript, which takes what it is given, not to a tool. */

@@ -107,6 +107,40 @@ describe('the script checker', () => {
 			})
 	);
 
+	it.live('holds what a script asks of a tool to its types, and leaves the script its own values', () =>
+		Effect.gen(function* () {
+			const at = yield* shipped('one');
+			const port = typing_port(yield* makeScriptChecker(), () => workspace('a', at));
+			const check = (code: string) => Effect.promise(() => port.check_script(script(code)));
+			for (const code of [
+				// a name put on an object after it was made, and read back
+				'const out = {}; const r = await tools.read({ orders: {} }); out.rows = r.orders.rows; return out.rows.length;',
+				'const best = { total: 0 }; for (const o of (await tools.read({ orders: {} })).orders.rows) if (o.total > best.total) best.customer = o.customer; return best.customer;',
+				// a variable that takes another kind of value later
+				'let last = null; for (const o of (await tools.read({ orders: {} })).orders.rows) last = o.total; return last;',
+				'const by = new Map([["a", null]]); by.set("b", 3); return [...by];',
+				// constants a loop or a callback takes from a list
+				'const wanted = [["Acme", 1], ["Birch", 2]]; const rows = []; for (const [customer, total] of wanted) rows.push({ customer, total }); return await tools.act({ acts: { "orders.create": rows } });',
+				'const wanted = [["Acme", 1], ["Birch", 2]]; return await tools.act({ acts: { "orders.create": wanted.map(([customer, total]) => ({ customer, total })) } });',
+				'return Buffer.from("a").toString("base64");'
+			]) {
+				const answer = yield* Effect.promise(() =>
+					port.check_script({
+						...script(code),
+						scopeDts: `${SCOPE}\ndeclare class Buffer extends Uint8Array { static from(value: string): Buffer; toString(encoding?: string): string; }`
+					})
+				);
+				expect(answer, code).toMatchObject({ ok: true });
+			}
+			for (const code of [
+				'await tools.act({ acts: { "orders.create": [{ customer: "Acme", total: "ten" }] } });',
+				'const row = { customer: "Acme" }; await tools.act({ acts: { "orders.create": [row] } });',
+				'const r = await tools.read({ orders: {} }); return r.orders.rows[0].worth;'
+			])
+				expect((yield* check(code)).ok, code).toBe(false);
+		})
+	);
+
 	it.live('checks private modules as one graph, each error at its own file and line', () =>
 		Effect.gen(function* () {
 			const at = yield* shipped('one');
@@ -163,10 +197,10 @@ describe('the script checker', () => {
 						`declare global { type Order = { readonly field${n}: number }; }\nexport {};\n`
 					);
 					const ask = (field: number) =>
-						checker.check(own, script(`const order: Order = { field${field}: 1 }; return order;`));
+						checker.check(own, script(`const order = {} as Order; return order.field${field};`));
 					expect((yield* ask(n)).answer.ok).toBe(true);
 					// no such property, and from `field10` on also "did you mean"
-					if (n > 0) expect(codes((yield* ask(n - 1)).answer)[0]).toMatch(/^TS(2353|2561)$/);
+					if (n > 0) expect(codes((yield* ask(n - 1)).answer)[0]).toMatch(/^TS(2339|2551)$/);
 				}
 				const held = checker.compiler();
 				expect(held?.projects).toHaveLength(1);

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import {
 	auth,
 	Client,
+	discoverOAuthProtectedResourceMetadata,
 	discoverOAuthServerInfo,
 	type OAuthClientProvider,
 	type OAuthDiscoveryState,
@@ -527,6 +528,17 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			return entry.url.href;
 		});
 
+	/** Whether the server names where to sign in. One may still list its tools to anyone, and refuse the first call. */
+	const guarded = (to: Configuration) =>
+		Effect.tryPromise({
+			try: () => discoverOAuthProtectedResourceMetadata(to.url, {}, ctx.fetch),
+			catch: (error) => error
+		}).pipe(
+			Effect.map(({ authorization_servers = [] }) => authorization_servers.length > 0),
+			Effect.tapError((error) => Effect.logDebug('the MCP server names no sign-in', error)),
+			Effect.catch(() => Effect.succeed(false))
+		);
+
 	/** Whether we can say who we are to the server's authorization server without asking the administrator. */
 	const known = (to: Configuration) =>
 		Effect.gen(function* () {
@@ -602,19 +614,19 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					yield* settle(to, 'header');
 					return yield* report(connected(to));
 				}
-				// a server that answers without a sign-in needs none
 				how = 'none';
 				const open = yield* listed(to, WORKSPACE).pipe(Effect.result);
-				if (open._tag === 'Success') {
+				const who =
+					open._tag === 'Success' && !(yield* guarded(to)) ? 'no sign-in' : yield* known(to);
+				if (who === 'no sign-in' && open._tag === 'Success') {
 					yield* settle(to, 'none');
 					yield* relist(to, WORKSPACE);
 					return yield* report(connected(to));
 				}
 				yield* dropAll;
-				const who = yield* known(to);
 				if (who === 'no sign-in') {
 					how = undefined;
-					if (open.failure._tag !== 'ProviderRefused')
+					if (open._tag === 'Failure' && open.failure._tag !== 'ProviderRefused')
 						return yield* Effect.fail(
 							new PairingInvalid({
 								message: `The server did not answer as an MCP server (${open.failure.message})`
@@ -894,6 +906,17 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				Effect.tapCause(Effect.logWarning),
 				Effect.ignore
 			),
+		// each person's own sign-in is theirs to try: the server itself is asked where they make it
+		test: () =>
+			server?.account === 'personal'
+				? known(server).pipe(
+						Effect.filterOrFail(
+							(who) => who !== 'no sign-in',
+							() => new ProviderUnavailable({ message: 'The server names no place to sign in now' })
+						),
+						Effect.asVoid
+					)
+				: request({ op: 'refresh', member: null }).pipe(Effect.asVoid),
 		request,
 		webhook
 	};

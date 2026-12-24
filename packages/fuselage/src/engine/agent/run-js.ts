@@ -32,7 +32,7 @@ import { crossing, errorIn, summarizeCrossing } from './code-mode-trace.ts';
 import { isValidUtf8 } from './ingest.ts';
 import { given, isList, isObj } from './json.ts';
 import { permissionScopeOf } from './permission-scope.ts';
-import { NODE_SHIM } from './run-js-node.ts';
+import { BUFFER_SHIM, NODE_SHIM } from './run-js-node.ts';
 import { fetchOne, ScriptRequest, sendText } from './script-http.ts';
 
 const MiB = 1024 * 1024;
@@ -505,7 +505,7 @@ export const runJs = Effect.fn('Agents.runJs')(function* (
 		log = emptyLog();
 	const outcome = yield* execute({
 		guest: run.guest,
-		source: `${head}${js}\n} };`,
+		source: `${head}${js}\n} };${/\bBuffer\b/.test(js) ? BUFFER_SHIM : ''}`,
 		input: run.input,
 		invocation: run.invocation,
 		log,

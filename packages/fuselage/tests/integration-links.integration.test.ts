@@ -1351,7 +1351,7 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 										return new Response('ok');
 									},
 									async test() {
-										tested.push(ctx.instance);
+										if (tested.push(ctx.instance) > 1) throw new Error('The server refused the token.');
 									},
 									async close() {}
 								};
@@ -1402,6 +1402,12 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 						});
 						yield* links.test('mail', {});
 						expect(tested).toEqual(['mail']);
+						// one that fails says why, not that some request did
+						expect(yield* Effect.flip(links.test('mail', {}))).toMatchObject({
+							_tag: 'FuselageError',
+							code: 'invalid_input',
+							message: 'The server refused the token.'
+						});
 						yield* links.close;
 					})
 				)

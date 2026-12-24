@@ -16,6 +16,7 @@ import {
 	writeArms,
 	type FileSync
 } from './helpers.ts';
+import { beyondLayer, linkedModel } from './reach.ts';
 import type { CallTypes } from '../code-mode-takes.ts';
 import {
 	APPROVE,
@@ -65,12 +66,18 @@ export function layerAt(
 	const root = before(path, '.'),
 		held = readOutputs(m, a, root),
 		output = held.find((one) => named === undefined || one === named);
-	return output === undefined || !readPaths(m, a).includes(path)
-		? undefined
-		: {
-				fields: exposed(m, root, path, layers(m)[root]?.[path] ?? root, output),
-				joins: nested(m, path, output).map(({ relation }) => relation)
-			};
+	if (output === undefined || !readPaths(m, a).includes(path)) return undefined;
+	const totals = exposed(m, root, path, layers(m)[root]?.[path] ?? root, output),
+		more = beyondLayer(m, a, path, output);
+	return {
+		totals,
+		fields: [...totals, ...(more?.fields ?? [])],
+		joins: [
+			...nested(m, path, output).map(({ relation }) => relation),
+			...(more?.joins ?? []),
+			...(more?.links.keys() ?? [])
+		]
+	};
 }
 
 /** What a read named `tools.read.<path>` joins, each relation with the fields and joins it answers there. */
@@ -78,8 +85,9 @@ export function joinsText(m: EngineManifest, a: Authority, call: string): string
 	const path = /^tools\.read\.(.+)$/.exec(call)?.[1] ?? '';
 	if (!layerAt(m, a, path)?.joins.length) return '';
 	const [output = 'default'] = readOutputs(m, a, before(path, '.'));
-	return ` joins only these, each with only the fields and joins written here:\n${joinShapes(
+	return ` joins these, each with the fields written here:\n${joinShapes(
 		m,
+		a,
 		path,
 		output
 	)
@@ -87,30 +95,30 @@ export function joinsText(m: EngineManifest, a: Authority, call: string): string
 		.join('')}It`;
 }
 
-/** The links an output answers as an id alone, each with the model a second read takes it to. */
-const unjoined = (m: EngineManifest, model: string, output: string): readonly string[] => {
+/** The links an output answers as an id, which no layer of it joins: each with the models it may name. */
+const unjoined = (m: EngineManifest, model: string, output: string): readonly (readonly [string, readonly string[]])[] => {
 	const joined = new Set(nested(m, model, output).map(({ relation }) => relation)),
 		links = layered(m).relationships;
 	return exposed(m, model, model, model, output).flatMap((field) => {
 		const link = joined.has(field) ? undefined : links[`${model}.${field}`];
-		return link === undefined ? [] : [`${field} (${[link.to].flat().join(' | ')})`];
+		return link === undefined ? [] : [[field, [link.to].flat()] as const];
 	});
 };
-const joinLines = (m: EngineManifest, model: string, output: string): readonly string[] => {
-	const joins = joinShapes(m, model, output),
-		ids = unjoined(m, model, output);
+const joinLines = (m: EngineManifest, a: Authority, model: string, output: string): readonly string[] => {
+	const joins = joinShapes(m, a, model, output),
+		ids: string[] = [];
+	for (const [field, models] of unjoined(m, model, output)) {
+		const to = linkedModel(m, a, model, field),
+			[own = 'default'] = to === undefined ? [] : readOutputs(m, a, to);
+		if (to === undefined) ids.push(`${field} (${models.join(' | ')})`);
+		else
+			joins.push(
+				`${field}: { fields: [${own === 'default' ? `any of ${to}` : exposed(m, to, to, to, own).join(', ')}] }`
+			);
+	}
 	return [
-		...(joins.length === 0
-			? ['  joins nothing']
-			: [
-					"  joins only these fields; for a linked record's others read its own model too and match by id:",
-					...joins.map((join) => `    ${join}`)
-				]),
-		...(ids.length === 0
-			? []
-			: [
-					`  no join, only an id: ${ids.join(', ')}; read those after, in the same script: where: { id: { in: ids } }`
-				])
+		...(joins.length === 0 ? ['  joins nothing'] : ['  joins:', ...joins.map((join) => `    ${join}`)]),
+		...(ids.length === 0 ? [] : [`  no join, only an id: ${ids.join(', ')}`])
 	];
 };
 
@@ -159,7 +167,7 @@ export function modelDetail(
 			? []
 			: [
 					...labelLine(m, model, output),
-					...joinLines(m, model, output),
+					...joinLines(m, a, model, output),
 					...searchLines(m, model, output)
 				]),
 		...changes
@@ -203,13 +211,17 @@ const insideOf = (m: EngineManifest, model: string, field: string): string => {
 		: ` ${JSON.stringify(describe_kind(spec, (custom) => m.custom_fields[custom]?.shape))}`;
 };
 
-/** The fields a relation answers where they are fewer than its model's own. */
+/** The fields a relation answers this caller where they are fewer than its model's own. */
 function offered(
 	m: EngineManifest,
+	a: Authority,
 	one: ReturnType<typeof nested>[number],
 	output: string
 ): readonly string[] | undefined {
-	const fields = exposed(m, before(one.path, '.'), one.path, one.model, output),
+	const fields = [
+			...exposed(m, before(one.path, '.'), one.path, one.model, output),
+			...(beyondLayer(m, a, one.path, output)?.fields ?? [])
+		],
 		all = exposed(m, one.model, one.model, one.model, 'default');
 	return all.length === fields.length && all.every((field) => fields.includes(field))
 		? undefined
@@ -217,18 +229,18 @@ function offered(
 }
 
 /** The relations a read nests at `path`, each with its fields where it answers fewer than its model does. */
-function relationShapes(m: EngineManifest, path: string, output: string): string[] {
+function relationShapes(m: EngineManifest, a: Authority, path: string, output: string): string[] {
 	return nested(m, path, output).map((one) => {
-		const inside = [...(offered(m, one, output) ?? ['…']), ...relationShapes(m, one.path, output)];
+		const inside = [...(offered(m, a, one, output) ?? ['…']), ...relationShapes(m, a, one.path, output)];
 		return `${one.relation}: ${one.holds} { ${inside.join(', ')} }`;
 	});
 }
 
 /** The same relations as a request writes them. */
-function joinShapes(m: EngineManifest, path: string, output: string): string[] {
+function joinShapes(m: EngineManifest, a: Authority, path: string, output: string): string[] {
 	return nested(m, path, output).map((one) => {
-		const fields = offered(m, one, output)?.join(', ') ?? `any of ${one.model}`;
-		return `${one.relation}: { ${[`fields: [${fields}]`, ...joinShapes(m, one.path, output)].join(', ')} }`;
+		const fields = offered(m, a, one, output)?.join(', ') ?? `any of ${one.model}`;
+		return `${one.relation}: { ${[`fields: [${fields}]`, ...joinShapes(m, a, one.path, output)].join(', ')} }`;
 	});
 }
 
@@ -333,7 +345,7 @@ function searchLines(m: EngineManifest, model: string, output: string): string[]
 }
 
 /** What a read of `name` answers and nests, and how a read of a whole model searches. */
-function readLines(m: EngineManifest, name: string, output: string): string[] {
+function readLines(m: EngineManifest, a: Authority, name: string, output: string): string[] {
 	const root = before(name, '.'),
 		model = layers(m)[root]?.[name] ?? root;
 	const fields = Object.entries(fieldKinds(m, name, output)).map(
@@ -341,7 +353,7 @@ function readLines(m: EngineManifest, name: string, output: string): string[] {
 	);
 	return [
 		`  fields${output === 'default' ? '' : ` of output ${output}`} ${fields.join(', ')}`,
-		...relationShapes(m, name, output).map((relation) => `  nests ${relation}`),
+		...relationShapes(m, a, name, output).map((relation) => `  nests ${relation}`),
 		...(name === root ? searchLines(m, root, output) : [])
 	];
 }
@@ -352,7 +364,7 @@ function readLines(m: EngineManifest, name: string, output: string): string[] {
  */
 export function modelCard(m: EngineManifest, a: Authority, name: string): string | undefined {
 	const [output = 'default'] = readOutputs(m, a, before(name, '.')),
-		reads = readPaths(m, a).includes(name) ? readLines(m, name, output) : [];
+		reads = readPaths(m, a).includes(name) ? readLines(m, a, name, output) : [];
 	const lines = [...reads, ...writeLines(m, a, name)];
 	return lines.length === 0 ? undefined : lines.join('\n');
 }

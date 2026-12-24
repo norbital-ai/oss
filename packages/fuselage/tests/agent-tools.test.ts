@@ -749,7 +749,7 @@ it.effect(
 						const direct = c.direct.map((t) => t.name).sort();
 						expect(direct).toEqual(
 							c.available
-								.filter((t) => t.caller === 'direct')
+								.filter((t) => t.caller !== 'script')
 								.map((t) => t.name)
 								.sort()
 						);
@@ -1349,7 +1349,7 @@ describe('fewer calls for the common paths', () => {
 					}),
 					JSON.stringify
 				);
-			const said = /'project\.code' is no field you may read\. project offers only [^.]*\btitle\b[^.]*\./;
+			const said = /'project\.code' is no field a total takes\. project offers it only [^.]*\btitle\b[^.]*\./;
 			expect(yield* grouped("{ count: true, by: 'project.code' }")).toMatch(said);
 			expect(yield* grouped("{ count: true, by: ['title', 'project.code'] }")).toMatch(said);
 			expect(yield* grouped("{ max: ['project.code'] }")).toMatch(said);
@@ -1358,7 +1358,7 @@ describe('fewer calls for the common paths', () => {
 		})
 	);
 	it.live(
-		'a field a named output leaves out is refused with that output and those it does offer',
+		'a field no output has is refused with the output asked and what it does offer',
 		() =>
 			Effect.gen(function* () {
 				const authority = yield* compile_authority(
@@ -1373,14 +1373,14 @@ describe('fewer calls for the common paths', () => {
 				const read = (output: string) =>
 					Effect.map(
 						result(x, 'run_js', {
-							code: `return await tools.read({ request: { tasks: { output: '${output}', fields: ['title', 'due'] } } });`
+							code: `return await tools.read({ request: { tasks: { output: '${output}', fields: ['worth'] } } });`
 						}),
 						JSON.stringify
 					);
 				expect(yield* read('brief')).toMatch(
-					/'due' is no field of tasks \(output 'brief'\) you may read\. There it offers only [^.]*\btitle\b[^.]*\./
+					/'worth' is no field of tasks \(output 'brief'\) you may read\. There it offers only [^.]*\btitle\b[^.]*\./
 				);
-				expect(yield* read('default')).toContain("'due' is no field of tasks you may read.\"");
+				expect(yield* read('default')).toContain("'worth' is no field of tasks you may read.\"");
 			})
 	);
 	it.effect(
@@ -2763,7 +2763,7 @@ describe('describe_workspace', () => {
 			const read = yield* described(x, 'tools.read.trial');
 			expect(read).toMatch(/where\?: \{ .*\bcode\?.*like\?: string/);
 			expect(read).toMatch(
-				/^tools\.read\.trial joins only these, .*:\n {2}lines: \{ fields: \[any of trial_line\] \}\nIt takes \{ /
+				/^tools\.read\.trial joins these, .*:\n {2}lines: \{ fields: \[any of trial_line\] \}\nIt takes \{ /
 			);
 			expect(yield* described(x, 'tools.read.trial.lines')).toContain('value');
 			// a field a joined record does not offer is refused with those it does, once
@@ -3200,7 +3200,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 				expect(yield* result(staff, 'read_file', { id: 'src/i18n/+messages.ts' })).toEqual({
 					result: {
 						error: expect.stringContaining(
-							'not workspace source: workspace_read { path } (a direct tool, outside run_js) reads that.'
+							'not workspace source: workspace_read { path } reads that.'
 						)
 					}
 				});
@@ -5319,42 +5319,35 @@ describe('run_js', () => {
 		})
 	);
 	it.live(
-		'a script calls only script tools: a direct one answers to be called as its own tool call',
+		'a script looks up what the model does, and a tool of the turn alone answers to be called there',
 		() =>
 			Effect.gen(function* () {
 				const draft: WorkspacePort = {
 					files: async () => ['src/example.ts'],
 					read: async (path) => (path === 'src/example.ts' ? 'first\nsecond\n' : null)
 				};
-				const x = yield* ctx({ draft, authority: member({ admin: true }) });
-				for (const name of ['workspace_read', 'describe_workspace'])
-					expect(
-						JSON.stringify(
-							yield* run(x, {
-								code: `return await tool('${name}', { path: 'src/example.ts', name: 'x' })`
-							})
-						)
-					).toContain(`A script cannot call '${name}': call it directly as its own tool call.`);
+				const authority = member({ admin: true }),
+					x = yield* ctx({ draft, authority }),
+					checked = yield* ctx({
+						draft,
+						authority,
+						typeService: yield* typingPortFor(manifest, 'agent-tools-direct')
+					});
+				const said = (at: ToolContext, code: string) => Effect.map(run(at, { code }), (answer) => JSON.stringify(answer));
+				for (const at of [x, checked]) {
+					expect(yield* said(at, "return await tools.workspace_read({ path: 'src/example.ts' })")).toContain('second');
+					expect(yield* said(at, "return await tools.describe_workspace({ names: ['tasks'] })")).toContain('fields title text');
+				}
+				// the same file by the tool that opens a stored one
+				expect(yield* said(checked, "return await tools.read_file({ path: 'src/example.ts' })")).toContain('second');
+				expect(yield* said(x, "return await tool('ask', { questions: [] })")).toContain(
+					"A script cannot call 'ask': call it directly as its own tool call."
+				);
 				// type-checked, the same call is refused before running, naming where the tool is called
-				const checked = yield* ctx({
-					draft,
-					authority: member({ admin: true }),
-					typeService: yield* typingPortFor(manifest, 'agent-tools-direct')
-				});
-				for (const call of ['tools.describe_workspace', 'describe_workspace'])
-					expect(
-						JSON.stringify(
-							yield* run(checked, { code: `return await ${call}({ names: ['tasks'] })` })
-						)
-					).toContain(
-						"'describe_workspace' is not a script tool: call it directly, as its own tool call in this step."
+				for (const call of ['tools.ask', 'ask'])
+					expect(yield* said(checked, `return await ${call}({ questions: [] })`)).toContain(
+						"'ask' is not a script tool: call it directly, as its own tool call in this step."
 					);
-				// a source file is read by a tool of its own, not by the one that opens a stored file
-				expect(
-					JSON.stringify(
-						yield* run(checked, { code: "return await tools.read_file({ path: 'src/example.ts' })" })
-					)
-				).toContain('workspace_read, its own tool call and not a script tool, reads a source file by path.');
 			})
 	);
 	it.live('says what a call takes where a value or key does not fit, and only there', () =>

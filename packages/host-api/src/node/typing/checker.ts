@@ -17,17 +17,21 @@ import type {
 	TypeDescribeInput
 } from '../../typing.ts';
 import { startCompiler, TypingError, type Compiler } from './process.ts';
+import { mended, mendsOf, type Mend } from './mend.ts';
 import {
 	ANSWER_BY_MODEL,
 	arithmeticOperandOffsets,
 	constantsGiven,
 	givenToOwn,
+	insideToolCall,
 	isUntypedValueDiagnostic,
 	lintScriptAst,
 	namesAtOffset,
+	placesSet,
 	REQUEST_BY_MODEL,
 	scriptLineCol,
 	scriptMessage,
+	setByScript,
 	spreadTargetOffset,
 	stripScriptToJs,
 	triedBesideAnother,
@@ -462,6 +466,8 @@ const typesQuestion = (input: TypeDescribeInput): Question<readonly DescribedTyp
 const NO_SUCH_NAME: ReadonlySet<number> = new Set([2339, 2551, 7053]);
 /** The checker's codes for an argument its function does not take. */
 const WRONG_ARGUMENT: ReadonlySet<number> = new Set([2345, 2769]);
+/** The checker's codes for a value that does not fit where it goes, or an index of the wrong type. */
+const WRONG_VALUE: ReadonlySet<number> = new Set([2322, 2353, 2538, 2739, 2740, 2741]);
 
 /** Whether the compiler's error stands against code that runs as meant: scripts read untyped data freely. */
 const harmless = async (
@@ -469,10 +475,14 @@ const harmless = async (
 	file: string,
 	source: SourceFile,
 	{ code, pos, end }: { readonly code: number; readonly pos: number; readonly end: number },
-	missing: readonly number[]
+	missing: readonly number[],
+	places: ReadonlySet<string>
 ) => {
 	if (WRONG_ARGUMENT.has(code)) return givenToOwn(source, pos, end);
-	if (NO_SUCH_NAME.has(code)) return triedBesideAnother(source, pos, end, missing);
+	// only a tool holds what it is given to a type: the script's own values take what it puts in them
+	if (WRONG_VALUE.has(code)) return !insideToolCall(source, pos, end);
+	if (NO_SUCH_NAME.has(code))
+		return setByScript(source, pos, end, places) || triedBesideAnother(source, pos, end, missing);
 	if (code === 2698) {
 		const offset = spreadTargetOffset(source, pos, end);
 		const type = offset === undefined ? undefined : await checker.getTypeAtPosition(file, offset);
@@ -511,14 +521,16 @@ const scriptErrors = async (
 		readonly source: SourceFile;
 		readonly wrapped: string;
 	}
-): Promise<readonly ScriptDiagnostic[]> => {
+): Promise<{ readonly errors: readonly ScriptDiagnostic[]; readonly mends: readonly Mend[]; readonly at: readonly number[] }> => {
 	const { program } = s.project;
 	const raw = [
 		...(await program.getSyntacticDiagnostics(file)),
 		...(await program.getSemanticDiagnostics(file))
 	];
-	const missing = raw.filter(({ code }) => NO_SUCH_NAME.has(code)).map(({ pos }) => pos);
-	const out: ScriptDiagnostic[] = [];
+	const missing = raw.filter(({ code }) => NO_SUCH_NAME.has(code)).map(({ pos }) => pos),
+		places = placesSet(source);
+	const out: ScriptDiagnostic[] = [],
+		complaints: { readonly pos: number; readonly message: string }[] = [];
 	for (const d of raw) {
 		// a call with overloads says only that none matched: what is wrong stands under its last one
 		const said = (d.code === 2769 ? d.messageChain?.at(-1)?.messageChain?.at(-1) : undefined) ?? d,
@@ -526,11 +538,12 @@ const scriptErrors = async (
 				[said.text, ...(said.messageChain ?? []).map((m) => m.text)].join(' '),
 				root
 			);
-		if (isUntypedValueDiagnostic(d.code, flat) || (await harmless(s, file, source, d, missing)))
+		if (isUntypedValueDiagnostic(d.code, flat) || (await harmless(s, file, source, d, missing, places)))
 			continue;
 		const { line, column } = scriptLineCol(wrapped, d.pos),
 			{ message, at } = scriptMessage(flat, source, d.pos),
 			names = namesAtOffset(source, d.pos) ?? [];
+		complaints.push({ pos: d.pos, message });
 		if (out.some((one) => one.line === line && one.message === message)) continue;
 		out.push({
 			code: `TS${d.code}`,
@@ -542,27 +555,39 @@ const scriptErrors = async (
 			...(at === undefined ? {} : { at })
 		});
 	}
+	const found = (errors: readonly ScriptDiagnostic[]) => ({
+		errors,
+		mends: mendsOf(source, complaints),
+		at: complaints.map(({ pos }) => pos)
+	});
 	const shadow = out.find((d) => d.code === 'TS2300' && d.message.includes("'input'"));
 	if (shadow !== undefined)
-		return [
+		return found([
 			{
 				...shadow,
 				message:
 					"'input' already names this script's own input (input.files): call your variable something else."
 			}
-		];
+		]);
 	// a request keyed by its models is one mistake, however many answers it spoils
 	const misKeyed = out.findIndex((d) => d.message === REQUEST_BY_MODEL);
-	return misKeyed < 0
-		? out
-		: out.filter(
-				({ message }, at) =>
-					!message.startsWith(ANSWER_BY_MODEL) && (message !== REQUEST_BY_MODEL || at === misKeyed)
-			);
+	return found(
+		misKeyed < 0
+			? out
+			: out.filter(
+					({ message }, at) =>
+						!message.startsWith(ANSWER_BY_MODEL) && (message !== REQUEST_BY_MODEL || at === misKeyed)
+				)
+	);
 };
 
-/** A script's answer, and where in it the constants its calls are given end, when it is refused. */
-type ScriptAnswer = { readonly result: ScriptCheckResult; readonly apart: readonly number[] };
+/** A script's answer and, when it is refused: where the constants its calls are given end, its slips, and where it is wrong. */
+type ScriptAnswer = {
+	readonly result: ScriptCheckResult;
+	readonly apart: readonly number[];
+	readonly mends: readonly Mend[];
+	readonly wrong: readonly number[];
+};
 const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptAnswer> => {
 	const names = (input.inputNames ?? []).map((name) => `readonly ${name}: string;`).join(' ');
 	const inputs =
@@ -581,7 +606,7 @@ const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptA
 		entries: [NAMES, FILE_TYPES, SCOPE, SCRIPT],
 		// `noImplicitAny`, so an empty list grows with what is pushed; the script's own implicit `any` is no error
 		options: { strict: true },
-		tooMuch: { result: TOO_MUCH, apart: [] },
+		tooMuch: { result: TOO_MUCH, apart: [], mends: [], wrong: [] },
 		answer: async (s, root) => {
 			const file = `${root}/${SCRIPT}`,
 				source = await s.source(file);
@@ -592,7 +617,9 @@ const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptA
 					? {}
 					: { allowMultiMutation: input.allowMultiMutation })
 			});
-			const types = (await scriptErrors(s, { file, root, source, wrapped })).filter(
+			const found = await scriptErrors(s, { file, root, source, wrapped }),
+				inCode = (offset: number) => offset - opening.length;
+			const types = found.errors.filter(
 				(d) =>
 					!(
 						((d.code === 'TS2322' && d.message.includes("not assignable to type 'never'")) ||
@@ -606,7 +633,13 @@ const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptA
 			return errors.length > 0
 				? {
 						result: { ok: false, diagnostics: [...errors, ...warnings] },
-						apart: constantsGiven(source).map((end) => end - opening.length)
+						apart: constantsGiven(source).map(inCode),
+						mends: found.mends.map((mend) => ({
+							...mend,
+							at: inCode(mend.at),
+							edits: mend.edits.map((edit) => ({ ...edit, start: inCode(edit.start), end: inCode(edit.end) }))
+						})),
+						wrong: found.at.map(inCode)
 					}
 				: {
 						result: {
@@ -614,32 +647,87 @@ const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptA
 							js: stripScriptToJs(wrapped, code, linted.implicitFinalExpr),
 							warnings
 						},
-						apart: []
+						apart: [],
+						mends: [],
+						wrong: []
 					};
 		}
 	};
 };
 
+/** How often a refused script is mended: one slip can hide another. */
+const MENDS = 4;
+
 /**
  * A script's check. One refused is checked again with the constants its calls are given held as written: it runs the
- * same, and only what is still wrong then is a mistake.
+ * same, and only what is still wrong then is a mistake. What is left may be a slip in how it asks (`mendsOf`): mended, it
+ * runs where the compiler agrees, and its answer says how it was read. Otherwise the script is refused as it was written.
  */
 const scriptChecked = (
 	input: ScriptCheckInput,
 	ask: (question: Question<ScriptAnswer>) => Effect.Effect<Metered<ScriptAnswer>, TypingError>
 ): Effect.Effect<Metered<ScriptCheckResult>, TypingError> =>
 	Effect.gen(function* () {
-		const first = yield* ask(scriptQuestion(input, input.code)),
-			{ result, apart } = first.answer;
-		if (result.ok || apart.length === 0) return { answer: result, cpuMs: first.cpuMs };
-		const starts = [0, ...apart],
-			exact = starts.map((start, i) => input.code.slice(start, starts[i + 1])).join(' as const');
-		const again = yield* ask(scriptQuestion(input, exact)),
-			held = again.answer.result;
-		// (held as written, a value says which part of it is wrong)
-		const better =
-			held.ok ||
-			held.diagnostics.length < result.diagnostics.length ||
-			result.diagnostics.some(({ message }) => message.includes(WIDENED));
-		return { answer: better ? held : result, cpuMs: first.cpuMs + again.cpuMs };
+		let cpuMs = 0;
+		const check = Effect.fnUntraced(function* (code: string) {
+			const { answer, cpuMs: spent } = yield* ask(scriptQuestion(input, code));
+			cpuMs += spent;
+			return { ...answer, code };
+		});
+		const first = yield* check(input.code);
+		if (first.result.ok) return { answer: first.result, cpuMs };
+		let refused = first;
+		if (first.apart.length > 0) {
+			const starts = [0, ...first.apart],
+				exact = starts.map((start, i) => input.code.slice(start, starts[i + 1])).join(' as const');
+			const held = yield* check(exact);
+			if (held.result.ok) return { answer: held.result, cpuMs };
+			// (held as written, a value says which part of it is wrong)
+			if (
+				held.result.diagnostics.length < first.result.diagnostics.length ||
+				first.result.diagnostics.some(({ message }) => message.includes(WIDENED))
+			)
+				refused = held;
+		}
+		const said = new Map<string, ReturnType<typeof scriptLineCol>>(),
+			undone = new Set<string>();
+		let at = refused;
+		for (let left = MENDS; left > 0; left--) {
+			// one reading of a place at a time, the next where the compiler undid it
+			const readings = new Map<number, string>(),
+				mends = at.mends.filter((mend) => {
+					if (undone.has(mend.said)) return false;
+					if (!readings.has(mend.at)) readings.set(mend.at, mend.said);
+					return readings.get(mend.at) === mend.said;
+				});
+			if (mends.length === 0) break;
+			const { text, spans } = mended(at.code, mends),
+				tried = yield* check(text);
+			const kept = mends.filter(
+				(_, i) => !spans[i]?.some(({ start, end }) => tried.wrong.some((pos) => pos >= start && pos < end))
+			);
+			for (const mend of mends) {
+				if (!kept.includes(mend)) undone.add(mend.said);
+				else if (!said.has(mend.said)) said.set(mend.said, scriptLineCol(`\n${at.code}`, mend.at + 1));
+			}
+			if (kept.length === mends.length) at = tried;
+			else if (kept.length > 0) at = yield* check(mended(at.code, kept).text);
+			if (!at.result.ok) continue;
+			return {
+				answer: {
+					...at.result,
+					warnings: [
+						...[...said].map(([message, where]): ScriptDiagnostic => ({
+							code: 'code-mode/read-as',
+							severity: 'warning',
+							...where,
+							message
+						})),
+						...at.result.warnings
+					]
+				},
+				cpuMs
+			};
+		}
+		return { answer: refused.result, cpuMs };
 	});

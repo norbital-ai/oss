@@ -31,6 +31,8 @@ type Tool = { name: string; description: string; readOnly?: boolean };
 type Options = {
 	/** How the server guards itself. */
 	guard?: 'oauth' | 'key' | 'none';
+	/** It tells anyone its tools, and asks for a sign-in only at a call. */
+	lists?: 'anyone';
 	/** What its authorization server offers for saying who a client is. */
 	registration?: boolean;
 	documents?: boolean;
@@ -59,6 +61,7 @@ const world = (options: Options = {}) => {
 		codes: new Map<string, { challenge: string; client: string; who: string }>(),
 		refreshes: new Map<string, string>(),
 		refuseRefresh: false,
+		down: false,
 		registrations: 0,
 		revoked,
 		token,
@@ -76,8 +79,10 @@ const world = (options: Options = {}) => {
 	const server: Route = (call) => {
 		if (call.url !== SERVER) return undefined;
 		if (call.method !== 'POST') return new Response(null, { status: 405 });
+		if (state.down) return new Response('', { status: 503 });
 		const caller = who(call);
-		if (caller === undefined)
+		const listing = options.lists === 'anyone' && !call.body.includes('"tools/call"');
+		if (caller === undefined && !listing)
 			return new Response('', {
 				status: 401,
 				headers:
@@ -113,7 +118,7 @@ const world = (options: Options = {}) => {
 			});
 		if (message.method === 'tools/call') {
 			const name = String(message.params?.['name']);
-			state.calls.push({ name, who: caller });
+			state.calls.push({ name, who: String(caller) });
 			return answer({ content: [{ type: 'text', text: `${name} ran for ${caller}` }] });
 		}
 		return json({
@@ -288,6 +293,43 @@ describe('an MCP server as a connection', () => {
 					result: { content: [{ type: 'text', text: 'find_issue ran for anyone' }] }
 				});
 			})
+	);
+
+	it.effect(
+		'asks for the sign-in of a server that lists its tools to anyone, also where it was connected without one',
+		() =>
+			Effect.gen(function* () {
+				const w = world({ lists: 'anyone' });
+				const { h, link } = yield* fixture(w, {
+					stored: { server: { url: SERVER, account: 'workspace' }, how: 'none' }
+				});
+				yield* required(link.pair)({});
+				expect(h.status?.state).toBe('pairing');
+				const url = oauthUrl(h);
+				expect((yield* back(h, url, consent(w, url))).status).toBe(200);
+				expect(h.status?.state).toBe('connected');
+				yield* tools(h, { op: 'approve', tools: ['find_issue'] });
+				expect(yield* call(h, 'find_issue')).toEqual({
+					result: { content: [{ type: 'text', text: 'find_issue ran for ada' }] }
+				});
+			})
+	);
+
+	it.effect('a test reads the server’s tools, and fails where the server no longer answers', () =>
+		Effect.gen(function* () {
+			const w = world({ guard: 'none' });
+			const { h, link } = yield* fixture(w);
+			yield* required(link.pair)({});
+			w.state.tools.push({ name: 'reopen_issue', description: 'Reopens an issue.' });
+			yield* required(link.test)({});
+			expect(states(yield* tools(h))).toMatchObject({ reopen_issue: 'new' });
+			w.state.down = true;
+			expect(Exit.isFailure(yield* required(link.test)({}).pipe(Effect.exit))).toBe(true);
+
+			const own = yield* fixture(world({ lists: 'anyone' }), { account: 'personal' });
+			yield* required(own.link.pair)({});
+			yield* required(own.link.test)({});
+		})
 	);
 
 	it.effect(

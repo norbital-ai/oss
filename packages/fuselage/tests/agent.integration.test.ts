@@ -2135,7 +2135,7 @@ describe('in-app turns', () => {
 	it.live('a refused read names everything wrong with it at once', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const invalid = { request: { quotes: { fields: ['title', 'nope', 'nada'] } } };
+				const invalid = { request: { quotes: { fields: ['nope', 'nada'] } } };
 				const { agent, user, ai } = yield* setup([
 					readInput(invalid),
 					readInput({

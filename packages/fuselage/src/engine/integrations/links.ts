@@ -1489,7 +1489,13 @@ export const integration_links = (
 						else yield* linked(instance).pipe(Effect.flatMap((held) => held.calls.test(input)));
 						yield* testSync(instance);
 					})
-				).pipe(Port.call('link.test', 60_000)),
+				).pipe(
+					Port.call('link.test', 60_000),
+					// whoever pressed the button reads why it failed, in the provider's words
+					Effect.catchTag('FacilityFailure', (cause) =>
+						Effect.fail(FuselageError.make('invalid_input', 'facility', cause.message, cause))
+					)
+				),
 			discover: (instance) =>
 				serial(
 					instance,

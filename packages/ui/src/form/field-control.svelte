@@ -87,6 +87,8 @@
 	const showHeader = $derived(
 		!titled && ((!dense && !redundantLabel) || showDirty || showAutoTrack || showHint)
 	);
+	/** An editor that labels its own fields: its unsaved mark takes no row, so the first change does not push it down. */
+	const floating = $derived(dense || (label.trim() === '' && !showAutoTrack && !showHint));
 	// svelte-ignore state_referenced_locally -- field id is stable for the control lifetime
 	const field = create_field({
 		id,
@@ -154,7 +156,8 @@
 	class={cn(
 		'grid min-w-0 content-start',
 		wide && 'col-span-full',
-		dense ? 'relative gap-0 py-0.5' : 'gap-0 md:gap-1.5',
+		dense ? 'gap-0 py-0.5' : 'gap-0 md:gap-1.5',
+		floating && 'relative',
 		className
 	)}
 	data-field-control
@@ -184,7 +187,7 @@
 	}}
 >
 	{#if showHeader}
-		<div class={cn('flex min-w-0 items-center gap-1', dense && 'pointer-events-none absolute end-0 top-1 z-10')}>
+		<div class={cn('flex min-w-0 items-center gap-1', floating && 'pointer-events-none absolute end-0 top-1 z-10')}>
 			<svelte:element
 				this={readonly ? 'span' : 'label'}
 				id={`${id}-label`}

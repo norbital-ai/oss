@@ -1,8 +1,9 @@
 // `read`: the caller's own reads as one request over models, relations and totals.
+import * as EffectArray from 'effect/Array';
 import { Effect, Result, Schema } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
-import type { ReadRequestJson } from '../../../protocol/read-request.ts';
+import { READ_LIMIT, type ReadRequestJson } from '../../../protocol/read-request.ts';
 import type { ReadIR } from '../../../protocol/reads.ts';
 import { actorVarsOf } from '../../access/authority.ts';
 import type { EngineError } from '../../errors.ts';
@@ -14,6 +15,7 @@ import { given, isObj } from '../json.ts';
 import { currencyOf } from './catalogue.ts';
 import { recordsTool } from './definitions.ts';
 import { before, err, guard, ok, readPaths } from './helpers.ts';
+import { apart, recordsAt, rowsAt, type Beyond } from './reach.ts';
 import { ReadInput, ReadOptions, type ReadToolContext } from './types.ts';
 
 export const readAs = (x: ReadToolContext) => (ir: ReadIR) =>
@@ -153,18 +155,71 @@ const refusalsOf = (x: ReadToolContext, request: ReadRequestJson, failure: Fusel
 	).pipe(Effect.map((each) => each.flat()));
 };
 
+/** An answer, or why the actor has none. */
+type Answered = Result.Result<Json, string>;
+
 const readRequest = Effect.fn('AgentTool.read')(function* (
 	x: ReadToolContext,
-	request: ReadRequestJson,
-	enrich: (full: Json) => Effect.Effect<Json, EngineError> = Effect.succeed
-) {
-	return yield* answerOf(x, request).pipe(
-		Effect.flatMap(enrich),
-		Effect.map(ok),
+	request: ReadRequestJson
+): Effect.fn.Return<Answered, EngineError> {
+	// rows that all name one currency are one amount: only those of several are refused
+	for (const { path, key, message, where, output } of mixedCurrency(x.engine.manifest, request)) {
+		const several = path.includes('.') || (yield* currenciesOf(x, path, key, { where, output })) > 1;
+		if (several) return Result.fail(message);
+	}
+	const parts = Object.entries(request).map(([root, node]) => ({
+		root,
+		...apart(x.engine.manifest, x.authority, root, node)
+	}));
+	const layers = Object.fromEntries(parts.map(({ root, node }) => [root, node]));
+	const answer = yield* answerOf(x, layers).pipe(
+		Effect.map((rows): Answered => Result.succeed(rows)),
 		Effect.catchIf(isInvalid, (failure) =>
-			Effect.map(refusalsOf(x, request, failure), (refusals) => err(refusals.join('\n')))
+			Effect.map(refusalsOf(x, layers, failure), (refusals): Answered => Result.fail(refusals.join('\n')))
 		)
 	);
+	if (Result.isFailure(answer)) return answer;
+	let whole = answer.success;
+	for (const { root, beyond } of parts)
+		for (const one of beyond) {
+			const rows = yield* readOwn(x, whole, root, one);
+			if (Result.isFailure(rows)) return rows;
+			whole = rows.success;
+		}
+	return Result.succeed(whole);
+});
+
+/** `answer` with what a second read asks of the rows of `root` it stands below, read by their ids from their own model. */
+const readOwn = Effect.fnUntraced(function* (
+	x: ReadToolContext,
+	answer: Json,
+	root: string,
+	{ at: relations, model, node, linked }: Beyond
+): Effect.fn.Return<Answered, EngineError> {
+	const at = [root, 'rows', ...relations],
+		ids = new Set<string>();
+	const rows = linked ? recordsAt(answer, at) : answer;
+	rowsAt(rows, at, (row) => {
+		if (typeof row['id'] === 'string') ids.add(row['id']);
+		return row;
+	});
+	const own = new Map<unknown, { readonly [field: string]: Json }>();
+	for (const some of EffectArray.chunksOf(ids, READ_LIMIT)) {
+		const got: Answered = yield* readRequest(x, {
+			[model]: { ...node, where: { id: { in: some } }, limit: some.length }
+		});
+		if (Result.isFailure(got)) return got;
+		rowsAt(got.success, [model, 'rows'], (row) => {
+			own.set(row['id'], row);
+			return row;
+		});
+	}
+	const hidden = [...ids].filter((id) => !own.has(id)).length;
+	if (hidden > 0)
+		return Result.fail(
+			`${hidden} of the ${model} rows at ${[root, ...relations].join('.')} are not yours to read: leave ${[node['fields']].flat().join(', ')} out there.`
+		);
+	return Result.succeed(rowsAt(rows, at, (row) => ({ ...row, ...own.get(row['id']) })));
 });
 
 /** How many currencies the rows of `root` that a request takes name in `key`. */
@@ -193,8 +248,9 @@ const readable = (paths: readonly string[], asked: string): string => {
 };
 
 /**
- * `read`: one read request, a layer map over the models and declared layers the actor may read, answered whole in one
- * engine read as the actor (each root's page is its `limit`); `undefined` when nothing is readable.
+ * `read`: one read request, a layer map over the models and declared layers the actor may read, answered as the
+ * actor in one engine read (each root's page is its `limit`), and one more for each joined model asked beyond its layer
+ * (`apart`); `undefined` when nothing is readable.
  */
 export function readTool(x: ReadToolContext) {
 	const { manifest } = x.engine,
@@ -204,19 +260,15 @@ export function readTool(x: ReadToolContext) {
 		tool: recordsTool,
 		run: (
 			{ request }: typeof ReadInput.Type,
-			enrich?: (full: Json) => Effect.Effect<Json, EngineError>
+			enrich: (full: Json) => Effect.Effect<Json, EngineError> = Effect.succeed
 		): Effect.Effect<ToolAnswer> => {
 			const unknown = Object.keys(request).find((path) => !paths.includes(path));
 			if (unknown !== undefined)
 				return Effect.succeed(err(`You read no '${unknown}'. ${readable(paths, unknown)}`));
 			return guard(
 				Effect.gen(function* () {
-					// rows that all name one currency are one amount: only those of several are refused
-					for (const { path, key, message, where, output } of mixedCurrency(manifest, request)) {
-						const several = path.includes('.') || (yield* currenciesOf(x, path, key, { where, output })) > 1;
-						if (several) return err(message);
-					}
-					return yield* readRequest(x, request, enrich);
+					const answer = yield* readRequest(x, request);
+					return Result.isFailure(answer) ? err(answer.failure) : ok(yield* enrich(answer.success));
 				})
 			);
 		}

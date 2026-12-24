@@ -1,0 +1,318 @@
+// The slips in how a refused script asks that its own words settle: each is one edit of its text, which the compiler then
+// proves or undoes. What a script means by `order_by: [{ field: 'net', dir: 'desc' }]` is plain; what it means by a
+// field no model has is not, and stays refused.
+import {
+	SyntaxKind,
+	type ArrayLiteralExpression,
+	type Expression,
+	type Node,
+	type ObjectLiteralExpression,
+	type PropertyAssignment,
+	type SourceFile
+} from '@typescript/native/unstable/ast';
+import {
+	isArrayLiteralExpression,
+	isCallExpression,
+	isIdentifier,
+	isObjectLiteralExpression,
+	isPropertyAccessExpression,
+	isPropertyAssignment
+} from '@typescript/native/unstable/ast/is';
+import { propKeyName, stringTextOf, toolMethodOf } from './script.ts';
+
+/** Text put in place of `[start, end)`. */
+type Edit = { readonly start: number; readonly end: number; readonly text: string };
+/** One slip: where it stands, the edits that say it as the API takes it, and what they made of it. */
+export type Mend = { readonly at: number; readonly edits: readonly Edit[]; readonly said: string };
+/** A complaint of the check, in the words its author is told. */
+export type Complaint = { readonly pos: number; readonly message: string };
+
+const quoted = (name: string) => JSON.stringify(name);
+/** `key: value` for each part of `path`, the last holding `value`: `{ party: { name: 'desc' } }`. */
+const under = (path: readonly string[], value: string, between = ''): string =>
+	path.reduceRight((inner, key, at) => {
+		const held = at === path.length - 1 || between === '' ? inner : `{ ${between}: ${inner} }`;
+		return `{ ${quoted(key)}: ${held} }`;
+	}, value);
+
+/** The property assignments around `pos`, outermost first, inside the argument of a `tools.read`. */
+const propertiesAt = (sf: SourceFile, pos: number): readonly PropertyAssignment[] => {
+	let found: readonly PropertyAssignment[] = [];
+	const visit = (node: Node, inRead: boolean, above: readonly PropertyAssignment[]): void => {
+		if (pos < node.getStart(sf) || pos >= node.getEnd()) return;
+		const reads = inRead || (isCallExpression(node) && toolMethodOf(node) === 'read'),
+			here = reads && isPropertyAssignment(node) ? [...above, node] : above;
+		found = here;
+		node.forEachChild((child) => visit(child, reads, here));
+	};
+	visit(sf, false, []);
+	return found;
+};
+const everyNode = (sf: SourceFile, seen: (node: Node) => void): void => {
+	const visit = (node: Node): void => {
+		seen(node);
+		node.forEachChild(visit);
+	};
+	visit(sf);
+};
+/** The values of an object's properties by name, where every one is `name: value`. */
+const valuesOf = (object: ObjectLiteralExpression): ReadonlyMap<string, Expression> | undefined => {
+	const values = new Map<string, Expression>();
+	for (const one of object.properties) {
+		const key = isPropertyAssignment(one) ? propKeyName(one.name) : undefined;
+		if (key === undefined || !isPropertyAssignment(one)) return undefined;
+		values.set(key, one.initializer);
+	}
+	return values;
+};
+/** Every `fields: […]` a read of the script lists. */
+const fieldLists = (sf: SourceFile): readonly ArrayLiteralExpression[] => {
+	const lists: ArrayLiteralExpression[] = [];
+	everyNode(sf, (node) => {
+		if (!isPropertyAssignment(node) || propKeyName(node.name) !== 'fields') return;
+		if (isArrayLiteralExpression(node.initializer) && propertiesAt(sf, node.initializer.getStart(sf)).length > 0)
+			lists.push(node.initializer);
+	});
+	return lists;
+};
+const elementNamed = (list: ArrayLiteralExpression, name: string) =>
+	list.elements.find((one) => stringTextOf(one) === name);
+/** `name` taken out of a field list (`id` is always answered) and read as `joined` beside it. */
+const besideFields = (sf: SourceFile, list: ArrayLiteralExpression, name: string, joined: string): readonly Edit[] => {
+	const element = elementNamed(list, name);
+	if (element === undefined) return [];
+	const siblings = isObjectLiteralExpression(list.parent.parent) ? valuesOf(list.parent.parent) : undefined;
+	return [
+		{ start: element.getStart(sf), end: element.getEnd(), text: '"id"' },
+		...(siblings?.has(name) === true
+			? []
+			: [{ start: list.getEnd(), end: list.getEnd(), text: `, ${quoted(name)}: ${joined}` }])
+	];
+};
+
+/** `{ field: 'net', dir: 'desc' }` in an order, as `{ net: 'desc' }`. */
+const orders = (sf: SourceFile, order: Expression): readonly Edit[] =>
+	(isArrayLiteralExpression(order) ? order.elements : [order]).flatMap((one) => {
+		const values = isObjectLiteralExpression(one) ? valuesOf(one) : undefined,
+			field = values?.get('field'),
+			direction = values?.get('dir') ?? values?.get('direction');
+		if (values?.size !== 2 || field === undefined || direction === undefined) return [];
+		const name = stringTextOf(field),
+			way = stringTextOf(direction)?.toLowerCase();
+		return name === undefined || way === undefined
+			? []
+			: [{ start: one.getStart(sf), end: one.getEnd(), text: under(name.split('.'), quoted(way)) }];
+	});
+/** `{ net: true, party: { name: true } }`, the names a read answers written as a choice, as its fields and joins. */
+const chosen = (value: Expression): string | undefined => {
+	const values = isObjectLiteralExpression(value) ? valuesOf(value) : undefined;
+	if (values === undefined || values.size === 0) return undefined;
+	const fields: string[] = [],
+		joins: string[] = [];
+	for (const [name, one] of values) {
+		const below = one.kind === SyntaxKind.TrueKeyword ? undefined : chosen(one);
+		if (one.kind === SyntaxKind.TrueKeyword) fields.push(name);
+		else if (below === undefined) return undefined;
+		else joins.push(`${quoted(name)}: { ${below} }`);
+	}
+	return [`fields: ${JSON.stringify(fields.length === 0 ? ['id'] : fields)}`, ...joins].join(', ');
+};
+const COMPARES: ReadonlySet<string> = new Set(['ne', 'lt', 'lte', 'gt', 'gte']);
+
+/** What a request says in a form of its own, by the property a complaint stands at. */
+const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | undefined => {
+	const around = propertiesAt(sf, pos),
+		at = around.at(-1),
+		key = at && propKeyName(at.name);
+	if (at === undefined || key === undefined) return undefined;
+	const mend = (said: string, ...edits: readonly Edit[]): Mend | undefined =>
+		edits.length === 0 ? undefined : { at: pos, edits, said };
+	const whole = (text: string): Edit => ({ start: at.getStart(sf), end: at.getEnd(), text });
+	const value = at.initializer;
+
+	const order = around.find(({ name }) => propKeyName(name) === 'order_by');
+	if (order !== undefined)
+		return mend('order_by is { <field>: "asc" | "desc" }', ...orders(sf, order.initializer));
+	// `lt: { eq: x }` is `lt: x`
+	const operator = around.at(-2);
+	if (key === 'eq' && operator !== undefined && COMPARES.has(propKeyName(operator.name) ?? '')) {
+		const { initializer } = operator;
+		return mend(`${propKeyName(operator.name)} takes the value itself`, {
+			start: initializer.getStart(sf),
+			end: initializer.getEnd(),
+			text: value.getText(sf)
+		});
+	}
+	if (key.includes('.') && around.some(({ name }) => propKeyName(name) === 'where'))
+		return mend(
+			`a filter through a link is ${under(key.split('.'), '…', 'is')}`,
+			whole(under(key.split('.'), value.getText(sf), 'is').slice(1, -1).trim())
+		);
+	const relation = /^'(\w+)' is a relation of \S+, not a field/.exec(message)?.[1];
+	if (relation !== undefined && isArrayLiteralExpression(value))
+		return mend(`${relation} is a relation: beside fields, ${relation}: {}`, ...besideFields(sf, value, relation, '{}'));
+	if (key === 'select' || key === 'fields') {
+		const asked =
+			key === 'select' && isArrayLiteralExpression(value) ? `fields: ${value.getText(sf)}` : chosen(value);
+		if (asked !== undefined) return mend('fields is a list of names: fields: ["<field>"]', whole(asked));
+	}
+	if (!isObjectLiteralExpression(value)) return undefined;
+	const model = /says its model: \w+: \{ model: '(\w+)'/.exec(message)?.[1];
+	if (model !== undefined) {
+		const inside = value.getStart(sf) + 1;
+		return mend(`${key} read as ${key}: { model: ${quoted(model)}, … }`, {
+			start: inside,
+			end: inside,
+			text: ` model: ${quoted(model)},`
+		});
+	}
+	const [ledger] = value.properties;
+	if (value.properties.length === 1 && ledger !== undefined && 'name' in ledger && message.includes('is no model or ledger')) {
+		const name = isPropertyAssignment(ledger) ? propKeyName(ledger.name) : undefined;
+		if (name?.startsWith('$') === true)
+			return mend(`a ledger is read under its own name, ${quoted(name)}`, whole(ledger.getText(sf)));
+	}
+	return undefined;
+};
+
+/** What the script reads of a row its request left out: `row.net` where `fields` lacks it, each list on its own. */
+const leftOut = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	const name = /^The rows of this read do not have '(\w+)'/.exec(message)?.[1];
+	if (name === undefined) return [];
+	return fieldLists(sf)
+		.filter((list) => elementNamed(list, name) === undefined)
+		.map((list) => ({
+			at: pos,
+			edits: [{ start: list.getStart(sf) + 1, end: list.getStart(sf) + 1, text: `${quoted(name)}, ` }],
+			said: `the script reads ${name}, so fields lists it too`
+		}));
+};
+
+/** What the script reads of a link its request answers as an id, where it never uses the id itself: the link joined. */
+const linkRead = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	if (!message.includes('A link listed in fields is its id')) return [];
+	const reads: { readonly link: string; readonly of: string; readonly pos: number }[] = [],
+		alone = new Set<string>();
+	everyNode(sf, (node) => {
+		if (!isPropertyAccessExpression(node)) return;
+		const { parent } = node,
+			link = node.name.text;
+		if (isPropertyAccessExpression(parent) && parent.expression === node)
+			reads.push({ link, of: parent.name.text, pos: parent.name.getStart(sf) });
+		else alone.add(link);
+	});
+	const link = reads.find((one) => one.pos === pos)?.link;
+	if (link === undefined || alone.has(link)) return [];
+	const fields = [...new Set(reads.filter((one) => one.link === link).map(({ of }) => of))];
+	return fieldLists(sf)
+		.map((list) => besideFields(sf, list, link, `{ fields: ${JSON.stringify(fields)} }`))
+		.filter((edits) => edits.length > 0)
+		.map((edits) => ({
+			at: pos,
+			edits,
+			said: `${link} is an id in fields: joined, it is ${link}: { fields: ${JSON.stringify(fields)} }`
+		}));
+};
+
+/** A link named with or without its `_id`: by its other name where a read asks it, and where a row is read by it. */
+const linkNamed = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	const name = /^(?:'(\w+)' is no (?:field|relation) of |The rows of this read do not have '(\w+)')/
+		.exec(message)
+		?.slice(1)
+		.find((one) => one !== undefined);
+	if (name === undefined) return [];
+	const other = name.endsWith('_id') ? name.slice(0, -'_id'.length) : `${name}_id`,
+		said = `'${name}' is ${other}`,
+		asked = [
+			...fieldLists(sf).map((list) => elementNamed(list, name)),
+			propertiesAt(sf, pos).at(-1)?.name
+		].find((one) => one?.getStart(sf) === pos);
+	if (asked !== undefined) return [{ at: pos, edits: [{ start: pos, end: asked.getEnd(), text: quoted(other) }], said }];
+	const edits: Edit[] = [];
+	everyNode(sf, (node) => {
+		if (isPropertyAccessExpression(node) && node.name.text === name && node.name.getStart(sf) === pos)
+			edits.push({ start: pos, end: node.name.getEnd(), text: other });
+	});
+	return edits.map((edit) => ({ at: pos, edits: [edit], said }));
+};
+
+/** A field no read has, asked beside others it does have and used nowhere: the read answers the others. */
+const noField = (sf: SourceFile, { pos, message }: Complaint, all: readonly Complaint[]): readonly Mend[] => {
+	const [, name, model] = /^'([^']+)' is no field of (\S+)/.exec(message) ?? [];
+	if (name === undefined) return [];
+	const wrong = new Set(all.map((one) => one.pos));
+	return fieldLists(sf).flatMap((list) => {
+		const element = list.elements.find((one) => one.getStart(sf) === pos),
+			others = list.elements.some((one) => stringTextOf(one) !== 'id' && !wrong.has(one.getStart(sf)));
+		return element === undefined || !others
+			? []
+			: [
+					{
+						at: pos,
+						edits: [{ start: pos, end: element.getEnd(), text: '"id"' }],
+						said: `${model} has no '${name}': left out`
+					}
+				];
+	});
+};
+
+/** `read_file({ path })` names a file of the workspace's source, which another tool reads. */
+const sourceFile = (sf: SourceFile, { pos, message }: Complaint): Mend | undefined => {
+	if (!message.endsWith("required in type 'CodeModeReadFileById'.")) return undefined;
+	let callee: Node | undefined;
+	everyNode(sf, (node) => {
+		if (
+			isCallExpression(node) &&
+			toolMethodOf(node) === 'read_file' &&
+			isPropertyAccessExpression(node.expression) &&
+			pos >= node.getStart(sf) &&
+			pos < node.getEnd()
+		)
+			callee = node.expression.name;
+	});
+	return callee === undefined || !isIdentifier(callee)
+		? undefined
+		: {
+				at: pos,
+				edits: [{ start: callee.getStart(sf), end: callee.getEnd(), text: 'workspace_read' }],
+				said: 'workspace_read reads a source file by path; read_file takes an id'
+			};
+};
+
+/** The slips among a refused script's complaints: of several readings of one place, the likeliest first. */
+export function mendsOf(sf: SourceFile, complaints: readonly Complaint[]): readonly Mend[] {
+	const found = complaints.flatMap((one) => [
+		...[askedOtherwise(sf, one) ?? sourceFile(sf, one)].filter((mend) => mend !== undefined),
+		...linkNamed(sf, one),
+		...leftOut(sf, one),
+		...linkRead(sf, one),
+		...noField(sf, one, complaints)
+	]);
+	const taken = new Set<string>();
+	return found.filter(({ edits }) => {
+		const key = edits.map(({ start, end, text }) => `${start}:${end}:${text}`).join('|');
+		return !taken.has(key) && taken.add(key);
+	});
+}
+
+/** The text with these edits in it, and where each mend's own text landed. */
+export function mended(
+	text: string,
+	mends: readonly Mend[]
+): { readonly text: string; readonly spans: readonly (readonly { readonly start: number; readonly end: number }[])[] } {
+	const edits = mends
+		.flatMap(({ edits }, of) => edits.map((edit) => ({ ...edit, of })))
+		.sort((a, b) => a.start - b.start || a.end - b.end);
+	const spans = mends.map((): { start: number; end: number }[] => []);
+	let out = '',
+		at = 0;
+	for (const edit of edits) {
+		// (two edits of one place cannot both be meant: the first stands)
+		if (edit.start < at) continue;
+		out += text.slice(at, edit.start);
+		spans[edit.of]?.push({ start: out.length, end: out.length + edit.text.length });
+		out += edit.text;
+		at = edit.end;
+	}
+	return { text: out + text.slice(at), spans };
+}

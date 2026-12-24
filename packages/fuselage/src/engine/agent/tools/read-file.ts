@@ -71,7 +71,7 @@ const unreadable = Effect.fnUntraced(function* (
 		? ` It is a call whose result the transcript cut: tools.read_output({ call: ${JSON.stringify(id)} }) reads it whole.`
 		: !/[\\/]|\.[A-Za-z0-9]{1,5}$/.test(id)
 			? ''
-			: ` read_file reads conversation and record files by id, not workspace source${readsSource ? ': workspace_read { path } (a direct tool, outside run_js) reads that' : ''}.`;
+			: ` read_file reads conversation and record files by id, not workspace source${readsSource ? ': workspace_read { path } reads that' : ''}.`;
 	const files = attached.slice(-20).map((file) => `${String(file['name'])} ${String(file['id'])}`);
 	return err(
 		`No file you can read has this id.${instead}${files.length === 0 ? '' : ` This conversation's files: ${files.join(', ')}`}`

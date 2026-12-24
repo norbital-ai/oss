@@ -204,7 +204,8 @@ export type AgentTool = {
 	readonly input: Json;
 	/** Its answer's JSON Schema (`HostTool.output`), when it declares one. */
 	readonly output?: Json;
-	readonly caller: HostTool['caller'];
+	/** `any`: a look-up the model calls itself, or a script does on its way. */
+	readonly caller: HostTool['caller'] | 'any';
 	readonly studio?: StudioRole;
 	readonly behavior: ToolBehavior;
 };
