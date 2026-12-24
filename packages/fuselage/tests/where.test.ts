@@ -1,9 +1,10 @@
-// The strict `Where`/`OrderBy` decoder, materialized time bounds, child aggregates, json contains, `fuselage.decode`.
+// The strict `Where`/`OrderBy` decoder, materialized time bounds, child aggregates, json contains, a view's saved filter.
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import type { Reader } from '../src/engine/contracts.ts';
 import { WHERE_MAX_LIST } from '../src/decl/where.ts';
-import { browser_catalog, catalog } from '../src/protocol/catalog.ts';
+import { catalog } from '../src/protocol/catalog.ts';
+import { viewCatalog } from '../../ui/src/filter/catalog.ts';
 import { contains, evaluate, midnight, startOfDate } from '../src/engine/query/eval.ts';
 import {
 	catalog_for,
@@ -435,7 +436,7 @@ describe('the widened language', () => {
 	);
 });
 
-describe('fuselage.decode in the browser', () => {
+describe("a view's saved filter in the browser", () => {
 	it.effect(
 		'keeps valid conditions and sort keys, drops each invalid one alone with its path',
 		() =>
@@ -458,7 +459,7 @@ describe('fuselage.decode in the browser', () => {
 		'decodes against the shell boot exposure: relations included, unreadable fields dropped',
 		() =>
 			Effect.gen(function* () {
-				const browser = browser_catalog(yield* exposure(manifest, rep));
+				const browser = viewCatalog(yield* exposure(manifest, rep));
 				const out = yield* decode_view(browser, 'accounts', {
 					where: {
 						name: { like: 'a%' },

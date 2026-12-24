@@ -323,7 +323,6 @@ export function view_client(
 		...(client.delete_verdict === undefined ? {} : { delete_verdict: client.delete_verdict }),
 		...(client.restore === undefined ? {} : { restore: client.restore }),
 		...(client.runs === undefined ? {} : { runs: client.runs }),
-		...(client.decode === undefined ? {} : { decode: client.decode }),
 		...(client.describe === undefined ? {} : { describe: client.describe }),
 		...(client.options === undefined ? {} : { options: client.options })
 	};

@@ -24,7 +24,7 @@ import { lower_read, read_engine, readTargets } from '../src/engine/query/engine
 import { transformBridge } from '../src/engine/write/act.ts';
 import { LIMITS } from '../src/engine/contracts.ts';
 import { evaluate } from '../src/engine/query/eval.ts';
-import { browser_catalog } from '../src/protocol/catalog.ts';
+import { viewCatalog } from '../../ui/src/filter/catalog.ts';
 import { exposure } from '../src/engine/access/exposure.ts';
 import { DDL, bindings, clerk, manifest, rep } from './query.fixture.ts';
 
@@ -692,7 +692,7 @@ describe('next query engine (PGlite)', () => {
 					const o = { actor: authority !== null, text: false };
 					const wheres = Array.from({ length: 12 }, () => gen('orders', 0, o));
 					const browser =
-						authority === null ? cat : browser_catalog(yield* exposure(manifest, authority));
+						authority === null ? cat : viewCatalog(yield* exposure(manifest, authority));
 					const preds: Pred[] = [];
 					for (const w of wheres) {
 						const p = yield* where(cat, 'orders', w);

@@ -29,7 +29,7 @@ const printed = (verb: 'query' | 'run' | 'act', locale: string, answer: () => Re
 			operation_outputs: { automations: { price: { mode: 'call', output: { kind: 'void' } } } },
 			actor: null,
 			policies: [],
-			catalog: { lines: { fields: {}, relations: { order: { targets: ['orders'] } } } },
+			catalog: { lines: { label: [], fields: {}, relations: { order: { targets: ['orders'] } } } },
 			read_catalog: {
 				orders: { default: { orders: { model: 'orders', many: true, list_fields: ['id'], fields: { id: { kind: 'text' } } } } }
 			},

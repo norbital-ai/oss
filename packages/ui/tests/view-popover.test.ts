@@ -958,37 +958,6 @@ it.live(
 		})
 );
 
-it.live(
-	'Table: a decoder that throws drops the clause instead of sending an unchecked predicate',
-	() =>
-		Effect.gen(function* () {
-			const s = yield* browser(() => scripted());
-			const throwing = {
-				...s.fuselage,
-				decode: () => {
-					throw new Error('decode failed');
-				}
-			};
-			const w = encodeURIComponent(JSON.stringify({ title: { eq: 'One' } }));
-			const v = yield* browser(() =>
-				show(
-					{
-						part: 'table',
-						view: Table,
-						props: { of: 'jobs', columns: ['title'] },
-						fuselage: throwing,
-						catalog
-					},
-					`/?jobs.where=${w}`
-				)
-			);
-			assert.equal(s.last().where, undefined);
-			assert.equal(document.querySelectorAll<HTMLElement>('[data-view-notice]').length, 1);
-			assert.equal(document.querySelector('[data-read=error]'), null);
-			yield* browser(v.done);
-		})
-);
-
 it.effect(
 	'variables: a value position offers the requestor, today and now by its kind; the rows keep them',
 	() =>

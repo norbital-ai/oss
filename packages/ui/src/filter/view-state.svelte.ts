@@ -12,79 +12,11 @@ import { clauses, fromWhere, rowsWhere, toWhere } from './where.js';
 import { complete, type FilterClock, type Node } from './node.js';
 import { localFilterFields } from './local.js';
 import { orderKeys, orderOf, orderText, parseOrder, sortable, type SortKey } from './order.js';
-import type { Catalog, Offer } from './catalog.js';
+import { viewCatalog, type Catalog, type Offer } from './catalog.js';
 import type { Where } from '@norbital-ai/store/kind';
-import {
-	catalog_of,
-	type Catalog as StoreCatalog,
-	type CatalogExposure,
-	type CatalogTable
-} from '@norbital-ai/store/catalog';
 import { decode_view } from '@norbital-ai/store/decode';
 import { msg } from '../text/messages.js';
 import { currentSearchParams, replaceSearchParams } from '../utilities/url.js';
-
-const viewCatalogCache = new WeakMap<Catalog, StoreCatalog>();
-function viewCatalog(cat: Catalog): StoreCatalog {
-	const cached = viewCatalogCache.get(cat);
-	if (cached !== undefined) return cached;
-	const exposed = Object.entries(cat);
-	const known = new Set(exposed.map(([c]) => c));
-	const stubs: [string, CatalogTable][] = [];
-	for (const [, x] of exposed) {
-		for (const r of Object.values(x.relations ?? {})) {
-			const targets = Array.isArray(r.targets) ? r.targets : [r.targets];
-			for (const target of targets) {
-				if (!known.has(target)) {
-					known.add(target);
-					stubs.push([target, { fields: {}, audit: true }]);
-				}
-			}
-		}
-	}
-	const built = catalog_of(
-		{
-			tables: Object.fromEntries([
-				...stubs,
-				...exposed.map(([c, x]): [string, CatalogTable] => [
-					c,
-					{
-						fields: {
-							...x.fields,
-							...Object.fromEntries(
-								Object.entries(x.relations ?? {}).map(([fk, r]) => [
-									fk,
-									{
-										kind: 'ref',
-										to: r.targets,
-										...(r.inverse === undefined ? {} : { inverse: r.inverse })
-									}
-								])
-							)
-						},
-						...(x.record_label === undefined ? {} : { record_label: x.record_label }),
-						audit: true,
-						search:
-							x.search === undefined
-								? undefined
-								: {
-										text: x.search.filter((field) => field !== '$label'),
-										semantic: x.semantic === true ? { fields: [], model: '', dim: 0 } : undefined
-									}
-					}
-				])
-			])
-		},
-		Object.fromEntries(
-			[...known].map((c): [string, CatalogExposure] => [
-				c,
-				{ outputs: { default: { [c]: { fields: 'all' } } } }
-			])
-		)
-	);
-	viewCatalogCache.set(cat, built);
-	return built;
-}
 
 // ── URL state (`?<key>.where=`, `?<key>.order=`, `?<key>.group=`) ──
 type ViewUrl = {
@@ -146,9 +78,9 @@ export function viewState(
 		return { today: day.today, now: day.now, zone };
 	};
 
-	/** `decode_view` (or a host-supplied `fuselage.decode`) per top-level clause (it keeps or drops each top-level key;
-	 * an `and` list is one key), or null when there is no client/catalog (a local array, a test host): the typed rows
-	 * then are the check. A decoder that fails drops the clause instead of letting an unchecked predicate reach the read. */
+	/** `decode_view` per top-level clause (it keeps or drops each top-level key; an `and` list is one key), or null when
+	 * there is no client/catalog (a local array, a test host): the typed rows then are the check. A failure drops the
+	 * clause instead of letting an unchecked predicate reach the read. */
 	function decode(
 		c: string,
 		q: { where?: Json; order_by?: Json }
@@ -157,21 +89,6 @@ export function viewState(
 		readonly dropped: readonly { path: string; message: string }[];
 	} | null {
 		if (fuselage === undefined || c.startsWith('$')) return null;
-		if ('decode' in fuselage && fuselage.decode === undefined) return null;
-		if (fuselage.decode !== undefined) {
-			try {
-				return fuselage.decode(c, q) ?? null;
-			} catch (cause) {
-				return {
-					dropped: [
-						{
-							path: '',
-							message: cause instanceof Error ? cause.message : 'The filter could not be decoded.'
-						}
-					]
-				};
-			}
-		}
 		const cat = o.catalog();
 		if (Object.keys(cat).length === 0) return null;
 		return Effect.runSync(
@@ -290,7 +207,7 @@ export function viewState(
 		});
 	}
 
-	// what the read sends: the viewer's rows at the page's clock, each re-checked by `fuselage.decode` when the client has it
+	// what the read sends: the viewer's rows at the page's clock, each re-checked by `decode` when the client has it
 	//
 	const lowered = $derived.by(() => {
 		// no filter reads no clock

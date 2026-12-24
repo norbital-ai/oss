@@ -2,8 +2,77 @@
 import type { ModelExposure } from '../kinds/context.js';
 import type { RawArg } from './node.js';
 import type { Kind } from '../kinds/kind.js';
+import {
+	catalog_of,
+	type Catalog as StoreCatalog,
+	type CatalogExposure,
+	type CatalogTable
+} from '@norbital-ai/store/catalog';
 
 export type Catalog = { readonly [model: string]: ModelExposure };
+
+const viewCatalogCache = new WeakMap<Catalog, StoreCatalog>();
+/** The caller's models as the store's catalog, which checks a view's saved filter and sort. */
+export function viewCatalog(cat: Catalog): StoreCatalog {
+	const cached = viewCatalogCache.get(cat);
+	if (cached !== undefined) return cached;
+	const exposed = Object.entries(cat);
+	const known = new Set(exposed.map(([c]) => c));
+	const stubs: [string, CatalogTable][] = [];
+	for (const [, x] of exposed) {
+		for (const r of Object.values(x.relations ?? {})) {
+			const targets = Array.isArray(r.targets) ? r.targets : [r.targets];
+			for (const target of targets) {
+				if (!known.has(target)) {
+					known.add(target);
+					stubs.push([target, { fields: {}, audit: true }]);
+				}
+			}
+		}
+	}
+	const built = catalog_of(
+		{
+			tables: Object.fromEntries([
+				...stubs,
+				...exposed.map(([c, x]): [string, CatalogTable] => [
+					c,
+					{
+						fields: {
+							...x.fields,
+							...Object.fromEntries(
+								Object.entries(x.relations ?? {}).map(([fk, r]) => [
+									fk,
+									{
+										kind: 'ref',
+										to: r.targets,
+										...(r.inverse === undefined ? {} : { inverse: r.inverse })
+									}
+								])
+							)
+						},
+						...(x.record_label === undefined ? {} : { record_label: x.record_label }),
+						audit: true,
+						search:
+							x.search === undefined
+								? undefined
+								: {
+										text: x.search.filter((field) => field !== '$label'),
+										semantic: x.semantic === true ? { fields: [], model: '', dim: 0 } : undefined
+									}
+					}
+				])
+			])
+		},
+		Object.fromEntries(
+			[...known].map((c): [string, CatalogExposure] => [
+				c,
+				{ outputs: { default: { [c]: { fields: 'all' } } } }
+			])
+		)
+	);
+	viewCatalogCache.set(cat, built);
+	return built;
+}
 
 /** Saved rules may use readable machine fields that normal tables hide from their field picker. */
 export function savedFilterCatalog(catalog: Catalog): Catalog {

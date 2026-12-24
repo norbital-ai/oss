@@ -1,11 +1,8 @@
 // Fuselage's catalog: a workspace's models, relationships and models with the built-in layer's (`src/system`) beside
-// them, as the store's tables (`table_of`); and the browser's (the shell boot's `catalog`), which `fuselage.decode` checks
-// against.
+// them, as the store's tables (`table_of`).
 import {
 	catalog_of as storeCatalogOf,
 	type Catalog,
-	type CatalogExposure,
-	type CatalogTable,
 	type FieldSpec,
 	type TableSpec
 } from '@norbital-ai/store';
@@ -13,9 +10,6 @@ import type { ModelSpec } from '../decl/model.ts';
 import type { RelationshipSpec } from '../decl/names.ts';
 import type { EngineManifest } from '../engine/manifest.ts';
 import { SYSTEM } from '../system/index.ts';
-import { BrowserCatalog } from './browser-catalog.ts';
-
-export { BrowserCatalog };
 
 /**
  * A model as the store's table: a workspace model is audited (its `id`, `revision` and created/updated columns) with
@@ -115,59 +109,5 @@ export function catalog(m: EngineManifest): Catalog {
 			}
 		},
 		{ ...SYSTEM.exposures, ...m.exposures }
-	);
-}
-
-export function browser_catalog(b: BrowserCatalog): Catalog {
-	const exposed = Object.entries(b);
-	const system = tables_of({}, {});
-	// the built-in layer's relationships hold whatever the browser knows a system model as
-	const systemRefs = (c: string) =>
-		Object.fromEntries(Object.entries(system[c]?.fields ?? {}).filter(([, k]) => k.kind === 'ref'));
-	return storeCatalogOf(
-		{
-			tables: {
-				...system,
-				...Object.fromEntries(
-					exposed.map(([c, x]): [string, CatalogTable] => [
-						c,
-						{
-							fields: {
-								...systemRefs(c),
-								...x.fields,
-								...Object.fromEntries(
-									Object.entries(x.relations ?? {}).map(([fk, r]) => [
-										fk,
-										{
-											kind: 'ref',
-											to: r.targets,
-											...(r.inverse === undefined ? {} : { inverse: r.inverse })
-										}
-									])
-								)
-							},
-							...(x.record_label === undefined ? {} : { record_label: x.record_label }),
-							audit: true,
-							search:
-								x.search === undefined
-									? undefined
-									: {
-											text: x.search.filter((field) => field !== '$label'),
-											semantic: x.semantic === true ? { fields: [], model: '', dim: 0 } : undefined
-										}
-						}
-					])
-				)
-			}
-		},
-		{
-			...SYSTEM.exposures,
-			...Object.fromEntries(
-				exposed.map(([c, x]): [string, CatalogExposure] => [
-					c,
-					{ outputs: { default: { [c]: { fields: 'all' } } } }
-				])
-			)
-		}
 	);
 }

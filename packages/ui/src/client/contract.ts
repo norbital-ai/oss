@@ -332,11 +332,6 @@ export type ViewFuselage = {
 	/** `runs(automation, { where?, limit })`, filtered by the host before `limit` counts; absent until the client serves it (views then say so). */
 	runs?(automation: string, options: { where?: RunsWhere; limit: number }): Live<Page<RunRow>>;
 	file_url(ref: Pick<FileRef, 'id'>, options?: FileUrlOptions): string;
-	/** The where check in the browser: each top-level condition and sort key kept or dropped alone. Absent → the view's own check. */
-	decode?(
-		model: string,
-		q: { where?: Json; order_by?: Json }
-	): { where: Json; order_by?: Json; dropped: readonly { path: string; message: string }[] };
 	/** `filter.describe`: present only when the host binds `decisions` or `ai`; rejects when no filter could be built. */
 	describe?:
 		| ((

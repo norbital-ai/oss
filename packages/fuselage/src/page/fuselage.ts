@@ -19,6 +19,7 @@ import {
 import type { HttpClient } from 'effect/http';
 import { tick } from 'svelte';
 import type { FileRef, Json } from '../decl/values.ts';
+import type { ModelExposure } from '@norbital-ai/ui';
 import { reactive_clock, reactive_query, run } from '@norbital-ai/ui/effect';
 import type { FileUrlOptions } from '@norbital-ai/store/kind';
 import {
@@ -70,7 +71,6 @@ import {
 	type SharedSource,
 	type Signals
 } from './stream.ts';
-import type { BrowserCatalog } from '../protocol/browser-catalog.ts';
 import { canonical, sha256_hex, to_hex } from '@norbital-ai/store/hash';
 import type { PermittedQuery, ReadPermissions } from './page-fuselage.ts';
 import { SAVED_UNREAD, UNFINISHED, failure_words, in_words } from './failure-words.ts';
@@ -129,7 +129,7 @@ export type FuselageConfig = {
 	uuid?: () => string;
 	now?: () => string;
 	initial_read?: (read: WireRead) => Json | undefined;
-	catalog?: BrowserCatalog;
+	catalog?: Readonly<Record<string, ModelExposure>>;
 	read_catalog?: ReadCatalog;
 	describe?: boolean;
 	contract?: string;
