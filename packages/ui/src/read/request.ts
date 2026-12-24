@@ -1,7 +1,6 @@
 // One read shape (a read request, the layer map `fuselage.query` takes): what views build and how they take its answer apart.
-import { Predicate } from 'effect';
 import type { Json } from '@norbital-ai/store';
-import type { QueryAnswer, WireRead } from '../client/contract.js';
+import type { QueryAnswer } from '../client/contract.js';
 import type { Page } from '../model/types.js';
 
 /** Every list's largest page: a read request's `limit` cap and default (an export reads up to it). */
@@ -52,10 +51,3 @@ export const page_of = <R>(answer: QueryAnswer<R>, of: string): Page<R> | undefi
 /** Root `of`'s first row of a request answer (a `by_id` read's record), or `null`. */
 export const first_of = <R>(answer: QueryAnswer<R>, of: string): R | null =>
 	page_of(answer, of)?.rows[0] ?? null;
-/** The roots a read request names (`query({ … })`'s keys without a dot). */
-export const roots_of = (read: WireRead): readonly string[] => {
-	const request = read.a[0];
-	return read.m === 'query' && Predicate.isObject(request)
-		? Object.keys(request).filter((path) => !path.includes('.'))
-		: [];
-};

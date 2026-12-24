@@ -283,7 +283,7 @@ export type ViewFuselage = {
 	model_query<C extends ModelKey>(model: C, request: Readonly<Record<string, Json>>, mode: 'list'): Query<QueryAnswer<RowOf<C> & Row>>;
 	/** Internal record-view read: the host selects and validates the complete default-output record. */
 	model_query<C extends ModelKey>(model: C, request: Readonly<Record<string, Json>>, mode: 'record'): Query<QueryAnswer<RecordOf<C> & Row>>;
-	/** Internal source-linked model branch; a request or local source keeps its own original producer instead. */
+	/** Internal source-linked model branch; a local source keeps its own rows instead. */
 	source_query<S extends ViewSource>(source: S, request: Readonly<Record<string, Json>>): Query<QueryAnswer<SourceRow<S> & Partial<SourceColumns<S>>>>;
 	/**
 	 * Internal projection for an authored representation of a row read through `output` (absent: the view output); null

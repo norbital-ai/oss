@@ -1,6 +1,6 @@
 <!--
 @component
-A paged, searchable, filterable grid of a model's records, a read's rows or a local array, with its toolbar, always-on 2D cell-matrix selection (TSV copy & explicit `selection_matrix_aggregation`), and optional `inline_edit`; on a phone it becomes a card list.
+A paged, searchable, filterable grid of a model's records or a local array, with its toolbar, always-on 2D cell-matrix selection (TSV copy & explicit `selection_matrix_aggregation`), and optional `inline_edit`; on a phone it becomes a card list.
 @example
 <Table {ctx} of="invoice" columns={['number', 'customer', 'total']} />
 -->
@@ -10,9 +10,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { Effect } from 'effect';
 	import type {
 		OrderByOf,
+		Page,
 		Row,
 		SourceColumns,
-		SourceData,
 		SourceRow,
 		Values,
 		ViewSource,
@@ -37,10 +37,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		MatrixAggregationResult
 	} from './aggregations.js';
 
-	type TableData<R extends Values> = SourceData<R>;
-	/** A table's source: a model name, a native `fuselage.query` read request of one root, or a local row array. */
+	/** A table's source: a model name, or a local row array. */
 	export type TableSource<R extends Values = Values> = ViewSource<R>;
-	/** The row a source yields: the model's caller row, the read's rows, or the array's element. */
+	/** The row a source yields: the model's caller row, or the array's element. */
 	export type RowIn<S> = SourceRow<S>;
 	/** The fields a column may name: a model's whole record (a heavy field is then read) and its many-relations (the
 	 * related records, each `{ id, …label }`), else the row's. */
@@ -98,7 +97,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	export type TableProps<S = TableSource, R extends Values = RowIn<S>, K = ColumnsIn<S>> = {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;
-		/** The rows: a model name (paged, filtered and sorted by the host, read in the viewer's output: `default` when held, else the first named output they hold), a `fuselage.query` read, or a local array. */
+		/** The rows: a model name (paged, filtered and sorted by the host, read in the viewer's output: `default` when held, else the first named output they hold), or a local array. */
 		of: S & TableSource<R & Partial<K>>;
 		/** The columns in order. Default: every field the model exposes to the viewer. */
 		columns?: readonly Col<R, K>[];
@@ -175,12 +174,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		Array.isArray(value);
 	const tableInput = <R extends Values>(value: TableSource<R>) => {
 		if (typeof value === 'string') return { _tag: 'model' as const, name: value };
-		if (localSource(value)) return { _tag: 'local' as const, rows: value };
-		return { _tag: 'read' as const, read: value };
-	};
-	const tableRows = <R extends Values>(value: TableData<R>): readonly R[] => {
-		const array = (value: TableData<R>): value is readonly R[] => Array.isArray(value);
-		return array(value) ? value : value.rows;
+		return { _tag: 'local' as const, rows: value };
 	};
 </script>
 
@@ -258,7 +252,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	import { filesOf, like, valueAt } from '../cell/value.js';
 	import { humanize, label, lowerLead, msg, catalogText } from '../text/messages.js';
 	import { label_read, label_wave, labelled, listRequest, refOf, unref } from '../relations/select.js';
-	import { page_of, READ_LIMIT, request_json, roots_of } from '../read/request.js';
+	import { page_of, READ_LIMIT, request_json } from '../read/request.js';
 	import {
 		rangeText,
 		readTableState,
@@ -327,7 +321,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	// Keep the actual input's type alongside the tagged presentation; deriving only its name loses S.
 	const input = $derived<S>(of);
 	const tableSource = $derived(tableInput<ReadRow>(of));
-	const kind = $derived(tableSource._tag === 'read' ? 'q' : tableSource._tag);
+	const kind = $derived(tableSource._tag);
 	const controlled = $derived(kind === 'local' && rawControlled === true);
 	const embedded = $derived(kind === 'local' && rawEmbedded === true);
 	const on_change = $derived<((next: RowIn<S>[]) => void) | undefined>(
@@ -335,7 +329,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	);
 	const add = $derived<(() => RowIn<S>) | undefined>(kind === 'local' ? rawAdd : undefined);
 	const remove = $derived(kind === 'local' && rawRemove === true);
-	const name = $derived(tableSource._tag === 'model' ? tableSource.name : '');
+	const model = $derived(tableSource._tag === 'model' ? tableSource.name : '');
 	const inlineEditEnabled = $derived(
 		kind === 'model' && inline_edit !== false && inline_edit !== undefined
 	);
@@ -361,13 +355,6 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			? inline_edit.auto_save_ms
 			: 800
 	);
-	const model = $derived(
-		tableSource._tag === 'model'
-			? tableSource.name
-			: tableSource._tag === 'read'
-				? (roots_of(tableSource.read.read)[0] ?? '')
-				: ''
-	);
 	/** The columns as authored; a page may name only `of`, and every field the model exposes becomes a column. */
 	type Column = Col<RowIn<S>, ColumnsIn<S>> | AutomaticColumn;
 	const columns = $derived<readonly Column[]>(
@@ -378,7 +365,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					.map((field) => ({ field }))
 	);
 
-	const urlKey = $derived(key ?? (name || model || 'rows'));
+	const urlKey = $derived(key ?? (model || 'rows'));
 	const fields = $derived([
 		...new Set([
 			...columns.map((c) => (typeof c === 'string' ? c : c.field)),
@@ -473,7 +460,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		model === '' ? (kindOf(f)?.label ?? humanize(f)) : label(text, model, f, kindOf(f)?.label);
 	// the cells' enum and state words read this model's catalog keys
 	provide_model(() => model);
-	const canFilter = $derived(!controlled && (kind === 'model' || kind === 'local'));
+	const canFilter = $derived(!controlled);
 	// the view popover's catalog: the caller's exposure, or a local array's columns (kinds from its values)
 	const LOCAL = '$local';
 	const source = $derived(kind === 'local' ? LOCAL : model);
@@ -500,9 +487,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					}
 	);
 	const sorts = $derived(
-		!controlled && (kind === 'model' || kind === 'local')
-			? sortable(catalog[source], kind !== 'local', catalog)
-			: []
+		controlled ? [] : sortable(catalog[source], kind !== 'local', catalog)
 	);
 	const vs = viewState(() => ctx, {
 		key: () => urlKey,
@@ -910,11 +895,11 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	);
 	const withInclude = (req: Request): Request => {
 		if (include === undefined) return req;
-		const declared = kinds.catalog?.[name]?.layers ?? [];
+		const declared = kinds.catalog?.[model]?.layers ?? [];
 		const merged: { [path: string]: Layer } = { ...req };
 		for (const [relPath, layer] of Object.entries(include)) {
 			if (!declared.includes(relPath)) continue;
-			const fullPath = `${name}.${relPath}`;
+			const fullPath = `${model}.${relPath}`;
 			const existing = merged[fullPath];
 			merged[fullPath] =
 				existing === undefined
@@ -930,7 +915,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		}
 		return merged;
 	};
-	const page = $derived.by((): Reading<TableData<ReadRow>> | null => {
+	const page = $derived.by((): Reading<Page<ReadRow>> | null => {
 		const after = st.after ?? undefined;
 		if (kind === 'model' && probe !== null)
 			return mapped(
@@ -940,7 +925,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						withInclude(
 							listRequest(
 								kinds.catalog,
-								name,
+								model,
 								{
 									search: { [probe.index]: probe.input },
 									where: scope,
@@ -953,7 +938,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						)
 					)
 				),
-				(answer) => page_of(answer, name)
+				(answer) => page_of(answer, model)
 			);
 		// every page is live, a later one (a cursor restored from the URL too) as the rows after its cursor
 		if (kind === 'model')
@@ -964,7 +949,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						withInclude(
 							listRequest(
 								kinds.catalog,
-								name,
+								model,
 								{ ...searched, order_by: order, limit: size, after, fields: queryProjection },
 								queryFields,
 								queryRefs
@@ -972,10 +957,8 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 						)
 					)
 				),
-				(answer) => page_of(answer, name)
+				(answer) => page_of(answer, model)
 			);
-		if (tableSource._tag === 'read')
-			return mapped(tableSource.read, (answer) => answer[model] ?? []);
 		return null;
 	});
 	const pageState = $derived(queryState(page));
@@ -1011,7 +994,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 					})()
 			: []
 	);
-	const sourceKey = $derived(`${kind}:${name || model}`);
+	const sourceKey = $derived(`${kind}:${model}`);
 	let settled = $state.raw<{
 		readonly sourceKey: string;
 		readonly rows: readonly ReadRow[];
@@ -1021,10 +1004,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		kind === 'local'
 			? { kind: 'ready', value: local }
 			: pageState.kind === 'ready'
-				? {
-						kind: 'ready',
-						value: tableRows(pageState.value)
-					}
+				? { kind: 'ready', value: pageState.value.rows }
 				: pageState
 	);
 	// a relation its output reads as no layer (a `sys_user` owner) labels its targets in one read after the page; the page
@@ -1040,9 +1020,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 			? { kind: 'loading' }
 			: unnamed
 	);
-	const rawNext = $derived(
-		pageState.kind === 'ready' && 'next' in pageState.value ? pageState.value.next : null
-	);
+	const rawNext = $derived(pageState.kind === 'ready' ? pageState.value.next : null);
 	onChange_(
 		() => ({ sourceKey, view, rawNext }),
 		({ sourceKey: keyNow, view: currentView, rawNext: nextCursor }) => {
@@ -1117,8 +1095,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 	// the same rows past a cursor and count nothing. A new scope, search or sort starts again at a counted first page; an
 	// index search has none ──
 	let lastTotal = $state<number | null>(null);
-	const pageTotal = (s: typeof pageState) =>
-		s.kind === 'ready' && 'next' in s.value ? s.value.total : undefined;
+	const pageTotal = (s: typeof pageState) => (s.kind === 'ready' ? s.value.total : undefined);
 	onChange_(
 		() => [sourceKey, kind, probe, pageState] as const,
 		([_src, k, p, s], prev) => {
@@ -1176,7 +1153,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		}
 	};
 	const matching = $derived(
-		kind === 'local' ? local.length : kind === 'model' && probe === null ? count : null
+		kind === 'local' ? local.length : count
 	);
 	let matchingRequest = $state<symbol | null>(null);
 	function clearSelection() {
@@ -1199,23 +1176,23 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 		});
 	function selectMatching() {
 		if (kind === 'local') return void local.filter(recordRow).forEach((r) => selected.add(r.id));
-		const model = name;
+		const of = model;
 		const query = searched;
 		const searchText = qText;
 		const request = Symbol();
 		matchingRequest = request;
 		const current = () =>
-			matchingRequest === request && name === model && searched === query && qText === searchText;
+			matchingRequest === request && model === of && searched === query && qText === searchText;
 		fork(
 			// ids only: a plain read, not a model view (which reads every list field)
 			host()
-				.query(request_json({ [model]: { ...query, fields: [], limit: READ_LIMIT } }))
+				.query(request_json({ [of]: { ...query, fields: [], limit: READ_LIMIT } }))
 				.pipe(
 					Effect.tap((answer) =>
 						Effect.sync(() => {
 							if (!current()) return;
 							notice = null;
-							for (const { id } of answer[model]?.rows ?? []) if (matchedId(id)) selected.add(id);
+							for (const { id } of answer[of]?.rows ?? []) if (matchedId(id)) selected.add(id);
 						})
 					),
 					Effect.catch((error) =>
@@ -1288,7 +1265,7 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 								request_json(
 									listRequest(
 										kinds.catalog,
-										name,
+										model,
 										{ ...searched, order_by: order, limit: READ_LIMIT, fields: projection },
 										fields,
 										refs,
@@ -1296,9 +1273,9 @@ A paged, searchable, filterable grid of a model's records, a read's rows or a lo
 									)
 								)
 							)
-							.pipe(Effect.map((answer) => page_of(answer, name)?.rows ?? []))
+							.pipe(Effect.map((answer) => page_of(answer, model)?.rows ?? []))
 				}
-			: kind === 'local' && tb.export === true
+			: tb.export === true
 				? {
 						fields,
 						labels: columns.map(colLabel),

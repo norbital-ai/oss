@@ -210,52 +210,6 @@ for (const [label, rows] of [
 const stock = {
 	stock: { record_label: 'record.name', label: ['name'], fields: { name: { kind: 'text' } } }
 } satisfies NonNullable<KindsHost['catalog']>;
-it.live('a read request source shows its root and reads exactly the request it was given', () =>
-	Effect.gen(function* () {
-		const calls: { model: string; options: ReadOptions }[] = [];
-		const { fuselage } = yield* browser(() =>
-			viewFixture({
-				catalog: stock,
-				read: (model, options) => {
-					calls.push({ model, options });
-					return { rows: [{ id: 's1', revision: 1, name: 'Resin A' }], next: null };
-				}
-			})
-		);
-		const target = document.body.appendChild(document.createElement('div'));
-		const app = mount(Harness, {
-			target,
-			props: {
-				fuselage,
-				catalog: stock,
-				part: 'table',
-				view: Table,
-				props: {
-					of: fuselage.query({ stock: { where: { warehouse: { eq: 'main' } } } }),
-					columns: ['name'],
-					toolbar: { new: false }
-				}
-			}
-		});
-		mounted.push(async () => {
-			await unmount(app);
-			target.remove();
-		});
-		yield* browser(() =>
-			vi.waitFor(async () => {
-				flushSync();
-				await tick();
-				assert.equal(textOf(target).includes('Resin A'), true);
-			})
-		);
-		// no page options are added to an authored read
-		assert.deepEqual(required(calls[0]), {
-			model: 'stock',
-			options: { where: { warehouse: { eq: 'main' } } }
-		});
-	})
-);
-
 it.live('a phone card is its title and three fields; the row opens the rest', () =>
 	Effect.gen(function* () {
 		phoneWidth();
