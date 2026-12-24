@@ -12,7 +12,7 @@ import { module_hash } from '@norbital-ai/host-api/node';
 import { FUSELAGE, EXT } from '../compiler/fuselage.ts';
 
 export const CHECKPOINTS = join(tmpdir(), 'norbital-fuselage-test');
-/** What a worker may hold before it closes the databases it is done with: a WASM Postgres never gives its heap back. */
+/** What a worker may hold before it closes the databases it is done with. */
 export const WORKER_MEMORY = 3 * 1024 ** 3;
 
 /** Directories no workspace source lives in. */

@@ -33,6 +33,11 @@ const PGLITE = createRequire(import.meta.url).resolve('@electric-sql/pglite');
 const KEPT_IMAGES = 256;
 /** Pooled databases a worker keeps idle; the oldest beyond this closes. */
 const IDLE = 4;
+/**
+ * A released database's heap past which it is closed: a WASM Postgres never gives memory back, its plans stay from test
+ * to test, and at 1 GiB it answers "out of memory". What is left below that is for one test to grow into.
+ */
+const DATABASE_MEMORY = 640 * 1024 ** 2;
 const TABLES = `select format('%I.%I', n.nspname, c.relname) as name,
 	coalesce((select string_agg(format('%I', a.attname), ', ' order by a.attnum) from pg_attribute a
 		where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''), '') as cols
@@ -276,9 +281,12 @@ const acquire = <E>(
 	});
 const release = (entry: Pooled) =>
 	Effect.suspend(() => {
-		// A WASM Postgres never gives its heap back: past this worker's budget the entry is closed and the next
-		// acquisition loads its checkpoint again, so one long worker cannot grow without bound.
-		if (process.memoryUsage().rss > WORKER_MEMORY) return close(entry);
+		// past its own budget or the worker's it is closed, and the next acquisition loads its checkpoint again
+		if (
+			entry.pg.Module.HEAPU8.byteLength > DATABASE_MEMORY ||
+			process.memoryUsage().rss > WORKER_MEMORY
+		)
+			return close(entry);
 		idle.push(entry);
 		return Effect.forEach(idle.splice(0, Math.max(0, idle.length - IDLE)), close, {
 			discard: true
