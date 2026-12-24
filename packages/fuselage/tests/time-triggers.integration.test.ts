@@ -1,5 +1,5 @@
 // End-to-end tests for time triggers (`fus_timer`), write trigger filters (`changed`, `where`, `enters`, `batch`),
-// dynamic-zone crons, `ctx.schedule` (`LocalTime`, `grain`, staged commit/drop, self-continuation), `t.quiet`, and `t.walk`.
+// dynamic-zone crons, `ctx.schedule` (`LocalTime`, `grain`, staged commit/drop, self-continuation) and `t.quiet`.
 import { Context, Effect, Layer, Schema } from 'effect';
 import { describe, expect, it } from '@effect/vitest';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
@@ -562,8 +562,11 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				const taskId = created.records[0].id;
 				expect(yield* timerCount('task_ladder')).toBe(4);
 
-				// Walk 2 days -> -1d (Mar 4 01:00Z) and 0d (Mar 5 01:00Z) fire
-				yield* t.walk({ from: PlainDate.make('2026-03-01'), days: 5 });
+				// Jump to each deadline -> -1d (Mar 4 01:00Z) and 0d (Mar 5 01:00Z) fire
+				for (const day of ['2026-03-04', '2026-03-05']) {
+					t.clock.set(`${day}T23:59:59.000Z`);
+					yield* t.run_due();
+				}
 				expect(yield* logs('task_ladder')).toEqual([
 					{ kind: 'task_ladder', detail: `due_on:-1d:${taskId}`, at: '2026-03-04T01:00:00.000Z' },
 					{ kind: 'task_ladder', detail: `due_on:0d:${taskId}`, at: '2026-03-05T01:00:00.000Z' }
@@ -649,15 +652,18 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				// Unbounded signed_contract_period.to = null armed 0 timers for contract_terms, 1 for employment (-60d from 2026-08-31 = 2026-07-02)
 				expect(yield* timerCount('contract_expiry')).toBe(1);
 
-				// Walk through 15 Apr -> 31 Jan, 28 Feb, 31 Mar at 08:00 SGT (00:00Z)
-				yield* t.walk({ from: PlainDate.make('2026-01-26'), days: 80 });
+				// Through 15 Apr -> 31 Jan, 28 Feb, 31 Mar at 08:00 SGT (00:00Z)
+				for (const day of ['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-15']) {
+					t.clock.set(`${day}T23:59:59.000Z`);
+					yield* t.run_due();
+				}
 				expect((yield* logs('anniversary')).map((l) => l.at)).toEqual([
 					'2026-01-31T00:00:00.000Z',
 					'2026-02-28T00:00:00.000Z',
 					'2026-03-31T00:00:00.000Z'
 				]);
 
-				// Pause on 16 Apr -> disarms completely; walk to 15 May -> skips 30 Apr with zero wakes
+				// Pause on 16 Apr -> disarms completely; on to 14 May -> skips 30 Apr with zero wakes
 				const ctRevRow = (
 					yield* t.db.rows(Schema.Struct({ revision: Schema.Number }), {
 						text: `SELECT revision FROM contract_terms WHERE id = $1`,
@@ -671,7 +677,10 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 					})
 				);
 				expect(yield* t.quiet('anniversary')).toBe(true);
-				yield* t.walk({ from: PlainDate.make('2026-04-17'), days: 28 });
+				for (const day of ['2026-04-30', '2026-05-14']) {
+					t.clock.set(`${day}T23:59:59.000Z`);
+					yield* t.run_due();
+				}
 				expect((yield* logs('anniversary')).length).toBe(3);
 
 				// Resume on 15 May AND 2-hop reparent employment -> IN Co (Asia/Kolkata +05:30 -> 08:00 IST = 02:30Z)
@@ -694,7 +703,10 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 						'employment.update': [{ target: { id: empId, revision: empRevRow.revision }, set: { entity_id: inId } }]
 					})
 				);
-				yield* t.walk({ from: PlainDate.make('2026-05-16'), days: 55 });
+				for (const day of ['2026-05-31', '2026-06-30', '2026-07-02', '2026-07-09']) {
+					t.clock.set(`${day}T23:59:59.000Z`);
+					yield* t.run_due();
+				}
 				expect((yield* logs('anniversary')).map((l) => l.at)).toEqual([
 					'2026-01-31T00:00:00.000Z',
 					'2026-02-28T00:00:00.000Z',

@@ -532,14 +532,6 @@ type Kit = {
 	/** True when no `fus_timer` row and no queued/running `sys_run` row is pending (optionally filtered to one automation). */
 	quiet(automation?: string): Effect.Effect<boolean, EngineError>;
 	/**
-	 * Steps the virtual clock day-by-day from `from` (ISO date or instant) for `days` days, running `run_due()` at each day
-	 * and invoking `fn(dayIso, index)` if supplied. It ends at the first day a run fails, as `run_due` does.
-	 */
-	walk(
-		options: { readonly from: string; readonly days: number },
-		fn?: (day: string, index: number) => Effect.Effect<void, EngineError>
-	): Effect.Effect<void, RunsFailed | EngineError>;
-	/**
 	 * The host dies as `runId` ends, before its end is recorded: nothing more reaches the database, no retry runs, and the
 	 * run stays `running` for its lease to reclaim (`run_due` past the lease) to rerun from the start. Every other run in
 	 * flight in that wake dies with it and waits for its lease the same way. Fails when `runId` is not claimed in this
@@ -2119,19 +2111,6 @@ export const test_engine = <P extends TestPorts = never>(
 							params: [automation ?? null]
 						})
 						.pipe(Effect.provide(hostContext)),
-				walk: (options, fn) =>
-					Effect.gen(function* () {
-						const startMs = /^\d{4}-\d{2}-\d{2}$/.test(options.from)
-							? Date.parse(`${options.from}T23:59:59.000Z`)
-							: Date.parse(options.from);
-						for (let i = 0; i < options.days; i++) {
-							const stepIso = new Date(startMs + i * 86_400_000).toISOString();
-							now = stepIso;
-							wakeDue();
-							yield* kit.run_due();
-							if (fn !== undefined) yield* fn(stepIso.slice(0, 10), i);
-						}
-					}).pipe(Effect.provide(hostContext)),
 				crash: (runId) =>
 					Effect.gen(function* () {
 						crashState = { _tag: 'armed', runId };

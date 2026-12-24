@@ -223,9 +223,6 @@ it.live('a clock set back finds the crons it passed ahead of it again', () =>
 		// a file's tests share one workspace: an earlier test's date is no reason for this one to run nothing
 		t.clock.set('2026-10-01T02:00:00.000Z');
 		expect((yield* Effect.flip(t.run_due())).runs).toHaveLength(1);
-		// a walk ends at the first day a run fails
-		expect((yield* Effect.flip(t.walk({ from: '2026-10-02', days: 3 })))._tag).toBe('RunsFailed');
-		expect(t.clock.now()).toBe('2026-10-02T23:59:59.000Z');
 	}).pipe(Effect.scoped)
 );
 it.live(
