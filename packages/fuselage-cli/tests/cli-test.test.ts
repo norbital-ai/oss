@@ -10,13 +10,14 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { tmpdir, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber, Schema } from 'effect';
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { authorErrors, holdingBuildSlot, watchRebuildOptions } from '../src/cli/build.ts';
 import { suiteWorkers, testFiles, testWorkspace, workers } from '../src/cli/test.ts';
+import { WORKER_MEMORY } from '../src/test/checkpoint.ts';
 import {
 	Ai,
 	Convert,
@@ -36,10 +37,11 @@ it('a failed build names its first diagnostic, never only a count', () => {
 	expect(authorErrors([]).message).toBe('The workspace could not be built.');
 });
 
-it('a suite forks a worker per free core, and only 4 on a busy machine', () => {
-	expect(suiteWorkers(0)).toBe(workers);
+it('a suite forks a worker per free core its memory holds, and only 4 on a busy machine', () => {
+	const held = Math.max(4, Math.floor(totalmem() / 2 / WORKER_MEMORY));
+	expect(suiteWorkers(0)).toBe(Math.min(workers, held));
 	expect(suiteWorkers(80)).toBe(Math.min(workers, 4));
-	expect(suiteWorkers(workers - 6)).toBe(Math.min(workers, 6));
+	expect(suiteWorkers(workers - 6)).toBe(Math.min(workers, 6, held));
 });
 
 it.live('fuselage test generates the fresh checkout config before loading Vitest', () =>

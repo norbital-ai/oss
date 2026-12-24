@@ -16,7 +16,7 @@ import { schema_slice, type SchemaSlice } from '@norbital-ai/fuselage/tooling';
 import { PgliteDb, Pristine } from '@norbital-ai/host-api/node';
 import { db_error, type DbError } from '@norbital-ai/host-api';
 import type { EngineManifest, FuselageError, TenantDbShape } from '@norbital-ai/fuselage/engine';
-import { CHECKPOINTS, inputs, keep, prune } from './checkpoint.ts';
+import { CHECKPOINTS, WORKER_MEMORY, inputs, keep, prune } from './checkpoint.ts';
 import {
 	migrate,
 	prepareTestMigrations,
@@ -33,9 +33,6 @@ const PGLITE = createRequire(import.meta.url).resolve('@electric-sql/pglite');
 const KEPT_IMAGES = 256;
 /** Pooled databases a worker keeps idle; the oldest beyond this closes. */
 const IDLE = 4;
-/** A worker's RSS past which a released database is closed instead of pooled: a WASM Postgres never gives its heap back. */
-const POOL_BUDGET = 768 * 1024 * 1024;
-
 const TABLES = `select format('%I.%I', n.nspname, c.relname) as name,
 	coalesce((select string_agg(format('%I', a.attname), ', ' order by a.attnum) from pg_attribute a
 		where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''), '') as cols
@@ -159,8 +156,14 @@ const fingerprintOf = async (pg: PGlite) =>
  * session table, not passed as a parameter, so `fus_kit_changed` has none and is planned once, not per restore.
  */
 const BASE = 'update pg_temp.fus_kit_base set x = txid_current() & 4294967295;';
+/**
+ * A statement is planned once: the engine sends its reads and writes prepared, up to 400 KB of SQL each, and Postgres
+ * plans one again on each of its first five runs. A pooled database keeps its plans from test to test.
+ */
+const PLANNED_ONCE = 'set plan_cache_mode = force_generic_plan;';
 const SESSION = [
 	'reset all;',
+	PLANNED_ONCE,
 	`set time zone 'UTC';`,
 	'select pg_advisory_unlock_all();',
 	'unlisten *;'
@@ -194,7 +197,7 @@ const capture = async (pg: PGlite, { tables, counts, sequences }: Shape) => {
 				.join(', ')}`
 		);
 	const rewind = sequences.length === 0 ? '' : `select ${sequences.join(', ')};`;
-	await pg.exec(BASE);
+	await pg.exec(BASE + PLANNED_ONCE);
 	const restore = async () => {
 		const changed =
 			tables.length === 0
@@ -275,7 +278,7 @@ const release = (entry: Pooled) =>
 	Effect.suspend(() => {
 		// A WASM Postgres never gives its heap back: past this worker's budget the entry is closed and the next
 		// acquisition loads its checkpoint again, so one long worker cannot grow without bound.
-		if (process.memoryUsage().rss > POOL_BUDGET) return close(entry);
+		if (process.memoryUsage().rss > WORKER_MEMORY) return close(entry);
 		idle.push(entry);
 		return Effect.forEach(idle.splice(0, Math.max(0, idle.length - IDLE)), close, {
 			discard: true

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { Effect, Predicate, Schema } from 'effect';
 import { appendFileSync, realpathSync } from 'node:fs';
-import { availableParallelism, loadavg } from 'node:os';
+import { availableParallelism, loadavg, totalmem } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,6 +11,7 @@ import type {} from 'vitest/config';
 import type { Reporter, TestCase, TestModule } from 'vitest/node';
 import { EDITOR_SINGLETONS } from '../compiler/editor-dependencies.ts';
 import { EXT } from '../compiler/fuselage.ts';
+import { WORKER_MEMORY } from '../test/checkpoint.ts';
 import { lintTree } from '../test/lint.ts';
 import type { TestFileResult } from '@norbital-ai/host-api';
 import { writeTypeSetup } from '../compiler/names.ts';
@@ -21,12 +22,16 @@ const own = (path: string) => join(dirname(fileURLToPath(import.meta.url)), '..'
 /** The machine's workers, one per core but one: `fuselage templates test` shares them with `--maxWorkers`. */
 export const workers = Math.max(1, availableParallelism() - 1);
 /**
- * One suite's default workers at the machine's load: the cores left free, at least 4. A worker's cold start (module
- * graph, PGlite and its checkpoint, the guest compile: ~4 s of CPU) outweighs most files' own work, so on a busy machine
- * more workers only add cold starts to the load that starves every test past the hang guard.
+ * One suite's default workers at the machine's load: the cores left free that half its memory holds, at least 4. A
+ * worker's cold start (module graph, PGlite and its checkpoint, the guest compile: ~4 s of CPU) outweighs most files'
+ * own work, so on a busy machine more workers only add cold starts to the load that starves every test past the hang
+ * guard; and workers whose databases crowd the memory out finish no sooner than a third as many.
  */
 export const suiteWorkers = (load: number) =>
-	Math.min(workers, Math.max(4, Math.floor(workers - load)));
+	Math.min(
+		workers,
+		Math.max(4, Math.min(Math.floor(workers - load), Math.floor(totalmem() / 2 / WORKER_MEMORY)))
+	);
 
 type Runner = Pick<typeof import('vitest/node'), 'createVitest' | 'parseCLI' | 'startVitest'>;
 const Runner = Schema.declare<Runner>(
