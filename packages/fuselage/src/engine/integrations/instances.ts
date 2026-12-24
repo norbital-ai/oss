@@ -496,6 +496,8 @@ export const writeStatus = (instance: string, patch: { readonly [key: string]: J
 			const from = stateOf(old),
 				to = stateOf(now);
 			if (now === null || to === undefined || (from?.state === to.state && from.error === to.error)) continue;
+			// a connection that has never held a state has nothing to disconnect
+			if (from === undefined && to.state === 'unpaired') continue;
 			yield* logs
 				.write({
 					event: 'connection.state',

@@ -1492,6 +1492,31 @@ it.each([390, 1100])('reaches Approve on a confirmation card from the message by
 	}
 });
 
+it('keeps the answers of a card longer than the panel in view as it scrolls', async () => {
+	const card: AgentRow = {
+		id: 'held', seq: 1, role: 'tool', text: null, state: 'confirm', tag: 'confirm',
+		call: { name: 'http', input: { method: 'POST', url: 'https://example.test/' } }
+	};
+	await withPanel({ rows: [card] }, async (_, { target }) => {
+		const approve = page.getByRole('button', { name: 'Approve', exact: true });
+		await expect.element(approve).toBeVisible();
+		const held = target.querySelector<HTMLElement>('[data-role="confirm"]');
+		const port = target.querySelector<HTMLElement>('[data-agent-transcript]');
+		if (held === null || port === null) throw new Error('No confirmation card');
+		held.style.minHeight = '2000px';
+		for (const block of ['start', 'center', 'end'] as const) {
+			held.scrollIntoView({ block });
+			await expect
+				.poll(() => {
+					const answer = approve.element().getBoundingClientRect(),
+						view = port.getBoundingClientRect();
+					return answer.top >= view.top && answer.bottom <= view.bottom;
+				})
+				.toBe(true);
+		}
+	});
+});
+
 it('keeps composer messages, confirmation actions and draft text at AA contrast in light and dark', async () => {
 	try {
 		for (const dark of [false, true]) {

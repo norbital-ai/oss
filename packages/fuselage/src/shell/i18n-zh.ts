@@ -858,7 +858,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Remove {account}': '移除 {account}',
 	'Continue with email': '使用邮箱继续',
 	'Opening…': '正在打开…',
-	or: '或',
 	'Sign in with your Norbital account to open this workspace.': '使用您的 Norbital 账号登录以打开此工作区。',
 	'Mobile number': '手机号码',
 	Telegram: 'Telegram',

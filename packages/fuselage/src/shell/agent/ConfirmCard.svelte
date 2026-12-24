@@ -51,7 +51,11 @@
 	const before = $derived(collapseScriptTrace(call.pre_trace ?? []));
 </script>
 
-<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+<!-- the answers stay in reach while a long form scrolls under them -->
+<div
+	class="sticky top-[var(--agent-top,0px)] z-10 -mb-px flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b border-border/70 bg-popover px-3 py-2"
+	data-confirm-answers
+>
 	<p class="text-xs font-medium text-foreground">
 		{approved ? t('Approved') : t('Allow Norbius to do this?')}
 	</p>

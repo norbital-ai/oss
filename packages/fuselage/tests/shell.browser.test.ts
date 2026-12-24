@@ -448,6 +448,45 @@ it('renders Gmail-style saved accounts on sign-in, supports 1-tap code send and 
 	}
 });
 
+it('a hosted workspace that also takes mobile numbers shows one way in at a time', async () => {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const { default: SignIn } = await import('../src/shell/auth/SignIn.svelte');
+	const view = mount(SignIn, {
+		target,
+		props: {
+			api: {
+				...api,
+				methods: () =>
+					Effect.succeed({ email: true, phone: true, whatsapp: false, signup: [], locale: 'en' })
+			},
+			t: (key: string) => key,
+			next: '/',
+			workspace: 'Acme',
+			sso: '/__colony/switch?to=acme'
+		}
+	});
+	try {
+		// email is the host's sign-in: its own page, so the shell's router leaves the link alone
+		const email = page.getByRole('link', { name: 'Continue with email' });
+		await expect.element(email).toHaveAttribute('href', '/__colony/switch?to=acme');
+		await expect.element(email).toHaveAttribute('data-sveltekit-reload');
+		await expect.element(page.getByLabelText('Email address')).not.toBeInTheDocument();
+		await expect.element(page.getByLabelText('Mobile number')).not.toBeInTheDocument();
+		await page.getByRole('button', { name: 'Use a mobile number instead' }).click();
+		await expect.element(page.getByLabelText('Mobile number')).toBeInTheDocument();
+		await expect.element(email).not.toBeInTheDocument();
+		await page.getByRole('button', { name: 'Use email instead' }).click();
+		await expect.element(email).toBeInTheDocument();
+		await expect.element(page.getByLabelText('Mobile number')).not.toBeInTheDocument();
+	} finally {
+		await unmount(view);
+		target.remove();
+		await dispose();
+	}
+});
+
 it('hands email-only workspace sign-in off to host SSO when configured', async () => {
 	const handed: string[] = [];
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));

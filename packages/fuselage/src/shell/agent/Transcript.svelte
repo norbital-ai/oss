@@ -170,6 +170,7 @@
 			? 'pt-14'
 			: 'pt-4'}"
 		style:padding-bottom={dock_height > 0 ? `${dock_height + 24}px` : '1.5rem'}
+		style:--agent-top={has_top_plan ? '3.5rem' : '0px'}
 		aria-live="polite"
 		{@attach keep_place}
 	>
@@ -291,7 +292,7 @@
 				{:else if held !== undefined}
 					<li
 						{@attach measure}
-						class="overflow-hidden rounded-xl border border-border bg-popover"
+						class="overflow-clip rounded-xl border border-border bg-popover"
 						data-role="confirm"
 					>
 						<ConfirmCard

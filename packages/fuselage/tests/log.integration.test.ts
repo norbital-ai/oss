@@ -204,6 +204,13 @@ it.live('a connection changing its state or its settings is one line, of the con
 			]);
 			yield* writeStatus('anas', { state: 'error', error: 'Wrong password' }).pipe(Effect.provide(context));
 			expect(said()).toEqual([]);
+			// a connection that has never been connected has nothing to disconnect: only its connecting is a line
+			yield* writeStatus('shared', { state: 'unpaired' }).pipe(Effect.provide(context));
+			expect(said()).toEqual([]);
+			yield* writeStatus('shared', { state: 'connected' }).pipe(Effect.provide(context));
+			expect(said()).toMatchObject([{ event: 'connection.state', connection: 'shared', to: 'connected' }]);
+			yield* writeStatus('shared', { state: 'unpaired' }).pipe(Effect.provide(context));
+			expect(said()).toMatchObject([{ event: 'connection.state', connection: 'shared', to: 'unpaired' }]);
 
 			const admin = yield* page(t.admin);
 			yield* admin.act('sys_integration', 'update', [

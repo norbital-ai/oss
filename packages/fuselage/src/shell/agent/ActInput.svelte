@@ -131,7 +131,7 @@
 					</div>
 					{#if proposal !== null}
 						<div
-							class="max-h-[min(36rem,70dvh)] min-w-0 overflow-auto p-3"
+							class="min-w-0 overflow-x-auto p-3"
 							hidden={card.view === 'json'}
 							inert={busy}
 						>

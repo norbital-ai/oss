@@ -150,9 +150,6 @@
 			current === 'email' ? entry.includes('@') : !entry.includes('@')
 		)
 	);
-	const showAccountChooser = $derived(
-		!sent && !enteringAddress && matchingSaved.length > 0 && !methods.loading
-	);
 	const phoneCtx: UiContext = {
 		ui: {
 			kinds: {
@@ -191,6 +188,20 @@
 			? sso
 			: undefined;
 	});
+
+	/**
+	 * Email sign-in is the host's: one proven identity for every workspace, so the card shows its one button and no
+	 * address field. A workspace that signs people up by email keeps its own form, which also creates the account.
+	 */
+	const platformView = $derived(
+		safeSso !== undefined &&
+			byEmail &&
+			current === 'email' &&
+			!(methods.current?.signup.includes('email') ?? false)
+	);
+	const showAccountChooser = $derived(
+		!sent && !enteringAddress && matchingSaved.length > 0 && !methods.loading && !platformView
+	);
 
 	// On a Colony-hosted email-only workspace, hand sign-in to the platform origin so one proven identity carries
 	// across every workspace (and auto-signs in if the platform session is already active). After an explicit sign-out,
@@ -346,18 +357,21 @@
 		description={flow.step === 'code' ? t('Sent to {email}').replace('{email}', flow.target) : undefined}
 	>
 		<Stack gap="sm">
-			{#if safeSso !== undefined && !sent && byEmail && (signedOut || byPhone || joins)}
-				<Button href={safeSso} class="access-action w-full">{t('Continue with email')}</Button>
-				{#if byPhone || joins}
-					<div class="flex items-center gap-3">
-						<div class="h-px flex-1 bg-border"></div>
-						<span class="text-xs text-muted-foreground">{t('or')}</span>
-						<div class="h-px flex-1 bg-border"></div>
-					</div>
+			{#if platformView}
+				<!-- the host's own page: a full load, which the shell's router leaves alone -->
+				<Button href={safeSso} data-sveltekit-reload class="access-action w-full">
+					{t('Continue with email')}
+				</Button>
+				{#if byPhone}
+					<button
+						type="button"
+						class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+						onclick={() => (mode = 'phone')}
+					>
+						{t('Use a mobile number instead')}
+					</button>
 				{/if}
-			{/if}
-
-			{#if !(safeSso !== undefined && signedOut && !byPhone && !joins)}
+			{:else}
 				<form onsubmit={submit} bind:this={form} aria-busy={methods.loading || busy}>
 					<fieldset class="min-w-0" disabled={methods.loading || busy}>
 						<Stack gap="sm">
@@ -366,7 +380,7 @@
 								{@const otherSaved = matchingSaved.filter(
 									(entry) => entry.toLowerCase() !== activeTarget.toLowerCase()
 								)}
-								<div class="flex justify-center">
+								<div class="flex">
 									<Popover.Root bind:open={pillOpen}>
 										<Popover.Trigger>
 											{#snippet child({ props })}
@@ -388,7 +402,7 @@
 												</button>
 											{/snippet}
 										</Popover.Trigger>
-										<Popover.Content side="bottom" align="center" side_offset={6} class="w-64 p-1">
+										<Popover.Content side="bottom" align="start" side_offset={6} class="w-64 p-1">
 											<Stack gap="xs">
 												<div class="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-xs">
 													{@render accountAvatar(activeTarget, 'size-6')}
@@ -603,7 +617,7 @@
 				>
 					{current === 'phone' ? t('Change number') : t('Change email')}
 				</button>
-			{:else if safeSso !== undefined && signedOut && !byPhone && !joins}
+			{:else if platformView}
 				{t('Sign in with your Norbital account to open this workspace.')}
 			{:else if current === 'phone'}
 				{joins
