@@ -830,6 +830,50 @@ it('shows the current action and mounts the bounded technical list only on reque
 	}
 });
 
+it('keeps a screenshot small on the line of the work, and on its own step once that is open', async () => {
+	const shot = (seq: number, files: AgentRow['files'] = []): AgentRow => ({
+		id: `shot-${seq}`, seq, role: 'tool', text: null, state: null, tag: null, files,
+		tool: { name: 'run_js', behavior: {}, failed: false, args: '{}', ms: 140 }
+	});
+	const png = (id: string) => ({ id, name: `${id}.png`, mime: 'image/png' });
+	await withPanel(
+		{
+			rows: [
+				{ id: 'u1', seq: 1, role: 'user', text: 'open the page', state: 'consumed', tag: null },
+				shot(2, [{ ...png('browser-1'), seen: true }]),
+				shot(3),
+				shot(4, [{ ...png('browser-2'), seen: true }, png('chart')])
+			]
+		},
+		async (_host, { target }) => {
+			const names = (root: ParentNode | null | undefined) =>
+				[...(root?.querySelectorAll('[data-thumbnail]') ?? [])].map((at) => at.getAttribute('data-thumbnail'));
+			await expect.poll(() => names(target)).toEqual(['browser-1.png', 'browser-2.png']);
+			const group = target.querySelector<HTMLDetailsElement>('[data-role="steps"] > details');
+			const summary = group?.querySelector<HTMLElement>('summary');
+			if (!group || !summary) throw new Error('Missing step group');
+			expect(names(summary)).toHaveLength(2);
+			expect(summary.getBoundingClientRect().height).toBeLessThanOrEqual(36);
+			// what it made for the person stays outside, as large as before
+			expect(target.querySelector('[data-attachment="chart.png"]')).not.toBeNull();
+			expect(target.querySelector('[data-attachment="browser-1.png"]')).toBeNull();
+
+			summary.querySelector<HTMLElement>('[data-thumbnail="browser-1.png"]')?.click();
+			await expect.poll(() => document.querySelector('[role="dialog"]')?.textContent).toContain('browser-1.png');
+			expect(group.open).toBe(false);
+			await userEvent.keyboard('{Escape}');
+			await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
+
+			summary.click();
+			await expect.poll(() => group.querySelectorAll('[data-step]').length).toBe(3);
+			expect(names(summary)).toEqual([]);
+			expect([...group.querySelectorAll('[data-step]')].map((step) => names(step.querySelector('summary')))).toEqual([
+				['browser-1.png'], [], ['browser-2.png']
+			]);
+		}
+	);
+});
+
 it('shows a saved decision only after the server claims the call, including after a reload', async () => {
 	const card: AgentRow = {
 		id: 'held', seq: 1, role: 'tool', text: null, state: 'confirm', tag: 'confirm',

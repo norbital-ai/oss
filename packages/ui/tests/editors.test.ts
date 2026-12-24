@@ -82,6 +82,11 @@ test('scoped searches keep spaces, stop at newlines and use the nearest mention'
 	const nearest = '@customers Acme and @sales';
 	assert.equal(findTrigger(nearest, nearest.length, [search])?.query, 'sales');
 	assert.equal(findTrigger('name@example.com', 16, [search]), null);
+	assert.equal(
+		findTrigger('open the page / with', 20, [{ ...search, char: '/' }]),
+		null,
+		'a character with a space after it is prose'
+	);
 });
 
 test('overlapping events share lanes by cluster; a month is whole Monday-first weeks', () => {

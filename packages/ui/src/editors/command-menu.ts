@@ -55,11 +55,12 @@ export function findTrigger(
 		if (trigger === undefined) continue;
 		const before = text.slice(0, i);
 		const ok =
-			trigger.start === 'text'
+			!/^\s/.test(text.slice(i + 1, caret)) &&
+			(trigger.start === 'text'
 				? i === 0
 				: trigger.start === 'line'
 					? /(^|\n)[ \t]*$/.test(before)
-					: i === 0 || /\s$/.test(before);
+					: i === 0 || /\s$/.test(before));
 		// a trigger character that does not count here is part of the query (`@employees/Ali` under a line-start `/`)
 		if (ok) {
 			const query = text.slice(i + 1, caret);

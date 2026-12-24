@@ -187,6 +187,8 @@ A keyboard-driven menu at a textarea's caret, opened by trigger characters (`/` 
 		} else if (e.key === 'Enter' || e.key === 'Tab' || e.key === 'ArrowRight') {
 			const item = items[active];
 			if (e.key === 'ArrowRight' && item?.drill === undefined) return;
+			// nothing to pick: the key is the owner's own
+			if (menu.phase.status !== 'loading' && items.length === 0) return;
 			if (item !== undefined) {
 				if (e.key !== 'Enter' && item.drill !== undefined) explore(item);
 				else pick(item);

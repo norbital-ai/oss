@@ -221,7 +221,7 @@ const ToolResultFields = {
 	studio: Schema.optionalKey(Schema.String),
 	view: Schema.optionalKey(ToolView),
 	trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry)),
-	/** The files it stored for the person, whatever a script answered of them. */
+	/** The files it stored for the person, whatever a script answered of them; `seen` marks a picture it only looked at. */
 	made: Schema.optionalKey(Schema.Array(FileRef)),
 	ms: Schema.optionalKey(Schema.Number)
 };

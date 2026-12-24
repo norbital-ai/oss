@@ -86,6 +86,7 @@
 		{@const reason = failureOf(tool)}
 		{@const found = findings(tool)}
 		{@const target = found || v.target}
+		{@const seen = s.files?.filter((file) => file.seen) ?? []}
 		<li
 			data-step
 			data-tool={tool?.name}
@@ -162,9 +163,17 @@
 							>
 						{/if}
 					{/if}
-					<span class="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground/75 tabular-nums"
-						>{tool?.ms !== undefined && tool.ms >= 10 ? duration(tool.ms) : ''}</span
-					>
+					<span class="ml-auto flex shrink-0 items-center gap-2">
+						{#if file_href !== undefined && seen.length > 0}<Attachments
+								files={seen}
+								{file_href}
+								{t}
+								look="thumbnail"
+							/>{/if}
+						<span class="font-mono text-[11px] text-muted-foreground/75 tabular-nums"
+							>{tool?.ms !== undefined && tool.ms >= 10 ? duration(tool.ms) : ''}</span
+						>
+					</span>
 					{#if !activity}<Chevron class="size-3 opacity-45" />{/if}
 				</summary>
 				{#if opened.has(s.id)}

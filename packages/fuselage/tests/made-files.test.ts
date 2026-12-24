@@ -9,7 +9,7 @@ it('requests image previews, preserves original downloads and recovers when an i
 	const view = mount(Attachments, {
 		target,
 		props: {
-			rail: true,
+			look: 'rail' as const,
 			files: [
 				{ id: 'image', name: 'photo.png', mime: 'image/png' },
 				{
@@ -61,7 +61,7 @@ it('opens a PDF viewer only on request and closes it with Escape', async () => {
 	const view = mount(Attachments, {
 		target,
 		props: {
-			rail: true,
+			look: 'rail' as const,
 			files: [{ id: 'pdf', name: 'report.pdf', mime: 'application/pdf' }],
 			file_href: () => 'about:blank',
 			t: (key: string) => key

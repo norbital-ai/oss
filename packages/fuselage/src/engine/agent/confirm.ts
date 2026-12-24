@@ -45,7 +45,11 @@ const REST_NOT_RUN =
 const EDITED =
 	'The person approved this write in the record’s form with values that differ from yours. These rows ran in place of yours.';
 const STALE = { error: FIXED.stale };
-const DECLINED = { declined: true };
+const DECLINED = {
+	declined: true,
+	reason:
+		'The person pressed Decline, so nothing ran. Do not propose it again. Say nothing was saved and ask what they want instead.'
+};
 const SETUP_CANCELLED = {
 	declined: true,
 	reason: 'The person cancelled setup. Acknowledge briefly and stop. Do not open more UI.'

@@ -111,6 +111,7 @@ const withFiles = Effect.fnUntraced(function* (x: ToolContext, { shown, kept }: 
 					// what the model looks at is no file of the person's
 					Effect.updateService(CallOrigin, (origin) => origin && { ...origin, made: [] })
 				);
+	(yield* CallOrigin)?.made.push(...pictures.map((file) => ({ ...file, seen: true })));
 	const stored = [...pictures, ...(yield* Effect.forEach(kept, (file) => recordFile(x, file)))];
 	return stored.length === 0 ? result : { ...result, files: stored };
 });

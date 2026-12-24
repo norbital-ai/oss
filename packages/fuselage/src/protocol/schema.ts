@@ -661,14 +661,15 @@ export const AgentRow = Schema.Struct({
 	/** Who wrote it, and a failed turn's reason (staff only). */
 	author: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	detail: Schema.optionalKey(Schema.String),
-	/** The files a message carries (`id` when stored, for `file_url`). */
+	/** The files a message carries (`id` when stored, for `file_url`); `seen` a picture its step only looked at, as a screenshot. */
 	files: Schema.optionalKey(
 		Schema.mutable(
 			Schema.Array(
 				Schema.Struct({
 					id: Schema.optionalKey(Schema.String),
 					name: Schema.String,
-					mime: Schema.String
+					mime: Schema.String,
+					seen: Schema.optionalKey(Schema.Literal(true))
 				})
 			)
 		)

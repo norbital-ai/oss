@@ -70,7 +70,9 @@
 		}
 	);
 	const receipts = $derived(rows.flatMap((r) => r.receipts ?? []));
-	const made = $derived(rows.flatMap((r) => (r.role === 'tool' ? (r.files ?? []) : [])));
+	const made = $derived(
+		rows.flatMap((r) => (r.role === 'tool' ? (r.files ?? []) : [])).filter((file) => file.seen === undefined)
+	);
 	const LABEL = {
 		running: 'is working',
 		asking: 'Waiting for an answer',
@@ -171,7 +173,7 @@
 					>
 					<p class="pt-2 whitespace-pre-wrap text-muted-foreground">{task.text}</p>
 				</details>{/if}
-			{#if steps.length > 0}<Steps {ctx} {steps} {t} activity />{/if}
+			{#if steps.length > 0}<Steps {ctx} {steps} {t} activity file_href={chat.file_href} />{/if}
 			<!-- what it changed in the workspace -->
 			{#if receipts.length > 0}<ChangeList {receipts} icon="lucide:square-pen" class="gap-1" {t} />{/if}
 			<!-- the files it made -->

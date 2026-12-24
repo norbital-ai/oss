@@ -97,12 +97,12 @@ it.effect(
 describe('script downloads', () => {
 	const ref = { id: 'id', name: 'draft.pdf', mime: 'application/pdf' };
 	const file = { ...ref, size: 123 };
-	const project = (result: Json, name = 'run_js') =>
+	const project = (result: Json, name = 'run_js', made: Json = []) =>
 		Effect.gen(function* () {
 			const [message] = yield* rowsOf([{
 				r: {
 					id: 'step', conversation: 'c', seq: 1, role: 'tool',
-					content: { id: 'call', assistant: 'a1', name, result: JSON.stringify(result) },
+					content: { id: 'call', assistant: 'a1', name, made, result: JSON.stringify(result) },
 					text: null, state: null, mode: null, as: null, author: null, meta: null, supersedes: null, turn: 't'
 				}
 			}]);
@@ -125,6 +125,22 @@ describe('script downloads', () => {
 			expect((yield* project([{ ...file, total: 3 }]))?.files).toBeUndefined();
 			expect((yield* project([ref]))?.files).toBeUndefined();
 			expect((yield* project([file], 'remote__read'))?.files).toBeUndefined();
+		})
+	);
+	it.effect('tells a picture the step only looked at from one it stored for the person', () =>
+		Effect.gen(function* () {
+			const shot = { id: 'shot', name: 'browser-1.png', mime: 'image/png' },
+				chart = { id: 'chart', name: 'chart.png', mime: 'image/png' };
+			const row = yield* project(
+				{ files: [{ ...shot, size: 9 }, { ...chart, size: 9 }, file] },
+				'run_js',
+				[{ ...chart, size: 9 }]
+			);
+			expect(row?.files).toEqual([chart, { ...shot, seen: true }, ref]);
+			// a script that answers nothing of the picture it took still shows it
+			expect((yield* project({ clicked: true }, 'run_js', [{ ...shot, size: 9, seen: true }]))?.files).toEqual([
+				{ ...shot, seen: true }
+			]);
 		})
 	);
 });

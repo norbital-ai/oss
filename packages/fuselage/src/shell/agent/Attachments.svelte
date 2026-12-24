@@ -9,13 +9,14 @@
 		files,
 		file_href,
 		t,
-		rail = false,
+		look = 'card',
 		on_remove
 	}: {
 		files: readonly AttachmentFile[];
 		file_href: (id: string) => string;
 		t: (key: string) => string;
-		rail?: boolean;
+		/** `rail`: a row each, in the session's list. `thumbnail`: pictures small enough for one line of text. */
+		look?: 'card' | 'rail' | 'thumbnail';
 		on_remove?: (file: AttachmentFile) => void;
 	} = $props();
 
@@ -54,7 +55,8 @@
 				load(thumbnail === undefined ? url : `${url}${url.includes('?') ? '&' : '?'}preview=${thumbnail}`);
 		};
 	}
-	const preview_width = $derived(rail ? 64 : 512);
+	const rail = $derived(look === 'rail');
+	const preview_width = $derived(look === 'card' ? 512 : 64);
 	const focusable = 'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none';
 	const tile = $derived(
 		`flex min-w-0 items-center gap-2 rounded-lg text-left ${rail ? 'flex-1 py-1.5' : 'w-48 max-w-full border border-border p-2'}`
@@ -73,6 +75,29 @@
 	</span>
 {/snippet}
 
+{#if look === 'thumbnail'}
+	<!-- those that do not fit the line are cut off whole -->
+	<span class="flex h-5 min-w-0 pointer-coarse:h-9 flex-wrap gap-1 overflow-hidden" data-thumbnails>
+		{#each files as file (file)}
+			<button
+				type="button"
+				class="grid h-5 w-8 shrink-0 cursor-zoom-in place-items-center rounded-sm pointer-coarse:h-9 {focusable} focus-visible:ring-inset"
+				aria-label={`${t('Preview')} ${file.name}`}
+				title={file.name}
+				onclick={(event) => {
+					// it sits in a summary, which a click would open
+					event.preventDefault();
+					shown = { file, error: false };
+				}}
+				data-thumbnail={file.name}
+			>
+				{#if previewable(file) && !failed_images.has(file)}
+					<img {@attach source(file, preview_width)} alt="" loading="lazy" decoding="async" class="h-5 w-8 rounded-sm border border-border object-cover object-top" onerror={() => failed_images.add(file)} />
+				{:else}<Icon name={icon(file)} class="size-3.5 text-muted-foreground" />{/if}
+			</button>
+		{/each}
+	</span>
+{:else}
 <div class={rail ? 'grid min-w-0 gap-1' : on_remove !== undefined ? 'flex min-w-0 flex-nowrap gap-2 overflow-x-auto py-2 max-md:snap-x max-md:snap-proximity max-md:[&>*]:snap-start' : 'mt-2 flex min-w-0 max-w-full flex-wrap items-start gap-2'} data-attachments>
 	{#each files as file (file)}
 		{@const url = href(file)}
@@ -101,6 +126,7 @@
 		</div>
 	{/each}
 </div>
+{/if}
 
 <Dialog.Root open={shown !== null} on_open_change={(open) => { if (!open) shown = null; }}>
 	<Dialog.Content class="{shown !== null && mime(shown.file) === 'application/pdf' ? 'w-[calc(100vw-2rem)] max-w-4xl' : 'w-auto max-w-[calc(100vw-2rem)]'} gap-2 p-3 pt-10">

@@ -243,6 +243,19 @@ it('Norbius slash and @ share scopes, skip unavailable models and insert scoped 
 		expect(requests.at(-1)).toEqual({
 			customers: { search: 'Acme & Sons', limit: 8, output: 'directory', fields: ['name'] }
 		});
+		// with nothing to pick, Enter is the message's own again (it sends)
+		let sent = 0;
+		target.addEventListener('keydown', (event) => {
+			if (event.key === 'Enter') sent += 1;
+		});
+		await input.fill('ask @nobody');
+		await expect.element(page.getByText('No results')).toBeVisible();
+		await userEvent.keyboard('{Enter}');
+		expect(sent).toBe(1);
+		await input.fill('ask @cust');
+		await expect.poll(() => selected()?.textContent).toContain('customers');
+		await userEvent.keyboard('{Enter}');
+		expect(sent).toBe(1);
 	} finally {
 		await unmount(view);
 		await dispose();

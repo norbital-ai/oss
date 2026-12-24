@@ -76,7 +76,7 @@
 			>{/if}
 	</div>
 	{#if files.length === 0}<p class="text-sm leading-6 text-muted-foreground">{words.none}</p>
-	{:else}<Attachments {files} file_href={chat.file_href} {t} rail />{/if}
+	{:else}<Attachments {files} file_href={chat.file_href} {t} look="rail" />{/if}
 {/snippet}
 
 {#if session !== null}

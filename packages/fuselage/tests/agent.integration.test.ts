@@ -3068,7 +3068,7 @@ describe('in-app turns', () => {
 							const answer = Schema.decodeUnknownSync(Schema.Struct({ result: Schema.Json }))(
 								decision.content
 							).result;
-							if (scenario === 'cancel') expect(answer).toEqual({ declined: true });
+							if (scenario === 'cancel') expect(answer).toMatchObject({ declined: true });
 							else if (scenario === 'stale') expect(answer).toMatchObject({ answer: { kind: 'conflict' } });
 							else expect(Schema.decodeUnknownSync(ErrorResult)(answer).error.length).toBeGreaterThan(0);
 							expect(after).toEqual(original);
@@ -4189,7 +4189,10 @@ describe('the host tool catalogue', () => {
 				yield* agent.confirm(held.id, false, yield* authority(root));
 				expect(stamped).toEqual([]);
 				expect(ai.requests).toHaveLength(2);
-				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({ declined: true });
+				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({
+					declined: true,
+					reason: expect.stringMatching(/person/)
+				});
 			}).pipe(Effect.provide(context));
 		}))
 	);

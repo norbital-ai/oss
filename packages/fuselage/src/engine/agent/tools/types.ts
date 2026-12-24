@@ -75,7 +75,7 @@ export type Spec = { confirm?: true };
 /** The catalogue note's lines by key: `skill:`, `model:`, `native:`, `automation:`, `sync:` (a file sync) and `mcp:`. */
 export type CatalogueIndex = { readonly [key: string]: string };
 
-/** The input's original turn survives takeover. The message identifies the exact running tool, and `made` lists the files it stored for the person. */
+/** The input's original turn survives takeover. The message identifies the exact running tool, and `made` lists the files it stored for the person, with the pictures it only looked at marked `seen`. */
 export const CallOrigin = Context.Reference<
 	{ readonly turn: string; readonly message: string; readonly made: FileRef[] } | undefined
 >('fuselage/CallOrigin', { defaultValue: () => undefined });

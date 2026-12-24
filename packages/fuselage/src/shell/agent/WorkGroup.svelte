@@ -1,6 +1,6 @@
 <!--
 	The work between two messages, folded to one line: what is being done now, or how long it took. It opens to its steps;
-	an approval it waits on and the files it made stay outside the fold.
+	an approval it waits on and the files it made stay outside the fold, the pictures it looked at small on its line.
 -->
 <script lang="ts">
 	import { Duration } from 'effect';
@@ -67,12 +67,9 @@
 	const failed = $derived(
 		`${failures.length} ${t(failures.length === 1 ? 'step failed' : 'steps failed')}: ${failures.map(t).join(', ')}`
 	);
-	// a screenshot or a preview lives inside its step
-	const made = $derived(
-		steps.flatMap(({ tool, files = [] }) =>
-			tool?.name === 'browser' || tool?.studio === 'preview' ? [] : files
-		)
-	);
+	const files = $derived(steps.flatMap((step) => step.files ?? []));
+	const made = $derived(files.filter((file) => file.seen === undefined));
+	const seen = $derived(files.filter((file) => file.seen));
 	const open = $derived(opened.has(id));
 </script>
 
@@ -114,6 +111,13 @@
 					</span>
 				</span>{/if}
 			<Chevron class="size-3 opacity-60" />
+			<!-- open, each picture is on its own step's line -->
+			{#if !open && seen.length > 0}<Attachments
+					files={seen}
+					file_href={chat.file_href}
+					{t}
+					look="thumbnail"
+				/>{/if}
 		</summary>
 		{#if open}<Steps
 				{ctx}

@@ -109,7 +109,13 @@ const filesMade = ({ name, answer, outcome, made = [] }: Step): readonly FileRef
 	const answered = offered.filter(
 		(file): file is FileRef => isFileRef(file) && file.id !== undefined && file.mime !== undefined
 	);
-	return [...made, ...answered.filter(({ id }) => !made.some((file) => file.id === id))];
+	return [
+		...made,
+		...answered
+			.filter(({ id }) => !made.some((file) => file.id === id))
+			// what a step names but did not store for the person is, as a picture, one it looked at
+			.map((file) => (file.mime?.startsWith('image/') ? { ...file, seen: true } : file))
+	];
 };
 
 /** The runs one `act` write started (`run`) and queued (`runs`); a write of another shape started none. */
@@ -246,7 +252,9 @@ const filesOf = ({ files }: MessageRow, step: Step | null): AgentRow['files'] =>
 		shown = attached.length > 0 || step === null ? attached : filesMade(step);
 	return shown.length === 0
 		? undefined
-		: shown.map(({ id, name = 'file', mime = '' }) => given({ id, name, mime }));
+		: shown.map(({ id, name = 'file', mime = '', seen }) =>
+				given({ id, name, mime, seen: seen === true ? seen : undefined })
+			);
 };
 
 /**
