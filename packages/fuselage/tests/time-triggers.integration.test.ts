@@ -1,5 +1,5 @@
 // End-to-end tests for time triggers (`fus_timer`), write trigger filters (`changed`, `where`, `enters`, `batch`),
-// dynamic-zone crons, `ctx.schedule` (`LocalTime`, `grain`, staged commit/drop, spin guard), `t.quiet`, and `t.walk`.
+// dynamic-zone crons, `ctx.schedule` (`LocalTime`, `grain`, staged commit/drop, self-continuation), `t.quiet`, and `t.walk`.
 import { Context, Effect, Layer, Schema } from 'effect';
 import { describe, expect, it } from '@effect/vitest';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
@@ -339,7 +339,7 @@ const guestSource = `export default {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
 				yield* ctx.act({ 'events_log.create': [{
 					kind: 'entered_done',
-					detail: ctx.trigger.verb + ':' + ctx.trigger.records.join(','),
+					detail: ctx.trigger.changes.map(({ verb, id }) => verb + ':' + id).join(','),
 					at: ctx.now
 				}] });
 			}
@@ -443,7 +443,7 @@ describe('automation delivery contract', () => {
 						'tasks.update': [{ target: { id, revision: 1 }, set: { status: 'done' } }],
 						'events_log.create': [{ kind: 'done', detail: id, at: ctx.trigger.at }]
 					});
-				} } }
+				} }, task_entered_done: { body: function* () {} } }
 			}`);
 			const created = yield* ops.act(untyped({
 				'tasks.create': [{ title: 'Complete', due_on: '2026-03-05', status: 'open' }]
@@ -859,11 +859,11 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 		)
 	);
 
-	it.live('enforces self-schedule spin guard backoff and guarantees zero spurious wakes across randomized mutations', () =>
+	it.live('continues a job that starts itself again at once, and guarantees zero spurious wakes across randomized mutations', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, ops, run, logs, timerCount } = yield* setup('2026-04-01T00:00:00.000Z');
-				// Spin guard: rapid self-scheduling at ctx.now cannot loop past LIMITS.writeDepth (refused with 'depth')
+				// A job that schedules itself again at ctx.now under its key continues at its own depth: every link runs
 				yield* run('spin_self', { remaining: 15 }, JobResult);
 				for (let step = 0; step < 20; step++) {
 					yield* t.run_due();
@@ -879,8 +879,8 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 					text: `SELECT state, coalesce(error->>'code', '') AS err FROM sys_run WHERE automation = 'spin_self' AND state = 'failed'`,
 					params: []
 				});
-				expect(failedSpin.length).toBeGreaterThan(0);
-				expect((yield* logs('spin')).length).toBeLessThan(15);
+				expect(failedSpin).toEqual([]);
+				expect(yield* logs('spin')).toHaveLength(15);
 
 				// Randomized mutation trace: every host wake announced by deadlines.settle fires >= 1 real due timer (zero spurious wakes)
 				let seed = 0x5eed1234;

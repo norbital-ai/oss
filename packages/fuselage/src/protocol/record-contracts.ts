@@ -28,7 +28,8 @@ export const RowStateFields = {
 	$sync: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
 		status: Schema.Literals(['pending', 'ok', 'failed']), message: Schema.optionalKey(Schema.String)
 	}))),
-	$approval: Schema.optionalKey(RowApprovalSchema)
+	$approval: Schema.optionalKey(RowApprovalSchema),
+	$records: Schema.optionalKey(Schema.Array(Schema.String))
 };
 const Reason = Schema.Literals([
 	'no_grant',

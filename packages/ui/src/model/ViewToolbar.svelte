@@ -144,7 +144,7 @@
 </script>
 
 <script lang="ts" generics="R extends object = Row">
-	import { FiberSet, Predicate, Schema } from 'effect';
+	import { FiberSet, Option, Predicate, Schema } from 'effect';
 	
 	import { fork, attach } from '../effect/index.js';
 	import { Button } from '../primitives/button/index.js';
@@ -434,9 +434,9 @@
 			exporter !== undefined &&
 			!files.some((f) => f.export.length > 0)
 	);
-	// two syncs of one kind are told apart by name
+	// two syncs of one kind are told apart by name: the catalogue's `models.<model>.syncs.<sync>.label`, else the humanized name
 	const told = (text: string, name: string, of: readonly unknown[]) =>
-		of.length > 1 ? `${text} · ${humanize(name)}` : text;
+		of.length > 1 ? `${text} · ${label(words, `${model}.syncs.${name}`, undefined, humanize(name))}` : text;
 	const importKey = (sync: string) => `import:${sync}`;
 	type Group = 'actions' | 'import' | 'general';
 	// Every menu row carries its words and handler; bulk edit/delete live in the selection footer/dock.
@@ -718,8 +718,13 @@
 
 	// ── a file sync's import: the file is uploaded to `<c>.$import.<s>` (refused unless one of its parsers reads it), then the
 	// run reads it back and imports it in one step. Its run is watched to its end: pending, done with its counts and any
-	// warnings, or refused with its findings (nothing written). A finding's `at` is the record's sheet row or line; 0 is the file as a whole.
+	// warnings, or refused with its findings (nothing written), or held for approval. A finding's `at` is the record's sheet
+	// row or line; 0 is the file as a whole. Its `i18n` is its message's key and values, as a notice's holds its title's.
 	type Finding = { at: number; field: string | null; message: string; severity: 'warn' | 'refuse' };
+	const Said = Schema.Struct({
+		key: Schema.String,
+		values: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number])))
+	});
 	let imported = $state<{ sync: string; id: string } | null>(null);
 	const importRun = live(() =>
 		imported === null || model === undefined || fuselage.runs === undefined
@@ -738,18 +743,21 @@
 			: null
 	);
 	const findings = $derived(
-		(Array.isArray(importOut?.['findings']) ? importOut['findings'] : []).flatMap((f): Finding[] =>
-			Predicate.isObject(f)
-				? [
-						{
-							at: typeof f['at'] === 'number' ? f['at'] : 0,
-							field: typeof f['field'] === 'string' ? f['field'] : null,
-							message: String(f['message'] ?? ''),
-							severity: f['severity'] === 'warn' ? 'warn' : 'refuse'
-						}
-					]
-				: []
-		)
+		(Array.isArray(importOut?.['findings']) ? importOut['findings'] : []).flatMap((f): Finding[] => {
+			if (!Predicate.isObject(f)) return [];
+			// a message key is read in this reader's language; a key their catalogue lacks leaves the stored text
+			const stored = String(f['message'] ?? ''),
+				i18n = Option.getOrUndefined(Schema.decodeUnknownOption(Said)(f['i18n'])),
+				said = i18n === undefined ? stored : words.t(i18n.key, i18n.values);
+			return [
+				{
+					at: typeof f['at'] === 'number' ? f['at'] : 0,
+					field: typeof f['field'] === 'string' ? f['field'] : null,
+					message: said === i18n?.key ? stored : said,
+					severity: f['severity'] === 'warn' ? 'warn' : 'refuse'
+				}
+			];
+		})
 	);
 	const importStatus = $derived.by((): Status | undefined => {
 		if (imported === null) return undefined;
@@ -789,7 +797,9 @@
 		(now, before) => {
 			if (now === undefined || now === 'pending' || now === before) return;
 			if (now === 'done') {
-				toast.success(counts);
+				// an import held for approval wrote nothing yet: it says so as any held write does
+				if (importOut?.['pending_approval'] === true) notify(words, { kind: 'pending_approval' });
+				else toast.success(counts);
 				if (findings.length > 0) menuOpen = true;
 			} else if (now === 'failed' && importStatus?.state === 'failed') {
 				toast.error(importStatus.message);
@@ -971,7 +981,8 @@
 		</Button>
 	</div>
 	{#if watching(e) && imported !== null && findings.length > 0 && (st?.state === 'done' || st?.state === 'failed')}
-		<!-- the import's findings: each sheet row's problem; refusals wrote nothing, warnings came with what it imported -->
+		<!-- the import's findings: each sheet row's problem, its column captioned as the sheet's header is (the sync's own
+		     caption, then the model field's, then its name); refusals wrote nothing, warnings came with what it imported -->
 		<div class="border-border mx-2 mb-1 grid gap-2 rounded-md border p-2" data-import-findings>
 			<ul class="grid max-h-48 gap-1 overflow-y-auto text-xs">
 				{#each findings as f, i (i)}
@@ -981,7 +992,12 @@
 							? ''
 							: model === undefined
 								? f.field
-								: pathLabel(catalog, model, f.field, fieldWords)
+								: label(
+										words,
+										`${model}.syncs.${imported.sync}.schema`,
+										f.field,
+										pathLabel(catalog, model, f.field, fieldWords)
+									)
 					]
 						.filter((x) => x !== '')
 						.join(' · ')}

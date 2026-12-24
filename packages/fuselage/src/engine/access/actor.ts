@@ -1,4 +1,11 @@
-import type { Authority, EngineActor } from '../contracts.ts';
+import type { Authority, EngineActor, MemberActor } from '../contracts.ts';
+
+/**
+ * The member an actor acts as: a member, or the member an envoy's direct message binds (`linked`, `Authorities.envoy`).
+ * Nobody otherwise: an envoy in a group, a visitor, an API key, the system. `actor.*` and `ctx.starter` both read it.
+ */
+export const acting_member = (a: EngineActor): MemberActor | null =>
+	a.kind === 'member' ? a : a.kind === 'envoy' ? (a.linked ?? null) : null;
 
 /** Native attribution columns name members, anonymous visitors and an envoy's linked member. */
 export const actor_id = (a: EngineActor): string | null =>

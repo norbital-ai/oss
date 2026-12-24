@@ -234,6 +234,34 @@ it.each([393, 1200])('a single enum is a compact badge until Edit at %i px', asy
 	});
 });
 
+it('a crossfade the browser abandons leaves no unhandled rejection', async () => {
+	// the browser abandons a crossfade whose viewport changes under it (a rotated phone, a resized window)
+	const start = document.startViewTransition.bind(document);
+	const rejected: unknown[] = [];
+	const onRejection = (event: PromiseRejectionEvent) => {
+		event.preventDefault();
+		rejected.push(event.reason);
+	};
+	addEventListener('unhandledrejection', onRejection);
+	document.startViewTransition = (update) => {
+		const transition = start(update);
+		transition.skipTransition();
+		return transition;
+	};
+	try {
+		await withRecord({ layout: 'sheet', representation: 'generated', mode: 'view' }, async (target) => {
+			await page.getByRole('button', { name: 'Edit', exact: true }).click();
+			await expect.poll(() => target.querySelector('[data-field] input')).not.toBeNull();
+			await new Promise(requestAnimationFrame);
+			await new Promise(requestAnimationFrame);
+		});
+		expect(rejected).toEqual([]);
+	} finally {
+		document.startViewTransition = start;
+		removeEventListener('unhandledrejection', onRejection);
+	}
+});
+
 it.each([
 	{ layout: 'sheet', representation: 'generated', width: 1200, height: 850 },
 	{ layout: 'sheet', representation: 'raw', width: 1200, height: 850 },

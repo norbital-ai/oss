@@ -195,15 +195,16 @@ type Scope<C extends ModelName, O, P extends string> = {
 };
 /** A grant of an output: `{}` for every row, or a scope on its root and any of its relations. History uses the root scope. */
 export type ReadGrant<C extends ModelName, O = 'default'> = Scope<C, O, C> & { history?: true } & object;
-/** A write grant narrows the model's declared fields at each nested child. */
+/** A write grant narrows the model's declared fields at each nested child; its root may name those it leaves out instead (`{ exclude }`). */
 type WriteColumns<C, O extends 'create' | 'update', P extends string = C & string> = {
-	readonly fields: readonly LayerColumn<C, O, P>[];
+	readonly fields: readonly LayerColumn<C, O, P>[] | (P extends C ? { readonly exclude: readonly LayerColumn<C, O, P>[] } : never);
 } & {
 	readonly [Child in ChildPath<P, WritePath<C, O>> as Child extends `${P}.${infer Relation}` ? Relation : never]?: WriteColumns<C, O, Child>;
 };
 /**
  * A create or update grant: the `fields` it admits and one nested tree per child relation, as the model's write tree
- * (every declared field when `fields` is omitted; checked before the `verdict` runs, without guest code), and the
+ * (every declared field when `fields` is omitted, every declared root field but those named by `fields: { exclude: [...] }`,
+ * so a field the model adds later is admitted; checked before the `verdict` runs, without guest code), and the
  * `verdict` that judges the whole batch (allow when omitted), so `{}` admits every declared field. A relation cannot be
  * named `verdict` or `moves`. Verdicts across the holder's admitting policies combine commutatively: any `allow`
  * executes; otherwise the least restrictive `approve` flow some team can approve (`compareFlows`: fewest total signatures, then fewest
@@ -313,8 +314,9 @@ type PolicyBase = {
  * approvers decide it in the record's approval panel (`approve`, `reject`, `request_changes` so the requester can edit
  * and resubmit on Save, or `withdraw` by the requester; `reject` and `withdraw` restore the checkpoint). A pending step
  * with no active eligible approver besides the requester surfaces as `stalled` so an administrator can add an approver
- * or close the request. A page needs no separate approval control. The model's verb effects receive the write and
- * approval events.
+ * or close the request. A page needs no separate approval control. A held write's effect runs once the decision
+ * stands; a write trigger on `approval_request` hears each move of a request, whose row names every row it holds
+ * (`$records`).
  * Returns the literal.
  * @example
  * export default policy({

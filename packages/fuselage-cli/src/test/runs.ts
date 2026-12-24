@@ -17,7 +17,10 @@ export const settledRun = Effect.fnUntraced(function* (
 	t: Kit,
 	id: string
 ): Effect.fn.Return<typeof RunResult.Type, RunFailure> {
-	yield* t.run_due();
+	// this run's own failure is the row read below; any other run's still fails the call
+	yield* Effect.catchTag(t.run_due(), 'RunsFailed', (failed) =>
+		failed.runs.every((run) => run.id === id) ? Effect.void : Effect.fail(failed)
+	);
 	const rows = yield* t.db.rows(RunResult, {
 		text: 'SELECT state, output, error FROM sys_run WHERE id = $1',
 		params: [id]

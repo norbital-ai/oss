@@ -108,14 +108,15 @@ automation({
 	],
 	batch: '0s',
 	run: function* (_, ctx) {
-		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
-			if (ctx.trigger.model === 'orders') {
-				is<Eq<typeof ctx.trigger.records, readonly Id<'orders'>[]>>();
-			} else {
-				is<Eq<typeof ctx.trigger.model, 'sites'>>();
-				is<Eq<typeof ctx.trigger.records, readonly Id<'sites'>[]>>();
+		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write')
+			for (const change of ctx.trigger.changes) {
+				if (change.model === 'orders') {
+					is<Eq<typeof change.id, Id<'orders'>>>();
+				} else {
+					is<Eq<typeof change.model, 'sites'>>();
+					is<Eq<typeof change.id, Id<'sites'>>>();
+				}
 			}
-		}
 	}
 });
 
@@ -366,7 +367,7 @@ automation({
 			void bad;
 		}
 		// @ts-expect-error nothing here starts on a write
-		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') void ctx.trigger.verb;
+		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') void ctx.trigger.changes;
 	}
 });
 

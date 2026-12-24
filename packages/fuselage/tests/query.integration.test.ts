@@ -1615,6 +1615,36 @@ describe('next query engine (PGlite)', () => {
 			})
 	);
 	it.live(
+		'a nested layer with no limit answers every row of each parent or is refused past the cap, never cut; with a limit it answers that many',
+		() =>
+			Effect.gen(function* () {
+				yield* setup();
+				const account = present(ACCOUNTS[0]).id;
+				const ask = (orders: { limit?: number }) =>
+					lower_read(manifest, 'query', [
+						{ accounts: { where: { id: { eq: account } }, fields: ['name'], orders: { fields: ['status'], ...orders } } }
+					]);
+				const held = Effect.fnUntraced(function* (orders: { limit?: number }) {
+					const [answer] = yield* run(workspace, yield* ask(orders));
+					return Schema.decodeUnknownSync(
+						Schema.Struct({ accounts: Schema.Struct({ rows: Schema.Tuple([Schema.Struct({ orders: Schema.Array(JsonRow) })]) }) })
+					)(answer).accounts.rows[0].orders.length;
+				});
+				expect(yield* held({})).toBe(ORDERS.filter((o) => o.account === account).length);
+				expect(yield* held({ limit: 2 })).toBe(2);
+				// the database answers a layer with no limit one row past the cap; that answer is made up here, not stored
+				const over = JSON.stringify({ id: account, orders: Array.from({ length: LIMITS.page.relationArm + 1 }, () => ({})) });
+				const past = read_engine({
+					manifest,
+					db: TenantDb.typed({ ...db, read: (statements) => Effect.succeed(statements.map(() => ({ rows: [{ j: over }], affected: 0 }))) })
+				});
+				expect(yield* Effect.flip(past.run([yield* ask({})], workspace, bindings))).toMatchObject({
+					code: 'too_large',
+					message: `relation 'orders' holds more than ${LIMITS.page.relationArm} rows; state a limit`
+				});
+			})
+	);
+	it.live(
 		'a page ends at one crossing of row bytes, its cursor after the last row that fits; a row past it is too_large',
 		() =>
 			Effect.gen(function* () {

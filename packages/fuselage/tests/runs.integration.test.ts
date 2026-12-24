@@ -1265,6 +1265,20 @@ describe('re-queues, attempts and notices', () => {
 				]);
 			})
 	);
+	it.effect('a model effect that fails for good is told to administrators as a failed automation is, by its model and verb', () =>
+		Effect.gen(function* () {
+			const w = yield* world(base, {
+				'quotes.effect.create': () => Effect.fail(FuselageError.make('guest_error', 'guest', 'The effect broke'))
+			});
+			// the kit's writer is an administrator on file
+			expect((yield* w.act('quotes', 'create', [{ title: 'kept' }])).kind).toBe('committed');
+			yield* w.until(T0 + 60_000);
+			expect(yield* w.sql(`SELECT state FROM sys_run WHERE automation = 'quotes.effect.create'`)).toEqual([{ state: 'failed' }]);
+			expect(yield* w.sql('SELECT title, body FROM sys_notification')).toEqual([
+				{ title: 'Automation failed: quotes.effect.create', body: 'The effect broke' }
+			]);
+		})
+	);
 	it.effect('a large notice batch commits as bounded statements of one transaction', () =>
 		Effect.gen(function* () {
 			const w = yield* world(base, {
@@ -1578,18 +1592,60 @@ describe('leases, settles, keys and wakes', () => {
 			expect(yield* w.sql(`SELECT count(*)::int AS n FROM quotes WHERE title = 'once'`)).toEqual([{ n: 1 }]);
 		})
 	);
-	it.effect('a run that schedules itself at once runs one deeper each time, whatever its input, so the loop ends at the chain depth', () =>
+	it.effect('a job that schedules itself once more under its key, with no time, continues at its own depth for every link', () =>
 		Effect.gen(function* () {
+			let left = 10;
 			const w = yield* world(base, {
-				classify: (_, ctx) => ctx.schedule('classify', { n: randomUUID() })
+				classify: (_, ctx) => (--left > 0 ? ctx.schedule('classify', { left }, { key: 'backlog' }) : Effect.void)
 			});
 			yield* queue(w, 'loop', 'classify', T0);
 			yield* w.r.tick;
 			yield* w.until(T0 + 60_000);
-			const runs = yield* w.sql(`SELECT depth, state, error->>'code' AS code FROM sys_run WHERE automation = 'classify' ORDER BY depth`);
+			expect(yield* w.sql(`SELECT depth, state FROM sys_run WHERE automation = 'classify' ORDER BY due_at`)).toEqual(
+				Array.from({ length: 10 }, () => ({ depth: 0, state: 'succeeded' }))
+			);
+		})
+	);
+	it.effect('a second schedule of its own automation, or one of another, is a child one deeper, so such a chain ends at the chain depth', () =>
+		Effect.gen(function* () {
+			let twice = true;
+			const w = yield* world(base, {
+				pair: (_, ctx) =>
+					twice
+						? Effect.andThen(ctx.schedule('pair', { n: 1 }), ctx.schedule('pair', { n: 2 })).pipe(Effect.ensuring(Effect.sync(() => (twice = false))))
+						: Effect.void,
+				classify: (_, ctx) => ctx.schedule('flaky', {}),
+				flaky: (_, ctx) => ctx.schedule('classify', {})
+			});
+			yield* queue(w, 'fan', 'pair', T0);
+			yield* queue(w, 'loop', 'classify', T0);
+			yield* w.r.tick;
+			yield* w.until(T0 + 60_000);
+			expect(yield* w.sql(`SELECT depth FROM sys_run WHERE automation = 'pair' ORDER BY depth`)).toEqual([{ depth: 0 }, { depth: 0 }, { depth: 1 }]);
+			const runs = yield* w.sql(`SELECT depth, state, error->>'code' AS code FROM sys_run WHERE automation IN ('classify', 'flaky') ORDER BY depth`);
 			expect(runs.map((run) => run['depth'])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 			expect(runs.slice(0, 8).every((run) => run['state'] === 'succeeded')).toBe(true);
 			expect(runs[8]).toMatchObject({ depth: 8, state: 'failed' });
+		})
+	);
+	it.effect('a job that keeps starting itself is held back a minute by the pace guard, its one brake, and administrators are told once', () =>
+		Effect.gen(function* () {
+			const w = yield* world(base, { classify: (_, ctx) => ctx.schedule('classify', {}, { key: 'backlog' }) });
+			yield* w.db.write({
+				text: `INSERT INTO sys_user (id, name, kind, admin) VALUES ('boss', 'Boss', 'staff', true)`,
+				params: []
+			});
+			yield* queue(w, 'loop', 'classify', T0);
+			yield* w.r.tick;
+			// two holds in these two minutes: thirty quick starts, a minute's wait, and thirty more
+			yield* w.until(T0 + 2 * 60_000);
+			const runs = yield* w.sql(`SELECT depth, state, (extract(epoch FROM due_at - lag(due_at) OVER (ORDER BY due_at)))::int AS waited
+				FROM sys_run WHERE automation = 'classify' ORDER BY due_at`);
+			expect(runs.every((run) => run['depth'] === 0 && run['state'] !== 'failed')).toBe(true);
+			expect(runs.filter((run) => run['waited'] === 60)).toHaveLength(2);
+			expect(yield* w.sql('SELECT member, title, body FROM sys_notification')).toEqual([
+				{ member: 'boss', title: 'Automation slowed: classify', body: 'Keeps starting itself; slowed to once every 60 s' }
+			]);
 		})
 	);
 	it.effect('a writer that reads no output of the model sees its own write in its effect, as stored', () =>

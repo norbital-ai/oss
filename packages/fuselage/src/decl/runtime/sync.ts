@@ -5,7 +5,7 @@
 // the inbox, id map, version guard, outbox, retries, rate, rollback and health. Bodies are typed from the generated
 // names, so `S` (the sync's name) finds the sync's own data (`with`, `schema`, `context`) in them.
 import { attached, type Body, type GeneratorBody } from '../body.ts';
-import type { BodyReturn, Clock, Eff, LocalizedMessage, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
+import type { BodyReturn, Clock, Eff, LocalizedMessage, NoticeMsg, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
 import type { ReadFailed } from '../errors/read.ts';
 import type { ConvertSource, FacilityFailure, Unavailable } from '@norbital-ai/host-api';
 import type { Checked, Exact, InputFields, InputOf, ValidInputs } from '../fields.ts';
@@ -127,7 +127,8 @@ export type FileSyncCtx = Clock & WorkspaceQuery & SyncRefusal;
 
 // ── files ──
 /** A built-in parser, run on the host: `xlsx` (row 1 headers match a field's name or caption, any case; Excel date and
- * time serials become dates and times), `csv` (RFC 4180, encoding and delimiter detected), `tsv` (as csv, with tabs),
+ * time serials become dates and times, and a `text` column reads a cell formatted as one as it is written, to the
+ * minute: `2026-03-26`, `08:00`, `2026-03-26 22:00`), `csv` (RFC 4180, encoding and delimiter detected), `tsv` (as csv, with tabs),
  * `json` (an array of records, or `{ "records": [...] }`; exports keep raw field keys), `ics` (iCalendar `VEVENT`s),
  * `txt` (bank and fixed-width files: one non-empty line per record, read into the first declared column; an export
  * concatenates each record's columns in order with no separator, so `write` owns the padding). */
@@ -148,13 +149,18 @@ type CustomParser<R = { readonly [field: string]: Json }> = {
 	parse: (file: FileRef, ctx: ParseCtx) => BodyReturn<readonly FileRecord<R>[]>;
 };
 /**
- * A problem a file's `read` found: `at` is the record's `$at` (0: the file as a whole), `field` the column. Any `refuse`
- * blocks the file (nothing is written); a `warn` is reported with what was imported.
+ * A problem a file's `read` found: `at` is the record's `$at` (0: the file as a whole), `field` the column's name, shown
+ * to each person by its caption in their language (the sheet header's key, then the model field's). `message` is
+ * what a notice's `title` is: a message key or `msg(key, values)`, read by each person in their own language (plain
+ * text in a one-language workspace). Any `refuse` blocks the file (nothing is written); a `warn` is reported with what
+ * was imported. A `read` that stops with `ctx.refuse(key, { row, field })` is one `refuse` finding at `records[row]`.
+ * @example
+ * findings: [{ at: r.$at, field: 'hours', message: msg('errors.hours_over', { max: 24 }), severity: 'refuse' }]
  */
 export type Finding = {
 	readonly at: number;
 	readonly field?: string;
-	readonly message: string;
+	readonly message: NoticeMsg;
 	readonly severity: 'warn' | 'refuse';
 };
 type RecordOf<M, X> = X extends { schema: infer F } ? InputOf<F> : SyncValues<M>;
@@ -199,6 +205,8 @@ type FileWriteResult<M, X = {}> =
  *   name (in the workspace locale, else its language, else the base); a schema declares no inline `label` or `help`.
  *   Imports accept a caption or a field name, any case (a raw name wins over another column's caption); bodies and
  *   custom parsers always use raw field names.
+ * - A model with more than one file sync names each in the toolbar by the catalogue key
+ *   `models.<model>.syncs.<sync>.label`, in the reader's language; without it, by the sync's humanised name.
  * - `context`: what the page the toolbar sits on passes (an entity, a period); it narrows and defaults, never authorizes.
  * - Without `read`, an import writes the records as rows matched by the model's `key`; without `write`, Export writes the
  *   schema's fields of the rows in view.

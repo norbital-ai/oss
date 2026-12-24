@@ -3,7 +3,7 @@
 // component reads it, one read where it is awaited outside one, and an Effect to `yield*`. Acts, starts, uploads,
 // conversions, approval decisions and the session are Effects failing with typed tags; `clock`, `file_url`,
 // `t` and `actor` stay plain. Pages run Effects on the ui edge (`run`, `fork`, `attach` from `@norbital-ai/ui/effect`).
-import type { ReactiveQueryPhase } from '@norbital-ai/ui/effect';
+// A failure's `message` is written for the person: print `.error.message` as it is, in any of the page's languages.
 import type { Effect } from 'effect';
 import type { FileUrlOptions } from '@norbital-ai/store/kind';
 import type { Actor } from '../decl/access/actor.ts';
@@ -52,7 +52,7 @@ import type { WireRead } from '../protocol/wire.ts';
 
 /**
  * A page's read (`ctx.query`, `ctx.history`). Bind the handle once in `<script>` (or `$derived` when its inputs
- * are reactive) and match `.state.status` in markup. It subscribes on the first reactive read,
+ * are reactive) and read `.current`, `.loading` and `.error` in markup. It subscribes on the first reactive read,
  * unsubscribes 30 s after its last reader is destroyed, and shares one subscription across identical reads.
  * Do not call `ctx.query(...)` / `ctx.history(...)` inline inside `{#await ...}`, `{...}`, or `{@const ...}` markup
  * (each reactive pass allocates a new handle); in an async event handler outside reactivity, `await ctx.query(...)`
@@ -60,14 +60,11 @@ import type { WireRead } from '../protocol/wire.ts';
  */
 export interface Query<out T>
 	extends Effect.Effect<T, ReadFailed | TransportFailed>, PromiseLike<T> {
-	/** `initial` has no answer. `refreshing` carries a seed, `success` a live answer and `failure` an error
-	 * with an explicit `previous` Option. Use success for actions that require a current answer. */
-	readonly state: ReactiveQueryPhase<T, ReadFailed | TransportFailed>;
 	/** Last good answer, including a retained value after a failure. */
 	readonly current: T | undefined;
-	/** `true` on the initial load with no seed. */
+	/** `true` until this handle's first answer or failure, then `false` for good; a read the server render seeded starts `false`. */
 	readonly loading: boolean;
-	/** The read's failure, if the latest answer failed. */
+	/** The read's failure, if the latest answer failed; its `message` is ready to show, in the viewer's language. */
 	readonly error: ReadFailed | TransportFailed | undefined;
 	readonly read: WireRead;
 }
@@ -87,7 +84,7 @@ export interface PermittedQuery<out T> extends Query<T> {
 /**
  * A caller-authorized write: committed output, a held approval proposal, or `running` (the write outlived the person-wait
  * and continues as a run, followed with ui's `RunStatus`) succeeds; refusal, conflict and uncertain settlement are typed
- * failures.
+ * failures, each `message` ready to show in the viewer's language.
  */
 type PageAct<O> = Effect.Effect<
 	Committed<O> | PendingApproval | Running,
@@ -141,12 +138,12 @@ export interface PageFuselage {
 	/**
 	 * A read request, as server code's `ctx.query`: roots (models with `outputs`) and their declared layers in one read, the
 	 * answer typed from the named layers; live by every row it read, layers included.
-	 * Bind the handle once in `<script>`. Use `$derived` if its inputs change. Match `orders.state.status` in markup
-	 * to distinguish the first load, a refresh, a current answer and a failure with an optional previous answer.
+	 * Bind the handle once in `<script>`. Use `$derived` if its inputs change. Read `orders.loading`, `orders.current`
+	 * and `orders.error` in markup: the first load, the last good answer and the latest answer's failure.
 	 * Avoid calling `ctx.query(…)` inline inside `{#await …}` or markup expressions.
 	 * Awaiting inside an async event handler reads once.
 	 * @param request Declared roots and layers with caller-scoped filters and pagination; it never bypasses policies.
-	 * @returns A Query whose state distinguishes a retained answer from a confirmed one. Each root contains its own page or aggregate.
+	 * @returns A Query whose `error` marks `current` as an answer retained from before a failure. Each root contains its own page or aggregate.
 	 * @see Query
 	 * @example
 	 * const orders = $derived(ctx.query({
@@ -194,8 +191,9 @@ export interface PageFuselage {
 	 * request/response path to server code: it runs in this request and answers its declared output. A job queues one
 	 * run per input, with `id`/`ids` available before admission settles so native controls can follow them; yielding it
 	 * confirms queue admission, not completed execution. A job batch needs at least one input. Every failure is typed:
-	 * recover a refusal with `Effect.catchTag('ActRefused', …)`. A public page's visitor makes only the calls its
-	 * public policies name, each counted against its `act` limit; any other start is refused `forbidden`.
+	 * recover a refusal with `Effect.catchTag('ActRefused', …)`; a call that failed on the server is `ActUnknown`, as what
+	 * its body wrote before that stands. A public page's visitor makes only the calls its public policies name, each
+	 * counted against its `act` limit; any other start is refused `forbidden`.
 	 */
 	run<const A extends string, const Batch extends readonly StartInput<NoInfer<A>>[] = readonly StartInput<A>[]>(
 		automation: Is<A, AutomationName>,

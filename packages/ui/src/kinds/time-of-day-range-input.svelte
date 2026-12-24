@@ -30,7 +30,7 @@ overnight and is marked `+1`.
 	import { create_time_field } from '../behaviors/index.js';
 	import CopyText from '../primitives/copy-text/copy-text.svelte';
 	import * as Popover from '../primitives/popover/index.js';
-	import { cn, ui_text, use_controls } from '../primitives/utils.js';
+	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { SEGMENT, SEGMENTS } from './classes.js';
 	import { timeValue } from './date-input.svelte';
 	import TimeWheel from './time-wheel.svelte';
@@ -40,7 +40,7 @@ overnight and is marked `+1`.
 		value,
 		on_change,
 		precision = 'minute',
-		id,
+		id = claimFieldControl(),
 		readonly,
 		disabled: ownDisabled,
 		invalid = false,

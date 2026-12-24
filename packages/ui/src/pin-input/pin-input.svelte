@@ -7,7 +7,7 @@ A one-time code in separate digit cells: the sign-in code step. Digits only, `on
 	import type { HTMLAttributes } from 'svelte/elements';
 	import { create_pin_input } from '../behaviors/index.js';
 	import { Inline } from '../layout/index.js';
-	import { cn } from '../primitives/utils.js';
+	import { claimFieldControl, cn } from '../primitives/utils.js';
 
 	type Props = Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
 		/** Current code string; bindable. */
@@ -24,7 +24,7 @@ A one-time code in separate digit cells: the sign-in code step. Digits only, `on
 		on_value_change?: (value: string) => void;
 		/** Rewrites pasted text before it fills the cells (strip spaces or dashes). */
 		paste_transformer?: (text: string) => string;
-		/** The `id` of the hidden input, for a `Label for`. */
+		/** The `id` of the hidden input, for a `Label for`; an enclosing `FieldControl` supplies one. */
 		input_id?: string;
 		/** Optional HTML form `name` passed directly to the underlying `<input>`. */
 		name?: string;
@@ -45,7 +45,7 @@ A one-time code in separate digit cells: the sign-in code step. Digits only, `on
 		cell_class,
 		on_value_change,
 		paste_transformer,
-		input_id,
+		input_id = claimFieldControl(),
 		name,
 		input_ref = $bindable(null),
 		on_complete,

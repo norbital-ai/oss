@@ -745,6 +745,42 @@ export const changeInputs = Effect.fn('Fuselage.changeInputs')(function* (
 	});
 });
 
+/**
+ * Judges the rows one verb writes together. Its verdict joins `flow`, the one every verb of the act must agree on. A
+ * refusal names its row as the act does (`rowOf`); of a row the act does not name, it says only why.
+ */
+export const judgeVerb = Effect.fnUntraced(function* (
+	{ e, r, own }: PlanInput,
+	seed: string,
+	model: string,
+	verb: Judged,
+	arms: readonly CheckArm[],
+	input: readonly Json[],
+	rowOf: (index: number) => Json | undefined,
+	flow: ApprovalRoute | undefined,
+	{ readTables: tables, fingerprints }: Pick<PreparedPlan, 'readTables' | 'fingerprints'>
+): Effect.fn.Return<
+	{ guest: boolean; flow: ApprovalRoute | undefined } | StoppedPlan,
+	EngineError
+> {
+	const reads = { tables, fingerprints };
+	const { guest, verdict } = yield* judge(e, own, r.authority, r.bindings, seed, model, verb, arms, input, reads);
+	if (verdict.kind === 'allow') return { guest, flow };
+	if (verdict.kind === 'refuse') {
+		const o = verdict.outcome;
+		if (o.kind !== 'refused' || o.row === undefined) return { guest, outcome: o };
+		const { row, field: _, ...rest } = o,
+			at = rowOf(row);
+		return { guest, outcome: typeof at === 'number' ? { ...o, row: at } : rest };
+	}
+	if (flow !== undefined && canonical(flow) !== canonical(verdict.flow))
+		return {
+			guest,
+			outcome: refused('approval_split', 'The rows in one act require different approval flows.')
+		};
+	return { guest, flow: verdict.flow };
+});
+
 export const judgeSubmitted = Effect.fn('Fuselage.judgeSubmitted')(function* (
 	context: PlanInput,
 	items: readonly Item[],
@@ -753,19 +789,17 @@ export const judgeSubmitted = Effect.fn('Fuselage.judgeSubmitted')(function* (
 	{ guest: boolean; flow: ApprovalRoute | undefined } | StoppedPlan,
 	EngineError
 > {
-	const { e, r, pre, own, admitted, cat } = context;
-	const m = e.manifest,
-		auth = r.authority,
-		b = r.bindings;
-	const { readTables, fingerprints } = reads;
+	const { e, r, pre, admitted, cat } = context;
+	const m = e.manifest;
 	let guest = false,
 		flow: ApprovalRoute | undefined;
 	if (admitted !== undefined) {
 		const checked = Object.values(admitted).some((arms) => arms?.some((arm) => arm.check) === true);
+		// the records a request sent back holds are judged with the rest of it, as it stands (route.ts)
 		const saving = new Set(
 			(checked ? yield* context.held(holdRefs(m, cat, pre, guessed(items, pre))) : [])
 				.filter((request) => request.status === 'ChangesRequested' && request.requester)
-				.map((request) => k(request.model, request.record))
+				.flatMap(({ model, refs }) => refs.flatMap((ref) => (ref[0] === model ? [k(...ref)] : [])))
 		);
 		for (const verb of ['create', 'update', 'delete'] as const) {
 			const arms = admitted[verb],
@@ -779,38 +813,20 @@ export const judgeSubmitted = Effect.fn('Fuselage.judgeSubmitted')(function* (
 			if (arms.some((arm) => !arm.check && arm.where === undefined)) continue;
 			const { input, missing } = yield* changeInputs(context, r.model, verb, roots, items, reads);
 			if (missing !== undefined) return { guest, outcome: missing_record(missing.change.path) };
-			const judged = yield* judge(
-				e,
-				own,
-				auth,
-				b,
+			const judged = yield* judgeVerb(
+				context,
 				`${r.invocationId}:${r.model}:${verb}`,
 				r.model,
 				verb,
 				arms,
 				input,
-				{ tables: readTables, fingerprints }
+				(row) => roots[row]?.change.path[0],
+				flow,
+				reads
 			);
 			guest ||= judged.guest;
-			const verdict = judged.verdict;
-			if (verdict.kind === 'refuse') {
-				const o = verdict.outcome;
-				if (o.kind !== 'refused' || o.row === undefined) return { guest, outcome: o };
-				const { row, ...rest } = o;
-				const at = roots[row]?.change.path[0];
-				return { guest, outcome: typeof at === 'number' ? { ...rest, row: at } : rest };
-			}
-			if (verdict.kind === 'approve') {
-				if (flow !== undefined && canonical(flow) !== canonical(verdict.flow))
-					return {
-						guest,
-						outcome: refused(
-							'approval_split',
-							'The rows in one act require different approval flows.'
-						)
-					};
-				flow = verdict.flow;
-			}
+			if ('outcome' in judged) return { guest, outcome: judged.outcome };
+			flow = judged.flow;
 		}
 	}
 	return { guest, flow };

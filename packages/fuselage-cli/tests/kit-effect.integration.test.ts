@@ -3,17 +3,23 @@ import { Context, Effect, Exit, Layer, Schema } from 'effect';
 import { it } from '@effect/vitest';
 import { expectTypeOf } from 'vitest';
 import { input_schema } from '@norbital-ai/store/kind';
-import { id_of } from '@norbital-ai/fuselage';
+import { id_of, type Id, type ReadAnswer, type ReadRequest, type ReadRequestBase } from '@norbital-ai/fuselage';
+import type { ActRefused, ReadFailed } from '@norbital-ai/fuselage/errors';
 import { uuidv7 } from '@norbital-ai/host-api';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
 import {
+	committed,
 	expect,
+	held,
 	JobResult,
 	KitInvalid,
+	refusal,
 	TestWorkspace,
 	runAutomation,
 	settledRun,
-	type Kit
+	type Kit,
+	type NativeActAnswer,
+	type NativeReadAnswer
 } from '../src/test/index.ts';
 import { program } from '../src/test/guest.ts';
 
@@ -208,10 +214,18 @@ it.live('a clock set back finds the crons it passed ahead of it again', () =>
 			TestWorkspace
 		);
 		t.clock.set('2026-11-02T02:00:00.000Z');
-		expect((yield* t.run_due()).failed).toHaveLength(1);
+		// a run that failed fails the call that drove it, with its error as the failure's text
+		const failed = yield* Effect.flip(t.run_due());
+		expect(failed).toMatchObject({ _tag: 'RunsFailed', runs: [{ automation: 'nightly' }] });
+		expect(failed.message).toContain('nightly failed: ');
+		// only the runs of this call: the one that failed before fails no later call
+		yield* t.run_due();
 		// a file's tests share one workspace: an earlier test's date is no reason for this one to run nothing
 		t.clock.set('2026-10-01T02:00:00.000Z');
-		expect((yield* t.run_due()).failed).toHaveLength(1);
+		expect((yield* Effect.flip(t.run_due())).runs).toHaveLength(1);
+		// a walk ends at the first day a run fails
+		expect((yield* Effect.flip(t.walk({ from: '2026-10-02', days: 3 })))._tag).toBe('RunsFailed');
+		expect(t.clock.now()).toBe('2026-10-02T23:59:59.000Z');
 	}).pipe(Effect.scoped)
 );
 it.live(
@@ -239,7 +253,7 @@ it.live(
 				TestWorkspace
 			);
 			t.clock.set('2026-11-02T02:00:00.000Z');
-			expect((yield* t.run_due()).failed).toEqual([]);
+			yield* t.run_due();
 			const refused = yield* Effect.flip(
 				Layer.build(TestWorkspace.layer({ manifest: nightly, guest, crons_off: ['weekly'] }))
 			);
@@ -780,6 +794,94 @@ it.live('the run helper distinguishes settlement and failure from queue admissio
 			state: 'failed',
 			error: { message: expect.stringContaining('expected failure') }
 		});
+		// the helper answers its own run's failure as a row; another run's fails it as it fails `run_due`
+		yield* caller.run('fail', {}, JobResult);
+		const finished = committed(yield* caller.run('finish', {}, JobResult)).output.id;
+		expect(yield* Effect.flip(settledRun(t, finished))).toMatchObject({
+			_tag: 'RunsFailed',
+			runs: [{ automation: 'fail' }]
+		});
+	}).pipe(Effect.scoped)
+);
+
+it.live('a member in a team is scoped as a sign-in is: the team and every team under it', () =>
+	Effect.gen(function* () {
+		const sys_team = [
+			{ id: 'region', name: 'Region', policies: ['reader'] },
+			{ id: 'depot', name: 'Depot', parent: 'region' },
+			{ id: 'other', name: 'Other' }
+		];
+		const t = Context.get(
+			yield* Layer.build(TestWorkspace.layer({ manifest, seed: { sys_team } })),
+			TestWorkspace
+		);
+		const member = t.member(['reader'], { teams: ['region'], email: 'ana@example.test' });
+		const signed = yield* t.sign_in('ana@example.test');
+		expect(signed.teamTree).toEqual(['region', 'depot']);
+		expect((yield* t.as(member)).authority.teamTree).toEqual(signed.teamTree);
+		// a holder that names its tree keeps it, and a member of no team has none
+		expect((yield* t.as({ ...member, teamTree: ['other'] })).authority.teamTree).toEqual(['other']);
+		expect((yield* t.as(t.member(['reader']))).authority.teamTree).toEqual([]);
+	}).pipe(Effect.scoped)
+);
+
+it.live('answers carry their request\'s types, and the four helpers say what a test expects of a write', () =>
+	Effect.gen(function* () {
+		const editable = {
+			...manifest,
+			exposures: {
+				customers: {
+					...manifest.exposures.customers,
+					update: { columns: { customers: ['name'] } }
+				}
+			}
+		} satisfies EngineManifest;
+		const t = Context.get(
+			yield* Layer.build(TestWorkspace.layer({ manifest: editable })),
+			TestWorkspace
+		);
+		const caller = yield* t.as(t.admin);
+		const made = committed(yield* caller.act({ 'customers.create': [{ name: 'Acme' }] }));
+		const customer = made.of('customers');
+		expectTypeOf(customer).toEqualTypeOf<{ id: Id<'customers'>; revision: number }>();
+		expect(() => made.of('sys_user')).toThrow('The write committed no sys_user');
+		const rename = (target: typeof customer, name: string) =>
+			caller.act({ 'customers.update': [{ target, set: { name } }] });
+		// a helper typed on the untyped answers takes the typed ones
+		const kind = (answer: NativeActAnswer) => answer.kind;
+		expect(kind(yield* rename(customer, 'Beta'))).toBe('committed');
+		// the row as it stands now is what the next write names
+		const target = yield* t.target('customers', customer.id);
+		expect(target).toEqual({ id: customer.id, revision: customer.revision + 1 });
+		yield* rename(target, 'Gamma');
+		const stale = yield* Effect.flip(rename(target, 'Delta'));
+		expect(stale._tag).toBe('ActConflict');
+
+		const request = { customers: { fields: ['name'] } } as const;
+		const { customers } = yield* caller.query(request);
+		expectTypeOf(customers.rows[0]?.name).toEqualTypeOf<string | undefined>();
+		expect(customers.rows.map((row) => row.name)).toEqual(['Gamma']);
+		expect((yield* t.stored_query(request)).customers.total).toBe(1);
+		const rows = (answer: NativeReadAnswer, root: string) => answer[root];
+		expect(rows(yield* caller.query(request), 'customers')).toMatchObject({ total: 1 });
+		// a caller's query is the reader a page's and server code's `ctx.query` are: a helper written for one takes it
+		const through = <const R extends ReadRequestBase>(
+			read: <const Q extends ReadRequestBase>(request: ReadRequest<Q>) => Effect.Effect<ReadAnswer<Q>, ReadFailed>,
+			asked: ReadRequest<R>
+		) => read(asked);
+		expectTypeOf((yield* through(caller.query, request)).customers.rows[0]?.name).toEqualTypeOf<string | undefined>();
+
+		const refused = yield* refusal(
+			(yield* t.as(t.member(['reader']))).act({ 'customers.create': [{ name: 'Nope' }] })
+		);
+		expectTypeOf(refused).toEqualTypeOf<ActRefused>();
+		expect(refused.code).toBe('forbidden');
+		// a failure that is no refusal, and an outcome that is not the one named, fail the test
+		expect(Exit.hasDies(yield* Effect.exit(refusal(Effect.fail(stale))))).toBe(true);
+		const pending = { kind: 'pending_approval', request_id: 'request-1', records: [] } as const;
+		expect(held(pending)).toBe('request-1');
+		expect(() => held(made)).toThrow('Not held for approval');
+		expect(() => committed(pending)).toThrow('Not committed');
 	}).pipe(Effect.scoped)
 );
 

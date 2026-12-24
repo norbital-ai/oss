@@ -145,6 +145,19 @@ function sizeBytes(size: string): number {
 							: 1000 ** 3;
 	return Number(m[1]) * factor;
 }
+const FILE_GROUPS: Readonly<Record<string, UiTextKey>> = {
+	'image/*': 'valFileImage',
+	'audio/*': 'valFileAudio',
+	'video/*': 'valFileVideo'
+};
+/** A type a file input takes, in a word: `application/pdf` is PDF, `image/*` image, a spreadsheet's XLSX. */
+const file_type = (type: string, t: UiTextLookup): string => {
+	const group = FILE_GROUPS[type];
+	if (group !== undefined) return t(group);
+	if (type.includes('spreadsheetml')) return 'XLSX';
+	if (type.includes('wordprocessingml')) return 'DOCX';
+	return type.replace(/^.*\/(x-)?/, '').toUpperCase();
+};
 export function fileProblem(
 	kind: KindOf<'file'>,
 	file: { readonly type: string; readonly size: number; readonly name: string },
@@ -154,9 +167,9 @@ export function fileProblem(
 		(p) =>
 			p === '*/*' || (p.endsWith('/*') ? file.type.startsWith(p.slice(0, -1)) : file.type === p)
 	);
-	if (!ok) return fill(t('valFileAccept'), { name: file.name, accept: kind.accept.join(', ') });
+	if (!ok) return fill(t('valFileAccept'), { name: file.name, accept: kind.accept.map((type) => file_type(type, t)).join(', ') });
 	if (file.size > sizeBytes(kind.max))
-		return fill(t('valFileMax'), { name: file.name, max: kind.max });
+		return fill(t('valFileMax'), { name: file.name, max: kind.max.replace(/\s*([KMG])i?B$/, ' $1B') });
 	return null;
 }
 /** At most 20 files per field. */

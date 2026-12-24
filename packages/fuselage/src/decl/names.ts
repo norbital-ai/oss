@@ -563,14 +563,22 @@ type ColumnValues<M, P extends PropertyKey, Rels = OneRels<M>> = {
  * @see ReadAnswer
  * @see ActInput
  */
-export type Row<C, O = 'default'> = RowOf<C, O> & RowState;
-/** What a read, the caller's or the workspace's, attaches to each root row beside its fields, whatever it selects. */
-export type RowState = {
+export type Row<C, O = 'default'> = RowOf<C, O> & RowState<C>;
+/** What a read, the caller's or the workspace's, attaches to each root row of model `C` beside its fields, whatever it selects. */
+export type RowState<C = unknown> = {
 	/** An authorized relation-dependent record_label or live reference's target label; derived at read time, never copied to a field. */
 	readonly $label?: string | null;
 	readonly $sync?: { readonly [sync: string]: SyncState };
 	readonly $approval?: RowApproval;
-};
+} & (C extends 'approval_request'
+	? {
+			/**
+			 * The ids of every row of the request's `model` it holds (`record` is one of them): what its decision is about,
+			 * still named once the request closes and once an approved delete removed the rows.
+			 */
+			readonly $records: readonly string[];
+		}
+	: unknown);
 /**
  * A record an open approval request holds: its request, `Pending` at `step` (from 0) of its named `steps` (each a gate
  * its teams or users sign, or `all` of several) or `ChangesRequested`, and the name of its `requester`. Absent once the

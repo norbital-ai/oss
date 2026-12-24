@@ -1,6 +1,7 @@
 // An approval request: the readable face of an approval — the record it holds, who asked, its status, the step it waits
 // on, the names of every step, and the teams and members that decide. Read by its participants; written by the approvals
-// engine. At most one open request per record: the lock refuses a second.
+// engine. At most one open request per record: the lock refuses a second. `record` names one row; a read attaches
+// `$records`, every row of `model` the request holds (an act of several rows is one request), read from its ledger.
 import { bind_system_model } from '../../../../decl/model.ts';
 import { ApprovalStatus } from '../../../../protocol/approval-view.ts';
 

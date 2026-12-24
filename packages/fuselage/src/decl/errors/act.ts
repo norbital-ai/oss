@@ -6,7 +6,8 @@ import { MessageValues } from './refusal.ts';
 /**
  * A write refused: `code` is `refused` for an authored refusal, else the engine's code (`forbidden`, `unique`,
  * …), with the field or rows it names and, for tenant code, the `rule` that refused. `message` is the text a person
- * reads; an authored refusal also carries its catalogue `key` and placeholder `values`.
+ * reads; an authored refusal also carries its catalogue `key` and placeholder `values`. The platform's own carry in `values`
+ * what a page's sentence names: a rule's `model` and `fields`, a file field's `accept` and `max`, `who` may change a held record.
  */
 export class ActRefused extends Schema.TaggedError<ActRefused>()('ActRefused', {
 	code: Schema.String,
@@ -27,7 +28,10 @@ export class ActConflict extends Schema.TaggedError<ActConflict>()('ActConflict'
 	readonly message = 'another write changed these records since they were read';
 }
 
-/** A write whose outcome could not be confirmed (a lost connection); `invocation` is the id to look it up by. */
+/**
+ * A write whose outcome could not be confirmed (a lost connection), or a page's call that failed after it may have written;
+ * `invocation` is the id to look it up by.
+ */
 export class ActUnknown extends Schema.TaggedError<ActUnknown>()('ActUnknown', {
 	invocation: Schema.String
 }) {

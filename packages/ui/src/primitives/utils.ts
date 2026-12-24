@@ -162,14 +162,14 @@ export function ui_text(): (key: UiTextKey) => string {
 
 const FIELD_CONTROL = Symbol.for('norbital.ui.field.control');
 /**
- * A `Field` rendering an `editor` snippet: the id its label points at, taken by the first control beneath that has no id
- * of its own, so a snippet's picker is named by the field's label without the snippet wiring it.
+ * A `Field` rendering an `editor` snippet, or a `FieldControl` given no `id`: the id its label points at, taken by the
+ * first kit input beneath that has no id of its own, so the label names the control without the page wiring it.
  */
 export function provideFieldControl(id: () => string): void {
 	let taken = false;
 	setContext(FIELD_CONTROL, () => (taken ? undefined : ((taken = true), id())));
 }
-/** The enclosing `Field`'s control id, once; `undefined` outside a snippet field or when a control already took it. */
+/** The enclosing `Field`'s or `FieldControl`'s control id, once; `undefined` where none is offered or one took it. */
 export const claimFieldControl = (): string | undefined =>
 	getContext<(() => string | undefined) | undefined>(FIELD_CONTROL)?.();
 

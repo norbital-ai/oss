@@ -7,7 +7,7 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import { Inline } from '../../layout/index.js';
 	import CopyText from '../copy-text/copy-text.svelte';
-	import { cn, use_controls, ui_text, type WithElementRef, type WithoutChildrenOrChild } from '../utils.js';
+	import { claimFieldControl, cn, use_controls, ui_text, type WithElementRef, type WithoutChildrenOrChild } from '../utils.js';
 	import Icon from '../icon/iconify.svelte';
 
 	let {
@@ -24,6 +24,7 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 		on_indeterminate_change,
 		onclick,
 		onkeydown,
+		id = claimFieldControl(),
 		...restProps
 	}: Omit<WithoutChildrenOrChild<WithElementRef<HTMLButtonAttributes, HTMLButtonElement>>, 'type' | 'name' | 'value'> & {
 		/** Whether the checkbox is checked; bindable. */
@@ -82,10 +83,11 @@ A checkbox, bindable `checked` (and `indeterminate`). `readonly` (or an enclosin
 </script>
 
 {#if readonly ?? controls.readonly}
-	<CopyText id={restProps.id ?? undefined} text={checked ? t('yes') : t('no')} />
+	<CopyText id={id ?? undefined} text={checked ? t('yes') : t('no')} />
 {:else}
 	<button
 		bind:this={ref}
+		{id}
 		type="button"
 		role="checkbox"
 		aria-checked={indeterminate ? 'mixed' : checked}

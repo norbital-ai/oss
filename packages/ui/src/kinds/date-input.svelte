@@ -20,7 +20,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		 * an instant or a time) as typed. An instant is picked, and snaps, in the workspace's zone.
 		 */
 		precision?: Precision;
-		/** The id on the first segment, for `<label for>`. */
+		/** The id on the first segment, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Shows the value as copyable text; an enclosing readonly form sets it. */
 		readonly?: boolean;
@@ -99,7 +99,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		create_time_field
 	} from '../behaviors/index.js';
 	import * as Popover from '../primitives/popover/index.js';
-	import { cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
+	import { claimFieldControl, cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
 	import { SEGMENT, SEGMENTS } from './classes.js';
 	import { zoneOf } from './context.js';
@@ -114,7 +114,7 @@ Edits a date, instant, time of day or month as typed segments with a calendar or
 		on_change,
 		of = 'date',
 		precision,
-		id,
+		id = claimFieldControl(),
 		readonly,
 		disabled: ownDisabled,
 		invalid = false,

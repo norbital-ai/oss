@@ -207,7 +207,7 @@ it.live('bulk delete confirms, deletes each record, and reports a partial refusa
 				act: (body) =>
 					JSON.stringify(single_act(body).input) ===
 					JSON.stringify([{ target: { id: 'job-b', revision: 2 } }])
-						? { kind: 'refused', code: 'forbidden', message: 'Job B is invoiced' }
+						? { kind: 'refused', code: 'refused', message: 'Job B is invoiced' }
 						: committed(body)
 			})
 		);

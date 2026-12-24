@@ -259,7 +259,8 @@ const declared_hops = (cat: Catalog, c: ExposureInfo, p: Pred): Effect.Effect<vo
 /**
  * A read request (`query({ ... })`) as one IR: decoded exactly, its paths checked against the declarations, each root
  * lowered with its named layers nested (a ref layer replaces its FK with the row or `null`, a many-layer lists or
- * measures its rows per parent row). Every list defaults to `READ_LIMIT`; authority is the reader's scope, per path.
+ * measures its rows per parent row). A list with no `limit` answers every row or is refused past `READ_LIMIT`
+ * (`too_large`), a root and a layer alike; authority is the reader's scope, per path.
  */
 export const request = Effect.fn('Fuselage.read.request')(function* (
 	base: Catalog,
@@ -330,18 +331,19 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 							};
 							continue;
 						}
-						const limit = layer.limit ?? READ_LIMIT;
+						// no `limit`: every row of each parent, refused past the cap (`too_large`), never cut
+						const paged = layer.limit === undefined ? { all: true } : { limit: layer.limit };
 						const measured =
 							layer.aggregate === undefined
 								? undefined
 								: yield* store(
 										aggregate(cat, target, {
 											...layer.aggregate,
-											...(layer.aggregate.by === undefined ? {} : { limit })
+											...(layer.aggregate.by === undefined ? {} : paged)
 										})
 									);
 						const childSelect = yield* sub(child, target);
-						const childPage = yield* store(page({ limit }));
+						const childPage = yield* store(page(paged));
 						relations[rel] =
 							measured?.kind === 'aggregate'
 								? {

@@ -1,7 +1,7 @@
 // The source checks: foot-guns whose types pass and whose runtime is wrong, read from each `src/**` module's syntax
 // (a component's `<script>` blocks included) with the parser the bundle stage uses, plus static Svelte markup guards.
-// A `try` around a `yield*`, a read in a write callback's loop, `set ?? before`, a retried run's unkeyed `act`, two
-// acts one after another (separate commits) and UX/layout invariants on `.svelte` files.
+// A `try` around a `yield*`, a read in a write callback's loop, `set ?? before`, two acts one after another (separate
+// commits) and UX/layout invariants on `.svelte` files.
 import { Result } from 'effect';
 import { parse as parseSvelte, type AST } from 'svelte/compiler';
 import { parseSync, Visitor, type ESTree } from 'vite';
@@ -414,6 +414,9 @@ const isConventionMessageKey = (m: EngineManifest, key: string): boolean => {
 				}
 				return false;
 			}
+			// a sync's name in the view toolbar, where a model has two of one kind
+			if (parts[2] === 'syncs' && parts.length === 5 && parts[4] === 'label')
+				return m.exposures[entity]?.syncs?.[parts[3] ?? ''] !== undefined;
 			if (parts[2] === 'syncs' && parts[4] === 'schema' && parts[5] === 'fields') {
 				const syncName = parts[3];
 				const fieldName = parts[6];
@@ -912,8 +915,8 @@ function checkSvelteMarkup(
 				'inline-query',
 				call.start,
 				inAwait
-					? `do not call ctx.${call.method}() inside {#await ...}; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and branch on q.state.status`
-					: `do not call ctx.${call.method}() directly in markup; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and branch on q.state.status`
+					? `do not call ctx.${call.method}() inside {#await ...}; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and read q.current, q.loading and q.error`
+					: `do not call ctx.${call.method}() directly in markup; bind it once in <script> (const q = $derived(ctx.${call.method}(...))) and read q.current, q.loading and q.error`
 			);
 	};
 
@@ -1418,10 +1421,7 @@ export function sourceRules(
 		}
 	}
 	for (const [path, text] of sources) {
-		const file = files.find((f) => f.path === path);
 		const isCatalog = catalogPaths.has(path);
-		const retried =
-			file?.role === 'automation' && m.automations[file.name]?.retry !== undefined;
 		const isServer = !path.endsWith('.svelte') && !path.startsWith('src/agent/skill/');
 		const lines = text.split('\n');
 		const lineOf = (at: number) => text.slice(0, at).split('\n').length;
@@ -1618,8 +1618,6 @@ export function sourceRules(
 						}
 					}
 					if (callee === 'ctx.act') actCalls.push({ span: n, keyed: n.arguments.length >= 2 });
-					if (callee === 'ctx.act' && retried && n.arguments.length === 1)
-						at('act-retry-key', n, 'a retried run repeats an act without a key: pass { key }');
 					if (path.endsWith('.svelte') && callee === '$derived' && n.arguments.length === 1) {
 						const arg = n.arguments[0];
 						if (arg?.type === 'AwaitExpression') {
@@ -1628,7 +1626,7 @@ export function sourceRules(
 								at(
 									'inline-query',
 									arg,
-									`do not await ctx.${method}() inline inside $derived(...); bind const q = $derived(ctx.${method}(...)) and branch on q.state.status`
+									`do not await ctx.${method}() inline inside $derived(...); bind const q = $derived(ctx.${method}(...)) and read q.current, q.loading and q.error`
 								);
 						}
 					}

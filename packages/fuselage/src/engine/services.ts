@@ -30,7 +30,6 @@ import type {
 } from '@norbital-ai/host-api';
 import type { ActEdits, Frame } from '../protocol/schema.ts';
 import type { HandleKind } from '../decl/runtime/integration.ts';
-import type { EffectEvent } from '../protocol/effect-events.ts';
 import type { ApprovalFilter, ReadIR } from '../protocol/reads.ts';
 import type { RecordPermissions } from '../protocol/record-contracts.ts';
 import { LIMITS } from './contracts.ts';
@@ -324,8 +323,6 @@ export type StagedSchedule = {
 	readonly self: boolean;
 };
 export type AutomationJob = {
-	/** Decoded effect event from the durable input; absent for automations. */
-	readonly event?: EffectEvent;
 	readonly ids: readonly string[];
 	readonly record: Effect.Effect<boolean, EngineError>;
 	readonly halt: import('effect').Deferred.Deferred<void>;

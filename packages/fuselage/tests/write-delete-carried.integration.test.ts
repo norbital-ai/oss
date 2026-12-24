@@ -34,11 +34,11 @@ const manifest: EngineManifest = {
 			unique: [{ fields: ['source'], name: 'ledger_source_key' }]
 		}
 	},
-	relationships: {},
+	relationships: { 'entries.owner': { to: 'sys_user', optional: true } },
 	exposures: {
 		entries: {
 			outputs: { default: { entries: { fields: 'all' } } },
-			create: { columns: { entries: ['name'] } },
+			create: { columns: { entries: ['name', 'owner'] } },
 			delete: { transform: true }
 		},
 		ledger: {
@@ -140,7 +140,7 @@ const fixture = Effect.gen(function* () {
 	};
 	const make = (...names: string[]) =>
 		Effect.gen(function* () {
-			expect(yield* act('create', names.map((name) => ({ name })))).toMatchObject({ kind: 'committed' });
+			expect(yield* act('create', names.map((name) => ({ name, owner: requesterId })))).toMatchObject({ kind: 'committed' });
 			return yield* t.db.rows(Schema.Struct({ id: Schema.String }), {
 				text: 'SELECT id::text FROM entries WHERE name IN (SELECT jsonb_array_elements_text($1::jsonb)) ORDER BY name',
 				params: [names]
@@ -181,9 +181,10 @@ const fixture = Effect.gen(function* () {
 			.pipe(Effect.map(([row]) => row));
 	};
 	const heard = (id: string) =>
-		t.db.rows(Schema.Struct({ verb: Schema.String, records: Schema.Array(Schema.String) }), {
-			text: `SELECT trigger->>'verb' AS verb, ARRAY(SELECT jsonb_array_elements_text(trigger->'records')) AS records
-			FROM sys_run WHERE automation = 'heard' AND trigger->'records' ? $1`,
+		t.db.rows(Schema.Struct({ verb: Schema.String, records: Schema.Array(Schema.String), refs: Schema.Json }), {
+			text: `SELECT trigger->'changes'->0->>'verb' AS verb, ARRAY(SELECT c->>'id' FROM jsonb_array_elements(trigger->'changes') c) AS records,
+				trigger->'changes'->0->'refs' AS refs
+			FROM sys_run WHERE automation = 'heard' AND trigger->'changes' @> jsonb_build_array(jsonb_build_object('id', $1::text))`,
 			params: [id]
 		});
 	// the ledger's model effect and write trigger: carried rows queue neither
@@ -288,9 +289,9 @@ layer(workspace, { excludeTestServices: true })('delete.transform', (it) => {
 			expect(yield* f.heard(rows[0]?.id ?? '')).toEqual([]);
 			expect(yield* f.decide(request, 'approve')).toMatchObject({ status: 'Approved' });
 			expect(yield* f.entries('sick', 'leave')).toEqual([]);
-			// the decision's own delete emits the write event, once
+			// the decision's own delete emits the write event, once, with what the rows referred to when they were held
 			expect(yield* f.heard(rows[0]?.id ?? '')).toEqual([
-				{ verb: 'delete', records: rows.map((row) => row.id).toSorted() }
+				{ verb: 'delete', records: rows.map((row) => row.id).toSorted(), refs: { owner: requesterId } }
 			]);
 			expect(yield* f.ledger('undo sick', 'approved sick', 'batch of 2')).toEqual([
 				{ source: 'approved sick', carrier: null },

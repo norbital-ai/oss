@@ -471,7 +471,8 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 			if (record === undefined) throw new Error('Missing claim');
 			expect(yield* update(record.id, record.revision, { title: 'Edited while held' })).toMatchObject({
 				kind: 'refused',
-				message: expect.stringContaining('finance_a or finance_b or legal_team may change it.')
+				message: 'Under approval: finance_a or finance_b or legal_team may change it.',
+				values: { who: 'finance_a\nfinance_b\nlegal_team' }
 			});
 			const authorities = new Authorities(manifest, 'test');
 			for (const id of [financeBId, legalId]) {

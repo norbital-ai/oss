@@ -23,7 +23,7 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 		on_pending_change?(pending: boolean): void;
 		/** The field name the upload is checked against. */
 		name: string;
-		/** The id on the trigger, for `<label for>`. */
+		/** The id on the trigger, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Blocks uploads and removal. */
 		disabled?: boolean;
@@ -37,7 +37,7 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 	import { Effect, FiberSet } from 'effect';
 	import { create_file_dropzone, watch } from '../behaviors/index.js';
 	import { attach, fork } from '../effect/index.js';
-	import { cn, ui_text } from '../primitives/utils.js';
+	import { claimFieldControl, cn, ui_text } from '../primitives/utils.js';
 	import { use_form } from '../form/form-state.svelte.js';
 	import FileList, { type PendingFile } from './file-list.svelte';
 	import { fileProblem, isFile, MAX_FILES, type FileRef } from './kind.js';
@@ -49,7 +49,7 @@ the limits are the trigger's hint); files dropped anywhere on the field upload t
 		on_change,
 		on_pending_change,
 		name,
-		id,
+		id = claimFieldControl(),
 		disabled = false,
 		invalid = false
 	}: FileInputProps = $props();

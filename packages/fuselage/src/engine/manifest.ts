@@ -8,7 +8,7 @@ import { Predicate, Result, Schema } from 'effect';
 import { SkillSchema } from '@norbital-ai/host-api';
 import { FieldData, OutputData } from '../decl/field-data.ts';
 import type { Kind } from '@norbital-ai/store/kind';
-import { layer_models, column_layers } from '../decl/model.ts';
+import { layer_models, column_layers, type ExposureSpec } from '../decl/model.ts';
 import { ModelData, RelationshipData, SyncData, split_model } from '../decl/model-data.ts';
 import type { Role } from '../decl/layout.ts';
 import type { RelationshipSpec } from '../decl/names.ts';
@@ -337,18 +337,19 @@ function outputGrant(model: string, output: unknown, relationships: Relationship
 		history: output['history']
 	});
 }
-const writeGrant = (model: string, op: string, arm: unknown): unknown => {
+/** `declared`: the root fields the model's verb declares, which a grant's `fields: { exclude }` is resolved against. */
+const writeGrant = (model: string, op: string, arm: unknown, declared?: readonly string[]): unknown => {
 	if (!Predicate.isObject(arm)) return arm;
 	const { verdict, moves, where, refuse, ...tree } = arm;
 	const out: Record<string, unknown> = {};
-	if (Object.keys(tree).length > 0) out['columns'] = column_layers(model, tree, [], `${op} grant`);
+	if (Object.keys(tree).length > 0) out['columns'] = column_layers(model, tree, [], `${op} grant`, declared);
 	if (where !== undefined) out['where'] = where;
 	if (refuse !== undefined) out['refuse'] = refuse;
 	if (moves !== undefined) out['moves'] = moves;
 	if (typeof verdict === 'function' || verdict === true) out['verdict'] = true;
 	return out;
 };
-const lowerGrant = (model: string, grant: unknown, rels: Relationships): unknown => {
+const lowerGrant = (model: string, grant: unknown, rels: Relationships, declared?: ExposureSpec): unknown => {
 	if (!Predicate.isObject(grant)) return grant;
 	const { read, crud, outputs, create, update, delete: del, ...rest } = grant;
 	const okCrud = crud === true,
@@ -369,20 +370,20 @@ const lowerGrant = (model: string, grant: unknown, rels: Relationships): unknown
 		out['outputs'] = Predicate.isObject(rawOut)
 			? Object.fromEntries(Object.entries(rawOut).map(([n, o]) => [n, outputGrant(model, o, rels)]))
 			: rawOut;
-	if (create !== undefined || okCrud) out['create'] = writeGrant(model, 'create', create ?? {});
-	if (update !== undefined || okCrud) out['update'] = writeGrant(model, 'update', update ?? {});
+	if (create !== undefined || okCrud) out['create'] = writeGrant(model, 'create', create ?? {}, declared?.create?.columns[model]);
+	if (update !== undefined || okCrud) out['update'] = writeGrant(model, 'update', update ?? {}, declared?.update?.columns[model]);
 	if (del !== undefined || okCrud) out['delete'] = writeGrant(model, 'delete', del ?? {});
 	return out;
 };
 /** Lower the read scopes and mark each write grant's guest verdict callback as present. */
-const policyData = (p: unknown, relationships: Relationships): unknown =>
+const policyData = (p: unknown, relationships: Relationships, exposures: { readonly [model: string]: ExposureSpec }): unknown =>
 	Predicate.isObject(p) && 'grants' in p && Predicate.isObject(p.grants)
 		? {
 				...p,
 				grants: Object.fromEntries(
 					Object.entries(object(p.grants)).map(([model, grant]) => [
 						model,
-						lowerGrant(model, grant, relationships)
+						lowerGrant(model, grant, relationships, exposures[model])
 					])
 				)
 			}
@@ -391,7 +392,7 @@ const policyData = (p: unknown, relationships: Relationships): unknown =>
 function modelParts(role: Record<string, unknown>) {
 	const models: { [name: string]: unknown } = {},
 		relationships: { [key: string]: RelationshipSpec } = {},
-		exposures: { [name: string]: unknown } = {};
+		exposures: { [name: string]: ExposureSpec } = {};
 	for (const [name, v] of Object.entries(role)) {
 		const parts = split_model(name, literal(v));
 		models[name] = parts.model;
@@ -446,6 +447,7 @@ export function project_manifest(m: LoadedManifest): unknown {
 	const locales = localeEntries.length === 0 ? undefined : Object.fromEntries(localeEntries);
 	const models = modelParts(m.model);
 	const relationships = { ...SYSTEM.relationships, ...models.relationships };
+	const exposures = { ...SYSTEM.exposures, ...models.exposures };
 	return {
 		workspace: projectedWorkspace,
 		...(messages === undefined ? {} : { messages }),
@@ -455,7 +457,7 @@ export function project_manifest(m: LoadedManifest): unknown {
 			Object.entries(marked(marked(m.integration_definition, 'test', 'test'), 'check', 'check')).map(([name, d]) => [name, handled(d)])
 		),
 		policies: Object.fromEntries(
-			Object.entries(m.policy).map(([name, v]) => [name, policyData(literal(v), relationships)])
+			Object.entries(m.policy).map(([name, v]) => [name, policyData(literal(v), relationships, exposures)])
 		),
 		automations: marked(m.automation, 'run'),
 		apps: m.app,

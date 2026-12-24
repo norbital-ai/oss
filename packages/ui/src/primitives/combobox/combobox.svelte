@@ -45,7 +45,7 @@ The kit's select: a field-like trigger and a searchable option list in a popover
 		status?: 'idle' | 'loading' | 'failed';
 		/** `ghost`: no border, fill or shadow; for a combobox in chrome or a toolbar, not a form. Same size either way. */
 		variant?: 'default' | 'ghost';
-		/** The trigger's id, for a `<label for>`; an enclosing `Field` supplies one. */
+		/** The trigger's id, for a `<label for>`; an enclosing `Field` or `FieldControl` supplies one. */
 		id?: string;
 		/** Shows the chosen label without a trigger or copy action; an enclosing readonly form sets it. */
 		readonly?: boolean;

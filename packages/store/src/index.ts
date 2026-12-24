@@ -61,7 +61,7 @@ export {
 	type ListRead,
 	type ReadIR
 } from './ir.ts';
-export { PlainDate, Instant, type Json, type Decimal, type Duration, type Offset } from './values.ts';
+export { Decimal, PlainDate, PlainTime, Instant, type Json, type Duration, type Offset } from './values.ts';
 export {
 	compile,
 	compile_gets,

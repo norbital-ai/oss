@@ -431,11 +431,11 @@ it.live('async_action tracks discriminated phases and interrupts superseded runs
 			if (afterFail.status === 'failed') assert.equal(afterFail.error.why, 'rejected');
 			action.reset();
 			assert.deepEqual(phase(), { status: 'idle' });
-			// Also verify reactive_query exposes its discriminated .state
+			// A reactive_query loads until its first answer; a seeded one starts with its seed
 			const q = reactive_query(Effect.succeed(7), Stream.succeed(Result.succeed(7)));
-			assert.deepEqual(q.state, { status: 'initial' });
+			assert.equal(q.loading, true);
 			const seeded = reactive_query(Effect.succeed(1), Stream.never, Option.some(0));
-			assert.deepEqual(seeded.state, { status: 'refreshing', value: 0 });
+			assert.equal(seeded.loading, false);
 			assert.equal(seeded.current, 0);
 		} finally {
 			await dispose();

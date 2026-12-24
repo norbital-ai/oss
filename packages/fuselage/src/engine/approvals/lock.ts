@@ -1,5 +1,5 @@
 import { actor_ref } from '../access/actor.ts';
-// The approval lock: while a request is Pending or ChangesRequested, the records it holds — root, the inline
+// The approval lock: while a request is Pending or ChangesRequested, the records it holds — its act's roots, the inline
 // children its provisional change touched, and any owned child created under a held record — change only through the
 // request: the current step's approvers (its teams' members and its users) in Pending, the requester in ChangesRequested
 // (whose save resubmits, approvals.ts `resubmit`). Every write path ends in one
@@ -107,14 +107,13 @@ export function lockPieces(
 	);
 	c.assertWith(
 		'NOT EXISTS (SELECT 1 FROM ap_hit WHERE NOT eligible)',
-		'under_approval',
-		`(SELECT h.id::text || ' Under approval: ' || CASE WHEN h.state = 'ChangesRequested'
-			THEN coalesce(u.name, u.email, 'the requester')
-			ELSE coalesce((SELECT string_agg(DISTINCT x, ' or ') FROM jsonb_array_elements(${gates_sql(step_sql('h'))}) g CROSS JOIN LATERAL (
+		'held_by',
+		`(SELECT h.id::text || ' ' || CASE WHEN h.state = 'ChangesRequested'
+			THEN coalesce(u.name, u.email, '')
+			ELSE coalesce((SELECT string_agg(DISTINCT x, E'\\n') FROM jsonb_array_elements(${gates_sql(step_sql('h'))}) g CROSS JOIN LATERAL (
 				SELECT coalesce(t.name, s) AS x FROM jsonb_array_elements_text(g -> 'teams') s LEFT JOIN sys_team t ON t.id = s
 				UNION ALL SELECT coalesce(su.name, su.email, s) FROM jsonb_array_elements_text(g -> 'users') s
-					LEFT JOIN sys_user su ON su.id::text = s) w), 'its approvers') END
-			|| ' may change it.' FROM ap_hit h LEFT JOIN sys_user u ON u.id::text = h.requestor_user WHERE NOT h.eligible LIMIT 1)`
+					LEFT JOIN sys_user su ON su.id::text = s) w), '') END FROM ap_hit h LEFT JOIN sys_user u ON u.id::text = h.requestor_user WHERE NOT h.eligible LIMIT 1)`
 	);
 	const edges = relationEdges(m, cat).filter((edge) => edge.owned || edge.cascades);
 	if (edges.length > 0) {
@@ -132,7 +131,7 @@ export function lockPieces(
 			JOIN reached parent ON parent.c=edge.parent AND (parent.id=x.o->>edge.fk OR parent.id=x.n->>edge.fk)
 			WHERE ${erasing ? 'NOT x.erased AND ' : ''}((edge.owned AND x.cause IN ('direct','cascade')) OR (edge.cascades AND x.cause = 'cascade'))
 		)
-		SELECT coalesce(jsonb_agg(${checkpoint('x')} ORDER BY x.c,x.id),'[]'::jsonb)
+		SELECT coalesce(jsonb_agg(${checkpoint('x')} || '{"unnamed": true}' ORDER BY x.c,x.id),'[]'::jsonb)
 		FROM (SELECT DISTINCT ON (c,id) * FROM ${source} WHERE cause IN ('direct','cascade')${erasing ? ' AND NOT erased' : ''}) x
 		JOIN reached using(c,id) WHERE NOT ${held('a.records', 'x.c', 'x.id')}) AS records
 	FROM ap_hit a WHERE a.eligible`

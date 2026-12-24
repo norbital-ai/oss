@@ -493,7 +493,7 @@ type CodeModeRootExtras<Node> = (Node extends { readonly history: true }
 		: {});
 
 type CodeModeRootRow<Scope extends CodeModeScope, C extends string, R> = Simplify<
-	CodeModeLayerRow<Scope, C, C, R> & RowState & CodeModeRootExtras<AtPath<R, C>>
+	CodeModeLayerRow<Scope, C, C, R> & RowState<C> & CodeModeRootExtras<AtPath<R, C>>
 >;
 
 type CodeModeRootAnswer<Scope extends CodeModeScope, C extends string, R> = AtPath<R, C> extends {

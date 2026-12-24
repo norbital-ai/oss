@@ -28,7 +28,7 @@ A CodeMirror code editor for JavaScript (also CEL and TypeScript expressions), J
 		framed?: boolean;
 		/** Long lines wrap at the editor's width instead of scrolling sideways (an expression, prose). */
 		wrap?: boolean;
-		/** The id on the editing area, for `<label for>`. */
+		/** The id on the editing area, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Accessible name of the editing area. */
 		'aria-label'?: string;

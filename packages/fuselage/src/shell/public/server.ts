@@ -32,24 +32,16 @@ const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Jso
 				success,
 				failure
 			),
-		get state(): PermittedQuery<A>['state'] {
-			const value = lookup(read);
-			if (value === undefined) return { status: 'initial' };
-			const decoded = readValue(decoder, value);
-			return Result.isSuccess(decoded)
-				? { status: 'success', value: decoded.success }
-				: { status: 'failure', error: decoded.failure, previous: Option.none() };
-		},
 		get current() {
-			const answer = this.state;
-			return answer.status === 'success' ? answer.value : undefined;
+			const value = lookup(read);
+			return value === undefined ? undefined : Result.getOrUndefined(readValue(decoder, value));
 		},
 		get loading() {
-			return this.state.status === 'initial';
+			return lookup(read) === undefined;
 		},
 		get error() {
-			const answer = this.state;
-			return answer.status === 'failure' ? answer.error : undefined;
+			const value = lookup(read);
+			return value === undefined ? undefined : Option.getOrUndefined(Result.getFailure(readValue(decoder, value)));
 		}
 	};
 	const effect = Object.assign(
@@ -59,7 +51,6 @@ const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Jso
 	const query: PermittedQuery<A> = Object.assign(effect, {
 		// a server render judges nothing: the rows' permissions arrive once the page is live
 		permissions: { rows: {}, error: undefined },
-		state: { status: 'initial' } as const,
 		current: undefined,
 		error: undefined,
 		loading: true

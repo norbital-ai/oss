@@ -1095,7 +1095,7 @@ it.live("a later output's failed read shows its failure, never 'Not found'", () 
 		const { target, asked } = await throughOutputs((output) =>
 			output === 'crew_view'
 				? Response.json(
-						{ error: { code: 'internal', message: 'The crew output could not be read.' } },
+						{ error: { code: 'refused', message: 'The crew output could not be read.' } },
 						{ status: 500 }
 					)
 				: null

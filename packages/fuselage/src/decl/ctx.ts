@@ -194,8 +194,8 @@ export type HistoryOptions<C = string> = {
 };
 
 // ── read requests: one layer map for pages, `ctx.query`, policies and the agent ──
-// A request names models at its root, with one nested node per declared relation. Each model is a root once. Every list (a root page or a nested
-// many-layer) defaults to `limit` 10,000 (the host cap) and the root's default order; only a root pages (`after`, `next`).
+// A request names models at its root, with one nested node per declared relation. Each model is a root once. A list (a root page or a nested
+// many-layer) with no `limit` answers every row, or is refused past 10,000 (the host cap), in the root's default order; only a root pages (`after`, `next`).
 // JSON only: the same value crosses the page wire, `ctx.query` and the agent tool (`protocol/read-request.ts`).
 type Dir = 'asc' | 'desc';
 /** A deeper layer's order: its exposed fields, ascending, or `{ field: dir }`; up to four keys, then `id`. */
@@ -221,7 +221,7 @@ type RootRequest<C, O = 'default'> = {
 	where?: Where<C, O>;
 	fields?: readonly ReadField<C, O>[];
 	order_by?: OrderBy<C, O>;
-	/** 1 to 10,000 (the default). */
+	/** 1 to 10,000. Without it, every row, refused past 10,000 (`too_large`). */
 	limit?: number;
 	after?: Cursor;
 	/** Words, or a named index. Best match first; with `order_by`, only the rows matching every word. */
@@ -233,14 +233,14 @@ type RootRequest<C, O = 'default'> = {
 	 * layers without what still waits for approval, a held row as it stood before its request (none, if the request
 	 * created it), as a page or an aggregate. It keeps its `$approval`: only its request changes it.
 	 */
-	as_of?: string;
+	as_of?: Instant | 'act' | 'approved';
 };
 /** A deeper layer `P` of `C`'s output `O`: `where` filters that layer's rows (a list) or nulls it (a ref), never removing the root. */
 type LayerRequest<C, P, O = 'default'> = {
 	where?: LayerWhere<C, P, O>;
 	fields?: readonly LayerField<C, P, O>[];
 	order_by?: LayerOrderBy<LayerField<C, P, O> & string>;
-	/** 1 to 10,000 (the default) rows per parent row. */
+	/** 1 to 10,000 rows per parent row. Without it, every row of each parent, refused past 10,000 (`too_large`). */
 	limit?: number;
 	search?: string;
 	aggregate?: LayerAggregate<C, P, O>;
@@ -255,7 +255,7 @@ type ReadNodeBase = {
 	readonly after?: Cursor;
 	readonly search?: unknown;
 	readonly aggregate?: object;
-	readonly as_of?: string;
+	readonly as_of?: Instant | 'act' | 'approved';
 	readonly [relation: string]: unknown;
 };
 /** The loose shape every read request satisfies: read roots mapped to their options and nested relation layers. */
@@ -323,7 +323,7 @@ export type LayerRow<
 		]: ColumnValue<T, F>;
 	} & { readonly [Q in S]: SubAnswer<C, `${P}.${Q}`, R, T, Q> }
 >;
-export type RootRow<C extends string, R> = LayerRow<C, C, R> & RowState;
+export type RootRow<C extends string, R> = LayerRow<C, C, R> & RowState<C>;
 /**
  * A first page's `total`: every row the read matches (scope, `where`, text search), its `limit` aside. A later page
  * (`after`) has none: it reads the same rows past its cursor, so the first page's count stands.
@@ -811,7 +811,7 @@ export type IsMultiLanguage = [ExtraLanguages] extends [never] ? false : true;
 export type MessageKey = keyof NamesPart<'messages'> & string;
 /** A catalogue key whose base text has no `{placeholder}` tokens. */
 export type PlainMessageKey = {
-	[K in MessageKey]: NamesPart<'messages'>[K] extends `${string}{${string}}${string}` ? never : K;
+	[K in MessageKey]: [Placeholders<NamesPart<'messages'>[K]>] extends [never] ? K : never;
 }[MessageKey];
 /** A static copy slot on a declaration: requires a declared catalogue key in multi-language workspaces, else any string. */
 export type StaticMsg = IsMultiLanguage extends true ? PlainMessageKey : string;
@@ -822,7 +822,16 @@ export type LocalizedMessage = {
 	readonly values?: { readonly [name: string]: string | number };
 	readonly [localizedMessage]?: true;
 };
-type Placeholders<S> = S extends `${string}{${infer P}}${infer R}` ? P | Placeholders<R> : never;
+type Chars<S, Found = never> = S extends `${infer C}${infer Rest}` ? Chars<Rest, Found | C> : Found;
+type WordChar = Chars<'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_'>;
+/** `P` when it is a name: one or more word characters. */
+type Word<P, Left = P> = Left extends `${infer C}${infer Rest}`
+	? C extends WordChar ? Word<P, Rest> : never
+	: P extends '' ? never : P;
+/** The names a text's `{name}` tokens hold, as the runtime fills them (`{\w+}`): any other braces are the text's own. */
+type Placeholders<S> = S extends `${string}{${infer After}`
+	? (After extends `${infer P}}${string}` ? Word<P> : never) | Placeholders<After>
+	: never;
 /** The `{placeholder}` values of a catalogue message, named by its base (`+messages.ts`) text. */
 export type MessageValues<K extends MessageKey> = {
 	readonly [P in Placeholders<NamesPart<'messages'>[K]>]: string | number;

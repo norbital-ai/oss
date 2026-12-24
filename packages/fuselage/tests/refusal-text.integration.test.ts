@@ -111,8 +111,7 @@ layer(Fixture, { excludeTestServices: true })('refusal text', (it) => {
 				authority: ops.authority,
 				bindings: { now: t.clock.now(), today: t.clock.now().slice(0, 10), tz: 'UTC' }
 			});
-			const { failed } = yield* t.run_due();
-			expect(failed).toMatchObject([{ automation: 'restock', error: 'Only 0 of 2 nuts are in stock.' }]);
+			expect((yield* Effect.flip(t.run_due())).runs).toMatchObject([{ automation: 'restock', error: 'Only 0 of 2 nuts are in stock.' }]);
 			expect(
 				yield* t.db.rows(Schema.Struct({ code: Schema.String }), {
 					text: `SELECT error->>'code' AS code FROM sys_run WHERE automation = 'restock'`,

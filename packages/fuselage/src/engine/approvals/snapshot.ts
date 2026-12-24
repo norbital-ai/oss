@@ -66,6 +66,8 @@ export const Checkpoint = Schema.Struct({
 	id: Schema.String,
 	op: Schema.Literals(['create', 'update', 'delete']),
 	before: Schema.NullOr(Schema.Number),
+	/** The act wrote it without naming it (a callback's `with`, a nested child): its verdict was not asked about it. */
+	unnamed: Schema.optionalKey(Schema.Literal(true)),
 	o: Schema.optionalKey(Schema.NullOr(Schema.Json))
 }).pipe(Schema.encodeKeys({ model: 'collection' }));
 export type Checkpoint = typeof Checkpoint.Type;

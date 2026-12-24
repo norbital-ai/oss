@@ -99,7 +99,7 @@ export default {
 	automation: {
 		on_msg: {
 			body: function* (_input, ctx) {
-				const ids = ctx.trigger?.records ?? [];
+				const ids = (ctx.trigger?.changes ?? []).map(({ id }) => id);
 				for (const id of ids) {
 					const msgs = yield* ctx.query({ sys_message: { where: { id: { eq: id } }, fields: ['text', 'direction', 'conversation'], limit: 1 } });
 					const row = msgs.sys_message.rows[0];
@@ -125,7 +125,7 @@ export default {
 		},
 		other_msg: {
 			body: function* (_input, ctx) {
-				const ids = ctx.trigger?.records ?? [];
+				const ids = (ctx.trigger?.changes ?? []).map(({ id }) => id);
 				for (const id of ids) {
 					const msgs = yield* ctx.query({ sys_message: { where: { id: { eq: id } }, fields: ['text'], limit: 1 } });
 					const row = msgs.sys_message.rows[0];
@@ -135,7 +135,7 @@ export default {
 		},
 		steer_worker: {
 			body: function* (input, ctx) {
-				return yield* ctx.ai.sys_2.task({
+				yield* ctx.ai.sys_2.task({
 					key: input.key,
 					description: 'Steerable worker',
 					prompt: 'Process ' + input.note
@@ -144,7 +144,7 @@ export default {
 		},
 		other_policy_worker: {
 			body: function* (input, ctx) {
-				return yield* ctx.ai.sys_2.task({
+				yield* ctx.ai.sys_2.task({
 					key: input.key,
 					description: 'Isolated worker',
 					prompt: 'Process ' + input.note

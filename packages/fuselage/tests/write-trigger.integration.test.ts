@@ -1,7 +1,8 @@
 // An automation listening to a system model's writes: an accepted invitation creates the `sys_user`, and the
-// automation runs once after that commit, as the system identity with its policies, with the written ids. An identity
+// automation runs once after that commit, as the system identity with its policies, with what was written. An identity
 // write made inside a run chains one deeper, so a listener rewriting the user it heard stops at the depth limit. A
-// listener follows the same change filter as an effect: a roll-up that moves no stored field queues nothing.
+// listener follows the same change filter as an effect: a roll-up that moves no stored field queues nothing. A batch
+// window keeps every model and verb it held, a delete its references, and past the limit nothing but `overflow`.
 import { expect, it, layer } from '@effect/vitest';
 import { Context, Effect, Layer, Result, Schema } from 'effect';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
@@ -101,7 +102,7 @@ const signIn = (email: string) =>
 
 const guest = program(`export default { automation: { provision: { body: function* (_, ctx) {
 	const t = ctx.trigger;
-	yield* ctx.act({ 'profiles.create': t.records.map((user) => ({ user: t.cause + ':' + t.model + ':' + t.verb + ':' + user })) });
+	yield* ctx.act({ 'profiles.create': t.changes.map(({ model, verb, id }) => ({ user: t.cause + ':' + model + ':' + verb + ':' + id })) });
 } } } };`);
 
 const workspace = Layer.effectContext(
@@ -264,7 +265,72 @@ it.effect('a roll-up that moves no stored field of its parent queues no write ev
 		expect(yield* heard).toEqual([]);
 		expect((yield* act('orders', 'update', [{ target: order.id, set: { title: 'Renamed' } }])).kind).toBe('committed');
 		expect(yield* heard).toEqual([{ state: 'queued' }]);
-		yield* t.run_due();
+		yield* Effect.flip(t.run_due());
 		expect(yield* heard).toEqual([{ state: 'failed' }]);
+	}).pipe(Effect.scoped)
+);
+
+const kept = Result.getOrThrow(
+	decode_projected_manifest({
+		...ordersSpec,
+		automations: {
+			window: {
+				description: 'Hears orders and their lines, a window at a time',
+				policies: ['auditor'],
+				on: [{ model: 'orders' }, { model: 'lines', verbs: ['create', 'delete'] }],
+				batch: '10s'
+			},
+			gone: { description: 'Hears each deleted order', policies: ['auditor'], on: [{ model: 'orders', verbs: ['delete'] }] }
+		}
+	})
+);
+
+it.effect('a batch window keeps each change of every model and verb once and a delete its references; past the limit it keeps none', () =>
+	Effect.gen(function* () {
+		const context = yield* Layer.build(TestWorkspace.layer({ manifest: kept, guest: yield* program('export default {};') }));
+		const t = Context.get(context, TestWorkspace),
+			admin = yield* t.as(t.admin);
+		const act = (acts: { readonly [callable: string]: Json }) =>
+			Effect.map(admin.act(acts), (outcome) => (outcome.kind === 'committed' ? outcome.records : []));
+		const triggers = (automation: string) =>
+			t.db
+				.rows(
+					Schema.Struct({ trigger: Schema.Struct({ changes: Schema.Array(Schema.Json), overflow: Schema.optionalKey(Schema.Boolean) }) }),
+					{ text: `SELECT trigger FROM sys_run WHERE automation = $1 AND state = 'queued'`, params: [automation] }
+				)
+				.pipe(Effect.map((rows) => rows.map((row) => row.trigger)));
+		const [customer] = yield* act({ 'customers.create': [{ name: 'Acme' }] });
+		const of = { region: 'north', customer: customer?.id ?? null };
+		const made = yield* act({
+			'orders.create': [{ ...of, title: 'Order', lines: [{ label: 'a', amount: '1.00' }, { label: 'b', amount: '2.00' }] }]
+		});
+		let [head] = made.filter((record) => record.model === 'orders');
+		const order = head?.id ?? '',
+			lines = made.flatMap((record) => (record.model === 'lines' ? [record.id] : []));
+		// the same order twice: one change
+		for (const title of ['Renamed', 'Renamed again'])
+			[head] = yield* act({ 'orders.update': [{ target: { id: order, revision: head?.revision ?? 0 }, set: { title } }] });
+		yield* act({ 'orders.delete': [{ target: { id: order, revision: head?.revision ?? 0 } }] });
+		const gone = { model: 'orders', verb: 'delete', id: order, refs: { customer: customer?.id } };
+		expect(yield* triggers('gone')).toEqual([{ changes: [gone] }]);
+		const [window, ...others] = yield* triggers('window');
+		expect(others).toEqual([]);
+		expect(window?.overflow).toBeUndefined();
+		expect(window?.changes).toHaveLength(7);
+		expect(window?.changes).toEqual(
+			expect.arrayContaining([
+				{ model: 'orders', verb: 'create', id: order },
+				...lines.map((id) => ({ model: 'lines', verb: 'create', id })),
+				{ model: 'orders', verb: 'update', id: order },
+				gone,
+				// the lines its delete took with it
+				...lines.map((id) => ({ model: 'lines', verb: 'delete', id, refs: { order } }))
+			])
+		);
+		// one more than the limit in the same window: the list is given up, and stays given up
+		const many = Array.from({ length: LIMITS.triggerRecords }, (_, i) => ({ label: `line ${i}`, amount: '1.00' }));
+		yield* act({ 'orders.create': [{ ...of, title: 'Large', lines: many }] });
+		yield* act({ 'orders.create': [{ ...of, title: 'After' }] });
+		expect(yield* triggers('window')).toEqual([{ changes: [], overflow: true }]);
 	}).pipe(Effect.scoped)
 );

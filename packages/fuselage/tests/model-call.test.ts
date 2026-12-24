@@ -15,6 +15,7 @@ import { clock_probe } from './support/clock-probe.ts';
 const notices = Layer.succeed(WorkspaceNotices, {
 	tell: () => Effect.void,
 	failed: () => Effect.void,
+	paced: () => Effect.void,
 	spending: Effect.void
 });
 const request = { model: 'default', system: '', messages: [] };

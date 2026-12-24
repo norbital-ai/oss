@@ -1,4 +1,5 @@
 // engine/files/parse.ts, pure: a file sync's built-in parsers and which parser an upload is read with.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from '@effect/vitest';
 import { csv_of } from '../src/engine/files/csv.ts';
 import type { Fields } from '@norbital-ai/store/kind';
@@ -49,11 +50,54 @@ describe('built-in parsers', () => {
 		});
 	});
 
-	it('a sheet without a required column is refused at the header row, by its caption', () => {
+	it('xlsx: a cell formatted as a date, a time or both reaches a text column as a person writes it; a plain number stays', () => {
+		// a workbook as a spreadsheet program saves it: each dated cell is a serial whose style names its number format
+		const book = new Uint8Array(readFileSync(new URL('./fixtures/files/clock.xlsx', import.meta.url)));
+		const fields: Fields = {
+			at: { kind: 'text' },
+			start: { kind: 'text' },
+			day: { kind: 'text' },
+			typed: { kind: 'text' },
+			written: { kind: 'text' },
+			elapsed: { kind: 'text' },
+			amount: { kind: 'text' },
+			when: { kind: 'instant', optional: true },
+			on: { kind: 'date', optional: true }
+		};
+		expect(parseBuiltin('xlsx', book, fields, { required: [], tz: 'Asia/Singapore' })).toEqual({
+			records: [
+				{
+					at: '2026-03-26 22:00', // yyyy-mm-dd hh:mm
+					start: '08:00', // h:mm
+					day: '2026-03-26', // mm-dd-yy
+					typed: '8',
+					written: '08:00',
+					elapsed: '08:00', // [h]:mm:ss
+					amount: '1234.5', // #,##0.00 "days";[Red]-#,##0.00
+					// a typed column reads the same cell as before
+					when: '2026-03-26T14:00:00.000Z',
+					on: '2026-03-26',
+					$at: 2
+				},
+				{
+					at: '2026-03-27 06:30', // m/d/yy h:mm
+					start: '17:45', // h:mm:ss AM/PM of 17:45:20, to the minute as a `time` column reads it
+					day: '2026-03-27', // yyyy"年"m"月"d"日"
+					typed: '0.5', // 0.00
+					written: '2026-03-27 06:30',
+					amount: '46107', // 0
+					$at: 3
+				}
+			],
+			findings: []
+		});
+	});
+
+	it('a sheet without a required column is refused at the header row, by its name', () => {
 		expect(parse('xlsx', xlsxOf([['Employee', 'hours']]))).toEqual({
 			records: [],
 			findings: [
-				{ at: 1, field: 'Date', message: 'The file has no such column.', severity: 'refuse' }
+				{ at: 1, field: 'day', message: 'The file has no such column.', severity: 'refuse' }
 			]
 		});
 	});

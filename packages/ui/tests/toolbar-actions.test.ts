@@ -541,6 +541,138 @@ it.live('an import whose findings refuse says nothing was imported and lists the
 	})
 );
 
+it.live("two file syncs of one model are told apart by each one's catalogue label, else by its name", () =>
+	Effect.gen(function* () {
+		const catalog: NonNullable<KindsHost['catalog']> = {
+			jobs: {
+				record_label: 'record.name',
+				label: ['name'],
+				fields: { name: { kind: 'text' } },
+				syncs: {
+					sheet: { kind: 'file', import: true },
+					time_clock: { kind: 'file', import: true }
+				}
+			}
+		};
+		const { fuselage } = yield* browser(() =>
+			fakeFuselage({
+				catalog,
+				t: (key) => (key === 'models.jobs.syncs.sheet.label' ? 'Feuille de paie' : key)
+			})
+		);
+		yield* browser(() =>
+			show({
+				fuselage,
+				catalog,
+				of: 'jobs',
+				upload: (file) => Effect.succeed({ id: 'f1', name: file.name, mime: file.type })
+			})
+		);
+		yield* browser(() => open());
+		assert.ok(textOf(row('import:sheet')).includes('Import… · Feuille de paie'));
+		assert.ok(textOf(row('template:sheet')).includes('Download template · Feuille de paie'));
+		assert.ok(textOf(row('import:time_clock')).includes('Import… · Time clock'));
+	})
+);
+
+/** One import of `jobs.sync.sheet` that already ended with `result`: the toolbar after its file was picked. */
+const imported = (result: RunRow['result'], t?: ViewFuselage['t']) =>
+	Effect.gen(function* () {
+		const runs: NonNullable<ViewFuselage['runs']> = () =>
+			Stream.make({
+				rows: [{ id: 'run-1', automation: 'jobs.sync.sheet', status: 'succeeded' as const, result }],
+				next: null
+			}).pipe(Stream.concat(Stream.never));
+		const catalog: NonNullable<KindsHost['catalog']> = {
+			jobs: {
+				record_label: 'record.name',
+				label: ['name'],
+				fields: { name: { kind: 'text' } },
+				syncs: { sheet: { kind: 'file', import: true } }
+			}
+		};
+		const { fuselage } = yield* browser(() =>
+			fakeFuselage({ runs, catalog, ...(t === undefined ? {} : { t }) })
+		);
+		const target = yield* browser(() =>
+			show({
+				fuselage,
+				catalog,
+				of: 'jobs',
+				upload: (file) => Effect.succeed({ id: 'f1', name: file.name, mime: file.type })
+			})
+		);
+		const input = element<HTMLInputElement>(target, '[data-view-import]');
+		Object.defineProperty(input, 'files', {
+			value: [new File(['x'], 'jobs.xlsx')],
+			configurable: true
+		});
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+		yield* browser(() => settle());
+	});
+
+it.live("a finding that names a message key is read in the reader's language, else as its stored text", () =>
+	Effect.gen(function* () {
+		yield* imported(
+			{
+				applied: false,
+				findings: [
+					{
+						at: 2,
+						field: 'name',
+						message: 'Keep it under 5 letters.',
+						i18n: { key: 'jobs.long', values: { max: 5 } },
+						severity: 'refuse'
+					},
+					{ at: 3, message: 'Said as it is.', severity: 'refuse' },
+					// a key this reader's catalogue does not hold
+					{ at: 4, message: 'Kept as stored.', i18n: { key: 'jobs.gone' }, severity: 'refuse' }
+				]
+			},
+			(key, vars) => (key === 'jobs.long' ? `Au plus ${vars?.['max']} lettres.` : key)
+		);
+		const listed = textOf(element<HTMLElement>(document, '[data-import-findings]'));
+		assert.match(listed, /Row 2 · Name: Au plus 5 lettres\./);
+		assert.match(listed, /Row 3: Said as it is\./);
+		assert.match(listed, /Row 4: Kept as stored\./);
+	})
+);
+
+it.live("a finding's column is captioned as the sheet's header is, in the reader's language", () =>
+	Effect.gen(function* () {
+		const captions: { readonly [key: string]: string } = {
+			'models.jobs.syncs.sheet.schema.fields.clock_in': 'Pointage',
+			'models.jobs.fields.name': 'Nom'
+		};
+		yield* imported(
+			{
+				applied: false,
+				findings: [
+					{ at: 7, field: 'clock_in', message: 'Not a time.', severity: 'refuse' },
+					{ at: 8, field: 'name', message: 'Too long.', severity: 'refuse' },
+					{ at: 9, field: 'hours', message: 'Not a number.', severity: 'refuse' }
+				]
+			},
+			(key) => captions[key] ?? key
+		);
+		const listed = textOf(element<HTMLElement>(document, '[data-import-findings]'));
+		// the sync's own column caption, then the model field's, then the name
+		assert.match(listed, /Row 7 · Pointage: Not a time\./);
+		assert.match(listed, /Row 8 · Nom: Too long\./);
+		assert.match(listed, /Row 9 · Hours: Not a number\./);
+	})
+);
+
+it.live('an import held for approval says so, in the words of a held write', () =>
+	Effect.gen(function* () {
+		yield* imported({ pending_approval: true, findings: [] });
+		assert.deepEqual(
+			toasts.map((t) => [t.tone, t.text]),
+			[['info', 'Submitted for review']]
+		);
+	})
+);
+
 // Custom record-header actions use the same feedback as generated forms and toolbar items.
 it.live(
 	'shared outcome feedback covers all action outcomes and honors localized success text',

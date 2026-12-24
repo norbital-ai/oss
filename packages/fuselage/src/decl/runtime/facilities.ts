@@ -59,7 +59,7 @@ import type {
  * Who or what triggered an automation run (`sys_run.trigger`, `ctx.trigger`). It never grants authority: every run
  * executes as the reserved system identity holding its automation's `policies`. A `person` started it by hand (Run now,
  * the `start` callable, an envoy), `agent` set when Norbius started it in that conversation for them; else the `system`
- * did: a `cron`, a model `effect` after `verb` on `records`, a `write` (a committed `verb` on `model`'s `records`),
+ * did: a `cron`, a model `effect` after `verb` on `records`, a `write` (the committed `changes` it listens to),
  * a `time` trigger on `model`'s `field` at `offset`, or a `schedule` from code (`key`, `at`, `by`). `visitor` is set when
  * someone not signed in caused the run (a public page or form, a public chat), however many runs lie between: it waits
  * behind everyone else's due runs.
@@ -97,17 +97,23 @@ export type CronTrigger = {
 	readonly at: Instant;
 };
 /**
- * A committed `verb` on `model`'s `records` that an automation listens to (`on: [{ model, verbs?, changed?, where?, enters? }]`);
- * in a listener's body it narrows per declared listener, its records typed as that model's ids. When a `batch` window
- * spans multiple models/verbs or exceeds `LIMITS.triggerRecords`, `overflow` is `true` and `records` is empty so
- * the run queries current state directly.
+ * One committed write a write trigger carries: `verb` on record `id` of `model`. A delete also carries `refs`, the
+ * references to one model the row held (it is gone, so they can no longer be read).
  */
-export type WriteTrigger<M extends string = ModelName, V extends 'create' | 'update' | 'delete' = 'create' | 'update' | 'delete'> = {
+export type Written<M extends string = ModelName, V extends 'create' | 'update' | 'delete' = 'create' | 'update' | 'delete'> =
+	M extends unknown
+		? { readonly model: M; readonly verb: V; readonly id: Id<M>; readonly refs?: Readonly<Record<string, string>> }
+		: never;
+/**
+ * The committed writes an automation listens to (`on: [{ model, verbs?, changed?, where?, enters? }]`): `changes` lists
+ * each once, typed by the models and verbs its listeners declare; a `batch` window lists every model and verb it held.
+ * A window of more than `LIMITS.triggerRecords` (2,000) changes sets `overflow` and lists none, so the run queries
+ * current state directly.
+ */
+export type WriteTrigger<W = Written> = {
 	readonly kind: 'system';
 	readonly cause: 'write';
-	readonly model: M;
-	readonly verb: V;
-	readonly records: readonly Id<M>[];
+	readonly changes: readonly W[];
 	readonly overflow?: true;
 	readonly visitor?: true;
 	readonly by?: TriggerBy;
@@ -160,7 +166,9 @@ export type ScheduleOptions<G extends string = Grain, T extends string = TimeOfD
  * success (dropped on failure or refusal); the run executes under its own automation's `policies`, never the caller's.
  * Due at once when `at` is omitted; `at` takes a branded `Instant` or `{ day: PlainDate, time?, zone? }`. With `key`,
  * the key is local to the target automation. `replace` replaces the whole request, `keep` preserves it, and
- * `earliest` keeps the request with the earliest effective deadline (first wins ties).
+ * `earliest` keeps the request with the earliest effective deadline (first wins ties). A run's first schedule of its own
+ * automation continues it and is never a chain level; started again more than 30 times a minute it is held back a minute
+ * and administrators are told. Any other schedule starts a child one level deeper, at most 8 deep.
  * @example
  * yield* ctx.schedule('invoice_remind', { invoice: row.id }, {
  * 	at: row.due_at,
@@ -186,7 +194,7 @@ export interface Unschedule {
 	<const A extends string>(automation: Is<A, JobName>, key: string): Eff<{ readonly cancelled: boolean }>;
 }
 
-// ── notices: one shape for `ctx.notify`, approval effects included ──
+// ── notices: one shape for `ctx.notify` ──
 /**
  * Whom a notice goes to: a team's members, one member, or a policy's holders. A model effect's team or policy notice
  * never reaches the writer whose write ran it: no one is told about their own change. `{ user }` reaches whomever it
@@ -194,13 +202,6 @@ export interface Unschedule {
  * everyone they name, the person who started it included.
  */
 export type Recipient = { team: Id<'sys_team'> } | { user: Id<'sys_user'> } | { policy: PolicyName };
-/**
- * A model effect's approval roles: the request's `'requester'` or the current step's `'approvers'` (teams and users),
- * resolved only in an approval event (`ctx.event.kind === 'approval'`). `'approvers'` resolves at delivery against
- * active staff, leaves out the requester, and sends nothing once the request has closed. Both resolve to members by
- * name, so neither leaves out the writer: `'requester'` reaches the requester on their own move.
- */
-export type ApprovalRecipient = 'requester' | 'approvers';
 /**
  * A file a notice carries: a stored file, bytes the run holds (`ctx.convert.record`'s answer, kept by the delivery until
  * sent), or a document converted at delivery (after the commit, retried with the delivery) from Markdown or HTML to a
@@ -238,23 +239,20 @@ export type NoticeLink = (
  * codes, not `ctx.notify`; send SMS notifications via an SMS `chat` integration or an `http` integration.
  *
  * Code decides wording, grouping and which events notify, and each recipient reads the notice in their own language.
- * Approvers already hear of approvals, and administrators of a failed automation, sync or connection.
+ * Approvers already hear of approvals, and administrators of a failed automation, model effect, sync or connection.
  * @example
  * { title: 'notifications.review_job.title', description: msg('notifications.review_job.description', { name }),
  *   to: [{ team: project.review_team }],
  *   link: { model: 'projects', id: project.id }, via: ['email', hotline.id],
  *   attachments: [{ document: { html }, to: 'pdf', name: 'Brief.pdf' }], once: `review:${project.id}` }
  */
-export type Notice<To = Recipient> = {
+export type Notice = {
 	/** Notice heading (plain key or `msg(key, values)` in multi-language workspaces; string or `msg(...)` in single-language). */
 	title: NoticeMsg;
 	/** Optional notice body (plain key or `msg(key, values)` in multi-language workspaces), shown in inbox, push, email and `via` channels. */
 	description?: NoticeMsg;
-	/**
-	 * Target recipients: `{ user }`, `{ team }`, `{ policy }` (and `'requester'` / `'approvers'` in approval effects). A
-	 * model effect's team or policy notice leaves out the writer (`Recipient`).
-	 */
-	to: readonly To[];
+	/** Target recipients: `{ user }`, `{ team }`, `{ policy }`. A model effect's team or policy notice leaves out the writer (`Recipient`). */
+	to: readonly Recipient[];
 	/**
 	 * The channels beyond the inbox and push: `'email'` (the host's transactional mail) and active workspace-owned
 	 * conversation instances (runtime `sys_integration` rows with `owner: null`, wrapped with `instance_id`) that send
@@ -263,30 +261,27 @@ export type Notice<To = Recipient> = {
 	via?: readonly ('email' | InstanceId<ConversationDefinition>)[];
 	/** Optional files or render-at-delivery documents attached to the inbox notice and `via` channel sends. */
 	attachments?: readonly NoticeAttachment[];
-	/** Target opened in the workspace or browser (record sheet, workspace path, or external URL); defaults to the event's record. */
+	/** Target opened in the workspace or browser (record sheet, workspace path, or external URL). */
 	link?: NoticeLink;
 	/** Deduplication key (scoped per recipient for inbox/email/push), so retried business work does not repeat notices. */
 	once?: string;
 };
 /**
  * `ctx.notify`: queues notices, delivered after the current write commits; a notice never delays or fails the write.
- * Automations notify under their declared `policies`; model effects notify as the writer, after a committed write or
- * approval move. A model effect's team or policy recipient leaves out the writer (`Recipient`).
+ * Automations notify under their declared `policies`; model effects notify as the writer, after a committed write.
+ * A model effect's team or policy recipient leaves out the writer (`Recipient`).
  *
  * Inbox notices fan out to live views and push subscriptions (`fuselage.push`); `via: ['email']` adds transactional email
  * (`fuselage.mail`, the host's `mail` transport). `messages` returns the `sys_message` ids queued for any `via` conversation
  * instances (queue admission, as `ctx.send`'s).
  * @example
  * update: { effect: function* (changes, ctx) {
- * 	if (ctx.event.kind !== 'write') return;
  * 	yield* ctx.notify(changes.map(({ after }) => ({
  * 		title: msg('notifications.project_moved.title', { project: after.name }), to: [{ team: after.review_team }],
  * 		link: { model: 'projects', id: after.id }, once: `project-moved:${after.id}` })));
  * } }
  */
-export type Notify<To = Recipient> = (
-	notice: Notice<To> | readonly Notice<To>[]
-) => Eff<{ readonly messages: readonly Id<'sys_message'>[] }>;
+export type Notify = (notice: Notice | readonly Notice[]) => Eff<{ readonly messages: readonly Id<'sys_message'>[] }>;
 
 // ── facility errors ──
 /** What a facility call fails with. */

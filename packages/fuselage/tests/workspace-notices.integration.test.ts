@@ -390,7 +390,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				// a person, and the agent of one
 				const own = yield* started('refuse'),
 					agents = yield* started('refuse', { conversation: 'c1' });
-				yield* t.run_due();
+				yield* Effect.flip(t.run_due());
 				expect(yield* ended(own)).toEqual(refused);
 				expect(yield* ended(agents)).toEqual(refused);
 				// a run a person stopped ended as they chose
@@ -409,12 +409,12 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 
 				t.clock.advance('1d');
 				yield* started('break');
-				yield* t.run_due();
+				yield* Effect.flip(t.run_due());
 				expect(told_of()).toEqual(['Nothing to pay this month', 'No such account']);
 				expect(yield* told(title)).toHaveLength(6);
 				// a write the platform refused is the automation's own mistake
 				const wrote = yield* started('write');
-				yield* t.run_due();
+				yield* Effect.flip(t.run_due());
 				const [refusal] = yield* ended(wrote);
 				expect(told_of()).toEqual([
 					'Nothing to pay this month',

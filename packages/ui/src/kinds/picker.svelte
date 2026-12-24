@@ -36,7 +36,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		order_by?: OrderByOf<C> & Json;
 		/** Rows shown per search (default 20); never caps what is searched. */
 		limit?: number;
-		/** The id on the control, for `<label for>`. */
+		/** The id on the control, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Shows the chosen row's label, linked when available; an enclosing readonly form sets it. */
 		readonly?: boolean;
@@ -54,7 +54,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Input from '../primitives/input/input.svelte';
 	import { label as title } from '@norbital-ai/store/label';
-	import { cn, ui_text, use_controls } from '../primitives/utils.js';
+	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { Effect } from 'effect';
 	import { observe_once as queryState } from '../effect/index.js';
 	import { is_id } from '../form/form-state.svelte.js';
@@ -74,7 +74,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		where,
 		order_by,
 		limit = 20,
-		id,
+		id = claimFieldControl(),
 		readonly,
 		disabled,
 		invalid = false

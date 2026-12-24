@@ -1,9 +1,8 @@
 import { madeBy, madeByCaller, originOfRun } from '../log.ts';
 import { teamGraph, teamPolicies } from '../identity/graph.ts';
-import { memberTeams, membershipModels } from '../identity/teams.ts';
+import { membershipModels } from '../identity/teams.ts';
 import { Authorities } from '../identity/actor.ts';
-import { actor_ref } from '../access/actor.ts';
-import { gates_sql, step_sql } from '../approvals/sql.ts';
+import { acting_member, actor_ref } from '../access/actor.ts';
 import { runPiece } from './rows.ts';
 // One body execution path for queued attempts and request calls. Only a durable attempt supplies ledger controls.
 import { Cause, Clock, Deferred, Effect, Exit, Layer, Option, Predicate, Result, Schema, Semaphore } from 'effect';
@@ -62,7 +61,7 @@ import { effectOf, next_due } from './queue.ts';
 import { effectImages, loadInputRows } from './input.ts';
 import { parseGrainSeconds, timerCurrent } from './timers.ts';
 import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
-import { BUCKET_MS, iso } from './time.ts';
+import { iso } from './time.ts';
 type Starter = Holder;
 const EFFECTS = new Set(['act', 'schedule', 'unschedule', 'notify', 'send', 'request', 'progress']);
 /**
@@ -334,8 +333,11 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 					verifiedStarter = { epoch, writes, today };
 				});
 				yield* checkStarter();
-				if (modelEffect !== undefined && job?.event === undefined)
-					return yield* FuselageError.make('invalid_input', 'decode', 'The effect run has no decoded event.');
+				// `ctx.starter`: the member the start's actor acts as, the one `actor.*` reads; an envoy's is resolved here
+				const asker = starter === undefined ? null : (acting_member(starter)?.id ?? null);
+				const asked = starter?.kind === 'envoy' && asker !== null
+					? yield* members.member(db, live.publish, asker)
+					: (run.caller ?? run.starter);
 				// A run's browser tab is its own: closed by this scope on success, failure or interruption.
 				const browseProfile = automationBrowserProfile(run.automation, run.id);
 				yield* browser.scoped(browseProfile).pipe(Effect.mapError((error) => FuselageError.make(error._tag === 'Unavailable' ? 'unavailable' : 'upstream', 'facility', error.message, error)));
@@ -932,15 +934,10 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 										);
 									schedInput = decoded.value ?? {};
 								}
-								// A single future wake on a stable key can continue even at sub-bucket intervals.
-								// Extra children and immediate loops consume depth.
+								// A run's first schedule of its own automation is its continuation, never a chain level: the pace guard
+								// (`LIMITS.wakeSpin`) is a loop's brake. A second one, or another automation, is a child one deeper.
 								const isSelf = call.automation === run.automation;
-								const sameKey = run.trigger?.kind === 'system' && run.trigger.cause === 'schedule'
-									&& run.trigger.key === call.key;
-								const keyedWake = at > now && call.key !== undefined && (run.cause !== 'schedule' || sameKey);
-								const isSingleSelfContinuation = selfScheduled === 0 && isSelf && (keyedWake || at - now >= BUCKET_MS);
-								if (isSelf) selfScheduled++;
-								const depth = isSingleSelfContinuation ? run.depth : run.depth + 1;
+								const depth = isSelf && selfScheduled++ === 0 ? run.depth : run.depth + 1;
 								if (depth > LIMITS.writeDepth)
 									return cross_failure('depth', `Runs chain at most ${LIMITS.writeDepth} deep.`);
 								const runKey = call.key;
@@ -980,17 +977,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							}
 							case 'notify': {
 								const key = keyOf('notify', '', call.notices);
-								const event = job?.event;
-								const approval = event?.kind === 'approval' ? event : undefined;
-								const approvers = approval === undefined ? [] : yield* db.rows(Schema.Struct({ id: Schema.String }), {
-									text: `SELECT u.id FROM fus_approvals a JOIN sys_user u ON
-									EXISTS (SELECT 1 FROM jsonb_array_elements(${gates_sql(step_sql('a'))}) AS gate(g)
-										WHERE g -> 'users' ? u.id OR g -> 'teams' ?| ${memberTeams(m.workspace, "$2")})
-									WHERE a.id = $1::uuid AND a.state = 'Pending' AND u.active AND u.kind = 'staff'
-									AND a.requestor <> 'member:' || u.id AND a.requestor_user IS DISTINCT FROM u.id`,
-									params: [approval.request, ...(m.workspace.memberships === undefined ? [] : [iso(yield* Clock.currentTimeMillis)])]
-								});
-								const first = approval?.records[0];
 								const bins = call.bins ?? [];
 								const many = decodeJsonArray(call.notices);
 								const notices: Json = Option.isSome(many)
@@ -999,11 +985,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								const rows = yield* noticeRows(notices, {
 									manifest: m,
 									id: key,
-									...(modelEffect === undefined || first === undefined ? {} : { link: { model: modelEffect.model, id: first.id } }),
-									...(approval === undefined ? {} : { approval: {
-										requester: approval.requester,
-										approvers: { teams: [], users: approvers.map((user) => user.id) }
-									} }),
 									skip: raiserOf(m, run, holder)
 								}).pipe(Effect.provideService(TenantDb, db));
 								const teams = teamPolicies(yield* teamGraph(db));
@@ -1087,7 +1068,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 									? withInputDefaults(m.automations[run.automation]?.input, input, b)
 									: input,
 							ctx: {
-								...(job?.event === undefined ? {} : { event: job.event }),
 								actor: holder.actor,
 								now: b.now,
 								today: b.today,
@@ -1101,7 +1081,11 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 											run: {
 												...(job === undefined ? {} : { id: run.id }),
 												// a run enqueued with no trigger (a seed pack's start) reads as the system's schedule
-												trigger: run.trigger ?? { kind: 'system' as const, cause: 'schedule' as const, key: null, at: b.now }
+												trigger: run.trigger ?? { kind: 'system' as const, cause: 'schedule' as const, key: null, at: b.now },
+												starter: asker === null ? null : {
+													id: asker,
+													policies: asked === null ? [] : asked.admin ? Object.keys(m.policies) : asked.policies
+												}
 											}
 										}
 									: {})
@@ -1188,7 +1172,10 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 		input = decoded.value ?? null;
 		const id = yield* newId;
 		const holder: Holder = { actor: { kind: 'system', run: id, by: { automation } }, policies: spec.policies, admin: false };
-		const outcome = yield* invoke({ id, automation, input, cause: 'start', depth: 0, attempts: 1, starter: null, trigger, caller }, holder, input);
+		const outcome = yield* invoke({ id, automation, input, cause: 'start', depth: 0, attempts: 1, starter: null, trigger, caller }, holder, input).pipe(
+			// an answer that breaks its declared `output`, or a guest that never ran, fails here: a failed call all the same
+			Effect.catch((error) => Effect.succeed({ kind: 'failed' as const, error }))
+		);
 		if (outcome.kind === 'failed') {
 			// a call keeps no run row, so this line is all that is left of its failure
 			yield* logs.write({

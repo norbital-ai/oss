@@ -139,6 +139,29 @@ describe('fuselage templates', () => {
 			yield* checkTemplates(root);
 		}).pipe(Effect.provide(NodeServices.layer))
 	);
+	it.live("a changed count changes its digits alone: every other byte stays as the repository's formatter left it", () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const path = yield* Path.Path;
+			const { directory } = yield* fixture;
+			const file = path.join(directory, 'norbital.template.json');
+			// as a formatter leaves it: a short list on one line, which a whole rewrite would spread over four
+			const authored = (models: number) =>
+				`{\n\t"schema_version": 1,\n\t"key": "norbital-fixture",\n\t"name": "Fixture",\n\t"industry": "Operations",\n\t"description": "Fixture workspace",\n\t"visibility": "public",\n\t"counts": {\n\t\t"models": ${models},\n\t\t"apps": 0,\n\t\t"automations": 0\n\t},\n\t"tags": ["Field", "Finance"]\n}\n`;
+			yield* fs.writeFileString(file, authored(12));
+			yield* fs.makeDirectory(path.join(directory, 'src/data/model/agreements'), { recursive: true });
+			yield* fs.writeFileString(path.join(directory, 'src/data/model/agreements/+model.ts'), '');
+			yield* templateMetadata(directory);
+			expect(yield* fs.readFileString(file)).toBe(authored(1));
+			// a file that names no counts yet gains them
+			const { counts: _, ...uncounted } = metadata;
+			yield* fs.writeFileString(file, JSON.stringify(uncounted));
+			yield* templateMetadata(directory);
+			expect(
+				yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(yield* fs.readFileString(file))
+			).toEqual({ ...uncounted, counts: { models: 1, apps: 0, automations: 0 } });
+		}).pipe(Effect.provide(NodeServices.layer))
+	);
 	it.live('requires an exact first-party pin, a committed bun.lock and no .npmrc', () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;

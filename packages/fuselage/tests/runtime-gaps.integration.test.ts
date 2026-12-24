@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, layer } from '@effect/vitest';
 import { Context, Deferred, Effect, Fiber, Layer, Option, Result, Schema } from 'effect';
 import type { Json } from '../src/decl/values.ts';
+import type { EngineError } from '../src/engine/errors.ts';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { Callables, Runs } from '../src/engine/services.ts';
 import { WebRead } from '../src/engine/ports.ts';
@@ -212,7 +213,7 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 			'a running run stops at its next crossing and stays stopped; a stop recorded elsewhere is seen at its next progress',
 			() =>
 				Effect.gen(function* () {
-					let stop: ReturnType<Kit['run_due']> = Effect.succeed({ failed: [] });
+					let stop: Effect.Effect<void, EngineError> = Effect.void;
 					const web: WebRead['Service']['read'] = () =>
 						stop.pipe(
 							Effect.mapError(Port.failure('web')),
@@ -220,7 +221,7 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 						);
 					const { t, runs, start } = yield* setup(web);
 					const id = randomUUID();
-					stop = runs.stop((yield* t.as(t.admin)).authority, id).pipe(Effect.as({ failed: [] }));
+					stop = runs.stop((yield* t.as(t.admin)).authority, id).pipe(Effect.asVoid);
 					yield* start('long', { title: 'never' }, id);
 					yield* t.run_due();
 					expect(
@@ -232,7 +233,7 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 					const other = randomUUID();
 					stop = t.db
 						.write({ text: `UPDATE sys_run SET state = 'stopped' WHERE id = $1`, params: [other] })
-						.pipe(Effect.as({ failed: [] }));
+						.pipe(Effect.asVoid);
 					yield* start('long', { title: 'progress' }, other);
 					yield* t.run_due();
 					expect(yield* sql(t, `SELECT state FROM sys_run WHERE id = $1`, [other])).toEqual([
@@ -396,7 +397,7 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 				yield* act('secrets.create', [{ title: 's', file: hiddenFile }]);
 				yield* start('read_doc', { ref: docFile });
 				yield* start('read_doc', { ref: hiddenFile });
-				yield* t.run_due();
+				yield* Effect.flip(t.run_due());
 				const rows = yield* sql(
 					t,
 					`SELECT input->'ref'->>'name' AS name, state, output, error->>'message' AS message FROM sys_run WHERE automation = 'read_doc' ORDER BY name`

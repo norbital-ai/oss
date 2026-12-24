@@ -26,6 +26,15 @@ export const visitorMark = (visitor: string): string =>
 /** SQL: a platform run's trigger. It has one only to carry `visitorMark`; `at` is SQL text. */
 export const visitorTrigger = (at: string, visitor: string): string =>
 	`CASE WHEN ${visitor} THEN jsonb_build_object('kind', 'system', 'cause', 'schedule', 'key', NULL, 'at', ${at}, 'visitor', true) END`;
+/**
+ * SQL: a batch window's write trigger over `changes` (a jsonb array of what was written): each change once, or none and
+ * `overflow` past `LIMITS.triggerRecords` or where `over` (SQL) holds.
+ */
+const windowTrigger = (changes: string, over = 'false'): string =>
+	`(SELECT CASE WHEN ${over} OR count(*) > ${LIMITS.triggerRecords}
+		THEN '{"kind":"system","cause":"write","changes":[],"overflow":true}'::jsonb
+		ELSE jsonb_build_object('kind','system','cause','write','changes',coalesce(jsonb_agg(w ORDER BY w), '[]'::jsonb)) END
+		FROM (SELECT DISTINCT w FROM jsonb_array_elements(${changes}) w) merged)`;
 /** Every run INSERT belongs to this builder; the registry also supplies the commit's exact wake time. */
 const pieces = new WeakMap<Chain, string[]>();
 export function enqueue(
@@ -66,42 +75,7 @@ export function enqueue(
 		WHERE sys_run.automation = excluded.automation AND sys_run.state = 'queued' AND sys_run.attempts = 0`
 			: options.conflict === 'batch_write'
 				? `ON CONFLICT (key) DO UPDATE SET due_at = least(sys_run.due_at, excluded.due_at),
-		trigger = (CASE
-			WHEN sys_run.trigger->>'model' = excluded.trigger->>'model'
-			 AND sys_run.trigger->>'verb' = excluded.trigger->>'verb'
-			 AND coalesce((sys_run.trigger->>'overflow')::boolean, false) IS NOT TRUE
-			 AND coalesce((excluded.trigger->>'overflow')::boolean, false) IS NOT TRUE
-			THEN (
-				SELECT CASE
-					WHEN count(*) > ${LIMITS.triggerRecords} THEN jsonb_build_object(
-						'kind', 'system', 'cause', 'write',
-						'model', excluded.trigger->>'model',
-						'verb', excluded.trigger->>'verb',
-						'records', '[]'::jsonb,
-						'overflow', true
-					)
-					ELSE jsonb_build_object(
-						'kind', 'system', 'cause', 'write',
-						'model', excluded.trigger->>'model',
-						'verb', excluded.trigger->>'verb',
-						'records', coalesce(jsonb_agg(r ORDER BY r), '[]'::jsonb)
-					)
-				END
-				FROM (
-					SELECT DISTINCT v AS r
-					FROM jsonb_array_elements_text(
-						coalesce(sys_run.trigger->'records', '[]'::jsonb) || coalesce(excluded.trigger->'records', '[]'::jsonb)
-					) AS v
-				) merged
-			)
-			ELSE jsonb_build_object(
-				'kind', 'system', 'cause', 'write',
-				'model', excluded.trigger->>'model',
-				'verb', excluded.trigger->>'verb',
-				'records', '[]'::jsonb,
-				'overflow', true
-			)
-		END) || CASE
+		trigger = ${windowTrigger(`(sys_run.trigger->'changes') || (excluded.trigger->'changes')`, `sys_run.trigger ? 'overflow' OR excluded.trigger ? 'overflow'`)} || CASE
 			WHEN coalesce(sys_run.trigger->'by', excluded.trigger->'by') IS NOT NULL
 			THEN jsonb_build_object('by', coalesce(sys_run.trigger->'by', excluded.trigger->'by'))
 			ELSE '{}'::jsonb
@@ -181,6 +155,8 @@ export type WriteTrigger = {
 	readonly changed?: readonly string[] | undefined;
 	readonly where?: RowWhere | undefined;
 	readonly enters?: true | undefined;
+	/** The model's reference fields: what a delete's change keeps of the row that is gone. */
+	readonly refs: readonly string[];
 	/** Its automation's batch window, in ms. */
 	readonly batch?: number | undefined;
 };
@@ -241,6 +217,7 @@ export const boot_triggers = Effect.fn('Runs.bootTriggers')(function* (manifest:
 				automation,
 				model: x.model,
 				verbs: x.verbs ?? ALL_VERBS,
+				refs: [...info.one.keys()],
 				...(x.changed === undefined ? {} : { changed }),
 				...(where === undefined ? {} : { where }),
 				...(x.enters === true ? { enters: true as const } : {}),
@@ -404,7 +381,7 @@ export function queue_effects(
 				: `(SELECT coalesce(jsonb_object_agg(v.key, v.value), '{}'::jsonb) FROM jsonb_each(${after}) v WHERE (${before} -> v.key) IS DISTINCT FROM v.value)`;
 			return `SELECT x.request,${c.p(effectRun(model, verb))}::text AS a,${c.p(model)}::text AS model,${c.p(verb)}::text AS verb,
 			jsonb_agg(x.id ORDER BY x.id) AS ids,
-			jsonb_build_object('event', jsonb_build_object('kind', 'write'), 'ids', jsonb_agg(x.id ORDER BY x.id), 'changes',
+			jsonb_build_object('ids', jsonb_agg(x.id ORDER BY x.id), 'changes',
 				jsonb_agg(jsonb_build_object('before', ${before}, 'set', ${set}, 'after', ${after}) ORDER BY x.id)) AS input
 			FROM ${rows} x WHERE x.c = ${c.p(model)} AND x.op = '${verb}' AND ${changed}
 			GROUP BY x.request HAVING count(*) > 0`;
@@ -466,10 +443,17 @@ export function queue_effects(
 		FROM ${jobs} WHERE request IS NULL AND ${GATED}` });
 }
 
+/** SQL: row `x` as a write trigger's change; a delete carries the reference fields its old image held. */
+const written = (c: Chain, writes: readonly WriteTrigger[]): string =>
+	`jsonb_strip_nulls(jsonb_build_object('model', x.c, 'verb', x.op, 'id', x.id, 'refs', CASE WHEN x.op = 'delete' THEN (
+		SELECT jsonb_object_agg(r, x.o -> r)
+		FROM jsonb_array_elements_text(${c.p(Object.fromEntries(writes.map((w) => [w.model, w.refs])))}::jsonb -> x.c) r
+		WHERE jsonb_typeof(x.o -> r) = 'string') END))`;
 /**
  * One run per listening automation and verb for the rows `source` (`c`, `id`, `op`, `o`, `n`) committed, as the system
- * identity. Filters by `verbs`, `changed`, local `where`, and `enters`. Automations with top-level `batch` collapse
- * write bursts into one keyed run per automation over a fixed window (`least(existing, new)` so it never starves).
+ * identity, its trigger listing what was written. Filters by `verbs`, `changed`, local `where`, and `enters`. Automations
+ * with top-level `batch` collapse write bursts into one keyed run per automation over a fixed window, every model and
+ * verb of it in the one list (`least(existing, new)` so it never starves).
  */
 export function queue_writes(
 	c: Chain,
@@ -495,7 +479,7 @@ export function queue_writes(
 	const plainSelects = plain.map(
 		(w) => `SELECT ${c.p(w.automation)}::text AS automation,'{}'::jsonb AS input,${now} AS due_at,
 	'write'::text AS cause,${c.p(depth)}::int AS depth,
-	jsonb_build_object('kind','system','cause','write','model',x.c,'verb',x.op,'records',jsonb_agg(x.id ORDER BY x.id))${causedBy} AS trigger
+	jsonb_build_object('kind','system','cause','write','changes',jsonb_agg(${written(c, [w])} ORDER BY x.id))${causedBy} AS trigger
 	FROM ${source} x WHERE ${writeTriggerPredicate(w, c)} GROUP BY x.c,x.op`
 	);
 	const byAutomation = new Map<string, WriteTrigger[]>();
@@ -511,11 +495,7 @@ export function queue_writes(
 			windowMs > 0 ? `(${now} + interval '${windowMs} milliseconds')` : now;
 		return `SELECT ${c.p(automation)}::text AS automation,'{}'::jsonb AS input,${dueExpr} AS due_at,
 	${c.p(writeKey(automation))}::text AS key,'write'::text AS cause,${c.p(depth)}::int AS depth,
-	(CASE
-		WHEN count(DISTINCT x.c) = 1 AND count(DISTINCT x.op) = 1 AND count(DISTINCT x.id) <= ${LIMITS.triggerRecords}
-		THEN jsonb_build_object('kind','system','cause','write','model',min(x.c),'verb',min(x.op),'records',jsonb_agg(DISTINCT x.id ORDER BY x.id))
-		ELSE jsonb_build_object('kind','system','cause','write','model',min(x.c),'verb',min(x.op),'records','[]'::jsonb,'overflow',true)
-	END)${causedBy} AS trigger
+	${windowTrigger(`jsonb_agg(${written(c, rules)})`)}${causedBy} AS trigger
 	FROM ${source} x WHERE (${predicates}) HAVING count(*) > 0`;
 	});
 	if (depth > LIMITS.writeDepth) {

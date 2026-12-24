@@ -215,7 +215,7 @@ it.live('keeps an unpaired send untouched across days and outbound service recre
 			for (let day = 0; day < 4; day++) {
 				t.clock.advance('2d');
 				expect(yield* first.deliver).toEqual({ sent: 0, failed: 0 });
-				expect((yield* t.run_due()).failed).toEqual([]);
+				yield* t.run_due();
 			}
 			yield* Scope.close(first_scope, Exit.void);
 			const second_scope = yield* Scope.make();
@@ -226,14 +226,14 @@ it.live('keeps an unpaired send untouched across days and outbound service recre
 			for (let day = 0; day < 4; day++) {
 				t.clock.advance('2d');
 				expect(yield* second.deliver).toEqual({ sent: 0, failed: 0 });
-				expect((yield* t.run_due()).failed).toEqual([]);
+				yield* t.run_due();
 			}
 			expect(yield* row()).toEqual(before);
 			expect(reads).not.toHaveBeenCalled();
 			expect(t.fakes.links.sent).toEqual([]);
 			yield* Context.get(context, Links).status('waiting', { state: 'connected' });
 			yield* second.resume('waiting');
-			expect((yield* t.run_due()).failed).toEqual([]);
+			yield* t.run_due();
 			const delivered = yield* row();
 			expect(delivered).toMatchObject([{ id, integration: 'waiting', conversation: initial.conversation,
 				status: 'sent', attempts: 1, message: payload, provider_id: expect.any(String) }]);

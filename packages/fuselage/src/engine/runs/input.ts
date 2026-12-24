@@ -11,8 +11,6 @@ import type { EngineManifest } from '../manifest.ts';
 import { LIMITS } from '../contracts.ts';
 import { output_schema } from '../callables/output.ts';
 
-import { EffectEvent } from '../../protocol/effect-events.ts';
-
 const Ids = Schema.Array(Schema.String).check(Schema.isBetweenLength(0, LIMITS.page.max));
 const Row = Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [Schema.Record(Schema.String, Schema.Json)]);
 const Page = Schema.Struct({ rows: Schema.Array(Row) });
@@ -74,8 +72,6 @@ const Image = Schema.Record(Schema.String, Schema.Json);
 /** An effect run stores the same change shape for every verb. */
 export const EffectInput = Schema.Struct({
 	ids: Schema.Array(Schema.String),
-	changes: Schema.Array(Schema.Struct({ before: Schema.NullOr(Image), set: Image, after: Schema.NullOr(Image) })),
-	event: EffectEvent
-}).check(Schema.makeFilter((input) => input.event.kind === 'approval' && input.changes.length !== 0
-	? 'An approval event carries no committed changes.' : undefined));
+	changes: Schema.Array(Schema.Struct({ before: Schema.NullOr(Image), set: Image, after: Schema.NullOr(Image) }))
+});
 export const effectImages = Schema.decodeUnknownOption(EffectInput);

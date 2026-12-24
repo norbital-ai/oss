@@ -44,9 +44,10 @@ it('tells what was refused from what broke on our side', () => {
 	expect(line('act.refused', { ...act, code: 'internal' }, 'warn')).toEqual(['Ana', 'Failed: Updated Orders', 'The request failed.']);
 });
 
-it('tells a call and a page that failed, in their own words', () => {
+it('tells a call, a read and a page that failed, in their own words', () => {
 	const failed = { by: 'person', person_name: 'Ana', message: 'TypeError: no rows' };
 	expect(line('call.failed', { ...failed, automation: 'tidy' }, 'error')).toEqual(['Ana', 'Failed: Tidy up', 'TypeError: no rows']);
+	expect(line('read.failed', { ...failed, model: 'orders' }, 'error')).toEqual(['Ana', 'Failed reading Orders', 'TypeError: no rows']);
 	expect(line('page.failed', { ...failed, route: '/app/orders/list' }, 'error')).toEqual([
 		'Ana',
 		'The page /app/orders/list failed',

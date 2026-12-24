@@ -7,7 +7,7 @@ import { Predicate, Result, Schema } from 'effect';
 import type { Json } from '../decl/values.ts';
 import { LAYER_MAX_DEPTH, type ExposureSpec } from '../decl/model.ts';
 
-/** Every list's default and largest `limit`: a root page and each nested many-layer per parent row. */
+/** Every list's largest `limit`, and the most rows a list without one answers: a root page and each nested many-layer per parent row. */
 export const READ_LIMIT = 10_000;
 /** A text search's most bytes: PostgreSQL refuses a query word of 2,047 or more. */
 const SEARCH_MAX_BYTES = 2_000;

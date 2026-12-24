@@ -58,6 +58,10 @@ export interface ApprovalHook {
 		/** The verdict's flow: its `{ policy }` gates resolve as the request opens. */
 		readonly flow: ApprovalRoute;
 		readonly records: readonly HeldRecord[];
+		/** The roots the act writes rows under without writing them: the request holds each as it stands. */
+		readonly unwritten: readonly string[];
+		/** The rows of `model` the act writes without naming them: no verdict was asked about these. */
+		readonly unnamed: readonly string[];
 	}): Effect.Effect<Omit<CommitApproval, 'kind'> | Outcome, EngineError>;
 	resubmit(act: {
 		readonly request: string;
@@ -70,7 +74,6 @@ export interface ApprovalHook {
 			readonly id: string;
 			readonly fields: readonly string[];
 		}[];
-		readonly records: readonly HeldRecord[];
 	}): Effect.Effect<Omit<CommitResubmit, 'kind'> | Outcome, EngineError>;
 }
 export type WriteEngine = {

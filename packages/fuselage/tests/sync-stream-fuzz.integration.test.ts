@@ -743,7 +743,11 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 					{ code: 'P-02499' }
 				]);
 				const okRunId = yield* startAuto(f, 'big_in_lookup', { count: 2500 });
-				yield* f.t.run_due();
+				// the file's first drain also fires the two syncs this fixture makes fail
+				expect((yield* Effect.flip(f.t.run_due())).runs.map((run) => run.automation).sort()).toEqual([
+					'sheets.sync.stuck_paginate',
+					'sheets.sync.tagged_err'
+				]);
 				const okView = Option.getOrUndefined(
 					yield* f.runs.view(f.adminAuth, okRunId).pipe(Effect.provide(f.context))
 				);
@@ -751,7 +755,7 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 				expect(okView?.detail === 'full' ? okView.result : undefined).toEqual({ matched: 2 });
 
 				const badRunId = yield* startAuto(f, 'big_in_lookup', { count: 10001 });
-				yield* f.t.run_due();
+				yield* Effect.flip(f.t.run_due());
 				const badView = yield* f.runs.view(f.adminAuth, badRunId).pipe(Effect.provide(f.context));
 				expect(Option.getOrUndefined(badView)?.status).toBe('failed');
 			}).pipe(Effect.provideService(Scope.Scope, fileScope)),

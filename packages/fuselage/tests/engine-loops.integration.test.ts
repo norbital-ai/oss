@@ -40,7 +40,7 @@ describe('engine loops', () => {
 						text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES ('p', 'fuselage.prune', '{}', '${NOW}', 'continue', 0)`,
 						params: []
 					});
-					yield* t.run_due();
+					yield* Effect.flip(t.run_due());
 					expect(
 						yield* sql(
 							t,

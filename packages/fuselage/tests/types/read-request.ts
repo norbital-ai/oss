@@ -10,6 +10,7 @@ type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 
 const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 
 declare const ctx: CallerQuery;
+declare const then: Instant;
 type Success<X> = X extends Eff<infer A, infer _E> ? A : never;
 
 // ── the answer: per root a page of layer rows; a named ref layer replaces its FK, a many-layer lists its rows ──
@@ -30,6 +31,10 @@ is<Eq<NonNullable<Order['customer']>['name'], string>>();
 is<Eq<Extract<Order['customer'], null>, null>>();
 is<Eq<Order['lines'][number]['id'], Id<'order_lines'>>>();
 is<Eq<'notices' extends keyof Answer ? 1 : 0, 1>>();
+// a request's own row names every row of its model it holds; no other model's row has the member
+type Request = ReadAnswer<{ readonly approval_request: { readonly fields: readonly ['status'] } }>['approval_request']['rows'][number];
+is<Eq<Request['$records'], readonly string[]>>();
+is<Eq<'$records' extends keyof Order ? 1 : 0, 0>>();
 // a root page counts every row it matches
 is<Eq<Answer['orders']['total'], number>>();
 // A child belongs to its actual parent node; fields at one node never become nested relation names.
@@ -138,6 +143,7 @@ export const reads = [
 			lines: { where: { qty: { gt: 0 } } } }
 	}),
 	ctx.query({ orders: { output: 'default', order_by: 'id', customer: {} } }),
+	ctx.query({ orders: { as_of: then }, customers: { as_of: 'approved' }, notices: { as_of: 'act' } }),
 	ctx.query({ orders: { output: 'default', order_by: [{ id: 'desc' }, { customer: { id: 'asc' } }], customer: {} } }),
 	ctx.query({ orders: { lines: { aggregate: {
 		by: ['item', 'order', 'created_by'], sum: ['qty', 'price'], avg: ['amount'], min: ['item', 'created_at'], max: ['qty']
@@ -157,7 +163,9 @@ ctx.query({ orders: { limt: 5 } });
 // @ts-expect-error a field from another layer
 ctx.query({ orders: { customer: { fields: ['note'] } } });
 // @ts-expect-error `as_of` belongs to a root
-ctx.query({ orders: { lines: { as_of: '2026-01-01T00:00:00Z' } } });
+ctx.query({ orders: { lines: { as_of: 'approved' } } });
+// @ts-expect-error `as_of` is an instant, 'act' or 'approved', no other text
+ctx.query({ orders: { as_of: 'acts' } });
 // @ts-expect-error a read request is JSON: no function value
 ctx.query({ orders: { where: () => ({}) } });
 // @ts-expect-error a layer `where` over a field that layer does not expose (orders.customer exposes name and tier)

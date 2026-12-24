@@ -60,7 +60,7 @@ export type HistorySnapshot = {
 export interface Query<T> extends Effect.Effect<T, ReadError>, PromiseLike<T> {
 	/** The latest answer; `undefined` until the first arrives. */
 	readonly current: T | undefined;
-	/** `true` until the first answer, and while the arguments' new answer is on its way. */
+	/** `true` until this handle's first answer or failure, then `false` for good; a read the server render seeded starts `false`. */
 	readonly loading: boolean;
 	readonly error: ReadError | undefined;
 	readonly read: WireRead;

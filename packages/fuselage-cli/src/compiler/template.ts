@@ -33,15 +33,18 @@ export const actualCounts = Effect.fn('fuselage.templateCounts')(function* (dire
 	return { models, apps, automations };
 });
 
-/** Refresh generated counts, preserving authored catalogue copy and extension fields. */
+/**
+ * Refresh generated counts, preserving authored catalogue copy and extension fields. A changed count changes its digits
+ * alone, so the file stays as its repository's formatter left it; a file that names no counts yet is written whole.
+ */
 export const templateMetadata = Effect.fn('fuselage.templateMetadata')(function* (root: string) {
 	const fs = yield* FileSystem.FileSystem,
 		path = yield* Path.Path;
 	const file = path.join(root, 'norbital.template.json');
 	if (!(yield* fs.exists(file))) return { handle: path.basename(root), name: path.basename(root) };
-	const source = yield* Schema.decodeUnknownEffect(
-		Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
-	)(yield* fs.readFileString(file));
+	const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)));
+	const text = yield* fs.readFileString(file),
+		source = yield* decode(text);
 	const metadata = yield* Schema.decodeUnknownEffect(TemplateSource)(source);
 	const counts = yield* actualCounts(root),
 		previous = metadata.counts;
@@ -50,7 +53,17 @@ export const templateMetadata = Effect.fn('fuselage.templateMetadata')(function*
 		previous.models !== counts.models ||
 		previous.apps !== counts.apps ||
 		previous.automations !== counts.automations
-	)
-		yield* fs.writeFileString(file, `${JSON.stringify({ ...source, counts }, null, '\t')}\n`);
+	) {
+		const whole = JSON.stringify({ ...source, counts }, null, '\t'),
+			edited = text.replace(/"counts"\s*:\s*\{[^{}]*\}/, (held) =>
+				Object.entries(counts).reduce(
+					(out, [name, count]) => out.replace(new RegExp(`(?<="${name}"\\s*:\\s*)\\d+`), String(count)),
+					held
+				)
+			);
+		// the edit stands only if it reads as the document wanted
+		const stands = JSON.stringify(yield* decode(edited), null, '\t') === whole;
+		yield* fs.writeFileString(file, stands ? edited : `${whole}\n`);
+	}
 	return { handle: metadata.key, name: metadata.name };
 });

@@ -18,7 +18,7 @@ import {
 	type MigrationBundle,
 	type TenantDbShape
 } from '@norbital-ai/fuselage/engine';
-import { fingerprint, KitInvalid, schema_slice, TestEngine, test_engine } from '@norbital-ai/fuselage/tooling';
+import { fingerprint, KitInvalid, RunsFailed, schema_slice, TestEngine, test_engine } from '@norbital-ai/fuselage/tooling';
 import type { Artifact } from '@norbital-ai/fuselage/artifact';
 import { node_guests } from '@norbital-ai/host-api/node';
 import { memory_audit } from './audit.ts';
@@ -37,7 +37,7 @@ export const layer = EffectVitest.layer;
 export const describe = EffectVitest.describe;
 /** Assert workspace values and typed operation outcomes with Vitest's matchers. */
 export const expect = EffectVitest.expect;
-export { KitInvalid };
+export { KitInvalid, RunsFailed };
 /** A scoped workspace's test controls: create callers, inspect native rows and port observations, advance its clock, run due work, and exercise real HTTP and integration entry points. */
 export interface Kit extends EngineKit {
 	/** Script one failure by query roots, e.g. yield* t.fail_next_read(['lines', 'prices'], 'unavailable'). */
@@ -46,13 +46,14 @@ export interface Kit extends EngineKit {
 type EngineKit = TestEngine['Service'];
 /**
  * Reads, writes, approval decisions, uploads and automation starts through the real host routes under one authority, with
- * native decoded values and typed failures. `query` takes a typed read request; `wire_query` is Fuselage's own
+ * native decoded values and typed failures. `query` takes a typed read request and answers `ReadAnswer<R>`, as a page's
+ * `ctx.query` does; `act` answers as `ctx.act` does, its `records` typed by model. `wire_query` is Fuselage's own
  * host-conformance hook over ad hoc manifests, not for workspace tests.
  */
 export type Caller = Effect.Success<ReturnType<Kit['as']>>;
-/** A manifest-dependent query's decoded pages or aggregates; dynamic field values retain their native values. */
-export type NativeReadAnswer = Effect.Success<ReturnType<Caller['query']>>;
-/** A native map-write outcome, with each import result decoded using its actual model. */
+/** Any read's answer, untyped: decoded pages or aggregates by root, whose dynamic field values retain their native values. */
+export type NativeReadAnswer = Effect.Success<ReturnType<Caller['wire_query']>>;
+/** Any map write's outcome, untyped, with each import result decoded using its actual model. */
 export type NativeActAnswer = Effect.Success<ReturnType<Caller['act']>>;
 type EngineOptions<P extends TestPorts> = Parameters<typeof test_engine<P>>[0];
 /** Host port service keys a test may replace with native Layers, including file storage, conversion, web, geography, transport, AI, outbound HTTP and images. */

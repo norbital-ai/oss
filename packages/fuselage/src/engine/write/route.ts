@@ -1,20 +1,22 @@
 // Approval routing and resubmit re-evaluation for planned writes.
 import { Effect, Option } from 'effect';
 import { FuselageError } from '../../protocol/errors.ts';
-import { reviewChange } from '../approvals/review.ts';
+import { reviewChanges } from '../approvals/review.ts';
+import type { ApprovalRoute } from '../../protocol/approval-flow.ts';
 import type { DeleteArm, Outcome, WriteArm } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
-import { judge } from './admit.ts';
+import { judgeVerb } from './admit.ts';
 import type { CommitApproval, CommitResubmit } from './commit.ts';
 import {
 	APPROVED,
+	carried,
 	holdRefs,
 	k,
+	named,
 	refused,
 	type DraftPlan,
 	type DraftWrite,
 	type HeldRecord,
-	type Judgement,
 	type PlanInput,
 	type PreparedPlan,
 	type RoutedPlan,
@@ -31,7 +33,7 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 		auth = r.authority,
 		b = r.bindings;
 	const { submitted } = context,
-		{ flow, readTables, fingerprints } = prepared,
+		{ flow } = prepared,
 		{ writes, unchanged } = draft;
 	let guest = prepared.guest;
 	const stop = (outcome: Outcome): StoppedPlan => ({ guest, outcome });
@@ -92,55 +94,79 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 	if (saving[0] !== undefined) {
 		if (e.approval === undefined)
 			return yield* FuselageError.make('no_approval', 'admission', 'No approval flow is wired.');
-		const request = saving[0];
-		const reviewed = yield* reviewChange(m, cat, own, b, request, writes, {
-			readTables,
-			fingerprints
-		}).pipe(
-			Effect.map(Option.some),
-			Effect.catchIf(
-				(error) => error instanceof FuselageError && error.code === 'conflict',
-				() => Effect.succeedNone
+		const request = saving[0],
+			own_refs = new Set(request.refs.map((ref) => k(...ref)));
+		// the request's records are judged below: this flow is for another record the save writes, which no request would hold
+		if (
+			flow !== undefined &&
+			checked.some(
+				({ write, item }) =>
+					item.parent === undefined &&
+					!carried(r, item) &&
+					!holdRefs(m, cat, pre, [write]).some((ref) => own_refs.has(k(...ref)))
+			)
+		)
+			return stop(
+				refused(
+					'approval_split',
+					'Another record in this change needs its own approval. Save it separately.'
+				)
+			);
+		if (
+			request.action !== 'delete' &&
+			writes.some(
+				({ write }) =>
+					write.op === 'delete' && write.model === request.model && write.id === request.record
+			)
+		)
+			return stop(refused('not_found', 'The approval record does not exist.'));
+		// the act row naming each record
+		const rows = new Map(
+			submitted.flatMap(({ change, parent }) =>
+				parent === undefined ? [[k(change.model, named(change)), change.path[0]] as const] : []
 			)
 		);
-		if (Option.isNone(reviewed))
-			return stop({ kind: 'conflict', records: [{ model: request.model, id: request.record }] });
-		const { change, needs } = reviewed.value;
-		const verb = request.action;
-		if (change.before === null && verb !== 'create')
-			return stop({ kind: 'conflict', records: [{ model: request.model, id: request.record }] });
-		if (change.after === null && verb !== 'delete')
-			return stop(refused('not_found', 'The approval record does not exist.'));
-		const values = change.after ?? change.before ?? {};
-		const admits = (arm: WriteArm | DeleteArm) =>
-			!('columns' in arm) ||
-			needs.every((need) =>
-				need.field === undefined
-					? Object.hasOwn(arm.columns, need.path)
-					: arm.columns[need.path]?.includes(need.field) === true
+		let asked: ApprovalRoute | undefined;
+		for (const verb of ['create', 'update', 'delete'] as const) {
+			const reviewed = yield* reviewChanges(m, cat, own, b, request, rows, verb, writes, prepared).pipe(
+				Effect.map(Option.some),
+				Effect.catchIf(
+					(error) => error instanceof FuselageError && error.code === 'conflict',
+					() => Effect.succeedNone
+				)
 			);
-		const judged = auth.admin
-			? { guest: false, verdict: { kind: 'allow' } satisfies Judgement }
-			: yield* judge(
-					e,
-					own,
-					auth,
-					b,
-					`${r.invocationId}:resubmit:${request.id}`,
-					request.model,
-					verb,
-					(auth.models[request.model]?.[verb] ?? []).filter(admits),
-					[change],
-					{ tables: readTables, fingerprints }
+			if (Option.isNone(reviewed))
+				return stop({ kind: 'conflict', records: [{ model: request.model, id: request.record }] });
+			const { ids, changes, needs } = reviewed.value;
+			if (ids.length === 0 || auth.admin) continue;
+			const admits = (arm: WriteArm | DeleteArm) =>
+				!('columns' in arm) ||
+				needs.every((need) =>
+					need.field === undefined
+						? Object.hasOwn(arm.columns, need.path)
+						: arm.columns[need.path]?.includes(need.field) === true
 				);
-		guest ||= judged.guest;
-		if (judged.verdict.kind === 'refuse') return stop(judged.verdict.outcome);
+			const judged = yield* judgeVerb(
+				context,
+				`${r.invocationId}:resubmit:${request.id}`,
+				request.model,
+				verb,
+				(auth.models[request.model]?.[verb] ?? []).filter(admits),
+				changes,
+				(row) => rows.get(k(request.model, ids[row] ?? '')),
+				asked,
+				prepared
+			);
+			guest ||= judged.guest;
+			if ('outcome' in judged) return stop(judged.outcome);
+			asked = judged.flow;
+		}
 		guest = true;
 		const resubmitted = yield* e.approval.resubmit({
 			request: request.id,
 			authority: auth,
 			bindings: b,
-			flow: judged.verdict.kind === 'approve' ? judged.verdict.flow : null,
+			flow: asked ?? null,
 			changed: writes.map(({ write }) => ({
 				model: write.model,
 				id: write.id,
@@ -148,11 +174,7 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 					write.op === 'delete'
 						? []
 						: Object.keys(write.op === 'create' ? write.values : write.set)
-			})),
-			records:
-				records(request.model).length > 0
-					? records(request.model)
-					: [{ id: request.record, action: request.action, values }]
+			}))
 		});
 		if ('kind' in resubmitted) return stop(resubmitted);
 		mode = { kind: 'resubmit', ...resubmitted };
@@ -166,10 +188,19 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 	} else if (flow !== undefined) {
 		if (e.approval === undefined)
 			return yield* FuselageError.make('no_approval', 'admission', 'No approval flow is wired.');
-		const root = checked.find(
-			({ item }) => item.parent === undefined && item.change.model === r.model
-		)?.write;
-		if (root === undefined || writes.length === 0)
+		// a change's path starts at its act row: the request holds each root the act writes, or writes rows under
+		const under = new Set(writes.map(({ item }) => item.change.path[0])),
+			written = new Set(writes.map(({ item }) => item));
+		const roots = prepared.items.filter(
+			({ change, parent }) => parent === undefined && change.model === r.model && under.has(change.path[0])
+		);
+		const root = roots[0]?.change;
+		const judged = new Set(
+			prepared.items.flatMap((item) =>
+				item.parent === undefined && !carried(r, item) ? [item.change.id] : []
+			)
+		);
+		if (root === undefined || root.op === 'upsert')
 			return stop(refused('forbidden', 'No root record admits this approval.'));
 		const route = yield* e.approval.route({
 			model: r.model,
@@ -180,7 +211,11 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 			bindings: b,
 			seed: `${r.invocationId}:${r.key}`,
 			flow,
-			records: records(r.model)
+			records: records(r.model),
+			unwritten: roots.filter((item) => !written.has(item)).map(({ change }) => change.id),
+			unnamed: prepared.items.flatMap(({ change }) =>
+				change.model === r.model && !judged.has(change.id) ? [change.id] : []
+			)
 		});
 		if ('kind' in route) return stop(route);
 		mode = { kind: 'approval', ...route };

@@ -1,13 +1,12 @@
 <!--
 @component
-An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards, capacity schedules) with 2D cell selection, drag-fill, Excel TSV copy/paste, per-cell validation, explicit/auto save modes, locks, grants, period navigation, Repeat previous, and mobile day-strip reflow.
+An Entity × Date operational spreadsheet matrix (rosters, pricing floor boards, capacity schedules) with 2D cell selection, drag-fill, Excel TSV copy/paste, per-cell validation, explicit/auto save modes, locks, grants, Repeat previous, and mobile day-strip reflow.
 
 Like every view it fills a bounded parent, and its grid scrolls inside its card, so the dates and the entities stay in view. Where nothing bounds it, the window does.
 -->
 <script lang="ts" module>
 	import type { Snippet } from 'svelte';
 	import { Effect, Predicate } from 'effect';
-	import type { Json, UiContext } from '../client/contract.js';
 	import type { ActionGrant } from '../kinds/context.js';
 
 	/** One entity row in a `DateMatrix`. */
@@ -45,15 +44,14 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		/** New raw cell string value. */
 		readonly value: string;
 	};
-	type DateMatrixSharedProps = {
+	/** Props of the prebuilt `DateMatrix` operational grid primitive. */
+	export type DateMatrixProps = {
 		/** Optional heading shown at the top-left of the matrix toolbar. */
 		readonly title?: string;
 		/** Optional syntactic/semantic validator; returning a message marks the cell red and blocks Save. */
 		readonly validate?: (rowId: string, colId: string, raw: string) => string | null;
 		/** Optional per-cell lock reason (in addition to column `locked`); returning a reason locks the cell. */
 		readonly cell_locked?: (rowId: string, colId: string) => string | null;
-		/** Optional CSS class for rendering a value as a compact badge (e.g. shift codes). */
-		readonly cell_badge?: (value: string) => string | null;
 		/** Right-align values in tabular monospace and display numeric selection Sum in the footer. */
 		readonly numeric?: boolean;
 		/** How edits commit: `'explicit'` stages dirty cells until Save/⌘S (default); `'auto'` debounces saves. */
@@ -62,11 +60,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		readonly auto_save_ms?: number;
 		/** Extra controls rendered at the right edge of the matrix header (e.g. month switcher). */
 		readonly header_actions?: Snippet;
-	};
-	/** Callback-backed props for `DateMatrix`. */
-	export type DateMatrixCallbackProps = DateMatrixSharedProps & {
-		/** Absent in callback mode; omit to pass `rows`, `columns`, and `value` callbacks directly. */
-		readonly of?: undefined;
 		/** Entity rows on the vertical axis (sticky left column). */
 		readonly rows: readonly DateMatrixRow[];
 		/** Date columns on the horizontal axis. */
@@ -84,37 +77,10 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 			| readonly DateMatrixChange[]
 			| Promise<readonly DateMatrixChange[]>;
 	};
-	/** Model-bound props for `DateMatrix`, wired directly to Fuselage queries, grants, locks, and atomic writes. */
-	export type DateMatrixModelProps = DateMatrixSharedProps & {
-		/** The page context (`ctx`), passed whole. */
-		readonly ctx: UiContext;
-		/** Cell model name whose records occupy `(row_key, date)` cells. */
-		readonly of: string;
-		/** Entity model name rendered along the vertical axis. */
-		readonly rows: string;
-		/** Foreign-key field on `of` referencing the entity model `rows`. */
-		readonly row_key: string;
-		/** Date field (`YYYY-MM-DD`) on `of` placing each record into a date column. */
-		readonly date: string;
-		/** Value field on `of` read and edited in each matrix cell. */
-		readonly value: string;
-		/** Active calendar period span: `'week'` (7 days) or `'month'` (full calendar month). Default `'month'`. */
-		readonly span?: 'week' | 'month';
-		/** Initial anchor date (`YYYY-MM-DD`); defaults to the workspace clock's today. */
-		readonly initial_date?: string;
-		/** Optional additional `where` filter applied to cell records of `of`. */
-		readonly where?: Json;
-		/** Optional additional `where` filter applied to entity records of `rows`. */
-		readonly row_where?: Json;
-	};
-	/** Props of the prebuilt `DateMatrix` operational grid primitive (callback mode or model-bound `of` mode). */
-	export type DateMatrixProps = DateMatrixCallbackProps | DateMatrixModelProps;
 </script>
 
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
-	import type { RowApproval } from '../client/contract.js';
-	import { fuselage_of, optional_fuselage_of } from '../client/context.js';
 	import { adjacentCell, editKey } from '../behaviors/matrix.js';
 	import { async_action } from '../effect/index.js';
 	import {
@@ -128,281 +94,32 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		watch,
 		type GridCell
 	} from '../behaviors/index.js';
-	import { actOutcome, notify, outcomeText } from '../actions/outcome.js';
-	import { approvalOf, approvalText, lockText } from '../approval/row.js';
-	import { and } from '../filter/scope.js';
 	import { pendingUnload } from '../form/unload.js';
-	import { parse, problem, value_object, type Value } from '../kinds/kind.js';
-	import { recordText } from '../kinds/record-text.js';
-	import type { Row } from '../model/types.js';
-	import { page_of, request_json } from '../read/request.js';
-	import { mapped, queryState } from '../read/state.js';
-	import { matchesLock } from '../record/lock.js';
 	import { Button } from '../primitives/button/index.js';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import SteadyLabel from '../primitives/steady-label/steady-label.svelte';
 	import { ui_text } from '../primitives/utils.js';
-	import { fill, label } from '../text/messages.js';
+	import { fill } from '../text/messages.js';
 	import { toast } from '../toast/toast.svelte.js';
 
-	let props: DateMatrixProps = $props();
+	let {
+		title,
+		validate,
+		cell_locked,
+		numeric = false,
+		save_mode = 'explicit',
+		auto_save_ms = 800,
+		header_actions,
+		rows,
+		columns,
+		value,
+		grant = 'allow',
+		on_save,
+		on_repeat_previous
+	}: DateMatrixProps = $props();
 	const t = ui_text();
 
-	const modelProps = $derived(props.of !== undefined ? props : null);
-	const callbackProps = $derived(props.of === undefined ? props : null);
-
-	const fuselage = $derived(modelProps !== null ? optional_fuselage_of(modelProps.ctx) : undefined);
-	const catalog = $derived(modelProps?.ctx.ui.kinds.catalog ?? {});
-	const locale = $derived(modelProps?.ctx.ui.kinds.locale ?? fuselage?.locale ?? 'en');
-	const exposure = $derived(modelProps !== null ? catalog[modelProps.of] : undefined);
-	const valueKind = $derived(modelProps !== null ? exposure?.fields[modelProps.value] : undefined);
-
-	const title = $derived(props.title);
-	const validate = $derived(props.validate);
-	const cell_locked = $derived(props.cell_locked);
-	const cell_badge = $derived(props.cell_badge);
-	const numeric = $derived(
-		props.numeric ??
-			(valueKind !== undefined && ['int', 'number', 'decimal', 'money'].includes(valueKind.kind))
-	);
-	const save_mode = $derived(props.save_mode ?? 'explicit');
-	const auto_save_ms = $derived(props.auto_save_ms ?? 800);
-	const header_actions = $derived(props.header_actions);
-
-	// ── ISO date arithmetic (UTC calendar dates so YYYY-MM-DD never shifts across zones) ──
-	function parseIsoDate(iso: string): Date {
-		const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-		if (m !== null) return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-		const now = new Date();
-		return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-	}
-	function formatIsoDate(d: Date): string {
-		const y = String(d.getUTCFullYear()).padStart(4, '0');
-		const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-		const day = String(d.getUTCDate()).padStart(2, '0');
-		return `${y}-${m}-${day}`;
-	}
-	function addIsoDays(iso: string, delta: number): string {
-		const d = parseIsoDate(iso);
-		d.setUTCDate(d.getUTCDate() + delta);
-		return formatIsoDate(d);
-	}
-	function startOfIsoWeek(iso: string): string {
-		const d = parseIsoDate(iso);
-		const dow = d.getUTCDay();
-		const offset = (dow + 6) % 7;
-		d.setUTCDate(d.getUTCDate() - offset);
-		return formatIsoDate(d);
-	}
-	function startOfIsoMonth(iso: string): string {
-		const d = parseIsoDate(iso);
-		return formatIsoDate(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)));
-	}
-	function daysInIsoMonth(iso: string): number {
-		const d = parseIsoDate(iso);
-		return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-	}
-	function shiftIsoPeriod(anchor: string, span: 'week' | 'month', delta: -1 | 1): string {
-		if (span === 'week') return addIsoDays(anchor, delta * 7);
-		const d = parseIsoDate(anchor);
-		return formatIsoDate(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + delta, 1)));
-	}
-
-	const todayIso = $derived.by(() => {
-		if (fuselage !== undefined) return fuselage.clock('day').today;
-		return formatIsoDate(new Date());
-	});
-
-	let navigatedAnchor = $state<string | null>(null);
-	watch(
-		() => modelProps?.initial_date,
-		() => {
-			navigatedAnchor = null;
-		}
-	);
-	const activeSpan = $derived<'week' | 'month'>(modelProps?.span ?? 'month');
-	const activeAnchor = $derived(navigatedAnchor ?? modelProps?.initial_date ?? todayIso);
-
-	const periodColumns = $derived.by((): readonly DateMatrixColumn[] => {
-		if (modelProps === null) return [];
-		const start = activeSpan === 'week' ? startOfIsoWeek(activeAnchor) : startOfIsoMonth(activeAnchor);
-		const count = activeSpan === 'week' ? 7 : daysInIsoMonth(activeAnchor);
-		const out: DateMatrixColumn[] = [];
-		for (let i = 0; i < count; i++) {
-			const iso = addIsoDays(start, i);
-			const d = parseIsoDate(iso);
-			const dow = d.getUTCDay();
-			out.push({
-				id: iso,
-				label: String(d.getUTCDate()),
-				sublabel: d.toLocaleDateString(locale, { weekday: 'short', timeZone: 'UTC' }),
-				weekend: dow === 0 || dow === 6,
-				today: iso === todayIso
-			});
-		}
-		return out;
-	});
-	const periodStart = $derived(periodColumns[0]?.id ?? activeAnchor);
-	const periodEnd = $derived(periodColumns.at(-1)?.id ?? activeAnchor);
-	const periodLabel = $derived.by(() => {
-		if (modelProps === null) return '';
-		if (activeSpan === 'month') {
-			return parseIsoDate(periodStart).toLocaleDateString(locale, {
-				month: 'long',
-				year: 'numeric',
-				timeZone: 'UTC'
-			});
-		}
-		const a = parseIsoDate(periodStart);
-		const b = parseIsoDate(periodEnd);
-		const year = b.getUTCFullYear() !== parseIsoDate(todayIso).getUTCFullYear() ? 'numeric' : undefined;
-		return `${a.toLocaleDateString(locale, { month: 'short', day: 'numeric', timeZone: 'UTC' })} – ${b.toLocaleDateString(locale, { month: 'short', day: 'numeric', year, timeZone: 'UTC' })}`;
-	});
-
-	function stepPeriod(delta: -1 | 1) {
-		navigatedAnchor = shiftIsoPeriod(activeAnchor, activeSpan, delta);
-		clearSelection();
-	}
-	function goToday() {
-		navigatedAnchor = todayIso;
-		clearSelection();
-	}
-
-	// ── Model-bound queries ──
-	const entityQuery = $derived.by(() => {
-		if (modelProps === null || fuselage === undefined) return null;
-		const rowExp = catalog[modelProps.rows];
-		const fields = rowExp !== undefined && rowExp.label.length > 0 ? [...new Set(rowExp.label)] : undefined;
-		return queryState(
-			mapped(
-				fuselage.model_query(
-					modelProps.rows,
-					request_json({
-						[modelProps.rows]: {
-							...(modelProps.row_where === undefined ? {} : { where: modelProps.row_where }),
-							...(fields === undefined ? {} : { fields }),
-							limit: 500
-						}
-					}),
-					'list'
-				),
-				(answer) => page_of(answer, modelProps.rows)
-			)
-		);
-	});
-	const cellQuery = $derived.by(() => {
-		if (modelProps === null || fuselage === undefined) return null;
-		const rangeWhere: Json = { [modelProps.date]: { gte: periodStart, lte: periodEnd } };
-		const combined = and(modelProps.where, rangeWhere);
-		return queryState(
-			mapped(
-				fuselage.model_query(
-					modelProps.of,
-					request_json({
-						[modelProps.of]: {
-							...(combined === undefined ? {} : { where: combined }),
-							limit: 5000
-						}
-					}),
-					'list'
-				),
-				(answer) => page_of(answer, modelProps.of)
-			)
-		);
-	});
-
-	function extractRowKey(raw: Value | undefined): string | null {
-		if (typeof raw === 'string' && raw !== '') return raw;
-		if (value_object(raw) && typeof raw['id'] === 'string' && raw['id'] !== '') return raw['id'];
-		return null;
-	}
-	function extractDateKey(raw: Value | undefined): string | null {
-		if (typeof raw === 'string' && raw.length >= 10) return raw.slice(0, 10);
-		return null;
-	}
-	function rawStringFromValue(raw: Value | undefined): string {
-		if (raw === null || raw === undefined) return '';
-		if (typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
-		return JSON.stringify(raw);
-	}
-
 	const keyOf = (rowId: string, colId: string) => `${rowId}\u0000${colId}`;
-
-	const cellMap = $derived.by((): ReadonlyMap<string, Row> => {
-		const map = new Map<string, Row>();
-		if (modelProps === null || cellQuery === null || cellQuery.kind !== 'ready') return map;
-		for (const row of cellQuery.value.rows) {
-			const rk = extractRowKey(row[modelProps.row_key]);
-			const dk = extractDateKey(row[modelProps.date]);
-			if (rk !== null && dk !== null) map.set(keyOf(rk, dk), row);
-		}
-		return map;
-	});
-
-	const rows = $derived.by((): readonly DateMatrixRow[] => {
-		if (callbackProps !== null) return callbackProps.rows;
-		if (modelProps === null || entityQuery === null || entityQuery.kind !== 'ready') return [];
-		const rowExp = catalog[modelProps.rows];
-		return entityQuery.value.rows.map((row) => ({
-			id: row.id,
-			label: recordText(rowExp, row) || row.id
-		}));
-	});
-	const columns = $derived<readonly DateMatrixColumn[]>(
-		callbackProps !== null ? callbackProps.columns : periodColumns
-	);
-
-	// ── Grants & per-cell locks ──
-	const updateGrant = $derived.by((): ActionGrant => {
-		if (callbackProps !== null) return callbackProps.grant ?? 'allow';
-		if (exposure === undefined) return 'unsupported';
-		return exposure.grants?.update ?? (exposure.update !== undefined ? 'allow' : 'unsupported');
-	});
-	const createGrant = $derived.by((): ActionGrant => {
-		if (callbackProps !== null) return callbackProps.grant ?? 'allow';
-		if (exposure === undefined) return 'unsupported';
-		return exposure.grants?.create ?? (exposure.create !== undefined ? 'allow' : 'unsupported');
-	});
-	const valueReadonly = $derived(
-		modelProps !== null && exposure?.readonly_fields?.[modelProps.value] !== undefined
-	);
-	const valueColumnConditional = $derived(
-		modelProps !== null &&
-			(exposure?.grants?.conditional_columns?.includes(modelProps.value) ?? false)
-	);
-	const canUpdateExisting = $derived(
-		callbackProps !== null
-			? updateGrant === 'allow' || updateGrant === 'conditional'
-			: !valueReadonly &&
-				(updateGrant === 'allow' || updateGrant === 'conditional') &&
-				(exposure?.update === undefined ||
-					(modelProps !== null && exposure.update.columns.includes(modelProps.value)))
-	);
-	const canCreateNew = $derived(
-		callbackProps !== null
-			? createGrant === 'allow' || createGrant === 'conditional'
-			: !valueReadonly &&
-				(createGrant === 'allow' || createGrant === 'conditional') &&
-				(exposure?.create === undefined ||
-					(modelProps !== null && exposure.create.columns.includes(modelProps.value)))
-	);
-	const grant = $derived.by((): ActionGrant => {
-		if (callbackProps !== null) return callbackProps.grant ?? 'allow';
-		if (valueReadonly) return 'denied';
-		if (canUpdateExisting || canCreateNew) {
-			if (
-				valueColumnConditional ||
-				(!canUpdateExisting && createGrant === 'conditional') ||
-				(!canCreateNew && updateGrant === 'conditional') ||
-				(updateGrant === 'conditional' && createGrant === 'conditional')
-			) {
-				return 'conditional';
-			}
-			return 'allow';
-		}
-		if (updateGrant === 'denied' || createGrant === 'denied') return 'denied';
-		return 'unsupported';
-	});
 
 	type DragMode = 'none' | 'range' | 'fill';
 	let gridEl = $state<HTMLElement | null>(null);
@@ -418,53 +135,17 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	const canWrite = $derived(grant === 'allow' || grant === 'conditional');
 	const isConditional = $derived(grant === 'conditional');
 	const isReadonlyTable = $derived(!canWrite);
-	const canSave = $derived(modelProps !== null || callbackProps?.on_save !== undefined);
-	const canRepeatPrevious = $derived(
-		canWrite && (modelProps !== null || callbackProps?.on_repeat_previous !== undefined)
-	);
+	const canSave = $derived(on_save !== undefined);
+	const canRepeatPrevious = $derived(canWrite && on_repeat_previous !== undefined);
 	const stagedCount = $derived(staged.size);
 	const errorCount = $derived(cellErrors.size);
 
-	function committedValue(rowId: string, colId: string): string {
-		if (callbackProps !== null) return callbackProps.value(rowId, colId);
-		if (modelProps === null) return '';
-		const row = cellMap.get(keyOf(rowId, colId));
-		return row === undefined ? '' : rawStringFromValue(row[modelProps.value]);
-	}
-	function approvalAt(r: number, c: number): RowApproval | null {
-		if (modelProps === null) return null;
-		const row = rows[r];
-		const col = columns[c];
-		if (row === undefined || col === undefined) return null;
-		const record = cellMap.get(keyOf(row.id, col.id));
-		return record === undefined ? null : approvalOf(record);
-	}
 	function lockReasonAt(r: number, c: number): string | null {
 		if (!canWrite) return grant === 'denied' ? t('no_grant') : t('readOnly');
 		const row = rows[r];
 		const col = columns[c];
 		if (row === undefined || col === undefined) return t('unavailable');
 		if (col.locked) return col.lock_reason ?? t('lockedPeriod');
-		if (modelProps !== null) {
-			const record = cellMap.get(keyOf(row.id, col.id));
-			if (record !== undefined) {
-				if (!canUpdateExisting) return updateGrant === 'denied' ? t('no_grant') : t('readOnly');
-				const locks = exposure?.locks;
-				if (locks !== undefined) {
-					for (const lock of locks) {
-						if (matchesLock(record, lock.where) && !(lock.except?.includes(modelProps.value) ?? false)) {
-							return t('state_locked');
-						}
-					}
-				}
-				const held = approvalOf(record);
-				if (held !== null && (held.pending_delete === true || held.status === 'Pending')) {
-					return fuselage !== undefined ? lockText(fuselage, held) : t('under_approval');
-				}
-			} else if (!canCreateNew) {
-				return createGrant === 'denied' ? t('no_grant') : t('readOnly');
-			}
-		}
 		return cell_locked?.(row.id, col.id) ?? null;
 	}
 	function displayAt(r: number, c: number): string {
@@ -472,7 +153,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		const col = columns[c];
 		if (row === undefined || col === undefined) return '';
 		const k = keyOf(row.id, col.id);
-		return staged.has(k) ? (staged.get(k) ?? '') : committedValue(row.id, col.id);
+		return staged.has(k) ? (staged.get(k) ?? '') : value(row.id, col.id);
 	}
 	function isDirtyAt(r: number, c: number): boolean {
 		const row = rows[r];
@@ -483,23 +164,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 		const row = rows[r];
 		const col = columns[c];
 		return row !== undefined && col !== undefined ? (cellErrors.get(keyOf(row.id, col.id)) ?? null) : null;
-	}
-	function validateCell(rowId: string, colId: string, raw: string): string | null {
-		const custom = validate?.(rowId, colId, raw) ?? null;
-		if (custom !== null) return custom;
-		if (modelProps !== null && valueKind !== undefined && raw !== '') {
-			const parsed = parse(valueKind, raw, t);
-			if ('error' in parsed) return parsed.error;
-			return problem(valueKind, parsed.value, t);
-		}
-		return null;
-	}
-	function decodeCellValue(raw: string): Value {
-		if (valueKind !== undefined) {
-			const parsed = parse(valueKind, raw);
-			return 'value' in parsed ? parsed.value : raw;
-		}
-		return raw === '' ? null : raw;
 	}
 
 	const cellRange = create_cell_range({
@@ -557,7 +221,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 			}
 			const k = keyOf(row.id, col.id);
 			const trimmed = e.raw.trim();
-			const err = validateCell(row.id, col.id, trimmed);
+			const err = validate?.(row.id, col.id, trimmed) ?? null;
 			if (err !== null) {
 				nextErrors.set(k, err);
 				invalid++;
@@ -565,8 +229,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				continue;
 			}
 			nextErrors.delete(k);
-			const base = committedValue(row.id, col.id);
-			if (trimmed === base) next.delete(k);
+			if (trimmed === value(row.id, col.id)) next.delete(k);
 			else next.set(k, trimmed);
 			applied++;
 		}
@@ -634,45 +297,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 
 	const saveAction = async_action<readonly DateMatrixChange[], readonly DateMatrixChange[], Error>(
 		(changes) => {
-			if (modelProps !== null) {
-				const client = fuselage_of(modelProps.ctx);
-				const updates: Value[] = [];
-				const creates: Value[] = [];
-				for (const ch of changes) {
-					const existing = cellMap.get(keyOf(ch.row, ch.column));
-					const typedVal = decodeCellValue(ch.value);
-					if (existing !== undefined) {
-						const rev = existing['revision'];
-						updates.push({
-							target: { id: existing.id, ...(typeof rev === 'number' ? { revision: rev } : {}) },
-							set: { [modelProps.value]: typedVal }
-						});
-					} else {
-						creates.push({
-							[modelProps.row_key]: ch.row,
-							[modelProps.date]: ch.column,
-							[modelProps.value]: typedVal
-						});
-					}
-				}
-				const acts: Record<string, Value> = {};
-				if (updates.length > 0) acts[`${modelProps.of}.update`] = updates;
-				if (creates.length > 0) acts[`${modelProps.of}.create`] = creates;
-				if (Object.keys(acts).length === 0) return Effect.succeed(changes);
-				return actOutcome(client.act(acts)).pipe(
-					Effect.flatMap((outcome) => {
-						if (outcome.kind === 'committed' || outcome.kind === 'pending_approval') {
-							notify(client, outcome);
-							return Effect.succeed(changes);
-						}
-						return Effect.fail(new Error(outcomeText(client, outcome)));
-					}),
-					Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err))))
-				);
-			}
-			const onSave = callbackProps?.on_save;
-			if (onSave === undefined) return Effect.succeed(changes);
-			const res = onSave(changes);
+			if (on_save === undefined) return Effect.succeed(changes);
+			const res = on_save(changes);
 			if (Effect.isEffect(res)) return res.pipe(Effect.as(changes));
 			if (res !== undefined && typeof res === 'object' && res !== null && 'then' in res) {
 				return Effect.tryPromise({
@@ -721,53 +347,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 
 	// ── Repeat previous period ──
 	const repeatAction = async_action<void, readonly DateMatrixChange[], Error>(() => {
-		if (modelProps !== null) {
-			const client = fuselage_of(modelProps.ctx);
-			const prevAnchor = shiftIsoPeriod(activeAnchor, activeSpan, -1);
-			const prevStart =
-				activeSpan === 'week' ? startOfIsoWeek(prevAnchor) : startOfIsoMonth(prevAnchor);
-			const prevCount = activeSpan === 'week' ? 7 : daysInIsoMonth(prevAnchor);
-			const prevEnd = addIsoDays(prevStart, prevCount - 1);
-			const prevWhere = and(modelProps.where, {
-				[modelProps.date]: { gte: prevStart, lte: prevEnd }
-			});
-			const ofModel = modelProps.of;
-			const rowKeyField = modelProps.row_key;
-			const dateField = modelProps.date;
-			const valueField = modelProps.value;
-			const spanKind = activeSpan;
-			const curMonthPrefix = periodStart.slice(0, 7);
-			return client
-				.query(
-					request_json({
-						[ofModel]: {
-							...(prevWhere === undefined ? {} : { where: prevWhere }),
-							limit: 5000
-						}
-					})
-				)
-				.pipe(
-					Effect.map((answer) => {
-						const prevRows = page_of(answer, ofModel)?.rows ?? [];
-						const mappedChanges: DateMatrixChange[] = [];
-						for (const rec of prevRows) {
-							const rk = extractRowKey(rec[rowKeyField]);
-							const dk = extractDateKey(rec[dateField]);
-							if (rk === null || dk === null) continue;
-							const targetCol =
-								spanKind === 'week' ? addIsoDays(dk, 7) : `${curMonthPrefix}-${dk.slice(8, 10)}`;
-							mappedChanges.push({
-								row: rk,
-								column: targetCol,
-								value: rawStringFromValue(rec[valueField])
-							});
-						}
-						return mappedChanges;
-					}),
-					Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err))))
-				);
-		}
-		const provider = callbackProps?.on_repeat_previous;
+		const provider = on_repeat_previous;
 		if (provider === undefined) return Effect.succeed([]);
 		return Effect.tryPromise({
 			try: () => Promise.resolve(provider()),
@@ -993,46 +573,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	class="@container bg-card border-border flex h-full min-h-72 min-w-0 flex-1 flex-col overflow-hidden rounded-md border"
 	data-view="date-matrix"
 >
-	{#if title || header_actions || isReadonlyTable || modelProps !== null}
+	{#if title || header_actions || isReadonlyTable}
 		<header class="border-border flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
 			<div class="flex min-w-0 items-center gap-2">
 				{#if title}
 					<h2 class="truncate text-sm font-semibold" data-view-title>{title}</h2>
-				{/if}
-				{#if modelProps !== null}
-					<div class="flex items-center gap-0.5" data-matrix-nav>
-						<Button
-							variant="ghost"
-							size="icon"
-							class="size-7"
-							aria-label={t('matrixPrevious')}
-							data-matrix-prev
-							onclick={() => stepPeriod(-1)}
-						>
-							<Glyph name="left" class="size-3.5" />
-						</Button>
-						<Button
-							variant="ghost"
-							class="h-7 px-2 text-xs"
-							data-matrix-today
-							onclick={goToday}
-						>
-							{t('today')}
-						</Button>
-						<Button
-							variant="ghost"
-							size="icon"
-							class="size-7"
-							aria-label={t('matrixNext')}
-							data-matrix-next
-							onclick={() => stepPeriod(1)}
-						>
-							<Glyph name="right" class="size-3.5" />
-						</Button>
-						<span class="text-foreground ml-1 text-xs font-medium select-none" data-matrix-period>
-							{periodLabel}
-						</span>
-					</div>
 				{/if}
 				{#if isReadonlyTable}
 					<span
@@ -1132,7 +677,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 			<thead class="bg-surface-table-header sticky top-0 z-20">
 				<tr>
 					<th class="bg-surface-table-header sticky left-0 z-30 min-w-44 border-r px-3 py-1.5 text-left font-medium text-muted-foreground">
-						{modelProps === null || fuselage === undefined ? t('matrixItem') : label(fuselage, modelProps.rows)}
+						{t('matrixItem')}
 					</th>
 					{#each columns as col (col.id)}
 						<th
@@ -1177,7 +722,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 							{@const coord = { row: r, col: c }}
 							{@const lockReason = lockReasonAt(r, c)}
 							{@const isLocked = lockReason !== null}
-							{@const heldApproval = approvalAt(r, c)}
 							{@const isFocused = activeCell?.row === r && activeCell?.col === c}
 							{@const bounds = cellRange.bounds}
 							{@const inRange = cellRange.contains(coord)}
@@ -1187,7 +731,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 							{@const dirty = isDirtyAt(r, c)}
 							{@const err = errorAt(r, c)}
 							{@const val = displayAt(r, c)}
-							{@const badgeClass = cell_badge?.(val) ?? null}
 							{@const isFillCorner =
 								canWrite &&
 								(bounds !== null
@@ -1216,13 +759,8 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 								data-cell-dirty={dirty || undefined}
 								data-cell-error={err ?? undefined}
 								data-cell-readonly={isLocked || undefined}
-								data-cell-approval={heldApproval !== null ? heldApproval.status : undefined}
 								data-cell-state={isMulti ? (isLocked ? 'locked' : 'compatible') : undefined}
-								title={err !== null
-									? `${t('invalid')}: ${err}`
-									: heldApproval !== null && fuselage !== undefined
-										? approvalText(fuselage, heldApproval)
-										: (lockReason ?? undefined)}
+								title={err !== null ? `${t('invalid')}: ${err}` : (lockReason ?? undefined)}
 								{@attach gridFocus.cell(coord)}
 								onpointerdown={(e) => {
 									if (e.button !== 0 || isEditing) return;
@@ -1279,10 +817,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 											numeric ? 'text-right font-mono tabular-nums' : 'text-center'
 										]}
 									/>
-								{:else if badgeClass !== null}
-									<span class={['inline-flex items-center rounded px-1.5 py-0.5 text-micro font-medium', badgeClass]}>
-										{val}
-									</span>
 								{:else}
 									<span class="truncate">{val || '—'}</span>
 								{/if}
@@ -1295,11 +829,6 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 									<span
 										data-dirty-mark
 										class="border-t-warning pointer-events-none absolute top-0 right-0 z-[2] size-0 border-t-[6px] border-l-[6px] border-l-transparent"
-									></span>
-								{:else if heldApproval !== null}
-									<span
-										data-approval-mark
-										class="bg-warning pointer-events-none absolute top-1 right-1 z-[2] size-1.5 rounded-full"
 									></span>
 								{/if}
 								{#if isFillCorner}
@@ -1412,7 +941,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 				</span>
 				{#if rangeSummary.sum !== null}
 					<span class="font-mono tabular-nums">
-						· {fill(t('matrixSum'), { n: rangeSummary.sum.toLocaleString(locale) })}
+						· {fill(t('matrixSum'), { n: rangeSummary.sum.toLocaleString('en') })}
 					</span>
 				{/if}
 				{#if rangeSummary.compatible > 0 && canWrite}

@@ -297,7 +297,7 @@ function readShape(
 
 /**
  * The component's reads, each where it starts: a binding whose value is a `ctx.query` call, or a helper given `ctx` whose
- * value the component reads as a query (`.current`, `.state`).
+ * value the component reads as a query (`.current`, `.loading`, `.error`).
  */
 const pageReads = (bindings: readonly Binding[], text: string): ReadonlyMap<string, number> => {
 	const reads = new Map<string, number>();
@@ -312,7 +312,7 @@ const pageReads = (bindings: readonly Binding[], text: string): ReadonlyMap<stri
 		if (at !== undefined) reads.set(b.name, at);
 		else if (
 			helper &&
-			new RegExp(`(?<![\\w$])${b.name.replaceAll('$', '\\$')}\\??\\.(?:current|state)\\b`).test(
+			new RegExp(`(?<![\\w$])${b.name.replaceAll('$', '\\$')}\\??\\.(?:current|loading|error)\\b`).test(
 				text
 			)
 		)

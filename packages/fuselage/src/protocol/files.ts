@@ -116,7 +116,10 @@ export const files_routes = (request: HttpServerRequest.HttpServerRequest) =>
 								{
 									error: {
 										code: outcome.kind === 'refused' ? outcome.code : outcome.kind,
-										message: outcome.kind === 'refused' ? outcome.message : outcome.kind
+										message: outcome.kind === 'refused' ? outcome.message : outcome.kind,
+										...(outcome.kind === 'refused' && outcome.values !== undefined
+											? { values: outcome.values }
+											: {})
 									}
 								},
 								{ status: status_of(outcome) }

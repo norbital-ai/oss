@@ -257,7 +257,7 @@ it.live(
 					script: {
 						act: (body) =>
 							refuse
-								? { kind: 'refused', code: 'forbidden', message: 'Deletion is locked' }
+								? { kind: 'refused', code: 'refused', message: 'Deletion is locked' }
 								: committed(body)
 					}
 				})

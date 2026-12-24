@@ -14,7 +14,7 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 		value: Value;
 		/** Called on every keystroke; an incomplete number is still written (as `+` and its digits) so the field's check names it. */
 		on_change(next: Value): void;
-		/** The id on the number box, for `<label for>`. */
+		/** The id on the number box, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Disables both the code picker and the number box. */
 		disabled?: boolean;
@@ -31,10 +31,10 @@ A phone number: a country calling-code picker (flag and code) joined to the numb
 	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/countries.js';
 	import InputGroup from '../primitives/input-group/input-group.svelte';
 	import Input from '../primitives/input/input.svelte';
-	import { ui_text } from '../primitives/utils.js';
+	import { claimFieldControl, ui_text } from '../primitives/utils.js';
 	import { callingCode, groupDigits, regionOf, splitPhone, toE164 } from './phone.js';
 
-	let { ctx, value, on_change, id, disabled = false, invalid = false }: PhoneInputProps = $props();
+	let { ctx, value, on_change, id = claimFieldControl(), disabled = false, invalid = false }: PhoneInputProps = $props();
 	const host = $derived(ctx.ui.kinds);
 	const t = ui_text();
 	const home = $derived(regionOf(host.locale));

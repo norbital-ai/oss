@@ -204,8 +204,8 @@ const fixture = Effect.gen(function* () {
 		});
 	const heard = (id: string) =>
 		t.db.rows(Schema.Struct({ verb: Schema.String, records: Schema.Array(Schema.String) }), {
-			text: `SELECT trigger->>'verb' AS verb, ARRAY(SELECT jsonb_array_elements_text(trigger->'records')) AS records
-			FROM sys_run WHERE automation = 'heard' AND trigger->'records' ? $1 ORDER BY due_at, id`,
+			text: `SELECT trigger->'changes'->0->>'verb' AS verb, ARRAY(SELECT c->>'id' FROM jsonb_array_elements(trigger->'changes') c) AS records
+			FROM sys_run WHERE automation = 'heard' AND trigger->'changes' @> jsonb_build_array(jsonb_build_object('id', $1::text)) ORDER BY due_at, id`,
 			params: [id]
 		});
 	return { requester, manager, checker, act, decide, names, postings, state, idOf, heard };

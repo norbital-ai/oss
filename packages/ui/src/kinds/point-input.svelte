@@ -24,7 +24,7 @@ and the browser's location also set the point.
 		address?: string | null;
 		/** Called with the address typed or looked up for the point. */
 		on_address?(address: string | null): void;
-		/** The id on the trigger, for `<label for>`. */
+		/** The id on the trigger, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Muted and inert. */
 		disabled?: boolean;
@@ -43,7 +43,7 @@ and the browser's location also set the point.
 	import Input from '../primitives/input/input.svelte';
 	import * as Popover from '../primitives/popover/index.js';
 	import { CONTROL_ICON, SELECT_TRIGGER } from './classes.js';
-	import { cn, ui_text } from '../primitives/utils.js';
+	import { claimFieldControl, cn, ui_text } from '../primitives/utils.js';
 	import { photon_geocoder, regionOf, type Geocoder } from './context.js';
 	import { formatPoint, isPoint, parsePoint } from './kind.js';
 	import PointMap from './point-map.svelte';
@@ -54,7 +54,7 @@ and the browser's location also set the point.
 		on_change,
 		address = null,
 		on_address,
-		id,
+		id = claimFieldControl(),
 		disabled = false,
 		invalid = false,
 		map = true

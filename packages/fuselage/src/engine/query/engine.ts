@@ -28,8 +28,8 @@ import { approvable, heldModels, rowApproval } from '../approvals/lock.ts';
 import { approved_source, with_ctes } from './approved.ts';
 import { approvalList } from '../approvals/list.ts';
 import { LIMITS } from '../contracts.ts';
-import { type EngineError } from '../errors.ts';
-import { FuselageError, from_store } from '../../protocol/errors.ts';
+import { is_transient, type EngineError } from '../errors.ts';
+import { CODE, FuselageError, from_store } from '../../protocol/errors.ts';
 import { Reads, Manifest, Guest } from '../services.ts';
 import { SqlReadCapture, TenantDb as TenantDbService } from '../db/tenant-db.ts';
 import { storable } from '../db/wire.ts';
@@ -1554,7 +1554,8 @@ function armsFit(
 		[k: string]: Json;
 	}[]
 ): void {
-	if (ir.kind !== 'read' && ir.kind !== 'get') return;
+	const select = ir.kind === 'read' || ir.kind === 'get' || ir.kind === 'similar' ? ir.select : undefined;
+	if (select === undefined) return;
 	const walk = (
 		sel: SelectIR,
 		rs: readonly {
@@ -1582,7 +1583,7 @@ function armsFit(
 				}
 			}
 	};
-	walk(ir.select, rows);
+	walk(select, rows);
 }
 /**
  * The one read API's call (`query(request)`; `db.query` as the workspace) as the decoder's member: a read request, the
@@ -1837,6 +1838,28 @@ export const ReadsLive = Layer.effect(
 			});
 			return engine;
 		};
-		return make(db);
+		const { run } = make(db);
+		return {
+			// a page says only that its read broke: why is told here, by a read asked alone, as a live batch that fails asks each
+			run: (batch, reader, bindings, from) =>
+				run(batch, reader, bindings, from).pipe(
+					Effect.tapError((error) => {
+						const [read] = batch;
+						const broke =
+							error._tag === 'DbError' ||
+							(error._tag === 'FuselageError' && CODE[error.code].status >= 500);
+						if (!broke || read === undefined || batch.length > 1 || reader.as !== 'caller')
+							return Effect.void;
+						const model = read.kind === 'request' ? read.roots.map(({ root }) => root).join(', ') : read.model;
+						return logs
+							.write({
+								event: 'read.failed',
+								severity: is_transient(error) ? 'warn' : 'error',
+								attributes: { model, message: error.message.slice(0, 500) }
+							})
+							.pipe(madeByCaller(reader.authority, uuidv7()));
+					})
+				)
+		};
 	})
 );

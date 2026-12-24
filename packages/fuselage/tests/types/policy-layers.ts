@@ -96,6 +96,18 @@ policy({
 	// @ts-expect-error a column the model's create does not declare
 	grants: { orders: { create: { fields: ['status'] } } }
 });
+// a root names the fields it leaves out instead, so a field the model adds later is admitted
+policy({ description: 'x', grants: { orders: { update: { fields: { exclude: ['placed_at'] } } } } });
+policy({
+	description: 'x',
+	// @ts-expect-error an excluded column the model's update does not declare
+	grants: { orders: { update: { fields: { exclude: ['customer'] } } } }
+});
+policy({
+	description: 'x',
+	// @ts-expect-error `exclude` is the root's: a child layer lists its fields
+	grants: { orders: { create: { fields: ['customer'], lines: { fields: { exclude: ['price'] } } } } }
+});
 policy({
 	description: 'x',
 	// @ts-expect-error a write path the model's create does not declare

@@ -225,7 +225,7 @@ export function observe_once<A, E>(
 }
 
 /** Discriminated lifecycle phase of a reactive query: first load, refreshing a seed, success, or failure retaining the last good value if any. */
-export type ReactiveQueryPhase<A, E> =
+type ReactiveQueryPhase<A, E> =
 	| { readonly status: 'initial' }
 	| { readonly status: 'refreshing'; readonly value: A }
 	| { readonly status: 'success'; readonly value: A }
@@ -233,7 +233,7 @@ export type ReactiveQueryPhase<A, E> =
 
 /**
  * A query's component reads subscribe; its Promise and Effect edges read once outside component reactivity.
- * Bind the returned handle in `<script>` (or `$derived`) and match `.state.status` in markup;
+ * Bind the returned handle in `<script>` (or `$derived`) and read `.current`, `.loading` and `.error` in markup;
  * avoid calling the query factory inline inside `{#await ...}` or markup expressions.
  */
 export function reactive_query<A, E>(
@@ -272,11 +272,6 @@ export function reactive_query<A, E>(
 		return () => fiber.interruptUnsafe();
 	});
 	const state = {
-		get state(): ReactiveQueryPhase<A, E> {
-			gettersRead = true;
-			track();
-			return phase;
-		},
 		get current() {
 			gettersRead = true;
 			track();

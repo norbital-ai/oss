@@ -1,18 +1,14 @@
-import { committed } from './act-envelope.ts';
 import './dom.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, expect, it } from '@effect/vitest';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { vi } from 'vitest';
-import type { Json, UiContext } from '../src/client/contract.ts';
-import type { KindsHost } from '../src/kinds/context.ts';
 import { active_shortcut_scopes } from '../src/behaviors/shortcuts.svelte.ts';
 import { mount_edge } from '../src/effect/index.ts';
-import { UI_ZH, VIEW_ZH } from '../src/i18n-zh.ts';
-import { fill } from '../src/text/messages.ts';
+import { UI_ZH } from '../src/i18n-zh.ts';
 import type { DateMatrixChange, DateMatrixProps } from '../src/date-matrix/DateMatrix.svelte';
 import { element } from './elements.ts';
-import { browser, viewFixture } from './view-fixture.ts';
+import { browser } from './view-fixture.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: DateMatrix } = await import('../src/date-matrix/DateMatrix.svelte');
@@ -175,92 +171,31 @@ it.live('DateMatrix speaks the viewer’s language: edits, locks, toasts and sho
 	})
 );
 
-it.live('DateMatrix says in the viewer’s language why a cell is locked, held or read-only', () =>
+it.live('DateMatrix says in the viewer’s language why a cell is locked or read-only', () =>
 	Effect.gen(function* () {
-		const catalog: NonNullable<KindsHost['catalog']> = {
-			products: {
-				label: ['name'],
-				record_label: 'record.name',
-				fields: { name: { kind: 'text' } }
-			},
-			pricing_floors: {
-				label: ['floor_price'],
-				fields: {
-					product: { kind: 'text' },
-					effective_on: { kind: 'date' },
-					floor_price: { kind: 'int' },
-					sealed: { kind: 'bool' }
-				},
-				create: { columns: ['product', 'effective_on', 'floor_price'] },
-				update: { columns: ['floor_price'] },
-				grants: { create: 'denied', update: 'conditional', delete: 'denied' },
-				locks: [{ where: { sealed: { eq: true } } }]
-			}
-		};
-		const floor = (id: string, effective_on: string, more: Record<string, Json> = {}) => ({
-			id,
-			revision: 1,
-			product: 'p1',
-			effective_on,
-			floor_price: 5,
-			sealed: false,
-			...more
-		});
-		const text: Readonly<Record<string, string>> = { ...VIEW_ZH, 'models.products.label': '产品' };
-		const { fuselage } = yield* browser(() =>
-			viewFixture({
-				catalog,
-				t: (key, vars = {}) => fill(text[key] ?? key, vars),
-				act: committed,
-				read: (model): { rows: Record<string, Json>[]; next: null } => ({
-					rows:
-						model === 'products'
-							? [{ id: 'p1', revision: 1, name: '一号' }]
-							: [
-									floor('f1', '2026-12-07'),
-									floor('f2', '2026-12-08', { sealed: true }),
-									floor('f3', '2026-12-09', {
-										$approval: {
-											revision: 1, request_id: 'r1',
-											status: 'Pending',
-											step: 0,
-											steps: [{ name: '财务', teams: ['finance'], users: [], required: 1 }],
-											requester: '小王'
-										}
-									})
-								],
-					next: null
-				})
-			})
-		);
-		vi.spyOn(fuselage, 'clock').mockReturnValue({
-			today: '2026-12-09',
-			now: '2026-12-09T10:00:00Z'
-		});
-		const ctx: UiContext = { ui: { fuselage, kinds: { catalog, locale: 'zh-CN' } } };
-		const target = yield* show(
+		const held = yield* show(
 			{
-				ctx,
-				of: 'pricing_floors',
-				rows: 'products',
-				row_key: 'product',
-				date: 'effective_on',
-				value: 'floor_price',
-				span: 'week'
+				rows,
+				columns,
+				value: () => '5',
+				grant: 'conditional',
+				cell_locked: (_row, column) => (column === 'd3' ? '已结算' : null),
+				on_save: () => {}
 			},
 			UI_ZH
 		);
-		expect(element(target, 'thead th').textContent).toContain('产品');
-		expect(element(target, '[data-matrix-prev]').getAttribute('aria-label')).toBe('上一期');
-		expect(element(target, '[data-matrix-next]').getAttribute('aria-label')).toBe('下一期');
-		expect(cellAt(target, 0, 1).title).toBe(UI_ZH.state_locked);
-		expect(cellAt(target, 0, 2).title).toContain('等待 财务');
-		expect(cellAt(target, 0, 3).title).toBe(UI_ZH.no_grant);
-		const cell = cellAt(target, 0, 0);
+		expect(cellAt(held, 0, 0).title).toBe(UI_ZH.lockedPeriod);
+		expect(cellAt(held, 0, 2).title).toBe('已结算');
+		const cell = cellAt(held, 0, 1);
 		yield* select(cell);
 		yield* paste(cell, '6');
-		expect(element(target, '[data-dirty-save]').textContent).toContain(UI_ZH.requestApproval);
-		expect(english(target)).toEqual([]);
+		expect(element(held, '[data-dirty-save]').textContent).toContain(UI_ZH.requestApproval);
+		expect(english(held)).toEqual([]);
+
+		const denied = yield* show({ rows, columns, value: () => '5', grant: 'denied' }, UI_ZH);
+		expect(cellAt(denied, 0, 1).title).toBe(UI_ZH.no_grant);
+		expect(element(denied, '[data-view-locked]').textContent).toContain(UI_ZH.readOnly);
+		expect(english(denied)).toEqual([]);
 	})
 );
 

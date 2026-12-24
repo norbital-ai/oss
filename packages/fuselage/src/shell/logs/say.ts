@@ -181,6 +181,8 @@ export function say(row: LogRow, { t, when }: { readonly t: T; readonly when: (a
 			}
 			case 'read.refused':
 				return { text: fill('Was refused reading {model}', { model }) };
+			case 'read.failed':
+				return { text: fill('Failed reading {model}', { model }), detail: because };
 			case 'run.finished':
 				return { text: t('Finished'), detail: fill('Took {seconds} s', { seconds: (number('ms') / 1000).toFixed(1) }) };
 			case 'run.failed':

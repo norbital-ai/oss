@@ -5,7 +5,7 @@ field chrome; `disabled` keeps the box, muted.
 -->
 <script lang="ts">
 	import CopyText from '../copy-text/copy-text.svelte';
-	import { cn, use_controls, ui_text, type WithElementRef, type WithoutChildren } from '../utils.js';
+	import { claimFieldControl, cn, use_controls, ui_text, type WithElementRef, type WithoutChildren } from '../utils.js';
 	import type { HTMLTextareaAttributes } from 'svelte/elements';
 
 	let {
@@ -15,6 +15,7 @@ field chrome; `disabled` keeps the box, muted.
 		'data-slot': dataSlot = 'textarea',
 		readonly,
 		disabled,
+		id = claimFieldControl(),
 		...restProps
 	}: WithoutChildren<WithElementRef<HTMLTextareaAttributes>> = $props();
 	const controls = use_controls();
@@ -23,12 +24,13 @@ field chrome; `disabled` keeps the box, muted.
 </script>
 
 {#if readonly ?? controls.readonly}
-	<CopyText tap_to_copy id={restProps.id ?? undefined} {text} class={cn(className)}>
+	<CopyText tap_to_copy id={id ?? undefined} {text} class={cn(className)}>
 		{#if text === ''}<span class="text-muted-foreground">{t('none')}</span>{:else}{text}{/if}
 	</CopyText>
 {:else}
 	<textarea
 		bind:this={ref}
+		{id}
 		data-slot={dataSlot}
 		class={cn(
 			// one control high when empty (the control size), growing with its lines

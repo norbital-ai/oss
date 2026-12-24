@@ -50,7 +50,7 @@ Attributes and attachments (a walkthrough landmark's anchor) go to the strip.
 	import { create_radio_group } from '../../behaviors/index.js';
 	import Button from '../button/button.svelte';
 	import Icon from '../icon/icon-wrapper.svelte';
-	import { cn, narrowViewport } from '../utils.js';
+	import { claimFieldControl, cn, narrowViewport } from '../utils.js';
 	import Combobox from '../combobox/combobox.svelte';
 	import { TAB_ICON } from '../tabs/style.js';
 
@@ -62,6 +62,7 @@ Attributes and attachments (a walkthrough landmark's anchor) go to the strip.
 		icon_only = false,
 		disabled = false,
 		class: className,
+		id = claimFieldControl(),
 		...rest
 	}: SegmentedControlProps<T> = $props();
 
@@ -77,7 +78,7 @@ Attributes and attachments (a walkthrough landmark's anchor) go to the strip.
 </script>
 
 {#if narrowViewport.current && !icon_only && options.length > 2}
-	<div {...rest} class={cn('min-w-0 max-w-full flex-auto', className)} data-segmented-control>
+	<div {...rest} {id} class={cn('min-w-0 max-w-full flex-auto', className)} data-segmented-control>
 		<Combobox
 			aria-label={[label, options.find((option) => option.value === value)?.label].filter(Boolean).join(', ')}
 			class="text-sm"
@@ -99,6 +100,7 @@ Attributes and attachments (a walkthrough landmark's anchor) go to the strip.
 	<!-- as tall as the fields and buttons beside it, and in their box -->
 	<div
 		{...rest}
+		{id}
 		{...group.root_attrs()}
 		aria-label={label}
 		class={cn(

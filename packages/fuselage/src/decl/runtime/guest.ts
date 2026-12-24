@@ -443,20 +443,20 @@ const lift = (call: Call, raw: unknown): unknown => {
 		case 'automation':
 		case 'effect':
 			return {
-				...(kind === 'effect' ? { event: raw['event'] } : {}),
 				...clock,
 				...actor,
 				...reads,
 				...writes,
 				refuse,
 				attempt: raw['attempt'],
-				// an automation's trigger with its run id (a call has no id); an effect has none
+				// an automation's trigger with its run id (a call has no id) and the member who asked; an effect has neither
 				...(Predicate.isObject(raw['run']) && Predicate.isObject(raw['run']['trigger'])
 					? {
 							trigger: {
 								...raw['run']['trigger'],
 								...(raw['run']['id'] === undefined ? {} : { id: raw['run']['id'] })
-							}
+							},
+							starter: raw['run']['starter'] ?? null
 						}
 					: {}),
 				send: cross('send'),

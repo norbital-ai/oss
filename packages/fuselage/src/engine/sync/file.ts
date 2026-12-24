@@ -8,7 +8,9 @@
 // against it. The sync's `read` (guest) turns them into rows, a `scope`, findings and `related` rows; without `read` the
 // records are the rows, matched by the model's `key`. Every row, the scope's deletes, the `$deleted` rows and the related
 // rows are ONE act as the member, through the model's write callbacks and grants: one refusal refuses the file. Nothing is
-// written while a `refuse` finding stands; `warn` findings are reported with the applied counts.
+// written while a `refuse` finding stands; `warn` findings are reported with the applied counts. A finding's message is
+// kept as a notice's title is (its base text, and its key for each reader's language); a `read` that stops with
+// `ctx.refuse` is one `refuse` finding at the record it names.
 //
 // Template and export: the sync's `write` (guest) returns records, written in one of the sync's tabular formats, or one
 // document, converted to a declared target (`convertDocument`); without `write` they are the rows in view (the page's
@@ -41,6 +43,7 @@ import {
 	type Authority,
 	type Bindings,
 	type CrossAnswer,
+	type GuestOutcome,
 	type Invocation,
 	type InvocationKind
 } from '../contracts.ts';
@@ -52,6 +55,7 @@ import { catalog_of } from '../access/pred.ts';
 import { decodeInput } from '../callables/decode.ts';
 import { modelKey } from '../write/flatten.ts';
 import { convertDocument, storeFile } from '../facilities.ts';
+import { NoticeTextSchema, normalizeNoticeText } from '../notifications/i18n.ts';
 import {
 	BUILTIN,
 	headerOf,
@@ -213,7 +217,7 @@ const keyWhere = (key: readonly string[], row: Obj): Json => ({
 const FindingSchema = Schema.Struct({
 	at: Schema.Number,
 	field: Schema.optionalKey(Schema.String),
-	message: Schema.String,
+	message: NoticeTextSchema,
 	severity: Schema.Literals(['warn', 'refuse'])
 });
 const Rows = Schema.Array(Schema.Record(Schema.String, Schema.Json));
@@ -226,7 +230,6 @@ const ReadResult = Schema.Struct({
 	related: Schema.optionalKey(Schema.Record(Schema.String, Rows))
 });
 const WriteResult = Schema.Union([
-	Schema.Undefined,
 	Schema.Null,
 	Schema.Struct({
 		document: Schema.Union([
@@ -330,11 +333,13 @@ const body = Effect.fn('FileSyncs.body')(function* (
 		})
 	};
 	const out = yield* guest.invoke(invocation, bridge);
-	if (out.kind === 'ok') return out.output;
-	return yield* Effect.fail(
-		out.kind === 'failed' ? out.error : FuselageError.make('guest_refused', 'guest', out.message)
-	);
+	return out.kind === 'failed' ? yield* Effect.fail(out.error) : out;
 });
+/** A parser's or a `write`'s answer: its refusal fails the run. */
+const answered = (out: Exclude<GuestOutcome, { kind: 'failed' }>): Effect.Effect<Json, FuselageError> =>
+	out.kind === 'ok'
+		? Effect.succeed(out.output)
+		: Effect.fail(FuselageError.make('guest_refused', 'guest', out.message));
 
 /** The page's context, decoded against the sync's `context` fields: an input like any, never an authority. */
 const contextOf = (s: Sync, given: Json | undefined): Effect.Effect<Json, FuselageError> => {
@@ -350,10 +355,9 @@ const contextOf = (s: Sync, given: Json | undefined): Effect.Effect<Json, Fusela
 		: Effect.succeed(d.value ?? null);
 };
 
-/** Records with a `schema` decoded against it (all problems at once, as refusals at their `$at`), `$at` kept. */
+/** Records with a `schema` decoded against it (all problems at once, as refusals at their `$at` and column), `$at` kept. */
 function decodeRecords(
 	schema: Fields,
-	captions: ColumnCaptions,
 	records: readonly Obj[]
 ): { records: readonly Obj[]; findings: readonly Finding[] } {
 	const plain = records.map(({ $at: _at, ...r }) => r);
@@ -368,11 +372,10 @@ function decodeRecords(
 			records: [],
 			findings: d.problems.map((p) => {
 				const [, i, f] = p.path.split('.'),
-					at = records[Number(i)]?.['$at'],
-					k = f === undefined ? undefined : schema[f];
+					at = records[Number(i)]?.['$at'];
 				return {
 					at: typeof at === 'number' ? at : 0,
-					...(f === undefined ? {} : { field: k === undefined ? f : headerOf(f, captions) }),
+					...(f === undefined ? {} : { field: f }),
 					message: p.message,
 					severity: 'refuse' as const
 				};
@@ -436,6 +439,7 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 						{ id: input.file, name: f.value.name, mime: f.value.mime },
 						caller
 					).pipe(
+						Effect.flatMap(answered),
 						Effect.flatMap(Schema.decodeUnknownEffect(Rows)),
 						Effect.mapError((e) =>
 							Schema.isSchemaError(e) ? bad_answer(`${target}'s ${parser.type} parser`)(e) : e
@@ -450,21 +454,45 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 	const decoded =
 		s.entry.schema === undefined || parsed.findings.length > 0
 			? parsed
-			: decodeRecords(s.entry.schema, captions, parsed.records);
+			: decodeRecords(s.entry.schema, parsed.records);
 	if (decoded.findings.some((x) => x.severity === 'refuse'))
 		return { applied: false, findings: decoded.findings };
 	const records = decoded.records;
 
 	// `read` turns records into rows; without it each record is its row (matched by the model's key)
+	const told =
+		s.entry.read === true ? yield* body('syncRead', target, { records, context }, caller) : undefined;
+	// its `ctx.refuse(key, { row, field })` is one `refuse` finding, at the record `row` indexes
 	const read: typeof ReadResult.Type =
-		s.entry.read === true
-			? yield* body('syncRead', target, { records, context }, caller).pipe(
-					Effect.flatMap(Schema.decodeUnknownEffect(ReadResult)),
-					Effect.mapError((e) => (Schema.isSchemaError(e) ? bad_answer(`${target}'s read`)(e) : e))
-				)
-			: { rows: records.map((r) => ({ ...rowOf(m, s.model, r), $at: r['$at'] ?? 0 })) };
+		told === undefined
+			? { rows: records.map((r) => ({ ...rowOf(m, s.model, r), $at: r['$at'] ?? 0 })) }
+			: told.kind === 'ok'
+				? yield* Schema.decodeUnknownEffect(ReadResult)(told.output).pipe(
+						Effect.mapError(bad_answer(`${target}'s read`))
+					)
+				: {
+						rows: [],
+						findings: [
+							{
+								at: told.row === undefined ? 0 : Number(records[told.row]?.['$at'] ?? 0),
+								...(told.field === undefined ? {} : { field: told.field }),
+								message:
+									told.key === undefined
+										? told.message
+										: { key: told.key, ...(told.values === undefined ? {} : { values: told.values }) },
+								severity: 'refuse'
+							}
+						]
+					};
 	const combinedRows = read.rows;
-	const found = [...decoded.findings, ...(read.findings ?? [])];
+	// a finding's message is kept as a notice's title is: its base text, and its key for each reader's language
+	const found = [
+		...decoded.findings,
+		...(read.findings ?? []).map(({ message, ...finding }) => {
+			const { text, payload } = normalizeNoticeText(m, message);
+			return { ...finding, message: text, ...(payload === undefined ? {} : { i18n: payload }) };
+		})
+	];
 	if (found.some((x) => x.severity === 'refuse')) return { applied: false, findings: found };
 
 	const key = modelKey(m, s.model);
@@ -532,16 +560,13 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 		// a refusal (a guard, a lock, a grant) refuses the whole file: one finding, at its record where it names one
 		// ponytail: a refusal names a row of whichever act refused; it is placed only when no related act could have
 		const own = related.length === 0 && outcome.kind === 'refused';
-		const field = own ? outcome.field : undefined,
-			k = field === undefined ? undefined : columns[field];
+		const field = own ? outcome.field : undefined;
 		return {
 			applied: false,
 			findings: [
 				{
 					at: own && outcome.row !== undefined ? (at[outcome.row] ?? 0) : 0,
-					...(field === undefined
-						? {}
-						: { field: k === undefined ? field : headerOf(field, captions) }),
+					...(field === undefined ? {} : { field }),
 					message:
 						outcome.kind === 'refused'
 							? outcome.message
@@ -565,7 +590,8 @@ const importFile = Effect.fn('FileSyncs.import')(function* (
 	const count = (a: string) => actions.filter((x) => x === a).length;
 	return {
 		applied: true,
-		created: EffectArray.isArray<typeof main>(main) ? main.length : count('created'),
+		// a model without a key creates every row; with one, the import's report says what each row did
+		created: key.length === 0 ? rows.length : count('created'),
 		updated: count('updated'),
 		deleted: count('deleted'),
 		findings: found
@@ -630,10 +656,11 @@ const exportFile = Effect.fn('FileSyncs.export')(function* (
 							Effect.asVoid
 						)
 				).pipe(
+					Effect.flatMap(answered),
 					Effect.flatMap(Schema.decodeUnknownEffect(WriteResult)),
 					Effect.mapError((e) => (Schema.isSchemaError(e) ? bad_answer(`${target}'s write`)(e) : e))
 				)
-			: null;
+			: undefined;
 	if (written !== null && written !== undefined && 'document' in written && input.mode === 'export') {
 		const to =
 			CONVERT_TARGETS.find((target) => target === input.to) ??
@@ -650,8 +677,9 @@ const exportFile = Effect.fn('FileSyncs.export')(function* (
 		}).pipe(Effect.mapError(facilityError));
 		return { file };
 	}
+	// no `write`: the rows in view; a `write` that returned nothing (it crosses as null) streamed its rows with `emit`
 	const records: readonly Obj[] =
-		written === null
+		written === undefined
 			? yield* Effect.gen(function* () {
 					// the rows in view: the page's `where`, read as the member (scoped), the model's columns only
 					const fields = Object.keys(columns).filter(
@@ -673,7 +701,7 @@ const exportFile = Effect.fn('FileSyncs.export')(function* (
 						Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message, error))
 					)).rows;
 				})
-			: written === undefined
+			: written === null
 				? streamedExport
 				: 'document' in written
 					? []

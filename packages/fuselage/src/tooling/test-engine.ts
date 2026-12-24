@@ -1,7 +1,7 @@
 // The test kit's engine: a whole workspace host (database, engine, identity, shell, HTTP routes and fake ports) assembled
 // in one scoped Layer, so fuselage-cli's kit names this one entry instead of the internals it is built from.
 import { input_schema, type Kind } from '@norbital-ai/store/kind';
-import { SYSTEM_COLUMNS } from '@norbital-ai/store';
+import { SYSTEM_COLUMNS, q } from '@norbital-ai/store';
 import * as NodeChildProcessSpawner from '@effect/platform-node/NodeChildProcessSpawner';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
@@ -33,11 +33,13 @@ import { fileURLToPath } from 'node:url';
 import type {
 	ActInput,
 	ActMap,
+	ActMapOutput,
 	ActOptions,
 	Callable,
 	Committed,
 	HistoryOptions,
 	PendingApproval,
+	ReadAnswer,
 	ReadRequest,
 	ReadRequestBase
 } from '../decl/ctx.ts';
@@ -104,6 +106,7 @@ import { type EngineError } from '../engine/errors.ts';
 import { EngineLive, type EngineServices } from '../engine/host.ts';
 import { Authorities } from '../engine/identity/actor.ts';
 import { member_column, member_value, parse_address } from '../engine/identity/address.ts';
+import { closure, teamGraph } from '../engine/identity/graph.ts';
 import {
 	load_keys,
 	make_identity_host,
@@ -174,6 +177,7 @@ import { node_ports } from '../node/ports.ts';
 import { DOCS_DIR } from '../node/docs.ts';
 import { file_ref } from '../page/file-ref.ts';
 import { catalog } from '../protocol/catalog.ts';
+import type { ImportReport } from '../protocol/output-contract.ts';
 import { FuselageError } from '../protocol/errors.ts';
 import { facility_layers } from '../protocol/facility-layers.ts';
 import { FuselageHost, FuselageHostLive } from '../protocol/host.ts';
@@ -195,34 +199,43 @@ import {
 /**
  * Reads, writes, approval decisions, uploads and automation starts through the real host routes under one authority, with
  * native decoded values and typed failures. `query` takes the page's and `ctx.query`'s read request: a layer map of
- * roots and their declared layers, answered per root. Result schemas describe the running manifest; use an explicit
- * decoder when a test needs a more specific output type. Writes are batches: `act` takes a
- * map of generated callables to their inputs; a policy `check` that denies fails with `ActRefused` (`rule`, `row`, `path`, `field`), one that
+ * roots and their declared layers, answered per root and typed as a page's `ctx.query` is. A run's result schema
+ * describes the running manifest; use an explicit decoder when a test needs a more specific output type. Writes are batches: `act` takes a
+ * map of generated callables to their inputs and answers as `ctx.act` does, its `records` typed by model; a policy `check` that denies fails with `ActRefused` (`rule`, `row`, `path`, `field`), one that
  * approves answers `pending_approval`.
  */
 type NativeAnswers = ReturnType<typeof nativeAnswers>;
-/** A manifest-dependent query's decoded pages or aggregates; dynamic field values retain their native values. */
-type NativeReadAnswer = Effect.Success<ReturnType<NativeAnswers['read']>>;
+/** An untyped request's decoded pages or aggregates; dynamic field values retain their native values. */
+type NativeReadAnswer = Effect.Success<ReturnType<NativeAnswers['wire']>>;
 /** Actual revision images decoded against the running manifest, without an unrelated authored type claim. */
 type NativeHistory = Effect.Success<ReturnType<NativeAnswers['history']>>;
-/** A native map-write outcome, with each import result decoded using its actual model. */
-type NativeActAnswer = Effect.Success<ReturnType<NativeAnswers['map']>>;
 /** A native queued-job receipt, including the actual written records or held approval. */
 type NativeJobAnswer = Effect.Success<ReturnType<NativeAnswers['queued']>>;
 interface KitQuery {
 	<const R extends ReadRequestBase>(
 		request: ReadRequest<R>
-	): Effect.Effect<NativeReadAnswer, ReadFailed>;
+	): Effect.Effect<ReadAnswer<R>, ReadFailed>;
 }
 type KitActInput<A extends ActMap> = A &
 	(string extends keyof A
 		? Readonly<Record<string, Json>>
 		: { readonly [N in keyof A]: N extends Callable ? NoInfer<ActInput<N>> : never });
+/**
+ * A map write's outcome as `ctx.act` answers it, its records typed by model. A runtime-indexed map names no generated
+ * callable: its records and outputs stay as the wire carries them.
+ */
+type KitActAnswer<A extends ActMap> = string extends keyof A
+	?
+			| typeof outcomes.pending_approval.Type
+			| (Omit<typeof outcomes.committed.Type, 'output'> & {
+					readonly output: { readonly [callable: string]: ImportReport | null };
+			  })
+	: Committed<ActMapOutput<A>> | PendingApproval;
 interface KitAct {
 	<const A extends ActMap>(
 		acts: KitActInput<A>,
 		options?: ActOptions
-	): Effect.Effect<NativeActAnswer, ActFailure>;
+	): Effect.Effect<KitActAnswer<A>, ActFailure>;
 }
 interface Caller {
 	readonly authority: Authority;
@@ -277,8 +290,12 @@ const FailedRun = Schema.Struct({
 	automation: Schema.String,
 	error: Schema.NullOr(Schema.String)
 });
-/** A run that failed, as `run_due` answers it. */
-type FailedRun = typeof FailedRun.Type;
+/** The runs that failed in one `run_due`, each with its own error; a test that expects them flips the call. */
+export class RunsFailed extends Schema.TaggedError<RunsFailed>()('RunsFailed', {
+	runs: Schema.Array(FailedRun)
+}) {
+	readonly message = this.runs.map((run) => `${run.automation} failed: ${run.error}`).join('\n');
+}
 /** `run_due` passes before it dies: a chain longer than this is a run requeueing itself at the same instant. */
 const DRAIN_PASSES = 32;
 /** Invalid test configuration, fixture input or compiler setup; these failures cannot be mistaken for a business refusal. */
@@ -477,25 +494,32 @@ type Kit = {
 		policies: readonly string[],
 		over?: Partial<Extract<EngineActor, { kind: 'member' }>>
 	): Holder & { readonly id: string };
+	/** A caller under `who`; a member's teams scope as a sign-in's do: each team and every team under it. */
 	as(who: Holder | Authority): Effect.Effect<Caller, FuselageError>;
 	visitor(app: string, options?: { readonly ip?: string }): Effect.Effect<Caller, FuselageError>;
+	/** The row as it stands now, as the `{ id, revision }` an update's or a delete's `target` takes. */
+	target<C extends string>(
+		model: Is<C, ModelName>,
+		id: NoInfer<Id<C>>
+	): Effect.Effect<{ readonly id: Id<C>; readonly revision: number }, EngineError>;
 	/** A sign-in by `address`, as a host's: an invited (or signing-up) newcomer joins, writing `sys_user` and waking its listeners. */
 	sign_in(address: string): Effect.Effect<Authority, KitFailure>;
 	/**
-	 * Fires crons due at the clock and drains every run due at it, chained runs included; dies if work stays due. Answers
-	 * the runs that failed in this call, each with its own error.
+	 * Fires crons due at the clock and drains every run due at it, chained runs included; dies if work stays due. Fails
+	 * with the runs that failed in this call (`RunsFailed`): a test that expects one flips it,
+	 * `yield* Effect.flip(t.run_due())`.
 	 */
-	run_due(): Effect.Effect<{ readonly failed: readonly FailedRun[] }, EngineError>;
+	run_due(): Effect.Effect<void, RunsFailed>;
 	/** True when no `fus_timer` row and no queued/running `sys_run` row is pending (optionally filtered to one automation). */
 	quiet(automation?: string): Effect.Effect<boolean, EngineError>;
 	/**
 	 * Steps the virtual clock day-by-day from `from` (ISO date or instant) for `days` days, running `run_due()` at each day
-	 * and invoking `fn(dayIso, index)` if supplied. Answers all failed runs accumulated across the walk.
+	 * and invoking `fn(dayIso, index)` if supplied. It ends at the first day a run fails, as `run_due` does.
 	 */
 	walk(
 		options: { readonly from: string; readonly days: number },
 		fn?: (day: string, index: number) => Effect.Effect<void, EngineError>
-	): Effect.Effect<{ readonly failed: readonly FailedRun[] }, EngineError>;
+	): Effect.Effect<void, RunsFailed | EngineError>;
 	/**
 	 * The host dies as `runId` ends, before its end is recorded: nothing more reaches the database, no retry runs, and the
 	 * run stays `running` for its lease to reclaim (`run_due` past the lease) to rerun from the start. Every other run in
@@ -771,6 +795,11 @@ const nativeAnswers = (manifest: EngineManifest) => {
 				records
 			})
 		]);
+	/** A decoder's values under the static type their request names; the refinement is the decoder's own type side. */
+	const claimed = <A>(schema: Schema.Decoder<unknown>) => {
+		const valid = Schema.is(Schema.toType(schema));
+		return schema.pipe(Schema.decodeTo(Schema.declare((value: unknown): value is A => valid(value))));
+	};
 	/** The returned value's type comes from its actual decoder. */
 	const native = <A>(make: () => Schema.Decoder<A>, value: unknown) =>
 		Effect.gen(function* () {
@@ -789,8 +818,11 @@ const nativeAnswers = (manifest: EngineManifest) => {
 			return yield* Schema.decodeUnknownEffect(schema)(value);
 		});
 	return {
-		/** A read request's answer, per root, as native values. */
-		read: (request: unknown, value: unknown) => native(() => requestAnswer(request), value),
+		/** A read request's answer, per root, as native values under the request's own answer type. */
+		read: <const R extends ReadRequestBase>(request: ReadRequest<R>, value: unknown) =>
+			native(() => claimed<ReadAnswer<R>>(requestAnswer(request)), value),
+		/** The same answer for a request no generated name types (`wire_query`). */
+		wire: (request: unknown, value: unknown) => native(() => requestAnswer(request), value),
 		history: (model: string, value: unknown) => native(() => revisions(model), value),
 		run: (name: string, value: unknown) =>
 			Effect.gen(function* () {
@@ -801,7 +833,8 @@ const nativeAnswers = (manifest: EngineManifest) => {
 				)(value);
 				return yield* native(() => output_schema(m, automation.output), result.output);
 			}),
-		map: (value: unknown, input: ActMap) => native(() => mapCodec(input), value),
+		map: <const A extends ActMap>(value: unknown, input: KitActInput<A>) =>
+			native(() => claimed<KitActAnswer<A>>(mapCodec(input)), value),
 		queued: (value: unknown) => native(() => startCodec, value)
 	};
 };
@@ -1596,7 +1629,16 @@ export const test_engine = <P extends TestPorts = never>(
 				return query.pipe(Effect.mapError(readFailure), Effect.provide(hostContext));
 			};
 			const authorityOf = (who: Holder | Authority) =>
-				'models' in who ? Effect.succeed(who) : compile_authority(m, who, `test:${randomUUID()}`);
+				Effect.gen(function* () {
+					if ('models' in who) return who;
+					const { actor } = who;
+					if (actor.kind !== 'member' || who.teamTree !== undefined || actor.teams.length === 0)
+						return yield* compile_authority(m, who, `test:${randomUUID()}`);
+					// a member's teams scope as a sign-in resolves them: each team and every team under it, as the graph stands
+					const graph = yield* Effect.orDie(Effect.andThen(flush, teamGraph(inner, true)));
+					const teamTree = [...new Set(actor.teams.flatMap((team) => closure(graph, team)))];
+					return yield* compile_authority(m, { ...who, teamTree }, `test:${randomUUID()}`);
+				});
 			const body_acts: Kit['body_acts'] = (who) =>
 				Effect.map(
 					authorityOf(who),
@@ -1713,9 +1755,12 @@ export const test_engine = <P extends TestPorts = never>(
 				// a read request crosses as `{ m: 'query', a: [request] }`, as the page's and a body's do
 				const wire_query = (request: object) =>
 					read('query', [request]).pipe(
+						Effect.flatMap((value) => answer.wire(request, value).pipe(Effect.mapError(readError)))
+					);
+				const callerQuery: KitQuery = (request) =>
+					read('query', [request]).pipe(
 						Effect.flatMap((value) => answer.read(request, value).pipe(Effect.mapError(readError)))
 					);
-				const callerQuery: KitQuery = wire_query;
 				// History crosses with its full options object, including the selected output.
 				const history = <C extends string>(
 					model: Is<C, ReadableName>,
@@ -1954,6 +1999,13 @@ export const test_engine = <P extends TestPorts = never>(
 					Effect.map(new Authorities(m, 'test').visitor(app, randomUUID()), (authority) =>
 						caller(authority, opts?.ip)
 					),
+				target: (model, id) =>
+					db
+						.value(Schema.Int, {
+							text: `SELECT revision FROM ${q(model)} WHERE id = $1`,
+							params: [id]
+						})
+						.pipe(Effect.map((revision) => ({ id, revision }))),
 				sign_in: (address) =>
 					Effect.gen(function* () {
 						const addressParts = parse_address(address);
@@ -2021,9 +2073,7 @@ export const test_engine = <P extends TestPorts = never>(
 							// due as a claim sees it: a run behind a running one (a crashed one included) waits for its lease
 							const due = yield* runs.next;
 							if (due === null || Date.parse(due) > Date.parse(now))
-								return {
-									failed: (yield* failedRuns).filter((run) => !failedBefore.has(run.id))
-								};
+								return (yield* failedRuns).filter((run) => !failedBefore.has(run.id));
 							if (pass === DRAIN_PASSES)
 								return yield* Effect.die(
 									new KitInvalid({
@@ -2031,7 +2081,14 @@ export const test_engine = <P extends TestPorts = never>(
 									})
 								);
 						}
-					}).pipe(Effect.provide(hostContext)),
+					}).pipe(
+						// an engine fault is the kit's own defect; a run that failed is the test's failure
+						Effect.orDie,
+						Effect.flatMap((runs) =>
+							runs.length === 0 ? Effect.void : Effect.fail(new RunsFailed({ runs }))
+						),
+						Effect.provide(hostContext)
+					),
 				quiet: (automation?: string) =>
 					db
 						.value(Schema.Boolean, {
@@ -2044,7 +2101,6 @@ export const test_engine = <P extends TestPorts = never>(
 						.pipe(Effect.provide(hostContext)),
 				walk: (options, fn) =>
 					Effect.gen(function* () {
-						const failed: FailedRun[] = [];
 						const startMs = /^\d{4}-\d{2}-\d{2}$/.test(options.from)
 							? Date.parse(`${options.from}T23:59:59.000Z`)
 							: Date.parse(options.from);
@@ -2052,11 +2108,9 @@ export const test_engine = <P extends TestPorts = never>(
 							const stepIso = new Date(startMs + i * 86_400_000).toISOString();
 							now = stepIso;
 							wakeDue();
-							const step = yield* kit.run_due();
-							failed.push(...step.failed);
+							yield* kit.run_due();
 							if (fn !== undefined) yield* fn(stepIso.slice(0, 10), i);
 						}
-						return { failed };
 					}).pipe(Effect.provide(hostContext)),
 				crash: (runId) =>
 					Effect.gen(function* () {

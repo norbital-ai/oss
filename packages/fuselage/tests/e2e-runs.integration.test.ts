@@ -161,7 +161,7 @@ describe('an effect queued by a member who is then deactivated', () => {
 					text: 'UPDATE sys_user SET active = false, revision = revision + 1 WHERE id = $1',
 					params: [ops.authority.actor.id]
 				});
-				yield* t.run_due();
+				yield* Effect.flip(t.run_due());
 				const runs = present(
 					(yield* t.db.read([{ text: `SELECT automation FROM sys_run WHERE automation = 'remind'`, params: [] }]))[0]
 				).rows;
@@ -228,7 +228,7 @@ describe('a started automation whose body fails', () => {
 							}
 						)
 					).toEqual([{ state: 'queued', error: null }]);
-					yield* t.run_due();
+					yield* Effect.flip(t.run_due());
 					const runs = present(
 						(yield* t.db.read([
 							{

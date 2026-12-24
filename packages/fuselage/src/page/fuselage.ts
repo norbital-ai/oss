@@ -28,7 +28,7 @@ import {
 	uuidv7
 } from '@norbital-ai/host-api';
 import { ActConflict, ActRefused, ProtocolFailed, ReadFailed } from '../decl/errors.ts';
-import { DescribeTimeout, TransportFailed } from '../decl/errors/browser.ts';
+import { DescribeTimeout, FAULT, TransportFailed } from '../decl/errors/browser.ts';
 import { ActUnknown } from '../decl/errors/act.ts';
 import { Refusal, message_text } from '../decl/errors/refusal.ts';
 import type { ActOutcome, EngineActor } from '../engine/contracts.ts';
@@ -73,6 +73,7 @@ import {
 import type { BrowserCatalog } from '../protocol/browser-catalog.ts';
 import { canonical, sha256_hex, to_hex } from '@norbital-ai/store/hash';
 import type { PermittedQuery, ReadPermissions } from './page-fuselage.ts';
+import { SAVED_UNREAD, UNFINISHED, failure_words, in_words } from './failure-words.ts';
 import { memoReadValue, page_reads } from './read-value.ts';
 import { read_wire, type ReadCatalog } from '../protocol/read-answer.ts';
 import {
@@ -270,7 +271,7 @@ const FilterOptionsAnswer = Schema.Struct({
 const errorOf = Schema.decodeUnknownOption(WireError);
 const decode = <A>(schema: Schema.Codec<A, unknown>, body: unknown) =>
 	Schema.decodeUnknownEffect(schema)(body).pipe(
-		Effect.mapError(() => new ProtocolFailed({ message: 'The host returned an invalid answer.' }))
+		Effect.mapError(() => new ProtocolFailed({ message: FAULT }))
 	);
 // Keep the wire fallback for unknown keys. The page has the viewer's catalogue, including workspace overrides.
 function pageRefusal(outcome: Extract<ActOutcome, { kind: 'refused' }>, messages: FuselageConfig['messages']) {
@@ -281,7 +282,8 @@ function pageRefusal(outcome: Extract<ActOutcome, { kind: 'refused' }>, messages
 /** A held write and one past the person-wait (`running`, followed through `runs`) are answers; the rest fail. */
 function settled(
 	outcome: ActOutcome,
-	messages: FuselageConfig['messages']
+	config: FuselageConfig,
+	about: readonly string[]
 ): Effect.Effect<
 	Extract<ActOutcome, { kind: 'committed' | 'pending_approval' | 'running' }>,
 	ActRefused | ActConflict | ActUnknown
@@ -292,22 +294,19 @@ function settled(
 		case 'running':
 			return Effect.succeed(outcome);
 		case 'refused':
-			return Effect.fail(pageRefusal(outcome, messages));
+			return Effect.fail(in_words(pageRefusal(outcome, config.messages), config, { about }));
 		case 'conflict':
-			return Effect.fail(new ActConflict({ records: outcome.records }));
+			return Effect.fail(in_words(new ActConflict({ records: outcome.records }), config));
 		case 'unknown':
-			return Effect.fail(new ActUnknown({ invocation: outcome.invocation }));
+			return Effect.fail(in_words(new ActUnknown({ invocation: outcome.invocation }), config));
 	}
 }
 /** A committed operation already happened: an answer that breaks its declared result is a protocol failure, never a refusal. */
-const declared = <A>(schema: () => Schema.Decoder<A>, output: Json) =>
-	Effect.try({
-		try: () => Schema.decodeUnknownSync(schema())(output),
-		catch: (error) =>
-			new ProtocolFailed({
-				message: `The operation committed, but its answer does not match its declared result: ${error instanceof Error ? error.message : String(error)}`
-			})
-	});
+const declared = <A>(schema: () => Schema.Decoder<A>, output: Json, config: FuselageConfig) =>
+	Effect.try({ try: () => Schema.decodeUnknownSync(schema())(output), catch: (error) => error }).pipe(
+		Effect.tapError((error) => Effect.logWarning('An answer does not match its declared result', error)),
+		Effect.mapError(() => in_words(new ProtocolFailed({ message: SAVED_UNREAD }), config))
+	);
 const committedAs =
 	<A>(read: (output: Json) => Effect.Effect<A, ProtocolFailed>, message: string) =>
 	(outcome: Effect.Success<ReturnType<typeof settled>>): Effect.Effect<A, ProtocolFailed> =>
@@ -620,7 +619,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 				if (view === undefined) return;
 				view.phase = { _tag: 'unregistered', cached: undefined };
 				yield* retained.drop(view.key);
-				yield* notify(view, new ReadFailed({ code: frame.code, message: frame.message }));
+				yield* notify(view, in_words(new ReadFailed({ code: frame.code, message: frame.message }), config));
 				if (TRANSIENT.has(frame.code))
 					yield* FiberMap.run(
 						retries,
@@ -1008,7 +1007,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 						return;
 					case 'unjudged':
 						if (view !== undefined)
-							yield* unjudged(view, new ReadFailed({ code: frame.code, message: frame.message }));
+							yield* unjudged(
+								view,
+								in_words(new ReadFailed({ code: frame.code, message: frame.message }), config)
+							);
 						return;
 					case 'v':
 						return yield* advance(frame.v);
@@ -1119,7 +1121,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 						new ReadFailed({ code: 'protocol', message: 'The host returned no read answer.' })
 					);
 				return { value, permissions: body.permissions?.[0] ?? {} };
-			});
+			}).pipe(Effect.mapError((error) => in_words(error, config)));
 		/** One read's rows; what it asks of their permissions never holds them back. */
 		const answer = ({ m, a }: WireRead) => asked({ m, a }).pipe(Effect.map(({ value }) => value));
 		const read_view = (view: View) =>
@@ -1207,7 +1209,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 				for (const state of updated.value)
 					if (Option.isSome(state) && state.value.error !== undefined)
 						return yield* Effect.fail(state.value.error);
-			});
+			}).pipe(Effect.mapError((error) => in_words(error, config)));
 		if (live_mode === 'snapshot' && typeof window !== 'undefined') {
 			const owned_refresh = () => Effect.fiberId.pipe(Effect.flatMap(refresh));
 			snapshot_refreshers.add(owned_refresh);
@@ -1223,6 +1225,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 				})
 			);
 		}
+		/** A read's decoder, its failure in the reader's words. */
+		const reading = <A>(schema: () => Schema.Decoder<A>) => {
+			const read = memoReadValue(schema);
+			return (value: unknown) => Result.mapError(read(value), (error) => in_words(error, config));
+		};
 		const q = <A>(
 			method: WireRead['m'],
 			args: readonly Json[],
@@ -1233,7 +1240,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			const read: WireRead = scope === undefined ? plain : { ...plain, permissions: scope };
 			let prepared: Schema.Decoder<A> | undefined;
 			const decoder = () => prepared ?? (prepared = schema());
-			const decode = memoReadValue(decoder);
+			const decode = reading(decoder);
 			const once = answer(read).pipe(Effect.flatMap((value) => Effect.fromResult(decode(value))));
 			const seeded = config.initial_read?.(plain);
 			const initial = seeded === undefined ? undefined : decode(seeded);
@@ -1359,7 +1366,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const observe = <A>(query: { readonly read: WireRead }, schema: Schema.Decoder<A>) =>
 			observe_results(
 				query,
-				memoReadValue(() => schema)
+				reading(() => schema)
 			).pipe(
 				Stream.flatMap((result) =>
 					Result.isSuccess(result) ? Stream.succeed(result.success) : Stream.fail(result.failure)
@@ -1397,16 +1404,20 @@ export const create_fuselage = (config: FuselageConfig) =>
 				);
 				const refusal = errorOf(response.body);
 				if (Option.isSome(refusal)) {
+					const { code: wire, message } = refusal.value.error;
 					// `busy` is the host's admission refusal: nothing ran, so the person may simply try again
-					const code =
-						refusal.value.error.code === 'busy'
-							? 'rate_limited'
-							: refusal_of_status(response.status);
-					return code === null
-						? { kind: 'unknown' as const, invocation: key }
-						: { kind: 'refused' as const, code, message: refusal.value.error.message };
+					const code = wire === 'busy' ? 'rate_limited' : refusal_of_status(response.status);
+					// a call that failed is `ActUnknown` too: each act its body made before that is committed, and sending it
+					// again would make them twice
+					return yield* Effect.fail(
+						code === null
+							? in_words(new ActUnknown({ invocation: key }), config, { words: UNFINISHED })
+							: in_words(new ActRefused({ code, message }), config, { words: failure_words(wire, message) })
+					);
 				}
-				const reply = yield* decode(ActReply, response.body);
+				const reply = yield* decode(ActReply, response.body).pipe(
+					Effect.mapError(() => in_words(new ProtocolFailed({ message: UNFINISHED }), config))
+				);
 				if (reply.outcome.kind === 'committed' || reply.outcome.kind === 'pending_approval')
 					yield* caughtUp(reply.v, initiatingFiber);
 				return reply.outcome;
@@ -1415,7 +1426,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 					Effect.succeed({ kind: 'unknown' as const, invocation: key })
 				)
 			);
-		const settleAction = (outcome: ActOutcome) => settled(outcome, config.messages);
+		/** `about`: the catalogue prefixes whose fields a refusal may name. */
+		const settleAction =
+			(about: readonly string[] = []) =>
+			(outcome: ActOutcome) =>
+				settled(outcome, config, about);
 		/** A queue admission commits exactly the receipt of the runs this client allocated; anything else is a failure. */
 		const admit = (
 			body: Readonly<Record<string, Json>>,
@@ -1425,25 +1440,24 @@ export const create_fuselage = (config: FuselageConfig) =>
 			path?: string
 		) =>
 			send(body, key, undefined, undefined, path).pipe(
-				Effect.flatMap(settleAction),
+				Effect.flatMap(settleAction([`automations.${automation}.input`])),
 				Effect.flatMap((outcome) =>
 					outcome.kind === 'committed'
 						? Effect.map(
-								declared(() => job_receipt(automation, ids), outcome.output),
+								declared(() => job_receipt(automation, ids), outcome.output, config),
 								(output) => ({ ...outcome, output })
 							)
-						: Effect.fail(
-								new ProtocolFailed({
-									message: 'A run admission answered without committing its receipt.'
-								})
-							)
+						: Effect.fail(in_words(new ProtocolFailed({ message: UNFINISHED }), config))
 				)
 			);
 		const command = (
 			callable: string,
 			input: Json,
-			options: { observed?: Readonly<Record<string, number>> } = {}
-		) => send({ callable, input }, uuid(), options.observed).pipe(Effect.flatMap(settleAction));
+			options: { observed?: Readonly<Record<string, number>>; about?: readonly string[] } = {}
+		) =>
+			send({ callable, input }, uuid(), options.observed).pipe(
+				Effect.flatMap(settleAction(options.about))
+			);
 		const act = (inputs: Readonly<Record<string, Json>>, options: { key?: string } = {}) =>
 			Effect.gen(function* () {
 				const initiatingFiber = yield* Effect.fiberId;
@@ -1464,10 +1478,12 @@ export const create_fuselage = (config: FuselageConfig) =>
 				return yield* Effect.gen(function* () {
 					yield* repaintAll;
 					const outcome = yield* send({ acts }, key, undefined, initiatingFiber).pipe(
-						Effect.flatMap(settleAction)
+						Effect.flatMap(
+							settleAction(Object.keys(acts).map((name) => `models.${name.slice(0, name.lastIndexOf('.'))}`))
+						)
 					);
 					return outcome.kind === 'committed'
-						? { ...outcome, output: yield* declared(() => act_output(acts), outcome.output) }
+						? { ...outcome, output: yield* declared(() => act_output(acts), outcome.output, config) }
 						: outcome;
 				}).pipe(
 					Effect.ensuring(
@@ -1481,19 +1497,19 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const getValue = <A>(
 			path: string,
 			schema: Schema.Codec<A, unknown>,
-			absent?: A,
-			failureMessage = 'The host refused the request.'
+			absent?: A
 		) =>
 			Effect.gen(function* () {
 				const response = yield* transport.request('GET', path);
 				if (response.status === 404 && absent !== undefined) return absent;
-				if (response.status >= 400 && Option.isNone(errorOf(response.body)))
-					return yield* Effect.fail(new ProtocolFailed({ message: failureMessage }));
 				const refusal = errorOf(response.body);
-				if (Option.isSome(refusal))
-					return yield* Effect.fail(new ProtocolFailed({ message: refusal.value.error.message }));
+				if (Option.isSome(refusal)) {
+					const { code, message } = refusal.value.error;
+					return yield* Effect.fail(new ProtocolFailed({ message: failure_words(code, message) }));
+				}
+				if (response.status >= 400) return yield* Effect.fail(new ProtocolFailed({ message: FAULT }));
 				return yield* decode(schema, response.body);
-			});
+			}).pipe(Effect.mapError((error) => in_words(error, config)));
 		const session = (path: string, body: Json) =>
 			transport.request('POST', path, body).pipe(
 				Effect.mapError(() => new Refusal({ message: 'The workspace could not be reached.' })),
@@ -1534,9 +1550,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			delete_verdict: (model: string, ids: readonly string[]) =>
 				getValue(
 					`${PATHS.delete_verdict}?${new URLSearchParams([['model', model], ...ids.map((id) => ['id', id])])}`,
-					Schema.Struct({ value: Schema.Literals(['allow', 'approve', 'refuse']) }),
-					undefined,
-					'Delete permissions could not be loaded.'
+					Schema.Struct({ value: Schema.Literals(['allow', 'approve', 'refuse']) })
 				).pipe(Effect.map((answer) => answer.value)),
 			...(config.describe === true
 				? {
@@ -1629,15 +1643,15 @@ export const create_fuselage = (config: FuselageConfig) =>
 					: undefined;
 				if (declared_call?.mode === 'call')
 					return Object.assign(
-						command('run', { automation, input }).pipe(
+						command('run', { automation, input }, { about: [`automations.${automation}.input`] }).pipe(
 							Effect.flatMap((answer) =>
 								answer.kind === 'committed'
-									? declared(() => call_output(config.operation_outputs, automation), answer.output)
-									: Effect.fail(
-											new ProtocolFailed({
-												message: 'A call answered with a durable run outcome instead of its result.'
-											})
+									? declared(
+											() => call_output(config.operation_outputs, automation),
+											answer.output,
+											config
 										)
+									: Effect.fail(in_words(new ProtocolFailed({ message: UNFINISHED }), config))
 							)
 						),
 						{ mode: 'call' as const, automation }
@@ -1672,7 +1686,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 								: decode(FileAnswer, response.body);
 						}),
 						Effect.mapError((error) =>
-							error instanceof ProtocolFailed ? new TransportFailed({ status: 0 }) : error
+							in_words(
+								error instanceof ProtocolFailed ? new TransportFailed({ status: 0 }) : error,
+								config
+							)
 						)
 					),
 			file_url: (ref: { readonly id: string }, options: FileUrlOptions = {}) =>
@@ -1690,15 +1707,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 					if (code !== null)
 						return yield* new ReadFailed({
 							code,
-							message:
-								response.status === 404
-									? 'The file was not found.'
-									: response.status === 403 || response.status === 401
-										? 'You do not have permission to read this file.'
-										: 'The file could not be read.'
+							message: `HTTP ${response.status}`
 						});
 					return yield* new TransportFailed({ status: response.status });
-				}),
+				}).pipe(Effect.mapError((error) => in_words(error, config))),
 			preview_pdf: (source: ConvertSource, options: PreviewPdfOptions = {}) =>
 				Effect.gen(function* () {
 					const response = yield* post(
@@ -1722,7 +1734,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					if (code !== null && Option.isSome(refusal))
 						return yield* new ActRefused({ code, message: refusal.value.error.message });
 					return yield* new TransportFailed({ status: response.status });
-				}),
+				}).pipe(Effect.mapError((error) => in_words(error, config))),
 			// a per-record restore, never point-in-time recovery or a source rollback
 			restore: {
 				preview: (model: string, record: string, revision: number) =>
@@ -1749,7 +1761,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 					Effect.gen(function* () {
 						const outcome = yield* command('approvals.decide', { request_id, ...decision });
 						return outcome.kind === 'committed'
-							? { ...outcome, output: yield* declared(() => ApprovalDecided, outcome.output) }
+							? { ...outcome, output: yield* declared(() => ApprovalDecided, outcome.output, config) }
 							: outcome;
 					}),
 				get: (request_id: string) =>

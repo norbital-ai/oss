@@ -1,5 +1,6 @@
-// A requester's resubmission: the request's own checkpoint against the final proposal, including held child changes,
-// as the before/set/after envelope its verdict judges and the (path, field) needs the admitting arms must cover.
+// A requester's resubmission: each record the request's act named, its own checkpoint against the final proposal,
+// including held child changes, as the before/set/after envelopes the verdicts judge, one batch per verb as the act's
+// were, and the (path, field) needs the admitting arms must cover.
 import { Array as EffectArray, Effect, Predicate, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { Bindings, RowData } from '../contracts.ts';
@@ -10,25 +11,33 @@ import { LIMITS } from '../contracts.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { HistorySnapshotSchema } from '../../protocol/record-contracts.ts';
 import { storedChanges } from '../db/stored.ts';
-import type { Catalog } from '@norbital-ai/store';
+import { q, type Catalog } from '@norbital-ai/store';
 import { read_histories } from '../query/history.ts';
 import { fingerprinting, type Fingerprint } from '../write/sql.ts';
 import type { Write } from '../write/commit.ts';
 import { k, treeSelect, wireRows, writeTree, type Need } from '../write/act.ts';
+import type { Judged } from '../write/shared.ts';
+import type { Holder } from './lock.ts';
 
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
-/** A resubmission compares the request's own checkpoint with the final proposal, including held child changes. */
-export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
+/**
+ * What `verb`'s verdict judges of a resubmission: every held record of the request's model its act or this save (`named`)
+ * names, that the request as it now stands creates, updates or deletes. One it created and no longer has is nothing to
+ * judge.
+ */
+export const reviewChanges = Effect.fn('Approvals.reviewChanges')(function* (
 	m: EngineManifest,
 	cat: Catalog,
 	db: TenantDb,
 	bindings: Bindings,
-	request: { readonly id: string; readonly model: string; readonly record: string; readonly action: 'create' | 'update' | 'delete' },
+	request: Pick<Holder, 'id' | 'model' | 'record'>,
+	named: ReadonlyMap<string, Json | undefined>,
+	verb: Judged,
 	writes: readonly { readonly write: Write }[],
 	reads: { readonly readTables: Set<string>; readonly fingerprints: Fingerprint[] }
-): Effect.fn.Return<{ change: { before: RowData | null; set: RowData; after: RowData | null }; needs: Need[] }, EngineError> {
+): Effect.fn.Return<{ ids: string[]; changes: { before: RowData | null; set: RowData; after: RowData | null }[]; needs: Need[] }, EngineError> {
 	const recorded = fingerprinting(db), own = recorded.db;
-	const columns: Readonly<Record<string, readonly string[]>> = request.action === 'delete' ? {} : m.exposures[request.model]?.[request.action]?.columns ?? {};
+	const columns: Readonly<Record<string, readonly string[]>> = verb === 'delete' ? {} : m.exposures[request.model]?.[verb]?.columns ?? {};
 	const targets = new Map([[request.model, request.model]]);
 	for (const path of Object.keys(columns).sort()) {
 		let parentPath = request.model, model = request.model;
@@ -40,13 +49,26 @@ export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
 			targets.set(parentPath, model);
 		}
 	}
-	const records = yield* own.rows(Schema.Struct({ model: Schema.String, id: Schema.String, before: Schema.NullOr(Schema.Int) }), {
-		text: `SELECT entry.collection AS model, entry.id, entry.before FROM fus_approvals a,
-		jsonb_to_recordset(a.records) AS entry(collection text,id text,before int) WHERE a.id=$1::uuid`,
+	const records = yield* own.rows(Schema.Struct({
+		model: Schema.String, id: Schema.String, op: Schema.Literals(['create', 'update', 'delete']), before: Schema.NullOr(Schema.Int),
+		unnamed: Schema.Boolean, stands: Schema.Boolean
+	}), {
+		text: `SELECT entry.collection AS model, entry.id, entry.op, entry.before, coalesce(entry.unnamed, false) AS unnamed,
+		CASE WHEN entry.collection = a.collection THEN EXISTS (SELECT 1 FROM ${q(cat.exposures.get(request.model)?.model.name ?? request.model)} t
+			WHERE t.id = entry.id::${cat.models.get(request.model)?.fields.get('id')?.pg ?? 'text'}) ELSE true END AS stands
+		FROM fus_approvals a, jsonb_to_recordset(a.records) AS entry(collection text,id text,op text,before int,unnamed boolean) WHERE a.id=$1::uuid`,
 		params: [request.id]
 	});
 	if (!records.some((record) => record.model === request.model && record.id === request.record))
 		return yield* FuselageError.make('conflict', 'admission', 'The approval checkpoint is missing; its records remain held.');
+	const removed = new Set(writes.flatMap(({ write }) => (write.op === 'delete' ? [k(write.model, write.id)] : [])));
+	const roots = records.flatMap((record) => {
+		const key = k(record.model, record.id);
+		if (record.model !== request.model || (record.unnamed && !named.has(key))) return [];
+		const now = record.stands && !removed.has(key) ? record.op : record.before === null ? null : 'delete';
+		return now === verb ? [record.id] : [];
+	});
+	if (roots.length === 0) return { ids: [], changes: [], needs: [] };
 	const saved = new Map<string, RowData | null>();
 	const models = new Set(targets.values());
 	const checkpoints = records.filter((record) => models.has(record.model));
@@ -81,8 +103,7 @@ export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
 	const live = new Map<string, RowData | null>();
 	const paths = [...targets.keys()];
 	const pages = [...targets].flatMap(([path, model]) => {
-		const ids = [...new Set([
-			...(path === request.model ? [request.record] : []),
+		const ids = path === request.model ? roots : [...new Set([
 			...records.filter((record) => record.model === model).map((record) => record.id),
 			...writes.filter(({ write }) => write.model === model).map(({ write }) => write.id)
 		])];
@@ -98,6 +119,25 @@ export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
 	for (const table of [...targets.values(), 'fus_approvals', 'fus_history', 'fus_history_schema', 'fus_history_current', 'fus_audit_erase']) reads.readTables.add(table);
 	reads.fingerprints.push(...recorded.fingerprints());
 	const drafted = Map.groupBy(writes, ({ write }) => k(write.model, write.id));
+	// the held or written rows that are, were or become a parent's children, by child path and parent
+	const kin = new Map<string, Map<string, RowData>>();
+	const join = (path: string, parent: Json | undefined, id: string, row: RowData) => {
+		if (typeof parent !== 'string') return;
+		const key = k(path, parent), rows = kin.get(key) ?? new Map<string, RowData>();
+		kin.set(key, rows.set(id, row));
+	};
+	for (const path of targets.keys()) {
+		const at = path.lastIndexOf('.'), edge = at < 0 ? undefined : cat.models.get(targets.get(path.slice(0, at)) ?? '')?.many.get(path.slice(at + 1));
+		if (edge === undefined) continue;
+		for (const { model, id } of records) {
+			if (model !== edge.child) continue;
+			const old = saved.get(k(model, id)), present = live.get(k(path, id));
+			for (const parent of new Set([old?.[edge.column], present?.[edge.column]])) join(path, parent, id, present ?? old ?? { id });
+		}
+		for (const { write } of writes)
+			if (write.model === edge.child && write.op !== 'delete')
+				join(path, (write.op === 'create' ? write.values : write.set)[edge.column], write.id, live.get(k(path, write.id)) ?? { id: write.id });
+	}
 	const rowList = (value: Json | undefined, path: string): readonly RowData[] => {
 		if (!jsonArray(value)) throw FuselageError.make('internal', 'decode', `The stored review tree is missing ${path}.`);
 		if (value.length > LIMITS.page.max) throw FuselageError.make('too_large', 'admission', `The stored ${path} exceeds the review tree limit.`);
@@ -122,15 +162,7 @@ export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
 			if (!targets.has(childPath)) continue;
 			const candidates = new Map<string, RowData>();
 			for (const child of current === null ? [] : rowList(current[rel], childPath)) candidates.set(String(child['id']), child);
-			for (const record of records) {
-				if (record.model !== edge.child) continue;
-				const old = saved.get(k(edge.child, record.id));
-				const present = live.get(k(childPath, record.id));
-				if (old?.[edge.column] === id || present?.[edge.column] === id) candidates.set(record.id, present ?? old ?? { id: record.id });
-			}
-			for (const { write } of writes)
-				if (write.model === edge.child && write.op !== 'delete' && (write.op === 'create' ? write.values : write.set)[edge.column] === id)
-					candidates.set(write.id, live.get(k(childPath, write.id)) ?? { id: write.id });
+			for (const [childId, child] of kin.get(k(childPath, id)) ?? []) candidates.set(childId, child);
 			const children: RowData[] = [];
 			for (const [childId, child] of candidates) {
 				const next = tree(side, childPath, edge.child, childId, child);
@@ -198,9 +230,12 @@ export const reviewChange = Effect.fn('Approvals.reviewChange')(function* (
 	};
 	return yield* Effect.try({
 		try: () => {
-			const before = request.action === 'create' ? null : tree('before', request.model, request.model, request.record, null);
-			const after = request.action === 'delete' ? null : tree('after', request.model, request.model, request.record, null);
-			return { change: { before: writeTree(cat, request.model, before), after: writeTree(cat, request.model, after), set: after === null ? {} : inputTree(request.model, request.model, before, after, request.action === 'create') }, needs };
+			const changes = roots.map((id) => {
+				const before = verb === 'create' ? null : tree('before', request.model, request.model, id, null);
+				const after = verb === 'delete' ? null : tree('after', request.model, request.model, id, null);
+				return { before: writeTree(cat, request.model, before), after: writeTree(cat, request.model, after), set: after === null ? {} : inputTree(request.model, request.model, before, after, verb === 'create') };
+			});
+			return { ids: roots, changes, needs };
 		},
 		catch: (error) => error instanceof FuselageError ? error : FuselageError.make('internal', 'decode', String(error))
 	});

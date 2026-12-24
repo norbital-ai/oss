@@ -275,7 +275,7 @@ export type Invocation = {
 		seed: string;
 		attempt?: number;
 		/** An automation run's trigger and, for a job, its id (`ctx.trigger`). */
-		run?: { id?: string; trigger?: RunTrigger };
+		run?: { id?: string; trigger?: RunTrigger; starter?: { readonly id: string; readonly policies: readonly string[] } | null };
 		admin?: boolean;
 		policies?: readonly string[];
 		/** The approving decision asks a held write's callback again, for its `on_approved`. */

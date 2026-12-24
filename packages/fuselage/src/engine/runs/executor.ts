@@ -3,7 +3,6 @@ import { SYSTEM_COLUMNS } from '@norbital-ai/store';
 import { Clock, Deferred, Effect, Option, Predicate, PubSub, Random, Result, Schedule, Schema } from 'effect';
 
 import { madeBy, originOfRun } from '../log.ts';
-import type { EffectEvent } from '../../protocol/effect-events.ts';
 import type { AutomationSpec } from '../../decl/runtime/automation.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -43,8 +42,8 @@ import { duration, due_at, iso, self_schedule_due_at } from './time.ts';
 import { LIMITS } from '../contracts.ts';
 
 /**
- * A run retries a transient failure and a write that lost a race. The guest settles an act conflict as a
- * refusal with code `conflict`, so that one is read off the refusal.
+ * A run retries a transient failure, a write that lost a race and a read that changed under its attempt. The guest
+ * settles an act conflict and a repeated read's as a refusal with code `conflict`, so those are read off the refusal.
  */
 export const retriable = (outcome: GuestOutcome): boolean =>
 	outcome.kind === 'failed'
@@ -79,7 +78,7 @@ function writerInput(
 	a: Authority,
 	model: string,
 	input: typeof EffectInput.Type
-): { readonly changes: Json; readonly event: EffectEvent } {
+): Json {
 	const output = viewOutput(m, a, model);
 	const keep = a.admin || output === undefined ? undefined : new Set([...SYSTEM_COLUMNS, ...exposed(m, model, model, model, output)]);
 	// stored images keep int8 and numeric cells as exact text; the body reads them as the read compiler's wire values
@@ -93,19 +92,11 @@ function writerInput(
 		}));
 	const sent = (set: RowData): RowData =>
 		Object.fromEntries(Object.entries(shown(set)).filter(([field]) => !STAMPS.has(field)));
-	const changes = input.changes.map((change) => ({
+	return input.changes.map((change) => ({
 		before: change.before === null ? null : shown(change.before),
 		set: sent(change.set),
 		after: change.after === null ? null : shown(change.after)
 	}));
-	const event = input.event.kind === 'write' ? input.event : {
-		...input.event,
-		records: input.event.records.map((record) => ({
-			id: record.id,
-			row: record.row === null ? null : shown(record.row)
-		}))
-	};
-	return { changes, event };
 }
 /** Row `s` is one of `rows` at the attempt this generation runs: each by its key, never a scan of the run table. */
 const attemptOf = (c: Chain, rows: readonly Row[]): string => {
@@ -325,6 +316,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 			);
 		// a run stopped while it ran, or handed to a later attempt, did not end here
 		if (committed.includes(head.id)) yield* ended.settled(head, outcome, { due, ms: at - now });
+		if (spinClamped && committed.includes(head.id)) yield* ended.paced(head);
 		return settled.next_queued == null ? due : Date.parse(settled.next_queued);
 	});
 	/**
@@ -454,17 +446,12 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 					};
 				else if (writer !== undefined && Result.isFailure(writer)) outcome = { kind: 'failed', error: writer.failure };
 				else {
-					let event: EffectEvent | undefined;
 					// an effect's images as its writer reads them, handed over as the body's first argument
-					if (effect !== undefined && images !== undefined && Option.isSome(images) && writer !== undefined && Result.isSuccess(writer)) {
-						const shown = writerInput(m, writer.success, effect.model, images.value);
-						input = shown.changes;
-						event = shown.event;
-					}
+					if (effect !== undefined && images !== undefined && Option.isSome(images) && writer !== undefined && Result.isSuccess(writer))
+						input = writerInput(m, writer.success, effect.model, images.value);
 					const halt = yield* Deferred.make<void>();
 					halts.set(head.id, halt);
 					const job: AutomationJob = {
-						...(event === undefined ? {} : { event }),
 						ids: rows.map((row) => row.id), record: ledger.record, halt,
 						stopped: () => stopping.has(head.id), stop: () => stopping.add(head.id), dues, warnings,
 						schedules: []

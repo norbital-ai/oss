@@ -2,7 +2,7 @@ import { with_accounts } from './support/accounts.ts';
 import { with_envoys } from './support/envoys.ts';
 // End to end through the engine entry and the test kit: inbound messages reach the
 // engine's conversations by instance, its envoys run the agent's real turn loop over a scripted model, a model sync
-// sends through `integrations.deliver`, and notification callbacks reach the approvers' inbox and conversation links.
+// sends through `integrations.deliver`, and notices reach the approvers' inbox and conversation links.
 import { describe, expect, it } from '@effect/vitest';
 import { afterAll } from 'vitest';
 import { Context, Effect, Exit, Layer, Predicate, Scope, Stream } from 'effect';
@@ -80,7 +80,7 @@ const manifest = {
 		},
 		orders: {
 			outputs: { default: { orders: { fields: 'all' } } },
-			create: { columns: { orders: ['title'] }, effect: true }
+			create: { columns: { orders: ['title'] } }
 		},
 		tickets: {
 			outputs: { default: { tickets: { fields: 'all' } } },
@@ -167,11 +167,7 @@ const guest = program(`export default {
 				return {rows:[...rows.values()]};
 			}
 		} } } },
-		orders: { bodies: { effect: { create: function* (_changes, ctx) {
-			if(ctx.event.kind==='approval'&&ctx.event.move==='request') yield* ctx.notify([{title:'Awaiting your decision',to:['approvers']}]);
-		} } } },
 		tickets: { bodies: { effect: { create: function* (_changes, ctx) {
-			if(ctx.event.kind!=='write')return;
 			yield* ctx.notify([
 				{title:'New ticket',description:'A ticket was opened.',to:[{team:'t-con'},...(ctx.actor.kind==='member'?[{user:ctx.actor.id}]:[])],via:['customer_mail']},
 				{title:'New ticket',to:[{team:'t-con'}],via:['field_wa']}
@@ -388,12 +384,10 @@ describe('connections through the engine entry', () => {
 							params: []
 						}
 					]);
-					// the workspace's own notice beside the native alert every approver gets by default
+					// the native alert every approver gets by default
 					expect(present(rows).rows).toEqual([
 						{ member: 'u-fay', title: 'Approval needed · desk', c: 'orders', read_at: null },
-						{ member: 'u-fay', title: 'Awaiting your decision', c: 'orders', read_at: null },
-						{ member: 'u-fin', title: 'Approval needed · desk', c: 'orders', read_at: null },
-						{ member: 'u-fin', title: 'Awaiting your decision', c: 'orders', read_at: null }
+						{ member: 'u-fin', title: 'Approval needed · desk', c: 'orders', read_at: null }
 					]);
 				})
 			)

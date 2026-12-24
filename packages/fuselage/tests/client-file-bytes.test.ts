@@ -61,7 +61,7 @@ it.effect('file_bytes fetches raw bytes, forwards preview query param, and maps 
 		expect(missing._tag).toBe('Failure');
 		if (missing._tag === 'Failure') {
 			expect(missing.failure).toBeInstanceOf(ReadFailed);
-			expect(missing.failure.message).toBe('File missing.');
+			expect(missing.failure).toMatchObject({ code: 'not_found' });
 		}
 
 		const forbidden = yield* Effect.result(fuselage.file_bytes({ id: 'f_forbidden' }));

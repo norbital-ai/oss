@@ -2,7 +2,7 @@
 // Over HTTP on PGlite, as a visitor's browser sends it.
 import { randomUUID } from 'node:crypto';
 import { expect, layer } from '@effect/vitest';
-import { Effect, Layer, Result, Schema } from 'effect';
+import { Effect, Layer, Logger, Result, Schema } from 'effect';
 import { uuidv7 } from '@norbital-ai/host-api';
 import type { Json } from '../src/decl/values.ts';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
@@ -219,12 +219,21 @@ layer(workspace, { excludeTestServices: true })("a public page's calls", (it) =>
 		})
 	);
 
-	it.effect('tell the visitor that one failed, never what it threw', () =>
+	it.effect('tell the visitor that one failed, never what it threw; the host and the workspace hear it', () =>
 		Effect.gen(function* () {
+			const t = yield* TestWorkspace;
 			const v = yield* visitor('203.0.113.5');
-			const answer = yield* v.run('track', { token: 'boom' });
+			const told: unknown[] = [];
+			const answer = yield* v
+				.run('track', { token: 'boom' })
+				.pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => told.push(message))])));
 			expect(answer.status).toBe(500);
 			expect(answer.body).toEqual({ error: { code: 'guest_error', message: 'Workspace code failed.' } });
+			expect(told).toMatchObject([[{ _tag: 'FuselageError', code: 'guest_error' }]]);
+			expect(t.fakes.logs.at(-1)).toMatchObject({
+				event: 'call.failed',
+				attributes: { automation: 'track', message: 'the courier database is at 10.0.0.5' }
+			});
 		})
 	);
 

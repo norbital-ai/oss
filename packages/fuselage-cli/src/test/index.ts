@@ -6,6 +6,7 @@ export {
 	type NativeActAnswer,
 	type Caller,
 	KitInvalid,
+	RunsFailed,
 	type CassetteOptions,
 	type TestPorts,
 	type TestOptions,
@@ -35,3 +36,4 @@ export { prune } from './checkpoint.ts';
 // a host's tests generate a fixture's migration history as `fuselage build` does
 export { prepare_migrations, type MigrationMode } from '../compiler/migrations.ts';
 export { runAutomation, settledRun } from './runs.ts';
+export { committed, held, refusal } from './outcomes.ts';

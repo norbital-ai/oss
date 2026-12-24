@@ -31,7 +31,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		on_change?(next: Value): void;
 		/** The field name; nested controls are named, and errors keyed, by dotted path under it. */
 		name?: string;
-		/** The id on the root control. */
+		/** The id on the root control; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Renders every leaf read-only; inherited by nested controls. */
 		readonly?: boolean;
@@ -175,7 +175,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	import { armValue, format_value, inferKind, initial, wideKind } from './kind.js';
 	import { FIELD_TYPES, json_schema_from_rows, json_schema_rows } from './json-schema-rows.js';
 	import { code_height } from './classes.js';
-	import { provideControls, ui_text } from '../primitives/utils.js';
+	import { claimFieldControl, provideControls, ui_text } from '../primitives/utils.js';
 	import { fill, humanize } from '../text/messages.js';
 	import {
 		jsonSchemaGroups,
@@ -210,7 +210,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		mode,
 		on_change,
 		name = '',
-		id,
+		id = claimFieldControl(),
 		readonly,
 		disabled,
 		errors: ownErrors,

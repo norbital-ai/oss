@@ -101,7 +101,10 @@ it.live('the rows show first; their permissions follow without moving them, and 
 			// a failure stands beside the last permissions until the next ones
 			push({ t: 'unjudged', view, code: 'busy', message: 'The database is busy.' });
 			yield* until(() => failures.seen.at(-1) !== undefined);
-			expect(query.permissions.error).toMatchObject({ code: 'busy', message: 'The database is busy.' });
+			expect(query.permissions.error).toMatchObject({
+				code: 'busy',
+				message: 'This workspace is busy. Please try again shortly.'
+			});
 			expect(query.permissions.rows['jobs']?.['j-a']?.revision).toBe(2);
 			expect(query.error).toBeUndefined();
 			push({ t: 'answer', view, v: 2, value: jobs('b') });

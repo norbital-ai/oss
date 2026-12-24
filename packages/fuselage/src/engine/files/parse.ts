@@ -9,7 +9,7 @@ import type { Fields, Kind } from '@norbital-ai/store/kind';
 import type { SyncEntry } from '../../decl/model.ts';
 import type { BuiltinParser, Finding } from '../../decl/runtime/sync.ts';
 import type { Json } from '../../decl/values.ts';
-import { xlsxCells, type Cell } from './xlsx.ts';
+import { xlsxCells, type Cell, type Dated } from './xlsx.ts';
 
 /** One entry of a file sync's `parser` list: a built-in's name, or a custom parser's media type and extensions. */
 export type Parser = NonNullable<SyncEntry['parser']>[number];
@@ -86,9 +86,18 @@ const ISO_INSTANT =
 	/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/i;
 /**
  * A sheet cell as its column's kind takes it: numbers and booleans as such (from text too), an Excel date, time or
- * date-time serial as its date, time or instant (a serial is wall time in `tz`), the rest as trimmed text.
+ * date-time serial as its date, time or instant (a serial is wall time in `tz`), the rest as trimmed text. A `text`
+ * column takes a cell styled as a date or a time as a person writes it, to the minute as a `time` is read
+ * (`2026-03-26`, `08:00`, `2026-03-26 22:00`), so it reads a dated cell and a typed one alike.
  */
-function valueOf(k: Kind, c: Exclude<Cell, null>, tz: string): Json {
+function valueOf(k: Kind, c: Exclude<Cell | Dated, null>, tz: string): Json {
+	if (typeof c === 'object') {
+		if (k.kind !== 'text') return valueOf(k, c.serial, tz);
+		const day = new Date(EXCEL_EPOCH + Math.floor(c.serial) * DAY).toISOString().slice(0, 10);
+		if (c.shows === 'date') return day;
+		const at = new Date(EXCEL_EPOCH + Math.round(c.serial * 1440) * 60_000).toISOString();
+		return c.shows === 'time' ? at.slice(11, 16) : `${at.slice(0, 10)} ${at.slice(11, 16)}`;
+	}
 	const text = typeof c === 'string' ? c.trim() : String(c);
 	if (k.kind === 'int' || k.kind === 'number')
 		return typeof c === 'number'
@@ -122,14 +131,16 @@ function valueOf(k: Kind, c: Exclude<Cell, null>, tz: string): Json {
 
 /** Row 1 is the header; each later row with a value is a record whose `$at` is its row. */
 function fromTable(
-	cells: readonly (readonly Cell[])[],
+	cells: readonly (readonly (Cell | Dated)[])[],
 	columns: Fields,
 	captions: ColumnCaptions,
 	required: readonly string[],
 	tz: string
 ): Parsed {
 	const column = columnOf(columns, captions);
-	const header = (cells[0] ?? []).map((h) => (h === null ? undefined : column(String(h))));
+	const header = (cells[0] ?? []).map((h) =>
+		h === null || typeof h === 'object' ? undefined : column(String(h))
+	);
 	const missing = required.filter((f) => !header.includes(f));
 	if (missing.length > 0)
 		return {
@@ -141,7 +152,7 @@ function fromTable(
 					: [
 							{
 								at: 1,
-								field: headerOf(f, captions),
+								field: f,
 								message: 'The file has no such column.',
 								severity: 'refuse' as const
 							}

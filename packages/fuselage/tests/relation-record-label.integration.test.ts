@@ -31,7 +31,7 @@ const decode_inline = Schema.decodeUnknownEffect(Schema.Struct({ inline: page(Sc
 	id: Schema.String, profile: Schema.Struct({ name: Schema.String })
 })) }), { onExcessProperty: 'error' });
 const decode_approvals = Schema.decodeUnknownEffect(Schema.Struct({ approval_request: page(Schema.Struct({
-	id: Schema.String, model: Schema.String, $label: Schema.String
+	id: Schema.String, model: Schema.String, $label: Schema.String, $records: Schema.Array(Schema.String)
 })) }), { onExcessProperty: 'error' });
 const approval = (t: Pick<Kit, 'db'>) => t.db.write({
 	text: `INSERT INTO approval_request (id, model, record, action, requester, status, step, steps, step_names, approver_teams, approver_users, superseder_teams, created_at)
@@ -174,11 +174,11 @@ layer(TestWorkspace.layer({ manifest, seed: {
 				const rows = (yield* reader.query({ approval_request: { fields: ['model'], search: 'Ada' } })
 					.pipe(Effect.flatMap(decode_approvals))).approval_request.rows;
 				expect(rows).toEqual(policy === 'visible' || policy === 'named'
-					? [{ id: APPROVAL, model: 'visits', $label: 'V1 · Ada' }] : []);
+					? [{ id: APPROVAL, model: 'visits', $label: 'V1 · Ada', $records: [] }] : []);
 				if (policy !== 'visible' && policy !== 'named')
 					expect((yield* reader.query({ approval_request: { fields: ['model'] } })
 						.pipe(Effect.flatMap(decode_approvals))).approval_request.rows)
-						.toEqual([{ id: APPROVAL, model: 'visits', $label: VISIT }]);
+						.toEqual([{ id: APPROVAL, model: 'visits', $label: VISIT, $records: [] }]);
 			}
 		})
 	);
@@ -216,7 +216,7 @@ layer(TestWorkspace.layer({ manifest, seed: {
 				.toEqual([{ id: VISIT, number: 'V1', $label: 'V1 · Grace' }]);
 			expect((yield* viewer.query({ approval_request: { fields: ['model'], search: 'Grace' } })
 				.pipe(Effect.flatMap(decode_approvals))).approval_request.rows)
-				.toEqual([{ id: APPROVAL, model: 'visits', $label: 'V1 · Grace' }]);
+				.toEqual([{ id: APPROVAL, model: 'visits', $label: 'V1 · Grace', $records: [] }]);
 		}))
 	);
 	it.effect('authoring refuses unknown and multi-hop label dependencies', () =>

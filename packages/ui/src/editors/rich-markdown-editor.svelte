@@ -20,7 +20,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 	} from '../behaviors/index.js';
 	import { fork } from '../effect/index.js';
 	import { Button } from '../primitives/button/index.js';
-	import { cn, ui_text, use_controls } from '../primitives/utils.js';
+	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { toast } from '../toast/toast.svelte.js';
 	import ReadonlyMarkdown from './readonly-markdown.svelte';
 	import type { Editor } from './rich-markdown.js';
@@ -33,7 +33,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		disabled = false,
 		invalid = false,
 		autofocus = false,
-		id,
+		id = claimFieldControl(),
 		class: className,
 		'aria-label': ariaLabel,
 		upload
@@ -52,7 +52,7 @@ shown in place. The value in and out is Markdown, so `ReadonlyMarkdown` shows it
 		invalid?: boolean;
 		/** Focuses the editor at the end of its content once mounted. */
 		autofocus?: boolean;
-		/** The id on the editable document, for `<label for>`. */
+		/** The id on the editable document, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Classes on the editor's frame. */
 		class?: string;

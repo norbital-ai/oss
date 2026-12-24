@@ -175,7 +175,7 @@ it.effect('snapshot refresh surfaces a refused read instead of retaining stale s
 		);
 		expect(yield* Queue.take(delivered)).toBe(1);
 		refused = true;
-		expect(yield* Effect.flip(fuselage.refresh())).toMatchObject({ _tag: 'ReadFailed', code: 'forbidden', message: 'No access' });
+		expect(yield* Effect.flip(fuselage.refresh())).toMatchObject({ _tag: 'ReadFailed', code: 'forbidden' });
 		expect(yield* Fiber.join(observed)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ReadFailed', code: 'forbidden' } });
 	})
 );

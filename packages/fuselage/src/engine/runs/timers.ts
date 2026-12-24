@@ -1017,6 +1017,7 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 	);
 
 	// Retire removed trigger hashes and scope pending keys from releases before target-local schedules.
+	// Carry write triggers from releases up to 0.0.99 (`model`, `verb`, `records`) to `changes`, history included.
 	// Keep this a single statement for workspaces with no timers to arm.
 	const drop: Sql = {
 		text: `WITH expired AS (
@@ -1025,6 +1026,11 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 			UPDATE sys_run SET key='fuselage.schedule:' || automation || ':' || encode(sha256(convert_to(key,'UTF8')),'hex')
 			WHERE state='queued' AND cause='schedule' AND key IS NOT NULL AND attempts=0
 			AND (trigger->>'key'=key OR (trigger->>'cause'='effect' AND NOT starts_with(key,'fuselage.schedule:' || automation || ':')))
+		), carried AS (
+			UPDATE sys_run SET trigger=(trigger - '{model,verb,records}'::text[]) || jsonb_build_object('changes', (
+				SELECT coalesce(jsonb_agg(jsonb_build_object('model',trigger->'model','verb',trigger->'verb','id',r.id) ORDER BY r.at),'[]'::jsonb)
+				FROM jsonb_array_elements(trigger->'records') WITH ORDINALITY r(id,at)))
+			WHERE trigger->>'cause'='write' AND trigger ? 'records'
 		) DELETE FROM fus_timer
 			WHERE (kind = 'time' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($1::jsonb))))
 			   OR (kind = 'cron' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($2::jsonb))))`,

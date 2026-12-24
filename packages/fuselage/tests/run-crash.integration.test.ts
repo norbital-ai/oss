@@ -94,12 +94,12 @@ it.live('a run behind a crashed run waits for its lease, then both run', () =>
 				rows.find((row) => row.id === id)?.state;
 			yield* t.crash(first.output.id);
 			// nothing is due: the queued run has no room until the crashed one's lease runs out
-			expect((yield* t.run_due()).failed).toEqual([]);
+			yield* t.run_due();
 			const held = yield* states;
 			expect(stateOf(held, first.output.id)).toBe('running');
 			expect(stateOf(held, second.output.id)).toBe('queued');
 			t.clock.advance('31min');
-			expect((yield* t.run_due()).failed).toEqual([]);
+			yield* t.run_due();
 			const ran = yield* states;
 			expect(stateOf(ran, first.output.id)).toBe('succeeded');
 			expect(stateOf(ran, second.output.id)).toBe('succeeded');

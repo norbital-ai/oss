@@ -1,16 +1,17 @@
 <!--
 @component
 A record view that is one form: the record frame around the model's form, laid out by the `Section`s and `Field`s the
-representation composes. A `+representation.svelte` passes its `view` whole; a create opens its new record as
-`RecordShell` does.
+representation composes, or generated when it composes none. A `+representation.svelte` passes its `view` whole, which
+gives the form its model, mode, row and values; every other `Form` prop passes through (its `actions` as
+`form_actions`). A create opens its new record as `RecordShell` does.
 @example
 <RecordForm {ctx} {view} subtitle={['customer', 'due_on']}>
 	<Section first name="general"><Field {ctx} name="customer" /></Section>
 </RecordForm>
 -->
-<script lang="ts">
+<script lang="ts" generics="M extends ModelKey">
 	import type { Snippet } from 'svelte';
-	import type { Outcome, UiContext } from '../client/contract.js';
+	import type { Outcome } from '../client/contract.js';
 	import Form, { type FormProps } from '../form/form.svelte';
 	import type { FormState } from '../form/form-state.svelte.js';
 	import type { ModelKey } from '../model/types.js';
@@ -29,14 +30,11 @@ representation composes. A `+representation.svelte` passes its `view` whole; a c
 		history,
 		lock,
 		form_actions,
-		on_outcome,
 		on_done,
-		children: body
-	}: {
-		/** The page context (`ctx`), passed whole. */
-		ctx: UiContext;
+		...form
+	}: Omit<FormProps<M>, 'of' | 'mode' | 'id' | 'record' | 'values' | 'actions'> & {
 		/** What the representation received. */
-		view: RecordView<ModelKey>;
+		view: RecordView<M>;
 		/** The fields under the heading, each shown by its kind. */
 		subtitle?: readonly string[];
 		/** Placed in the record header. */
@@ -53,14 +51,10 @@ representation composes. A `+representation.svelte` passes its `view` whole; a c
 		lock?: string;
 		/** Extra buttons beside the form's submit. */
 		form_actions?: Snippet<[FormState]>;
-		/** The form's outcome, beside what the frame does with it. */
-		on_outcome?: FormProps['on_outcome'];
 		/** A committed or held save, in place of the default (a create opens the new record). */
 		on_done?: (outcome: Outcome) => void;
-		/** The form's layout of `Section`s and `Field`s. */
-		children: Snippet<[FormState]>;
 	} = $props();
-	const of = $derived(view.model);
+	const of: ModelKey = $derived(view.model);
 	const record = $derived(view.mode !== 'create' ? view.record : null);
 	const values = $derived(view.mode === 'create' ? view.values : {});
 	const locked = $derived(lock !== undefined && record !== null);
@@ -88,10 +82,6 @@ representation composes. A `+representation.svelte` passes its `view` whole; a c
 		size="content"
 		{...record === null ? { values } : { id: record.id, record }}
 		{...form_actions === undefined ? {} : { actions: form_actions }}
-		{...on_outcome === undefined ? {} : { on_outcome }}
-	>
-		{#snippet children(form)}
-			{@render body(form)}
-		{/snippet}
-	</Form>
+		{...form}
+	/>
 </RecordShell>

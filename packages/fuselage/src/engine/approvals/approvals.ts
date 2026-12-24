@@ -2,7 +2,7 @@ import { actor_id, actor_ref } from '../access/actor.ts';
 // Approval requests, the provisional-commit model: a routed create or update is committed at once and held by
 // its request; a routed delete commits only its request, holding its rows at their current revisions, and the approving
 // decision deletes them (reject and withdraw restore nothing). Each move of the state machine (machine.ts) is one guarded statement with every effect it has — the log
-// entry, the readable `approval_request` face, the queued approval effect and on rejection the rollback of every held
+// entry, the readable `approval_request` face, that row's write triggers and on rejection the rollback of every held
 // record to its checkpoint. The requester's save in ChangesRequested resubmits inside that write (`resubmit`).
 import { constraintIndex } from '../schema/plan.ts';
 import { Clock, Effect, Layer, Option, Result, Schema } from 'effect';
@@ -35,7 +35,6 @@ import {
 	type EngineActor,
 	type Invocation,
 	type Outcome,
-	type QueuedRun,
 	type RowData
 } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
@@ -60,7 +59,6 @@ import {
 	transformBridge,
 	type ApprovalHook,
 	type CarriedWrite,
-	type HeldRecord,
 	type WriteEngine
 } from '../write/act.ts';
 import { coalescing } from '../query/engine.ts';
@@ -75,11 +73,10 @@ import { checked, compileCommit, committed, runCommit, type Commit, type CommitA
 import { readTargets } from '../query/engine.ts';
 import { treeSelect } from '../write/shared.ts';
 import { Chain, GATED, minter, decided, fingerprinting, fingerprintAsserts, type Fingerprint } from '../write/sql.ts';
-import { EFFECT_DEPTH_MESSAGE, effectRun, enqueue, settleApprovalEffects, writerOf } from '../runs/queue.ts';
+import { queue_writes, settleApprovalEffects, triggers_of, writerOf, type Writer } from '../runs/queue.ts';
 import { compileTimers } from '../runs/timers.ts';
 import { is_zone } from '../../decl/zones.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
-import type { ApprovalEffectEvent } from '../../protocol/effect-events.ts';
 import {
 	firstEligibleGate,
 	gateSigners,
@@ -105,7 +102,6 @@ import {
 	OPEN,
 	transition,
 	type ApprovalDecision,
-	type ApprovalMove,
 	type Step
 } from './machine.ts';
 import { modelRemoved, rollbackPlan } from './rollback.ts';
@@ -332,7 +328,6 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 		if (labelExpr === null) return `${c.p(entry)}::jsonb`;
 		return `${c.p(entry)}::jsonb || jsonb_strip_nulls(jsonb_build_object('label', ${labelExpr}))`;
 	};
-	const hasEffect = (a: Pick<Stored, 'model' | 'action'>) => m.exposures[a.model]?.[a.action]?.effect === true;
 	const list = approvalList(m, db);
 	/** The rows of its model a request holds: more than one names it by its verb and their count. */
 	const heldRows = (a: Pick<Stored, 'model' | 'records'>) => a.records.filter((r) => r.model === a.model).length;
@@ -348,23 +343,26 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 				? Effect.fail(FuselageError.make('internal', 'decode', 'The database did not answer an approval read.'))
 				: decodeRows(schema, rows)
 		);
-	/** An approval event keeps row ids when their current images no longer exist. */
-	const current = Effect.fn('Approvals.current')(function* (reader: Pick<TenantDbShape, 'read'>, a: Stored) {
-		const held = a.records.filter((r) => r.model === a.model).map((r) => r.id);
-		const ids = held.length === 0 ? [a.record] : held;
-		if (cat.exposures.get(a.model) === undefined) return ids.map((id) => ({ id, row: null }));
-		const rows = yield* rowsOver(reader, Schema.Struct({ id: Schema.String, row: Schema.Record(Schema.String, Schema.Json) }), {
-			text: `SELECT t.id::text AS id, ${storedRowSql(cat, a.model, 't')} AS row FROM ${q(table(a.model))} t
-	WHERE t.id = ANY(ARRAY(SELECT x::${keyType(a.model)} FROM jsonb_array_elements_text($1::jsonb) x))`,
-			params: [JSON.stringify(ids)]
-		});
-		const found = new Map(rows.map((r) => [r.id, r.row]));
-		return ids.map((id) => ({ id, row: found.get(id) ?? null }));
-	});
+	/** A piece that writes a request's row answers both images, for `heard`. */
+	const images = (before: string, after: string) => `${after}.id, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`;
 	/**
-	 * The request, a resubmit, a step's approval handing it to the next step and the standing decision are events for the
-	 * verb's effect, separate from committed row changes.
+	 * A request's row written by `piece` is an `approval_request` write to its listeners, queued by the statement that
+	 * wrote it: the engine writes the row itself, outside the act path that queues a model's write triggers. A signature
+	 * that moves only the row's `revision` is no event.
 	 */
+	const heard = (c: Chain, piece: string, now: string, writer: Writer) => {
+		const listening = triggers_of(m).writes.filter((w) => w.model === 'approval_request');
+		if (listening.length > 0)
+			queue_writes(
+				c,
+				listening,
+				`${c.shared('now', now)}::timestamptz`,
+				`(SELECT 'approval_request'::text AS c, id::text AS id, CASE WHEN o IS NULL THEN 'create' ELSE 'update' END AS op, o, n
+		FROM ${piece} WHERE o IS NULL OR (o - 'revision') IS DISTINCT FROM (n - 'revision'))`,
+				writer.depth,
+				{ when: GATED, by: writer.by, visitor: String(writer.visitor) }
+			);
+	};
 	/**
 	 * Alerts the step's active staff approvers in their inbox and on their transactional channel, by default: a member who
 	 * turned approval alerts off (`fus_notification_preferences.approvals`) is not.
@@ -514,59 +512,6 @@ WHERE u.active AND u.kind = 'staff' AND p.approvals IS NOT FALSE
 ON CONFLICT (once) DO NOTHING`
 		);
 	};
-	const approvalEffects = (
-		a: Pick<Stored, 'id' | 'model' | 'user' | 'action'>,
-		route: ApprovalSnapshot,
-		move: ApprovalMove | 'request',
-		next: Step,
-		records: ApprovalEffectEvent['records'],
-		now: string,
-		auth: Authority
-	) => {
-		if (!hasEffect(a)) return [];
-		const step = route.steps[next.step],
-			gates = step === undefined ? [] : stepGates(step);
-		const event: ApprovalEffectEvent = {
-			kind: 'approval',
-			move,
-			step: next.step,
-			steps: route.steps,
-			done: !OPEN.includes(next.status),
-			request: a.id,
-			records,
-			requester: a.user,
-			approvers: {
-				teams: [...new Set(gates.flatMap((g) => g.teams))],
-				users: [...new Set(gates.flatMap((g) => g.users))]
-			}
-		};
-		const { visitor, ...writer } = writerOf(auth);
-		const ids = records.map((record) => record.id);
-		const run: QueuedRun = {
-			automation: effectRun(a.model, a.action),
-			input: { ids, changes: [], event },
-			due_at: now,
-			cause: 'effect',
-			...(visitor
-				? {
-						trigger: {
-							kind: 'system',
-							cause: 'effect',
-							model: a.model,
-							verb: a.action,
-							records: ids,
-							visitor
-						}
-					}
-				: {}),
-			...writer
-		};
-		return [run];
-	};
-	/** A move whose effect would run past the chain depth is refused whole, as `runs/queue.ts` refuses a write's. */
-	const refuseDeep = (c: Chain, runs: readonly QueuedRun[], when: string) => {
-		if (runs.some((run) => run.depth > LIMITS.writeDepth)) c.assert('false', 'depth', EFFECT_DEPTH_MESSAGE, when);
-	};
 	/**
 	 * Released rows use this statement's images first, including carried writes. Approval sends what its request changed;
 	 * rollback only initializes missing replicas with the restored values they could not read while held.
@@ -647,21 +592,14 @@ ON CONFLICT (once) DO NOTHING`
 				reason: null
 			};
 			const shown = face(route, { status: 'Pending', step: 0 });
-			const runs = approvalEffects(
-				{ id: request_id, model: act.model, user, action: act.action },
-				route,
-				'request',
-				{ status: 'Pending', step: 0 },
-				act.records.map((r: HeldRecord) => ({ id: r.id, row: { ...r.values, id: r.id } })),
-				b.now,
-				auth
-			);
-			// a held delete writes nothing yet: the request holds each row at the revision it would delete (write/act.ts `plan`)
-			const deletes = act.records.flatMap((r) =>
-				r.action === 'delete'
-					? [{ collection: act.model, id: r.id, op: 'delete', before: Number(r.values['revision']) }]
-					: []
-			);
+			// the rows of its model the request holds: those the act writes, and the roots it writes only under
+			const rows = act.records.length + act.unwritten.length;
+			// a held delete writes nothing yet: the request holds each row at the revision it would delete (write/act.ts
+			// `plan`); what any other verb deletes (an import's `prune`) it writes at once, and holds as it does every write
+			const deletes =
+				act.verb === 'delete'
+					? act.records.map((r) => ({ collection: act.model, id: r.id, op: 'delete', before: Number(r.values['revision']) }))
+					: [];
 			return {
 				request_id,
 				route,
@@ -679,9 +617,15 @@ ON CONFLICT (once) DO NOTHING`
 					const records =
 						deletes.length > 0
 							? `${c.p(deletes)}::jsonb`
-							: `(SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM (
-			SELECT jsonb_build_object('collection', ${col}::text, 'id', ${rec}::text, 'op', 'update', 'before', (SELECT revision FROM ${q(table(act.model))} WHERE id = ${rec}::text::${key}))
-				AS e WHERE NOT EXISTS (SELECT 1 FROM allp WHERE c = ${col} AND id = ${rec} AND cause IN ('direct', 'cascade'))
+							: `(SELECT coalesce(jsonb_agg(${
+									act.unnamed.length === 0
+										? 'e'
+										: `CASE WHEN e->>'collection' = ${col} AND e->>'id' IN (SELECT jsonb_array_elements_text(${c.p(act.unnamed)}::jsonb)) THEN e || '{"unnamed": true}' ELSE e END`
+								}), '[]'::jsonb) FROM (
+			SELECT jsonb_build_object('collection', ${col}::text, 'id', r.id, 'op', 'update', 'before', t.revision) AS e
+				FROM jsonb_array_elements_text(${c.p(act.unwritten)}::jsonb) AS r(id)
+				CROSS JOIN LATERAL (SELECT t.revision FROM ${q(table(act.model))} t WHERE t.id = r.id::${key} OFFSET 0) t
+				WHERE NOT EXISTS (SELECT 1 FROM allp WHERE c = ${col} AND id = r.id AND cause IN ('direct', 'cascade'))
 			UNION ALL SELECT ${checkpoint('x')} FROM (SELECT DISTINCT ON (c, id) * FROM allp WHERE cause IN ('direct', 'cascade')) x) s)`;
 					capturePiece(c,
 						'ap_state',
@@ -689,7 +633,7 @@ ON CONFLICT (once) DO NOTHING`
 						`INSERT INTO fus_approvals (id, state, step, collection, record, action, requestor, requestor_user, route, records, log, at)
 	SELECT ${c.p(request_id)}::uuid, 'Pending', 0, ${col}, ${rec}, ${c.p(act.verb)}, ${c.p(requester)}, ${c.p(user)}, ${c.p(route)}::jsonb,
 		${records},
-		jsonb_build_array(${labelled(c, entry, act.model, act.record, { count: act.records.length, deletedIds: deletes.length > 0 ? deletes.map((d) => d.id) : undefined })}), ${c.p(b.now)}::timestamptz
+		jsonb_build_array(${labelled(c, entry, act.model, act.record, { count: rows, deletedIds: deletes.length > 0 ? deletes.map((d) => d.id) : undefined })}), ${c.p(b.now)}::timestamptz
 	WHERE ${GATED}${held === null ? '' : ` AND NOT EXISTS (SELECT 1 FROM ${held})`} ON CONFLICT (id) DO NOTHING`,
 						{ returning: 'id,records,log' }
 					);
@@ -699,10 +643,10 @@ ON CONFLICT (once) DO NOTHING`
 						`INSERT INTO approval_request (id, model, record, action, requester, status, step, steps, step_names, approver_teams,
 		approver_users, superseder_teams, created_at)
 	SELECT id, ${col}, ${rec}, ${c.p(act.action)}, ${c.p(user ?? requester)}, 'Pending', 0, ${c.p(shown.steps)}::int, ${c.p(shown.names)}::jsonb, ${c.p(shown.teams)}::jsonb,
-		${c.p(shown.users)}::jsonb, ${c.p(shown.superseders)}::jsonb, ${c.p(b.now)}::timestamptz FROM ap_state`
+		${c.p(shown.users)}::jsonb, ${c.p(shown.superseders)}::jsonb, ${c.p(b.now)}::timestamptz FROM ap_state`,
+						{ returning: images }
 					);
-					refuseDeep(c, runs, 'EXISTS (SELECT 1 FROM ap_state)');
-					if (runs.length > 0) enqueue(c, runs, { when: 'EXISTS (SELECT 1 FROM ap_state)' });
+					heard(c, 'ap_request', b.now, writerOf(auth));
 					notifySubscribedApprovers(c, 'ap_notify', 'EXISTS (SELECT 1 FROM ap_state)', {
 						stepName: route.steps[0]?.name ?? 'Approval',
 						teams: shown.teams,
@@ -712,7 +656,7 @@ ON CONFLICT (once) DO NOTHING`
 						model: act.model,
 						record: act.record,
 						verb: act.verb,
-						rows: act.records.length,
+						rows,
 						labelSql: `(SELECT log->0->>'label' FROM ap_state)`,
 						oncePrefix: `approval-needed:${request_id}:0:0`,
 						now: b.now
@@ -783,15 +727,6 @@ ON CONFLICT (once) DO NOTHING`
 				]
 			};
 			const shown = face(route, next);
-			const runs = approvalEffects(
-				a,
-				route,
-				'resubmit',
-				next,
-				act.records.map((r: HeldRecord) => ({ id: r.id, row: { ...r.values, id: r.id } })),
-				b.now,
-				act.authority
-			);
 			return {
 				request: a.id,
 				pending: true,
@@ -815,10 +750,10 @@ ON CONFLICT (once) DO NOTHING`
 						`UPDATE approval_request SET status = ${c.p(next.status)}, step = ${c.p(next.step)}::int, steps = ${c.p(shown.steps)}::int,
 		step_names = ${c.p(shown.names)}::jsonb, approver_teams = ${c.p(shown.teams)}::jsonb, approver_users = ${c.p(shown.users)}::jsonb,
 		superseder_teams = ${c.p(shown.superseders)}::jsonb, closed_at = NULL,
-		closed_by = NULL, revision = revision + 1 WHERE id IN (SELECT id FROM ap_resubmit)`
+		closed_by = NULL, revision = revision + 1 WHERE id IN (SELECT id FROM ap_resubmit)`,
+						{ returning: images }
 					);
-					refuseDeep(c, runs, 'EXISTS (SELECT 1 FROM ap_resubmit)');
-					if (runs.length > 0) enqueue(c, runs, { when: 'EXISTS (SELECT 1 FROM ap_resubmit)' });
+					heard(c, 'ap_resubmit_face', b.now, writerOf(act.authority));
 					notifySubscribedApprovers(c, 'ap_resubmit_notify', 'EXISTS (SELECT 1 FROM ap_resubmit)', {
 						stepName: route.steps[next.step]?.name ?? 'Approval',
 						teams: shown.teams,
@@ -856,7 +791,7 @@ ON CONFLICT (once) DO NOTHING`
 	});
 
 	/**
-	 * One decision: the guarded state change, its log entry, the readable face, the approval effect and (reject) the
+	 * One decision: the guarded state change, its log entry, the readable face and (reject) the
 	 * rollback. A superseder's approve supersedes; a request whose record or model a release removed ends by reject.
 	 * Only members decide; `withdraw` is the requester's alone.
 	 */
@@ -966,14 +901,13 @@ ON CONFLICT (once) DO NOTHING`
 		// no read here waits on another: `on_approved` asks the guest while the rest cross as one round trip
 		const own = yield* coalescing(db);
 		const reads: ApprovalReads = { tables: new Set(), fingerprints: [] };
-		const [approved, live, images, zones] = yield* Effect.all(
+		const [approved, live, zones] = yield* Effect.all(
 			[
 				// what the approved write carries `on_approved` commits in this statement, or the decision does not stand
 				stands && options.approved !== undefined ? options.approved(a, auth, b, reads) : Effect.succeed([]),
 				stands && deletes.length > 0
 					? readRows(own, cat, deletes.map((r) => [r.model, r.id] as const))
 					: Effect.succeed(new Map<string, RowData>()),
-				(stands || stepAdvanced) && hasEffect(a) ? current(own, a) : Effect.succeed([]),
 				zoned.length === 0
 					? Effect.succeed([])
 					: rowsOver(own, Schema.Struct({ key: Schema.String, zone: Schema.String }), {
@@ -1010,9 +944,6 @@ ON CONFLICT (once) DO NOTHING`
 			...(edge.rollback === true ? { rolled_back: plan.rolled_back } : {}),
 			...(edge.rollback === true || skipped.length > 0 ? { skipped } : {})
 		};
-		// the decision that makes the held change stand calls the verb's effect, and so does a step's approval handing the
-		// request to the next step (`done: false`, `approvers` the next step's); partial quorums, changes asked, reject and withdraw do not
-		const runs = stands || stepAdvanced ? approvalEffects(a, nextRoute, move, next, images, now, auth) : [];
 		const refreshKey = `approval:${a.id}:${a.log.length}`;
 		// the requester hears of a decision someone else took on their request: changes asked, approved or rejected.
 		// It reaches them by email too: a request sent back waits on them, and nobody else chases it
@@ -1047,7 +978,6 @@ ON CONFLICT (once) DO NOTHING`
 							([key, rows]) => [key, new Set(rows.map(({ zone }) => zone))] as const
 						)
 					);
-		const mint = minter(`approval:${a.id}:${a.log.length}`, now);
 		const shown = face(a.route, next);
 		const commit: Commit = {
 			key: `approval:${a.id}:${a.log.length}`,
@@ -1059,10 +989,7 @@ ON CONFLICT (once) DO NOTHING`
 			writer: writerOf(auth),
 			writes: [...plan.writes, ...deletions, ...carried.flatMap((commit) => commit.writes)],
 			rate: [],
-			runs: [
-				...runs.map((run) => ({ ...run, id: mint() })),
-				...carried.flatMap((commit) => commit.runs)
-			],
+			runs: carried.flatMap((commit) => commit.runs),
 			notices: [...notice, ...carried.flatMap((commit) => commit.notices ?? [])],
 			teams: teamPolicies(yield* teamGraph(db)),
 			output: null,
@@ -1073,7 +1000,6 @@ ON CONFLICT (once) DO NOTHING`
 				request: a.id,
 				stands,
 				before: (c) => {
-					refuseDeep(c, runs, GATED);
 					// Even a callback returning no writes may have allowed this decision based on a read.
 					fingerprintAsserts(c, reads.fingerprints);
 					// every record the rollback read still as it read it (null: still absent), one check per model
@@ -1116,8 +1042,10 @@ ON CONFLICT (once) DO NOTHING`
 					'approval_request',
 					`UPDATE approval_request SET status = ${c.p(next.status)}, step = ${c.p(next.step)}::int,
 	approver_teams = ${c.p(shown.teams)}::jsonb, approver_users = ${c.p(shown.users)}::jsonb, superseder_teams = ${c.p(shown.superseders)}::jsonb,
-	closed_at = ${c.p(open ? null : now)}::timestamptz, closed_by = ${c.p(open ? null : by)}, revision = revision + 1 WHERE id IN (SELECT id FROM up) AND revision = ${c.p(a.revision)}::int`
+	closed_at = ${c.p(open ? null : now)}::timestamptz, closed_by = ${c.p(open ? null : by)}, revision = revision + 1 WHERE id IN (SELECT id FROM up) AND revision = ${c.p(a.revision)}::int`,
+					{ returning: images }
 				);
+				heard(c, 'pr', now, writerOf(auth));
 				if (stands) releasedSyncRows(c, a, auth.actor, now);
 				else if (!open && edge.rollback === true)
 					releasedSyncRows(c, a, auth.actor, now, {

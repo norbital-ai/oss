@@ -10,6 +10,7 @@ import { Chain, digestOf } from '../src/engine/write/sql.ts';
 import { scheduleChanges, scheduleConflict, scheduleKey, scheduleWrite } from '../src/engine/runs/schedules.ts';
 import { reconcileTimers } from '../src/engine/runs/timers.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
+import { WebRead } from '../src/engine/ports.ts';
 
 const manifest = {
 	workspace: { tz: 'UTC', locale: 'en' },
@@ -60,8 +61,9 @@ const manifest = {
 				settings: { outputs: { default: {} }, create: {}, update: {} },
 				logs: { outputs: { default: {} }, create: {} }
 			},
-			capabilities: { automations: ['horizon', 'fail_wake', 'keyed', 'canceller', 'burst'] }
-		}
+			capabilities: { automations: ['horizon', 'fail_wake', 'keyed', 'canceller', 'burst', 'asked', 'twice'] }
+		},
+		audit: { description: 'Audit', grants: {} }
 	},
 	automations: {
 		horizon: {
@@ -90,6 +92,17 @@ const manifest = {
 			description: 'Cancels a keyed timer of another automation',
 			input: { key: { kind: 'text' } },
 			policies: ['ops']
+		},
+		asked: {
+			description: 'Records who asked, then once more by itself',
+			input: { again: { kind: 'bool', optional: true } },
+			policies: ['ops']
+		},
+		twice: {
+			description: 'Reads the settings, waits on an outside call, then reads them again or writes at once',
+			input: { again: { kind: 'bool' } },
+			policies: ['ops'],
+			retry: { attempts: 2, backoff: '1s' }
 		},
 		burst: {
 			description: 'Fixed-window multi-model batched listener',
@@ -191,11 +204,22 @@ const guestSource = `export default {
 			const res = yield* ctx.unschedule('keyed', input.key);
 			yield* ctx.act({ 'logs.create': [{ note: 'cancelled:' + input.key + ':' + String(res.cancelled) }] });
 		} },
+		asked: { body: function* (input, ctx) {
+			yield* ctx.act({ 'logs.create': [{ note: 'asked:' + JSON.stringify(ctx.starter) }] });
+			if (input.again) yield* ctx.schedule('asked', {});
+		} },
+		twice: { body: function* (input, ctx) {
+			const read = () => ctx.query({ settings: { fields: ['name'] } });
+			const first = yield* read();
+			yield* ctx.web.read('https://slow.test');
+			const { settings } = input.again ? yield* read() : first;
+			yield* ctx.act({ 'logs.create': [{ note: 'twice:' + ctx.attempt + ':' + settings.rows.map((row) => row.name).join(',') }] });
+		} },
 		burst: { body: function* (_, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
 				yield* ctx.act({
 					'logs.create': [{
-						note: 'burst:' + ctx.trigger.model + ':' + ctx.trigger.verb + ':' + ctx.trigger.records.length + ':' + String(ctx.trigger.overflow === true)
+						note: 'burst:' + ctx.trigger.changes.map(({ model, verb }) => model + '.' + verb).sort().join(',') + ':' + String(ctx.trigger.overflow === true)
 					}]
 				});
 			}
@@ -212,10 +236,19 @@ const Queued = Schema.Struct({
 	due_at: Schema.String
 });
 
+// one outside call per test: each sets what the web port does while a run waits on it
+const quiet: WebRead['Service']['read'] = (url) => Effect.succeed({ url, title: '', text: '' });
+let outside = quiet;
 const fixture = (now = '2026-09-25T10:00:00.000Z') =>
 	Effect.gen(function* () {
+		outside = quiet;
 		const context = yield* Layer.build(
-			TestWorkspace.layer({ manifest, guest: yield* program(guestSource), now })
+			TestWorkspace.layer({
+				manifest,
+				guest: yield* program(guestSource),
+				now,
+				ports: Layer.succeed(WebRead, { read: (...args) => outside(...args) })
+			})
 		);
 		const t = Context.get(context, TestWorkspace);
 		const ops = yield* t.as(t.member(['ops']));
@@ -369,7 +402,7 @@ describe('keyed schedule contract', () => {
 			const before = yield* queued('keyed');
 			expect(before).toHaveLength(1);
 			yield* start('keyed', { op: 'cancel_refuse', key: 'x' });
-			yield* t.run_due();
+			yield* Effect.flip(t.run_due());
 			expect(yield* queued('keyed')).toEqual(before);
 		}))
 	);
@@ -420,7 +453,7 @@ describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 			Effect.gen(function* () {
 				const { t, start, queued } = yield* fixture();
 				yield* start('fail_wake', { at: '2026-09-25T10:05:00.000Z' });
-				yield* t.run_due();
+				yield* Effect.flip(t.run_due());
 				expect(yield* queued('fail_wake')).toEqual([]);
 			})
 		)
@@ -473,11 +506,66 @@ describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 		)
 	);
 
-	it.live('coalesces rapid single-model writes (merging records) and cross-model bursts (overflow: true)', () =>
+	it.live('a body reads who asked as ctx.starter: a member, an administrator with every policy, an envoy on a direct message as the member it is linked to; nobody for an envoy in a group or the run a run schedules', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const { t, notes } = yield* fixture();
+				const rep = t.member(['ops']),
+					boss = t.member([], { admin: true }),
+					linked = t.member(['audit'], { teams: ['auditors'] });
+				if (linked.actor.kind !== 'member') throw new Error('The fixture member is a member.');
+				// the envoy's own policies let it start the run; the engine binds its sender's member (`linked`) on a direct
+				// message alone, so in a group the same sender is nobody's start
+				const group = { kind: 'envoy' as const, envoy: 'desk', instance: 'wa', sender: '+65', member: linked.id },
+					direct = { ...group, linked: linked.actor },
+					job: string = 'asked';
+				for (const who of [rep, boss, { actor: direct, policies: ['ops'], admin: false }, { actor: group, policies: ['ops'], admin: false }])
+					yield* (yield* t.as(who)).run(job, { again: who === rep }, JobResult);
+				yield* t.run_due();
+				expect((yield* notes()).toSorted()).toEqual(
+					[{ id: rep.id, policies: ['ops'] }, { id: boss.id, policies: ['ops', 'audit'] }, { id: linked.id, policies: ['audit'] }, null, null]
+						.map((starter) => 'asked:' + JSON.stringify(starter))
+						.toSorted()
+				);
+			})
+		)
+	);
+
+	it.live('a row edited while its run waits on an outside call is a conflict, retried, whether the run reads it again or writes next', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				for (const again of [true, false]) {
+					const { t, start, notes } = yield* fixture();
+					yield* t.db.write({ text: "INSERT INTO settings (id, name) VALUES (gen_random_uuid(), 'first')", params: [] });
+					// a person edits the row while the first attempt waits
+					let waits = 0;
+					outside = (url) =>
+						(waits++ === 0
+							? t.db.write({ text: "UPDATE settings SET name = 'edited'", params: [] })
+							: Effect.void
+						).pipe(Effect.orDie, Effect.as({ url, title: '', text: '' }));
+					yield* start('twice', { again });
+					yield* t.run_due();
+					const run = () =>
+						t.db.rows(Schema.Struct({ state: Schema.String, attempts: Schema.Int, code: Schema.NullOr(Schema.String) }), {
+							text: "SELECT state, attempts, results -> 0 -> 'error' ->> 'code' AS code FROM sys_run WHERE automation = 'twice'",
+							params: []
+						});
+					expect(yield* run()).toEqual([{ state: 'queued', attempts: 1, code: 'conflict' }]);
+					t.clock.advance('10s');
+					yield* t.run_due();
+					expect(yield* run()).toEqual([{ state: 'succeeded', attempts: 2, code: 'conflict' }]);
+					expect(yield* notes()).toEqual(['twice:2:edited']);
+				}
+			})
+		)
+	);
+
+	it.live('coalesces rapid writes into one run that lists them all, across models and verbs', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, ops, notes, queued } = yield* fixture();
-				// Three separate statements within the 2s batch window → 1 queued run with 3 merged IDs
+				// Three separate statements within the 2s batch window → 1 queued run with the 3 changes
 				yield* ops.act(
 					untyped({
 						'shifts.create': [{ code: 'B1', deadline_at: '2026-09-25T12:00:00.000Z', done: false }]
@@ -497,9 +585,9 @@ describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 
 				t.clock.advance('3s');
 				yield* t.run_due();
-				expect(yield* notes()).toEqual(['burst:shifts:create:3:false']);
+				expect(yield* notes()).toEqual(['burst:shifts.create,shifts.create,shifts.create:false']);
 
-				// Cross-model burst (shifts + settings in same 2s window) → 1 run with overflow: true
+				// Cross-model burst (shifts + settings in same 2s window) → 1 run with both
 				yield* ops.act(
 					untyped({
 						'shifts.create': [{ code: 'B4', deadline_at: '2026-09-25T12:00:00.000Z', done: false }]
@@ -514,7 +602,7 @@ describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 
 				t.clock.advance('3s');
 				yield* t.run_due();
-				expect((yield* notes()).at(-1)).toMatch(/^burst:(shifts|settings):create:0:true$/);
+				expect((yield* notes()).at(-1)).toBe('burst:settings.create,shifts.create:false');
 			})
 		)
 	);

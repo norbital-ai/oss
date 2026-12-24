@@ -80,8 +80,7 @@ it.live('a run drives its own tab through the host port and the tab closes when 
 				text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES ($1, 'browse', '{}', $2::timestamptz, 'schedule', 0)`,
 				params: [randomUUID(), t.clock.now()]
 			});
-			const { failed } = yield* t.run_due();
-			expect(failed).toEqual([
+			expect((yield* Effect.flip(t.run_due())).runs).toEqual([
 				expect.objectContaining({ automation: 'browse', error: expect.stringContaining('the price moved: Price 10') })
 			]);
 			expect(seen).toEqual([

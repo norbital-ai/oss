@@ -387,7 +387,7 @@ it.live('an existing-child read failure keeps bulk commands unchanged and a retr
 			catalog: orders,
 			read: () => ({ rows: [{ id: 'free', revision: 11, sku: 'X-1' }], next: null, total: 1 }),
 			get: () => unavailable
-				? new Response(JSON.stringify({ error: { code: 'upstream', message: 'Child details unavailable' } }), {
+				? new Response(JSON.stringify({ error: { code: 'refused', message: 'Child details unavailable' } }), {
 					status: 503,
 					headers: { 'content-type': 'application/json' }
 				})

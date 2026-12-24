@@ -10,10 +10,9 @@ import { readableFile } from '../src/engine/decision.ts';
 import { noticeRows, notice_sends } from '../src/engine/notifications/notify.ts';
 import { CapturedResult, nativeCommit } from '../src/engine/db/captured.ts';
 import { Chain, noticeInsert } from '../src/engine/write/sql.ts';
-import { enqueue, writerOf } from '../src/engine/runs/queue.ts';
+import { enqueue } from '../src/engine/runs/queue.ts';
 import { EffectInput } from '../src/engine/runs/input.ts';
 import { engineObjects } from '../src/engine/schema/engine.ts';
-import type { ApprovalEffectEvent } from '../src/protocol/effect-events.ts';
 import type { Authority, MemberActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
@@ -120,63 +119,17 @@ export default {
 		text: "SELECT id,input,state,attempts,error FROM sys_run WHERE automation='orders.effect.create' ORDER BY id",
 		params: []
 	});
-	const enqueue_effect = (input: typeof EffectInput.Type, authority: Authority = admin) => Effect.gen(function* () {
-		const chain = new Chain(), id = randomUUID();
-		enqueue(chain, [{ id, automation: 'orders.effect.create', input, due_at: t.clock.now(),
-			cause: 'effect', ...writerOf(authority) }]);
-		yield* nativeCommit(t.db.write, Context.get(context, Live).publish, chain, CapturedResult);
-		return id;
-	});
 	const notes = () => t.db.rows(Schema.Struct({ title: Schema.String, member: Schema.NullOr(Schema.String) }), {
 		text: "SELECT title,member FROM sys_notification WHERE source = 'app' ORDER BY title,member", params: []
 	});
-	return { t, context, writes, calls: Context.get(context, Callables), request, effect_runs, enqueue_effect, notes };
+	return { t, context, writes, calls: Context.get(context, Callables), request, effect_runs, notes };
 });
 
 describe('notifications from durable model effects', () => {
-	it.effect('uses frozen approval events but only active current approvers receive the notice', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const f = yield* setup(`function* (_changes, ctx) {
- if (ctx.event.kind === 'approval') yield* ctx.notify({ title: 'Review requested', to: ['approvers'],
-  once: ctx.event.request + ':' + ctx.event.move });
-}`);
-			const saved = (yield* f.writes.acts(one_act(f.request('approval-notification')))).outcome;
-			if (saved.kind !== 'committed') throw new Error(JSON.stringify(saved));
-			const record = saved.records[0]?.id;
-			if (record === undefined) throw new Error('Missing order');
-			const inactive = randomUUID(), later = randomUUID(), request = randomUUID();
-			yield* f.t.db.write({
-				text: `INSERT INTO sys_user(id,name,kind,team,active) VALUES
-				($1,'Inactive','staff','reviewers',false),($2,'Later reviewer','staff',null,true)`,
-				params: [inactive, later]
-			});
-			const approvers = { teams: ['reviewers'], users: [requester, recipient, inactive], required: 1 };
-			const steps = [{ name: 'Peer review', ...approvers }, { name: 'Later review', teams: [], users: [later], required: 1 }];
-			yield* f.t.db.write({
-				text: `INSERT INTO fus_approvals(id,state,step,collection,record,action,requestor,requestor_user,route,records,log,at)
-				VALUES ($1::uuid,'Pending',0,'orders',$2,'create',$3,$4,$5::jsonb,'[]'::jsonb,'[]'::jsonb,$6::timestamptz)`,
-				params: [request, record, `member:${requester}`, requester,
-					JSON.stringify({ steps, superseded_by: [] }), f.t.clock.now()]
-			});
-			const event: ApprovalEffectEvent = { kind: 'approval', move: 'request', step: 0, steps, done: false,
-				request, records: [{ id: record, row: null }], requester, approvers };
-			const input: typeof EffectInput.Type = { ids: [record], changes: [], event };
-			yield* f.enqueue_effect(input);
-			expect((yield* f.t.run_due()).failed).toEqual([]);
-			yield* f.enqueue_effect(input);
-			expect((yield* f.t.run_due()).failed).toEqual([]);
-			expect(yield* f.notes()).toEqual([{ title: 'Review requested', member: recipient }]);
-			yield* f.t.db.write({ text: "UPDATE fus_approvals SET state='Approved' WHERE id=$1::uuid", params: [request] });
-			yield* f.enqueue_effect({ ...input, event: { ...event, move: 'approve', done: true } });
-			expect((yield* f.t.run_due()).failed).toEqual([]);
-			expect(yield* f.notes()).toEqual([{ title: 'Review requested', member: recipient }]);
-		}))
-	);
-
 	it.live('runs after commit with the writer and committed images, using an explicit retry dedupe key', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const f = yield* setup(`function* (changes, ctx) {
- if (ctx.event.kind !== 'write' || changes[0].after.number !== 'PO-2026-0001' || ctx.actor.id !== '${administrator}')
+ if (changes[0].after.number !== 'PO-2026-0001' || ctx.actor.id !== '${administrator}')
   throw Error('Bad committed effect');
  yield* ctx.notify({ title: 'Committed', to: [{ user: '${recipient}' },{ user: '${recipient}' },{ team: 'reviewers' }],
   once: 'committed:' + changes[0].after.id });
@@ -188,12 +141,11 @@ describe('notifications from durable model effects', () => {
 			expect(yield* f.notes()).toEqual([]);
 			const [run] = yield* f.effect_runs();
 			if (run === undefined) throw new Error('Missing effect');
-			expect(run.input.event).toEqual({ kind: 'write' });
 			expect(run.input.changes).toMatchObject([{ before: null, after: { number: 'PO-2026-0001' } }]);
 			yield* f.t.run_due();
 			expect(yield* f.notes()).toEqual([{ title: 'Committed', member: recipient }]);
 			f.t.clock.advance('1min');
-			expect((yield* f.t.run_due()).failed).toEqual([]);
+			yield* f.t.run_due();
 			expect(yield* f.effect_runs()).toMatchObject([{ state: 'succeeded', attempts: 2 }]);
 			expect(yield* f.notes()).toEqual([{ title: 'Committed', member: recipient }]);
 			expect((yield* f.writes.acts(one_act({ ...request, retry: true }))).captured).toEqual([]);
@@ -211,7 +163,7 @@ describe('notifications from durable model effects', () => {
 }`);
 			expect((yield* f.writes.acts(one_act(f.request('visible')))).outcome.kind).toBe('committed');
 			expect((yield* f.writes.acts(one_act(f.request('hidden', restricted)))).outcome.kind).toBe('committed');
-			expect((yield* f.t.run_due()).failed).toEqual([]);
+			yield* f.t.run_due();
 			expect(yield* f.notes()).toEqual([{ title: 'visible', member: recipient }]);
 		}))
 	);
@@ -220,8 +172,7 @@ describe('notifications from durable model effects', () => {
 		Effect.scoped(Effect.gen(function* () {
 			const f = yield* setup("function* (_changes, ctx) { yield* ctx.notify({ title:'Invalid', to:[{team:'unknown'}] }); }");
 			expect((yield* f.writes.acts(one_act(f.request('kept')))).outcome.kind).toBe('committed');
-			const result = yield* f.t.run_due();
-			expect(result.failed).toMatchObject([{ automation: 'orders.effect.create' }]);
+			expect((yield* Effect.flip(f.t.run_due())).runs).toMatchObject([{ automation: 'orders.effect.create' }]);
 			expect(yield* f.effect_runs()).toMatchObject([{ state: 'failed', error: { message: expect.stringContaining('unknown') } }]);
 			expect(yield* f.t.db.value(Schema.Number, { text: 'SELECT count(*)::int FROM orders', params: [] })).toBe(1);
 			expect(yield* f.notes()).toEqual([]);
@@ -237,7 +188,7 @@ describe('notifications from durable model effects', () => {
 			expect(yield* f.notes()).toEqual([]);
 			expect(yield* f.t.db.value(Schema.String, { text: 'SELECT state FROM sys_run WHERE id=$1', params: [id] })).toBe('queued');
 			yield* f.calls.start(request);
-			expect((yield* f.t.run_due()).failed).toEqual([]);
+			yield* f.t.run_due();
 			expect(yield* f.t.db.rows(Schema.Struct({ state: Schema.String, output: Schema.Json }), {
 				text: 'SELECT state,output FROM sys_run WHERE id=$1', params: [id]
 			})).toEqual([{ state: 'succeeded', output: 'ack' }]);
@@ -245,7 +196,7 @@ describe('notifications from durable model effects', () => {
 			yield* f.t.run_due();
 			const refused_id = randomUUID();
 			expect(yield* f.calls.start({ ...request, runs: [{ id: refused_id, input: { fail: true } }] })).toMatchObject({ kind: 'committed' });
-			yield* f.t.run_due();
+			yield* Effect.flip(f.t.run_due());
 			expect(yield* f.t.db.rows(Schema.Struct({ state: Schema.String, error: Schema.Json }), {
 				text: 'SELECT state,error FROM sys_run WHERE id=$1', params: [refused_id]
 			})).toMatchObject([{ state: 'failed', error: { code: 'refused', message: 'Refused' } }]);
@@ -268,7 +219,7 @@ describe('notifications from durable model effects', () => {
 			});
 			yield* f.writes.acts(one_act(f.request('attachment')));
 			expect(conversions).toBe(0);
-			expect((yield* f.t.run_due()).failed).toEqual([]);
+			yield* f.t.run_due();
 			expect(conversions).toBe(1);
 			const files = yield* f.t.db.rows(Schema.Struct({ id: Schema.String, field: Schema.String }), {
 				text: 'SELECT id,field FROM sys_file', params: []
@@ -352,10 +303,10 @@ describe('notifications from durable model effects', () => {
 			expect(yield* Effect.flip(handler.value({ ids: ids.map((notice) => notice.id) }, { id: randomUUID(), starter: null }))).toMatchObject({
 				code: 'timeout', phase: 'facility', cause: { sent: 0, failed: 1, transient: 1, failure: { kind: 'timeout', status: 408, message: 'Provider timed out' } }
 			});
-			for (let attempt = 0; attempt < 2; attempt++) {
-				f.t.clock.advance('1min');
-				yield* f.t.run_due();
-			}
+			f.t.clock.advance('1min');
+			yield* f.t.run_due();
+			f.t.clock.advance('1min');
+			yield* Effect.flip(f.t.run_due()); // the third attempt is the last
 			expect(yield* f.t.db.rows(Schema.Struct({ state: Schema.String, attempts: Schema.Number, error: Schema.Json }), {
 				text: "SELECT state,attempts,error FROM sys_run WHERE automation='fuselage.push'", params: []
 			})).toMatchObject([{ state: 'failed', attempts: 3, error: { code: 'timeout' } }]);
@@ -366,13 +317,10 @@ describe('notifications from durable model effects', () => {
 		}))
 	);
 
-	it.effect('expands approval aliases and refuses ambiguous recipients or non-conversation channels', () =>
+	it.effect('refuses ambiguous recipients or non-conversation channels', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const f = yield* setup('function* () {}');
 			yield* Effect.gen(function* () {
-				expect(yield* noticeRows([{ title: 'Review', to: ['requester', 'approvers'] }], {
-					manifest, id: 'event', approval: { requester: recipient, approvers: { teams: ['reviewers'], users: [recipient] } }
-				})).toMatchObject([{ to: [{ user: recipient }, { team: 'reviewers' }] }]);
 				expect(yield* Effect.flip(noticeRows([{ title: 'Bad', to: [{ user: recipient, team: 'reviewers' }] }], {
 					manifest, id: 'event'
 				}))).toMatchObject({ code: 'invalid_input' });
@@ -387,7 +335,6 @@ describe('notifications from durable model effects', () => {
 		it.live(`${decision} releases or discards the frozen write effect without inventing a second write`, () =>
 			Effect.scoped(Effect.gen(function* () {
 				const f = yield* setup(`function* (changes, ctx) {
- if (ctx.event.kind !== 'write') return;
  if (ctx.actor.id !== '${requester}') throw new Error('The original writer was lost');
  yield* ctx.notify({ title: 'Approved order', to: [{ user: '${recipient}' }], once: 'approved:' + changes[0].after.id });
 }`);
@@ -396,13 +343,13 @@ describe('notifications from durable model effects', () => {
 				expect(yield* f.t.db.value(Schema.Number, {
 					text: 'SELECT count(*)::int FROM fus_approval_effect WHERE request=$1::uuid', params: [saved.request_id]
 				})).toBe(1);
-				expect((yield* f.t.run_due()).failed).toEqual([]);
+				yield* f.t.run_due();
 				// only the approver's alert of the request, named by its record: the held write's effect waits for the decision
 				const alert = { title: `Approval needed · held-${decision}`, member: recipient };
 				expect(yield* f.notes()).toEqual([alert]);
 				expect(yield* Context.get(f.context, Approvals).decide({ request_id: saved.request_id, decision,
 					reason: 'Reviewed', authority: reviewer, now: f.t.clock.now() })).toMatchObject({ kind: 'decided' });
-				expect((yield* f.t.run_due()).failed).toEqual([]);
+				yield* f.t.run_due();
 				// the effect's own notice, once, beside the requester's decision notice
 				expect(yield* f.notes()).toEqual(decision === 'approve'
 					? [alert, { title: 'Approved order', member: recipient }, { title: 'Approved · held-approve', member: requester }]
@@ -701,7 +648,7 @@ describe('notifications from durable model effects', () => {
 				expect(sent).toEqual([]);
 				expect(yield* Context.get(f.context, Approvals).decide({ request_id: saved.request_id, decision,
 					reason: 'Make it 25', authority: reviewer, now: f.t.clock.now() })).toMatchObject({ kind: 'decided' });
-				expect((yield* f.t.run_due()).failed).toEqual([]);
+				yield* f.t.run_due();
 				expect(sent).toHaveLength(1);
 				expect(sent[0]).toMatchObject({
 					_tag: 'Mail',
@@ -828,7 +775,7 @@ describe('a notice leaves out the member who raised it', () => {
 			yield* holders(f);
 			const saved = (yield* f.writes.acts(one_act(f.request('visible', restricted)))).outcome;
 			if (saved.kind !== 'committed') throw new Error(JSON.stringify(saved));
-			expect((yield* f.t.run_due()).failed).toEqual([]);
+			yield* f.t.run_due();
 
 			expect(yield* f.notes()).toEqual([
 				{ title: 'Order filed', member: colleague },
@@ -852,7 +799,7 @@ describe('a notice leaves out the member who raised it', () => {
 			expect(
 				yield* Context.get(f.context, Runs).fire('digest', '2026-10-24T07:00:00.000Z').pipe(Effect.provideContext(f.context))
 			).toEqual({ ran: true });
-			expect((yield* f.t.run_due()).failed).toEqual([]);
+			yield* f.t.run_due();
 
 			expect(yield* f.notes()).toEqual([
 				{ title: 'Digest', member: scoped_writer },
@@ -870,7 +817,7 @@ describe('a notice leaves out the member who raised it', () => {
 			const started = yield* f.calls.start({ automation: 'digest', runs: [{ id: randomUUID(), input: {} }], authority: restricted,
 				bindings: { now: f.t.clock.now(), today: '2026-10-24', tz: 'UTC' } });
 			expect(started).toMatchObject({ kind: 'committed' });
-			expect((yield* f.t.run_due()).failed).toEqual([]);
+			yield* f.t.run_due();
 
 			expect(yield* f.notes()).toEqual([
 				{ title: 'Digest', member: scoped_writer },
@@ -981,7 +928,7 @@ describe('a notice leaves out the member who raised it', () => {
 				localizedManifest.workspace
 			);
 			yield* nativeCommit(ws.db.write, Context.get(context, Live).publish, chain, CapturedResult);
-			expect((yield* ws.run_due()).failed).toEqual([]);
+			yield* ws.run_due();
 			const mailRows = sent
 				.flatMap((m) => (m._tag === 'Mail' ? [{ to: m.to, subject: m.subject, text: m.text }] : []))
 				.toSorted((a, b) => a.to.localeCompare(b.to));

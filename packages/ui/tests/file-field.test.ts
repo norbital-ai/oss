@@ -200,7 +200,7 @@ it.live(
 				drop(wrong.target, [new File(['x'], 'notes.txt', { type: 'text/plain' })])
 			);
 			assert.equal(wrong.changes.length, 0);
-			assert.match(textOf(wrong.target), /notes\.txt: expected application\/pdf/);
+			assert.match(textOf(wrong.target), /notes\.txt is not accepted here\. Choose one of: PDF\./);
 		})
 );
 

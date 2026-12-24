@@ -173,7 +173,7 @@ layer(workspace, { excludeTestServices: true })('p3 gaps', (it) => {
 				Effect.gen(function* () {
 					const { t, act } = yield* setup();
 					const id = created(yield* act('docs.create', [{ title: 'desk' }]));
-					yield* t.run_due();
+					yield* Effect.flip(t.run_due());
 					expect(
 						yield* sql(
 							t,

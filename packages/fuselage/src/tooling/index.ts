@@ -52,6 +52,6 @@ export { framework_keys, framework_text, is_native_locale } from '../shell/i18n.
 // tooling reads every framework message (the compiler's message checks), Chinese included
 use_framework_zh(shellZh, uiZh);
 export { SYSTEM } from '../system/index.ts';
-export { KitInvalid, TestEngine, test_engine } from './test-engine.ts';
+export { KitInvalid, RunsFailed, TestEngine, test_engine } from './test-engine.ts';
 
 export { theme_css } from '../decl/theme.ts';

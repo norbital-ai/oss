@@ -18,11 +18,9 @@ import { is_safe_notice_path, is_safe_notice_url, notice_url } from '../../proto
 import { NoticeTextSchema, normalizeNoticeText, renderNoticeForLocale } from './i18n.ts';
 import { NOTICE_DELIVER } from './queue.ts';
 import { convertDocument } from '../facilities.ts';
-import type { ApprovalRecipients } from '../../protocol/effect-events.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
 
 const Recipient = Schema.Union([
-	Schema.Literals(['requester', 'approvers']),
 	Schema.Struct({ team: Schema.NonEmptyString }),
 	Schema.Struct({ user: Schema.NonEmptyString }),
 	Schema.Struct({ policy: Schema.NonEmptyString })
@@ -64,7 +62,7 @@ const Notice = Schema.Struct({
 type Notice = typeof Notice.Type;
 const decodeNotices = Schema.decodeUnknownEffect(Schema.Array(Notice), { onExcessProperty: 'error' });
 type Attachment = NonNullable<Notice['attachments']>[number];
-/** A recipient the inbox fan-out matches: `'requester'` and `'approvers'` are expanded first. */
+/** A recipient the inbox fan-out matches. */
 type Addressee = { team: string } | { user: string } | { policy: string };
 /** One `noticeInsert` row. */
 export type NoticeInsert = {
@@ -87,13 +85,8 @@ export type NoticeInsert = {
 };
 export type NoticeContext = {
 	readonly manifest: EngineManifest;
-	/** The notices' id prefix, stable per event or call (`<prefix>:<index>`). */
+	/** The notices' id prefix, stable per call (`<prefix>:<index>`). */
 	readonly id: string;
-	/** Where a notice without `link` points. */
-	readonly link?: NoticeLink | undefined;
-	/** An approval event's requester and current approvers; elsewhere `'requester'` and `'approvers'` reach nobody. */
-	readonly approval?:
-		{ readonly requester: string | null; readonly approvers: typeof ApprovalRecipients.Type } | undefined;
 	/** The member whose action raised the notices (`NoticeInsert.skip`); none when the system raised them. */
 	readonly skip?: string | undefined;
 };
@@ -123,26 +116,14 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 			params: [JSON.stringify(channels)] }
 	);
 	const byId = new Map(accounts.map((account) => [account.id, account]));
-	const requester = ctx.approval?.requester ?? null;
 	const graph = yield* teamGraph(yield* TenantDb);
-	const expand = (to: Notice['to'][number]): Addressee[] =>
-		to === 'requester'
-			? requester === null
-				? []
-				: [{ user: requester }]
-			: to === 'approvers'
-				? [
-						...(ctx.approval?.approvers.teams ?? []).map((team) => ({ team })),
-						...(ctx.approval?.approvers.users ?? []).map((user) => ({ user }))
-					]
-				: [to];
 	const rows: NoticeInsert[] = [];
 	for (const [index, notice] of list.entries()) {
 		if (notice.to.length === 0)
 			return yield* Effect.fail(
 				FuselageError.make('invalid_input', 'guest', 'a notice names at least one recipient')
 			);
-		const to = [...new Map(notice.to.flatMap(expand).map((r) => [JSON.stringify(r), r])).values()];
+		const to = [...new Map(notice.to.map((r) => [JSON.stringify(r), r])).values()];
 		const unknown = to.find(
 			(r) =>
 				('team' in r && !Object.hasOwn(graph.teams, r.team)) ||
@@ -156,7 +137,6 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 					`a notice names ${JSON.stringify(unknown)}: no such team or policy in this workspace`
 				)
 			);
-		if (to.length === 0) continue;
 		for (const channel of channelsOf(notice)) {
 			const account = byId.get(channel);
 			const definition = account === undefined ? undefined : definitionOf(ctx.manifest, account.integration);
@@ -187,7 +167,7 @@ export const noticeRows = Effect.fn('Fuselage.noticeRows')(function* (
 			notice.link?.label === undefined ? undefined : normalizeNoticeText(ctx.manifest, notice.link.label);
 		const resolvedLink: NoticeLink | null =
 			notice.link === undefined
-				? (ctx.link ?? null)
+				? null
 				: labelPart === undefined
 					? 'model' in notice.link
 						? { model: notice.link.model, id: notice.link.id }

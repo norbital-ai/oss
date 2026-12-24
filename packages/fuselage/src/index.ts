@@ -75,11 +75,10 @@ export type {
 } from './decl/names.ts';
 /** For the generated `.norbital/names.ts` only: its declarations' compile-time verdict. */
 export type { Check, Verify } from './decl/verify.ts';
-export { Instant, PlainDate, is_zone } from './decl/values.ts';
+export { Decimal, Instant, PlainDate, PlainTime, is_zone } from './decl/values.ts';
 export type {
 	CurrencyCode,
 	DateOffset,
-	Decimal,
 	Duration,
 	FileRef,
 	Grain,
@@ -88,7 +87,6 @@ export type {
 	Json,
 	LocalTime,
 	Period,
-	PlainTime,
 	Point,
 	TimeOfDay,
 	IanaZone,
@@ -170,7 +168,6 @@ export type {
 } from './decl/code-mode.ts';
 export type { AutomationCtx, EffectCtx } from './decl/runtime/automation.ts';
 export type {
-	ApprovalRecipient,
 	CronTrigger,
 	ImageFacts,
 	Notice,
@@ -188,7 +185,8 @@ export type {
 	TimeTrigger,
 	Unschedule,
 	WireStartInput,
-	WriteTrigger
+	WriteTrigger,
+	Written
 } from './decl/runtime/facilities.ts';
 export type { Model, ModelLiteral, ModelLiteralInput } from './decl/model.ts';
 export type {

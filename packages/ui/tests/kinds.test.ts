@@ -132,11 +132,11 @@ test('files are checked against accept and max before upload', () => {
 	assert.equal(k.fileProblem(f, { name: 'a.png', type: 'image/png', size: 10 }), null);
 	assert.equal(
 		k.fileProblem(f, { name: 'a.txt', type: 'text/plain', size: 10 }),
-		'a.txt: expected image/*, application/pdf'
+		'a.txt is not accepted here. Choose one of: image, PDF.'
 	);
 	assert.equal(
 		k.fileProblem(f, { name: 'b.pdf', type: 'application/pdf', size: 3 * 1024 * 1024 }),
-		'b.pdf: over 2MiB'
+		'b.pdf is larger than 2 MB.'
 	);
 });
 

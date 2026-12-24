@@ -112,7 +112,9 @@ The view toolbar's ⚡ menu derives its standard rows from the model's exposure 
 configuration: Sync now, file Import, Download template and Export for the model's syncs, else Export CSV. An undeclared or
 unpermitted row is absent. It watches an import run to its
 end in one step: a spinner, then the counts as a toast with any warnings in the menu, or, when a finding refuses, its
-findings and nothing written. A page adds ad-hoc rows (running an automation by hand) with
+findings and nothing written (each in the reader's language where it names a message key, its column by the caption
+the sheet's header has), or that it waits for
+approval. A page adds ad-hoc rows (running an automation by hand) with
 `toolbar.actions`, listed under Actions, each pure configuration:
 
 ```ts

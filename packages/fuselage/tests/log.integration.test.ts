@@ -45,7 +45,7 @@ const manifest = Result.getOrThrow(
 		policies: {
 			filer: {
 				description: 'Files items',
-				capabilities: { automations: ['tidy', 'count'], personal_connections: ['diary'] },
+				capabilities: { automations: ['tidy', 'count', 'price'], personal_connections: ['diary'] },
 				grants: { items: { outputs: { default: {} }, create: { columns: { items: ['title'] } } } }
 			}
 		},
@@ -55,7 +55,8 @@ const manifest = Result.getOrThrow(
 				input: { fail: { kind: 'bool' } },
 				policies: ['filer']
 			},
-			count: { mode: 'call', description: 'Counts', input: {}, policies: ['filer'] }
+			count: { mode: 'call', description: 'Counts', input: {}, policies: ['filer'] },
+			price: { mode: 'call', description: 'Prices', input: {}, output: { kind: 'int' }, policies: ['filer'] }
 		},
 		custom_fields: {},
 		agent: { skills: {} },
@@ -69,7 +70,7 @@ const setup = Effect.gen(function* () {
 		if (changes[0].set.title === 'glass') throw new Error('the shelf broke');
 		return changes.map(({ set }) => set);
 	} } } },
-	automation: { count: { body: function* () { throw new Error('lost count'); } }, tidy: { body: function* (input, ctx) {
+	automation: { count: { body: function* () { throw new Error('lost count'); } }, price: { body: function* () { return 'seven'; } }, tidy: { body: function* (input, ctx) {
 		console.log('tidying', { person: 'somebody else', by: 'person' });
 		if (input.fail) throw new Error('the broom broke');
 		yield* ctx.act({ 'items.create': [{ title: 'tidied' }] });
@@ -147,7 +148,7 @@ it.live("a person's save, the run they start and what its code prints all name t
 				});
 
 			yield* caller.start({ fail: true });
-			yield* t.run_due();
+			yield* Effect.flip(t.run_due());
 			expect(said().find(({ event }) => event === 'run.failed')).toMatchObject({
 				severity: 'error',
 				by: 'automation',
@@ -168,6 +169,10 @@ it.live('what the workspace’s own code throws behind a call or a save is an er
 			expect(said()).toMatchObject([
 				{ event: 'call.failed', severity: 'error', automation: 'count', by: 'person', person: 'ana', message: expect.stringContaining('lost count') }
 			]);
+			// an answer that breaks the declared output is the workspace's own code failing too
+			const { message } = yield* Effect.flip(caller.call('price'));
+			expect(message).not.toBe('');
+			expect(said()).toMatchObject([{ event: 'call.failed', severity: 'error', automation: 'price', person: 'ana', message }]);
 			yield* caller.act('items', 'create', [{ title: 'glass' }]);
 			expect(said()).toMatchObject([
 				{

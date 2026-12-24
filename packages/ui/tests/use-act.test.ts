@@ -111,14 +111,38 @@ it.live('a chain is one run: a later request that fails is toasted, reaches `cat
 		const { save, write } = yield* page(committed);
 		const ended = yield* Deferred.make<string>();
 		// the write commits, then the chain's follow-up never reaches the host
-		save.run(Effect.andThen(write(), Effect.fail(new TransportFailed({ status: 503 }))), {
+		const lost = new TransportFailed({ status: 503 });
+		save.run(Effect.andThen(write(), Effect.fail(lost)), {
 			then: () => Deferred.doneUnsafe(ended, Effect.succeed('then')),
 			catch: (error) => Deferred.doneUnsafe(ended, Effect.succeed(error._tag))
 		});
 		assert.equal(save.pending, true);
 		assert.equal(yield* Deferred.await(ended), 'TransportFailed');
 		yield* browser(settle);
-		assert.deepEqual(shown(), [{ tone: 'error', text: 'the request failed (503)' }]);
+		assert.deepEqual(shown(), [{ tone: 'error', text: lost.message }]);
 		assert.equal(save.pending, false);
+	})
+);
+
+it.live('a write that may stand is a warning in the failure’s own words, a lost race an error in its own', () =>
+	Effect.gen(function* () {
+		let answers: readonly WireOutcome[] = [
+			{ kind: 'unknown', invocation: 'k1' },
+			{ kind: 'conflict', records: [] }
+		];
+		const { save, write } = yield* page(() => {
+			const [answer, ...rest] = answers;
+			answers = rest;
+			assert.ok(answer);
+			return answer;
+		});
+		const said: { tone: string; text: string }[] = [];
+		for (const tone of ['warning', 'error']) {
+			const ended = yield* Deferred.make<string>();
+			save.run(write(), { catch: (error) => Deferred.doneUnsafe(ended, Effect.succeed(error.message)) });
+			said.push({ tone, text: yield* Deferred.await(ended) });
+			yield* browser(settle);
+		}
+		assert.deepEqual(shown(), said);
 	})
 );

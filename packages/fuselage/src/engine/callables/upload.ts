@@ -37,10 +37,11 @@ type Upload = {
 };
 type Refused = Extract<Outcome, { kind: 'refused' }>;
 
-const refuse = (code: Refused['code'], message: string): Refused => ({
+const refuse = (code: Refused['code'], message: string, values?: Refused['values']): Refused => ({
 	kind: 'refused',
 	code,
 	message,
+	...(values === undefined ? {} : { values }),
 	field: 'file'
 });
 const SIZE = {
@@ -133,6 +134,9 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 		return refuse('forbidden', `You may not upload to ${u.model}.${u.field}.`);
 	if (!UUID_PATTERN.test(u.id))
 		return refuse('invalid_input', 'An upload request key is a client-minted uuid.');
+	// what the destination takes, as a page says it (`page/failure-words.ts`)
+	const accept = parsers !== null ? acceptOf(parsers) : kind.accept.join(','),
+		takes = panel ? undefined : { accept, max: kind.max };
 	if (
 		panel
 			? !acceptsAttachment(u.mime) || size === 0
@@ -144,7 +148,8 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 			'invalid_input',
 			panel
 				? 'Attach a nonempty document, image, recording, video, archive, 3D model or text file.'
-				: `${u.field} accepts ${parsers !== null ? acceptOf(parsers) : kind.accept.join(', ')}.`
+				: `${u.field} accepts ${accept}.`,
+			takes
 		);
 	// bytes the host stored never entered the engine, so only the field's own cap applies to them
 	const limit = size_bytes(kind.max);
@@ -156,7 +161,8 @@ export const upload = Effect.fn('Callables.upload')(function* (u: Upload) {
 	if (size > max)
 		return refuse(
 			'invalid_input',
-			panel ? `A file is at most ${max / SIZE.MiB} MiB.` : `${u.field} holds at most ${kind.max}.`
+			panel ? `A file is at most ${max / SIZE.MiB} MiB.` : `${u.field} holds at most ${kind.max}.`,
+			takes
 		);
 	const blob =
 		u.stored ??

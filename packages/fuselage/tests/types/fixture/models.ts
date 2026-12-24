@@ -140,14 +140,13 @@ export const orders = model('orders', {
 			return rows.map(({ set }) => ({ ...set, placed_at: ctx.now }));
 		},
 		effect: function* (changes, ctx) {
-			if (ctx.event.kind !== 'write') return;
 			const buyers = yield* ctx.query({ customers: {
 				where: { id: { in: changes.map(({ after }) => after.customer) } }, fields: ['name']
 			} });
 			for (const { after } of changes) yield* ctx.notify({
 				title: `New order ${after.number}`,
 				description: buyers.customers.rows.find((c) => c.id === after.customer)?.name ?? '',
-				to: [{ team: finance }, 'requester'], via: [whatsapp_account],
+				to: [{ team: finance }], via: [whatsapp_account],
 				attachments: [{ document: { html: `<h1>${after.number}</h1>` }, to: 'pdf', name: 'order.pdf' }],
 				link: { model: 'orders', id: after.id }
 			});

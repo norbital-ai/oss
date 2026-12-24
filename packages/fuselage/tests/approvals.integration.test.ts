@@ -105,7 +105,8 @@ const manifest: EngineManifest = {
 						columns: { expenses: ['name', 'amount', 'manager', 'receipt'], 'expenses.lines': ['name'] },
 						verdict: true
 					},
-					update: { verdict: true }
+					update: { verdict: true },
+					delete: { verdict: true }
 				}
 			}
 		},
@@ -118,6 +119,26 @@ const manifest: EngineManifest = {
 			}
 		}
 	},
+	automations: {
+		waiting: {
+			description: 'Hears a request start to wait: made, or sent again',
+			policies: ['reviewer'],
+			on: [{ model: 'approval_request', changed: ['status'], where: { status: { eq: 'Pending' } } }]
+		},
+		decided: {
+			description: 'Hears an expense request close',
+			policies: ['reviewer'],
+			on: [{
+				model: 'approval_request', verbs: ['update'], changed: ['status'],
+				where: { model: { eq: 'expenses' }, status: { in: ['Approved', 'Rejected', 'Withdrawn'] } }
+			}]
+		},
+		elsewhere: {
+			description: 'Hears the requests of a model nobody asks approval for',
+			policies: ['reviewer'],
+			on: [{ model: 'approval_request', where: { model: { eq: 'lines' } } }]
+		}
+	}
 };
 const source = `const managerStep = (ids) => ({
 	name: 'Manager',
@@ -126,15 +147,23 @@ const source = `const managerStep = (ids) => ({
 	))]
 });
 const financeStep = { name: 'Finance', teams: ['finance'] };
-// a step's approval handing the request on names the next step's approvers
-const next = (event) => event.kind === 'approval' && !event.done && event.move === 'approve' ? '>' + event.approvers.teams.join(',') : '';
-export default { model: { expenses: { bodies: {
+// an effect tells which rows it was called for
+const told = (verb, ids, ctx) => ctx.notify({ title: 'effect:' + verb + ':' + ids.join(','), to: [{ user: '${managerId}' }] });
+export default { automation: {
+	waiting: { body: function* () {} },
+	elsewhere: { body: function* () {} },
+	// reads the requests it was started for, under its policy's grant
+	decided: { body: function* (_, ctx) {
+		const { approval_request } = yield* ctx.query({ approval_request: { where: { id: { in: ctx.trigger.changes.map(({ id }) => id) } }, fields: ['status'] } });
+		yield* ctx.notify(approval_request.rows.map((row) => ({ title: 'request:' + row.status + ':' + row.$records.join(','), to: [{ user: '${managerId}' }] })));
+	} }
+}, model: { expenses: { bodies: {
 	create: function* (changes) { return changes.map(({set}) => ({...set,name:set.name.trim()})); },
 	update: function* (changes) { return changes.map(({set,after}) => ({...set,name:after.name.trim()})); },
 	effect: {
-        create: function*(_changes,ctx){ yield* ctx.notify({title:ctx.event.kind+':'+(ctx.event.move ?? 'create')+next(ctx.event),to:[{user:'${managerId}'}]}); },
-        update: function*(_changes,ctx){ yield* ctx.notify({title:ctx.event.kind+':'+(ctx.event.move ?? 'update')+next(ctx.event),to:[{user:'${managerId}'}]}); },
-        delete: function*(_changes,ctx){ yield* ctx.notify({title:ctx.event.kind+':'+(ctx.event.move ?? 'delete'),to:[{user:'${managerId}'}]}); }
+        create: function*(changes,ctx){ yield* told('create', changes.map(({after}) => after.id), ctx); },
+        update: function*(changes,ctx){ yield* told('update', changes.map(({after}) => after.id), ctx); },
+        delete: function*(changes,ctx){ yield* told('delete', changes.map(({before}) => before.id), ctx); }
     }
 } } }, policy: { requester: { grants: { expenses: {
 	create: { verdict: function* (changes, ctx) {
@@ -160,7 +189,8 @@ export default { model: { expenses: { bodies: {
 					? [financeStep] : [])
 			]
 		});
-	} }
+	} },
+	delete: { verdict: function* (changes, ctx) { return ctx.approve({ steps: [managerStep(changes.map(({ before }) => before.manager))] }); } }
 } } } } };`;
 const WITHDRAW = { decision: 'withdraw', reason: 'optional' };
 const member = (id: string, team: string): Extract<EngineActor, { kind: 'member' }> => ({
@@ -194,7 +224,7 @@ const fixture = Effect.gen(function* () {
 	const requester = yield* as(requesterId, 'requesters', ['requester']),
 		manager = yield* as(managerId, 'managers', ['reviewer']),
 		finance = yield* as(financeId, 'finance', ['reviewer']);
-	const act = (verb: 'create' | 'update', input: Json, authority = requester) => {
+	const act = (verb: 'create' | 'update' | 'delete', input: Json, authority = requester) => {
 		const key = randomUUID(),
 			now = t.clock.now();
 		return writes.acts(one_act({
@@ -253,11 +283,17 @@ const fixture = Effect.gen(function* () {
 		Effect.gen(function* () {
 			yield* t.run_due();
 			return yield* t.db.rows(Schema.Struct({ title: Schema.String }), {
-				text: "SELECT title FROM sys_notification WHERE title LIKE 'approval:%' OR title LIKE 'write:%' ORDER BY id",
+				text: "SELECT title FROM sys_notification WHERE title LIKE 'effect:%' OR title LIKE 'request:%' ORDER BY id",
 				params: []
 			});
 		});
-	return { t, requester, manager, finance, act, decide, row, request, face, search, notices };
+	/** The runs of `automation` a write of the request's row queued. */
+	const heard = (automation: string, request_id: string) =>
+		t.db.value(Schema.Int, {
+			text: "SELECT count(*)::int FROM sys_run WHERE automation=$1 AND cause='write' AND trigger::text LIKE '%' || $2 || '%'",
+			params: [automation, request_id]
+		});
+	return { t, requester, manager, finance, act, decide, row, request, face, search, notices, heard };
 });
 
 layer(workspace, { excludeTestServices: true })('approval pagination', (it) => {
@@ -841,7 +877,8 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					expect(yield* f.search('Travel Manager')).toContainEqual({
 						id: result.outcome.request_id,
 						model: 'expenses',
-						$label: 'TRAVEL · Manager'
+						$label: 'TRAVEL · Manager',
+						$records: [id]
 					});
 					expect(yield* f.search(id)).toEqual([]);
 					expect(yield* f.search('150')).not.toContainEqual(
@@ -872,12 +909,17 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						kind: 'decided',
 						status: 'Pending'
 					});
-					expect((yield* f.notices()).map((n) => n.title)).toContain('approval:approve>finance');
+					// the held create's effect waits: neither the request nor a step's approval calls it
+					expect((yield* f.notices()).map((n) => n.title)).not.toContain(`effect:create:${id}`);
 					expect(yield* f.decide(result.outcome.request_id, 'approve', f.finance)).toMatchObject({
 						kind: 'decided',
 						status: 'Approved'
 					});
-					expect((yield* f.notices()).map((n) => n.title)).toContain('approval:approve');
+					// the create stands: its effect runs once, with the row
+					expect((yield* f.notices()).map((n) => n.title).filter((title) => title.endsWith(id)).sort()).toEqual([
+						`effect:create:${id}`,
+						`request:Approved:${id}`
+					]);
 				})
 			)
 	);
@@ -902,7 +944,8 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					expect(yield* f.search('Clarified Manager')).toContainEqual({
 						id: request_id,
 						model: 'expenses',
-						$label: 'CLARIFIED · Manager'
+						$label: 'CLARIFIED · Manager',
+						$records: [id]
 					});
 					expect(yield* f.request(request_id)).toMatchObject({ state: 'Pending', step: 1 });
 					yield* f.decide(request_id, 'request_changes', f.finance, 'Reduce');
@@ -912,7 +955,8 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						step: 0,
 						route: { steps: [{ name: 'Manager', users: [], teams: ['managers'] }] }
 					});
-					expect((yield* f.notices()).map((n) => n.title)).toContain('approval:resubmit');
+					// a resubmit is no committed write: no effect runs while the request waits
+					expect((yield* f.notices()).map((n) => n.title).filter((title) => title.endsWith(id))).toEqual([]);
 				})
 			)
 	);
@@ -1053,8 +1097,8 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					status: 'Withdrawn',
 					closed_by: `member:${requesterId}`
 				});
-				// a withdrawal discards the held change: the verb's effect is not called with an empty change list
-				expect((yield* f.notices()).map((n) => n.title)).not.toContain('approval:withdraw');
+				// a withdrawal discards the held change and its effect with it
+				expect((yield* f.notices()).map((n) => n.title)).not.toContain(`effect:create:${id}`);
 				// closed: nobody decides it again, and withdrawing it again changes nothing
 				expect(yield* f.decide(request_id, 'approve')).toMatchObject({ kind: 'refused' });
 				expect(yield* f.decide(request_id, 'withdraw', f.requester)).toMatchObject({
@@ -1180,6 +1224,68 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 			}
 		})
 	);
+	it.effect('a write of a request is an approval_request write to the automations that listen for it', () =>
+		Effect.gen(function* () {
+			const f = yield* fixture;
+			const open = (name: string, amount = 50) =>
+				Effect.map(f.act('create', [{ name, amount, manager: managerId }]), ({ outcome }) => {
+					if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
+					return { request: outcome.request_id, id: required(outcome.records[0]).id };
+				});
+			const approved = yield* open('Heard approved', 150),
+				rejected = yield* open('Heard rejected'),
+				withdrawn = yield* open('Heard withdrawn');
+			// the request's own statement queued its listener; nothing has closed
+			expect(yield* f.heard('waiting', approved.request)).toBe(1);
+			expect(yield* f.heard('decided', approved.request)).toBe(0);
+			// a step handed on moves no status
+			yield* f.decide(approved.request, 'approve');
+			expect(yield* f.heard('decided', approved.request)).toBe(0);
+			yield* f.decide(approved.request, 'approve', f.finance);
+			yield* f.decide(rejected.request, 'request_changes', f.manager, 'Clarify');
+			yield* f.act('update', [{ target: rejected.id, set: { amount: 60 } }]);
+			expect(yield* f.heard('waiting', rejected.request)).toBe(2);
+			yield* f.decide(rejected.request, 'reject', f.manager, 'No');
+			yield* f.decide(withdrawn.request, 'withdraw', f.requester);
+			// each closing decision queued its run in its own statement, once
+			for (const { request } of [approved, rejected, withdrawn]) expect(yield* f.heard('decided', request)).toBe(1);
+			expect(yield* f.heard('waiting', approved.request)).toBe(1);
+			// each run read the requests it was started for, under its policy's grant
+			expect((yield* f.notices()).map((n) => n.title)).toEqual(
+				expect.arrayContaining([
+					`request:Approved:${approved.id}`,
+					`request:Rejected:${rejected.id}`,
+					`request:Withdrawn:${withdrawn.id}`
+				])
+			);
+			expect(yield* f.heard('elsewhere', '')).toBe(0);
+		})
+	);
+	it.effect('a request names every row of its model it holds, and still does once an approved delete removed them', () =>
+		Effect.gen(function* () {
+			const f = yield* fixture;
+			const held = (verb: 'create' | 'update' | 'delete', input: Json) =>
+				Effect.map(f.act(verb, input), ({ outcome }) => {
+					if (outcome.kind !== 'pending_approval') throw new Error(JSON.stringify(outcome));
+					return outcome;
+				});
+			// one act makes two rows, one edits both, one deletes both: each is one request, whose `record` names one row
+			const made = yield* held('create', ['Flight', 'Hotel'].map((name) => ({ name, amount: 50, manager: managerId })));
+			const ids = made.records.map((row) => row.id);
+			expect(ids).toHaveLength(2);
+			yield* f.decide(made.request_id, 'approve');
+			const edited = yield* held('update', ids.map((target) => ({ target, set: { amount: 60 } })));
+			yield* f.decide(edited.request_id, 'approve');
+			const deleted = yield* held('delete', ids.map((target) => ({ target })));
+			yield* f.decide(deleted.request_id, 'approve');
+			for (const id of ids) expect(Option.isNone(yield* f.row(id))).toBe(true);
+			// each decision's listener read every row its request was about, the deleted ones by their ids
+			const about = (yield* f.notices()).flatMap(({ title }) =>
+				title.startsWith('request:Approved:') ? [title.slice('request:Approved:'.length).split(',').toSorted()] : []
+			);
+			expect(about.filter((rows) => rows.join() === ids.toSorted().join())).toHaveLength(3);
+		})
+	);
 	it.effect(
 		'an automation decides nothing, not even withdrawing the request it raised',
 		() =>
@@ -1235,7 +1341,8 @@ layer(
 			expect(yield* f.search('expenses')).toContainEqual({
 				id: result.request_id,
 				model: 'expenses',
-				$label: result.records[0]?.id
+				$label: result.records[0]?.id,
+				$records: result.records.map((row) => row.id)
 			});
 			expect(yield* f.search('Travel')).toEqual([]);
 		})

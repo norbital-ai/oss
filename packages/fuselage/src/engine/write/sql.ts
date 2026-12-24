@@ -254,14 +254,20 @@ export function decided(e: unknown, constraints: ReadonlyMap<string, RuleMeta>):
 				record: false,
 				replay: false
 			};
-		// the approval lock (lock.ts): `<request id> <who may change it>`
-		if (code === 'under_approval') {
-			const at = detail.indexOf(' ');
+		// the approval lock (lock.ts): `<request id> <why>`, or for `held_by` who may change the record, a name a line
+		if (code === 'under_approval' || code === 'held_by') {
+			const at = detail.indexOf(' '),
+				told = detail.slice(at + 1),
+				who = code === 'held_by' ? told : '';
 			return {
 				outcome: {
 					kind: 'refused',
 					code: 'locked',
-					message: detail.slice(at + 1),
+					message:
+						code === 'under_approval'
+							? told
+							: `Under approval: ${who.replaceAll('\n', ' or ') || 'its approvers or requester'} may change it.`,
+					...(who === '' ? {} : { values: { who } }),
 					data: { request_id: detail.slice(0, at) }
 				},
 				record: true,

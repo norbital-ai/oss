@@ -6,7 +6,7 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 -->
 <script lang="ts">
 	import { CONTROL_SIZE } from '../../kinds/classes.js';
-	import { cn, use_controls, ui_text, type WithElementRef } from '../utils.js';
+	import { claimFieldControl, cn, use_controls, ui_text, type WithElementRef } from '../utils.js';
 	import type { HTMLInputAttributes, HTMLInputTypeAttribute } from 'svelte/elements';
 
 	type InputType = Exclude<HTMLInputTypeAttribute, 'file'>;
@@ -41,6 +41,7 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 		'data-slot': dataSlot = 'input',
 		readonly,
 		disabled,
+		id = claimFieldControl(),
 		...restProps
 	}: Props = $props();
 	const controls = use_controls();
@@ -68,7 +69,7 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 {#if asText}
 	{#await import('../copy-text/copy-text.svelte')}
 		<span
-			id={restProps.id ?? undefined}
+			id={id ?? undefined}
 			data-readonly
 			class={cn(
 				'inline-flex max-w-full min-w-0 items-start text-sm text-foreground tabular-nums',
@@ -80,7 +81,7 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 		>
 	{:then { default: CopyText }}
 		<CopyText tap_to_copy
-			id={restProps.id ?? undefined}
+			id={id ?? undefined}
 			text={value === undefined || value === null || value === '' ? '' : String(value)}
 			class={cn('tabular-nums', className)}
 			clamp
@@ -101,6 +102,7 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 			className
 		)}
 		type="file"
+		{id}
 		bind:files
 		{readonly}
 		disabled={off}
@@ -121,6 +123,7 @@ copyable text, no field chrome; `disabled` (or an enclosing disabled form) keeps
 			className
 		)}
 		{type}
+		{id}
 		bind:value
 		{readonly}
 		disabled={off}

@@ -38,16 +38,27 @@ export function scopeOf(authority: Authority, outputs: 'named' | 'any' = 'named'
  * deletes the row. The open requests holding the model's rows are read once per statement, through the open requests'
  * index, keyed by record (a request holding thousands of rows is read once too); each row looks its own up by its id.
  * Never a lookup of the requests per row: they grow with every approval a workspace makes.
+ * A request's own row (`approval_request`) names every row of its model it holds as `$records`, from the same ledger:
+ * a closed request's too, and the rows an approved delete removed.
  */
 const heldColumns =
 	(approvals: ReadonlySet<string>) =>
 	(c: string, a: string): readonly (readonly [string, string])[] =>
-		!approvals.has(c)
-			? []
-			: [
+		c === 'approval_request'
+			? [
 					[
-						'$approval',
-						`coalesce(((SELECT coalesce(jsonb_object_agg(held.id, held.v), '{}'::jsonb) FROM (
+						'$records',
+						`(SELECT coalesce(jsonb_agg(r.v ->> 'id' ORDER BY r.n), '[]'::jsonb)::text FROM fus_approvals ap
+	CROSS JOIN LATERAL jsonb_array_elements(ap.records) WITH ORDINALITY r(v, n)
+	WHERE ap.id = ${a}."id" AND r.v ->> 'collection' = ap.collection)`
+					]
+				]
+			: !approvals.has(c)
+				? []
+				: [
+						[
+							'$approval',
+							`coalesce(((SELECT coalesce(jsonb_object_agg(held.id, held.v), '{}'::jsonb) FROM (
 	SELECT DISTINCT ON (h.id) h.id, jsonb_build_object('request_id', ap.id::text, 'revision', pr.revision, 'status', ap.state,
 		'step', ap.step, 'steps', ap.route -> 'steps', 'requester', coalesce(apu.name, apu.email, ap.requestor))
 		|| CASE WHEN h.deleting THEN '{"pending_delete":true}'::jsonb ELSE '{}'::jsonb END AS v
@@ -56,8 +67,8 @@ const heldColumns =
 		WHERE r ->> 'collection' = ${lit(c)} GROUP BY r ->> 'id') h
 	WHERE ${open_sql('ap.state')} AND ap.records @> ${lit(JSON.stringify([{ collection: c }]))}::jsonb
 	ORDER BY h.id, ap.seq DESC) held) -> ${a}."id"::text)::text, 'null')`
-					]
-				];
+						]
+					];
 /** The invocation's actor variables (`{ var: 'actor.…' }`), fixed per invocation. */
 export const resolverOf =
 	(bindings: Bindings, authority: Authority | null) =>

@@ -119,7 +119,7 @@ describe('reads', () => {
 				fuselage.native_query({ m: 'query', a: [{ jobs: { limit: 1 } }] }, Amounts)
 			);
 			expect(failure).toBeInstanceOf(ReadFailed);
-			expect(failure).toMatchObject({ code: 'forbidden', message: 'No access' });
+			expect(failure).toMatchObject({ code: 'forbidden' });
 			const offline = yield* create_fuselage({
 				operation_outputs: { automations: {} },
 				actor: null,
@@ -193,9 +193,12 @@ describe('reads', () => {
 			expect(seen[0]?.jobs.rows[0]?.amount).toBeTypeOf('string');
 			push({ t: 'error', view: 'v1', code: 'too_large', message: 'too big' });
 			const exit = yield* Fiber.await(fiber);
-			expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toEqual(
-				new ReadFailed({ code: 'too_large', message: 'too big' })
-			);
+			const failure = Exit.isFailure(exit) && Cause.squash(exit.cause);
+			expect(failure).toBeInstanceOf(ReadFailed);
+			expect(failure).toMatchObject({
+				code: 'too_large',
+				message: 'This is too much at once. Try a smaller part.'
+			});
 		})
 	);
 	it.live('a live link a release closed comes back on the next generation', () =>
@@ -410,12 +413,13 @@ describe('PDF preview', () => {
 					{ status: 503 }
 				)
 			);
-			expect(yield* Effect.flip(fuselage.preview_pdf({ markdown: '# Report' }))).toEqual(
-				new Unavailable({
-					facility: 'convert.previewPdf',
-					reason: 'No document converter is bound.'
-				})
-			);
+			const failure = yield* Effect.flip(fuselage.preview_pdf({ markdown: '# Report' }));
+			expect(failure).toBeInstanceOf(Unavailable);
+			expect(failure).toMatchObject({
+				facility: 'convert.previewPdf',
+				reason: 'No document converter is bound.',
+				message: 'This is not available right now. Wait a moment and try again.'
+			});
 		})
 	);
 });
@@ -488,9 +492,9 @@ describe('acts, starts, uploads and the session', () => {
 					throw new TypeError('offline');
 				}
 			});
-			expect(yield* Effect.flip(offline.act({ 'jobs.create': [{}] }))).toEqual(
-				new ActUnknown({ invocation: 'k9' })
-			);
+			const unconfirmed = yield* Effect.flip(offline.act({ 'jobs.create': [{}] }));
+			expect(unconfirmed).toBeInstanceOf(ActUnknown);
+			expect(unconfirmed).toMatchObject({ invocation: 'k9' });
 			const done = yield* create_fuselage({
 				actor: null,
 				policies: [],

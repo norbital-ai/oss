@@ -126,7 +126,7 @@ it.live(
 					yield* (yield* RunHandlers).register({
 						[TURN_RUN]: (input) => agent.turnRun(input, (id) => agent.drain(id))
 					});
-					expect((yield* t.run_due()).failed).toEqual([]);
+					yield* t.run_due();
 					expect(
 						yield* t.db.rows(Schema.Struct({ status: Schema.String, lease_turn: Schema.Null }), {
 							text: `SELECT status, lease_turn FROM sys_conversation WHERE id = $1`,
@@ -178,7 +178,7 @@ it.live('native transient database attempts retry with SQLSTATE evidence while p
 					text: `INSERT INTO sys_run (id, automation, input, due_at, cause, depth) VALUES ($1, $2, '{}', $3::timestamptz, 'schedule', 0)`,
 					params: [id, automation, NOW]
 				});
-			yield* t.run_due();
+			yield* Effect.flip(t.run_due());
 			expect(yield* t.db.rows(Schema.Struct({ state: Schema.String, attempts: Schema.Number, code: Schema.String, sqlstate: Schema.NullOr(Schema.String), recorded: Schema.NullOr(Schema.String) }), {
 				text: `SELECT state, attempts, error->>'code' AS code, error->>'sqlstate' AS sqlstate, results->0->'error'->>'sqlstate' AS recorded FROM sys_run WHERE id = $1`,
 				params: [retry_id]

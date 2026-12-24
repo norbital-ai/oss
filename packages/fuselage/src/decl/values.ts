@@ -1,20 +1,19 @@
 // Value types and literal grammars. A row is JSON; `PlainDate` and `Instant` are branded ISO text made via parsing,
 // and `Zone` is the closed union of IANA time zones. Arithmetic is Effect's `BigDecimal` and `DateTime`.
 import {
+	Decimal,
 	Instant,
 	PlainDate,
+	PlainTime,
 	type Cursor,
-	type Decimal,
 	type Duration,
 	type Offset
 } from '@norbital-ai/store';
 import { is_zone, ZONES, type IanaZone, type Zone, type ZoneValue } from './zones.ts';
 
-export { Instant, PlainDate, is_zone, ZONES, type Decimal, type Duration, type IanaZone, type Offset, type Zone, type ZoneValue };
+export { Decimal, Instant, PlainDate, PlainTime, is_zone, ZONES, type Duration, type IanaZone, type Offset, type Zone, type ZoneValue };
 export declare const brand: unique symbol;
 
-/** A `time` field's value: a validated time-of-day string. */
-export type PlainTime = string & { readonly [brand]: 'PlainTime' };
 /** A row id, branded by its model so an id of one model never passes for another's. */
 export type Id<C extends string> = string & { readonly [brand]: C };
 /** A typed reference to one record: its model and id. */

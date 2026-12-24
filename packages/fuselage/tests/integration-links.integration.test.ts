@@ -837,7 +837,7 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 					expect(opened).toEqual([]);
 					yield* first.pair('a', { key: 'paired' });
 					expect(resumes).toEqual([{ instance: 'a', state: 'connected' }]);
-					expect((yield* t.run_due()).failed).toEqual([]);
+					yield* t.run_due();
 					expect(sent.map(({ instance, id, text }) => ({ instance, id, text }))).toEqual([
 						{ instance: 'a', id: first_id, text: 'First' }, { instance: 'a', id: future_id, text: 'Second' }
 					]);
@@ -853,11 +853,11 @@ layer(Layer.effect(Fixture, open(manifest, calDrivers)), LIVE)('integration link
 					yield* restored.resume;
 					expect(before_live).toEqual([true]);
 					expect(resumes).toEqual([{ instance: 'a', state: 'connected' }, { instance: 'a', state: 'connected' }]);
-					expect((yield* t.run_due()).failed).toEqual([]);
+					yield* t.run_due();
 					expect(sent.map(({ id }) => id)).toEqual([first_id, future_id, restored_id]);
 					expect((yield* rows()).find(({ id }) => id === restored_id)).toMatchObject({ status: 'sent', attempts: 1, sent_at: expect.any(String) });
 					yield* restored.pair('b1', { key: 'other' });
-					expect((yield* t.run_due()).failed).toEqual([]);
+					yield* t.run_due();
 					expect(sent.map(({ id }) => id)).toEqual([first_id, future_id, restored_id, other_id]);
 					expect((yield* rows()).find(({ id }) => id === paused_id)).toMatchObject({ status: 'queued', attempts: 0, sent_at: null });
 					yield* restored.close;

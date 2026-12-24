@@ -307,7 +307,7 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			const runs = yield* heard;
 			expect(runs).toHaveLength(earlier + 1);
 			expect(runs).toContainEqual({
-				trigger: { kind: 'system', cause: 'write', model: 'sys_integration', verb: 'update', records: ['erp1'] }
+				trigger: { kind: 'system', cause: 'write', changes: [{ model: 'sys_integration', verb: 'update', id: 'erp1' }] }
 			});
 			const [integration] = yield* sql(
 				`SELECT revision, status FROM sys_integration WHERE id = 'erp1'`
@@ -453,7 +453,8 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 			const ticks = `SELECT count(*)::int AS n FROM quotes`;
 			const [before] = yield* sql(ticks);
 			t.clock.set('2026-09-25T10:45:00.000Z');
-			yield* t.run_due();
+			// the calendar connection has no link in this workspace: its slot fails, and says so
+			expect((yield* Effect.flip(t.run_due())).runs).toMatchObject([{ automation: 'sync.read.cal' }]);
 			yield* t.run_due();
 			const [after] = yield* sql(ticks);
 			expect(Number(after?.['n'])).toBe(Number(before?.['n']) + 1);

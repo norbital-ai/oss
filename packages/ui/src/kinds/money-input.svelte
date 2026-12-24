@@ -24,7 +24,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 		currency?: string;
 		/** Decimal places allowed, overriding the currency's minor digits. */
 		scale?: number;
-		/** The id on the input, for `<label for>`. */
+		/** The id on the input, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Shows the formatted amount as copyable text; defaults to the enclosing `Form`/`Field` mode. */
 		readonly?: boolean;
@@ -38,7 +38,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 <script lang="ts">
 	import { watch } from '../behaviors/index.js';
 	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/countries.js';
-	import { cn, ui_text, use_controls } from '../primitives/utils.js';
+	import { claimFieldControl, cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { CONTROL, PROBLEM } from './classes.js';
 	import CopyText from '../primitives/copy-text/copy-text.svelte';
 	import { format, minorDigits, moneyProblem } from './kind.js';
@@ -49,7 +49,7 @@ the currency's minor digits once the box loses focus. Kept as its exact decimal 
 		on_change,
 		currency,
 		scale,
-		id,
+		id = claimFieldControl(),
 		readonly,
 		disabled,
 		invalid = false

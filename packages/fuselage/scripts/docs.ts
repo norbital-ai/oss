@@ -49,6 +49,7 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'AutomationCtx',
 			'EffectCtx',
 			'WriteTrigger',
+			'Written',
 			'TimeTrigger',
 			'CronTrigger',
 			'ScheduleTrigger',
@@ -60,8 +61,7 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'Unschedule',
 			'Notice',
 			'Notify',
-			'Recipient',
-			'ApprovalRecipient'
+			'Recipient'
 		],
 		'fuselage/errors': ['Refusal']
 	},

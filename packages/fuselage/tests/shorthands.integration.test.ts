@@ -15,12 +15,10 @@ import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { engine_manifest, type LoadedManifest } from '../src/engine/manifest.ts';
 import type { PlannedCommit } from '../src/engine/services.ts';
 import { act } from '../src/engine/write/act.ts';
-import type { ReadRequestBase } from '../src/decl/ctx.ts';
 import type { Json } from '../src/decl/values.ts';
 import { NOW, TODAY } from './write-fixture.ts';
 
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
-const untypedRead = (req: ReadRequestBase) => req;
 
 const emptyLoaded = (): LoadedManifest =>
 	Schema.decodeUnknownSync(
@@ -142,6 +140,10 @@ describe('Phase 4A authoring shorthands', () => {
 				}
 			}
 		};
+		loaded.policy['all_but'] = {
+			description: 'Every declared field but one',
+			grants: { docs: { read: true, update: { fields: { exclude: ['secret'] } } } }
+		};
 		const manifest = engine_manifest(loaded);
 		expect(manifest.policies['reader']?.grants['docs']).toEqual({
 			outputs: { default: {}, slim: {} }
@@ -156,6 +158,13 @@ describe('Phase 4A authoring shorthands', () => {
 			},
 			delete: {}
 		});
+		// a grant's `{ exclude }` is resolved against the fields the model's verb declares; an unknown one fails closed
+		expect(manifest.policies['all_but']?.grants['docs']?.update).toEqual({ columns: { docs: ['title', 'owner'] } });
+		loaded.policy['all_but'] = {
+			description: 'An unknown excluded field',
+			grants: { docs: { read: true, update: { fields: { exclude: ['missing'] } } } }
+		};
+		expect(() => engine_manifest(loaded)).toThrow(/update grant 'docs.fields.exclude': unknown field 'missing'/);
 	});
 
 	it.live('executes shorthands and declarative write/delete where natively with ZERO guest isolate calls', () =>
@@ -312,7 +321,7 @@ describe('Phase 4A authoring shorthands', () => {
 				}
 
 				// Reader sees slim output without `secret`
-				const slimPage = (yield* reader.query(untypedRead({ tickets: { output: 'slim' } })))['tickets'];
+				const slimPage = (yield* reader.wire_query({ tickets: { output: 'slim' } }))['tickets'];
 				const slimRows = slimPage !== undefined && 'rows' in slimPage ? slimPage.rows : [];
 				expect(slimRows).toHaveLength(1);
 				expect(slimRows[0]).not.toHaveProperty('secret');

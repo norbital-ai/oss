@@ -36,7 +36,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 		on_change(next: Value): void;
 		/** The field's name (file uploads, custom renderers) and the dotted path errors are keyed by. */
 		name: string;
-		/** The id on the input, for `<label for>`. */
+		/** The id on the input, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** The label naming a control that has no single input to point at (a group of boxes). */
 		labelledby?: string;
@@ -74,7 +74,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import Combobox from '../primitives/combobox/combobox.svelte';
 	import Textarea from '../primitives/textarea/textarea.svelte';
-	import { provideControls, ui_text } from '../primitives/utils.js';
+	import { claimFieldControl, provideControls, ui_text } from '../primitives/utils.js';
 	import { COUNTRY_CODES, flagOf } from '../primitives/country-picker/countries.js';
 	import { field_entry } from './builtin/index.js';
 	import { renderer_of } from './context.js';
@@ -99,7 +99,7 @@ writes `{ model, id }`. Cleared text writes `null`.
 		value,
 		on_change,
 		name,
-		id,
+		id = claimFieldControl(),
 		labelledby,
 		readonly,
 		disabled: ownDisabled,

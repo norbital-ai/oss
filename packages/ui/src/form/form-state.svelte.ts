@@ -71,7 +71,8 @@ function transitionLayout(change: () => void): void {
 			}
 		};
 		try {
-			start.call(document, () => flushSync(run));
+			// The browser abandons a crossfade whose viewport changes under it (a rotated phone): the change is applied all the same.
+			start.call(document, () => flushSync(run)).ready.catch(() => undefined);
 		} catch {
 			run();
 		}

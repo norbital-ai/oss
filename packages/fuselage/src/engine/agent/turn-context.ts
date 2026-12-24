@@ -2,6 +2,7 @@
 import { type HostSkill, Port, type SearchRequest, type WorkspaceNote } from '@norbital-ai/host-api';
 import { Effect, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
+import { acting_member } from '../access/actor.ts';
 import { LIMITS, type Authority } from '../contracts.ts';
 import { MSG } from '../conversations/store.ts';
 import { sql } from '../db/sql.ts';
@@ -208,11 +209,6 @@ export const openTools = Effect.fnUntraced(function* (
 	return { mcp, work };
 });
 
-/** The member whose own conversations a search may cover; a group turn searches no one's. */
-const searcherOf = (actor: Authority['actor']): string | null => {
-	if (actor.kind === 'member') return actor.id;
-	return actor.kind === 'envoy' ? (actor.linked?.id ?? null) : null;
-};
 /** What the tools read back: this conversation's messages, a call's whole result, and what was said before. */
 const transcriptReads = (
 	{ agent, id }: Attended,
@@ -260,7 +256,8 @@ const transcriptReads = (
 					ORDER BY m.seq DESC LIMIT $4`,
 					text,
 					id,
-					scope === 'mine' ? searcherOf(actor) : null,
+					// the member whose own conversations the search covers; a group turn searches no one's
+					scope === 'mine' ? (acting_member(actor)?.id ?? null) : null,
 					limit,
 					bound
 				)

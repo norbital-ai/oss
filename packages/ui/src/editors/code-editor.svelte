@@ -9,20 +9,21 @@ language packs load with the first editor shown, never with a page's startup.
 
 <script lang="ts">
 	import type { CodeEditorProps } from './code-editor-view.svelte';
+	import { claimFieldControl } from '../primitives/utils.js';
 
-	const props: CodeEditorProps = $props();
+	const { id = claimFieldControl(), ...props }: CodeEditorProps = $props();
 	const view = import('./code-editor-view.svelte');
 </script>
 
 {#await view then { default: View }}
-	<View {...props} />
+	<View {...props} {id} />
 {:catch error}
 	<div role="alert" class="flex flex-col gap-1">
 		<p class="text-xs text-destructive">
 			{error instanceof Error ? error.message : String(error)}
 		</p>
 		<textarea
-			id={props.id}
+			{id}
 			aria-label={props['aria-label']}
 			aria-labelledby={props['aria-labelledby']}
 			readonly={props.readonly}

@@ -33,7 +33,7 @@ Markdown as plain text with the `/` block menu and `@` mentions, and an optional
 		placeholder?: string;
 		/** Visible text rows (default 8). */
 		rows?: number;
-		/** The id on the textarea, for `<label for>`. */
+		/** The id on the textarea, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Disables the textarea. */
 		disabled?: boolean;
@@ -56,7 +56,7 @@ Markdown as plain text with the `/` block menu and `@` mentions, and an optional
 	import { Effect } from 'effect';
 	import Textarea from '../primitives/textarea/textarea.svelte';
 	import TabStrip from '../primitives/tabs/tab-strip.svelte';
-	import { cn, ui_text } from '../primitives/utils.js';
+	import { claimFieldControl, cn, ui_text } from '../primitives/utils.js';
 	import CommandMenu from './command-menu.svelte';
 	import { filterItems, type CommandTrigger } from './command-menu.js';
 	import { markdownBlocks } from './markdown.js';
@@ -72,7 +72,7 @@ Markdown as plain text with the `/` block menu and `@` mentions, and an optional
 		mentions,
 		placeholder,
 		rows = 8,
-		id,
+		id = claimFieldControl(),
 		disabled = false,
 		invalid = false,
 		class: className,

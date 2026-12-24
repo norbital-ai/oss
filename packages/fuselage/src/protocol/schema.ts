@@ -118,10 +118,24 @@ const SystemTrigger = [
 	}),
 	Schema.Struct({
 		kind: Schema.Literal('system'),
-		cause: Schema.Literals(['effect', 'write']),
+		cause: Schema.Literal('effect'),
 		model: Schema.String,
 		verb: Schema.Literals(['create', 'update', 'delete']),
 		records: Schema.Array(Schema.String),
+		visitor: VisitorMark,
+		by: Schema.optionalKey(TriggerBySchema)
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('system'),
+		cause: Schema.Literal('write'),
+		changes: Schema.Array(
+			Schema.Struct({
+				model: Schema.String,
+				verb: Schema.Literals(['create', 'update', 'delete']),
+				id: Schema.String,
+				refs: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+			})
+		),
 		overflow: Schema.optionalKey(Schema.Literal(true)),
 		visitor: VisitorMark,
 		by: Schema.optionalKey(TriggerBySchema)
@@ -335,7 +349,12 @@ export const ActReply = Schema.Struct({ outcome: Outcome, v: Schema.Number });
 export type ActReply = typeof ActReply.Type;
 /** A transport failure (a refusal is an outcome, never one of these). */
 export const WireError = Schema.Struct({
-	error: Schema.Struct({ code: Schema.String, message: Schema.String })
+	error: Schema.Struct({
+		code: Schema.String,
+		message: Schema.String,
+		/** A refused upload's `accept` and `max`. */
+		values: Schema.optionalKey(MessageValues)
+	})
 });
 export type WireError = typeof WireError.Type;
 

@@ -18,7 +18,6 @@ import type {
 	ModelName,
 	PolicyName,
 	ReadableName,
-	Row,
 	ZoneField,
 	ZonePath
 } from '../names.ts';
@@ -33,22 +32,18 @@ import type {
 	InstantOffset,
 	NonEmpty,
 	Period,
-	RequestId,
 	TimeOfDay,
 	Zone
 } from '../values.ts';
 import type { StaticWhere } from '../where.ts';
-import type { ApprovalEffectEvent } from '../../protocol/effect-events.ts';
 import type {
 	Ai,
-	ApprovalRecipient,
 	Browser,
 	Convert,
 	CronTrigger,
 	Files,
 	Geo,
 	Notify,
-	Recipient,
 	Request,
 	RunTrigger,
 	Schedule,
@@ -57,7 +52,8 @@ import type {
 	TimeTrigger,
 	Unschedule,
 	Web,
-	WriteTrigger
+	WriteTrigger,
+	Written
 } from './facilities.ts';
 import type { AutomationInputFields, AutomationInputOf, ValidAutomationInputs } from './automation-input.ts';
 
@@ -304,8 +300,17 @@ export type RunOutput<S> = S extends { output: infer O } ? ValueOf<O> : void;
  * its `policies`. `actor` is the reserved system identity; `trigger` records who or what started the run and, for a
  * job, its run `id`.
  */
-export type AutomationCtx<S = AutomationSpec> = RunCtx<Extract<Actor, { kind: 'system' }>, true, Recipient> & {
+export type AutomationCtx<S = AutomationSpec> = RunCtx<Extract<Actor, { kind: 'system' }>, true> & {
 	readonly trigger: TriggerOf<S> & (S extends { mode: 'call' } ? {} : { readonly id: Id<'sys_run'> });
+	/**
+	 * The member who asked for the run, with the policies they hold as it starts: the member a policy's `actor.*` reads
+	 * of that start. An envoy on a direct message answers as the member it is linked to, and an administrator holds every
+	 * policy. `null` when no member asked: the system started it, or a visitor, an API key, an envoy in a group or an
+	 * envoy whose sender no member is linked to did (`trigger.actor` tells which).
+	 * @example
+	 * if (!ctx.starter?.policies.includes('finance')) return yield* ctx.refuse('errors.finance_only');
+	 */
+	readonly starter: { readonly id: Id<'sys_user'>; readonly policies: readonly PolicyName[] } | null;
 };
 
 type OffsetOf<T> = T extends { offset: infer O }
@@ -319,9 +324,13 @@ type DeclaredTriggerOf<T> = T extends { cron: unknown }
 	? CronTrigger
 	: T extends { model: infer M extends string; at: infer F extends string }
 		? TimeTrigger<M, F, OffsetOf<T>>
-		: T extends { model: infer M extends string }
-			? WriteTrigger<M, T extends { verbs: readonly (infer V extends WriteVerb)[] } ? V : WriteVerb>
-			: never;
+		: never;
+/** What a job's write listeners can carry: each listener's model with its verbs. */
+type WrittenOf<T> = T extends { cron: unknown } | { at: unknown }
+	? never
+	: T extends { model: infer M extends string }
+		? Written<M, T extends { verbs: readonly (infer V extends WriteVerb)[] } ? V : WriteVerb>
+		: never;
 /** The triggers a run of `S` can carry: a call is person-triggered; a job narrows cron/time/write to what `on` declares. */
 type TriggerOf<S> = S extends { mode: 'call' }
 	? Extract<RunTrigger, { kind: 'person' }>
@@ -329,9 +338,11 @@ type TriggerOf<S> = S extends { mode: 'call' }
 			| Extract<RunTrigger, { kind: 'person' }>
 			| ScheduleTrigger
 			| Extract<RunTrigger, { cause: 'effect' }>
-			| (S extends { on: readonly (infer T)[] } ? DeclaredTriggerOf<T> : never);
+			| (S extends { on: readonly (infer T)[] }
+					? DeclaredTriggerOf<T> | ([WrittenOf<T>] extends [never] ? never : WriteTrigger<WrittenOf<T>>)
+					: never);
 
-type RunCtx<A, Tools extends boolean, To> = Omit<Clock, 'actor'> &
+type RunCtx<A, Tools extends boolean> = Omit<Clock, 'actor'> &
 	CallerQuery & { invocation_id: string } & {
 		actor: A;
 		/** 1 on the first attempt. */
@@ -342,7 +353,7 @@ type RunCtx<A, Tools extends boolean, To> = Omit<Clock, 'actor'> &
 		refuse: Refuse<{ field?: string; row?: number }>;
 		schedule: Schedule;
 		unschedule: Unschedule;
-		notify: Notify<To>;
+		notify: Notify;
 		send: Send;
 		request: Request;
 		web: Web;
@@ -355,24 +366,10 @@ type RunCtx<A, Tools extends boolean, To> = Omit<Clock, 'actor'> &
 		geo: Geo;
 	};
 /**
- * What started a model `effect`: a committed write, or an approval request, resubmit, step approval (`done: false`;
- * `approvers` are the next step's) or standing decision with its request, records and requester.
- */
-export type EffectEvent<M = ModelName> =
-	| { readonly kind: 'write' }
-	| (Omit<ApprovalEffectEvent, 'request' | 'records' | 'requester'> & {
-		readonly request: RequestId;
-		readonly records: readonly { readonly id: Id<M & string>; readonly row: Readonly<Partial<Row<M>>> | null }[];
-		readonly requester: Id<'sys_user'> | null;
-	});
-/**
  * A model `effect`'s ctx (`create.effect`, `update.effect`, `delete.effect`): an automation run's facilities, as the
  * writer whose committed write ran it.
  */
-export type EffectCtx<M = ModelName> = RunCtx<Actor, false, Recipient | ApprovalRecipient> & {
-	/** Approval moves have no committed change list; their frozen data is carried here. */
-	readonly event: EffectEvent<M>;
-};
+export type EffectCtx<M = ModelName> = RunCtx<Actor, false>;
 type JobLiteral<
 	I extends AutomationInputFields,
 	O extends OutputKind | undefined,

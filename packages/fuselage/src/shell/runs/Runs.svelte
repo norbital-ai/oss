@@ -157,7 +157,7 @@
 			: trigger.kind === 'person'
 				? `${trigger.name ?? trigger.ref}${trigger.agent ? ` · ${t('via Norbius')}` : ''}`
 				: `${t('System')} · ${
-						trigger.cause === 'effect' || trigger.cause === 'write'
+						trigger.cause === 'effect'
 							? `${trigger.model}.${trigger.verb}`
 							: trigger.cause === 'time'
 								? `${trigger.model}.${trigger.field}${trigger.offset === '0' ? '' : ` (${trigger.offset})`}`
@@ -169,7 +169,9 @@
 										: 'automation' in trigger.by
 											? automationName(trigger.by.automation)
 											: t('Norbius')
-									: words(trigger.cause)
+									: trigger.cause === 'write'
+										? [...new Set(trigger.changes.map(({ model, verb }) => `${model}.${verb}`))].join(', ') || words('write')
+										: words(trigger.cause)
 					}`;
 
 	const CATEGORY_ICONS: Readonly<Record<QueueCategory, string>> = {

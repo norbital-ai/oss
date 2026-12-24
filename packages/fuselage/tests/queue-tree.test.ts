@@ -222,9 +222,7 @@ describe('unified Queue causation tree', () => {
 				trigger: {
 					kind: 'system',
 					cause: 'write',
-					model: 'ledger_entry',
-					verb: 'create',
-					records: ['le-1'],
+					changes: [{ model: 'ledger_entry', verb: 'create', id: 'le-1' }],
 					by: { automation: 'invoice.effect.create', run: 'run-effect' }
 				}
 			})

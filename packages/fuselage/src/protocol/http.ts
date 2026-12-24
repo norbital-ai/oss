@@ -1370,7 +1370,8 @@ export const fuselage_routes = (request: HttpServerRequest.HttpServerRequest) =>
 		return Option.some(yield* route.run(request, authority.value));
 	}).pipe(
 		Effect.catch((e) =>
-			(e instanceof FuselageError ||
+			// a fault of ours is told here: the page says only that it was one
+			((e instanceof FuselageError && CODE[e.code].status < 500) ||
 			e instanceof IdentityRefusal ||
 			e instanceof Conflict ||
 			e instanceof Fenced ||

@@ -37,6 +37,8 @@ const inflated = (name: string, data: Uint8Array): Uint8Array => {
 
 /** A worksheet cell. */
 export type Cell = string | number | boolean | null;
+/** A numeric cell whose number format shows a date, a time or both: its serial, and which it shows. */
+export type Dated = { readonly serial: number; readonly shows: 'date' | 'time' | 'date-time' };
 const ENTITY: { readonly [e: string]: string } = {
 	lt: '<',
 	gt: '>',
@@ -60,9 +62,9 @@ const texts = (xml: string) =>
 	);
 
 /**
- * An xlsx worksheet as `Cell[][]` (row 1 first; gaps are `null`). A zip read with `fflate`:
- * stored and deflated entries, shared and inline strings, booleans and numbers.
- * ponytail: styled dates arrive as serials (styles are not read); ISO date cells retain their text and zone.
+ * An xlsx worksheet's cells (row 1 first; gaps are `null`). A zip read with `fflate`:
+ * stored and deflated entries, shared and inline strings, booleans and numbers. A number styled as a date or a time is
+ * `Dated` (its serial and which it shows); ISO date cells retain their text and zone.
  */
 function xlsxEntries(zip: Uint8Array): Map<string, () => string> {
 	const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
@@ -87,9 +89,9 @@ function xlsxEntries(zip: Uint8Array): Map<string, () => string> {
 	return entries;
 }
 
+const attr = (xml: string, name: string) =>
+	new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(xml)?.[1];
 function worksheetRefs(read: (name: string) => string): { name: string; path: string }[] {
-	const attr = (xml: string, name: string) =>
-		new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(xml)?.[1];
 	const rels = [
 		...read('xl/_rels/workbook.xml.rels').matchAll(/<(?:[\w.-]+:)?Relationship\b([^>]*?)\/?\s*>/g)
 	].map((m) => ({ id: attr(m[0], 'Id'), target: attr(m[0], 'Target') }));
@@ -110,9 +112,40 @@ export function xlsxSheets(zip: Uint8Array): string[] {
 	return worksheetRefs((name) => entries.get(name)?.() ?? '').map((sheet) => sheet.name);
 }
 
+/** The built-in number formats that show a date and those that show a time (22 shows both); 27 to 36 and 50 to 58 are the East Asian ones. */
+const DATE_FORMATS = [14, 15, 16, 17, 27, 28, 29, 30, 31, 36, 50, 51, 52, 53, 54, 57, 58],
+	TIME_FORMATS = [18, 19, 20, 21, 32, 33, 34, 35, 45, 46, 47, 55, 56];
+/**
+ * What each cell style (`<c s>` indexes `cellXfs`) shows of a number: a date (its format code holds `d` or `y`, or `m`
+ * alone), a time (`h`, `s` or elapsed `[m]`) or both, read outside the code's literals, colours and conditions;
+ * `undefined` is a plain number.
+ */
+function datedStyles(styles: string): (Dated['shows'] | undefined)[] {
+	const codes = new Map(
+		[...styles.matchAll(/<(?:[\w.-]+:)?numFmt\b[^>]*>/g)].map((m) => [
+			attr(m[0], 'numFmtId'),
+			unxml(attr(m[0], 'formatCode') ?? '')
+		])
+	);
+	const xfs = /<(?:[\w.-]+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?cellXfs>/.exec(styles)?.[1] ?? '';
+	return [...xfs.matchAll(/<(?:[\w.-]+:)?xf\b[^>]*>/g)].map((m) => {
+		const id = Number(attr(m[0], 'numFmtId') ?? 0),
+			code = codes.get(String(id))?.replace(/"[^"]*"|\\.|[_*].|\[(?![hms]+\])[^\]]*\]/gi, '');
+		const day = code === undefined ? id === 22 || DATE_FORMATS.includes(id) : /[dy]/i.test(code),
+			clock = code === undefined ? id === 22 || TIME_FORMATS.includes(id) : /[hs]|\[m/i.test(code);
+		return day && clock
+			? 'date-time'
+			: day || (!clock && code !== undefined && /m/i.test(code))
+				? 'date'
+				: clock
+					? 'time'
+					: undefined;
+	});
+}
+
 /** Excel's own grid, and the cells (gap fillers included) one read may hold: a few hundred crafted bytes claim more. */
 const XLSX_LIMITS = { rows: 1_048_576, columns: 16_384, cells: 2_000_000 } as const;
-export function xlsxCells(zip: Uint8Array, sheet = 0): Cell[][] {
+export function xlsxCells(zip: Uint8Array, sheet = 0): (Cell | Dated)[][] {
 	const entries = xlsxEntries(zip);
 	const read = (name: string) => entries.get(name)?.() ?? '';
 	const refs = worksheetRefs(read);
@@ -125,7 +158,8 @@ export function xlsxCells(zip: Uint8Array, sheet = 0): Cell[][] {
 			/<(?:[\w.-]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?si>/g
 		)
 	].map((m) => texts(m[0]));
-	const out: Cell[][] = [];
+	const dated = datedStyles(read('xl/styles.xml'));
+	const out: (Cell | Dated)[][] = [];
 	const gap: Cell[] = [];
 	let held = 0;
 	/** Counts `n` more cells before any is allocated. */
@@ -136,7 +170,7 @@ export function xlsxCells(zip: Uint8Array, sheet = 0): Cell[][] {
 	for (const row of read(path).matchAll(
 		/<(?:[\w.-]+:)?row\b[^>]*?\br="(\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?row>)/g
 	)) {
-		const cells: Cell[] = [];
+		const cells: (Cell | Dated)[] = [];
 		for (const c of (row[2] ?? '').matchAll(
 			/<(?:[\w.-]+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?c>)/g
 		)) {
@@ -149,8 +183,9 @@ export function xlsxCells(zip: Uint8Array, sheet = 0): Cell[][] {
 					? cells.length
 					: [...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 			const t = /\bt="(\w+)"/.exec(attrs)?.[1],
-				raw = /<(?:[\w.-]+:)?v(?:\s[^>]*)?>([^<]*)<\/(?:[\w.-]+:)?v>/.exec(body)?.[1];
-			const value: Cell =
+				raw = /<(?:[\w.-]+:)?v(?:\s[^>]*)?>([^<]*)<\/(?:[\w.-]+:)?v>/.exec(body)?.[1],
+				shows = dated[Number(/\bs="(\d+)"/.exec(attrs)?.[1])];
+			const value: Cell | Dated =
 				t === 'inlineStr'
 					? texts(body)
 					: raw === undefined
@@ -161,7 +196,9 @@ export function xlsxCells(zip: Uint8Array, sheet = 0): Cell[][] {
 								? raw === '1'
 								: t === 'str' || t === 'e' || t === 'd'
 									? unxml(raw)
-									: Number(raw);
+									: shows === undefined
+										? Number(raw)
+										: { serial: Number(raw), shows };
 			if (col >= XLSX_LIMITS.columns) throw new Error(`the worksheet is over ${XLSX_LIMITS.columns} columns wide`);
 			hold(Math.max(col + 1 - cells.length, 0));
 			while (cells.length < col) cells.push(null);

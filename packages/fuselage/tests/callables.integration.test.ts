@@ -441,7 +441,7 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 						)
 					);
 					expect((yield* run(f, stale)).state).toBe('queued');
-					yield* f.t.run_due();
+					yield* Effect.flip(f.t.run_due());
 					expect(yield* run(f, stale)).toMatchObject({
 						state: 'failed',
 						error: { code: 'conflict' }
@@ -522,7 +522,7 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 					const id = uuidv7(Date.parse(t.clock.now()));
 					ok(yield* start(f, rep.authority, 'place', { title: 'no', customer: ACME }, { id }));
 					expect((yield* run(f, id)).state).toBe('queued');
-					yield* t.run_due();
+					yield* Effect.flip(t.run_due());
 					expect(yield* run(f, id)).toMatchObject({
 						state: 'failed',
 						error: { code: 'refused', message: 'not that one', field: 'title', rule: 'place' }

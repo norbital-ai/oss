@@ -1,5 +1,6 @@
 // How a run's attempt ended, wherever its end is written (its settlement, or the sweep of lost leases). An authored run's
-// is a workspace log line; one that failed for good, a sync's read included, the workspace's administrators hear of.
+// is a workspace log line; one that failed for good (an automation's, a model effect's, a sync's read) the workspace's
+// administrators hear of.
 import { Effect, Schema } from 'effect';
 import type { GuestOutcome } from '../contracts.ts';
 import { madeBy, originOfRun } from '../log.ts';
@@ -43,11 +44,13 @@ export const makeRunsEnded = Effect.gen(function* () {
 		const definition = definitions.get(name);
 		if (definition !== undefined)
 			return notices.failed(sync_fault({ definition }, id, `${own.has(name) ? `${name}: ` : ''}${message ?? ''}`));
-		return name in m.automations
+		return authored(m, name)
 			? notices.failed({ kind: 'automation', name, run: id, error: message ?? '' })
 			: Effect.void;
 	};
 	return {
+		/** A job the pace guard holds back (`LIMITS.wakeSpin`), the one brake on a job that continues itself: administrators hear of it. */
+		paced: ({ id, automation }: Pick<Row, 'id' | 'automation'>) => notices.paced(automation, id),
 		/** An attempt that settled, inside its run's origin. `due` is when the next one starts; null ends the run. */
 		settled: Effect.fn('Runs.ended')(function* (
 			row: Pick<Row, 'id' | 'automation' | 'trigger' | 'attempts' | 'cause'>,

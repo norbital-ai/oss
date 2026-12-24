@@ -1048,6 +1048,8 @@ declare module '../../src/index.ts' {
 		messages: {
 			'errors.refused': 'This change is not allowed.';
 			'errors.short': 'Only {have} of {need} {item} are in stock.';
+			'errors.shape': 'Give { name, value } objects: {detail}';
+			'errors.braces': 'Write {} or { name, value }.';
 		};
 		skills: {
 			quoting: true;

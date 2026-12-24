@@ -875,30 +875,6 @@ describe('fuselage check', () => {
 				})
 			).toEqual(['check/set-before src/lib/bad.ts:1']);
 		});
-		it("a retried run's act without a key (check/act-retry-key)", () => {
-			const body =
-				'export default automation({ run: function* (_, ctx) {\n\tyield* ctx.act({});\n\tyield* ctx.progress({});\n\tyield* ctx.act({}, { key: "k" });\n} });';
-			const m: EngineManifest = {
-				...emptyManifest,
-				automations: {
-					retried: { description: 'r', policies: ['p'], retry: { attempts: 3 } },
-					once: { description: 'o', policies: ['p'] }
-				}
-			};
-			expect(
-				codes(
-					{
-						'src/automation/+retried.automation.ts': body,
-						'src/automation/+once.automation.ts': body
-					},
-					m,
-					[
-						{ role: 'automation', name: 'retried', path: 'src/automation/+retried.automation.ts' },
-						{ role: 'automation', name: 'once', path: 'src/automation/+once.automation.ts' }
-					]
-				)
-			).toEqual(['check/act-retry-key src/automation/+retried.automation.ts:2']);
-		});
 		it('two acts with nothing yielded between them, not two arms of one if or ?: nor after an exiting branch (check/act-split)', () => {
 			expect(
 				codes({
@@ -1911,6 +1887,39 @@ describe('fuselage check', () => {
 				(f) => f.code === 'check/unused-message-key'
 			)
 		).toEqual([]);
+	});
+
+	it("a sync's label is a convention key of the model that declares the sync (check/unused-message-key)", () => {
+		const m: EngineManifest = {
+			...emptyManifest,
+			models: { orders: { description: 'Orders', fields: { title: { kind: 'text' } } } },
+			exposures: {
+				orders: {
+					outputs: { default: { orders: { fields: 'all' } } },
+					syncs: { sheet: { with: 'file' } }
+				}
+			},
+			messages: {
+				'models.orders.syncs.sheet.label': 'Order sheet',
+				'models.orders.syncs.gone.label': 'No such sync'
+			}
+		};
+		const catalog = [
+			"import { messages } from '@norbital-ai/fuselage';",
+			'export default messages({',
+			"\t'models.orders.syncs.sheet.label': 'Order sheet',",
+			"\t'models.orders.syncs.gone.label': 'No such sync'",
+			'});'
+		].join('\n');
+		expect(
+			sourceRules(m, new Map([['src/i18n/+messages.ts', catalog]]), [
+				{ role: 'messages', name: '', path: 'src/i18n/+messages.ts' }
+			])
+				.filter((f) => f.code === 'check/unused-message-key')
+				.map((f) => f.message)
+		).toEqual([
+			"src/i18n/+messages.ts:4: message key 'models.orders.syncs.gone.label' is never referenced in workspace sources"
+		]);
 	});
 
 	it('flags untranslated declaration slots and undeclared msg() keys in multi-language workspaces', () => {

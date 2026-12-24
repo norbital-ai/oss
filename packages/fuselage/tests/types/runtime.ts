@@ -1,11 +1,11 @@
 // Type corpus for the runtime roles. Each `@ts-expect-error` line
 // is a planted mistake; a clean tsc proves every valid line compiles and every mistake is refused at its literal.
-import { app, automation, group, id_of, secrets, sync, workspace } from '../../src/index.ts';
+import { app, automation, group, id_of, msg, secrets, sync, workspace } from '../../src/index.ts';
 import type { Actor, CurrencyCode, FileRef, Id, InstanceId, Instant, Row } from '../../src/index.ts';
 import type { RunInput, RunOutput } from '../../src/decl/runtime/automation.ts';
 import type { SkillFrontmatter } from '../../src/decl/runtime/agent.ts';
 import type { StartInput } from '../../src/decl/runtime/facilities.ts';
-import type { MessageValues } from '../../src/decl/ctx.ts';
+import type { MessageValues, PlainMessageKey } from '../../src/decl/ctx.ts';
 import type { SyncCtx } from '../../src/decl/runtime/sync.ts';
 import * as m from './fixture/models.ts';
 import * as rt from './fixture/runtime.ts';
@@ -21,6 +21,13 @@ declare const either: InstanceId<'whatsapp'> | InstanceId<'support_mail'>;
 declare const billing_account: InstanceId<'billing'>;
 
 is<Eq<MessageValues<'errors.short'>, { readonly have: string | number; readonly need: string | number; readonly item: string | number }>>();
+// a placeholder is `{name}` as the runtime fills it; any other braces are the text's own
+is<Eq<MessageValues<'errors.shape'>, { readonly detail: string | number }>>();
+msg('errors.shape', { detail: 'not a list' });
+is<Eq<'errors.braces' extends PlainMessageKey ? 1 : 0, 1>>();
+msg('errors.braces');
+// @ts-expect-error braces that hold no name take no value
+msg('errors.shape', { detail: 'not a list', ' name, value ': '' });
 // ── run inputs and outputs, from the literal ──
 is<Eq<RunInput<typeof rt.follow_up.spec>, { readonly ids: readonly Id<'orders'>[] }>>(); // declared input
 is<Eq<RunInput<typeof rt.render.spec>, { readonly order: Id<'orders'> }>>(); // declared input
@@ -271,13 +278,18 @@ automation({
 			void (trigger.actor satisfies Exclude<Actor, { kind: 'system' }>);
 		else void (trigger.cause satisfies 'cron' | 'webhook' | 'effect' | 'write' | 'time' | 'schedule');
 		void (ctx.trigger.id satisfies Id<'sys_run'>);
+		// B2b the member who asked, with the policies they hold; null when no member did
+		if (ctx.starter !== null) {
+			is<Eq<typeof ctx.starter.id, Id<'sys_user'>>>();
+			void ctx.starter.policies.includes('sales_rep');
+			// @ts-expect-error B2b a policy the workspace does not declare
+			void ctx.starter.policies.includes('sales_rap');
+		}
 		// B2d reactive schedules: ctx.schedule (Instant | LocalTime, conflict, grain) & ctx.unschedule
 		yield* ctx.unschedule('nightly', 'horizon');
 		// @ts-expect-error B2f unschedule rejects unknown automation
 		yield* ctx.unschedule('nigthly', 'horizon');
 		yield* ctx.schedule('nightly', {}, { at: { day: ctx.today, time: '09:00', zone: 'Asia/Singapore' }, key: 'k', conflict: 'earliest', grain: '5min' });
-		// @ts-expect-error B2b an approval role resolves only in a model effect's approval event
-		yield* ctx.notify({ title: 'x', to: ['requester'] });
 		// @ts-expect-error B2c server code starts runs only with schedule
 		void ctx.run;
 		// @ts-expect-error B3 scheduling an unknown automation
@@ -369,12 +381,16 @@ sync('notice_notes', 'sheet', {
 					? []
 					: records.map((r) => ({ notice: context.notice, note: r.note })),
 			scope: { by: ['notice'] },
-			findings: records.map((r) => ({
-				at: r.$at,
-				field: 'note',
-				message: r.code,
-				severity: 'warn' as const
-			})),
+			// a finding's message is a notice's title: text in a one-language workspace, a key's `msg` in any
+			findings: [
+				...records.map((r) => ({
+					at: r.$at,
+					field: 'note',
+					message: r.code,
+					severity: 'warn' as const
+				})),
+				{ at: 0, message: msg('errors.short', { have: 1, need: 2, item: 'note' }), severity: 'refuse' as const }
+			],
 			related: { notice_notes: records.map((r) => ({ notice: context.notice, note: r.code })) }
 		};
 	},
@@ -554,15 +570,14 @@ automation({
 	policies: ['sales_rep'],
 	run: function* (input, ctx) {
 		if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
-			is<Eq<typeof ctx.trigger.model, 'orders' | 'customers'>>();
-			if (ctx.trigger.model === 'orders') {
-				is<Eq<typeof ctx.trigger.records, readonly Id<'orders'>[]>>();
-				const first = ctx.trigger.records[0];
-				if (first !== undefined) {
-					yield* ctx.schedule('render', { order: first }, { key: `order:${first}`, at: ctx.now });
-					// @ts-expect-error schedule input field type must match declared input
-					yield* ctx.schedule('render', { order: 123 }, { key: `order:${first}` });
-				}
+			is<Eq<(typeof ctx.trigger.changes)[number]['model'], 'orders' | 'customers'>>();
+			const first = ctx.trigger.changes.find((change) => change.model === 'orders');
+			if (first !== undefined) {
+				is<Eq<typeof first.id, Id<'orders'>>>();
+				is<Eq<typeof first.verb, 'create' | 'update'>>();
+				yield* ctx.schedule('render', { order: first.id }, { key: `order:${first.id}`, at: ctx.now });
+				// @ts-expect-error schedule input field type must match declared input
+				yield* ctx.schedule('render', { order: 123 }, { key: `order:${first.id}` });
 			}
 			void (ctx.trigger.overflow satisfies true | undefined);
 		}

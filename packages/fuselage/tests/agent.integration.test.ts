@@ -3565,7 +3565,7 @@ describe('durable turns', () => {
 
 					const next = yield* generation(50, Effect.succeed(say('Two quotes.')));
 					yield* Context.get(next.own, Runs).boot().pipe(Effect.provide(next.own));
-					expect((yield* Context.get(next.own, TestWorkspace).run_due()).failed).toEqual([]);
+					yield* Context.get(next.own, TestWorkspace).run_due();
 					expect(next.ai.requests).toHaveLength(50);
 					for (const c of [...closed.chats, ...died.chats]) {
 						expect((yield* next.agent.transcript(c)).at(-1)).toMatchObject({
@@ -3961,7 +3961,7 @@ describe('an agent-started automation run is a job', () => {
 					sharedAi.arm([say('The tally failed.')]);
 					// the act stamped its run at the wall clock; the shared kit's clock started with the file
 					t.clock.set(new Date().toISOString());
-					yield* t.run_due();
+					yield* Effect.flip(t.run_due());
 					yield* replies(t, c, 2);
 					expect(notes(ai.requests[0])).toEqual([
 						expect.stringMatching(
@@ -4806,7 +4806,7 @@ describe('nothing started in the background ends silently', () => {
 					params: [c, t.clock.now()]
 				});
 						const failed = Effect.map(agent.transcript(c), (rows) => rows.filter((r) => r.meta?.tag === 'failed'));
-						yield* t.run_due();
+						yield* Effect.flip(t.run_due());
 						// the kit's clock stands still: yield the event loop until the run-end subscriber has written
 						const tick = Effect.promise(() => new Promise<void>((done) => setTimeout(done, 0)));
 						while ((yield* failed).length === 0) yield* tick;

@@ -1,5 +1,6 @@
 // The notices the platform running a workspace speaks (`sys_notification.source` 'workspace'): what its host tells it,
-// a failed run, sync or connection, and the month's AI spend. Only staff hear them, each member once per note.
+// a failed run, sync or connection, a job its pace guard holds back, and the month's AI spend. Only staff hear them, each
+// member once per note.
 import { Clock, Context, Effect, Layer, Option, Schema } from 'effect';
 import {
 	type NoteLink,
@@ -69,7 +70,7 @@ export const alertsState = (db: TenantDbShape) =>
 	);
 
 /** Where the engine shows a failure the host does not follow up. */
-const shown = ({ kind, run }: WorkspaceFault): NoteLink =>
+const shown = ({ kind, run }: Pick<WorkspaceFault, 'kind' | 'run'>): NoteLink =>
 	kind === 'integration'
 		? { path: '/settings/integrations', label: 'Open integrations' }
 		: {
@@ -84,6 +85,8 @@ export type WorkspaceNoticesShape = {
 	readonly tell: (notes: readonly LocalizedWorkspaceNote[]) => Effect.Effect<void, EngineError>;
 	/** Tells the host of a failure, and administrators of its problem once in the workspace's day. */
 	readonly failed: (fault: WorkspaceFault) => Effect.Effect<void>;
+	/** Tells administrators, once in the workspace's day, that the pace guard holds `automation` back (`LIMITS.wakeSpin`). */
+	readonly paced: (automation: string, run: string) => Effect.Effect<void>;
 	/** Tells administrators once a month that AI spend passed their threshold, and once that it reached the limit. */
 	readonly spending: Effect.Effect<void>;
 };
@@ -96,7 +99,7 @@ export const WorkspaceNoticesLive = Layer.effect(
 	Effect.gen(function* () {
 		// whoever works on a preview watches it: what happens there is no news of the workspace
 		if ((yield* Activation).preview === true)
-			return { tell: () => Effect.void, failed: () => Effect.void, spending: Effect.void };
+			return { tell: () => Effect.void, failed: () => Effect.void, paced: () => Effect.void, spending: Effect.void };
 		const db = yield* TenantDb,
 			live = yield* Live,
 			wake = yield* Wake,
@@ -174,6 +177,33 @@ ON CONFLICT (once) DO NOTHING`
 			]);
 		});
 
+		// held back, not failed: no fault for the host, and a title of its own under the same setting
+		const paced = Effect.fn('WorkspaceNotices.paced')(function* (name: string, run: string) {
+			if (!(yield* alertSettings(db)).automation_failed) return;
+			const { now, today } = bindingsAt(yield* Clock.currentTimeMillis, workspace.tz);
+			const seconds = LIMITS.wakeSpin.backoffMs / 1000,
+				link = shown({ kind: 'automation', run });
+			yield* tell([
+				{
+					id: `paced:${name}:${today}`,
+					at: now,
+					title: `Automation slowed: ${name}`,
+					body: `Keeps starting itself; slowed to once every ${seconds} s`,
+					to: 'admins',
+					alert: true,
+					link,
+					i18n: {
+						title: { key: 'Automation slowed: {name}', values: { name } },
+						body: {
+							key: 'Keeps starting itself; slowed to once every {seconds} s',
+							values: { seconds }
+						},
+						label: { key: link.label }
+					}
+				}
+			]);
+		});
+
 		const spending = Effect.fn('WorkspaceNotices.spending')(function* () {
 			const { ai_spend_threshold_pct: threshold } = yield* alertSettings(db);
 			if (threshold === null) return;
@@ -223,6 +253,7 @@ ON CONFLICT (once) DO NOTHING`
 		return {
 			tell,
 			failed: (fault) => logged(failed(fault)),
+			paced: (automation, run) => logged(paced(automation, run)),
 			spending: logged(Effect.suspend(spending))
 		};
 	})

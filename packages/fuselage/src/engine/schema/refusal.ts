@@ -27,7 +27,14 @@ export function refusalOf(
 		// an authored rule message replaces the default text, keyed as an authored refusal is
 		meta?.key !== undefined && meta.message !== undefined
 			? { kind: 'refused', code, message: meta.message, key: meta.key, ...extra }
-			: { kind: 'refused', code, message, ...extra };
+			: {
+					kind: 'refused',
+					code,
+					message,
+					...extra,
+					// a page captions what the rule covers (`page/failure-words.ts`)
+					...(meta === undefined ? {} : { values: { model: meta.model, fields: meta.fields.join(',') } })
+				};
 	switch (e.sqlstate) {
 		case '23505':
 			return refused('unique', `another record already has this ${names || 'value'}`);

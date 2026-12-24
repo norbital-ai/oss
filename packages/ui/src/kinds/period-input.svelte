@@ -91,7 +91,7 @@ day) to move the end across days.
 		variant?: 'picker' | 'input';
 		/** What the trigger says while no period is picked. */
 		placeholder?: string | undefined;
-		/** The id on the trigger, for `<label for>`. */
+		/** The id on the trigger, for `<label for>`; an enclosing `FieldControl` supplies one. */
 		id?: string;
 		/** Shows the value as copyable text; an enclosing readonly form sets it. */
 		readonly?: boolean;
@@ -116,7 +116,7 @@ day) to move the end across days.
 		type DateValue
 	} from '@internationalized/date';
 	import { create_calendar, create_date_field, type CalendarRange } from '../behaviors/index.js';
-	import { cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
+	import { claimFieldControl, cn, narrowViewport, ui_text, use_controls } from '../primitives/utils.js';
 	import CalendarGrid from './calendar-grid.svelte';
 	import { CONTROL, SEGMENT, SEGMENTS } from './classes.js';
 	import { zoneOf } from './context.js';
@@ -137,7 +137,7 @@ day) to move the end across days.
 		precision,
 		variant,
 		placeholder: unpicked,
-		id,
+		id = claimFieldControl(),
 		readonly,
 		disabled: ownDisabled,
 		invalid = false,

@@ -231,7 +231,7 @@ it.live(
 						yield* f.rearm;
 						const started = yield* f.start(automation, { title: 'priced against old source' });
 						assert.equal(started.outcome.kind, 'committed');
-						yield* f.t.run_due();
+						yield* Effect.result(f.t.run_due()); // the run's own end is the row read below
 						const run = required(yield* f.run(started.id));
 						assert.equal(f.moved(), true, 'mutation must occur after the actual source read');
 						assert.equal(yield* f.count(), 0);

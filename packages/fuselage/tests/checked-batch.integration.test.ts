@@ -132,7 +132,7 @@ const fixture = Effect.gen(function* () {
 					bindings: bindings()
 				})
 			).toMatchObject({ kind: 'committed' });
-			yield* t.run_due();
+			yield* Effect.flip(t.run_due());
 			return yield* t.db.one(
 				Schema.Struct({ state: Schema.String, error: Schema.NullOr(Schema.Json) }),
 				{

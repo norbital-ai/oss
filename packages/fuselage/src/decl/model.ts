@@ -586,11 +586,9 @@ interface BodiesFor<K> {
 		 * the durable, retried run `<model>.effect.create`. It runs with the writer's authority (the writer's policies, never
 		 * a policy of its own); its rows are the root fields of the writer's output (`default` when held, else the first
 		 * named output held; a writer with no read output of the model sees its rows as stored), with the `created_at`,
-		 * `created_by`, `updated_at` and `updated_by` every read carries. The request, a resubmit
-		 * and the decision that makes it stand call it with no changes and `ctx.event.kind === 'approval'`: check
-		 * `ctx.event.kind` before reading `changes`; a step's approval, changes asked, reject and withdraw do not call it. A held write's
-		 * effects wait for final approval and are discarded on rejection. Writes it makes may queue further effects; one
-		 * past `LIMITS.writeDepth` (8) is refused.
+		 * `created_by`, `updated_at` and `updated_by` every read carries. A held write's effects wait for final
+		 * approval and are discarded on rejection. Writes it makes may queue further effects; one past
+		 * `LIMITS.writeDepth` (8) is refused.
 		 */
 		effect?: (changes: readonly Change<null, Partial<Row<K>>, Row<K>>[], ctx: EffectCtx<K>) => BodyReturn<void>;
 	};
@@ -882,8 +880,8 @@ function bodiesOf(
  * named queries or actions (a computed answer is a read request plus a pure `src/lib` helper; a business operation is
  * an automation, and a page's request/response to server code is a `call` automation). Raw SQL is privileged: native constraints and history apply, policies and callbacks do not.
  * Native surfaces derive from this one declaration: `Table` and `Form` render the permitted columns and defaults, a
- * declared file sync adds Import/Export/Template to the toolbar, record history is automatic, effects receive write and
- * approval events, and a policy verdict returning `ctx.approve` holds the write for its flow. Pages and agents
+ * declared file sync adds Import/Export/Template to the toolbar, record history is automatic, effects follow committed
+ * writes, and a policy verdict returning `ctx.approve` holds the write for its flow. Pages and agents
  * must not wire those again.
  * @returns Declaration metadata and attached callback bodies. Calling model does not read or write records.
  * @example

@@ -17,6 +17,7 @@ import {
 import { DEFAULT_OUTPUT, SYSTEM_COLUMN_SET, type Pred, type Var } from '@norbital-ai/store';
 import { SYSTEM } from '../../system/index.ts';
 import { compile_var, evaluate_var, type ActorVars } from '@norbital-ai/store/vars';
+import { acting_member } from './actor.ts';
 import { or, toPred, TRUE } from './pred.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 
@@ -492,8 +493,7 @@ export const writable_columns = (
 export function actorVarsOf(authority: Authority): ActorVars {
 	// the system identity (an automation run) names no person: its `actor.*` operands match nothing
 	const actor = authority.actor;
-	const member =
-		actor.kind === 'member' ? actor : actor.kind === 'envoy' ? (actor.linked ?? null) : null;
+	const member = acting_member(actor);
 	return {
 		id: member?.id ?? (actor.kind === 'visitor' && actor.anonymous === true ? actor.visitor : null),
 		email: member?.email ?? null,

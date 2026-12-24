@@ -14,10 +14,11 @@
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
 	import { useSectionHeading } from './section.svelte';
-	import { cn, ui_text } from '../primitives/utils.js';
+	import { cn, provideFieldControl, ui_text } from '../primitives/utils.js';
 
+	const uid = $props.id();
 	let {
-		id,
+		id = uid,
 		label,
 		help,
 		error,
@@ -31,8 +32,8 @@
 		children,
 		...rest
 	}: Omit<HTMLAttributes<HTMLDivElement>, 'id' | 'children'> & {
-		/** The control's element id, which the label names. */
-		id: string;
+		/** The control's element id, which the label names. Left out, the first kit input inside takes one made here. */
+		id?: string;
 		/** The field's label. */
 		label: string;
 		/** A hint beside the label, shown when there is no error. */
@@ -60,6 +61,8 @@
 		children: Snippet;
 	} = $props();
 	const t = ui_text();
+	// svelte-ignore state_referenced_locally -- a page that gives the id wires it to its control itself, as before
+	if (id === uid) provideFieldControl(() => uid);
 	const description = $derived(error ?? help);
 	const parentPresentation = useFieldPresentation();
 	const sectionHeading = parentPresentation === undefined ? useSectionHeading() : undefined;

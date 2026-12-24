@@ -1231,7 +1231,7 @@ layer(Layer.effect(Cell, cellOf(autoManifest, autoGuest)), { excludeTestServices
 					const caller = yield* t.as(rep);
 					const runName: string = 'extract';
 					yield* caller.run(runName, { target: [id] }, Schema.Unknown);
-					expect((yield* t.run_due()).failed).toEqual([]);
+					yield* t.run_due();
 					let latest = yield* Queue.take(q);
 					while (latest['title'] !== 'held-by-run') latest = yield* Queue.take(q);
 					expect(latest).toMatchObject({

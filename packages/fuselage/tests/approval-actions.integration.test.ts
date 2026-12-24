@@ -56,7 +56,6 @@ const manifest: EngineManifest = {
 };
 const guest = program(`export default {
  model: { orders: { bodies: { effect: { update: function*(changes,ctx) {
-  if(ctx.event.kind!=='write')return;
   if(changes.length!==2)throw Error('Expected the complete committed batch');
   yield* ctx.notify({to:[{user:'${salesId}'}],title:'Bundle committed'});
  } } } } },
@@ -138,9 +137,9 @@ it.effect(
 				{ note: 'second' }
 			]);
 			expect(
-				yield* rows("SELECT actor FROM sys_run WHERE automation='orders.effect.update' AND input->'event'->>'kind'='write'")
+				yield* rows("SELECT actor FROM sys_run WHERE automation='orders.effect.update'")
 			).toEqual([]);
-			expect(yield* rows("SELECT actor FROM fus_approval_effect WHERE automation='orders.effect.update' AND input->'event'->>'kind'='write'")).toEqual([{ actor: actor_ref(sales.actor) }]);
+			expect(yield* rows("SELECT actor FROM fus_approval_effect WHERE automation='orders.effect.update'")).toEqual([{ actor: actor_ref(sales.actor) }]);
 			expect(yield* notices()).toEqual([]);
 			expect(
 				yield* rows('SELECT jsonb_array_length(records) n, state FROM fus_approvals')
@@ -173,7 +172,7 @@ it.effect(
 			]);
 			expect(yield* approve(id)).toMatchObject({ kind: 'refused', code: 'invalid_input' });
 			expect(
-				yield* rows("SELECT automation FROM sys_run WHERE automation='orders.effect.update' AND input->'event'->>'kind'='write'")
+				yield* rows("SELECT automation FROM sys_run WHERE automation='orders.effect.update'")
 			).toHaveLength(1);
 			expect(yield* notices()).toHaveLength(1);
 		}).pipe(Effect.provide(fixture))
@@ -198,7 +197,7 @@ it.effect(
 				{ note: null }
 			]);
 			expect(
-				(yield* rows("SELECT actor FROM sys_run WHERE automation='orders.effect.update' AND input->'event'->>'kind'='write'"))
+				(yield* rows("SELECT actor FROM sys_run WHERE automation='orders.effect.update'"))
 					.map((row) => row['actor'])
 					.sort()
 			).toEqual([]);

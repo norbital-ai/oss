@@ -361,6 +361,76 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 		'此应用会使用相机拍照或进行人脸识别。',
 	Disabled: '已停用',
 
+	// what a page's failures say (`page/failure-words.ts`), and the platform's own sentences they may keep
+	'The connection was lost. Check your network and try again.': '连接已断开。请检查网络后重试。',
+	'Something went wrong on our side. Try again; if it keeps happening, tell an administrator.':
+		'系统出现问题，请重试。如果问题持续出现，请告知管理员。',
+	'Something went wrong on our side before this finished. Part of it may be saved: check before you try again.':
+		'系统出现问题，此操作未能完成，部分内容可能已保存。请先核对，再重试。',
+	'We could not confirm that this went through. Check before you try again.':
+		'无法确认此操作是否已完成。请先核对，再重试。',
+	'This was saved, but the page could not show the result. Reload to see it.':
+		'已保存，但页面无法显示结果。请重新加载页面查看。',
+	'Someone else changed this in the meantime. Reload and try again.':
+		'其他人刚刚修改了此内容。请重新加载后重试。',
+	'This record is waiting for approval and cannot be changed until that is decided.':
+		'此记录正在等待审批，审批完成前无法修改。',
+	'Something here is not valid. Check what you entered or attached, and try again.':
+		'有内容不符合要求。请检查您填写或上传的内容后重试。',
+	'This is too much at once. Try a smaller part.': '一次处理的内容过多。请减少内容后重试。',
+	'These changes need separate approvals. Save them one at a time.':
+		'这些修改需要分别审批。请逐项保存。',
+	'This took too long to send. Try again.': '请求已过期，请重试。',
+	'You do not have permission to do this. Ask an administrator if you need it.':
+		'您没有权限执行此操作。如有需要，请联系管理员。',
+	'This record is locked and cannot be changed.': '此记录已锁定，无法修改。',
+	'This record is waiting for approval. Only {who} may change it until that is decided.':
+		'此记录正在等待审批。审批完成前，只有{who}可以修改。',
+	'This file is not accepted here: {accept}, up to {max}.': '此处不接受该文件：仅限{accept}，最大 {max}。',
+	'any file': '任意文件',
+	image: '图片',
+	video: '视频',
+	audio: '音频',
+	text: '文本',
+	document: '文档',
+	'What you entered for {field} is not valid. Change it and try again.':
+		'您填写的“{field}”不符合要求。请修改后重试。',
+	'{field} is missing. Fill it in and try again.': '缺少“{field}”。请填写后重试。',
+	'Another record already has this {field}. Change it and try again.':
+		'已有另一条记录使用此“{field}”。请修改后重试。',
+	'A record chosen here no longer exists. Choose another and try again.':
+		'所选的记录已不存在。请另选一条后重试。',
+	'This no longer exists, or you do not have access to it. Reload to see the latest.':
+		'此内容已不存在，或您无权访问。请重新加载以查看最新内容。',
+	'This period overlaps another record. Change it and try again.':
+		'此时间段与另一条记录重叠。请修改后重试。',
+	'This cannot be done as it stands. Ask an administrator for help.':
+		'目前无法执行此操作。请联系管理员。',
+	'Something needed is missing. Fill it in and try again.': '缺少必填内容。请填写后重试。',
+	'Other records still use this one. Change or remove those first.':
+		'其他记录仍在使用此记录。请先修改或删除那些记录。',
+	'What this was prepared from has changed. Reload and start again.':
+		'此操作所依据的数据已更改。请重新加载后重新开始。',
+	'You are signed out. Sign in and try again.': '您已退出登录。请登录后重试。',
+	'This is not available right now. Wait a moment and try again.': '暂时不可用，请稍后重试。',
+	'Another record already has this value. Change it and try again.':
+		'已有另一条记录使用此值。请修改后重试。',
+	'This decision needs a reason.': '请说明此决定的原因。',
+	'A team cannot sit under itself.': '团队不能隶属于自身。',
+	'A display name must have 1–120 characters.': '显示名称须为 1 至 120 个字符。',
+	'A member must be staff or external.': '成员须为员工或外部人员。',
+	'The workspace must keep an active administrator.': '工作区必须至少保留一位在用的管理员。',
+	'Only staff members can be administrators.': '只有员工可以担任管理员。',
+	'Another member already uses this email address.': '此邮箱地址已被另一位成员使用。',
+	'Another member has this mobile number.': '此手机号码已被另一位成员使用。',
+	'This member already uses that email address.': '此成员已在使用该邮箱地址。',
+	'Enter a valid email address.': '请输入有效的邮箱地址。',
+	'Enter a mobile number with its country code (+65 8123 4567).':
+		'请输入包含国家代码的手机号码（+65 8123 4567）。',
+	'Enter a Slack member id (U…), from their profile’s “Copy member ID”.':
+		'请输入 Slack 成员 ID（U…），可在其个人资料中选择“Copy member ID”获取。',
+	'Enter a Discord user id (its digits), from “Copy User ID”.':
+		'请输入 Discord 用户 ID（纯数字），可通过“Copy User ID”获取。',
 	'The workspace could not be reached.': '无法连接工作区，请检查网络连接后重试。',
 	'Connection error': '连接错误',
 	'Unable to open the workspace': '无法打开工作区',
@@ -1735,6 +1805,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	// Engine notices & bulletin lifecycle
 	'Automation failed: {name}': '自动化运行失败：{name}',
 	'Integration failed: {name}': '集成运行失败：{name}',
+	'Automation slowed: {name}': '自动化运行已放缓：{name}',
 	'Open integrations': '查看集成',
 	'Open the run': '查看运行记录',
 	'Open in the Bulletin': '在改进看板中打开',
@@ -1817,6 +1888,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Removed this connection': '移除了此连接',
 	'Changed the settings': '更改了设置',
 	'Was refused reading {model}': '读取“{model}”被拒绝',
+	'Failed reading {model}': '读取“{model}”失败',
 	'Refused: {what}': '已拒绝：{what}',
 	'Failed: {what}': '失败：{what}',
 	'The page {page} failed': '页面 {page} 出错',
