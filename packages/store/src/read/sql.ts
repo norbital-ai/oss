@@ -2246,8 +2246,8 @@ const measures = Effect.fnUntraced(function* (
 					? `date_trunc('${bucket.unit}', ${day})::date`
 					: `(date_trunc('${bucket.unit}', ${day}, ${b.bind(b.tz, 'text')}) AT TIME ZONE ${b.bind(b.tz, 'text')})::date`;
 			pg = 'date';
-		} else if (UNORDERED.has(f.kind) || UNORDERED.has(f.pg) || f.many === true)
-			return yield* invalid(`'${bucket.field}' cannot be a bucket`);
+			// (a list or a period is one value: rows of the same one are a group)
+		} else if (UNSORTABLE.has(f.kind)) return yield* invalid(`'${bucket.field}' cannot be a bucket`);
 		groups.push({ expr: g, pg, dir: 'asc' });
 		key.push(
 			`${lit(bucket.field)}, ${bucket.unit === undefined ? wire(f, g, at) : `to_jsonb(${g}::text)`}`

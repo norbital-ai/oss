@@ -589,8 +589,8 @@ export function lintScriptAst(
 		let hasConsoleLog = false;
 		const mutationSites: { readonly method: string; readonly line: number; readonly column: number }[] = [];
 
-		const visit = (node: Node, parent: Node | undefined, loopDepth: number, fnDepth: number): void => {
-			const nextLoop = loopDepth + (isLoopNode(node) || isLoopCallback(node, parent) ? 1 : 0);
+		const visit = (node: Node, parent: Node | undefined, loop: Node | undefined, fnDepth: number): void => {
+			const nextLoop = isLoopNode(node) || isLoopCallback(node, parent) ? node : loop;
 			const isInnerFn =
 				node !== mainFn &&
 				(isFunctionDeclaration(node) ||
@@ -760,7 +760,7 @@ export function lintScriptAst(
 					}
 					if (method !== undefined && isMutatingMethod(method)) {
 						mutationSites.push({ method, line, column });
-						if (loopDepth > 0) {
+						if (loop !== undefined) {
 							diagnostics.push({
 								code: 'code-mode/no-mutation-in-loop',
 								severity: 'error',
@@ -775,8 +775,9 @@ export function lintScriptAst(
 					}
 					if (
 						method === 'read' &&
-						loopDepth > 0 &&
-						!/\bafter\b/.test(sf.text.slice(node.getStart(sf), node.getEnd()))
+						loop !== undefined &&
+						// (a request built up in the loop pages by the `after` it is given there)
+						!/\bafter\b/.test(sf.text.slice(loop.getStart(sf), loop.getEnd()))
 					) {
 						diagnostics.push({
 							code: 'code-mode/no-read-in-loop',
@@ -795,7 +796,7 @@ export function lintScriptAst(
 			});
 		};
 
-		visit(mainFn.body, mainFn, 0, 0);
+		visit(mainFn.body, mainFn, undefined, 0);
 
 		const lastStmt = mainFn.body.statements.at(-1);
 		if (!hasTopLevelReturn && lastStmt !== undefined && isExpressionStatement(lastStmt)) {

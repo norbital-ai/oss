@@ -3,6 +3,7 @@ import * as HttpServerRequest from 'effect/http/HttpServerRequest';
 import * as HttpServerResponse from 'effect/http/HttpServerResponse';
 import { REFERENCE } from '@norbital-ai/host-api';
 import { LIMITS } from '../engine/contracts.ts';
+import { SVG } from './attachments.ts';
 import { FuselageError } from './errors.ts';
 import { charges_for, resetAfter } from '../engine/access/rate.ts';
 import { RateLimits } from '../engine/access/limits.ts';
@@ -31,7 +32,10 @@ const INLINE_MEDIA = /^(?:image\/(?:png|jpeg|gif|webp|avif|heic|heif)|audio\/|vi
 const fileHeaders = (mime: string, name: string) => ({
 	'content-disposition': `${INLINE.test(mime) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`,
 	'x-content-type-options': 'nosniff',
-	...(INLINE_MEDIA.test(mime) ? {} : { 'content-security-policy': "sandbox; default-src 'none'" })
+	// (a drawing keeps the styles it is drawn with; opened by itself it downloads, and never runs)
+	...(INLINE_MEDIA.test(mime)
+		? {}
+		: { 'content-security-policy': `sandbox; default-src 'none'${mime === SVG ? "; style-src 'unsafe-inline'" : ''}` })
 });
 
 const FileRow = Schema.Struct({

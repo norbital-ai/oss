@@ -17,7 +17,7 @@ import type {
 	TypeDescribeInput
 } from '../../typing.ts';
 import { startCompiler, TypingError, type Compiler } from './process.ts';
-import { asNumber, filterValues, guardOf, listedByItself, listedByObject, mended, mendsOf, modelsRead, neverNull, type Edit, type Mend } from './mend.ts';
+import { asNumber, filterValues, guardOf, linkedAnywhere, listedByItself, listedByObject, mended, mendsOf, modelsRead, neverNull, type Edit, type Mend } from './mend.ts';
 import {
 	ANSWER_BY_MODEL,
 	arithmeticOperands,
@@ -618,7 +618,6 @@ const isFree = async (checker: Language['project']['checker'], node: Node | unde
 	return type !== undefined && isDynamicJsonTypeString(await checker.typeToString(type));
 };
 
-const EMPTY_OF_MAP = 'Object lists no entries, keys or values of a Map or a Set: [...map.entries()].';
 /** Each `Object.entries(map)` of a Map or a Set, which is always empty. */
 const mapsListedByObject = async ({ project: { checker } }: Language, source: SourceFile) => {
 	const listed = listedByObject(source),
@@ -757,16 +756,18 @@ const scriptErrors = async (
 		if (out.some((one) => one.line === line && one.message === AMOUNT_AS_TEXT)) continue;
 		out.push({ code: 'code-mode/amount-as-text', severity: told ? 'error' : 'warning', line, column, message: AMOUNT_AS_TEXT });
 	}
-	const listed = await mapsListedByObject(s, source);
-	for (const { call } of listed) {
-		const pos = call.getStart(source);
-		complaints.push({ pos, message: EMPTY_OF_MAP });
-		out.push({ code: 'code-mode/empty-of-map', severity: 'error', ...scriptLineCol(wrapped, pos), message: EMPTY_OF_MAP });
+	const plain = [
+		...(await mapsListedByObject(s, source)).map((one) => listedByItself(source, one)),
+		...linkedAnywhere(source)
+	];
+	for (const { at, said } of plain) {
+		complaints.push({ pos: at, message: said });
+		out.push({ code: 'code-mode/read-as', severity: 'error', ...scriptLineCol(wrapped, at), message: said });
 	}
 	const scope = complaints.length === 0 ? undefined : await s.source(`${root}/${SCOPE}`),
 		mends = [
 			...amounts.flatMap(({ node, told }) => (told ? [asNumber(source, node)] : [])),
-			...listed.map((one) => listedByItself(source, one)),
+			...plain,
 			...(nullGiven ? (await mayBeNull(s, filterValues(source))).map((value) => neverNull(source, value)) : []),
 			...mendsOf(source, complaints, scope === undefined ? [] : modelsRead(scope))
 		];

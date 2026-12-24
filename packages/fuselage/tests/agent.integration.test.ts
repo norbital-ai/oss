@@ -5265,6 +5265,11 @@ describe("Norbius's memory", () => {
 				expect(yield* look('backorder rule')).toMatchObject({ notes: [{ title: 'Backorder', scope: 'workspace' }] });
 				expect(yield* look('缺货')).toMatchObject({ notes: [{ title: 'Backorder' }] });
 				expect(yield* look('consignment')).toEqual({ notes: [], titles: ['Net 30', 'Backorder'] });
+				// asked for nothing in particular, the newest
+				yield* chat(id, [useJs('memory', {}), say('Done.')]);
+				expect(jsonResult(required(toolResults(required(ai.requests.at(-1))).at(-1)))).toMatchObject({
+					notes: [{ title: 'Net 30' }, { title: 'Backorder' }]
+				});
 			})
 		)
 	);

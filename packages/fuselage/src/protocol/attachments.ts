@@ -27,6 +27,9 @@ const types = new Map(Object.entries({
 	xml: 'application/xml', txt: 'text/plain', md: 'text/markdown', log: 'text/plain', yaml: 'text/plain', yml: 'text/plain'
 }));
 
+/** A drawing written as text: a browser shows it as a picture, and Norbius reads and writes it as text. */
+export const SVG = 'image/svg+xml';
+
 /** Keep a supplied type. An untyped file uses the final extension, including an archive member's own name. */
 export const attachmentMime = (mime: string, name: string): string => {
 	if (mime !== '' && mime !== 'application/octet-stream') return mime;

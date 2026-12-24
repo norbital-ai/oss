@@ -18,7 +18,7 @@ const decodeRef = Schema.decodeUnknownEffect(Ref);
 const Stored = row('sys_file', ['id', 'name', 'mime', 'size', 'sha256']);
 const Content = row('sys_file', ['key', 'mime']);
 const StoredMedia = row('sys_file', ['id', 'name', 'mime', 'size', 'key']);
-const TEXT = /^(text\/|application\/(json|xml|csv))/;
+const TEXT = /^(text\/|application\/(json|xml|csv)|image\/svg\+xml$)/;
 const MODEL_IMAGE = /^image\/(jpeg|png|webp|gif)$/;
 const TEXT_CHARS = 64 * 1024;
 /** Images one triage decision sees at most. */
@@ -73,27 +73,28 @@ export function file_attachments(
 			if (Option.isNone(stored)) return yield* refused('the file is not stored');
 			const mime = stored.value.mime,
 				name = ref.name ?? '';
-			if (!mime.startsWith('image/') && !TEXT.test(mime))
+			const text = TEXT.test(mime);
+			if (!text && !mime.startsWith('image/'))
 				return yield* refused(
 					`${name || 'this file'} (${mime}): read_file { id: '${ref.id}' } parses it`
 				);
 			const bytes = yield* files.get(stored.value.key, MODEL_FILES.bytes);
 			// MIME owns visual reads: a model's format guess must not hide the original evidence.
-			if (mime.startsWith('image/'))
+			if (!text)
 				return MODEL_IMAGE.test(mime)
 					? { mime, bytes }
 					: {
 							mime: 'image/jpeg',
 							bytes: yield* image_jpeg(bytes, 2048).pipe(Effect.provideService(Images, images))
 						};
-			const text = new TextDecoder().decode(bytes);
+			const written = new TextDecoder().decode(bytes);
 			return {
 				name,
 				mime,
-				text: text.slice(0, TEXT_CHARS),
-				...(text.length > TEXT_CHARS
+				text: written.slice(0, TEXT_CHARS),
+				...(written.length > TEXT_CHARS
 					? {
-							truncated: `only the first ${TEXT_CHARS} of ${text.length} characters are shown; read_file { id: '${ref.id}', offset: <line> } reads on by line`
+							truncated: `only the first ${TEXT_CHARS} of ${written.length} characters are shown; read_file { id: '${ref.id}', offset: <line> } reads on by line`
 						}
 					: {})
 			};

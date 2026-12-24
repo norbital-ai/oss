@@ -1872,11 +1872,22 @@ describe('working-source tools', () => {
 				expect(yield* result(x, 'workspace_grep', { pattern: '[' })).toMatchObject({
 					result: { error: expect.stringContaining('Invalid regex pattern: ') }
 				});
-				expect(yield* result(x, 'workspace_grep', { pattern: 'x', path: 'nowhere' })).toMatchObject(
-					{
-						result: { error: 'Search path does not exist: nowhere' }
-					}
+				// a folder that does not exist is searched from the nearest one there is, which the answer says
+				expect(yield* grep({ pattern: 'fuselage', path: 'src/data/model/lines' })).toMatch(
+					/^src\/data\/model\/lines does not exist: searched src\.\n[^]*src\/a\.ts:/
 				);
+				expect(yield* grep({ pattern: 'fuselage', path: 'nowhere' })).toContain(
+					'nowhere does not exist: searched the whole source.'
+				);
+				expect(
+					yield* result(x, 'workspace_grep', { pattern: 'fuselage', path: 'src/lines', count: true })
+				).toMatchObject({ result: { note: 'src/lines does not exist: searched src.', matchingFiles: 2 } });
+				expect(yield* result(x, 'workspace_grep', { pattern: '[', path: 'nowhere' })).toMatchObject({
+					result: { error: expect.stringContaining('Invalid regex pattern: ') }
+				});
+				expect(yield* result(x, 'workspace_glob', { pattern: '*.ts', path: 'src/lines' })).toMatchObject({
+					result: expect.stringMatching(/^src\/lines does not exist: searched src\.\n[^]*src\/a\.ts/)
+				});
 			})
 	);
 	it.effect('a grep hit on a long line is clipped with a marker naming workspace_read', () =>
@@ -3945,6 +3956,15 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 				name: 'run.log',
 				truncated: `only the first ${64 * 1024} of ${text.length} characters are shown; read_file { id: '${log.id}', offset: <line> } reads on by line`
 			});
+			// a drawing is read as it is written
+			const drawing = yield* holding(`c-${randomUUID()}`, {
+				name: 'plan.svg',
+				mime: 'image/svg+xml',
+				bytes: new TextEncoder().encode('<svg><text>Jul</text></svg>')
+			});
+			expect(
+				yield* file_attachments(drawing.x.engine.db, files, images).read({ id: drawing.id, name: 'plan.svg' })
+			).toMatchObject({ text: '<svg><text>Jul</text></svg>' });
 		})
 	);
 });
@@ -5475,7 +5495,7 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 			).toEqual({ result: JSON.stringify(['qty,price\n75,5\n', 'total\n375\n']) });
 		})
 	);
-	it.live("keeps a returned CSV and PNG as the person's outputs and refuses an ELF", () =>
+	it.live("keeps a returned CSV, PNG and SVG as the person's outputs and refuses an ELF", () =>
 		Effect.gen(function* () {
 			const x = yield* ctx();
 			const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
@@ -5485,6 +5505,7 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 				input: [
 					{ name: 'totals.csv', text: 'sku,qty\ns1,2\n' },
 					{ name: 'dot.png', base64: base64(png) },
+					{ name: 'sales.svg', text: '<svg/>' },
 					{ name: 'tool', base64: base64(elf) }
 				],
 				code: "return { note: 'done', files: input };"
@@ -5497,7 +5518,8 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 				note: 'done',
 				files: [
 					{ id: expect.any(String), name: 'totals.csv', mime: 'text/csv', size: 13 },
-					{ id: expect.any(String), name: 'dot.png', mime: 'image/png', size: png.byteLength }
+					{ id: expect.any(String), name: 'dot.png', mime: 'image/png', size: png.byteLength },
+					{ id: expect.any(String), name: 'sales.svg', mime: 'image/svg+xml', size: 6 }
 				]
 			});
 			expect(warnings).toBe('- [RefusedFile] {"name":"tool","reason":"an executable"}');
@@ -5505,12 +5527,13 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 				yield* x.engine.db.rows(
 					Schema.Struct({ name: Schema.String, mime: Schema.String, field: Schema.String }),
 					{
-						text: `SELECT name, mime, field FROM sys_file WHERE name IN ('totals.csv', 'dot.png', 'tool') ORDER BY name`,
+						text: `SELECT name, mime, field FROM sys_file WHERE name IN ('totals.csv', 'dot.png', 'sales.svg', 'tool') ORDER BY name`,
 						params: []
 					}
 				)
 			).toEqual([
 				{ name: 'dot.png', mime: 'image/png', field: 'sys_conversation.outputs' },
+				{ name: 'sales.svg', mime: 'image/svg+xml', field: 'sys_conversation.outputs' },
 				{ name: 'totals.csv', mime: 'text/csv', field: 'sys_conversation.outputs' }
 			]);
 		})

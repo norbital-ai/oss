@@ -48,6 +48,7 @@ describe('route', () => {
 			expect(route(mime, 'f')).toBe('convert');
 		expect(route('image/png', 'scan.png')).toBe('image');
 		expect(route('text/plain', 'notes.txt')).toBe('text');
+		expect(route('image/svg+xml', 'sales.svg')).toBe('text');
 		for (const mime of ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg'])
 			expect(route(mime, 'a')).toBe('audio');
 		expect(route('video/mp4', 'site.mp4')).toBe('video');

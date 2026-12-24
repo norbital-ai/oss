@@ -722,6 +722,20 @@ export const neverNull = (sf: SourceFile, value: Expression): Mend => ({
 	edits: [{ start: value.getStart(sf), end: value.getEnd(), text: `(${value.getText(sf)})!` }],
 	said: `${value.getText(sf)} may be null, which a filter takes as is_null: true alone: leave out the rows where it is`
 });
+/** A link asked only to lead somewhere, `company: { is: {} }`: one that is not null. */
+export const linkedAnywhere = (sf: SourceFile): readonly Mend[] => {
+	const found: Mend[] = [];
+	everyNode(sf, (node) => {
+		if (!isPropertyAssignment(node) || propKeyName(node.name) !== 'is') return;
+		if (!isObjectLiteralExpression(node.initializer) || node.initializer.properties.length > 0) return;
+		found.push({
+			at: node.getStart(sf),
+			edits: [{ start: node.getStart(sf), end: node.getEnd(), text: 'is_null: false' }],
+			said: 'is: {} names no record: read as is_null: false, linked to any'
+		});
+	});
+	return found;
+};
 /** What `Object` is asked to list, each with the call that asks. */
 export const listedByObject = (sf: SourceFile): readonly { readonly call: CallExpression; readonly by: string; readonly of: Expression }[] => {
 	const found: { readonly call: CallExpression; readonly by: string; readonly of: Expression }[] = [];
@@ -837,6 +851,13 @@ const pageOpened = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[
 };
 /** A bracket too many, or one left out before the next read of a request. */
 const brackets = (sf: SourceFile, { pos, message }: Complaint, all: readonly Complaint[]): readonly Mend[] => {
+	if (message.startsWith('Declaration or statement expected')) {
+		// (the script ends before its last bracket: the one said to be wrong is what holds the script)
+		const last = sf.text.slice(0, pos).trimEnd().length - 1;
+		return sf.text.charAt(last) === '}' && sf.text.slice(pos).trim() === '}'
+			? [{ at: last, edits: [{ start: last, end: last + 1, text: '' }], said: 'one closing bracket too many at the end: left out' }]
+			: [];
+	}
 	if (message.startsWith("',' expected") && sf.text.charAt(pos) === ':') return listClosed(sf, pos);
 	if (message.startsWith("',' expected") && sf.text.charAt(pos) === ')' && /\}\s*$/.test(sf.text.slice(0, pos)))
 		return all.some((one) => one.pos !== pos && brackets(sf, one, []).length > 0)
@@ -1071,6 +1092,18 @@ const sourceFile = (sf: SourceFile, { pos, message }: Complaint): Mend | undefin
 			};
 };
 
+/** A tool called by its bare name, `describe_workspace(…)`: the script's calls are all of `tools`. */
+const bareTool = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	const name = /^Cannot find name '(\w+)'/.exec(message)?.[1];
+	let called = false;
+	everyNode(sf, (node) => {
+		called ||= isCallExpression(node) && isIdentifier(node.expression) && node.expression.getStart(sf) === pos;
+	});
+	return name === undefined || !called
+		? []
+		: [{ at: pos, edits: [{ start: pos, end: pos, text: 'tools.' }], said: `${name} is called as tools.${name}` }];
+};
+
 /** The slips among a refused script's complaints: of several readings of one place, the likeliest first. */
 export function mendsOf(
 	sf: SourceFile,
@@ -1083,6 +1116,7 @@ export function mendsOf(
 		...operatorMeant(sf, one),
 		...pageOpened(sf, one),
 		...endRead(sf, one),
+		...bareTool(sf, one),
 		...[askedOtherwise(sf, one) ?? sourceFile(sf, one)].filter((mend) => mend !== undefined),
 		...rounded(sf, one),
 		...counted(sf, one),

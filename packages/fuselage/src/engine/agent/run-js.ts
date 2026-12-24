@@ -18,6 +18,7 @@ import {
 } from '@norbital-ai/host-api';
 import { Clock, Effect, Option, Predicate, Result, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
+import { SVG } from '../../protocol/attachments.ts';
 import type { FuselageError } from '../../protocol/errors.ts';
 import type { ScriptTraceEntry } from '../../protocol/schema.ts';
 import { LIMITS } from '../contracts.ts';
@@ -396,7 +397,8 @@ const TEXT: { readonly [ext: string]: string } = {
 	tsv: 'text/tab-separated-values',
 	json: 'application/json',
 	md: 'text/markdown',
-	markdown: 'text/markdown'
+	markdown: 'text/markdown',
+	svg: SVG
 };
 /**
  * What a returned file is, by its bytes (the name only tells office documents and text kinds apart): media, an office

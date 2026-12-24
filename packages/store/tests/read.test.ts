@@ -498,6 +498,12 @@ describe('compiled reads and aggregates', () => {
 				[{ status: 'open', 'customer.code': 'C' }, 1],
 				[{ status: 'shipped', 'customer.code': 'C' }, 1]
 			]);
+			// rows of the same list of values are one group, and a page of them goes on where the last ended
+			yield* script(pg, `UPDATE "order" SET labels = '{rush,"to, pack"}' WHERE number = 'B';`);
+			const labelled = yield* agg(cat, pg, 'order', { by: 'labels', count: true, limit: 1 });
+			expect(labelled.rows).toEqual([{ key: { labels: [] }, count: 1 }]);
+			const rest = yield* agg(cat, pg, 'order', { by: 'labels', count: true, limit: 5, after: labelled.next ?? '' });
+			expect(rest.rows).toEqual([{ key: { labels: ['rush', 'to, pack'] }, count: 1 }]);
 			const empty = yield* agg(cat, pg, 'order', {
 				where: { number: { eq: 'missing' } },
 				count: true,
@@ -752,7 +758,7 @@ describe('compiled reads and aggregates', () => {
 		})
 	);
 
-	it.effect('sorts by where a period starts, and never takes it for a group', () =>
+	it.effect('sorts by where a period starts, counts by the whole of it, and never picks the first row per one', () =>
 		Effect.gen(function* () {
 			const bookings = schema({
 				booking: table({
@@ -777,6 +783,12 @@ describe('compiled reads and aggregates', () => {
 				);
 			expect(yield* ids('asc')).toEqual(['earlier', 'later', 'unplanned']);
 			expect(yield* ids('desc')).toEqual(['unplanned', 'later', 'earlier']);
+			const stays = yield* agg(cat, pg, 'booking', { by: 'stay', count: true, all: true });
+			expect(stays.rows.map((row) => [obj(row['key'])['stay'], row['count']])).toEqual([
+				[{ from: '2026-10-01', to: '2026-11-30' }, 1],
+				[{ from: '2026-10-02', to: '2026-10-02' }, 1],
+				[null, 1]
+			]);
 			expect(yield* failure(query(cat, pg, 'booking', { first_per: ['stay'], all: true }))).toContain(
 				"first_per 'stay' is a period"
 			);

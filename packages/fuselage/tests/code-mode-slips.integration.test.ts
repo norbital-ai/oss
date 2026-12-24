@@ -23,6 +23,8 @@ it('answers any field and join of a joined record that its own read gives, at an
 		"const r = await tools.read({ request: { products: { fields: ['name'], lines: { aggregate: { count: true, sum: ['quantity'] } } } } }); return r.products.rows.map((p) => [p.name, p.lines.count + 1, p.lines.sum.quantity]);",
 		"const r = await tools.read({ request: { depots: { orders: { aggregate: { count: true, by: ['title'] } } } } }); return r.depots.rows.map((d) => [d.name, d.orders.map((o) => [o.key.title, o.count])]);",
 		"const r = await tools.read({ request: { lines: { product: { fields: ['name'], maker: { fields: ['name'], products: { fields: ['code'] } } } } } }); return r.lines.rows.map((l) => l.product?.maker?.products.map((p) => p.code));",
+		// a request built up in a loop pages by the `after` it is given there
+		"const q = { orders: { where: { title: { eq: 'a' } }, order_by: { net: 'desc' }, fields: ['title'] } };\nlet after; do { if (after) q.orders.after = after; const r = await tools.read({ request: q }); after = r.orders.next; } while (after); return 1;",
 		// a named output answers its model's other fields too
 		"const r = await tools.read({ request: { orders: { output: 'brief', fields: ['title', 'net'] } } }); return r.orders.rows.map((o) => [o.title, o.net]);"
 	]) {
@@ -36,6 +38,11 @@ it('answers any field and join of a joined record that its own read gives, at an
 		["return await tools.read({ request: { products: { lines: { fields: ['colour'] } } } });", /^'colour' is no field of lines you may read/],
 		["return await tools.read({ request: { products: { makers: { fields: ['name'] } } } });", /'makers' is no relation of products/],
 		["return await tools.read({ request: { products: { lines: { fields: ['quantity'], after: 'x' } } } });", /not assignable to type 'never'/],
+		// a tool's bare name is read as the tool, and what it is given or where it stands is held to the same
+		["return await read({ request: { orders: { fields: ['colour'] } } });", /^Cannot find name 'read'/],
+		["for (const title of ['a', 'b']) await act({ acts: { 'orders.create': { rows: [{ title, net: 1 }], message: 'a', key: title } } });\nreturn 1;", /^Cannot find name 'act'/],
+		["if (true) { return 1; }}\nconst a = 1; }", /./],
+		["return await no_such_tool({ name: 'analysis' });", /^Cannot find name 'no_such_tool'/],
 		// a filter crosses to what either of them gives, and to nothing else
 		["return await tools.read({ request: { orders: { where: { lines: { some: { product: { is: { colour: { eq: 'a' } } } } } } } } });", /./]
 	] as const) {
@@ -84,7 +91,9 @@ it('reads a slip that has one meaning as that, and says so with the answer', asy
 		[read("{ orders: { aggregate: { count: true, by: ['title'] } } }", 'return r.orders.total;'), 'r.orders.rows.length', 'an aggregate has no total'],
 		[read("{ products: { fields: ['makers'], maker: { fields: ['name'] } } }", 'return r.products.rows.map((p) => p.maker?.name);'), 'fields: ["id"], maker', "products has no 'makers': left out"],
 		[read("{ products: { fields: ['name', 'maker'] } }", 'return r.products.rows.map((p) => [p.maker?.id ?? p.maker, p.maker?.name]);'), '"maker": { fields: ["id", "name"] }', 'maker is an id in fields'],
-		["const q = { orders: { where: { title: { eq: 'a' } }, order_by: { net: 'desc' }, fields: ['title'] } };\nlet after; do { if (after) q.orders.after = after; const r = await tools.read({ request: q }); after = r.orders.next; } while (after); return 1;", 'q.orders.after = after', 'N+1'],
+		["const r = await tools.read({ request: { orders: { fields: ['title'] } } });\nreturn { rows: r.orders.rows };}", 'return { rows: r.orders.rows };', 'one closing bracket too many at the end'],
+		["return await describe_workspace({ names: ['orders'] });", "tools.describe_workspace({ names:", 'describe_workspace is called as tools.describe_workspace'],
+		["return (await read({ request: { orders: { fields: ['title'] } } })).orders.rows;", 'await tools.read({ request:', 'read is called as tools.read'],
 		[read('{ runs: { model: "$runs", limit: 1 } }'), 'runs: { ledger: "$runs", limit: 1 }', '$runs is a ledger: runs: { ledger: "$runs", … }'],
 		[read("{ products: { where: { maker: { name: { eq: 'Kiln' } } } } }"), 'maker: { is: { name: { eq: "Kiln" } } }', 'a filter through a link is maker: { is: … }'],
 		["return await tools.read_file({ path: 'src/+workspace.ts' });", 'tools.workspace_read({ path:', 'workspace_read reads a source file by path']
@@ -309,6 +318,11 @@ it('reads a period by either name of its ends, a limit beside the models, and a 
 			'o.due_on may be null, which a filter takes as is_null: true alone: leave out the rows where it is'
 		],
 		["const r = await tools.read({ request: { orders: { fields: ['title'] } } }); return { count: r.orders.total.count };", 'count: r.orders.total }', 'r.orders.total is the count'],
+		[
+			"return (await tools.read({ request: { orders: { where: { depot: { is: {} } } } } })).orders.rows;",
+			'where: { depot: { is_null: false } }',
+			'is: {} names no record: read as is_null: false, linked to any'
+		],
 		[
 			"const r = await tools.read({ request: { orders: { fields: ['title', 'net'] } } }); const by = new Map(); for (const o of r.orders.rows) by.set(o.title, o.net); return Object.entries(by).map(([title]) => title);",
 			'[...by.entries()].map',

@@ -20,7 +20,7 @@ import { row } from '../system/rows.ts';
 import { size } from './context.ts';
 import { given } from './json.ts';
 import { sequenceRanges } from './request.ts';
-import { attachmentMime, convertedTypes } from '../../protocol/attachments.ts';
+import { attachmentMime, convertedTypes, SVG } from '../../protocol/attachments.ts';
 export { isArchive, isWorkbook } from '../../protocol/attachments.ts';
 
 export const TEXT_MIME = /^(text\/|application\/(json|csv|xml|[\w.-]+\+(json|xml))$)/;
@@ -51,6 +51,7 @@ export type Route = 'convert' | 'image' | 'text' | 'audio' | 'video' | 'unsuppor
 export function route(type: string, name: string): Route {
 	const mime = attachmentMime(type, name);
 	if (convertedTypes.has(mime)) return 'convert';
+	if (mime === SVG) return 'text';
 	if (mime.startsWith('image/')) return 'image';
 	if (mime.startsWith('audio/')) return 'audio';
 	if (mime.startsWith('video/')) return 'video';

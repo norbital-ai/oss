@@ -331,7 +331,7 @@ export const SettingsInput = Schema.Struct({
 	input: ToolJson
 });
 
-/** Norbius's memory: keep notes (one under an existing title replaces it), drop them by title, or look them up. */
+/** Norbius's memory: keep notes (one under an existing title replaces it), drop them by title, or look them up (the newest, asked for nothing). */
 const MemoryTitle = Schema.Struct({ scope: MemoryScope, title: MemoryText.title });
 /** A date (`YYYY-MM-DD`, the whole day in the workspace's zone) or an instant. */
 const MemoryWhen = Schema.String.check(
@@ -355,15 +355,7 @@ export const MemoryInput = Schema.Union([
 		search: Schema.optionalKey(Schema.NonEmptyString),
 		created: Schema.optionalKey(MemoryRange),
 		updated: Schema.optionalKey(MemoryRange)
-	}).check(
-		Schema.makeFilter(
-			(lookup) =>
-				lookup.search !== undefined ||
-				lookup.created !== undefined ||
-				lookup.updated !== undefined ||
-				'Look up by search, created or updated.'
-		)
-	)
+	})
 ]);
 
 export const Decide = Schema.Struct({

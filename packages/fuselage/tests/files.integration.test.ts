@@ -310,14 +310,14 @@ it.live(
 					if (authority === null) throw new Error(`Missing ${id}`);
 					who[id] = authority;
 				}
-				const call = (as: string, method: string, rest: string, body?: Uint8Array<ArrayBuffer>) =>
+				const call = (as: string, method: string, rest: string, body?: Uint8Array<ArrayBuffer>, type = 'image/png') =>
 					route.handle(
 						who[as] ?? null,
 						new Request(`http://cell/__fuselage/files/${rest}`, {
 							method,
 							headers: {
 								'x-as': as,
-								'content-type': 'image/png',
+								'content-type': type,
 								'Idempotency-Key': randomUUID(),
 								'content-disposition': `attachment; filename*=UTF-8''pump.png`
 							},
@@ -339,6 +339,17 @@ it.live(
 				expect(o.kind).toBe('committed');
 				expect((yield* call('root', 'GET', photo.id)).status).toBe(200); // the record's reader
 				expect((yield* call('bob', 'GET', photo.id)).status).toBe(404); // no grant on photos
+				// a drawing shows as a picture with its own styles; opened by itself it downloads, and runs nothing
+				const drawn = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><style>text{fill:red}</style></svg>');
+				const drawing = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(
+					yield* json(yield* call('ann', 'PUT', 'sys_conversation.inputs', drawn, 'image/svg+xml'))
+				);
+				const shown = yield* call('ann', 'GET', `${drawing.id}?preview=512`);
+				expect(shown.headers.get('content-type')).toBe('image/svg+xml');
+				expect(shown.headers.get('content-disposition')).toMatch(/^attachment;/);
+				expect(shown.headers.get('content-security-policy')).toBe(
+					"sandbox; default-src 'none'; style-src 'unsafe-inline'"
+				);
 			})
 		)
 );

@@ -1,6 +1,5 @@
 import { Effect } from 'effect';
 import {
-	FacilityFailure,
 	Port,
 	type PortFailure,
 	type SearchAnswer,
@@ -10,7 +9,7 @@ import { FuselageError } from '../../../protocol/errors.ts';
 import { readsAny } from '../../access/authority.ts';
 import type { ToolAnswer } from '../ai.ts';
 import { sourceLines } from '../ingest.ts';
-import { given } from '../json.ts';
+import { given, isObj } from '../json.ts';
 import { globSource, grepSource, listSource, readSource } from './definitions.ts';
 import {
 	directoryPage,
@@ -81,14 +80,24 @@ const isWithin = (file: string, path: string) =>
 	path === '' || file === path || file.startsWith(`${path}/`);
 
 /** The files searched under a path, which is one of them or a folder. */
-const searched = Effect.fnUntraced(function* (tree: Tree, within: string, asked: string | undefined) {
-	const files = (yield* tree.files).filter(
-		(file) => isWithin(file, within) && !GENERATED.test(file) && file !== 'bun.lock'
+const searched = (tree: Tree, within: string) =>
+	Effect.map(tree.files, (files) =>
+		files.filter((file) => isWithin(file, within) && !GENERATED.test(file) && file !== 'bun.lock')
 	);
-	return within !== '' && files.length === 0
-		? yield* FacilityFailure.invalid(`Search path does not exist: ${asked}`)
-		: files;
-});
+/** Where a search looks: the path asked for, or the nearest folder there is above one that does not exist, which its answer says. */
+const searchedIn = (tree: Tree, asked: string) =>
+	Effect.map(tree.files, (files) => {
+		let within = asked;
+		while (within !== '' && !files.some((file) => isWithin(file, within)))
+			within = within.slice(0, Math.max(0, within.lastIndexOf('/')));
+		const note = `${asked} does not exist: searched ${within === '' ? 'the whole source' : within}.`;
+		const said = (answer: ToolAnswer): ToolAnswer => {
+			if (within === asked || !('result' in answer)) return answer;
+			if (typeof answer.result === 'string') return ok(`${note}\n${answer.result}`);
+			return isObj(answer.result) && !('error' in answer.result) ? ok({ note, ...answer.result }) : answer;
+		};
+		return { within, said };
+	});
 
 type GrepInput = InputOf<typeof grepSource>;
 
@@ -123,7 +132,7 @@ const scan = Effect.fnUntraced(function* (tree: Tree, i: GrepInput, within: stri
 	const matches = yield* matcherOf(i),
 		included = globRegExp(i.include ?? '**'),
 		limit = i.limit ?? MOST;
-	const paths = (yield* searched(tree, within, i.path)).filter((path) => included.test(path));
+	const paths = (yield* searched(tree, within)).filter((path) => included.test(path));
 	const hitsIn = (path: string) =>
 		Effect.map(tree.read(path), (text) =>
 			sourceLines(text ?? '').flatMap((value, n) =>
@@ -162,24 +171,27 @@ function* grepTree(
 	tree: Tree,
 	i: GrepInput
 ): Handling {
-	const within = sourcePath(i.path ?? ''),
-		outside = outsideSource(i.path ?? '', within);
+	const asked = sourcePath(i.path ?? ''),
+		outside = outsideSource(i.path ?? '', asked);
 	if (outside !== undefined) return err(outside);
-	if (!authority.admin || search === undefined) return yield* scan(tree, i, within);
-	const { pattern, path, include, literal, caseSensitive: case_sensitive, limit } = i,
+	const { within, said } = yield* searchedIn(tree, asked);
+	if (!authority.admin || search === undefined) return said(yield* scan(tree, i, within));
+	const path = within || undefined,
+		{ pattern, include, literal, caseSensitive: case_sensitive, limit } = i,
 		count = i.count || undefined;
 	const found = yield* Port.attempt('workspace.search', () =>
 		search({ pattern, ...given({ path, include, literal, count, case_sensitive, limit }) })
 	);
 	const answer = found && hostAnswer(found, count);
-	return answer ?? (yield* scan(tree, i, within));
+	return said(answer ?? (yield* scan(tree, i, within)));
 }
 
 function* globTree(tree: Tree, i: InputOf<typeof globSource>): Handling {
-	const within = sourcePath(i.path ?? ''),
-		outside = outsideSource(i.path ?? '', within) ?? outsideSource(i.pattern, i.pattern);
+	const asked = sourcePath(i.path ?? ''),
+		outside = outsideSource(i.path ?? '', asked) ?? outsideSource(i.pattern, i.pattern);
 	if (outside !== undefined) return err(outside);
-	const files = yield* searched(tree, within, i.path);
+	const { within, said } = yield* searchedIn(tree, asked),
+		files = yield* searched(tree, within);
 	if (files.includes(within)) return err(`Search path is not a directory: ${i.path}`);
 	const pattern = globRegExp(i.pattern),
 		limit = i.limit ?? MOST,
@@ -188,9 +200,9 @@ function* globTree(tree: Tree, i: InputOf<typeof globSource>): Handling {
 		const rest = file.slice(start);
 		return pattern.test(rest) && (i.hidden === true || !/(?:^|\/)\./.test(rest));
 	});
-	if (found.length === 0) return ok('No files found');
+	if (found.length === 0) return said(ok('No files found'));
 	const cut = found.length > limit ? ['', truncatedNote(limit)] : [];
-	return ok([...found.slice(0, limit), ...cut].join('\n'));
+	return said(ok([...found.slice(0, limit), ...cut].join('\n')));
 }
 
 function* listTree(tree: Tree, i: InputOf<typeof listSource>): Handling {
