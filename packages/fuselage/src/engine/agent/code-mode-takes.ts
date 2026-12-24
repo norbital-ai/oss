@@ -66,7 +66,7 @@ const givenIn = (message: string) =>
 
 /** What a layer of a read holds, said where a key names none of it. */
 const joined = (joins: readonly string[]) =>
-	`It joins ${joins.join(', ') || 'nothing'} and takes fields, where, order_by, limit, search and aggregate { count, sum, avg, min, max, by }. A link it does not join is only an id: read that model by it.`;
+	`It joins ${joins.join(', ') || 'nothing'} and takes fields, where, order_by, limit, search and aggregate { count, sum, avg, min, max, by }. A link it does not join is only an id: read that model by it. A model with one link to it joins as a list, by that model's own name.`;
 
 /** A field a joined record or a named output does not offer (what a model offers by default is on its card). */
 const NOT_OFFERED = /^'[^']+' is no field of ((\S+?)(?: \(output '([^']+)'\))?) you may read\.$/;

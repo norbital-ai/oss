@@ -21,6 +21,7 @@ import { asNumber, guardOf, mended, mendsOf, modelsRead, type Edit, type Mend } 
 import {
 	ANSWER_BY_MODEL,
 	arithmeticOperands,
+	askedInTurn,
 	castsGiven,
 	constantsGiven,
 	givenTo,
@@ -33,12 +34,12 @@ import {
 	namesType,
 	nodeAtSpan,
 	numberAsWritten,
+	namedOf,
 	placesSet,
 	recordAsId,
 	REQUEST_BY_MODEL,
 	scriptLineCol,
 	scriptMessage,
-	setByScript,
 	spreadTargetOffset,
 	stripScriptToJs,
 	sumsAndComparisons,
@@ -476,12 +477,17 @@ const NO_SUCH_NAME: ReadonlySet<number> = new Set([2339, 2551, 7053]);
 const WRONG_ARGUMENT: ReadonlySet<number> = new Set([2345, 2769]);
 /** The checker's codes for a value that may be missing where it is read. */
 const MAY_BE_MISSING: ReadonlySet<number> = new Set([2531, 2532, 2533, 18047, 18048, 18049]);
+/** The checker's code for what is taken apart or gone through and is no list, and the words of one that may be missing. */
+const NOT_LISTED = 2488,
+	MAYBE_A_LIST = /(?:\[\]|Array(?:<.*>)?) \| (?:null|undefined)' must have a/;
 /** The checker's codes for a value that does not fit where it goes. */
 const MISFIT: ReadonlySet<number> = new Set([2322, 2345]);
 /** A text the script worked out, given where one of a few is taken: only the run can tell. */
 const ONE_OF_TEXTS = /Type '(?:readonly )?string(?:\[\])?(?: \| (?:null|undefined))*' is not assignable to type '(?:readonly )?\(?"/;
 /** The checker's codes for arithmetic on what is no number. */
 const ARITHMETIC: ReadonlySet<number> = new Set([2362, 2363, 2365]);
+/** The checker's code for a comparison no value makes true. */
+const NEVER_TRUE = 2367;
 /** The checker's codes for what stops a script as it runs, or can only answer wrongly, wherever it stands. */
 const BREAKS: ReadonlySet<number> = new Set([
 	// a name nothing declares, or not yet
@@ -489,9 +495,9 @@ const BREAKS: ReadonlySet<number> = new Set([
 	// a name declared twice, or a constant set again
 	2300, 2451, 2588,
 	// called, made or gone through, and nothing of the kind
-	2348, 2349, 2351, 2461, 2488, 2548,
+	2348, 2349, 2351, 2461, NOT_LISTED, 2548,
 	// compared with what it never holds; an answer never waited for
-	2367, 2801
+	NEVER_TRUE, 2801
 ]);
 /** Codes below this are of the grammar, which no engine runs, but for a name written twice in an object: the last one stands. */
 const GRAMMAR_ENDS = 2000,
@@ -513,15 +519,18 @@ const verdictOn = async (
 	{ code, pos, end }: { readonly code: number; readonly pos: number; readonly end: number },
 	message: string,
 	missing: readonly number[],
-	places: ReadonlySet<string>
+	places: ReturnType<typeof placesSet>
 ): Promise<Verdict> => {
 	const when = (stands: boolean): Verdict => (stands ? 'stands' : 'runs');
 	if (code < GRAMMAR_ENDS) return when(code !== WRITTEN_TWICE);
 	// (an amount asked whether it is empty is no mistake)
 	if (message.includes(AMOUNT) && message.includes(`'""'`)) return 'runs';
+	if (code === NEVER_TRUE && askedInTurn(source, pos, end)) return 'runs';
 	if (BREAKS.has(code)) return when(!namesType(source, pos, end) && !message.includes(ONE_OF_MANY));
 	if (NO_SUCH_NAME.has(code))
-		return when(!setByScript(source, pos, end, places) && !triedBesideAnother(source, pos, end, missing));
+		return when(
+			!triedBesideAnother(source, pos, end, missing) && !(await setByScript(checker, namedOf(source, pos, end, places)))
+		);
 	if (recordAsId(message, source, pos) !== undefined) return 'stands';
 	if (WRONG_ARGUMENT.has(code)) {
 		const to = givenTo(source, pos, end);
@@ -532,6 +541,8 @@ const verdictOn = async (
 	if (ARITHMETIC.has(code)) {
 		const { operands, adds } = arithmeticOperands(source, pos, end),
 			types = await checker.getTypeAtLocation(operands);
+		// (what a `reduce` starts empty, `(least, row) => !least || row.on < least ? …`, is nothing the check can follow)
+		if (types.some((type) => type !== undefined && (type.flags & TypeFlags.Never) !== 0)) return 'runs';
 		for (const type of types)
 			if (!(await counts(checker, type, adds)))
 				return inSort(source, pos, end)
@@ -550,6 +561,20 @@ const verdictOn = async (
 		);
 	}
 	return when(insideToolCall(source, pos, end));
+};
+/** Whether the script itself puts the name read on that value, or on another it made alike: `out.net = …`, read as `list[0].net`. */
+const setByScript = async (
+	checker: Language['project']['checker'],
+	named: ReturnType<typeof namedOf>
+): Promise<boolean> => {
+	if (named === undefined || named.set.length === 0) return false;
+	const { value, set } = named,
+		text = value.getText();
+	if (set.some((one) => one.getText() === text)) return true;
+	const [read, ...written] = await Promise.all(
+		(await checker.getTypeAtLocation([value, ...set])).map((type) => (type === undefined ? undefined : checker.typeToString(type)))
+	);
+	return read !== undefined && written.includes(read);
 };
 /** The type of an amount a script holds: exact decimal text. */
 const AMOUNT = '`${number}`';
@@ -649,10 +674,12 @@ const scriptErrors = async (
 	const guards: Edit[] = [],
 		maybe: { readonly name: string; readonly pos: number }[] = [];
 	for (const d of raw) {
-		if (MAY_BE_MISSING.has(d.code)) {
+		if (MAY_BE_MISSING.has(d.code) || (d.code === NOT_LISTED && MAYBE_A_LIST.test(d.text))) {
 			if (await isFree(s.project.checker, nodeAtSpan(source, d.pos, d.end))) continue;
 			const guard = guardOf(source, d.pos, d.end),
-				name = source.text.slice(d.pos, d.end).trim();
+				[of] = guard,
+				// (a list taken apart, `const [year] = found`, is named by what it is taken from)
+				name = source.text.slice(...(d.code === NOT_LISTED && of !== undefined ? [of.start, of.end] : [d.pos, d.end])).trim();
 			guards.push(...guard);
 			if (guard.length > 0 && !maybe.some((one) => one.name === name)) maybe.push({ name, pos: d.pos });
 			continue;
@@ -830,7 +857,7 @@ const without = (code: string, parts: ScriptAnswer['casts']): string =>
 	parts.reduce((text, { start, end }) => text.slice(0, start) + ' '.repeat(end - start) + text.slice(end), code);
 
 /** How often a refused script is mended: one slip can hide another. */
-const MENDS = 4;
+const MENDS = 6;
 
 /**
  * A script's check. One refused is checked again with the constants its calls are given held as written: it runs the
@@ -880,8 +907,9 @@ const scriptChecked = (
 			if (mends.length === 0) break;
 			const { text, spans } = mended(at.code, mends),
 				tried = yield* check(text);
+			// (what a mend only moves may hold a slip of its own, which is mended next)
 			const kept = mends.filter(
-				(_, i) => !spans[i]?.some(({ start, end }) => tried.wrong.some((pos) => pos >= start && pos < end))
+				({ moves }, i) => moves === true || !spans[i]?.some(({ start, end }) => tried.wrong.some((pos) => pos >= start && pos < end))
 			);
 			for (const mend of mends) {
 				if (!kept.includes(mend)) undone.add(mend.said);

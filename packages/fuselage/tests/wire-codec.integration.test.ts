@@ -157,7 +157,9 @@ describe('wire codec: one shape per kind, both ways', () => {
 			const { answers } = yield* q_reply(route, authority, {
 				reads: [
 					{ m: 'query', a: [{ items: { aggregate: { count: true, by: [{ month: 'slot' }, 'span.from'], min: ['slot.start', 'span.to'] } } }] },
-					{ m: 'query', a: [{ items: { aggregate: { max: ['slot.start', 'slot.end', 'span.from'] } } }] }
+					{ m: 'query', a: [{ items: { aggregate: { max: ['slot.start', 'slot.end', 'span.from'] } } }] },
+					// (a period is as early, and as late, as its start)
+					{ m: 'query', a: [{ items: { aggregate: { min: ['slot'], max: ['span'] } } }] }
 				]
 			});
 			const start = '2026-01-02T09:00:00.000Z';
@@ -170,7 +172,8 @@ describe('wire codec: one shape per kind, both ways', () => {
 						next: null
 					}
 				},
-				{ items: { max: { 'slot.start': start, 'slot.end': null, 'span.from': '2026-01-01' } } }
+				{ items: { max: { 'slot.start': start, 'slot.end': null, 'span.from': '2026-01-01' } } },
+				{ items: { min: { slot: start }, max: { span: '2026-01-01' } } }
 			]);
 		})
 	);

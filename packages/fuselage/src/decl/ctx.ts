@@ -49,10 +49,12 @@ import type {
 import type { StartInput } from './runtime/facilities.ts';
 import type { LayerWhere, OrderBy, Where } from './where.ts';
 import type {
+	DatePeriod,
 	Decimal,
 	IanaZone,
 	Id,
 	Instant,
+	InstantPeriod,
 	PlainDate,
 	RequestId,
 	Json
@@ -161,7 +163,7 @@ type NumericColumns<C, F extends string> = {
 	string;
 /** Readable fields `sum` and `avg` measure (root fields and declared one-hop `rel.field` paths). */
 type NumericField<C, O = 'default'> = NumericColumns<C, ReadField<C, O> & string> | HopNumericField<C, O>;
-/** What an `aggregate` measures over its scope (`where`): a `count`, sums and averages of numbers, minimums and maximums. */
+/** What an `aggregate` measures over its scope (`where`): a `count`, sums and averages of numbers, minimums and maximums (of a period, by its start). */
 export type Measures<C, O = 'default'> = {
 	count?: true;
 	sum?: readonly NoInfer<NumericField<C, O>>[];
@@ -189,9 +191,11 @@ type AggregateRow<C, F extends string, By = never, N extends string = NumericCol
 	: { readonly key: { readonly [K in BucketField<By> & F]: BucketValue<C, By, K> }; readonly count: number }) & {
 	readonly sum?: { readonly [K in N]?: Decimal | null };
 	readonly avg?: { readonly [K in N]?: Decimal | null };
-	readonly min?: { readonly [K in F]?: AggColumnValue<C, K> | null };
-	readonly max?: { readonly [K in F]?: AggColumnValue<C, K> | null };
+	readonly min?: { readonly [K in F]?: Extreme<AggColumnValue<C, K>> | null };
+	readonly max?: { readonly [K in F]?: Extreme<AggColumnValue<C, K>> | null };
 };
+/** The least or greatest of a field's values: of a period, its start. */
+type Extreme<V> = V extends DatePeriod ? PlainDate : V extends InstantPeriod ? Instant : V;
 /** Where a record's `history` ends: an instant, a revision, or just before an approval request. */
 export type HistoryOptions<C = string> = {
 	at?: { instant: Instant } | { revision: number } | { before: RequestId };

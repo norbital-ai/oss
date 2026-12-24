@@ -170,7 +170,7 @@ export const browserTools = (browser: Browser['Service']): readonly HostTool[] =
 		{
 			name: 'browser',
 			description:
-				"Your own headless browser, which the person does not see, with its own sign-ins. Runs in order: open a url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. upload puts files in that input. download saves a URL, with its sign-ins, as the person's file ({ saved, mime, bytes }). Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",
+				"Your own headless browser, which the person does not see, with its own sign-ins. Runs in order: url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. upload puts files in that input. download saves a URL, with its sign-ins, as the person's file ({ saved, mime, bytes }). Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",
 			input: model_schema(Input),
 			// a browser visit is data a script composes (open, read, follow): it lives in the Code Mode API
 			caller: 'script',

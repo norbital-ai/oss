@@ -4,22 +4,24 @@
 import type { Json } from '../../../decl/values.ts';
 import { exposed } from '../../access/authority.ts';
 import type { Authority } from '../../contracts.ts';
-import { layered, layers, type EngineManifest } from '../../manifest.ts';
+import { layered, layers, relations, type EngineManifest } from '../../manifest.ts';
 import { isList, isObj } from '../json.ts';
 import { outputLayers, readOutputs, relationsBelow } from './helpers.ts';
 import { ReadOptions } from './types.ts';
 
 type ReadNode = { readonly [key: string]: Json };
-/**
- * A second read: of `model`, for the rows the answer holds at `at` (the relations below its root). `linked` where the
- * answer holds only their ids there: a link no layer joins.
- */
+/** A second read: `node` of `model`, for the rows the answer holds at `at` (the relations below its root). */
 export type Beyond = {
 	readonly at: readonly string[];
 	readonly model: string;
 	readonly node: ReadNode;
-	readonly linked: boolean;
-};
+} & (
+	| { readonly kind: 'more' }
+	/** The answer holds only their ids there: a link no layer joins. */
+	| { readonly kind: 'linked' }
+	/** The rows of `model` whose link `by` names each row at `at`, answered under `as`. */
+	| { readonly kind: 'children'; readonly as: string; readonly by: string }
+);
 
 /** The actor's own read of `model`: its output, and the fields and joins that one offers. */
 const ownRead = (m: EngineManifest, a: Authority, model: string) => {
@@ -38,6 +40,22 @@ export const linkedModel = (m: EngineManifest, a: Authority, model: string, fiel
 	const to = layered(m).relationships[`${model}.${field}`]?.to;
 	return typeof to === 'string' && readOutputs(m, a, to).length > 0 ? to : undefined;
 };
+
+/**
+ * The model behind `name` below `model`, whose rows link back to it `by` one field the actor reads: the other side of a
+ * link, by the name that link gives it or, where it has one link to `model`, by the linking model's own.
+ */
+export const linkingModel = (m: EngineManifest, a: Authority, model: string, name: string) => {
+	const { from, inverse } = relations(layered(m)),
+		named = inverse.get(`${model}.${name}`),
+		links = named === undefined ? (from.get(name) ?? []).filter(({ targets }) => targets.includes(model)) : [named],
+		[link] = links;
+	if (link === undefined || links.length > 1 || link.targets.length > 1) return undefined;
+	return ownRead(m, a, link.from)?.fields.includes(link.fk) === true ? { model: link.from, by: link.fk } : undefined;
+};
+/** The models of the workspace whose rows link to `model` by one field, which a read of it joins by their names. */
+export const linkingModels = (m: EngineManifest, a: Authority, model: string): readonly string[] =>
+	Object.keys(m.models).filter((name) => linkingModel(m, a, model, name) !== undefined);
 
 /** The model whose rows stand at `path`, a root or a layer declared below it. */
 const modelAt = (m: EngineManifest, root: string, path: string) => (path === root ? root : layers(m)[root]?.[path]);
@@ -110,20 +128,27 @@ export function apart(
 			far = names.filter((name) => typeof name === 'string' && more?.fields.includes(name) === true),
 			kept: [string, Json][] = [],
 			away: [string, Json][] = [],
-			linked: string[] = [];
+			linked: string[] = [],
+			joined = relationsBelow(Object.keys(outputLayers(m, root, output)), path);
 		const as_of = node['as_of'] === undefined ? {} : { as_of: node['as_of'] };
 		for (const [relation, below] of relations) {
 			const to = more?.links.get(relation);
 			if (!isObj(below)) kept.push([relation, below]);
 			else if (to !== undefined) {
 				linked.push(relation);
-				beyond.push({ at: [...at, relation], model: to, node: { ...below, ...as_of }, linked: true });
+				beyond.push({ kind: 'linked', at: [...at, relation], model: to, node: { ...below, ...as_of } });
 			} else if (more !== undefined && (more.joins.includes(relation) || more.fields.includes(relation)))
 				away.push([relation, below]);
-			else kept.push([relation, layer([...at, relation], below)]);
+			else {
+				const linking =
+					more === undefined || joined.includes(relation) ? undefined : linkingModel(m, a, more.model, relation);
+				if (linking === undefined) kept.push([relation, layer([...at, relation], below)]);
+				else beyond.push({ kind: 'children', at, as: relation, ...linking, node: { ...below, ...as_of } });
+			}
 		}
 		if (more !== undefined && far.length + away.length > 0)
 			beyond.push({
+				kind: 'more',
 				at,
 				model: more.model,
 				node: {
@@ -131,8 +156,7 @@ export function apart(
 					fields: far.length === 0 ? ['id'] : far,
 					...as_of,
 					...Object.fromEntries(away)
-				},
-				linked: false
+				}
 			});
 		const near = [...names.filter((name) => !far.includes(name)), ...linked];
 		return {

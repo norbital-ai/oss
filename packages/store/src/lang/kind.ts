@@ -658,6 +658,7 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 	},
 	seq: {
 		schema: (k) => (k.pattern === undefined ? Schema.Int : Schema.String),
+		label: (k, many) => `seq${k.pattern === undefined ? '' : ` ${JSON.stringify(k.pattern)}`}${many}`,
 		view: (_k, { common }) => ({ ...common, type: 'string' }), traits: PLAIN
 	},
 	json: {

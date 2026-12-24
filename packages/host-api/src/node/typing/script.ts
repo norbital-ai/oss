@@ -1,7 +1,16 @@
 /// <reference types="node" />
 // Code Mode AST safety/hygiene linter and TS→JS stripper over TypeScript 7's native AST (`@typescript/native`)
 // and Rolldown's native `transformSync`. Zero TypeScript 5 dependency.
-import { SyntaxKind, type CallExpression, type Expression, type Node, type PropertyName, type SourceFile } from '@typescript/native/unstable/ast';
+import {
+	SyntaxKind,
+	type CallExpression,
+	type ElementAccessExpression,
+	type Expression,
+	type Node,
+	type PropertyAccessExpression,
+	type PropertyName,
+	type SourceFile
+} from '@typescript/native/unstable/ast';
 import {
 	isArrayLiteralExpression,
 	isArrowFunction,
@@ -11,6 +20,7 @@ import {
 	isBlock,
 	isBreakStatement,
 	isCallExpression,
+	isConditionalExpression,
 	isCatchClause,
 	isDoStatement,
 	isElementAccessExpression,
@@ -294,6 +304,7 @@ function changedName(node: Node): string | undefined {
 /** The objects and lists a value is written as: itself, what a function answers, or what each row of a `.map(…)` becomes. */
 function literalsOf(value: Node): readonly Expression[] {
 	if (isParenthesizedExpression(value)) return literalsOf(value.expression);
+	if (isConditionalExpression(value)) return [...literalsOf(value.whenTrue), ...literalsOf(value.whenFalse)];
 	if (isArrowFunction(value) || isFunctionExpression(value) || isFunctionDeclaration(value)) {
 		const { body } = value;
 		if (body === undefined || !isBlock(body)) return body === undefined ? [] : literalsOf(body);
@@ -327,7 +338,7 @@ function namesIn(node: Node): readonly string[] {
 }
 
 /**
- * Where the objects and lists a `tools` call is given by name end, those they name in turn too: declared apart from the
+ * Where the objects and lists a `tools` call is given by name or by a condition end, those they name in turn too: declared apart from the
  * call, their literals widen (`'open'` to `string`), and `as const` there holds them as written. A function the call is
  * given through is what it answers. One the script changes is no constant, but what it pushes to a list is.
  */
@@ -338,7 +349,10 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 		pushed = new Map<string, readonly Expression[]>(),
 		/** Each name a loop or a callback binds, by the list it is taken from. */
 		taken = new Map<string, string>();
+	const ends: number[] = [];
 	const visit = (node: Node, inCall: boolean): void => {
+		// (what a call is given by a condition widens as well: `late: due ? { model: 'orders' } : undefined`)
+		if (inCall && isConditionalExpression(node)) ends.push(...literalsOf(node).map((literal) => literal.getEnd()));
 		changed.add(changedName(node));
 		const [list, bound] = eachOf(node) ?? [];
 		if (list !== undefined && bound !== undefined) for (const name of namesIn(bound)) taken.set(name, list);
@@ -359,7 +373,6 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 		node.forEachChild((child) => visit(child, inside));
 	};
 	visit(sf, false);
-	const ends: number[] = [];
 	// (a name found below is visited in its turn)
 	for (const name of given) {
 		const value = declared.get(name),
@@ -875,13 +888,15 @@ export const isUntypedValueDiagnostic = (code: number, message: string): boolean
 		const target = extractQuotedAfter(message, "Type '");
 		return target !== undefined && isDynamicJsonTypeString(target);
 	}
+	// (`row.party?.id ?? row.party`, gathered in a list: a joined record always has its id)
+	if ((code === 2322 || code === 2345 || code === 2719) && /^(?:Argument of type|Type) '\(string \| CodeModeLayerRow</.test(message)) return true;
 	if (code === 2322 || code === 2345) {
 		const src =
 			extractQuotedAfter(message, "Argument of type '") ?? extractQuotedAfter(message, "Type '");
 		// a list gathered from an answer cast to `any`, or that may hold nothing: the read refuses a value that does not fit
 		return (
 			(src !== undefined && (isDynamicJsonTypeString(src) || /^\([^()]* \| (?:null|undefined)\)\[\]$/.test(src))) ||
-			/[:;] (?:unknown|\([^()]* \| undefined\))\[\];/.test(message)
+			/[:;] (?:unknown|\([^()]* \| (?:null|undefined)\))\[\];/.test(message)
 		);
 	}
 	if (code === 2365) {
@@ -918,10 +933,18 @@ export function inSort(sf: SourceFile, start: number, end: number): boolean {
 	return false;
 }
 
-const isAccess = (node: Node) => isPropertyAccessExpression(node) || isElementAccessExpression(node);
+/** What a value is read or written by, `out.total` or `out['total']`: a name of it. */
+type Place = PropertyAccessExpression | ElementAccessExpression;
+const isAccess = (node: Node): node is Place => isPropertyAccessExpression(node) || isElementAccessExpression(node);
 const isFallback = (node: Node) =>
 	isBinaryExpression(node) &&
 	(node.operatorToken.kind === SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === SyntaxKind.BarBarToken);
+/** Whether what stands at `[start, end]` is one of several a script asks in turn, `a === 2 || a === '2'`: false, it is passed over. */
+export function askedInTurn(sf: SourceFile, start: number, end: number): boolean {
+	let node = nodeAtSpan(sf, start, end);
+	while (node !== undefined && isParenthesizedExpression(node.parent)) node = node.parent;
+	return node !== undefined && isBinaryExpression(node.parent) && node.parent.operatorToken.kind === SyntaxKind.BarBarToken;
+}
 /**
  * Whether the name at `[start, end]`, which its value does not have, is one of several a script tries in turn
  * (`row.key['party.name'] ?? row.key.party`) while another of them is there: it reads as nothing, and that one answers.
@@ -944,25 +967,42 @@ export function triedBesideAnother(
 	);
 }
 
+/** The name a place is of its value, where the script writes it out. */
+const nameOf = (place: Place): string | undefined =>
+	isPropertyAccessExpression(place) ? place.name.text : stringTextOf(place.argumentExpression);
 /**
- * Every place the script itself sets (`out.total = …`), as written: a name put on a value after it was made is no name
+ * Every place the script itself sets (`out.total = …`), by its name: a name put on a value after it was made is no name
  * the value lacks.
  */
-export function placesSet(sf: SourceFile): ReadonlySet<string> {
-	const places = new Set<string>();
+export function placesSet(sf: SourceFile): ReadonlyMap<string, readonly Place[]> {
+	const places = new Map<string, Place[]>();
 	const visit = (node: Node): void => {
-		if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.EqualsToken && isAccess(node.left))
-			places.add(node.left.getText(sf));
+		const place = isBinaryExpression(node) && SETS.has(node.operatorToken.kind) && isAccess(node.left) ? node.left : undefined,
+			name = place && nameOf(place);
+		if (place !== undefined && name !== undefined) places.set(name, [...(places.get(name) ?? []), place]);
 		node.forEachChild(visit);
 	};
 	visit(sf);
 	return places;
 }
-/** Whether the name at `[start, end]` is one the script itself sets there. */
-export function setByScript(sf: SourceFile, start: number, end: number, places: ReadonlySet<string>): boolean {
-	const name = nodeAtSpan(sf, start, end),
-		place = name === undefined || isAccess(name) ? name : name.parent;
-	return place !== undefined && isAccess(place) && places.has(place.getText(sf));
+const SETS: ReadonlySet<SyntaxKind> = new Set([
+	SyntaxKind.EqualsToken,
+	SyntaxKind.QuestionQuestionEqualsToken,
+	SyntaxKind.BarBarEqualsToken
+]);
+/** The value whose name at `[start, end]` is read, and those the script sets that name on. */
+export function namedOf(
+	sf: SourceFile,
+	start: number,
+	end: number,
+	places: ReturnType<typeof placesSet>
+): { readonly value: Expression; readonly set: readonly Expression[] } | undefined {
+	const found = nodeAtSpan(sf, start, end),
+		place = found === undefined || isAccess(found) ? found : found.parent,
+		name = place !== undefined && isAccess(place) ? nameOf(place) : undefined;
+	return place === undefined || !isAccess(place) || name === undefined
+		? undefined
+		: { value: place.expression, set: (places.get(name) ?? []).map(({ expression }) => expression) };
 }
 
 /** Whether `[start, end]` is in what a tool is asked with. */

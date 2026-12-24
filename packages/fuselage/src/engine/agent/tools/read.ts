@@ -110,9 +110,10 @@ const mixedCurrency = (
 		.flatMap(([root, node]) => nodesOf(root, node))
 		.flatMap(({ path, node: { aggregate, where, output } }) => {
 			if (!isObj(aggregate)) return [];
-			const root = before(path, '.'),
-				model = layers(m)[root]?.[path] ?? root,
-				by = new Set(texts([aggregate['by']].flat()));
+			// (what no layer joins is a read of its own, checked when that one is made)
+			const model = path.includes('.') ? layers(m)[before(path, '.')]?.[path] : path;
+			if (model === undefined) return [];
+			const by = new Set(texts([aggregate['by']].flat()));
 			return MEASURES.flatMap((measure) =>
 				texts(aggregate[measure]).flatMap((money) => {
 					const mixed = mixedMeasure(m, model, where, by, measure, money);
@@ -196,6 +197,22 @@ const linksHeld: (
 	return Result.succeed(Object.fromEntries(held));
 });
 
+/** The ids of the rows of `answer` at `at`. */
+const idsAt = (answer: Json, at: readonly string[]): readonly string[] => {
+	const ids: string[] = [];
+	rowsAt(answer, at, (row) => {
+		if (typeof row['id'] === 'string') ids.push(row['id']);
+		return row;
+	});
+	return ids;
+};
+/** The rows `answer` gives of `model`. */
+const rowsIn = (answer: Json, model: string): readonly JsonObject[] => {
+	const page = isObj(answer) ? answer[model] : undefined,
+		rows = isObj(page) ? page['rows'] : undefined;
+	return Array.isArray(rows) ? rows.filter(isObj) : [];
+};
+
 /** The ids of the records of `model` the actor reads that match `where`. */
 const idsWhere = Effect.fnUntraced(function* (
 	x: ReadToolContext,
@@ -205,11 +222,7 @@ const idsWhere = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Result.Result<readonly string[], string>, EngineError> {
 	const got: Answered = yield* readRequest(x, { [model]: { output, fields: ['id'], where, limit: READ_LIMIT, ...at } });
 	if (Result.isFailure(got)) return Result.fail(got.failure);
-	const ids: string[] = [];
-	rowsAt(got.success, [model, 'rows'], (row) => {
-		if (typeof row['id'] === 'string') ids.push(row['id']);
-		return row;
-	});
+	const ids = idsAt(got.success, [model, 'rows']);
 	return ids.length < READ_LIMIT
 		? Result.succeed(ids)
 		: Result.fail(`${READ_LIMIT} or more ${model} rows match: filter them more narrowly, or read from ${model} itself.`);
@@ -353,32 +366,86 @@ const readOwn = Effect.fnUntraced(function* (
 	x: ReadToolContext,
 	answer: Json,
 	root: string,
-	{ at: relations, model, node, linked }: Beyond
+	one: Beyond
 ): Effect.fn.Return<Answered, EngineError> {
-	const at = [root, 'rows', ...relations],
-		ids = new Set<string>();
-	const rows = linked ? recordsAt(answer, at) : answer;
-	rowsAt(rows, at, (row) => {
-		if (typeof row['id'] === 'string') ids.add(row['id']);
-		return row;
-	});
-	const own = new Map<unknown, { readonly [field: string]: Json }>();
+	const { at: relations, model, node } = one,
+		at = [root, 'rows', ...relations],
+		rows = one.kind === 'linked' ? recordsAt(answer, at) : answer,
+		ids = [...new Set(idsAt(rows, at))];
+	if (one.kind === 'children') {
+		const children = yield* childrenOf(x, one, ids);
+		return Result.map(children, (of) => rowsAt(rows, at, (row) => ({ ...row, [one.as]: of(row['id']) })));
+	}
+	const own = new Map<unknown, JsonObject>();
 	for (const some of EffectArray.chunksOf(ids, READ_LIMIT)) {
 		const got: Answered = yield* readRequest(x, {
 			[model]: { ...node, where: { id: { in: some } }, limit: some.length }
 		});
 		if (Result.isFailure(got)) return got;
-		rowsAt(got.success, [model, 'rows'], (row) => {
-			own.set(row['id'], row);
-			return row;
-		});
+		for (const row of rowsIn(got.success, model)) own.set(row['id'], row);
 	}
-	const hidden = [...ids].filter((id) => !own.has(id)).length;
+	const hidden = ids.filter((id) => !own.has(id)).length;
 	if (hidden > 0)
 		return Result.fail(
 			`${hidden} of the ${model} rows at ${[root, ...relations].join('.')} are not yours to read: leave ${[node['fields']].flat().join(', ')} out there.`
 		);
 	return Result.succeed(rowsAt(rows, at, (row) => ({ ...row, ...own.get(row['id']) })));
+});
+
+/** What a read of the rows linking to `ids` answers for each: its rows, or their totals. */
+const childrenOf = Effect.fnUntraced(function* (
+	x: ReadToolContext,
+	{ model, by, node }: Extract<Beyond, { readonly kind: 'children' }>,
+	ids: readonly string[]
+): Effect.fn.Return<Result.Result<(id: Json | undefined) => Json, string>, EngineError> {
+	const { aggregate, fields, limit, where, ...rest } = node,
+		groups = isObj(aggregate) ? [aggregate['by'] ?? []].flat() : [];
+	const got: Answered = yield* readRequest(x, {
+		[model]: {
+			...rest,
+			where: { and: [...(where === undefined ? [] : [where]), { [by]: { in: ids } }] },
+			limit: READ_LIMIT,
+			...(isObj(aggregate)
+				? { aggregate: { ...aggregate, by: [by, ...groups] } }
+				: Array.isArray(fields)
+					? { fields: [...new Set([...fields, by])] }
+					: {})
+		}
+	});
+	if (Result.isFailure(got)) return Result.fail(got.failure);
+	const rows = rowsIn(got.success, model);
+	if (rows.length >= READ_LIMIT)
+		return Result.fail(`${READ_LIMIT} or more ${model} rows link to these: read ${model} itself, a page at a time.`);
+	if (!isObj(aggregate)) {
+		const named = !Array.isArray(fields) || fields.includes(by),
+			of = Map.groupBy(rows, (row) => row[by]);
+		return Result.succeed((id) =>
+			(of.get(id) ?? [])
+				.slice(0, typeof limit === 'number' ? limit : undefined)
+				.map(({ [by]: link = null, ...row }) => (named ? { ...row, [by]: link } : row))
+		);
+	}
+	const keyOf = (row: JsonObject): JsonObject => (isObj(row['key']) ? row['key'] : {}),
+		of = Map.groupBy(rows, (row) => keyOf(row)[by]);
+	const totals = (id: Json | undefined) =>
+		(of.get(id) ?? []).map((row) => {
+			const { key: _key, ...measured } = row,
+				{ [by]: _link, ...key } = keyOf(row);
+			return groups.length === 0 ? measured : { key, ...measured };
+		});
+	if (groups.length > 0) return Result.succeed(totals);
+	const none = {
+		count: 0,
+		...Object.fromEntries(
+			MEASURES.flatMap((measure) => {
+				const measured = texts(aggregate[measure]);
+				return measured.length === 0
+					? []
+					: [[measure, Object.fromEntries(measured.map((field) => [field, null]))] as const];
+			})
+		)
+	};
+	return Result.succeed((id) => totals(id)[0] ?? none);
 });
 
 /** How many currencies the rows of `root` that a request takes name in `key`. */

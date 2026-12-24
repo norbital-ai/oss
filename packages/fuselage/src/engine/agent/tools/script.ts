@@ -46,7 +46,8 @@ const programOf = (
 	{ file, code }: { readonly file?: string | undefined; readonly code?: string | undefined },
 	runs: Runs
 ): Program | string => {
-	if (file === undefined) {
+	// (a bare name beside code is what the script calls itself, and names nothing stored)
+	if (file === undefined || (code !== undefined && !fileId(file) && !file.includes('/'))) {
 		if (code === undefined)
 			return runs === 'off' ? 'Give inline TypeScript in code.' : 'Give code, or a file to run.';
 		return code.length > RUN_JS.sourceBytes ||

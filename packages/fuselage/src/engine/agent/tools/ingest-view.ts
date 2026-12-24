@@ -2,7 +2,7 @@
 import { Effect, Option, Schema } from 'effect';
 import { FacilityFailure } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
-import { dataSummary, grep, imagesIn, StoredFile, WINDOW_IMAGES } from '../ingest.ts';
+import { dataSummary, grep, imagesIn, isUtf8Text, StoredFile, TEXT_MIME, WINDOW_IMAGES } from '../ingest.ts';
 import type { readFileTool } from './definitions.ts';
 import { sourceFile } from './files.ts';
 import { err, ok } from './helpers.ts';
@@ -71,6 +71,17 @@ export const imageOf = Effect.fn('AgentTool.imageOf')(function* (
 	return { id, image, file };
 });
 
+/** A data file that is text as it was sent (a CSV, a JSON), whole where it is short. */
+const writtenText = Effect.fnUntraced(function* (x: ToolContext, { ingest }: Ingest) {
+	const file = ingest.entry === undefined ? yield* sourceFile(x, ingest.source) : undefined;
+	if (file === undefined || x.engine.files === undefined) return undefined;
+	if (file.size > WHOLE_TEXT_BYTES || !TEXT_MIME.test(file.mime)) return undefined;
+	const bytes = yield* x.engine.files.get(file.key, file.size);
+	return isUtf8Text(bytes) ? new TextDecoder().decode(bytes) : undefined;
+});
+/** The longest data file answered with its text beside its summary. */
+const WHOLE_TEXT_BYTES = 16 * 1024;
+
 /**
  * A data ingest at a glance: a sheet is named as the data file names it, so a script reading the file finds the same key.
  * `source`: the stored file it was read from, when this turn may print it to PDF as it is laid out.
@@ -81,7 +92,8 @@ const summaryOf = (
 	file: StoredFile,
 	text: string,
 	images: number,
-	source: string | undefined
+	source: string | undefined,
+	written: string | undefined
 ) => {
 	const json = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(text);
 	if (Option.isNone(json))
@@ -92,6 +104,7 @@ const summaryOf = (
 	return ok({
 		output,
 		file: name,
+		...(written === undefined ? {} : { text: written }),
 		...(Array.isArray(summary)
 			? {
 					sheets: summary,
@@ -165,7 +178,15 @@ export const readIngest = Effect.fn('AgentTool.readIngest')(function* (
 	if (main.mime === 'application/json')
 		return i.text
 			? err(`${o} is data, not lines: find it with run_js { files: [{ id: '${main.id}' }] }.`)
-			: summaryOf(o, name, main, text, images.size, printable ? ingest.source : undefined);
+			: summaryOf(
+					o,
+					name,
+					main,
+					text,
+					images.size,
+					printable ? ingest.source : undefined,
+					yield* writtenText(x, entry)
+				);
 	if (i.text) return ok(hitsOf(o, text, i.text, i));
 	const lines = yield* pageOf({ heading: `Read ${name} (${o})`, id: o, text, format: 'html' }, i),
 		inLines = imagesIn(lines, [...images.keys()]),

@@ -118,6 +118,49 @@ it.live('a joined record answers what its own read gives, and refuses what the p
 	)
 );
 
+it.live('a record lists the rows that link to it, or their totals, though no layer joins them', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { read, admin, clerk } = yield* stocked;
+			const rows = (member: string, request: Json) =>
+				Effect.map(read(member, request), (answer) => answer.replaceAll('\\', ''));
+			// lines link to a product, and orders to a depot, by no name of the other side
+			const listed = yield* rows(admin, {
+				products: {
+					fields: ['name'],
+					order_by: { name: 'asc' },
+					lines: { fields: ['quantity'], order_by: { quantity: 'desc' }, order: { fields: ['title'] } }
+				}
+			});
+			expect(listed).toMatch(/"name":"Bowl","lines":\[\{[^[]*"quantity":2[^[]*"quantity":1[^[]*\]/);
+			expect(listed).toMatch(/"name":"Cup","lines":\[\{[^[]*"title":"Second"[^[]*\]/);
+			expect(listed).not.toContain('"product"');
+			// each row's own limit and filter, and one with none
+			const some = yield* rows(admin, {
+				products: { fields: ['name'], order_by: { name: 'asc' }, lines: { where: { quantity: { lt: 3 } }, order_by: { quantity: 'asc' }, limit: 1 } }
+			});
+			expect(some).toMatch(/"name":"Bowl","lines":\[\{[^[]*"quantity":1[^[]*\]/);
+			expect(some).not.toContain('"quantity":2');
+			expect(some).toContain('"name":"Cup","lines":[]');
+			// totals of each, by a field and whole
+			const totals = yield* rows(admin, {
+				products: { fields: ['name'], order_by: { name: 'asc' }, lines: { where: { quantity: { lt: 3 } }, aggregate: { count: true, sum: ['quantity'] } } }
+			});
+			expect(totals).toMatch(/"name":"Bowl","lines":\{"sum":\{"quantity":"?3"?\},"count":2\}/);
+			expect(totals).toMatch(/"name":"Cup","lines":\{"count":0,"sum":\{"quantity":null\}\}/);
+			expect(
+				yield* rows(admin, { products: { fields: ['name'], lines: { aggregate: { count: true, by: ['quantity'] } } } })
+			).toMatch(/"name":"Cup","lines":\[\{"key":\{"quantity":3\},"count":1\}\]/);
+			// below a joined record, at any depth
+			expect(
+				yield* rows(admin, { makers: { fields: ['name'], products: { fields: ['code'], lines: { fields: ['quantity'] } } } })
+			).toMatch(/"name":"Kiln","products":\[.*"code":"P-1".*"lines":\[\{.*"quantity":/);
+			// the clerk reads no line on its own
+			expect(yield* rows(clerk, { products: { fields: ['name'], lines: { fields: ['quantity'] } } })).toContain("tools.read.products has no 'lines'");
+		})
+	)
+);
+
 it.live('a link is filtered by what its own read gives, and finds only what the person may read', () =>
 	Effect.scoped(
 		Effect.gen(function* () {

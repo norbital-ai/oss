@@ -2260,7 +2260,12 @@ const measures = Effect.fnUntraced(function* (
 		if (fields === undefined || fields.length === 0) continue;
 		const pairs = yield* Effect.forEach(fields, (name) =>
 			Effect.gen(function* () {
-				const { expr, f, at } = yield* joined(b, c, a, name, lv, joins);
+				const asked = yield* joined(b, c, a, name, lv, joins),
+					whole = asked.f.kind === 'period' && asked.f.many !== true && (fn === 'min' || fn === 'max');
+				// (a period is as early as its start)
+				const { expr, f, at } = whole
+					? yield* joined(b, c, a, `${name}.${asked.f.pg === 'daterange' ? 'from' : 'start'}`, lv, joins)
+					: asked;
 				if ((fn === 'sum' || fn === 'avg') && !NUM.has(f.kind))
 					return yield* invalid(`'${name}' is not numeric`);
 				if (UNORDERED.has(f.kind) || UNORDERED.has(f.pg) || f.many === true)

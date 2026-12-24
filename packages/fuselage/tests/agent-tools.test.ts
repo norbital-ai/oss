@@ -2767,7 +2767,7 @@ describe('describe_workspace', () => {
 			// a field a joined record does not offer is refused with those it does, once
 			const refused = JSON.stringify(
 				yield* result(x, 'run_js', {
-					code: "return await tools.read({ request: { trial: { lines: { fields: ['shade', 'hue'] } } } });"
+					code: "const r = await tools.read({ request: { trial: { lines: { fields: ['shade', 'hue'] } } } }); return r.trial.rows[0]?.lines[0]?.shade;"
 				})
 			);
 			expect(refused).toMatch(
@@ -3158,6 +3158,32 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 					expect.objectContaining({ kind: 'data', cached: false, bytes: 50, cpuMs: 2, wallMs: 3 })
 				]);
 			})
+	);
+	it.effect('read_file answers a short CSV with its text beside its summary, and a long one without', () =>
+		Effect.gen(function* () {
+			for (const [text, whole] of [
+				['Item,Rate\nLabour,42.5\n', true],
+				[`Item,Rate\n${'Labour,42.5\n'.repeat(2000)}`, false]
+			] as const) {
+				const { x, id } = yield* holding(
+					`c-${randomUUID()}`,
+					{ name: 'rates.csv', mime: 'text/csv', bytes: new TextEncoder().encode(text) },
+					{
+						ingest: () =>
+							Effect.succeed({
+								kind: 'data',
+								json: { sheets: [{ name: 'rates', columns: ['Item', 'Rate'], rows: [['Labour', 42.5]] }] },
+								images: [],
+								meta: { stats: { pages: null, bytes: 50, cpuMs: 2, wallMs: 3 } }
+							})
+					}
+				);
+				const answer = yield* result(x, 'read_file', { id });
+				expect(answer).toMatchObject({ result: { sheets: [{ name: 'rates' }] } });
+				if (whole) expect(answer).toMatchObject({ result: { text } });
+				else expect(answer).not.toHaveProperty('result.text');
+			}
+		})
 	);
 	it.effect('read_file({ id }) opens a standalone image attachment directly', () =>
 		Effect.gen(function* () {
@@ -4616,6 +4642,15 @@ describe('run_js', () => {
 		};
 		return { asked, http };
 	};
+	it.live('runs the code it is given under a name of its own, and neither where the name is a stored file', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx();
+			expect(yield* run(x, { code: 'return 4', file: 'report.ts' })).toMatchObject({ result: '4' });
+			expect(yield* run(x, { code: 'return 4', file: 'fixture/index.js' })).toMatchObject({
+				result: { error: expect.stringContaining('Omit code to run a file') }
+			});
+		})
+	);
 	it.live('checks the whole batch before dispatch and bounds concurrent requests', () =>
 		Effect.gen(function* () {
 			const { asked, http } = origin();
