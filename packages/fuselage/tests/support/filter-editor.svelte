@@ -19,7 +19,7 @@
 			catalog: () => catalog,
 			initial_filter: () =>
 				initialFilter ?? {
-					employer: { eq: 'company_1' },
+					employer: { eq: '0197a000-0000-7000-8000-000000000001' },
 					contracts: {
 						some: {
 							or: [{ status: { eq: 'active' } }, { status: { eq: 'on_leave' } }]

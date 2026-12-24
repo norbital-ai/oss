@@ -449,7 +449,8 @@ describe('Phase 4A authoring shorthands', () => {
 				const bob = yield* t.as(t.member(['reader', 'writer'], { email: 'bob@example.com' }));
 				const made = yield* alice.act(untyped({ 'notes.create': [{ title: 'Hers' }] }));
 				if (made.kind !== 'committed') throw new Error(made.kind);
-				const target = made.records[0];
+				const [target] = made.records;
+				if (target === undefined) throw new Error('no record');
 				for (const act of [
 					{ 'notes.update': [{ target, set: { title: 'His' } }] },
 					{ 'notes.delete': [{ target }] }

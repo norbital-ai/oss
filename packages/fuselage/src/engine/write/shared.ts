@@ -215,7 +215,11 @@ export type RoutedPlan = {
 };
 
 type RefusalCode = Extract<Outcome, { kind: 'refused' }>['code'];
-export const refused = (code: RefusalCode, message: string, path?: InputPath): Outcome => {
+export const refused = (
+	code: RefusalCode,
+	message: string,
+	path?: InputPath
+): Extract<Outcome, { kind: 'refused' }> => {
 	const field = path?.findLast(
 		(p) =>
 			typeof p === 'string' &&

@@ -18,7 +18,6 @@ it('reads and edits each rule once, shows nesting, and keeps prefilters locked a
 	const fixture = await scriptedFuselage({ answer: () => ({}) });
 	const fuselage = {
 		...fixture.fuselage,
-		decode: undefined,
 		options: () => Effect.succeed({ fields })
 	};
 	const target = document.createElement('div');
@@ -123,7 +122,6 @@ async function openEditor(initialFilter: Json) {
 			initialFilter,
 			fuselage: {
 				...fixture.fuselage,
-				decode: undefined,
 				options: () => Effect.succeed({ fields })
 			}
 		}
