@@ -764,7 +764,8 @@ describe('code-mode static script & result linter', () => {
 			["return await tools.read({ request: { dear: { model: 'quotes', fields: ['titel'] } } });", /'titel' is no field of quotes you may read/],
 			["return (await tools.read({ request: { dear: { model: 'quotes', aggregate: { count: true } } } })).dear.max;", /'max' does not exist on type/],
 			["const newest = { order_by: { title: 'newest' } }; return await tools.read({ request: { quotes: newest } });", /newest/],
-			["const { quotes } = await tools.read({ request: { quotes: { fields: ['title'], limit: 5 } } }); return quotes.rows.map((q) => q.title.name);", /A link listed in fields is its id: join it/]
+			["const { quotes } = await tools.read({ request: { quotes: { fields: ['title'], limit: 5 } } }); return quotes.rows.map((q) => q.title.name);", /A link listed in fields is its id: join it/],
+			["const { quotes } = await tools.read({ request: { quotes: { fields: ['title'], limit: 5 } } }); return quotes.rows.map((q) => q.cost);", /^The rows of this read do not have 'cost': name it in the read's fields/]
 		] as const) {
 			const res = await lint(code);
 			expect(res.ok, code).toBe(false);

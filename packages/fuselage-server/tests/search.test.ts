@@ -40,7 +40,7 @@ describe('web_search', () => {
 
 	it('answers a refusal the model can repair', async () => {
 		expect(await call({ query: '' })).toEqual({
-			error: 'web_search: query is 1 to 128 characters.'
+			error: 'web_search: give a query, and dates as YYYY-MM-DD.'
 		});
 		vi.stubGlobal('fetch', async () => new Response('', { status: 429 }));
 		expect(await call({ query: 'iuran' })).toEqual({ error: 'search 429' });

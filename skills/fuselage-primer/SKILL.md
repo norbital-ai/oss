@@ -33,7 +33,7 @@ In `fuselage-contract`, request `starters/<role>.md` for a minimal example or `<
 
 1. Read the affected source. Build the smallest runnable rule and test it with authorized and refused inputs. Inspect persisted outcomes. Demonstrate that a broken rule fails the same test.
 2. Diagnose edits. After schema changes, generate the migration with `workspace_migrate({ generate: true })`. Check the SQL and refreshed types, then run the migration on a copy with before/after reads. Keep migrations with the source.
-3. After the last edit, including tests, run full `workspace_diagnose({})` and `workspace_test({})`. Wait for completion. On failure use the first diagnostic, correct its cause and rerun. Avoid identical retries.
+3. After the last edit, including tests, run full `workspace_diagnose({})` and `workspace_test({ files: [] })`, the whole suite. Wait for completion. On failure use the first diagnostic, correct its cause and rerun. Avoid identical retries.
 4. Commit with `workspace_commit` and verify the exact head. Use preview for interaction, layout and recovery checks. Smoke checks have page limits. Report what remains unverified.
 5. With a clean, verified head request human approval via `workspace_merge({ commit, summary })`. Confirm the live version and outcome after approval. A repair agent must present a preview and leave merging to a person. For conflicts, history and rollback see `authoring-tenant-workspace` → `references/studio.md`.
 

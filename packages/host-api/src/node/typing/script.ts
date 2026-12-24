@@ -391,6 +391,9 @@ function ownWords(message: string, path: readonly string[], beside: Spot['beside
 	const read = /^Property '([^']+)' does not exist on type 'string'\.$/.exec(message)?.[1];
 	if (read !== undefined)
 		return `Property '${read}' does not exist on type 'string'. A link listed in fields is its id: join it to read more, { <link>: { fields: ["${read}"] } }.`;
+	const unread = /^Property '([^']+)' does not exist on type '\{ readonly \$label\?: /.exec(message)?.[1];
+	if (unread !== undefined)
+		return `The rows of this read do not have '${unread}': name it in the read's fields, or join it if it is a link.`;
 	const answer = /^(?:Property '([^']+)' does not exist on type|Type) '\{ readonly "?(\$?\w+)"?: (?:Page<|\{ readonly (?:count|sum|avg|min|max):)/.exec(message);
 	if (answer !== null && (answer[1] !== undefined || message.includes('[Symbol.iterator]')))
 		return `${ANSWER_BY_MODEL}.${answer[2]}.rows, or .${answer[2]}.count and .sum of an aggregate, not ${answer[1] === undefined ? 'the answer itself' : `.${answer[1]}`}.`;

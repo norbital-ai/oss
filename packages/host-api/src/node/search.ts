@@ -20,11 +20,8 @@ const IsoDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
 
 /** Input schema for the `web_search` tool (`query`, optional `count`, `sites`, `after`, and `before`). */
 export const SearchInput = Schema.Struct({
-	query: Schema.String.check(
-		Schema.isMinLength(1),
-		Schema.isMaxLength(SEARCH_QUERY_CHARS)
-	).annotate({
-		description: `what to search for, at most ${SEARCH_QUERY_CHARS} characters with sites and dates; quoted phrases and -site: work in it`
+	query: Schema.String.check(Schema.isMinLength(1)).annotate({
+		description: `what to search for, the telling words first: sites, dates and query share ${SEARCH_QUERY_CHARS} characters, and the words past them are left off; quoted phrases and -site: work in it`
 	}),
 	count: Schema.optionalKey(
 		Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 20 })).annotate({
@@ -55,6 +52,8 @@ export type SearchResultItem = typeof SearchResultItem.Type;
 
 /** Schema for the normalized output of {@link deepseek_search}. */
 export const SearchOutput = Schema.Struct({
+	/** The words that were searched, where the query was shortened to fit. */
+	searched: Schema.optionalKey(Schema.String),
 	results: Schema.Array(SearchResultItem)
 });
 
@@ -137,16 +136,26 @@ const describeError = (error: unknown): string => {
 	return 'Internal Error';
 };
 
-/** Formats a {@link SearchInput} into the DeepSeek query string, appending `site:`, `after:` and `before:` operators. */
-export const format_search_query = (input: SearchInput): string =>
-	[
-		input.query,
-		...(input.sites ?? []).map((site) => `site:${site}`),
-		input.after === undefined ? undefined : `after:${input.after}`,
-		input.before === undefined ? undefined : `before:${input.before}`
-	]
-		.filter((part) => part !== undefined)
-		.join(' ');
+/** The whole words of `query` that `room` holds; a quoted phrase cut in half is left off whole. */
+const words_within = (query: string, room: number): string => {
+	if (query.length <= room) return query;
+	const end = query.lastIndexOf(' ', room),
+		kept = query.slice(0, end > 0 ? end : Math.max(0, room));
+	return (kept.split('"').length % 2 === 0 ? kept.slice(0, kept.lastIndexOf('"')) : kept).trimEnd();
+};
+/**
+ * Formats a {@link SearchInput} into the DeepSeek query string: its words, as many as fit, then its `site:`, `after:` and
+ * `before:` operators.
+ */
+export const format_search_query = (input: SearchInput): { readonly words: string; readonly query: string } => {
+	const operators = [
+			...(input.sites ?? []).map((site) => ` site:${site}`),
+			...(input.after === undefined ? [] : [` after:${input.after}`]),
+			...(input.before === undefined ? [] : [` before:${input.before}`])
+		].join(''),
+		words = words_within(input.query, SEARCH_QUERY_CHARS - operators.length);
+	return { words, query: words + operators };
+};
 
 type DeepSeekRequestBody = Readonly<{
 	readonly query: string;
@@ -239,10 +248,10 @@ export const deepseek_search = (
 
 	return (input, question) => {
 		const attempt = Effect.gen(function* () {
-			const query = format_search_query(input);
-			if (query.length > SEARCH_QUERY_CHARS)
+			const { words, query } = format_search_query(input);
+			if (words === '')
 				return yield* new SearchFailure({
-					message: `the query with its operators is ${query.length} characters; at most ${SEARCH_QUERY_CHARS}`,
+					message: `sites and dates leave no room for the query in ${SEARCH_QUERY_CHARS} characters: name fewer sites`,
 					retryable: false
 				});
 			const count = input.count ?? 8;
@@ -290,6 +299,7 @@ export const deepseek_search = (
 			}
 			const seen = new Set<string>();
 			return {
+				...(words === input.query ? {} : { searched: words }),
 				results: parsed.results
 					.filter((result) => !seen.has(result.url) && seen.add(result.url))
 					.slice(0, count)
@@ -351,7 +361,7 @@ export const web_search_tool = (options: WebSearchToolOptions): HostTool => {
 				Effect.gen(function* () {
 					const input = decodeSearchInputOption(raw);
 					if (Option.isNone(input))
-						return { error: `web_search: query is 1 to ${SEARCH_QUERY_CHARS} characters.` };
+						return { error: 'web_search: give a query, and dates as YYYY-MM-DD.' };
 					return yield* search(input.value, context.question).pipe(
 						Effect.catch((failure) => Effect.succeed({ error: failure.message }))
 					);

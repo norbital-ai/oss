@@ -48,6 +48,8 @@ const unparsed = ({ line, column, message }: InputBlockError): Json => ({
 });
 /** A type error at `tools.<direct tool>`, or at its bare name, says where that tool is called: in the turn, as its own tool call. */
 const directCall = (message: string, direct: ScriptTypes['direct']): string => {
+	if (direct?.('workspace_read') === true && message.endsWith("required in type 'CodeModeReadFileById'."))
+		return 'read_file opens a file of this conversation or a record by its id. workspace_read, its own tool call and not a script tool, reads a source file by path.';
 	const name =
 		/^(?:Cannot find name|Property) '([^']+)'(?:\.| does not exist on type '(?:CodeModeTools|SdkTools<|Pick<))/.exec(
 			message

@@ -23,6 +23,13 @@ export const BrowserStepSchema = Schema.Union([
 	Schema.Struct({ click: Schema.String }),
 	Schema.Struct({ type: Schema.Struct({ ref: Schema.String, text: Schema.String, submit: Schema.optionalKey(Schema.Boolean) }) }),
 	Schema.Struct({ select: Schema.Struct({ ref: Schema.String, value: Schema.String }) }),
+	/** Files put into the page's file input `ref`, as a person's choice of them would be; `data` is base64. */
+	Schema.Struct({
+		upload: Schema.Struct({
+			ref: Schema.String,
+			files: Schema.Array(Schema.Struct({ name: Schema.String, mime: Schema.String, data: Schema.String }))
+		})
+	}),
 	Schema.Struct({ press: Schema.String }),
 	Schema.Struct({ hover: Schema.String }),
 	Schema.Struct({ scroll: Schema.Struct({ ref: Schema.optionalKey(Schema.String), y: Schema.optionalKey(Schema.Finite) }) }),

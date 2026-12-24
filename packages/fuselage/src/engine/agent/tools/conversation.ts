@@ -149,7 +149,7 @@ const itemOf = ({ prompt: asked, options, multiple }: Prompt): AgentQuestionItem
 	const [first, ...rest] = new Set(options?.map((value) => value.trim()).filter(Boolean));
 	if (first !== undefined)
 		return { prompt, kind: multiple ? 'multiple' : 'single', options: [first, ...rest] };
-	return multiple || options !== undefined
+	return multiple || options?.length
 		? 'Supply at least one non-empty choice or omit options for free text.'
 		: { prompt, kind: 'text' };
 };

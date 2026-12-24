@@ -579,6 +579,12 @@ describe('native question and browser boundaries', () => {
 				).toEqual({
 					result: { error: 'Supply at least one non-empty choice or omit options for free text.' }
 				});
+				// no choices is a free-text question, however it is said
+				yield* result(x, 'ask', { question: 'Which site?', options: [] });
+				expect(questions.pop()).toEqual({
+					question: 'Which site?',
+					items: [{ prompt: 'Which site?', kind: 'text' }]
+				});
 				expect(questions).toEqual([
 					{
 						question: 'Invite details needed',
@@ -5343,6 +5349,12 @@ describe('run_js', () => {
 					).toContain(
 						"'describe_workspace' is not a script tool: call it directly, as its own tool call in this step."
 					);
+				// a source file is read by a tool of its own, not by the one that opens a stored file
+				expect(
+					JSON.stringify(
+						yield* run(checked, { code: "return await tools.read_file({ path: 'src/example.ts' })" })
+					)
+				).toContain('workspace_read, its own tool call and not a script tool, reads a source file by path.');
 			})
 	);
 	it.live('says what a call takes where a value or key does not fit, and only there', () =>

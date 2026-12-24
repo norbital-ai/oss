@@ -6,6 +6,7 @@ import {
 	type BrowserPort,
 	type Downloaded,
 	type HostTool,
+	type HostToolContext,
 	off
 } from '@norbital-ai/host-api';
 import type { EngineActor } from '../src/engine/contracts.ts';
@@ -224,6 +225,47 @@ describe('built-in browser tools', () => {
 					{ kind: 'visitor', app: 'a', visitor: 'v' }
 				)
 			).toEqual({ error: 'only a member, envoy or automation run can browse' });
+		})
+	);
+	it.effect("puts the call's files into the page's file input, and asks for them where none are named", () =>
+		Effect.gen(function* () {
+			const acted: unknown[] = [];
+			const browser = Layer.succeed(Browser, {
+				...browser_fixture,
+				act: (_profile, steps) => Effect.sync(() => (acted.push(...steps), page()))
+			});
+			const [visit] = browserTools(yield* Browser.pipe(Effect.provide(browser)));
+			const steps = [{ upload: 'e3' }, { click: 'e4' }],
+				upload = (files?: HostToolContext['files']) =>
+					Effect.promise(async (signal) =>
+						visit?.call(
+							{ files: [{ id: 'f1' }], steps },
+							{ actor: member, conversation: 'c1', turn: 't1', call_id: 'c1', attach: () => {}, ...(files && { files }) },
+							signal
+						)
+					);
+			expect(visit?.files).toBe(true);
+			yield* upload([
+				['terms.pdf', new TextEncoder().encode('%PDF-1.7')],
+				['rows.csv', new TextEncoder().encode('a,b')]
+			]);
+			expect(acted).toEqual([
+				{
+					upload: {
+						ref: 'e3',
+						files: [
+							{ name: 'terms.pdf', mime: 'application/pdf', data: btoa('%PDF-1.7') },
+							{ name: 'rows.csv', mime: 'text/csv', data: btoa('a,b') }
+						]
+					}
+				},
+				{ click: 'e4' }
+			]);
+			expect(yield* upload()).toEqual({ error: "name the files to upload in the call's files: [{ id }]" });
+			expect(yield* upload([['big.pdf', new Uint8Array(11 * 1024 * 1024)]])).toEqual({
+				error: 'the browser takes 10 MiB of files in one call'
+			});
+			expect(acted).toHaveLength(2);
 		})
 	);
 	it.effect("keep a download as the person's file, and answer that a run keeps none", () =>

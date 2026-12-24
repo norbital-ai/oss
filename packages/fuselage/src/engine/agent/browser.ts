@@ -6,12 +6,14 @@ import type { EngineActor } from '../contracts.ts';
 import type { Json } from '../../decl/values.ts';
 import { Browser } from '../ports.ts';
 import type { AgentHostConfig } from './index.ts';
+import { attachmentMime } from '../../protocol/attachments.ts';
 import {
 	BROWSER_RUN_PROFILE,
 	type BrowserSnapshot,
 	BrowserStepSchema,
 	type HostTool,
 	type HostToolContext,
+	media_type,
 	model_schema,
 	person_browser_profile,
 	type PortFailure
@@ -30,11 +32,14 @@ const Type = Schema.Struct({
 	Select = Schema.Struct({ ref: Schema.String, value: Schema.String }),
 	Scroll = Schema.Struct({ ref: OptionalString, y: OptionalNumber }),
 	Wait = Schema.Struct({ text: OptionalString, ms: OptionalNumber });
+/** The files one call may upload: a step reaches the page in one message, and the engine drops the line past 16 MiB of base64. */
+const UPLOAD_BYTES = 10 * 1024 * 1024;
 /** The same steps as the model is offered them: each sets one key; BrowserStepSchema decodes it. */
 const Offered = Schema.Struct({
 	click: OptionalString,
 	type: Schema.optionalKey(Type),
 	select: Schema.optionalKey(Select),
+	upload: OptionalString,
 	press: OptionalString,
 	hover: OptionalString,
 	scroll: Schema.optionalKey(Scroll),
@@ -56,6 +61,7 @@ const Input = Schema.Struct({
 	steps: Schema.optionalKey(
 		Schema.Array(Offered).check(Schema.isMinLength(1), Schema.isMaxLength(20))
 	),
+	files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))),
 	download: OptionalString,
 	evaluate: OptionalString,
 	screenshot: Schema.optionalKey(Schema.Boolean),
@@ -114,7 +120,26 @@ export const browserTools = (browser: Browser['Service']): readonly HostTool[] =
 			);
 		} else if (i.url !== undefined) page = yield* browser.navigate(profile, { url: i.url }, i.find);
 		else if (i.go !== undefined) page = yield* browser.navigate(profile, { go: i.go }, i.find);
-		if (i.steps !== undefined) page = yield* browser.act(profile, yield* decodeSteps(i.steps));
+		if (i.steps !== undefined) {
+			const chosen = i.steps.some(({ upload }) => upload !== undefined) ? (context.files ?? []) : undefined;
+			if (chosen?.length === 0)
+				return { error: "name the files to upload in the call's files: [{ id }]" };
+			if ((chosen ?? []).reduce((sum, [, bytes]) => sum + bytes.byteLength, 0) > UPLOAD_BYTES)
+				return { error: `the browser takes ${UPLOAD_BYTES / 1024 / 1024} MiB of files in one call` };
+			const files = (chosen ?? []).map(([name, bytes]) => ({
+				name,
+				mime: attachmentMime(media_type(bytes) ?? '', name) || 'application/octet-stream',
+				data: Buffer.from(bytes).toString('base64')
+			}));
+			page = yield* browser.act(
+				profile,
+				yield* decodeSteps(
+					i.steps.map((step) =>
+						step.upload === undefined ? step : { ...step, upload: { ref: step.upload, files } }
+					)
+				)
+			);
+		}
 		const answer: Record<string, Json> = {};
 		if (i.download !== undefined) {
 			if (context.keep === undefined)
@@ -145,11 +170,12 @@ export const browserTools = (browser: Browser['Service']): readonly HostTool[] =
 		{
 			name: 'browser',
 			description:
-				"Headless browser fleet, separate from and invisible to the person's tab, with its own sign-ins. Runs in order: open a url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. download saves a URL, with its sign-ins, as the person's file ({ saved, mime, bytes }). Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",
+				"Your own headless browser, which the person does not see, with its own sign-ins. Runs in order: open a url or workspace/preview page (or go), steps, download, evaluate JS, screenshot. upload puts files in that input. download saves a URL, with its sign-ins, as the person's file ({ saved, mime, bytes }). Answers text with [ref]s (narrowed by find or from) or evaluate JSON. close ends the tab.",
 			input: model_schema(Input),
 			// a browser visit is data a script composes (open, read, follow): it lives in the Code Mode API
 			caller: 'script',
 			behavior: { data: true, downloads: true },
+			files: true,
 			studio: 'view',
 			/** Input refusals and facility failures are answers the model can act on, never thrown. */
 			call: (input, context, signal) =>

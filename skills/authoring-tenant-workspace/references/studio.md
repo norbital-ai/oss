@@ -7,7 +7,7 @@ Use the operations offered for this workspace. The current tool schemas define a
 1. Read the affected files and consult `workspace_lang` for pinned types. Start with the smallest rule, its allowed and refused cases, and a check of the stored result.
 2. Use `workspace_write` for a whole file, `workspace_edit` for an exact replacement, `workspace_patch` across files or `workspace_move` to rename. Omitting `to` deletes the file. Only install an exact dependency when needed.
 3. Diagnose the affected files. For schema edits call `workspace_migrate({ generate: true })`, inspect the generated migration and fix any type refresh error. A separate `workspace_migrate({ checks })` runs migrations on a copy of live with SQL reads before and after. Keep migration and source changes together.
-4. Run full `workspace_diagnose({})` and `workspace_test({})` after the final edit, including test changes. Wait for actual results. Reproduce the first failure, fix its cause, then repeat both checks. `workspace_commit` checkpoints any state. Verify the committed head.
+4. Run full `workspace_diagnose({})` and `workspace_test({ files: [] })`, the whole suite, after the final edit, including test changes. Wait for actual results. Reproduce the first failure, fix its cause, then repeat both checks. `workspace_commit` checkpoints any state. Verify the committed head.
 
 ## Review
 
