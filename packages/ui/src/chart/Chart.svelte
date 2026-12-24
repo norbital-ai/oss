@@ -8,7 +8,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 <script lang="ts" module>
 	import type { Json, UiContext } from '../client/contract.js';
 	import type { ModelKey } from '../model/types.js';
-	import type { ViewSource } from './series.js';
+	import type { ChartRow, ViewSource } from './series.js';
 	/** Horizontal (`y`) or vertical (`x`) guide line drawn across a line chart. */
 	export type ChartReferenceLine =
 		| {
@@ -56,8 +56,8 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		stack?: boolean;
 		/** A caption above the chart; also names the data in loading and error states. */
 		title?: string;
-		/** The viewer clicked a category or point: cross-filter by it. */
-		on_select?: (bucket: { readonly x: string; readonly row: Readonly<Record<string, unknown>> }) => void;
+		/** The viewer clicked a category or point: cross-filter by it. `row` holds the category's text and each `y` as a number. */
+		on_select?: (bucket: { readonly x: string; readonly row: ChartRow }) => void;
 		/** The selected category, highlighted. */
 		selected?: string | null;
 		/** With `on_select`, a button per category above the chart. Default `true`; `false` for a dense time series, whose plot is clicked. */
@@ -109,7 +109,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 		series_styles,
 		copyable = false
 	}: ChartProps = $props();
-	function copyChartTsv(rows: readonly Readonly<Record<string, unknown>>[]) {
+	function copyChartTsv(rows: readonly ChartRow[]) {
 		if (rows.length === 0) return;
 		const cols = [x, ...ys];
 		const header = cols.join('\t');
@@ -247,7 +247,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 			return {
 				key,
 				label: style?.label ?? humanize(key),
-				value: (d: Record<string, unknown>) => d[key],
+				value: (d: ChartRow) => d[key],
 				color
 			};
 		})
@@ -393,11 +393,8 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 									series={lines}
 									onPointClick={on_select
 										? (_event, details) => {
-												const clicked = details.data as unknown as Record<string, unknown> | undefined;
-												const row =
-													clicked && x in clicked
-														? clicked
-														: data.find((r) => String(r[x]) === String(clicked?.[x] ?? ''));
+												const clicked: ChartRow | undefined = details.data;
+												const row = data.find((r) => String(r[x]) === String(clicked?.[x] ?? ''));
 												if (row) on_select({ x: String(row[x]), row });
 											}
 										: undefined}

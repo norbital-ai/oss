@@ -902,7 +902,7 @@ export const order = Effect.fnUntraced(function* (o: unknown, cat?: Catalog, m?:
 		if (inline?.shape !== undefined && field.includes('.')) {
 			// a scalar path inside an inline value sorts by its text cast to its kind
 			const leaf = inline_leaf(inline, field.split('.').slice(1));
-			if (leaf === undefined || UNSORTABLE.has(leaf.kind) || near !== undefined)
+			if (leaf === undefined || leaf.kind === 'period' || UNSORTABLE.has(leaf.kind) || near !== undefined)
 				return yield* invalid(`order_by[${i}]: '${field}' is no scalar path`);
 		} else if (cat !== undefined && m !== undefined) {
 			const steps = field.split('.');

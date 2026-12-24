@@ -323,12 +323,13 @@ describe('the widened language', () => {
 				{ field: 'id', dir: 'desc' }
 			]);
 			expect(yield* order('id', cat, 'orders')).toEqual([{ field: 'id', dir: 'asc' }]);
+			// a period sorts by where it starts
+			expect(yield* order({ span: 'desc' }, cat, 'orders')).toEqual([{ field: 'span', dir: 'desc' }]);
 			for (const bad of [
 				['qty', 'placed', 'at', 'total', 'note'],
 				['qty', { qty: 'desc' }],
 				{ qty: 'asc', at: 'desc' },
 				'tags',
-				'span',
 				'doc',
 				'spot',
 				'revision',

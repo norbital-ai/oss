@@ -752,6 +752,37 @@ describe('compiled reads and aggregates', () => {
 		})
 	);
 
+	it.effect('sorts by where a period starts, and never takes it for a group', () =>
+		Effect.gen(function* () {
+			const bookings = schema({
+				booking: table({
+					audit: true,
+					key: 'text',
+					fields: { room: { kind: 'text' }, stay: { kind: 'period', of: 'date', optional: true } }
+				})
+			});
+			const cat = catalog_of(bookings);
+			const pg = yield* database;
+			yield* script(pg, `${(yield* build(bookings)).join(';\n')};`);
+			yield* script(
+				pg,
+				`INSERT INTO booking (id, room, stay) VALUES
+					('later', 'a', '[2026-10-02,2026-10-03)'),
+					('unplanned', 'a', null),
+					('earlier', 'a', '[2026-10-01,2026-12-01)');`
+			);
+			const ids = (dir: 'asc' | 'desc') =>
+				query(cat, pg, 'booking', { order_by: { stay: dir }, all: true }).pipe(
+					Effect.map((page) => page.rows.map((row) => row['id']))
+				);
+			expect(yield* ids('asc')).toEqual(['earlier', 'later', 'unplanned']);
+			expect(yield* ids('desc')).toEqual(['unplanned', 'later', 'earlier']);
+			expect(yield* failure(query(cat, pg, 'booking', { first_per: ['stay'], all: true }))).toContain(
+				"first_per 'stay' is a period"
+			);
+		})
+	);
+
 	it.effect(
 		'reads every relation kind in one statement: one, many, many-to-many, polymorphic, self',
 		() =>

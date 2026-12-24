@@ -297,8 +297,8 @@ export type StaticWhere<M, Fk = true> = {
 	};
 
 type Unsortable =
-	{ kind: 'json' | 'file' | 'custom' | 'vector' | 'point' | 'period' } | { many: true };
-/** Fields a read may order by: exposed, ordered kinds, and `id`/`created_at`/`updated_at`; FKs order by id. */
+	{ kind: 'json' | 'file' | 'custom' | 'vector' | 'point' } | { many: true };
+/** Fields a read may order by: exposed, ordered kinds (a period by its start), and `id`/`created_at`/`updated_at`; FKs order by id. */
 export type Sortable<C, O = 'default'> = C extends ModelName
 	? | {
 				[P in ReadField<C, O> & keyof Columns<C> & string]: Columns<C>[P] extends Unsortable

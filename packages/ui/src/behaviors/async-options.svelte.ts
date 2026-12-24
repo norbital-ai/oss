@@ -51,7 +51,7 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 	let loadState = $state<
 		| { readonly kind: 'idle' }
 		| { readonly kind: 'loading' }
-		| { readonly kind: 'error'; readonly error: unknown }
+		| { readonly kind: 'error'; readonly error: Error }
 	>({ kind: 'idle' });
 	let hasMore = $state(false);
 
@@ -88,7 +88,7 @@ export function create_async_options<T>(options: AsyncOptionsOptions<T>) {
 			loadState = { kind: 'idle' };
 		} catch (err) {
 			if (ac.signal.aborted || seq !== requestSeq) return;
-			loadState = { kind: 'error', error: err };
+			loadState = { kind: 'error', error: err instanceof Error ? err : new Error(String(err)) };
 		} finally {
 			if (controller === ac) controller = null;
 		}

@@ -1,5 +1,5 @@
 import { Result, Schema } from 'effect';
-import { input_schema, KindSchema, type Value } from '@norbital-ai/store/kind';
+import { input_schema, KindSchema, type Kind, type Value } from '@norbital-ai/store/kind';
 import type { Json } from '@norbital-ai/store';
 import type { ReadAnswer, ReadRequestBase } from '../decl/ctx.ts';
 import { ReadFailed } from '../decl/errors.ts';
@@ -67,12 +67,14 @@ const output_of = (catalog: ReadCatalog, model: string, output: string): ReadOut
 		: own(outputs, output) ?? failed(`No granted read schema is available for '${model}.${output}'.`);
 };
 /** A field an aggregate names: the layer's own, or one a declared `one` relation away (`rel.field`), which no row may have. */
-const aggregated = (level: Level, through: (relation: string) => Level | undefined, name: string) => {
+const aggregated = (level: Level, through: (relation: string) => Level | undefined, name: string): Kind | undefined => {
 	const at = name.indexOf('.');
 	if (at < 0) return own(level.fields, name);
+	const period = own(level.fields, name.slice(0, at));
+	if (period?.kind === 'period') return period.of === 'date' ? { kind: 'date', optional: true } : { kind: 'instant', optional: true };
 	const target = through(name.slice(0, at));
 	const kind = target === undefined || target.many ? undefined : own(target.fields, name.slice(at + 1));
-	return kind === undefined ? undefined : { ...kind, optional: true as const };
+	return kind === undefined ? undefined : { ...kind, optional: true };
 };
 const field_of = (level: Level, name: string): Codec => {
 	const kind = own(level.fields, name);
@@ -110,7 +112,7 @@ function aggregate(
 				const [unit, field] = entry;
 				if (!['day', 'week', 'month', 'quarter', 'year'].includes(unit)) failed(`Unknown aggregate bucket '${unit}'.`);
 				const kind = kind_of(field);
-				if (kind === undefined || (kind.kind !== 'date' && kind.kind !== 'instant') || kind.many === true)
+				if (kind === undefined || (kind.kind !== 'date' && kind.kind !== 'instant' && kind.kind !== 'period') || kind.many === true)
 					failed(`'${level.model}.${field}' is not a calendar aggregate field.`);
 				keys.set(field, kind.optional === true ? Schema.NullOr(date) : date);
 			}

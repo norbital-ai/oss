@@ -13,11 +13,13 @@ import type {
 	AutomationName,
 	Columns,
 	ColumnValue,
+	DateField,
 	ExposureSpecOf,
 	HasSemantic,
 	HeavyField,
 	IndexInput,
 	IndexName,
+	InstantField,
 	Is,
 	LayerColumn,
 	LayerField,
@@ -115,10 +117,12 @@ export type IndexSearch<C> =
 type Unit = 'day' | 'week' | 'month' | 'quarter' | 'year';
 /** One-hop `one` relation keys declared by output `O` on root `C`. */
 type OneLayerRel<C, O> = SubLayer<ReadPath<C, O>, C & string> & keyof OneRels<C> & string;
-/** Dotted `rel.field` paths through one-hop `one` relations declared in output `O`. */
+/** Dotted `rel.field` paths through one-hop `one` relations declared in output `O`, and the ends of its own periods. */
 type HopReadField<C, O> = {
 	[R in OneLayerRel<C, O>]: `${R}.${LayerField<C, `${C & string}.${R}`, O> & string}`;
-}[OneLayerRel<C, O>];
+}[OneLayerRel<C, O>] | PeriodEnd<C, ReadField<C, O>>;
+/** The ends of the periods among fields `F`, as timers name them: `term.from`, `slot.end`. */
+type PeriodEnd<C, F> = Extract<DateField<C> | InstantField<C>, `${F & string}.${string}`>;
 /** Dotted numeric `rel.field` paths through one-hop `one` relations declared in output `O`. */
 type HopNumericField<C, O> = {
 	[R in OneLayerRel<C, O>]: `${R}.${NumericColumns<
@@ -126,13 +130,15 @@ type HopNumericField<C, O> = {
 		LayerField<C, `${C & string}.${R}`, O> & string
 	>}`;
 }[OneLayerRel<C, O>];
-/** Resolves a root field or one-hop `rel.field` column value on `C`. */
+/** Resolves a root field, a period's end or a one-hop `rel.field` column value on `C`. */
 type AggColumnValue<C, K> = K extends `${infer R}.${infer F}`
 	? R extends keyof OneRels<C>
 		? ColumnValue<PathModel<C, `${C & string}.${R}`>, F> | null
+		: K extends DateField<C> ? PlainDate | null
+		: K extends InstantField<C> ? Instant | null
 		: never
 	: ColumnValue<C, K>;
-/** What `aggregate` buckets by: a readable field (or one-hop `rel.field`), or a date/instant field truncated to a calendar unit. */
+/** What `aggregate` buckets by: a readable field (or one-hop `rel.field`, or a period's end), or a date, instant or period field (by its start) truncated to a calendar unit. */
 export type Bucket<C, O = 'default'> =
 	| ReadField<C, O>
 	| HopReadField<C, O>

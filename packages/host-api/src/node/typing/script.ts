@@ -6,6 +6,7 @@ import {
 	isArrayLiteralExpression,
 	isArrowFunction,
 	isAsExpression,
+	isAwaitExpression,
 	isBinaryExpression,
 	isBlock,
 	isBreakStatement,
@@ -373,12 +374,25 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 	return [...new Set(ends)].sort((a, b) => a - b);
 }
 
-/** The casts in what a `tools` call is given (`as any`), which hide from the check what does not fit. */
+/**
+ * The casts in what a `tools` call is given (`as any`), which hide from the check what does not fit, and those of what it
+ * answers (`const r: any = await tools.read(…)`), which hide what it does not hold.
+ */
 export function castsGiven(sf: SourceFile): readonly { readonly start: number; readonly end: number }[] {
 	const casts: { readonly start: number; readonly end: number }[] = [];
 	const visit = (node: Node, inCall: boolean): void => {
 		if (inCall && isAsExpression(node) && HIDES.has(node.type.kind))
 			casts.push({ start: node.expression.getEnd(), end: node.getEnd() });
+		if (
+			isVariableDeclaration(node) &&
+			node.type !== undefined &&
+			HIDES.has(node.type.kind) &&
+			node.initializer !== undefined &&
+			isAwaitExpression(node.initializer) &&
+			isCallExpression(node.initializer.expression) &&
+			toolMethodOf(node.initializer.expression) !== undefined
+		)
+			casts.push({ start: node.name.getEnd(), end: node.type.getEnd() });
 		const inside = inCall || (isCallExpression(node) && toolMethodOf(node) !== undefined);
 		node.forEachChild((child) => visit(child, inside));
 	};
@@ -390,7 +404,7 @@ const HIDES: ReadonlySet<SyntaxKind> = new Set([SyntaxKind.AnyKeyword, SyntaxKin
 /** Said once for a request keyed by anything else: what reads its answer then fails for the same reason. */
 export const REQUEST_BY_MODEL = 'request is keyed by model name: { "<model>": { fields, where } }.';
 /** What a layer of a read takes beside its relations. */
-const READ_OPTIONS: ReadonlySet<string> = new Set([
+export const READ_OPTIONS: ReadonlySet<string> = new Set([
 	'output', 'where', 'fields', 'order_by', 'limit', 'after', 'search', 'aggregate', 'as_of', 'history', 'approvals'
 ]);
 /** Those that ask for rows, which an aggregate does not answer. */
@@ -419,7 +433,8 @@ export function scriptMessage(
 		inner = /The types of '([^']+)' are incompatible/.exec(message)?.[1]?.split('.') ?? [],
 		path = [...spot, ...inner],
 		at = tool === undefined || path.length === 0 || !MISFIT.test(message) ? {} : { at: [tool, ...path] },
-		own = ownWords(message, path, beside);
+		record = sf === undefined ? undefined : recordAsId(message, sf, offset),
+		own = record === undefined ? ownWords(message, path, beside) : `${record} is a joined record: its id is ${record}.id`;
 	if (own !== undefined) return { message: own, ...(own.includes(NO_RELATION) ? at : {}) };
 	const brief = message.length <= SCRIPT_MESSAGE_CHARS ? message : `${message.slice(0, SCRIPT_MESSAGE_CHARS)}…`;
 	if (isWidenedLiteralMessage(message) && !message.endsWith("to type 'never'."))
@@ -428,6 +443,33 @@ export function scriptMessage(
 		};
 	return { message: brief, ...at };
 }
+/** What the compiler says of a joined record: a row's type, or the row itself. */
+const RECORD = /^(?:CodeModeLayerRow<|\{ readonly id: string)/;
+/** `scriptMessage` on a joined record given where its id is meant. */
+export const RECORD_NOT_ID = /^(\S+) is a joined record: its id is /;
+/** The joined record this complaint is about, as written, where a text is taken: compared, looked up by, or handed over. */
+export const recordAsId = (message: string, sf: SourceFile, offset: number): string | undefined => {
+	const [, left, right] = /because the types '(.*)' and '(.*)' have no overlap/s.exec(message) ?? [],
+		one = /^(?:Type '(.*)' cannot be used as an index type|Argument of type '(.*)' is not assignable to parameter of type 'string)/s.exec(message);
+	const given = left ?? one?.[1] ?? one?.[2];
+	if (given === undefined || (right !== undefined && !/^string\b/.test(RECORD.test(given) ? right : given))) return undefined;
+	let found: string | undefined;
+	const visit = (node: Node): void => {
+		if (found !== undefined || offset < node.getFullStart() || offset >= node.getEnd()) return;
+		if (node.getStart(sf) === offset) {
+			const at =
+				right === undefined ? (RECORD.test(given) ? node : undefined)
+				: !isBinaryExpression(node) ? undefined
+				: RECORD.test(given) ? node.left
+				: RECORD.test(right) ? node.right
+				: undefined;
+			if (at !== undefined && (isPropertyAccessExpression(at) || isIdentifier(at))) found = at.getText(sf);
+		}
+		node.forEachChild(visit);
+	};
+	visit(sf);
+	return found;
+};
 function ownWords(message: string, path: readonly string[], beside: Spot['beside']): string | undefined {
 	// (a sentence the compiler cut short, `…...'`, is said again below)
 	const own = /"error: ((?:(?!\.\.\.')[^"])+)"/.exec(message)?.[1];
@@ -438,7 +480,7 @@ function ownWords(message: string, path: readonly string[], beside: Spot['beside
 	if (read !== undefined)
 		return `Property '${read}' does not exist on type 'string'. A link listed in fields is its id: join it to read more, { <link>: { fields: ["${read}"] } }.`;
 	// (a model's own row starts with its label, a joined record with its id)
-	const unread = /^Property '([^']+)' does not exist on type '\{ readonly (?:\$label\?|id): /.exec(message)?.[1];
+	const unread = /^Property '([^']+)' does not exist on type '(?:CodeModeLayerRow<|\{ readonly (?:\$label\?|id): )/.exec(message)?.[1];
 	if (unread !== undefined)
 		return `The rows of this read do not have '${unread}': name it in the read's fields, or join it if it is a link.`;
 	const answer = /^(?:Property '([^']+)' does not exist on type|Type) '(?:ReadAnswers<CodeModeScope, \{ readonly "?(\$?\w+)"?: |\{ readonly "?(\$?\w+)"?: (?:Page<|\{ readonly (?:count|sum|avg|min|max):))/.exec(message),
@@ -818,10 +860,8 @@ export const isUntypedValueDiagnostic = (code: number, message: string): boolean
 	// an answer is the script's own to keep or change: read-only is how the API declares it, not what it is
 	if (code === 4104 || code === 2540 || code === 2542) return true;
 	if (code === 2339 && CHANGES_READONLY.test(message)) return true;
-	// a value that may be missing: the script stops where one is, and runs where none is
-	if (code === 18047 || code === 18048 || (code >= 2531 && code <= 2533)) return true;
 	// 70xx: a parameter, variable or index the script left implicitly `any`
-	if (code === 18046 || code === 2571 || (code === 2538 && /'(?:unknown|null|undefined)'/.test(message)) || (code >= 7000 && code < 7100)) return true;
+	if (code === 18046 || code === 2571 || (code === 2538 && /'(?:unknown|null|undefined)'/.test(message)) || (code >= 7000 && code < 7100 && !message.includes("type 'Page<"))) return true;
 	if (code === 2339 || code === 2551) {
 		const target = extractQuotedAfter(message, "on type '");
 		// `never`: a branch the types say is not reached, which a script may still guard
@@ -829,6 +869,11 @@ export const isUntypedValueDiagnostic = (code: number, message: string): boolean
 			target !== undefined &&
 			(target === '{}' || target === 'unknown' || target === 'never' || isDynamicJsonTypeString(target))
 		);
+	}
+	// gone through, spread or called
+	if (code === 2488 || code === 2461 || code === 2548 || code === 2349) {
+		const target = extractQuotedAfter(message, "Type '");
+		return target !== undefined && isDynamicJsonTypeString(target);
 	}
 	if (code === 2322 || code === 2345) {
 		const src =
@@ -851,7 +896,7 @@ export const isUntypedValueDiagnostic = (code: number, message: string): boolean
 };
 
 /** The innermost AST node covering `[start, end]`. */
-function nodeAtSpan(sf: SourceFile, start: number, end: number): Node | undefined {
+export function nodeAtSpan(sf: SourceFile, start: number, end: number): Node | undefined {
 	const covering = (node: Node): Node | undefined => {
 		if (node.getStart(sf) > start || node.getEnd() < end) return undefined;
 		let deeper: Node | undefined;

@@ -55,7 +55,7 @@ type In0<K> = K extends { kind: 'record'; of: infer O }
 				: K extends { kind: 'bool' }
 					? boolean
 					: K extends { kind: 'json' }
-						? unknown
+						? Json
 						: string;
 type ValuesOf<R extends Roots> = { readonly [N in keyof R]: In<R[N]> };
 

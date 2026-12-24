@@ -12,7 +12,6 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import type { Outcome } from '../client/contract.js';
 	import type { FormProps } from '../form/form.svelte';
 	import type { RunsForProps } from '../runs/RunsFor.svelte';
-	import type { RecordSection } from '../form/section.svelte';
 	import { FormState } from '../form/form-state.svelte.js';
 	import type { ProposalHost } from '../form/proposal.js';
 	import type { RecordHistoryConfig } from './history.js';
@@ -67,7 +66,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		 * Generated view (read, edit, create): unassigned fields lead in one untitled, always-open group.
 		 * Declared `Section`s follow in their authored order. Titles and summaries arrive translated.
 		 */
-		sections?: readonly RecordSection[];
+		sections?: FormProps<C>['sections'];
 		/** Generated view: a field's own editor by name, in place of its kind's (`Field editor`). */
 		editors?: FormProps<C>['editors'];
 		/** Generated view: a field's own readonly view by name, in place of its kind's (`Field view`). */

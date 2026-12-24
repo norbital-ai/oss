@@ -33,6 +33,7 @@ import {
 	default_fields,
 	exposed_field,
 	exposed_relation,
+	field_info,
 	index_column,
 	stored_fields,
 	catalog_for,
@@ -1538,6 +1539,10 @@ const order_by = Effect.fnUntraced(function* (
 				const k: Key = { expr: metres(b, expr, near), pg: 'float8', dir: 'asc' };
 				return k;
 			}
+			if (f.period_of !== undefined) {
+				const k: Key = { expr: `lower(${expr})`, pg: f.period_of === 'date' ? 'date' : 'timestamptz', dir };
+				return k;
+			}
 			if (UNORDERED.has(f.kind) || UNORDERED.has(f.pg) || f.many === true)
 				return yield* invalid(`'${field}' has no order`);
 			const k: Key = { expr, pg: f.pg, dir };
@@ -1920,6 +1925,9 @@ export const compile = Effect.fn('Store.compile')(function* (
 	for (const field of groups) {
 		if (lv === 'scoped' && !exposed_field(c, field))
 			return yield* invalid(`first_per '${field}' must be readable`);
+		// (a period sorts by its start, and two that start together are two)
+		if (c.model.fields.get(field)?.period_of !== undefined)
+			return yield* invalid(`first_per '${field}' is a period; it groups by one value`);
 	}
 	const groupOrder: Order = groups.map((field) => ({
 		field,
@@ -2183,6 +2191,14 @@ const joined: (
 		const f = yield* fieldOf(b, c, p, lv);
 		return { expr: yield* col(b, c, a, p, lv), f, at: a };
 	}
+	const [end = ''] = tail,
+		of = c.model.fields.get(head)?.period_of;
+	if (of !== undefined && tail.length === 1 && PERIOD_ENDS[of].includes(end)) {
+		const x = yield* col(b, c, a, head, lv);
+		// (days are kept to the day after the last)
+		const last = of === 'date' ? `(upper(${x}) - 1)` : `upper(${x})`;
+		return { expr: end === PERIOD_ENDS[of][0] ? `lower(${x})` : last, f: field_info(p, { kind: of, optional: true }), at: a };
+	}
 	const rel = c.model.one.get(head);
 	const [target] = rel?.targets ?? [];
 	if (rel === undefined || rel.targets.length > 1 || target === undefined)
@@ -2202,6 +2218,8 @@ const joined: (
 	}
 	return yield* joined(b, hop.t, hop.x, tail.join('.'), lv, joins, at);
 });
+/** What a period's ends are called, its first one first: `term.from`, `slot.end`. */
+const PERIOD_ENDS: { readonly [of in 'date' | 'instant']: readonly string[] } = { date: ['from', 'to'], instant: ['start', 'end'] };
 /** An aggregate's columns (name, SQL) over the rows at alias `a`, its bucket keys (`GROUP BY`), and the joins they read. */
 const measures = Effect.fnUntraced(function* (
 	b: Build,
@@ -2219,12 +2237,14 @@ const measures = Effect.fnUntraced(function* (
 		let g = expr;
 		let pg = f.pg;
 		if (bucket.unit !== undefined) {
-			if (f.kind !== 'date' && f.kind !== 'instant')
-				return yield* invalid(`'${bucket.field}' is not a date or instant`);
+			if (f.many === true || (f.kind !== 'date' && f.kind !== 'instant' && f.kind !== 'period'))
+				return yield* invalid(`'${bucket.field}' is not a date, an instant or a period`);
+			// (a period falls in the unit it starts in)
+			const day = f.kind === 'period' ? `lower(${expr})` : expr;
 			g =
-				f.kind === 'date'
-					? `date_trunc('${bucket.unit}', ${expr})::date`
-					: `(date_trunc('${bucket.unit}', ${expr}, ${b.bind(b.tz, 'text')}) AT TIME ZONE ${b.bind(b.tz, 'text')})::date`;
+				f.pg === 'date' || f.pg === 'daterange'
+					? `date_trunc('${bucket.unit}', ${day})::date`
+					: `(date_trunc('${bucket.unit}', ${day}, ${b.bind(b.tz, 'text')}) AT TIME ZONE ${b.bind(b.tz, 'text')})::date`;
 			pg = 'date';
 		} else if (UNORDERED.has(f.kind) || UNORDERED.has(f.pg) || f.many === true)
 			return yield* invalid(`'${bucket.field}' cannot be a bucket`);

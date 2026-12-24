@@ -17,6 +17,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 <script lang="ts" module>
 	import { getContext, setContext, type Snippet } from 'svelte';
 	import type { FormState } from './form-state.svelte.js';
+	import type { Row } from '../model/types.js';
 
 	/** The props of `Section`. */
 	export type SectionProps = {
@@ -51,7 +52,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	 * A declared section of a generated record view or form (`RecordShell`/`Form` `sections`): its fields, in order. Its
 	 * title and summary arrive translated; `summary` may read the row shown (the draft while editing).
 	 */
-	export type RecordSection = {
+	export type RecordSection<R = Row> = {
 		/** The stable key the open state is remembered under. */
 		name: string;
 		/** The heading; without one the fields render untitled. */
@@ -64,8 +65,8 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		fields: readonly string[];
 		/** Open until the viewer chooses otherwise. Default true. */
 		default_open?: boolean;
-		/** Shown beside the title while collapsed; a function reads the row shown. */
-		summary?: string | ((row: { readonly [field: string]: unknown }) => string);
+		/** Shown beside the title while collapsed; a function reads the row shown, a draft while editing: a field may be missing. */
+		summary?: string | { of(row: Partial<R>): string }['of'];
 	};
 	/** `names` grouped by `sections` in each section's order; standalone scalar fields and unassigned names lead together. */
 	export function groupSections(

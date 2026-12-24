@@ -419,8 +419,8 @@ export type CodeModeReadShown<Scope extends CodeModeScope, P extends string> = P
 					readonly count?: true;
 					readonly sum?: readonly Summed<Node>[];
 					readonly avg?: readonly Summed<Node>[];
-					readonly min?: 'a list of fields, or <link>.<its field>';
-					readonly max?: 'a list of fields, or <link>.<its field>';
+					readonly min?: 'a list of fields, <link>.<its field> or <period>.<its end>';
+					readonly max?: 'a list of fields, <link>.<its field> or <period>.<its end>';
 					readonly by?: 'a field, <link>.<its field>, { day | week | month | quarter | year: <date field> }, or a list of these';
 				};
 			}
@@ -537,25 +537,23 @@ type PlainColumn<T, F> = F extends keyof Columns<T>
 	: Plain<ColumnValue<T, F>>;
 
 type CodeModeLayerRow<
-	Scope extends CodeModeScope,
-	C,
-	P extends string,
-	R,
-	T = PathModel<C, P>,
-	S extends string = Exclude<keyof AtPath<R, P>, CodeModeReadOption> & string
-> = Simplify<
-	{ readonly id: string } & {
-		readonly [
-			F in Exclude<CodeModeLayerPick<Scope, C, P, R>, S | 'id'> & (keyof Columns<T> | keyof OneRels<T>)
-		]: PlainColumn<T, F>;
-	} & {
-		readonly [Q in S]: `${P}.${Q}` extends ReadPath<C, ResolvedOutput<Scope, R, C>>
-			? CodeModeSubAnswer<Scope, C, `${P}.${Q}`, R, T, Q>
-			: OwnJoin<Scope, T, Q> extends true
-				? CodeModeSubAnswer<Scope, T, `${T & string}.${Q}`, OwnAsk<T, AtPath<R, P>>, T, Q>
-				: CodeModeLinkRow<Scope, OwnLink<Scope, T, Q>, AtPath<R, `${P}.${Q}`>>;
-	}
->;
+	in out Scope extends CodeModeScope,
+	in out C,
+	in out P extends string,
+	in out R,
+	in out T = PathModel<C, P>,
+	in out S extends string = Exclude<keyof AtPath<R, P>, CodeModeReadOption> & string
+> = {
+	readonly [F in 'id' | S | (CodeModeLayerPick<Scope, C, P, R> & (keyof Columns<T> | keyof OneRels<T>))]: F extends S
+		? `${P}.${F}` extends ReadPath<C, ResolvedOutput<Scope, R, C>>
+			? CodeModeSubAnswer<Scope, C, `${P}.${F}`, R, T, F>
+			: OwnJoin<Scope, T, F> extends true
+				? CodeModeSubAnswer<Scope, T, `${T & string}.${F}`, OwnAsk<T, AtPath<R, P>>, T, F>
+				: CodeModeLinkRow<Scope, OwnLink<Scope, T, F>, AtPath<R, `${P}.${F}`>>
+		: F extends 'id'
+			? string
+			: PlainColumn<T, F>;
+};
 type CodeModeLinkRow<Scope extends CodeModeScope, M, Node> =
 	| CodeModeLayerRow<Scope, M, M & string, OwnAsk<M, Node>>
 	| null;

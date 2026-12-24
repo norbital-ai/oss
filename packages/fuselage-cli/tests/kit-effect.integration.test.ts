@@ -375,7 +375,7 @@ it.live(
 				party_id: null,
 				phone_key: null
 			});
-			const result = yield* caller.run('customers_return_row', {}, JobResult);
+			const result = yield* caller.run('customers_return_row', {});
 			if (result.kind !== 'committed') throw new Error(JSON.stringify(result));
 			const run = result.output;
 			expect(
@@ -583,6 +583,8 @@ it.live('run requires a real result decoder for queued receipts and native call 
 		expectTypeOf(output).toEqualTypeOf<typeof NativeOutput.Type>();
 		expect(Number(output.amount) + 0.5).toBe(13);
 		expect(output.at).toBe('2026-09-25T10:00:00.000Z');
+		// with no schema, the answer is the automation's own output
+		expect(yield* caller.run('trig', {})).toEqual(output);
 		const wrong = yield* Effect.flip(
 			caller.run('trig', {}, Schema.Struct({ amount: Schema.Number, at: Schema.String }))
 		);

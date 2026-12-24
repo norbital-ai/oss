@@ -5,6 +5,8 @@ import { format_value as show, type EnumScope } from '../kinds/kind.js';
 import { flat } from '../read/aggregate.js';
 import { queryState, type ReadState } from '../read/state.js';
 
+/** One plotted category: its text at the `x` field, and each `y` as a number (`null` where the row has none). */
+export type ChartRow = { readonly [k: string]: string | number | null };
 /** A source's rows: a page (an aggregate's buckets) or an array. */
 export type SourceRows = Page<Values> | readonly Values[];
 export type ViewSource = Query<SourceRows> | readonly Values[];
@@ -29,7 +31,7 @@ export function series(
 	x: string,
 	y: readonly string[],
 	scope: EnumScope = {}
-): { [k: string]: string | number | null }[] {
+): ChartRow[] {
 	const named = (raw: string): string | undefined => {
 		if (scope.t === undefined || !scope.model || !scope.field) return undefined;
 		const key = `models.${scope.model}.fields.${scope.field}.${raw}`;
@@ -44,7 +46,6 @@ export function series(
 
 /** Whether a category is a day (`2026-12-23`). */
 export const isDay = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value);
-type ChartRow = { readonly [k: string]: string | number | null };
 /** The words under the ticks: a day as its month and day, with its year only where the chart runs over more than one. */
 export const axisText = (
 	data: readonly ChartRow[],

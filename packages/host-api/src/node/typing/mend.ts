@@ -4,9 +4,11 @@
 import {
 	SyntaxKind,
 	type ArrayLiteralExpression,
+	type ElementAccessExpression,
 	type Expression,
 	type Node,
 	type ObjectLiteralExpression,
+	type PropertyAccessExpression,
 	type PropertyAssignment,
 	type SourceFile
 } from '@typescript/native/unstable/ast';
@@ -14,17 +16,23 @@ import {
 	isArrayLiteralExpression,
 	isBinaryExpression,
 	isCallExpression,
+	isElementAccessExpression,
+	isForOfStatement,
 	isIdentifier,
 	isObjectLiteralExpression,
+	isPostfixUnaryExpression,
+	isPrefixUnaryExpression,
 	isPropertyAccessExpression,
 	isPropertyAssignment,
 	isPropertySignatureDeclaration,
+	isShorthandPropertyAssignment,
+	isSpreadElement,
 	isTypeLiteralNode
 } from '@typescript/native/unstable/ast/is';
-import { propKeyName, stringTextOf, toolMethodOf } from './script.ts';
+import { propKeyName, READ_OPTIONS, RECORD_NOT_ID, stringTextOf, toolMethodOf } from './script.ts';
 
 /** Text put in place of `[start, end)`. */
-type Edit = { readonly start: number; readonly end: number; readonly text: string };
+export type Edit = { readonly start: number; readonly end: number; readonly text: string };
 /** One slip: where it stands, the edits that say it as the API takes it, and what they made of it. */
 export type Mend = { readonly at: number; readonly edits: readonly Edit[]; readonly said: string };
 /** A complaint of the check, in the words its author is told. */
@@ -97,11 +105,16 @@ const besideFields = (sf: SourceFile, list: ArrayLiteralExpression, name: string
 const orders = (sf: SourceFile, order: Expression): readonly Edit[] =>
 	(isArrayLiteralExpression(order) ? order.elements : [order]).flatMap((one) => {
 		const values = isObjectLiteralExpression(one) ? valuesOf(one) : undefined,
-			field = values?.get('field'),
+			[only] = values?.size === 1 ? values : [],
+			// `slot.start`: a period sorts by its start
+			[, period] = /^(\w+)\.(?:start|from)$/.exec(only?.[0] ?? stringTextOf(one) ?? '') ?? [];
+		if (period !== undefined)
+			return [{ start: one.getStart(sf), end: one.getEnd(), text: `{ ${period}: ${only?.[1].getText(sf) ?? '"asc"'} }` }];
+		const field = values?.get('field'),
 			direction = values?.get('dir') ?? values?.get('direction');
-		if (values?.size !== 2 || field === undefined || direction === undefined) return [];
+		if (field === undefined || values?.size !== (direction === undefined ? 1 : 2)) return [];
 		const name = stringTextOf(field),
-			way = stringTextOf(direction)?.toLowerCase();
+			way = direction === undefined ? 'asc' : stringTextOf(direction)?.toLowerCase();
 		return name === undefined || way === undefined
 			? []
 			: [{ start: one.getStart(sf), end: one.getEnd(), text: under(name.split('.'), quoted(way)) }];
@@ -127,7 +140,7 @@ const ENDS = [['from', 'to'], ['start', 'end']] as const;
 /** A period with its ends under the names of the other kind. */
 const otherEnds = (period: Expression): { readonly named: string; readonly edits: readonly Edit[] } | undefined => {
 	if (!isObjectLiteralExpression(period)) return undefined;
-	const written = period.properties.filter(isPropertyAssignment),
+	const written = period.properties.filter((one) => isPropertyAssignment(one) || isShorthandPropertyAssignment(one)),
 		keys = written.map(({ name }) => propKeyName(name)),
 		at = ENDS.findIndex((ends) => keys.length > 0 && keys.every((key) => ends.some((end) => end === key))),
 		ends = ENDS[at],
@@ -135,9 +148,11 @@ const otherEnds = (period: Expression): { readonly named: string; readonly edits
 	if (ends === undefined || others === undefined) return undefined;
 	return {
 		named: `{ ${others.join(', ')} }`,
-		edits: written.flatMap(({ name }, i) => {
-			const other = others[ends.findIndex((end) => end === keys[i])];
-			return other === undefined ? [] : [{ start: name.getStart(), end: name.getEnd(), text: quoted(other) }];
+		edits: written.flatMap((one, i) => {
+			const other = others[ends.findIndex((end) => end === keys[i])],
+				start = one.name.getStart();
+			if (other === undefined) return [];
+			return [isPropertyAssignment(one) ? { start, end: one.name.getEnd(), text: quoted(other) } : { start, end: start, text: `${quoted(other)}: ` }];
 		})
 	};
 };
@@ -269,6 +284,33 @@ const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | und
 			text: ` model: ${quoted(model)},`
 		});
 	}
+	const holder = around.at(-2);
+	// a request closed too early: what stands beside it is asked in it
+	const beside =
+		around.length === 1 && isObjectLiteralExpression(at.parent) && isCallExpression(at.parent.parent) ? at.parent : undefined,
+		asked = beside?.properties.filter(isPropertyAssignment).find(({ name }) => propKeyName(name) === 'request');
+	if (beside !== undefined && asked !== undefined && isObjectLiteralExpression(asked.initializer)) {
+		const others = beside.properties.filter((one) => one !== asked),
+			inside = asked.initializer.getStart(sf) + 1;
+		return mend(
+			`every read goes inside request: ${key}`,
+			{ start: inside, end: inside, text: others.map((one) => ` ${one.getText(sf)},`).join('') },
+			...others.map((one) => leaving(sf, one))
+		);
+	}
+	// `suppliers: { total: { model: 'suppliers', … } }`: the read it holds is the one meant
+	if (
+		valuesOf(value)?.has('model') === true &&
+		holder?.initializer === at.parent &&
+		isObjectLiteralExpression(at.parent) &&
+		at.parent.properties.length === 1 &&
+		propKeyName(holder.name) !== 'request'
+	)
+		return mend(`${propKeyName(holder.name)} read as the one read it holds, ${key}`, {
+			start: at.parent.getStart(sf),
+			end: at.parent.getEnd(),
+			text: value.getText(sf)
+		});
 	const [only] = value.properties,
 		under$ = value.properties.length === 1 && only !== undefined && isPropertyAssignment(only) ? only : undefined,
 		held = under$ && propKeyName(under$.name);
@@ -370,14 +412,16 @@ const linkNamed = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[]
 	return edits.map((edit) => ({ at: pos, edits: [edit], said }));
 };
 
-/** A field no read has, asked beside others it does have and used nowhere: the read answers the others. */
+/** A field no read has, asked beside others it does have or records it joins, and used nowhere: the read answers those. */
 const noField = (sf: SourceFile, { pos, message }: Complaint, all: readonly Complaint[]): readonly Mend[] => {
 	const [, name, model] = /^'([^']+)' is no field of (\S+)/.exec(message) ?? [];
 	if (name === undefined) return [];
 	const wrong = new Set(all.map((one) => one.pos));
 	return fieldLists(sf).flatMap((list) => {
 		const element = list.elements.find((one) => one.getStart(sf) === pos),
-			others = list.elements.some((one) => stringTextOf(one) !== 'id' && !wrong.has(one.getStart(sf)));
+			read = isObjectLiteralExpression(list.parent.parent) ? valuesOf(list.parent.parent) : undefined,
+			joins = [...(read ?? [])].some(([key, value]) => !READ_OPTIONS.has(key) && isObjectLiteralExpression(value)),
+			others = joins || list.elements.some((one) => stringTextOf(one) !== 'id' && !wrong.has(one.getStart(sf)));
 		return element === undefined || !others
 			? []
 			: [
@@ -403,10 +447,10 @@ export function modelsRead(scope: SourceFile): readonly string[] {
 /** How many words of a read's own name begin a word of the model's (`docs` and `site_documents`), or are its initials (`ol` and `order_lines`). */
 const alike = (own: string, model: string): number =>
 	own.split('_').filter((word) => {
-		const start = word.replace(/s$/, ''),
+		const start = word.replace(/\d+$/, '').replace(/s$/, ''),
 			words = model.split('_');
 		return (
-			(start.length > 2 && words.some((one) => one.startsWith(start))) ||
+			(start.length > 1 && words.some((one) => one.startsWith(start))) ||
 			(words.length > 1 && word === words.map((one) => one.slice(0, 1)).join(''))
 		);
 	}).length;
@@ -420,14 +464,23 @@ const modelMeant = (sf: SourceFile, { pos, message }: Complaint, models: readonl
 	const fields = valuesOf(read)?.get('fields'),
 		inside = read.getStart(sf) + 1;
 	if (fields === undefined || !isArrayLiteralExpression(fields)) return [];
+	// (another read of the script may say it: `tx2026` beside `txCount: { model: "transactions" }`)
+	const said = new Set<string>();
+	everyNode(sf, (node) => {
+		if (isPropertyAssignment(node) && propKeyName(node.name) === 'model') said.add(stringTextOf(node.initializer) ?? '');
+	});
 	return models
-		.map((model) => ({ model, words: alike(own, model) }))
+		.map((model) => ({ model, words: alike(own, model) * 2 + (said.has(model) ? 1 : 0) }))
 		.filter(({ words }) => words > 0)
 		.sort((a, b) => b.words - a.words || a.model.length - b.model.length)
 		.slice(0, TRIED)
 		.map(({ model }) => ({
 			at: pos,
-			edits: [{ start: inside, end: inside, text: ` model: ${quoted(model)},` }],
+			// (its fields stand with it: one this model lacks says it was another)
+			edits: [
+				{ start: inside, end: inside, text: ` model: ${quoted(model)},` },
+				{ start: fields.getStart(sf), end: fields.getEnd(), text: fields.getText(sf) }
+			],
 			said: `${own} read as ${own}: { model: ${quoted(model)}, … }`
 		}));
 };
@@ -447,6 +500,138 @@ const rounded = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] =
 	const found: Mend[] = [];
 	everyNode(sf, (node) => {
 		if (isPropertyAccessExpression(node) && node.name.getStart(sf) === pos) found.push({ ...asNumber(sf, node.expression), at: pos });
+	});
+	return found;
+};
+
+/** A joined record given where its id is meant: compared with an id, looked up by, or handed to what takes one. */
+const idOfRecord = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	const record = RECORD_NOT_ID.exec(message)?.[1];
+	if (record === undefined) return [];
+	const end = sf.text.indexOf(record, pos) + record.length;
+	return [{ at: pos, edits: [{ start: end, end, text: '?.id' }], said: message }];
+};
+
+/** A bracket too many, or one left out before the next read of a request. */
+const brackets = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	if (message.startsWith("',' expected"))
+		return sf.text.charAt(pos) === '}'
+			? [{ at: pos, edits: [{ start: pos, end: pos + 1, text: '' }], said: 'one closing bracket too many: left out' }]
+			: [];
+	const at = propertiesAt(sf, pos).at(-1),
+		read = at?.parent;
+	if (at === undefined || read === undefined || !isObjectLiteralExpression(read) || !message.includes('is no relation of')) return [];
+	if (!isObjectLiteralExpression(at.initializer) || valuesOf(at.initializer)?.has('model') !== true) return [];
+	const end = read.properties[read.properties.indexOf(at) - 1]?.getEnd();
+	return end === undefined
+		? []
+		: [{ at: pos, edits: [{ start: end, end, text: ' }' }], said: `a closing bracket is missing before ${propKeyName(at.name)}: added` }];
+};
+
+const UNITS: ReadonlySet<string> = new Set(['day', 'week', 'month', 'quarter', 'year']);
+/** A group's key read by the unit it was cut to, `key.month` of `by: [{ month: 'placed' }]`: it is named for its field. */
+const unitRead = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	const unit = /^Property '(\w+)' does not exist on type '\{ readonly /.exec(message)?.[1];
+	if (unit === undefined || !UNITS.has(unit)) return [];
+	const fields = new Set<string>(),
+		reads: Expression[] = [];
+	everyNode(sf, (node) => {
+		if (isPropertyAssignment(node) && propKeyName(node.name) === unit) fields.add(stringTextOf(node.initializer) ?? '');
+		if (isPropertyAccessExpression(node) && node.name.getStart(sf) === pos && /\bkey\??$/.test(node.expression.getText(sf)))
+			reads.push(node);
+	});
+	return reads.flatMap((node) =>
+		[...fields].map((field) => {
+			const own = `${sf.text.slice(node.getStart(sf), pos).replace(/\??\.\s*$/, '')}[${quoted(field)}]`;
+			return {
+				at: pos,
+				edits: [{ start: node.getStart(sf), end: node.getEnd(), text: unit === 'year' ? `Number(${own}?.slice(0, 4))` : own }],
+				said: `a group by { ${unit}: ${quoted(field)} } is keyed ${quoted(field)}, the first day of its ${unit}`
+			};
+		})
+	);
+};
+
+/** A page taken as the list of its rows: `r.orders.map(…)`, `for (const o of r.orders)`, `r.orders[0]`. */
+const pageOfRows = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	if (!PAGE_AS_LIST.test(message)) return [];
+	const found: number[] = [];
+	everyNode(sf, (node) => {
+		// (the innermost at that place stands last)
+		if (isPropertyAccessExpression(node) && node.name.getStart(sf) === pos) found.push(node.expression.getEnd());
+		else if (isElementAccessExpression(node) && (node.getStart(sf) === pos || node.argumentExpression.getStart(sf) === pos))
+			found.push(node.expression.getEnd());
+		else if (isForOfStatement(node) && node.expression.getStart(sf) === pos) found.push(node.expression.getEnd());
+		else if (isSpreadElement(node) && node.expression.getStart(sf) === pos) found.push(node.expression.getEnd());
+	});
+	return found
+		.slice(-1)
+		.map((end) => ({ at: pos, edits: [{ start: end, end, text: '.rows' }], said: 'a read answers a page: its rows are <read>.rows' }));
+};
+const PAGE_AS_LIST =
+	/^(?:Type 'Page<.*\[Symbol\.iterator\]|Property '(?:at|concat|entries|every|filter|find|findIndex|findLast|flat|flatMap|forEach|includes|indexOf|join|length|map|reduce|reverse|slice|some|sort|toSorted|values)' does not exist on type 'Page<|Element implicitly has an 'any' type.*type 'Page<)/s;
+
+/**
+ * What a script reads of a value that may be missing, which would stop it there: `row.done_on.slice(0, 7)` read as
+ * `row.done_on?.slice(0, 7)`, an order of texts by an empty one, and a list gone through as an empty one.
+ */
+export const guardOf = (sf: SourceFile, start: number, end: number): readonly Edit[] => {
+	const found: Edit[] = [];
+	everyNode(sf, (node) => {
+		if (found.length > 0 || node.getStart(sf) !== start || node.getEnd() !== end) return;
+		const { parent } = node;
+		if ((isForOfStatement(parent) || isSpreadElement(parent)) && parent.expression === node)
+			found.push({ start, end, text: `(${sf.text.slice(start, end)} ?? [])` });
+		if (!isAccess(parent) || parent.expression !== node || parent.questionDotToken !== undefined) return;
+		const chain = [parent];
+		for (let at = parent.parent; isAccess(at) && at.expression === chain.at(-1); at = at.parent) chain.push(at);
+		if (writtenTo(chain.at(-1) ?? parent)) return;
+		const order = chain.find((one) => isPropertyAccessExpression(one) && one.name.text === 'localeCompare')?.expression;
+		if (order !== node)
+			found.push(
+				isPropertyAccessExpression(parent)
+					? { start: sf.text.lastIndexOf('.', parent.name.getStart(sf)), end: sf.text.lastIndexOf('.', parent.name.getStart(sf)), text: '?' }
+					: { start: end, end, text: '?.' }
+			);
+		if (order !== undefined) found.push({ start, end: start, text: '(' }, { start: order.getEnd(), end: order.getEnd(), text: ' ?? "")' });
+	});
+	return found;
+};
+const isAccess = (node: Node): node is PropertyAccessExpression | ElementAccessExpression =>
+	isPropertyAccessExpression(node) || isElementAccessExpression(node);
+/** Whether a place is written to, `row.party.name = …`: nothing is written through `?.`. */
+const writtenTo = (place: Node): boolean => {
+	const { parent } = place;
+	return (
+		(isPrefixUnaryExpression(parent) &&
+			(parent.operator === SyntaxKind.PlusPlusToken || parent.operator === SyntaxKind.MinusMinusToken)) ||
+		isPostfixUnaryExpression(parent) ||
+		(isBinaryExpression(parent) &&
+			parent.left === place &&
+			parent.operatorToken.kind >= SyntaxKind.FirstAssignment &&
+			parent.operatorToken.kind <= SyntaxKind.LastAssignment)
+	);
+};
+
+/** Numbers ordered as texts are, `a.count.localeCompare(b.count)`: by their difference. */
+const orderedNumbers = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	if (!message.startsWith("Property 'localeCompare' does not exist on type 'number'")) return [];
+	const found: Mend[] = [];
+	everyNode(sf, (node) => {
+		if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression) || node.expression.name.getStart(sf) !== pos) return;
+		const [other] = node.arguments;
+		if (other === undefined) return;
+		found.push({
+			at: pos,
+			edits: [
+				{
+					start: node.getStart(sf),
+					end: node.getEnd(),
+					text: `(${node.expression.expression.getText(sf)} - (${other.getText(sf)}))`
+				}
+			],
+			said: 'numbers have no localeCompare: ordered by a - b'
+		});
 	});
 	return found;
 };
@@ -490,6 +675,11 @@ export function mendsOf(
 		...[askedOtherwise(sf, one) ?? sourceFile(sf, one)].filter((mend) => mend !== undefined),
 		...rounded(sf, one),
 		...groupsCounted(one),
+		...orderedNumbers(sf, one),
+		...pageOfRows(sf, one),
+		...unitRead(sf, one),
+		...idOfRecord(sf, one),
+		...brackets(sf, one),
 		...modelMeant(sf, one, models),
 		...linkNamed(sf, one),
 		...leftOut(sf, one),
@@ -507,7 +697,7 @@ export function mendsOf(
 /** The text with these edits in it, and where each mend's own text landed. */
 export function mended(
 	text: string,
-	mends: readonly Mend[]
+	mends: readonly Pick<Mend, 'edits'>[]
 ): { readonly text: string; readonly spans: readonly (readonly { readonly start: number; readonly end: number }[])[] } {
 	const edits = mends
 		.flatMap(({ edits }, of) => edits.map((edit) => ({ ...edit, of })))

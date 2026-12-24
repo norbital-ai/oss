@@ -83,9 +83,11 @@ import type {
 	Is,
 	ModelName,
 	ReadSyncName,
-	ReadableName
+	ReadableName,
+	Row,
+	RowState
 } from '../decl/names.ts';
-import type { StartInput } from '../decl/runtime/facilities.ts';
+import type { StartInput, StartOutput } from '../decl/runtime/facilities.ts';
 import type { AutomationSpecOf } from '../decl/runtime/names.ts';
 import type { SyncControlInput } from '../decl/runtime/sync.ts';
 import type { FileRef, Id, Json } from '../decl/values.ts';
@@ -207,10 +209,24 @@ import {
 type NativeAnswers = ReturnType<typeof nativeAnswers>;
 /** An untyped request's decoded pages or aggregates; dynamic field values retain their native values. */
 type NativeReadAnswer = Effect.Success<ReturnType<NativeAnswers['wire']>>;
-/** Actual revision images decoded against the running manifest, without an unrelated authored type claim. */
-type NativeHistory = Effect.Success<ReturnType<NativeAnswers['history']>>;
+const KitRevision = Schema.Struct({
+	revision: Schema.Int,
+	at: input_schema({ kind: 'instant' }).pipe(Schema.decodeTo(Schema.String)),
+	actor: Schema.NullOr(Schema.Struct({ kind: Schema.String, id: Schema.String })),
+	cause: Schema.Literals(['direct', 'cascade', 'derived', 'seed', 'erased'])
+});
+/** A record's revisions, oldest first, each with the fields it changed as the model declares them. */
+type KitHistory<C> = readonly (typeof KitRevision.Type & {
+	readonly changed: Partial<Omit<Row<C>, 'id' | keyof RowState>>;
+})[];
 /** A native queued-job receipt, including the actual written records or held approval. */
 type NativeJobAnswer = Effect.Success<ReturnType<NativeAnswers['queued']>>;
+/** What starting `A` answers: a call's declared output, or a run's receipt. */
+type KitRunAnswer<A> = string extends A
+	? Json | NativeJobAnswer
+	: AutomationSpecOf<A> extends { mode: 'call' }
+		? StartOutput<A>
+		: NativeJobAnswer;
 interface KitQuery {
 	<const R extends ReadRequestBase>(
 		request: ReadRequest<R>
@@ -253,13 +269,16 @@ interface Caller {
 		model: Is<C, ReadableName>,
 		id: NoInfer<Id<C>>,
 		options?: HistoryOptions<C>
-	): Effect.Effect<NativeHistory, ReadFailed>;
+	): Effect.Effect<KitHistory<C>, ReadFailed>;
 	readonly act: KitAct;
-	/** Decodes the native job receipt or call output with the supplied result schema. */
-	run<const A extends string, O>(
+	/**
+	 * Starts an automation: answers a call's declared output, or a run's receipt, with native decoded values. An `output`
+	 * schema decodes that answer further (a narrower shape, or an automation named only as the test runs).
+	 */
+	run<const A extends string, O = KitRunAnswer<A>>(
 		automation: string extends A ? string : Is<A, AutomationName>,
 		input: NoInfer<string extends A ? Json : StartInput<A>>,
-		output: Schema.Decoder<O>,
+		output?: Schema.Decoder<O>,
 		options?: NoInfer<AutomationSpecOf<A> extends { mode: 'call' } ? never : { id?: string }>
 	): Effect.Effect<O, ActFailure | Schema.SchemaError>;
 	/** Native manual sync control through its real host route. */
@@ -670,10 +689,7 @@ const nativeAnswers = (manifest: EngineManifest) => {
 	const revisions = (model: string) =>
 		Schema.Array(
 			Schema.Struct({
-				revision: Schema.Int,
-				at: input_schema({ kind: 'instant' }).pipe(Schema.decodeTo(Schema.String)),
-				actor: Schema.NullOr(Schema.Struct({ kind: Schema.String, id: Schema.String })),
-				cause: Schema.Literals(['direct', 'cascade', 'derived', 'seed', 'erased']),
+				...KitRevision.fields,
 				changed: Schema.Struct(anyColumns(model))
 			})
 		);
@@ -823,15 +839,16 @@ const nativeAnswers = (manifest: EngineManifest) => {
 			native(() => claimed<ReadAnswer<R>>(requestAnswer(request)), value),
 		/** The same answer for a request no generated name types (`wire_query`). */
 		wire: (request: unknown, value: unknown) => native(() => requestAnswer(request), value),
-		history: (model: string, value: unknown) => native(() => revisions(model), value),
-		run: (name: string, value: unknown) =>
+		history: <C>(model: string, value: unknown) =>
+			native(() => claimed<KitHistory<C>>(revisions(model)), value),
+		run: <A = unknown>(name: string, value: unknown) =>
 			Effect.gen(function* () {
 				const automation = m.automations[name];
-				if (automation?.mode !== 'call') return yield* native(() => startCodec, value);
+				if (automation?.mode !== 'call') return yield* native(() => claimed<A>(startCodec), value);
 				const result = yield* Schema.decodeUnknownEffect(
 					Schema.Struct({ kind: Schema.Literal('committed'), output: Schema.Unknown })
 				)(value);
-				return yield* native(() => output_schema(m, automation.output), result.output);
+				return yield* native(() => claimed<A>(output_schema(m, automation.output)), result.output);
 			}),
 		map: <const A extends ActMap>(value: unknown, input: KitActInput<A>) =>
 			native(() => claimed<KitActAnswer<A>>(mapCodec(input)), value),
@@ -1768,7 +1785,7 @@ export const test_engine = <P extends TestPorts = never>(
 					options: HistoryOptions<C> = {}
 				) => {
 					return read('history', [model, id, options]).pipe(
-						Effect.flatMap((value) => answer.history(model, value).pipe(Effect.mapError(readError)))
+						Effect.flatMap((value) => answer.history<C>(model, value).pipe(Effect.mapError(readError)))
 					);
 				};
 				return {
@@ -1784,10 +1801,10 @@ export const test_engine = <P extends TestPorts = never>(
 									: answer.map(value, acts).pipe(Effect.orDie)
 							)
 						),
-					run: <const A extends string, O>(
+					run: <const A extends string, O = KitRunAnswer<A>>(
 						name: string extends A ? string : Is<A, AutomationName>,
 						input: NoInfer<string extends A ? Json : StartInput<A>>,
-						output: Schema.Decoder<O>,
+						output?: Schema.Decoder<O>,
 						opts?: { id?: string }
 					) =>
 						sendAct({
@@ -1803,9 +1820,12 @@ export const test_engine = <P extends TestPorts = never>(
 							Effect.flatMap((value) =>
 								value.kind === 'running'
 									? Effect.die(value)
-									: answer.run(name, value).pipe(Effect.orDie)
-							),
-							Effect.flatMap(Schema.decodeUnknownEffect(output))
+									: output === undefined
+										? answer.run<O>(name, value).pipe(Effect.orDie)
+										: answer
+												.run(name, value)
+												.pipe(Effect.orDie, Effect.flatMap(Schema.decodeUnknownEffect(output)))
+							)
 						),
 					sync_control: <const M extends string, const S extends string>(
 						model: Is<M, ModelName>,

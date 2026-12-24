@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isUnionType, TypeFlags, type Type } from '@typescript/native/unstable/async';
-import type { Expression, SourceFile } from '@typescript/native/unstable/ast';
+import type { Expression, Node, SourceFile } from '@typescript/native/unstable/ast';
 import { Deferred, Duration, Effect, Exit, Option, Queue } from 'effect';
 import type {
 	DescribedType,
@@ -17,7 +17,7 @@ import type {
 	TypeDescribeInput
 } from '../../typing.ts';
 import { startCompiler, TypingError, type Compiler } from './process.ts';
-import { asNumber, mended, mendsOf, modelsRead, type Mend } from './mend.ts';
+import { asNumber, guardOf, mended, mendsOf, modelsRead, type Edit, type Mend } from './mend.ts';
 import {
 	ANSWER_BY_MODEL,
 	arithmeticOperands,
@@ -26,12 +26,15 @@ import {
 	givenTo,
 	inSort,
 	insideToolCall,
+	isDynamicJsonTypeString,
 	isUntypedValueDiagnostic,
 	lintScriptAst,
 	namesAtOffset,
 	namesType,
+	nodeAtSpan,
 	numberAsWritten,
 	placesSet,
+	recordAsId,
 	REQUEST_BY_MODEL,
 	scriptLineCol,
 	scriptMessage,
@@ -471,8 +474,12 @@ const typesQuestion = (input: TypeDescribeInput): Question<readonly DescribedTyp
 const NO_SUCH_NAME: ReadonlySet<number> = new Set([2339, 2551, 7053]);
 /** The checker's codes for an argument its function does not take. */
 const WRONG_ARGUMENT: ReadonlySet<number> = new Set([2345, 2769]);
+/** The checker's codes for a value that may be missing where it is read. */
+const MAY_BE_MISSING: ReadonlySet<number> = new Set([2531, 2532, 2533, 18047, 18048, 18049]);
 /** The checker's codes for a value that does not fit where it goes. */
 const MISFIT: ReadonlySet<number> = new Set([2322, 2345]);
+/** A text the script worked out, given where one of a few is taken: only the run can tell. */
+const ONE_OF_TEXTS = /Type '(?:readonly )?string(?:\[\])?(?: \| (?:null|undefined))*' is not assignable to type '(?:readonly )?\(?"/;
 /** The checker's codes for arithmetic on what is no number. */
 const ARITHMETIC: ReadonlySet<number> = new Set([2362, 2363, 2365]);
 /** The checker's codes for what stops a script as it runs, or can only answer wrongly, wherever it stands. */
@@ -515,6 +522,7 @@ const verdictOn = async (
 	if (BREAKS.has(code)) return when(!namesType(source, pos, end) && !message.includes(ONE_OF_MANY));
 	if (NO_SUCH_NAME.has(code))
 		return when(!setByScript(source, pos, end, places) && !triedBesideAnother(source, pos, end, missing));
+	if (recordAsId(message, source, pos) !== undefined) return 'stands';
 	if (WRONG_ARGUMENT.has(code)) {
 		const to = givenTo(source, pos, end);
 		return to === 'date' && / \| null'|'null'/.test(message)
@@ -573,6 +581,12 @@ const counts = async (checker: Language['project']['checker'], type: Type | unde
 	return !adds && (kind === 'date' || kind === 'amount');
 };
 
+/** Whether a value is `Json`, whose shape nobody declared (what the script was given as `input`): nothing is known to be missing of it. */
+const isFree = async (checker: Language['project']['checker'], node: Node | undefined): Promise<boolean> => {
+	const type = node === undefined ? undefined : await checker.getTypeAtLocation(node);
+	return type !== undefined && isDynamicJsonTypeString(await checker.typeToString(type));
+};
+
 /** The amounts a script adds up or compares by size as they are, which JavaScript does as text: `told`, where all beside one are numbers. */
 const amountsAsText = async (
 	{ project: { checker } }: Language,
@@ -606,14 +620,21 @@ const scriptErrors = async (
 		file,
 		root,
 		source,
-		wrapped
+		wrapped,
+		settled
 	}: {
 		readonly file: string;
 		readonly root: string;
 		readonly source: SourceFile;
 		readonly wrapped: string;
+		readonly settled: boolean;
 	}
-): Promise<{ readonly errors: readonly ScriptDiagnostic[]; readonly mends: readonly Mend[]; readonly at: readonly number[] }> => {
+): Promise<{
+	readonly errors: readonly ScriptDiagnostic[];
+	readonly mends: readonly Mend[];
+	readonly at: readonly number[];
+	readonly guards: readonly Edit[];
+}> => {
 	const { program } = s.project;
 	const raw = [
 		...(await program.getSyntacticDiagnostics(file)),
@@ -625,14 +646,24 @@ const scriptErrors = async (
 	let untold = false;
 	const out: ScriptDiagnostic[] = [],
 		complaints: { readonly pos: number; readonly message: string }[] = [];
+	const guards: Edit[] = [],
+		maybe: { readonly name: string; readonly pos: number }[] = [];
 	for (const d of raw) {
+		if (MAY_BE_MISSING.has(d.code)) {
+			if (await isFree(s.project.checker, nodeAtSpan(source, d.pos, d.end))) continue;
+			const guard = guardOf(source, d.pos, d.end),
+				name = source.text.slice(d.pos, d.end).trim();
+			guards.push(...guard);
+			if (guard.length > 0 && !maybe.some((one) => one.name === name)) maybe.push({ name, pos: d.pos });
+			continue;
+		}
 		// a call with overloads says only that none matched: what is wrong stands under its last one
 		const said = (d.code === 2769 ? d.messageChain?.at(-1)?.messageChain?.at(-1) : undefined) ?? d,
 			flat = placeless(
 				[said.text, ...(said.messageChain ?? []).map((m) => m.text)].join(' '),
 				root
 			);
-		if (isUntypedValueDiagnostic(d.code, flat)) {
+		if (isUntypedValueDiagnostic(d.code, flat) || (settled && MISFIT.has(d.code) && ONE_OF_TEXTS.test(flat))) {
 			untold ||= MISFIT.has(d.code) && insideToolCall(source, d.pos, d.end);
 			continue;
 		}
@@ -654,6 +685,14 @@ const scriptErrors = async (
 			...(at === undefined ? {} : { at })
 		});
 	}
+	const [first] = maybe;
+	if (first !== undefined)
+		out.push({
+			code: 'code-mode/may-be-missing',
+			severity: 'warning',
+			...scriptLineCol(wrapped, first.pos),
+			message: `Where one of these is missing, nothing was read of it: ${maybe.slice(0, 4).map(({ name }) => name).join(', ')}${maybe.length > 4 ? ', …' : ''}`
+		});
 	const amounts = await amountsAsText(s, source);
 	for (const { node, told } of amounts) {
 		const pos = node.getStart(source),
@@ -670,7 +709,8 @@ const scriptErrors = async (
 	const found = (errors: readonly ScriptDiagnostic[]) => ({
 		errors,
 		mends,
-		at: complaints.map(({ pos }) => pos)
+		at: complaints.map(({ pos }) => pos),
+		guards
 	});
 	const shadow = out.find((d) => d.code === 'TS2300' && d.message.includes("'input'"));
 	if (shadow !== undefined)
@@ -704,10 +744,10 @@ type ScriptAnswer = {
 	readonly mends: readonly Mend[];
 	readonly wrong: readonly number[];
 };
-const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptAnswer> => {
+const scriptQuestion = (input: ScriptCheckInput, code: string, held: boolean): Question<ScriptAnswer> => {
 	const names = (input.inputNames ?? []).map((name) => `readonly ${name}: string;`).join(' ');
-	// (a set made empty holds whatever is put in it, as a list or a map made empty does)
-	const own = `interface SetConstructor { new (): Set<any>; }${names === '' ? '' : ` declare const inputs: { ${names} };`}`,
+	// (a set made empty holds whatever is put in it, as a list or a map made empty does; so does an object)
+	const own = `interface SetConstructor { new (): Set<any>; } interface ObjectConstructor { entries<T = any>(of: { [name: string]: T } | ArrayLike<T>): [string, T][]; values<T = any>(of: { [name: string]: T } | ArrayLike<T>): T[]; }${names === '' ? '' : ` declare const inputs: { ${names} };`}`,
 		inputs = /(?:^|\n)\s*(?:import|export)\b/.test(input.scopeDts)
 			? `\ndeclare global { ${own.replace('declare const', 'const')} }\n`
 			: `\n${own}\n`;
@@ -732,7 +772,8 @@ const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptA
 					? {}
 					: { allowMultiMutation: input.allowMultiMutation })
 			});
-			const found = await scriptErrors(s, { file, root, source, wrapped }),
+			const apart = constantsGiven(source),
+				found = await scriptErrors(s, { file, root, source, wrapped, settled: held || apart.length === 0 }),
 				inCode = (offset: number) => offset - opening.length;
 			const types = found.errors.filter(
 				(d) =>
@@ -750,7 +791,7 @@ const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptA
 				? {
 						casts,
 						result: { ok: false, diagnostics: [...errors, ...warnings] },
-						apart: constantsGiven(source).map(inCode),
+						apart: apart.map(inCode),
 						mends: found.mends.map((mend) => ({
 							...mend,
 							at: inCode(mend.at),
@@ -761,7 +802,7 @@ const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptA
 				: {
 						result: {
 							ok: true,
-							js: stripScriptToJs(wrapped, code, linted.implicitFinalExpr),
+							js: guarded(wrapped, code, found.guards, linted.implicitFinalExpr),
 							warnings
 						},
 						casts,
@@ -771,6 +812,17 @@ const scriptQuestion = (input: ScriptCheckInput, code: string): Question<ScriptA
 					};
 		}
 	};
+};
+
+/** The script as it runs: read past what is missing, with the answer it ends on returned. */
+const guarded = (wrapped: string, code: string, guards: readonly Edit[], answer: Parameters<typeof stripScriptToJs>[2]): string => {
+	const moved = (at: number) =>
+		guards.reduce((to, { start, end, text }) => (start < at ? to + text.length - (end - start) : to), at);
+	return stripScriptToJs(
+		mended(wrapped, [{ edits: guards }]).text,
+		code,
+		answer && { start: moved(answer.start), end: moved(answer.end) }
+	);
 };
 
 /** The text without these parts, whose places stay blank: what stands after them stays where it was. */
@@ -792,14 +844,14 @@ const scriptChecked = (
 ): Effect.Effect<Metered<ScriptCheckResult>, TypingError> =>
 	Effect.gen(function* () {
 		let cpuMs = 0;
-		const check = Effect.fnUntraced(function* (code: string) {
-			const { answer, cpuMs: spent } = yield* ask(scriptQuestion(input, code));
+		const check = Effect.fnUntraced(function* (code: string, held = true) {
+			const { answer, cpuMs: spent } = yield* ask(scriptQuestion(input, code, held));
 			cpuMs += spent;
 			return { ...answer, code };
 		});
-		const written = yield* check(input.code);
+		const written = yield* check(input.code, false);
 		if (written.result.ok && written.casts.length === 0) return { answer: written.result, cpuMs };
-		const first = written.result.ok ? yield* check(without(input.code, written.casts)) : written;
+		const first = written.result.ok ? yield* check(without(input.code, written.casts), false) : written;
 		if (first.result.ok) return { answer: first.result, cpuMs };
 		let refused = first;
 		if (first.apart.length > 0) {

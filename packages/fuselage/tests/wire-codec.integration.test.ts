@@ -118,7 +118,7 @@ const open = Effect.fn('Test.wireCodec')(function* () {
 			),
 			Effect.map((answer) => answer.items.rows[0] ?? null)
 		);
-	return { t, context, authority, act, get };
+	return { t, context, route, authority, act, get };
 });
 const fileScope = Effect.runSync(Scope.make());
 afterAll(() => Effect.runPromise(Scope.close(fileScope, Exit.void)));
@@ -149,6 +149,29 @@ describe('wire codec: one shape per kind, both ways', () => {
 			expect(page).toMatchObject({
 				rows: [{ key: { day: '2026-01-01' }, count: 1, sum: { amount: '1.50' } }]
 			});
+		})
+	);
+	it.live('an aggregate counts a period by the unit it starts in and measures its ends', () =>
+		Effect.gen(function* () {
+			const { route, authority } = yield* shared;
+			const { answers } = yield* q_reply(route, authority, {
+				reads: [
+					{ m: 'query', a: [{ items: { aggregate: { count: true, by: [{ month: 'slot' }, 'span.from'], min: ['slot.start', 'span.to'] } } }] },
+					{ m: 'query', a: [{ items: { aggregate: { max: ['slot.start', 'slot.end', 'span.from'] } } }] }
+				]
+			});
+			const start = '2026-01-02T09:00:00.000Z';
+			expect(answers).toEqual([
+				{
+					items: {
+						rows: [
+							{ key: { slot: '2026-01-01', 'span.from': '2026-01-01' }, count: 1, min: { 'slot.start': start, 'span.to': null } }
+						],
+						next: null
+					}
+				},
+				{ items: { max: { 'slot.start': start, 'slot.end': null, 'span.from': '2026-01-01' } } }
+			]);
 		})
 	);
 	it.live('a seed pack written from plain values loads back as the read shape', () =>
@@ -192,6 +215,43 @@ describe('wire codec: one shape per kind, both ways', () => {
 				slot: input.slot
 			};
 			expect((yield* a.get(id))?.['seen']).toEqual({ before: shape, query: shape });
+		})
+	);
+	it.live('a read sorts by where a period starts, page after page', () =>
+		Effect.gen(function* () {
+			const { route, authority, act } = yield* shared;
+			const at = (name: string, from: string, start: string | null) => ({
+				...input, name, span: { from, to: null }, slot: start === null ? null : { start, end: null }
+			});
+			committed(yield* act({
+				'items.create': [
+					at('second', '2026-05-02', '2026-05-02T09:00:00.000Z'),
+					at('unplanned', '2026-05-04', null),
+					at('first', '2026-05-01', '2026-05-01T09:00:00.000Z'),
+					at('third', '2026-05-03', '2026-05-02T10:00:00.000Z')
+				]
+			}));
+			const NamesPage = Schema.Struct({
+				items: Schema.Struct({ rows: Schema.Array(Schema.Struct({ name: Schema.String })), next: Schema.NullOr(Schema.String) })
+			});
+			const names = Effect.fnUntraced(function* (order_by: Json) {
+				const seen: string[] = [];
+				const pages: (string | null)[] = [null];
+				for (const after of pages) {
+					const reply = yield* q_reply(route, authority, {
+						reads: [{ m: 'query', a: [{ items: {
+							fields: ['name'], where: { name: { in: ['first', 'second', 'third', 'unplanned'] } }, order_by, limit: 1, ...(after === null ? {} : { after })
+						} }] }]
+					});
+					const { items } = yield* Schema.decodeUnknownEffect(NamesPage)(reply.answers[0]);
+					seen.push(...items.rows.map((row) => row.name));
+					if (items.next !== null) pages.push(items.next);
+				}
+				return seen;
+			});
+			expect(yield* names({ span: 'asc' })).toEqual(['first', 'second', 'third', 'unplanned']);
+			expect(yield* names({ slot: 'asc' })).toEqual(['first', 'second', 'third', 'unplanned']);
+			expect(yield* names({ slot: 'desc' })).toEqual(['unplanned', 'third', 'second', 'first']);
 		})
 	);
 	it.live('a live delta carries the shapes a read gives', () =>

@@ -642,7 +642,8 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 				[from]: { type: 'string', format }, [to]: { type: ['string', 'null'], format }
 			}, required: [from, to] };
 		},
-		signature: (k) => `period<${k.of}>`, traits: OPAQUE
+		// (a period sorts by its start)
+		signature: (k) => `period<${k.of}>`, traits: { ...OPAQUE, sortable: true }
 	},
 	enum: {
 		schema: (k) => Schema.Literals(k.values), json: (k) => ({ enum: [...k.values] }),

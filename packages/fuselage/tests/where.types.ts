@@ -36,7 +36,7 @@ void p4;
 void p5;
 
 // ── OrderBy<C> ──
-is<Eq<Sortable<'sites'>, 'id' | 'name' | 'customer' | 'created_at' | 'updated_at'>>(true); // point, period and unexposed fields are not sortable
+is<Eq<Sortable<'sites'>, 'id' | 'name' | 'customer' | 'open' | 'created_at' | 'updated_at'>>(true); // a period sorts by its start; point and unexposed fields do not
 const o: OrderBy<'orders'>[] = ['id', { id: 'desc' }, 'due', { placed_at: 'desc' }, ['status', { created_at: 'asc' }]];
 void o;
 // @ts-expect-error O1 a vector field has no order

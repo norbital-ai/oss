@@ -311,7 +311,7 @@ describe('kind', () => {
 				.filter(([, entry]) => !entry.traits.sortable)
 				.map(([kind]) => kind)
 				.sort(),
-			['custom', 'file', 'json', 'object', 'period', 'point', 'record', 'union', 'vector']
+			['custom', 'file', 'json', 'object', 'point', 'record', 'union', 'vector']
 		);
 	});
 

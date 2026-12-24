@@ -187,6 +187,9 @@ export function matches(
 	}
 }
 
+/** What a value sorts by: a period, where it starts. */
+const sortable = (value: Value): Value => value_object(value) ? (value['from'] ?? value['start'] ?? value) : value;
+
 /** Nulls last ascending and first descending. */
 export function sortRows<R extends { readonly [f: string]: Value }>(
 	rows: readonly R[],
@@ -199,8 +202,8 @@ export function sortRows<R extends { readonly [f: string]: Value }>(
 				k.field
 					.split('.')
 					.reduce<Value | undefined>((o, f) => (value_object(o) ? o[f] : undefined), r);
-			const a = at(x) ?? null,
-				b = at(y) ?? null;
+			const a = sortable(at(x) ?? null),
+				b = sortable(at(y) ?? null);
 			const c = a === b ? 0 : a === null ? 1 : b === null ? -1 : cmpVal(a, b);
 			const dir = k.near !== undefined ? 'asc' : k.dir;
 			if (c !== 0) return dir === 'asc' ? c : -c;

@@ -342,6 +342,16 @@ it.effect('sort: nulls last ascending and first descending', () =>
 			sortRows(rows, [{ field: 'n', dir: 'desc' }]).map((r) => r.id),
 			['b', 'a', 'c']
 		);
+		// a period sorts by where it starts
+		const stays = [
+			{ id: 'later', stay: { from: '2026-10-02', to: '2026-10-03' } },
+			{ id: 'none', stay: null },
+			{ id: 'earlier', stay: { from: '2026-10-01', to: null } }
+		];
+		assert.deepEqual(
+			sortRows(stays, [{ field: 'stay', dir: 'asc' }]).map((r) => r.id),
+			['earlier', 'later', 'none']
+		);
 	})
 );
 
