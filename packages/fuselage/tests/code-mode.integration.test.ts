@@ -957,6 +957,9 @@ describe('code-mode static script & result linter', () => {
 		}
 		const unsure = await lint(`${prices}const m = {}; for (const o of r.orders.rows) (m[o.title] ??= { sum: 0 }).sum += o.price; return m;`);
 		expect(unsure.ok ? unsure.warnings.map(({ message }) => message) : unsure).toEqual([expect.stringContaining('Number(x) first')]);
+		// (a number written as text is one to - and *, and a text to +)
+		const drawn = await lint('const y = 3.14159; return [y.toFixed(1) - 8, y.toFixed(1) * 2, y.toFixed(1) + 8];');
+		expect(drawn).toMatchObject({ ok: true, warnings: [] });
 		const words = await lint(`${prices}return r.orders.rows.map((o) => o.title + ': ' + o.price + (o.price > 100 ? '!' : ''));`);
 		expect(words.ok ? words.warnings : words).toEqual([]);
 		// an end that is still open is no time: it runs, and the answer says so
@@ -1069,6 +1072,33 @@ describe('code-mode static script & result linter', () => {
 				"const r = await tools.read({ request: { orders: { fields: ['title'] }, lines: { fields: ['quantity'], limit: 5 }, limit: 200 } }); return [r.orders.rows, r.lines.rows];",
 				'orders: { limit: 200, fields: ["title"] }, lines: { fields: ["quantity"], limit: 5 } }',
 				'limit goes inside each model'
+			],
+			[
+				"const r = await tools.read({ request: { orders: { fields: ['due_on'] } } }); const [first] = r.orders.rows; return await tools.read({ request: { orders: { where: { due_on: { gte: first?.due_on ?? null } } } } });",
+				'gte: first?.due_on ?? null }',
+				'first?.due_on ?? null may be null, which a filter takes as is_null: true alone: leave out the rows where it is'
+			],
+			// (declared apart, the null stands far below what the compiler points at)
+			[
+				"const r = await tools.read({ request: { orders: { fields: ['title', 'due_on'] } } }); const either = r.orders.rows.map((o) => ({ and: [{ title: { eq: o.title } }, { due_on: { eq: o.due_on } }] })); return await tools.read({ request: { orders: { where: { or: either } } } });",
+				'due_on: { eq: o.due_on }',
+				'o.due_on may be null, which a filter takes as is_null: true alone: leave out the rows where it is'
+			],
+			["const r = await tools.read({ request: { orders: { fields: ['title'] } } }); return { count: r.orders.total.count };", 'count: r.orders.total }', 'r.orders.total is the count'],
+			[
+				"const r = await tools.read({ request: { orders: { fields: ['title', 'net'] } } }); const by = new Map(); for (const o of r.orders.rows) by.set(o.title, o.net); return Object.entries(by).map(([title]) => title);",
+				'[...by.entries()].map',
+				'Object.entries of a Map or a Set is always empty: read as [...by.entries()]'
+			],
+			[
+				"const r = await tools.read({ request: { orders: { fields: ['slot'] } } }); return r.orders.rows.map((o) => (o.slot && o.slot.from) || '');",
+				'o.slot && o.slot.start',
+				'o.slot is { start, end }'
+			],
+			[
+				"const r = await tools.read({ request: { lines: { fields: ['quantity'] }, orders: { fields: ['title'], depot: { fields: ['name'] } }, order_by: ['title'], limit: 9 } }); return r;",
+				'depot: { fields: ["name"] }, order_by: ["title"], limit: 9 }',
+				'what says how to read goes inside the model it follows'
 			],
 			[
 				"const r = await tools.read({ request: { orders: { fields: ['title'] }, limit: 200 } as any }); return r.orders.rows;",

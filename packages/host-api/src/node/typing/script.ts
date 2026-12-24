@@ -1047,6 +1047,9 @@ export function arithmeticOperands(
 		? { operands: [node.left, node.right], adds: ADDS.has(node.operatorToken.kind) }
 		: { operands: [node], adds: false };
 }
+/** Whether `node` is a number written as text, `x.toFixed(1)`: `-`, `*` and `/` take it as the number. */
+export const fixedNumber = (node: Node | undefined): boolean =>
+	node !== undefined && isCallExpression(node) && isPropertyAccessExpression(node.expression) && node.expression.name.text === 'toFixed';
 const ADDS: ReadonlySet<SyntaxKind> = new Set([SyntaxKind.PlusToken, SyntaxKind.PlusEqualsToken]);
 
 /** The operators that compare two texts letter by letter. */

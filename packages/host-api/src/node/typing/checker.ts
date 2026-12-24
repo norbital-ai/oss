@@ -17,13 +17,14 @@ import type {
 	TypeDescribeInput
 } from '../../typing.ts';
 import { startCompiler, TypingError, type Compiler } from './process.ts';
-import { asNumber, guardOf, mended, mendsOf, modelsRead, type Edit, type Mend } from './mend.ts';
+import { asNumber, filterValues, guardOf, listedByItself, listedByObject, mended, mendsOf, modelsRead, neverNull, type Edit, type Mend } from './mend.ts';
 import {
 	ANSWER_BY_MODEL,
 	arithmeticOperands,
 	askedInTurn,
 	castsGiven,
 	constantsGiven,
+	fixedNumber,
 	givenTo,
 	inSort,
 	insideToolCall,
@@ -482,6 +483,11 @@ const NOT_LISTED = 2488,
 	MAYBE_A_LIST = /(?:\[\]|Array(?:<.*>)?) \| (?:null|undefined)' must have a/;
 /** The checker's codes for a value that does not fit where it goes. */
 const MISFIT: ReadonlySet<number> = new Set([2322, 2345]);
+type Chained = { readonly text: string; readonly messageChain?: readonly Chained[] | undefined };
+/** A complaint and each reason the compiler gives for it, down to the last. */
+const chainOf = ({ text, messageChain = [] }: Chained): readonly string[] => [text, ...messageChain.flatMap(chainOf)];
+/** The words of a value that fits but for the null it may be. */
+const NULL_ALONE = "Type 'null' is not assignable to type";
 /** A text the script worked out, given where one of a few is taken: only the run can tell. */
 const ONE_OF_TEXTS = /Type '(?:readonly )?string(?:\[\])?(?: \| (?:null|undefined))*' is not assignable to type '(?:readonly )?\(?"/;
 /** The checker's codes for arithmetic on what is no number. */
@@ -543,8 +549,8 @@ const verdictOn = async (
 			types = await checker.getTypeAtLocation(operands);
 		// (what a `reduce` starts empty, `(least, row) => !least || row.on < least ? …`, is nothing the check can follow)
 		if (types.some((type) => type !== undefined && (type.flags & TypeFlags.Never) !== 0)) return 'runs';
-		for (const type of types)
-			if (!(await counts(checker, type, adds)))
+		for (const [i, type] of types.entries())
+			if (!(await counts(checker, type, adds)) && (adds || !fixedNumber(operands[i])))
 				return inSort(source, pos, end)
 					? { says: 'a - b sorts numbers, and this is text: the order was left as it came. Text sorts by a.localeCompare(b)' }
 					: 'stands';
@@ -612,6 +618,27 @@ const isFree = async (checker: Language['project']['checker'], node: Node | unde
 	return type !== undefined && isDynamicJsonTypeString(await checker.typeToString(type));
 };
 
+const EMPTY_OF_MAP = 'Object lists no entries, keys or values of a Map or a Set: [...map.entries()].';
+/** Each `Object.entries(map)` of a Map or a Set, which is always empty. */
+const mapsListedByObject = async ({ project: { checker } }: Language, source: SourceFile) => {
+	const listed = listedByObject(source),
+		types = await checker.getTypeAtLocation(listed.map(({ of }) => of)),
+		named = await Promise.all(types.map((type) => (type === undefined ? '' : checker.typeToString(type))));
+	return listed.filter((_, i) => /^(?:Map|Set)</.test(named[i] ?? ''));
+};
+
+/** Those of `values` that may be null, and may be something else. */
+const mayBeNull = async ({ project: { checker } }: Language, values: readonly Expression[]): Promise<readonly Expression[]> => {
+	const types = await checker.getTypeAtLocation(values),
+		found: Expression[] = [];
+	for (const [i, value] of values.entries()) {
+		const type = types[i],
+			arms = type !== undefined && isUnionType(type) ? await type.getTypes() : [];
+		if (arms.some(({ flags }) => (flags & TypeFlags.Null) !== 0)) found.push(value);
+	}
+	return found;
+};
+
 /** The amounts a script adds up or compares by size as they are, which JavaScript does as text: `told`, where all beside one are numbers. */
 const amountsAsText = async (
 	{ project: { checker } }: Language,
@@ -668,7 +695,8 @@ const scriptErrors = async (
 	const missing = raw.filter(({ code }) => NO_SUCH_NAME.has(code)).map(({ pos }) => pos),
 		places = placesSet(source);
 	/** Whether a call was let by with what the check cannot tell: what its answer holds is then not known either. */
-	let untold = false;
+	let untold = false,
+		nullGiven = false;
 	const out: ScriptDiagnostic[] = [],
 		complaints: { readonly pos: number; readonly message: string }[] = [];
 	const guards: Edit[] = [],
@@ -701,6 +729,7 @@ const scriptErrors = async (
 			{ message, at } = verdict === 'stands' ? scriptMessage(flat, source, d.pos) : { message: verdict.says },
 			names = verdict === 'stands' ? (namesAtOffset(source, d.pos) ?? []) : [];
 		if (verdict === 'stands') complaints.push({ pos: d.pos, message });
+		nullGiven ||= verdict === 'stands' && MISFIT.has(d.code) && chainOf(d).some((text) => text.includes(NULL_ALONE));
 		if (out.some((one) => one.line === line && one.message === message)) continue;
 		out.push({
 			code: `TS${d.code}`,
@@ -728,9 +757,17 @@ const scriptErrors = async (
 		if (out.some((one) => one.line === line && one.message === AMOUNT_AS_TEXT)) continue;
 		out.push({ code: 'code-mode/amount-as-text', severity: told ? 'error' : 'warning', line, column, message: AMOUNT_AS_TEXT });
 	}
+	const listed = await mapsListedByObject(s, source);
+	for (const { call } of listed) {
+		const pos = call.getStart(source);
+		complaints.push({ pos, message: EMPTY_OF_MAP });
+		out.push({ code: 'code-mode/empty-of-map', severity: 'error', ...scriptLineCol(wrapped, pos), message: EMPTY_OF_MAP });
+	}
 	const scope = complaints.length === 0 ? undefined : await s.source(`${root}/${SCOPE}`),
 		mends = [
 			...amounts.flatMap(({ node, told }) => (told ? [asNumber(source, node)] : [])),
+			...listed.map((one) => listedByItself(source, one)),
+			...(nullGiven ? (await mayBeNull(s, filterValues(source))).map((value) => neverNull(source, value)) : []),
 			...mendsOf(source, complaints, scope === undefined ? [] : modelsRead(scope))
 		];
 	const found = (errors: readonly ScriptDiagnostic[]) => ({

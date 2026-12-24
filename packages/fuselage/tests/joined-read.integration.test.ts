@@ -189,6 +189,17 @@ it.live('a link is filtered by what its own read gives, and finds only what the 
 			});
 			expect(bowls.replaceAll('\\', '')).toContain('"lines":{"count":2},"title":"First"');
 
+			// the layer lists a line without its order: some, none or every line is filtered by it, and so are the lines answered
+			const larger: Json = { quantity: { gt: 1 }, order: { is: { net: { lt: 6 } } } };
+			expect(yield* titles(admin, { lines: { some: larger } })).toEqual(['First']);
+			expect(yield* titles(admin, { lines: { none: larger } })).toEqual(['Second']);
+			expect(yield* titles(admin, { lines: { every: larger } })).toEqual([]);
+			const listed = yield* read(admin, { orders: { fields: ['title'], lines: { fields: ['quantity'], where: larger } } });
+			expect(listed.replaceAll('\\', '')).toMatch(/"title":"First","lines":\[\{[^{}]*"quantity":2\}\]/);
+			expect(listed.replaceAll('\\', '')).toContain('"title":"Second","lines":[]');
+			const totals = yield* read(admin, { orders: { fields: ['title'], lines: { where: larger, aggregate: { count: true } } } });
+			expect(totals.replaceAll('\\', '')).toContain('"title":"First","lines":{"count":1}');
+
 			// the clerk reads products of one code: what they may not read matches nothing, by name or by its absence
 			expect(yield* titles(clerk, cup)).toEqual([]);
 			expect(yield* titles(clerk, { lines: { some: { product: { is: { name: { eq: 'Bowl' } } } } } })).toEqual(['First']);

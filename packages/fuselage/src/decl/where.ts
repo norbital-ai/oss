@@ -172,7 +172,7 @@ type Hop<X, R> = X extends 'model' ? 'model' : `${X & string}.${R & string}`;
 type Next<T, X, R, O, S extends WhereMode> = X extends 'model'
 	? ModelWhere<T, O>
 	: WhereOver<T, Hop<X, R>, O, S>;
-/** A linked record's filter by its own model's read, whatever the layer that joins it offers. */
+/** A joined record's filter by its own model's read, whatever the layer that joins it offers. */
 type OwnWhere<T> = T extends ModelName ? WhereOver<T, T, 'default', 'own'> : never;
 type RefWhere<M, R, X, O, S extends WhereMode> =
 	OneTarget<M, R> extends infer T extends string
@@ -196,9 +196,9 @@ type AggOf<T, X, K, O> = {
 		: never;
 }[Visible<T, X, keyof Columns<T> & string, O>];
 type ManyWhere<T, X, R, O, S extends WhereMode> = {
-	some?: Next<T, X, R, O, S>;
-	none?: Next<T, X, R, O, S>;
-	every?: Next<T, X, R, O, S>;
+	some?: Next<T, X, R, O, S> | (S extends 'own' ? OwnWhere<T> : never);
+	none?: Next<T, X, R, O, S> | (S extends 'own' ? OwnWhere<T> : never);
+	every?: Next<T, X, R, O, S> | (S extends 'own' ? OwnWhere<T> : never);
 	count?: CmpOps<number>;
 	sum?: AggOf<T, Hop<X, R>, Summable, O>;
 	avg?: AggOf<T, Hop<X, R>, Summable, O>;
@@ -277,7 +277,7 @@ export type LayerWhere<C, P, O = 'default'> = [PathModel<C, P>] extends [infer T
 /** A layer predicate over layer `P` of `C`'s output `O` using pure wire values without policy `actor.*` variables. */
 export type QueryLayerWhere<C, P, O = 'default', S extends PureMode = 'none'> = [PathModel<C, P>] extends [infer T]
 	? T extends TargetName
-		? WhereOver<T, P, O, S>
+		? WhereOver<T, P, O, S> | (S extends 'own' ? OwnWhere<T> : never)
 		: never
 	: never;
 /** A predicate over a model with no exposure filter (an `id` input's picker filter). */

@@ -109,6 +109,17 @@ export function filteredApart(m: EngineManifest, a: Authority, path: string, out
 		: undefined;
 }
 
+/**
+ * The actor's own read of the model behind the layer `path`, where `where`, a filter of the rows there, names what that
+ * layer does not offer: `undefined` where it offers all of it.
+ */
+export function filteredBeyond(m: EngineManifest, a: Authority, path: string, output: string, where: Json) {
+	const more = beyondLayer(m, a, path, output);
+	return more !== undefined && filters(where).some((name) => more.fields.includes(name) || more.joins.includes(name))
+		? { model: more.model, output: more.output }
+		: undefined;
+}
+
 /** `node`, a read of `root`, as its layers answer it, with the second reads of what they do not offer. */
 export function apart(
 	m: EngineManifest,
@@ -140,8 +151,11 @@ export function apart(
 			} else if (more !== undefined && (more.joins.includes(relation) || more.fields.includes(relation)))
 				away.push([relation, below]);
 			else {
-				const linking =
-					more === undefined || joined.includes(relation) ? undefined : linkingModel(m, a, more.model, relation);
+				// (rows the layer lists are its own to give, but for a filter by what it does not offer of them)
+				const listed =
+					joined.includes(relation) &&
+					(below['where'] === undefined || filteredBeyond(m, a, `${path}.${relation}`, output, below['where']) === undefined);
+				const linking = more === undefined || listed ? undefined : linkingModel(m, a, more.model, relation);
 				if (linking === undefined) kept.push([relation, layer([...at, relation], below)]);
 				else beyond.push({ kind: 'children', at, as: relation, ...linking, node: { ...below, ...as_of } });
 			}

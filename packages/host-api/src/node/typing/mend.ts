@@ -4,6 +4,7 @@
 import {
 	SyntaxKind,
 	type ArrayLiteralExpression,
+	type CallExpression,
 	type ElementAccessExpression,
 	type Expression,
 	type Node,
@@ -244,6 +245,24 @@ const endsNamed = (sf: SourceFile, { pos }: Complaint): readonly Mend[] => {
 		? []
 		: otherEnds(sf, period.initializer).map(({ named, edits }) => ({ at: pos, edits, said: `${propKeyName(field.name)} is ${named}` }));
 };
+/** A period's end read off a row by the other kind's name for it: `row.slot.from` of `{ start, end }`. */
+const endRead = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	const [, name, first] = /^Property '(from|to|start|end)' does not exist on type '\{ readonly (from|start): /.exec(message) ?? [],
+		beside = name === undefined ? undefined : endsBeside([name]);
+	if (name === undefined || beside === undefined || beside.others[0] !== first) return [];
+	const other = beside.others[beside.written.findIndex((end) => end === name)] ?? name,
+		found: Mend[] = [];
+	everyNode(sf, (node) => {
+		if (!isPropertyAccessExpression(node) || node.name.getStart(sf) !== pos) return;
+		found.push({
+			at: pos,
+			edits: [{ start: pos, end: node.name.getEnd(), text: other }],
+			said: `${node.expression.getText(sf)} is { ${beside.others.join(', ')} }`
+		});
+	});
+	return found;
+};
+
 /** `limit` written beside the models of a request, inside each of them that states none. */
 const limitWithin = (request: ObjectLiteralExpression, limit: PropertyAssignment, sf: SourceFile): readonly Edit[] => {
 	const at = request.properties.findIndex((one) => one === limit),
@@ -261,6 +280,25 @@ const limitWithin = (request: ObjectLiteralExpression, limit: PropertyAssignment
 			const inside = read.getStart(sf) + 1;
 			return [{ start: inside, end: inside, text: ` limit: ${limit.initializer.getText(sf)},` }];
 		})
+	];
+};
+
+/** What says how to read, written right after a read it is not in (`orders: { … }, order_by: …, limit: 5`): inside it. */
+const optionsWithin = (request: ObjectLiteralExpression, at: PropertyAssignment, sf: SourceFile): readonly Edit[] => {
+	const option = (one: Node | undefined) => one !== undefined && isPropertyAssignment(one) && OF_ROWS.has(propKeyName(one.name) ?? ''),
+		{ properties } = request;
+	let first = properties.indexOf(at),
+		last = first;
+	while (option(properties[first - 1])) first--;
+	while (option(properties[last + 1])) last++;
+	const read = properties[first - 1],
+		held = read !== undefined && isPropertyAssignment(read) && isObjectLiteralExpression(read.initializer) ? read.initializer : undefined,
+		options = properties.slice(first, last + 1).filter(isPropertyAssignment),
+		inside = held?.properties.at(-1);
+	if (held === undefined || inside === undefined || options.some(({ name }) => hasProperty(held, propKeyName(name) ?? ''))) return [];
+	return [
+		{ start: inside.getEnd(), end: held.getEnd(), text: '' },
+		{ start: properties[last]?.getEnd() ?? at.getEnd(), end: properties[last]?.getEnd() ?? at.getEnd(), text: ' }' }
 	];
 };
 
@@ -400,13 +438,17 @@ const askedOtherwise = (sf: SourceFile, { pos, message }: Complaint): Mend | und
 
 	const request = around.at(-2);
 	if (
-		key === 'limit' &&
+		OF_ROWS.has(key) &&
 		around.length === 2 &&
 		request !== undefined &&
 		propKeyName(request.name) === 'request' &&
 		isObjectLiteralExpression(request.initializer)
-	)
-		return mend('limit goes inside each model', ...limitWithin(request.initializer, at, sf));
+	) {
+		const alone = request.initializer.properties.filter((one) => isPropertyAssignment(one) && OF_ROWS.has(propKeyName(one.name) ?? '')).length === 1;
+		return key === 'limit' && alone
+			? mend('limit goes inside each model', ...limitWithin(request.initializer, at, sf))
+			: move('what says how to read goes inside the model it follows', ...optionsWithin(request.initializer, at, sf));
+	}
 	const totals = besideTotals(sf, at, key);
 	if (totals !== undefined) return move(totals.said, ...totals.edits);
 	const order = around.find(({ name }) => propKeyName(name) === 'order_by');
@@ -663,6 +705,41 @@ const modelMeant = (sf: SourceFile, { pos, message }: Complaint, models: readonl
 		}));
 };
 
+/** The operators of a filter that hold one value each. */
+const OF_ONE_VALUE: ReadonlySet<string> = new Set(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'like']);
+/** What a script gives a filter's operators and works out as it runs. */
+export const filterValues = (sf: SourceFile): readonly Expression[] => {
+	const found: Expression[] = [];
+	everyNode(sf, (node) => {
+		if (isPropertyAssignment(node) && OF_ONE_VALUE.has(propKeyName(node.name) ?? '') && !empty(node.initializer))
+			found.push(node.initializer);
+	});
+	return found;
+};
+/** A filter's value that may be null, given as it is: the read takes any other, and refuses that one by its place. */
+export const neverNull = (sf: SourceFile, value: Expression): Mend => ({
+	at: value.getStart(sf),
+	edits: [{ start: value.getStart(sf), end: value.getEnd(), text: `(${value.getText(sf)})!` }],
+	said: `${value.getText(sf)} may be null, which a filter takes as is_null: true alone: leave out the rows where it is`
+});
+/** What `Object` is asked to list, each with the call that asks. */
+export const listedByObject = (sf: SourceFile): readonly { readonly call: CallExpression; readonly by: string; readonly of: Expression }[] => {
+	const found: { readonly call: CallExpression; readonly by: string; readonly of: Expression }[] = [];
+	everyNode(sf, (node) => {
+		if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression)) return;
+		const { expression, name } = node.expression,
+			[of, ...rest] = node.arguments;
+		if (!isIdentifier(expression) || expression.text !== 'Object' || !/^(?:entries|keys|values)$/.test(name.text)) return;
+		if (of !== undefined && rest.length === 0) found.push({ call: node, by: name.text, of });
+	});
+	return found;
+};
+/** What a Map or a Set holds, listed by its own method: `Object` finds no names on one. */
+export const listedByItself = (sf: SourceFile, { call, by, of }: ReturnType<typeof listedByObject>[number]): Mend => ({
+	at: call.getStart(sf),
+	edits: [{ start: call.getStart(sf), end: call.getEnd(), text: `[...(${of.getText(sf)}).${by}()]` }],
+	said: `Object.${by} of a Map or a Set is always empty: read as [...${of.getText(sf)}.${by}()]`
+});
 /** An amount taken as the number it is. */
 export const asNumber = (sf: SourceFile, node: Node): Mend => ({
 	at: node.getStart(sf),
@@ -889,6 +966,18 @@ const orderedNumbers = (sf: SourceFile, { pos, message }: Complaint): readonly M
 	return found;
 };
 
+/** A count of a page's own: `page.total.count`, of a total that is the number itself. */
+const countOfTotal = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	if (!message.startsWith("Property 'count' does not exist on type 'number'")) return [];
+	const found: Mend[] = [];
+	everyNode(sf, (node) => {
+		if (!isPropertyAccessExpression(node) || node.name.getStart(sf) !== pos) return;
+		const of = node.expression;
+		if (!isPropertyAccessExpression(of) || of.name.text !== 'total') return;
+		found.push({ at: pos, edits: [{ start: of.getEnd(), end: node.getEnd(), text: '' }], said: `${of.getText(sf)} is the count` });
+	});
+	return found;
+};
 /** How many a page says there are, by a name it does not have: the groups' `total`, or the `count` of its rows or groups together. */
 const counted = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
 	const [, name = '', of = ''] = /^Property '(total|count)' does not exist on type 'Page<(.*)/s.exec(message) ?? [];
@@ -993,9 +1082,11 @@ export function mendsOf(
 		...endsNamed(sf, one),
 		...operatorMeant(sf, one),
 		...pageOpened(sf, one),
+		...endRead(sf, one),
 		...[askedOtherwise(sf, one) ?? sourceFile(sf, one)].filter((mend) => mend !== undefined),
 		...rounded(sf, one),
 		...counted(sf, one),
+		...countOfTotal(sf, one),
 		...rowsOfNoPage(sf, one, complaints),
 		...keyThroughLink(sf, one),
 		...orderedNumbers(sf, one),

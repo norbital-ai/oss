@@ -15,7 +15,7 @@ import { given, isObj } from '../json.ts';
 import { currencyOf } from './catalogue.ts';
 import { recordsTool } from './definitions.ts';
 import { before, err, guard, ok, readPaths } from './helpers.ts';
-import { apart, filteredApart, recordsAt, rowsAt, type Beyond } from './reach.ts';
+import { apart, filteredApart, filteredBeyond, recordsAt, rowsAt, type Beyond } from './reach.ts';
 import { ReadInput, ReadOptions, type ReadToolContext } from './types.ts';
 
 export const readAs = (x: ReadToolContext) => (ir: ReadIR) =>
@@ -169,9 +169,24 @@ type Answered = Result.Result<Json, string>;
 
 /** The keys of a filter that say how, not what: what they hold is of the rows they stand on. */
 const JOINS_FILTERS: ReadonlySet<string> = new Set(['and', 'or', 'not', 'is', 'some', 'none', 'every']);
+/** Those that hold a whole filter of the rows a relation lists. */
+const OF_MANY: ReadonlySet<string> = new Set(['some', 'none', 'every']);
+/** `where`, a whole filter of the rows the layer `path` lists: by the ids the actor's own read finds, where it names what the layer does not offer. */
+const listHeld = Effect.fnUntraced(function* (
+	x: ReadToolContext,
+	path: string,
+	output: string,
+	where: Json,
+	at: { readonly as_of?: Json }
+): Effect.fn.Return<Answered, EngineError> {
+	const own = filteredBeyond(x.engine.manifest, x.authority, path, output, where);
+	return own === undefined
+		? yield* linksHeld(x, path, output, where, at)
+		: Result.map(yield* idsWhere(x, own, where, at), (ids) => ({ id: { in: ids } }));
+});
 /**
- * `where`, a filter of the rows at `path`, with each link filtered by what its layer does not offer held to the ids of the
- * records the actor's own read finds.
+ * `where`, a filter of the rows at `path`, with each relation filtered by what its layer does not offer held to the ids of
+ * the records the actor's own read finds.
  */
 const linksHeld: (
 	x: ReadToolContext,
@@ -189,7 +204,7 @@ const linksHeld: (
 			own = is === undefined ? undefined : filteredApart(x.engine.manifest, x.authority, path, output, key, is);
 		const below: Answered =
 			own === undefined || is === undefined
-				? yield* linksHeld(x, JOINS_FILTERS.has(key) ? path : `${path}.${key}`, output, value, at)
+				? yield* (OF_MANY.has(key) ? listHeld : linksHeld)(x, JOINS_FILTERS.has(key) ? path : `${path}.${key}`, output, value, at)
 				: Result.map(yield* idsWhere(x, own, is, at), (ids) => ({ in: ids }));
 		if (Result.isFailure(below)) return below;
 		held.push([key, below.success]);
