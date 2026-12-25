@@ -133,6 +133,8 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 			'prepare_announcements',
 			'set_announcer',
 			'create_presence',
+			'dissolve',
+			'uncover',
 			'bind_findable',
 			'supports_hidden_until_found',
 			'create_hover_intent',

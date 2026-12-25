@@ -2,7 +2,7 @@
 import { expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import type { ShellManifest } from '@norbital-ai/fuselage/tooling';
-import { bundledIcons, routePreloads } from '../src/compiler/artifact/client.ts';
+import { bundledIcons, demandPreloads, routePreloads } from '../src/compiler/artifact/client.ts';
 import type { PlatformChunk } from '../src/compiler/artifact/platform.ts';
 
 const placeholder = 'e("__FUSELAGE_ICON_COLLECTION__");';
@@ -130,4 +130,17 @@ it('maps every path of each page to its static graph beyond the entry, the layer
 	});
 	expect(map.chunks).toEqual([...map.chunks].sort());
 	expect(map.chunks).not.toContain('assets/platform/shell-9.js');
+});
+
+it('a page opened from another names every chunk it still needs, the layer’s included', () => {
+	expect(demandPreloads(graph, 'assets/orders-2.js', 'assets/shell-1.js').toSorted()).toEqual([
+		'assets/orders-2.js',
+		'assets/platform/grid-10.js',
+		'assets/platform/table-7.js',
+		'assets/product-link-6.js'
+	]);
+	// a lazy import of its own is left to load when asked
+	expect(demandPreloads(graph, 'assets/overview-3.js', 'assets/shell-1.js')).toEqual([
+		'assets/overview-3.js'
+	]);
 });

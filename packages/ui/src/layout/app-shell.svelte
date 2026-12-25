@@ -1,7 +1,9 @@
 <!--
 @component
-An app page's shell: the hero (icon, title, description, banner), header actions, and the page body in the shared inset.
-Every `+<page>.page.svelte` renders inside one.
+An app page's shell: what it names itself, header actions, and the page body in the shared inset.
+Every `+<page>.page.svelte` renders inside one. The hero above it is the app's own (`+app.ts`: title, description, icon,
+banner) and stays the same across its pages: a page's title names it to the browser. Only a page with no app in the
+viewer's navigation, a visitor's, puts its own title, description, icon and banner there.
 @example
 <AppShell icon="lucide:briefcase" title={ctx.t('jobs.title')} description={ctx.t('jobs.description')}>
 	<Table {ctx} of="jobs" />
@@ -15,13 +17,13 @@ Every `+<page>.page.svelte` renders inside one.
 
 	/** The props of `AppShell`. */
 	interface AppShellProps {
-		/** Icon name rendered in the workspace hero (for example `lucide:cpu`). */
+		/** Icon name (for example `lucide:cpu`), in a visitor page's hero. */
 		icon: string;
-		/** Page title rendered in the workspace hero and the document head. */
+		/** Page title, in the document head and a visitor page's hero. */
 		title: string;
-		/** Page description rendered under the hero title. */
+		/** Page description, in the document head and a visitor page's hero. */
 		description: string;
-		/** Banner artwork for the hero background and, unless overridden, the app thumbnail. */
+		/** Banner artwork for a visitor page's hero and, unless overridden, the app thumbnail. */
 		banner?: string;
 		/** App card artwork. Defaults to the banner. */
 		thumbnail?: string;
@@ -39,8 +41,7 @@ Every `+<page>.page.svelte` renders inside one.
 </script>
 
 <script lang="ts">
-	import { getAllContexts, onDestroy } from 'svelte';
-	import { watch } from '../behaviors/index.js';
+	import { getAllContexts, onDestroy, onMount } from 'svelte';
 	import { offerContexts } from '../record/navigation.js';
 	import Bound from './bound.svelte';
 	import Cover from './cover.svelte';
@@ -59,24 +60,36 @@ Every `+<page>.page.svelte` renders inside one.
 		children
 	}: AppShellProps = $props();
 	const artwork = $derived(thumbnail ?? banner);
-	// Publish identity to the shell hero above: translated titles and descriptions are not
-	// statically readable, so without this the hero falls back to filename labels and icons.
-	// Watch the identity so locale switches re-publish; the slot is absent when
-	// the shell renders standalone in a test or story.
-	const identitySlot = get_app_identity_slot();
-	watch(
-		() => identitySlot === null ? null : { title, description, icon, banner, thumbnail, actions },
-		(identity) => {
-			if (identitySlot !== null && identity !== null) identitySlot.current = identity;
-		}
+	// The hero above takes this page's actions, and a visitor page's identity; absent when the shell renders standalone in
+	// a test or story
+	const slot = get_app_identity_slot();
+	onMount(() =>
+		slot?.publish({
+			get title() {
+				return title;
+			},
+			get description() {
+				return description;
+			},
+			get icon() {
+				return icon;
+			},
+			get banner() {
+				return banner;
+			},
+			get thumbnail() {
+				return thumbnail;
+			},
+			get actions() {
+				return actions;
+			}
+		})
 	);
-	onDestroy(() => {
-		if (identitySlot?.current?.title === title) identitySlot.current = null;
-	});
 </script>
 
 <svelte:head>
-	<title>{title}</title>
+	<!-- under a shell, the shell names the document: this page may stay mounted behind the next -->
+	{#if slot === null}<title>{title}</title>{/if}
 	<meta name="description" content={description} />
 	<meta name="fuselage:icon" content={icon} />
 	{#if artwork != null}

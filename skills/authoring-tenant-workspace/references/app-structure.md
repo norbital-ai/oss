@@ -38,7 +38,8 @@ A model page is its view: no heading card, paragraph or button row above it.
 
 | Thing                        | Home                                                                                                                         |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| App identity                 | `AppShell` props (rendered once in the hero)                                                                                 |
+| App identity                 | `+app.ts` `title`, `description`, `icon`, `banner`: the hero, the same on every page of the app                              |
+| Page identity                | `AppShell` `title` (the browser tab) and `description`; in the hero only on a visitor's page                                 |
 | Page-wide scope              | `AppShell` `actions` (one picker set every tab reads; scope status inside `Combobox` `badge`)                                |
 | View-local display control   | `toolbar.controls` (never scope, never view switching); one choice of a few is a `SegmentedControl`                          |
 | Model action, export, report | `toolbar.actions` (`⚡`) or a model file sync                                                                                |

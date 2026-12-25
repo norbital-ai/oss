@@ -63,8 +63,10 @@
 	import { flushSync, onMount, setContext, tick, type Component } from 'svelte';
 	import {
 		create_shortcuts,
+		dissolve,
 		PersistedState,
 		register_shortcut_scope,
+		uncover,
 		watch
 	} from '@norbital-ai/ui/behaviors';
 	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
@@ -76,8 +78,9 @@
 		INSET_X_CLASS,
 		Inline,
 		Stack,
+		Swap,
 		set_app_identity_slot,
-		type AppIdentitySlot
+		type AppIdentity
 	} from '@norbital-ai/ui/layout';
 	import {
 		Button,
@@ -581,10 +584,18 @@
 		if (sharedPageContext === null) throw new Error('The workspace shell has not booted.');
 		return sharedPageContext;
 	};
+	// a page's AppShell publishes its actions here, and its identity for a page no app of the nav holds
+	let pages = $state.raw<readonly AppIdentity[]>([]);
+	const pageIdentity = $derived(pages.at(-1) ?? null);
+	set_app_identity_slot({
+		publish: (page) => {
+			pages = [...pages, page];
+			return () => {
+				pages = pages.filter((other) => other !== page);
+			};
+		}
+	});
 	// the record views of every `RecordShell` under the shell, the `?record=` sheet's and a page's alike
-	// a page's AppShell publishes its identity and actions here; the hero above the page renders them
-	const identity = $state<AppIdentitySlot>({ current: null });
-	set_app_identity_slot(identity);
 	// svelte-ignore state_referenced_locally
 	provide_representations(config.representations ?? {});
 	provide_landmarks(ui.landmarks);
@@ -667,7 +678,11 @@
 			Deferred.doneUnsafe(pageOpened, Effect.void);
 			void (config.ready ?? Promise.resolve())
 				.then(tick)
-				.then(() => document.getElementById('fuselage-loading')?.remove());
+				.then(() => {
+					const opening = document.getElementById('fuselage-loading');
+					const shell = document.getElementById('fuselage');
+					if (opening !== null && shell !== null) uncover(opening, shell);
+				});
 		}
 	);
 
@@ -975,14 +990,13 @@
 			? null
 			: page_chunk_key(current)
 	);
-	// a page chunk loads once: switching between an app's pages keeps its banner and tabs mounted, shows the page at once
-	// when it has loaded before, and keeps the previous page of the same app on screen until a new chunk arrives
+	// a page chunk loads once: a page shows at once when it has loaded before
 	const loaded = new SvelteMap<string, Component<{ ctx: ShellPageContext }>>();
 	const unloadable = new SvelteMap<string, unknown>();
 	const loading = new Set<string>();
 	const loadPage = (key: string) => {
-		if (unloadable.has(key)) return recheckRelease?.();
-		const chunk = loaded.has(key) || loading.has(key) ? null : pageOf(key);
+		const chunk =
+			loaded.has(key) || unloadable.has(key) || loading.has(key) ? null : pageOf(key);
 		if (chunk === null) return;
 		loading.add(key);
 		chunk.then(
@@ -991,6 +1005,9 @@
 				module_loaded(running, key);
 			},
 			(cause: unknown) => {
+				loading.delete(key);
+				// loaded ahead, it is asked for again when the page is opened
+				if (key !== pageKey) return;
 				unloadable.set(key, cause);
 				recheckRelease?.();
 			}
@@ -1006,22 +1023,24 @@
 	watch(
 		() => pageKey,
 		(key) => {
-			if (key !== null) loadPage(key);
+			if (key === null) return;
+			if (unloadable.has(key)) recheckRelease?.();
+			else loadPage(key);
 		}
 	);
+	// a link's page starts loading as the pointer or the focus reaches it: its code is here by the click
+	function approach(event: Event): void {
+		const a = event.target instanceof Element ? event.target.closest('a') : null;
+		const next = a === null ? null : logical(a.href);
+		const key =
+			next === null ? null : page_chunk_key(route(config.manifest, next, boot?.host_surfaces));
+		if (key !== null) loadPage(key);
+	}
 	// Start fetching the initial route chunk in parallel with `/__fuselage/shell` boot (pageKey still gates rendering).
 	// svelte-ignore state_referenced_locally
 	const initialChunk = page_chunk_key(route(config.manifest, url));
 	if (initialChunk !== null) loadPage(initialChunk);
-	let held: { key: string; Page: Component<{ ctx: ShellPageContext }> } | undefined;
-	const Page = $derived.by(() => {
-		const ready = pageKey === null ? undefined : loaded.get(pageKey);
-		if (pageKey !== null && ready !== undefined) held = { key: pageKey, Page: ready };
-		const sameApp = held !== undefined && pageKey?.split('/')[0] === held.key.split('/')[0];
-		return ready ?? (sameApp ? held?.Page : undefined);
-	});
-
-	const pageIdentity = $derived(Page === undefined ? null : identity.current);
+	const Page = $derived(pageKey === null ? undefined : loaded.get(pageKey));
 
 	const sign_out = Effect.fn('Shell.sign_out')(function* () {
 		if (environment !== null) yield* environment.sign_out;
@@ -1229,32 +1248,51 @@
 	const mobileTitle = $derived(
 		current.kind === 'connections'
 			? t('My connections')
-			: (pageIdentity?.title ??
-					app?.label ??
+			: (app?.label ??
 					[...(model?.sections.flatMap((s) => s.items) ?? []), ...(model?.utilities ?? [])].find(
 						(i) => i.active
 					)?.label ??
 					boot?.workspace.name ??
 					'')
 	);
-	const mobileDescription = $derived(pageIdentity?.description ?? app?.description ?? null);
-	// the open app's identity (its AppShell's once published, the registry's until then): the desktop hero, the phone's bar
-	const hero = $derived(
-		(current.kind === 'page' || current.kind === 'kiosk') &&
-			!portal &&
-			(pageIdentity !== null || (app !== null && boot?.visitor === null))
-			? {
-					src:
-						pageIdentity?.banner === undefined || pageIdentity.banner === null
-							? (app?.thumbnail ?? null)
-							: media(pageIdentity.banner),
-					icon: pageIdentity?.icon ?? app?.icon ?? null,
-					title: pageIdentity?.title ?? app?.label ?? null,
-					description: pageIdentity?.description ?? app?.description ?? null,
-					actions: pageIdentity?.actions
-				}
+	const mobileDescription = $derived(app?.description ?? null);
+	// the open app's own identity, the same on every page of it: the desktop hero, the phone's bar. A page adds its actions;
+	// one that no app of the nav holds (a visitor's) names itself.
+	const hero = $derived.by(() => {
+		if ((current.kind !== 'page' && current.kind !== 'kiosk') || portal) return null;
+		const actions = pageIdentity?.actions;
+		if (app !== null && boot?.visitor === null)
+			return {
+				src: app.thumbnail ?? null,
+				icon: app.icon,
+				title: app.label,
+				description: app.description ?? null,
+				actions
+			};
+		if (pageIdentity === null) return null;
+		const { banner, icon, title, description } = pageIdentity;
+		return {
+			src: banner == null ? null : media(banner),
+			icon: icon ?? null,
+			title: title ?? null,
+			description: description ?? null,
+			actions
+		};
+	});
+	// home sends the member on to their landing page
+	const landing = $derived(
+		current.kind === 'home' &&
+			model !== null &&
+			viewerBoot?.actor?.kind === 'member' &&
+			!viewerBoot.actor.external
+			? workspace_landing(model, config.manifest.workspace.landing, viewerBoot.admin)
 			: null
 	);
+	/** What the shell's body shows, by app or system screen: another is another view (`Swap`), its header included. */
+	const place = $derived.by(() => {
+		const at = landing === null ? current : route(config.manifest, new URL(landing, url));
+		return at.kind === 'page' ? `app/${at.app}` : at.kind;
+	});
 	// an administrator's team preview from the account menu: the teams Settings lists
 	const teams = Effect.fn('Shell.teams')(function* () {
 		const res = yield* api.settings();
@@ -1283,7 +1321,7 @@
 </script>
 
 <svelte:head>
-	{#if workspace !== null}<title>{workspace.name}</title>{/if}
+	{#if workspace !== null}<title>{pageIdentity?.title ?? workspace.name}</title>{/if}
 </svelte:head>
 
 {#if fuselage !== null}
@@ -1310,10 +1348,11 @@
 
 {#snippet openingFeature()}
 	<div
-		class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6"
+		class="skeleton-in flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6"
 		role="status"
 		aria-busy="true"
 		aria-label={t('Loading…')}
+		out:dissolve
 	>
 		<div class="flex items-center gap-3">
 			<div
@@ -1341,12 +1380,61 @@
 	</Center>
 {/snippet}
 
+{#snippet openPage()}
+	{#if pageKey === null || config.pages[pageKey] === undefined}
+		<Center><p>{t('Not found or no access')}</p></Center>
+	{:else if unloadable.has(pageKey)}
+		{@const cause = unloadable.get(pageKey)}
+		<span hidden {@attach initialPageMounted}></span>
+		<!-- a page chunk that fails to load says which page and why -->
+		<Center>
+			<p role="alert">
+				{t('The page {page} could not be loaded:').replace('{page}', pageKey)}
+				{cause instanceof Error ? cause.message : String(cause)}
+			</p>
+		</Center>
+	{:else if Page === undefined}
+		<div
+			class="skeleton-in min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+			role="status"
+			aria-busy="true"
+			aria-label={t('Loading…')}
+			out:dissolve
+		>
+			<TableSkeleton />
+		</div>
+	{:else}
+		<span hidden {@attach initialPageMounted}></span>
+		<!-- a page sits inset from the sidebar; a page's own AppShell inset finds this owner and stays flush -->
+		<svelte:boundary onerror={failures.failed}>
+			{#if requires.length === 0}
+				<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
+			{:else}
+				{#await import('./DeviceWall.svelte')}
+					{@render openingFeature()}
+				{:then { default: DeviceWall }}
+					<DeviceWall {requires} {access} native={device.geolocation?.source === 'native'} {t}>
+						<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
+					</DeviceWall>
+				{:catch error}
+					{@render failedFeature(error)}
+				{/await}
+			{/if}
+			{#snippet failed(error)}
+				<span hidden {@attach initialPageMounted}></span>
+				<Center>
+					<p role="alert">
+						{t('The page could not be rendered.')}
+						{error instanceof Error ? error.message : String(error)}
+					</p>
+				</Center>
+			{/snippet}
+		</svelte:boundary>
+	{/if}
+{/snippet}
+
 {#snippet content()}
 	{#if current.kind === 'home' && model !== null}
-		{@const landing =
-			viewerBoot?.actor?.kind === 'member' && !viewerBoot.actor.external
-				? workspace_landing(model, config.manifest.workspace.landing, viewerBoot.admin)
-				: null}
 		{#if landing !== null}
 			<span hidden {@attach () => navigate(landing + url.search + url.hash, true)}></span>
 		{:else}
@@ -1384,55 +1472,7 @@
 				/>
 			</div>
 		{/if}
-		{#if pageKey === null || config.pages[pageKey] === undefined}
-			<Center><p>{t('Not found or no access')}</p></Center>
-		{:else if unloadable.has(pageKey)}
-			{@const cause = unloadable.get(pageKey)}
-			<span hidden {@attach initialPageMounted}></span>
-			<!-- a page chunk that fails to load says which page and why -->
-			<Center>
-				<p role="alert">
-					{t('The page {page} could not be loaded:').replace('{page}', pageKey)}
-					{cause instanceof Error ? cause.message : String(cause)}
-				</p>
-			</Center>
-		{:else if Page === undefined}
-			<div
-				class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
-				role="status"
-				aria-busy="true"
-				aria-label={t('Loading…')}
-			>
-				<TableSkeleton />
-			</div>
-		{:else}
-			<span hidden {@attach initialPageMounted}></span>
-			<!-- a page sits inset from the sidebar; a page's own AppShell inset finds this owner and stays flush -->
-			<svelte:boundary onerror={failures.failed}>
-				{#if requires.length === 0}
-					<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
-				{:else}
-					{#await import('./DeviceWall.svelte')}
-						{@render openingFeature()}
-					{:then { default: DeviceWall }}
-						<DeviceWall {requires} {access} native={device.geolocation?.source === 'native'} {t}>
-							<Bound size="fill" inset><Page ctx={pageContext()} /></Bound>
-						</DeviceWall>
-					{:catch error}
-						{@render failedFeature(error)}
-					{/await}
-				{/if}
-				{#snippet failed(error)}
-					<span hidden {@attach initialPageMounted}></span>
-					<Center>
-						<p role="alert">
-							{t('The page could not be rendered.')}
-							{error instanceof Error ? error.message : String(error)}
-						</p>
-					</Center>
-				{/snippet}
-			</svelte:boundary>
-		{/if}
+		<Swap view={pageKey ?? 'none'}>{@render openPage()}</Swap>
 	{:else if current.kind === 'inbox' && boot?.surfaces.inbox && fuselage}
 		{#await import('./inbox/Inbox.svelte')}
 			{@render openingFeature()}
@@ -1563,6 +1603,11 @@
 	{:else}
 		<Center><p>{t('Not found or no access')}</p></Center>
 	{/if}
+{/snippet}
+
+<!-- the open app or system screen, then the records open over it -->
+{#snippet stage()}
+	<Swap view={place}>{@render content()}</Swap>
 	{#if fuselage !== null && records.length > 0}
 		{#await loadRecordSheet() then { default: RecordSheet }}
 			<RecordSheet ctx={pageContext()} {records} on_close={closeRecord} />
@@ -1579,6 +1624,8 @@
 	class:invisible={concealed}
 	inert={concealed}
 	onclick={intercept}
+	onpointerover={approach}
+	onfocusin={approach}
 	style="--shell-sidebar-width: {boot !== null &&
 	boot.visitor === null &&
 	!portal &&
@@ -1695,7 +1742,7 @@
 	{:else if boot.visitor !== null}
 		<!-- a visitor page: only its own app, no switcher, inbox, agent, settings or runs -->
 		<Cover as="main" class="min-h-dvh pb-[env(safe-area-inset-bottom)]">
-			{@render content()}
+			{@render stage()}
 			{#if boot.visitor.site_key !== undefined && challenge !== null}
 				{@const siteKey = boot.visitor.site_key}
 				{#await import('./auth/Turnstile.svelte') then { default: Turnstile }}
@@ -1713,7 +1760,7 @@
 		<div
 			class="relative h-dvh min-h-0 overflow-clip pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
 		>
-			{@render content()}
+			{@render stage()}
 		</div>
 	{:else}
 		{#snippet navigation(open: boolean)}
@@ -1997,7 +2044,7 @@
 							</Button>
 						</Inline>
 					{/if}
-					{@render content()}
+					{@render stage()}
 				</Stack>
 			</main>
 			{#if narrow.current && !embeddedCommandCenter}

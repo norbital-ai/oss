@@ -1,7 +1,7 @@
 // The layout layer: the layoutPack primitives and AppShell. Inset and scroll-port context stay internal.
 export { default as AppHeader } from './app-header.svelte';
 export { default as AppShell } from './app-shell.svelte';
-export { set_app_identity_slot, type AppIdentitySlot } from './app-identity.svelte.js';
+export { set_app_identity_slot, type AppIdentity } from './app-identity.svelte.js';
 export { default as Bound } from './bound.svelte';
 export { default as Center } from './center.svelte';
 export { default as Cluster } from './cluster.svelte';
@@ -22,4 +22,5 @@ export {
 	type SurfaceRadius,
 	type SurfaceTone
 } from './surface.svelte';
+export { default as Swap, type SwapProps } from './swap.svelte';
 export { INSET_X_CLASS, SCROLL_AXIS_CLASSES } from './layout.shared.js';

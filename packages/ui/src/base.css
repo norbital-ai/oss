@@ -595,6 +595,13 @@
 	}
 }
 
+/* A skeleton shows only once its read has taken a moment: a quick answer is the first thing seen. */
+@utility skeleton-in {
+	animation: norbital-fade-in var(--motion-fast) var(--ease-out) 120ms both;
+	@media (prefers-reduced-motion: reduce) {
+		animation-duration: 1ms;
+	}
+}
 /* A sheet's body pads what it holds by its gutter. What carries this reaches across it to the sheet's own edges, its
    content staying in line: a footer's hairline runs as wide as the header's. Outside a sheet it changes nothing. */
 @utility sheet-bleed {
@@ -1124,7 +1131,7 @@
 	beside the content, in the page's side inset, whether or not there is more to scroll, so the strip and what is under
 	it end on one line. Only where the bar has the width set above: iOS draws its own over the content and takes none. */
 @supports selector(::-webkit-scrollbar) and (not (-webkit-touch-callout: none)) {
-	[data-page-tabs] [data-tabs-orientation] > [role='tabpanel']:not([role='tabpanel'] [role='tabpanel']) {
+	[data-page-tabs] [data-tab-panels] > [role='tabpanel']:not([role='tabpanel'] [role='tabpanel']) {
 		overflow-y: scroll;
 		margin-inline-end: -8px;
 	}

@@ -3,6 +3,7 @@
 	// Every view's non-ready states in one place: loading, "No access to <label>" (never an empty list) and a named error.
 	import type { Snippet } from 'svelte';
 	import Alert from '../primitives/alert/alert.svelte';
+	import { dissolve } from '../behaviors/handover.js';
 	import { fuselage_of } from '../client/context.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
@@ -36,11 +37,12 @@
 {:else if state.kind === 'loading'}
 	<!-- a skeleton the size of the ready view, so it does not jump in -->
 	<div
-		class="flex min-h-0 min-w-0 flex-1 flex-col"
+		class="skeleton-in flex min-h-0 min-w-0 flex-1 flex-col"
 		role="status"
 		aria-busy="true"
 		aria-label={msg(fuselage, 'view.loading')}
 		data-read="loading"
+		out:dissolve
 	>
 		{#if skeleton}{@render skeleton()}
 		{:else}

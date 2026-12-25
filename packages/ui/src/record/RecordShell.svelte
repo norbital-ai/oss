@@ -189,6 +189,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		register_shortcut_scope,
 		watch as changes
 	} from '../behaviors/index.js';
+	import { dissolve } from '../behaviors/handover.js';
 	import { provideRecordController, use_record_controller } from '../form/form-state.svelte.js';
 	import { changed, draftKey, formSpec, locked } from '../form/draft.js';
 	import { pendingUnload } from '../form/unload.js';
@@ -1996,11 +1997,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 {#snippet skeleton()}
 	<!-- the record's shape while it loads : a header, the tab strip and a grid of fields -->
 	<div
-		class="flex flex-col gap-4"
+		class="skeleton-in flex flex-col gap-4"
 		role="status"
 		aria-busy="true"
 		aria-label={msg(fuselage, 'view.loading')}
 		data-read="loading"
+		out:dissolve
 	>
 		<div class="bg-muted h-5 w-48 animate-pulse rounded motion-reduce:animate-none"></div>
 		<div class="flex gap-4 border-b pb-2">

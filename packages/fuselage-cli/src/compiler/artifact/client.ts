@@ -157,6 +157,15 @@ export const reach = (graph: ReadonlyMap<string, PlatformChunk>, entry: string, 
 	visit(entry);
 	return reached;
 };
+/** What a chunk loaded on demand needs that the chunk asking for it does not hold: all of it is fetched at once. */
+export const demandPreloads = (
+	graph: ReadonlyMap<string, PlatformChunk>,
+	file: string,
+	importer: string
+): string[] => {
+	const held = reach(graph, importer, false);
+	return [...reach(graph, file, false)].filter((name) => !held.has(name));
+};
 /**
  * Each internal page's paths (every one `route` opens it at) and the chunks its module reaches by static imports that
  * `entry` does not: the page's whole graph, the layer's chunks included. A host serving the document at one of those
@@ -653,13 +662,25 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 		layer?: PlatformLayer
 	) {
 		const config = graphConfig(root, files, () => source, publicPage, layer);
+		// the chunks as emitted, the layer's beside them: Vite sees the layer's as externals, and would list none of them
+		const emitted = new Map<string, PlatformChunk>(layer?.chunks);
 		const result = yield* bundle({
 			...config,
 			// the internal SPA's entry registers every icon its graph, the layer and the manifest name
 			plugins:
 				layer === undefined
 					? config.plugins
-					: [...config.plugins, bundledIcons([...layer.icons, ...lucideNames([key(m)])])],
+					: [
+							...config.plugins,
+							bundledIcons([...layer.icons, ...lucideNames([key(m)])]),
+							{
+								name: 'fuselage:emitted-chunks',
+								generateBundle(_options, output) {
+									for (const item of Object.values(output))
+										if (item.type === 'chunk') emitted.set(item.fileName, item);
+								}
+							}
+						],
 			// maps name their sources but carry none: an asset's placeholder id in a source's text follows emission order, so an
 			// embedded source made two builds of one workspace differ (the artifact is byte for byte)
 			build: {
@@ -667,6 +688,15 @@ export const buildClient = Effect.fn('fuselage.buildClient')(function* (
 				emptyOutDir: layer === undefined,
 				sourcemap: false,
 				...(publicPage ? { manifest: true, cssCodeSplit: true } : {}),
+				// a page opened from another asks for its chunks at once, instead of discovering the layer's one import level,
+				// one round trip, at a time
+				...(layer === undefined
+					? {}
+					: {
+							modulePreload: {
+								resolveDependencies: (file, _deps, { hostId }) => demandPreloads(emitted, file, hostId)
+							}
+						}),
 				rolldownOptions: {
 					input: typeof source === 'string' ? { shell: ENTRY } : source,
 					output: { entryFileNames: 'assets/[name]-[hash].js' }
