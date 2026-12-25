@@ -464,10 +464,28 @@ it('a hosted workspace that also takes mobile numbers shows one way in at a time
 			t: (key: string) => key,
 			next: '/',
 			workspace: 'Acme',
-			sso: '/__colony/switch?to=acme'
+			sso: '/__colony/switch?to=acme',
+			apex: '/__colony/workspace-select?workspace=acme&reason=select',
+			dark: true,
+			locale: 'zh-CN'
 		}
 	});
 	try {
+		// the host draws whose account it is, in a frame shown once it says it is drawn; the row holds its place before
+		const row = target.querySelector('iframe');
+		expect(row?.src).toBe(
+			`${location.origin}/__colony/workspace-select?workspace=acme&reason=select&embed=1&theme=dark&lang=zh&view=account`
+		);
+		const height = row?.offsetHeight;
+		expect([row?.classList.contains('opacity-0'), height]).toEqual([true, 36]);
+		const say = (origin: string) =>
+			window.dispatchEvent(new MessageEvent('message', { origin, data: 'norbital:account:drawn' }));
+		say('https://elsewhere.example');
+		await tick();
+		expect(row?.classList.contains('opacity-0')).toBe(true);
+		say(location.origin);
+		await expect.poll(() => row?.classList.contains('opacity-100')).toBe(true);
+		expect(row?.offsetHeight).toBe(height);
 		// email is the host's sign-in: its own page, so the shell's router leaves the link alone
 		const email = page.getByRole('link', { name: 'Continue with email' });
 		await expect.element(email).toHaveAttribute('href', '/__colony/switch?to=acme');

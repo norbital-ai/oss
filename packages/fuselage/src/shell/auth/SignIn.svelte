@@ -23,7 +23,7 @@
 		type UiContext
 	} from '@norbital-ai/ui';
 	import { AccessCard } from '@norbital-ai/ui/brand';
-	import { based } from '../nav.ts';
+	import { based, picker_frame } from '../nav.ts';
 	import type { ShellApi } from '../api-types.ts';
 
 	const RECENT_KEY = 'fuselage.signin.recent';
@@ -86,7 +86,10 @@
 		workspace,
 		handle,
 		sso,
-		on_sso
+		on_sso,
+		apex,
+		dark = false,
+		locale = 'en'
 	}: {
 		api: ShellApi;
 		t: (key: string) => string;
@@ -97,6 +100,10 @@
 		/** Optional host SSO entry URL: email-only workspaces hand sign-in to the platform origin. */
 		sso?: string | undefined;
 		on_sso?: (href: string) => void;
+		/** The host's workspace picker, which also draws the account an email sign-in would use (`picker_frame`). */
+		apex?: string | undefined;
+		dark?: boolean;
+		locale?: string;
 	} = $props();
 
 	const methods = observe_once(() => api.methods());
@@ -199,6 +206,11 @@
 			current === 'email' &&
 			!(methods.current?.signup.includes('email') ?? false)
 	);
+	const accountFrame = $derived(
+		platformView ? picker_frame(apex, dark ? 'dark' : 'light', locale, 'account') : null
+	);
+	/** The frame that said it is drawn: one that is not the host's row (an error page) never shows. */
+	let drawn = $state<string | null>(null);
 	const showAccountChooser = $derived(
 		!sent && !enteringAddress && matchingSaved.length > 0 && !methods.loading && !platformView
 	);
@@ -332,6 +344,17 @@
 	</Frame>
 {/snippet}
 
+<svelte:window
+	onmessage={(event) => {
+		if (
+			accountFrame !== null &&
+			event.origin === accountFrame.origin &&
+			event.data === 'norbital:account:drawn'
+		)
+			drawn = accountFrame.src;
+	}}
+/>
+
 {#if flow.step === 'redirecting'}
 	<AccessCard
 		eyebrow={handle || workspace ? t('Signing in to') : undefined}
@@ -358,6 +381,16 @@
 	>
 		<Stack gap="sm">
 			{#if platformView}
+				{#if accountFrame !== null}
+					<iframe
+						src={accountFrame.src}
+						title={t('The account you will sign in with')}
+						class={cn(
+							'block h-9 w-full border-0 bg-transparent transition-opacity duration-150',
+							drawn === accountFrame.src ? 'opacity-100' : 'invisible opacity-0'
+						)}
+					></iframe>
+				{/if}
 				<!-- the host's own page: a full load, which the shell's router leaves alone -->
 				<Button href={safeSso} data-sveltekit-reload class="access-action w-full">
 					{t('Continue with email')}
