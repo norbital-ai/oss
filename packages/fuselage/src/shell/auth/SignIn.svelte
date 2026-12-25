@@ -89,7 +89,9 @@
 		on_sso,
 		apex,
 		dark = false,
-		locale = 'en'
+		locale = 'en',
+		booted = true,
+		on_ready
 	}: {
 		api: ShellApi;
 		t: (key: string) => string;
@@ -104,6 +106,10 @@
 		apex?: string | undefined;
 		dark?: boolean;
 		locale?: string;
+		/** Whether the workspace has answered: before that its name and `sso` are not known. */
+		booted?: boolean;
+		/** The card that stays is drawn. Never called when sign-in goes straight on to the host. */
+		on_ready?: () => void;
 	} = $props();
 
 	const methods = observe_once(() => api.methods());
@@ -215,20 +221,20 @@
 		!sent && !enteringAddress && matchingSaved.length > 0 && !methods.loading && !platformView
 	);
 
+	const known = $derived(booted && !methods.loading);
 	// On a Colony-hosted email-only workspace, hand sign-in to the platform origin so one proven identity carries
 	// across every workspace (and auto-signs in if the platform session is already active). After an explicit sign-out,
 	// stay on the card so the person is never bounced back into the workspace they just left.
 	$effect(() => {
+		if (!known || flow.step === 'redirecting') return;
 		if (
 			safeSso === undefined ||
 			signedOut ||
-			flow.step === 'redirecting' ||
-			methods.loading ||
 			!byEmail ||
 			byPhone ||
 			(methods.current?.signup.length ?? 0) > 0
 		)
-			return;
+			return on_ready?.();
 		flow = { step: 'redirecting' };
 		if (on_sso !== undefined) on_sso(safeSso);
 		else location.replace(safeSso);

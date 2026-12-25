@@ -274,6 +274,8 @@
 	type BootFailure = { readonly code: string; readonly message: string; readonly status: number };
 	type BootLifecycle =
 		| { readonly status: 'booting'; readonly guest: ShellBoot['workspace'] | null }
+		/** Answered: nobody is signed in, or not as a member. The access surfaces stand on it. */
+		| { readonly status: 'refused'; readonly guest: ShellBoot['workspace'] | null }
 		| { readonly status: 'ready'; readonly boot: ShellBoot; readonly fuselage: ShellFuselage }
 		| {
 				readonly status: 'failed';
@@ -652,6 +654,8 @@
 	);
 	let firstPageReady = $state(false);
 	/** The opening page has asked its reads, or shows none: the client's first registration carries them (`first_batch`). */
+	/** The sign-in card is the one that stays: its workspace and its ways to sign in are known. */
+	let signInReady = $state(false);
 	const pageOpened = Deferred.makeUnsafe<void>();
 	const initialPageMounted = attach(() =>
 		Effect.promise(tick).pipe(
@@ -665,14 +669,15 @@
 	watch(
 		() =>
 			failure !== null ||
-			(boot !== null &&
-				((current.kind !== 'page' && current.kind !== 'kiosk') ||
-					firstPageReady ||
-					pageKey === null ||
-					config.pages[pageKey] === undefined)) ||
-			current.kind === 'sign_in' ||
-			current.kind === 'invite' ||
-			current.kind === 'verify_email',
+			(current.kind === 'sign_in'
+				? signInReady
+				: current.kind === 'invite' || current.kind === 'verify_email'
+					? bootState.status !== 'booting'
+					: boot !== null &&
+						((current.kind !== 'page' && current.kind !== 'kiosk') ||
+							firstPageReady ||
+							pageKey === null ||
+							config.pages[pageKey] === undefined)),
 		(ready) => {
 			if (!ready) return;
 			Deferred.doneUnsafe(pageOpened, Effect.void);
@@ -794,7 +799,7 @@
 					!printing &&
 					!is_open_route(config.manifest, current)
 				) {
-					bootState = { status: 'booting', guest: nextGuest };
+					bootState = { status: 'refused', guest: nextGuest };
 					navigate(`/sign-in?next=${encodeURIComponent(url.pathname + url.search)}`, true);
 				} else if (!(
 					(result.failure.status === 401 &&
@@ -814,7 +819,7 @@
 						guest: nextGuest
 					};
 				} else {
-					bootState = { status: 'booting', guest: nextGuest };
+					bootState = { status: 'refused', guest: nextGuest };
 				}
 				return;
 			}
@@ -1712,6 +1717,8 @@
 					apex={workspace?.apex}
 					{dark}
 					{locale}
+					booted={bootState.status !== 'booting'}
+					on_ready={() => (signInReady = true)}
 				/>
 			{:else if current.kind === 'invite'}
 				<Invite
