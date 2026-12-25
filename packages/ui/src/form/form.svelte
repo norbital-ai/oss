@@ -122,6 +122,7 @@ approval control and repeat no declared default.
 </script>
 
 <script lang="ts" generics="S extends FormSource">
+	import { dissolve } from '../behaviors/handover.js';
 	import { Effect } from 'effect';
 	import { observe_once } from '../effect/index.js';
 	import ReadOnce from '../read/ReadOnce.svelte';
@@ -306,7 +307,7 @@ approval control and repeat no declared default.
 
 {#snippet loading()}
 	<!-- the form's shape while its row loads : labels, fields and the submit -->
-	<div class="grid gap-4" role="status" aria-busy="true" data-form-loading>
+	<div class="skeleton-in grid gap-4" role="status" aria-busy="true" data-form-loading out:dissolve>
 		{#each [0, 1, 2, 3] as i (i)}
 			<div class="grid gap-1.5">
 				<div class="bg-muted h-4 w-28 animate-pulse rounded motion-reduce:animate-none"></div>

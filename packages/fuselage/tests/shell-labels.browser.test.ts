@@ -230,7 +230,8 @@ it('the approvals inbox keeps open requests under Ongoing and decided ones under
 	expect(heads()).toContain('Actions');
 	await page.getByRole('tab', { name: 'Completed' }).click();
 	await expect.element(page.getByText('TR-2', { exact: true }).first()).toBeVisible();
-	expect(cells(target)).not.toContain('TR-1');
+	// the list left fades out as this one comes
+	await expect.poll(() => cells(target)).not.toContain('TR-1');
 	expect(cells(target)).toContain('Approved');
 	// a closed request takes no decision
 	expect(heads()).not.toContain('Actions');

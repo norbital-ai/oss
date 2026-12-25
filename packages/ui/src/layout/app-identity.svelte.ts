@@ -1,15 +1,8 @@
 import { getContext, setContext, type Snippet } from 'svelte';
 
 /**
- * The one place a running application hands its identity to the shell chrome above it.
- *
- * The compiler reads static identity out of app source, but translated titles and
- * descriptions (`title={t('...')}`) are not statically readable — and `AppShell` already
- * receives them as props. Without this channel every shelled app falls back to a
- * filename-derived label, a fallback icon, and no description in the hero, sidebar,
- * and finder, no matter what the shell was told.
- *
- * The slot is deliberately narrow: translated identity and artwork, nothing else.
+ * What an open page tells the shell above it: its header actions, and its identity. The hero is the app's own, from the
+ * manifest; only a page with no app in the viewer's navigation (a visitor's) shows this identity there.
  */
 export type AppIdentity = {
 	readonly title?: string | undefined;
@@ -20,8 +13,14 @@ export type AppIdentity = {
 	readonly actions?: Snippet | undefined;
 };
 
-/** The slot an `AppShell` writes its translated identity into for the chrome above it. */
-export type AppIdentitySlot = { current: AppIdentity | null };
+/**
+ * Where an `AppShell` tells the chrome above it, for as long as it is mounted. A page left stays mounted until the next is
+ * ready, so there can be two: the one opened last speaks, and a page gone back to before it went speaks again.
+ */
+export type AppIdentitySlot = {
+	/** `page` is read live; the returned function takes it back. */
+	readonly publish: (page: AppIdentity) => () => void;
+};
 
 const APP_IDENTITY_KEY = Symbol.for('norbital.ui.app-identity');
 

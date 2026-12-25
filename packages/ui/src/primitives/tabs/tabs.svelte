@@ -247,19 +247,25 @@ A tab strip with the selected tab's body; `keep_alive` tabs stay mounted while h
 			</div>
 			{@render trailing?.()}
 		</div>
-		{#each tabs as tab (tab.name)}
-			{@const isActive = tab.name === active}
-			<TabPanel
-				id={`${uid}-panel-${tab.name}`}
-				labelled_by={`${uid}-tab-${tab.name}`}
-				active={isActive}
-				label={tab.title}
-				{vertical}
-			>
-				{#if isActive || (tab.keep_alive && visited[tab.name])}
-					{@render tab.body(tab)}
+		<!-- one box for every body: the one left stays in it until the next is ready (`hand_over`) -->
+		<div
+			class="relative isolate grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]"
+			data-tab-panels
+		>
+			{#each tabs as tab (tab.name)}
+				{@const isActive = tab.name === active}
+				{#if isActive || tab.keep_alive}
+					<TabPanel
+						id={`${uid}-panel-${tab.name}`}
+						labelled_by={`${uid}-tab-${tab.name}`}
+						active={isActive}
+						label={tab.title}
+						{vertical}
+					>
+						{#if isActive || visited[tab.name]}{@render tab.body(tab)}{/if}
+					</TabPanel>
 				{/if}
-			</TabPanel>
-		{/each}
+			{/each}
+		</div>
 	</div>
 </div>

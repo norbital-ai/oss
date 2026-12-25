@@ -7,7 +7,7 @@ What a screen and a body may cost. Read before writing a page read, a report, a 
 1. Read what the screen shows. A figure is an `aggregate` (`count`, `sum`, `by`) or a root's `total`, never rows fetched to be counted or summed in the browser.
 2. A list is one page: `limit` near what the screen shows (25–200), `after` for the next. A page read never asks 1,000 rows or more, and never omits `limit` (the default is the 10,000-row host cap). `check/page-read-limit`.
 3. Name the `fields` the screen shows; a list never reads every field of a wide output. `check/page-read-fields`.
-4. One request per screen state. Join related rows as declared layers and filter through them in `where`; never read ids, then read by those ids. A report is one database aggregate, not a pipeline of reads in the browser, each waiting for the last. `check/page-read-waterfall`.
+4. One request per screen state. Join related rows as declared layers and filter through them in `where`; never read ids, then read by those ids. A report is one database aggregate, not a pipeline of reads in the browser, each waiting for the last. A `$derived` read used only in markup that waits for another answer is asked only then: use it in the page's loading or failure state too, so all go together. `check/page-read-waterfall`.
 5. A `Table` relation column shows labels its output joins: declare the layer `'<model>.<relation>'` with the target's label fields in the output the table reads, or the table reads the labels in a second request after its page. `check/table-ref-label`.
 6. A read's `where` follows the day or hour clock; a minute-clock request reads again every minute. `check/minute-clock`.
 

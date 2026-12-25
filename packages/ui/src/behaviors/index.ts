@@ -155,6 +155,7 @@ export {
 	type PresenceOptions,
 	type PresenceState
 } from './presence.svelte.js';
+export { dissolve, uncover } from './handover.js';
 export {
 	create_hover_intent,
 	bridge_between,
