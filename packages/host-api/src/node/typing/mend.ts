@@ -433,6 +433,50 @@ const operatorMeant = (sf: SourceFile, { pos }: Complaint): readonly Mend[] => {
 	return [];
 };
 
+/** What a filter of a ledger's rows names their time. */
+const LEDGER_TIMES: ReadonlySet<string> = new Set(['at', 'due', 'finished', 'created_at']);
+/** `where: { status: { eq: 'failed' }, at: { gte: day } }` as the keys a ledger takes beside one another; `undefined` where one has no such key. */
+const flatly = (sf: SourceFile, where: Expression): readonly string[] | undefined => {
+	const flat: string[] = [];
+	for (const [name, held] of (isObjectLiteralExpression(where) ? valuesOf(where) : undefined) ?? [['', undefined] as const]) {
+		if (held === undefined) return undefined;
+		const asked = isObjectLiteralExpression(held) ? valuesOf(held) : new Map([['eq', held]]);
+		for (const [op, value] of asked ?? [['', held] as const]) {
+			const key = LEDGER_TIMES.has(name)
+				? { gt: 'since', gte: 'since', lt: 'until', lte: 'until' }[op]
+				: op === 'eq' || (op === 'contains' && name === 'text')
+					? name
+					: undefined;
+			if (key === undefined) return undefined;
+			flat.push(`${key}: ${value.getText(sf)}`);
+		}
+	}
+	return flat;
+};
+/** What a ledger's read says as a model's would: its filters stand beside one another, newest first, each row whole. */
+const ofLedger = (sf: SourceFile, { pos }: Complaint): Mend | undefined => {
+	const around = propertiesAt(sf, pos),
+		holder = around.findIndex(({ name, initializer }) => {
+			const asked = isObjectLiteralExpression(initializer) ? valuesOf(initializer)?.get('ledger') : undefined;
+			return (propKeyName(name) ?? '').startsWith('$') || (asked !== undefined && stringTextOf(asked)?.startsWith('$') === true);
+		}),
+		at = holder < 0 ? undefined : around[holder + 1];
+	if (at === undefined) return undefined;
+	const key = propKeyName(at.name),
+		mend = (said: string, edit: Edit): Mend => ({ at: pos, edits: [edit], said });
+	if (key === 'where') {
+		const flat = flatly(sf, at.initializer);
+		return flat === undefined
+			? undefined
+			: mend(`a ledger takes its filters without where: ${flat.join(', ')}`, { start: at.getStart(sf), end: at.getEnd(), text: flat.join(', ') });
+	}
+	if (key === 'fields') return mend('a ledger answers whole rows, without fields', leaving(sf, at));
+	const ways = key === 'order_by' && isObjectLiteralExpression(at.initializer) ? [...(valuesOf(at.initializer) ?? [])] : [];
+	return ways.length > 0 && ways.every(([name, way]) => LEDGER_TIMES.has(name) && stringTextOf(way)?.toLowerCase() === 'desc')
+		? mend('a ledger answers its newest first, without order_by', leaving(sf, at))
+		: undefined;
+};
+
 /** What other query languages put a read's joins under. */
 const JOINS: ReadonlySet<string> = new Set(['join', 'joins', 'include', 'with', 'relations', 'expand', 'populate']);
 /** What a request says in a form of its own, by the property a complaint stands at. */
@@ -642,29 +686,38 @@ const linkNamed = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[]
 	return edits.map((edit) => ({ at: pos, edits: [edit], said }));
 };
 
-/** A link grouped by under its name with or without `_id`: by its other name there, and where a total's key is read by it. */
+/**
+ * A link grouped by under its name with or without `_id`: by its other name there, and where a total's key is read by it.
+ * One whose record this read does not name is grouped by itself: as many groups, each under an id.
+ */
 const linkGrouped = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
 	const [, name, field = ''] = /^'(\w+)(\.\w+)?' is no field of \w+ you may group by/.exec(message) ?? [],
-		asked = groupedBy(sf).find((one) => one.getStart(sf) === pos);
+		// (one name alone is complained of where `by` stands)
+		asked = groupedBy(sf).find((one) => one.getStart(sf) === pos || one.parent.getStart(sf) === pos);
 	if (name === undefined || asked === undefined || stringTextOf(asked) !== name + field) return [];
 	const other = name.endsWith('_id') ? name.slice(0, -'_id'.length) : `${name}_id`,
-		edits: Edit[] = [{ start: pos, end: asked.getEnd(), text: quoted(other + field) }],
+		named = groupedAs(sf, pos, asked, name + field, other + field, `'${name}' is ${other}`);
+	return !/^\.(?:\w+_)?(?:name|title|label|number|email)$/.test(field) ? named : [...named, ...[name, other].flatMap((link) => groupedAs(sf, pos, asked, name + field, link, `'${name}${field}' cannot be grouped by: ${link} is, an id`))];
+};
+/** A total grouped by `other` where it said `name`, and its key read by that; none where the script reads `name` elsewhere, of what the check cannot tell. */
+const groupedAs = (sf: SourceFile, pos: number, asked: Expression, name: string, other: string, said: string): readonly Mend[] => {
+	const edits: Edit[] = [{ start: asked.getStart(sf), end: asked.getEnd(), text: quoted(other) }],
 		isKey = (node: Expression) => (isPropertyAccessExpression(node) ? node.name.text : node.getText(sf)) === 'key';
 	let untyped = false,
 		elsewhere = false;
 	everyNode(sf, (node) => {
 		untyped ||= node.kind === SyntaxKind.AnyKeyword;
-		if (isPropertyAccessExpression(node) && node.name.text === name && field === '') {
+		if (isPropertyAccessExpression(node) && node.name.text === name) {
 			if (isKey(node.expression)) edits.push({ start: node.name.getStart(sf), end: node.name.getEnd(), text: other });
 			else elsewhere = true;
-		} else if (isElementAccessExpression(node) && stringTextOf(node.argumentExpression) === name + field) {
+		} else if (isElementAccessExpression(node) && stringTextOf(node.argumentExpression) === name) {
 			if (isKey(node.expression))
-				edits.push({ start: node.argumentExpression.getStart(sf), end: node.argumentExpression.getEnd(), text: quoted(other + field) });
+				edits.push({ start: node.argumentExpression.getStart(sf), end: node.argumentExpression.getEnd(), text: quoted(other) });
 			else elsewhere = true;
 		}
 	});
 	// (a script that types nothing would read the old name as nothing, and say so nowhere)
-	return untyped && elsewhere ? [] : [{ at: pos, edits, said: `'${name}' is ${other}` }];
+	return untyped && elsewhere ? [] : [{ at: pos, edits, said }];
 };
 
 /** A field no read has, asked beside others it does have or records it joins, and used nowhere: the read answers those. */
@@ -1155,7 +1208,7 @@ export function mendsOf(
 		...pageOpened(sf, one),
 		...endRead(sf, one),
 		...bareTool(sf, one),
-		...[askedOtherwise(sf, one) ?? sourceFile(sf, one)].filter((mend) => mend !== undefined),
+		...[ofLedger(sf, one) ?? askedOtherwise(sf, one) ?? sourceFile(sf, one)].filter((mend) => mend !== undefined),
 		...rounded(sf, one),
 		...counted(sf, one),
 		...countOfTotal(sf, one),

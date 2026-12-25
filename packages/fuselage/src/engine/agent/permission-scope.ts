@@ -24,10 +24,6 @@ export function permissionScopesOf(name: string, input: Json): readonly string[]
 	}
 	if (name === 'settings' && isObj(input) && typeof input['op'] === 'string')
 		return [`settings:${input['op']}`];
-	if (name.startsWith('mcp__')) {
-		const parts = name.split('__');
-		if (parts.length >= 2 && parts[1]) return [`mcp:${parts[1]}`];
-	}
 	return [`tool:${name}`];
 }
 

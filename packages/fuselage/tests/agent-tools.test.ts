@@ -6577,6 +6577,26 @@ describe('runs and logs', () => {
 				});
 			})
 	);
+	it.effect("reads a connection's lines by its name as by its id", () =>
+		Effect.gen(function* () {
+			const x = yield* ctx();
+			const [desk, second] = [randomUUID(), randomUUID()];
+			const connect = (id: string, name: string) =>
+				x.engine.db.write({ text: "INSERT INTO sys_integration (id, integration, name) VALUES ($1, 'telegram', $2)", params: [id, name] });
+			const read = (connection: string) =>
+				Effect.map(result(x, 'read', { request: { $logs: { connection } } }), (answer) => JSON.stringify(answer));
+			yield* connect(desk, 'Front Desk');
+			logRows(x, [
+				{ at: '2026-09-20T01:00:00.000Z', severity: 'info', event: 'desk.read', invocation: 'a2', attributes: { by: 'connection', connection: desk } }
+			]);
+			for (const connection of [desk, 'front desk', 'telegram'])
+				expect(yield* read(connection), connection).toContain('"event":"desk.read"');
+			expect(yield* read('back desk')).not.toContain('desk.read');
+			yield* connect(second, 'Back Desk');
+			expect(yield* read('telegram')).toContain("2 connections are called 'telegram'. Give one's id: ");
+			yield* x.engine.db.write({ text: 'DELETE FROM sys_integration WHERE id IN ($1, $2)', params: [desk, second] });
+		})
+	);
 });
 
 describe('host web search', () => {
@@ -7935,6 +7955,9 @@ describe('capability identity: one advertised name, one operation', () => {
 				['a', '_b'],
 				['a__b', 'c'],
 				['a', 'b__c'],
+				['s', 'find.issue-by_id'],
+				['google-docs', 'read_doc'],
+				['3cx', 'call'],
 				['s', '検索'],
 				['s', '検索する'],
 				['s', ''],
@@ -7951,16 +7974,16 @@ describe('capability identity: one advertised name, one operation', () => {
 			);
 			const listed = yield* mcpNames(offered);
 			expect(new Set(listed).size).toBe(pairs.length);
-			for (const name of listed) expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
-			// readable where it reads back to one pair; otherwise its readable start and a digest of the pair
-			expect(listed.slice(0, 7)).toEqual([
-				expect.stringMatching(/^s_a_b_[0-9a-f]{12}$/),
-				's__a_b',
-				's__a-b',
-				expect.stringMatching(/^a_b_[0-9a-f]{12}$/),
-				'a___b',
-				expect.stringMatching(/^a_b_c_[0-9a-f]{12}$/),
-				'a__b__c'
+			// (`tools.google-docs__read_doc` would be a subtraction)
+			for (const name of listed) expect(name).toMatch(/^[A-Za-z_]\w{0,63}$/);
+			// readable where one pair reads so; otherwise its readable start and a digest of the pair
+			expect(listed.slice(0, 10)).toEqual([
+				...Array.from({ length: 3 }, () => expect.stringMatching(/^s__a_b_[0-9a-f]{12}$/)),
+				...Array.from({ length: 2 }, () => expect.stringMatching(/^a___b_[0-9a-f]{12}$/)),
+				...Array.from({ length: 2 }, () => expect.stringMatching(/^a__b__c_[0-9a-f]{12}$/)),
+				's__find_issue_by_id',
+				'google_docs__read_doc',
+				expect.stringMatching(/^_3cx__call_[0-9a-f]{12}$/)
 			]);
 			// each advertised name reaches its exact pair
 			for (const [at, name] of listed.entries()) yield* offered.run(name, {}, `c${at}`);
@@ -7977,7 +8000,7 @@ describe('capability identity: one advertised name, one operation', () => {
 	it.effect("an approval, the advertised name and the server's call identify the same tool", () =>
 		Effect.gen(function* () {
 			const calls: McpCall[] = [];
-			const tools = [mcpTool('s', 'a.b'), mcpTool('s', 'a_b')];
+			const tools = [mcpTool('s', 'a.b'), mcpTool('s', 'send')];
 			const [dotted, plain] = yield* mcpNames(yield* catalogue(yield* ctx({ mcpTools: tools })));
 			const offered = yield* catalogue(
 				yield* ctx({ mcpTools: tools, mcp: recording(calls), approved: (name) => name === dotted })

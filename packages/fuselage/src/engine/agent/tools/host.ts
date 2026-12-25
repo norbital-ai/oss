@@ -7,7 +7,7 @@ import { viaConnection } from './connection.ts';
 import { type Consent, internal } from './consent.ts';
 import { FIXED_NAMES } from './definitions.ts';
 import { conversationFiles, namedFiles, recordFile, storeFile } from './files.ts';
-import { attach, err, type Handling, mcpName, ok, validatorFor } from './helpers.ts';
+import { attach, err, type Handling, mcpNames, ok, validatorFor } from './helpers.ts';
 import { jobId, JOBS } from './jobs.ts';
 import { type AddTool, CallOrigin, type ToolContext } from './types.ts';
 
@@ -209,14 +209,11 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 	add: AddTool,
 	consent: Consent
 ) {
-	const mcp = (x.child ? [] : x.mcpTools).map((tool) => {
-		const name = mcpName(tool.server, tool.name);
-		return {
-			name,
-			what: `MCP tool '${tool.name}' of ${tool.label}`,
-			bind: () => bindMcpTool(x, add, consent, name, tool)
-		};
-	});
+	const mcp = [...mcpNames(x.child ? [] : x.mcpTools)].map(([tool, name]) => ({
+		name,
+		what: `MCP tool '${tool.name}' of ${tool.label}`,
+		bind: () => bindMcpTool(x, add, consent, name, tool)
+	}));
 	const browser = x.authority.preview === undefined ? x.browser_tools : [];
 	const hosted = [...browser, ...hostTools(x)].map((host) => ({
 		name: host.name,

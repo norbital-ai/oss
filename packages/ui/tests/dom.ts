@@ -1,12 +1,17 @@
 import { icons as lucide } from '@iconify-json/lucide/index.js';
 import { addCollection } from '@iconify/svelte/dist/functions';
 import { Predicate } from 'effect';
-import { afterEach, onTestFinished } from 'vitest';
+import { afterEach, onTestFinished, vi } from 'vitest';
 
 // Populate Iconify's native cache so DOM fixtures do not leave CDN requests at teardown.
 addCollection(lucide);
 
-afterEach(() => {
+afterEach(async () => {
+	// An answered confirmation leaves once its close has played, on a timer that must not outlive the file's document.
+	await vi.waitFor(() => {
+		const open = document.querySelectorAll('[data-confirm-dialog][data-state=open]').length;
+		if (document.querySelectorAll('[data-confirm-host]').length > open) throw new Error('A confirmation is still closing.');
+	});
 	document.body.replaceChildren();
 });
 

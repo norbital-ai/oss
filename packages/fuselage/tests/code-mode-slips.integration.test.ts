@@ -1,6 +1,6 @@
 // What an assistant writes for a read, and how the check takes it: a slip with one meaning is read as that and said so,
 // what JavaScript runs runs, and what would stop a script or answer wrongly is refused.
-import { expect, it } from '@effect/vitest';
+import { describe, expect, it } from '@effect/vitest';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { lintScript, scopeFor } from './support/script-lint.ts';
@@ -18,6 +18,11 @@ it('answers any field and join of a joined record that its own read gives, at an
 		"const r = await tools.read({ request: { products: { maker: { fields: ['country'] } } } }); return r.products.rows.map((p) => p.maker?.country.trim());",
 		// a filter by what the link's own read gives
 		"return await tools.read({ request: { orders: { where: { lines: { some: { product: { is: { name: { eq: 'a' } } } } } } } } });",
+		// a filter by the rows that link to a record, which no layer lists, at any depth and beside its own fields
+		"const r = await tools.read({ request: { products: { fields: ['name'], where: { code: { eq: 'a' }, lines: { none: {} } } } } }); return r.products.rows.map((p) => p.name.trim());",
+		"return await tools.read({ request: { products: { where: { or: [{ lines: { some: { quantity: { gt: 1 }, order: { is: { net: { lt: 6 } } } } } }, { not: { lines: { count: { gte: 2 } } } }] } } } });",
+		"const r = await tools.read({ request: { idle: { model: 'depots', aggregate: { count: true }, where: { orders: { every: { net: { lt: 6 } } } } } } }); return r.idle.count + 1;",
+		"return await tools.read({ request: { makers: { fields: ['name'], products: { fields: ['code'], where: { lines: { none: {} } } } } } });",
 		// the rows that link to a record, by their model's own name: a list, or their totals
 		"const r = await tools.read({ request: { products: { fields: ['name'], lines: { fields: ['quantity'], order_by: { quantity: 'desc' }, limit: 3, order: { fields: ['title'] } } } } }); return r.products.rows.map((p) => [p.name, p.lines.length, p.lines.map((l) => l.quantity + 1), p.lines[0]?.order?.title.trim()]);",
 		"const r = await tools.read({ request: { products: { fields: ['name'], lines: { aggregate: { count: true, sum: ['quantity'] } } } } }); return r.products.rows.map((p) => [p.name, p.lines.count + 1, p.lines.sum.quantity]);",
@@ -43,6 +48,10 @@ it('answers any field and join of a joined record that its own read gives, at an
 		["for (const title of ['a', 'b']) await act({ acts: { 'orders.create': { rows: [{ title, net: 1 }], message: 'a', key: title } } });\nreturn 1;", /^Cannot find name 'act'/],
 		["if (true) { return 1; }}\nconst a = 1; }", /./],
 		["return await no_such_tool({ name: 'analysis' });", /^Cannot find name 'no_such_tool'/],
+		// a filter by linked rows takes what links, and what those rows hold
+		["return await tools.read({ request: { products: { where: { depots: { none: {} } } } } });", /not assignable to type 'never'/],
+		["return await tools.read({ request: { products: { where: { lines: { some: { colour: { eq: 'a' } } } } } } });", /not assignable to type 'never'/],
+		["return await tools.read({ request: { products: { where: { lines: { sum: { of: 'quantity', gt: 1 } } } } } });", /not assignable to type 'never'/],
 		// a filter crosses to what either of them gives, and to nothing else
 		["return await tools.read({ request: { orders: { where: { lines: { some: { product: { is: { colour: { eq: 'a' } } } } } } } } });", /./]
 	] as const) {
@@ -51,7 +60,7 @@ it('answers any field and join of a joined record that its own read gives, at an
 	}
 });
 
-it('reads a slip that has one meaning as that, and says so with the answer', async () => {
+describe('a slip', () => {
 	const spec = scopeFor(
 		[...sampleTools, ...fixedTools('staff', false, { source: true, delegation: true }).filter(({ caller }) => caller === 'any')],
 		shop,
@@ -61,7 +70,7 @@ it('reads a slip that has one meaning as that, and says so with the answer', asy
 	const lint = (code: string) => lintScript(code, spec, { http: false });
 	const read = (request: string, then = 'return r;') =>
 		`const r = await tools.read({ request: ${request} });\n${then}`;
-	for (const [code, runs, said] of [
+	it.each([
 		[read("{ orders: { fields: ['title', 'lines'] } }"), '"lines": {}', 'lines is a relation: beside fields, lines: {}'],
 		[read("{ orders: { order_by: [{ field: 'net', dir: 'desc' }] } }"), '{ "net": "desc" }', 'order_by is { <field>: "asc" | "desc" }'],
 		[read("{ orders: { order_by: { field: 'net', direction: 'DESC' } } }"), '{ "net": "desc" }', 'order_by is'],
@@ -103,6 +112,18 @@ it('reads a slip that has one meaning as that, and says so with the answer', asy
 			'by: ["depot"] } } } }); return r.orders.rows.map((o) => o.key.depot)',
 			"'depot_id' is depot"
 		],
+		[read("{ orders: { aggregate: { count: true, by: 'depot_id' } } }", 'return r.orders.rows;'), 'by: "depot" } } } }', "'depot_id' is depot"],
+		// (a record this read answers nothing of is grouped by its id)
+		[
+			read("{ orders: { aggregate: { count: true, by: ['depot.name'] } } }", "return r.orders.rows.map((o) => o.key['depot.name']);"),
+			'by: ["depot"] } } } }); return r.orders.rows.map((o) => o.key["depot"])',
+			"'depot.name' cannot be grouped by: depot is, an id"
+		],
+		[
+			read("{ orders: { aggregate: { count: true, by: ['depot_id.name'] } } }", 'return r.orders.rows;'),
+			'by: ["depot"]',
+			"'depot_id.name' cannot be grouped by: depot is, an id"
+		],
 		// (typed as anything, its key is read by the name it has now all the same)
 		[
 			read("{ products: { aggregate: { count: true, by: ['maker_id.name', 'code'] } } }", "return (r.products.rows as any[]).map((o) => o.key['maker_id.name']);"),
@@ -112,15 +133,21 @@ it('reads a slip that has one meaning as that, and says so with the answer', asy
 		["return await describe_workspace({ names: ['orders'] });", "tools.describe_workspace({ names:", 'describe_workspace is called as tools.describe_workspace'],
 		["return (await read({ request: { orders: { fields: ['title'] } } })).orders.rows;", 'await tools.read({ request:', 'read is called as tools.read'],
 		[read('{ runs: { model: "$runs", limit: 1 } }'), 'runs: { ledger: "$runs", limit: 1 }', '$runs is a ledger: runs: { ledger: "$runs", … }'],
+		[
+			read("{ $runs: { where: { status: { eq: 'failed' }, at: { gte: '2026-01-01' } }, limit: 5 } }", 'return r.$runs.rows;'),
+			'$runs: { status: "failed", since: "2026-01-01", limit: 5 }',
+			"a ledger takes its filters without where: status: 'failed', since: '2026-01-01'"
+		],
+		[read("{ $runs: { limit: 5, order_by: { at: 'desc' } } }"), '$runs: { limit: 5 }', 'a ledger answers its newest first, without order_by'],
+		[read("{ $runs: { fields: ['id', 'status'], limit: 5 } }"), '$runs: { limit: 5 }', 'a ledger answers whole rows, without fields'],
 		[read("{ products: { where: { maker: { name: { eq: 'Kiln' } } } } }"), 'maker: { is: { name: { eq: "Kiln" } } }', 'a filter through a link is maker: { is: … }'],
 		["return await tools.read_file({ path: 'src/+workspace.ts' });", 'tools.workspace_read({ path:', 'workspace_read reads a source file by path']
-	] as const) {
+	] as const)('that has one meaning is read as that, and says so with the answer: %s', async (code, runs, said) => {
 		const res = await lint(code);
 		expect(res.ok ? res.js.replace(/\s+/g, ' ') : res, code).toContain(runs);
 		expect(res.ok ? res.warnings.map(({ message }) => message) : [], code).toEqual([expect.stringContaining(said)]);
-	}
-	// one that has no such meaning is refused as it was written
-	for (const [code, said] of [
+	});
+	it.each([
 		[read("{ orders: { order_by: { field: 'worth', dir: 'desc' } } }"), /field/],
 		[read("{ orders: { fields: ['colour'] } }"), /^'colour' is no field of orders you may read/],
 		[read("{ orders: { fields: ['title', 'colour'] } }", 'return r.orders.rows.map((o) => o.colour);'), /^'colour' is no field of orders you may read/],
@@ -131,12 +158,15 @@ it('reads a slip that has one meaning as that, and says so with the answer', asy
 			read("{ orders: { aggregate: { count: true, by: ['depot_id'] } } }", 'return (r.orders.rows as any[]).map((o) => o.key).map((k) => k.depot_id);'),
 			/^'depot_id' is no field of orders you may group by/
 		],
+		// (oldest first, or a filter a ledger does not take, is another question)
+		[read("{ $runs: { order_by: { at: 'asc' } } }"), /^Ledger '\$runs' does not accept 'order_by'/],
+		[read("{ $runs: { where: { colour: { eq: 'a' } } } }"), /^Ledger '\$runs' does not accept 'where'/],
 		[read("{ orders: { filter: { net: { gt: 1 } } } }"), /'filter' is no relation of orders and no read option/],
 		[read("{ products: { fields: ['maker'] } }", 'return r.products.rows.map((p) => [p.maker, p.maker?.name]);'), /A link listed in fields is its id/],
-	] as const) {
+	] as const)('that has no such meaning is refused as it was written: %s', async (code, said) => {
 		const res = await lint(code);
 		expect(res.ok ? res.js : res.diagnostics[0]?.message, code).toMatch(said);
-	}
+	});
 });
 
 /** The shop, whose orders are also delivered in a slot of time and hold for a term of days. */
@@ -224,12 +254,12 @@ it('runs what JavaScript runs, and refuses what would stop it or answer wrongly'
 	expect(open.ok ? open.warnings.map(({ message }) => message) : open).toEqual([expect.stringContaining('new Date(null) is 1 January 1970')]);
 });
 
-it("reads other query languages' forms, and totals and groups read as rows, by the one thing they mean", async () => {
+describe('another form with one meaning', () => {
 	const spec = scopeFor(sampleTools, booked, { http: false, files: true }, 'cm-forms');
 	const lint = (code: string) => lintScript(code, spec, { http: false });
 	const orders = (where: string) => `return (await tools.read({ request: { orders: { fields: ['title'], where: ${where} } } })).orders.rows;`;
 	const lines = (aggregate: string, then: string) => `const r = await tools.read({ request: { all: { model: 'lines', ${aggregate} } } }); return ${then};`;
-	for (const [code, runs, said] of [
+	it.each([
 		[orders("{ depot: { eq: null }, due_on: { ne: null } }"), 'where: { depot: { is_null: true }, due_on: { is_null: false } }', ['depot: { eq } read as', 'due_on: { ne } read as']],
 		[orders('{ due_on: null }'), 'where: { due_on: { is_null: true } }', 'due_on: null read as'],
 		[orders('{ due_on: { not: { is_null: true } } }'), 'where: { not: { "due_on": { is_null: true } } }', 'not stands before the field'],
@@ -254,13 +284,13 @@ it("reads other query languages' forms, and totals and groups read as rows, by t
 		["const r = await tools.read({ request: { n: { model: 'orders', aggregate: { count: true } } }, l: { model: 'lines', fields: ['quantity'], where: { product: { name: { eq: 'a' } } } } }); return r;", 'where: { product: { is: { name: { eq: "a" } } } } }', ['every read goes inside request', 'a filter through a link is']],
 		["const r = await tools.read({ request: { orders: { fields: ['title'], lines: { fields: ['quantity'] } } } }); return r.orders.rows.map((o) => o.lines.rows.length);", 'o.lines.length', 'a list of its own, without rows'],
 		["const r = await tools.read({ request: { products: { fields: ['name'], maker: { fields: ['name'] } } } }); const last = {}; for (const p of r.products.rows) { const id = p.maker?.id ?? p.maker; if (id) last[id] = p.name; } return last;", 'p.maker?.id ?? null', 'a joined record always has its id']
-	] as const) {
+	] as const)('is read as what it means: %s', async (code, runs, said) => {
 		const res = await lint(code);
 		expect(res.ok ? res.js.replace(/\s+/g, ' ').replaceAll("'", '"') : res, code).toContain(runs);
 		expect(res.ok ? res.warnings.map(({ message }) => message) : [], code).toEqual([said].flat().map((one) => expect.stringContaining(one)));
-	}
+	});
 	// what a read is asked only on a condition answers only then, and a script reads back the names it set itself
-	for (const [what, code] of [
+	it.each([
 		['a read asked on a condition', "const r = await tools.read({ request: { orders: { fields: ['title'] }, l: input.id ? { model: 'lines', where: { quantity: { gt: 1 } }, fields: ['quantity'] } : undefined } }); return [r.orders.rows, r.l?.rows.map((x) => x.quantity)];"],
 		['a join asked on a condition', "const r = await tools.read({ request: { products: { fields: ['name'], maker: input.id ? { fields: ['name'] } : undefined } } }); return r.products.rows.map((p) => p.maker?.name);"],
 		['the least of a list, from nothing', "const r = await tools.read({ request: { orders: { fields: ['slot'] } } }); return r.orders.rows.reduce((least, o) => !least || o.slot.start < least ? o.slot.start : least, null);"],
@@ -268,10 +298,10 @@ it("reads other query languages' forms, and totals and groups read as rows, by t
 		['ids gathered from a joined record or itself', "const r = await tools.read({ request: { products: { fields: ['name'], maker: { fields: ['name'] } } } }); const ids = r.products.rows.map((p) => ({ id: p.maker?.id ?? p.maker })).map((p) => p.id); return (await tools.read({ request: { makers: { where: { id: { in: ids } } } } })).makers.rows;"],
 		['the least of periods, by their start', "const r = await tools.read({ request: { orders: { aggregate: { count: true, min: ['slot'], max: ['term'] } } } }); return [r.orders.min.slot?.slice(0, 10), r.orders.max.term?.slice(0, 10)];"],
 		['one of several asked in turn', "const r = await tools.read({ request: { orders: { fields: ['net'] } } }); return r.orders.rows.filter((o) => o.net === 2 || String(o.net) === '2' || o.net === 'two');"]
-	] as const) {
+	] as const)('is no slip: %s', async (what, code) => {
 		const res = await lint(code);
 		expect(res.ok ? res.warnings : res, what).toEqual([]);
-	}
+	});
 	// a page is opened by `url`, whatever a visit or its first step calls it
 	const visits = scopeFor(
 		[...sampleTools, { name: 'browser', description: 'Visits.', caller: 'script', behavior: { data: true }, input: { type: 'object', properties: { url: { type: 'string' }, steps: { type: 'array', items: { type: 'object', properties: { click: { type: 'string' } }, additionalProperties: false } } }, additionalProperties: false } }],
@@ -279,37 +309,39 @@ it("reads other query languages' forms, and totals and groups read as rows, by t
 		{ http: false, files: true },
 		'cm-visits'
 	);
-	for (const [given, runs] of [
+	it.each([
 		["{ open: 'https://a.test' }", '{ url: "https://a.test" }'],
 		["{ steps: [{ open: 'https://a.test' }, { click: 'e1' }] }", '{ url: "https://a.test", steps: [{ click: "e1" }] }']
-	] as const) {
+	] as const)('opens a page by its url: %s', async (given, runs) => {
 		const res = await lintScript(`return await tools.browser(${given});`, visits, { http: false });
 		expect(res.ok ? [res.js.replace(/\s+/g, ' ').replaceAll("'", '"'), res.warnings.map(({ message }) => message)] : res, given).toEqual([
 			expect.stringContaining(runs),
 			['a page is opened by url, before the steps']
 		]);
-	}
+	});
 	// what a match finds may be nothing: it is taken apart as an empty list, and the answer says so
-	const apart = await lint("const r = await tools.read({ request: { orders: { fields: ['title'] } } }); return r.orders.rows.map((o) => { const m = /(a)(b)/.exec(o.title); const [, a, b] = m; return [a, b]; });");
-	expect(apart.ok ? [apart.js.includes('m ?? []'), apart.warnings.map(({ message }) => message)] : apart).toEqual([true, [expect.stringContaining('nothing was read of it: m')]]);
+	it('takes what a match finds apart as an empty list', async () => {
+		const apart = await lint("const r = await tools.read({ request: { orders: { fields: ['title'] } } }); return r.orders.rows.map((o) => { const m = /(a)(b)/.exec(o.title); const [, a, b] = m; return [a, b]; });");
+		expect(apart.ok ? [apart.js.includes('m ?? []'), apart.warnings.map(({ message }) => message)] : apart).toEqual([true, [expect.stringContaining('nothing was read of it: m')]]);
+	});
 	// what no reading settles is refused as it was written
-	for (const [code, said] of [
+	it.each([
 		[orders("{ title: { regex: 'a' } }"), /regex/],
 		[orders("{ net: { contains: 'a' } }"), /contains/],
 		[orders('{ net: { between: [1, 5, 9] } }'), /between/],
 		[orders("{ colour: { eq: null } }"), /colour/],
 		[lines("aggregate: { count: true, colour: ['quantity'] }", 'r.all'), /colour/]
-	] as const) {
+	] as const)('is refused as it was written where no reading settles it: %s', async (code, said) => {
 		const res = await lint(code);
 		expect(JSON.stringify(res.ok ? res.warnings : res.diagnostics), code).toMatch(said);
 		expect(res.ok, code).toBe(false);
-	}
+	});
 });
 
-it('reads a period by either name of its ends, a limit beside the models, and a name no row has as nothing', async () => {
+describe('a period, a limit, and a name no row has', () => {
 	const spec = scopeFor(sampleTools, booked, { http: false, files: true }, 'cm-ends');
 	const lint = (code: string) => lintScript(code, spec, { http: false });
-	for (const [code, runs, said] of [
+	it.each([
 		[
 			"return (await tools.read({ request: { orders: { where: { slot: { overlaps: { from: '2026-01-01T00:00:00.000Z', to: null } } } } } })).orders.rows;",
 			'{ "start": "2026-01-01T00:00:00.000Z", "end": null }',
@@ -453,15 +485,15 @@ it('reads a period by either name of its ends, a limit beside the models, and a 
 			'({ number: null, title: o.title, net: o.net })',
 			"no 'number'"
 		]
-	] as const) {
+	] as const)('are read as what they mean: %s', async (code, runs, said) => {
 		const res = await lint(code);
 		expect(res.ok ? res.js.replace(/\s+/g, ' ').replaceAll("'", '"') : res, code).toContain(runs);
 		expect(res.ok ? res.warnings.map(({ message }) => message) : [], code).toEqual([said].flat().map((one) => expect.stringContaining(one)));
-	}
+	});
 	// what may be missing is read past, not a stop
 	const products = "const r = await tools.read({ request: { products: { fields: ['name'], maker: { fields: ['name'] } } } });",
 		slots = "const r = await tools.read({ request: { orders: { fields: ['slot'] } } });";
-	for (const [code, runs, missing] of [
+	it.each([
 		[`${products} return r.products.rows.map((p) => p.maker.name);`, 'p.maker?.name', 'p.maker'],
 		[`${products} return r.products.rows.map((p) => p.maker["name"].length);`, 'p.maker?.["name"].length', 'p.maker'],
 		[`${products} return r.products.rows.sort((a, b) => a.maker.name.localeCompare(b.name));`, '(a.maker?.name ?? "").localeCompare(b.name)', 'a.maker'],
@@ -469,41 +501,46 @@ it('reads a period by either name of its ends, a limit beside the models, and a 
 		[`${slots} return r.orders.rows.sort((a, b) => a.slot.end.localeCompare(b.slot.end));`, '(a.slot.end ?? "").localeCompare(b.slot.end)', 'a.slot.end'],
 		[`${products} r.products.rows.find((p) => p.name === "x").name`, 'return r.products.rows.find((p) => p.name === "x")?.name;', 'r.products.rows.find'],
 		[`${products} const list = r.products.rows.length > 1 ? r.products.rows : null; for (const p of list) p.name; return 1;`, 'for (const p of list ?? [])', 'list']
-	] as const) {
+	] as const)('are read past where they may be missing: %s', async (code, runs, missing) => {
 		const res = await lint(code);
 		expect(res.ok ? res.js.replace(/\s+/g, ' ').replaceAll("'", '"') : res, code).toContain(runs);
 		expect(res.ok ? res.warnings.map(({ message }) => message) : [], code).toEqual([expect.stringContaining(`nothing was read of it: ${missing}`)]);
-	}
+	});
 	// (what the script was given is its own to know: nothing is said to be missing of it)
-	for (const given of [
+	it.each([
 		'return input.rows.map((row) => row.name);',
 		'const rows = input.rows; for (const row of rows) row.name; return rows[0].name;',
 		'const [first, ...rest] = input.rows; return [...rest, ...input.more, first].length;',
 		'const { party } = input; return Object.keys(party).concat(party.lines.flatMap((line) => [...line.tags]));',
 		'const seen = new Set(input.ids); return input.rows.filter((row) => seen.has(row.id)).sort((a, b) => a.on.localeCompare(b.on));'
-	]) {
+	])('are its own to know where the script was given them: %s', async (given) => {
 		const res = await lint(given);
 		expect(res.ok ? [res.js.includes('?.'), res.js.includes('??'), res.warnings] : res, given).toEqual([false, false, []]);
-	}
-	const kept = await lint(`${products} const p = r.products.rows.find((one) => one.name === 'x'); p.name = 'y'; return p;`);
-	expect(kept.ok ? [kept.js.includes('p.name ='), kept.warnings] : kept).toEqual([true, []]);
+	});
+	it('are set on a row the script found', async () => {
+		const kept = await lint(`${products} const p = r.products.rows.find((one) => one.name === 'x'); p.name = 'y'; return p;`);
+		expect(kept.ok ? [kept.js.includes('p.name ='), kept.warnings] : kept).toEqual([true, []]);
+	});
 	// a text worked out may be any: the run tells whether it is one a field takes. One written wrong is refused
-	for (const [given, ok] of [
+	it.each([
 		['r.orders.rows[0].title.split("|")[0]', true],
 		['"shut"', false]
-	] as const) {
+	] as const)('are left to the run where worked out: %s', async (given, ok) => {
 		const res = await lint(`const r = await tools.read({ request: { orders: { fields: ['title'] } } }); const state = ${given}; return (await tools.read({ request: { orders: { where: { status: { eq: state } } } } })).orders.rows;`);
 		expect(res.ok, given).toBe(ok);
-	}
+	});
 	// an answer said to be anything is still held to what it is
-	const page = await lint("const r: any = await tools.read({ request: { rows: { model: 'orders', fields: ['title'] } } }); const out = []; for (const o of r.rows) out.push(o.title); return out;");
-	expect(page.ok ? page.js : page).toContain('of r.rows.rows');
-	const own = await lint("const m = {}; m.a = { n: 1 }; const out = []; for (const [, v] of Object.entries(m)) out.push(await tools.read({ request: { orders: { where: { title: { eq: v } }, fields: ['title'] } } })); return out;");
-	expect(own.ok ? true : own).toBe(true);
+	it('are held to what they are in an answer said to be anything', async () => {
+		const page = await lint("const r: any = await tools.read({ request: { rows: { model: 'orders', fields: ['title'] } } }); const out = []; for (const o of r.rows) out.push(o.title); return out;");
+		expect(page.ok ? page.js : page).toContain('of r.rows.rows');
+		const own = await lint("const m = {}; m.a = { n: 1 }; const out = []; for (const [, v] of Object.entries(m)) out.push(await tools.read({ request: { orders: { where: { title: { eq: v } }, fields: ['title'] } } })); return out;");
+		expect(own.ok ? true : own).toBe(true);
+	});
 	// a cast says nothing where what it covers fits, and one that covers a mistake no reading settles still runs as written
-	for (const code of [
+	it.each([
 		"const r = await tools.read({ request: { orders: { fields: ['title'] } } as any }); return r.orders.rows;",
 		"const r = await tools.read({ request: { orders: { fields: ['colour'] } } as any }); return r.orders.rows;"
-	])
+	])('are held to nothing under a cast: %s', async (code) => {
 		expect(await lint(code), code).toMatchObject({ ok: true, warnings: [] });
+	});
 });

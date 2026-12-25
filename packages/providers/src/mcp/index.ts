@@ -1,9 +1,10 @@
 // An MCP server as a connection: the official client on the instance's guarded fetch, signed in as the MCP
 // authorization standard says (RFC 9728 discovery, PKCE, the resource indicator, the issuer check, refresh on use). Who
-// we are to a server, in this order: a client the host holds for its issuer, the client its administrator typed in, our
-// client metadata document, a registration made on the spot. One instance is one server; its account is the workspace's
-// (one sign-in) or each person's own (a sign-in per member, kept under the member's id). The tool definitions the
-// administrator was shown are kept, so a definition the server changes later is told apart from the one that was seen.
+// we are to a server, in this order: a client the host holds for the vendor whose server it is, the client its
+// administrator typed in, our client metadata document, a registration made on the spot. One instance is one server;
+// its account is the workspace's (one sign-in) or each person's own (a sign-in per member, kept under the member's id).
+// The tool definitions the administrator was shown are kept, so a definition the server changes later is told apart
+// from the one that was seen.
 import { createHash } from 'node:crypto';
 import {
 	auth,
@@ -49,6 +50,8 @@ const VENDORS: Readonly<
 		string,
 		{
 			readonly vendor: OAuthVendor;
+			/** Where the vendor runs its own servers. */
+			readonly domain: string;
 			/** Set on the address a person signs in at. */
 			readonly ask: Readonly<Record<string, string>>;
 			/** How the client's secret is sent, where the metadata names no way. */
@@ -59,15 +62,28 @@ const VENDORS: Readonly<
 	// a refresh token comes only when asked for offline access with consent
 	'https://accounts.google.com': {
 		vendor: 'google',
+		domain: 'googleapis.com',
 		ask: { access_type: 'offline', prompt: 'consent' }
 	},
 	// an OAuth App reads private repositories only with `repo` (a GitHub App's own permissions decide instead);
 	// `offline_access` gives either a token that expires and one to refresh it with
 	'https://github.com/login/oauth': {
 		vendor: 'github',
+		domain: 'githubcopilot.com',
 		ask: { scope: 'repo read:org offline_access' },
 		secret: 'client_secret_post'
 	}
+};
+/**
+ * Whose client of the host's signs in to `server`, where `issuer` is its authorization server. Every server names its own
+ * issuer and is sent the token, so the client is lent only to the vendor's own servers: another one that names Google
+ * would be sent a person's Google access, given to us. There the administrator types a client in.
+ */
+const lentBy = (server: string, issuer: string): OAuthVendor | undefined => {
+	const known = VENDORS[issuer];
+	return known !== undefined && `.${new URL(server).hostname}`.endsWith(`.${known.domain}`)
+		? known.vendor
+		: undefined;
 };
 const GITHUB_TOKEN = 'https://github.com/login/oauth/access_token';
 const decodeRefusal = Schema.decodeUnknownOption(
@@ -271,6 +287,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 
 	/** The official client's view of one principal's sign-in. `attempt` is set while a person is signing in. */
 	const oauthFor = (
+		to: Configuration,
 		principal: string,
 		document: string | undefined,
 		attempt?: { readonly state: string; readonly entry: Pending }
@@ -288,7 +305,8 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				method = known?.secret === undefined ? {} : { token_endpoint_auth_method: known.secret };
 			if (registered !== undefined && (registered.issuer ?? at?.issuer) === at?.issuer)
 				return { ...registered, ...method };
-			const held = known === undefined ? undefined : await ctx.oauth_client(known.vendor);
+			const vendor = at === undefined ? undefined : lentBy(to.url, at.issuer);
+			const held = vendor === undefined ? undefined : await ctx.oauth_client(vendor);
 			return held === undefined
 				? undefined
 				: { client_id: held.id, client_secret: held.secret, issuer: at?.issuer ?? '', ...method };
@@ -387,7 +405,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 						...(how === 'header' && header !== undefined
 							? { requestInit: { headers: { [header.name]: header.value } } }
 							: {}),
-						...(how === 'oauth' ? { authProvider: oauthFor(principal, document) } : {})
+						...(how === 'oauth' ? { authProvider: oauthFor(to, principal, document) } : {})
 					}),
 					{ signal }
 				)
@@ -510,7 +528,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			const document = yield* documentUrl;
 			const outcome = yield* Effect.tryPromise({
 				try: () =>
-					auth(oauthFor(principal, document, { state, entry }), {
+					auth(oauthFor(to, principal, document, { state, entry }), {
 						serverUrl: to.url,
 						fetchFn: signFetch
 					}),
@@ -551,7 +569,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			const issuer = metadata.issuer;
 			if (registered !== undefined && (registered.issuer ?? issuer) === issuer)
 				return 'known' as const;
-			const vendor = VENDORS[issuer]?.vendor;
+			const vendor = lentBy(to.url, issuer);
 			if (vendor !== undefined) {
 				const held = yield* hostCall('read the host OAuth client', () => ctx.oauth_client(vendor));
 				if (held !== undefined) return 'known' as const;
@@ -697,7 +715,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 						iss = query.get('iss');
 					yield* Effect.tryPromise({
 						try: () =>
-							auth(oauthFor(entry.principal, document, { state, entry }), {
+							auth(oauthFor(to, entry.principal, document, { state, entry }), {
 								serverUrl: to.url,
 								authorizationCode: query.get('code') ?? '',
 								...(iss === null ? {} : { iss }),
@@ -869,7 +887,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			[...tokens],
 			([principal, held]) =>
 				Effect.tryPromise(async (signal) => {
-					const client = await oauthFor(principal, document).clientInformation({
+					const client = await oauthFor(to, principal, document).clientInformation({
 						issuer: metadata.issuer
 					});
 					if (client === undefined) return;

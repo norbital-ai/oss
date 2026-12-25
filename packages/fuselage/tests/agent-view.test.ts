@@ -824,7 +824,6 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		expect(scopeWords('run:recalculate_totals')).toBe('Run recalculate totals');
 		expect(scopeWords('http:send')).toBe('Send HTTP requests');
 		expect(scopeWords('settings:set_agent')).toBe('Change Assistant settings');
-		expect(scopeWords('mcp:github')).toBe('Github tools');
 		expect(scopeWords(undefined)).toBe('');
 
 		const zh = (key: string) =>
@@ -832,13 +831,11 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 				Create: '创建',
 				'Run {name}': '运行 {name}',
 				'Send HTTP requests': '发送 HTTP 请求',
-				'Change Assistant settings': '更改助手设置',
-				'{name} tools': '{name} 工具'
+				'Change Assistant settings': '更改助手设置'
 			})[key] ?? key;
 		expect(scopeWords('act:activities.create', zh)).toBe('创建 activities');
 		expect(scopeWords('run:recalculate_totals', zh)).toBe('运行 recalculate totals');
 		expect(scopeWords('http:send', zh)).toBe('发送 HTTP 请求');
 		expect(scopeWords('settings:set_agent', zh)).toBe('更改助手设置');
-		expect(scopeWords('mcp:github', zh)).toBe('Github 工具');
 	});
 });

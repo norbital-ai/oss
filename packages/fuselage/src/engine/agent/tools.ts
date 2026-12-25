@@ -20,7 +20,7 @@ import {
 import { geocodeTool } from './tools/definitions.ts';
 import { bindDescribeWorkspaceTool, bindSkillTool, type Declarations } from './tools/describe.ts';
 import { briefing } from './tools/facts.ts';
-import { callablesFor, fileSyncs, mcpName, ok, scriptHttp, workspaceScope } from './tools/helpers.ts';
+import { callablesFor, fileSyncs, mcpNames, ok, scriptHttp, workspaceScope } from './tools/helpers.ts';
 import { bindContributedTools } from './tools/host.ts';
 import { ledgerRoots } from './tools/ledgers.ts';
 import { bindMedia } from './tools/media.ts';
@@ -142,16 +142,16 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			a,
 			x.skills,
 			// the servers whose tools were bound, each with the calls they answer to
-			[...Map.groupBy(x.mcpTools, ({ server }) => server)].flatMap(([server, tools]) => {
+			[...Map.groupBy(mcpNames(x.mcpTools), ([{ server }]) => server)].flatMap(([server, tools]) => {
 				// in one order whatever order the server lists them in: the line reads the same on every turn
 				const calls = tools
-					.map((tool) => mcpName(server, tool.name))
+					.map(([, name]) => name)
 					.filter((name) => mcpTools.some((bound) => bound.name === name))
 					.sort();
 				const [first] = tools;
 				return first === undefined || calls.length === 0
 					? []
-					: [{ server, label: first.label, tools: calls }];
+					: [{ server, label: first[0].label, tools: calls }];
 			}),
 			acts,
 			new Map(

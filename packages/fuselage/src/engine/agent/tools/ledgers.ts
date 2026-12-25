@@ -220,9 +220,19 @@ const readApprovals = Effect.fn('AgentTool.approvals')(function* (x: ToolContext
 const readLogs = Effect.fn('AgentTool.logs')(function* (x: ToolContext, node: unknown) {
 	const { level, after, limit: asked, ...rest } = yield* ledgerNode(LogsNode, '$logs', node);
 	const limit = Math.min(Math.max(1, asked ?? 50), 200);
+	// (a line keeps its connection's id, which a script seldom has: its name finds it)
+	const named =
+		rest.connection === undefined
+			? []
+			: yield* x.engine.db.rows(Schema.Struct({ id: Schema.String }), {
+					text: 'SELECT id::text AS id FROM sys_integration WHERE lower(name) = lower($1) OR integration = $1 ORDER BY id LIMIT 21',
+					params: [rest.connection]
+				});
+	if (named.length > 1)
+		return err(`$logs: ${named.length} connections are called '${rest.connection}'. Give one's id: ${named.map(({ id }) => id).join(', ')}`);
 	const rows = yield* readLog(
 		{ logs: x.logs, db: x.engine.db },
-		{ ...rest, ...given({ min: level, before: after }), limit }
+		{ ...rest, ...given({ connection: named[0]?.id ?? rest.connection, min: level, before: after }), limit }
 	);
 	const last = rows.length === limit ? rows.at(-1) : undefined;
 	return ok({

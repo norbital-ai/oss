@@ -80,6 +80,7 @@ export const UI_TEXT = {
 	owned_parent_locked: 'Locked by the owning record’s current state',
 	under_approval: 'Under approval: this request does not allow you to edit this record.',
 	unsaved: 'Unsaved changes',
+	problems: 'Problems',
 	discard: 'Discard',
 	discardDraft: 'Discard your unsaved changes?',
 	readOnly: 'Read-only',

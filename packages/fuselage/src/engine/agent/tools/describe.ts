@@ -19,7 +19,7 @@ import type { ModelListing } from '../models.ts';
 import { fieldKinds, joinsText, modelCard, nested, said } from './catalogue.ts';
 import { internal } from './consent.ts';
 import { connectTool, describeTool, grepSource, skillTool } from './definitions.ts';
-import { before, callablesFor, err, mcpName, ok, readOutputs, readPaths, skillOf } from './helpers.ts';
+import { before, callablesFor, err, mcpNames, ok, readOutputs, readPaths, skillOf } from './helpers.ts';
 import type { readTool } from './read.ts';
 import { OVERVIEW_BYTES, type AddTool, type Skill, type ToolContext } from './types.ts';
 
@@ -475,11 +475,8 @@ const MCP_LISTED = 40;
  */
 function mcpReport(x: DescribeContext, asked: string, offers: (tool: string) => boolean): string {
 	const [server = '', ...words] = asked.slice('mcp:'.length).trim().split(/\s+/);
-	const tools = x.mcpTools
-		.flatMap((tool) => {
-			const call = mcpName(tool.server, tool.name);
-			return tool.server === server && offers(call) ? [{ call, tool }] : [];
-		})
+	const tools = [...mcpNames(x.mcpTools)]
+		.flatMap(([tool, call]) => (tool.server === server && offers(call) ? [{ call, tool }] : []))
 		.sort((a, b) => (a.call < b.call ? -1 : a.call > b.call ? 1 : 0));
 	const [first] = tools;
 	if (first === undefined) return `No MCP server named '${server}' that you can use.`;

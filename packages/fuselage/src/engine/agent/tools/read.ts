@@ -17,7 +17,7 @@ import { given, isObj } from '../json.ts';
 import { currencyOf } from './catalogue.ts';
 import { recordsTool } from './definitions.ts';
 import { before, err, guard, ok, readPaths } from './helpers.ts';
-import { apart, filteredApart, filteredBeyond, recordsAt, rowsAt, type Beyond } from './reach.ts';
+import { apart, filteredApart, filteredBeyond, linkedFrom, recordsAt, rowsAt, type Beyond } from './reach.ts';
 import { ReadInput, ReadOptions, type ReadToolContext } from './types.ts';
 
 export const readAs = (x: ReadToolContext) => (ir: ReadIR) =>
@@ -241,8 +241,16 @@ const linksHeld: (
 	if (Array.isArray(where))
 		return Result.all(yield* Effect.forEach(where, (one: Json) => linksHeld(x, path, output, one, at)));
 	if (!isObj(where)) return Result.succeed(where);
-	const held: [string, Json][] = [];
+	const held: [string, Json][] = [],
+		counted: Json[] = [];
 	for (const [key, value] of Object.entries(where)) {
+		const linking = JOINS_FILTERS.has(key) || !isObj(value) ? undefined : linkedFrom(x.engine.manifest, x.authority, path, output, key);
+		if (linking !== undefined && isObj(value)) {
+			const rows = yield* countHeld(x, linking, value, at);
+			if (Result.isFailure(rows)) return Result.fail(rows.failure);
+			counted.push(...rows.success);
+			continue;
+		}
 		const is = isObj(value) ? value['is'] : undefined,
 			own = is === undefined ? undefined : filteredApart(x.engine.manifest, x.authority, path, output, key, is);
 		const below: Answered =
@@ -252,7 +260,10 @@ const linksHeld: (
 		if (Result.isFailure(below)) return below;
 		held.push([key, below.success]);
 	}
-	return Result.succeed(Object.fromEntries(held));
+	const own = Object.fromEntries(held);
+	if (counted.length === 0) return Result.succeed(own);
+	// (an empty filter stands nowhere but alone)
+	return Result.succeed({ and: [...(held.length === 0 ? [] : [own]), ...counted] });
 });
 
 /** The ids of the rows of `answer` at `at`. */
@@ -284,6 +295,53 @@ const idsWhere = Effect.fnUntraced(function* (
 	return ids.length < READ_LIMIT
 		? Result.succeed(ids)
 		: Result.fail(`${READ_LIMIT} or more ${model} rows match: filter them more narrowly, or read from ${model} itself.`);
+});
+
+const COMPARED: { readonly [op: string]: (count: number, to: number) => boolean } = {
+	eq: (count, to) => count === to,
+	ne: (count, to) => count !== to,
+	lt: (count, to) => count < to,
+	lte: (count, to) => count <= to,
+	gt: (count, to) => count > to,
+	gte: (count, to) => count >= to
+};
+/**
+ * A filter by the rows of `model` that link `by` one field, as filters by id: the actor's own read counts those that match
+ * for each record they link. A record no row links counts none.
+ */
+const countHeld = Effect.fnUntraced(function* (
+	x: ReadToolContext,
+	{ model, output, by }: { readonly model: string; readonly output: string; readonly by: string },
+	asked: JsonObject,
+	at: { readonly as_of?: Json }
+): Effect.fn.Return<Result.Result<readonly Json[], string>, EngineError> {
+	const held: Json[] = [];
+	for (const [key, value] of Object.entries(asked)) {
+		const bounds = key === 'count' ? (isObj(value) ? value : { eq: value }) : key === 'some' ? { gt: 0 } : { eq: 0 },
+			fits = (count: number) => Object.entries(bounds).every(([op, to]) => typeof to === 'number' && COMPARED[op]?.(count, to) === true);
+		if (!OF_MANY.has(key) && key !== 'count') return Result.fail(`${model} rows filter by some, none, every or count, not '${key}'.`);
+		const got: Answered = yield* readRequest(x, {
+			[model]: {
+				output,
+				...(key === 'count' ? {} : { where: key === 'every' ? { not: value } : value }),
+				aggregate: { count: true, by: [by] },
+				limit: READ_LIMIT,
+				...at
+			}
+		});
+		if (Result.isFailure(got)) return Result.fail(got.failure);
+		const counts = rowsIn(got.success, model);
+		if (counts.length >= READ_LIMIT)
+			return Result.fail(`${READ_LIMIT} or more records have ${model} rows that match: filter them more narrowly, or read from ${model} itself.`);
+		// (where none is enough, only those whose count is not are left out)
+		const without = fits(0),
+			ids = counts.flatMap(({ key: of, count }) => {
+				const id = isObj(of) ? of[by] : undefined;
+				return typeof id === 'string' && typeof count === 'number' && fits(count) !== without ? [id] : [];
+			});
+		held.push(without ? { not: { id: { in: ids } } } : { id: { in: ids } });
+	}
+	return Result.succeed(held);
 });
 
 /** A read of the rows at `path` with every filter in it, its own and its relations', as `linksHeld` gives it. */

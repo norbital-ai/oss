@@ -830,7 +830,7 @@ describe('code-mode static script & result linter', () => {
 		expect(resultWarnings(deep)).toEqual([]);
 	});
 
-	it('statically rejects invalid ledger filter keys ($runs.state, $logs.fields) and allows many:true file arrays in tools.act', async () => {
+	it('statically rejects invalid ledger filter keys ($runs.state, a where no key answers) and allows many:true file arrays in tools.act', async () => {
 		const quotesModel = manifest.models['quotes'];
 		const quotesExp = manifest.exposures['quotes'];
 		if (quotesModel === undefined || quotesExp === undefined) throw new Error('missing quotes model');
@@ -866,8 +866,9 @@ describe('code-mode static script & result linter', () => {
 			expect(badRuns.diagnostics.some((d) => d.code === 'TS2322' && d.message.includes("type 'never'"))).toBe(false);
 		}
 
+		// a filter a ledger has no key for; one it has is mended (code-mode-slips)
 		const badLedgerWhere = await lintScript(
-			`const r = await tools.read({ request: { "$runs": { where: { automation: { eq: "x" } } } } }); return { n: r["$runs"].rows.length };`,
+			`const r = await tools.read({ request: { "$runs": { where: { state: { eq: "failed" } } } } }); return { n: r["$runs"].rows.length };`,
 			spec,
 			{ http: false }
 		);
@@ -881,7 +882,7 @@ describe('code-mode static script & result linter', () => {
 		}
 
 		const badLogs = await lintScript(
-			`const r = await tools.read({ request: { "$logs": { fields: ["event"], limit: 10 } } }); return { n: r["$logs"].rows.length };`,
+			`const r = await tools.read({ request: { "$logs": { where: { severity: { eq: "error" } }, limit: 10 } } }); return { n: r["$logs"].rows.length };`,
 			spec,
 			{ http: false }
 		);

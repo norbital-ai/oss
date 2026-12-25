@@ -7,10 +7,9 @@ it. Its place in the row is always kept, so a refused save moves nothing; the li
 	import { fuselage_of } from '../client/context.js';
 	import type { UiContext } from '../client/contract.js';
 	import { use_field_label } from '../model/context.js';
-	import Icon from '../primitives/icon/iconify.svelte';
-	import * as Popover from '../primitives/popover/index.js';
 	import { msg } from '../text/messages.js';
 	import type { FormState } from './form-state.svelte.js';
+	import ProblemMark from './problem-mark.svelte';
 
 	let {
 		ctx,
@@ -49,25 +48,7 @@ it. Its place in the row is always kept, so a refused save moves nothing; the li
 	data-form-problems
 >
 	{#if problems.length > 0}
-		<Popover.Root open={opens && refusal !== undefined}>
-			<Popover.Trigger
-				type="button"
-				class="text-destructive hover:bg-accent focus-visible:ring-ring inline-flex h-8 items-center justify-center gap-1 rounded-sm px-1.5 text-sm font-medium tabular-nums outline-none focus-visible:ring-2"
-				title={summary}
-				aria-label={summary}
-			>
-				<Icon icon="lucide:circle-alert" class="size-4" />
-				{problems.length}
-				<Icon icon="lucide:chevron-down" class="size-4" />
-			</Popover.Trigger>
-			<Popover.Content side="top" align="end" max_width={420} class="wrap-anywhere">
-				<ul class="grid gap-2 text-sm" data-form-problem-list>
-					{#each problems as { at, label, text } (at)}
-						<li>{#if label}<span class="font-medium">{label}:</span>{' '}{/if}<span class="text-destructive">{text}</span></li>
-					{/each}
-				</ul>
-			</Popover.Content>
-		</Popover.Root>
+		<ProblemMark {problems} {summary} side="top" open={opens && refusal !== undefined} />
 	{/if}
 	{#if refusal !== undefined}<p class="sr-only" role="alert">{refusal}</p>{/if}
 </div>

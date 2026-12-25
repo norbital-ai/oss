@@ -26,9 +26,14 @@ const SERVER = 'https://tools.example/mcp',
 	AUTH = 'https://auth.example',
 	GITHUB = 'https://github.com/login/oauth',
 	GITHUB_CLIENT = { id: 'host-github', secret: 'shh' },
+	GOOGLE = 'https://accounts.google.com',
+	GOOGLE_CLIENT = { id: 'host-google', secret: 'shh' },
+	GOOGLE_DOCS = 'https://docsmcp.googleapis.com/mcp',
 	DOCUMENT = new URL(MCP_CLIENT_METADATA_PATH, REDIRECT).href;
 type Tool = { name: string; description: string; readOnly?: boolean };
 type Options = {
+	/** Its address. */
+	at?: string;
 	/** How the server guards itself. */
 	guard?: 'oauth' | 'key' | 'none';
 	/** It tells anyone its tools, and asks for a sign-in only at a call. */
@@ -46,6 +51,8 @@ const world = (options: Options = {}) => {
 	const guard = options.guard ?? 'oauth',
 		github = options.github === true,
 		issuer = options.issuer ?? (github ? GITHUB : AUTH);
+	const address = options.at ?? SERVER,
+		resource = `${new URL(address).origin}/.well-known/oauth-protected-resource/mcp`;
 	const { origin, pathname } = new URL(issuer),
 		metadata = `${origin}/.well-known/oauth-authorization-server${pathname === '/' ? '' : pathname}`;
 	const token: URLSearchParams[] = [],
@@ -77,7 +84,7 @@ const world = (options: Options = {}) => {
 					: undefined
 				: state.accepted.get((call.headers['authorization'] ?? '').replace(/^Bearer /, ''));
 	const server: Route = (call) => {
-		if (call.url !== SERVER) return undefined;
+		if (call.url !== address) return undefined;
 		if (call.method !== 'POST') return new Response(null, { status: 405 });
 		if (state.down) return new Response('', { status: 503 });
 		const caller = who(call);
@@ -88,7 +95,7 @@ const world = (options: Options = {}) => {
 				headers:
 					guard === 'oauth'
 						? {
-								'www-authenticate': `Bearer resource_metadata="https://tools.example/.well-known/oauth-protected-resource/mcp"`
+								'www-authenticate': `Bearer resource_metadata="${resource}"`
 							}
 						: {}
 			});
@@ -129,9 +136,9 @@ const world = (options: Options = {}) => {
 	};
 	const authorization: Route = (call) => {
 		if (guard !== 'oauth') return undefined;
-		if (call.url === 'https://tools.example/.well-known/oauth-protected-resource/mcp')
+		if (call.url === resource)
 			return json({
-				resource: SERVER,
+				resource: address,
 				authorization_servers: [issuer],
 				...(github ? { scopes_supported: ['repo', 'read:org', 'gist', 'notifications'] } : {})
 			});
@@ -213,7 +220,7 @@ const world = (options: Options = {}) => {
 	};
 	const document: Route = (call) =>
 		call.url === DOCUMENT ? json(mcp_client_document(REDIRECT)) : undefined;
-	return { state, routes: [server, authorization], document };
+	return { address, state, routes: [server, authorization], document };
 };
 type World = ReturnType<typeof world>;
 
@@ -229,7 +236,7 @@ const fixture = Effect.fn('McpTest.fixture')(function* (
 ) {
 	const fetch = fakeFetch([...w.routes, ...(o.serve === true ? [w.document] : [])]);
 	const h = yield* host(mcp(), fetch, o.stored ?? {}, {
-		configuration: { url: SERVER, account: o.account ?? 'workspace', policies: [], tools: {} },
+		configuration: { url: w.address, account: o.account ?? 'workspace', policies: [], tools: {} },
 		...(o.google === undefined ? {} : { google: o.google }),
 		...(o.github === undefined ? {} : { github: o.github })
 	});
@@ -396,15 +403,13 @@ describe('an MCP server as a connection', () => {
 		'uses the client the host holds for a known issuer, and copies none of it into the workspace',
 		() =>
 			Effect.gen(function* () {
-				const w = world({ issuer: 'https://accounts.google.com', registration: false });
-				const { h, link } = yield* fixture(w, { google: { id: 'host-google', secret: 'shh' } });
+				const w = world({ at: GOOGLE_DOCS, issuer: GOOGLE, registration: false });
+				const { h, link } = yield* fixture(w, { google: GOOGLE_CLIENT });
 				yield* required(link.pair)({});
 				const url = oauthUrl(h);
 				expect(url.searchParams.get('client_id')).toBe('host-google');
 				expect(url.searchParams.get('access_type')).toBe('offline');
-				expect((yield* back(h, url, consent(w, url), 'https://accounts.google.com')).status).toBe(
-					200
-				);
+				expect((yield* back(h, url, consent(w, url), GOOGLE)).status).toBe(200);
 				expect(h.values.has('client')).toBe(false);
 			})
 	);
@@ -413,7 +418,7 @@ describe('an MCP server as a connection', () => {
 		'signs in to a server behind GitHub with the client the host holds, its secret in the form, and renews it',
 		() =>
 			Effect.gen(function* () {
-				const w = world({ github: true });
+				const w = world({ at: 'https://api.githubcopilot.com/mcp', github: true });
 				const { h, link } = yield* fixture(w, { github: GITHUB_CLIENT });
 				yield* required(link.pair)({});
 				const url = oauthUrl(h);
@@ -438,6 +443,26 @@ describe('an MCP server as a connection', () => {
 				expect((yield* back(h, again, consent(w, again), GITHUB)).status).toBe(200);
 				expect(h.status?.state).toBe('connected');
 			})
+	);
+
+	it.effect.each([
+		'https://tools.example/mcp',
+		'https://docsmcp.googleapis.com.tools.example/mcp',
+		'https://notgoogleapis.com/mcp'
+	])('lends the host’s Google client to no server but Google’s own: %s', (at) =>
+		Effect.gen(function* () {
+			// it asks for Google's sign-in, whose key we would send to it
+			const w = world({ at, issuer: GOOGLE, registration: false });
+			const { h, link } = yield* fixture(w, { google: GOOGLE_CLIENT });
+			yield* required(link.pair)({});
+			expect(required(h.pairing).kind).toBe('form');
+			yield* required(link.pair)({ client_id: 'typed-in', client_secret: 'theirs' });
+			const url = oauthUrl(h);
+			expect(url.searchParams.get('client_id')).toBe('typed-in');
+			expect(url.searchParams.get('access_type')).toBe('offline');
+			expect((yield* back(h, url, consent(w, url), GOOGLE)).status).toBe(200);
+			expect(w.state.token.map((form) => form.get('client_id'))).toEqual(['typed-in']);
+		})
 	);
 
 	it.effect('asks for a client where the host holds none for GitHub, and signs in with it', () =>

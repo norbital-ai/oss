@@ -17,6 +17,7 @@ import { MODEL_FILES, type ToolAnswer } from '../ai.ts';
 import type { WorkspaceScope } from '../code-mode-scope.ts';
 import { localTime, size } from '../context.ts';
 import { isList, isObj } from '../json.ts';
+import type { McpTool } from '../mcp.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import { sourceLines, window } from '../ingest.ts';
 import type { Receipt } from '../schema.ts';
@@ -514,11 +515,23 @@ export const validatorFor = (validators: Validators, input: { readonly [key: str
 	return valid;
 };
 
-export const mcpName = (server: string, tool: string) => {
-	const plain = `${server}__${tool}`;
-	return /^[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*$/.test(server) &&
-		/^[A-Za-z0-9_-]+$/.test(tool) &&
-		plain.length <= 64
-		? plain
-		: `${`${server}_${tool}`.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 51).replace(/_+$/, '')}_${sha256_hex(`${server}\0${tool}`).slice(0, 12)}`;
+/**
+ * What each MCP tool is called by, `tools.<server>__<tool>`: a name a script writes after the dot, so what stands between
+ * words (`-`, `.`) is `_`. Where that leaves a mark a name cannot hold, more than a provider takes, or one name for two
+ * tools, a digest of the pair tells it apart.
+ */
+export const mcpNames = <T extends Pick<McpTool, 'server' | 'name'>>(tools: readonly T[]): ReadonlyMap<T, string> => {
+	const plain = ({ server, name }: T) => `${server}__${name}`.replace(/[-.]/g, '_'),
+		alike = Map.groupBy(tools, plain);
+	return new Map(
+		tools.map((tool) => {
+			const name = plain(tool);
+			return [
+				tool,
+				/^[A-Za-z_]\w{0,63}$/.test(name) && alike.get(name)?.length === 1
+					? name
+					: `${name.replace(/\W+/g, '_').replace(/^(?=\d)/, '_').slice(0, 51).replace(/_+$/, '')}_${sha256_hex(`${tool.server}\0${tool.name}`).slice(0, 12)}`
+			];
+		})
+	);
 };

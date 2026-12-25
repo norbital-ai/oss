@@ -83,6 +83,7 @@ export const UI_ZH: { readonly [k in UiTextKey]: string } = {
 	owned_parent_locked: '已被所属父记录的当前状态锁定',
 	under_approval: '审批中：当前审批状态下您无法编辑此记录。',
 	unsaved: '未保存的更改',
+	problems: '问题',
 	discard: '放弃',
 	discardDraft: '放弃未保存的更改？',
 	readOnly: '只读',

@@ -21,6 +21,7 @@ export type ConfirmOptions = {
 export const confirm_action = (options: ConfirmOptions): Effect.Effect<boolean> =>
 	Effect.callback<boolean>((resume) => {
 		const target = document.body.appendChild(document.createElement('div'));
+		target.dataset['confirmHost'] = '';
 		let view: ReturnType<typeof mount> | null = null;
 		const remove = () => {
 			if (view === null) return;

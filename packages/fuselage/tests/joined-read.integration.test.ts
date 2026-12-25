@@ -161,6 +161,53 @@ it.live('a record lists the rows that link to it, or their totals, though no lay
 	)
 );
 
+it.live('a record is filtered by the rows that link to it, though no layer lists them', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { t, read, admin, clerk } = yield* stocked;
+			yield* t.db.write({
+				text: "INSERT INTO products (id, code, name, spec, maker) SELECT gen_random_uuid(), 'P-3', 'Plate', '30 cm', id FROM makers",
+				params: []
+			});
+			const names = (member: string, where: Json) =>
+				Effect.map(read(member, { products: { fields: ['name'], where } }), (answer) =>
+					['Bowl', 'Cup', 'Plate'].filter((name) => answer.includes(name))
+				);
+			// a bowl stands on two lines (1 and 2 of it), a cup on one (3), a plate on none
+			for (const [lines, found] of [
+				[{ none: {} }, ['Plate']],
+				[{ some: {} }, ['Bowl', 'Cup']],
+				[{ some: { quantity: { gt: 1 } } }, ['Bowl', 'Cup']],
+				[{ none: { quantity: { gt: 1 } } }, ['Plate']],
+				[{ every: { quantity: { gt: 1 } } }, ['Cup', 'Plate']],
+				[{ count: { gte: 2 } }, ['Bowl']],
+				[{ count: { lt: 2 } }, ['Cup', 'Plate']],
+				[{ count: { eq: 0 } }, ['Plate']],
+				// by what a line's own links hold
+				[{ some: { order: { is: { title: { eq: 'Second' } } } } }, ['Cup']],
+				[{ some: { quantity: { gt: 1 } }, count: { gte: 2 } }, ['Bowl']]
+			] satisfies [Json, string[]][])
+				expect(yield* names(admin, { lines }), JSON.stringify(lines)).toEqual(found);
+			// beside its own fields, and within or, and, not
+			expect(yield* names(admin, { lines: { some: {} }, code: { eq: 'P-2' } })).toEqual(['Cup']);
+			expect(yield* names(admin, { or: [{ lines: { none: {} } }, { code: { eq: 'P-1' } }] })).toEqual(['Bowl', 'Plate']);
+			expect(yield* names(admin, { not: { lines: { none: {} } } })).toEqual(['Bowl', 'Cup']);
+			// two links away: a maker of a product nobody ordered, and a depot by its orders
+			expect(yield* read(admin, { makers: { fields: ['name'], where: { products: { some: { lines: { none: {} } } } } } })).toContain('Kiln');
+			expect(yield* read(admin, { depots: { fields: ['name'], where: { orders: { some: { net: { gt: 6 } } } } } })).not.toContain('North');
+			// a total of those rows, and a list below a joined record
+			expect(
+				(yield* read(admin, { products: { aggregate: { count: true }, where: { lines: { none: {} } } } })).replaceAll('\\', '')
+			).toContain('"count":1');
+			expect(
+				yield* read(admin, { makers: { fields: ['name'], products: { fields: ['name'], where: { lines: { none: {} } } } } })
+			).not.toContain('Bowl');
+			// the clerk reads no line on its own, so none filters
+			expect(yield* read(clerk, { products: { fields: ['name'], where: { lines: { none: {} } } } })).toContain('error');
+		})
+	)
+);
+
 it.live('a link is filtered by what its own read gives, and finds only what the person may read', () =>
 	Effect.scoped(
 		Effect.gen(function* () {

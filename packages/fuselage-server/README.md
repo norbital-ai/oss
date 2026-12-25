@@ -69,6 +69,8 @@ edited: a later change needs a new migration.
   answers `<public URL>/hooks/oauth/client.json` with its client metadata document; it is used when the public URL is
   https, and dynamic registration otherwise. GitHub's (`https://api.githubcopilot.com/mcp/`) takes neither: register a
   GitHub App with the callback above and give its client as `serving.oauth.github`, or an administrator types one in.
+  The clients in `serving.oauth` serve only their vendor's own servers (`*.googleapis.com`, `*.githubcopilot.com`): any
+  other server that asks for that vendor's sign-in needs a client typed in for it.
 
 ## Notices, logs and audit
 

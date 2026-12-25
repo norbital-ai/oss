@@ -1511,7 +1511,8 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 	:is([data-generated-fields], [data-grid-minimum], [data-section] [data-layout=grid]) > [data-field-control]:has([data-date-input=instant]) {
 		grid-column: 1 / -1;
 	}
-	[data-field-control]:has(> [data-field-body]):not([data-field-large]) {
+	/* Editors stand in line under a label that wraps; values read from the top, level with their labels. */
+	[data-field-control]:has(> [data-field-body]):not([data-field-large], [data-readonly]) {
 		grid-template-rows: 1fr auto;
 	}
 	[data-field-description] {
@@ -1616,6 +1617,10 @@ table:is([data-matrix], [data-inline-grid]) > tbody > tr > td[data-column-cell]:
 /* Keep the label, value and following rows on the same tracks on Edit. */
 [data-field-body] {
 	min-height: max(2rem, var(--hit-target));
+}
+/* A text value of several lines starts level with a single line beside it. */
+[data-field-body] > span[data-readonly] {
+	padding-block: calc((max(2rem, var(--hit-target)) - 1.25rem) / 2);
 }
 /* Text entry under 16px makes iOS zoom the page on focus, and only iOS: there the floor is unlayered so it wins over
    any text utility a primitive carries. Everywhere else a field keeps the size it has under a mouse. */

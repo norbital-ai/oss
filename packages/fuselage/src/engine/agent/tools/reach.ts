@@ -120,6 +120,21 @@ export function filteredBeyond(m: EngineManifest, a: Authority, path: string, ou
 		: undefined;
 }
 
+/** The rows that link to those at `path` under `name`, which no layer lists there: their model as the actor's own read gives it, and the field that links. */
+export function linkedFrom(m: EngineManifest, a: Authority, path: string, output: string, name: string) {
+	const [root = ''] = path.split('.', 1),
+		model = modelAt(m, root, path);
+	if (
+		model === undefined ||
+		exposed(m, root, path, model, output).includes(name) ||
+		relationsBelow(Object.keys(outputLayers(m, root, output)), path).includes(name)
+	)
+		return undefined;
+	const linking = linkingModel(m, a, model, name),
+		own = linking === undefined ? undefined : ownRead(m, a, linking.model);
+	return linking === undefined || own === undefined ? undefined : { ...linking, output: own.output };
+}
+
 /** `node`, a read of `root`, as its layers answer it, with the second reads of what they do not offer. */
 export function apart(
 	m: EngineManifest,

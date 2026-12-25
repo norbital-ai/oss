@@ -45,12 +45,12 @@ export type McpTool = McpServer & {
 	readonly ask: boolean;
 };
 
-/** A row's name as a tool prefix: lower-case words joined by hyphens. */
+/** A row's name as a tool prefix: lower-case words joined by `_`. */
 const serverName = (name: string): string =>
 	name
 		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-+|-+$/g, '') || 'server';
+		.replace(/[^a-z0-9]+/g, '_')
+		.replace(/^_|_$/g, '') || 'server';
 
 /** A task nobody attends: an automation's agent, with no person to confirm a call. An administrator's task has them. */
 const unattended = (authority: Authority): boolean =>

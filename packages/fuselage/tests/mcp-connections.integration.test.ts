@@ -160,10 +160,10 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				]);
 				// reading runs, changing asks, the administrator's choices stand, an unseen tool is not there, a changed one asks
 				expect(offered).toEqual([
-					['linear-work', 'find_issue', false],
-					['linear-work', 'close_issue', false],
-					['linear-work', 'comment', true],
-					['linear-work', 'search', true]
+					['linear_work', 'find_issue', false],
+					['linear_work', 'close_issue', false],
+					['linear_work', 'comment', true],
+					['linear_work', 'search', true]
 				]);
 				expect(yield* mcp.tools(sales.authority)).toEqual([]);
 				expect((yield* mcp.tools(admin.authority)).map(({ label }) => label)).toContain('Notes');
@@ -184,8 +184,8 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				);
 				const unattended = yield* mcp.tools(task);
 				expect(unattended.map(({ server, name }) => [server, name])).toEqual([
-					['linear-work', 'find_issue'],
-					['linear-work', 'close_issue']
+					['linear_work', 'find_issue'],
+					['linear_work', 'close_issue']
 				]);
 				const comment = (yield* mcp.tools(support.authority)).find(
 					({ name }) => name === 'comment'

@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/oss",
-	"version": "0.0.118",
+	"version": "0.0.119",
 	"private": true,
 	"type": "module",
 	"packageManager": "bun@1.4.1",

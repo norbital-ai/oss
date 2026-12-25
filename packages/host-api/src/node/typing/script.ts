@@ -173,9 +173,6 @@ const isConsoleCall = (call: CallExpression): boolean =>
 	isIdentifier(call.expression.expression) &&
 	call.expression.expression.text === 'console';
 
-const isMutatingMethod = (method: string): boolean =>
-	MUTATING_SDK_METHODS.has(method) || method.startsWith('mcp__');
-
 const propertyOf = (node: Expression | undefined, key: string): Expression | undefined => {
 	if (node === undefined || !isObjectLiteralExpression(node)) return undefined;
 	for (const p of node.properties) {
@@ -758,7 +755,7 @@ export function lintScriptAst(
 							message: `Call to '${method ? `tools.${method}` : 'http'}()' must be awaited, returned, or collected in Promise.all.`
 						});
 					}
-					if (method !== undefined && isMutatingMethod(method)) {
+					if (method !== undefined && MUTATING_SDK_METHODS.has(method)) {
 						mutationSites.push({ method, line, column });
 						if (loop !== undefined) {
 							diagnostics.push({

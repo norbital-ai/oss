@@ -122,7 +122,7 @@ const joinLines = (m: EngineManifest, a: Authority, model: string, output: strin
 	return [
 		...(joins.length === 0 ? ['  joins nothing'] : ['  joins:', ...joins.map((join) => `    ${join}`)]),
 		...(ids.length === 0 ? [] : [`  no join, only an id: ${ids.join(', ')}`]),
-		...(linking.length === 0 ? [] : [`  joins as a list, by one link to this: ${linking.join(', ')}`])
+		...(linking.length === 0 ? [] : [`  joins as a list, and filters by some, none, every or count, by one link to this: ${linking.join(', ')}`])
 	];
 };
 

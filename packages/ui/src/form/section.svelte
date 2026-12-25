@@ -23,9 +23,9 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	export type SectionProps = {
 		/** The heading. Without one the section is plain content, always open. */
 		title?: string;
-		/** An Iconify id shown in a box before the title; the toggle shows a chevron while it is hovered or closed. */
+		/** An Iconify id shown before the title. */
 		icon?: string;
-		/** One sentence saying what the section decides, behind an info icon beside the title. */
+		/** What the section decides, behind an info icon beside the title. */
 		hint?: string;
 		/** The stable key the open state is remembered under (default `title`, which changes with the locale). */
 		name?: string;
@@ -37,6 +37,8 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		default_open?: boolean;
 		/** Shown beside the title while collapsed ("3 files", "Not set"). */
 		summary?: string | Snippet;
+		/** What is wrong with its content: an icon with the count on the title row. */
+		problems?: readonly string[];
 		/** A mark on the title row — a state badge, never a control. */
 		trailing?: Snippet;
 		/** Controls that act on the section, at the end of the title row, with the enclosing form's draft. */
@@ -139,9 +141,10 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	import { flushSync, onDestroy, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import Tooltip from '../primitives/tooltip/tooltip.svelte';
-	import { cn, use_controls } from '../primitives/utils.js';
+	import { cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { use_model_key } from '../model/context.js';
 	import { use_form } from './form-state.svelte.js';
+	import ProblemMark from './problem-mark.svelte';
 
 	let {
 		title,
@@ -152,6 +155,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		collapsible = true,
 		default_open = true,
 		summary,
+		problems = [],
 		trailing,
 		actions,
 		size = 'content',
@@ -159,6 +163,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		children
 	}: SectionProps = $props();
 	const id = $props.id();
+	const t = ui_text();
 	const form = use_form();
 	const controls = use_controls();
 	const editing = $derived(
@@ -308,9 +313,9 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	class={cn(
 		'flex min-w-0 flex-col',
 		fill ? 'min-h-0 flex-[1_1_0%]' : 'flex-none',
-		!first && !lone && 'border-t pt-1 md:pt-3',
+		!first && !lone && 'border-t pt-1 sm:pt-3',
 		// as much space above the line to the next section as below it, whatever the section ends with
-		'not-last:pb-1 md:not-last:pb-3'
+		'not-last:pb-2 sm:not-last:pb-3'
 	)}
 	style:min-height={fill ? floor : undefined}
 	data-section={name ?? title}
@@ -326,7 +331,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 					<button
 						{...disclosure.trigger_attrs()}
 						id={`${id}-trigger`}
-						class="group/section max-sm:min-h-11 flex w-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						class="group/section max-sm:min-h-9 flex w-full min-w-0 items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					>
 						<span
 							class="border-border bg-muted/40 text-muted-foreground grid size-5 shrink-0 place-items-center rounded-sm border"
@@ -381,7 +386,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 							{...props}
 							type="button"
 							aria-label={hint}
-							class="max-sm:min-h-11 max-sm:min-w-11 grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+							class="max-sm:min-h-9 max-sm:min-w-9 grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 						>
 							<Icon icon="lucide:info" class="size-3" aria-hidden="true" />
 						</button>
@@ -392,6 +397,16 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 				</Tooltip>
 			{/if}
 			{@render soleMarks?.()}
+			{#if problems.length > 0}
+				<!-- no taller than the heading, so it comes and goes without moving anything -->
+				<span class="relative -my-1.5 flex shrink-0">
+					<ProblemMark
+						problems={problems.map((text) => ({ text }))}
+						summary={`${t('problems')}: ${problems.length}`}
+					/>
+					<span class="sr-only" role="alert">{problems.join(' ')}</span>
+				</span>
+			{/if}
 			{@render trailing?.()}
 			{#if actions}<span class="flex max-w-full shrink-0 flex-wrap items-center gap-2">
 					{@render actions(form)}
@@ -418,7 +433,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 				'grid min-w-0 [overflow-wrap:break-word] max-md:has-[>[data-field-control]]:[grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))] max-md:has-[>[data-field-control]]:[&>*:not([data-field-control])]:col-span-full',
 				editing ? 'gap-3 md:gap-4' : 'gap-2 md:gap-3',
 				// the space under the heading moves with the body, so closing ends without a jump
-				titled && 'md:pt-3'
+				titled && 'pt-2 sm:pt-3'
 			)}
 			bind:this={content}
 			bind:clientHeight={contentHeight}

@@ -1641,7 +1641,6 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Run {name}': '运行 {name}',
 	'{decision} approval': '{decision}审批',
 	'Change {name}': '更改 {name}',
-	'{name} tools': '{name} 工具',
 	'{count} items': '{count} 项',
 	'+{count} more rows': '其余 {count} 行',
 	Live: '线上',

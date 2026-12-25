@@ -57,8 +57,6 @@ export function scopeWords(
 			return t('{decision} approval').replace('{decision}', t(humanise(name)));
 		case 'settings:':
 			return t(SETTINGS_WORDS[name] ?? 'Change {name}').replace('{name}', words);
-		case 'mcp:':
-			return t('{name} tools').replace('{name}', humanise(name));
 		case 'tool:':
 			return words;
 		// an administrator's task asks for the same scopes, for its one call

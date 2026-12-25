@@ -170,7 +170,7 @@ export type LogsLedgerRequest = {
 	readonly automation?: string;
 	/** A `sys_envoy` id. */
 	readonly envoy?: string;
-	/** One connection's lines, a `sys_integration` id: what it read, sent and failed at, and who changed it. */
+	/** One connection's lines, by its `sys_integration` id or its name: what it read, sent and failed at, and who changed it. */
 	readonly connection?: string;
 	readonly run?: string;
 	readonly conversation?: string;
@@ -280,7 +280,36 @@ type CodeModeChildRequest<Scope extends CodeModeScope, M, Node, O = OwnRead<Scop
 	CodeModeRootRequest<M, O, never, Node, OwnFields<Scope, M>, 'own'>,
 	'output' | 'after' | 'as_of' | 'history' | 'approvals'
 > &
+	FilteredByChildren<Scope, M, O, Node> &
 	CodeModeRequestChildren<Scope, M, M & string, Node, O>;
+/**
+ * The filters `Where` holds of a read's rows by the rows that link to them, where no layer lists those:
+ * `{ deliveries: { none: {} } }`. Each name the script writes is looked up on its own.
+ */
+type ChildFilters<Scope extends CodeModeScope, C, O, Where> = {
+	readonly [K in KeyIn<Where> as K extends 'and' | 'or' | 'not' ? K : [FilterChild<Scope, C, O, K>] extends [never] ? never : K]?: K extends 'and' | 'or'
+		? readonly ChildFilters<Scope, C, O, ItemIn<HeldAt<Where, K>>>[]
+		: K extends 'not'
+			? ChildFilters<Scope, C, O, HeldAt<Where, K>>
+			: ChildFilter<Scope, FilterChild<Scope, C, O, K>, HeldAt<Where, K>>;
+};
+type KeyIn<W> = W extends unknown ? keyof W & string : never;
+type HeldAt<W, K extends string> = W extends { readonly [P in K]: infer V } ? V : never;
+type ItemIn<L> = L extends readonly (infer One)[] ? One : never;
+/** The model whose rows link to `C` under `K`, where output `O` has neither a field nor a layer of that name. */
+type FilterChild<Scope extends CodeModeScope, C, O, K extends string> = `${C & string}.${K}` extends ReadPath<C, O>
+	? never
+	: K extends ReadField<C, O>
+		? never
+		: OwnChild<Scope, C, K>;
+type ChildFilter<Scope extends CodeModeScope, M, Held> = {
+	readonly [Q in 'some' | 'none' | 'every']?: QueryWhere<M, OwnRead<Scope, M>['output'], 'own'> &
+		ChildFilters<Scope, M, OwnRead<Scope, M>['output'], HeldAt<Held, Q>>;
+} & { readonly count?: { readonly [Op in 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte']?: number } };
+/** `ChildFilters` of the filter a read `Node` holds. */
+type FilteredByChildren<Scope extends CodeModeScope, C, O, Node> = Node extends { readonly where: infer Where }
+	? { readonly where?: ChildFilters<Scope, C, O, Where> }
+	: unknown;
 /** A read of `M` for the record a link names: which of its fields, and what it joins in turn. */
 type CodeModeLinkRequest<Scope extends CodeModeScope, M, Node> = {
 	readonly fields?: FieldList<M, M & string, OwnRead<Scope, M>['output'], OwnFields<Scope, M>, Node>;
@@ -491,6 +520,7 @@ type ResolvedOutput<Scope extends CodeModeScope, R, C> = C extends keyof R
 
 type CodeModeRootSpec<Scope extends CodeModeScope, C extends keyof Scope['reads'] & ReadableName, R extends { readonly [P in C]: unknown }> =
 	CodeModeRootRequest<C, ResolvedOutput<Scope, R, C>, AllowedOutputOf<Scope, C>, R[C], OwnFields<Scope, C>, 'own'> &
+		FilteredByChildren<Scope, C, ResolvedOutput<Scope, R, C>, R[C]> &
 		CodeModeRequestChildren<Scope, C, C, R[C], ResolvedOutput<Scope, R, C>>;
 
 /** A read under a name of its own, `late: { model: 'orders', … }`, as a request of that model alone. */
