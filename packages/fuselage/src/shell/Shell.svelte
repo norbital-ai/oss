@@ -1709,6 +1709,9 @@
 					workspace={workspace?.name ?? config.workspace_name}
 					handle={workspace?.handle}
 					sso={device.pinned ? undefined : workspace?.sso}
+					apex={workspace?.apex}
+					{dark}
+					{locale}
 				/>
 			{:else if current.kind === 'invite'}
 				<Invite

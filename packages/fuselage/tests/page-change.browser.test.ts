@@ -12,6 +12,7 @@ import { mount_shell, type ShellMountConfig } from '../src/shell/mount.ts';
 import { SHELL, type ShellBoot } from '../src/shell/nav.ts';
 import Dissolving from './support/dissolve-harness.svelte';
 import NamedPage from './support/named-page.svelte';
+import TabsHarness from './support/tabs-harness.svelte';
 import { reactive } from './support/reactive.svelte.ts';
 import './support/shell.css';
 
@@ -246,6 +247,30 @@ it('a page gone back to before the next was ready speaks for itself again', asyn
 	expect(showing()).toEqual({ orders: 1 });
 	expect(document.querySelectorAll('main [inert]')).toHaveLength(0);
 });
+
+it.each([0, 1, 3, 6, 12])(
+	'a tab gone back to %i frames after it was left is in full sight and speaks for itself',
+	async (frames) => {
+		const target = document.createElement('div');
+		document.body.replaceChildren(target);
+		const view = mount(TabsHarness, { target });
+		const tab = (name: string) => target.querySelector<HTMLElement>(`[role=tab][id$="-${name}"]`);
+		const panels = () => [...target.querySelectorAll<HTMLElement>('[role=tabpanel]')];
+		await expect.element(page.getByRole('button', { name: 'One action' })).toBeVisible();
+		tab('two')?.click();
+		for (let turn = 0; turn < frames; turn++) await frame();
+		tab('one')?.click();
+		await expect.poll(() => panels().length).toBe(1);
+		await expect.poll(() => panels()[0]?.getAnimations().length).toBe(0);
+		const [panel] = panels();
+		expect(panel && getComputedStyle(panel).opacity).toBe('1');
+		expect(panel?.ariaHidden).toBeNull();
+		expect(panel?.inert).toBe(false);
+		expect(panel?.getAttribute('style') ?? '').toBe('');
+		await expect.element(page.getByRole('button', { name: 'One action' })).toBeVisible();
+		await unmount(view);
+	}
+);
 
 it('a skeleton fades where it stood over content that is there at once, and one nobody saw goes at once', async () => {
 	const harness = async (seen: boolean) => {

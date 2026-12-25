@@ -925,6 +925,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Switch account': '切换账号',
 	'Remove {account}': '移除 {account}',
 	'Continue with email': '使用邮箱继续',
+	'The account you will sign in with': '您将使用的登录账号',
 	'Opening…': '正在打开…',
 	'Sign in with your Norbital account to open this workspace.': '使用您的 Norbital 账号登录以打开此工作区。',
 	'Mobile number': '手机号码',

@@ -52,6 +52,8 @@ const NONE = {
 function begin(from: HTMLElement, next: HTMLElement, done: () => void): Handover {
 	let shown: Animation | undefined;
 	from.ariaHidden = 'true';
+	// one gone back to while it faded was the view left a moment ago
+	next.ariaHidden = null;
 	// out of sight and out of flow, in the same box: what is on screen does not move
 	Object.assign(next.style, APART);
 	const forget = when_ready(next, () => {

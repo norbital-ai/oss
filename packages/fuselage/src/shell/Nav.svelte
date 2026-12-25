@@ -31,7 +31,7 @@
 	import Awaiting from './agent/Awaiting.svelte';
 	import type { Awaiting as AwaitingKind } from './agent/chime.ts';
 	import type { ShellNotice } from '@norbital-ai/host-api';
-	import { based } from './nav.ts';
+	import { based, picker_frame } from './nav.ts';
 	import { LOCALES, languageLabel } from './i18n.ts';
 	import { THEMES, type Theme } from './theme.ts';
 	import { shortcutLabel } from './keyboard.ts';
@@ -206,19 +206,7 @@
 		| { readonly _tag: 'account'; readonly langOpen: boolean };
 	let popover = $state<NavPopover>({ _tag: 'closed' });
 	const langOpen = $derived(popover._tag === 'account' && popover.langOpen);
-	const switchFrame = $derived.by(() => {
-		if (model.workspace.switch === null) return null;
-		const parsed = URL.parse(
-			model.workspace.switch,
-			typeof location === 'undefined' ? 'http://localhost' : location.href
-		);
-		if (parsed === null || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:'))
-			return null;
-		parsed.searchParams.set('embed', '1');
-		parsed.searchParams.set('theme', theme);
-		parsed.searchParams.set('lang', /^zh\b/i.test(activeLanguage) ? 'zh' : 'en');
-		return { src: parsed.toString(), origin: parsed.origin };
-	});
+	const switchFrame = $derived(picker_frame(model.workspace.switch, theme, activeLanguage));
 	$effect(() => {
 		if (popover._tag !== 'switcher' || switchFrame === null || typeof window === 'undefined') return;
 		const origin = switchFrame.origin;
