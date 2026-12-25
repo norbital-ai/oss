@@ -16,8 +16,8 @@ import { DEFAULT_MODEL, modelListings } from './models.ts';
 import { AUTHORING_SKILLS } from './skills.ts';
 import { automationSignatures } from './code-mode-scope.ts';
 import { callablesFor, workspaceScope } from './tools/helpers.ts';
+import { given } from './json.ts';
 import { bindDescribeWorkspaceTool, bindSkillTool } from './tools/describe.ts';
-import { readTool } from './tools/read.ts';
 import { bindSourceTools, visibleSource } from './tools/source.ts';
 import type { AddTool, ToolContext } from './tools/types.ts';
 
@@ -103,11 +103,12 @@ function unwalkable(answer: GuideAnswer, catalogue: readonly TourTarget[]): stri
 /** The tools `register` binds, as an inference calls them: nothing that waits for a confirmation. */
 function readOnlyTools(register: (add: AddTool) => void): readonly InferTool[] {
 	const tools: InferTool[] = [];
-	register(({ name, description, input, behavior, decode }, handler) => {
+	register(({ name, description, input, output, behavior, decode }, handler) => {
 		tools.push({
 			name,
 			description,
 			input,
+			...given({ output }),
 			behavior,
 			call: Effect.fnUntraced(function* (raw: Json): Effect.fn.Return<Json, PortFailure> {
 				const parsed = yield* decode(raw).pipe(
@@ -190,8 +191,7 @@ export function makeGuidePlanner(
 			draft: authoring,
 			workspace: staff ? config.workspace : undefined
 		});
-		const read = readTool({ engine: e, authority, bindings });
-		const signatures = automationSignatures(m, workspaceScope(m, authority, callablesFor(m, authority), []));
+		const signatures = automationSignatures(m, { automations: new Set(authority.automations) });
 
 		const tools = readOnlyTools((add) => {
 			bindDescribeWorkspaceTool(
@@ -205,9 +205,8 @@ export function makeGuidePlanner(
 					child: false,
 					aiModels: modelListings(config.ai)
 				},
-				read,
 				add,
-				() => ({ signatures, scopeDts: '', fallbackNames: '', inputOf: () => undefined, layerOf: () => undefined, limitsOf: () => ({ needs: [], never: [] }) })
+				() => ({ signatures, scopeDts: '', inputOf: () => undefined })
 			);
 			bindSourceTools(
 				{

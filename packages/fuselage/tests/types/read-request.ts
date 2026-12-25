@@ -78,24 +78,24 @@ is<Eq<LayerBucket['key'], {
 	readonly order: Id<'orders'>;
 	readonly created_by: Id<'sys_user'> | null;
 }>>();
-is<Eq<NonNullable<LayerBucket['sum']>['qty'], Decimal | null | undefined>>();
-is<Eq<NonNullable<LayerBucket['avg']>['price'], Decimal | null | undefined>>();
-is<Eq<NonNullable<LayerBucket['min']>['item'], string | null | undefined>>();
-is<Eq<NonNullable<LayerBucket['min']>['created_at'], Instant | null | undefined>>();
-is<Eq<NonNullable<LayerBucket['max']>['qty'], Decimal | null | undefined>>();
+is<Eq<NonNullable<LayerBucket['sum']>['qty'], Decimal | null>>();
+is<Eq<NonNullable<LayerBucket['avg']>['price'], Decimal | null>>();
+is<Eq<NonNullable<LayerBucket['min']>['item'], string | null>>();
+is<Eq<NonNullable<LayerBucket['min']>['created_at'], Instant | null>>();
+is<Eq<NonNullable<LayerBucket['max']>['qty'], Decimal | null>>();
 type UngroupedLayer = ReadAnswer<{
 	readonly orders: { readonly lines: { readonly aggregate: { readonly min: readonly ['item'] } } };
 }>['orders']['rows'][number]['lines'];
 is<Eq<UngroupedLayer['count'], number | undefined>>();
 is<Eq<'key' extends keyof UngroupedLayer ? true : false, false>>();
-is<Eq<NonNullable<UngroupedLayer['min']>['item'], string | null | undefined>>();
+is<Eq<NonNullable<UngroupedLayer['min']>['item'], string | null>>();
 type LogisticsAggregate = ReadAnswer<{
 	readonly orders: { readonly output: 'logistics'; readonly lines: { readonly aggregate: {
 		readonly by: 'item'; readonly sum: readonly ['qty']; readonly max: readonly ['qty'];
 	} } };
 }>['orders']['rows'][number]['lines'][number];
 is<Eq<LogisticsAggregate['key'], { readonly item: string }>>();
-is<Eq<NonNullable<LogisticsAggregate['sum']>['qty'], Decimal | null | undefined>>();
+is<Eq<NonNullable<LogisticsAggregate['sum']>['qty'], Decimal | null>>();
 is<Eq<'price' extends keyof NonNullable<LogisticsAggregate['sum']> ? true : false, false>>();
 is<Eq<'price' extends keyof NonNullable<LogisticsAggregate['max']> ? true : false, false>>();
 type Ungrouped = ReadAnswer<{
@@ -160,6 +160,10 @@ ctx.query({ orders: { owner: {} } });
 ctx.query({ orders: { lines: { order: { lines: { order: { lines: {} } } } } } });
 // @ts-expect-error an unknown option
 ctx.query({ orders: { limt: 5 } });
+// @ts-expect-error totals are no rows: they take no fields
+ctx.query({ orders: { fields: ['number'], aggregate: { count: true } } });
+// @ts-expect-error nor do a relation's
+ctx.query({ orders: { lines: { fields: ['item'], aggregate: { count: true } } } });
 // @ts-expect-error a field from another layer
 ctx.query({ orders: { customer: { fields: ['note'] } } });
 // @ts-expect-error `as_of` belongs to a root

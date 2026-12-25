@@ -75,30 +75,6 @@ export const canRead = Effect.fn('AgentTool.canRead')(function* (x: ToolContext,
 	);
 });
 
-/** The JSON of a file of the caller's, where a call takes its input from one (`input_file`). */
-export const inputOfFile = Effect.fn('AgentTool.inputOfFile')(function* (x: ToolContext, id: string) {
-	const { db, files } = x.engine,
-		member = memberId(x.authority);
-	if (files === undefined || member === null)
-		return yield* FacilityFailure.invalid('This host stores no files; give input.');
-	const [file] = yield* db.rows(Blob, {
-		text: 'SELECT key, size FROM sys_file WHERE id = $1 AND created_by = $2 AND mime <> $3',
-		params: [id, member, REFERENCE.mime]
-	});
-	if (file === undefined)
-		return yield* FacilityFailure.invalid(
-			`No file ${id} of yours; give the id of a file you uploaded or a tool stored for you.`
-		);
-	if (file.size > MODEL_FILES.fileBytes)
-		return yield* FacilityFailure.invalid(
-			`That file is over ${MODEL_FILES.fileBytes / 1024 / 1024} MiB; split the input.`
-		);
-	const bytes = yield* files.get(file.key, MODEL_FILES.fileBytes).pipe(Port.call('files', 30000));
-	return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(
-		new TextDecoder().decode(bytes)
-	).pipe(Effect.mapError((error) => FacilityFailure.invalid(`That file is not JSON: ${error.message}`)));
-});
-
 type Output = Omit<Downloaded, 'key'>;
 
 /** The reference an output takes. Its id is derived from the call's origin and the file, so a replay files it once. */

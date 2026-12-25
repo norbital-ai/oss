@@ -4,6 +4,7 @@ import { Clock, Effect } from 'effect';
 import type { AgentQuestion } from '../../protocol/schema.ts';
 import type { ToolAnswer } from './ai.ts';
 import { callKey } from './calls.ts';
+import { scriptCall } from './client-calls.ts';
 import { permissionScopeOf } from './permission-scope.ts';
 import { bound, wholeResult } from './context.ts';
 import { isObj } from './json.ts';
@@ -90,9 +91,10 @@ const prepare = Effect.fn('Agents.prepareCall')(function* (
 		offered = toolset.direct.some((tool) => tool.name === call.name),
 		scripted = toolset.available.some(
 			(tool) => tool.name === call.name && tool.caller === 'script'
-		);
-	const missing = scripted
-		? `'${call.name}' runs inside run_js: await tools.${call.name}(input).`
+		),
+		inScript = scriptCall(call.name);
+	const missing = scripted || inScript.startsWith('ctx.')
+		? `'${call.name}' runs inside run_js: await ${inScript}(…).`
 		: `No tool '${call.name}'.`;
 	const refusal = !offered
 		? { error: missing }

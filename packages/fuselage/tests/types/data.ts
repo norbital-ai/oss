@@ -25,13 +25,14 @@ is<Eq<NullableOfExpr<{ json_length: { field: 'optional' } }, ArrayMetadata>, tru
 is<Eq<NullableOfExpr<{ coalesce: readonly [{ json_length: { field: 'optional' } }, 0] }, ArrayMetadata>, false>>();
 is<Eq<NullableOfExpr<{ when: readonly [false, { json_length: { field: 'optional' } }, { json_length: { field: 'required' } }] }, ArrayMetadata>, false>>();
 
-// Non-primitive values on unknown keys still become never, regardless of their shape.
+// An unknown key becomes a type that names it and those there are, whatever its value's shape.
+type Unknown<Keys> = { readonly 'no such key': 'extra'; readonly 'there are': Keys };
 is<
-	Eq<Exact<{ keep: 1; extra: { nested: true } }, { keep: number }>, { keep: number; extra: never }>
+	Eq<Exact<{ keep: 1; extra: { nested: true } }, { keep: number }>, { keep: number; extra: Unknown<'keep'> }>
 >();
-is<Eq<Exact<{ extra: readonly [{ a: 1 }] | (() => void) }, {}>, { extra: never }>>();
-is<Eq<Exact<{ extra: unknown }, {}>, { extra: never }>>();
-is<Eq<Exact<{ extra: never }, {}>, { extra: never }>>();
+is<Eq<Exact<{ extra: readonly [{ a: 1 }] | (() => void) }, {}>, { extra: Unknown<never> }>>();
+is<Eq<Exact<{ extra: unknown }, {}>, { extra: Unknown<never> }>>();
+is<Eq<Exact<{ extra: never }, {}>, { extra: Unknown<never> }>>();
 
 // Array validation precedes function terminals, including values satisfying both types.
 declare const finance: Id<'sys_team'>;
@@ -650,10 +651,10 @@ automation({
 			(yield* ctx.query({ orders: { where: { id: { eq: target } }, limit: 1 } })).orders.rows[0] ??
 			null;
 		if (order === null) return;
-		// @ts-expect-error B5 a field outside the update allowlist
 		yield* ctx.act({ 'orders.update': [
 			{
 				target: order,
+				// @ts-expect-error B5 a field outside the update allowlist
 				set: { customer: order.customer }
 			}
 		] });

@@ -1,5 +1,5 @@
 // The one read request: a page's `fuselage.query`, an automation's or policy's `ctx.query` and the
-// agent's `read` tool send the same JSON tree: one model root, reading one named output (`default` when absent),
+// agent's scripts send the same JSON tree: one model root, reading one named output (`default` when absent),
 // then one key per nested relation. Native resolved paths stay within `LAYER_MAX_DEPTH` segments. `decode_read_request` refuses anything but that JSON (an unknown option, a sixth level,
 // `output`/`as_of`/`after` below a root, a function); `plan_read_request` checks the paths against the declarations and
 // groups them by root, implied parents filled in.
@@ -78,7 +78,7 @@ function layersOf(request: Readonly<Record<string, Json>>): Result.Result<ReadLa
 	}
 	return Result.succeed(Object.fromEntries(layers));
 }
-/** Schema of a read request as JSON (the agent's `read` tool builds one): model roots and nested relations that lower to valid read layers. Host-internal; authors write typed literals. */
+/** Schema of a read request as JSON (an agent's `infer` reads by one): model roots and nested relations that lower to valid read layers. Host-internal; authors write typed literals. */
 export const ReadRequestJson = Schema.JsonObject.check(Schema.makeFilter((request) => {
 	const decoded = layersOf(request);
 	return Result.isFailure(decoded) ? decoded.failure : undefined;

@@ -53,7 +53,7 @@ const answer = (content: string, tool_calls: AiResponse['tool_calls'] = []): AiR
 });
 const acts = (input: Json): AiResponse =>
 	answer('', [
-		{ id: randomUUID(), name: 'run_js', input: { code: `return await tools.act(${JSON.stringify({ acts: input })});` } }
+		{ id: randomUUID(), name: 'run_js', input: { code: `return await ctx.act(${JSON.stringify(input)});` } }
 	]);
 const Quote = Schema.Struct({
 	id: Schema.String,

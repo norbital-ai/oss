@@ -627,7 +627,7 @@ describe('HOST_API conformance (D10a)', () => {
 						{ signal }
 					);
 					await ended.promise;
-					expect(JSON.stringify(asked.at(1)?.messages)).toContain('Static analysis failed (1 issue)');
+					expect(JSON.stringify(asked.at(1)?.messages)).toContain('TypeScript found 1 error');
 					await workspace.close();
 				} finally {
 					await Effect.runPromise(Scope.close(typingScope, Exit.void));

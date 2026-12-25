@@ -21,7 +21,7 @@ it('bounds fixed operations and serialized context across audiences', () => {
 				const source = index >= 2;
 				const delegation = index % 2 === 1;
 				const list = fixedTools(audience, nested, { source, delegation });
-				for (const tool of list) names.add(tool.name);
+				for (const tool of list) if (tool.caller !== 'client') names.add(tool.name);
 				expect(new Set(list.map((t) => t.name)).size).toBe(list.length);
 				const direct = list
 					.filter((t) => t.caller === 'direct')
@@ -51,7 +51,7 @@ it('declares every input a script tool takes', () => {
 		const declared = codeModeApi([{ ...tool, description: '' }], { http: false }),
 			{ properties = {} } = Schema.decodeUnknownSync(Inputs)(tool.input);
 		for (const name of Object.keys(properties))
-			expect(declared, tool.name).toMatch(new RegExp(`\\b${name}\\??:`));
+			expect(declared, tool.name).toMatch(new RegExp(`\\b${name}\\??(?::|,| })`));
 	}
 });
 

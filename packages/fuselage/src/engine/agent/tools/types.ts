@@ -1,6 +1,5 @@
 import { Context, Effect, Schema, type SchemaAST } from 'effect';
 import {
-	filterWord,
 	type HostTool,
 	type Ingested,
 	type PortFailure,
@@ -19,14 +18,13 @@ import type { Authority, Bindings } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
 import type { SkillSpec } from '../../manifest.ts';
 import type { Geo, LogsShape } from '../../ports.ts';
-import { LayerRequestSchema, READ_LIMIT } from '../../../protocol/read-request.ts';
+import { LayerRequestSchema } from '../../../protocol/read-request.ts';
 import type { ToolAnswer } from '../ai.ts';
 import type { NotifyChannel, NotifySubscription } from '../completion-notice.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import type { McpConnections, McpTool } from '../mcp.ts';
 import type { ModelListing } from '../models.ts';
 import type { ConversationRow, FileRef, MessageRow, Receipt } from '../schema.ts';
-import { isObj } from '../json.ts';
 import type { Jobs } from './jobs.ts';
 
 /** A skill the agent may read and whose scripts it may run: its tree's listing, and each file's bytes by its path. */
@@ -206,8 +204,8 @@ export type AgentTool = {
 	readonly input: Json;
 	/** Its answer's JSON Schema (`HostTool.output`), when it declares one. */
 	readonly output?: Json;
-	/** `any`: a look-up the model calls itself, or a script does on its way. */
-	readonly caller: HostTool['caller'] | 'any';
+	/** `any`: a look-up the model calls itself, or a script does on its way. `client`: what a member of a script's `ctx` runs. */
+	readonly caller: HostTool['caller'] | 'any' | 'client';
 	readonly studio?: StudioRole;
 	readonly behavior: ToolBehavior;
 };
@@ -224,7 +222,7 @@ export type ToolMeta = Pick<AgentTool, 'studio'> & {
 export type Catalogue = {
 	/** The model's own tool calls (`tools[]`): the audience's direct tools and the host's. */
 	readonly direct: readonly AgentTool[];
-	/** The Code Mode API of this audience and host, for the system prompt: each script tool's declaration and doc. */
+	/** The Code Mode API of this audience and host, for the system prompt: `ctx`, and each script tool's declaration and doc. */
 	readonly api: string;
 	/** What this step may call, directly or in a script. */
 	readonly available: readonly AgentTool[];
@@ -294,30 +292,19 @@ export const ToolJson: Schema.Codec<Json> = Schema.suspend(() =>
 /** Decoding that refuses an unknown key anywhere in the input: a misplaced key is a wrong call, not one to drop. */
 export const CLOSED: SchemaAST.ParseOptions = { onExcessProperty: 'error' };
 
-/** The same atomic write map a page or server body submits; a file may supply the whole map. */
+/** The same atomic write map a page or server body submits. */
 export const WriteInput = Schema.Struct({
-	acts: Schema.optionalKey(Schema.Record(Schema.String, ToolJson)),
-	key: Schema.optionalKey(Schema.NonEmptyString),
-	input_file: Schema.optionalKey(
-		Schema.String.annotate({
-			description: 'a JSON file id containing the act map, instead of acts'
-		})
-	)
+	acts: Schema.Record(Schema.String, ToolJson),
+	key: Schema.optionalKey(Schema.NonEmptyString)
 });
 
-export const RunInput = Schema.Struct({
-	automation: Schema.String,
-	input: Schema.optionalKey(ToolJson),
-	key: Schema.optionalKey(Schema.NonEmptyString),
-	input_file: Schema.optionalKey(
-		Schema.String.annotate({ description: 'a JSON file id, instead of input' })
-	)
-});
+/** One start's input, or a list of them: a job starts one run for each. */
+export const RunInput = Schema.Struct({ automation: Schema.String, input: ToolJson });
 
 /**
  * A `settings` call: the person's own `notifications`, or one of the Settings page's operations (`SettingsOp`) with that
  * page's input, which an administrator's Norbius may make on a card: never a secret, an API key, or a spending limit.
- * Member updates use `act` `sys_user.update`.
+ * Member updates are `ctx.act`'s `sys_user.update`.
  */
 export const SettingsInput = Schema.Struct({
 	op: Schema.Literals([
@@ -367,7 +354,7 @@ export const Decide = Schema.Struct({
 	reason: Schema.optionalKey(Schema.String)
 });
 
-export const ReadOptions = (() => {
+const ReadOptions = (() => {
 	const { order_by: _orderBy, aggregate, ...fields } = LayerRequestSchema.fields;
 	return Schema.Struct({
 		...fields,
@@ -386,48 +373,3 @@ const ReadNode = Schema.StructWithRest(ReadOptions, [
 ]);
 
 export const ReadInput = Schema.Struct({ request: Schema.Record(Schema.String, ReadNode) });
-/** An order in words, `-due`, `due desc` or `['due', 'desc']`, as the key it names. */
-const orderMeant = (asked: Json): Json => {
-	if (Array.isArray(asked))
-		return asked.flatMap((one: Json, i): readonly Json[] => {
-			const way = asked[i + 1];
-			if (i > 0 && (one === 'asc' || one === 'desc')) return [];
-			return [
-				typeof one === 'string' && (way === 'asc' || way === 'desc') ? { [one]: way } : orderMeant(one)
-			];
-		});
-	const [, less, field = '', way] =
-		typeof asked === 'string' ? (/^(-?)([\w.]+)(?:\s+(asc|desc))?$/i.exec(asked.trim()) ?? []) : [];
-	return less === undefined || (less === '' && way === undefined)
-		? asked
-		: { [field]: less === '-' || way?.toLowerCase() === 'desc' ? 'desc' : 'asc' };
-};
-/** A read as it is meant: what it leaves empty (`after: null`, `fields: {}`) is not asked, but for
- * what a comparison names (`{ not: null }`), and no page is larger than one can be. */
-export const readMeant = (input: unknown): unknown => {
-	if (!isObj(input) || !isObj(input['request'])) return input;
-	const node = (asked: Json): Json =>
-		!isObj(asked)
-			? asked
-			: Object.fromEntries(
-					Object.entries(asked).flatMap(([key, value]): readonly (readonly [string, Json])[] => {
-						if (
-							(value === null && filterWord(key) === undefined) ||
-							(key === 'fields' && isObj(value) && Object.keys(value).length === 0)
-						)
-							return [];
-						if (key === 'limit' && typeof value === 'number')
-							return [[key, Math.max(1, Math.min(value, READ_LIMIT))]];
-						if (key === 'order_by') return [[key, orderMeant(value)]];
-						if (key === 'fields' && Array.isArray(value))
-							return [[key, value.filter((one: Json) => one !== null)]];
-						return [[key, Object.hasOwn(ReadOptions.fields, key) ? value : node(value)]];
-					})
-				);
-	return {
-		...input,
-		request: Object.fromEntries(
-			Object.entries(input['request']).map(([name, asked]) => [name, node(asked)])
-		)
-	};
-};

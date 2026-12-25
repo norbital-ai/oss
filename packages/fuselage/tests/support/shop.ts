@@ -83,27 +83,3 @@ export const shop = {
 	apps: {},
 	custom_fields: {}
 } satisfies EngineManifest;
-
-// An order with a state its moves stamp, and a note about an order or a product that may hold a paper.
-export const desk = {
-	...shop,
-	models: {
-		...shop.models,
-		orders: {
-			...shop.models.orders,
-			fields: {
-				...shop.models.orders.fields,
-				slot: { kind: 'period', of: 'instant', optional: true },
-				standing: { kind: 'state', initial: 'open', states: { open: { to: ['closed'] }, closed: { to: [], stamp: 'closed_at' } } },
-				closed_at: { kind: 'instant', optional: true }
-			}
-		},
-		notes: { description: 'A note', record_label: 'record.body', fields: { body: { kind: 'text' }, paper: { kind: 'file', accept: ['*/*'], max: '1MiB', optional: true } } }
-	},
-	relationships: { ...shop.relationships, 'notes.about': { to: ['orders', 'products'], on_delete: 'cascade' } },
-	exposures: {
-		...shop.exposures,
-		orders: { ...shop.exposures.orders, update: { columns: { orders: ['title', 'net', 'due_on', 'depot', 'slot', 'standing'] } } },
-		notes: { outputs: { default: { notes: { fields: 'all' } } }, create: { columns: { notes: ['body', 'about'] } } }
-	}
-} satisfies EngineManifest;

@@ -1,12 +1,14 @@
 import { Schema } from 'effect';
 import { SystemUiRequest } from '../../../protocol/system-ui.ts';
 import {
+	AuditQuery,
 	CONVERT_TARGETS,
 	model_schema,
 	PAPER_SIZES,
 	type ToolBehavior
 } from '@norbital-ai/host-api';
 import { LIMITS } from '../../contracts.ts';
+import { MadeBy } from '../../log.ts';
 import { FILE_SHAPE, RUN_JS } from '../run-js.ts';
 import { MODULE_NAMES } from '../skills.generated.ts';
 import { JOBS } from './jobs.ts';
@@ -15,7 +17,6 @@ import {
 	Decide,
 	READ_LINES,
 	ReadInput,
-	readMeant,
 	RunInput,
 	MemoryInput,
 	SettingsInput,
@@ -57,46 +58,83 @@ export const defineTool = <
 	decode: Schema.decodeUnknownEffect(spec.parameters, CLOSED)
 });
 
-const read = defineTool('read', {
+/** `read` as an inference is lent it (`ai.sys_2.infer`). */
+export const recordsTool = defineTool('read', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
 		'Records of one or more models, joined and filtered, or their totals. Ask only for the fields you use; total with aggregate, not by reading rows.',
 	parameters: ReadInput
 });
-export const recordsTool: typeof read = { ...read, decode: (input) => read.decode(readMeant(input)) };
+
+// ── what the members of a script's `ctx` run (`CLIENT_CALLS`) ──
+export const queryTool = defineTool('query', {
+	caller: 'client',
+	behavior: { data: true },
+	description: 'Records of one or more models, joined and filtered, or their totals.',
+	parameters: Schema.Struct({ request: Schema.Record(Schema.String, ToolJson) })
+});
+
+export const recordHistoryTool = defineTool('record_history', {
+	caller: 'client',
+	behavior: { data: true },
+	description: "A record's revisions.",
+	parameters: Schema.Struct({
+		model: Schema.String,
+		id: Schema.String,
+		at: Schema.optionalKey(ToolJson),
+		output: Schema.optionalKey(Schema.String)
+	})
+});
+
+export const approvalsTool = defineTool('approvals', {
+	caller: 'client',
+	behavior: { data: true },
+	description: 'The approval requests the person may see.',
+	parameters: Schema.Struct({
+		model: Schema.optionalKey(Schema.String),
+		records: Schema.optionalKey(Schema.Array(Schema.String)),
+		ids: Schema.optionalKey(Schema.Array(Schema.String)),
+		all: Schema.optionalKey(Schema.Boolean)
+	})
+});
+
+export const approvalTool = defineTool('approval', {
+	caller: 'client',
+	behavior: { data: true },
+	description: 'One approval request.',
+	parameters: Schema.Struct({ id: Schema.String })
+});
 
 export const describeTool = defineTool('describe_workspace', {
 	caller: 'any',
 	behavior: { data: true },
 	description:
-		"Apps, models, automations and row counts. With names: a model's card (fields, relations, searches, writes), an automation, or a call's exact input: 'tools.read.<model>[.<relation>]', 'tools.act.<model>.<verb>', 'tools.run.<automation>', 'tools.sync.<model>.<sync>', 'tools.<name>'. 'system': settings, connections, envoys and channel setup.",
+		"Apps, models, automations and row counts. With names: a model's card (fields, relations, searches, writes), an automation, or a call's exact input: '<model>.<verb>' of ctx.act, 'ctx.query.<model>[.<relation>]', 'ctx.run.<automation>', 'ctx.sync_control.<model>.<sync>', 'tools.<name>'. 'system': settings, connections, envoys and channel setup.",
 	parameters: Schema.Struct({ names: Schema.optionalKey(Schema.Array(Schema.String)) })
 });
 
 export const actTool = defineTool('act', {
-	caller: 'script',
+	caller: 'client',
 	policy: { child: false },
 	behavior: { data: true },
-	description: `Writes records, all of them or none. Put what belongs together in one act. Reuse a key only for retries. ≤${LIMITS.act.rows.toLocaleString('en-US')} rows, ≤${LIMITS.act.inputBytes / 1_048_576} MiB input, one approval.`,
+	description: 'Writes records, all of them or none.',
 	parameters: WriteInput
 });
 
 export const runAutomationTool = defineTool('run', {
-	caller: 'script',
+	caller: 'client',
 	policy: { audiences: [...PEOPLE, 'system'], child: false },
 	behavior: { data: true },
-	description:
-		'Confirm to run. Calls return output. Jobs include immediate follow-ups. Reuse key only for retries.',
+	description: 'Starts an automation.',
 	parameters: RunInput
 });
 
 export const decideTool = defineTool('decide', {
-	caller: 'script',
+	caller: 'client',
 	policy: { audiences: [...PEOPLE, 'system'], child: false },
 	behavior: { data: true },
-	description:
-		'Decide the reviewed $approvals revision. Confirm in app.',
+	description: 'Decides an approval request.',
 	parameters: Decide
 });
 
@@ -105,7 +143,7 @@ export const settingsTool = defineTool('settings', {
 	policy: { audiences: ['staff', 'system'], child: false },
 	behavior: { data: true },
 	description:
-		'Use listed ops. Own notifications apply immediately. Admin ops need confirmation (member edits use act sys_user.update).',
+		'Use listed ops. Own notifications apply immediately. Admin ops need confirmation (member edits: ctx.act sys_user.update).',
 	parameters: SettingsInput
 });
 
@@ -151,16 +189,67 @@ export const notifyMeTool = defineTool('notify_me', {
 });
 
 export const syncTool = defineTool('sync', {
-	caller: 'script',
+	caller: 'client',
 	policy: { audiences: PEOPLE },
 	behavior: { data: true },
+	description: 'Runs a sync.',
+	parameters: Schema.Struct({ model: Schema.String, sync: Schema.String, input: ToolJson })
+});
+
+const Instant = Schema.String.check(
+	Schema.makeFilter((v) => !Number.isNaN(Date.parse(v)) || 'an ISO instant')
+);
+/** What every ledger takes beside its own filters. */
+const LEDGER_PAGE = {
+	since: Schema.optionalKey(Instant),
+	until: Schema.optionalKey(Instant),
+	limit: Schema.optionalKey(Schema.Int),
+	after: Schema.optionalKey(Schema.NonEmptyString)
+};
+const { text, category, action, status, model, record, run, actor_id } = AuditQuery.fields;
+export const runsTool = defineTool('runs', {
+	caller: 'script',
+	behavior: { data: true },
 	description:
-		'Run a listed sync. Import reads a file. Template and export produce one.',
+		"Automation runs, newest first; automation takes a name or 'close_*'. One run by id adds input, result, attempts and logs.",
 	parameters: Schema.Struct({
-		model: Schema.String,
-		sync: Schema.String,
-		input: ToolJson,
-		key: Schema.optionalKey(Schema.NonEmptyString)
+		id: Schema.optionalKey(Schema.String),
+		automation: Schema.optionalKey(Schema.String),
+		status: Schema.optionalKey(
+			Schema.Literals(['queued', 'running', 'succeeded', 'failed', 'cancelled', 'skipped'])
+		),
+		cause: Schema.optionalKey(Schema.String),
+		...LEDGER_PAGE
+	})
+});
+export const logsTool = defineTool('logs', {
+	caller: 'script',
+	behavior: { data: true },
+	description: 'The workspace log, newest first: level is that severity or worse, text its words, connection an id or a name.',
+	parameters: Schema.Struct({
+		level: Schema.optionalKey(Schema.Literals(['info', 'warn', 'error'])),
+		text: Schema.optionalKey(Schema.String),
+		...MadeBy.fields,
+		run: Schema.optionalKey(Schema.String),
+		conversation: Schema.optionalKey(Schema.String),
+		...LEDGER_PAGE
+	})
+});
+export const auditTool = defineTool('audit', {
+	caller: 'script',
+	behavior: { data: true },
+	description: 'Who did what, newest first. One event by id adds its payload.',
+	parameters: Schema.Struct({
+		id: Schema.optionalKey(Schema.String),
+		text,
+		category,
+		action,
+		status,
+		model,
+		record,
+		run,
+		actor_id,
+		...LEDGER_PAGE
 	})
 });
 
@@ -394,7 +483,7 @@ export const runJsTool = (grant: {
 	behavior: { data: true },
 	description: [
 		...(grant.bundler === 'off' ? [] : ['Choose code or file.']),
-		'Inline TypeScript ≤128 KiB. No imports, fences, disk or timers. await tools.<name>(input) for Code Mode tools only (call direct tools outside run_js). Return a value.',
+		'Inline TypeScript ≤128 KiB over ctx, the client of the workspace pages. No imports, fences, disk or timers. await ctx.query(…), ctx.act(…), tools.<name>(input) (call direct tools outside run_js). Return a value. Strict tsc checks it first: type what starts empty (const by: Record<string, number> = {}), guard null.',
 		'Read input.files[0].bytes.',
 		...(grant.files ? ['Attach requested files: return { files: [{ name, text }] } or use base64.'] : []),
 		...(grant.bundler === 'module' && grant.files
@@ -405,7 +494,7 @@ export const runJsTool = (grant: {
 		'text',
 		'END',
 		'return inputs.x',
-		'Write last. A hold stops the script. Approval runs only that write. Only similar `tools.act` writes may be allowed for the session.',
+		'Write last. A hold stops the script. Approval runs only that write. Only similar `ctx.act` writes may be allowed for the session.',
 		`${RUN_JS.wallMs / 1000} s wall, ${RUN_JS.toolCalls} host calls, ${RUN_JS.batch} per batch.`
 	].join('\n'),
 	input: model_schema(Schema.Struct({
@@ -472,17 +561,14 @@ export const ffmpegTool = defineTool('ffmpeg', {
 	})
 });
 
-export const HistoryRevisions = Schema.Array(
-	Schema.StructWithRest(
-		Schema.Struct({
-			actor: Schema.NullOr(Schema.Struct({ kind: Schema.String, id: Schema.String }))
-		}),
-		[Schema.Record(Schema.String, Schema.Json)]
-	)
-);
-
 const allTools = (manage: boolean) => [
-	recordsTool,
+	queryTool,
+	recordHistoryTool,
+	approvalsTool,
+	approvalTool,
+	runsTool,
+	logsTool,
+	auditTool,
 	describeTool,
 	actTool,
 	runAutomationTool,

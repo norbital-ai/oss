@@ -1435,7 +1435,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					});
 				// a write by name, a source edit by its behavior, a turn's own tool by name
 				for (const [forbidden, behavior] of [
-					['act', browse.behavior],
+					['settings', browse.behavior],
 					['workspace_edit', { source_edit: true as const }],
 					['ask', browse.behavior]
 				] as const)

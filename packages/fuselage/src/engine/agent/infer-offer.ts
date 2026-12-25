@@ -93,7 +93,7 @@ export function offerOf(
 				: [refuseTool];
 	const api =
 		scripted && tools.length > 0
-			? `\n\n[Code Mode — Read-Only Tools]\n\`\`\`ts\n${codeModeApi(tools, { http: false, ledgers: [] })}\n\`\`\``
+			? `\n\n[Code Mode — Read-Only Tools]\n\`\`\`ts\n${codeModeApi(tools, { http: false })}\n\`\`\``
 			: '';
 	const rules =
 		!structured || output.rules.length === 0

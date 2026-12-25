@@ -28,7 +28,7 @@ const pageRead = (model: string, page: Json): string[] => {
 };
 /** What a tool's result says was done, by tool: counted from the result itself, never a script's own account. */
 const RESULT: { readonly [tool: string]: (result: Fields) => string | undefined } = {
-	read: (result) =>
+	query: (result) =>
 		Object.entries(result)
 			.flatMap(([model, page]) => pageRead(model, page))
 			.slice(0, 4)

@@ -5,6 +5,8 @@
 // to `build/script-types.d.ts`. Each file reached is one ambient `declare module` holding only those statements, so a
 // name means there what it means in its own file. The host's script checker reads this one file and no package
 // (`makeScriptChecker` in `@norbital-ai/host-api/node`); a release without it is checked on the full declarations.
+// Two things are said otherwise, as a script has them: what a page runs as an Effect a script awaits, and an id, a day,
+// a time or a cursor is the text it is, still none of another model's.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,23 +26,13 @@ const manifestName = Schema.decodeUnknownSync(
 );
 /** What a script's scope imports, the types a question of it names, `names.ts`'s verdict and what `fuselage.d.ts` names. */
 const roots = () => {
-	const texts = ['code-mode-scope.ts', 'code-mode-takes.ts'].map((file) =>
-		readFileSync(join(root, 'src/engine/agent', file), 'utf8')
-	);
+	const text = readFileSync(join(root, 'src/engine/agent/code-mode-scope.ts'), 'utf8');
 	return [
 		...new Set([
-			...texts
-				.flatMap((text) => [
-					...text.matchAll(/import type \{([^}]+)\} from '@norbital-ai\/fuselage'/g)
-				])
-				.flatMap(([, names = '']) =>
-					names.split(',').map((name) => name.trim().split(' as ')[0] ?? '')
-				),
-			...texts
-				.flatMap((text) => [
-					...text.matchAll(/(?:\$\{SDK\}|import\('@norbital-ai\/fuselage'\))\.(\w+)/g)
-				])
-				.map(([, name = '']) => name),
+			...[...text.matchAll(/import type \{([^}]+)\} from '@norbital-ai\/fuselage'/g)].flatMap(([, names = '']) =>
+				names.split(',').map((name) => name.trim().split(' as ')[0] ?? '')
+			),
+			...[...text.matchAll(/\$\{SDK\}\.(\w+)/g)].map(([, name = '']) => name),
 			// `names.ts` augments it here
 			'Names',
 			'Check',
@@ -49,6 +41,10 @@ const roots = () => {
 		])
 	];
 };
+
+/** A brand's key, which only the page's own values carry: `readonly [brand]: 'PlainDate'`. */
+const BRANDS = /(readonly \[(?:brand|cursor|definition)\]):/g;
+const AWAITED = `declare module "effect/dist/Effect" { interface Effect<out A, out E, out R> extends Promise<A> {} }`;
 
 /** One reached file: the statements it keeps, the names those import, and what it exports beside its own modifiers. */
 type Unit = {
@@ -203,7 +199,7 @@ export const scriptTypes = (): string => {
 			out += file.text.slice(at, edit.at) + edit.text;
 			at = edit.end;
 		}
-		return out + file.text.slice(at, statement.end);
+		return (out + file.text.slice(at, statement.end)).replace(BRANDS, '$1?:');
 	};
 	// in the program's order: the compiler prints a type's parts in the order of their files
 	const blocks = program
@@ -245,6 +241,7 @@ export const scriptTypes = (): string => {
 		...entries.map(([name, symbol]) => `export type ${named(name, symbol)}`),
 		'}',
 		...blocks.flatMap(({ id, lines }) => [`declare module ${JSON.stringify(id)} {`, ...lines, '}']),
+		AWAITED,
 		''
 	].join('\n');
 };

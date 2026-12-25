@@ -285,9 +285,9 @@ describe("sys_2.infer tools: ['read']", () => {
 					expect(rows.map((row) => row['number'])).toEqual(['PO-1']);
 					expect(rows[0]).not.toHaveProperty('margin');
 					const [, ledgers, defaults] = toolResults(required(ai.requests[2]));
-					// a root the run's policies cannot read is refused, and the refusal lists the keys it may read and no other
+					// a root the run's policies cannot read is refused by its name alone
 					expect(ledgers).toMatchObject({
-						error: expect.stringContaining("You read no 'ledgers'. Models: invoices, purchase_orders")
+						error: expect.stringContaining("no held policy grants reading 'ledgers'")
 					});
 					// purchase orders' `default` output is not granted: a read naming none is refused, as in ctx.query
 					expect(defaults).toHaveProperty('error');

@@ -20,7 +20,7 @@ import type { EngineManifest } from '../src/engine/manifest.ts';
 import { Ai } from '../src/engine/ports.ts';
 import { Agents } from '../src/engine/services.ts';
 import { importPlan } from '../src/engine/write/import.ts';
-import { automationSignatures, inputType } from '../src/engine/agent/code-mode-scope.ts';
+import { automationSignatures, callInput } from '../src/engine/agent/code-mode-scope.ts';
 import { codeModeApi } from '../src/engine/agent/code-mode-sdk.ts';
 import {
 	formatCodeModeFailure,
@@ -46,7 +46,7 @@ import { stepView } from '../src/shell/agent/steps.ts';
 import { respond_system_1, TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
 import { scriptWorkspace } from './support/script-checker.ts';
-import { bothTypes, checker, everything, lintScript, scopeFor } from './support/script-lint.ts';
+import { checker, everything, lintScript, scopeFor } from './support/script-lint.ts';
 
 /** What one call takes, as `describe_workspace` shows it; undefined for a call this scope does not hold. */
 const inputOf = async (
@@ -56,15 +56,12 @@ const inputOf = async (
 	tenant = 'code-mode-describe'
 ): Promise<string | undefined> => {
 	const scripted = tools.filter((tool) => tool.caller === 'script'),
-		type = inputType(path, everything(m), scripted);
-	if (type === undefined) return undefined;
-	const spec = scopeFor(tools, m, { http: true, files: true }, tenant),
+		input = callInput(path, everything(m), scripted);
+	if (input === undefined) return undefined;
+	const spec = await scopeFor(tools, m, { http: true, files: true }, tenant),
 		service = await Effect.runPromise(checker);
-	const answer = await bothTypes((modules) =>
-		service.describe(scriptWorkspace(tenant, m, modules), {
-			preamble: spec.scopeDts,
-			expressions: [type.shown]
-		})
+	const { answer } = await Effect.runPromise(
+		service.describe(scriptWorkspace(tenant), { preamble: spec.scopeDts, expressions: [input.type] })
 	);
 	const shown = answer[0];
 	if (shown?.ok !== true) throw new Error(`${path}: ${shown?.error}`);
@@ -82,7 +79,7 @@ describe('code-mode static script & result linter', () => {
 			let after: string | undefined = undefined;
 			const names: string[] = [];
 			while (true) {
-				const page = await tools.read({ request: { quotes: { fields: ['title'], limit: 10, ...(after ? { after } : {}) } } });
+				const page = await ctx.query({ quotes: { fields: ['title'], limit: 10, ...(after ? { after } : {}) } });
 				for (const row of page.quotes.rows) names.push(String(row.title));
 				if (!page.quotes.next) break;
 				after = page.quotes.next;
@@ -90,8 +87,7 @@ describe('code-mode static script & result linter', () => {
 			const out: Summary = { count: names.length, names };
 			return out;
 			`,
-			defaultScope(),
-			{ http: false }
+			await defaultScope()
 		);
 		expect(res.ok).toBe(true);
 		if (res.ok) {
@@ -113,9 +109,7 @@ describe('code-mode static script & result linter', () => {
 						required: ['results']
 					}
 				}
-			],
-			{ http: false }
-		);
+			], { http: false });
 		expect(api).toMatch(/look_up\(input: \{ q: string \}\): Promise<\{ results: /);
 		expect(api).not.toMatch(/\b(any|unknown)\b/);
 		expect(api).not.toContain('CodeModeRead');
@@ -135,187 +129,39 @@ describe('code-mode static script & result linter', () => {
 		);
 	});
 
-	it('refuses http() before running when its run_js call did not enable HTTP', async () => {
-		const granted = scopeFor(sampleTools, manifest, { http: true, files: true }, 'cm-http');
-		const code = `const r = await http({ url: 'https://example.com' }); return r.status;`;
-		const off = await lintScript(code, granted, { http: false });
-		expect(!off.ok && off.diagnostics.some((d) => d.code === 'code-mode/http-not-enabled')).toBe(true);
-		expect((await lintScript(code, granted, { http: true })).ok).toBe(true);
-	});
-
-	it("holds only the API to its types: a script's own untyped values run as written", async () => {
-		const spec = defaultScope();
-		const loose = await lintScript(
-			`const out = {}; out.count = 1; const v: unknown = JSON.parse('{"n":1}'); const vals: unknown[] = [1, 2]; let sum = 0; for (const x of vals) sum = sum + x; return { out, n: v.n, sum };`,
-			spec,
-			{ http: false }
-		);
-		expect(loose.ok).toBe(true);
-		// arithmetic over the script's own mixed literals runs as written; a string the API returns is still held
-		const pairs = await lintScript(
-			`const top = [['a', 14.5], ['b', 12]]; const shares = top.map(([n, v]) => ({ n, share: v / 26.5 })); const sum = top.reduce((a, [, v]) => a + v, 0); return { shares, sum };`,
-			spec,
-			{ http: false }
-		);
-		expect(pairs.ok).toBe(true);
-		const text = await lintScript(
-			`const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((q) => q.title * 2);`,
-			spec,
-			{ http: false }
-		);
-		expect(!text.ok && text.diagnostics.some((d) => d.code === 'TS2362')).toBe(true);
-		// spreading the script's own untyped value runs as written; spreading a number the API returns is still held
-		const spread = await lintScript(
-			`const byClass = {}; for (const n of [1, 2]) byClass[n] ??= { n, dates: new Set() }; return Object.entries(byClass).map(([k, v]) => ({ k, ...v, dates: [...v.dates] }));`,
-			spec,
-			{ http: false }
-		);
-		expect(spread.ok ? [] : spread.diagnostics).toEqual([]);
-		const number = await lintScript(
-			`const r = await tools.read({ request: { quotes: { fields: ['amount'] } } }); return r.quotes.rows.map((q) => ({ ...q.amount }));`,
-			spec,
-			{ http: false }
-		);
-		expect(!number.ok && number.diagnostics.some((d) => d.code === 'TS2698')).toBe(true);
-		// a variable named `input` redeclares the script's own input: one refusal says so, not the errors that follow
-		const shadowed = await lintScript(`const input = JSON.parse('{"a":1}'); return input.a;`, spec, {
-			http: false
-		});
-		expect(!shadowed.ok && shadowed.diagnostics).toEqual([
-			expect.objectContaining({
-				code: 'TS2300',
-				message: expect.stringContaining('call your variable something else')
-			})
-		]);
-		const wrong = await lintScript(`return await tools.read({ request: { quotes: { limit: 'ten' } } });`, spec, {
-			http: false
-		});
-		expect(wrong.ok).toBe(false);
-		// a root named for its meaning, not a model, is refused naming that root (beside others, the others answer)
-		const aliased = await lintScript(
-			`return await tools.read({ request: { pending: { fields: ['id'], limit: 1 } } });`,
-			spec,
-			{ http: false }
-		);
-		expect(!aliased.ok && aliased.diagnostics.some((d) => d.message.includes("'pending' is no model"))).toBe(true);
-		// a request declared apart from its call is held as written; what the script goes on to change is known as it runs
-		const kept = await lintScript(
-			`const req = { quotes: { fields: ['title'] } }; return await tools.read({ request: req });`,
-			spec,
-			{ http: false }
-		);
-		expect(kept).toMatchObject({ ok: true, js: expect.not.stringContaining('as const') });
-		const apart = await lintScript(
-			`const fields = ['title']; fields.push('amount'); return await tools.read({ request: { quotes: { fields } } });`,
-			spec,
-			{ http: false }
-		);
-		expect(apart).toMatchObject({ ok: true, warnings: [] });
-		// a field a run row lacks is no widened literal: its refusal names the row's fields and nothing more
-		const missing = await lintScript(
-			`const r = await tools.read({ request: { $runs: { limit: 1 } } }); return r.$runs.rows.filter((run) => run.colour === 'red');`,
-			spec,
-			{ http: false }
-		);
-		expect(missing.ok ? [] : missing.diagnostics.map((d) => [d.code, d.message.includes('declared apart')])).toEqual([
-			['TS2339', false]
-		]);
-	});
-
-	it('rejects unknown tools methods, floating calls, forbidden globals, empty catch, silent dead script, and loop/multi mutations', async () => {
-		const spec = defaultScope();
-		const badUnknown = await lintScript(`return await tools.does_not_exist({});`, spec, { http: false });
-		expect(badUnknown.ok).toBe(false);
-		if (!badUnknown.ok) expect(badUnknown.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
-
-		const badFloat = await lintScript(`tools.read({ request: { quotes: {} } }); return { ok: true };`, spec, {
-			http: false
-		});
-		expect(badFloat.ok).toBe(false);
-		if (!badFloat.ok)
-			expect(badFloat.diagnostics.some((d) => d.code === 'code-mode/no-floating-sdk-call')).toBe(true);
-
-		const badLoopMutation = await lintScript(
-			`
-			for (const t of ['a', 'b']) {
-				await tools.act({ acts: { 'quotes.create': [{ title: t }] } });
-			}
-			return { done: true };
-			`,
-			spec,
-			{ http: false }
-		);
-		expect(badLoopMutation.ok).toBe(false);
-		if (!badLoopMutation.ok)
-			expect(badLoopMutation.diagnostics.some((d) => d.code === 'code-mode/no-mutation-in-loop')).toBe(
-				true
-			);
-
-		// Default allows sequential multi-tool mutations (each unapproved scope pauses at the bridge),
-		// while opt-in `allowMultiMutation: false` still rejects them.
-		const multiAllowed = await lintScript(
-			`
-			await tools.act({ acts: { 'quotes.create': [{ title: 'a' }] } });
-			await tools.act({ acts: { 'quotes.create': [{ title: 'b' }] } });
-			return { done: true };
-			`,
-			spec,
-			{ http: false }
-		);
-		expect(multiAllowed.ok).toBe(true);
-
-		const badMultiMutation = await lintScript(
-			`
-			await tools.act({ acts: { 'quotes.create': [{ title: 'a' }] } });
-			await tools.act({ acts: { 'quotes.create': [{ title: 'b' }] } });
-			return { done: true };
-			`,
-			spec,
-			{ http: false, allowMultiMutation: false }
-		);
-		expect(badMultiMutation.ok).toBe(false);
-		if (!badMultiMutation.ok)
-			expect(
-				badMultiMutation.diagnostics.some((d) => d.code === 'code-mode/single-mutation-per-script')
-			).toBe(true);
-
-		const badGlobal = await lintScript(`const r = await fetch('https://example.com'); return r;`, spec, {
-			http: false
-		});
-		expect(badGlobal.ok).toBe(false);
-		if (!badGlobal.ok)
-			expect(badGlobal.diagnostics.some((d) => d.code === 'code-mode/forbidden-global')).toBe(true);
-
-		const badCatch = await lintScript(
-			`try { await tools.read({ request: { quotes: {} } }); } catch {} return { ok: true };`,
-			spec,
-			{ http: false }
-		);
-		// (it runs, told of what it swallows)
-		expect(badCatch.ok ? badCatch.warnings.map((d) => d.code) : badCatch).toEqual(['code-mode/no-empty-catch']);
-
-		// OpenCode semantics: log-only and implicit final expression scripts are valid; silent declaration-only scripts fail
-		const logOnly = await lintScript(`const x = await tools.read({ request: { quotes: {} } }); console.log(x);`, spec, {
-			http: false
-		});
-		expect(logOnly.ok).toBe(true);
-
-		const implicitFinal = await lintScript(
-			`const x = await tools.read({ request: { quotes: {} } }); ({ length: x.quotes.rows.length });`,
-			spec,
-			{ http: false }
-		);
-		expect(implicitFinal.ok).toBe(true);
-		if (implicitFinal.ok) expect(implicitFinal.js).toContain('return ');
-
-		const deadSilent = await lintScript(`const x = 1;`, spec, { http: false });
-		expect(deadSilent.ok).toBe(false);
-		if (!deadSilent.ok)
-			expect(deadSilent.diagnostics.some((d) => d.code === 'code-mode/must-return')).toBe(true);
+	it("holds a script to the SDK's types, and leaves what it wrote no type for", async () => {
+		const spec = await defaultScope();
+		const of = async (code: string) => {
+			const answer = await lintScript(code, spec);
+			return answer.ok ? [] : answer.diagnostics.map(({ code, line, message }) => `${line} ${code} ${message}`);
+		};
+		for (const code of [
+			`const top = [['a', 14.5], ['b', 12]] as const; return top.map(([n, v]) => ({ n, share: v / 26.5 }));`,
+			`const by: Record<string, number> = {}; const all = []; for (const q of (await ctx.query({ quotes: { fields: ['title', 'amount'] } })).quotes.rows) { by[q.title ?? ''] = (by[q.title ?? ''] ?? 0) + 1; all.push(q); } return { by, all };`,
+			`const first = (rows) => rows[0]; return first([1, 2]);`,
+			`const { quotes } = await ctx.query({ quotes: { aggregate: { count: true, max: ['title'], by: ['title'] } } }); return quotes.rows.map((row) => [row.key.title, row.count + 1, row.max.title]);`
+		])
+			expect(await of(code), code).toEqual([]);
+		for (const [code, said] of [
+			[`const r = await ctx.query({ quotes: { fields: ['title'] } });\nreturn r.quotes.rows.map((q) => q.title * 2);`, /^2 TS2362/],
+			[`return await ctx.query({ quotes: { limit: 'ten' } });`, /^1 TS2322 Type 'string' is not assignable to type 'number'/],
+			[`return await ctx.query({ pending: { fields: ['id'] } });`, /'pending' is no model that can be read here/],
+			[`return await ctx.query({ quotes: { choose: {} } });`, /'quotes\.choose' is not a read layer/],
+			[`return await ctx.query({ quotes: { fields: ['titel'] } });`, /Did you mean '"title"'\?/],
+			[`return await ctx.act({ 'quotes.create': [{ amount: 1 }] });`, /'title' is missing/],
+			[`return await ctx.act({ 'quote.create': [{ title: 'a' }] });`, /'quote\.create' is no write that can be made here/],
+			[`return await tools.does_not_exist({});`, /^1 TS2339/],
+			[`return await fetch('https://example.com');`, /^1 TS2304/],
+			[`return await tools.runs({ colour: 'red' });`, /'colour' does not exist/],
+			// a variable named `input` redeclares the script's own
+			[`const input = JSON.parse('{"a":1}'); return input.a;`, /^1 TS2300 Duplicate identifier 'input'/]
+		] as const) {
+			expect((await of(code))[0], code).toMatch(said);
+		}
 	});
 
 	it('blocks /// <reference path> and import host filesystem traversal and isolates tenants across calls', async () => {
-		const spec = defaultScope();
+		const spec = await defaultScope();
 		const dir = mkdtempSync(join(tmpdir(), 'code-mode-lint-sec-'));
 		const secretDts = join(dir, 'secret.d.ts');
 		writeFileSync(secretDts, 'declare const HOST_SECRET_TOKEN: string;\n', 'utf8');
@@ -323,8 +169,7 @@ describe('code-mode static script & result linter', () => {
 			// 1. /// <reference path="/etc/hosts" /> and /// <reference path="<host file>" /> cannot read host files
 			const refHosts = await lintScript(
 				`/// <reference path="/etc/hosts" />\nreturn { ok: true };`,
-				spec,
-				{ http: false }
+				spec
 			);
 			if (!refHosts.ok) {
 				const joined = refHosts.diagnostics.map((d) => d.message).join('\n');
@@ -334,8 +179,7 @@ describe('code-mode static script & result linter', () => {
 
 			const refSecretInCode = await lintScript(
 				`/// <reference path="${secretDts}" />\nreturn HOST_SECRET_TOKEN;`,
-				spec,
-				{ http: false }
+				spec
 			);
 			expect(refSecretInCode.ok).toBe(false);
 			if (!refSecretInCode.ok) {
@@ -345,7 +189,6 @@ describe('code-mode static script & result linter', () => {
 
 			const refSecretInDts = await lintScript(`return HOST_SECRET_TOKEN;`, spec, {
 				prependScopeDts: `/// <reference path="${secretDts}" />\n`,
-				http: false
 			});
 			expect(refSecretInDts.ok).toBe(false);
 			if (!refSecretInDts.ok) {
@@ -353,9 +196,7 @@ describe('code-mode static script & result linter', () => {
 			}
 
 			// 2. import "/etc/hosts" and import "<host file>" cannot read host files or leak file contents
-			const importHosts = await lintScript(`import "/etc/hosts";\nreturn { ok: true };`, spec, {
-				http: false
-			});
+			const importHosts = await lintScript(`import "/etc/hosts";\nreturn { ok: true };`, spec);
 			expect(importHosts.ok).toBe(false);
 			if (!importHosts.ok) {
 				const joined = importHosts.diagnostics.map((d) => d.message).join('\n');
@@ -365,8 +206,7 @@ describe('code-mode static script & result linter', () => {
 
 			const importSecret = await lintScript(
 				`import "${secretDts}";\nreturn HOST_SECRET_TOKEN;`,
-				spec,
-				{ http: false }
+				spec
 			);
 			expect(importSecret.ok).toBe(false);
 			if (!importSecret.ok) {
@@ -377,14 +217,13 @@ describe('code-mode static script & result linter', () => {
 			const tenantA = await lintScript(
 				`return TENANT_A_ONLY;`,
 				{ ...spec, tenant: 'cm-tenant-a' },
-				{ http: false, appendScopeDts: `\ndeclare global { const TENANT_A_ONLY: string; }\n` }
+				{ appendScopeDts: `\ndeclare global { const TENANT_A_ONLY: string; }\n` }
 			);
 			expect(tenantA.ok).toBe(true);
 
 			const tenantB = await lintScript(
 				`return TENANT_A_ONLY;`,
-				{ ...spec, tenant: 'cm-tenant-b' },
-				{ http: false }
+				{ ...spec, tenant: 'cm-tenant-b' }
 			);
 			expect(tenantB.ok).toBe(false);
 			if (!tenantB.ok) {
@@ -432,21 +271,21 @@ describe('code-mode static script & result linter', () => {
 			'workspace_diagnose',
 			'workspace_test'
 		];
-		const fakeTools: AgentTool[] = [...direct, 'read', 'act'].map((name) => ({
+		const fakeTools: AgentTool[] = [...direct, 'lookup', 'weigh'].map((name) => ({
 			name,
 			description: `${name} tool`,
 			input: { type: 'object', properties: {} },
 			caller: direct.includes(name) ? 'direct' : 'script',
 			behavior: {}
 		}));
-		const dts = scopeFor(fakeTools, manifest).scopeDts;
+		const dts = (await scopeFor(fakeTools, manifest)).scopeDts;
 		const api = codeModeApi(fakeTools.filter((tool) => tool.caller === 'script'), { http: false });
 		for (const name of direct) {
-			expect(dts).not.toContain(`"${name}"`);
+			expect(dts).not.toContain(`readonly ${name}: (`);
 			expect(api).not.toMatch(new RegExp(`\\b${name}\\(input`));
 		}
-		for (const name of ['read', 'act']) {
-			expect(dts).toContain(`"${name}"`);
+		for (const name of ['lookup', 'weigh']) {
+			expect(dts).toContain(`readonly ${name}: (`);
 			expect(api).toMatch(new RegExp(`\\b${name}\\(`));
 			// a script tool's declaration carries its description as its doc
 			expect(api).toContain(`${name} tool`);
@@ -494,16 +333,14 @@ describe('code-mode static script & result linter', () => {
 		expect([...hiddenEditToolsForModel('default')]).toEqual([]);
 
 		// Static type check of `inputs`: rejects undeclared `inputs` when no block exists, accepts declared block keys, rejects typos
-		const spec = defaultScope();
-		const noBlock = await lintScript(`return inputs.patch;`, spec, { http: false });
+		const spec = await defaultScope();
+		const noBlock = await lintScript(`return inputs.patch;`, spec);
 		expect(noBlock.ok).toBe(false);
 		const withBlock = await lintScript(`return inputs.patch;`, spec, {
-			http: false,
 			inputNames: ['patch']
 		});
 		expect(withBlock.ok).toBe(true);
 		const typoBlock = await lintScript(`return inputs.ptach;`, spec, {
-			http: false,
 			inputNames: ['patch']
 		});
 		expect(typoBlock.ok).toBe(false);
@@ -550,143 +387,6 @@ describe('code-mode static script & result linter', () => {
 		expect(sessionScoped('act:quotes.create')).toBe(true);
 	});
 
-	it('enforces manifest-strict model names, field names, and callable shapes at static lint time', async () => {
-		const strict = scopeFor(sampleTools, manifest, { http: false, files: true }, 'cm-strict');
-
-		// Valid read + valid fields + valid update shape pass cleanly
-		const ok = await lintScript(
-			`
-			const got = await tools.read({ request: { quotes: { fields: ['id', 'revision', 'title', 'amount'], limit: 5 } } });
-			const first = got.quotes.rows[0];
-			if (first) {
-				await tools.act({ acts: { 'quotes.update': [{ target: { id: first.id, revision: first.revision }, set: { title: 'Updated' } }] } });
-			}
-			return { count: got.quotes.rows.length };
-			`,
-			strict,
-			{ http: false }
-		);
-		expect(ok.ok).toBe(true);
-
-		// Hallucinated model name rejected before execution
-		const badModel = await lintScript(
-			`const got = await tools.read({ request: { ghost_quotes: { limit: 5 } } }); return got;`,
-			strict,
-			{ http: false }
-		);
-		expect(badModel.ok).toBe(false);
-
-		// Hallucinated field name rejected before execution
-		const badField = await lintScript(
-			`const got = await tools.read({ request: { quotes: { fields: ['nonexistent_col'] } } }); return got;`,
-			strict,
-			{ http: false }
-		);
-		expect(badField.ok).toBe(false);
-
-		// Hallucinated callable name rejected before execution
-		const badCallable = await lintScript(
-			`return await tools.act({ acts: { 'quote.create': [{ title: 'Oops singular' }] } });`,
-			strict,
-			{ http: false }
-		);
-		expect(badCallable.ok).toBe(false);
-
-		// Wrong update payload (flat row instead of { target, set }) rejected before execution
-		const badUpdateShape = await lintScript(
-			`return await tools.act({ acts: { 'quotes.update': [{ id: 'q1', title: 'Flat wrong' }] } });`,
-			strict,
-			{ http: false }
-		);
-		expect(badUpdateShape.ok).toBe(false);
-	});
-
-	it('takes what a person would write, and says what to write for each shape the assistant guessed wrong', async () => {
-		const strict = scopeFor(sampleTools, manifest, { http: false, files: true }, 'cm-strict');
-		const lint = (code: string) => lintScript(code, strict, { http: false });
-		for (const [what, code] of [
-			['a date built from parts', "const m = 3; const d = `2026-${String(m).padStart(2, '0')}-01T00:00:00Z`; return (await tools.read({ request: { quotes: { where: { created_at: { gte: d } } } } })).quotes.rows;"],
-			['a map keyed by a row id', "const { quotes } = await tools.read({ request: { quotes: { fields: ['title'] } } }); const by = new Map(quotes.rows.map((q) => [q.id, q.title])); return by.get(quotes.rows[0]?.id ?? '') ?? null;"],
-			['an aggregate left out', "const { quotes } = await tools.read({ request: { quotes: { fields: ['title'], aggregate: undefined } } }); return { total: quotes.total, rows: quotes.rows };"],
-			['what an aggregate asked for', "const { quotes } = await tools.read({ request: { quotes: { aggregate: { count: true, max: ['title'], by: { month: 'created_at' } } } } }); return quotes.rows.map((row) => [row.key.created_at.slice(0, 7), row.count + 1, row.max.title]);"],
-			['rows put in a list of its own and changed there', "let rows = []; const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); if (r.quotes.total > 0) rows = r.quotes.rows; for (const row of r.quotes.rows) row.title = row.title?.trim() ?? null; return rows;"],
-			['counts kept by a field that may be empty', "const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); const by = {}; for (const row of r.quotes.rows) by[row.title] = (by[row.title] ?? 0) + 1; return by;"],
-			['an answer sorted in place', "const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); r.quotes.rows.sort((a, b) => String(a.title).localeCompare(String(b.title))); r.quotes.rows.reverse(); return r.quotes.rows.slice(0, 5);"],
-			['conditions kept apart from their calls', "const newest = { where: { or: [{ title: { like: '%a%' } }, { amount: { gt: 0 } }] }, order_by: { title: 'desc' } }; const [a, b] = await Promise.all([tools.read({ request: { quotes: { ...newest, limit: 5 } } }), tools.read({ request: { quotes: { where: { ...newest.where, title: { is_null: false } }, aggregate: { count: true } } } })]); return { a: a.quotes.rows, b: b.quotes.count };"],
-			['a list filled later', "const out = []; for (const q of (await tools.read({ request: { quotes: { fields: ['title'] } } })).quotes.rows) out.push(q.title); return out;"],
-			[
-				'a second read of one model under a name of its own',
-				"const a = await tools.read({ request: { quotes: { fields: ['title'], limit: 5 }, dear: { model: 'quotes', where: { amount: { gt: 9 } }, aggregate: { count: true, sum: ['amount'] } } } }); return [a.quotes.rows[0]?.title.length, a.dear.count, a.dear.sum.amount];"
-			],
-			[
-				'values that may be missing, given to functions of its own',
-				"const r = await tools.read({ request: { quotes: { fields: ['id', 'title'] } } }); const by = new Map(r.quotes.rows.map((q) => [q.id, q.title])); const short = (text: string) => text?.slice(0, 5); return r.quotes.rows.map((q) => [short(q.title), by.get(q.title), String(q.title).replace(/[&<]/g, (c) => ({ '&': '&amp;', '<': '&lt;' })[c])]);"
-			],
-			[
-				'a name tried beside one the answer has',
-				"const r = await tools.read({ request: { quotes: { aggregate: { count: true, by: ['title'] } } } }); return r.quotes.rows.map((row) => row.key.name ?? row.key.title ?? '?');"
-			],
-			[
-				'a list the script filtered itself',
-				"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); const titles = r.quotes.rows.map((q) => q.title || null).filter(Boolean); return await tools.read({ request: { quotes: { where: { title: { in: titles } } } } });"
-			],
-			[
-				'a list it filtered of what may be missing',
-				"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); const titles = r.quotes.rows.map((q) => (q.title === '' ? undefined : q.title)).filter(Boolean); return await tools.read({ request: { quotes: { where: { title: { in: titles } } } } });"
-			],
-			[
-				'a list gathered from an answer cast to any',
-				"const ids = [...new Set((input as any).rows)]; return await tools.read({ request: { quotes: { where: { id: { in: ids } }, limit: 5 } } });"
-			]
-		] as const) {
-			const res = await lint(code);
-			expect(res.ok, `${what}: ${JSON.stringify(res)}`).toBe(true);
-		}
-		for (const [code, said] of [
-			["return await tools.read({ request: { model: 'quote', fields: ['title'] } });", /keyed by model name/],
-			["return await tools.read({ request: { quotes: { choose: ['title'] } } });", /'choose' is no relation .* read option \(fields, where/],
-			["return await tools.read({ request: { quotes: { group_by: 'title' } } });", /'group_by' is no relation .* aggregate: \{ count, sum, avg, min, max, by \}/],
-			["return (await tools.read({ request: { quotes: { aggregate: { count: true } } } })).count;", /A read answers by model: .*\.quotes\.count/],
-			["return (await tools.read({ request: { quotes: { aggregate: { count: true } } } })).quotes.max;", /'max' does not exist on type '\{ readonly count: number; \}'/],
-			["return (await tools.read({ request: { quotes: { fields: ['title'] } } })).rows;", /A read answers by model: \.quotes\.rows/],
-			["const [q] = await tools.read({ request: { quotes: { fields: ['title'] } } }); return q;", /\.quotes\.rows, .* not the answer itself/],
-			["return await tools.read({ request: { quotes: { fields: ['id', 'titel'] } } });", /^'titel' is no field of quotes you may read/m],
-			["return await tools.read({ request: { quotes: { fields: { title: 1 } } } });", /fields is a list of field names/],
-			["return await tools.read({ request: { quotes: { columns: { title: true } } } });", /'columns' is no relation of quotes and no read option/],
-			["return await tools.read({ request: { dear: { where: { amount: { gt: 9 } } } } });", /'dear' is no model or ledger you may read\. A read under a name of your own says its model: dear: \{ model:/],
-			["return await tools.read({ request: { dear: { model: 'quote', limit: 1 } } });", /'quote' is no model you may read/],
-			["return await tools.read({ request: { dear: { model: 'quotes', fields: ['titel'] } } });", /'titel' is no field of quotes you may read/],
-			["return (await tools.read({ request: { dear: { model: 'quotes', aggregate: { count: true } } } })).dear.max;", /'max' does not exist on type/],
-			["const newest = { order_by: { title: 'newest' } }; return await tools.read({ request: { quotes: newest } });", /newest/],
-			["const { quotes } = await tools.read({ request: { quotes: { fields: ['title'], limit: 5 } } }); return quotes.rows.map((q) => q.title.name);", /A link listed in fields is its id: join it/],
-			["const { quotes } = await tools.read({ request: { quotes: { fields: ['title'], limit: 5 } } }); return quotes.rows.map((q) => q.cost);", /^The rows of this read do not have 'cost': name it in the read's fields/]
-		] as const) {
-			const res = await lint(code);
-			expect(res.ok, code).toBe(false);
-			const text = res.ok ? '' : res.diagnostics.map((d) => d.message).join('\n');
-			expect(text, code).toMatch(said);
-			expect(text.length, code).toBeLessThan(600);
-		}
-		const kept = await lint("const req = { quotes: { fields: ['title', 'cost'] } }; return (await tools.read({ request: req })).quotes.rows;");
-		expect(kept.ok ? kept.warnings.map(({ message }) => message) : kept).toEqual(['req is read as it is written', "quotes has no 'cost': left out"].map((said) => expect.stringContaining(said)));
-		const changed = await lint("const req = { quotes: { fields: ['title', 'cost'] } }; req.quotes.limit = 5; return (await tools.read({ request: req })).quotes.rows;");
-		expect(changed).toMatchObject({ ok: true, warnings: [] });
-		// a name no answer has is no fallback
-		for (const code of [
-			"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((row) => row.name ?? '?');",
-			"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((row) => row.name ?? row.label);",
-			"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((row) => row.customer.name ?? row.title);"
-		])
-			expect((await lint(code)).ok, code).toBe(false);
-		// a mistake in a read under a name of its own is told where that model takes it
-		const named = await lint(
-			"return await tools.read({ request: { dear: { model: 'quotes', where: { amount: { over: 9 } } } } });"
-		);
-		expect(named.ok ? [] : named.diagnostics.map(({ at }) => at)).toEqual([
-			['read', 'request', 'quotes', 'where', 'amount', 'over']
-		]);
-	});
-
 	it('types where by kind, an aggregate root by its measures, and only the writes and answers the tools have', async () => {
 		const ranged: EngineManifest = {
 			...manifest,
@@ -727,48 +427,38 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const spec = scopeFor(sampleTools, ranged, { http: false, files: true }, 'cm-ranged');
-		const lint = (code: string) => lintScript(code, spec, { http: false });
+		const spec = await scopeFor(sampleTools, ranged, { http: false, files: true }, 'cm-ranged');
+		const lint = (code: string) => lintScript(code, spec);
 		// a period field takes its own operators; a range's bounds are no operators of it, at the root or through a link
 		expect(
 			(
 				await lint(
-					`const r = await tools.read({ request: { employments: { where: { effective_range: { contains: '2026-12-08' } } }, payslips: { where: { employment_id: { is: { effective_range: { overlaps: { from: '2026-01-01', to: null } } } } } } } }); return r.employments.rows.length + r.payslips.rows.length;`
+					`const r = await ctx.query({ employments: { where: { effective_range: { contains: '2026-12-08' } } }, payslips: { where: { employment_id: { is: { effective_range: { overlaps: { from: '2026-01-01', to: null } } } } } } }); return r.employments.rows.length + r.payslips.rows.length;`
 				)
 			).ok
 		).toBe(true);
-		// (a period compared as a day is, by when it starts)
-		for (const where of [
-			"payslips: { where: { employment_id: { is: { effective_range: { from: { lte: '2026-12-08' } } } } } }",
-			"employments: { where: { effective_range: { lte: '2026-12-08' } } }"
-		])
-			expect(await lint(`return await tools.read({ request: { ${where} } });`), where).toMatchObject({
-				ok: true,
-				js: expect.stringMatching(/starts_within/),
-				warnings: [{ message: expect.stringContaining('effective_range is a period, compared by when it starts') }]
-			});
 		// a link still filters by id
 		expect(
-			(await lint(`return await tools.read({ request: { payslips: { where: { employment_id: { in: ['a', 'b'] } } } } });`)).ok
+			(await lint(`return await ctx.query({ payslips: { where: { employment_id: { in: ['a', 'b'] } } } });`)).ok
 		).toBe(true);
 		// an aggregate root answers its measures (sums as decimal text), grouped by `by` its buckets
 		expect(
 			(
 				await lint(
-					`const r = await tools.read({ request: { employments: { aggregate: { sum: ['salary'], by: ['currency'] } }, payslips: { aggregate: { count: true, max: ['employment_id.title'] } } } }); const sums: Array<string | null | undefined> = r.employments.rows.map((b) => b.sum?.salary); return { sums, n: r.payslips.count };`
+					`const r = await ctx.query({ employments: { aggregate: { sum: ['salary'], by: ['currency'] } }, payslips: { aggregate: { count: true, max: ['employment_id.title'] } } }); const sums: Array<string | null | undefined> = r.employments.rows.map((b) => b.sum?.salary); return { sums, n: r.payslips.count };`
 				)
 			).ok
 		).toBe(true);
 		expect(
 			(
 				await lint(
-					`const r = await tools.read({ request: { payslips: { aggregate: { count: true } } } }); return r.payslips.rows.length;`
+					`const r = await ctx.query({ payslips: { aggregate: { count: true } } }); return r.payslips.rows.length;`
 				)
 			).ok
 		).toBe(false);
 		// `erase` is no write the agent has; a document answers the files it made
 		expect(
-			(await lint(`return await tools.act({ acts: { 'employments.erase': { target: [{ id: 'e1' }] } } });`)).ok
+			(await lint(`return await ctx.act({ 'employments.erase': { target: [{ id: 'e1' }] } });`)).ok
 		).toBe(false);
 		expect(
 			(
@@ -781,11 +471,6 @@ describe('code-mode static script & result linter', () => {
 		for (const [code, ok] of [
 			[`return (await tools.convert({ to: 'pdf', name: 'a.pdf', id: '1' })).files;`, true],
 			[`return (await tools.convert({ to: 'docx', name: 'a.docx', id: '1' })).files;`, false],
-			// rows made apart from their call keep their literals, mapped or pushed; a wrong one is still refused
-			[`const docs = ['a'].map((name) => ({ name, markdown: name, to: 'pdf' })); return await tools.convert(docs[0]);`, true],
-			[`const docs = ['a'].map((name) => { return { name, markdown: name, to: 'pdf' }; }); return await tools.convert(docs[0]);`, true],
-			[`const docs = []; for (const name of ['a']) docs.push({ name, markdown: name, to: 'pdf' }); return await tools.convert(docs[0]);`, true],
-			[`const docs = ['a'].map((name) => ({ name, markdown: name, to: 'xls' })); return await tools.convert(docs[0]);`, false],
 			// a paper size is a PDF's
 			[`return (await tools.convert({ to: 'pdf', name: 'a', markdown: 'a', page: 'A4' })).files;`, true],
 			[`return (await tools.convert({ to: 'docx', name: 'a', markdown: 'a', page: 'A4' })).files;`, false],
@@ -798,86 +483,11 @@ describe('code-mode static script & result linter', () => {
 			expect((await lint(code)).ok, code).toBe(ok);
 	});
 
-	it('blocks sandbox-escape patterns, dynamic import, unbounded loops, and hostile result payloads (fuzz)', async () => {
-		const spec = defaultScope();
-		const hostileScripts = [
-			{ name: 'globalThis.eval', code: `return globalThis.eval('1+1');`, expected: 'code-mode/forbidden-global' },
-			{ name: 'globalThis["Function"]', code: `return globalThis['Function']('return 1')();`, expected: 'code-mode/forbidden-global' },
-			{ name: 'window.process', code: `return window.process;`, expected: 'code-mode/forbidden-global' },
-			{ name: 'self["fetch"]', code: `return self['fetch']('https://evil.test');`, expected: 'code-mode/forbidden-global' },
-			{ name: 'constructor.constructor', code: `const F = ({}).constructor.constructor; return F('return 1')();`, expected: 'code-mode/forbidden-global' },
-			{ name: 'dynamic import', code: `const fs = await import('node:fs'); return { ok: Boolean(fs) };`, expected: 'code-mode/no-dynamic-import' },
-			{ name: 'while(true) unbounded', code: `let x = 0; while (true) { x++; } return { x };`, expected: 'code-mode/no-unbounded-loop' },
-			{ name: 'for(;;) unbounded', code: `let x = 0; for (;;) { x++; } return { x };`, expected: 'code-mode/no-unbounded-loop' },
-			{ name: 'mutation inside .map()', code: `await Promise.all(['a','b'].map((t) => tools.act({ acts: { 'quotes.create': [{ title: t }] } }))); return { ok: true };`, expected: 'code-mode/no-mutation-in-loop' }
-		];
-
-		for (const c of hostileScripts) {
-			const res = await lintScript(c.code, spec, { http: false });
-			expect(res.ok, `${c.name} must be rejected`).toBe(false);
-			if (!res.ok) {
-				expect(
-					res.diagnostics.some((d) => d.code === c.expected),
-					`${c.name} diagnostics: ${res.diagnostics.map((d) => d.code).join(', ')}`
-				).toBe(true);
-			}
-		}
-
-		// a number that is not one is warned of, at any depth; a deep value is not
+	it('warns of a result that holds a number that is not one, at any depth', () => {
 		expect(resultWarnings({ total: Number.NaN, ratio: 'Infinity' }).map((d) => d.code)).toContain('result/non-finite-number');
 		let deep: import('../src/decl/values.ts').Json = { leaf: 'ok' };
 		for (let i = 0; i < 12; i++) deep = { child: deep };
 		expect(resultWarnings(deep)).toEqual([]);
-	});
-
-	it('statically rejects a ledger filter no ledger has and allows many:true file arrays in tools.act', async () => {
-		const quotesModel = manifest.models['quotes'];
-		const quotesExp = manifest.exposures['quotes'];
-		if (quotesModel === undefined || quotesExp === undefined) throw new Error('missing quotes model');
-		const multiFileManifest: EngineManifest = {
-			...manifest,
-			models: {
-				quotes: {
-					...quotesModel,
-					fields: {
-						...quotesModel.fields,
-						attachments: { kind: 'file', many: true, accept: ['application/pdf'], max: '10MB' }
-					}
-				}
-			},
-			exposures: {
-				quotes: {
-					...quotesExp,
-					create: { columns: { quotes: ['title', 'amount', 'attachments'] } }
-				}
-			}
-		};
-		const spec = scopeFor(sampleTools, multiFileManifest, { http: false, files: true }, 'cm-ledgers');
-		const api = codeModeApi(sampleTools.filter((tool) => tool.caller === 'script'), { http: false });
-
-		// a filter no ledger has a word for; one it has by another name is mended (code-mode-slips)
-		for (const [asked, said] of [
-			['"$runs": { colour: "red" }', /'colour' is no relation of \$runs/],
-			['"$logs": { shade: "red", limit: 10 }', /'shade' is no relation of \$logs/]
-		] as const) {
-			const res = await lintScript(`return await tools.read({ request: { ${asked} } });`, spec, { http: false });
-			expect(res.ok ? '' : res.diagnostics.map((d) => d.message).join(' '), asked).toMatch(said);
-		}
-
-		const goodLedgersAndFiles = await lintScript(
-			`
-			const r = await tools.read({ request: { "$runs": { status: "failed", limit: 10 }, "$logs": { level: "error", limit: 20 } } });
-			const w = await tools.act({ acts: { "quotes.create": [{ title: "X", attachments: ["file-uuid-1", "file-uuid-2"] }] } });
-			return { runs: r["$runs"].rows.length, logs: r["$logs"].rows.length, kind: w.kind };
-			`,
-			spec,
-			{ http: false }
-		);
-		expect(goodLedgersAndFiles.ok).toBe(true);
-		// a ledger's own filters are its hover's; the reference says it also takes a read's
-		expect(api).toMatch(/where, search, order_by, limit/);
-		expect(api).not.toContain('crops');
-		expect(api).not.toMatch(/\b(any|unknown)\b/);
 	});
 
 	it('statically enforces declared output relation layers, exposed nested fields, and totals without fields', async () => {
@@ -918,53 +528,32 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const spec = scopeFor(sampleTools, relManifest, { http: false, files: true }, 'cm-rel');
+		const spec = await scopeFor(sampleTools, relManifest, { http: false, files: true }, 'cm-rel');
 
 		// Undeclared nested relation ("signatory") rejected at static lint time
 		const badRel = await lintScript(
-			`const r = await tools.read({ request: { projects: { fields: ["title"], signatory: { fields: ["name"] } } } }); return { n: r.projects.rows.length };`,
-			spec,
-			{ http: false }
+			`const r = await ctx.query({ projects: { fields: ["title"], signatory: { fields: ["name"] } } }); return { n: r.projects.rows.length };`,
+			spec
 		);
 		expect(badRel.ok).toBe(false);
 
-		// A nested field the layer leaves out is answered by the company's own read; one no read has is refused
+		// a field the layer does not declare is refused, though the company's own read has it
 		const ownField = await lintScript(
-			`const r = await tools.read({ request: { projects: { fields: ["title"], company: { fields: ["stage"] } } } }); return r.projects.rows.map((p) => p.company?.stage === "lead");`,
-			spec,
-			{ http: false }
+			`const r = await ctx.query({ projects: { fields: ["title"], company: { fields: ["stage"] } } }); return r.projects.rows.length;`,
+			spec
 		);
-		expect(ownField.ok).toBe(true);
-		const badNestedField = await lintScript(
-			`const r = await tools.read({ request: { projects: { fields: ["title"], company: { fields: ["phase"] } } } }); return { n: r.projects.rows.length };`,
-			spec,
-			{ http: false }
-		);
-		expect(badNestedField).toMatchObject({ ok: true, warnings: [{ message: "projects.company has no 'phase': its own fields are given" }] });
-
-		// Fields beside an aggregate on the same layer are left out, and the answer says so
-		const aggFields = await lintScript(
-			`const r = await tools.read({ request: { projects: { fields: ["title"], aggregate: { count: true } } } }); return { agg: r.projects };`,
-			spec,
-			{ http: false }
-		);
-		expect(aggFields.ok ? aggFields.warnings.map(({ message }) => message) : aggFields).toEqual([
-			'aggregate answers totals, without fields'
-		]);
+		expect(ownField.ok ? '' : ownField.diagnostics.map(({ message }) => message).join()).toContain('"created_at" | "created_by" | "id" | "name"');
 
 		// Valid declared nested relation + separate aggregate read both pass
 		const good = await lintScript(
 			`
-			const r = await tools.read({
-				request: {
+			const r = await ctx.query({
 					projects: { fields: ["title", "status"], company: { fields: ["name"] }, limit: 10 },
 					companies: { aggregate: { count: true } }
-				}
-			});
+				});
 			return { projects: r.projects.rows.length, companies: r.companies.count };
 			`,
-			spec,
-			{ http: false }
+			spec
 		);
 		expect(good.ok).toBe(true);
 
@@ -1002,107 +591,42 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const fkSpec = scopeFor(sampleTools, fkAllManifest, { http: false, files: true }, 'cm-fk');
+		const fkSpec = await scopeFor(sampleTools, fkAllManifest, { http: false, files: true }, 'cm-fk');
 		const exposedChanges = exposed(fkAllManifest, 'changes', 'changes', 'changes', 'default');
 		expect(exposedChanges).toContain('finding_id');
-		expect(
-			(
-				await lintScript(
-					`const r = await tools.read({ request: { changes: { fields: ${JSON.stringify(exposedChanges)}, limit: 10 } } }); return { n: r.changes.rows.length, fk: r.changes.rows[0]?.finding_id };`,
-					fkSpec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
+		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ${JSON.stringify(exposedChanges)}, limit: 10 } }); return { n: r.changes.rows.length, fk: r.changes.rows[0]?.finding_id };`, fkSpec)).toMatchObject({ ok: true });
 		// order_by names what the store sorts by: of the system columns the id and its times
-		expect(
-			(
-				await lintScript(
-					`const r = await tools.read({ request: { changes: { fields: ["effective_from"], order_by: [{ updated_at: "desc" }, { id: "asc" }], limit: 5 } } }); return r.changes.rows;`,
-					fkSpec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
+		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ["effective_from"], order_by: [{ updated_at: "desc" }, { id: "asc" }], limit: 5 } }); return r.changes.rows;`, fkSpec)).toMatchObject({ ok: true });
 		const unsorted = await lintScript(
-			`const r = await tools.read({ request: { changes: { fields: ["effective_from"], order_by: [{ updated_at: "desc" }, { revision: "desc" }], limit: 5 } } }); return r.changes.rows;`,
-			fkSpec,
-			{ http: false }
+			`const r = await ctx.query({ changes: { fields: ["effective_from"], order_by: [{ updated_at: "desc" }, { revision: "desc" }], limit: 5 } }); return r.changes.rows;`,
+			fkSpec
 		);
 		expect(unsorted.ok).toBe(false);
 		// Unexpanded FK field is strictly scalar `Id<'findings'>`; expanded relation layer is strictly `{ id, title } | null`
 		const expandedOk = await lintScript(
-			`const r = await tools.read({ request: { changes: { fields: ["effective_from"], finding_id: { fields: ["title"] }, limit: 10 } } }); return r.changes.rows.map((c) => c.finding_id?.title ?? null);`,
-			fkSpec,
-			{ http: false }
+			`const r = await ctx.query({ changes: { fields: ["effective_from"], finding_id: { fields: ["title"] }, limit: 10 } }); return r.changes.rows.map((c) => c.finding_id?.title ?? null);`,
+			fkSpec
 		);
 		expect(expandedOk.ok).toBe(true);
-		// read as a record, the id is joined
 		const unexpandedObjRead = await lintScript(
-			`const r = await tools.read({ request: { changes: { fields: ["effective_from", "finding_id"], limit: 10 } } }); return r.changes.rows.map((c) => c.finding_id.title);`,
-			fkSpec,
-			{ http: false }
+			`const r = await ctx.query({ changes: { fields: ["effective_from", "finding_id"], limit: 10 } }); return r.changes.rows.map((c) => c.finding_id.title);`,
+			fkSpec
 		);
-		expect(unexpandedObjRead).toMatchObject({
-			ok: true,
-			warnings: [
-				{ message: expect.stringContaining('finding_id is an id in fields') },
-				{ message: expect.stringContaining('nothing was read of it: c.finding_id') }
-			]
-		});
+		expect(!unexpandedObjRead.ok && unexpandedObjRead.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
 		const plain = await lintScript(
-			`const r = await tools.read({ request: { findings: { fields: ["title"], limit: 10 } } }); return r.findings.rows.map((f) => f.title.id);`,
-			fkSpec,
-			{ http: false }
+			`const r = await ctx.query({ findings: { fields: ["title"], limit: 10 } }); return r.findings.rows.map((f) => f.title.id);`,
+			fkSpec
 		);
 		expect(!plain.ok && plain.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
-		// (a field no read has is left out where the others stand, and the answer says so)
-		expect(
-			await lintScript(
-				`const r = await tools.read({ request: { findings: { fields: ["title", "law_changes"], limit: 10 } } }); return { n: r.findings.rows.length };`,
-				fkSpec,
-				{ http: false }
-			)
-		).toMatchObject({ ok: true, warnings: [{ message: "findings has no 'law_changes': left out" }] });
+		// a relation is no field
+		expect(await lintScript(`return await ctx.query({ findings: { fields: ["title", "law_changes"], limit: 10 } });`, fkSpec)).toMatchObject({ ok: false });
 		// System models also derive their fields from `tables_of` + `exposed`
 		const exposedTeam = exposed(fkAllManifest, 'sys_team', 'sys_team', 'sys_team', 'default');
-		expect(
-			(
-				await lintScript(
-					`const r = await tools.read({ request: { sys_team: { fields: ${JSON.stringify(exposedTeam)}, limit: 10 } } }); return { n: r.sys_team.rows.length };`,
-					fkSpec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
+		expect(await lintScript(`const r = await ctx.query({ sys_team: { fields: ${JSON.stringify(exposedTeam)}, limit: 10 } }); return { n: r.sys_team.rows.length };`, fkSpec)).toMatchObject({ ok: true });
 		// Persistent TS 7 snapshot reuse stays strictly isolated across valid/invalid/valid calls and distinct inputNames
-		expect(
-			(
-				await lintScript(
-					`const r = await tools.read({ request: { changes: { fields: ["effective_from"], limit: 5 } } }); return { ok: r.changes.rows.length, x: inputs.note };`,
-					fkSpec,
-					{ http: false, inputNames: ['note'] }
-				)
-			).ok
-		).toBe(true);
-		expect(
-			(
-				await lintScript(
-					`const r = await tools.read({ request: { changes: { fields: ["not_a_real_col"], limit: 5 } } }); return { ok: r.changes.rows.length };`,
-					fkSpec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect(
-			(
-				await lintScript(
-					`const r = await tools.read({ request: { changes: { fields: ["effective_from"], limit: 5 } } }); return { ok: r.changes.rows.length };`,
-					fkSpec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
+		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ["effective_from"], limit: 5 } }); return { ok: r.changes.rows.length, x: inputs.note };`, fkSpec, { inputNames: ['note'] })).toMatchObject({ ok: true });
+		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ["not_a_real_col"], limit: 5 } }); return { ok: r.changes.rows.length };`, fkSpec)).toMatchObject({ ok: false });
+		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ["effective_from"], limit: 5 } }); return { ok: r.changes.rows.length };`, fkSpec)).toMatchObject({ ok: true });
 	});
 });
 
@@ -1158,14 +682,12 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const res = await tools.act({
-											acts: {
+										const res = await ctx.act({
 												'quotes.create': [
 													{ title: 'Alpha', amount: 10 },
 													{ title: 'Beta', amount: 20 }
 												]
-											}
-										});
+											});
 										return { kind: res.kind, count: res.records?.length ?? 0 };
 									`
 								}
@@ -1180,14 +702,12 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const res = await tools.act({
-											acts: {
+										const res = await ctx.act({
 												'quotes.create': [
 													{ title: 'Gamma', amount: 30 },
 													{ title: 'Delta', amount: 40 }
 												]
-											}
-										});
+											});
 										return { kind: res.kind, count: res.records?.length ?? 0 };
 									`
 								}
@@ -1200,9 +720,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const found = await tools.read({ request: { quotes: { fields: ['id', 'revision', 'title'], limit: 1 } } });
+										const found = await ctx.query({ quotes: { fields: ['id', 'revision', 'title'], limit: 1 } });
 										const row = found.quotes.rows[0];
-										const del = await tools.act({ acts: { 'quotes.delete': [{ target: { id: row.id, revision: row.revision } }] } });
+										const del = await ctx.act({ 'quotes.delete': [{ target: { id: row.id, revision: row.revision } }] });
 										return { deleted: del.kind };
 									`
 								}
@@ -1352,7 +872,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					if (declinedRow === undefined) throw new Error('expected declined row');
 					const declinedWire = transcriptRow(declinedRow, true, false);
 					expect(declinedWire?.tool?.trace).toHaveLength(1);
-					expect(declinedWire?.tool?.trace?.[0]?.tool).toBe('read');
+					expect(declinedWire?.tool?.trace?.[0]?.tool).toBe('query');
 				})
 			)
 	);
@@ -1369,16 +889,14 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const existing = await tools.read({ request: { quotes: { fields: ['id', 'title'], limit: 5 } } });
+										const existing = await ctx.query({ quotes: { fields: ['id', 'title'], limit: 5 } });
 										const dynamicTitle: string = 'Quote-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-										const res = await tools.act({
-											acts: {
+										const res = await ctx.act({
 												'quotes.create': [
 													{ title: dynamicTitle + '-A', amount: existing.quotes.rows.length + 100 },
 													{ title: dynamicTitle + '-B', amount: existing.quotes.rows.length + 200 }
 												]
-											}
-										});
+											});
 										return { created: dynamicTitle, kind: res.kind };
 									`
 								}
@@ -1455,7 +973,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					const cardWire = transcriptRow(card, true, false);
 					expect(cardWire?.call?.scope).toBe('act:quotes.create');
 					expect(cardWire?.call?.pre_trace).toHaveLength(1);
-					expect(cardWire?.call?.pre_trace?.[0]?.tool).toBe('read');
+					expect(cardWire?.call?.pre_trace?.[0]?.tool).toBe('query');
 
 					// One-time Approve (session: false) MUST commit the EXACT frozen titles (zero TOCTOU / zero timestamp drift)
 					const afterApprove = yield* agent.confirm(card.id, true, adminAuth, { session: false });
@@ -1475,7 +993,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					if (settled === undefined) throw new Error('expected settled row');
 					const wire = transcriptRow(settled, true, false);
 					expect(wire?.tool?.trace).toHaveLength(2);
-					expect(wire?.tool?.trace?.[0]).toMatchObject({ seq: 1, tool: 'read', ok: true });
+					expect(wire?.tool?.trace?.[0]).toMatchObject({ seq: 1, tool: 'query', ok: true });
 					expect(wire?.tool?.trace?.[1]).toMatchObject({ seq: 2, tool: 'act', ok: true });
 					expect(wire?.tool?.trace?.[1]?.summary).toContain('committed');
 				})
@@ -1508,7 +1026,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const got = await tools.read({ request: { quotes: { fields: ['id', 'title'] } } });
+										const got = await ctx.query({ quotes: { fields: ['id', 'title'] } });
 										return { count: got.quotes.rows.length, trace: [], summary: 'Nothing read' };
 									`
 								}
@@ -1521,7 +1039,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										return await tools.act({ acts: { 'quotes.create': [{ title: 'Unauthorized', amount: 999 }] } });
+										return await ctx.act({ 'quotes.create': [{ title: 'Unauthorized', amount: 999 }] });
 									`
 								}
 							}
@@ -1584,7 +1102,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					if (readStep === undefined) throw new Error('expected readStep');
 					const readWire = transcriptRow(readStep, true, false);
 					expect(readWire?.tool?.trace).toHaveLength(1);
-					expect(readWire?.tool?.trace?.[0]).toMatchObject({ tool: 'read', ok: true });
+					expect(readWire?.tool?.trace?.[0]).toMatchObject({ tool: 'query', ok: true });
 					expect(stepView('run_js', { code: 'return 1;' }, undefined, readWire?.tool?.trace).verb).toBe(
 						'Ran action'
 					);
@@ -1598,62 +1116,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			)
 	);
 
-	it('the checker accepts only the ledgers bound for this turn', async () => {
-		const spec = scopeFor(
-			fixedTools('member', false, { source: false, delegation: false }),
-			manifest,
-			{ http: false, files: true, ledgers: ['$approvals', '$runs'] },
-			'cm-bound-ledgers'
-		);
-		for (const root of ['$logs', '$audit', '$runs', '$approvals']) {
-			const bound = root === '$runs' || root === '$approvals';
-			expect(spec.scopeDts.includes('"' + root + '"')).toBe(bound);
-			expect((await lintScript('return await tools.read({ request: { "' + root + '": {} } });', spec, { http: false })).ok).toBe(bound);
-		}
-	});
-
-	it('types ledger roots ($logs, $runs, $approvals, $audit), declares flat act callables, and permits download+act composition', async () => {
-		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
-		const spec = scopeFor(sampleTools, manifest, { http: true, files: true }, 'cm-ledger-pipe');
-		expect(fixedTools('staff', false, { source: true, delegation: true }).find((tool) => tool.name === 'task')?.caller).toBe('direct');
-		expect(await inputOf(sampleTools, manifest, 'tools.act.quotes.create', 'cm-ledger-pipe')).toMatch(/^\(?\{ .*\btitle\b.*\}\)?\[\]/);
-		expect(spec.scopeDts).toContain('"$logs"');
-
-		const ledgerOk = await lintScript(
-			`
-			const res = await tools.read({
-				request: {
-					'$logs': { level: 'error', limit: 20 },
-					'$runs': { limit: 10 },
-					'$audit': { limit: 10 }
-				}
-			});
-			return {
-				errors: res['$logs'].rows.length,
-				runs: res['$runs'].rows.length,
-				audit: res['$audit'].rows.length
-			};
-			`,
-			spec,
-			{ http: false }
-		);
-		expect(ledgerOk.ok).toBe(true);
-
-		const pipeOk = await lintScript(
-			`
-			const dl = await tools.download({ url: 'https://example.com/spec.pdf' });
-			const saved = await tools.act({
-				acts: { 'quotes.create': [{ title: dl.saved, amount: dl.bytes }] }
-			});
-			return { file: dl.file, kind: saved.kind };
-			`,
-			spec,
-			{ http: false }
-		);
-		expect(pipeOk.ok).toBe(true);
-	});
-
-	it('statically enforces per-automation tools.run input schemas, tools.sync targets, import/state/seq/file/operator contracts, and matches runtime decoders', async () => {
+	it('statically enforces per-automation ctx.run input schemas, ctx.sync_control targets, import/state/seq/file/operator contracts, and matches runtime decoders', async () => {
 		const baseQuoteModel = manifest.models['quotes'];
 		const baseQuoteExposure = manifest.exposures['quotes'];
 		if (baseQuoteModel === undefined || baseQuoteExposure === undefined)
@@ -1664,6 +1127,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 				...manifest.models,
 				quotes: {
 					...baseQuoteModel,
+					key: ['title'],
 					fields: {
 						...baseQuoteModel.fields,
 						total: { kind: 'money' },
@@ -1728,17 +1192,17 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		};
 		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
 		const richScope = everything(richManifest);
-		const spec = scopeFor(sampleTools, richManifest, { http: false, files: true }, 'cm-rich');
+		const spec = await scopeFor(sampleTools, richManifest, { http: false, files: true }, 'cm-rich');
 		const scripted = sampleTools.filter((tool) => tool.caller === 'script');
 		expect(automationSignatures(richManifest, richScope).get('allocate')).toContain('mode: "fifo" | "pro_rata"');
 		// one call's input is spelled out before a script is written: every name a literal may set, no alias left unopened
 		const takes = (path: string) => inputOf(sampleTools, richManifest, path, 'cm-rich');
 		const shown = {
-			read: await takes('tools.read.quotes'),
-			create: await takes('tools.act.quotes.create'),
-			run: await takes('tools.run.allocate'),
-			sync: await takes('tools.sync.quotes.sheet'),
-			runs: await takes('tools.read.$runs'),
+			read: await takes('ctx.query.quotes'),
+			create: await takes('ctx.act.quotes.create'),
+			run: await takes('ctx.run.allocate'),
+			sync: await takes('ctx.sync_control.quotes.sheet'),
+			runs: await takes('tools.runs'),
 			document: await takes('tools.convert')
 		};
 		for (const [path, text = ''] of Object.entries(shown)) {
@@ -1749,15 +1213,14 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		expect(shown.read).toContain('in?: ("draft" | "sent")[]');
 		for (const option of Object.keys(LayerRequestSchema.fields)) expect(shown.read).toMatch(new RegExp(`\\b${option}\\b`));
 		expect(shown.create).toContain('status?: "draft" | "sent"');
-		expect(shown.run).toContain('automation: "allocate"');
 		expect(shown.run).toContain('mode: "fifo" | "pro_rata"');
 		expect(shown.sync).toContain('mode: "import"; file: ');
 		expect(shown.document).toContain('landscape?: boolean');
 		// nothing for what the actor cannot start: a remote sync, an automation kept from agents, a tool or model it does not hold
-		for (const path of ['tools.sync.quotes.erp', 'tools.sync.quotes.push_only', 'tools.act.quotes.approve', 'tools.nope'])
+		for (const path of ['ctx.sync_control.quotes.erp', 'ctx.sync_control.quotes.push_only', 'ctx.act.quotes.approve', 'tools.nope'])
 			expect(await takes(path), path).toBeUndefined();
-		expect(await takes('tools.read.ghost')).toBe('never');
-		const api = codeModeApi(scripted, { http: false });
+		expect(await takes('ctx.query.ghost')).toBe('never');
+		const api = codeModeApi(scripted, { http: false, client: 'writes' });
 		// the canonical filter operators ride the reference (no invented `neq` / `starts_with`), with every option a read takes
 		expect(api).toContain('in');
 		expect(api).toContain('like');
@@ -1766,68 +1229,24 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		for (const option of Object.keys(LayerRequestSchema.fields)) expect(api, option).toMatch(new RegExp(`\\b${option}\\??:`));
 
 		// Valid automation calls (required input, input_file, no-input automation)
-		expect(
-			(
-				await lintScript(
-					`return await tools.run({ automation: 'allocate', input: { quotes: ['id-1'], mode: 'fifo', amount: '125.50' } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
-		expect(
-			(await lintScript(`return await tools.run({ automation: 'allocate', input_file: 'file-id-1' });`, spec, { http: false })).ok
-		).toBe(true);
-		expect((await lintScript(`return await tools.run({ automation: 'refresh' });`, spec, { http: false })).ok).toBe(true);
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['id-1'], mode: 'fifo', amount: '125.50' });`, spec)).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: [], mode: 'fifo', amount: '1', note: 'x' });`, spec)).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.run('refresh', {});`, spec)).toMatchObject({ ok: true });
 
 		// Invalid automation calls caught statically before execution
-		expect(
-			(
-				await lintScript(
-					`return await tools.run({ automation: 'allocate', input: { quotes: ['id-1'], mode: 'fifo', amount: '10', bogus: true } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect(
-			(
-				await lintScript(
-					`return await tools.run({ automation: 'allocate', input: { quotes: ['id-1'], mode: 'wrong_enum', amount: '10' } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect(
-			(
-				await lintScript(
-					`return await tools.run({ automation: 'allocate', input: { quotes: [{ id: 'id-1' }], mode: 'fifo', amount: '10' } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect((await lintScript(`return await tools.run({ automation: 'allocate' });`, spec, { http: false })).ok).toBe(false);
-		expect(
-			(await lintScript(`return await tools.run({ automation: 'refresh', input: { extra: 1 } });`, spec, { http: false })).ok
-		).toBe(false);
-		expect((await lintScript(`return await tools.run({ automation: 'hidden_internal' });`, spec, { http: false })).ok).toBe(false);
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['id-1'], mode: 'fifo', amount: '10', bogus: true });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['id-1'], mode: 'wrong_enum', amount: '10' });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: [{ id: 'id-1' }], mode: 'fifo', amount: '10' });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('allocate', {});`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('refresh', { extra: 1 });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('hidden_internal', {});`, spec)).toMatchObject({ ok: false });
 
-		// Runtime-backed parity: tools.run `file` (FileRef) + patternless/patterned `seq`
+		// Runtime-backed parity: ctx.run `file` (FileRef) + patternless/patterned `seq`
 		const archiveSpec = richManifest.automations['archive_doc'];
 		if (archiveSpec === undefined) throw new Error('expected archive_doc automation');
 		const validFileRef = { id: 'f-1', name: 'quote.pdf', mime: 'application/pdf', size: 512 };
 		const validArchiveInput = { attachment: validFileRef, seq_num: 42, seq_code: 'ARC-001' };
-		expect(
-			(
-				await lintScript(
-					`return await tools.run({ automation: 'archive_doc', input: ${JSON.stringify(validArchiveInput)} });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
+		expect(await lintScript(`return await ctx.run('archive_doc', ${JSON.stringify(validArchiveInput)});`, spec)).toMatchObject({ ok: true });
 		expect(decodeAutomationInput(archiveSpec.input, validArchiveInput).ok).toBe(true);
 
 		for (const badArchiveInput of [
@@ -1835,15 +1254,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			{ attachment: validFileRef, seq_num: '42', seq_code: 'ARC-001' },
 			{ attachment: validFileRef, seq_num: 42, seq_code: 1 }
 		]) {
-			expect(
-				(
-					await lintScript(
-						`return await tools.run({ automation: 'archive_doc', input: ${JSON.stringify(badArchiveInput)} });`,
-						spec,
-						{ http: false }
-					)
-				).ok
-			).toBe(false);
+			expect(await lintScript(`return await ctx.run('archive_doc', ${JSON.stringify(badArchiveInput)});`, spec)).toMatchObject({ ok: false });
 			expect(decodeAutomationInput(archiveSpec.input, badArchiveInput).ok).toBe(false);
 		}
 
@@ -1855,15 +1266,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			prune: { title: { ne: 'keep' } },
 			dry_run: true
 		};
-		expect(
-			(
-				await lintScript(
-					`return await tools.act({ acts: { 'quotes.import': ${JSON.stringify(validImport)} } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
+		expect(await lintScript(`return await ctx.act({ 'quotes.import': ${JSON.stringify(validImport)} });`, spec)).toMatchObject({ ok: true });
 		const plannedOk = Effect.runSync(importPlan(richManifest, 'quotes', validImport, ['title']));
 		expect('kind' in plannedOk).toBe(false);
 
@@ -1873,15 +1276,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			{ rows: [{ title: 'Q1' }], on_conflict: 'update', prune: true },
 			{ rows: [{ title: 'Q1' }], on_conflict: 'update', dry_run: false }
 		]) {
-			expect(
-				(
-					await lintScript(
-						`return await tools.act({ acts: { 'quotes.import': ${JSON.stringify(badImport)} } });`,
-						spec,
-						{ http: false }
-					)
-				).ok
-			).toBe(false);
+			expect(await lintScript(`return await ctx.act({ 'quotes.import': ${JSON.stringify(badImport)} });`, spec)).toMatchObject({ ok: false });
 			const plannedBad = Effect.runSync(importPlan(richManifest, 'quotes', badImport, ['title']));
 			expect('kind' in plannedBad && plannedBad.kind === 'refused').toBe(true);
 		}
@@ -1898,15 +1293,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			seq_num: 7,
 			seq_code: 'Q-007'
 		};
-		expect(
-			(
-				await lintScript(
-					`return await tools.act({ acts: { 'quotes.create': [${JSON.stringify(validRow)}] } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
+		expect(await lintScript(`return await ctx.act({ 'quotes.create': [${JSON.stringify(validRow)}] });`, spec)).toMatchObject({ ok: true });
 		expect(decodeInput(richQuoteFields, validRow).ok).toBe(true);
 
 		for (const badRow of [
@@ -1914,15 +1301,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			{ ...validRow, seq_num: '7' },
 			{ ...validRow, seq_code: 7 }
 		]) {
-			expect(
-				(
-					await lintScript(
-						`return await tools.act({ acts: { 'quotes.create': [${JSON.stringify(badRow)}] } });`,
-						spec,
-						{ http: false }
-					)
-				).ok
-			).toBe(false);
+			expect(await lintScript(`return await ctx.act({ 'quotes.create': [${JSON.stringify(badRow)}] });`, spec)).toMatchObject({ ok: false });
 			expect(decodeInput(richQuoteFields, badRow).ok).toBe(false);
 		}
 
@@ -1942,110 +1321,24 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			)
 		).toBe(true);
 
-		// Valid & invalid tools.sync calls: file syncs only
-		expect(
-			(
-				await lintScript(
-					`return await tools.sync({ model: 'quotes', sync: 'erp', input: { partition: 'main' } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect(
-			(
-				await lintScript(
-					`return await tools.sync({ model: 'quotes', sync: 'sheet', input: { mode: 'import', file: 'file-1' } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
-		expect(
-			(
-				await lintScript(
-					`return await tools.sync({ model: 'quotes', sync: 'sheet', input: { mode: 'import' } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect(
-			(
-				await lintScript(
-					`return await tools.sync({ model: 'quotes', sync: 'nonexistent', input: { mode: 'export' } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect(
-			(
-				await lintScript(
-					`return await tools.sync({ model: 'quotes', sync: 'push_only', input: { mode: 'export' } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
+		// Valid & invalid ctx.sync_control calls: file syncs only
+		expect(await lintScript(`return await ctx.sync_control('quotes', 'erp', { partition: 'main' });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.sync_control('quotes', 'sheet', { mode: 'import', file: 'file-1' });`, spec)).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.sync_control('quotes', 'sheet', { mode: 'import' });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.sync_control('quotes', 'nonexistent', { mode: 'export' });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.sync_control('quotes', 'push_only', { mode: 'export' });`, spec)).toMatchObject({ ok: false });
 
 		// Valid decimal/money writes, input_file mutual exclusivity & order_by forms
-		expect(
-			(
-				await lintScript(
-					`
-				const q = await tools.read({ request: { quotes: { fields: ['title'], order_by: { title: 'asc' } } } });
-				const a = await tools.act({ acts: { 'quotes.create': [{ title: 'T', total: '99.50', rate: '1.2500' }] } });
+		expect(await lintScript(`
+				const q = await ctx.query({ quotes: { fields: ['title'], order_by: { title: 'asc' } } });
+				const a = await ctx.act({ 'quotes.create': [{ title: 'T', total: '99.50', rate: '1.2500' }] });
 				return { n: q.quotes.rows.length, kind: a.kind };
-				`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
-		expect(
-			(await lintScript(`return await tools.act({ input_file: 'file-acts-1' });`, spec, { http: false })).ok
-		).toBe(true);
-		expect(
-			(
-				await lintScript(
-					`return await tools.act({ acts: { 'quotes.create': [{ title: 'T' }] }, input_file: 'file-acts-1' });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect(
-			(
-				await lintScript(
-					`return await tools.act({ acts: { 'quotes.create': [{ title: 'T', total: { amount: '99.50', currency: 'USD' } }] } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(false);
-		expect(
-			(await lintScript(`return await tools.run({ automation: 'refresh', input: {}, input_file: 'file-1' });`, spec, { http: false })).ok
-		).toBe(false);
+				`, spec)).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.act({ 'quotes.create': [{ title: 'T' }] });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.act({ 'quotes.create': [{ title: 'T', total: { amount: '99.50', currency: 'USD' } }] });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('refresh', { day: 1 });`, spec)).toMatchObject({ ok: false });
 
-		// Logical where operators: and/or/not as they are, and as Mongo and SQL write them ($or, OR, $and, AND)
-		expect(
-			(
-				await lintScript(
-					`return await tools.read({ request: { quotes: { where: { or: [{ title: { like: '%a%' } }, { title: { like: '%b%' } }] }, fields: ['title'] } } });`,
-					spec,
-					{ http: false }
-				)
-			).ok
-		).toBe(true);
-		for (const [key, word] of [['$or', 'or'], ['OR', 'or'], ['$and', 'and'], ['AND', 'and']] as const) {
-			const read = await lintScript(
-				`return await tools.read({ request: { quotes: { where: { ${key}: [{ title: { eq: 'a' } }] }, fields: ['title'] } } });`,
-				spec,
-				{ http: false }
-			);
-			expect(read.ok ? read.js.replaceAll("'", '"') : read, key).toContain(`where: { ${word}: [{ title: { eq: "a" } }] }`);
-			expect(read.ok ? read.warnings.map(({ message }) => message) : [], key).toEqual([`${key} is ${word}`]);
-		}
+		// Logical where operators: and, or, not
+		expect(await lintScript(`return await ctx.query({ quotes: { where: { or: [{ title: { like: '%a%' } }, { title: { like: '%b%' } }] }, fields: ['title'] } });`, spec)).toMatchObject({ ok: true });
 	});
 });

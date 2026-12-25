@@ -11,16 +11,16 @@ import { accessSettings } from '../../identity/settings.ts';
 import { integrationChoices } from '../../integrations/instances.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import { retentionState } from '../../runs/retention.ts';
-import type { CallTypes } from '../code-mode-takes.ts';
 import { size } from '../context.ts';
 import { isObj } from '../json.ts';
 import { agentSettings } from '../settings.ts';
 import type { ModelListing } from '../models.ts';
-import { fieldKinds, joinsText, modelCard, nested, said, UNSET_SAID } from './catalogue.ts';
+import { fieldKinds, joinsText, modelCard, nested, said } from './catalogue.ts';
 import { internal } from './consent.ts';
+import type { CallInput } from '../code-mode-scope.ts';
 import { connectTool, describeTool, grepSource, skillTool } from './definitions.ts';
 import { before, callablesFor, err, mcpNames, ok, readOutputs, readPaths, skillOf } from './helpers.ts';
-import type { readTool } from './read.ts';
+import { clientRead } from './read.ts';
 import { OVERVIEW_BYTES, type AddTool, type Skill, type ToolContext } from './types.ts';
 
 /** What the catalogue declares beside models: each automation's call on one line, and the type of one call's input. */
@@ -28,11 +28,8 @@ export type Declarations = {
 	readonly signatures: ReadonlyMap<string, string>;
 	/** The declarations a script is checked under. */
 	readonly scopeDts: string;
-	readonly fallbackNames: string;
-	/** `inputType` for this caller. */
-	readonly inputOf: CallTypes['inputOf'];
-	readonly layerOf: CallTypes['layerOf'];
-	readonly limitsOf: CallTypes['limitsOf'];
+	/** `callInput` for this caller. */
+	readonly inputOf: (path: string) => CallInput | undefined;
 };
 
 // A settings link must have a usable destination, including in a blank workspace.
@@ -234,7 +231,7 @@ const mapSections = ({ m, a, acts, roots }: MapView): readonly MapSection[] => [
 		render: modelItem
 	},
 	{
-		title: '# Automations (start with run { automation: "<name>" })',
+		title: '# Automations (start with ctx.run("<name>", input))',
 		names: a.automations.filter((name) => m.automations[name] !== undefined),
 		render: automationItem
 	},
@@ -336,28 +333,22 @@ export const sharedConnections = (
 	params: [filter.provider ?? null, filter.instance ?? null, filter.envoy ?? null]
 });
 
-/** The tools whose call is typed by what it is for, never by the tool's name alone. */
-const FAMILIES: ReadonlySet<string> = new Set(['tools.read', 'tools.act', 'tools.run']);
+/** The members of `ctx` whose call is typed by what it is for, never by the member's name alone. */
+const FAMILIES: ReadonlySet<string> = new Set(['ctx.query', 'ctx.act', 'ctx.run', 'ctx.sync_control']);
 const noCall = (path: string) =>
-	`Nothing named ${path} that you can call.${FAMILIES.has(path) ? ' Say what for: tools.read.<model>, tools.act.<model>.<verb>, tools.run.<automation>.' : ''}`;
+	`Nothing named ${path} that you can call.${FAMILIES.has(path) ? ' Say what for: ctx.query.<model>, <model>.<verb> for ctx.act, ctx.run.<automation>, ctx.sync_control.<model>.<sync>.' : ''}`;
 
-/** What a write needs and what it never sets, said after what it takes. */
-const limits = ({ limitsOf }: Declarations, path: string): string => {
-	if (!path.startsWith('tools.act.')) return '';
-	const { needs, never } = limitsOf(path.slice('tools.act.'.length));
-	return `${needs.length === 0 ? '' : `\nIt needs ${needs.join(', ')}: find or ask for what you lack before you write.`}${never.length === 0 ? '' : `\nIt ${never.length > UNSET_SAID ? 'sets no other field a read shows' : `never sets ${never.join(', ')}`}: asked for one of these, say so and write the rest.`}`;
-};
 /** What each named call takes, as the checker holds it: the shape an editor shows on hover, before any script is written. */
 const inputsOf = Effect.fnUntraced(function* (
 	typing: TypingPort | undefined,
 	declared: Declarations,
 	paths: readonly string[],
-	/** What a read of a path joins, said before what it takes. */
+	/** What a read of a path joins, said after what it takes. */
 	joins: (path: string) => string
 ) {
 	const known = paths.flatMap((path) => {
-		const type = declared.inputOf(path);
-		return type === undefined ? [] : [{ path, type }];
+		const input = declared.inputOf(path);
+		return input === undefined ? [] : [{ path, ...input }];
 	});
 	if (known.length === 0) return paths.map(noCall);
 	if (typing === undefined)
@@ -366,19 +357,18 @@ const inputsOf = Effect.fnUntraced(function* (
 		typing.describe_types(
 			{
 				preamble: declared.scopeDts,
-				expressions: known.map(({ type }) => type.shown),
-				fallbackNames: declared.fallbackNames
+				expressions: known.map(({ type }) => type)
 			},
 			signal
 		)
 	);
-	const shown = new Map(known.map(({ path }, at) => [path, described[at]]));
-	return paths.map((path) => {
-		const one = shown.get(path);
-		return one?.ok === true && one.type !== 'never'
-			? `${path}${joins(path)} takes ${one.type}${limits(declared, path)}`
-			: noCall(path);
-	});
+	const calls = new Map(
+		known.map(({ path, call }, at) => {
+			const one = described[at];
+			return [path, one?.ok === true && one.type !== 'never' ? `${call(one.type)}${joins(path)}` : noCall(path)];
+		})
+	);
+	return paths.map((path) => calls.get(path) ?? noCall(path));
 });
 
 type DescribeContext = Pick<
@@ -455,19 +445,18 @@ const systemReport = Effect.fnUntraced(function* (
 });
 
 /** How many rows of each model in `roots` the caller reads. */
-const rowTotals = Effect.fnUntraced(function* (
-	read: ReturnType<typeof readTool>,
-	roots: readonly string[]
-) {
-	if (read === undefined || roots.length === 0) return new Map<string, number>();
-	const counted = yield* read.run({
-		request: Object.fromEntries(roots.map((root) => [root, { limit: 1 }]))
-	});
-	const pages: { readonly [root: string]: Json } =
-		'result' in counted && isObj(counted.result) ? counted.result : {};
+const rowTotals = Effect.fnUntraced(function* (x: DescribeContext, roots: readonly string[]) {
+	if (roots.length === 0) return new Map<string, number>();
+	// (the map stands without its counts)
+	const pages = yield* clientRead(x, 'query', [
+		Object.fromEntries(roots.map((root) => [root, { limit: 1 }]))
+	]).pipe(
+		Effect.tapCause(Effect.logWarning),
+		Effect.orElseSucceed((): Json => ({}))
+	);
 	return new Map(
 		roots.flatMap((root) => {
-			const page = pages[root],
+			const page = isObj(pages) ? pages[root] : undefined,
 				total = isObj(page) ? page['total'] : undefined;
 			return typeof total === 'number' ? [[root, total] as const] : [];
 		})
@@ -507,7 +496,6 @@ function mcpReport(x: DescribeContext, asked: string, offers: (tool: string) => 
 
 export function bindDescribeWorkspaceTool(
 	x: DescribeContext,
-	read: ReturnType<typeof readTool>,
 	add: AddTool,
 	/** The catalogue's declarations, read when a call asks (the catalogue binds its tools first). */
 	declarations: () => Declarations,
@@ -518,7 +506,7 @@ export function bindDescribeWorkspaceTool(
 	add(describeTool, function* ({ names = [] }) {
 		const declared = declarations(),
 			calls = names.filter(
-				(name) => name.startsWith('tools.') || declared.inputOf(name) !== undefined
+				(name) => /^(?:tools|ctx)\./.test(name) || declared.inputOf(name) !== undefined
 			),
 			servers = names.filter((name) => name.startsWith('mcp:')),
 			other = names.filter(
@@ -534,7 +522,7 @@ export function bindDescribeWorkspaceTool(
 		if (names.length > 0 && other.length === 0) return ok([...inputs, ...setup].join('\n\n'));
 		const roots =
 			names.length > 0 ? [] : readPaths(manifest, a).filter((path) => !path.includes('.'));
-		const totals = yield* rowTotals(read, roots);
+		const totals = yield* rowTotals(x, roots);
 		const described = describeWorkspace(manifest, a, declared.signatures, other, totals);
 		return ok([described, ...inputs, ...setup].join('\n\n'));
 	});

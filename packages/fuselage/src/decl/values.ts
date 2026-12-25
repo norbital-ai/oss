@@ -20,32 +20,6 @@ export type Id<C extends string> = string & { readonly [brand]: C };
 export type RecordRef<C extends string = string> = {
 	[K in C]: { readonly model: K; readonly id: Id<K> };
 }[C];
-/** A wire row id: accepts a branded `Id<C>` or an unbranded string, while rejecting branded ids of any other model. */
-export type WireId<C extends string = string> = string & { readonly [brand]?: C };
-/** A wire polymorphic reference: model tag plus a `WireId` for that model. */
-export type WireRecordRef<C extends string = string> = {
-	[K in C]: { readonly model: K; readonly id: WireId<K> };
-}[C];
-/** A wire page cursor: accepts a branded `Cursor` or an opaque cursor string. */
-export type WireCursor = Cursor | string;
-/** A wire calendar date (`YYYY-MM-DD`): any text, so one a caller builds passes; the decoder refuses what is no date. */
-export type WireDate = string;
-/** A wire instant (ISO-8601): any text, as `WireDate`. */
-export type WireInstant = string;
-/** A wire time-of-day (`HH:MM` or `HH:MM:SS`): accepts `PlainTime` or a time literal. */
-export type WireTime = string;
-/** A wire decimal or money value: accepts exact decimal text (`'12.50'`) or a finite number. */
-export type WireDecimal = Decimal | number;
-/** A wire stored-file descriptor accepted by automation `file` inputs. */
-export type WireFileObject = {
-	readonly id: WireId<'sys_file'>;
-	readonly name: string;
-	readonly mime: string;
-	readonly size?: number;
-};
-/** A wire stored-file input accepted by `act` writes: a file id, `{ id }`, or `FileRef`. */
-export type WireFileInput = FileRef | WireId<'sys_file'> | { readonly id: WireId<'sys_file'> };
-
 /** A `period` of dates: `from` and `to` inclusive; `to: null` is open-ended. */
 export type DatePeriod = { readonly from: PlainDate; readonly to: PlainDate | null }; // inclusive
 /** A `period` of instants: `start` inclusive, `end` exclusive; `end: null` is open-ended. */
@@ -54,12 +28,13 @@ export type InstantPeriod = { readonly start: Instant; readonly end: Instant | n
 export type { Point } from '@norbital-ai/host-api';
 /** A `vector` field's value: its numbers. */
 export type Vector = readonly number[];
-/** A `file` field's value: a handle to a stored file (id, name, MIME type), never its bytes. */
+/** A `file` field's value: a handle to a stored file (id, name, MIME type, and its size in bytes when known), never its bytes. */
 export type FileRef = {
 	readonly [brand]: 'FileRef';
 	readonly id: Id<'sys_file'>;
 	readonly name: string;
 	readonly mime: string;
+	readonly size?: number;
 };
 
 // ponytail: ISO 4217 is not enumerated; upper case keeps it apart from field names, the build checks the code list.

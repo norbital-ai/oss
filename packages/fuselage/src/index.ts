@@ -66,7 +66,6 @@ export type {
 	ModelName,
 	PolicyName,
 	InstanceId,
-	WireInstanceId,
 	IntegrationName,
 	PersonalIntegrationName,
 	WorkspaceIntegrationName,
@@ -90,81 +89,44 @@ export type {
 	Point,
 	TimeOfDay,
 	IanaZone,
-	WireCursor,
-	WireDate,
-	WireDecimal,
-	WireFileInput,
-	WireFileObject,
-	WireId,
-	WireInstant,
-	WireRecordRef,
-	WireTime,
 	Zone,
 	ZoneValue
 } from './decl/values.ts';
-export type { LayerWhere, OrderBy, QueryLayerWhere, QueryWhere, Where } from './decl/where.ts';
+export type { LayerWhere, OrderBy, Where } from './decl/where.ts';
 export type {
-	ApprovalsLedgerRequest,
 	AuditLedgerRequest,
-	CodeModeActInput,
-	CodeModeActRequest,
-	CodeModeActResult,
-	CodeModeActs,
 	CodeModeAdminSettingsOp,
-	CodeModeDecideInput,
-	CodeModeDecideResult,
 	CodeModeConvertInput,
 	CodeModeFfmpegInput,
 	CodeModeFfmpegResult,
-	CodeModeFieldLink,
 	CodeModeFileRef,
 	CodeModeFileVersion,
 	CodeModeGeocodeHit,
 	CodeModeGeocodeInput,
 	CodeModeHistoryResult,
-	CodeModeAt,
-	CodeModeInputFor,
-	CodeModeReadNode,
-	CodeModeReadShown,
-	CodeModeHistoryRevision,
 	CodeModeHttpRequest,
 	CodeModeHttpResponse,
-	CodeModeImportInput,
 	CodeModeInputFile,
-	CodeModeJsonNode,
-	CodeModeLedgerAnswerMap,
-	CodeModeLedgerName,
-	CodeModeLedgerRequestMap,
-	CodeModeMessageItem,
 	CodeModeMemoryHits,
 	CodeModeMemoryLookup,
 	CodeModeMemoryRange,
 	CodeModeMemoryTitle,
+	CodeModeMessageItem,
 	CodeModeMessagesResult,
 	CodeModeNotificationSettingsOp,
-	CodeModeReadAnswer,
-	CodeModeReadBase,
+	CodeModeQueryShown,
 	CodeModeReadFileAnswer,
 	CodeModeReadFileById,
 	CodeModeReadMessagesInput,
-	CodeModeReadRequest,
-	CodeModeRunInput,
-	CodeModeRunResult,
-	CodeModeScope,
 	CodeModeScriptInput,
 	CodeModeSettingsInput,
 	CodeModeSettingsResult,
-	CodeModeStarted,
-	CodeModeStartOutcome,
-	CodeModeSyncInput,
 	CodeModeTools,
-	CodeModeWriteGrant,
-	CodeModeWriteTarget,
-	CodeModeWrittenRecord,
 	LogLedgerRow,
 	LogsLedgerRequest,
 	RunLedgerRow,
-	RunsLedgerRequest
+	RunsLedgerRequest,
+	ScriptCtx
 } from './decl/code-mode.ts';
 export type { AutomationCtx, EffectCtx } from './decl/runtime/automation.ts';
 export type {
@@ -184,7 +146,6 @@ export type {
 	StartOutput,
 	TimeTrigger,
 	Unschedule,
-	WireStartInput,
 	WriteTrigger,
 	Written
 } from './decl/runtime/facilities.ts';
@@ -199,7 +160,7 @@ export type {
 	RequestOf,
 	SendInput
 } from './decl/runtime/integration.ts';
-export type { Finding, Health, SyncCtx, SyncRow } from './decl/runtime/sync.ts';
+export type { Finding, Health, SyncControlInput, SyncCtx, SyncRow } from './decl/runtime/sync.ts';
 export type { DatabaseRequest, DatabaseResult } from '@norbital-ai/host-api';
 export type { CustomFieldView, RecordView } from './shell/runtime.ts'; // a representation's and a custom field's view props
 

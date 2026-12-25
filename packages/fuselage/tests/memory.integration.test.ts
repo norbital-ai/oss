@@ -197,6 +197,21 @@ layer(workspace, { excludeTestServices: true })("Norbius's memory", (it) => {
 			})
 		);
 
+		it.effect('lists notes saved at the same moment newest first', () =>
+			Effect.gen(function* () {
+				const { t, user, look } = yield* setup;
+				const me = yield* user('same-moment');
+				yield* t.db.write({
+					text: `INSERT INTO sys_memory (id, owner, title, text) SELECT uuidv7(), $1, 'Note ' || n, 'Gate ' || n FROM generate_series(1, 3) n`,
+					params: [me.id]
+				});
+				const newest = ['Note 3', 'Note 2', 'Note 1'];
+				expect((yield* look(me.id, {})).notes.map((n) => n.title)).toEqual(newest);
+				arm([]);
+				expect(yield* look(me.id, { search: 'consignment' })).toEqual({ notes: [], titles: newest });
+			})
+		);
+
 		it.effect('filters by the dates a note was saved and changed through their indexes, in one statement', () =>
 			Effect.gen(function* () {
 				const { t, user, look } = yield* setup;

@@ -2,13 +2,13 @@
 import { Effect } from 'effect';
 import { FacilityFailure, Port, tree_digest } from '@norbital-ai/host-api';
 import type { ToolAnswer } from '../ai.ts';
+import { type ClientFacts, scriptCall } from '../client-calls.ts';
 import { SCRIPT_GLOBALS } from '../code-mode-scope.ts';
 import { isObj } from '../json.ts';
 import { RUN_JS, runFile, runJs } from '../run-js.ts';
 import { MODULE_NAMES, MODULE_SOURCES } from '../skills.generated.ts';
 import { type Consent, internal } from './consent.ts';
 import { runJsTool } from './definitions.ts';
-import type { Declarations } from './describe.ts';
 import { conversationFiles, fileId, storeFile } from './files.ts';
 import { err, ok, readsOnly, scriptHttp } from './helpers.ts';
 import { referenceHandle, referenceTree } from './references.ts';
@@ -23,13 +23,6 @@ const MODULE_GLOBALS = [
 const MODULES = MODULE_SOURCES.map(
 	([path, text]) => [path, new TextEncoder().encode(text)] as const
 );
-
-/** What the step's inline scripts are type-checked against, resolved once every tool is bound. */
-type ScriptTypes = {
-	readonly declared: () => Omit<Declarations, 'signatures'>;
-	/** The card of a model or automation a refused script names. */
-	readonly cardOf: (name: string) => string | undefined;
-};
 
 /** What a call runs. */
 type Program =
@@ -96,7 +89,7 @@ const checkModule = Effect.fnUntraced(function* (
 		moduleFiles = sources.map(({ name, bytes }) => [name, decoder.decode(bytes)] as const);
 	const checked = yield* Port.attempt('typing', (signal) =>
 		typeService.check_script(
-			{ code: '', scopeDts: MODULE_GLOBALS, http: false, moduleFiles },
+			{ code: '', scopeDts: MODULE_GLOBALS, moduleFiles },
 			signal
 		)
 	);
@@ -111,7 +104,8 @@ export function bindScript(
 	add: AddTool,
 	table: Pick<ToolTable, 'get' | 'run'>,
 	consent: Consent,
-	types: ScriptTypes
+	/** What the step's inline scripts are type-checked against, resolved once every tool is bound. */
+	scopeDts: () => string
 ): void {
 	const { guest, bundler, files: store } = x.engine;
 	if (guest === undefined) return;
@@ -133,18 +127,28 @@ export function bindScript(
 	/** A script's calls of the step's other tools, each under an id of its own. */
 	const caller = (call: string) => {
 		let used = 0;
-		return (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
+		const client = (name: string, input: unknown) =>
+			table.get(name) === undefined
+				? Effect.succeed(err('it is not yours to call here.'))
+				: table.run(name, input, `${call}:${++used}`);
+		const tool = (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
 			if (table.get(name) === undefined)
 				return Effect.succeed(
 					err(`A script cannot call '${name}': it calls your other tools by name.`)
 				);
+			if (table.get(name)?.caller === 'client')
+				return Effect.succeed(err(`A script has no tool '${name}': call ${scriptCall(name)}.`));
 			if (isDirect(name))
 				return Effect.succeed(
 					err(`A script cannot call '${name}': call it directly as its own tool call.`)
 				);
 			return table.run(name, input, `${call}:${++used}`);
 		};
+		return { client: { ...facts, call: client }, tool };
 	};
+	const { actor, policies } = x.authority,
+		{ now, today } = x.bindings,
+		facts: ClientFacts = { clock: { now, today }, actor, policies };
 
 	add(definition, function* (i, invocation) {
 		const program = programOf(i, runs);
@@ -201,15 +205,12 @@ export function bindScript(
 				input,
 				guest,
 				http: granted,
-				tool: caller(invocation),
+				...caller(invocation),
 				files: inputs,
 				invocation,
 				keep,
-				...types.declared(),
-				cardOf: types.cardOf,
-				direct: isDirect,
+				scopeDts: scopeDts(),
 				typeService: x.typeService,
-				canSaveModule: runs === 'module' && agent,
 				httpSendNeedsConfirm: grant === 'ask'
 			});
 			const traced = outcome.trace.length === 0 ? {} : { trace: outcome.trace };

@@ -49,7 +49,7 @@ export const toolTable = (x: ToolContext) => {
 	const add: AddTool = (definition, handler, { view, mcp, ...studio } = {}) => {
 		const { name, description, input, output, caller, behavior } = definition;
 		if (!offers(definition, x.audience, x.child, has) || hidden.has(name)) return;
-		if (caller === 'script' && x.engine.guest === undefined) return;
+		if ((caller === 'script' || caller === 'client') && x.engine.guest === undefined) return;
 		bound.set(name, {
 			tool: {
 				name,
@@ -76,9 +76,11 @@ export const toolTable = (x: ToolContext) => {
 		});
 	};
 
-	/** The tools of the workspace and its host, or of its MCP servers, in the order they were bound. */
+	/** The tools of the workspace and its host, or of its MCP servers, in the order they were bound: `ctx` runs the rest. */
 	const tools = (from: Bound['from']): readonly AgentTool[] =>
-		[...bound.values()].filter((one) => one.from === from).map(({ tool }) => tool);
+		[...bound.values()]
+			.filter((one) => one.from === from && one.tool.caller !== 'client')
+			.map(({ tool }) => tool);
 
 	const begin = (
 		name: string,

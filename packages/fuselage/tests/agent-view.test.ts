@@ -321,8 +321,8 @@ describe('source edits on the panel', () => {
 		);
 		expect(stepView('task', { action: 'read', task_id: 'c' }).verb).toBe('Checked a subagent');
 		expect(stepView('task', { action: 'stop', task_id: 'c' }).verb).toBe('Stopped a subagent');
-		expect(stepView('read', { request: { $runs: { limit: 5 }, sys_audit_log: {} } }).target).toBe(
-			'runs, sys audit log'
+		expect(stepView('query', { request: { orders: { limit: 5 }, sys_user: {} } }).target).toBe(
+			'orders, sys user'
 		);
 	});
 });
@@ -710,7 +710,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		const trace = [
 			...Array.from({ length: 12 }, (_, i) => ({
 				seq: i + 1,
-				tool: 'read',
+				tool: 'query',
 				args: JSON.stringify({ request: { contacts: { limit: 4, after: `c${i}` } } }),
 				ms: 5,
 				ok: true,
@@ -726,7 +726,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			},
 			{
 				seq: 14,
-				tool: 'read',
+				tool: 'query',
 				args: JSON.stringify({ request: { contacts: { limit: 1 } } }),
 				ms: 4,
 				ok: true,
@@ -736,7 +736,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		const rail = collapseScriptTrace(trace);
 		expect(rail).toHaveLength(3);
 		expect(rail[0]).toMatchObject({
-			tool: 'read',
+			tool: 'query',
 			verb: 'Read records',
 			target: 'contacts',
 			count: 12,
@@ -753,7 +753,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			summary: 'committed (1 activities)'
 		});
 		expect(rail[2]).toMatchObject({
-			tool: 'read',
+			tool: 'query',
 			verb: 'Read records',
 			target: 'contacts',
 			count: 1,
@@ -771,13 +771,13 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 
 	it('detects interleaved multi-tool loops (A, B, A, B, A, B) losslessly in compressTraceFlow', () => {
 		const interleaved = [
-			{ seq: 1, tool: 'read', args: '{"request":{"companies":{}}}', ms: 5, ok: true, summary: 'companies: 3 rows' },
-			{ seq: 2, tool: 'read', args: '{"request":{"contacts":{"where":{"company":"c1"}}}}', ms: 3, ok: true, summary: 'contacts: 1 row' },
-			{ seq: 3, tool: 'read', args: '{"request":{"projects":{"where":{"company":"c1"}}}}', ms: 4, ok: true, summary: 'projects: 2 rows' },
-			{ seq: 4, tool: 'read', args: '{"request":{"contacts":{"where":{"company":"c2"}}}}', ms: 3, ok: true, summary: 'contacts: 2 rows' },
-			{ seq: 5, tool: 'read', args: '{"request":{"projects":{"where":{"company":"c2"}}}}', ms: 4, ok: true, summary: 'projects: 1 row' },
-			{ seq: 6, tool: 'read', args: '{"request":{"contacts":{"where":{"company":"c3"}}}}', ms: 2, ok: false, summary: 'timeout' },
-			{ seq: 7, tool: 'read', args: '{"request":{"projects":{"where":{"company":"c3"}}}}', ms: 3, ok: true, summary: 'projects: 0 rows' }
+			{ seq: 1, tool: 'query', args: '{"request":{"companies":{}}}', ms: 5, ok: true, summary: 'companies: 3 rows' },
+			{ seq: 2, tool: 'query', args: '{"request":{"contacts":{"where":{"company":"c1"}}}}', ms: 3, ok: true, summary: 'contacts: 1 row' },
+			{ seq: 3, tool: 'query', args: '{"request":{"projects":{"where":{"company":"c1"}}}}', ms: 4, ok: true, summary: 'projects: 2 rows' },
+			{ seq: 4, tool: 'query', args: '{"request":{"contacts":{"where":{"company":"c2"}}}}', ms: 3, ok: true, summary: 'contacts: 2 rows' },
+			{ seq: 5, tool: 'query', args: '{"request":{"projects":{"where":{"company":"c2"}}}}', ms: 4, ok: true, summary: 'projects: 1 row' },
+			{ seq: 6, tool: 'query', args: '{"request":{"contacts":{"where":{"company":"c3"}}}}', ms: 2, ok: false, summary: 'timeout' },
+			{ seq: 7, tool: 'query', args: '{"request":{"projects":{"where":{"company":"c3"}}}}', ms: 3, ok: true, summary: 'projects: 0 rows' }
 		];
 		const flow = compressTraceFlow(interleaved);
 		expect(flow).toHaveLength(2);
@@ -803,10 +803,10 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			'{"broken json'
 		] as const;
 		const loopedWithFailure = [
-			{ seq: 1, tool: 'read', args: '{"request":{"items":{}}}', ms: 10, ok: true, summary: 'items: 2 rows' },
-			{ seq: 2, tool: 'read', args: '{"request":{"items":{}}}', ms: 12, ok: false, summary: longA },
-			{ seq: 3, tool: 'read', args: '{"request":{"items":{}}}', ms: 8, ok: true, summary: 'items: 3 rows' },
-			{ seq: 4, tool: 'read', args: brokenJson, ms: 3, ok: false, summary: xss },
+			{ seq: 1, tool: 'query', args: '{"request":{"items":{}}}', ms: 10, ok: true, summary: 'items: 2 rows' },
+			{ seq: 2, tool: 'query', args: '{"request":{"items":{}}}', ms: 12, ok: false, summary: longA },
+			{ seq: 3, tool: 'query', args: '{"request":{"items":{}}}', ms: 8, ok: true, summary: 'items: 3 rows' },
+			{ seq: 4, tool: 'query', args: brokenJson, ms: 3, ok: false, summary: xss },
 			{ seq: 5, tool: 'http', args: JSON.stringify({ url: bidi }), ms: 9, ok: true, summary: bidi }
 		];
 		const rail = collapseScriptTrace(loopedWithFailure);

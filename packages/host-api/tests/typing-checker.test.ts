@@ -17,15 +17,15 @@ import { typing_port } from '../src/node/typing/port.ts';
 const SCOPE = [
 	'type CodeModeInput = { readonly files: readonly [] };',
 	'type OrderRow = { readonly id: string; readonly customer: string; readonly total: number };',
-	'declare const tools: {',
-	'  readonly read: (q: { readonly orders: { readonly limit?: number } }) => Promise<{ readonly orders: { readonly rows: readonly OrderRow[] } }>;',
-	'  readonly act: (req: { readonly acts: { readonly "orders.create"?: readonly { readonly customer: string; readonly total: number }[] } }) => Promise<{ readonly kind: "committed" }>;',
+	'declare const ctx: {',
+	'  readonly query: (q: { readonly orders: { readonly limit?: number } }) => Promise<{ readonly orders: { readonly rows: readonly OrderRow[] } }>;',
+	'  readonly act: (acts: { readonly "orders.create"?: readonly { readonly customer: string; readonly total: number }[] }) => Promise<{ readonly kind: "committed" }>;',
 	'};'
 ].join('\n');
 /** Every order of nine letters: far past any limit. */
 const ENDLESS =
 	"type Orders<T extends string, U extends string = T> = [T] extends [never] ? [] : T extends T ? [T, ...Orders<Exclude<U, T>>] : never; const all: Orders<'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i'> = []; return all;";
-const script = (code: string) => ({ code, scopeDts: SCOPE, http: false });
+const script = (code: string) => ({ code, scopeDts: SCOPE });
 const modules = (...moduleFiles: readonly (readonly [string, string])[]) => ({
 	...script(''),
 	moduleFiles
@@ -80,14 +80,14 @@ describe('the script checker', () => {
 				const port = typing_port(yield* makeScriptChecker(), () => workspace('a', at));
 				const check = (code: string) => Effect.promise(() => port.check_script(script(code)));
 				const good = yield* check(
-					'const rows: readonly { customer: string; total: number }[] = [{ customer: "Acme", total: 10 }];\nreturn await tools.act({ acts: { "orders.create": rows } });'
+					'const rows: readonly { customer: string; total: number }[] = [{ customer: "Acme", total: 10 }];\nreturn await ctx.act({ "orders.create": rows });'
 				);
-				expect(good).toMatchObject({ ok: true, js: expect.stringContaining('tools.act') });
+				expect(good).toMatchObject({ ok: true, js: expect.stringContaining('ctx.act') });
 				expect(good.ok && good.js).not.toContain('readonly {');
 				expect(
 					codes(
 						yield* check(
-							'await tools.act({ acts: { "orders.create": [{ customer: "Acme", total: "ten" }] } });'
+							'await ctx.act({ "orders.create": [{ customer: "Acme", total: "ten" }] });'
 						)
 					)
 				).toContain('TS2322');
@@ -107,37 +107,32 @@ describe('the script checker', () => {
 			})
 	);
 
-	it.live('holds what a script asks of a tool to its types, and leaves the script its own values', () =>
+	it.live('answers what TypeScript says of a script, by the script\'s own lines, and asks no type of what starts empty in a list or a name', () =>
 		Effect.gen(function* () {
 			const at = yield* shipped('one');
 			const port = typing_port(yield* makeScriptChecker(), () => workspace('a', at));
-			const check = (code: string) => Effect.promise(() => port.check_script(script(code)));
+			const check = (code: string, inputType?: string) =>
+				Effect.promise(() => port.check_script({ ...script(code), ...(inputType === undefined ? {} : { inputType }) }));
 			for (const code of [
-				// a name put on an object after it was made, and read back
-				'const out = {}; const r = await tools.read({ orders: {} }); out.rows = r.orders.rows; return out.rows.length;',
-				'const best = { total: 0 }; for (const o of (await tools.read({ orders: {} })).orders.rows) if (o.total > best.total) best.customer = o.customer; return best.customer;',
-				// a variable that takes another kind of value later
-				'let last = null; for (const o of (await tools.read({ orders: {} })).orders.rows) last = o.total; return last;',
-				'const by = new Map([["a", null]]); by.set("b", 3); return [...by];',
-				// constants a loop or a callback takes from a list
-				'const wanted = [["Acme", 1], ["Birch", 2]]; const rows = []; for (const [customer, total] of wanted) rows.push({ customer, total }); return await tools.act({ acts: { "orders.create": rows } });',
-				'const wanted = [["Acme", 1], ["Birch", 2]]; return await tools.act({ acts: { "orders.create": wanted.map(([customer, total]) => ({ customer, total })) } });',
-				'return Buffer.from("a").toString("base64");'
-			]) {
-				const answer = yield* Effect.promise(() =>
-					port.check_script({
-						...script(code),
-						scopeDts: `${SCOPE}\ndeclare class Buffer extends Uint8Array { static from(value: string): Buffer; toString(encoding?: string): string; }`
-					})
-				);
-				expect(answer, code).toMatchObject({ ok: true });
-			}
-			for (const code of [
-				'await tools.act({ acts: { "orders.create": [{ customer: "Acme", total: "ten" }] } });',
-				'const row = { customer: "Acme" }; await tools.act({ acts: { "orders.create": [row] } });',
-				'const r = await tools.read({ orders: {} }); return r.orders.rows[0].worth;'
+				'const rows = []; for (const o of (await ctx.query({ orders: {} })).orders.rows) rows.push(o.total); return rows;',
+				'let last = null; for (const o of (await ctx.query({ orders: {} })).orders.rows) last = o.total; return last;',
+				'const by = {}; for (const o of (await ctx.query({ orders: {} })).orders.rows) by[o.customer] = o.total; return by;',
+				'const names = (rows) => rows.map((o) => o.customer); return names((await ctx.query({ orders: {} })).orders.rows);',
+				'try { await ctx.query({ orders: {} }); } catch (e) { return e.message; }'
 			])
-				expect((yield* check(code)).ok, code).toBe(false);
+				expect(yield* check(code), code).toMatchObject({ ok: true });
+			for (const [code, said] of [
+				['\nawait ctx.act({ "orders.create": [{ customer: "Acme", total: "ten" }] });', { code: 'TS2322', line: 2 }],
+				['const row = { customer: "Acme" };\nawait ctx.act({ "orders.create": [row] });', { code: 'TS2741', line: 2 }],
+				['const r = await ctx.query({ orders: {} }); return r.orders.rows[0].worth;', { code: 'TS2339', line: 1 }],
+				['const out = {}; out.rows = 1; return out;', { code: 'TS2339', line: 1 }]
+			] as const)
+				expect(yield* check(code), code).toMatchObject({ ok: false, diagnostics: [{ severity: 'error', ...said }] });
+			// what it was given is held to its own type
+			const given = 'return await ctx.act({ "orders.create": input.rows });';
+			expect(yield* check(given, '{ readonly rows: readonly { readonly customer: string; readonly total: number }[] }')).toMatchObject({ ok: true });
+			expect(yield* check(given, '{ readonly rows: readonly { readonly customer: string }[] }')).toMatchObject({ ok: false });
+			expect(yield* check(given)).toMatchObject({ ok: false, diagnostics: [{ code: 'TS2339' }] });
 		})
 	);
 

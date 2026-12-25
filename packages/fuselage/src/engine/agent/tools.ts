@@ -1,12 +1,11 @@
 // The step's catalogue: binds each family of tools to the actor and audience, then types and lists what it bound.
 import { Effect } from 'effect';
-import { automationSignatures, buildCodeModeScopeDts, inputType } from './code-mode-scope.ts';
+import { automationSignatures, buildCodeModeScopeDts, callInput } from './code-mode-scope.ts';
 import { warmChecker } from './code-mode-check.ts';
-import { codeModeApi, LEDGER_NAMES } from './code-mode-sdk.ts';
-import { namesFromManifest } from './code-mode-names.ts';
+import { codeModeApi } from './code-mode-sdk.ts';
 import { bindAct, bindDecide } from './tools/act.ts';
 import { bindRun, bindSync } from './tools/automations.ts';
-import { catalogueIndex, layerAt, modelCard, writeLimits } from './tools/catalogue.ts';
+import { catalogueIndex } from './tools/catalogue.ts';
 import { bindConnect } from './tools/connect.ts';
 import { consentOf, internal, memberId } from './tools/consent.ts';
 import {
@@ -20,15 +19,14 @@ import {
 import { geocodeTool } from './tools/definitions.ts';
 import { bindDescribeWorkspaceTool, bindSkillTool, type Declarations } from './tools/describe.ts';
 import { briefing } from './tools/facts.ts';
-import { callablesFor, fileSyncs, mcpNames, ok, scriptHttp, workspaceScope } from './tools/helpers.ts';
+import { callablesFor, mcpNames, ok, scriptHttp, syncsFor, workspaceScope } from './tools/helpers.ts';
 import { bindContributedTools } from './tools/host.ts';
-import { ledgerRoots } from './tools/ledgers.ts';
+import { bindLedgers } from './tools/ledgers.ts';
 import { bindMedia } from './tools/media.ts';
 import { bindNewFiles } from './tools/new-files.ts';
-import { readTool } from './tools/read.ts';
 import { bindReadFile } from './tools/read-file.ts';
 import { bindHistory, bindMemory, bindReadMessages } from './tools/recall.ts';
-import { bindRead } from './tools/records.ts';
+import { bindApprovals, bindReads } from './tools/records.ts';
 import { bindScript } from './tools/script.ts';
 import { bindSettings } from './tools/settings.ts';
 import { bindSourceTools, visibleSource } from './tools/source.ts';
@@ -65,14 +63,11 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	const { engine: e, authority: a } = x,
 		agent = x.mode === 'agent',
 		acts = callablesFor(e.manifest, a),
-		syncs = fileSyncs(e.manifest, a),
+		syncs = syncsFor(e.manifest, a),
 		automations = a.automations.filter((name) => {
 			const automation = e.manifest.automations[name];
 			return automation !== undefined && automation.agent !== 'never';
 		}),
-		ledgers = ledgerRoots(x),
-		ledgerNames = LEDGER_NAMES.filter((name) => ledgers[name] !== undefined),
-		read = readTool(x),
 		httpGranted = scriptHttp(x) !== undefined;
 	/** The staff member this turn is with in the app: only they set up their own notices, settings and connections. */
 	const member = x.inApp && !x.child && internal(a) ? memberId(a) : null;
@@ -80,11 +75,14 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		{ add } = table,
 		consent = consentOf(x);
 
-	bindRead(x, add, read, ledgers, ledgerNames);
+	bindReads(x, add);
+	bindApprovals(x, add);
+	bindLedgers(x, add);
 	// what the calls take, known once every tool is bound
-	let declared: Declarations = { signatures: new Map(), scopeDts: '', fallbackNames: '', inputOf: () => undefined, layerOf: () => undefined, limitsOf: () => ({ needs: [], never: [] }) };
+	let declared: Declarations = { signatures: new Map(), scopeDts: '', inputOf: () => undefined };
 	bindDescribeWorkspaceTool(
-		x, read, add,
+		x,
+		add,
 		() => declared,
 		(tool) => table.get(tool) !== undefined
 	);
@@ -95,7 +93,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	if (agent && acts.has(APPROVE)) bindDecide(x, add, consent);
 	if (agent && (member !== null || consent.attendance === 'administrator')) bindSettings(x, add);
 	if (agent && member !== null) bindConnect(x, add, member);
-	if (agent && syncs.length > 0) bindSync(x, add, syncs);
+	if (agent && syncs.length > 0) bindSync(x, add, consent, syncs);
 	if (!agent) bindUpdatePlan(x, add);
 	bindSkillTool(x.skills, add);
 	bindHistory(x, add);
@@ -107,10 +105,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	bindGeocode(x, add);
 	bindSourceTools(x, visibleSource(x), add);
 	if (agent) bindTask(x, add);
-	bindScript(x, add, table, consent, {
-		declared: () => declared,
-		cardOf: (name) => modelCard(e.manifest, a, name) ?? declared.signatures.get(name)
-	});
+	bindScript(x, add, table, consent, () => declared.scopeDts);
 	bindAsk(x, add);
 	bindWait(x, add);
 	yield* bindContributedTools(x, add, consent);
@@ -120,23 +115,20 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		scripted = offered.filter((tool) => tool.caller === 'script'),
 		callable = [...offered.filter((tool) => tool.caller !== 'direct'), ...mcpTools],
 		administers = a.admin && e.identity !== undefined ? 'workspace' : 'own',
-		scope = workspaceScope(e.manifest, a, acts, syncs, table.get('settings') === undefined ? 'none' : administers);
+		// (a plan changes nothing: its scripts have the client's reads alone)
+		scope = workspaceScope(e.manifest, a, agent ? acts : new Map(), agent ? automations : [], agent ? syncs : [], table.get('settings') === undefined ? 'none' : administers);
 	declared = {
 		signatures: automationSignatures(e.manifest, scope),
-		scopeDts: buildCodeModeScopeDts({ manifest: e.manifest, scope }, callable, {
+		scopeDts: buildCodeModeScopeDts({ manifest: e.manifest, authority: a, scope }, callable, {
 			http: httpGranted,
-			files: true,
-			ledgers: ledgerNames
+			files: true
 		}),
-		fallbackNames: namesFromManifest(e.manifest),
-		inputOf: (path) => inputType(path, scope, callable),
-		layerOf: (path, output) => layerAt(e.manifest, a, path, output),
-		limitsOf: (callable) => writeLimits(e.manifest, a, callable)
+		inputOf: (path) => callInput(path, scope, callable)
 	};
 
 	return {
 		direct: offered.filter((tool) => tool.caller !== 'script'),
-		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, ledgers: ledgerNames, described: true }),
+		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, client: agent ? 'writes' : 'reads', described: true }),
 		available: [...offered, ...mcpTools],
 		index: catalogueIndex(
 			e.manifest,
@@ -164,8 +156,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			syncs,
 			member === null ? 'none' : administers
 		),
-		briefing: (keys, changes) => briefing(x, read, keys, changes),
-		warm: warmChecker(x.typeService, declared),
+		briefing: (keys, changes) => briefing(x, keys, changes),
+		warm: warmChecker(x.typeService, declared.scopeDts),
 		presentation: table.presentation,
 		run: table.run
 	} satisfies Catalogue;

@@ -75,19 +75,22 @@ const counted = (key: string, what: string) => (a: JsonObject) =>
 	Array.isArray(a[key]) ? `${a[key].length} ${what}` : '';
 
 const VIEWS: { readonly [tool: string]: View } = {
-	read: (a) => {
+	query: (a) => {
 		const request = object_of(a['request']);
 		return {
 			icon: 'lucide:database',
 			verb: Object.values(request).some((layer) => object_of(layer)['aggregate'] !== undefined)
 				? 'Counted'
 				: 'Read records',
-			target: Object.keys(request)
-				.filter((key) => !key.includes('.'))
-				.map((key) => key.replace(/^\$/, '').replace(/_/g, ' '))
-				.join(', ')
+			target: Object.keys(request).map(handle_words).join(', ')
 		};
 	},
+	record_history: reads('lucide:history', 'Read the history', (a) => handle_words(text_of(a['model']))),
+	approvals: reads('lucide:list-checks', 'Read approvals'),
+	approval: reads('lucide:list-checks', 'Read an approval'),
+	runs: reads('lucide:database', 'Read runs'),
+	logs: reads('lucide:database', 'Read the logs'),
+	audit: reads('lucide:database', 'Read the audit trail'),
 	submit: reads('lucide:send', 'Submitted the answer'),
 	act: (a) => ({
 		icon: 'lucide:square-pen',

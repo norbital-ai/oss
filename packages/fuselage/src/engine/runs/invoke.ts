@@ -58,6 +58,7 @@ import { Activation, AgentHost, Automations, Callables, Facilities, Guest, Ident
 import { Chain, makeReadGuards, noticeInsert } from '../write/sql.ts';
 import { chunked } from '../write/commit.ts';
 import { effectOf, next_due } from './queue.ts';
+import { given } from '../agent/json.ts';
 import { effectImages, loadInputRows } from './input.ts';
 import { parseGrainSeconds, timerCurrent } from './timers.ts';
 import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
@@ -649,6 +650,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								name: tool.name,
 								description: tool.description,
 								input: tool.input,
+								...given({ output: tool.output }),
 								behavior: tool.behavior,
 								call: (input) =>
 									Effect.gen(function* () {

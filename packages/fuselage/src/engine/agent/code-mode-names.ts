@@ -1,154 +1,133 @@
-// Manifest-derived `.norbital/names.ts` synthesis: produces the exact same `declare module '@norbital-ai/fuselage' { interface Names { ... } }`
-// augmentation as `fuselage sync` (`fuselage-cli/src/compiler/names.ts`), used as a virtual fallback only when a synthetic
-// test workspace or legacy artifact has no `.norbital/names.ts` on disk.
-import { layer_models } from '../../decl/model.ts';
-import type { RelationshipSpec } from '../../decl/names.ts';
+// The names index a person's scripts are checked under: the workspace's own (`fuselage sync` writes it as
+// `.norbital/names.ts`), said again for what this actor may read, write and start. The SDK's types read nothing else, so
+// `ctx` is the pages' own client, and only what it may name differs by who asks.
+import type { Json } from '../../decl/values.ts';
 import { SYSTEM } from '../../system/index.ts';
 import { literal } from '../../tooling/literal.ts';
-import type { EngineManifest } from '../manifest.ts';
+import { exposed } from '../access/authority.ts';
+import type { Authority } from '../contracts.ts';
+import { layered, layers, type EngineManifest } from '../manifest.ts';
+import type { WorkspaceScope } from './code-mode-scope.ts';
+import { outputLayers, readOutputs } from './tools/helpers.ts';
 
 const key = JSON.stringify;
-
-const record = (entries: readonly (readonly [string, string])[], indent: string): string =>
+const INDENT = '\t\t';
+const record = (entries: readonly (readonly [string, string])[]): string =>
 	entries.length === 0
 		? '{}'
-		: `{\n${[...entries]
-				.sort(([a], [b]) => (a < b ? -1 : 1))
-				.map(([k, v]) => `${indent}\t${key(k)}: ${v};`)
-				.join('\n')}\n${indent}}`;
+		: `{\n${entries
+				.toSorted(([a], [b]) => (a < b ? -1 : 1))
+				.map(([name, type]) => `${INDENT}\t${key(name)}: ${type};`)
+				.join('\n')}\n${INDENT}}`;
 
-const cache = new WeakMap<EngineManifest, string>();
+/** The layers `output` of `root` declares, each with its model and the fields it answers. */
+const layersRead = (m: EngineManifest, root: string, output: string) =>
+	Object.keys(outputLayers(m, root, output)).map((path) => {
+		const model = layers(m)[root]?.[path] ?? root;
+		return { path, model, fields: exposed(m, root, path, model, output) };
+	});
 
-/**
- * Emits a virtual `.norbital/names.ts` augmenting `@norbital-ai/fuselage`'s `Names` directly from an `EngineManifest`.
- * Cached once per manifest instance.
- */
-export function namesFromManifest(
-	manifest: EngineManifest,
-	fuselage = '@norbital-ai/fuselage'
-): string {
-	if (fuselage === '@norbital-ai/fuselage') {
-		const hit = cache.get(manifest);
-		if (hit !== undefined) return hit;
-	}
-	const t = '\t\t';
-	const lines = new Map<string, string>();
-
-	const relationships: { readonly [k: string]: RelationshipSpec } = {
-		...SYSTEM.relationships,
-		...manifest.relationships
-	};
-
-	const modelEntries = Object.entries(manifest.models).filter(
-		([name, spec]) => SYSTEM.models[name] !== spec
+type Columns = { readonly [path: string]: readonly string[] };
+/** The columns of a write at each layer that the actor may set. */
+const granted = (columns: Columns, may: (path: string) => ReadonlySet<string>): Columns =>
+	Object.fromEntries(
+		Object.entries(columns).flatMap(([path, names]) => {
+			const set = may(path),
+				held = names.filter((name) => set.has(name));
+			return held.length === 0 ? [] : [[path, held]];
+		})
 	);
-	if (modelEntries.length > 0) {
-		lines.set(
-			'models',
-			record(
-				modelEntries.map(([name, m]) => [name, literal(m, `${t}\t`)]),
-				t
-			)
-		);
-	}
 
-	const relEntries = Object.entries(manifest.relationships).filter(
-		([k, r]) => SYSTEM.relationships[k] !== r
-	);
-	if (relEntries.length > 0) {
-		lines.set(
+/** The declarations no actor's rights change, made once a manifest. */
+const shared = new WeakMap<EngineManifest, ReadonlyMap<string, string>>();
+const sharedParts = (m: EngineManifest): ReadonlyMap<string, string> => {
+	const known = shared.get(m);
+	if (known !== undefined) return known;
+	const own = <T>(of: { readonly [name: string]: T }, system: { readonly [name: string]: T }) =>
+		Object.entries(of).filter(([name, spec]) => system[name] !== spec);
+	const parts = new Map([
+		['models', record(own(m.models, SYSTEM.models).map(([name, spec]) => [name, literal(spec, `${INDENT}\t`)]))],
+		[
 			'relationships',
-			record(
-				relEntries.map(([k, r]) => [k, literal(r, `${t}\t`)]),
-				t
-			)
-		);
-	}
-
-	const expEntries = Object.entries(manifest.exposures).filter(
-		([name, ex]) => SYSTEM.exposures[name] !== ex
-	);
-	if (expEntries.length > 0) {
-		lines.set(
-			'exposures',
-			record(
-				expEntries.map(([name, ex]) => [name, literal(ex, `${t}\t`)]),
-				t
-			)
-		);
-		const deepLayers = expEntries.flatMap(([name, ex]): [string, string][] => {
-			const deep = Object.entries(layer_models(name, ex, relationships).models).filter(
-				([path]) => path !== name
-			);
-			return deep.length === 0 ? [] : [[name, literal(Object.fromEntries(deep), `${t}\t`)]];
-		});
-		if (deepLayers.length > 0) {
-			lines.set('layers', record(deepLayers, t));
-		}
-	}
-
-	const autoEntries = Object.entries(manifest.automations);
-	if (autoEntries.length > 0) {
-		lines.set(
-			'automations',
-			record(
-				autoEntries.map(([name, spec]) => [name, `{ spec: ${literal(spec, `${t}\t`)} }`]),
-				t
-			)
-		);
-	}
-
-	const customEntries = Object.entries(manifest.custom_fields);
-	if (customEntries.length > 0) {
-		lines.set(
+			record(own(m.relationships, SYSTEM.relationships).map(([name, spec]) => [name, literal(spec, `${INDENT}\t`)]))
+		],
+		[
 			'custom_fields',
-			record(
-				customEntries.map(([name, spec]) => [name, `{ spec: ${literal(spec, `${t}\t`)} }`]),
-				t
-			)
-		);
+			record(Object.entries(m.custom_fields).map(([name, spec]) => [name, `{ spec: ${literal(spec, `${INDENT}\t`)} }`]))
+		],
+		['policies', record(Object.keys(m.policies).map((name) => [name, '{}']))],
+		['workspace', literal(m.workspace, INDENT)]
+	]);
+	shared.set(m, parts);
+	return parts;
+};
+
+/** The names index of `m` as `a` reads, writes and starts what it declares. */
+export function scriptNames(m: EngineManifest, a: Authority, scope: WorkspaceScope): string {
+	// (most layers of one model give the same fields: each list is written once)
+	const lists = new Map<string, string>(),
+		listed = (names: readonly string[]) => {
+			const list = `readonly [${names.map((name) => key(name)).join(', ')}]`,
+				known = lists.get(list) ?? `Fields${lists.size}`;
+			lists.set(list, known);
+			return known;
+		};
+	const exposures: [string, string][] = [],
+		paths: [string, string][] = [];
+	for (const [root, exposure] of Object.entries(layered(m).exposures)) {
+		const models = new Map<string, string>();
+		const outputs = readOutputs(m, a, root).map((output): [string, string] => [
+			output,
+			`{ ${layersRead(m, root, output)
+				.map(({ path, model, fields }) => {
+					models.set(path, model);
+					return `${key(path)}: { fields: ${listed(fields)} }`;
+				})
+				.join('; ')} }`
+		]);
+		const { create, update, delete: removed, syncs = {} } = exposure,
+			may = (verb: 'create' | 'update') => (path: string) => scope.writable(root, verb, path),
+			writes: { readonly [verb: string]: Json | undefined } = {
+				create:
+					create !== undefined && scope.acts.has(`${root}.create`)
+						? {
+								columns: granted(create.columns, may('create')),
+								...(create.filled === undefined ? {} : { filled: granted(create.filled, may('create')) })
+							}
+						: undefined,
+				update:
+					update !== undefined && scope.acts.has(`${root}.update`)
+						? { columns: granted(update.columns, may('update')) }
+						: undefined,
+				delete: removed !== undefined && scope.acts.has(`${root}.delete`) ? {} : undefined
+			},
+			held = Object.fromEntries(Object.entries(syncs).filter(([sync]) => scope.syncs.has(`${root}.${sync}`)));
+		// (a layer only a write names leads somewhere too)
+		for (const [path, model] of Object.entries(layers(m)[root] ?? {})) models.set(path, model);
+		// (a model that is neither read nor written here is none a script may name)
+		if (outputs.length === 0 && Object.values(writes).every((write) => write === undefined) && Object.keys(held).length === 0) continue;
+		exposures.push([
+			root,
+			`{ outputs: { ${outputs.map(([output, type]) => `${key(output)}: ${type}`).join('; ')} } } & ${literal({ ...writes, syncs: held })}`
+		]);
+		models.delete(root);
+		if (models.size > 0) paths.push([root, literal(Object.fromEntries(models), `${INDENT}\t`)]);
 	}
-
-	const intEntries = Object.entries(manifest.integrations);
-	if (intEntries.length > 0) {
-		lines.set(
-			'integrations',
-			record(
-				intEntries.map(([name, spec]) => [name, `{ spec: ${literal(spec, `${t}\t`)} }`]),
-				t
-			)
-		);
-	}
-
-	const policyEntries = Object.entries(manifest.policies);
-	if (policyEntries.length > 0) {
-		lines.set(
-			'policies',
-			record(
-				policyEntries.map(([name, spec]) => [name, literal(spec, `${t}\t`)]),
-				t
-			)
-		);
-	}
-
-	const appEntries = Object.entries(manifest.apps);
-	if (appEntries.length > 0) {
-		lines.set(
-			'apps',
-			record(
-				appEntries.map(([name, spec]) => [name, literal(spec, `${t}\t`)]),
-				t
-			)
-		);
-	}
-
-	lines.set('workspace', literal(manifest.workspace, t));
-
-	const text = `// Virtual names index derived from EngineManifest.\ndeclare module ${key(fuselage)} {\n\tinterface Names {\n${[...lines]
-		.sort(([a], [b]) => (a < b ? -1 : 1))
-		.map(([part, type]) => `\t\t${part}: ${type};`)
-		.join('\n')}\n\t}\n}\nexport {};\n`;
-
-	if (fuselage === '@norbital-ai/fuselage') cache.set(manifest, text);
-	return text;
+	const automations = Object.entries(m.automations)
+		.filter(([name]) => scope.automations.has(name))
+		.map(([name, spec]): [string, string] => [name, `{ spec: ${literal(spec, `${INDENT}\t`)} }`]);
+	const parts = new Map([
+		...sharedParts(m),
+		['exposures', record(exposures)],
+		['layers', record(paths)],
+		['automations', record(automations)]
+	]);
+	return [
+		"declare module '@norbital-ai/fuselage' {",
+		...[...lists].map(([list, name]) => `\ttype ${name} = ${list};`),
+		'\tinterface Names {',
+		...[...parts].map(([part, type]) => `${INDENT}${part}: ${type};`),
+		'\t}',
+		'}'
+	].join('\n');
 }

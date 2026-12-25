@@ -19,6 +19,7 @@ export function permissionScopesOf(name: string, input: Json): readonly string[]
 	if (name === 'decide' && isObj(input) && typeof input['decision'] === 'string') {
 		return [`decide:${input['decision']}`];
 	}
+	if (name === 'sync' && isObj(input)) return [`sync:${String(input['model'])}.${String(input['sync'])}`];
 	if (name === 'http' || (name === 'run_js' && isObj(input) && input['http'] === 'send')) {
 		return ['http:send'];
 	}

@@ -74,6 +74,6 @@ Detail: `authoring-tenant-workspace` indexes all references.
 
 ## Messaging, envoys & proposals
 
-- Envoys are runtime `sys_envoy` rows bound many-to-many to workspace conversation accounts via `sys_envoy_channel` (no source envoy role). Inspect `describe_workspace { names: ['system'] }`, create rows natively via `tools.act` inside `run_js`, then call the direct `connect` tool for pairing. Never collect credentials in chat.
+- Envoys are runtime `sys_envoy` rows bound many-to-many to workspace conversation accounts via `sys_envoy_channel` (no source envoy role). Inspect `describe_workspace { names: ['system'] }`, create rows with `ctx.act` inside `run_js`, then call the direct `connect` tool for pairing. Never collect credentials in chat.
 - Daily programmatic messages use a cron automation calling `ctx.send` on the active paired workspace account (narrowed with `instance_id`; fail if missing/ambiguous). Replies continue through the envoy; derive Sent state from `sys_message` status/`sent_at`, not queue admission.
 - Keep merge/approval summaries to 1–2 short sentences (user impact + data risk); do not repeat what the native card already displays.

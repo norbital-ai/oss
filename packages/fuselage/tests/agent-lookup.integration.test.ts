@@ -199,9 +199,7 @@ it.live(
 					'status: open 2',
 					'placed_on: 2026-09-01 to 2026-09-03',
 					'left "Not yet paid"',
-					'open "Waiting for goods"',
-					'product: { fields: [any of products] }',
-					'spare: { fields: [any of products] }'
+					'open "Waiting for goods"'
 				])
 					expect(note).toContain(line);
 				// a label that says no more than its name is left out, and a question tells no writes

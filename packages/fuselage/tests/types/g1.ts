@@ -227,10 +227,10 @@ automation({
 			(yield* ctx.query({ orders: { where: { id: { eq: targetId } }, limit: 1 } })).orders
 				.rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
-		// @ts-expect-error Q1 `set` naming a computed field
 		yield* ctx.act({ 'orders.update': [
 			{
 				target,
+				// @ts-expect-error Q1 `set` naming a computed field
 				set: { due_soon: target.due_soon }
 			}
 		] });

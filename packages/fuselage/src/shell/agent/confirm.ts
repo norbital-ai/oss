@@ -52,6 +52,7 @@ export function scopeWords(
 				.map((item) => callableWords(item, t))
 				.join(', ');
 		case 'run:':
+		case 'sync:':
 			return t('Run {name}').replace('{name}', words);
 		case 'decide:':
 			return t('{decision} approval').replace('{decision}', t(humanise(name)));

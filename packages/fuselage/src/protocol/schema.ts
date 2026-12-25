@@ -601,6 +601,7 @@ export const sessionScoped = (scope: string): boolean =>
 	scope !== 'tool:memory' &&
 	!scope.startsWith('task:') &&
 	!scope.startsWith('run:') &&
+	!scope.startsWith('sync:') &&
 	!scope.startsWith('settings:') &&
 	!(
 		scope.startsWith('act:') &&

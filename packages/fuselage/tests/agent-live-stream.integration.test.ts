@@ -211,7 +211,7 @@ layer(TestWorkspace.layer({ manifest, ports }))('agent streaming', (it) => {
 							{
 								id: randomUUID(),
 								name: 'run_js',
-								input: { code: `return await tools.act({ acts: { 'sys_team.create': [{ name: 'Support' }] } });` }
+								input: { code: `return await ctx.act({ 'sys_team.create': [{ name: 'Support' }] });` }
 							}
 						],
 						finish: 'tool',

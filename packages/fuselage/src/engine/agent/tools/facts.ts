@@ -12,7 +12,7 @@ import { modelDetail, said } from './catalogue.ts';
 import { settingsNow, skillText } from './describe.ts';
 import { readOutputs } from './helpers.ts';
 import { labelledBy, labelOf } from './labels.ts';
-import type { readTool } from './read.ts';
+import { clientRead } from './read.ts';
 import type { ReadToolContext, ToolContext } from './types.ts';
 
 /** The kinds of catalogue key a briefing tells. */
@@ -137,30 +137,31 @@ const filled = (row: Json | undefined): string =>
 			)
 		: '';
 
+/** What a read of the briefing answers; a request stands without a briefing that could not be read. */
+const told = (x: ReadToolContext, request: { readonly [model: string]: Json }) =>
+	clientRead(x, 'query', [request]).pipe(
+		Effect.tapCause(Effect.logWarning),
+		Effect.orElseSucceed((): Json => null)
+	);
+
 /** Each model's facts, a line each; a model with no rows says only that. */
 const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
-	{ engine: { manifest }, authority }: ReadToolContext,
-	read: ReturnType<typeof readTool>,
+	x: ReadToolContext,
 	models: readonly string[]
 ) {
-	const asked = models.flatMap((model) => {
-		const [output] = readOutputs(manifest, authority, model);
-		return output === undefined ? [] : [askedOf(manifest, authority, model, output)];
-	});
-	if (read === undefined || asked.length === 0) return new Map<string, readonly string[]>();
+	const { engine, authority } = x,
+		asked = models.flatMap((model) => {
+			const [output] = readOutputs(engine.manifest, authority, model);
+			return output === undefined ? [] : [askedOf(engine.manifest, authority, model, output)];
+		});
+	if (asked.length === 0) return new Map<string, readonly string[]>();
 	const answerOf = (
 		of: readonly Asked[],
 		node: (one: Asked) => { readonly [key: string]: Json }
 	) =>
 		of.length === 0
-			? Effect.succeed(undefined)
-			: read
-					.run({
-						request: Object.fromEntries(
-							of.map((one) => [one.model, { output: one.output, ...node(one) }])
-						)
-					})
-					.pipe(Effect.map((answer) => ('result' in answer ? answer.result : undefined)));
+			? Effect.succeed(null)
+			: told(x, Object.fromEntries(of.map((one) => [one.model, { output: one.output, ...node(one) }])));
 	const [totals, one, ...counts] = yield* Effect.all(
 		[
 			answerOf(asked, ({ days }) => ({
@@ -197,23 +198,21 @@ const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
 
 /** The rows a write of `models` may link to, by label and id: `customers: Company A 019b…, Company B 019b…`. */
 const linkRows = Effect.fn('AgentTool.linkRows')(function* (
-	{ engine: { manifest }, authority }: ReadToolContext,
-	read: ReturnType<typeof readTool>,
+	x: ReadToolContext,
 	models: readonly string[]
 ) {
-	const targets = Object.entries(layered(manifest).relationships)
-		.filter(([link]) => models.includes(link.slice(0, link.indexOf('.'))))
-		.flatMap(([, { to }]) => to);
-	const asked = [...new Set(targets)].flatMap(
-		(model) => labelledBy(manifest, authority, model) ?? []
+	const { engine, authority } = x,
+		targets = Object.entries(layered(engine.manifest).relationships)
+			.filter(([link]) => models.includes(link.slice(0, link.indexOf('.'))))
+			.flatMap(([, { to }]) => to),
+		asked = [...new Set(targets)].flatMap(
+			(model) => labelledBy(engine.manifest, authority, model) ?? []
+		);
+	if (asked.length === 0) return [];
+	const result = yield* told(
+		x,
+		Object.fromEntries(asked.map(({ model, output, fields }) => [model, { output, fields, limit: LISTED }]))
 	);
-	if (read === undefined || asked.length === 0) return [];
-	const answer = yield* read.run({
-		request: Object.fromEntries(
-			asked.map(({ model, output, fields }) => [model, { output, fields, limit: LISTED }])
-		)
-	});
-	const result = 'result' in answer ? answer.result : undefined;
 	const lines = asked.flatMap((one) => {
 		const rows = rowsOf(result, one.model).filter(isObj),
 			total = Number(pageOf(result, one.model)['total'] ?? 0);
@@ -235,7 +234,6 @@ const aboutModel = (m: EngineManifest, model: string): string => {
 /** What the catalogue's line of each of these keys leaves out. `changes`: the request writes, so a model tells its writes too. */
 export const briefing = Effect.fn('AgentTool.briefing')(function* (
 	x: ToolContext,
-	read: ReturnType<typeof readTool>,
 	keys: readonly string[],
 	changes: boolean
 ) {
@@ -243,8 +241,8 @@ export const briefing = Effect.fn('AgentTool.briefing')(function* (
 			key.slice(0, key.indexOf(':') + 1)
 		),
 		nameOf = (key: string) => key.slice(key.indexOf(':') + 1),
-		facts = yield* rowFacts(x, read, models.map(nameOf)),
-		links = changes ? yield* linkRows(x, read, models.map(nameOf)) : [];
+		facts = yield* rowFacts(x, models.map(nameOf)),
+		links = changes ? yield* linkRows(x, models.map(nameOf)) : [];
 	return [
 		...models
 			.map(nameOf)

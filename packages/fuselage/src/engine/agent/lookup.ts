@@ -122,7 +122,7 @@ const howToRead = (keys: readonly string[]): readonly string[] => {
 	return models.length === 0
 		? []
 		: [
-				`const a = await tools.read({ request: { ${models.map((model) => `${model}: {…}`).join(', ')}, total: { model: "${models[0]}", aggregate: {…} } } }); a.${models[0]}.rows, a.total.count. An aggregate takes no fields or order_by; with by it answers a.total.rows, each { key: { <by> }, count, sum: { <field> } }, for the script to sort. A linked record's fields go in its join: customer: { fields: ["name"] }, never "customer.name".`
+				`const a = await ctx.query({ ${models.map((model) => `${model}: {…}`).join(', ')} }); a.${models[0]}.rows. const b = await ctx.query({ ${models[0]}: { aggregate: {…} } }); b.${models[0]}.count. An aggregate takes no fields or order_by; with by it answers b.${models[0]}.rows, each { key: { <by> }, count, sum: { <field> } }, for the script to sort.`
 			];
 };
 

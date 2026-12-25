@@ -82,16 +82,10 @@ type VarRule = {
 type WrongVar<V extends ScalarVar, Rule = never> = V extends ScalarVar
 	? { var: V; error: [Rule] extends [never] ? `${V} matches only ${VarRule[V]}` : Rule }
 	: never;
-// Operands a value position admits, by kind; S = static (check, unique, ref `where`), 'none' = pure value query (no actor vars).
-// 'own' = a pure value query whose links also take what the linked model's own read offers.
-type PureMode = 'none' | 'own';
-type WhereMode = boolean | PureMode;
-type WhereLit<K, S extends WhereMode> = Literal<K, S extends PureMode ? 'act' : false>;
-type Dyn<K, S extends WhereMode> = S extends PureMode
-	? never
-	: S extends true
-		? WrongVar<ScalarVar, 'a check, unique or ref where takes no actor variable; filter by actor in a policy output or a read'>
-		: DynOk<K> | WrongVar<Exclude<ScalarVar, DynOk<K>['var']>>;
+// Operands a value position admits, by kind; S = static (check, unique, ref `where`).
+type Dyn<K, S extends boolean> = S extends true
+	? WrongVar<ScalarVar, 'a check, unique or ref where takes no actor variable; filter by actor in a policy output or a read'>
+	: DynOk<K> | WrongVar<Exclude<ScalarVar, DynOk<K>['var']>>;
 type DynOk<K> =
 	| (K extends { kind: 'text'; format: 'email' } ? { var: 'actor.email' } : never)
 	| (K extends { kind: 'text'; format: 'phone' } ? { var: 'actor.phone' } : never)
@@ -101,43 +95,43 @@ type DynOk<K> =
 	/** The instance an envoy turn arrived on, or a sync body runs for; null for every other actor. */
 	| (K extends { kind: 'ref'; to: 'sys_integration' } ? { var: 'actor.instance' } : never)
 	| (K extends { kind: 'ref' } ? { var: 'actor.party' } : never);
-type DynList<K, S extends WhereMode> = S extends true | PureMode
+type DynList<K, S extends boolean> = S extends true
 	? never
 	: K extends { kind: 'ref'; to: 'sys_team' }
 		? { var: 'actor.teams' | 'actor.team_tree' }
 		: never;
-interface ValOf<M, K, S extends WhereMode> {
+interface ValOf<M, K, S extends boolean> {
 	readonly value:
-		WhereLit<K, S> | Dyn<K, S> | ([M] extends [never] ? never : { field: SameFamily<M, K> });
+		Literal<K> | Dyn<K, S> | ([M] extends [never] ? never : { field: SameFamily<M, K> });
 }
-type Val<M, K, S extends WhereMode> = ValOf<M, K, S>['value'];
-type ScalarOps<M, K, S extends WhereMode> = {
+type Val<M, K, S extends boolean> = ValOf<M, K, S>['value'];
+type ScalarOps<M, K, S extends boolean> = {
 	eq?: Val<M, K, S>;
 	ne?: Val<M, K, S>;
-	in?: readonly WhereLit<K, S>[] | DynList<K, S>;
+	in?: readonly Literal<K>[] | DynList<K, S>;
 	is_null?: boolean;
 } & (K extends Ordered
 	? { lt?: Val<M, K, S>; lte?: Val<M, K, S>; gt?: Val<M, K, S>; gte?: Val<M, K, S> }
 	: {}) &
 	(K extends { kind: 'text' } | { kind: 'seq'; pattern: string } ? { like?: string } : {});
-type PeriodLit<K, S extends WhereMode> = WhereLit<K extends { of: 'date' } ? { kind: 'date' } : { kind: 'instant' }, S>;
-type End<K, S extends WhereMode> = PeriodLit<K, S> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
+type PeriodLit<K> = Literal<K extends { of: 'date' } ? { kind: 'date' } : { kind: 'instant' }>;
+type End<K, S extends boolean> = PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
 /** A period argument of `overlaps`/`contained_by`: its ends as literals or parameters. */
-type PeriodArg<K, S extends WhereMode> = K extends { of: 'date' }
+type PeriodArg<K, S extends boolean> = K extends { of: 'date' }
 	? { from: End<K, S>; to: End<K, S> | null }
 	: { start: End<K, S>; end: End<K, S> | null };
 /** The operators of one column, chosen by its kind. */
-export type Ops<M, K, S extends WhereMode = false, Grant = false> = K extends { kind: 'text' | 'enum'; many: true }
+export type Ops<M, K, S extends boolean = false, Grant = false> = K extends { kind: 'text' | 'enum'; many: true }
 	? {
-			has?: WhereLit<K, S>;
-			eq?: readonly WhereLit<K, S>[];
-			ne?: readonly WhereLit<K, S>[];
+			has?: Literal<K>;
+			eq?: readonly Literal<K>[];
+			ne?: readonly Literal<K>[];
 			is_null?: boolean;
 		}
 	: K extends { kind: 'period' | 'point' | 'json' | 'file' | 'vector' | 'custom' }
 		? K extends { kind: 'period' }
 			? {
-					contains?: (Grant extends true ? K extends { of: 'date' } ? { var: 'today' } : never : never) | PeriodLit<K, S> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
+					contains?: (Grant extends true ? K extends { of: 'date' } ? { var: 'today' } : never : never) | PeriodLit<K> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
 					overlaps?: PeriodArg<K, S>;
 					contained_by?: PeriodArg<K, S>;
 					starts_within?: PeriodArg<K, S>;
@@ -154,11 +148,11 @@ export type Ops<M, K, S extends WhereMode = false, Grant = false> = K extends { 
 							ne?: readonly Json[];
 						}
 					: K extends { kind: 'file' | 'vector' | 'custom' }
-						? { is_null?: boolean } & (K extends { kind: 'file' } ? (S extends 'own' ? { /** The name of the file itself. */ name?: { eq?: string; like?: string; in?: readonly string[] } } : {}) : {})
+						? { is_null?: boolean }
 						: ScalarOps<M, NumericKind<K>, S>
 		: ScalarOps<M, NumericKind<K>, S>;
 
-type IdOps<T extends string, S extends WhereMode> = ScalarOps<never, { kind: 'ref'; to: T }, S>;
+type IdOps<T extends string, S extends boolean> = ScalarOps<never, { kind: 'ref'; to: T }, S>;
 
 // X = exposure: a model name (its root layer), a layer path (`'orders.lines'`: that layer's fields), or 'model' for
 // an unexposed model-level predicate; O = the root's read output. A hop crosses only a layer X declares in O and lands
@@ -169,12 +163,10 @@ type Visible<M, X, P, O> = X extends 'model'
 type Crossable<X, R, O> = X extends 'model' ? R : R & LayerRelation<X, O>;
 /** The exposure a hop through `R` lands in: the layer `X` declares at `'<X>.<R>'`, or none for a model predicate. */
 type Hop<X, R> = X extends 'model' ? 'model' : `${X & string}.${R & string}`;
-type Next<T, X, R, O, S extends WhereMode> = X extends 'model'
+type Next<T, X, R, O, S extends boolean> = X extends 'model'
 	? ModelWhere<T, O>
 	: WhereOver<T, Hop<X, R>, O, S>;
-/** A joined record's filter by its own model's read, whatever the layer that joins it offers. */
-type OwnWhere<T> = T extends ModelName ? WhereOver<T, T, 'default', 'own'> : never;
-type RefWhere<M, R, X, O, S extends WhereMode> =
+type RefWhere<M, R, X, O, S extends boolean> =
 	OneTarget<M, R> extends infer T extends string
 		? [T] extends [TargetName]
 			? IsUnion<T> extends true
@@ -182,10 +174,9 @@ type RefWhere<M, R, X, O, S extends WhereMode> =
 				: never
 			: never
 		: never;
-type OneRelWhere<M, R, X, O, S extends WhereMode> = [RefWhere<M, R, X, O, S>] extends [never]
+type OneRelWhere<M, R, X, O, S extends boolean> = [RefWhere<M, R, X, O, S>] extends [never]
 	? | (R extends Visible<M, X, R, O> ? IdOps<OneTarget<M, R>, S> : never)
 		| (R extends Crossable<X, R, O> ? { is: Next<OneTarget<M, R>, X, R, O, S> } : never)
-		| (S extends 'own' ? (R extends Visible<M, X, R, O> ? { is: OwnWhere<OneTarget<M, R>> } : never) : never)
 	: RefWhere<M, R, X, O, S>;
 type CmpOps<V> = { eq?: V; ne?: V; lt?: V; lte?: V; gt?: V; gte?: V };
 type Summable = { kind: 'int' | 'decimal' | 'money' };
@@ -195,10 +186,10 @@ type AggOf<T, X, K, O> = {
 		? { of: P } & CmpOps<Literal<Columns<T>[P]>>
 		: never;
 }[Visible<T, X, keyof Columns<T> & string, O>];
-type ManyWhere<T, X, R, O, S extends WhereMode> = {
-	some?: Next<T, X, R, O, S> | (S extends 'own' ? OwnWhere<T> : never);
-	none?: Next<T, X, R, O, S> | (S extends 'own' ? OwnWhere<T> : never);
-	every?: Next<T, X, R, O, S> | (S extends 'own' ? OwnWhere<T> : never);
+type ManyWhere<T, X, R, O, S extends boolean> = {
+	some?: Next<T, X, R, O, S>;
+	none?: Next<T, X, R, O, S>;
+	every?: Next<T, X, R, O, S>;
 	count?: CmpOps<number>;
 	sum?: AggOf<T, Hop<X, R>, Summable, O>;
 	avg?: AggOf<T, Hop<X, R>, Summable, O>;
@@ -221,7 +212,7 @@ type WriteSync<M> = ExposureSpecOf<M> extends { syncs: infer S }
  * syncs, as its `$sync.<sync>.status` answers: the first of `failed`, `pending` and `ok` a connection's latest delivery
  * gives; `is_null: true` before its first change.
  */
-type SyncWhere<M, X, S extends WhereMode> = X extends M
+type SyncWhere<M, X, S extends boolean> = X extends M
 	? [WriteSync<M>] extends [never]
 		? {}
 		: {
@@ -233,11 +224,13 @@ type SyncWhere<M, X, S extends WhereMode> = X extends M
 			}
 	: {};
 
-type WhereOver<M, X, O = 'default', S extends WhereMode = false> = {
-	[P in Visible<M, X, keyof Columns<M> & string, O>]?:
-		| Ops<M, Columns<M>[P], S, X extends 'model' ? (O extends 'read_grant' ? true : false) : false>
-		// who made a record is a person, filtered as a link to one is
-		| (S extends 'own' ? (P extends 'created_by' | 'updated_by' ? { is: OwnWhere<'sys_user'> } : never) : never);
+type WhereOver<M, X, O = 'default', S extends boolean = false> = {
+	[P in Visible<M, X, keyof Columns<M> & string, O>]?: Ops<
+		M,
+		Columns<M>[P],
+		S,
+		X extends 'model' ? (O extends 'read_grant' ? true : false) : false
+	>;
 } & { [R in keyof OneRels<M> & string]?: OneRelWhere<M, R, X, O, S> } & {
 	// no `as` filter: it re-evaluated every relation's predicate on each read; a relation a caller cannot use is `never`
 	[R in Crossable<X, keyof ManyRels<M> & string, O>]?: ManyWhere<RelTarget<M, R>, X, R, O, S>;
@@ -260,22 +253,10 @@ export type Where<C, O = 'default'> = [C] extends [infer D]
 		? WhereOver<D, D, O>
 		: never
 	: never;
-/** A read's root predicate over model `C` as output `O` using pure wire values without policy `actor.*` variables. */
-export type QueryWhere<C, O = 'default', S extends PureMode = 'none'> = [C] extends [infer D]
-	? D extends ModelName
-		? WhereOver<D, D, O, S>
-		: never
-	: never;
 /** A predicate over layer `P` of `C`'s output `O`: only the fields that layer exposes (the root: `Where<C, O>`). */
 export type LayerWhere<C, P, O = 'default'> = [PathModel<C, P>] extends [infer T]
 	? T extends TargetName
 		? WhereOver<T, P, O>
-		: never
-	: never;
-/** A layer predicate over layer `P` of `C`'s output `O` using pure wire values without policy `actor.*` variables. */
-export type QueryLayerWhere<C, P, O = 'default', S extends PureMode = 'none'> = [PathModel<C, P>] extends [infer T]
-	? T extends TargetName
-		? WhereOver<T, P, O, S> | (S extends 'own' ? OwnWhere<T> : never)
 		: never
 	: never;
 /** A predicate over a model with no exposure filter (an `id` input's picker filter). */

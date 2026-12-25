@@ -36,7 +36,7 @@ it('renders a Code Mode run_js step as one contiguous linear rail with collapsed
 	const trace = [
 		...Array.from({ length: 30 }, (_, i) => ({
 			seq: i + 1,
-			tool: 'read',
+			tool: 'query',
 			args: JSON.stringify({ request: { contacts: { limit: 2, after: `p${i}` } } }),
 			ms: 4,
 			ok: true,
@@ -44,7 +44,7 @@ it('renders a Code Mode run_js step as one contiguous linear rail with collapsed
 		})),
 		{
 			seq: 31,
-			tool: 'read',
+			tool: 'query',
 			args: JSON.stringify({ request: { [hostileLong]: {} } }),
 			ms: 11,
 			ok: false,
@@ -71,7 +71,7 @@ it('renders a Code Mode run_js step as one contiguous linear rail with collapsed
 			name: 'run_js',
 			failed: false,
 			ms: 183,
-			args: JSON.stringify({ code: 'const r = await tools.read({ request: { contacts: {} } }); return { ok: true };' }),
+			args: JSON.stringify({ code: 'const r = await ctx.query({ contacts: {} }); return { ok: true };' }),
 			result: JSON.stringify({ answer: { ok: true, note: hostileLong } }),
 			trace
 		}

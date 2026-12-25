@@ -1,6 +1,6 @@
 // `run_js` ("Agents' scripts" and "Running a file"): an agent's JavaScript, run in a fresh guest
-// isolate through `GuestIsolates`, never in the engine. Inline code is the body of one async function whose only
-// crossing is `http`. A file is a skill's or a repository reference's script run as written (a reference's never has
+// isolate through `GuestIsolates`, never in the engine. Inline code is the body of one async function whose
+// crossings are the pages' client (`ctx`), its tools and `http`. A file is a skill's or a repository reference's script run as written (a reference's never has
 // `fetch`): the host's confined bundler makes its tree one module
 // (`Bundler`), and the isolate runs that bundle over a virtual Node (`run-js-node.ts`) whose crossings are its mounts,
 // its outputs and `fetch`. HTTP is sent (`script-http.ts`) only for a run granted it; every other call is refused.
@@ -29,6 +29,7 @@ import type { ToolAnswer } from './ai.ts';
 import { checkScript, type ScriptTypes } from './code-mode-check.ts';
 import { explainInputBlockCollision } from './code-mode-input-blocks.ts';
 import { formatCodeModeFailure, formatCodeModeSuccess, resultWarnings } from './code-mode-result.ts';
+import { CLIENT_CALLS, clientHead, type ClientFacts, scriptCall } from './client-calls.ts';
 import { crossing, errorIn, summarizeCrossing } from './code-mode-trace.ts';
 import { isValidUtf8 } from './ingest.ts';
 import { given, isList, isObj } from './json.ts';
@@ -60,16 +61,17 @@ export const RUN_JS = {
 // lines are the script's (a column on line 1 is offset by the head's length).
 const HTTP =
 	"const http = (request) => globalThis[Symbol.for('norbital.fuselage.call')]('http', [request]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); ";
-// totals without `by` are one row, and the answer of one read is that read: a script that built its request as it ran, or
-// hands the answer on, reads both as any other
 const TOOL =
-	"const totals = (answer) => { for (const one of Object.values(answer)) if (one !== null && typeof one === 'object' && !('rows' in one)) Object.defineProperty(one, 'rows', { value: [one] }); const [only, ...others] = Object.values(answer); if (others.length === 0 && only !== null && typeof only === 'object') for (const key of ['rows', 'total', 'next', 'count']) if (key in only && !(key in answer)) Object.defineProperty(answer, key, { value: only[key] }); return answer; }; const tool = (name, input) => globalThis[Symbol.for('norbital.fuselage.call')]('tool', [name, input]).then((answer) => (name === 'read' ? totals(answer) : answer), (e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); const tools = new Proxy({}, { get(_, k) { return typeof k === 'string' ? (arg = {}) => tool(k, arg) : undefined; } }); ";
+	"const tool = (name, input) => globalThis[Symbol.for('norbital.fuselage.call')]('tool', [name, input]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); const tools = new Proxy({}, { get(_, k) { return typeof k === 'string' ? (arg = {}) => tool(k, arg) : undefined; } }); ";
 /** The shape `input.files` has: the conversation files a call names, in its order. */
 export const FILE_SHAPE = '{ id, name, type, size, bytes: Uint8Array }';
 // the files cross as bytes, never text: a property a file or the list lacks throws, naming the shape
 const FILES = `const fileShape = '${FILE_SHAPE}'; const strict = (target, what) => new Proxy(target, { get(t, k) { if (typeof k === 'string' && !(k in t) && k !== 'toJSON' && k !== 'then') throw new TypeError(\`\${what} has no '\${k}': \${Array.isArray(t) ? \`it is an array of \${t.length} \${fileShape}\` : \`each file is \${fileShape}\`}\`); return t[k]; } }); input.files = strict((await globalThis[Symbol.for('norbital.fuselage.call')]('files', [])).map((f, i) => strict(f, \`input.files[\${i}]\`)), 'input.files'); `;
-const headOf = (http: boolean, tool: boolean, files: boolean, inputsJson: string | undefined) =>
-	`${http ? HTTP : ''}${tool ? TOOL : ''}${inputsJson === undefined ? '' : `const inputs = Object.freeze(${inputsJson}); `}export default { run: async (input) => { ${files ? FILES : ''}`;
+const headOf = (
+	{ client, files = [], http, tool }: Pick<RunJs, 'client' | 'files' | 'http' | 'tool'>,
+	inputsJson: string | undefined
+) =>
+	`${http === undefined && client === undefined ? '' : HTTP}${client === undefined ? '' : clientHead(client)}${tool === undefined ? '' : TOOL}${inputsJson === undefined ? '' : `const inputs = Object.freeze(${inputsJson}); `}export default { run: async (input) => { ${files.length === 0 ? '' : FILES}`;
 
 /** `line:column` in the script, from a `guest.mjs` position; `undefined` inside the head (the `http` wrapper). */
 const at = (head: number, line: number, column: number): string | undefined => {
@@ -100,6 +102,8 @@ const failureOf = (error: FuselageError, head: number): string => {
 			);
 };
 const HttpCall = Schema.fromJsonString(Schema.Tuple([ScriptRequest]));
+/** What a member of `ctx` was called with. */
+const ClientCall = Schema.fromJsonString(Schema.Array(Schema.Json));
 /** Inline code's own tools: `tool(name, input)`. */
 const ToolCall = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Json]));
 /** A bytes value across the bridge: its index among the call's bytes. */
@@ -113,6 +117,7 @@ const OutCall = Schema.fromJsonString(
 	])
 );
 const decodeHttpCall = Schema.decodeUnknownOption(HttpCall);
+const decodeClientCall = Schema.decodeUnknownOption(ClientCall);
 const decodeToolCall = Schema.decodeUnknownOption(ToolCall);
 const decodeFetchCall = Schema.decodeUnknownOption(FetchCall);
 const decodeOutCall = Schema.decodeUnknownOption(OutCall);
@@ -146,54 +151,14 @@ export type PendingInnerConfirm = {
 };
 /** The catalogue's tools, for a script. */
 export type Tool = (name: string, input: unknown) => Effect.Effect<ToolAnswer>;
-/** What an inline run's calls leave: their trace, what its reads need said, and the call that paused it for the person. */
+/** What an inline run's calls leave: their trace, what its writes and starts tell the agent, and the call that paused it for the person. */
 type Crossings = {
 	readonly trace: ScriptTraceEntry[];
-	readonly notes: Map<string, string>;
+	readonly more: string[];
 	/** The refusals its calls got, in the tools' own words. */
 	readonly failed: string[];
 	paused: PendingInnerConfirm | undefined;
 };
-/** Totals `read` says by currency: `12.50 CNY, 3.00 USD`. */
-const WITH_CURRENCY = /^-?\d[\d.]* [A-Z]{3}(?:, |$)/;
-const saidByCurrency = (rows: readonly Json[]): ReadonlySet<string> =>
-	new Set(
-		rows.flatMap((row) =>
-			(isObj(row) ? [row['sum'], row['avg'], row['min'], row['max']] : []).flatMap((of) =>
-				Object.entries(isObj(of) ? of : {}).flatMap(([money, value]) =>
-					typeof value === 'string' && WITH_CURRENCY.test(value) ? [money] : []
-				)
-			)
-		)
-	);
-/**
- * Notes what a read's answer alone may not show: totals said by currency, and a page that holds fewer rows than were
- * asked, until the script asks for the next.
- */
-const noteRead = ({ notes }: Crossings, input: Json, result: Json): void => {
-	const request = isObj(input) ? input['request'] : undefined;
-	if (!isObj(request) || !isObj(result)) return;
-	for (const [name, node] of Object.entries(request)) {
-		const page = result[name];
-		if (!isObj(node) || !isObj(page)) continue;
-		if (typeof node['after'] === 'string') notes.delete(node['after']);
-		const rows = isList(page['rows']) ? page['rows'] : [page],
-			{ limit } = node;
-		for (const money of saidByCurrency(rows))
-			notes.set(
-				`${name}.${money}`,
-				`${name}: ${money} is in several currencies, so its totals are text that names each ("12.50 CNY, 3.00 USD"). For numbers, add its currency to by`
-			);
-		if (typeof page['next'] !== 'string' || (typeof limit === 'number' && limit <= rows.length)) continue;
-		const of = typeof page['total'] === 'number' ? ` of ${page['total']}` : '';
-		notes.set(
-			page['next'],
-			`${name}: the first ${rows.length}${of} rows alone were read. Page on with after: <the answer's next>, or total them with aggregate`
-		);
-	}
-};
-/** A script that changes something. */
-const WRITES = /\btools\s*\??\.\s*(?:act|run|sync|settings|decide)\b/;
 const pause = (left: Crossings, inner: PendingInnerConfirm): Answer => {
 	left.paused ??= inner;
 	return refuse('__confirm_pause__');
@@ -202,11 +167,9 @@ const callTool = Effect.fnUntraced(function* (
 	run: RunJs,
 	tool: Tool,
 	left: Crossings,
-	args: string
+	name: string,
+	input: Json
 ): Effect.fn.Return<Answer> {
-	const decoded = decodeToolCall(args);
-	if (Option.isNone(decoded)) return refuse('tool takes (name, input)');
-	const [name, input] = decoded.value;
 	const from = yield* Clock.currentTimeMillis;
 	const answer = yield* tool(name, input);
 	const ms = (yield* Clock.currentTimeMillis) - from;
@@ -217,18 +180,15 @@ const callTool = Effect.fnUntraced(function* (
 		const scope = answer.scope ?? permissionScopeOf(inner.name, inner.input);
 		return pause(left, given({ ...inner, scope, revision: answer.revision }));
 	}
-	const { result } = answer,
+	const { result, more } = answer,
+		called = scriptCall(name),
 		failed = errorIn(result);
 	const summary = summarizeCrossing(name, input, result);
 	left.trace.push(crossing(left.trace, { name, input }, { ms, ok: failed === undefined, summary }));
-	if (name === 'read') noteRead(left, input, result);
-	const { notes = [] } = answer;
-	// (nothing is written by an answer that lacks a part of what was asked)
-	if (failed === undefined && answer.partial === true && WRITES.test(run.code)) return refuse(`${name}: ${notes.join('\n')}`);
-	for (const note of notes) left.notes.set(note, note);
-	if (failed !== undefined) left.failed.push(`${name}: ${failed}`);
+	if (more !== undefined) left.more.push(`${called} also left ${JSON.stringify(more)}`);
+	if (failed !== undefined) left.failed.push(`${called}: ${failed}`);
 	// a failed call throws at its line with the tool's own words, never a value the script reads on past
-	return failed === undefined ? answered(result) : refuse(`${name}: ${failed}`);
+	return failed === undefined ? answered(result) : refuse(`${called}: ${failed}`);
 });
 const READS: ReadonlySet<string> = new Set(['GET', 'HEAD']);
 const callHttp = Effect.fnUntraced(function* (
@@ -252,13 +212,23 @@ const callHttp = Effect.fnUntraced(function* (
 	left.trace.push(crossing(left.trace, { name: 'http', input: { method, url } }, entry));
 	return Result.match(got, { onFailure: unsent, onSuccess: (response) => answered(response) });
 });
-/** Inline code's crossings: the files it was given, `tool`, and `http` for a run granted it. */
+/** Inline code's crossings: the files it was given, the members of `ctx`, `tool`, and `http` for a run granted it. */
 const serveInline = (run: RunJs, left: Crossings, member: string, args: string): Effect.Effect<Answer> => {
-	const { files = [], http, tool } = run;
+	const { client, files = [], http, tool } = run;
 	if (member === 'files' && files.length > 0) return Effect.succeed(filesGiven(files));
-	if (member === 'tool' && tool !== undefined) return callTool(run, tool, left, args);
-	if (member !== 'http') return Effect.succeed(refuse(`a script can only call http, not '${member}'`));
-	return http === undefined ? Effect.succeed(refuse('this run has no http')) : callHttp(run, http, left, args);
+	if (member === 'tool' && tool !== undefined)
+		return Option.match(decodeToolCall(args), {
+			onNone: () => Effect.succeed(refuse('tool takes (name, input)')),
+			onSome: ([name, input]) => callTool(run, tool, left, name, input)
+		});
+	const called = client === undefined || !Object.hasOwn(CLIENT_CALLS, member) ? undefined : CLIENT_CALLS[member];
+	if (client !== undefined && called !== undefined)
+		return Option.match(decodeClientCall(args), {
+			onNone: () => Effect.succeed(refuse(`ctx.${member} takes JSON`)),
+			onSome: (given) => callTool(run, client.call, left, called.entry, called.input(given))
+		});
+	if (member !== 'http') return Effect.succeed(refuse(`a script has no '${member}'`));
+	return http === undefined ? Effect.succeed(refuse('this run has no http: give run_js http: true (GET, HEAD) or http: "send"')) : callHttp(run, http, left, args);
 };
 
 type Resource = 'cpu_budget' | 'memory' | 'wall' | 'calls';
@@ -298,7 +268,7 @@ const ended = (final: GuestFinal, failures: Failures): Outcome => {
 /** Why a batch of calls does not run, with `left` of the script's calls to go. */
 const overLimit = (calls: number, left: number): Outcome | undefined => {
 	if (calls === 0)
-		return { ok: false, error: 'the script awaits something that never settles (only tool and http answer)' };
+		return { ok: false, error: 'the script awaits something that never settles (only ctx, tools and http answer)' };
 	if (calls > RUN_JS.batch)
 		return limited('calls', `At most ${RUN_JS.batch} calls per batch. This batch did not run`);
 	if (calls > left)
@@ -325,7 +295,10 @@ const drive = Effect.fnUntraced(function* (
 			turn = yield* session.take;
 			continue;
 		}
-		if (final !== null) return ended(final, failures);
+		if (final !== null)
+			return final[0] === 'ok' && calls.length > 0
+				? { ok: false, error: `The script ended before ${calls.length === 1 ? 'a call' : `${calls.length} calls`} it did not await, which never ran.` }
+				: ended(final, failures);
 		const refused = overLimit(calls.length, left);
 		if (refused !== undefined) return refused;
 		left -= calls.length;
@@ -468,6 +441,8 @@ export type RunJs = ScriptTypes & {
 	readonly guest: GuestIsolates['Service'];
 	/** Only for a run granted HTTP: the script then has `http`. */
 	readonly http: Http['Service'] | undefined;
+	/** The script then has `ctx`. */
+	readonly client?: (ClientFacts & { readonly call: Tool }) | undefined;
 	readonly tool?: Tool | undefined;
 	/** The script reads them as `input.files`, `FILE_SHAPE`, their bytes crossing as bytes. */
 	readonly files?: ScriptFiles;
@@ -550,14 +525,13 @@ export type RunJsOutcome =
 export const runJs = Effect.fn('Agents.runJs')(function* (
 	run: RunJs
 ): Effect.fn.Return<RunJsOutcome, PortFailure> {
-	const left: Crossings = { trace: [], notes: new Map(), failed: [], paused: undefined },
+	const left: Crossings = { trace: [], more: [], failed: [], paused: undefined },
 		{ trace } = left;
-	const script = yield* checkScript(run.code, run.http !== undefined, run);
+	const script = yield* checkScript(run.code, run.input, run);
 	if ('refused' in script) return { kind: 'done', trace, value: script.refused };
-	const { files = [], http, tool } = run,
-		{ blocks, js, warnings } = script,
+	const { blocks, js } = script,
 		inputs = blocks.inputs && JSON.stringify(blocks.inputs),
-		head = headOf(http !== undefined, tool !== undefined, files.length > 0, inputs),
+		head = headOf(run, inputs),
 		log = emptyLog();
 	const outcome = yield* execute({
 		guest: run.guest,
@@ -585,8 +559,7 @@ export const runJs = Effect.fn('Agents.runJs')(function* (
 		kind: 'done',
 		trace,
 		value: yield* scriptResult(result, run.keep, printed(log), trace, [
-			...warnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
-			...[...left.notes.values()].map((message) => ({ code: 'read', message })),
+			...left.more.map((message) => ({ code: 'result', message })),
 			...[...new Set(taken)].map((said) => ({ code: 'call', message: `The script went on past a call that failed: ${said}` }))
 		])
 	};

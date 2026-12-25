@@ -103,7 +103,7 @@ const workspace = Layer.unwrap(
 						default: [
 							use(
 								'run_js',
-								{ code: `return await tools.run(${JSON.stringify({ automation: 'quotes_mark', input: { title: 'Chair' } })});` },
+								{ code: `return await ctx.run('quotes_mark', ${JSON.stringify({ title: 'Chair' })});` },
 								'k1'
 							),
 							say('Marked.'),
@@ -112,7 +112,7 @@ const workspace = Layer.unwrap(
 							use(
 								'run_js',
 								{
-									code: `const id = crypto.randomUUID(); return await tools.act({ acts: { 'quotes.create': [{ id, title: 'Desk' }], 'logs.create': Array.from({ length: 60 }, (_, n) => ({ line: 'part ' + n, quote: id })) } });`
+									code: `const id = crypto.randomUUID(); return await ctx.act({ 'quotes.create': [{ id, title: 'Desk' }], 'logs.create': Array.from({ length: 60 }, (_, n) => ({ line: 'part ' + n, quote: id })) });`
 								},
 								'k2'
 							),

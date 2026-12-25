@@ -243,7 +243,7 @@ const runSaved = Effect.fnUntraced(function* (
 		{ conv, sender: as, authority, rows, ...(yield* servedBy(db, conv, authority)) }
 	);
 	if (answering.edits !== undefined)
-		answering.target = yield* editedCall(ctx, card.target, answering.edits);
+		answering.target = editedCall(card.target, answering.edits);
 	const { target } = answering;
 	// Match only the exact saved request, or the one the person edited. Repeat detection normalizes text and cannot authorize a write.
 	const granted = new Set([canonical([target.name, target.input])]);
@@ -262,7 +262,7 @@ const runSaved = Effect.fnUntraced(function* (
 	for (const file of state.files) file.call ??= call.id;
 	if ('confirm' in executed)
 		return { whole: { error: 'This call could not be executed after approval.' } };
-	const { result, trace } = executed,
+	const { result, trace, more } = executed,
 		sessionAuthority = consentAfter(answering, authority, result),
 		acts = changedActs(card.target, target),
 		edited = acts === undefined ? {} : { edited: { note: EDITED, acts } };
@@ -271,7 +271,7 @@ const runSaved = Effect.fnUntraced(function* (
 		return given({ whole, trace, made, sessionAuthority });
 	}
 	const failed = errorIn(result),
-		said = isObj(result) && failed !== undefined ? result : { answer: result },
+		said = isObj(result) && failed !== undefined ? result : given({ answer: result, more }),
 		summary = summarizeCrossing(target.name, target.input, result);
 	return given({
 		whole: { ...edited, ...said, rest: REST_NOT_RUN },

@@ -142,8 +142,7 @@ type AggColumnValue<C, K> = K extends `${infer R}.${infer F}`
 	: ColumnValue<C, K>;
 /** What `aggregate` buckets by: a readable field (or one-hop `rel.field`, or a period's end), or a date, instant or period field (by its start) truncated to a calendar unit. */
 export type Bucket<C, O = 'default'> =
-	| ReadField<C, O>
-	| HopReadField<C, O>
+	| ((ReadField<C, O> | HopReadField<C, O>) & string)
 	| { [U in Unit]: { readonly [P in U]: ReadField<C, O> | HopReadField<C, O> } }[Unit];
 type BucketOf<B> = B extends string
 	? B
@@ -166,10 +165,10 @@ type NumericField<C, O = 'default'> = NumericColumns<C, ReadField<C, O> & string
 /** What an `aggregate` measures over its scope (`where`): a `count`, sums and averages of numbers, minimums and maximums (of a period, by its start). */
 export type Measures<C, O = 'default'> = {
 	count?: true;
-	sum?: readonly NoInfer<NumericField<C, O>>[];
-	avg?: readonly NoInfer<NumericField<C, O>>[];
-	min?: readonly NoInfer<ReadField<C, O> | HopReadField<C, O>>[];
-	max?: readonly NoInfer<ReadField<C, O> | HopReadField<C, O>>[];
+	sum?: readonly NoInfer<NumericField<C, O> & string>[];
+	avg?: readonly NoInfer<NumericField<C, O> & string>[];
+	min?: readonly NoInfer<(ReadField<C, O> | HopReadField<C, O>) & string>[];
+	max?: readonly NoInfer<(ReadField<C, O> | HopReadField<C, O>) & string>[];
 	where?: NoInfer<Where<C, O>>;
 };
 /**
@@ -194,6 +193,12 @@ type AggregateRow<C, F extends string, By = never, N extends string = NumericCol
 	readonly min?: { readonly [K in F]?: Extreme<AggColumnValue<C, K>> | null };
 	readonly max?: { readonly [K in F]?: Extreme<AggColumnValue<C, K>> | null };
 };
+/** An aggregate's `Row` with the measures `A` asks for, which it always has. */
+type Asked<Row, A> = Row & {
+	readonly [M in keyof A & keyof Row & ('sum' | 'avg' | 'min' | 'max')]: A[M] extends readonly (infer F)[]
+		? Required<Pick<NonNullable<Row[M]>, F & keyof NonNullable<Row[M]>>>
+		: Row[M];
+} & (A extends { count: true } ? { readonly count: number } : unknown);
 /** The least or greatest of a field's values: of a period, its start. */
 type Extreme<V> = V extends DatePeriod ? PlainDate : V extends InstantPeriod ? Instant : V;
 /** Where a record's `history` ends: an instant, a revision, or just before an approval request. */
@@ -203,10 +208,10 @@ export type HistoryOptions<C = string> = {
 	output?: OutputName<C>;
 };
 
-// ── read requests: one layer map for pages, `ctx.query`, policies and the agent ──
+// ── read requests: one layer map for pages, `ctx.query` (server bodies, Norbius's scripts) and policies ──
 // A request names models at its root, with one nested node per declared relation. Each model is a root once. A list (a root page or a nested
 // many-layer) with no `limit` answers every row, or is refused past 10,000 (the host cap), in the root's default order; only a root pages (`after`, `next`).
-// JSON only: the same value crosses the page wire, `ctx.query` and the agent tool (`protocol/read-request.ts`).
+// JSON only: the same value crosses the page wire and `ctx.query` (`protocol/read-request.ts`).
 type Dir = 'asc' | 'desc';
 /** A deeper layer's order: its exposed fields, ascending, or `{ field: dir }`; up to four keys, then `id`. */
 export type LayerOrderBy<F extends string> =
@@ -216,27 +221,34 @@ export type LayerAggregate<C, P, O = 'default'> = {
 	count?: true;
 	sum?: readonly NoInfer<NumericColumns<PathModel<C, P>, LayerField<C, P, O> & string>>[];
 	avg?: readonly NoInfer<NumericColumns<PathModel<C, P>, LayerField<C, P, O> & string>>[];
-	min?: readonly LayerField<C, P, O>[];
-	max?: readonly LayerField<C, P, O>[];
-	by?: LayerField<C, P, O> | readonly LayerField<C, P, O>[];
+	min?: readonly (LayerField<C, P, O> & string)[];
+	max?: readonly (LayerField<C, P, O> & string)[];
+	by?: (LayerField<C, P, O> & string) | readonly (LayerField<C, P, O> & string)[];
 };
 /**
  * A root layer of `C`: the read `output` it answers (`default` when absent), its filter, fields, order and page, a text
  * or index search, an aggregate, and `as_of`. Its `where` names the output's fields, crosses only the layers it declares
  * and tests a row's state with its write syncs (`$sync`).
  */
-type RootRequest<C, O = 'default'> = {
+export type RootRequest<C, O = 'default'> = {
 	/** The model's named read output: its fixed fields and layers. The caller's policies grant it and filter its rows. */
 	output?: OutputName<C>;
 	where?: Where<C, O>;
-	fields?: readonly ReadField<C, O>[];
+	// (`& string`: a refused name's error then lists the fields there are, not this alias)
+	fields?: readonly (ReadField<C, O> & string)[];
 	order_by?: OrderBy<C, O>;
 	/** 1 to 10,000. Without it, every row, refused past 10,000 (`too_large`). */
 	limit?: number;
 	after?: Cursor;
 	/** Words, or a named index. Best match first; with `order_by`, only the rows matching every word. */
 	search?: string | IndexSearch<C>;
-	aggregate?: Omit<Measures<C, O>, 'where'> & { by?: Bucket<C, O> | readonly Bucket<C, O>[] };
+	aggregate?: Omit<Measures<C, O>, 'where'> & {
+		// (written out for the same reason)
+		by?:
+			| ((ReadField<C, O> | HopReadField<C, O>) & string)
+			| Exclude<Bucket<C, O>, string>
+			| readonly (((ReadField<C, O> | HopReadField<C, O>) & string) | Exclude<Bucket<C, O>, string>)[];
+	};
 	/**
 	 * An ISO instant: the root and its layers as they stood then (folded from history). In a write callback, `'act'`:
 	 * the stored rows overlaid with the rows of every key of this act (`WriteCtx.query`). `'approved'`: the stored rows and
@@ -246,9 +258,9 @@ type RootRequest<C, O = 'default'> = {
 	as_of?: Instant | 'act' | 'approved';
 };
 /** A deeper layer `P` of `C`'s output `O`: `where` filters that layer's rows (a list) or nulls it (a ref), never removing the root. */
-type LayerRequest<C, P, O = 'default'> = {
+export type LayerRequest<C, P, O = 'default'> = {
 	where?: LayerWhere<C, P, O>;
-	fields?: readonly LayerField<C, P, O>[];
+	fields?: readonly (LayerField<C, P, O> & string)[];
 	order_by?: LayerOrderBy<LayerField<C, P, O> & string>;
 	/** 1 to 10,000 rows per parent row. Without it, every row of each parent, refused past 10,000 (`too_large`). */
 	limit?: number;
@@ -280,19 +292,26 @@ export type OutputOf<R, C> = C extends keyof R
 type RequestChildren<C, P extends string, Node, O> = {
 	[Relation in Exclude<keyof Node, ReadOption>]: Relation extends string
 		? `${P}.${Relation}` extends ReadPath<C, O>
-			? LayerRequest<C, `${P}.${Relation}`, O> & RequestChildren<C, `${P}.${Relation}`, Node[Relation], O>
+			? LayerRequest<C, `${P}.${Relation}`, O> & TotalsOnly<Node[Relation]> & RequestChildren<C, `${P}.${Relation}`, Node[Relation], O>
 			: `error: '${P}.${Relation}' is not a read layer this output declares`
 		: never;
 };
+/** What a layer that asks for totals leaves out: they answer no rows. */
+type TotalsOnly<Node> = Node extends { readonly aggregate: object }
+	? {
+			fields?: 'error: an aggregate answers totals, not rows, and takes no fields; a page has its total already';
+			search?: 'error: an aggregate takes no search';
+		}
+	: {};
 /** Each root and nested relation is checked against its selected output. */
 type RequestSpec<R> = {
 	[C in keyof R]: C extends ReadableName
-		? RootRequest<C, OutputOf<R, C>> & RequestChildren<C, C, R[C], OutputOf<R, C>>
-		: `error: '${C & string}' is no read root`;
+		? RootRequest<C, OutputOf<R, C>> & TotalsOnly<R[C]> & RequestChildren<C, C, R[C], OutputOf<R, C>>
+		: `error: '${C & string}' is no model that can be read here`;
 };
 /**
  * A read request literal, checked exactly: an unknown key, path, field or option fails to type-check (and is refused at
- * run time). The same JSON tree serves pages, server `ctx.query`, policy verdicts and the agent's `read` tool. Each root
+ * run time). The same JSON tree serves pages, `ctx.query` and policy verdicts. Each root
  * appears once; relations nest under their parent, never as dotted keys. The caller's `where`, a view's prefilter and
  * the granting policy compose per root (`where` ANDed, `limit` capped), so nothing widens the policy; one answer page is
  * at most 4 MiB. Derive several views of one root from one read on the client. A past state is `as_of` on the root; a
@@ -312,8 +331,8 @@ type SubAnswer<C, Q extends string, R, T, S> = S extends keyof OneRels<T>
 	? LayerRow<C, Q, R> | null
 	: At<R, Q> extends { aggregate: infer A }
 		? A extends { by: infer By }
-			? readonly LayerAggRow<C, Q, OutputOf<R, C>, By>[]
-			: LayerAggRow<C, Q, OutputOf<R, C>>
+			? readonly Asked<LayerAggRow<C, Q, OutputOf<R, C>, By>, A>[]
+			: Asked<LayerAggRow<C, Q, OutputOf<R, C>>, A>
 		: readonly LayerRow<C, Q, R>[];
 /**
  * One row of layer `P` of the root's output: `id`, its picked fields (all the output exposes there without `fields`),
@@ -346,8 +365,8 @@ export type PageTotal<N> = 'after' extends keyof N ? { readonly total?: number }
 type RootAnswer<C extends string, R> =
 	At<R, C> extends { aggregate: infer A }
 		? A extends { by: infer B }
-			? Page<AggRow<C, B, OutputOf<R, C>>>
-			: AggRow<C, never, OutputOf<R, C>>
+			? Page<Asked<AggRow<C, B, OutputOf<R, C>>, A>>
+			: Asked<AggRow<C, never, OutputOf<R, C>>, A>
 		: At<R, C> extends { search: object }
 			? Page<RootRow<C, R> & { readonly $distance: number }>
 			: Page<RootRow<C, R>> & PageTotal<At<R, C>>;
@@ -607,7 +626,7 @@ export type ActOptions = {
 };
 export type ActMap = Readonly<Record<string, unknown>>;
 export type ActMapInput<A extends ActMap> = A & {
-	readonly [N in keyof A]: N extends Callable ? NoInfer<ActInput<N>> : never;
+	readonly [N in keyof A]: N extends Callable ? NoInfer<ActInput<N>> : `error: '${N & string}' is no write that can be made here: a write goes under '<model>.<verb>', as 'orders.update'`;
 };
 export type ActMapOutput<A extends ActMap> = {
 	readonly [N in keyof A]: ActOutput<N>;
@@ -645,23 +664,23 @@ export type Running = { kind: 'running'; run: Id<'sys_run'> };
  * observed revision, checked before commit (`ActConflict` when it moved).
  *
  * Pages, automations (as their policies), model effects (as the writer) and the test kit call it; write callbacks
- * return sets and carried rows instead, verdicts return a verdict, syncs return rows. The agent's `act` tool sends one
- * `{ acts: { '<model>.<verb>': inputs } }` down the same decoder and commit path.
+ * return sets and carried rows instead, verdicts return a verdict, syncs return rows.
  * @example
  * yield* ctx.act({ 'orders.update': [{ target: order, set: { notes } }] }, { key: `notes:${order.id}` });
  * const loan = new_id('loans');
  * yield* ctx.act({ 'loans.create': [{ id: loan, amount }], 'loan_repayments.create': schedule.map((due) => ({ loan, ...due })) });
  */
 export interface Act {
-	<const A extends ActMap>(
-		acts: ActMapInput<A>,
-		options?: ActOptions
-	): Eff<Committed<ActMapOutput<A>> | PendingApproval, ActRefused | ActConflict | ActUnknown>;
 	/** A runtime-indexed map is checked at the native boundary. */
 	<const A extends Readonly<Record<string, Json>>>(
 		acts: string extends keyof A ? A : never,
 		options?: ActOptions
 	): Eff<Committed<Readonly<Record<string, Json>>> | PendingApproval, ActRefused | ActConflict | ActUnknown>;
+	// (last, as TypeScript explains a refused call by the last overload)
+	<const A extends ActMap>(
+		acts: ActMapInput<A>,
+		options?: ActOptions
+	): Eff<Committed<ActMapOutput<A>> | PendingApproval, ActRefused | ActConflict | ActUnknown>;
 }
 
 // ── contexts ──

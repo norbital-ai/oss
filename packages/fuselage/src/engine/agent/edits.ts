@@ -8,8 +8,6 @@ import { parse_callable } from '../callables/parse.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { isList, isObj } from './json.ts';
 import { AgentRefusal } from './schema.ts';
-import { withFiles } from './tools/act.ts';
-import type { ToolContext } from './tools/types.ts';
 
 type Call = { readonly name: string; readonly input: Json };
 
@@ -65,19 +63,11 @@ export const checkEdits = Effect.fnUntraced(function* (
 	}
 });
 
-/** The held call with the person's rows in place of its own, filed as `act` files them so its one grant matches. */
-export const editedCall = Effect.fnUntraced(function* <C extends Call>(
-	x: ToolContext,
-	call: C,
-	edits: ActEdits
-) {
-	const rows: Record<string, Json> = {};
-	for (const [callable, given] of Object.entries(edits))
-		rows[callable] = yield* withFiles(x, callable, given);
-	return isObj(call.input)
-		? { ...call, input: { ...call.input, acts: { ...heldActs(call), ...rows } } }
+/** The held call with the person's rows in place of its own. */
+export const editedCall = <C extends Call>(call: C, edits: ActEdits): C =>
+	isObj(call.input)
+		? { ...call, input: { ...call.input, acts: { ...heldActs(call), ...edits } } }
 		: call;
-});
 
 /** A row without the revision its form loaded, which is no change of the person's. */
 const written = (row: Json): Json =>

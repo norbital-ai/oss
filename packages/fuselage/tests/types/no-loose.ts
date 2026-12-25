@@ -2,7 +2,6 @@
 // surface answers. `LooseAt` names the paths that do not; each surface below must name none.
 import type { BigDecimal, Effect } from 'effect';
 import type { BoardProps, FormProps, RecordOf, TableProps } from '@norbital-ai/ui';
-import type { CodeModeReadAnswer } from '../../src/decl/code-mode.ts';
 import type { ReadAnswer } from '../../src/decl/ctx.ts';
 import type { AuthoredModelName, AutomationName, ReadableName } from '../../src/decl/names.ts';
 import type {
@@ -65,23 +64,8 @@ typed<{ automation: AutomationCtx; page: PageContext }>();
 type Asked = {
 	readonly orders: { readonly customer: {}; readonly lines: {} };
 	readonly customers: { readonly aggregate: { readonly by: 'tier'; readonly count: true; readonly max: readonly ['created_at'] } };
-	readonly sites: { readonly history: true; readonly approvals: true };
 };
 typed<ReadAnswer<Asked>>();
-
-// ── a script's reads, as Norbius holds them ──
-type Everything = {
-	readonly reads: { readonly [M in ReadableName]: 'default' };
-	readonly acts: {};
-	readonly automations: AutomationName;
-	readonly syncs: {};
-	readonly ledgers: '$runs' | '$approvals' | '$logs' | '$audit';
-	readonly settings: 'none';
-	readonly tools: never;
-};
-typed<CodeModeReadAnswer<Everything, Asked>>();
-typed<CodeModeReadAnswer<Everything, { readonly mine: { readonly model: 'orders'; readonly customer: {} } }>>();
-typed<CodeModeReadAnswer<Everything, { readonly $runs: {}; readonly $approvals: {}; readonly $logs: {}; readonly $audit: {} }>>();
 
 // ── what a view hands the page back ──
 type Given<Callback> = Callback extends (...args: infer P) => unknown ? P : never;

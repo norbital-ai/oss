@@ -1,9 +1,12 @@
-// The types a Code Mode script is checked against: `tools` as `CodeModeTools<Scope>` of `decl/code-mode.ts`, narrowed to
-// what this actor may read, write and start. The workspace's own shapes are never spelled here; the checker derives them.
+// The types a Code Mode script is checked against: `ctx`, the pages' own client, over the names this actor may read, write
+// and start (`scriptNames`), and `tools`, those of `CodeModeTools` the step holds. The workspace's shapes are never
+// spelled here; the checker derives them.
 import type { Kind } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import { automation_fields } from '../../decl/runtime/automation-input.ts';
-import { layered, type EngineManifest } from '../manifest.ts';
+import type { Authority } from '../contracts.ts';
+import type { EngineManifest } from '../manifest.ts';
+import { scriptNames } from './code-mode-names.ts';
 import { isList, isObj } from './json.ts';
 import type { AgentTool } from './tools/types.ts';
 
@@ -161,18 +164,8 @@ export const SCRIPT_GLOBALS = SCRIPT_GLOBAL_MEMBERS.split('\n')
 	.map((line) => `declare ${line}`)
 	.join('\n');
 
-/** Script methods that write: record writes, automation starts, decisions, settings and syncs. */
-export const MUTATING_SDK_METHODS: ReadonlySet<string> = new Set([
-	'act',
-	'run',
-	'decide',
-	'settings',
-	'sync'
-]);
-
 /** The actor's reach over the workspace, as literal names (`workspaceScope`). */
 export type WorkspaceScope = {
-	readonly outputs: (model: string) => readonly string[];
 	/** The columns and nested relations a write may set at `path`; every one the model declares for an administrator. */
 	readonly writable: (
 		model: string,
@@ -181,19 +174,16 @@ export type WorkspaceScope = {
 	) => ReadonlySet<string>;
 	readonly acts: ReadonlySet<string>;
 	readonly automations: ReadonlySet<string>;
-	/** File syncs (`<model>.<sync>`) and the modes each runs in. */
-	readonly syncs: ReadonlyMap<string, readonly ('import' | 'template' | 'export')[]>;
-	readonly admin: boolean;
+	/** The syncs (`<model>.<sync>`) they may start. */
+	readonly syncs: ReadonlySet<string>;
 	readonly settings: 'none' | 'own' | 'workspace';
 };
 
 /** The tools `NativeCodeModeTools` types; any other is typed by its JSON Schemas. */
 const NATIVE_SCRIPT_TOOLS = new Set([
-	'read',
-	'act',
-	'run',
-	'sync',
-	'decide',
+	'runs',
+	'logs',
+	'audit',
 	'settings',
 	'read_file',
 	'read_output',
@@ -206,154 +196,94 @@ const NATIVE_SCRIPT_TOOLS = new Set([
 	'geocode'
 ]);
 
-const union = (items: Iterable<string>): string => literals([...new Set(items)].sort());
 const members = (entries: readonly string[]): string =>
 	entries.length === 0 ? '{}' : `{\n${entries.join('\n')}\n}`;
 
-/** The columns granted for one callable (`CodeModeWriteGrant`): `'all'`, `true` for a delete, or each layer's columns. */
-function writeGrant(
-	m: EngineManifest,
-	scope: WorkspaceScope,
-	callable: string
-): string | undefined {
-	const dot = callable.lastIndexOf('.'),
-		model = callable.slice(0, dot),
-		verb = callable.slice(dot + 1);
-	const all = layered(m);
-	if (all.models[model] === undefined) return undefined;
-	if (verb === 'delete') return 'true';
-	if (scope.admin) return "'all'";
-	const as = verb === 'update' ? 'update' : 'create';
-	const paths = Object.entries(all.exposures[model]?.[as]?.columns ?? {}).map(([path, columns]) => {
-		const granted = scope.writable(model, as, path);
-		return [path, columns, columns.filter((column) => granted.has(column))] as const;
-	});
-	return paths.every(
-		([, columns, granted]) => granted.length > 0 && granted.length === columns.length
-	)
-		? "'all'"
-		: `{ ${paths.flatMap(([path, , granted]) => (granted.length === 0 ? [] : [`readonly ${JSON.stringify(path)}: ${union(granted)}`])).join('; ')} }`;
-}
-
-/** The literal names of `CodeModeScope`: what this actor reads, writes, starts and calls. */
-function scopeType(
-	m: EngineManifest,
-	scope: WorkspaceScope,
-	tools: readonly string[],
-	ledgers: readonly string[]
-): string {
-	const reads = Object.keys(layered(m).models)
-		.sort()
-		.flatMap((model) => {
-			const outputs = scope.outputs(model);
-			return outputs.length === 0 ? [] : [`readonly ${safeKeyOf(model)}: ${union(outputs)};`];
-		});
-	const acts = [...scope.acts].sort().flatMap((callable) => {
-		const grant = writeGrant(m, scope, callable);
-		return grant === undefined ? [] : [`readonly ${JSON.stringify(callable)}: ${grant};`];
-	});
-	const syncs = Object.entries(
-		Object.groupBy(scope.syncs, ([full]) => full.slice(0, full.indexOf('.')))
-	).map(
-		([model, of = []]) =>
-			`readonly ${safeKeyOf(model)}: { ${of.map(([full, modes]) => `readonly ${safeKeyOf(full.slice(model.length + 1))}: ${union(modes)}`).join('; ')} };`
-	);
-	const automations = [...scope.automations].filter((name) => {
-		const spec = m.automations[name];
-		return spec !== undefined && spec.agent !== 'never';
-	});
-	return `{
-readonly reads: ${members(reads)};
-readonly acts: ${members(acts)};
-readonly automations: ${union(automations)};
-readonly syncs: ${members(syncs)};
-readonly ledgers: ${union(ledgers)};
-readonly settings: ${JSON.stringify(scope.settings)};
-readonly tools: ${union(tools)};
-}`;
-}
-
 const SDK = "import('@norbital-ai/fuselage')";
-/** A call's full path (`tools.act.<model>.<verb>`), from the short name the catalogue lists it by. */
+/** A call's full path (`ctx.act.<model>.<verb>`), from the short name the catalogue lists it by. */
 const callPath = (named: string, scope: WorkspaceScope, tools: readonly DeclaredTool[]): string => {
-	if (scope.acts.has(named)) return `tools.act.${named}`;
-	if (scope.syncs.has(named)) return `tools.sync.${named}`;
+	if (scope.acts.has(named)) return `ctx.act.${named}`;
+	if (scope.syncs.has(named)) return `ctx.sync_control.${named}`;
 	return tools.some((tool) => tool.name === named) ? `tools.${named}` : named;
 };
-/** What one call takes as types: the `exact` one its input is checked by, and the one `shown` to whoever writes it. */
-export type InputType = { readonly exact: string; readonly shown: string };
-const same = (type: string): InputType => ({ exact: type, shown: type });
-
+/** One call: the type of what it takes, for the checker to spell out, and the call as a script writes it around that. */
+export type CallInput = { readonly type: string; readonly call: (input: string) => string };
 /**
- * The type of what one call takes, for the checker to spell out: `tools.read.<model>[.<relation>]`, `tools.act.<model>.<verb>`,
- * `tools.run.<automation>`, `tools.sync.<model>.<sync>` or any other `tools.<name>`, or a write, sync or tool as the
- * catalogue lists it; undefined for what this actor does not hold.
+ * What one call takes: `ctx.query.<model>[.<relation>]`, `ctx.act.<model>.<verb>`, `ctx.run.<automation>`,
+ * `ctx.sync_control.<model>.<sync>` or `tools.<name>`, or a write, sync or tool as the catalogue lists it; undefined for
+ * what this actor does not hold.
  */
-export function inputType(
+export function callInput(
 	named: string,
 	scope: WorkspaceScope,
 	tools: readonly DeclaredTool[]
-): InputType | undefined {
-	const [, name = '', of = ''] =
-		/^tools\.([^.]+)(?:\.(.+))?$/.exec(callPath(named, scope, tools)) ?? [];
-	if (!tools.some((tool) => tool.name === name)) return undefined;
-	const held = new Map([
-		['read', of !== ''],
-		['act', scope.acts.has(of)],
-		['run', scope.automations.has(of)],
-		['sync', scope.syncs.has(of)]
-	]);
-	if (!(held.get(name) ?? of === '')) return undefined;
-	const quoted = JSON.stringify(of),
-		dot = of.lastIndexOf('.');
-	switch (name) {
-		case 'read':
+): CallInput | undefined {
+	const path = callPath(named, scope, tools),
+		[, tool] = /^tools\.([^.]+)$/.exec(path) ?? [];
+	if (tool !== undefined)
+		return tools.some(({ name }) => name === tool)
+			? { type: `Parameters<typeof tools[${JSON.stringify(tool)}]>[0]`, call: (input) => `tools.${tool}(${input})` }
+			: undefined;
+	const [, member, of = ''] = /^ctx\.(query|act|run|sync_control)\.(.+)$/.exec(path) ?? [],
+		quoted = JSON.stringify(of);
+	switch (member) {
+		case 'query':
 			return {
-				exact: `${SDK}.CodeModeReadNode<CodeModeScope, ${quoted}>`,
-				shown: `${SDK}.CodeModeReadShown<CodeModeScope, ${quoted}>`
+				type: `${SDK}.CodeModeQueryShown<${quoted}>`,
+				call: (input) => (of.includes('.') ? `ctx.query, at ${of}: ${input}` : `ctx.query({ ${of}: ${input} })`)
 			};
 		case 'act':
-			return same(`NonNullable<${SDK}.CodeModeActs<CodeModeScope>[${quoted}]>`);
+			return scope.acts.has(of)
+				? { type: `${SDK}.ActInput<${quoted}>`, call: (input) => `ctx.act({ ${quoted}: ${input} })` }
+				: undefined;
 		case 'run':
-			return same(
-				`${SDK}.CodeModeInputFor<${SDK}.CodeModeRunInput<CodeModeScope>, { readonly automation: ${quoted} }>`
-			);
-		case 'sync':
-			return same(
-				`${SDK}.CodeModeInputFor<${SDK}.CodeModeSyncInput<CodeModeScope>, { readonly model: ${JSON.stringify(of.slice(0, dot))}; readonly sync: ${JSON.stringify(of.slice(dot + 1))} }>`
-			);
+			return scope.automations.has(of)
+				? { type: `${SDK}.StartInput<${quoted}>`, call: (input) => `ctx.run(${quoted}, ${input})` }
+				: undefined;
+		case 'sync_control': {
+			const names = of.split('.').map((name) => JSON.stringify(name)).join(', ');
+			return scope.syncs.has(of)
+				? { type: `${SDK}.SyncControlInput<${names}>`, call: (input) => `ctx.sync_control(${names}, ${input})` }
+				: undefined;
+		}
 		default:
-			return same(`Parameters<typeof tools[${JSON.stringify(name)}]>[0]`);
+			return undefined;
 	}
 }
 
+/** The workspace a script has a client of, as one actor reaches it. */
+export type ScriptWorkspace = {
+	readonly manifest: EngineManifest;
+	readonly authority: Authority;
+	readonly scope: WorkspaceScope;
+};
 /**
- * The declarations a script is checked under: `tools`, `input` and the isolate's globals. Without a workspace (an
- * automation's `infer`, lent a few read-only tools) every tool is typed by its JSON Schemas.
+ * The declarations a script is checked under: `ctx`, `tools`, `input` and the isolate's globals. Without a workspace (an
+ * automation's `infer`, lent a few read-only tools) there is no `ctx`, and every tool is typed by its JSON Schemas.
  */
 export function buildCodeModeScopeDts(
-	workspace: { readonly manifest: EngineManifest; readonly scope: WorkspaceScope } | undefined,
+	workspace: ScriptWorkspace | undefined,
 	tools: readonly DeclaredTool[],
-	options: { readonly http: boolean; readonly files: boolean; readonly ledgers: readonly string[] }
+	options: { readonly http: boolean; readonly files: boolean }
 ): string {
 	const sorted = byName(tools);
 	const native =
 			workspace === undefined ? [] : sorted.filter((t) => NATIVE_SCRIPT_TOOLS.has(t.name)),
 		extra = sorted.filter((t) => !native.includes(t));
 	return [
-		"import type { CodeModeHttpRequest, CodeModeHttpResponse, CodeModeScriptInput, CodeModeTools as SdkTools, Json } from '@norbital-ai/fuselage';",
+		"import type { CodeModeHttpRequest, CodeModeHttpResponse, CodeModeScriptInput, CodeModeTools as SdkTools, Json, ScriptCtx } from '@norbital-ai/fuselage';",
 		'export {};',
+		...(workspace === undefined
+			? []
+			: [scriptNames(workspace.manifest, workspace.authority, workspace.scope)]),
 		'declare global {',
 		`type CodeModeExtraTools = ${members(extra.map(declared))};`,
-		workspace === undefined
-			? 'type CodeModeTools = CodeModeExtraTools;'
-			: `type CodeModeScope = ${scopeType(
-					workspace.manifest,
-					workspace.scope,
-					native.map((t) => t.name),
-					options.ledgers
-				)};
-type CodeModeTools = SdkTools<CodeModeScope, CodeModeExtraTools>;`,
+		...(workspace === undefined
+			? ['type CodeModeTools = CodeModeExtraTools;']
+			: [
+					`type CodeModeTools = SdkTools<${JSON.stringify(workspace.scope.settings)}, ${literals(native.map((t) => t.name))}, CodeModeExtraTools>;`,
+					`const ctx: ScriptCtx<${JSON.stringify(workspace.authority.actor.kind)}>;`
+				]),
 		'const tools: CodeModeTools;',
 		'function tool<K extends keyof CodeModeTools>(name: K, input?: Json): Promise<Json>;',
 		...(options.http

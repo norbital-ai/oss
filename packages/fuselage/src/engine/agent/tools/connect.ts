@@ -123,7 +123,7 @@ export function bindConnect(x: ToolContext, add: AddTool, member: string): void 
 			);
 		// Keep the same identity on replay. A failed binding must not strand an installation.
 		const instance = i.envoy === undefined ? undefined : requestId(x, `${id}:instance`);
-		const outcome = yield* commitActs(
+		const { written } = yield* commitActs(
 			x,
 			{
 				acts: {
@@ -144,9 +144,9 @@ export function bindConnect(x: ToolContext, add: AddTool, member: string): void 
 			id
 		);
 		const made =
-			outcome.kind === 'committed'
-				? outcome.records.find((record) => record.model === 'sys_integration')
+			written.kind === 'committed'
+				? written.records.find((record) => record.model === 'sys_integration')
 				: undefined;
-		return made === undefined ? ok(outcome) : pairing(made.id, i.integration);
+		return made === undefined ? ok(written) : pairing(made.id, i.integration);
 	});
 }

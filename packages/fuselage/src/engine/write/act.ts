@@ -471,8 +471,9 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	}
 	const admitted = auth.admin ? undefined : admit(cat, auth, r.model, f.items, pre);
 	if (admitted !== undefined && 'kind' in admitted) return admitted;
+	// (an agent may name a file that is not there, so an administrator's own writes alone go unjudged)
 	if (
-		!auth.admin &&
+		(!auth.admin || auth.agent !== undefined) &&
 		sync === undefined &&
 		(auth.actor.kind === 'member' ||
 			auth.actor.kind === 'visitor' ||

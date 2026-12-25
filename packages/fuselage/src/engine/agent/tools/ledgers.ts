@@ -1,86 +1,20 @@
-// What `read` answers beside records: the workspace's own ledgers ($runs, $approvals, $logs, $audit), newest first, and
-// a record's $history and $approvals.
+// The workspace's own ledgers, newest first: `tools.runs`, `tools.logs` and `tools.audit`.
 import { Effect, Option, Schema } from 'effect';
-import { AuditQuery, type AuditRecord, type AuditSummary } from '@norbital-ai/host-api';
+import type { AuditRecord, AuditSummary } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
-import { FuselageError } from '../../../protocol/errors.ts';
 import { actor_ref } from '../../access/actor.ts';
 import type { Authority } from '../../contracts.ts';
-import { MadeBy, readLog, runLog } from '../../log.ts';
-import { lower_read, readableBy } from '../../query/engine.ts';
+import { readLog, runLog } from '../../log.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, visible_run_names } from '../../runs/rows.ts';
-import type { ToolAnswer } from '../ai.ts';
-import { given, isList, isObj } from '../json.ts';
-import { HistoryRevisions } from './definitions.ts';
-import { err, guard, ok } from './helpers.ts';
-import { askedAsRecords } from './ledger-rows.ts';
-import { CLOSED, type ToolContext } from './types.ts';
+import { given, isObj } from '../json.ts';
+import { auditTool, logsTool, runsTool } from './definitions.ts';
+import { err, type InputOf, ok } from './helpers.ts';
+import type { AddTool, ToolContext } from './types.ts';
 
 const decodeRunsAfter = Schema.decodeUnknownOption(
 	Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String]))
 );
-const MemberLabelRow = Schema.Struct({
-	id: Schema.String,
-	label: Schema.NullOr(Schema.String)
-});
-
-const Instant = Schema.String.check(
-	Schema.makeFilter((v) => !Number.isNaN(Date.parse(v)) || 'an ISO instant')
-);
-const Limit = Schema.Number.check(Schema.isInt());
-const RunsNode = Schema.Struct({
-	id: Schema.optionalKey(Schema.String),
-	automation: Schema.optionalKey(Schema.String),
-	status: Schema.optionalKey(
-		Schema.Literals(['queued', 'running', 'succeeded', 'failed', 'cancelled', 'skipped'])
-	),
-	cause: Schema.optionalKey(Schema.String),
-	since: Schema.optionalKey(Instant),
-	until: Schema.optionalKey(Instant),
-	limit: Schema.optionalKey(Limit),
-	after: Schema.optionalKey(Schema.String)
-});
-const LogsNode = Schema.Struct({
-	level: Schema.optionalKey(Schema.Literals(['info', 'warn', 'error'])),
-	text: Schema.optionalKey(Schema.String),
-	...MadeBy.fields,
-	run: Schema.optionalKey(Schema.String),
-	conversation: Schema.optionalKey(Schema.String),
-	since: Schema.optionalKey(Schema.String),
-	until: Schema.optionalKey(Schema.String),
-	limit: Schema.optionalKey(Limit),
-	after: Schema.optionalKey(Schema.String)
-});
-const {
-	actor_kind: _kind,
-	invocation: _invocation,
-	order: _order,
-	after: _after,
-	...AUDIT_FILTERS
-} = AuditQuery.fields;
-/** The most events one page holds, however many are asked, as of every ledger. */
-const AUDIT_PAGE = 200;
-const AuditNode = Schema.Struct({
-	id: Schema.optionalKey(Schema.String),
-	after: Schema.optionalKey(Schema.NonEmptyString),
-	...AUDIT_FILTERS
-});
-const ApprovalsNode = Schema.Struct({
-	model: Schema.optionalKey(Schema.String),
-	ids: Schema.optionalKey(Schema.Array(Schema.String)),
-	all: Schema.optionalKey(Schema.Boolean),
-	limit: Schema.optionalKey(Limit)
-});
 const RunList = Schema.Struct({ ...RunViewRow.fields, finished: Schema.NullOr(Schema.String), matches: Schema.Int });
-
-const ledgerNode = <S extends Schema.Top & { readonly DecodingServices: never }>(
-	schema: S,
-	root: string,
-	node: unknown
-) =>
-	Schema.decodeUnknownEffect(schema, CLOSED)(node).pipe(
-		Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', `${root}: ${error.message}`, error))
-	);
 
 type RunRow = typeof RunList.Type;
 type RunView = NonNullable<ReturnType<typeof run_view>>;
@@ -146,12 +80,11 @@ const automationMatch = (automation: string | undefined) => {
 		: { name: automation, start: null };
 };
 
-const readRuns = Effect.fn('AgentTool.runs')(function* (x: ToolContext, node: unknown) {
-	const a = x.authority,
-		i = yield* ledgerNode(RunsNode, '$runs', node);
+const readRuns = Effect.fn('AgentTool.runs')(function* (x: ToolContext, i: InputOf<typeof runsTool>) {
+	const a = x.authority;
 	const after = Option.getOrNull(decodeRunsAfter(i.after ?? ''));
 	if (i.after !== undefined && after === null)
-		return err('$runs: after is a next a page answered.');
+		return err('after is a next a page answered.');
 	const limit = Math.min(Math.max(1, i.limit ?? 20), 100),
 		{ name, start } = automationMatch(i.automation);
 	const rows = yield* x.engine.db.rows(RunList, {
@@ -199,17 +132,10 @@ const readRuns = Effect.fn('AgentTool.runs')(function* (x: ToolContext, node: un
 	});
 });
 
-const readableTo = ({ authority, bindings, engine: e }: ToolContext) =>
-	readableBy(e.read, e.manifest, authority, bindings);
-
-const readApprovals = Effect.fn('AgentTool.approvals')(function* (x: ToolContext, node: unknown) {
-	const { limit, ...filter } = yield* ledgerNode(ApprovalsNode, '$approvals', node);
-	const rows = yield* x.engine.approvals.list(filter, x.authority, readableTo(x));
-	return ok({ rows: rows.slice(0, limit), total: rows.length, next: null });
-});
-
-const readLogs = Effect.fn('AgentTool.logs')(function* (x: ToolContext, node: unknown) {
-	const { level, after, limit: asked, ...rest } = yield* ledgerNode(LogsNode, '$logs', node);
+const readLogs = Effect.fn('AgentTool.logs')(function* (
+	x: ToolContext,
+	{ level, after, limit: asked, ...rest }: InputOf<typeof logsTool>
+) {
 	const limit = Math.min(Math.max(1, asked ?? 50), 200);
 	// (a line keeps its connection's id, which a script seldom has: its name finds it)
 	const named =
@@ -220,7 +146,7 @@ const readLogs = Effect.fn('AgentTool.logs')(function* (x: ToolContext, node: un
 					params: [rest.connection]
 				});
 	if (named.length > 1)
-		return err(`$logs: ${named.length} connections are called '${rest.connection}'. Give one's id: ${named.map(({ id }) => id).join(', ')}`);
+		return err(`${named.length} connections are called '${rest.connection}'. Give one's id: ${named.map(({ id }) => id).join(', ')}`);
 	const rows = yield* readLog(
 		{ logs: x.logs, db: x.engine.db },
 		{ ...rest, ...given({ connection: named[0]?.id ?? rest.connection, min: level, before: after }), limit }
@@ -259,151 +185,29 @@ const auditRow = ({ subject, ...event }: AuditSummary | AuditRecord) => ({
 
 const readAudit = Effect.fn('AgentTool.audit')(function* (
 	audit: NonNullable<ToolContext['engine']['audit']>,
-	node: unknown
+	{ id, limit = 50, ...query }: InputOf<typeof auditTool>
 ) {
-	const asked = isObj(node) && typeof node['limit'] === 'number' ? { ...node, limit: Math.min(node['limit'], AUDIT_PAGE) } : node,
-		{ id, ...query } = yield* ledgerNode(AuditNode, '$audit', asked);
 	if (id === undefined) {
-		const { rows, next } = yield* audit.query({ order: 'newest', ...query });
+		const { rows, next } = yield* audit.query({ order: 'newest', limit: Math.min(Math.max(1, limit), 200), ...query });
 		return ok({ rows: rows.map(auditRow), next });
 	}
 	const event = yield* audit.detail(id);
-	return event === null ? err(`$audit: no event ${id}.`) : ok({ rows: [auditRow(event)], next: null });
+	return event === null ? err(`no event ${id}.`) : ok({ rows: [auditRow(event)], next: null });
 });
 
-export function ledgerRoots(x: ToolContext): {
-	readonly [root: string]: (node: Json) => Effect.Effect<ToolAnswer>;
-} {
-	const a = x.authority,
-		{ audit } = x.engine,
-		{ tz } = x.engine.manifest.workspace;
-	if (a.actor.kind !== 'member') return {};
-	return {
-		$runs: askedAsRecords('$runs', tz, (node) => guard(readRuns(x, node))),
-		$approvals: askedAsRecords('$approvals', tz, (node) => guard(readApprovals(x, node))),
-		...(a.admin ? { $logs: askedAsRecords('$logs', tz, (node) => guard(readLogs(x, node))) } : {}),
-		...(audit !== undefined && a.admin && !a.actor.external
-			? { $audit: askedAsRecords('$audit', tz, (node) => guard(readAudit(audit, node))) }
-			: {})
-	};
-}
-
-/** Each record's revisions as the caller may read them, all in one read. */
-const recordHistories = Effect.fn('AgentTool.recordHistories')(function* (
-	x: ToolContext,
-	model: string,
-	ids: readonly string[],
-	output: string | undefined
-) {
-	const irs = yield* Effect.forEach(ids, (id) =>
-		lower_read(x.engine.manifest, 'history', [model, id, output === undefined ? {} : { output }])
-	);
-	return yield* Schema.decodeUnknownEffect(Schema.Array(HistoryRevisions))(
-		yield* x.engine.read(irs, { as: 'caller', authority: x.authority }, x.bindings)
-	).pipe(
-		Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message, error))
-	);
-});
-
-const memberLabels = Effect.fnUntraced(function* (x: ToolContext, ids: readonly string[]) {
-	if (ids.length === 0) return new Map<string, string | null>();
-	const rows = yield* x.engine.db.rows(MemberLabelRow, {
-		text: 'SELECT id, coalesce(name, email, phone) AS label FROM sys_user WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))',
-		params: [JSON.stringify(ids)]
+export function bindLedgers(x: ToolContext, add: AddTool): void {
+	const { actor, admin } = x.authority,
+		{ audit } = x.engine;
+	if (actor.kind !== 'member') return;
+	add(runsTool, function* (asked) {
+		return yield* readRuns(x, asked);
 	});
-	return new Map(rows.map(({ id, label }) => [id, label] as const));
-});
-
-/** Who made a revision, as the caller reads it: a member by their label, else the kind of actor. */
-const madeBy = (
-	actor: { readonly kind: string; readonly id: string } | null,
-	labels: ReadonlyMap<string, string | null>
-) => {
-	if (actor === null) return null;
-	return actor.kind === 'member' ? (labels.get(actor.id) ?? 'a member') : actor.kind;
-};
-
-/** Each record's revisions with who made them: every member they name, read in one statement. */
-const namedHistories = Effect.fn('AgentTool.namedHistories')(function* (
-	x: ToolContext,
-	histories: readonly (typeof HistoryRevisions.Type)[]
-) {
-	const people = histories
-		.flat()
-		.flatMap(({ actor }) => (actor?.kind === 'member' ? [actor.id] : []));
-	const labels = yield* memberLabels(x, [...new Set(people)]);
-	return histories.map((revisions) =>
-		revisions.map(({ actor, ...revision }): Json => ({ ...revision, by: madeBy(actor, labels) }))
-	);
-});
-
-/** What a read asked of a root's rows beside their fields. */
-type Extras = {
-	readonly history: boolean;
-	readonly approvals: boolean;
-	readonly output: string | undefined;
-};
-
-const rowId = (row: Json): string | undefined =>
-	isObj(row) && typeof row['id'] === 'string' ? row['id'] : undefined;
-
-/** Each record's approval requests, by its id. */
-const approvalsOf = Effect.fnUntraced(function* (
-	x: ToolContext,
-	model: string,
-	ids: readonly string[]
-) {
-	const requests = yield* x.engine.approvals.list(
-		{ model, records: ids, all: true },
-		x.authority,
-		readableTo(x)
-	);
-	const naming = (id: string) =>
-		requests.filter(({ records }) => records.some((r) => r.model === model && r.id === id));
-	return new Map(ids.map((id) => [id, naming(id)] as const));
-});
-
-/** Each record's revisions, by its id. */
-const historiesOf = Effect.fnUntraced(function* (
-	x: ToolContext,
-	model: string,
-	ids: readonly string[],
-	output: string | undefined
-) {
-	const named = yield* namedHistories(x, yield* recordHistories(x, model, ids, output));
-	return new Map(ids.map((id, n) => [id, named[n] ?? []] as const));
-});
-
-const pageWithExtras = Effect.fnUntraced(function* (
-	x: ToolContext,
-	root: string,
-	page: Json,
-	want: Extras | undefined
-) {
-	if (want === undefined || !isObj(page) || !isList(page['rows'])) return page;
-	const rows = page['rows'],
-		ids = rows.flatMap((row) => rowId(row) ?? []);
-	const approvals = want.approvals ? yield* approvalsOf(x, root, ids) : undefined;
-	const histories = want.history ? yield* historiesOf(x, root, ids, want.output) : undefined;
-	return {
-		...page,
-		rows: rows.map((row) => {
-			const id = rowId(row);
-			if (id === undefined || !isObj(row)) return row;
-			return { ...row, ...given({ $history: histories?.get(id), $approvals: approvals?.get(id) }) };
-		})
-	};
-});
-
-export const withExtras = Effect.fn('AgentTool.readExtras')(function* (
-	x: ToolContext,
-	full: Json,
-	extras: { readonly [root: string]: Extras }
-) {
-	if (Object.keys(extras).length === 0) return full;
-	const pages: { readonly [root: string]: Json } = isObj(full) ? full : {};
-	const out: { [root: string]: Json } = {};
-	for (const [root, page] of Object.entries(pages))
-		out[root] = yield* pageWithExtras(x, root, page, extras[root]);
-	return out;
-});
+	if (!admin) return;
+	add(logsTool, function* (asked) {
+		return yield* readLogs(x, asked);
+	});
+	if (audit === undefined || actor.external) return;
+	add(auditTool, function* (asked) {
+		return yield* readAudit(audit, asked);
+	});
+}

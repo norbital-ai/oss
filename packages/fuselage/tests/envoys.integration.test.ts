@@ -188,12 +188,10 @@ function scriptedAi(sent: (instance: string) => string[]) {
 									id: `c${++n}`,
 									name: 'run_js',
 									input: {
-										code: `return await tools.act(${JSON.stringify({
-											acts: {
-												'jobs.update': [
-													{ target: { id: present(close[1]), revision: 1 }, set: { status: 'done' } }
-												]
-											}
+										code: `return await ctx.act(${JSON.stringify({
+											'jobs.update': [
+												{ target: { id: present(close[1]), revision: 1 }, set: { status: 'done' } }
+											]
 										})});`
 									}
 								}

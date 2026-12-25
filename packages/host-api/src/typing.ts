@@ -8,13 +8,6 @@ export type ScriptDiagnostic = {
 	readonly line: number;
 	readonly column: number;
 	readonly message: string;
-	/** The workspace names the failing `tools.<method>(…)` call referenced (model, automation, sync, MCP tool). */
-	readonly names?: readonly string[];
-	/**
-	 * Where in a tool's input a complaint left in the compiler's words stands, so the caller can say what goes there: the
-	 * tool, then each key, `['read', 'request', 'orders', 'limit']`.
-	 */
-	readonly at?: readonly string[];
 };
 
 /** Input to `TypingPort.check_script`: either an inline Code Mode script or a private `.ts` module graph. */
@@ -23,12 +16,10 @@ export type ScriptCheckInput = {
 	readonly code: string;
 	/** Virtual `.d.ts` declarations for this actor's `CodeModeTools<Scope>`, `inputs` or private module globals. */
 	readonly scopeDts: string;
-	/** Whether `http(...)` is granted in this inline script. */
-	readonly http: boolean;
-	/** When `false`, multiple mutating tool calls in one script fail lint so permission pauses stay atomic. */
-	readonly allowMultiMutation?: boolean;
 	/** Named `@input:` heredoc blocks declared on the `inputs` global. */
 	readonly inputNames?: readonly string[];
+	/** The type of the value an inline script was given as `input`, beside the scope's `CodeModeInput`. */
+	readonly inputType?: string;
 	/** Private `.ts` module files (`[name, source]`) to check as a module graph instead of wrapping an inline script. */
 	readonly moduleFiles?: readonly (readonly [string, string])[];
 	/** The names index written from the manifest, for a workspace whose release carries none. */

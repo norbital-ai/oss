@@ -66,7 +66,7 @@ const NOTE = `m.id::text AS id, CASE WHEN m.owner IS NULL THEN 'workspace' ELSE 
 		FROM sys_memory s WHERE s.id = m.superseded_by::uuid) END AS superseded_by
 	FROM sys_memory m LEFT JOIN sys_user u ON u.id = m.saved_by`;
 /** Current notes first, then the newest. */
-const NEWEST = `m.status = 'current' DESC, m.updated_at DESC, m.id`;
+const NEWEST = `m.status = 'current' DESC, m.updated_at DESC, m.id DESC`;
 
 /** What this member's Norbius knows: their own notes and the workspace's, current ones first, newest first. */
 export const listMemory = (db: TenantDbShape, owner: string) =>
@@ -182,19 +182,19 @@ export const searchMemory = Effect.fn('Memory.search')(function* (
 	const { candidates, near, hits } = LIMITS.memory;
 	// every note in scope is measured: a filtered nearest-neighbour index walk could miss the scope's own notes
 	const found = yield* ports.db.value(Found, {
-		text: `WITH by_words AS (SELECT m.id, rank() OVER (ORDER BY ${every} DESC, ts_rank(m.fus_search, ${any}) DESC, m.updated_at DESC, m.id) AS r
+		text: `WITH by_words AS (SELECT m.id, rank() OVER (ORDER BY ${every} DESC, ts_rank(m.fus_search, ${any}) DESC, m.updated_at DESC, m.id DESC) AS r
 				FROM sys_memory m WHERE ${scoped} AND m.fus_search @@ ${any} ORDER BY r LIMIT ${candidates}),
 			measured AS MATERIALIZED (SELECT m.id, m.updated_at, m.fus_embedding <=> ${p(vector === null ? null : `[${vector.join(',')}]`)}::vector AS d
 				FROM sys_memory m WHERE ${scoped} AND m.fus_embedding IS NOT NULL),
-			by_meaning AS (SELECT id, rank() OVER (ORDER BY d, updated_at DESC, id) AS r FROM measured
+			by_meaning AS (SELECT id, rank() OVER (ORDER BY d, updated_at DESC, id DESC) AS r FROM measured
 				WHERE d < ${near} ORDER BY r LIMIT ${candidates}),
 			fused AS (SELECT coalesce(w.id, n.id) AS id, coalesce(1.0 / (60 + w.r), 0) + coalesce(1.0 / (60 + n.r), 0) AS score
 				FROM by_words w FULL JOIN by_meaning n ON n.id = w.id),
-			found AS (SELECT row_number() OVER (ORDER BY m.status = 'current' DESC, f.score DESC, m.updated_at DESC, m.id) AS n, ${NOTE}
+			found AS (SELECT row_number() OVER (ORDER BY m.status = 'current' DESC, f.score DESC, m.updated_at DESC, m.id DESC) AS n, ${NOTE}
 				JOIN fused f ON f.id = m.id ORDER BY n LIMIT ${hits})
 			SELECT json_build_object(
 				'notes', coalesce((SELECT json_agg(to_jsonb(found) - 'n' ORDER BY found.n) FROM found), '[]'::json),
-				'titles', CASE WHEN EXISTS (SELECT 1 FROM found) THEN NULL ELSE coalesce((SELECT json_agg(m.title ORDER BY m.updated_at DESC, m.id)
+				'titles', CASE WHEN EXISTS (SELECT 1 FROM found) THEN NULL ELSE coalesce((SELECT json_agg(m.title ORDER BY m.updated_at DESC, m.id DESC)
 					FROM sys_memory m WHERE (m.owner = $1 OR m.owner IS NULL) AND m.status = 'current'), '[]'::json) END)`,
 		params
 	});

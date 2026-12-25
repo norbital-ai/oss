@@ -123,9 +123,9 @@ function scriptedAi() {
 	const text = (c: Json) =>
 		typeof c === 'string' ? c : String(Predicate.isObject(c) ? (c['text'] ?? '') : '');
 	const usage = { input: 10, output: 5 };
-	const call = (name: string, input: Json, dynamic = false) => ({
+	const call = (member: string, input: Json, on = 'ctx') => ({
 		content: '',
-		tool_calls: [{ id: `c${++n}`, name: 'run_js', input: { code: `return await ${dynamic ? '(tools as any)' : 'tools'}.${name}(${JSON.stringify(input)});` } }],
+		tool_calls: [{ id: `c${++n}`, name: 'run_js', input: { code: `return await ${on}.${member}(${JSON.stringify(input)});` } }],
 		finish: 'tool' as const,
 		usage
 	});
@@ -157,14 +157,14 @@ function scriptedAi() {
 						return { content: 'Done.', tool_calls: [], finish: 'stop', usage };
 					const said = text(last.content);
 					if (/^(?:\[[^\]\n]*\] )?slips$/m.test(said))
-						return call('read', { request: { payslips: {} } });
+						return call('query', { payslips: {} });
 					const pay = /^(?:\[[^\]\n]*\] )?(pay|dynamic-pay) (\S+)$/m.exec(said);
 					if (pay !== null)
 						return call('act', {
-							acts: { 'payslips.update': [{ target: present(pay[2]), set: { status: 'paid' } }] }
-						}, pay[1] === 'dynamic-pay');
+							'payslips.update': [{ target: present(pay[2]), set: { status: 'paid' } }]
+						}, pay[1] === 'dynamic-pay' ? '(ctx as any)' : 'ctx');
 					const find = /^(?:\[[^\]\n]*\] )?find (\S+)$/m.exec(said);
-					if (find !== null) return call('history', { query: present(find[1]), scope: 'mine' });
+					if (find !== null) return call('history', { query: present(find[1]), scope: 'mine' }, 'tools');
 					return { content: `echo: ${said}`, tool_calls: [], finish: 'stop', usage };
 				})
 			).pipe(Stream.map((response) => ({ _tag: 'Response' as const, response })))
@@ -288,16 +288,16 @@ describe("an entity hotline ({ var: 'actor.instance' }, dm: 'envoy')", () => {
 					// each instance answers on its own link
 					expect(t.fakes.links.sent.map((s) => s.instance)).toEqual(['hotline_a', 'hotline_b']);
 
-					// the envoy's policies grant no write, and without the bypass her turn has no write tool at all
+					// the envoy's policies grant no write, and without the bypass her turn has none at all
 					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `pay ${slip.ada_a}`);
 					expect(yield* lastResult()).toMatchObject({
-						error: expect.stringContaining('script was not executed'),
-						diagnostics: [{ code: 'TS2339', message: expect.stringContaining("Property 'act'") }]
+						error: 'TypeScript found 1 error; the script did not run.',
+						diagnostics: [{ message: expect.stringContaining("'payslips.update' is no write that can be made here") }]
 					});
-					// Also exercise runtime authorization when static typing cannot see the method.
+					// and the engine refuses it where no type is looked at
 					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `dynamic-pay ${slip.ada_a}`);
 					expect(yield* lastResult()).toEqual({
-						error: expect.stringMatching(/A script cannot call 'act'/)
+						error: 'Error: ctx.act: it is not yours to call here.'
 					});
 					expect(
 						(yield* Schema.decodeUnknownEffect(

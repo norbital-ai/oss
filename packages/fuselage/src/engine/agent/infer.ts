@@ -9,7 +9,7 @@ import type { CrossAnswer } from '../contracts.ts';
 import type { Ai } from '../ports.ts';
 import type { FacilityCall } from '../services.ts';
 import { type InferTool, MODEL_FILES, MODEL_FILES_TEXT, type ModelFile } from './ai.ts';
-import { buildCodeModeScopeDts, MUTATING_SDK_METHODS } from './code-mode-scope.ts';
+import { buildCodeModeScopeDts } from './code-mode-scope.ts';
 import { InferArgs } from './infer-args.ts';
 import { type InferMode, offerOf, RUN_JS } from './infer-offer.ts';
 import { outputOf } from './infer-output.ts';
@@ -25,7 +25,8 @@ const TURN_TOOLS: ReadonlySet<string> = new Set([
 	'wait',
 	'update_plan',
 	'connect',
-	'walkthrough'
+	'walkthrough',
+	'settings'
 ]);
 const invalid = (message: string) => Effect.fail(FacilityFailure.invalid(message));
 const noFiles = () =>
@@ -124,7 +125,7 @@ const infer = Effect.fnUntraced(function* (
 	const output = yield* outputOf(args);
 	const forbidden = tools.find(
 		(t) =>
-			MUTATING_SDK_METHODS.has(t.name) || TURN_TOOLS.has(t.name) || t.behavior.source_edit === true
+			TURN_TOOLS.has(t.name) || t.behavior.source_edit === true
 	);
 	if (forbidden !== undefined)
 		return yield* invalid(
@@ -166,8 +167,7 @@ const infer = Effect.fnUntraced(function* (
 						// only the admitted read-only tools: no HTTP, no files
 						scopeDts: buildCodeModeScopeDts(undefined, tools, {
 							http: false,
-							files: false,
-							ledgers: []
+							files: false
 						})
 					}
 				: { _tag: 'DirectInfer' };

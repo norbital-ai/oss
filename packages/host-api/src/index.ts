@@ -58,7 +58,6 @@ export * from './facilities.ts';
 export * from './tools.ts';
 export * from './skills.ts';
 export * from './typing.ts';
-export { filterWord, plainWord, saysFilled } from './filter-words.ts';
 export * from './diagnostic.ts';
 export * from './studio.ts';
 export * from './test-results.ts';

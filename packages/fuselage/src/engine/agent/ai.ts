@@ -231,10 +231,8 @@ export const modelCall = Effect.fnUntraced(function* (
 export const ToolAnswer = Schema.Union([
 	Schema.Struct({
 		result: Schema.Json,
-		/** What the result alone may not show, said to the script's writer beside its answer. */
-		notes: Schema.optionalKey(Schema.Array(Schema.String)),
-		/** Part of what was asked is not in the result, as the notes say. */
-		partial: Schema.optionalKey(Schema.Literal(true)),
+		/** What the agent is told of the result beside it: a script's answer notes it, a confirmed call's holds it. */
+		more: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
 		trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
 	}),
 	Schema.Struct({
@@ -252,6 +250,8 @@ export type InferTool = {
 	name: string;
 	description: string;
 	input: Json;
+	/** Its answer's JSON Schema, when it declares one. */
+	output?: Json;
 	behavior: ToolBehavior;
 	call(input: Json): Effect.Effect<Json, PortFailure>;
 };

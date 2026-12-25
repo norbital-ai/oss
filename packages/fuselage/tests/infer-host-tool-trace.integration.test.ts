@@ -186,6 +186,7 @@ const open = (steps: readonly Step[]) =>
 								behavior: { data: true },
 								description: 'Search the web',
 								input: { type: 'object' },
+								output: { type: 'object', properties: { results: { type: 'array', items: { type: 'object' } } }, required: ['results'] },
 								call: async () => ({ results: [{ url: 'https://law.example/act' }] })
 							},
 							{

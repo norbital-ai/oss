@@ -48,6 +48,37 @@ export const ok = (result: Json): ToolAnswer => ({ result });
 
 export const err = (message: string): { result: Json } => ({ result: { error: message } });
 
+type Settled = Extract<Outcome, { readonly kind: 'committed' | 'pending_approval' }>;
+/** A write's or a start's receipt as the client answers it; one that did not happen fails, as the client's does. */
+export const settled = (outcome: Outcome): Effect.Effect<Settled, PortFailure> => {
+	switch (outcome.kind) {
+		case 'committed': {
+			const { kind, output, records } = outcome;
+			return Effect.succeed({ kind, output, records });
+		}
+		case 'pending_approval':
+			return Effect.succeed(outcome);
+		case 'refused': {
+			const { message, field, row, rows, rule } = outcome,
+				at = [
+					...(field === undefined ? [] : [`field ${field}`]),
+					...(row === undefined ? [] : [`row ${row}`]),
+					...(rows === undefined ? [] : [`rows ${rows.join(', ')}`]),
+					...(rule === undefined ? [] : [`by ${rule}`])
+				].join(', ');
+			return FacilityFailure.invalid(at === '' ? message : `${message} (${at})`);
+		}
+		case 'conflict':
+			return FacilityFailure.invalid(
+				`Another write changed these records since they were read: ${outcome.records.map(({ model, id }) => `${model} ${id}`).join(', ')}. Read them again.`
+			);
+		case 'unknown':
+			return FacilityFailure.invalid(
+				`Whether ${outcome.invocation} was written could not be confirmed. Read the records before you write again.`
+			);
+	}
+};
+
 export const guard = (
 	work: Effect.Effect<ToolAnswer, EngineError | PortFailure>
 ): Effect.Effect<ToolAnswer> =>
@@ -358,28 +389,34 @@ export function mayDecide(m: Engine['manifest'], a: Authority): boolean {
 	);
 }
 
-/** A file sync this actor may run, with the modes it may run it in (`import` writes, `template` and `export` read). */
-export type FileSync = {
+/** A sync this actor may start: a file sync's modes (`import` writes, `template` and `export` read); a refresh has none. */
+export type Sync = {
 	readonly model: string;
 	readonly sync: string;
 	readonly modes: readonly ('import' | 'template' | 'export')[];
 };
 
-const syncModes = (a: Authority, model: string): FileSync['modes'] => [
+const syncModes = (a: Authority, model: string): Sync['modes'] => [
 	...(a.admin || writeArms(a, model, 'import').length > 0 ? (['import'] as const) : []),
 	...(readsAny(a, model) ? (['template', 'export'] as const) : [])
 ];
 
-/** The file syncs (`with: 'file'`) a member may run: import where they write the model, template and export where they read it. */
-export const fileSyncs = (m: EngineManifest, a: Authority): FileSync[] => {
+/**
+ * The syncs a member may start (`Callables.sync_control`): a file sync's import where they write the model, its template
+ * and export where they read it, and a refresh from another system where a policy or administration lets them.
+ */
+export const syncsFor = (m: EngineManifest, a: Authority): Sync[] => {
 	if (a.actor.kind !== 'member') return [];
-	return Object.entries(m.exposures)
-		.flatMap(([model, spec]) =>
-			Object.entries(spec.syncs ?? {})
-				.filter(([, entry]) => entry.with === 'file')
-				.map(([sync]) => ({ model, sync, modes: syncModes(a, model) }))
-		)
-		.filter(({ modes }) => modes.length > 0);
+	return Object.entries(m.exposures).flatMap(([model, spec]) =>
+		Object.entries(spec.syncs ?? {}).flatMap(([sync, entry]): Sync[] => {
+			if (entry.with !== 'file')
+				return entry.read === true && readsAny(a, model) && (a.admin || a.capabilities.syncs.includes(`${model}.${sync}`))
+					? [{ model, sync, modes: [] }]
+					: [];
+			const modes = syncModes(a, model);
+			return modes.length === 0 ? [] : [{ model, sync, modes }];
+		})
+	);
 };
 
 /** What the actor reaches of the workspace, as its Code Mode types and declarations show it. */
@@ -387,7 +424,8 @@ export const workspaceScope = (
 	m: EngineManifest,
 	a: Authority,
 	acts: ReadonlyMap<string, Spec>,
-	syncs: readonly FileSync[],
+	automations: readonly string[],
+	syncs: readonly Sync[],
 	settings: 'none' | 'own' | 'workspace' = a.admin ? 'workspace' : 'own'
 ): WorkspaceScope => {
 	const writable: WorkspaceScope['writable'] = (model, verb, path) => {
@@ -402,12 +440,10 @@ export const workspaceScope = (
 		);
 	};
 	return {
-		outputs: (model) => readOutputs(m, a, model),
 		writable,
 		acts: new Set(acts.keys()),
-		automations: new Set(a.automations),
-		syncs: new Map(syncs.map((one) => [`${one.model}.${one.sync}`, one.modes] as const)),
-		admin: a.admin,
+		automations: new Set(automations),
+		syncs: new Set(syncs.map((one) => `${one.model}.${one.sync}`)),
 		settings
 	};
 };

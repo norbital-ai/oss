@@ -67,7 +67,7 @@ export const structureOf = async (c: Project['checker'], root: Type): Promise<st
 		const alias = (await type.getAliasSymbol())?.name;
 		if (type.isUnionType() && alias === 'Json') return 'Json';
 		// an id as a script writes it
-		if (alias === 'WireId') return 'string';
+		if (alias === 'Id' || alias === 'InstanceId') return 'string';
 		if (type.isUnionType()) return union(await Promise.all((await type.getTypes()).map(inner)));
 		if (type.isTypeReference() && ((await c.isArrayType(type)) || (await c.isTupleType(type)))) {
 			const of = await Promise.all((await c.getTypeArguments(type)).map(inner));

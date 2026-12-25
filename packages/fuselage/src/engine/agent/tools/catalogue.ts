@@ -14,10 +14,8 @@ import {
 	relationsBelow,
 	skillOf,
 	writeArms,
-	type FileSync
+	type Sync
 } from './helpers.ts';
-import { beyondLayer, linkedModel, linkingModels } from './reach.ts';
-import type { CallTypes } from '../code-mode-takes.ts';
 import {
 	APPROVE,
 	VERBS,
@@ -27,7 +25,7 @@ import {
 } from './types.ts';
 
 /** A money field's currency: the code it is fixed in (its own, else the workspace's), or the field each row names it in. */
-export const currencyOf = (
+const currencyOf = (
 	m: EngineManifest,
 	model: string,
 	field: string
@@ -56,75 +54,15 @@ export function nested(m: EngineManifest, path: string, output: string) {
 	});
 }
 
-/** What this caller's reads offer at `path`, in the first output they hold or the one `named`; `undefined` where `path` is no model or relation path of theirs. */
-export function layerAt(
-	m: EngineManifest,
-	a: Authority,
-	path: string,
-	named?: string
-): ReturnType<CallTypes['layerOf']> {
-	const root = before(path, '.'),
-		held = readOutputs(m, a, root),
-		output = held.find((one) => named === undefined || one === named);
-	if (output === undefined || !readPaths(m, a).includes(path)) return undefined;
-	const totals = exposed(m, root, path, layers(m)[root]?.[path] ?? root, output),
-		more = beyondLayer(m, a, path, output);
-	return {
-		totals,
-		fields: [...totals, ...(more?.fields ?? [])],
-		joins: [
-			...nested(m, path, output).map(({ relation }) => relation),
-			...(more?.joins ?? []),
-			...(more?.links.keys() ?? []),
-			...(more === undefined ? [] : linkingModels(m, a, more.model))
-		]
-	};
-}
-
-/** What a read named `tools.read.<path>` joins, each relation with the fields and joins it answers there. */
+/** What a read named `ctx.query.<path>` joins, each relation with the fields and joins it answers there. */
 export function joinsText(m: EngineManifest, a: Authority, call: string): string {
-	const path = /^tools\.read\.(.+)$/.exec(call)?.[1] ?? '';
-	if (!layerAt(m, a, path)?.joins.length) return '';
-	const [output = 'default'] = readOutputs(m, a, before(path, '.'));
-	return ` joins these, each with the fields written here:\n${joinShapes(
-		m,
-		a,
-		path,
-		output
-	)
-		.map((join) => `  ${join}\n`)
-		.join('')}It`;
+	const path = /^ctx\.query\.(.+)$/.exec(call)?.[1] ?? '',
+		[output] = readOutputs(m, a, before(path, '.')),
+		joins = output === undefined ? [] : joinShapes(m, path, output);
+	return joins.length === 0
+		? ''
+		: `\nJoins, each with all it gives:\n${joins.map((join) => `  ${join}`).join('\n')}`;
 }
-
-/** The links an output answers as an id, which no layer of it joins: each with the models it may name. */
-const unjoined = (m: EngineManifest, model: string, output: string): readonly (readonly [string, readonly string[]])[] => {
-	const joined = new Set(nested(m, model, output).map(({ relation }) => relation)),
-		links = layered(m).relationships;
-	return exposed(m, model, model, model, output).flatMap((field) => {
-		const link = joined.has(field) ? undefined : links[`${model}.${field}`];
-		return link === undefined ? [] : [[field, [link.to].flat()] as const];
-	});
-};
-const joinLines = (m: EngineManifest, a: Authority, model: string, output: string): readonly string[] => {
-	const joins = joinShapes(m, a, model, output),
-		listed = nested(m, model, output).map((one) => one.model),
-		linking = linkingModels(m, a, model).filter((name) => !listed.includes(name)),
-		ids: string[] = [];
-	for (const [field, models] of unjoined(m, model, output)) {
-		const to = linkedModel(m, a, model, field),
-			[own = 'default'] = to === undefined ? [] : readOutputs(m, a, to);
-		if (to === undefined) ids.push(`${field} (${models.join(' | ')})`);
-		else
-			joins.push(
-				`${field}: { fields: [${own === 'default' ? `any of ${to}` : exposed(m, to, to, to, own).join(', ')}] }`
-			);
-	}
-	return [
-		...(joins.length === 0 ? ['  joins nothing'] : ['  joins:', ...joins.map((join) => `    ${join}`)]),
-		...(ids.length === 0 ? [] : [`  no join, only an id: ${ids.join(', ')}`]),
-		...(linking.length === 0 ? [] : [`  joins as a list, and filters by some, none, every or count, by one link to this: ${linking.join(', ')}`])
-	];
-};
 
 /** A message key's text in the workspace's own language; a text no catalogue holds is its own. */
 export const said = (m: EngineManifest, key: string): string => m.messages?.[key] ?? key;
@@ -157,7 +95,7 @@ const labelLine = (m: EngineManifest, model: string, output: string): readonly s
 	return labels.length === 0 ? [] : [`  on the pages: ${[...new Set(labels)].join(', ')}`];
 };
 
-/** What a model's catalogue line leaves out: how a read joins and searches it and, for a change, what each write takes. */
+/** What a model's catalogue line leaves out: what the pages call its fields, how a read searches it and, for a change, what each write takes. */
 export function modelDetail(
 	m: EngineManifest,
 	a: Authority,
@@ -170,21 +108,22 @@ export function modelDetail(
 		...(output === undefined
 			? []
 			: [
+					joinsLine(m, model, output),
 					...labelLine(m, model, output),
-					...joinLines(m, a, model, output),
 					...searchLines(m, model, output)
 				]),
 		...changes
 	];
 }
 
-/** A model's column in words: a link by its target, money by its currency. */
+/** A model's column in words: a link by its target, money by its currency, a period by the names of its ends. */
 const columnKind = (m: EngineManifest, model: string, field: string): string => {
 	const all = layered(m),
 		link = all.relationships[`${model}.${field}`],
 		spec = all.models[model]?.fields[field];
 	if (link !== undefined) return `link to ${[link.to].flat().join(' | ')}`;
 	if (spec === undefined) return 'computed';
+	if (spec.kind === 'period') return spec.of === 'date' ? 'period { from, to }' : 'period { start, end }';
 	// money says its currency: a sum of it is in that one, or per row in the field that names it
 	const kind = kind_label(spec),
 		currency = currencyOf(m, model, field);
@@ -215,38 +154,56 @@ const insideOf = (m: EngineManifest, model: string, field: string): string => {
 		: ` ${JSON.stringify(describe_kind(spec, (custom) => m.custom_fields[custom]?.shape))}`;
 };
 
-/** The fields a relation answers this caller where they are fewer than its model's own. */
+/** The fields a relation answers where they are fewer than its model's own. */
 function offered(
 	m: EngineManifest,
-	a: Authority,
 	one: ReturnType<typeof nested>[number],
 	output: string
 ): readonly string[] | undefined {
-	const fields = [
-			...exposed(m, before(one.path, '.'), one.path, one.model, output),
-			...(beyondLayer(m, a, one.path, output)?.fields ?? [])
-		],
+	const fields = exposed(m, before(one.path, '.'), one.path, one.model, output),
 		all = exposed(m, one.model, one.model, one.model, 'default');
 	return all.length === fields.length && all.every((field) => fields.includes(field))
 		? undefined
 		: fields;
 }
 
+/** Whether a read may answer null for a model's own column. */
+const mayBeNull = (m: EngineManifest, model: string, field: string): boolean => {
+	const all = layered(m);
+	return (all.relationships[`${model}.${field}`] ?? all.models[model]?.fields[field])?.optional === true;
+};
+
+/** What a join gives, as the catalogue lists it: its fields (`…` for every one of its model's), then the joins below it. */
+function joinGives(m: EngineManifest, one: ReturnType<typeof nested>[number], output: string): string {
+	const below = nested(m, one.path, output),
+		joined = new Set(below.map(({ relation }) => relation)),
+		fields = offered(m, one, output)?.filter((field) => !OF_THE_ROW.has(field) && !joined.has(field)) ?? ['…'];
+	return `{${[...fields, ...below.map((next) => `${next.relation} ${joinGives(m, next, output)}`)].join(', ')}}`;
+}
+
 /** The relations a read nests at `path`, each with its fields where it answers fewer than its model does. */
-function relationShapes(m: EngineManifest, a: Authority, path: string, output: string): string[] {
+function relationShapes(m: EngineManifest, path: string, output: string): string[] {
 	return nested(m, path, output).map((one) => {
-		const inside = [...(offered(m, a, one, output) ?? ['…']), ...relationShapes(m, a, one.path, output)];
+		const inside = [...(offered(m, one, output) ?? ['…']), ...relationShapes(m, one.path, output)];
 		return `${one.relation}: ${one.holds} { ${inside.join(', ')} }`;
 	});
 }
 
 /** The same relations as a request writes them. */
-function joinShapes(m: EngineManifest, a: Authority, path: string, output: string): string[] {
+function joinShapes(m: EngineManifest, path: string, output: string): string[] {
 	return nested(m, path, output).map((one) => {
-		const fields = offered(m, a, one, output)?.join(', ') ?? `any of ${one.model}`;
-		return `${one.relation}: { ${[`fields: [${fields}]`, ...joinShapes(m, a, one.path, output)].join(', ')} }`;
+		const fields = offered(m, one, output)?.filter((field) => !OF_THE_ROW.has(field)).join(', ') ?? `any of ${one.model}`;
+		return `${one.relation}: { ${[`fields: [${fields}]`, ...joinShapes(m, one.path, output)].join(', ')} }`;
 	});
 }
+
+/** All that a read of a model joins, said where a request is about to read it. */
+const joinsLine = (m: EngineManifest, model: string, output: string): string => {
+	const joins = joinShapes(m, model, output);
+	return joins.length === 0
+		? '  joins nothing: a linked record is a read of its own model'
+		: `  joins only ${joins.join(', ')}. Another field of a linked record is a read of its own model, matched by id`;
+};
 
 /** The kinds a create never has to give: the engine sets them. */
 const FILLED: ReadonlySet<string> = new Set(['seq', 'sum', 'count', 'state']);
@@ -271,7 +228,7 @@ const OF_THE_ROW: ReadonlySet<string> = new Set(['id', 'revision', 'created_at',
 /** The kinds a field's own label says are worked out. */
 const WORKED_OUT: ReadonlySet<string> = new Set(['seq', 'sum', 'count']);
 /** How many fields no write sets are said by name. */
-export const UNSET_SAID = 12;
+const UNSET_SAID = 12;
 /** The columns of `model` itself this caller sets by `verb`. */
 const settable = (m: EngineManifest, a: Authority, model: string, verb: 'create' | 'update'): readonly string[] =>
 	allowedOf(layered(m).exposures[model]?.[verb]?.columns[model] ?? [], writable_columns(a, model, verb));
@@ -289,18 +246,6 @@ const neverSet = (m: EngineManifest, a: Authority, model: string, verbs: readonl
 			return moves.length === 0 ? field : `${field} (filled when ${moves.join(' or ')})`;
 		});
 };
-/** What the write `callable` cannot do without and what it never sets, said where its input is described. */
-export const writeLimits = (m: EngineManifest, a: Authority, callable: string): { readonly needs: readonly string[]; readonly never: readonly string[] } => {
-	const model = modelOf(callable),
-		verb = callable.slice(model.length + 1),
-		create = layered(m).exposures[model]?.create;
-	return {
-		needs: verb === 'create' ? settable(m, a, model, 'create').filter((column) => create?.filled?.[model]?.includes(column) !== true && !omittable(m, model, column)) : [],
-		// (a create's own type says the one state a row starts in)
-		never: verb === 'create' || verb === 'update' ? neverSet(m, a, model, [verb]).filter((field) => verb === 'update' || layered(m).models[model]?.fields[field]?.kind !== 'state') : []
-	};
-};
-
 /** What a create takes at `path`: its columns, `?` where one may be left out, a kind where no read shows it. */
 function createShape(m: EngineManifest, a: Authority, path: string): string {
 	const root = before(path, '.'),
@@ -396,7 +341,7 @@ function readLines(m: EngineManifest, a: Authority, name: string, output: string
 	);
 	return [
 		`  fields${output === 'default' ? '' : ` of output ${output}`} ${fields.join(', ')}`,
-		...relationShapes(m, a, name, output).map((relation) => `  nests ${relation}`),
+		...relationShapes(m, name, output).map((relation) => `  nests ${relation}`),
 		...(name === root ? searchLines(m, root, output) : [])
 	];
 }
@@ -424,8 +369,8 @@ const modelLine = (
 ): string => {
 	const first = outputs.slice(0, 1),
 		fields = first.flatMap((output) => Object.entries(fieldKinds(m, model, output))),
-		all = first.flatMap((output) => nested(m, model, output)),
-		links = new Set(all.map(({ relation }) => relation)),
+		all = first.flatMap((output) => nested(m, model, output).map((one) => ({ ...one, gives: joinGives(m, one, output) }))),
+		links = new Map(all.map(({ relation, gives }) => [relation, gives])),
 		joins = all.filter(({ relation }) => !fields.some(([field]) => field === relation)),
 		reads = outputs.join(', ');
 	// a link a read cannot follow is only the id it holds
@@ -433,13 +378,15 @@ const modelLine = (
 	const never = (unset?.never ?? []).filter((field) => !WORKED_OUT.has(layered(m).models[model]?.fields[field]?.kind ?? '') && !fields.some(([name, kind]) => name === field && kind === 'computed')),
 		set = unset?.set ?? [],
 		limits = never.length === 0 ? '' : never.length > set.length ? ` (${set.length === 0 ? 'no field of its own' : `only ${set.join(', ')}`})` : ` (none sets ${never.join(', ')})`;
-	const kindOf = (field: string, kind: string) =>
-		links.has(field) ? kind : kind.replace(/^link to /, 'id of ');
+	const shown = ([field, kind]: readonly [string, string]) => {
+		const gives = links.get(field);
+		return `${field}${mayBeNull(m, model, field) ? '?' : ''}: ${gives === undefined ? kind.replace(/^link to /, 'id of ') : `${kind} ${gives}`}`;
+	};
 	return [
-		`${model}(${fields.map(([field, kind]) => `${field}: ${kindOf(field, kind)}`).join(', ')})`,
+		`${model}(${fields.map(shown).join(', ')})`,
 		...(joins.length === 0
 			? []
-			: [`nests ${joins.map((one) => `${one.relation}: ${one.holds}`).join(', ')}`]),
+			: [`nests ${joins.map((one) => `${one.relation}: ${one.holds} ${one.gives}`).join(', ')}`]),
 		...(reads === 'default' ? [] : [`reads ${reads || 'none'}`]),
 		writes === undefined
 			? 'read-only'
@@ -450,14 +397,14 @@ const modelLine = (
 /** A line of the catalogue under its key. */
 type Line = readonly [key: string, text: string];
 
-const DECIDE: Line = ['native:decide', 'decide(request_id, revision, decision, reason?)'];
+const DECIDE: Line = ['native:decide', 'ctx.approvals.decide(request_id, { revision, decision, reason? })'];
 const WORKSPACE: Line = [
 	'native:workspace',
-	'Workspace display settings: read sys_workspace, then act sys_workspace.update with its id and revision to change name. Administrator only; no source change. Private sys_config is not an editable model.'
+	'Workspace display settings: read sys_workspace, then ctx.act sys_workspace.update with its id and revision to change name. Administrator only; no source change. Private sys_config is not an editable model.'
 ];
 const settingsLine = (m: EngineManifest): Line => [
 	'native:settings',
-	`Workspace settings { op, input } (confirmed): inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id };${m.workspace.signup === undefined ? '' : ' setSignup { open };'} set_agent { system1?, system2?, models?, system?: { automations } }; set_retention { every_days?, hour?, notifications_days?, runs_days? }; set_access { invitation_days?, session_days? }. Member edits (name, email auto-verifies / null cancels, kind, active, admin, team, handles) use confirmed act sys_user.update. Describe 'system' for settings, 'system.models' for model IDs. Settings owns spending limits, secrets, keys, billing.`
+	`Workspace settings { op, input } (confirmed): inviteMany { invitations: [{ email?, phone?, team? }] }; revokeInvitation, resendInvitation { id };${m.workspace.signup === undefined ? '' : ' setSignup { open };'} set_agent { system1?, system2?, models?, system?: { automations } }; set_retention { every_days?, hour?, notifications_days?, runs_days? }; set_access { invitation_days?, session_days? }. Member edits (name, email auto-verifies / null cancels, kind, active, admin, team, handles) use confirmed ctx.act sys_user.update. Describe 'system' for settings, 'system.models' for model IDs. Settings owns spending limits, secrets, keys, billing.`
 ];
 
 /** Where the person's notices go, said to whoever may set it. */
@@ -465,12 +412,12 @@ const noticesText = (admin: boolean): string =>
 	` Notices: settings { op: 'notifications', input: { channel?: 'email' | 'sms', approvals?: boolean${admin ? ', alerts?: boolean' : ''} } } sets where the person's notices go and whether approval requests${admin ? ' and workspace alerts (a failed automation or sync, the AI limit)' : ''} reach them there.`;
 const personalLine = (m: EngineManifest, admin: boolean, notices: string): Line => [
 	'native:personal',
-	`Personal settings: read sys_user output personal (your id is actor.id), then act sys_user.update with its id and revision to change name, time_zone (IANA, e.g. Asia/Singapore; null follows the workspace's) or preferences, merging the existing ones: appearance light, dark or system; locale one of ${(m.workspace.languages ?? ['en']).join(', ')}; sounds a boolean.${admin ? '' : ' Email and mobile number change only on the account page, which verifies them.'}${notices}`
+	`Personal settings: read sys_user output personal (your id is actor.id), then ctx.act sys_user.update with its id and revision to change name, time_zone (IANA, e.g. Asia/Singapore; null follows the workspace's) or preferences, merging the existing ones: appearance light, dark or system; locale one of ${(m.workspace.languages ?? ['en']).join(', ')}; sounds a boolean.${admin ? '' : ' Email and mobile number change only on the account page, which verifies them.'}${notices}`
 ];
 
 /**
  * The catalogue's lines by key, one per thing this actor may use: skills, models, native operations, automations (each
- * with the `run` input the checker types, `signatures`), file syncs and MCP servers (each one line, however many tools).
+ * with the input the checker types, `signatures`), syncs and MCP servers (each one line, however many tools).
  * `settings` is what this actor's `settings` changes: nothing, their own notices, or an administrator's workspace too.
  */
 export function catalogueIndex(
@@ -480,7 +427,7 @@ export function catalogueIndex(
 	mcp: readonly McpServerLine[],
 	acts: ReadonlyMap<string, Spec>,
 	signatures: ReadonlyMap<string, string>,
-	syncs: readonly FileSync[],
+	syncs: readonly Sync[],
 	settings: 'none' | 'own' | 'workspace'
 ): CatalogueIndex {
 	const callables = [...acts.keys()],
@@ -511,7 +458,7 @@ export function catalogueIndex(
 		]),
 		...syncs.map(({ model, sync, modes }): Line => [
 			`sync:${model}.${sync}`,
-			`${model}.${sync} — ${modes.join(' | ')}`
+			`${model}.${sync} — ${modes.length === 0 ? 'refresh' : modes.join(' | ')}`
 		]),
 		...(a.admin ? [WORKSPACE] : []),
 		...(personal ? [personalLine(m, a.admin, notices)] : []),
@@ -539,11 +486,11 @@ const SECTIONS = [
 	['skill:', 'Skills (skill reads one)'],
 	[
 		'model:',
-		'Models (name(fields) nests relations. `link to` joins its model under that field name, `id of` is only the id. Workspace models also have id, revision, created_at, updated_at, created_by, updated_by. Only listed writes are available)'
+		"Models (name(fields) nests relations. `?` may be null. `link to` joins its model under the field's name: {} is all the join gives, … being every field. `id of` is only an id: read that model by it. Workspace models and joins of them also have id, revision, created_at, updated_at, and created_by and updated_by, ids of sys_user. Only the listed writes are there, 'orders.update' being the key of one)"
 	],
 	['native:', 'Native operations'],
-	['automation:', 'Automations (tools.run)'],
-	['sync:', 'File syncs (tools.sync)'],
+	['automation:', 'Automations (ctx.run)'],
+	['sync:', 'Syncs (ctx.sync_control)'],
 	[
 		'mcp:',
 		"MCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input)"
