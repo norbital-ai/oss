@@ -181,11 +181,6 @@ export interface PageFuselage {
 		ids: readonly NoInfer<Id<C>>[]
 	): PageCall<'allow' | 'approve' | 'refuse', TransportFailed | ProtocolFailed>;
 	/** Plans every named generated write together and commits them as one statement. */
-	act<const A extends Readonly<Record<string, Json>>>(
-		acts: string extends keyof A ? A : never,
-		options?: ActOptions
-	): PageAct<Readonly<Record<string, Json>>>;
-	// (last, as TypeScript explains a refused call by the last overload)
 	act<const A extends ActMap>(acts: ActMapInput<A>, options?: ActOptions): PageAct<ActMapOutput<A>>;
 	/**
 	 * Starts an automation as the viewer (their policy's `capabilities.automations`). A `call` is the page RPC, the one

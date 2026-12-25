@@ -31,11 +31,10 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
-	ActInput,
 	ActMap,
+	ActMapInput,
 	ActMapOutput,
 	ActOptions,
-	Callable,
 	Committed,
 	HistoryOptions,
 	PendingApproval,
@@ -232,10 +231,6 @@ interface KitQuery {
 		request: ReadRequest<R>
 	): Effect.Effect<ReadAnswer<R>, ReadFailed>;
 }
-type KitActInput<A extends ActMap> = A &
-	(string extends keyof A
-		? Readonly<Record<string, Json>>
-		: { readonly [N in keyof A]: N extends Callable ? NoInfer<ActInput<N>> : never });
 /**
  * A map write's outcome as `ctx.act` answers it, its records typed by model. A runtime-indexed map names no generated
  * callable: its records and outputs stay as the wire carries them.
@@ -249,7 +244,7 @@ type KitActAnswer<A extends ActMap> = string extends keyof A
 	: Committed<ActMapOutput<A>> | PendingApproval;
 interface KitAct {
 	<const A extends ActMap>(
-		acts: KitActInput<A>,
+		acts: ActMapInput<A>,
 		options?: ActOptions
 	): Effect.Effect<KitActAnswer<A>, ActFailure>;
 }
@@ -842,7 +837,7 @@ const nativeAnswers = (manifest: EngineManifest) => {
 				)(value);
 				return yield* native(() => claimed<A>(output_schema(m, automation.output)), result.output);
 			}),
-		map: <const A extends ActMap>(value: unknown, input: KitActInput<A>) =>
+		map: <const A extends ActMap>(value: unknown, input: ActMapInput<A>) =>
 			native(() => claimed<KitActAnswer<A>>(mapCodec(input)), value),
 		queued: (value: unknown) => native(() => startCodec, value)
 	};
@@ -1652,7 +1647,7 @@ export const test_engine = <P extends TestPorts = never>(
 				Effect.map(
 					authorityOf(who),
 					(authority): KitAct =>
-						<const A extends ActMap>(acts: KitActInput<A>, options: ActOptions = {}) =>
+						<const A extends ActMap>(acts: ActMapInput<A>, options: ActOptions = {}) =>
 							Effect.gen(function* () {
 								const decoded = yield* wireJson(acts).pipe(
 									Effect.flatMap((input) => decode_acts(m, input, options)),
@@ -1785,7 +1780,7 @@ export const test_engine = <P extends TestPorts = never>(
 					query: callerQuery,
 					wire_query,
 					history,
-					act: <const A extends ActMap>(acts: KitActInput<A>, opts?: ActOptions) =>
+					act: <const A extends ActMap>(acts: ActMapInput<A>, opts?: ActOptions) =>
 						sendAct({ acts }, opts).pipe(
 							Effect.flatMap((value) =>
 								value.kind === 'running'

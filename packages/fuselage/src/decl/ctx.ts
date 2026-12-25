@@ -625,11 +625,16 @@ export type ActOptions = {
 	readonly key?: string;
 };
 export type ActMap = Readonly<Record<string, unknown>>;
+/** Each write under its own input; one named only at run time (its key any string) is JSON, checked at the native boundary. */
 export type ActMapInput<A extends ActMap> = A & {
-	readonly [N in keyof A]: N extends Callable ? NoInfer<ActInput<N>> : `error: '${N & string}' is no write that can be made here: a write goes under '<model>.<verb>', as 'orders.update'`;
+	readonly [N in keyof A]: N extends Callable
+		? NoInfer<ActInput<N>>
+		: string extends N
+			? Json
+			: `error: '${N & string}' is no write that can be made here: a write goes under '<model>.<verb>', as 'orders.update'`;
 };
 export type ActMapOutput<A extends ActMap> = {
-	readonly [N in keyof A]: ActOutput<N>;
+	readonly [N in keyof A]: string extends N ? Json : ActOutput<N>;
 };
 // ── write results: what a write answers; refusal, conflict and an unconfirmed outcome are typed failures ──
 type Stored = AuthoredModelName | SystemModelName;
@@ -671,12 +676,7 @@ export type Running = { kind: 'running'; run: Id<'sys_run'> };
  * yield* ctx.act({ 'loans.create': [{ id: loan, amount }], 'loan_repayments.create': schedule.map((due) => ({ loan, ...due })) });
  */
 export interface Act {
-	/** A runtime-indexed map is checked at the native boundary. */
-	<const A extends Readonly<Record<string, Json>>>(
-		acts: string extends keyof A ? A : never,
-		options?: ActOptions
-	): Eff<Committed<Readonly<Record<string, Json>>> | PendingApproval, ActRefused | ActConflict | ActUnknown>;
-	// (last, as TypeScript explains a refused call by the last overload)
+	// (one signature: an overload tried first would fix the literals of a batch its callback builds)
 	<const A extends ActMap>(
 		acts: ActMapInput<A>,
 		options?: ActOptions

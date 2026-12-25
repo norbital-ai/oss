@@ -1,7 +1,7 @@
 // Atomic maps correlate statically known results; dynamic maps retain native schema validation.
 import { expectTypeOf } from '@effect/vitest';
 import type { Effect } from 'effect';
-import type { Act, Committed, PendingApproval } from '../../src/decl/ctx.ts';
+import type { Act, Committed, PendingApproval, WriteTarget } from '../../src/decl/ctx.ts';
 import type { ActConflict, ActRefused } from '../../src/decl/errors.ts';
 import type { ActUnknown } from '../../src/decl/errors/act.ts';
 import type { Row } from '../../src/index.ts';
@@ -31,3 +31,12 @@ act({ 'orders.delete': [{}] });
 act({ 'orders.delete': [{ target: target.id }] });
 // @ts-expect-error a dynamic map must contain JSON
 act({ [String(target.id)]: new Date() });
+
+// a batch built from rows keeps the literals its callback writes, as one written out does
+declare const customers: readonly WriteTarget<'customers'>[];
+declare const optional: { readonly email?: string };
+act({
+	'customers.update': customers.map((target) => ({ target, set: { tier: 'gold', ...(optional.email == null ? {} : { email: optional.email }) } }))
+});
+// @ts-expect-error a value the field does not hold is refused there too
+act({ 'customers.update': customers.map((target) => ({ target, set: { tier: 'platinum' } })) });
