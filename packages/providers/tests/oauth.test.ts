@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { Clock, Effect, Exit, Fiber, Scope } from 'effect';
-import { callbackCompletion } from '../src/oauth.ts';
+import { callbackCompletion, signInPage } from '../src/oauth.ts';
+import { HOOK } from './kit.ts';
 
 it.effect(
 	'publishes a shared completion even when its first waiter is interrupted as it starts',
@@ -40,4 +41,21 @@ it.effect(
 			expect(yield* Effect.promise(() => response.text())).toBe('completed');
 			expect(runs).toBe(1);
 		})
+);
+
+it.effect('a finished sign-in closes its window or goes back to the workspace; a refused one says why', () =>
+	Effect.gen(function* () {
+		const html = (response: Response) => Effect.promise(() => response.text());
+		const done = signInPage({ webhook_url: HOOK }, '/settings/integrations', 'Signed in', true);
+		expect([done.status, done.headers.get('content-type')]).toEqual([200, 'text/html; charset=utf-8']);
+		const page = yield* html(done);
+		expect(page).toContain('window.close()');
+		expect(page).toContain('href="https://ws.example/acme/settings/integrations"');
+		const refused = signInPage({ webhook_url: HOOK }, '/', 'Not signed in: <b>no</b>', false);
+		expect(refused.status).toBe(400);
+		const reason = yield* html(refused);
+		expect(reason).toContain('Not signed in: &#60;b&#62;no&#60;/b&#62;');
+		expect(reason).toContain('href="https://ws.example/acme/"');
+		expect(reason).not.toContain('<script>');
+	})
 );

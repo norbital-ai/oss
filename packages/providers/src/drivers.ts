@@ -17,6 +17,7 @@ import {
 	default_providers,
 	grant,
 	same,
+	signInPage,
 	STATE_MS,
 	field,
 	hostCall,
@@ -172,13 +173,15 @@ function httpProvider(options: Pick<DriversOptions, 'fetch'> = {}): ProviderDef 
 						return new Response(null, { status: 404 });
 					const code = url.searchParams.get('code'),
 						paired = pending;
+					const page = (text: string, signedIn: boolean) =>
+						signInPage(ctx, ctx.personal ? '/connections' : '/settings/integrations', text, signedIn);
 					if (
 						paired === null ||
 						!same(url.searchParams.get('state') ?? '', paired.state) ||
 						(yield* Clock.currentTimeMillis) - paired.at > STATE_MS ||
 						code === null
 					)
-						return new Response('This sign-in expired; start it again.', { status: 400 });
+						return page('This sign-in expired; start it again.', false);
 					pending = null;
 					const result = yield* withFetch(
 						guarded,
@@ -197,14 +200,12 @@ function httpProvider(options: Pick<DriversOptions, 'fetch'> = {}): ProviderDef 
 						)
 					);
 					if (Option.isNone(result))
-						return new Response('The sign-in was refused; start it again.', { status: 400 });
+						return page('The sign-in was refused; start it again.', false);
 					yield* hostCall('write HTTP token', () =>
 						ctx.credentials.write(new Map<string, Json>([['token', result.value]]))
 					);
 					yield* hostCall('report HTTP status', () => ctx.status({ state: 'connected' }));
-					return new Response('Signed in. You can close this window.', {
-						headers: { 'content-type': 'text/plain; charset=utf-8' }
-					});
+					return page('Signed in', true);
 				})
 			};
 		})

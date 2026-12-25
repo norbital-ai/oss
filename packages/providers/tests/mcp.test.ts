@@ -449,7 +449,11 @@ describe('an MCP server as a connection', () => {
 			yield* required(link.pair)({ client_id: 'typed-in', client_secret: GITHUB_CLIENT.secret });
 			const url = oauthUrl(h);
 			expect(url.searchParams.get('client_id')).toBe('typed-in');
-			expect((yield* back(h, url, consent(w, url), GITHUB)).status).toBe(200);
+			const page = yield* back(h, url, consent(w, url), GITHUB);
+			expect(page.status).toBe(200);
+			expect(yield* Effect.promise(() => page.text())).toContain(
+				'href="https://ws.example/acme/settings/integrations"'
+			);
 			expect(h.status?.state).toBe('connected');
 		})
 	);
@@ -514,7 +518,9 @@ describe('an MCP server as a connection', () => {
 				Effect.flatMap(Schema.decodeUnknownEffect(McpLinkSignIn))
 			);
 			const url = new URL('url' in start ? start.url : '');
-			expect((yield* back(h, url, consent(w, url, 'ada'))).status).toBe(200);
+			const page = yield* back(h, url, consent(w, url, 'ada'));
+			expect(page.status).toBe(200);
+			expect(yield* Effect.promise(() => page.text())).toContain('href="https://ws.example/acme/"');
 			expect(h.values.has('tokens')).toBe(false);
 			expect(h.values.get('tokens:m-ada')).toMatchObject({ access_token: 'access-1' });
 			yield* tools(h, { op: 'approve', tools: ['find_issue'] });

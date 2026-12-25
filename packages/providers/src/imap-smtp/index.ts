@@ -26,6 +26,7 @@ import {
 	callbackCompletion,
 	grant,
 	revoke,
+	signInPage,
 	tokenHolder,
 	Tokens,
 	type OAuthApp
@@ -94,8 +95,6 @@ const PIXEL = Uint8Array.from(
 );
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
-const escape = (value: string) =>
-	value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 const mailboxOf = Effect.fn('Mailbox.input')(function* (
 	method: Method,
 	input: Json,
@@ -559,23 +558,14 @@ const open = Effect.fn('Mailbox.open')(function* (
 			}).pipe(Effect.uninterruptible);
 			yield* start();
 		});
-	const page = (status: number, text: string, close = false) =>
-		new Response(
-			`<!doctype html><meta charset="utf-8"><title>Norbital</title><p style="font:15px system-ui;margin:3rem auto;max-width:28rem">${escape(text)}</p>${close ? '<script>window.close()</script>' : ''}`,
-			{
-				status,
-				headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
-			}
-		);
+	const page = (text: string, signedIn: boolean) =>
+		signInPage(ctx, personal ? '/connections' : '/settings/integrations', text, signedIn);
 	const callback = (query: URLSearchParams) =>
 		completion.run(
 			query.get('state') ?? '',
 			() => (phase.state === 'pairing' ? phase.pending : null),
 			() =>
-				page(
-					400,
-					"This sign-in is unknown or has expired. Start again from the integration's setup."
-				),
+				page("This sign-in is unknown or has expired. Start again from the integration's setup.", false),
 			(pairing) =>
 				Effect.gen(function* () {
 					const existing = currentBox();
@@ -606,14 +596,14 @@ const open = Effect.fn('Mailbox.open')(function* (
 								: pairing.draft;
 						yield* verify(draft, token);
 						yield* adopt(draft, token);
-						return page(200, `Connected as ${draft.address}. You can close this window.`, true);
+						return page(`Connected as ${draft.address}`, true);
 					}).pipe(
 						Effect.catch((error) =>
 							Effect.gen(function* () {
 								const message = `${error.message}. Check the app registration and connect again.`;
 								phase = { state: 'error', error: message, box: currentBox() };
 								yield* report();
-								return page(400, `Not connected: ${message}`);
+								return page(`Not connected: ${message}`, false);
 							}).pipe(Effect.uninterruptible)
 						)
 					);

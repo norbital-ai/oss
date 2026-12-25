@@ -14,6 +14,7 @@ import {
 	callbackCompletion,
 	grant,
 	revoke,
+	signInPage,
 	STATE_MS,
 	tokenHolder,
 	Tokens,
@@ -551,14 +552,14 @@ const open = Effect.fn('GoogleCalendar.open')(function* (ctx: DriverOpen) {
 		yield* invalidate(watch.calendar);
 		return new Response(null, { status: 204 });
 	});
+	const page = (text: string, signedIn: boolean) =>
+		signInPage(ctx, ctx.personal ? '/connections' : '/settings/integrations', text, signedIn);
 	const callback = (query: URLSearchParams) =>
 		completion.run(
 			query.get('state') ?? '',
 			() => pending,
 			() =>
-				new Response('This sign-in is unknown or has expired; start it again.', {
-					status: 400
-				}),
+				page('This sign-in is unknown or has expired; start it again.', false),
 			(pairing) =>
 				Effect.gen(function* () {
 					pending = null;
@@ -599,9 +600,7 @@ const open = Effect.fn('GoogleCalendar.open')(function* (ctx: DriverOpen) {
 							for (const calendar of calendars()) yield* invalidate(calendar);
 						}).pipe(Effect.uninterruptible);
 						return pairing.returnTo === null
-							? new Response('Signed in. You can close this window.', {
-									headers: { 'content-type': 'text/plain; charset=utf-8' }
-								})
+							? page('Signed in', true)
 							: Response.redirect(pairing.returnTo, 303);
 					}).pipe(
 						Effect.catch((error) =>
@@ -611,7 +610,7 @@ const open = Effect.fn('GoogleCalendar.open')(function* (ctx: DriverOpen) {
 									error: `${error.message}. Check the OAuth client and sign in again.`
 								})
 							).pipe(
-								Effect.as(new Response(`Not connected: ${error.message}`, { status: 400 })),
+								Effect.as(page(`Not connected: ${error.message}`, false)),
 								Effect.uninterruptible
 							)
 						)

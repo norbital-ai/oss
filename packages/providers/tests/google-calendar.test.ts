@@ -833,10 +833,8 @@ describe('the Google Calendar sign-in', () => {
 				const responses = yield* Fiber.join(running);
 				const bodies = yield* Effect.promise(() => Promise.all(responses.map((r) => r.text())));
 				expect(responses.map((r) => r.status)).toEqual([200, 200]);
-				expect(bodies).toEqual([
-					'Signed in. You can close this window.',
-					'Signed in. You can close this window.'
-				]);
+				expect(bodies[0]).toContain('window.close()');
+				expect(bodies[1]).toBe(bodies[0]);
 				const repeated = yield* callback();
 				expect(yield* Effect.promise(() => repeated.text())).toBe(bodies[0]);
 				expect(f.h.writes.filter((write) => write.has('token'))).toHaveLength(1);

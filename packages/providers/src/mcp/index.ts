@@ -33,7 +33,7 @@ import {
 	ProviderRefused,
 	ProviderUnavailable
 } from '../errors.ts';
-import { STATE_MS } from '../oauth.ts';
+import { signInPage, STATE_MS } from '../oauth.ts';
 import { hostCall } from '../util.ts';
 import { MCP_CLIENT_METADATA_PATH, mcp_client_metadata } from './client.ts';
 
@@ -203,7 +203,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 	type Pending = { principal: string; at: number; verifier?: string; url?: URL };
 	const pending = new Map<string, Pending>();
 	/** States already redeemed: a repeated callback (a popup's retry) reads the same answer. */
-	const redeemed = new Map<string, number>();
+	const redeemed = new Map<string, Pending>();
 	const clients = new Map<string, Client>();
 	let closed = false;
 
@@ -503,7 +503,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 		Effect.gen(function* () {
 			const now = yield* Clock.currentTimeMillis;
 			for (const [state, entry] of pending) if (now - entry.at > STATE_MS) pending.delete(state);
-			for (const [state, at] of redeemed) if (now - at > STATE_MS) redeemed.delete(state);
+			for (const [state, entry] of redeemed) if (now - entry.at > STATE_MS) redeemed.delete(state);
 			const state = yield* hostCall('read pairing state', () => ctx.state()),
 				entry: Pending = { principal, at: now };
 			pending.set(state, entry);
@@ -671,8 +671,8 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 			})
 		);
 
-	const page = (text: string, status = 200) =>
-		new Response(text, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+	const page = (principal: string, text: string, signedIn: boolean) =>
+		signInPage(ctx, principal === WORKSPACE ? '/settings/integrations' : '/', text, signedIn);
 	const EXPIRED = 'This sign-in is unknown or has expired; start it again.';
 	const webhook = (request: Request) =>
 		pairs.withPermit(
@@ -680,12 +680,13 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 				const query = new URL(request.url).searchParams,
 					state = query.get('state') ?? '',
 					now = yield* Clock.currentTimeMillis;
-				if (redeemed.has(state)) return page('Signed in. You can close this window.');
+				const again = redeemed.get(state);
+				if (again !== undefined) return page(again.principal, 'Signed in', true);
 				const entry = pending.get(state),
 					to = stale ? undefined : server;
 				pending.delete(state);
 				if (entry === undefined || to === undefined || now - entry.at > STATE_MS)
-					return page(EXPIRED, 400);
+					return page(entry?.principal ?? WORKSPACE, EXPIRED, false);
 				const refused = query.get('error');
 				const done = yield* Effect.gen(function* () {
 					if (refused !== null)
@@ -707,9 +708,9 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 					yield* drop(entry.principal);
 					if (approved === undefined || entry.principal === WORKSPACE)
 						yield* relist(to, entry.principal);
-					redeemed.set(state, now);
+					redeemed.set(state, { ...entry, at: now });
 					yield* report(connected(to));
-					return page('Signed in. You can close this window.');
+					return page(entry.principal, 'Signed in', true);
 				}).pipe(Effect.result);
 				if (done._tag === 'Success') return done.success;
 				if (entry.principal === WORKSPACE)
@@ -717,7 +718,7 @@ const open = Effect.fn('Mcp.open')(function* (ctx: DriverOpen) {
 						state: 'error',
 						error: `${done.failure.message}. Check the address and sign in again.`
 					});
-				return page(`Not signed in: ${done.failure.message}`, 400);
+				return page(entry.principal, `Not signed in: ${done.failure.message}`, false);
 			})
 		);
 

@@ -4,6 +4,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Clock, Effect, Fiber, Schema, Scope, Semaphore, SynchronizedRef } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import type { DriverOpen } from '@norbital-ai/host-api';
 import { OAuthRefused, ProviderUnavailable, type ProviderFailure } from './errors.ts';
 import { same } from './util.ts';
 
@@ -26,6 +27,28 @@ export const Tokens = Schema.Struct({
 export type Tokens = typeof Tokens.Type;
 
 export const STATE_MS = 10 * 60_000;
+
+const escape = (value: string) =>
+	value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+/**
+ * What the sign-in window shows once the provider sent it back. Signed in, it closes itself; a browser that lets no page
+ * close it (the sign-in took the whole tab) goes back to `path` of the workspace. Refused, it says why and stays.
+ */
+export const signInPage = (
+	ctx: Pick<DriverOpen, 'webhook_url'>,
+	path: '/settings/integrations' | '/connections' | '/',
+	text: string,
+	signedIn: boolean
+): Response => {
+	const workspace = ctx.webhook_url.slice(0, ctx.webhook_url.lastIndexOf('/hooks/integration/'));
+	return new Response(
+		`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>Norbital</title><style>body{box-sizing:border-box;min-height:100vh;margin:0;padding:2rem;display:grid;place-content:center;justify-items:center;gap:1rem;text-align:center;font:15px/1.5 system-ui}p{margin:0;max-width:28rem}</style><p>${escape(text)}</p><a href="${escape(workspace + path)}">Back to the workspace</a>${signedIn ? '<script>window.close();setTimeout(()=>location.replace(document.links[0].href),300)</script>' : ''}</html>`,
+		{
+			status: signedIn ? 200 : 400,
+			headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
+		}
+	);
+};
 
 /** One accepted callback completes once; popup/navigation retries receive independent copies of its response. */
 export const callbackCompletion = Effect.gen(function* () {
