@@ -1,7 +1,7 @@
 // What `read` answers beside records: the workspace's own ledgers ($runs, $approvals, $logs, $audit), newest first, and
 // a record's $history and $approvals.
-import { Effect, Option, Predicate, Schema } from 'effect';
-import { AuditQuery } from '@norbital-ai/host-api';
+import { Effect, Option, Schema } from 'effect';
+import { AuditQuery, type AuditRecord, type AuditSummary } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import { actor_ref } from '../../access/actor.ts';
@@ -13,6 +13,7 @@ import type { ToolAnswer } from '../ai.ts';
 import { given, isList, isObj } from '../json.ts';
 import { HistoryRevisions } from './definitions.ts';
 import { err, guard, ok } from './helpers.ts';
+import { askedAsRecords } from './ledger-rows.ts';
 import { CLOSED, type ToolContext } from './types.ts';
 
 const decodeRunsAfter = Schema.decodeUnknownOption(
@@ -70,29 +71,16 @@ const ApprovalsNode = Schema.Struct({
 	all: Schema.optionalKey(Schema.Boolean),
 	limit: Schema.optionalKey(Limit)
 });
-const RunList = Schema.Struct({ ...RunViewRow.fields, finished: Schema.NullOr(Schema.String) });
+const RunList = Schema.Struct({ ...RunViewRow.fields, finished: Schema.NullOr(Schema.String), matches: Schema.Int });
 
 const ledgerNode = <S extends Schema.Top & { readonly DecodingServices: never }>(
 	schema: S,
 	root: string,
 	node: unknown
 ) =>
-	root === '$runs' && Predicate.isObject(node) && 'aggregate' in node
-		? Effect.fail(
-				FuselageError.make(
-					'invalid_input',
-					'decode',
-					'$runs does not support aggregate; pass { automation?, status?, cause?, since?, until?, limit?, after? } and summarize rows in memory or run_js.'
-				)
-			)
-		: Schema.decodeUnknownEffect(
-				schema,
-				CLOSED
-			)(node).pipe(
-				Effect.mapError((error) =>
-					FuselageError.make('invalid_input', 'decode', `${root}: ${error.message}`, error)
-				)
-			);
+	Schema.decodeUnknownEffect(schema, CLOSED)(node).pipe(
+		Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', `${root}: ${error.message}`, error))
+	);
 
 type RunRow = typeof RunList.Type;
 type RunView = NonNullable<ReturnType<typeof run_view>>;
@@ -167,14 +155,17 @@ const readRuns = Effect.fn('AgentTool.runs')(function* (x: ToolContext, node: un
 	const limit = Math.min(Math.max(1, i.limit ?? 20), 100),
 		{ name, start } = automationMatch(i.automation);
 	const rows = yield* x.engine.db.rows(RunList, {
-		text: `SELECT ${RUN_VIEW_COLUMNS}, finished_at::text AS finished
-	FROM sys_run
-	WHERE ($1 OR actor = $2 OR automation IN (SELECT jsonb_array_elements_text($3::jsonb)))
-		AND ($4::text IS NULL OR id = $4)
-		AND ($5::text IS NULL OR automation = $5) AND ($6::text IS NULL OR starts_with(automation, $6))
-		AND ($7::text IS NULL OR state = $7) AND ($8::text IS NULL OR cause = $8)
-		AND ($9::timestamptz IS NULL OR due_at >= $9::timestamptz) AND ($10::timestamptz IS NULL OR due_at < $10::timestamptz)
-		AND ($11::timestamptz IS NULL OR (due_at, id) < ($11::timestamptz, $12::text))
+		text: `WITH asked AS (
+		SELECT * FROM sys_run
+		WHERE ($1 OR actor = $2 OR automation IN (SELECT jsonb_array_elements_text($3::jsonb)))
+			AND ($4::text IS NULL OR id = $4)
+			AND ($5::text IS NULL OR automation = $5) AND ($6::text IS NULL OR starts_with(automation, $6))
+			AND ($7::text IS NULL OR state = $7) AND ($8::text IS NULL OR cause = $8)
+			AND ($9::timestamptz IS NULL OR due_at >= $9::timestamptz) AND ($10::timestamptz IS NULL OR due_at < $10::timestamptz)
+	)
+	SELECT ${RUN_VIEW_COLUMNS}, finished_at::text AS finished, (SELECT count(*)::int FROM asked) AS matches
+	FROM asked
+	WHERE $11::timestamptz IS NULL OR (due_at, id) < ($11::timestamptz, $12::text)
 	ORDER BY due_at DESC, id DESC LIMIT ${limit + 1}`,
 		params: [
 			a.admin,
@@ -191,12 +182,11 @@ const readRuns = Effect.fn('AgentTool.runs')(function* (x: ToolContext, node: un
 			after?.[1] ?? null
 		]
 	});
-	const shown = visibleRuns(a, rows.slice(0, limit));
-	if (i.id !== undefined) {
-		const [one] = shown;
-		if (one === undefined) return err(`$runs: no automation run ${i.id} you may read.`);
-		return ok({ rows: [yield* runWhole(x, one.row, one.view)], next: null });
-	}
+	const shown = visibleRuns(a, rows.slice(0, limit)),
+		total = rows[0]?.matches ?? 0;
+	// (a run is kept for a while, its lines in the log for longer: one gone is no row, as of any read)
+	if (i.id !== undefined)
+		return ok({ rows: yield* Effect.forEach(shown, ({ row, view }) => runWhole(x, row, view)), total, next: null });
 	const last = rows.length > limit ? rows[limit - 1] : undefined;
 	return ok({
 		rows: shown.map(({ row, view }) => ({
@@ -204,6 +194,7 @@ const readRuns = Effect.fn('AgentTool.runs')(function* (x: ToolContext, node: un
 			error: runError(view.error),
 			progress: view.progress
 		})),
+		total,
 		next: last === undefined ? null : JSON.stringify([last.due_at, last.id])
 	});
 });
@@ -214,7 +205,7 @@ const readableTo = ({ authority, bindings, engine: e }: ToolContext) =>
 const readApprovals = Effect.fn('AgentTool.approvals')(function* (x: ToolContext, node: unknown) {
 	const { limit, ...filter } = yield* ledgerNode(ApprovalsNode, '$approvals', node);
 	const rows = yield* x.engine.approvals.list(filter, x.authority, readableTo(x));
-	return ok({ rows: rows.slice(0, limit), next: null });
+	return ok({ rows: rows.slice(0, limit), total: rows.length, next: null });
 });
 
 const readLogs = Effect.fn('AgentTool.logs')(function* (x: ToolContext, node: unknown) {
@@ -236,18 +227,34 @@ const readLogs = Effect.fn('AgentTool.logs')(function* (x: ToolContext, node: un
 	);
 	const last = rows.length === limit ? rows.at(-1) : undefined;
 	return ok({
-		rows: rows.map((row) => ({
-			id: row.id,
-			at: row.at,
-			level: row.severity,
-			event: row.event,
-			invocation: row.invocation,
-			run: row.run,
-			conversation: row.conversation,
-			attributes: row.attributes
-		})),
+		rows: rows.map((row) => {
+			const { by = null, person = null, automation = null, envoy = null, connection = null, ...attributes } = isObj(row.attributes) ? row.attributes : {};
+			return {
+				id: row.id,
+				at: row.at,
+				level: row.severity,
+				event: row.event,
+				by,
+				person,
+				automation,
+				envoy,
+				connection,
+				run: row.run,
+				conversation: row.conversation,
+				invocation: row.invocation,
+				attributes
+			};
+		}),
 		next: last?.id ?? null
 	});
+});
+
+/** An event as its filters name it: the record it is of beside it, by `model` and `record`. */
+const auditRow = ({ subject, ...event }: AuditSummary | AuditRecord) => ({
+	...event,
+	model: subject?.model ?? null,
+	record: subject?.id ?? null,
+	revision: subject?.revision ?? null
 });
 
 const readAudit = Effect.fn('AgentTool.audit')(function* (
@@ -256,23 +263,27 @@ const readAudit = Effect.fn('AgentTool.audit')(function* (
 ) {
 	const asked = isObj(node) && typeof node['limit'] === 'number' ? { ...node, limit: Math.min(node['limit'], AUDIT_PAGE) } : node,
 		{ id, ...query } = yield* ledgerNode(AuditNode, '$audit', asked);
-	if (id === undefined) return ok(yield* audit.query({ order: 'newest', ...query }));
+	if (id === undefined) {
+		const { rows, next } = yield* audit.query({ order: 'newest', ...query });
+		return ok({ rows: rows.map(auditRow), next });
+	}
 	const event = yield* audit.detail(id);
-	return event === null ? err(`$audit: no event ${id}.`) : ok({ rows: [event], next: null });
+	return event === null ? err(`$audit: no event ${id}.`) : ok({ rows: [auditRow(event)], next: null });
 });
 
 export function ledgerRoots(x: ToolContext): {
-	readonly [root: string]: (node: unknown) => Effect.Effect<ToolAnswer>;
+	readonly [root: string]: (node: Json) => Effect.Effect<ToolAnswer>;
 } {
 	const a = x.authority,
-		{ audit } = x.engine;
+		{ audit } = x.engine,
+		{ tz } = x.engine.manifest.workspace;
 	if (a.actor.kind !== 'member') return {};
 	return {
-		$runs: (node) => guard(readRuns(x, node)),
-		$approvals: (node) => guard(readApprovals(x, node)),
-		...(a.admin ? { $logs: (node: unknown) => guard(readLogs(x, node)) } : {}),
+		$runs: askedAsRecords('$runs', tz, (node) => guard(readRuns(x, node))),
+		$approvals: askedAsRecords('$approvals', tz, (node) => guard(readApprovals(x, node))),
+		...(a.admin ? { $logs: askedAsRecords('$logs', tz, (node) => guard(readLogs(x, node))) } : {}),
 		...(audit !== undefined && a.admin && !a.actor.external
-			? { $audit: (node: unknown) => guard(readAudit(audit, node)) }
+			? { $audit: askedAsRecords('$audit', tz, (node) => guard(readAudit(audit, node))) }
 			: {})
 	};
 }

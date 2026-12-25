@@ -1,5 +1,5 @@
 import { BigDecimal, Predicate, Result, Schema } from 'effect';
-import { canonical, field_info, FieldSpec, HistoryTableMetadata, SYSTEM_COLUMN_SET, type Json } from '@norbital-ai/store';
+import { canonical, field_info, FieldSpec, HistoryTableMetadata, index_column, SYSTEM_COLUMN_SET, type Json } from '@norbital-ai/store';
 
 import { input_schema } from '@norbital-ai/store/kind';
 import { decodeInput } from '../callables/decode.ts';
@@ -130,8 +130,9 @@ export function historyChanges(
 		consumed.add(name);
 		changed.set(name, historicalValue(kind, value));
 	}
+	// (the vector an index keeps of the row is no value of it)
 	for (const [name, value] of Object.entries(changes))
-		if (!consumed.has(name)) changed.set(name, value);
+		if (!consumed.has(name) && !name.startsWith(index_column(''))) changed.set(name, value);
 	const values = new Map<string, HistoricalValue>();
 	for (const [field, value] of changed) {
 		const identity = SYSTEM_COLUMN_SET.has(field) ? `system:${field}` : version.fields[field];

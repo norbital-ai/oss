@@ -12,11 +12,13 @@ import {
 	type SourceFile
 } from '@typescript/native/unstable/ast';
 import {
+	isArrayBindingPattern,
 	isArrayLiteralExpression,
 	isArrowFunction,
 	isAsExpression,
 	isAwaitExpression,
 	isBinaryExpression,
+	isBindingElement,
 	isBlock,
 	isBreakStatement,
 	isCallExpression,
@@ -74,27 +76,6 @@ export const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([
 	'__dirname',
 	'__filename'
 ]);
-
-const LEDGER_ALLOWED_KEYS: Readonly<
-	Record<string, { readonly allowed: string; readonly forbidden: ReadonlySet<string> }>
-> = {
-	$logs: {
-		allowed: 'level, text, by, person, automation, envoy, connection, run, conversation, since, until, limit, after',
-		forbidden: new Set(['where', 'fields', 'order_by'])
-	},
-	$runs: {
-		allowed: 'id, automation, status, cause, since, until, limit, after',
-		forbidden: new Set(['where', 'fields', 'order_by', 'state'])
-	},
-	$audit: {
-		allowed: 'id, text, actor_id, category, action, status, model, record, run, since, until, limit, after',
-		forbidden: new Set(['where', 'fields', 'order_by'])
-	},
-	$approvals: {
-		allowed: 'model, ids, all, limit',
-		forbidden: new Set(['where', 'fields', 'after', 'order_by'])
-	}
-};
 
 export const stringTextOf = (node: Node): string | undefined =>
 	isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node) ? node.text : undefined;
@@ -219,6 +200,8 @@ function callNames(call: CallExpression, method: string): readonly string[] {
 	}
 }
 
+/** The function a script is checked as the body of. */
+export const SCRIPT_BODY = '__codeModeMain';
 /** 1-based line and column in the user's inline script (line 1 of the wrapper is `async function __codeModeMain`). */
 export const scriptLineCol = (
 	text: string,
@@ -299,15 +282,21 @@ function changedName(node: Node): string | undefined {
 }
 
 /** The objects and lists a value is written as: itself, what a function answers, or what each row of a `.map(…)` becomes. */
-function literalsOf(value: Node): readonly Expression[] {
+export function literalsOf(value: Node): readonly Expression[] {
 	if (isParenthesizedExpression(value)) return literalsOf(value.expression);
 	if (isConditionalExpression(value)) return [...literalsOf(value.whenTrue), ...literalsOf(value.whenFalse)];
 	if (isArrowFunction(value) || isFunctionExpression(value) || isFunctionDeclaration(value)) {
 		const { body } = value;
 		if (body === undefined || !isBlock(body)) return body === undefined ? [] : literalsOf(body);
-		return body.statements.flatMap((one) =>
-			isReturnStatement(one) && one.expression !== undefined ? literalsOf(one.expression) : []
-		);
+		// (each `return` of its own, in a branch or a loop too)
+		const answered = (one: Node): readonly Expression[] => {
+			if (isReturnStatement(one)) return one.expression === undefined ? [] : literalsOf(one.expression);
+			if (isArrowFunction(one) || isFunctionExpression(one) || isFunctionDeclaration(one)) return [];
+			const found: Expression[] = [];
+			one.forEachChild((child) => void found.push(...answered(child)));
+			return found;
+		};
+		return answered(body);
 	}
 	if (isObjectLiteralExpression(value)) return value.properties.length === 0 ? [] : [value];
 	if (isArrayLiteralExpression(value)) return value.elements.length === 0 ? [] : [value];
@@ -319,15 +308,17 @@ function literalsOf(value: Node): readonly Expression[] {
 }
 
 /** The list a loop or a callback goes through by name, and what it binds of each: `for (const [k, a] of tasks)`, `tasks.map(([k, a]) => …)`. */
-function eachOf(node: Node): readonly [list: string, bound: Node] | undefined {
+export function eachOf(node: Node): readonly [list: string, bound: Node] | undefined {
 	if (isForOfStatement(node)) return isIdentifier(node.expression) ? [node.expression.text, node.initializer] : undefined;
 	if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression)) return undefined;
 	const [each] = node.arguments,
-		list = node.expression.expression,
 		bound = each !== undefined && isArrowFunction(each) ? each.parameters[0] : undefined;
+	let list: Node = node.expression.expression;
+	// (the same rows, fewer or in another order)
+	while (isCallExpression(list) && isPropertyAccessExpression(list.expression) && /^(?:filter|slice|sort|toSorted|reverse|toReversed)$/.test(list.expression.name.text)) list = list.expression.expression;
 	return isIdentifier(list) && bound !== undefined ? [list.text, bound] : undefined;
 }
-function namesIn(node: Node): readonly string[] {
+export function namesIn(node: Node): readonly string[] {
 	if (isIdentifier(node)) return [node.text];
 	const names: string[] = [];
 	node.forEachChild((child) => void names.push(...namesIn(child)));
@@ -384,25 +375,52 @@ export function constantsGiven(sf: SourceFile): readonly number[] {
 	return [...new Set(ends)].sort((a, b) => a - b);
 }
 
+/** The names the answers of `tools` calls are kept under, one or several awaited together. */
+const answerNames = (sf: SourceFile): ReadonlySet<string> => {
+	const names = new Set<string>();
+	const visit = (node: Node): void => {
+		if (isVariableDeclaration(node) && node.initializer !== undefined && isAwaitExpression(node.initializer) && isCallExpression(node.initializer.expression)) {
+			const { expression: call } = node.initializer;
+			if (isIdentifier(node.name) && toolMethodOf(call) !== undefined) names.add(node.name.text);
+			if (isArrayBindingPattern(node.name) && call.expression.getText(sf) === 'Promise.all')
+				for (const one of node.name.elements) if (isBindingElement(one) && one.name !== undefined && isIdentifier(one.name)) names.add(one.name.text);
+		}
+		node.forEachChild(visit);
+	};
+	visit(sf);
+	return names;
+};
+/** The calls that hand a function each of a list's own rows. */
+const OF_EACH = /^(?:map|flatMap|filter|find|findLast|some|every|forEach|sort|toSorted)$/;
 /**
  * The casts in what a `tools` call is given (`as any`), which hide from the check what does not fit, and those of what it
- * answers (`const r: any = await tools.read(…)`), which hide what it does not hold.
+ * answers (`const r: any = await tools.read(…)`, `(r as any).orders.rows`, `rows.map((row: any) => …)`), which hide what
+ * it does not hold.
  */
 export function castsGiven(sf: SourceFile): readonly { readonly start: number; readonly end: number }[] {
-	const casts: { readonly start: number; readonly end: number }[] = [];
+	const casts: { readonly start: number; readonly end: number }[] = [],
+		answers = answerNames(sf);
+	const ofAnswer = (node: Node): boolean =>
+		isIdentifier(node)
+			? answers.has(node.text)
+			: (isPropertyAccessExpression(node) || isElementAccessExpression(node) || isParenthesizedExpression(node) || isAsExpression(node)) && ofAnswer(node.expression);
 	const visit = (node: Node, inCall: boolean): void => {
-		if (inCall && isAsExpression(node) && HIDES.has(node.type.kind))
+		if (isAsExpression(node) && HIDES.has(node.type.kind) && (inCall || ofAnswer(node.expression)))
 			casts.push({ start: node.expression.getEnd(), end: node.getEnd() });
 		if (
 			isVariableDeclaration(node) &&
 			node.type !== undefined &&
 			HIDES.has(node.type.kind) &&
 			node.initializer !== undefined &&
-			isAwaitExpression(node.initializer) &&
-			isCallExpression(node.initializer.expression) &&
-			toolMethodOf(node.initializer.expression) !== undefined
+			((isAwaitExpression(node.initializer) && isCallExpression(node.initializer.expression) && toolMethodOf(node.initializer.expression) !== undefined) ||
+				// (`const row: any = r.orders.rows[0]`)
+				ofAnswer(node.initializer))
 		)
 			casts.push({ start: node.name.getEnd(), end: node.type.getEnd() });
+		if (answers.size > 0 && isCallExpression(node) && isPropertyAccessExpression(node.expression) && OF_EACH.test(node.expression.name.text))
+			for (const each of node.arguments)
+				if (isArrowFunction(each))
+					for (const { name, type } of each.parameters) if (type !== undefined && HIDES.has(type.kind)) casts.push({ start: name.getEnd(), end: type.getEnd() });
 		const inside = inCall || (isCallExpression(node) && toolMethodOf(node) !== undefined);
 		node.forEachChild((child) => visit(child, inside));
 	};
@@ -413,6 +431,8 @@ const HIDES: ReadonlySet<SyntaxKind> = new Set([SyntaxKind.AnyKeyword, SyntaxKin
 
 /** Said once for a request keyed by anything else: what reads its answer then fails for the same reason. */
 export const REQUEST_BY_MODEL = 'request is keyed by model name: { "<model>": { fields, where } }.';
+/** Said of a request that stands under a name of its own: the compiler sees that some part of it does not fit, not which. */
+export const REQUEST_KEPT = 'A request kept under a name is refused whole: write it inside the call, and the part that does not fit is named.';
 /** What a layer of a read takes beside its relations. */
 export const READ_OPTIONS: ReadonlySet<string> = new Set([
 	'output', 'where', 'fields', 'order_by', 'limit', 'after', 'search', 'aggregate', 'as_of', 'history', 'approvals'
@@ -438,9 +458,9 @@ export function scriptMessage(
 	sf: SourceFile | undefined,
 	offset: number
 ): Pick<ScriptDiagnostic, 'message' | 'at'> {
-	const { tool, path: spot, beside } = sf === undefined ? { path: [], beside: [] } : spotAt(sf, offset),
-		// a request refused as a whole names the key inside it that does not fit
-		inner = /The types of '([^']+)' are incompatible/.exec(message)?.[1]?.split('.') ?? [],
+	const { tool, path: spot, beside } = sf === undefined ? { path: [], beside: [] } : spotAt(sf, offset);
+	// a request refused as a whole names the key inside it that does not fit
+	const inner = /The types of '([^']+)' are incompatible/.exec(message)?.[1]?.split('.') ?? [],
 		path = [...spot, ...inner],
 		at = tool === undefined || path.length === 0 || !MISFIT.test(message) ? {} : { at: [tool, ...path] },
 		record = sf === undefined ? undefined : recordAsId(message, sf, offset),
@@ -484,8 +504,9 @@ function ownWords(message: string, path: readonly string[], beside: Spot['beside
 	// (a sentence the compiler cut short, `…...'`, is said again below)
 	const own = /"error: ((?:(?!\.\.\.')[^"])+)"/.exec(message)?.[1];
 	if (own !== undefined) return `${own}.`;
-	if (/^Type '\{ \[x: (?:string|number)\]: /.test(message) && message.includes('CodeModeReadRequest<'))
-		return 'Write each model in the request by name, { "<model>": {…}, "<model>": {…} }: a computed name cannot be checked.';
+	const lacks = message.includes(' are incompatible') ? undefined : (/Property '(\w+)' is missing in type /.exec(message)?.[1] ?? /missing the following properties from type .*: ((?:\w+, )*\w+)(?:, and \d+ more)?\.?$/s.exec(message)?.[1]);
+	if (lacks !== undefined && path[0] === 'acts' && path.length > 1)
+		return `${path.slice(1).filter((one) => !/^\d+$/.test(one)).join('.')} needs ${lacks}, which is not given here.`;
 	const read = /^Property '([^']+)' does not exist on type 'string'\.$/.exec(message)?.[1];
 	if (read !== undefined)
 		return `Property '${read}' does not exist on type 'string'. A link listed in fields is its id: join it to read more, { <link>: { fields: ["${read}"] } }.`;
@@ -502,10 +523,13 @@ function ownWords(message: string, path: readonly string[], beside: Spot['beside
 	// what the types refuse as a whole (`never`) or in words cut short: the keys say which
 	const refused = message.startsWith("Type '{") || /is not assignable to type 'never'\.$/.test(message) || message.includes('"error: ');
 	if (key === undefined || path[0] !== 'request' || !refused) return undefined;
-	if (path.length === 1) return 'A request kept under a name is refused whole: write it inside the call, and the part that does not fit is named.';
+	if (path.length === 1) return REQUEST_KEPT;
 	if (of === 'request' && READ_OPTIONS.has(key)) return REQUEST_BY_MODEL;
 	if (NOT_AGGREGATED.has(key) && beside.includes('aggregate'))
 		return 'aggregate answers totals in place of rows: leave fields, order_by and search out, and sort or slice the answer in the script.';
+	// (a refusal in words is held against what a text itself has by the name of an option)
+	if (path.length === 3 && message.includes('(regexp: string | RegExp)'))
+		return of?.startsWith('sys_') === true ? `'${of}' is a table of the platform no read opens, by this name or another.` : `'${of}' is no model or ledger you may read. A read under a name of your own says its model: ${of}: { model: '<model>', … }.`;
 	if (key === 'fields' && message.startsWith("Type '{"))
 		return 'fields is a list of field names: ["<field>", "<field>"].';
 	if (path.length > 2 && !READ_OPTIONS.has(key) && !path.some((one) => one === 'where' || one === 'order_by' || one === 'aggregate'))
@@ -521,52 +545,9 @@ export const isWidenedLiteralMessage = (message: string): boolean =>
 	/Type 'string\[\]' is not assignable to type '[^']*readonly /.test(message) ||
 	(/is not assignable to/.test(message) && /\{ [a-z_]+: string(\[\])?;/.test(message));
 
-function checkLedgerReadKeys(
-	call: CallExpression,
-	sf: SourceFile,
-	diagnostics: ScriptDiagnostic[],
-	ledgerDiagnosticLines: Set<number>
-): void {
-	const firstArg = call.arguments[0];
-	if (firstArg === undefined || !isObjectLiteralExpression(firstArg)) return;
-	const reqProp = firstArg.properties.find(
-		(p) => isPropertyAssignment(p) && propKeyName(p.name) === 'request'
-	);
-	if (reqProp === undefined || !isPropertyAssignment(reqProp) || !isObjectLiteralExpression(reqProp.initializer))
-		return;
-	for (const rootProp of reqProp.initializer.properties) {
-		if (!isPropertyAssignment(rootProp) || !isObjectLiteralExpression(rootProp.initializer)) continue;
-		const rootName = propKeyName(rootProp.name);
-		if (rootName === undefined) continue;
-		const spec = LEDGER_ALLOWED_KEYS[rootName];
-		if (spec === undefined) continue;
-		for (const fieldProp of rootProp.initializer.properties) {
-			if (!isPropertyAssignment(fieldProp) && !isShorthandPropertyAssignment(fieldProp)) continue;
-			const key = propKeyName(fieldProp.name);
-			if (key === undefined || !spec.forbidden.has(key)) continue;
-			const { line, column } = scriptLineCol(sf.text, fieldProp.getStart(sf));
-			ledgerDiagnosticLines.add(line);
-			const extra =
-				key === 'state' && rootName === '$runs'
-					? ' Use `status` instead of `state`.'
-					: key === 'where'
-						? ' Pass flat filter keys directly (no `where` wrapper).'
-						: '';
-			diagnostics.push({
-				code: 'code-mode/ledger-filter',
-				severity: 'error',
-				line,
-				column,
-				message: `Ledger '${rootName}' does not accept '${key}'.${extra} Allowed flat keys: ${spec.allowed}.`
-			});
-		}
-	}
-}
-
 /** Result of running Code Mode AST safety and hygiene rules over a parsed TS 7 source file. */
 export type AstLintOutcome = {
 	readonly diagnostics: readonly ScriptDiagnostic[];
-	readonly ledgerDiagnosticLines: ReadonlySet<number>;
 	readonly implicitFinalExpr?: { readonly start: number; readonly end: number };
 };
 
@@ -576,7 +557,6 @@ export function lintScriptAst(
 	options: { readonly http: boolean; readonly allowMultiMutation?: boolean }
 ): AstLintOutcome {
 	const diagnostics: ScriptDiagnostic[] = [];
-	const ledgerDiagnosticLines = new Set<number>();
 	const posOf = (offset: number) => scriptLineCol(sf.text, offset);
 
 	const mainFn = sf.statements[0];
@@ -732,7 +712,7 @@ export function lintScriptAst(
 				const { line, column } = posOf(node.getStart(sf));
 				diagnostics.push({
 					code: 'code-mode/no-empty-catch',
-					severity: 'error',
+					severity: 'warning',
 					line,
 					column,
 					message:
@@ -757,7 +737,8 @@ export function lintScriptAst(
 					}
 					if (method !== undefined && MUTATING_SDK_METHODS.has(method)) {
 						mutationSites.push({ method, line, column });
-						if (loop !== undefined) {
+						// (an automation takes one input: several are started one by one)
+						if (loop !== undefined && method !== 'run') {
 							diagnostics.push({
 								code: 'code-mode/no-mutation-in-loop',
 								severity: 'error',
@@ -766,9 +747,6 @@ export function lintScriptAst(
 								message: `Mutating call 'tools.${method}()' inside a loop is forbidden; batch rows into a single atomic 'tools.act({ acts: { ... } })' call.`
 							});
 						}
-					}
-					if (method === 'read') {
-						checkLedgerReadKeys(node, sf, diagnostics, ledgerDiagnosticLines);
 					}
 					if (
 						method === 'read' &&
@@ -834,7 +812,6 @@ export function lintScriptAst(
 
 	return {
 		diagnostics,
-		ledgerDiagnosticLines,
 		...(implicitFinalExpr === undefined ? {} : { implicitFinalExpr })
 	};
 }
@@ -868,6 +845,9 @@ const CHANGES_READONLY =
  * or an untyped host/MCP tool) states no API contract and runs as plain JS; only what the API declares is held to its types.
  */
 export const isUntypedValueDiagnostic = (code: number, message: string): boolean => {
+	// (one of several forms has it: a value of another gives nothing there, as it would in any script)
+	const [, name, forms = ''] = /^Property '(\w+)' does not exist on type '(.*?)'\.\s+Property '\1' does not exist on type /s.exec(message) ?? [];
+	if (code === 2339 && name !== undefined && new RegExp(`readonly ${name}\\??: `).test(forms)) return true;
 	// an answer is the script's own to keep or change: read-only is how the API declares it, not what it is
 	if (code === 4104 || code === 2540 || code === 2542) return true;
 	if (code === 2339 && CHANGES_READONLY.test(message)) return true;
@@ -878,7 +858,8 @@ export const isUntypedValueDiagnostic = (code: number, message: string): boolean
 		// `never`: a branch the types say is not reached, which a script may still guard
 		return (
 			target !== undefined &&
-			(target === '{}' || target === 'unknown' || target === 'never' || isDynamicJsonTypeString(target))
+			// (a request the script puts together says nothing of what it answers; a text among records has no field of theirs)
+			(target === '{}' || target === 'unknown' || target === 'never' || target === 'ReadAnswers<CodeModeScope, {}>' || /^string \| (?:number \| |null \| |boolean \| )*(?:readonly )?\{ readonly /.test(target) || isDynamicJsonTypeString(target))
 		);
 	}
 	// gone through, spread or called
@@ -955,14 +936,54 @@ export function triedBesideAnother(
 ): boolean {
 	const name = nodeAtSpan(sf, start, end),
 		tried = name === undefined || isAccess(name) ? name : name.parent;
-	if (tried === undefined || !isAccess(tried) || !isFallback(tried.parent)) return false;
+	if (tried === undefined || !isAccess(tried)) return false;
+	// (`row.party?.id !== mine && row.party !== mine`: whichever of the two it is)
+	const compared = tried.parent,
+		both = compared.parent;
+	if (
+		isBinaryExpression(compared) && !isFallback(compared) && compared.left === tried && isBinaryExpression(both) &&
+		[both.left, both.right].some(
+			(one) =>
+				one !== compared && isBinaryExpression(one) && one.operatorToken.kind === compared.operatorToken.kind &&
+				one.left.getText(sf) === tried.expression.getText(sf) && one.right.getText(sf) === compared.right.getText(sf)
+		)
+	)
+		return true;
+	if (!isFallback(tried.parent)) return false;
 	let chain = tried.parent;
 	while (isFallback(chain.parent)) chain = chain.parent;
 	const operands = (node: Node): readonly Node[] =>
 		isBinaryExpression(node) && isFallback(node) ? [...operands(node.left), ...operands(node.right)] : [node];
+	const [root = ''] = /^\w+/.exec(tried.getText(sf)) ?? [];
 	return operands(chain).some(
-		(one) => isAccess(one) && !missing.some((at) => at >= one.getStart(sf) && at < one.getEnd())
+		// (`answer?.output ?? answer`: what it is read from, whole)
+		(one) => (isIdentifier(one) && one.text === root) || (isAccess(one) && !missing.some((at) => at >= one.getStart(sf) && at < one.getEnd()))
 	);
+}
+/** Whether the name at `[start, end]` only decides between two that are the same: `rows.slice ? null : null`. */
+export function decidesNothing(sf: SourceFile, start: number, end: number): boolean {
+	let at = nodeAtSpan(sf, start, end);
+	while (at !== undefined && (isAccess(at) || isAccess(at.parent) || isAwaitExpression(at.parent) || isParenthesizedExpression(at.parent))) {
+		if (isConditionalExpression(at.parent)) break;
+		at = at.parent;
+	}
+	const choice = at?.parent;
+	return choice !== undefined && isConditionalExpression(choice) && choice.condition === at && choice.whenTrue.getText(sf) === choice.whenFalse.getText(sf);
+}
+/** Whether the name at `[start, end]` is read of a variable that starts as a value written out and is given another later: `let found = { rows: [] }; … found = await …`. */
+export function givenLater(sf: SourceFile, start: number, end: number): boolean {
+	const name = nodeAtSpan(sf, start, end),
+		of = name === undefined ? undefined : isAccess(name) ? name.expression : isAccess(name.parent) ? name.parent.expression : undefined;
+	if (of === undefined || !isIdentifier(of)) return false;
+	let starts = false,
+		given = false;
+	const visit = (node: Node): void => {
+		starts ||= isVariableDeclaration(node) && isIdentifier(node.name) && node.name.text === of.text && node.initializer !== undefined && isObjectLiteralExpression(node.initializer);
+		given ||= isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.EqualsToken && isIdentifier(node.left) && node.left.text === of.text;
+		node.forEachChild(visit);
+	};
+	visit(sf);
+	return starts && given;
 }
 
 /** The name a place is of its value, where the script writes it out. */
@@ -1001,6 +1022,31 @@ export function namedOf(
 	return place === undefined || !isAccess(place) || name === undefined
 		? undefined
 		: { value: place.expression, set: (places.get(name) ?? []).map(({ expression }) => expression) };
+}
+
+/** Whether the object `node` stands in goes into the script's answer as it is, so that nothing in the script reads it again. */
+export function answeredAsIs(node: Node): boolean {
+	for (let at = node; at.parent !== undefined; ) {
+		const { parent } = at;
+		if (isReturnStatement(parent)) {
+			let maker: Node | undefined = parent.parent;
+			while (maker !== undefined && !isArrowFunction(maker) && !isFunctionExpression(maker) && !isFunctionDeclaration(maker)) maker = maker.parent;
+			// (the one the script itself is checked in)
+			if (maker === undefined || (isFunctionDeclaration(maker) && maker.name?.text === SCRIPT_BODY)) return true;
+			at = maker;
+		} else if (isPropertyAccessExpression(parent) && parent.expression === at && parent.name.text === 'slice' && isCallExpression(parent.parent)) at = parent.parent;
+		else if (isCallExpression(parent)) {
+			if (parent.arguments[0] !== at || !/(?:\.(?:map|flatMap)|^JSON\.stringify)$/.test(parent.expression.getText())) return false;
+			at = parent;
+		} else if (
+			isPropertyAssignment(parent) || isObjectLiteralExpression(parent) || isArrayLiteralExpression(parent) || isParenthesizedExpression(parent) ||
+			(isArrowFunction(parent) && parent.body === at) ||
+			(isConditionalExpression(parent) && parent.condition !== at)
+		)
+			at = parent;
+		else return false;
+	}
+	return false;
 }
 
 /** Whether `[start, end]` is in what a tool is asked with. */

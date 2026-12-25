@@ -216,15 +216,21 @@ export const conversationFiles = Effect.fn('Agents.runFileInputs')(function* (
 		// Running source is private to its owner, including every supplied dependency.
 		params: [JSON.stringify(ids), member, entry === undefined ? x.conv.id : null]
 	});
-	const byId = new Map(rows.map((file) => [file.id, file])),
-		named: { readonly name: string; readonly file: (typeof rows)[number] }[] = [],
+	const byId = new Map(rows.map((file) => [file.id, file]));
+	// (a record's file, as `read_file` opens it; running source is its owner's alone)
+	for (const id of entry === undefined ? ids : []) {
+		if (byId.has(id) || !(yield* canRead(x, id))) continue;
+		const file = yield* db.one(InputFile, { text: 'SELECT id, name, mime, key, size FROM sys_file WHERE id = $1', params: [id] });
+		if (Option.isSome(file)) byId.set(id, file.value);
+	}
+	const named: { readonly name: string; readonly file: (typeof rows)[number] }[] = [],
 		paths = new Set<string>();
 	let bytes = 0,
 		sourceBytes = 0;
 	for (const id of ids) {
 		const file = byId.get(id);
 		if (file === undefined)
-			return yield* FacilityFailure.invalid(`File ${id} is not one of your files in this conversation.`);
+			return yield* FacilityFailure.invalid(`File ${id} is none you may read: give the id of a file of this conversation or of a record.`);
 		if (file.mime === REFERENCE.mime)
 			return yield* FacilityFailure.invalid('Read repository files with read_file and a path.');
 		const name = file.name.replaceAll('/', '_'),

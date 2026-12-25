@@ -60,8 +60,10 @@ export const RUN_JS = {
 // lines are the script's (a column on line 1 is offset by the head's length).
 const HTTP =
 	"const http = (request) => globalThis[Symbol.for('norbital.fuselage.call')]('http', [request]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); ";
+// totals without `by` are one row, and the answer of one read is that read: a script that built its request as it ran, or
+// hands the answer on, reads both as any other
 const TOOL =
-	"const tool = (name, input) => globalThis[Symbol.for('norbital.fuselage.call')]('tool', [name, input]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); const tools = new Proxy({}, { get(_, k) { return typeof k === 'string' ? (arg = {}) => tool(k, arg) : undefined; } }); ";
+	"const totals = (answer) => { for (const one of Object.values(answer)) if (one !== null && typeof one === 'object' && !('rows' in one)) Object.defineProperty(one, 'rows', { value: [one] }); const [only, ...others] = Object.values(answer); if (others.length === 0 && only !== null && typeof only === 'object') for (const key of ['rows', 'total', 'next', 'count']) if (key in only && !(key in answer)) Object.defineProperty(answer, key, { value: only[key] }); return answer; }; const tool = (name, input) => globalThis[Symbol.for('norbital.fuselage.call')]('tool', [name, input]).then((answer) => (name === 'read' ? totals(answer) : answer), (e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); const tools = new Proxy({}, { get(_, k) { return typeof k === 'string' ? (arg = {}) => tool(k, arg) : undefined; } }); ";
 /** The shape `input.files` has: the conversation files a call names, in its order. */
 export const FILE_SHAPE = '{ id, name, type, size, bytes: Uint8Array }';
 // the files cross as bytes, never text: a property a file or the list lacks throws, naming the shape
@@ -148,6 +150,8 @@ export type Tool = (name: string, input: unknown) => Effect.Effect<ToolAnswer>;
 type Crossings = {
 	readonly trace: ScriptTraceEntry[];
 	readonly notes: Map<string, string>;
+	/** The refusals its calls got, in the tools' own words. */
+	readonly failed: string[];
 	paused: PendingInnerConfirm | undefined;
 };
 /** Totals `read` says by currency: `12.50 CNY, 3.00 USD`. */
@@ -188,6 +192,8 @@ const noteRead = ({ notes }: Crossings, input: Json, result: Json): void => {
 		);
 	}
 };
+/** A script that changes something. */
+const WRITES = /\btools\s*\??\.\s*(?:act|run|sync|settings|decide)\b/;
 const pause = (left: Crossings, inner: PendingInnerConfirm): Answer => {
 	left.paused ??= inner;
 	return refuse('__confirm_pause__');
@@ -216,6 +222,11 @@ const callTool = Effect.fnUntraced(function* (
 	const summary = summarizeCrossing(name, input, result);
 	left.trace.push(crossing(left.trace, { name, input }, { ms, ok: failed === undefined, summary }));
 	if (name === 'read') noteRead(left, input, result);
+	const { notes = [] } = answer;
+	// (nothing is written by an answer that lacks a part of what was asked)
+	if (failed === undefined && answer.partial === true && WRITES.test(run.code)) return refuse(`${name}: ${notes.join('\n')}`);
+	for (const note of notes) left.notes.set(note, note);
+	if (failed !== undefined) left.failed.push(`${name}: ${failed}`);
 	// a failed call throws at its line with the tool's own words, never a value the script reads on past
 	return failed === undefined ? answered(result) : refuse(`${name}: ${failed}`);
 });
@@ -539,7 +550,7 @@ export type RunJsOutcome =
 export const runJs = Effect.fn('Agents.runJs')(function* (
 	run: RunJs
 ): Effect.fn.Return<RunJsOutcome, PortFailure> {
-	const left: Crossings = { trace: [], notes: new Map(), paused: undefined },
+	const left: Crossings = { trace: [], notes: new Map(), failed: [], paused: undefined },
 		{ trace } = left;
 	const script = yield* checkScript(run.code, run.http !== undefined, run);
 	if ('refused' in script) return { kind: 'done', trace, value: script.refused };
@@ -567,7 +578,18 @@ export const runJs = Effect.fn('Agents.runJs')(function* (
 		!outcome.ok && outcome.error.startsWith('SyntaxError:')
 			? { ...outcome, error: explainInputBlockCollision(blocks, outcome.error) }
 			: outcome;
-	return { kind: 'done', trace, value: yield* scriptResult(result, run.keep, printed(log), trace, warnings, [...left.notes.values()]) };
+	// (a failure the script took and went on from, saying nothing of it)
+	const answer = JSON.stringify([result.ok ? result.answer : null, printed(log)]),
+		taken = left.failed.filter((said) => !answer.includes(JSON.stringify(said).slice(1, -1)));
+	return {
+		kind: 'done',
+		trace,
+		value: yield* scriptResult(result, run.keep, printed(log), trace, [
+			...warnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
+			...[...left.notes.values()].map((message) => ({ code: 'read', message })),
+			...[...new Set(taken)].map((said) => ({ code: 'call', message: `The script went on past a call that failed: ${said}` }))
+		])
+	};
 });
 
 const NO_FILES: Kept = { kept: [], refused: [] };
@@ -592,15 +614,12 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 	keep: Keep,
 	{ console, dropped }: Printed,
 	trace: readonly ScriptTraceEntry[] = [],
-	warnings: readonly ScriptDiagnostic[] = [],
-	notes: readonly string[] = []
+	warnings: readonly { readonly code: string; readonly message: string }[] = []
 ): Effect.fn.Return<Json> {
 	const logs = given({ logs: console, dropped });
 	const failure = (error: string) => ({ error: formatCodeModeFailure({ error, trace, ...logs }) });
 	if (!outcome.ok) return { ...failure(outcome.error), ...(outcome.limit && { limit: outcome.limit }) };
 	const { answer } = outcome;
-	if (answer === null && console === undefined && trace.length === 0)
-		return failure('The script returned nothing: return the value to answer with.');
 	const files = yield* keepReturned(answer, keep);
 	if (files?.failed !== undefined)
 		return { ...failure(files.failed), ...(files.kept.length === 0 ? {} : { files: files.kept }) };
@@ -608,8 +627,10 @@ const scriptResult = Effect.fn('Agents.scriptResult')(function* (
 	return formatCodeModeSuccess({
 		value,
 		warnings: [
-			...warnings.map((w) => ({ code: w.code, message: `(line ${w.line}) ${w.message}` })),
-			...notes.map((message) => ({ code: 'read', message })),
+			...warnings,
+			...(answer === null && console === undefined && trace.length === 0
+				? [{ code: 'NothingReturned', message: 'The script returned nothing: return the value to answer with.' }]
+				: []),
 			...resultWarnings(value).map((w) => ({ code: w.code, message: `(${w.path || 'root'}) ${w.message}` }))
 		],
 		...logs,

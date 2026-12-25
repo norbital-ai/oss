@@ -533,7 +533,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 				if (ir.search !== undefined && /^\/semantic(\s|$)/.test(ir.search)) {
 					ctx.cacheable = false;
 				} else {
-					const { page, total: _total, ...rest } = ir;
+					const { page, total: _total, select: _select, ...rest } = ir;
 					computedHash = query_hash(rest);
 					let cursorMask: string | null = null;
 					if (page._tag === 'Limit' && page.after !== undefined) {

@@ -11,13 +11,16 @@ import type { EngineError } from '../../errors.ts';
 import { layered, layers, type EngineManifest } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
 import { midnight } from '../../query/eval.ts';
+import { bindingsAt } from '../../query/reader.ts';
 import { materializeEach } from '../../runs/time.ts';
 import type { InferTool, ToolAnswer } from '../ai.ts';
 import { given, isObj } from '../json.ts';
 import { currencyOf } from './catalogue.ts';
+import { HOLDS } from './ledger-rows.ts';
 import { recordsTool } from './definitions.ts';
 import { before, err, guard, ok, readPaths } from './helpers.ts';
 import { apart, filteredApart, filteredBeyond, linkedFrom, recordsAt, rowsAt, type Beyond } from './reach.ts';
+import { addedUp, groupedThrough } from './grouped.ts';
 import { ReadInput, ReadOptions, type ReadToolContext } from './types.ts';
 
 export const readAs = (x: ReadToolContext) => (ir: ReadIR) =>
@@ -35,6 +38,15 @@ export const StoredReadBack = Schema.Record(
 		)
 	})
 );
+
+/** Rows the caller reads, by a request the engine itself makes. */
+export const readStored = (x: ReadToolContext, request: { readonly [model: string]: Json }) =>
+	lower_read(x.engine.manifest, 'query', [request]).pipe(
+		Effect.mapError(undecoded),
+		Effect.flatMap(readAs(x)),
+		Effect.flatMap((rows) => Effect.mapError(Schema.decodeUnknownEffect(StoredReadBack)(rows), undecoded))
+	);
+const undecoded = (cause: unknown) => FuselageError.make('internal', 'decode', 'Could not decode this read.', cause);
 
 const MEASURES = ['sum', 'avg', 'min', 'max'] as const;
 
@@ -190,13 +202,46 @@ const wholeDay = (held: Json, tz: string): Json => {
 	// (two bounds of one side stay as they were written, and are refused)
 	return new Set(said.map(([op]) => op)).size === said.length ? Object.fromEntries(said) : held;
 };
+/**
+ * What a period is held to, where a filter names days for one of instants, each its first moment in the workspace's zone (a
+ * span of one day that whole day), or instants for one of days, each the day it falls on.
+ */
+const spanMeant = (held: Json, of: 'date' | 'instant', tz: string): Json => {
+	if (!isObj(held)) return held;
+	const isDay = (value: Json | undefined): value is string => typeof value === 'string' && is_plain_date(value),
+		dayOf = (value: Json): Json =>
+			typeof value === 'string' && !isDay(value) && !Number.isNaN(Date.parse(value)) ? bindingsAt(Date.parse(value), tz).today : value,
+		[first, last] = of === 'date' ? ['from', 'to'] : ['start', 'end'];
+	return Object.fromEntries(
+		Object.entries(held).map(([op, value]): [string, Json] => {
+			if (op === 'contains') {
+				if (of === 'date') return [op, dayOf(value)];
+				return isDay(value) ? ['overlaps', { start: midnight(value, tz), end: midnight(dayAfter(value), tz) }] : [op, value];
+			}
+			if (!isObj(value)) return [op, value];
+			const { from, to, start = from, end = to, ...rest } = value;
+			if (Object.keys(rest).length > 0 || start === undefined || end === undefined) return [op, value];
+			if (of === 'date') return [op, { [first]: dayOf(start), [last]: dayOf(end) }];
+			const until = isDay(start) && isDay(end) && end <= start ? dayAfter(start) : end;
+			return [op, { [first]: isDay(start) ? midnight(start, tz) : start, [last]: isDay(until) ? midnight(until, tz) : until }];
+		})
+	);
+};
 /** What a list is held to, where a filter names one value for it: it holds that one. */
 const oneOfList = (held: Json): Json => {
 	if (!isObj(held)) return held === null || Array.isArray(held) ? held : { has: held };
 	const { eq, ...rest } = held;
 	return eq === undefined || eq === null || typeof eq === 'object' || 'has' in rest ? held : { ...rest, has: eq };
 };
-/** `where`, a filter of the rows of `model`, with a day it names for a time, or one value for a list, as the engine takes them. */
+/** What a field is held to, where a filter names several values for it, bare or as `{ eq }`: any of them. */
+const anyOfThese = (held: Json): Json => {
+	if (!Array.isArray(held)) return held;
+	const each = held.map((one: Json) => (isObj(one) && Object.keys(one).length === 1 && one['eq'] !== undefined ? one['eq'] : one));
+	return each.every((one) => typeof one === 'string' || typeof one === 'number') ? { in: each } : held;
+};
+/** What a link is compared by, as the id it holds. */
+const LINK_HELD: ReadonlySet<string> = new Set(['eq', 'ne', 'in', 'not_in', 'is_null']);
+/** `where`, a filter of the rows of `model`, with a day it names for a time, one value for a list, or several for one, as the engine takes them. */
 const valuesMeant = (m: EngineManifest, model: string | undefined, where: Json, tz: string): Json => {
 	if (model === undefined) return where;
 	if (Array.isArray(where)) return where.map((one: Json) => valuesMeant(m, model, one, tz));
@@ -206,8 +251,15 @@ const valuesMeant = (m: EngineManifest, model: string | undefined, where: Json, 
 			if (JOINS_FILTERS.has(key)) return [key, valuesMeant(m, model, value, tz)];
 			const field = layered(m).models[model]?.fields[key];
 			if (WRITTEN_AT.has(key) || (field?.kind === 'instant' && field.many !== true)) return [key, wholeDay(value, tz)];
+			if (field?.kind === 'period' && field.many !== true) return [key, spanMeant(value, field.of ?? 'date', tz)];
 			if (field?.many === true) return [key, oneOfList(value)];
-			return [key, valuesMeant(m, linkedModel(m, model, [key]), value, tz)];
+			const linked = linkedModel(m, model, [key]),
+				through = isObj(value) && Object.keys(value).length === 1 ? value['is'] : undefined;
+			// (`{ is: { is_null: true } }`: what the link itself is held to)
+			if (linked !== undefined && isObj(through) && Object.keys(through).length > 0 && Object.keys(through).every((one) => LINK_HELD.has(one) && layered(m).models[linked]?.fields[one] === undefined))
+				return [key, through];
+			// (`in` and the like stand under a link too, each with a list of its own)
+			return [key, valuesMeant(m, linked, field === undefined && linked === undefined ? value : anyOfThese(value), tz)];
 		})
 	);
 };
@@ -244,6 +296,15 @@ const linksHeld: (
 	const held: [string, Json][] = [],
 		counted: Json[] = [];
 	for (const [key, value] of Object.entries(where)) {
+		if (isObj(value) && value['name'] !== undefined) {
+			const files = yield* filesNamed(x, path, output, key, value['name'], at);
+			if (files !== undefined) {
+				if (Result.isFailure(files)) return Result.fail(files.failure);
+				const { name: _name, ...rest } = value;
+				counted.push(files.success, ...(Object.keys(rest).length === 0 ? [] : [{ [key]: rest }]));
+				continue;
+			}
+		}
 		const linking = JOINS_FILTERS.has(key) || !isObj(value) ? undefined : linkedFrom(x.engine.manifest, x.authority, path, output, key);
 		if (linking !== undefined && isObj(value)) {
 			const rows = yield* countHeld(x, linking, value, at);
@@ -295,6 +356,32 @@ const idsWhere = Effect.fnUntraced(function* (
 	return ids.length < READ_LIMIT
 		? Result.succeed(ids)
 		: Result.fail(`${READ_LIMIT} or more ${model} rows match: filter them more narrowly, or read from ${model} itself.`);
+});
+
+/** Rows by the name of the file they hold at `field`, as a filter by id; `undefined` where that is no file. */
+const filesNamed = Effect.fnUntraced(function* (
+	x: ReadToolContext,
+	path: string,
+	output: string,
+	field: string,
+	named: Json,
+	at: { readonly as_of?: Json }
+): Effect.fn.Return<Result.Result<Json, string> | undefined, EngineError> {
+	const [root = '', ...links] = path.split('.'),
+		model = linkedModel(x.engine.manifest, root, links);
+	if (model === undefined || layered(x.engine.manifest).models[model]?.fields[field]?.kind !== 'file') return undefined;
+	const got: Answered = yield* readRequest(x, {
+		[model]: { output: links.length === 0 ? output : 'default', fields: ['id', field], where: { [field]: { is_null: false } }, limit: READ_LIMIT, ...at }
+	});
+	if (Result.isFailure(got)) return Result.fail(got.failure);
+	const rows = rowsIn(got.success, model);
+	if (rows.length >= READ_LIMIT) return Result.fail(`${READ_LIMIT} or more ${model} rows hold a ${field}: read them a page at a time, and compare its name in the script.`);
+	const asked = isObj(named) ? named : { eq: named },
+		wrong = Object.keys(asked).find((op) => HOLDS[op] === undefined);
+	if (wrong !== undefined) return Result.fail(`a file's name is held by eq, ne, in and like, not '${wrong}'.`);
+	const fits = (file: Json) => isObj(file) && Object.entries(asked).every(([op, to]) => HOLDS[op]?.(file['name'] ?? null, to) === true),
+		ids = rows.filter((row) => [row[field] ?? []].flat().some(fits)).flatMap(({ id }) => id ?? []);
+	return Result.succeed({ id: { in: ids } });
 });
 
 const COMPARED: { readonly [op: string]: (count: number, to: number) => boolean } = {
@@ -355,8 +442,11 @@ const nodeHeld: (
 	if (!isObj(node)) return Result.succeed(node);
 	const [root = '', ...links] = path.split('.'),
 		{ manifest } = x.engine;
-	const held: [string, Json][] = [];
+	const held: [string, Json][] = [],
+		totals = isObj(node['aggregate']);
 	for (const [key, value] of Object.entries(node)) {
+		// (totals answer no rows, so the fields named beside them ask nothing)
+		if (key === 'fields' && totals) continue;
 		const each: Answered =
 			key === 'where'
 				? yield* linksHeld(x, path, output, valuesMeant(manifest, linkedModel(manifest, root, links), value, x.bindings.tz), at)
@@ -373,8 +463,16 @@ const readRequest = Effect.fn('AgentTool.read')(function* (
 	x: ReadToolContext,
 	asked: ReadRequestJson
 ): Effect.fn.Return<Answered, EngineError> {
-	const request: Record<string, Json> = {};
+	const request: Record<string, Json> = {},
+		apartRead: { [root: string]: Json } = {};
 	for (const [root, node] of Object.entries(asked)) {
+		const through = groupedThrough(x.engine.manifest, x.authority, root, node);
+		if (through.length > 0 && isObj(node)) {
+			const totals: Answered = yield* addedUp(root, node, through, (one) => readRequest(x, one));
+			if (Result.isFailure(totals)) return totals;
+			Object.assign(apartRead, totals.success);
+			continue;
+		}
 		const output = isObj(node) && typeof node['output'] === 'string' ? node['output'] : 'default',
 			held = yield* nodeHeld(x, root, output, node, isObj(node) && node['as_of'] !== undefined ? { as_of: node['as_of'] } : {});
 		if (Result.isFailure(held)) return held;
@@ -384,6 +482,7 @@ const readRequest = Effect.fn('AgentTool.read')(function* (
 				? { ...held.success, limit: READ_LIMIT }
 				: held.success;
 	}
+	if (Object.keys(request).length === 0) return Result.succeed(apartRead);
 	// rows that all name one currency are one amount; of several, a root's are told by currency, a relation's are refused
 	const told: { readonly root: string; readonly node: JsonObject; readonly mixed: Mixed }[] = [];
 	for (const { path, where, output, ...mixed } of mixedCurrency(x.engine.manifest, request)) {
@@ -417,7 +516,7 @@ const readRequest = Effect.fn('AgentTool.read')(function* (
 		if (Result.isFailure(each)) return each;
 		whole = each.success;
 	}
-	return Result.succeed(whole);
+	return Result.succeed(isObj(whole) ? { ...whole, ...apartRead } : whole);
 });
 
 /** A read of totals without one measure, counting at least. */
@@ -521,7 +620,7 @@ const childrenOf = Effect.fnUntraced(function* (
 	const got: Answered = yield* readRequest(x, {
 		[model]: {
 			...rest,
-			where: { and: [...(where === undefined ? [] : [where]), { [by]: { in: ids } }] },
+			where: { and: [...(isObj(where) && Object.keys(where).length > 0 ? [where] : []), { [by]: { in: ids } }] },
 			limit: READ_LIMIT,
 			...(isObj(aggregate)
 				? { aggregate: { ...aggregate, by: [by, ...groups] } }

@@ -25,6 +25,8 @@ export type CallTypes = {
 				readonly totals: readonly string[];
 		  }
 		| undefined;
+	/** What a write (`orders.update`) cannot do without, and what it never sets though a read shows it. */
+	readonly limitsOf: (callable: string) => { readonly needs: readonly string[]; readonly never: readonly string[] };
 };
 /** Said for this many errors of one script: past them the first ones explain the rest. */
 const EXPLAINED = 4;
@@ -32,6 +34,7 @@ const EXPLAINED = 4;
 const TAKES_CHARS = 1_200;
 
 const READS = 'tools.read.';
+const ACTS = 'tools.act.';
 /** The call an error is in as `describe_workspace` names it, and the keys below that call's own input. */
 const callOf = (
 	{ at = [], names }: ScriptDiagnostic,
@@ -53,7 +56,7 @@ const callOf = (
 			return { call: `${READS}${path}`, under };
 		}
 		case 'act':
-			return { call: `tools.act.${keys[1] ?? ''}`, under: keys.slice(2) };
+			return { call: `${ACTS}${keys[1] ?? ''}`, under: keys.slice(2) };
 		case 'run':
 			return { call: `tools.run.${names?.[0] ?? ''}`, under: keys };
 		default:
@@ -115,7 +118,7 @@ const sayWhatLinkOffers = (message: string, call: string, layerOf: CallTypes['la
 export const sayWhatFits = Effect.fnUntraced(function* (
 	refused: readonly ScriptDiagnostic[],
 	typing: TypingPort,
-	{ inputOf, layerOf, scopeDts: preamble, ...names }: CallTypes
+	{ inputOf, layerOf, limitsOf, scopeDts: preamble, ...names }: CallTypes
 ): Effect.fn.Return<readonly ScriptDiagnostic[], PortFailure> {
 	const found = sayWhatIsOffered(refused, layerOf);
 	const asked = found
@@ -175,13 +178,18 @@ export const sayWhatFits = Effect.fnUntraced(function* (
 			said.set(error, []);
 			continue;
 		}
+		// (what a read shows of the model itself, which this write leaves to the workspace)
+		const unset =
+			takes === undefined && call.startsWith(ACTS) && (under.length === 1 || (under.length === 2 && under[0] === 'set'))
+				? limitsOf(call.slice(ACTS.length)).never.find((field) => field.split(' ')[0] === key)
+				: undefined;
 		const { names: used, ...one } = error,
 			whole = around.length <= TAKES_CHARS,
 			type = whole
 				? around
 				: `${around.slice(0, TAKES_CHARS)}… (all of it: describe_workspace { names: [${JSON.stringify(call)}] })`,
 			message =
-				takes === undefined ? `${above} has no '${key}'. It takes ${type}` : `${key} takes ${type}`;
+				takes === undefined ? `${unset === undefined ? `${above} has no '${key}'.` : `${call} never sets ${unset}: leave it out, and say so if you were asked for it.`} It takes ${type}` : `${key} takes ${type}${givenIn(error.message) === 'null' ? ', and is never empty' : ''}`;
 		// (the names bring their cards, which a whole answer leaves nothing for)
 		said.set(error, [{ ...one, message, ...(whole || used === undefined ? {} : { names: used }) }]);
 	}

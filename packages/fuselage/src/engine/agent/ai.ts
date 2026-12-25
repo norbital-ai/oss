@@ -231,6 +231,10 @@ export const modelCall = Effect.fnUntraced(function* (
 export const ToolAnswer = Schema.Union([
 	Schema.Struct({
 		result: Schema.Json,
+		/** What the result alone may not show, said to the script's writer beside its answer. */
+		notes: Schema.optionalKey(Schema.Array(Schema.String)),
+		/** Part of what was asked is not in the result, as the notes say. */
+		partial: Schema.optionalKey(Schema.Literal(true)),
 		trace: Schema.optionalKey(Schema.Array(ScriptTraceEntry))
 	}),
 	Schema.Struct({

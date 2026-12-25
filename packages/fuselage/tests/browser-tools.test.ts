@@ -106,13 +106,16 @@ describe('built-in browser tools', () => {
 				attached
 			);
 			expect(answer).toEqual({ ...page('https://live.test/app/x'), page: 'ok' });
-			expect(seen).toEqual([
-				{
+			// the page's path as its `url` beside `workspace`; an address of the web is refused there
+			yield* call(visit, { workspace: { environment: 'live' }, url: '/app/x' }, member, []);
+			expect(yield* call(visit, { workspace: { environment: 'live' }, url: 'https://a.test/' }, member, [])).toEqual({ error: 'specify at most one of workspace, url, or go' });
+			expect(seen).toEqual(
+				Array.from({ length: 2 }, () => ({
 					profile: 'person:m1\u0000r1',
 					target: { environment: 'live', path: '/app/x' },
 					caller: { actor: member, conversation: 'r1' }
-				}
-			]);
+				}))
+			);
 			expect(attached).toHaveLength(1);
 		})
 	);

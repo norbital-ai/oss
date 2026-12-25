@@ -1580,7 +1580,7 @@ const readable = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, p: stri
 	if (!exposed_field(x, last))
 		return yield* bad(`'${x.name}.${last}' is not a field this caller reads`);
 });
-/** FNV-1a over the query minus its page: a cursor is bound to the query it came from (`bad_cursor` otherwise). */
+/** FNV-1a over what picks and orders a query's rows, not its page or the fields it reads: a cursor is bound to those (`bad_cursor` otherwise). */
 export function query_hash(ir: unknown): string {
 	let h = 0x811c9dc5;
 	for (const ch of JSON.stringify(ir)) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193);
@@ -1966,7 +1966,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 				? { ...k, expr: `${ranked}.k${i}` }
 				: k
 	);
-	const { page, total: _total, ...rest } = ir;
+	const { page, total: _total, select: _select, ...rest } = ir;
 	const h = query_hash(rest);
 	const after =
 		page._tag === 'Limit' && page.after !== undefined

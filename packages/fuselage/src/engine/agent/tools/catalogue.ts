@@ -266,6 +266,41 @@ const omittable = (m: EngineManifest, model: string, column: string): boolean =>
 const allowedOf = (columns: readonly string[], allowed: ReturnType<typeof writable_columns>) =>
 	allowed === 'all' ? columns : columns.filter((column) => allowed.has(column));
 
+/** What every row has of itself, which nobody expects to set. */
+const OF_THE_ROW: ReadonlySet<string> = new Set(['id', 'revision', 'created_at', 'created_by', 'updated_at', 'updated_by']);
+/** The kinds a field's own label says are worked out. */
+const WORKED_OUT: ReadonlySet<string> = new Set(['seq', 'sum', 'count']);
+/** How many fields no write sets are said by name. */
+export const UNSET_SAID = 12;
+/** The columns of `model` itself this caller sets by `verb`. */
+const settable = (m: EngineManifest, a: Authority, model: string, verb: 'create' | 'update'): readonly string[] =>
+	allowedOf(layered(m).exposures[model]?.[verb]?.columns[model] ?? [], writable_columns(a, model, verb));
+/** What a read of `model` shows that none of `verbs` sets, each with the state whose move fills it. */
+const neverSet = (m: EngineManifest, a: Authority, model: string, verbs: readonly ('create' | 'update')[]): readonly string[] => {
+	const [output] = readOutputs(m, a, model),
+		set = new Set(verbs.flatMap((verb) => settable(m, a, model, verb))),
+		fields = layered(m).models[model]?.fields ?? {};
+	return (output === undefined ? [] : exposed(m, model, model, model, output))
+		.filter((field) => !set.has(field) && !OF_THE_ROW.has(field))
+		.map((field) => {
+			const moves = Object.entries(fields).flatMap(([name, spec]) =>
+				spec.kind !== 'state' ? [] : Object.entries(spec.states).flatMap(([state, { stamp }]) => (stamp === field ? [`${name} becomes ${state}`] : []))
+			);
+			return moves.length === 0 ? field : `${field} (filled when ${moves.join(' or ')})`;
+		});
+};
+/** What the write `callable` cannot do without and what it never sets, said where its input is described. */
+export const writeLimits = (m: EngineManifest, a: Authority, callable: string): { readonly needs: readonly string[]; readonly never: readonly string[] } => {
+	const model = modelOf(callable),
+		verb = callable.slice(model.length + 1),
+		create = layered(m).exposures[model]?.create;
+	return {
+		needs: verb === 'create' ? settable(m, a, model, 'create').filter((column) => create?.filled?.[model]?.includes(column) !== true && !omittable(m, model, column)) : [],
+		// (a create's own type says the one state a row starts in)
+		never: verb === 'create' || verb === 'update' ? neverSet(m, a, model, [verb]).filter((field) => verb === 'update' || layered(m).models[model]?.fields[field]?.kind !== 'state') : []
+	};
+};
+
 /** What a create takes at `path`: its columns, `?` where one may be left out, a kind where no read shows it. */
 function createShape(m: EngineManifest, a: Authority, path: string): string {
 	const root = before(path, '.'),
@@ -314,12 +349,16 @@ const judgesOf = (a: Authority, model: string, verb: Verb): readonly string[] =>
 
 /** The writes this caller may make on `model`, each with what it takes and the policies whose check judges it. */
 function writeLines(m: EngineManifest, a: Authority, model: string): string[] {
-	const acts = callablesFor(m, a);
-	return VERBS.filter((verb) => acts.has(`${model}.${verb}`)).map((verb) => {
+	const acts = callablesFor(m, a),
+		never = neverSet(m, a, model, ['create', 'update']),
+		sets = acts.has(`${model}.create`) || acts.has(`${model}.update`);
+	// (past so many, what each write takes above is the shorter say)
+	const lines = VERBS.filter((verb) => acts.has(`${model}.${verb}`)).map((verb) => {
 		const judges = judgesOf(a, model, verb),
 			checked = judges.length === 0 ? '' : ` · checked by ${judges.join(', ')}`;
 		return `  ${verb}${takenBy(m, a, model, verb)}${checked}`;
 	});
+	return sets && never.length > 0 ? [...lines, never.length > UNSET_SAID ? '  no write sets any other field' : `  no write sets ${never.join(', ')}`] : lines;
 }
 
 /** How a read of `model` searches: its ranked words, its named indexes and its meaning. */
@@ -380,7 +419,8 @@ const modelLine = (
 	m: EngineManifest,
 	model: string,
 	outputs: readonly string[],
-	writes: readonly string[] | undefined
+	writes: readonly string[] | undefined,
+	unset: { readonly never: readonly string[]; readonly set: readonly string[] } | undefined
 ): string => {
 	const first = outputs.slice(0, 1),
 		fields = first.flatMap((output) => Object.entries(fieldKinds(m, model, output))),
@@ -389,6 +429,10 @@ const modelLine = (
 		joins = all.filter(({ relation }) => !fields.some(([field]) => field === relation)),
 		reads = outputs.join(', ');
 	// a link a read cannot follow is only the id it holds
+	// (a seq or a total says so by its kind; where a write sets the fewer, those are said)
+	const never = (unset?.never ?? []).filter((field) => !WORKED_OUT.has(layered(m).models[model]?.fields[field]?.kind ?? '') && !fields.some(([name, kind]) => name === field && kind === 'computed')),
+		set = unset?.set ?? [],
+		limits = never.length === 0 ? '' : never.length > set.length ? ` (${set.length === 0 ? 'no field of its own' : `only ${set.join(', ')}`})` : ` (none sets ${never.join(', ')})`;
 	const kindOf = (field: string, kind: string) =>
 		links.has(field) ? kind : kind.replace(/^link to /, 'id of ');
 	return [
@@ -399,7 +443,7 @@ const modelLine = (
 		...(reads === 'default' ? [] : [`reads ${reads || 'none'}`]),
 		writes === undefined
 			? 'read-only'
-			: `writes ${writes.map((callable) => callable.slice(model.length + 1)).join(', ')}`
+			: `writes ${writes.map((callable) => callable.slice(model.length + 1)).join(', ')}${limits}`
 	].join(' ');
 };
 
@@ -458,7 +502,8 @@ export function catalogueIndex(
 			.map((callable): Line => (callable === APPROVE ? DECIDE : [`native:${callable}`, callable])),
 		...[...new Set([...roots, ...writes.keys()])].map((model): Line => {
 			const outputs = roots.includes(model) ? readOutputs(m, a, model) : [];
-			return [`model:${model}`, modelLine(m, model, outputs, writes.get(model))];
+			const sets = writes.get(model)?.some((callable) => /\.(?:create|update)$/.test(callable)) === true;
+			return [`model:${model}`, modelLine(m, model, outputs, writes.get(model), sets ? { never: neverSet(m, a, model, ['create', 'update']).map((one) => before(one, ' ')), set: [...new Set([...settable(m, a, model, 'create'), ...settable(m, a, model, 'update')])] } : undefined)];
 		}),
 		...[...signatures].map(([name, signature]): Line => [
 			`automation:${name}`,

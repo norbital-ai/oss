@@ -58,17 +58,17 @@ const attachedTo = Effect.fnUntraced(function* (x: ToolContext) {
 	return (r?.rows ?? []).flatMap(({ file }) => (isObj(file) ? [file] : []));
 });
 
-/** Why `id` reads as no file: what it is instead, a call the transcript cut or a path of the workspace's source. */
+/** Why `id` reads as no file: what it is instead, a call or a path of the workspace's source. */
 const unreadable = Effect.fnUntraced(function* (
 	x: ToolContext,
 	id: string,
 	attached: readonly { readonly [key: string]: Json }[]
 ) {
-	const cut = (yield* x.output(id)) !== undefined,
+	const called = (yield* x.output(id)) !== undefined,
 		readsSource =
 			(x.draft ?? x.workspace) !== undefined && (x.audience === 'staff' || x.audience === 'system');
-	const instead = cut
-		? ` It is a call whose result the transcript cut: tools.read_output({ call: ${JSON.stringify(id)} }) reads it whole.`
+	const instead = called
+		? ` It is a call: tools.read_output({ call: ${JSON.stringify(id)} }) reads its result whole.`
 		: !/[\\/]|\.[A-Za-z0-9]{1,5}$/.test(id)
 			? ''
 			: ` read_file reads conversation and record files by id, not workspace source${readsSource ? ': workspace_read { path } reads that' : ''}.`;
@@ -188,7 +188,7 @@ export function bindReadFile(x: ToolContext, add: AddTool): void {
 	add(readOutputTool, function* ({ call }) {
 		const whole = yield* x.output(call);
 		return whole === undefined
-			? err(`The transcript took call '${call}' whole: nothing was cut.`)
+			? err(`No call '${call}' has a result in this conversation.`)
 			: ok(whole);
 	});
 }

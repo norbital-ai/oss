@@ -45,11 +45,12 @@ const Offered = Schema.Struct({
 	scroll: Schema.optionalKey(Scroll),
 	wait: Schema.optionalKey(Wait)
 });
+const isPath = (path: string): boolean => path.startsWith('/') && !path.startsWith('//');
 const Workspace = Schema.Struct({
 	environment: Schema.String.annotate({ description: 'live or a preview name' }),
 	path: Schema.optionalKey(
 		Schema.String.check(
-			Schema.makeFilter((path: string) => path.startsWith('/') && !path.startsWith('//'))
+			Schema.makeFilter(isPath)
 		)
 	),
 	device: Schema.optionalKey(Schema.Literals(['desktop', 'tablet', 'phone']))
@@ -107,15 +108,18 @@ export const browserTools = (browser: Browser['Service']): readonly HostTool[] =
 			yield* browser.close(profile);
 			return { closed: true };
 		}
-		if (Object.keys(Struct.pick(i, ['workspace', 'url', 'go'])).length > 1)
+		// (`workspace` with the page's path as its `url`)
+		const inside = i.workspace !== undefined && i.workspace.path === undefined && i.url !== undefined && isPath(i.url) ? { ...i.workspace, path: i.url } : undefined;
+		if (inside === undefined && Object.keys(Struct.pick(i, ['workspace', 'url', 'go'])).length > 1)
 			return { error: 'specify at most one of workspace, url, or go' };
+		const workspace = inside ?? i.workspace;
 		let page: BrowserSnapshot | undefined;
-		if (i.workspace !== undefined) {
+		if (workspace !== undefined) {
 			if (browser.openWorkspace === undefined)
 				return { error: 'This host cannot open workspace pages.' };
 			page = yield* browser.openWorkspace(
 				profile,
-				i.workspace,
+				workspace,
 				Struct.pick(context, ['actor', 'conversation', 'agent'])
 			);
 		} else if (i.url !== undefined) page = yield* browser.navigate(profile, { url: i.url }, i.find);

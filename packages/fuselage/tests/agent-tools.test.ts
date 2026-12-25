@@ -1098,12 +1098,18 @@ describe('fewer calls for the common paths', () => {
 					result: { error: expect.stringContaining("Invalid parameters for tool 'read'") }
 				});
 				expect(reads).toHaveLength(1);
-				// an unreadable root is the handler's refusal, naming what the caller reads
-				expect(yield* result(x, 'read', { request: { tasks: {}, secrets: {} } })).toEqual({
+				// an unreadable root is the handler's refusal, naming what the caller reads; beside others, they answer
+				expect(yield* result(x, 'read', { request: { secrets: {} } })).toEqual({
 					result: { error: expect.stringMatching(/^You read no 'secrets'\. Models: .*tasks/) }
 				});
+				expect(yield* result(x, 'read', { request: { tasks: {}, secrets: {} } })).toEqual({
+					result: { tasks: answer.tasks, secrets: { rows: [], total: null, count: null, next: null } },
+					notes: [expect.stringMatching(/^secrets was refused, so it has no rows here, which says nothing of the data: You read no 'secrets'/)],
+					partial: true
+				});
+				reads.length = 1;
 				// a second look at a model under an invented root says how to take it
-				expect(yield* result(x, 'read', { request: { tasks: {}, tasks_done: {} } })).toEqual({
+				expect(yield* result(x, 'read', { request: { tasks_done: {} } })).toEqual({
 					result: {
 						error:
 							"You read no 'tasks_done'. Models: sys_integration, sys_invitation, sys_team, sys_user, sys_workspace, tasks. A read under a name of your own says its model: tasks_done: { model: '<model>', … }"
@@ -1505,7 +1511,7 @@ describe('fewer calls for the common paths', () => {
 				'k'
 			);
 			const x = yield* ctx({ authority: clerk }, { manifest: narrow });
-			expect(yield* described(x, 'tasks')).toMatch(/\n {2}create \{ title \}$/);
+			expect(yield* described(x, 'tasks')).toMatch(/\n {2}create \{ title \}\n {2}no write sets status$/);
 		})
 	);
 	it.effect(
@@ -1786,11 +1792,9 @@ describe('skill', () => {
 				).toEqual({ result: '# Rebuild\nTrack every requirement.\n' });
 				expect(
 					yield* result(x, 'skill', { name: 'authoring', file: 'repository-rebuild' })
-				).toEqual({
-					result: {
-						error:
-							"No file 'repository-rebuild' in authoring. Files: references/repository-rebuild.md"
-					}
+				).toEqual({ result: 'repository-rebuild is references/repository-rebuild.md:\n\n# Rebuild\nTrack every requirement.\n' });
+				expect(yield* result(x, 'skill', { name: 'authoring', file: 'stock' })).toEqual({
+					result: "authoring has no file 'stock': this is the skill itself.\n\n## Start\nRead the reference.\n\n\nFiles: references/repository-rebuild.md"
 				});
 				expect(yield* result(x, 'skill', { name: 'missing' })).toEqual({
 					result: { error: "No skill 'missing'. Skills: authoring" }
@@ -2760,13 +2764,13 @@ describe('describe_workspace', () => {
 			});
 			const card = yield* described(x, 'trial');
 			expect(card).toContain('  nests lines: trial_line[] { … }');
-			expect(card).toMatch(/\n {2}create \{ code \}$/);
+			expect(card).toMatch(/\n {2}create \{ code \}\n {2}no write sets status$/);
 			// a write by its name answers its exact input, a relation path the fields a read of it nests
 			expect(yield* described(x, 'trial.create')).toMatch(
 				/^trial\.create takes \{ code\b[^?].*: string.*\}\[\]$/
 			);
 			expect(yield* described(x, 'tools.act.trial.create')).toMatch(
-				/^tools\.act\.trial\.create takes \{ /
+				/^tools\.act\.trial\.create takes \{ [^]*\nIt needs code: find or ask for what you lack before you write\.$/
 			);
 			// a read's options are spelled out, its filter by each field's kind; a relation has its own path
 			const read = yield* described(x, 'tools.read.trial');
@@ -5440,7 +5444,8 @@ describe('run_js', () => {
 				"return await tools.act({ acts: { 'tasks.create': [{ name: 'a' }] } });"
 			);
 			expect(row.diagnostics.map((d) => d.message)).toEqual([
-				expect.stringMatching(/^tools\.act\.tasks\.create has no 'name'\. It takes .*title/)
+				expect.stringMatching(/^tools\.act\.tasks\.create has no 'name'\. It takes .*title/),
+				'tasks.create needs title, which is not given here.'
 			]);
 		})
 	);
@@ -6376,6 +6381,10 @@ describe('runs and logs', () => {
 				).toEqual(['r3', 'r2']);
 				const one = ids(yield* $runs(x, { limit: 2 }));
 				expect([one.rows.map((r) => r.id), one.next !== null]).toEqual([['r5', 'r4'], true]);
+				// a page says how many match, however few it holds; a run kept no longer is no row, as of any read
+				expect(yield* $runs(x, { limit: 2, after: one.next ?? '' })).toMatchObject({ result: { total: 5 } });
+				expect(yield* $runs(x, { automation: 'billing.*', limit: 1 })).toMatchObject({ result: { total: 3 } });
+				expect(yield* $runs(x, { id: 'gone' })).toEqual({ result: { rows: [], total: 0, next: null } });
 				const two = ids(yield* $runs(x, { limit: 2, after: one.next ?? '' }));
 				const three = ids(yield* $runs(x, { limit: 2, after: two.next ?? '' }));
 				expect([two.rows.map((r) => r.id), three.rows.map((r) => r.id), three.next]).toEqual([
@@ -6449,10 +6458,82 @@ describe('runs and logs', () => {
 						rows: [{ status: 'cancelled', error: { code: 'stopped' }, input: { secret: 1 } }]
 					}
 				});
-				expect(yield* $runs(holder, { id: 'r5' })).toEqual({
-					result: { error: '$runs: no automation run r5 you may read.' }
-				});
+				expect(yield* $runs(holder, { id: 'r5' })).toEqual({ result: { rows: [], total: 0, next: null } });
 			})
+	);
+	it.effect('is filtered, searched and ordered as any record is, by the names other logs have for its fields', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx();
+			yield* runs(x);
+			logRows(x, [
+				{ at: '2026-09-21T01:00:01.000Z', severity: 'info', event: 'console', invocation: 'f1', run: 'r2', attributes: { line: 'Starting' } },
+				{ at: '2026-09-22T01:00:01.000Z', severity: 'error', event: 'facility.failed', invocation: 'f2', run: 'r3', attributes: { facility: 'mail' } }
+			]);
+			const [three, two] = ['2026-09-22T01:00:00Z', '2026-09-21T01:00:00Z'];
+			for (const [node, found] of [
+				[{ order_by: { started_at: 'desc' }, limit: 2 }, ['r5', 'r4']],
+				[{ order_by: { at: 'asc' }, limit: 2 }, ['r1', 'r2']],
+				[{ where: { created_at: { gte: three } } }, ['r5', 'r4', 'r3']],
+				[{ where: { gte: three } }, ['r5', 'r4', 'r3']],
+				[{ order_by: ['started_at', 'desc'], limit: 2 }, ['r5', 'r4']],
+				[{ where: { since: two, until: three } }, ['r2']],
+				[{ where: { state: { ne: 'done' } } }, ['r4', 'r3', 'r2']],
+				[{ state: 'Failed' }, ['r2']],
+				[{ where: { or: [{ search: 'dunning' }, { status: 'error' }] } }, ['r3', 'r2']],
+				[{ search: 'tidy', finished_at: { is_null: false } }, ['r4']],
+				[{ search: 'tidy', finished_at: { not: null } }, ['r4']],
+				[{ where: { run_id: 'r3' } }, ['r3']]
+			] as const)
+				expect(yield* $runs(x, node), JSON.stringify(node)).toMatchObject({ result: { rows: found.map((id) => ({ id })) } });
+			const logs = (node: Json) => Effect.map(result(x, 'read', { request: { mine: node } }), (answer) => JSON.stringify(answer));
+			for (const node of [
+				{ model: '$logs', where: { severity: 'error', since: two } },
+				{ ledger: '$logs', where: { or: [{ text: 'mail' }, { run: 'r9' }] } },
+				{ ledger: '$logs', timestamp: { gte: three } },
+				{ ledger: '$logs', where: { record: 'mail' } },
+				{ ledger: '$logs', where: { contains: 'mail' } },
+				{ ledger: '$logs', where: { event: { not: 'console' } } },
+				{ ledger: '$logs', where: { event: { not: { in: ['console'] } } } },
+				{ ledger: '$logs', where: { event: { contains: 'Facility' } } },
+				{ ledger: '$logs', record_id: { eq: 'mail' } }
+			]) {
+				const answer = yield* logs(node);
+				expect(answer, JSON.stringify(node)).toContain('facility.failed');
+				expect(answer, JSON.stringify(node)).not.toContain('Starting');
+			}
+			// what a request's own words ask, those decided too where one of them is asked for
+			for (const [node, all] of [[{ status: 'pending' }, false], [{ status: 'approved' }, true], [{ since: two }, false]] as const) {
+				const asked: Json[] = [];
+				const seen = yield* ctx({}, { approvals: { ...x.engine.approvals, list: ({ all }) => Effect.sync(() => (asked.push(all === undefined ? {} : { all }), [])) } });
+				expect(yield* result(seen, 'read', { request: { $approvals: node } }), JSON.stringify(node)).toMatchObject({ result: { $approvals: { rows: [] } } });
+				expect(asked, JSON.stringify(node)).toEqual([all ? { all } : {}]);
+			}
+			// nothing its rows lack is answered with silence
+			for (const node of [{ colour: 'red' }, { where: { colour: { eq: 'red' } } }, { order_by: { colour: 'asc' } }])
+				expect(JSON.stringify(yield* $runs(x, node)), JSON.stringify(node)).toContain("$runs: its rows have no 'colour'. They have id, automation");
+		})
+	);
+	it.effect('is counted as the rows of a model are, whole or by what its rows hold', () =>
+		Effect.gen(function* () {
+			const x = yield* ctx();
+			yield* runs(x);
+			for (const [node, answer] of [
+				[{ aggregate: { count: true } }, { count: 5 }],
+				[{ where: { status: 'failed' }, aggregate: { count: true } }, { count: 1 }],
+				[{ aggregate: { min: ['due'], max: ['due'] } }, { min: { due: expect.stringContaining('2026-09-20') }, max: { due: expect.stringContaining('2026-09-24') } }],
+				[
+					{ aggregate: { count: true, by: ['automation'] } },
+					{ rows: expect.arrayContaining([{ key: { automation: 'billing.invoice' }, count: 2 }, { key: { automation: 'tidy' }, count: 2 }]), next: null }
+				],
+				[{ where: { automation: 'tidy' }, aggregate: { count: true, by: { month: 'due' } } }, { rows: [{ key: { due: '2026-09-01' }, count: 2 }] }],
+				[{ where: { automation: 'tidy' }, aggregate: { count: true, by: ['month'] } }, { rows: [{ key: { month: '2026-09-01' }, count: 2 }] }],
+				[{ id: 'r2', aggregate: { count: true, by: [{ hour: 'due' }] } }, { rows: [{ key: { due: expect.stringMatching(/^2026-09-21T\d\d:00$/) }, count: 1 }] }]
+			] as const)
+				expect(yield* $runs(x, node), JSON.stringify(node)).toMatchObject({ result: answer });
+			// what no row holds counts nothing in silence
+			expect(JSON.stringify(yield* $runs(x, { aggregate: { count: true, by: ['colour'] } }))).toContain("$runs: its rows have no 'colour'");
+			expect(JSON.stringify(yield* $runs(x, { aggregate: { sum: ['due'] } }))).toContain('error');
+		})
 	);
 	it.effect("a run's values come whole: the transcript, not the ledger, bounds what is shown", () =>
 		Effect.gen(function* () {
@@ -6530,6 +6611,7 @@ describe('runs and logs', () => {
 													id: Schema.String,
 													event: Schema.String,
 													level: Schema.String,
+													automation: Schema.NullOr(Schema.String),
 													attributes: Schema.Json
 												})
 											),
@@ -6561,11 +6643,8 @@ describe('runs and logs', () => {
 					})).rows.map((l) => l.level)
 				).toEqual(['error', 'warn']);
 				const newest = (yield* events({ run: 'r2' })).rows[0];
-				// a log line's attributes come whole, its long line among them
-				expect(newest?.attributes).toEqual({
-					automation: 'billing.invoice',
-					line: 'y'.repeat(3000)
-				});
+				// a log line's attributes come whole, its long line among them, and who made it beside them
+				expect(newest).toMatchObject({ automation: 'billing.invoice', attributes: { line: 'y'.repeat(3000) } });
 				const page = yield* events({ run: 'r2', limit: 2 });
 				expect(
 					(yield* events({ run: 'r2', after: page.next ?? '' })).rows.map((l) => l.event)
@@ -7004,7 +7083,7 @@ describe('approvals, record history and the audit trail', () => {
 							request: { $approvals: {} }
 						})
 					).toEqual({
-						result: { $approvals: { rows: [], next: null } }
+						result: { $approvals: { rows: [], total: 0, next: null } }
 					});
 				expect(seen).toEqual([true, false]);
 				// a row's own requests ride on it
@@ -7033,10 +7112,10 @@ describe('approvals, record history and the audit trail', () => {
 				expect(
 					yield* result(x, 'read', { request: { $approvals: { model: 'tasks', all: true } } })
 				).toEqual({
-					result: { $approvals: { rows: expect.any(Array), next: null } }
+					result: { $approvals: { rows: expect.any(Array), total: expect.any(Number), next: null } }
 				});
 				expect(yield* result(x, 'read', { request: { $approvals: { limit: 5 } } })).toEqual({
-					result: { $approvals: { rows: expect.any(Array), next: null } }
+					result: { $approvals: { rows: expect.any(Array), total: expect.any(Number), next: null } }
 				});
 			})
 	);

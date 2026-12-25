@@ -1,13 +1,17 @@
 // Automations an agent starts: `run` and a model's file `sync`, each a job until the run and what it scheduled has ended.
+import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import { Clock, Effect, Option, PubSub, Schema } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
+import { SYSTEM } from '../../../system/index.ts';
+import { exposed } from '../../access/authority.ts';
 import type { Authority } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
+import { layered } from '../../manifest.ts';
 import { RUN_VIEW_COLUMNS, RunViewRow, run_view, runPending } from '../../runs/rows.ts';
 import { iso, schedule_due_at } from '../../runs/time.ts';
 import type { AgentEngine as Engine } from '../index.ts';
-import { given, isObj } from '../json.ts';
+import { given, isList, isObj } from '../json.ts';
 import type { Consent } from './consent.ts';
 import { runAutomationTool, syncTool } from './definitions.ts';
 import { inputOfFile } from './files.ts';
@@ -21,6 +25,8 @@ import {
 	requestId
 } from './helpers.ts';
 import type { Jobs } from './jobs.ts';
+import { labelledBy } from './labels.ts';
+import { readStored } from './read.ts';
 import type { AddTool, RunInput, ToolContext } from './types.ts';
 
 const AUTOMATION = 'automation.';
@@ -195,6 +201,89 @@ const startAutomation = Effect.fn('AgentTool.startAutomation')(function* (
 	return { run, outcome };
 });
 
+/** `names` as the ids of the `model` records they call, by a text of its label or its number, as this caller reads them. */
+const called = Effect.fnUntraced(function* (
+	x: ToolContext,
+	model: string,
+	names: readonly string[]
+) {
+	const { manifest } = x.engine,
+		label = labelledBy(manifest, x.authority, model),
+		output = label?.output ?? 'default',
+		kinds = layered(manifest).models[model]?.fields ?? {},
+		fields = exposed(manifest, model, model, model, output).filter((name) => {
+			const kind = kinds[name];
+			return (
+				kind !== undefined &&
+				!kind.many &&
+				((kind.kind === 'text' && label?.fields.includes(name) === true) ||
+					(kind.kind === 'seq' && kind.pattern !== undefined))
+			);
+		});
+	const same = (value: Json | undefined, name: string) =>
+		typeof value === 'string' && value.trim().toLowerCase() === name.trim().toLowerCase();
+	const rows =
+		fields.length === 0
+			? []
+			: ((yield* readStored(x, {
+					[model]: {
+						output,
+						fields,
+						where: {
+							or: names.flatMap((name) =>
+								fields.map((field) => ({
+									[field]: { like: name.trim().replaceAll(/[%_\\]/g, '_') }
+								}))
+							)
+						},
+						limit: 100
+					}
+				}))[model]?.rows ?? []);
+	return names.map((name) => ({
+		name,
+		ids: rows.filter((row) => fields.some((field) => same(row[field], name))).map(({ id }) => id)
+	}));
+});
+
+/** An automation's `input` with each record it takes by its id: one named by what it alone is called is that record. */
+const withIds = Effect.fnUntraced(function* (
+	x: ToolContext,
+	automation: string,
+	input: Json | undefined
+) {
+	const notes: string[] = [],
+		wrong: string[] = [];
+	if (!isObj(input)) return { input, notes, wrong };
+	const held: { [name: string]: Json } = { ...input };
+	for (const [name, kind] of Object.entries(
+		x.engine.manifest.automations[automation]?.input ?? {}
+	)) {
+		const model = kind.kind === 'rows' ? kind.of : kind.kind === 'ref' ? kind.to : undefined,
+			given = input[name];
+		if (typeof model !== 'string' || Object.hasOwn(SYSTEM.models, model) || given === undefined)
+			continue;
+		const names = [...new Set([given].flat())]
+			.filter((one) => typeof one === 'string' && !UUID_PATTERN.test(one))
+			.map(String);
+		if (names.length === 0) continue;
+		const found = yield* called(x, model, names),
+			idOf = new Map(
+				found.flatMap(({ name: said, ids }) =>
+					ids.length === 1 && ids[0] !== undefined ? [[said, ids[0]] as const] : []
+				)
+			);
+		for (const { name: said, ids } of found)
+			if (ids.length === 1) notes.push(`${name}: ${JSON.stringify(said)} is ${ids[0]} of ${model}`);
+			else
+				wrong.push(
+					`${name} takes ids of ${model}: ${ids.length === 0 ? 'none you may read is' : `${ids.length} are`} called ${JSON.stringify(said)}${ids.length === 0 ? '' : ` (${ids.join(', ')})`}`
+				);
+		const each = (one: Json): Json => (typeof one === 'string' ? (idOf.get(one) ?? one) : one);
+		held[name] = isList(given) ? given.map(each) : each(given);
+	}
+	return { input: held, notes, wrong };
+});
+
 function* startRun(
 	x: ToolContext,
 	consent: Consent,
@@ -207,12 +296,20 @@ function* startRun(
 		return err(`You may not run '${i.automation}'. Yours: ${automations.join(', ')}`);
 	if (i.input !== undefined && i.input_file !== undefined)
 		return err('Give input or input_file, not both.');
-	const input = i.input_file === undefined ? i.input : yield* inputOfFile(x, i.input_file),
-		start = { automation, ...given({ input, key: i.key }) };
+	const { input, notes, wrong } = yield* withIds(
+		x,
+		automation,
+		i.input_file === undefined ? i.input : yield* inputOfFile(x, i.input_file)
+	);
+	if (wrong.length > 0) return err(wrong.join('\n'));
+	const start = { automation, ...given({ input, key: i.key }) };
 	const held = consent.ask('run', start, 'start an automation');
 	if (held !== undefined) return held;
 	const answer = yield* startAutomation(x, start, callId);
-	return ok(yield* runJob(x.jobs, x.engine, x.authority, `${AUTOMATION}${automation}`, answer));
+	return {
+		...ok(yield* runJob(x.jobs, x.engine, x.authority, `${AUTOMATION}${automation}`, answer)),
+		...(notes.length === 0 ? {} : { notes })
+	};
 }
 
 export function bindRun(

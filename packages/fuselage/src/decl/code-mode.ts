@@ -6,6 +6,7 @@ import type { ApprovalDecided, ApprovalView } from '../protocol/approval-view.ts
 import type {
 	AggRow,
 	Bucket,
+	BucketField,
 	ImportReport,
 	IndexSearch,
 	LayerAggregate,
@@ -108,76 +109,101 @@ export type CodeModeWriteTarget<C extends string> = { readonly id: WireId<C> } &
 
 // ── ledgers (`$runs`, `$approvals`, `$logs`, `$audit`) ──
 
-/** Request filters for the `$runs` ledger in `tools.read`. */
-export type RunsLedgerRequest = {
-	readonly id?: string;
-	readonly automation?: string;
-	readonly status?: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped';
-	readonly cause?: string;
+/** A text a ledger takes, its own words first: another word finds what it means, or nothing. */
+type LedgerWord<W extends string> = W | (string & {});
+/** What a ledger's field is asked: the value itself, or a comparison as a model's field takes it. */
+type LedgerFilter<V> =
+	| V
+	| {
+			readonly eq?: V;
+			readonly ne?: V;
+			readonly in?: readonly V[];
+			readonly not_in?: readonly V[];
+			readonly like?: string;
+			readonly gt?: V;
+			readonly gte?: V;
+			readonly lt?: V;
+			readonly lte?: V;
+			readonly is_null?: boolean;
+	  };
+type LedgerWhere = { readonly [field: string]: LedgerFilter<Json> | readonly LedgerWhere[] };
+/** What every ledger takes beside its own filters, as a model's read does: tested on its rows, newest first. */
+type LedgerAsked = {
+	readonly where?: LedgerWhere;
+	readonly search?: string;
+	readonly text?: string;
 	readonly since?: string;
 	readonly until?: string;
+	/** How many rows, in all or for each group. */
+	readonly aggregate?: LedgerTotals;
+	readonly order_by?: Json;
+	readonly fields?: readonly string[];
 	readonly limit?: number;
-	readonly after?: string;
+	readonly after?: string | null;
+};
+type LedgerTotals = {
+	readonly count?: true;
+	readonly min?: readonly string[];
+	readonly max?: readonly string[];
+	readonly by?: LedgerBucket | readonly LedgerBucket[];
+};
+type LedgerBucket = string | { readonly [U in 'hour' | 'day' | 'week' | 'month' | 'quarter' | 'year']?: string };
+type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped';
+
+/** Request filters for the `$runs` ledger in `tools.read`. */
+export type RunsLedgerRequest = LedgerAsked & {
+	readonly id?: LedgerFilter<string>;
+	readonly automation?: LedgerFilter<string>;
+	readonly status?: LedgerFilter<LedgerWord<RunStatus>>;
+	readonly cause?: LedgerFilter<string>;
 };
 
-type RunLedgerBase = {
+/** One row returned by the `$runs` ledger. */
+export type RunLedgerRow = {
 	readonly id: string;
 	readonly automation: string;
-	readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped';
+	readonly status: RunStatus;
 	readonly cause: string;
 	readonly due: string;
 	readonly alive_at: string | null;
 	readonly finished: string | null;
 	readonly attempt_count: number;
 	readonly error: Json | null;
+	readonly progress: Json;
+	/** These four of the one run asked for by `id`. */
+	readonly input?: Json;
+	readonly result?: Json;
+	readonly attempts?: readonly Json[];
+	readonly logs?: string | readonly Json[];
 };
-
-/** One row returned by the `$runs` ledger (list summary, redacted detail, or full detail when queried by `id`). */
-export type RunLedgerRow =
-	| RunLedgerBase
-	| (RunLedgerBase & {
-			readonly progress: Json;
-			readonly input?: never;
-			readonly result?: never;
-			readonly attempts?: never;
-			readonly logs?: never;
-	  })
-	| (RunLedgerBase & {
-			readonly progress: Json;
-			readonly input: Json;
-			readonly result: Json;
-			readonly attempts: readonly Json[];
-			readonly logs: string | readonly Json[];
-	  });
 
 /** Request filters for the `$approvals` ledger in `tools.read`. */
-export type ApprovalsLedgerRequest = {
-	readonly model?: string;
+export type ApprovalsLedgerRequest = LedgerAsked & {
+	readonly model?: LedgerFilter<string>;
 	readonly ids?: readonly string[];
 	readonly all?: boolean;
-	readonly limit?: number;
+	readonly status?: LedgerFilter<LedgerWord<ApprovalView['status']>>;
 };
 
+/** One row returned by the `$approvals` ledger. */
+export interface ApprovalLedgerRow extends ApprovalView {}
+
 /** Request filters for the `$logs` ledger in `tools.read`. */
-export type LogsLedgerRequest = {
+export type LogsLedgerRequest = LedgerAsked & {
 	/** This severity or worse. */
-	readonly level?: 'info' | 'warn' | 'error';
-	readonly text?: string;
+	readonly level?: LedgerFilter<'info' | 'warn' | 'error'>;
+	readonly event?: LedgerFilter<string>;
 	/** Who or what made the line. */
-	readonly by?: LogMaker;
+	readonly by?: LedgerFilter<LogMaker>;
 	/** The person behind it: who acted, whom the assistant served, who started the run, whose own account it is (a `sys_user` id). */
-	readonly person?: string;
-	readonly automation?: string;
+	readonly person?: LedgerFilter<string>;
+	readonly automation?: LedgerFilter<string>;
 	/** A `sys_envoy` id. */
-	readonly envoy?: string;
+	readonly envoy?: LedgerFilter<string>;
 	/** One connection's lines, by its `sys_integration` id or its name: what it read, sent and failed at, and who changed it. */
-	readonly connection?: string;
-	readonly run?: string;
-	readonly conversation?: string;
-	readonly since?: string;
-	readonly until?: string;
-	readonly limit?: number;
-	readonly after?: string;
+	readonly connection?: LedgerFilter<string>;
+	readonly run?: LedgerFilter<string>;
+	readonly conversation?: LedgerFilter<string>;
 };
 
 /** One row returned by the `$logs` ledger. */
@@ -186,16 +212,33 @@ export type LogLedgerRow = {
 	readonly at: string;
 	readonly level: 'info' | 'warn' | 'error';
 	readonly event: string;
-	readonly invocation: string | null;
+	/** Who or what made the line, and the person, automation, envoy and connection behind it, as they are asked for. */
+	readonly by: LogMaker | null;
+	readonly person: string | null;
+	readonly automation: string | null;
+	readonly envoy: string | null;
+	readonly connection: string | null;
 	readonly run: string | null;
 	readonly conversation: string | null;
+	readonly invocation: string | null;
 	readonly attributes: { readonly [key: string]: Json };
 };
 
 /** Request filters for the `$audit` ledger in `tools.read`. */
-export type AuditLedgerRequest = Omit<AuditQuery, 'actor_kind' | 'invocation' | 'order' | 'after'> & {
-	readonly id?: string;
-	readonly after?: string;
+export type AuditLedgerRequest = LedgerAsked & {
+	readonly [K in keyof Omit<AuditQuery, 'actor_kind' | 'invocation' | 'order' | 'after' | 'limit'>]?: LedgerFilter<Exclude<AuditQuery[K], undefined>>;
+} & { readonly id?: LedgerFilter<string> };
+
+/** One row returned by the `$audit` ledger: `model` and `record` are what it was done to. */
+export type AuditLedgerRow = Pick<
+	AuditEvent,
+	'id' | 'operation_id' | 'at' | 'category' | 'action' | 'status' | 'actor' | 'run' | 'approval' | 'transaction' | 'invocation'
+> & {
+	readonly model: string | null;
+	readonly record: string | null;
+	readonly revision: number | null;
+	/** Of the one event asked for by `id`. */
+	readonly payload?: Json;
 };
 
 /** Request shape for each Code Mode ledger root. */
@@ -208,10 +251,22 @@ export type CodeModeLedgerRequestMap = {
 
 /** Answer shape for each Code Mode ledger root. */
 export type CodeModeLedgerAnswerMap = {
-	readonly $runs: { readonly rows: readonly RunLedgerRow[]; readonly next: string | null };
-	readonly $approvals: { readonly rows: readonly ApprovalView[]; readonly next: null };
+	readonly $runs: { readonly rows: readonly RunLedgerRow[]; readonly total: number; readonly next: string | null };
+	readonly $approvals: { readonly rows: readonly ApprovalLedgerRow[]; readonly total: number; readonly next: null };
 	readonly $logs: { readonly rows: readonly LogLedgerRow[]; readonly next: string | null };
-	readonly $audit: { readonly rows: readonly AuditEvent[]; readonly next: string | null };
+	readonly $audit: { readonly rows: readonly AuditLedgerRow[]; readonly next: string | null };
+};
+
+/** What a read `Node` of ledger `L` answers: its rows, or its totals. */
+type LedgerAnswer<L extends CodeModeLedgerName, Node> = Node extends { readonly aggregate: infer A extends object }
+	? A extends { readonly by: unknown }
+		? { readonly rows: (LedgerTotal & { readonly key: { readonly [name: string]: Json } })[]; readonly next: null }
+		: LedgerTotal
+	: CodeModeLedgerAnswerMap[L];
+type LedgerTotal = {
+	readonly count: number;
+	readonly min?: { readonly [name: string]: Json };
+	readonly max?: { readonly [name: string]: Json };
 };
 
 // ── scoped reads (`tools.read`) ──
@@ -258,8 +313,10 @@ type OwnJoin<Scope extends CodeModeScope, T, Relation extends string> =
 
 /** The model a link `Relation` of `T` names, where this actor may read it: joined, though no layer declares it. */
 type OwnLink<Scope extends CodeModeScope, T, Relation extends string> = Relation extends OwnFields<Scope, T>
-	? Extract<OneTarget<T, Relation>, keyof Scope['reads'] & ReadableName>
+	? Extract<LinkTarget<T, Relation>, keyof Scope['reads'] & ReadableName>
 	: never;
+/** The model a link names; who made a record and who last changed it are links to a person, which no model declares. */
+type LinkTarget<T, F extends string> = F extends 'created_by' | 'updated_by' ? 'sys_user' : OneTarget<T, F>;
 /** The links of `M` that lead to `T` alone. */
 type LinksTo<M, T> = {
 	[F in keyof OneRels<M> & string]: [OneTarget<M, F>] extends [never] ? never : [OneTarget<M, F>] extends [T] ? F : never;
@@ -277,7 +334,7 @@ type OwnChild<Scope extends CodeModeScope, T, Relation extends string> = (
 	: never;
 /** A read of the rows of `M` that link to each row above. */
 type CodeModeChildRequest<Scope extends CodeModeScope, M, Node, O = OwnRead<Scope, M>['output']> = Omit<
-	CodeModeRootRequest<M, O, never, Node, OwnFields<Scope, M>, 'own'>,
+	CodeModeRootRequest<Scope, M, O, never, Node, OwnFields<Scope, M>, 'own'>,
 	'output' | 'after' | 'as_of' | 'history' | 'approvals'
 > &
 	FilteredByChildren<Scope, M, O, Node> &
@@ -335,36 +392,50 @@ type FieldList<C, P extends string, O, F, Node> = Node extends { readonly fields
 	: readonly F[];
 
 /** What a total is grouped by at `C`, each name checked on its own so a wrong one is the one named. */
-type BucketList<C, O, Aggregate> = Aggregate extends { readonly by: infer By }
+type BucketList<C, O, Aggregate, Scope extends CodeModeScope> = Aggregate extends { readonly by: infer By }
 	? By extends readonly unknown[]
-		? { readonly [I in keyof By]: BucketNamed<C, O, By[I]> }
-		: BucketNamed<C, O, By>
+		? { readonly [I in keyof By]: BucketNamed<C, O, By[I], Scope> }
+		: BucketNamed<C, O, By, Scope>
 	: Bucket<C, O> | readonly Bucket<C, O>[];
-type BucketNamed<C, O, B> = B extends Bucket<C, O>
+type BucketNamed<C, O, B, Scope extends CodeModeScope> = B extends Bucket<C, O>
 	? B
 	: B extends string
 		? string extends B
 			? Bucket<C, O>
-			: B extends `${string}.${string}.${string}`
-				? NotAField<`error: '${B}' is two links away: by takes a field of ${C & string} or of a record it links`>
-				: NotAField<`error: '${B}' is no field of ${C & string} you may group by: by takes its own fields or '<link>.<field>'`>
+			: [LinkedValue<Scope, C, B>] extends [never]
+				? NotAField<`error: '${B}' is no field of ${C & string} you may group by: by takes its own fields or '<link>.<field>'`>
+				: B
 		: Bucket<C, O>;
+/** What a record that rows of `C` link holds under `<link>.<field>`, or a link further, where this actor may read it. */
+type LinkedValue<Scope extends CodeModeScope, C, K> = K extends `${infer Link}.${infer Below}`
+	? [LinkTarget<C, Link>] extends [keyof Scope['reads'] & ReadableName]
+		? Below extends `${string}.${string}`
+			? LinkedValue<Scope, LinkTarget<C, Link>, Below>
+			: Below extends OwnFields<Scope, LinkTarget<C, Link>>
+				? ColumnValue<LinkTarget<C, Link>, Below> | null
+				: never
+		: never
+	: never;
+/** A row of totals, with the values of the records it is grouped through. */
+type GroupedRow<Scope extends CodeModeScope, C, By, O> = AggRow<C, By, O> & {
+	readonly key: { readonly [K in Exclude<BucketField<By>, ReadField<C, O>> & `${string}.${string}` as [LinkedValue<Scope, C, K>] extends [never] ? never : K]: LinkedValue<Scope, C, K> };
+};
 
 /** `Reach`: whether a filter through a link takes what the link's layer offers (`'none'`), or its own model's read too (`'own'`). */
-type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = never, Reach extends 'none' | 'own' = 'none'> = Node extends {
+type CodeModeRootRequest<Scope extends CodeModeScope, C, O, AllowedOutputs extends string, Node = {}, Own = never, Reach extends 'none' | 'own' = 'none'> = Node extends {
 	readonly aggregate: CodeModeJsonNode;
 }
 	? {
 			readonly output?: AllowedOutputs;
 			readonly where?: QueryWhere<C, O, Reach>;
 			readonly aggregate: Omit<Measures<C, O>, 'where'> & {
-				readonly by?: BucketList<C, O, Node['aggregate']>;
+				readonly by?: BucketList<C, O, Node['aggregate'], Scope>;
 			};
 			readonly fields?: NoRowsInAggregate;
 			readonly search?: NoRowsInAggregate;
 			readonly order_by?: NoRowsInAggregate;
 			readonly limit?: number;
-			readonly after?: WireCursor;
+			readonly after?: WireCursor | null;
 			readonly as_of?: string;
 			readonly history?: NoRowsInAggregate;
 			readonly approvals?: NoRowsInAggregate;
@@ -375,7 +446,7 @@ type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = n
 			readonly fields?: FieldList<C, C & string, O, ReadField<C, O> | Own, Node>;
 			readonly order_by?: OrderBy<C, O>;
 			readonly limit?: number;
-			readonly after?: WireCursor;
+			readonly after?: WireCursor | null;
 			readonly search?: string | IndexSearch<C>;
 			readonly aggregate?: never;
 			readonly as_of?: string;
@@ -397,7 +468,7 @@ type CodeModeLayerRequest<C, P, O, Node = {}, Own = never, Reach extends 'none' 
 	: {
 			readonly where?: QueryLayerWhere<C, P, O, Reach>;
 			readonly fields?: FieldList<C, P & string, O, LayerField<C, P, O> | Own, Node>;
-			readonly order_by?: LayerOrderBy<LayerField<C, P, O> & string>;
+			readonly order_by?: LayerOrderBy<(LayerField<C, P, O> | Own) & string>;
 			readonly limit?: number;
 			readonly search?: string;
 			readonly aggregate?: never;
@@ -468,8 +539,8 @@ export type CodeModeReadNode<Scope extends CodeModeScope, P extends string> = P 
 	: RootOf<P> extends infer C extends keyof Scope['reads'] & ReadableName
 		? ResolvedOutput<Scope, {}, C> extends infer O
 			? (P extends C
-					? Omit<CodeModeRootRequest<C, O, AllowedOutputOf<Scope, C>>, 'aggregate'> & {
-							readonly aggregate?: CodeModeRootRequest<C, O, never, { readonly aggregate: null }>['aggregate'];
+					? Omit<CodeModeRootRequest<Scope, C, O, AllowedOutputOf<Scope, C>>, 'aggregate'> & {
+							readonly aggregate?: CodeModeRootRequest<Scope, C, O, never, { readonly aggregate: null }>['aggregate'];
 						}
 					: Omit<CodeModeLayerRequest<C, P, O, {}, OwnFields<Scope, PathModel<C, P>>>, 'aggregate'> & { readonly aggregate?: LayerAggregate<C, P, O> })
 			: never
@@ -519,7 +590,7 @@ type ResolvedOutput<Scope extends CodeModeScope, R, C> = C extends keyof R
 		: AllowedOutputOf<Scope, C>;
 
 type CodeModeRootSpec<Scope extends CodeModeScope, C extends keyof Scope['reads'] & ReadableName, R extends { readonly [P in C]: unknown }> =
-	CodeModeRootRequest<C, ResolvedOutput<Scope, R, C>, AllowedOutputOf<Scope, C>, R[C], OwnFields<Scope, C>, 'own'> &
+	CodeModeRootRequest<Scope, C, ResolvedOutput<Scope, R, C>, AllowedOutputOf<Scope, C>, R[C], OwnFields<Scope, C>, 'own'> &
 		FilteredByChildren<Scope, C, ResolvedOutput<Scope, R, C>, R[C]> &
 		CodeModeRequestChildren<Scope, C, C, R[C], ResolvedOutput<Scope, R, C>>;
 
@@ -533,19 +604,35 @@ type LeftOut<R, K> = K extends keyof R ? Extract<R[K], undefined> : never;
 type CodeModeRequestSpec<Scope extends CodeModeScope, R> = {
 	readonly [K in keyof R]: CodeModeReadSpec<Scope, K, Given<R>> | LeftOut<R, K>;
 };
-type CodeModeReadSpec<Scope extends CodeModeScope, K extends keyof R, R> = K extends Scope['ledgers']
-	? CodeModeLedgerRequestMap[K]
-	: R[K] extends { readonly ledger: infer L extends string }
+/** The ledger a read of it is named for: `$runs`, or `$runs2` beside it. */
+type LedgerOf<K> = K extends CodeModeLedgerName
+	? K
+	: K extends `${CodeModeLedgerName}${number}`
+		? { [L in CodeModeLedgerName]: K extends `${L}${number}` ? L : never }[CodeModeLedgerName]
+		: never;
+/** The model a read's own name says but for its number: `orders` of `order`, `order` of `orders`. */
+type NearModel<Scope extends CodeModeScope, K extends string> = `${K}s` extends keyof Scope['reads'] ? `${K}s` : K extends `${infer One}s` ? (One extends keyof Scope['reads'] ? One : '<model>') : '<model>';
+type CodeModeReadSpec<Scope extends CodeModeScope, K extends keyof R, R> = [LedgerOf<K>] extends [Scope['ledgers'] & LedgerOf<K>]
+	? [LedgerOf<K>] extends [never]
+		? CodeModeModelSpec<Scope, K, R>
+		: CodeModeLedgerRequestMap[LedgerOf<K>]
+	: CodeModeModelSpec<Scope, K, R>;
+type CodeModeModelSpec<Scope extends CodeModeScope, K extends keyof R, R> =
+	R[K] extends { readonly ledger: infer L extends string }
 		? L extends Scope['ledgers']
 			? { readonly ledger: L } & CodeModeLedgerRequestMap[L]
 			: `error: '${L}' is no ledger you may read`
 		: R[K] extends { readonly model: infer M extends string }
 			? M extends keyof Scope['reads'] & ReadableName
 				? { readonly model: M } & CodeModeRootSpec<Scope, M, NamedRead<R[K], M>>
-				: `error: '${M}' is no model you may read`
+				: M extends `sys_${string}`
+					? `error: '${M}' is a table of the platform no read opens, by this name or another`
+					: `error: '${M}' is no model you may read`
 			: K extends keyof Scope['reads'] & ReadableName
 				? CodeModeRootSpec<Scope, K, R>
-				: `error: '${K & string}' is no model or ledger you may read. A read under a name of your own says its model: ${K & string}: { model: '${`${K & string}s` extends keyof Scope['reads'] ? `${K & string}s` : '<model>'}', … }`;
+				: K extends `sys_${string}`
+					? `error: '${K}' is a table of the platform no read opens, by this name or another`
+					: `error: '${K & string}' is no model or ledger you may read. A read under a name of your own says its model: ${K & string}: { model: '${NearModel<Scope, K & string>}', … }`;
 
 /** The concrete constraint for a Code Mode `tools.read` request map (uses `CodeModeJsonNode`, never `unknown`). */
 export type CodeModeReadBase = { readonly [root: string]: CodeModeJsonNode | undefined };
@@ -650,7 +737,7 @@ type CodeModeRootExtras<Node> = (Node extends { readonly history: true }
 	? { readonly $history: readonly CodeModeHistoryRevision[] }
 	: {}) &
 	(Node extends { readonly approvals: true }
-		? { readonly $approvals: readonly ApprovalView[] }
+		? { readonly $approvals: readonly ApprovalLedgerRow[] }
 		: {});
 
 type CodeModeRootRow<Scope extends CodeModeScope, C extends string, R> = Simplify<
@@ -663,7 +750,7 @@ type CodeModeRootAnswer<Scope extends CodeModeScope, C extends string, R> = AtPa
 	readonly aggregate: infer A extends object;
 }
 	? A extends { readonly by: infer B }
-		? Page<MeasuredRow<A, AggRow<C, B, ResolvedOutput<Scope, R, C>>>>
+		? Page<MeasuredRow<A, GroupedRow<Scope, C, B, ResolvedOutput<Scope, R, C>>>>
 		: MeasuredRow<A, AggRow<C, never, ResolvedOutput<Scope, R, C>>>
 	: AtPath<R, C> extends { readonly search: object }
 		? Page<CodeModeRootRow<Scope, C, R> & { readonly $distance: number }>
@@ -679,10 +766,11 @@ export type CodeModeReadAnswer<Scope extends CodeModeScope, R> = 0 extends 1 & R
 type ReadAnswers<in out Scope extends CodeModeScope, in out R> = {
 	readonly [K in keyof R & string]: CodeModeAnswerOf<Scope, K, Given<R>> | LeftOut<R, K>;
 };
-type CodeModeAnswerOf<Scope extends CodeModeScope, K extends keyof R & string, R> = K extends CodeModeLedgerName
-	? CodeModeLedgerAnswerMap[K]
-	: R[K] extends { readonly ledger: infer L extends CodeModeLedgerName }
-		? CodeModeLedgerAnswerMap[L]
+type CodeModeAnswerOf<Scope extends CodeModeScope, K extends keyof R & string, R> = [LedgerOf<K>] extends [never]
+	? CodeModeOwnAnswer<Scope, K, R>
+	: LedgerAnswer<LedgerOf<K>, R[K]>;
+type CodeModeOwnAnswer<Scope extends CodeModeScope, K extends keyof R & string, R> = R[K] extends { readonly ledger: infer L extends CodeModeLedgerName }
+		? LedgerAnswer<L, R[K]>
 		: R[K] extends { readonly model: infer M extends string }
 			? CodeModeRootAnswer<Scope, M, NamedRead<R[K], M>>
 			: CodeModeRootAnswer<Scope, K, R>;
@@ -707,11 +795,14 @@ type OptionalWireOf<T, Cols extends string> = {
 	[F in Cols]: OmittableOnInsert<T, F> extends true ? F : never;
 }[Cols];
 
-type WireValues<T, Cols extends string, Opt> = {
-	readonly [F in Exclude<Cols, Opt>]: WireWriteColumnValue<T, F>;
+/** The values of the columns `Cols` of `T`; `Own`, the model whose row is written, for the row itself and not one below it. */
+type WireValues<T, Cols extends string, Opt, Own = never> = {
+	readonly [F in Exclude<Cols, Opt>]: WireWriteColumnValue<T, F> | AnyOf<Own, F>;
 } & {
-	readonly [F in Cols & Opt]?: WireWriteColumnValue<T, F>;
+	readonly [F in Cols & Opt]?: WireWriteColumnValue<T, F> | AnyOf<Own, F>;
 };
+/** A link to one of several models by its id alone: `tools.act` finds which of them has it. */
+type AnyOf<T, F> = F extends keyof OneRels<T> ? (IsUnion<OneTarget<T, F>> extends true ? string : never) : never;
 
 type CodeModeCreateLayer<
 	C,
@@ -719,7 +810,7 @@ type CodeModeCreateLayer<
 	Grant extends CodeModeWriteGrant,
 	T = PathModel<C, P>,
 	Cols extends string = AllowedColumnsAt<Grant, P, LayerColumn<C, 'create', P>>
-> = WireValues<T, Cols, OptionalWireOf<T, Cols> | LayerFilled<C, P>> & {
+> = WireValues<T, Cols, OptionalWireOf<T, Cols> | LayerFilled<C, P>, P extends C ? C : never> & {
 	readonly [S in AllowedSubLayers<Grant, P, SubLayer<WritePath<C, 'create'>, P>>]?: readonly (
 		| CodeModeCreateLayer<C, `${P}.${S}`, Grant>
 		| (S extends OwnedInverse<T> ? never : CodeModeWriteTarget<ManyRels<T>[S & keyof ManyRels<T>] & string>)
@@ -785,10 +876,15 @@ export type CodeModeImportInput<C, Grant extends CodeModeWriteGrant = 'all'> = {
 	readonly dry_run?: true;
 };
 
+/** The state a new row starts in, where its write takes none: said, it changes nothing. */
+type StartingState<C, Taken, F = Columns<C>> = {
+	readonly [K in keyof F as F[K] extends { readonly kind: 'state' } ? Exclude<K, Taken> : never]?: F[K] extends { readonly initial: infer First } ? First : never;
+};
+
 /** Wire input for one generated write callable (`'<model>.create' | '.update' | '.delete' | '.import'`) under `Grant`. */
 export type CodeModeActInput<N, Grant extends CodeModeWriteGrant = 'all'> = N extends `${infer C}.${infer V}`
 	? V extends 'create'
-		? readonly (CodeModeCreateLayer<C, C, Grant> & { readonly id?: WireId<C> })[]
+		? readonly (CodeModeCreateLayer<C, C, Grant> & { readonly id?: WireId<C> } & StartingState<C, keyof CodeModeCreateLayer<C, C, Grant>>)[]
 		: V extends 'import'
 			? CodeModeImportInput<C, Grant>
 			: V extends 'update'
@@ -802,7 +898,7 @@ export type CodeModeActInput<N, Grant extends CodeModeWriteGrant = 'all'> = N ex
 								C,
 								LayerColumn<C, 'update', C>
 							>
-								? WireWriteColumnValue<C, K>
+								? WireWriteColumnValue<C, K> | AnyOf<C, K>
 								: K extends AllowedSubLayers<Grant, C, SubLayer<WritePath<C, 'update'>, C>>
 									? {
 											readonly create?: readonly CodeModeChildCreate<C, `${C}.${K}`, Grant>[];

@@ -2,8 +2,11 @@
 import { expect, layer } from '@effect/vitest';
 import { Effect, Layer, Result, Schema } from 'effect';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
+import { read_histories } from '../src/engine/query/history.ts';
+import { bindingsAt } from '../src/engine/query/reader.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
+import { required } from './support/required.ts';
 
 const manifest = Result.getOrThrow(
 	decode_projected_manifest({
@@ -88,6 +91,18 @@ layer(workspace, { excludeTestServices: true })('fuselage.index', (it) => {
 					);
 			expect(yield* found(200)).toEqual(['red']);
 			expect(yield* found(21)).toEqual(['dark']);
+			// the vector an index keeps is no value of the record: its history reads without it
+			yield* t.db.write({ text: "UPDATE swatches SET title = 'dim', r = 30 WHERE title = 'dark'", params: [] });
+			const [stored] = yield* t.db.rows(Schema.Struct({ id: Schema.String, revision: Schema.Number }), { text: "SELECT id, revision FROM swatches WHERE title = 'dim'", params: [] });
+			const { id, revision } = required(stored);
+			const [read] = yield* read_histories(
+				t.db,
+				manifest,
+				{ model: 'swatches', full: true, records: [{ id, at: { _tag: 'Revision', revision } }] },
+				{ as: 'workspace' },
+				bindingsAt(0, 'UTC')
+			);
+			expect(read).toMatchObject({ title: 'dim', r: 30 });
 		})
 	);
 });

@@ -103,6 +103,8 @@ const conversation = (effect: Effect.Effect<Outcome, unknown>) =>
 	);
 /** The record file `read_file` is asked for when a message carries no attachment of its own. */
 let recordFile = '';
+/** What the assistant does with that file. */
+let openedBy = (id: string): Json => ({ code: `return await tools.read_file(${JSON.stringify({ id })});` });
 const setup = Effect.gen(function* () {
 	const requests: AiRequest[] = [],
 		states: DecisionRequest['state'][] = [];
@@ -169,7 +171,7 @@ const setup = Effect.gen(function* () {
 										{
 											id: 'r1',
 											name: 'run_js',
-											input: { code: `return await tools.read_file(${JSON.stringify({ id })});` }
+											input: openedBy(id)
 										}
 									],
 									finish: 'tool',
@@ -376,6 +378,13 @@ describe('read_file', () => {
 					// a file id is no cut call and no source path: the refusal points nowhere else
 					expect(JSON.stringify(refused.messages)).toContain('No file you can read has this id.');
 					expect(JSON.stringify(refused.messages)).not.toContain('It is a call whose result the transcript cut');
+
+					// a script is handed it the same way, and only to who may read the record
+					openedBy = (id) => ({ code: 'return `${input.files[0].name} holds ${input.files[0].bytes.length}`;', files: [{ id }] });
+					expect(JSON.stringify((yield* ask('ann')).messages)).toContain(`sheet.png holds ${PNG.length}`);
+					const kept = JSON.stringify((yield* ask('bob')).messages);
+					expect(kept).toContain(`File ${recordFile} is none you may read`);
+					expect(kept).not.toContain('sheet.png');
 				})
 			)
 	);

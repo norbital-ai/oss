@@ -6,7 +6,7 @@ import { codeModeApi, LEDGER_NAMES } from './code-mode-sdk.ts';
 import { namesFromManifest } from './code-mode-names.ts';
 import { bindAct, bindDecide } from './tools/act.ts';
 import { bindRun, bindSync } from './tools/automations.ts';
-import { catalogueIndex, layerAt, modelCard } from './tools/catalogue.ts';
+import { catalogueIndex, layerAt, modelCard, writeLimits } from './tools/catalogue.ts';
 import { bindConnect } from './tools/connect.ts';
 import { consentOf, internal, memberId } from './tools/consent.ts';
 import {
@@ -82,7 +82,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	bindRead(x, add, read, ledgers, ledgerNames);
 	// what the calls take, known once every tool is bound
-	let declared: Declarations = { signatures: new Map(), scopeDts: '', fallbackNames: '', inputOf: () => undefined, layerOf: () => undefined };
+	let declared: Declarations = { signatures: new Map(), scopeDts: '', fallbackNames: '', inputOf: () => undefined, layerOf: () => undefined, limitsOf: () => ({ needs: [], never: [] }) };
 	bindDescribeWorkspaceTool(
 		x, read, add,
 		() => declared,
@@ -130,7 +130,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		}),
 		fallbackNames: namesFromManifest(e.manifest),
 		inputOf: (path) => inputType(path, scope, callable),
-		layerOf: (path, output) => layerAt(e.manifest, a, path, output)
+		layerOf: (path, output) => layerAt(e.manifest, a, path, output),
+		limitsOf: (callable) => writeLimits(e.manifest, a, callable)
 	};
 
 	return {

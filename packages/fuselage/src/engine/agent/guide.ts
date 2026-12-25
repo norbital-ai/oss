@@ -207,7 +207,7 @@ export function makeGuidePlanner(
 				},
 				read,
 				add,
-				() => ({ signatures, scopeDts: '', fallbackNames: '', inputOf: () => undefined, layerOf: () => undefined })
+				() => ({ signatures, scopeDts: '', fallbackNames: '', inputOf: () => undefined, layerOf: () => undefined, limitsOf: () => ({ needs: [], never: [] }) })
 			);
 			bindSourceTools(
 				{

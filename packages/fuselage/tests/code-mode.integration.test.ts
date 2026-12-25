@@ -191,15 +191,14 @@ describe('code-mode static script & result linter', () => {
 			http: false
 		});
 		expect(wrong.ok).toBe(false);
-		// a root named for its meaning, not a model, is refused naming that root
+		// a root named for its meaning, not a model, is refused naming that root (beside others, the others answer)
 		const aliased = await lintScript(
-			`return await tools.read({ request: { quotes: { aggregate: { count: true } }, pending: { fields: ['id'], limit: 1 } } });`,
+			`return await tools.read({ request: { pending: { fields: ['id'], limit: 1 } } });`,
 			spec,
 			{ http: false }
 		);
 		expect(!aliased.ok && aliased.diagnostics.some((d) => d.message.includes("'pending' is no model"))).toBe(true);
-		// a request declared apart from its call is held as written; one the script changes later widens, and the refusal
-		// says how to keep it
+		// a request declared apart from its call is held as written; what the script goes on to change is known as it runs
 		const kept = await lintScript(
 			`const req = { quotes: { fields: ['title'] } }; return await tools.read({ request: req });`,
 			spec,
@@ -211,10 +210,10 @@ describe('code-mode static script & result linter', () => {
 			spec,
 			{ http: false }
 		);
-		expect(!apart.ok && apart.diagnostics.some((d) => d.message.includes('declared apart from its call'))).toBe(true);
+		expect(apart).toMatchObject({ ok: true, warnings: [] });
 		// a field a run row lacks is no widened literal: its refusal names the row's fields and nothing more
 		const missing = await lintScript(
-			`const r = await tools.read({ request: { $runs: { limit: 1 } } }); return r.$runs.rows[0]?.trigger;`,
+			`const r = await tools.read({ request: { $runs: { limit: 1 } } }); return r.$runs.rows.filter((run) => run.colour === 'red');`,
 			spec,
 			{ http: false }
 		);
@@ -292,9 +291,8 @@ describe('code-mode static script & result linter', () => {
 			spec,
 			{ http: false }
 		);
-		expect(badCatch.ok).toBe(false);
-		if (!badCatch.ok)
-			expect(badCatch.diagnostics.some((d) => d.code === 'code-mode/no-empty-catch')).toBe(true);
+		// (it runs, told of what it swallows)
+		expect(badCatch.ok ? badCatch.warnings.map((d) => d.code) : badCatch).toEqual(['code-mode/no-empty-catch']);
 
 		// OpenCode semantics: log-only and implicit final expression scripts are valid; silent declaration-only scripts fail
 		const logOnly = await lintScript(`const x = await tools.read({ request: { quotes: {} } }); console.log(x);`, spec, {
@@ -645,7 +643,7 @@ describe('code-mode static script & result linter', () => {
 			expect(res.ok, `${what}: ${JSON.stringify(res)}`).toBe(true);
 		}
 		for (const [code, said] of [
-			["return await tools.read({ request: { model: 'quotes', fields: ['title'] } });", /keyed by model name/],
+			["return await tools.read({ request: { model: 'quote', fields: ['title'] } });", /keyed by model name/],
 			["return await tools.read({ request: { quotes: { choose: ['title'] } } });", /'choose' is no relation .* read option \(fields, where/],
 			["return await tools.read({ request: { quotes: { group_by: 'title' } } });", /'group_by' is no relation .* aggregate: \{ count, sum, avg, min, max, by \}/],
 			["return (await tools.read({ request: { quotes: { aggregate: { count: true } } } })).count;", /A read answers by model: .*\.quotes\.count/],
@@ -655,7 +653,7 @@ describe('code-mode static script & result linter', () => {
 			["return await tools.read({ request: { quotes: { fields: ['id', 'titel'] } } });", /^'titel' is no field of quotes you may read/m],
 			["return await tools.read({ request: { quotes: { fields: { title: 1 } } } });", /fields is a list of field names/],
 			["return await tools.read({ request: { quotes: { columns: { title: true } } } });", /'columns' is no relation of quotes and no read option/],
-			["return await tools.read({ request: { quotes: { limit: 1 }, dear: { where: { amount: { gt: 9 } } } } });", /'dear' is no model or ledger you may read\. A read under a name of your own says its model: dear: \{ model:/],
+			["return await tools.read({ request: { dear: { where: { amount: { gt: 9 } } } } });", /'dear' is no model or ledger you may read\. A read under a name of your own says its model: dear: \{ model:/],
 			["return await tools.read({ request: { dear: { model: 'quote', limit: 1 } } });", /'quote' is no model you may read/],
 			["return await tools.read({ request: { dear: { model: 'quotes', fields: ['titel'] } } });", /'titel' is no field of quotes you may read/],
 			["return (await tools.read({ request: { dear: { model: 'quotes', aggregate: { count: true } } } })).dear.max;", /'max' does not exist on type/],
@@ -670,7 +668,9 @@ describe('code-mode static script & result linter', () => {
 			expect(text.length, code).toBeLessThan(600);
 		}
 		const kept = await lint("const req = { quotes: { fields: ['title', 'cost'] } }; return (await tools.read({ request: req })).quotes.rows;");
-		expect(kept.ok ? [] : kept.diagnostics.map(({ message }) => message)).toEqual([expect.stringContaining('write it inside the call')]);
+		expect(kept.ok ? kept.warnings.map(({ message }) => message) : kept).toEqual(['req is read as it is written', "quotes has no 'cost': left out"].map((said) => expect.stringContaining(said)));
+		const changed = await lint("const req = { quotes: { fields: ['title', 'cost'] } }; req.quotes.limit = 5; return (await tools.read({ request: req })).quotes.rows;");
+		expect(changed).toMatchObject({ ok: true, warnings: [] });
 		// a name no answer has is no fallback
 		for (const code of [
 			"const r = await tools.read({ request: { quotes: { fields: ['title'] } } }); return r.quotes.rows.map((row) => row.name ?? '?');",
@@ -830,7 +830,7 @@ describe('code-mode static script & result linter', () => {
 		expect(resultWarnings(deep)).toEqual([]);
 	});
 
-	it('statically rejects invalid ledger filter keys ($runs.state, a where no key answers) and allows many:true file arrays in tools.act', async () => {
+	it('statically rejects a ledger filter no ledger has and allows many:true file arrays in tools.act', async () => {
 		const quotesModel = manifest.models['quotes'];
 		const quotesExp = manifest.exposures['quotes'];
 		if (quotesModel === undefined || quotesExp === undefined) throw new Error('missing quotes model');
@@ -855,40 +855,13 @@ describe('code-mode static script & result linter', () => {
 		const spec = scopeFor(sampleTools, multiFileManifest, { http: false, files: true }, 'cm-ledgers');
 		const api = codeModeApi(sampleTools.filter((tool) => tool.caller === 'script'), { http: false });
 
-		const badRuns = await lintScript(
-			`const r = await tools.read({ request: { "$runs": { state: "failed" } } }); return { n: r["$runs"].rows.length };`,
-			spec,
-			{ http: false }
-		);
-		expect(badRuns.ok).toBe(false);
-		if (!badRuns.ok) {
-			expect(badRuns.diagnostics.some((d) => d.code === 'code-mode/ledger-filter' && d.message.includes('status'))).toBe(true);
-			expect(badRuns.diagnostics.some((d) => d.code === 'TS2322' && d.message.includes("type 'never'"))).toBe(false);
-		}
-
-		// a filter a ledger has no key for; one it has is mended (code-mode-slips)
-		const badLedgerWhere = await lintScript(
-			`const r = await tools.read({ request: { "$runs": { where: { state: { eq: "failed" } } } } }); return { n: r["$runs"].rows.length };`,
-			spec,
-			{ http: false }
-		);
-		expect(badLedgerWhere.ok).toBe(false);
-		if (!badLedgerWhere.ok) {
-			expect(
-				badLedgerWhere.diagnostics.some(
-					(d) => d.code === 'code-mode/ledger-filter' && d.message.includes("'$runs'") && d.message.includes("'where'")
-				)
-			).toBe(true);
-		}
-
-		const badLogs = await lintScript(
-			`const r = await tools.read({ request: { "$logs": { where: { severity: { eq: "error" } }, limit: 10 } } }); return { n: r["$logs"].rows.length };`,
-			spec,
-			{ http: false }
-		);
-		expect(badLogs.ok).toBe(false);
-		if (!badLogs.ok) {
-			expect(badLogs.diagnostics.some((d) => d.code === 'code-mode/ledger-filter' && d.message.includes("'$logs'"))).toBe(true);
+		// a filter no ledger has a word for; one it has by another name is mended (code-mode-slips)
+		for (const [asked, said] of [
+			['"$runs": { colour: "red" }', /'colour' is no relation of \$runs/],
+			['"$logs": { shade: "red", limit: 10 }', /'shade' is no relation of \$logs/]
+		] as const) {
+			const res = await lintScript(`return await tools.read({ request: { ${asked} } });`, spec, { http: false });
+			expect(res.ok ? '' : res.diagnostics.map((d) => d.message).join(' '), asked).toMatch(said);
 		}
 
 		const goodLedgersAndFiles = await lintScript(
@@ -901,8 +874,8 @@ describe('code-mode static script & result linter', () => {
 			{ http: false }
 		);
 		expect(goodLedgersAndFiles.ok).toBe(true);
-		// a ledger's filters are its own hover's; the reference says they are flat
-		expect(api).toContain('no where or fields');
+		// a ledger's own filters are its hover's; the reference says it also takes a read's
+		expect(api).toMatch(/where, search, order_by, limit/);
 		expect(api).not.toContain('crops');
 		expect(api).not.toMatch(/\b(any|unknown)\b/);
 	});
@@ -2055,7 +2028,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			(await lintScript(`return await tools.run({ automation: 'refresh', input: {}, input_file: 'file-1' });`, spec, { http: false })).ok
 		).toBe(false);
 
-		// Logical where operators: valid and/or/not pass; Mongo/SQL variants ($or, OR, $and, AND) fail statically
+		// Logical where operators: and/or/not as they are, and as Mongo and SQL write them ($or, OR, $and, AND)
 		expect(
 			(
 				await lintScript(
@@ -2065,21 +2038,14 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 				)
 			).ok
 		).toBe(true);
-		for (const badWhere of [
-			`{ $or: [{ title: { eq: 'a' } }] }`,
-			`{ OR: [{ title: { eq: 'a' } }] }`,
-			`{ $and: [{ title: { eq: 'a' } }] }`,
-			`{ AND: [{ title: { eq: 'a' } }] }`
-		]) {
-			expect(
-				(
-					await lintScript(
-						`return await tools.read({ request: { quotes: { where: ${badWhere}, fields: ['title'] } } });`,
-						spec,
-						{ http: false }
-					)
-				).ok
-			).toBe(false);
+		for (const [key, word] of [['$or', 'or'], ['OR', 'or'], ['$and', 'and'], ['AND', 'and']] as const) {
+			const read = await lintScript(
+				`return await tools.read({ request: { quotes: { where: { ${key}: [{ title: { eq: 'a' } }] }, fields: ['title'] } } });`,
+				spec,
+				{ http: false }
+			);
+			expect(read.ok ? read.js.replaceAll("'", '"') : read, key).toContain(`where: { ${word}: [{ title: { eq: "a" } }] }`);
+			expect(read.ok ? read.warnings.map(({ message }) => message) : [], key).toEqual([`${key} is ${word}`]);
 		}
 	});
 });

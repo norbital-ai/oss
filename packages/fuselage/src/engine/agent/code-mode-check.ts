@@ -26,6 +26,7 @@ export type ScriptTypes = {
 	/** The type one call takes under `scopeDts`, so that a refusal can say what fits where a value does not. */
 	readonly inputOf?: CallTypes['inputOf'] | undefined;
 	readonly layerOf?: CallTypes['layerOf'] | undefined;
+	readonly limitsOf?: CallTypes['limitsOf'] | undefined;
 	/** Each workspace name's card (`modelCard`), attached to a type error at a call that uses the name. */
 	readonly cardOf?: ((name: string) => string | undefined) | undefined;
 	/** Whether a tool is called directly in the turn, never as `tools.<name>` in a script. */
@@ -95,7 +96,7 @@ export const checkScript = Effect.fnUntraced(function* (
 ): Effect.fn.Return<CheckedScript | { readonly refused: Json }, PortFailure> {
 	const blocks = parseInputBlocks(code);
 	if (!blocks.ok) return { refused: unparsed(blocks.error) };
-	const { fallbackNames, inputOf, layerOf, scopeDts = '', typeService } = types;
+	const { fallbackNames, inputOf, layerOf, limitsOf, scopeDts = '', typeService } = types;
 	if (typeService === undefined) return { js: blocks.code, blocks, warnings: [] };
 	const inputNames = blocks.inputs && Object.keys(blocks.inputs);
 	const checked = yield* Port.attempt('typing', (signal) =>
@@ -106,12 +107,12 @@ export const checkScript = Effect.fnUntraced(function* (
 	);
 	if (checked.ok) return { js: checked.js, blocks, warnings: checked.warnings };
 	const found =
-		inputOf === undefined || layerOf === undefined
+		inputOf === undefined || layerOf === undefined || limitsOf === undefined
 			? checked.diagnostics
 			: yield* sayWhatFits(
 					checked.diagnostics,
 					typeService,
-					given({ scopeDts, fallbackNames, inputOf, layerOf })
+					given({ scopeDts, fallbackNames, inputOf, layerOf, limitsOf })
 				);
 	return { refused: refusal(found, blocks, types) };
 });

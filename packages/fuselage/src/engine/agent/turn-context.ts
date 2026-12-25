@@ -228,8 +228,8 @@ const transcriptReads = (
 		output: Effect.fn('Agents.toolOutput')(function* (call) {
 			const [result] = yield* db.read([
 				sql(
-					`SELECT meta->'full' AS full FROM sys_message WHERE conversation = $1 AND meta ? 'full'
-					AND ((role = 'tool' AND content->>'id' = $2 AND meta->>'tag' IN ('output', 'confirm'))
+					`SELECT coalesce(meta->'full', CASE role WHEN 'tool' THEN content->'result' ELSE to_jsonb(text) END) AS full
+					FROM sys_message WHERE conversation = $1 AND ((role = 'tool' AND content->>'id' = $2)
 						OR (role = 'system' AND meta->>'tag' = 'note' AND (meta->>'notice' = $2 OR meta->>'job' = $2)))
 					ORDER BY seq DESC LIMIT 1`,
 					id,

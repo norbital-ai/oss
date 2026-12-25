@@ -71,7 +71,7 @@ export type Ledger = (typeof LEDGER_NAMES)[number];
 const ledgerType = (names: readonly Ledger[]) =>
 	names.length === 0
 		? ''
-		: `/** The workspace's own logs, newest first: flat filters and limit (describe tools.read.${names[0]}), no where or fields. */
+		: `/** The workspace's own logs, newest first: own filters (describe tools.read.${names[0]}), where, search, order_by, limit. */
 type Ledgers = { ${names.map((name) => `"${name}"?: Filters`).join('; ')} };`;
 
 /** Each native script tool's signature; its description is its doc. The rest are read off their JSON Schemas. */

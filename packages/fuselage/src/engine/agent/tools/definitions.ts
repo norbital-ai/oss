@@ -15,6 +15,7 @@ import {
 	Decide,
 	READ_LINES,
 	ReadInput,
+	readMeant,
 	RunInput,
 	MemoryInput,
 	SettingsInput,
@@ -56,13 +57,14 @@ export const defineTool = <
 	decode: Schema.decodeUnknownEffect(spec.parameters, CLOSED)
 });
 
-export const recordsTool = defineTool('read', {
+const read = defineTool('read', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
 		'Records of one or more models, joined and filtered, or their totals. Ask only for the fields you use; total with aggregate, not by reading rows.',
 	parameters: ReadInput
 });
+export const recordsTool: typeof read = { ...read, decode: (input) => read.decode(readMeant(input)) };
 
 export const describeTool = defineTool('describe_workspace', {
 	caller: 'any',

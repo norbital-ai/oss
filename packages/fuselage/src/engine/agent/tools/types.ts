@@ -1,5 +1,6 @@
 import { Context, Effect, Schema, type SchemaAST } from 'effect';
 import {
+	filterWord,
 	type HostTool,
 	type Ingested,
 	type PortFailure,
@@ -18,13 +19,14 @@ import type { Authority, Bindings } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
 import type { SkillSpec } from '../../manifest.ts';
 import type { Geo, LogsShape } from '../../ports.ts';
-import { LayerRequestSchema } from '../../../protocol/read-request.ts';
+import { LayerRequestSchema, READ_LIMIT } from '../../../protocol/read-request.ts';
 import type { ToolAnswer } from '../ai.ts';
 import type { NotifyChannel, NotifySubscription } from '../completion-notice.ts';
 import type { AgentEngine as Engine } from '../index.ts';
 import type { McpConnections, McpTool } from '../mcp.ts';
 import type { ModelListing } from '../models.ts';
 import type { ConversationRow, FileRef, MessageRow, Receipt } from '../schema.ts';
+import { isObj } from '../json.ts';
 import type { Jobs } from './jobs.ts';
 
 /** A skill the agent may read and whose scripts it may run: its tree's listing, and each file's bytes by its path. */
@@ -160,7 +162,7 @@ export type ToolContext = {
 		limit: number;
 		before?: number;
 	}): Effect.Effect<readonly MessageRow[], EngineError>;
-	/** The whole result of a call the transcript cut (`bound`); `undefined` when that call's result went in whole. */
+	/** The whole result of a call, cut in the transcript (`bound`) or not; `undefined` when no call here has it. */
 	output(callId: string): Effect.Effect<Json | undefined, EngineError>;
 	history(query: string, scope: 'this' | 'mine', limit: number): Effect.Effect<Json, EngineError>;
 	/** Ends once input waits for this conversation: a `wait` gives way to it, so the step ends and the next takes it. */
@@ -384,3 +386,48 @@ const ReadNode = Schema.StructWithRest(ReadOptions, [
 ]);
 
 export const ReadInput = Schema.Struct({ request: Schema.Record(Schema.String, ReadNode) });
+/** An order in words, `-due`, `due desc` or `['due', 'desc']`, as the key it names. */
+const orderMeant = (asked: Json): Json => {
+	if (Array.isArray(asked))
+		return asked.flatMap((one: Json, i): readonly Json[] => {
+			const way = asked[i + 1];
+			if (i > 0 && (one === 'asc' || one === 'desc')) return [];
+			return [
+				typeof one === 'string' && (way === 'asc' || way === 'desc') ? { [one]: way } : orderMeant(one)
+			];
+		});
+	const [, less, field = '', way] =
+		typeof asked === 'string' ? (/^(-?)([\w.]+)(?:\s+(asc|desc))?$/i.exec(asked.trim()) ?? []) : [];
+	return less === undefined || (less === '' && way === undefined)
+		? asked
+		: { [field]: less === '-' || way?.toLowerCase() === 'desc' ? 'desc' : 'asc' };
+};
+/** A read as it is meant: what it leaves empty (`after: null`, `fields: {}`) is not asked, but for
+ * what a comparison names (`{ not: null }`), and no page is larger than one can be. */
+export const readMeant = (input: unknown): unknown => {
+	if (!isObj(input) || !isObj(input['request'])) return input;
+	const node = (asked: Json): Json =>
+		!isObj(asked)
+			? asked
+			: Object.fromEntries(
+					Object.entries(asked).flatMap(([key, value]): readonly (readonly [string, Json])[] => {
+						if (
+							(value === null && filterWord(key) === undefined) ||
+							(key === 'fields' && isObj(value) && Object.keys(value).length === 0)
+						)
+							return [];
+						if (key === 'limit' && typeof value === 'number')
+							return [[key, Math.max(1, Math.min(value, READ_LIMIT))]];
+						if (key === 'order_by') return [[key, orderMeant(value)]];
+						if (key === 'fields' && Array.isArray(value))
+							return [[key, value.filter((one: Json) => one !== null)]];
+						return [[key, Object.hasOwn(ReadOptions.fields, key) ? value : node(value)]];
+					})
+				);
+	return {
+		...input,
+		request: Object.fromEntries(
+			Object.entries(input['request']).map(([name, asked]) => [name, node(asked)])
+		)
+	};
+};

@@ -119,7 +119,7 @@ type ScalarOps<M, K, S extends WhereMode> = {
 } & (K extends Ordered
 	? { lt?: Val<M, K, S>; lte?: Val<M, K, S>; gt?: Val<M, K, S>; gte?: Val<M, K, S> }
 	: {}) &
-	(K extends { kind: 'text' } ? { like?: string } : {});
+	(K extends { kind: 'text' } | { kind: 'seq'; pattern: string } ? { like?: string } : {});
 type PeriodLit<K, S extends WhereMode> = WhereLit<K extends { of: 'date' } ? { kind: 'date' } : { kind: 'instant' }, S>;
 type End<K, S extends WhereMode> = PeriodLit<K, S> | Dyn<{ kind: K extends { of: 'date' } ? 'date' : 'instant' }, S>;
 /** A period argument of `overlaps`/`contained_by`: its ends as literals or parameters. */
@@ -154,7 +154,7 @@ export type Ops<M, K, S extends WhereMode = false, Grant = false> = K extends { 
 							ne?: readonly Json[];
 						}
 					: K extends { kind: 'file' | 'vector' | 'custom' }
-						? { is_null?: boolean }
+						? { is_null?: boolean } & (K extends { kind: 'file' } ? (S extends 'own' ? { /** The name of the file itself. */ name?: { eq?: string; like?: string; in?: readonly string[] } } : {}) : {})
 						: ScalarOps<M, NumericKind<K>, S>
 		: ScalarOps<M, NumericKind<K>, S>;
 
@@ -234,12 +234,10 @@ type SyncWhere<M, X, S extends WhereMode> = X extends M
 	: {};
 
 type WhereOver<M, X, O = 'default', S extends WhereMode = false> = {
-	[P in Visible<M, X, keyof Columns<M> & string, O>]?: Ops<
-		M,
-		Columns<M>[P],
-		S,
-		X extends 'model' ? (O extends 'read_grant' ? true : false) : false
-	>;
+	[P in Visible<M, X, keyof Columns<M> & string, O>]?:
+		| Ops<M, Columns<M>[P], S, X extends 'model' ? (O extends 'read_grant' ? true : false) : false>
+		// who made a record is a person, filtered as a link to one is
+		| (S extends 'own' ? (P extends 'created_by' | 'updated_by' ? { is: OwnWhere<'sys_user'> } : never) : never);
 } & { [R in keyof OneRels<M> & string]?: OneRelWhere<M, R, X, O, S> } & {
 	// no `as` filter: it re-evaluated every relation's predicate on each read; a relation a caller cannot use is `never`
 	[R in Crossable<X, keyof ManyRels<M> & string, O>]?: ManyWhere<RelTarget<M, R>, X, R, O, S>;

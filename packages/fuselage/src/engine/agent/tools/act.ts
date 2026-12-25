@@ -1,14 +1,13 @@
 // The writes an agent makes as the caller: `act`, one atomic map of generated writes, and `decide`, an approval's verdict.
 import { Effect, Result, Schema } from 'effect';
 import { FacilityFailure } from '@norbital-ai/host-api';
+import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { Json } from '../../../decl/values.ts';
-import { FuselageError } from '../../../protocol/errors.ts';
 import { exposed } from '../../access/authority.ts';
 import { decode_acts } from '../../callables/parse.ts';
 import type { Outcome } from '../../contracts.ts';
 import { unwritableFile } from '../../decision.ts';
-import { layers, type EngineManifest } from '../../manifest.ts';
-import { lower_read } from '../../query/engine.ts';
+import { layered, layers, type EngineManifest } from '../../manifest.ts';
 import type { ActsRequest } from '../../services.ts';
 import { given, isList, isObj } from '../json.ts';
 import { memberId, throughAgent, type Consent } from './consent.ts';
@@ -28,7 +27,7 @@ import {
 	sweeping
 } from './helpers.ts';
 import { labelledBy, labelOf } from './labels.ts';
-import { readAs, StoredReadBack } from './read.ts';
+import { readStored, type StoredReadBack } from './read.ts';
 import { APPROVE, type AddTool, type Spec, type ToolContext } from './types.ts';
 
 type Acts = ActsRequest['acts'];
@@ -118,6 +117,82 @@ export const withFiles = Effect.fn('AgentTool.fileRefs')(function* (
 	return whole === undefined ? filed : { ...whole, rows: filed };
 });
 
+/** `callable`'s rows with `each` made of the columns every one of them writes. */
+const withColumns = (
+	callable: string,
+	input: Json,
+	each: (columns: { readonly [name: string]: Json }) => Json
+): Json => {
+	const verb = callable.slice(callable.lastIndexOf('.') + 1);
+	if (verb === 'import')
+		return isObj(input) && isList(input['rows'])
+			? { ...input, rows: input['rows'].map((row) => (isObj(row) ? each(row) : row)) }
+			: input;
+	if (!isList(input) || !FILED.has(verb)) return input;
+	return input.map((row) => {
+		if (!isObj(row)) return row;
+		return verb === 'create'
+			? each(row)
+			: { ...row, ...(isObj(row['set']) ? { set: each(row['set']) } : {}) };
+	});
+};
+/**
+ * `input` with each link to one of several models that names an id alone, `about: '<id>'`, as the row stores it, `{ model,
+ * id }`: the one of those models that has this record, as the caller reads them.
+ */
+const withLinks = Effect.fn('AgentTool.links')(function* (
+	x: ToolContext,
+	callable: string,
+	input: Json
+) {
+	const model = callable.slice(0, callable.lastIndexOf('.')),
+		links = new Map(
+			Object.entries(layered(x.engine.manifest).relationships).flatMap(([name, { to }]) =>
+				typeof to !== 'string' && name.startsWith(`${model}.`)
+					? [[name.slice(model.length + 1), to] as const]
+					: []
+			)
+		),
+		alone = new Map<string, Set<string>>();
+	withColumns(callable, input, (columns) => {
+		for (const [name, targets] of links) {
+			const id = columns[name];
+			if (typeof id === 'string' && UUID_PATTERN.test(id))
+				for (const target of targets) alone.set(target, (alone.get(target) ?? new Set()).add(id));
+		}
+		return columns;
+	});
+	const asked = [...alone].filter(
+		([target]) => readOutputs(x.engine.manifest, x.authority, target).length > 0
+	);
+	if (asked.length === 0) return input;
+	const found = yield* readStored(
+			x,
+			Object.fromEntries(
+				asked.map(([target, ids]): [string, Json] => {
+					const [output = 'default'] = readOutputs(x.engine.manifest, x.authority, target);
+					return [
+						target,
+						{ output, fields: ['id'], where: { id: { in: [...ids] } }, limit: ids.size }
+					];
+				})
+			)
+		),
+		holder = new Map(
+			Object.entries(found).flatMap(([target, { rows }]) =>
+				rows.map(({ id }) => [id, target] as const)
+			)
+		);
+	return withColumns(callable, input, (columns) =>
+		Object.fromEntries(
+			Object.entries(columns).map(([name, value]) => {
+				const held = links.has(name) && typeof value === 'string' ? holder.get(value) : undefined;
+				return [name, held === undefined ? value : { model: held, id: value }];
+			})
+		)
+	);
+});
+
 /** What a member changes of their own `sys_user` row without it being workspace setup. */
 const OWN_COLUMNS: ReadonlySet<string> = new Set(['name', 'preferences', 'time_zone']);
 const changesMembers = (callable: string, input: Json, self: string | null) =>
@@ -142,6 +217,46 @@ const unwritable = (
 	return isList(input) && input.length === 0
 		? `'${callable}' was given no rows: there is nothing to write.`
 		: undefined;
+};
+
+const VERBS: ReadonlySet<string> = new Set(['create', 'update', 'delete', 'import']);
+/**
+ * The writes `callable: input` asks for: `{ orders: { create: […] } }` is `orders.create`, and a state a new row starts in
+ * is where it stands without being told.
+ */
+const writesOf = (
+	m: EngineManifest,
+	acts: ReadonlyMap<string, Spec>,
+	callable: string,
+	input: Json
+): readonly (readonly [string, Json])[] => {
+	if (
+		!acts.has(callable) &&
+		!callable.includes('.') &&
+		isObj(input) &&
+		Object.keys(input).length > 0 &&
+		Object.keys(input).every((verb) => VERBS.has(verb))
+	)
+		return Object.entries(input).flatMap(([verb, rows]) =>
+			writesOf(m, acts, `${callable}.${verb}`, rows)
+		);
+	const [, model] = /^(\w+)\.create$/.exec(callable) ?? [],
+		fields = model === undefined ? undefined : layered(m).models[model]?.fields;
+	if (fields === undefined || !isList(input)) return [[callable, input]];
+	const starts = (name: string, value: Json) => {
+		const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
+		return field?.kind === 'state' && field.initial === value;
+	};
+	return [
+		[
+			callable,
+			input.map((row) =>
+				isObj(row)
+					? Object.fromEntries(Object.entries(row).filter(([name, value]) => !starts(name, value)))
+					: row
+			)
+		]
+	];
 };
 
 const isDryRun = (callable: string, input: Json) =>
@@ -189,13 +304,15 @@ function* act(
 		return err('Give acts or input_file, not both.');
 	const asked = i.input_file === undefined ? (i.acts ?? {}) : yield* inputOfFile(x, i.input_file);
 	if (!isObj(asked)) return err('The input file must contain an act map.');
-	const list = Object.entries(asked);
+	const list = Object.entries(asked).flatMap(([callable, input]) =>
+		writesOf(x.engine.manifest, acts, callable, input)
+	);
 	if (list.length === 0) return err('An act needs a non-empty map of generated writes.');
 	const filed: Record<string, Json> = {};
 	for (const [callable, input] of list) {
 		const reason = unwritable(acts, callable, input);
 		if (reason !== undefined) return err(reason);
-		filed[callable] = yield* withFiles(x, callable, input);
+		filed[callable] = yield* withFiles(x, callable, yield* withLinks(x, callable, input));
 	}
 	const prepared = { acts: filed, ...given({ key: i.key }) },
 		reach = reachOf(x, acts, list);
@@ -293,15 +410,6 @@ const readBackOf = (x: ToolContext, acts: Acts, root: string, ids: readonly stri
 		...Object.fromEntries(children)
 	};
 };
-
-const readStored = (x: ToolContext, request: { readonly [model: string]: Json }) =>
-	lower_read(x.engine.manifest, 'query', [request]).pipe(
-		Effect.mapError((cause) =>
-			FuselageError.make('internal', 'decode', 'Could not decode this read.', cause)
-		),
-		Effect.flatMap(readAs(x)),
-		Effect.flatMap(Schema.decodeUnknownEffect(StoredReadBack))
-	);
 
 /** The written rows as the caller reads them. */
 const readBack = (x: ToolContext, acts: Acts, records: Records) => {

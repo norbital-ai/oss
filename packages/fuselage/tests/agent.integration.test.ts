@@ -2163,8 +2163,7 @@ describe('in-app turns', () => {
 					]
 				});
 				expect(JSON.stringify(fields)).toContain("no readable fields 'nope', 'nada'");
-				expect(JSON.stringify(roots)).toContain('search cannot be combined with aggregate');
-				expect(JSON.stringify(roots)).toContain("no readable field 'nope'");
+				expect(JSON.stringify(roots)).toContain("its rows have no 'nope'");
 			})
 		)
 	);
@@ -4101,7 +4100,7 @@ describe('the host tool catalogue', () => {
 				yield* agent.drain(c);
 				const [request, called] = ai.requests;
 				if (request === undefined || called === undefined) throw new Error('The native host script needs two model steps.');
-				expect(firstTurnBytes(request)).toBeLessThanOrEqual(20498);
+				expect(firstTurnBytes(request)).toBeLessThanOrEqual(20546);
 				expect(toolNames(request)).not.toContain('plans');
 				expect(called.tools).toEqual(request.tools);
 				expect(request.system).toContain('  /** Reads a plan. */\n  plans(input');
@@ -4292,7 +4291,7 @@ describe('a tool answer that stops short says so in itself', () => {
 			})
 		)
 	);
-	it.live('nothing is cut inside run_js, and read_output gives a script the whole of a cut result', () =>
+	it.live('nothing is cut inside run_js, and read_output gives a script the whole of a result, cut or not', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
@@ -4327,7 +4326,7 @@ describe('a tool answer that stops short says so in itself', () => {
 					expect(results.at(-4)).toBe(String(RESULT_BYTES + 1_005));
 					expect(JSON.stringify(results.at(-3))).toContain("tools.read_output({ call: \\\"long-read\\\" })");
 					expect(Number(results.at(-2))).toBeGreaterThan(RESULT_BYTES);
-					expect(JSON.stringify(results.at(-1))).toContain("The transcript took call 'whole-read' whole");
+					expect(results.at(-1)).toBe(String(RESULT_BYTES + 1_005));
 				}).pipe(Effect.provide(fixture.context));
 			})
 		)

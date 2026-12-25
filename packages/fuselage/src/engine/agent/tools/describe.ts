@@ -16,7 +16,7 @@ import { size } from '../context.ts';
 import { isObj } from '../json.ts';
 import { agentSettings } from '../settings.ts';
 import type { ModelListing } from '../models.ts';
-import { fieldKinds, joinsText, modelCard, nested, said } from './catalogue.ts';
+import { fieldKinds, joinsText, modelCard, nested, said, UNSET_SAID } from './catalogue.ts';
 import { internal } from './consent.ts';
 import { connectTool, describeTool, grepSource, skillTool } from './definitions.ts';
 import { before, callablesFor, err, mcpNames, ok, readOutputs, readPaths, skillOf } from './helpers.ts';
@@ -32,6 +32,7 @@ export type Declarations = {
 	/** `inputType` for this caller. */
 	readonly inputOf: CallTypes['inputOf'];
 	readonly layerOf: CallTypes['layerOf'];
+	readonly limitsOf: CallTypes['limitsOf'];
 };
 
 // A settings link must have a usable destination, including in a blank workspace.
@@ -340,6 +341,12 @@ const FAMILIES: ReadonlySet<string> = new Set(['tools.read', 'tools.act', 'tools
 const noCall = (path: string) =>
 	`Nothing named ${path} that you can call.${FAMILIES.has(path) ? ' Say what for: tools.read.<model>, tools.act.<model>.<verb>, tools.run.<automation>.' : ''}`;
 
+/** What a write needs and what it never sets, said after what it takes. */
+const limits = ({ limitsOf }: Declarations, path: string): string => {
+	if (!path.startsWith('tools.act.')) return '';
+	const { needs, never } = limitsOf(path.slice('tools.act.'.length));
+	return `${needs.length === 0 ? '' : `\nIt needs ${needs.join(', ')}: find or ask for what you lack before you write.`}${never.length === 0 ? '' : `\nIt ${never.length > UNSET_SAID ? 'sets no other field a read shows' : `never sets ${never.join(', ')}`}: asked for one of these, say so and write the rest.`}`;
+};
 /** What each named call takes, as the checker holds it: the shape an editor shows on hover, before any script is written. */
 const inputsOf = Effect.fnUntraced(function* (
 	typing: TypingPort | undefined,
@@ -369,7 +376,7 @@ const inputsOf = Effect.fnUntraced(function* (
 	return paths.map((path) => {
 		const one = shown.get(path);
 		return one?.ok === true && one.type !== 'never'
-			? `${path}${joins(path)} takes ${one.type}`
+			? `${path}${joins(path)} takes ${one.type}${limits(declared, path)}`
 			: noCall(path);
 	});
 });
@@ -550,9 +557,13 @@ export function bindSkillTool(skillsMap: ToolContext['skills'], add: AddTool): v
 		const skill = Object.hasOwn(skillsMap, name) ? skillsMap[name] : undefined;
 		if (skill === undefined) return err(`No skill '${name}'. Skills: ${names.join(', ')}`);
 		if (file === undefined) return ok(skillText(skill));
-		const files = filesOf(skill);
-		if (!files.includes(file))
-			return err(`No file '${file}' in ${name}. Files: ${files.join(', ') || 'none'}`);
-		return ok(new TextDecoder().decode(yield* skill.read(file)));
+		const files = filesOf(skill),
+			text = (path: string) => Effect.map(skill.read(path), (bytes) => new TextDecoder().decode(bytes));
+		if (files.includes(file)) return ok(yield* text(file));
+		// (named without its folder or its ending)
+		const plain = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.\w+$/, ''),
+			[near, second] = files.filter((one) => plain(one) === plain(file));
+		if (near !== undefined && second === undefined) return ok(`${file} is ${near}:\n\n${yield* text(near)}`);
+		return ok(`${name} has no file '${file}': this is the skill itself.\n\n${skillText(skill)}`);
 	});
 }

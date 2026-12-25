@@ -807,6 +807,17 @@ describe('next query engine (PGlite)', () => {
 						)
 					)
 				).toMatchObject({ code: 'bad_cursor' });
+				// (the same rows in the same order, whatever is read of each)
+				const further = Schema.decodeUnknownSync(Page)(
+					(yield* run(
+						workspace,
+						yield* read(cat, 'orders', { limit: 3, after: present(first.next), select: { id: true } })
+					))[0]
+				);
+				const second = Schema.decodeUnknownSync(Page)(
+					(yield* run(workspace, yield* read(cat, 'orders', { limit: 3, after: present(first.next) })))[0]
+				);
+				expect(further.rows.map(({ id }) => id)).toEqual(second.rows.map(({ id }) => id));
 				expect((yield* run(workspace, yield* read(cat, 'orders', { limit: 0 })))[0]).toEqual({
 					rows: [],
 					next: null
