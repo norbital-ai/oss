@@ -97,6 +97,8 @@ const BROWSER_DEPS = [
 	'codemirror',
 	'd3-scale',
 	'd3-shape',
+	'effect/Effect',
+	'effect/Predicate',
 	'layerchart',
 	'marked',
 	'qrcode',

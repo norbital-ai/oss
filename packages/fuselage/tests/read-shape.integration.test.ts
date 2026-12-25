@@ -45,7 +45,7 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		account: {
-			outputs: {
+			queries: {
 				default: {
 					account: { fields: 'all' },
 					'account.deals': { fields: 'all' },
@@ -54,7 +54,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		deal: {
-			outputs: {
+			queries: {
 				default: {
 					deal: { fields: 'all' },
 					'deal.account': { fields: 'all' },
@@ -62,14 +62,14 @@ const manifest: EngineManifest = {
 				}
 			}
 		},
-		note: { outputs: { default: { note: { fields: 'all' } } } }
+		note: { queries: { default: { note: { fields: 'all' } } } }
 	},
 	policies: {
 		rep: {
 			description: 'The deals of the accounts a rep owns',
 			grants: {
 				account: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: {
 								account: { owner: { eq: { var: 'actor.id' } } },
@@ -80,14 +80,14 @@ const manifest: EngineManifest = {
 					}
 				},
 				deal: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: { deal: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } }
 						}
 					}
 				},
 				note: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: { note: { deal: { is: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } } } }
 						}
@@ -98,7 +98,7 @@ const manifest: EngineManifest = {
 		viewer: {
 			description: 'Every deal, the accounts of one region',
 			grants: {
-				deal: { outputs: { default: { scopes: { 'deal.account': { region: { eq: 'r1' } } } } } }
+				deal: { queries: { default: { scopes: { 'deal.account': { region: { eq: 'r1' } } } } } }
 			}
 		}
 	},

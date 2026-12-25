@@ -1,6 +1,6 @@
 // Layer compile gates (`fuselage check` rules `model/layer`, `access/layer`): a layer map's paths resolve through declared
 // relations, at most `LAYER_MAX_DEPTH` deep, each with its parent; write layers are many-relations; a policy names only
-// the outputs, paths and columns its model declares. A mistyped `check` argument is the type corpus's gate
+// the queries, paths and columns its model declares. A mistyped `check` argument is the type corpus's gate
 // (`tests/types/policy-layers.ts`).
 import { describe, expect, it } from 'vitest';
 import { checkAdvice, checkRules } from '../src/compiler/check/rules.ts';
@@ -60,7 +60,7 @@ const present = <A>(value: A | undefined): A => {
 	return value;
 };
 const orders: EngineManifest['exposures'][string] = {
-	outputs: {
+	queries: {
 		default: {
 			orders: { fields: ['number', 'total', 'party'] },
 			'orders.party': { fields: ['name', 'credit_limit'] },
@@ -73,7 +73,7 @@ const orders: EngineManifest['exposures'][string] = {
 };
 
 describe('layer maps at compile time (fuselage check)', () => {
-	it('accepts a declared tree and a policy that filters its outputs; a model without read is a layer, never a root', () => {
+	it('accepts a declared tree and a policy that filters its queries; a model without read is a layer, never a root', () => {
 		expect(
 			findings({
 				exposures: { orders },
@@ -82,7 +82,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 						description: 'Rep',
 						grants: {
 							orders: {
-								outputs: {
+								queries: {
 									default: {
 										scopes: {
 											orders: { number: { ne: '' } },
@@ -114,19 +114,19 @@ describe('layer maps at compile time (fuselage check)', () => {
 			findings({
 				exposures: {
 					nodes: {
-						outputs: { default: Object.fromEntries(deep.map((path) => [path, { fields: 'all' }])) }
+						queries: { default: Object.fromEntries(deep.map((path) => [path, { fields: 'all' }])) }
 					}
 				}
 			})
 		).toEqual([
-			`model/layer nodes: outputs.default: '${sixth}' is deeper than ${LAYER_MAX_DEPTH} levels`
+			`model/layer nodes: queries.default: '${sixth}' is deeper than ${LAYER_MAX_DEPTH} levels`
 		]);
 		// the fifth level is the deepest a map may declare
 		expect(
 			findings({
 				exposures: {
 					nodes: {
-						outputs: {
+						queries: {
 							default: Object.fromEntries(
 								deep.slice(0, -1).map((path) => [path, { fields: 'all' }])
 							)
@@ -139,14 +139,14 @@ describe('layer maps at compile time (fuselage check)', () => {
 			findings({
 				exposures: {
 					nodes: {
-						outputs: {
+						queries: {
 							default: { nodes: { fields: 'all' }, 'nodes.parent.parent': { fields: 'all' } }
 						}
 					}
 				}
 			})
 		).toEqual([
-			`model/layer nodes: outputs.default: 'nodes.parent.parent' needs its parent layer 'nodes.parent'`
+			`model/layer nodes: queries.default: 'nodes.parent.parent' needs its parent layer 'nodes.parent'`
 		]);
 	});
 
@@ -154,7 +154,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 		const found = findings({
 			exposures: {
 				orders: {
-					outputs: {
+					queries: {
 						default: {
 							orders: { fields: ['number', 'nope'] },
 							'orders.customer': { fields: 'all' },
@@ -174,44 +174,44 @@ describe('layer maps at compile time (fuselage check)', () => {
 		});
 		expect(found).toEqual(
 			expect.arrayContaining([
-				"model/layer orders: outputs.default: orders.customer: 'customer' is no relation of orders",
-				"model/layer orders: outputs.default: orders.notes.about: 'about' is an arc (a ref to several models) and cannot be a layer",
+				"model/layer orders: queries.default: orders.customer: 'customer' is no relation of orders",
+				"model/layer orders: queries.default: orders.notes.about: 'about' is an arc (a ref to several models) and cannot be a layer",
 				"model/layer orders: create: 'orders.party' is a ref; a write layer is a many-relation (its child rows)",
-				"model/layer orders: outputs.default: 'nope' is no field of orders (orders)",
+				"model/layer orders: queries.default: 'nope' is no field of orders (orders)",
 				"model/layer orders: create: 'total' is no writable column of orders (orders)",
 				"model/layer orders: create: orders.lines lists 'order', the key the engine sets from its parent row"
 			])
 		);
 	});
 
-	it('refuses a named output field the model lacks', () => {
+	it('refuses a field of a named query the model lacks', () => {
 		expect(
 			findings({
 				exposures: {
 					orders: {
 						...orders,
-						outputs: {
+						queries: {
 							default: { orders: { fields: ['number'] } },
 							narrow: { orders: { fields: ['nope'] } }
 						}
 					}
 				}
 			})
-		).toEqual(["model/layer orders: outputs.narrow: 'nope' is no field of orders (orders)"]);
+		).toEqual(["model/layer orders: queries.narrow: 'nope' is no field of orders (orders)"]);
 	});
 
-	it('refuses a policy output, path or column the model does not declare, and a verb the model lacks', () => {
+	it('refuses a policy query, path or column the model does not declare, and a verb the model lacks', () => {
 		expect(
 			findings({
 				exposures: {
-					orders: { outputs: orders.outputs, create: present(orders.create) }
+					orders: { queries: orders.queries, create: present(orders.create) }
 				},
 				policies: {
 					rep: {
 						description: 'Rep',
 						grants: {
 							orders: {
-								outputs: {
+								queries: {
 									default: { scopes: { orders: {}, 'orders.party.orders': {} } },
 									logistics: { scopes: { 'orders.party': {} } },
 									wholesale: {}
@@ -224,9 +224,9 @@ describe('layer maps at compile time (fuselage check)', () => {
 				}
 			})
 		).toEqual([
-			"access/layer rep: orders: outputs.default names 'orders.party.orders', which that output does not declare as a read layer",
-			"access/layer rep: orders: outputs.logistics names 'orders.party', which that output does not declare as a read layer",
-			"access/layer rep: orders: grants output 'wholesale', which orders does not declare",
+			"access/layer rep: orders: queries.default names 'orders.party.orders', which that query does not join",
+			"access/layer rep: orders: queries.logistics names 'orders.party', which that query does not join",
+			"access/layer rep: orders: grants query 'wholesale', which orders does not declare",
 			"access/layer rep: orders: create orders admits 'total', which orders's create does not declare there",
 			"access/layer rep: orders: create names 'orders.notes', which orders's create does not declare",
 			'access/layer rep: orders: an update grant, but orders declares no update'
@@ -237,14 +237,14 @@ describe('layer maps at compile time (fuselage check)', () => {
 			findings({
 				exposures: {
 					orders,
-					parties: { outputs: { default: { parties: { fields: 'all' } } }, erase: { fields: ['name'] } }
+					parties: { queries: { default: { parties: { fields: 'all' } } }, erase: { fields: ['name'] } }
 				},
 				policies: {
 					clerk: {
 						description: 'Answers erasure requests',
 						grants: {
-							orders: { outputs: { default: {} }, erase: {} },
-							parties: { outputs: { default: {} }, erase: {} }
+							orders: { queries: { default: {} }, erase: {} },
+							parties: { queries: { default: {} }, erase: {} }
 						}
 					}
 				}
@@ -255,7 +255,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 	});
 	it('refuses a grant that cannot work: an undeclared move, a blind write, a create missing a required field', () => {
 		const tickets: EngineManifest['exposures'][string] = {
-			outputs: { default: { tickets: { fields: 'all' } } },
+			queries: { default: { tickets: { fields: 'all' } } },
 			create: { columns: { tickets: ['title', 'note'] } },
 			update: { columns: { tickets: ['note'] } },
 			delete: {}
@@ -297,7 +297,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 						description: 'Sound',
 						grants: {
 							tickets: {
-								outputs: { default: {} },
+								queries: { default: {} },
 								create: { columns: { tickets: ['title'] } },
 								update: { moves: { status: ['open->done'] } }
 							}
@@ -320,9 +320,9 @@ describe('layer maps at compile time (fuselage check)', () => {
 			'access/blind-write both: delete of tickets is granted, but no policy that grants it reads tickets; the write reaches no row'
 		]);
 	});
-	it('notes a written field no granted output shows, and a model no policy reads', () => {
+	it('notes a written field no granted query shows, and a model no policy reads', () => {
 		const tickets: EngineManifest['exposures'][string] = {
-			outputs: { default: { tickets: { fields: 'all' } }, brief: { tickets: { fields: ['title'] } } },
+			queries: { default: { tickets: { fields: 'all' } }, brief: { tickets: { fields: ['title'] } } },
 			update: { columns: { tickets: ['title', 'note'] } }
 		};
 		const models: EngineManifest['models'] = {
@@ -338,18 +338,18 @@ describe('layer maps at compile time (fuselage check)', () => {
 				{
 					...base,
 					models,
-					exposures: { tickets, notes: { outputs: { default: { notes: { fields: 'all' } } } } },
+					exposures: { tickets, notes: { queries: { default: { notes: { fields: 'all' } } } } },
 					policies: {
 						narrow: {
 							description: 'Narrow',
 							grants: {
-								tickets: { outputs: { brief: {} }, update: { columns: { tickets: ['title', 'note'] } } }
+								tickets: { queries: { brief: {} }, update: { columns: { tickets: ['title', 'note'] } } }
 							}
 						},
 						wide: {
 							description: 'Wide',
 							grants: {
-								tickets: { outputs: { default: {} }, update: { columns: { tickets: ['note'] } } }
+								tickets: { queries: { default: {} }, update: { columns: { tickets: ['note'] } } }
 							}
 						}
 					}
@@ -357,7 +357,7 @@ describe('layer maps at compile time (fuselage check)', () => {
 				(_role, name) => name
 			).map((f) => `${f.code} ${f.message}`)
 		).toEqual([
-			"access/unseen-field narrow: tickets: update admits 'note', which no output this policy grants shows",
+			"access/unseen-field narrow: tickets: update admits 'note', which no query this policy grants shows",
 			'access/unread notes: no policy reads this model; only an administrator sees its rows'
 		]);
 	});

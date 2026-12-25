@@ -19,7 +19,7 @@ const movements = split_model('movements', {
 		names_its_movement: { check: { days: { ne: 0 } }, message: 'errors.no_movement' },
 		bounded: { check: { days: { lte: 1000 } } }
 	},
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['ref', 'days'] }
 });
 const manifest: EngineManifest = {

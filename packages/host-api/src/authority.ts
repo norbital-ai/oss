@@ -1,5 +1,5 @@
 // Who a release says is asking, as much as a host reads: the actor, whether they administer the workspace, the agent
-// mark and the read outputs they hold per model. A release's compiled authority carries more; it stays the release's.
+// mark and the read queries they hold per model. A release's compiled authority carries more; it stays the release's.
 import { Schema } from 'effect';
 
 /** What a system run is: an automation's, the platform's own work (`agent`: a system agent's task), or a sync's. */
@@ -46,7 +46,7 @@ export const Authority = Schema.Struct({
 	agent: Schema.optionalKey(AgentMark),
 	/** Set on a render grant's requests (a record printed by the host's browser): the run's reads, no visit of its own. */
 	render: Schema.optionalKey(Schema.Literal(true)),
-	/** Per model, the read outputs the caller holds (`default`, a named one); each output's grant is the release's. */
+	/** Per model, the read queries the caller holds (`default`, a named one); each query's grant is the release's. */
 	models: Schema.Record(Schema.String, Schema.Struct({ read: Schema.Record(Schema.String, Schema.Unknown) }))
 });
 export type Authority = typeof Authority.Type;

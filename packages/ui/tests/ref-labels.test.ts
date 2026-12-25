@@ -1,4 +1,4 @@
-// A relation its output reads as no layer (an `owner` onto `sys_user`) shows its target's label, read by id in one
+// A relation its query reads as no layer (an `owner` onto `sys_user`) shows its target's label, read by id in one
 // read after the page, never the raw id.
 import './dom.ts';
 import assert from 'node:assert/strict';

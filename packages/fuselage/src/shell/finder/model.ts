@@ -283,7 +283,7 @@ export const searchRecords = Effect.fn('Finder.searchRecords')(function* (
 	const text =
 		(exposure.search?.length ?? 0) === 0 && !semantic ? `/semantic ${query.trim()}` : query.trim();
 	if (text === '/semantic') return [];
-	const options = { search: text, limit: RECORDS_PER_MODEL, output: exposure.output ?? 'default' };
+	const options = { search: text, limit: RECORDS_PER_MODEL, query: exposure.query ?? 'default' };
 	const answer = yield* read(
 		exposure.record_label !== undefined ? label_read(catalog, model, options) : { [model]: options }
 	);

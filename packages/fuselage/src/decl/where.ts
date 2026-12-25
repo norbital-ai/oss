@@ -84,7 +84,7 @@ type WrongVar<V extends ScalarVar, Rule = never> = V extends ScalarVar
 	: never;
 // Operands a value position admits, by kind; S = static (check, unique, ref `where`).
 type Dyn<K, S extends boolean> = S extends true
-	? WrongVar<ScalarVar, 'a check, unique or ref where takes no actor variable; filter by actor in a policy output or a read'>
+	? WrongVar<ScalarVar, 'a check, unique or ref where takes no actor variable; filter by actor in a policy query grant or a read'>
 	: DynOk<K> | WrongVar<Exclude<ScalarVar, DynOk<K>['var']>>;
 type DynOk<K> =
 	| (K extends { kind: 'text'; format: 'email' } ? { var: 'actor.email' } : never)
@@ -155,7 +155,7 @@ export type Ops<M, K, S extends boolean = false, Grant = false> = K extends { ki
 type IdOps<T extends string, S extends boolean> = ScalarOps<never, { kind: 'ref'; to: T }, S>;
 
 // X = exposure: a model name (its root layer), a layer path (`'orders.lines'`: that layer's fields), or 'model' for
-// an unexposed model-level predicate; O = the root's read output. A hop crosses only a layer X declares in O and lands
+// an unexposed model-level predicate; O = the root's named query. A hop crosses only a layer X declares in O and lands
 // in that layer (`'<X>.<rel>'`).
 type Visible<M, X, P, O> = X extends 'model'
 	? P
@@ -247,13 +247,13 @@ type WhereOver<M, X, O = 'default', S extends boolean = false> = {
 // `C extends ReadableName` that is every model's predicate at once, 0.3 s a call; `D` still distributes over
 // a union of names. The applicability check that follows types the literal against the instantiated `Where<'orders'>`.
 // (A mapped index of every model's predicate was slower still.)
-/** A read's root predicate over model `C` as output `O`: that output's fields and layers, and its write syncs' `$sync`. */
+/** A read's root predicate over model `C` as query `O`: that query's fields and layers, and its write syncs' `$sync`. */
 export type Where<C, O = 'default'> = [C] extends [infer D]
 	? D extends ModelName
 		? WhereOver<D, D, O>
 		: never
 	: never;
-/** A predicate over layer `P` of `C`'s output `O`: only the fields that layer exposes (the root: `Where<C, O>`). */
+/** A predicate over layer `P` of `C`'s query `O`: only the fields that layer exposes (the root: `Where<C, O>`). */
 export type LayerWhere<C, P, O = 'default'> = [PathModel<C, P>] extends [infer T]
 	? T extends TargetName
 		? WhereOver<T, P, O>

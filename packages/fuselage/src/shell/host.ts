@@ -507,10 +507,10 @@ const makeShell = Effect.gen(function* () {
 			!visibility ||
 			!source ||
 			!keys.length ||
-			(!auth.admin && !auth.models[visibility.model]?.read[visibility.output])
+			(!auth.admin && !auth.models[visibility.model]?.read[visibility.query])
 		)
 			return result;
-		const { model, output, field } = visibility;
+		const { model, query, field } = visibility;
 		const wanted = [...new Set(keys)];
 		const bindings = bindingsAt(yield* Clock.currentTimeMillis, m.workspace.tz);
 		const reply = Schema.Record(
@@ -524,7 +524,7 @@ const makeShell = Effect.gen(function* () {
 		do {
 			const ir: ReadIR = yield* read_request(source, {
 				[model]: {
-					output,
+					query,
 					fields: [field],
 					where: { [field]: { in: wanted } },
 					limit: 100,

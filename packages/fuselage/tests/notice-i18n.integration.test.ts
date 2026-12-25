@@ -60,15 +60,15 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		people: {
-			outputs: { default: { people: { fields: 'all' } } },
+			queries: { default: { people: { fields: 'all' } } },
 			create: { columns: { people: ['name'] } }
 		},
 		stints: {
-			outputs: { default: { stints: { fields: 'all' }, 'stints.person_id': { fields: ['name'] } } },
+			queries: { default: { stints: { fields: 'all' }, 'stints.person_id': { fields: ['name'] } } },
 			create: { columns: { stints: ['person_id', 'code'] } }
 		},
 		roster_days: {
-			outputs: {
+			queries: {
 				default: {
 					roster_days: { fields: 'all' },
 					'roster_days.stint_id': { fields: ['person_id', 'code'] },
@@ -83,18 +83,18 @@ const manifest: EngineManifest = {
 		rostering: {
 			description: 'Creates and imports roster days for lead review',
 			grants: {
-				people: { outputs: { default: {} } },
-				stints: { outputs: { default: {} } },
-				roster_days: { outputs: { default: {} }, create: { verdict: true }, update: { verdict: true } }
+				people: { queries: { default: {} } },
+				stints: { queries: { default: {} } },
+				roster_days: { queries: { default: {} }, create: { verdict: true }, update: { verdict: true } }
 			}
 		},
 		lead: {
 			description: 'Approves roster days',
 			grants: {
-				people: { outputs: { default: {} } },
-				stints: { outputs: { default: {} } },
-				roster_days: { outputs: { default: {} } },
-				approval_request: { outputs: { default: {} } }
+				people: { queries: { default: {} } },
+				stints: { queries: { default: {} } },
+				roster_days: { queries: { default: {} } },
+				approval_request: { queries: { default: {} } }
 			}
 		}
 	}

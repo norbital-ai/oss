@@ -40,10 +40,10 @@ it.effect('every record is asked in one read; one no read can name, or of a mode
 	})
 );
 
-it.effect('a record is read through the outputs its caller holds, never one it does not', () =>
+it.effect('a record is read through the queries its caller holds, never one it does not', () =>
 	Effect.gen(function* () {
 		const { run, batches } = reader();
 		expect(yield* viewRows(run, manifest, clerk, bindings)([['accounts', A]])).toEqual([{ id: A, name: 'North' }]);
-		expect(batches.flat().map((ir) => ('output' in ir ? ir.output : undefined))).toEqual(['brief']);
+		expect(batches.flat().map((ir) => ('query' in ir ? ir.query : undefined))).toEqual(['brief']);
 	})
 );

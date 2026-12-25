@@ -41,13 +41,13 @@ const m = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			orders: {
-				outputs: { default: { orders: { fields: 'all' } } },
+				queries: { default: { orders: { fields: 'all' } } },
 				create: { columns: { orders: ['region', 'amount', 'note'] } },
 				update: { columns: { orders: ['region', 'amount', 'note'] } },
 				delete: {}
 			},
 			employees: {
-				outputs: { default: { employees: { fields: 'all' } } },
+				queries: { default: { employees: { fields: 'all' } } },
 				create: { columns: { employees: ['face'] } },
 				update: { columns: { employees: ['face', 'checked_at'] } }
 			}
@@ -57,7 +57,7 @@ const m = Result.getOrThrow(
 				description: '',
 				grants: {
 					orders: {
-						outputs: { default: { scopes: { orders: { region: { eq: 'north' } } } } },
+						queries: { default: { scopes: { orders: { region: { eq: 'north' } } } } },
 						update: { columns: { orders: ['note'] } }
 					}
 				}
@@ -66,21 +66,21 @@ const m = Result.getOrThrow(
 				description: '',
 				grants: {
 					orders: {
-						outputs: { default: { scopes: { orders: { region: { eq: 'north' } } } } },
+						queries: { default: { scopes: { orders: { region: { eq: 'north' } } } } },
 						update: { columns: { orders: ['note'] }, verdict: true }
 					}
 				}
 			},
-			deletion: { description: 'Judges deletions', grants: { orders: { outputs: { default: {} }, delete: { verdict: true } } } },
+			deletion: { description: 'Judges deletions', grants: { orders: { queries: { default: {} }, delete: { verdict: true } } } },
 			mover: {
 				description: '',
-				grants: { orders: { outputs: { default: {} }, update: { verdict: true } } }
+				grants: { orders: { queries: { default: {} }, update: { verdict: true } } }
 			},
 			kiosk: {
 				description: '',
 				grants: {
 					employees: {
-						outputs: { default: {} },
+						queries: { default: {} },
 						update: { columns: { employees: ['face'] }, verdict: true }
 					}
 				}
@@ -88,7 +88,7 @@ const m = Result.getOrThrow(
 			stamp: {
 				description: '',
 				grants: {
-					employees: { outputs: { default: {} }, update: { verdict: true } }
+					employees: { queries: { default: {} }, update: { verdict: true } }
 				}
 			}
 		},

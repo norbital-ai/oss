@@ -76,7 +76,7 @@ it.live(
 				visitor: null,
 				catalog: {},
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				contract: 'fixture'
 			};

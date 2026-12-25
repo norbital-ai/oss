@@ -161,14 +161,15 @@ export class FormState {
 	/** Fields the row's state lock leaves read-only (advice; the host enforces). */
 	locked: (field: string) => boolean;
 	/** Other writes the view's edits leave (`{ 'model.verb': rows }`), sent in this form's act: one Save commits the view. */
-	extra = $state.raw<() => Readonly<Record<string, readonly Value[]>>>(() => ({}));
-	readonly #extraActs = $derived(
-		Object.fromEntries(Object.entries(this.extra()).filter(([, rows]) => rows.length > 0))
+	extra = $state.raw<() => Readonly<Record<string, Value>>>(() => ({}));
+	/** `extra` without the writes that hold no row. */
+	readonly extra_acts = $derived(
+		Object.fromEntries(Object.entries(this.extra()).filter(([, rows]) => !Array.isArray(rows) || rows.length > 0))
 	);
 	readonly dirty = $derived(
 		Object.keys(changed(this.base, this.values)).length > 0 ||
 			Object.values(this.children).some((operations) => operations.length > 0) ||
-			Object.keys(this.#extraActs).length > 0
+			Object.keys(this.extra_acts).length > 0
 	);
 	/** Whether the person changed what a proposal opened with. */
 	readonly edited = $derived(
@@ -204,7 +205,7 @@ export class FormState {
 	#settledDerives = new Set<string>();
 	#derivations = $state.raw<Readonly<Record<string, FieldDerive<Value>>>>({});
 	#deriveDepth = 0;
-	/** Optional client-minted id (`new_id(model)`) attached to a create payload so sibling `acts` can reference it. */
+	/** Optional client-minted id (`new_id(model)`) attached to a create payload so the form's other writes can reference it. */
 	create_id: string | undefined = undefined;
 	/** Every registered rule's current issues; kept apart from `errors` so fixing a value clears its issue at once. */
 	readonly semantic_errors: readonly SemanticIssue[] = $derived(
@@ -879,7 +880,7 @@ export class FormState {
 			this.pending = true;
 			this.notice = null;
 			if (!(yield* this.#ready)) return null;
-			if (Object.keys(this.#extraActs).length > 0) {
+			if (Object.keys(this.extra_acts).length > 0) {
 				this.notice = { tone: 'danger', text: (this.#text.t ?? default_ui_text)('proposalWritesElsewhere') };
 				return null;
 			}
@@ -956,7 +957,7 @@ export class FormState {
 						};
 			const acts = {
 				...(input === null ? {} : { [this.spec.callable]: [input] }),
-				...this.#extraActs
+				...this.extra_acts
 			};
 			if (Object.keys(acts).length === 0) return null;
 			this.notice = null;

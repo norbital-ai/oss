@@ -33,7 +33,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['title', 'note'] } },
 			update: { columns: { orders: ['title', 'note'] } },
 			// a buyer's order: the model opts into erasure
@@ -45,7 +45,7 @@ const manifest: EngineManifest = {
 			description: 'Sales',
 			grants: {
 				orders: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					update: { columns: { orders: ['title'] } }
 				}
 			}
@@ -54,13 +54,13 @@ const manifest: EngineManifest = {
 			description: 'Sales approval',
 			grants: {
 				orders: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					create: { verdict: true },
 					update: { columns: { orders: ['title', 'note'] }, verdict: true }
 				}
 			}
 		},
-		finance: { description: 'Finance', grants: { orders: { outputs: { default: {} } } } }
+		finance: { description: 'Finance', grants: { orders: { queries: { default: {} } } } }
 	},
 	integrations: {},
 	automations: {},
@@ -405,10 +405,7 @@ layer(workspace, { excludeTestServices: true })('an approval flow in the policy 
 					const listedRows = (answer: typeof OrderPage.Type) =>
 						answer.orders.rows.filter((row) => row.title === 'listed');
 					expect(
-						yield* reader.query({ orders: {} }).pipe(
-							Effect.flatMap(Schema.decodeUnknownEffect(OrderPage)),
-							Effect.map(listedRows)
-						)
+						(yield* reader.query.orders({ name: 'default' })).rows.filter((row) => 'title' in row && row.title === 'listed')
 					).toEqual([
 						expect.objectContaining({ title: 'listed', $approval })
 					]);

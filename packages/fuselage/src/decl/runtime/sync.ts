@@ -121,7 +121,7 @@ export type SyncWriteCtx<D = never> = Clock &
 		: { readonly configuration: ConfigurationOf<D> } & RequestOn<D> & SendOn<D>);
 /**
  * What a file sync body sees: the clock and `query` reads as the member who started the import or export — each root's
- * granting policies filter its output and layers, so a document shows only what that member may read.
+ * granting policies filter the rows and layers of its query, so a document shows only what that member may read.
  */
 export type FileSyncCtx = Clock & WorkspaceQuery & SyncRefusal;
 

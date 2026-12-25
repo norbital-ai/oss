@@ -21,7 +21,7 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		docs: {
-			outputs: { default: { docs: { fields: 'all' } } },
+			queries: { default: { docs: { fields: 'all' } } },
 			create: { columns: { docs: ['title', 'file'] } },
 			update: { columns: { docs: ['file'] } }
 		}
@@ -31,7 +31,7 @@ const manifest = {
 			description: 'Own documents',
 			grants: {
 				docs: {
-					outputs: { default: { scopes: { docs: { created_by: { eq: { var: 'actor.id' } } } } } },
+					queries: { default: { scopes: { docs: { created_by: { eq: { var: 'actor.id' } } } } } },
 					create: {},
 					update: {}
 				}
@@ -76,17 +76,17 @@ describe('a written file ref', () => {
 					);
 				// Ann files her upload in her own document; Bob reads none of her rows
 				const anns = yield* upload(ann, 'docs.file', 'ann.pdf');
-				yield* ann.act({ [docsCreate]: [{ title: 'Ann', file: anns }] });
-				expect(yield* Effect.flip(bob.act({ [docsCreate]: [{ title: 'Copied', file: anns }] }))).toMatchObject({
+				yield* ann.wire_act({ [docsCreate]: [{ title: 'Ann', file: anns }] });
+				expect(yield* Effect.flip(bob.wire_act({ [docsCreate]: [{ title: 'Copied', file: anns }] }))).toMatchObject({
 					code: 'not_found'
 				});
 				// his own upload, not yet held by any row, files once
 				const bobs = yield* upload(bob, 'docs.file', 'bob.pdf');
-				expect((yield* bob.act({ [docsCreate]: [{ title: 'Bob', file: bobs }] })).kind).toBe('committed');
+				expect((yield* bob.wire_act({ [docsCreate]: [{ title: 'Bob', file: bobs }] })).kind).toBe('committed');
 				// re-bound: his upload filed by the administrator in a row he cannot read is no longer his to file
 				const held = yield* upload(bob, 'docs.file', 'held.pdf');
-				yield* admin.act({ [docsCreate]: [{ title: 'Admin', file: held }] });
-				expect(yield* Effect.flip(bob.act({ [docsCreate]: [{ title: 'Again', file: held }] }))).toMatchObject({
+				yield* admin.wire_act({ [docsCreate]: [{ title: 'Admin', file: held }] });
+				expect(yield* Effect.flip(bob.wire_act({ [docsCreate]: [{ title: 'Again', file: held }] }))).toMatchObject({
 					code: 'not_found'
 				});
 				// an update that keeps a ref the row already holds is no new ref
@@ -95,8 +95,8 @@ describe('a written file ref', () => {
 						text: `SELECT json_build_object('id', id::text, 'revision', revision) FROM docs WHERE title = 'Bob'`,
 						params: []
 					});
-				expect((yield* bob.act({ [docsUpdate]: [{ target: yield* bobsDoc(), set: { file: bobs } }] })).kind).toBe('committed');
-				expect(yield* Effect.flip(bob.act({ [docsUpdate]: [{ target: yield* bobsDoc(), set: { file: anns } }] }))).toMatchObject({
+				expect((yield* bob.wire_act({ [docsUpdate]: [{ target: yield* bobsDoc(), set: { file: bobs } }] })).kind).toBe('committed');
+				expect(yield* Effect.flip(bob.wire_act({ [docsUpdate]: [{ target: yield* bobsDoc(), set: { file: anns } }] }))).toMatchObject({
 					code: 'not_found'
 				});
 				// A snapshot index stays internal, even when its owner names it as a record or automation input.
@@ -105,7 +105,7 @@ describe('a written file ref', () => {
 					text: "UPDATE sys_file SET field = 'sys_conversation.outputs', mime = $1 WHERE id = $2",
 					params: [REFERENCE.mime, index.id]
 				});
-				expect(yield* Effect.flip(ann.act({ [docsCreate]: [{ title: 'Reference', file: index }] }))).toMatchObject({
+				expect(yield* Effect.flip(ann.wire_act({ [docsCreate]: [{ title: 'Reference', file: index }] }))).toMatchObject({
 					code: 'not_found'
 				});
 				expect(yield* Effect.flip(ann.run(ingest, { file: index }, JobResult))).toMatchObject({ code: 'not_found' });

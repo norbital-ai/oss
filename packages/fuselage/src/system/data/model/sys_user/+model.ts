@@ -1,7 +1,7 @@
 // A member: the session principal. `party_id` is what the kernel directory grant compares for externals;
 // only a staff member can be an admin. A member signs in with their email or their mobile number:
 // each is unique among members (`phone_key` is the number's digits, as a WhatsApp handle compares it). Read as its
-// `directory` output through the kernel directory or a read grant; own `personal` settings update only `name`,
+// `directory` query through the kernel directory or a read grant; own `personal` settings update only `name`,
 // `preferences` and `time_zone`, while administrators update member fields through `sys_user.update` (updating `email`
 // automatically records a pending verification and mails a confirmation link). An `anonymous` user is a visitor's
 // identity on a public app or a no-sign-in kiosk: no address, no member; signing in links it (session.ts `verify_code`),
@@ -49,7 +49,7 @@ export default bind_system_model('sys_user')({
 		primary: 'text'
 	},
 
-	outputs: {
+	queries: {
 		default: { fields: 'all' },
 		directory: { fields: ['name'] },
 		personal: { fields: ['name', 'preferences', 'time_zone', 'revision'] }

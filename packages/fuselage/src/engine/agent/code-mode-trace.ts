@@ -19,20 +19,16 @@ const counted = (what: Json | undefined, count: Json | undefined, units: string)
 	typeof what === 'string' && typeof count === 'number'
 		? `${what} (${count} ${units})`
 		: textIn(what);
-const pageRead = (model: string, page: Json): string[] => {
-	if (!isObj(page)) return [];
-	const { rows, total } = page;
-	if (!isList(rows)) return 'aggregate' in page ? [`${model}: aggregate`] : [];
-	const of = typeof total === 'number' && total > rows.length ? ` of ${total}` : '';
-	return [`${model}: ${rows.length}${of} ${plural(rows.length, 'row')}`];
-};
 /** What a tool's result says was done, by tool: counted from the result itself, never a script's own account. */
-const RESULT: { readonly [tool: string]: (result: Fields) => string | undefined } = {
-	query: (result) =>
-		Object.entries(result)
-			.flatMap(([model, page]) => pageRead(model, page))
-			.slice(0, 4)
-			.join(', ') || undefined,
+const RESULT: { readonly [tool: string]: (result: Fields, input: Json) => string | undefined } = {
+	query: ({ rows, total }, input) => {
+		const model = isObj(input) ? textIn(input['model']) : undefined;
+		if (model === undefined) return undefined;
+		// (one row of totals is no page)
+		if (!isList(rows)) return `${model}: totals`;
+		const of = typeof total === 'number' && total > rows.length ? ` of ${total}` : '';
+		return `${model}: ${rows.length}${of} ${plural(rows.length, 'row')}`;
+	},
 	act: ({ kind, records }) => {
 		const done = textIn(kind) ?? 'done';
 		const written = (isList(records) ? records : []).flatMap((record) =>
@@ -57,8 +53,8 @@ const ASKED: { readonly [tool: string]: (input: Fields) => string | undefined } 
 		(isList(names) ? names : []).filter((name) => typeof name === 'string').join(', ') || undefined,
 	skill: ({ name }) => textIn(name)
 };
-const summaryOf = (tool: string, fields: Json, of: typeof RESULT) =>
-	isObj(fields) && Object.hasOwn(of, tool) ? of[tool]?.(fields) : undefined;
+const summaryOf = (tool: string, fields: Json, of: typeof RESULT, input: Json) =>
+	isObj(fields) && Object.hasOwn(of, tool) ? of[tool]?.(fields, input) : undefined;
 
 /** The error a call's result reports, in the tool's own words. */
 export const errorIn = (result: Json): string | undefined =>
@@ -66,8 +62,8 @@ export const errorIn = (result: Json): string | undefined =>
 /** What a tool call came to, in a few words from its own input and result. */
 export const summarizeCrossing = (tool: string, input: Json, result: Json): string | undefined =>
 	errorIn(result)?.slice(0, 140) ??
-	summaryOf(tool, result, RESULT) ??
-	summaryOf(tool, input, ASKED);
+	summaryOf(tool, result, RESULT, input) ??
+	summaryOf(tool, input, ASKED, input);
 
 /** A call's entry, the next after those `before` it. */
 export const crossing = (

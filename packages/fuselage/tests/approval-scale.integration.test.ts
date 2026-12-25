@@ -26,7 +26,7 @@ const leaderId = '0199a000-0000-7000-8000-000000000001',
 	siteB = '0199a000-0000-7000-8000-00000000000b';
 const columns = ['person', 'day', 'note', 'site'];
 const grant: GrantData = {
-	outputs: { default: {} },
+	queries: { default: {} },
 	create: { columns: { shifts: columns }, verdict: true },
 	update: { columns: { shifts: columns }, verdict: true }
 };
@@ -59,23 +59,23 @@ const manifest = {
 	relationships: { 'shifts.site': { to: 'sites', optional: true, on_delete: 'set_null' } },
 	exposures: {
 		shifts: {
-			// the default output embeds the site, as the HRMS roster embeds its shift
-			outputs: { default: { shifts: { fields: 'all' }, 'shifts.site': { fields: 'all' } } },
+			// the default query embeds the site, as the HRMS roster embeds its shift
+			queries: { default: { shifts: { fields: 'all' }, 'shifts.site': { fields: 'all' } } },
 			create: { columns: { shifts: columns }, transform: true, effect: true },
 			update: { columns: { shifts: columns }, transform: true, effect: true }
 		},
-		sites: { outputs: { default: { sites: { fields: 'all' } } } },
+		sites: { queries: { default: { sites: { fields: 'all' } } } },
 		postings: {
-			outputs: { default: { postings: { fields: 'all' } } },
+			queries: { default: { postings: { fields: 'all' } } },
 			create: { columns: { postings: ['source'] } }
 		}
 	},
 	policies: {
 		leader: {
 			description: 'Uploads rosters',
-			grants: { shifts: grant, sites: { outputs: { default: {} } } }
+			grants: { shifts: grant, sites: { queries: { default: {} } } }
 		},
-		manager: { description: 'Approves rosters', grants: { shifts: { outputs: { default: {} } } } }
+		manager: { description: 'Approves rosters', grants: { shifts: { queries: { default: {} } } } }
 	},
 	automations: {
 		heard: {
@@ -89,13 +89,13 @@ const manifest = {
 	custom_fields: {},
 	agent: { skills: {} }
 } satisfies EngineManifest;
-// as the HRMS roster: the rows read again `as_of: 'act'`, one posting per approved day, an effect per verb
+// as the HRMS roster: the rows read again `as_of: 'write'`, one posting per approved day, an effect per verb
 const guest = program(`export default {
  model: { shifts: { bodies: {
   create: function*(changes,ctx){
    if (changes.length > ${LIMITS.writeChunk}) return yield* ctx.refuse('The approval exceeded the write callback budget.');
    if (ctx.approving && changes.length === 1 && changes[0].after.person.startsWith('halt-')) return yield* ctx.refuse('Last batch refused.');
-   const { shifts } = yield* ctx.query({ shifts: { as_of: 'act', where: { person: { in: [...new Set(changes.map((c)=>c.after.person))] } } } });
+   const shifts = yield* ctx.query.shifts({ name: 'default', as_of: 'write', where: { person: { in: [...new Set(changes.map((c)=>c.after.person))] } } });
    if (shifts.rows.length < changes.length) return yield* ctx.refuse('The act read lost its rows.');
    if (ctx.approving && shifts.rows.some(row => row.$approval?.status !== 'Pending' || row.$approval.pending_delete))
     return yield* ctx.refuse('The approval read lost the pending roster or marked it for deletion.');

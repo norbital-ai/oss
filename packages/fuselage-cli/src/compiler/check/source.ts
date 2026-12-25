@@ -1,6 +1,6 @@
 // The source checks: foot-guns whose types pass and whose runtime is wrong, read from each `src/**` module's syntax
 // (a component's `<script>` blocks included) with the parser the bundle stage uses, plus static Svelte markup guards.
-// A `try` around a `yield*`, a read in a write callback's loop, `set ?? before`, two acts one after another (separate
+// A `try` around a `yield*`, a read in a write callback's loop, `set ?? before`, two writes one after another (separate
 // commits) and UX/layout invariants on `.svelte` files.
 import { Result } from 'effect';
 import { parse as parseSvelte, type AST } from 'svelte/compiler';
@@ -732,28 +732,32 @@ export const scriptVariableBindings = (script: AST.Script | null): Map<string, u
 
 type InlineQueryCall = { readonly start: number; readonly method: 'query' | 'history' };
 
+/** The member of `ctx` a node names: `query` of `ctx.query`. */
+const ofCtx = (node: unknown): string | undefined =>
+	isRecord(node) &&
+	node.type === 'MemberExpression' &&
+	!node.computed &&
+	isRecord(node.object) &&
+	node.object.type === 'Identifier' &&
+	node.object.name === 'ctx' &&
+	isRecord(node.property) &&
+	typeof node.property.name === 'string'
+		? node.property.name
+		: undefined;
+/** A read by its callee: `ctx.query.<model>` or `ctx.query[model]`, and `ctx.history`. */
 const isCtxQueryCall = (node: unknown): 'query' | 'history' | undefined => {
 	if (!isRecord(node) || node.type !== 'CallExpression') return undefined;
 	const callee =
 		isRecord(node.callee) && node.callee.type === 'ChainExpression'
 			? node.callee.expression
 			: node.callee;
-	if (
-		isRecord(callee) &&
-		callee.type === 'MemberExpression' &&
-		!callee.computed &&
-		isRecord(callee.object) &&
-		callee.object.type === 'Identifier' &&
-		callee.object.name === 'ctx' &&
-		isRecord(callee.property) &&
-		callee.property.type === 'Identifier' &&
-		(callee.property.name === 'query' || callee.property.name === 'history')
-	)
-		return callee.property.name;
-	return undefined;
+	if (ofCtx(callee) === 'history') return 'history';
+	return isRecord(callee) && callee.type === 'MemberExpression' && ofCtx(callee.object) === 'query'
+		? 'query'
+		: undefined;
 };
 
-/** Finds `ctx.query(...)` / `ctx.history(...)` calls executed directly during markup evaluation, skipping function bodies. */
+/** Finds `ctx.query.<model>(...)` / `ctx.history(...)` calls executed directly during markup evaluation, skipping function bodies. */
 const findInlineQueryCalls = (
 	node: unknown,
 	out: InlineQueryCall[],
@@ -1346,9 +1350,11 @@ const unwrapEstree = (e: ESTree.Expression): ESTree.Expression => {
 	}
 	return cur;
 };
-const isCtxActCall = (e: ESTree.Expression, source: (n: Span) => string): boolean => {
+/** `ctx.create.orders`, `ctx.update[model]`, `ctx.transaction`: a write as it is called. */
+const WRITE_CALLEE = /^ctx\.(?:transaction|(?:create|update|delete|import|erase)(?:\.\w+|\[.+\]))$/;
+const isWriteCall = (e: ESTree.Expression, source: (n: Span) => string): boolean => {
 	const inner = unwrapEstree(e);
-	return inner.type === 'CallExpression' && source(inner.callee).replace(/\s+/g, '') === 'ctx.act';
+	return inner.type === 'CallExpression' && WRITE_CALLEE.test(source(inner.callee).replace(/\s+/g, ''));
 };
 /** A statement that never falls through to the next one: it returns, throws, breaks or continues last. */
 const exits = (s: ESTree.Statement): boolean =>
@@ -1454,13 +1460,14 @@ export function sourceRules(
 				iterationValues = new Map<Span, string>(),
 				setLookups: { span: Span; value: string }[] = [],
 				yields: number[] = [],
-				acts: number[] = [],
+				writes: number[] = [],
 				branches: (readonly [Span, Span])[] = [],
 				exited: Span[] = [],
 				reads: Span[] = [],
 				batchCallbacks: Span[] = [],
 				batchQueries: Span[] = [],
-				actCalls: { readonly span: Span; readonly keyed: boolean }[] = [],
+				writeCalls: { readonly span: Span; readonly keyed: boolean }[] = [],
+				transactions: Span[] = [],
 				externalIo: number[] = [];
 			const fn = (n: Span & { readonly generator: boolean }) =>
 				void functions.push({ start: n.start, end: n.end, generator: n.generator });
@@ -1481,13 +1488,13 @@ export function sourceRules(
 							inner.delegate &&
 							inner.argument !== null &&
 							inner.argument !== undefined &&
-							isCtxActCall(inner.argument, source)) ||
-						(inner.type === 'AwaitExpression' && isCtxActCall(inner.argument, source))
+							isWriteCall(inner.argument, source)) ||
+						(inner.type === 'AwaitExpression' && isWriteCall(inner.argument, source))
 					)
 						at(
-							'act-outcome-ignored',
+							'write-outcome-ignored',
 							n,
-							'ctx.act() returns an ActOutcome that may be held for approval (pending); assign, return, or inspect the outcome instead of discarding it'
+							'a write answers an outcome that may be held for approval (pending); assign, return, or inspect the outcome instead of discarding it'
 						);
 				},
 				Literal: (n) => {
@@ -1518,7 +1525,7 @@ export function sourceRules(
 					if (!n.delegate) return;
 					yields.push(n.start);
 					const call = n.argument;
-					if (call?.type === 'CallExpression' && source(call.callee).replace(/\s+/g, '') === 'ctx.act') acts.push(n.start);
+					if (call?.type === 'CallExpression' && isWriteCall(call, source)) writes.push(n.start);
 				},
 				IfStatement: (n) => {
 					if (n.alternate !== null) branches.push([n.consequent, n.alternate]);
@@ -1568,9 +1575,9 @@ export function sourceRules(
 				},
 				CallExpression: (n) => {
 					const callee = source(n.callee).replace(/\s+/g, '');
-					if (/^ctx\.(?:db\.)?query(\.\w+)?$/.test(callee)) {
+					if (isCtxQueryCall(n) === 'query') {
 						reads.push(n);
-						if (callee === 'ctx.query' && n.arguments.length >= 2) {
+						if (n.arguments.length >= 2) {
 							batchQueries.push(n);
 							const cb = n.arguments[1];
 							if (cb?.type === 'FunctionExpression' || cb?.type === 'ArrowFunctionExpression')
@@ -1617,7 +1624,8 @@ export function sourceRules(
 								);
 						}
 					}
-					if (callee === 'ctx.act') actCalls.push({ span: n, keyed: n.arguments.length >= 2 });
+					if (callee === 'ctx.transaction') transactions.push(n);
+					if (WRITE_CALLEE.test(callee)) writeCalls.push({ span: n, keyed: n.arguments.length >= 2 });
 					if (path.endsWith('.svelte') && callee === '$derived' && n.arguments.length === 1) {
 						const arg = n.arguments[0];
 						if (arg?.type === 'AwaitExpression') {
@@ -1626,7 +1634,7 @@ export function sourceRules(
 								at(
 									'inline-query',
 									arg,
-									`do not await ctx.${method}() inline inside $derived(...); bind const q = $derived(ctx.${method}(...)) and read q.current, q.loading and q.error`
+									`do not await a ctx.${method} read inline inside $derived(...); bind the read itself, const q = $derived(<the read>), and read q.current, q.loading and q.error`
 								);
 						}
 					}
@@ -1649,15 +1657,15 @@ export function sourceRules(
 					}
 				}
 			}).visit(program);
-			// two acts with nothing yielded between them (not the two arms of one if or ?:, nor after a branch that exits) commit apart: one act map commits together
+			// two writes with nothing yielded between them (not the two arms of one if or ?:, nor after a branch that exits) commit apart: a transaction commits together
 			const apart = (a: number, b: number) =>
 				branches.some(([x, y]) => (within(x, a) && within(y, b)) || (within(y, a) && within(x, b))) ||
 				exited.some((x) => within(x, a) && !within(x, b));
-			for (const [i, a] of acts.entries()) {
-				const b = acts[i + 1];
+			for (const [i, a] of writes.entries()) {
+				const b = writes[i + 1];
 				if (b === undefined || innermost(functions, a) !== innermost(functions, b) || apart(a, b)) continue;
 				if (!yields.some((y) => y > a && y < b && innermost(functions, y) === innermost(functions, a)))
-					at('act-split', { start: b, end: b + 1 }, 'these acts commit one after another, so the first can stand alone: put them in one act map to commit together');
+					at('write-split', { start: b, end: b + 1 }, 'these writes commit one after another, so the first can stand alone: give them to one ctx.transaction([…]) to commit together');
 			}
 			for (const t of tries) {
 				const owner = innermost(functions, t.start);
@@ -1679,7 +1687,7 @@ export function sourceRules(
 						at(
 							'read-in-loop',
 							r,
-							'avoid ctx.query inside a loop (N+1); read the batch once with `in` or use 2-arg batched ctx.query(req, onBatch)'
+							'avoid ctx.query.<model> inside a loop (N+1); read the batch once with `in` or use 2-arg batched ctx.query.<model>(read, onBatch)'
 						);
 				}
 				for (const bq of batchQueries) {
@@ -1687,10 +1695,12 @@ export function sourceRules(
 						at(
 							'nested-batch-query',
 							bq,
-							'nested 2-arg batched ctx.query(req, onBatch) is not allowed; use a 1-arg batch lookup (`in`) inside onBatch'
+							'nested 2-arg batched ctx.query.<model>(read, onBatch) is not allowed; use a 1-arg batch lookup (`in`) inside onBatch'
 						);
 				}
-				for (const { span, keyed } of actCalls) {
+				for (const { span, keyed } of writeCalls) {
+					// (the writes given to a transaction commit with it: the transaction itself is what may be in a loop)
+					if (transactions.some((t) => t.start < span.start && within(t, span.start))) continue;
 					const ownerFn = innermost(functions, span.start);
 					const enclosingLoop = loops.find(
 						(l) => within(l, span.start) && innermost(functions, l.start) === ownerFn
@@ -1703,9 +1713,9 @@ export function sourceRules(
 						);
 					if (!hasKeyedExternalIo)
 						at(
-							'act-in-loop',
+							'write-in-loop',
 							span,
-							'avoid ctx.act inside a loop (O(N) commits); collect rows and commit in one batch act, or process batches in 2-arg ctx.query(req, onBatch)'
+							'avoid a write inside a loop (O(N) commits); collect the rows and write them in one batch, or process batches in 2-arg ctx.query.<model>(read, onBatch)'
 						);
 				}
 				for (const th of throws) {

@@ -25,6 +25,6 @@ filter catalogue, so a field, operator or relationship the viewer may not use is
 
 The editor reaches a linked record's fields across at most two relations, and the fields inside a declared inline object,
 record or variant. An inline list, or JSON with no declared shape, can only be compared by what it contains. For
-anything deeper, give the model a computed field, a roll-up or a named output, or read it in the page with `ctx.query`.
+anything deeper, give the model a computed field, a roll-up or a named query, or read it in the page with `ctx.query`.
 
 A clause the catalogue cannot check is dropped with a notice, never sent unchecked.

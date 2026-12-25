@@ -36,7 +36,7 @@ const manifest: EngineManifest = {
 			description: 'Changes orders, each change held for a manager',
 			grants: {
 				orders: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					create: { verdict: true },
 					update: { verdict: true },
 					delete: { verdict: true }
@@ -46,20 +46,20 @@ const manifest: EngineManifest = {
 		manager: {
 			description: 'Decides a clerk’s change, and changes orders',
 			grants: {
-				orders: { outputs: { default: {} }, update: {} },
-				approval_request: { outputs: { default: {} } }
+				orders: { queries: { default: {} }, update: {} },
+				approval_request: { queries: { default: {} } }
 			}
 		},
 		// reads no order of its own: the orders a request holds are its approvers' to read through it
 		auditor: {
 			description: 'Decides beside the manager',
-			grants: { approval_request: { outputs: { default: {} } } }
+			grants: { approval_request: { queries: { default: {} } } }
 		},
 		editor: {
 			description: 'Changes orders and their lines, decides nothing',
 			grants: {
-				orders: { outputs: { default: {} }, update: {}, delete: {} },
-				lines: { outputs: { default: {} }, update: {} }
+				orders: { queries: { default: {} }, update: {}, delete: {} },
+				lines: { queries: { default: {} }, update: {} }
 			}
 		}
 	}

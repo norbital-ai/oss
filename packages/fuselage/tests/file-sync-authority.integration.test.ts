@@ -31,7 +31,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		documents: {
-			outputs: { default: { documents: { fields: 'all' } } },
+			queries: { default: { documents: { fields: 'all' } } },
 			syncs: {
 				sheet: {
 					with: 'file',
@@ -48,7 +48,7 @@ const manifest: EngineManifest = {
 			description: 'Own documents',
 			grants: {
 				documents: {
-					outputs: {
+					queries: {
 						default: { scopes: { documents: { owner: { eq: { var: 'actor.id' } } } } }
 					}
 				}
@@ -72,9 +72,7 @@ it.live(
 				syncs: {
 					sheet: {
 						write: function*({ context }, ctx) {
-							const { documents } = yield* ctx.query({
-								documents: { where: { id: { eq: context.document } }, fields: ['secret'] }
-							});
+							const documents = yield* ctx.query.documents({ name: 'default', where: { id: { eq: context.document } }, });
 							return [{ secret: documents.rows[0]?.secret ?? 'missing' }];
 						}
 					}
@@ -163,7 +161,7 @@ it.live('file captions round trip through exports and imports, with schema capti
 			} },
 			relationships: {},
 			exposures: { documents: {
-				outputs: { default: { documents: { fields: 'all' } } },
+				queries: { default: { documents: { fields: 'all' } } },
 				create: { columns: { documents: ['code', 'display_name', 'internal_note'] } },
 				update: { columns: { documents: ['code', 'display_name', 'internal_note'] } },
 				syncs: {
@@ -248,7 +246,7 @@ it.live('a member exports, downloads a template and imports through the sync_con
 				relationships: {},
 				exposures: {
 					orders: {
-						outputs: { default: { orders: { fields: 'all' } } },
+						queries: { default: { orders: { fields: 'all' } } },
 						create: { columns: { orders: ['customer', 'note'] } },
 						update: { columns: { orders: ['customer', 'note'] } },
 						syncs: {

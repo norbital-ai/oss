@@ -27,13 +27,13 @@ const manifest: EngineManifest = {
 		}
 	},
 	relationships: {},
-	exposures: { documents: { outputs: { default: { documents: { fields: 'all' } } } } },
+	exposures: { documents: { queries: { default: { documents: { fields: 'all' } } } } },
 	policies: {
 		north: {
 			description: 'Only northern documents',
 			grants: {
 				documents: {
-					outputs: { default: { scopes: { documents: { profile: { region: { eq: 'north' } } } } } }
+					queries: { default: { scopes: { documents: { profile: { region: { eq: 'north' } } } } } }
 				}
 			}
 		},
@@ -41,7 +41,7 @@ const manifest: EngineManifest = {
 			description: 'Only southern documents',
 			grants: {
 				documents: {
-					outputs: { default: { scopes: { documents: { profile: { region: { eq: 'south' } } } } } }
+					queries: { default: { scopes: { documents: { profile: { region: { eq: 'south' } } } } } }
 				}
 			}
 		}

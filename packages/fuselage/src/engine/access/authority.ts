@@ -1,9 +1,9 @@
 import { membershipModels, membershipWriter } from '../identity/teams.ts';
-// Policies → Authority: held grants union into arms per read output and path, write arms carry the
+// Policies → Authority: held grants union into arms per named query and path, write arms carry the
 // columns they admit per write path and whether a `check` judges them, and an administrator (or a platform run) bypasses
-// authored policy. A grant names outputs and filters their rows; it never changes an output's fields. Plus what a write
+// authored policy. A grant names queries and filters their rows; it never changes a query's fields. Plus what a write
 // and a read consult of it: `moves` and the read scope; the write judge itself is `write/act.ts`'s.
-import { Effect, Result } from 'effect';
+import { Effect, Record as EffectRecord, Result } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import type { Arm, Authority, DeleteArm, EngineActor, EraseArm, LimitRule, WriteArm } from '../contracts.ts';
 import {
@@ -14,7 +14,7 @@ import {
 	type LimitData,
 	type ReadGrantData
 } from '../manifest.ts';
-import { DEFAULT_OUTPUT, SYSTEM_COLUMN_SET, type Pred, type Var } from '@norbital-ai/store';
+import { DEFAULT_QUERY, SYSTEM_COLUMN_SET, type Pred, type Var } from '@norbital-ai/store';
 import { SYSTEM } from '../../system/index.ts';
 import { compile_var, evaluate_var, type ActorVars } from '@norbital-ai/store/vars';
 import { acting_member } from './actor.ts';
@@ -39,11 +39,11 @@ const isIdentity = (c: string) => IDENTITY.some((i) => i === c);
 const KERNEL = '$directory';
 /** The synthetic policy tag for `capabilities.personal_connections`: own-row access on allowed personal integrations. */
 export const PERSONAL_CONNECTIONS = '$personal_connections';
-/** The `sys_user` output the kernel directory grants: id and name. */
-const DIRECTORY_OUTPUT = 'directory';
+/** The `sys_user` query the kernel directory grants: id and name. */
+const DIRECTORY_QUERY = 'directory';
 
 type Mutable = {
-	read: { [output: string]: { [path: string]: Arm[] } };
+	read: { [query: string]: { [path: string]: Arm[] } };
 	create: WriteArm[];
 	update: WriteArm[];
 	delete: DeleteArm[];
@@ -59,32 +59,32 @@ const emptyModel = (): Mutable => ({
 	moves: {}
 });
 
-/** The outputs `c` declares: `default` and each named one, in declaration order. */
-export const outputsOf = (m: EngineManifest, c: string): readonly string[] =>
-	Object.keys(layered(m).exposures[c]?.outputs ?? {});
-/** The read paths output `output` of `c` declares (its root first), each with the model behind it. */
+/** The queries `c` declares: `default` and each named one, in declaration order. */
+export const queriesOf = (m: EngineManifest, c: string): readonly string[] =>
+	Object.keys(layered(m).exposures[c]?.queries ?? {});
+/** The read paths `c`'s query `query` declares (its root first), each with the model behind it. */
 const pathsOf = (
 	m: EngineManifest,
 	c: string,
-	output: string
+	query: string
 ): readonly (readonly [string, string])[] => {
 	const spec = layered(m).exposures[c];
-	const read = spec?.outputs[output] ?? {};
+	const read = spec?.queries[query] ?? {};
 	const declared = Object.entries(layers(m)[c] ?? {}).filter(([path]) => Object.hasOwn(read, path));
 	return declared.length === 0 ? [[c, c]] : declared;
 };
 /**
- * One policy's read arms of an output. The root scope also applies to history when this policy grants it.
+ * One policy's read arms of a query. The root scope also applies to history when this policy grants it.
  */
 const readArms = Effect.fnUntraced(function* (
 	m: EngineManifest,
 	c: string,
-	output: string,
+	query: string,
 	policy: string,
 	read: ReadGrantData
 ): Effect.fn.Return<{ readonly [path: string]: Arm }, FuselageError> {
 	const out: { [path: string]: Arm } = {};
-	for (const [path, model] of pathsOf(m, c, output)) {
+	for (const [path, model] of pathsOf(m, c, query)) {
 		const scope = read.scopes?.[path];
 		out[path] = {
 			policy,
@@ -94,11 +94,48 @@ const readArms = Effect.fnUntraced(function* (
 	}
 	return out;
 });
+const narrowed = new WeakMap<EngineManifest, Map<string, ReadonlyMap<string, readonly string[]>>>();
+/**
+ * By query of `c`, the others that show nothing it does not: each of their paths is one of its own, with no field more.
+ * Whoever holds a query may read these too, of the same rows: they are that query with something left out.
+ */
+export const narrowerThan = (m: EngineManifest, c: string): ReadonlyMap<string, readonly string[]> => {
+	const known = narrowed.get(m) ?? new Map<string, ReadonlyMap<string, readonly string[]>>();
+	narrowed.set(m, known);
+	const made = known.get(c);
+	if (made !== undefined) return made;
+	const shows = new Map(queriesOf(m, c).map((name) => [name, new Map(pathsOf(m, c, name).map(([path, model]) => [path, new Set(exposed(m, c, path, model, name))]))]));
+	const out = new Map([...shows].map(([held, wide]): [string, readonly string[]] => [
+		held,
+		[...shows].flatMap(([name, paths]) =>
+			name !== held && [...paths].every(([path, fields]) => {
+				const more = wide.get(path);
+				return more !== undefined && [...fields].every((field) => more.has(field) || SYSTEM_COLUMN_SET.has(field));
+			}) ? [name] : []
+		)
+	]));
+	known.set(c, out);
+	return out;
+};
+type Reads = { readonly [query: string]: { readonly [path: string]: readonly Arm[] } };
+/** What `read` grants, and of the same rows each query narrower than one it grants and not granted itself (`Arm.lent`). */
+const withNarrower = (m: EngineManifest, c: string, read: Reads): Reads => {
+	const narrower = narrowerThan(m, c),
+		out: { [query: string]: { [path: string]: readonly Arm[] } } = { ...read };
+	for (const [held, arms] of Object.entries(read))
+		for (const name of narrower.get(held) ?? []) {
+			if (Object.hasOwn(read, name)) continue;
+			const at = (out[name] ??= {});
+			for (const [path] of pathsOf(m, c, name))
+				at[path] = [...(at[path] ?? []), ...(arms[path] ?? []).map((arm): Arm => ({ ...arm, lent: true }))];
+		}
+	return out;
+};
 /** The policy name of the read an open approval request grants its approvers. */
 export const APPROVAL = '$approval';
 /**
- * `base` plus what an open approval request grants whoever may decide it: the `default` output of each record it
- * holds, read only. One more arm in the union a read is; the member's own grants stand beside it. Its key names the
+ * `base` plus what an open approval request grants whoever may decide it: the `default` query of each record it
+ * holds, and those narrower, read only. One more arm in the union a read is; the member's own grants stand beside it. Its key names the
  * held set, so nothing remembered for another set answers for this one.
  */
 export const withHeld = Effect.fnUntraced(function* (
@@ -111,12 +148,14 @@ export const withHeld = Effect.fnUntraced(function* (
 	for (const { collection, id } of held) ids.set(collection, [...(ids.get(collection) ?? []), id]);
 	const models: { [model: string]: Authority['models'][string] } = { ...base.models };
 	for (const [c, of] of ids) {
-		if (!outputsOf(m, c).includes(DEFAULT_OUTPUT)) continue;
-		const arms = yield* readArms(m, c, DEFAULT_OUTPUT, APPROVAL, { scopes: { [c]: { id: { in: of } } } });
+		if (!queriesOf(m, c).includes(DEFAULT_QUERY)) continue;
+		const arms = yield* readArms(m, c, DEFAULT_QUERY, APPROVAL, { scopes: { [c]: { id: { in: of } } } });
 		const was = models[c] ?? emptyModel();
-		const paths: { [path: string]: readonly Arm[] } = { ...was.read[DEFAULT_OUTPUT] };
-		for (const [path, arm] of Object.entries(arms)) paths[path] = [...(paths[path] ?? []), arm];
-		models[c] = { ...was, read: { ...was.read, [DEFAULT_OUTPUT]: paths } };
+		const lent = withNarrower(m, c, { [DEFAULT_QUERY]: EffectRecord.map(arms, (arm) => [arm]) });
+		const read: { [query: string]: { readonly [path: string]: readonly Arm[] } } = { ...was.read };
+		for (const [name, paths] of Object.entries(lent))
+			read[name] = { ...read[name], ...EffectRecord.map(paths, (more, path) => [...(read[name]?.[path] ?? []), ...more]) };
+		models[c] = { ...was, read };
 	}
 	const set = held.map(({ collection, id }) => `${collection}:${id}`).sort().join(',');
 	return { ...base, key: `${base.key}+held:${set}`, models };
@@ -140,17 +179,17 @@ const writeArm = Effect.fnUntraced(function* (
 	};
 });
 
-/** The fields output `output` of `root` exposes at `path`, its FKs included. */
+/** The fields `root`'s query `query` exposes at `path`, its FKs included. */
 export function exposed(
 	m: EngineManifest,
 	root: string,
 	path: string,
 	model: string,
-	output: string = DEFAULT_OUTPUT
+	query: string = DEFAULT_QUERY
 ): readonly string[] {
 	const all = layered(m);
 	const spec = all.exposures[root];
-	const f = spec?.outputs[output]?.[path]?.fields;
+	const f = spec?.queries[query]?.[path]?.fields;
 	const fks = Object.keys(all.relationships)
 		.filter((k) => k.slice(0, k.indexOf('.')) === model)
 		.map((k) => k.slice(k.indexOf('.') + 1));
@@ -166,7 +205,7 @@ export function exposed(
 
 /**
  * The kernel directory grant: staff read staff, externals read themselves and their party, each as
- * `sys_user`'s `directory` output (id, name).
+ * `sys_user`'s `directory` query (id, name).
  */
 function directory(actor: EngineActor): Arm | undefined {
 	if (actor.kind !== 'member') return undefined;
@@ -230,8 +269,8 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 	const policies = policySpecs.map(({ name }) => name);
 	const cols: { [c: string]: Mutable } = {};
 	const col = (c: string) => (cols[c] ??= emptyModel());
-	const addRead = (c: string, output: string, arms: { readonly [path: string]: Arm }) => {
-		const at = (col(c).read[output] ??= {});
+	const addRead = (c: string, query: string, arms: { readonly [path: string]: Arm }) => {
+		const at = (col(c).read[query] ??= {});
 		for (const [path, arm] of Object.entries(arms)) (at[path] ??= []).push(arm);
 	};
 	if (bypass) {
@@ -243,8 +282,8 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		]) {
 			const a = col(c),
 				open: Arm = { policy: '$admin', where: TRUE };
-			for (const output of outputsOf(m, c))
-				addRead(c, output, yield* readArms(m, c, output, open.policy, { history: true }));
+			for (const query of queriesOf(m, c))
+				addRead(c, query, yield* readArms(m, c, query, open.policy, { history: true }));
 			if (!isIdentity(c)) {
 				for (const op of WRITES)
 					a[op].push({ policy: '$admin', columns: all[c]?.[op]?.columns ?? {}, check: false });
@@ -257,8 +296,8 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		for (const { name: p, spec } of policySpecs)
 			for (const [c, g] of Object.entries(spec.grants)) {
 				const a = col(c);
-				for (const [output, read] of Object.entries(g.outputs ?? {}))
-					addRead(c, output, yield* readArms(m, c, output, p, read));
+				for (const [query, read] of Object.entries(g.queries ?? {}))
+					addRead(c, query, yield* readArms(m, c, query, p, read));
 				// Supplementary identity grants are written by a guarded automation or a native administrator.
 				if (protectedMembership.includes(c)) continue;
 				for (const op of WRITES) {
@@ -289,9 +328,9 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		if (kernel !== undefined)
 			addRead(
 				'sys_user',
-				DIRECTORY_OUTPUT,
+				DIRECTORY_QUERY,
 				Object.fromEntries(
-					pathsOf(m, 'sys_user', DIRECTORY_OUTPUT).map(([path]) => [
+					pathsOf(m, 'sys_user', DIRECTORY_QUERY).map(([path]) => [
 						path,
 						path === 'sys_user' ? kernel : { policy: KERNEL, where: TRUE }
 					])
@@ -300,7 +339,7 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 	}
 	// Staff read the teams: a verdict names the teams that hold a policy as a flow's approvers. A run reads them by a grant.
 	if (!bypass && holder.actor.kind === 'member' && !holder.actor.external)
-		addRead('sys_team', DEFAULT_OUTPUT, yield* readArms(m, 'sys_team', DEFAULT_OUTPUT, KERNEL, {}));
+		addRead('sys_team', DEFAULT_QUERY, yield* readArms(m, 'sys_team', DEFAULT_QUERY, KERNEL, {}));
 	// The same generated update as any record: the matching personal read arm scopes a
 	// member's write to their own row, without lending directory or access-control fields.
 	if (holder.actor.kind === 'member') {
@@ -343,7 +382,7 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 		caps.personal_connections.size > 0
 	) {
 		const allowed = [...caps.personal_connections];
-		addRead('sys_integration', DEFAULT_OUTPUT, {
+		addRead('sys_integration', DEFAULT_QUERY, {
 			sys_integration: {
 				policy: PERSONAL_CONNECTIONS,
 				where: {
@@ -370,13 +409,14 @@ export const compile_authority = Effect.fn('Fuselage.compile_authority')(functio
 	}
 	const defaults = holder.actor.kind === 'visitor' ? VISITOR_DEFAULTS : DEFAULTS;
 	const limits = [...declared, ...defaults.filter((d) => !declared.some((x) => x.key === d.key))];
+	const models = bypass ? cols : EffectRecord.map(cols, (model, c) => ({ ...model, read: withNarrower(m, c, model.read) }));
 	const list = <T>(s: Set<T>) => [...s];
 	return {
 		key,
 		actor: holder.actor,
 		admin: holder.admin,
 		policies,
-		models: cols,
+		models,
 		automations: bypass ? Object.keys(m.automations) : list(automations),
 		capabilities: {
 			apps: list(caps.apps),
@@ -405,34 +445,34 @@ export function admitMove(
 	return moves === 'all' || (moves ?? []).includes(`${from}->${to}`);
 }
 
-/** A caller's arms of output `output` of `model` at `path` (default: the root); `undefined` = that output is not granted. */
+/** A caller's arms of `model`'s query `query` at `path` (default: the root); `undefined` = that query is not granted. */
 export function grantedArms(
 	auth: Authority,
 	model: string,
-	output: string = DEFAULT_OUTPUT,
+	query: string = DEFAULT_QUERY,
 	path: string = model
 ): readonly Arm[] | undefined {
-	const arms = auth.models[model]?.read[output]?.[path];
+	const arms = auth.models[model]?.read[query]?.[path];
 	return arms === undefined || arms.length === 0 ? undefined : arms;
 }
-/** Read predicates at a root's layer: one named output, or every granted output when omitted. Admins are unscoped. */
+/** Read predicates at a root's layer: one named query, or every granted query when omitted. Admins are unscoped. */
 export function readPredicates(
 	authority: Authority,
 	path: string,
-	output?: string
+	query?: string
 ): readonly Pred[] | undefined {
 	if (authority.admin) return undefined;
 	const dot = path.indexOf('.');
 	const grants = authority.models[dot < 0 ? path : path.slice(0, dot)]?.read ?? {};
-	const arms = output === undefined
+	const arms = query === undefined
 		? Object.values(grants).flatMap((paths) => paths[path] ?? [])
-		: grants[output]?.[path] ?? [];
+		: grants[query]?.[path] ?? [];
 	return arms.map((arm) => arm.where);
 }
 /**
- * The rows an `update`, `delete` or `erase` may target: the `default` output root scope of each policy granting that verb, never
- * another output's (a public card output does not widen what its holder's write grant reaches). A granting policy that
- * reads no `default` output of the model (a device reading only its own named output) reaches its own outputs' root
+ * The rows an `update`, `delete` or `erase` may target: the `default` query root scope of each policy granting that verb, never
+ * another query's (a public card query does not widen what its holder's write grant reaches). A granting policy that
+ * reads no `default` query of the model (a device reading only its own named query) reaches its own queries' root
  * scopes, never another policy's. `undefined` for an admin.
  */
 export function writePredicates(
@@ -443,41 +483,44 @@ export function writePredicates(
 	if (authority.admin) return undefined;
 	const grants = authority.models[model];
 	const policies = new Set((grants?.[verb] ?? []).map((arm) => arm.policy));
-	const own = (output: string) =>
-		(grants?.read[output]?.[model] ?? []).filter((arm) => policies.has(arm.policy));
-	const scoped = new Set(own(DEFAULT_OUTPUT).map((arm) => arm.policy));
+	const own = (query: string) =>
+		(grants?.read[query]?.[model] ?? []).filter((arm) => arm.lent !== true && policies.has(arm.policy));
+	const scoped = new Set(own(DEFAULT_QUERY).map((arm) => arm.policy));
 	return Object.keys(grants?.read ?? {})
-		.flatMap((output) =>
-			own(output).filter((arm) => output === DEFAULT_OUTPUT || !scoped.has(arm.policy))
+		.flatMap((query) =>
+			own(query).filter((arm) => query === DEFAULT_QUERY || !scoped.has(arm.policy))
 		)
 		.map((arm) => arm.where);
 }
-/** Whether the caller reads any output of `model`. */
+/** Whether a policy grants the query itself, not one wider than it: what the generic views choose among. */
+const grantsItself = (auth: Authority, model: string, query: string): boolean =>
+	grantedArms(auth, model, query)?.some((arm) => arm.lent !== true) === true;
+/** Whether the caller reads any query of `model`. */
 export const readsAny = (auth: Authority, model: string): boolean => {
 	const predicates = readPredicates(auth, model);
 	return predicates === undefined || predicates.length > 0;
 };
 /**
- * The output a caller's generic views read `model` as: `default` when granted, else the first named output it holds in
+ * The query a caller's generic views read `model` as: `default` when granted, else the first named query it holds in
  * declaration order; `undefined` when it reads none.
  */
-export function viewOutput(m: EngineManifest, auth: Authority, model: string): string | undefined {
-	if (auth.admin) return DEFAULT_OUTPUT;
-	return outputsOf(m, model).find((o) => grantedArms(auth, model, o) !== undefined);
+export function viewQuery(m: EngineManifest, auth: Authority, model: string): string | undefined {
+	if (auth.admin) return DEFAULT_QUERY;
+	return queriesOf(m, model).find((name) => grantsItself(auth, model, name));
 }
 /**
- * The outputs a caller's record views try one row of `model` through, in order: its view output first, then every other
- * output it holds. A row only a broader policy's named output grants (a crew's board beside the member's own rows in
- * `default`) opens in that output.
+ * The queries a caller's record views try one row of `model` through, in order: its view query first, then every other
+ * query it holds. A row only a broader policy's named query grants (a crew's board beside the member's own rows in
+ * `default`) opens in that query.
  */
-export function recordOutputs(m: EngineManifest, auth: Authority, model: string): readonly string[] {
-	if (auth.admin) return [DEFAULT_OUTPUT];
-	return outputsOf(m, model).filter((o) => grantedArms(auth, model, o) !== undefined);
+export function recordQueries(m: EngineManifest, auth: Authority, model: string): readonly string[] {
+	if (auth.admin) return [DEFAULT_QUERY];
+	return queriesOf(m, model).filter((name) => grantsItself(auth, model, name));
 }
 
-/** The root arms whose output grant includes history. */
-export const historyArms = (authority: Authority, model: string, output: string) =>
-	grantedArms(authority, model, output)?.filter((arm) => arm.history === true) ?? [];
+/** The root arms whose query grant includes history. */
+export const historyArms = (authority: Authority, model: string, query: string) =>
+	grantedArms(authority, model, query)?.filter((arm) => arm.history === true) ?? [];
 
 export const writable_columns = (
 	authority: Authority,

@@ -38,12 +38,12 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		shifts: {
-			outputs: { default: { shifts: { fields: 'all' } } },
+			queries: { default: { shifts: { fields: 'all' } } },
 			create: { columns: { shifts: ['code', 'hours'] } },
 			update: { columns: { shifts: ['code', 'hours'] } }
 		},
 		crew_shifts: {
-			outputs: { default: { crew_shifts: { fields: 'all' } } },
+			queries: { default: { crew_shifts: { fields: 'all' } } },
 			create: { columns: { crew_shifts: ['hours'] } }
 		}
 	},
@@ -51,16 +51,16 @@ const manifest: EngineManifest = {
 		rostering: {
 			description: 'Rosters days, each held for a lead',
 			grants: {
-				shifts: { outputs: { default: {} }, create: { verdict: true }, update: { verdict: true } },
-				crew_shifts: { outputs: { default: {} }, create: { verdict: true } }
+				shifts: { queries: { default: {} }, create: { verdict: true }, update: { verdict: true } },
+				crew_shifts: { queries: { default: {} }, create: { verdict: true } }
 			}
 		},
 		lead: {
 			description: 'Approves rosters',
 			grants: {
-				shifts: { outputs: { default: {} } },
-				crew_shifts: { outputs: { default: {} } },
-				approval_request: { outputs: { default: {} } }
+				shifts: { queries: { default: {} } },
+				crew_shifts: { queries: { default: {} } },
+				approval_request: { queries: { default: {} } }
 			}
 		}
 	}

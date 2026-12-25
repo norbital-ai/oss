@@ -31,7 +31,7 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		relationships: {},
-		exposures: { swatches: { outputs: { default: { swatches: { fields: 'all' } } } } },
+		exposures: { swatches: { queries: { default: { swatches: { fields: 'all' } } } } },
 		integrations: {},
 		policies: {},
 		automations: {},

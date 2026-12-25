@@ -5,8 +5,11 @@ import { Effect, Predicate, Result, Schema } from 'effect';
 import {
 	aggregate,
 	catalog_for,
+	DEFAULT_QUERY,
 	exposure_of,
 	get as storeGet,
+	query_fields,
+	query_of,
 	read as storeRead,
 	semantic,
 	similar,
@@ -29,9 +32,11 @@ import type { Json } from '../decl/values.ts';
 import type { ExposureSpec } from '../decl/model.ts';
 import {
 	decode_read_request,
+	named_layers,
 	plan_read_request,
 	READ_LIMIT,
-	type LayerRequestJson
+	type LayerRequestJson,
+	type ReadLayersJson
 } from './read-request.ts';
 
 type Obj = { readonly [k: string]: unknown };
@@ -48,15 +53,15 @@ export type ReadIR =
 	| {
 			readonly kind: 'history';
 			readonly model: string;
-			/** The output whose root fields each revision shows (`default` when absent). */
-			readonly output?: string | undefined;
+			/** The query whose root fields each revision shows (`default` when absent). */
+			readonly query?: string | undefined;
 			readonly id: string;
 			readonly at?: HistoryAt | undefined;
 			readonly full?: true | undefined;
 			readonly view?: true | undefined;
 	  }
-	/** A read request: each root's read, answered together in one crossing, the answer keyed by root. */
-	| { readonly kind: 'request'; readonly roots: readonly RequestRoot[] }
+	/** A read request: each root's read, answered together in one crossing, the answer keyed by root; `one`: a named read, answered as its only root's. */
+	| { readonly kind: 'request'; readonly roots: readonly RequestRoot[]; readonly one?: true | undefined }
 	/** The agent panel's messages of one conversation in `seq` order. */
 	| {
 			readonly kind: 'transcript';
@@ -123,7 +128,7 @@ export type RunsWhere = typeof RunsWhere.Type;
 
 /**
  * One root of a read request: its read (a page, an aggregate or a search), or with `as_of` the history fold of each
- * record its `where` pins, as a page of the `fields` asked for. `prospective`: `as_of: 'act'`, a page a write callback
+ * record its `where` pins, as a page of the `fields` asked for. `prospective`: `as_of: 'write'`, a page a write callback
  * reads as the act will leave it (only its bridge answers one). `approved`: `as_of: 'approved'`, the stored rows without
  * what still waits for approval.
  */
@@ -155,10 +160,10 @@ const declarationsOf = (cat: Catalog) => {
 			const at = root === undefined ? undefined : paths[root];
 			if (at !== undefined) at[path] = { fields: 'all' };
 		}
-		const named = (root: string): { [output: string]: Paths } =>
+		const named = (root: string): { [query: string]: Paths } =>
 			Object.fromEntries(
-				[...(cat.outputs.get(root) ?? [])].map(([output, info]) => [
-					output,
+				[...(cat.queries.get(root) ?? [])].map(([query, info]) => [
+					query,
 					Object.fromEntries(
 						[root, ...info.layers.keys()].map((path) => [path, { fields: 'all' as const }])
 					)
@@ -167,7 +172,7 @@ const declarationsOf = (cat: Catalog) => {
 		out = Object.fromEntries(
 			Object.entries(paths).map(([root, read]) => [
 				root,
-				{ outputs: { default: read, ...named(root) } }
+				{ queries: { default: read, ...named(root) } }
 			])
 		);
 		declared.set(cat, out);
@@ -225,7 +230,7 @@ export function compose(
 const store = <A>(effect: Effect.Effect<A, StoreError>): Effect.Effect<A, FuselageError> =>
 	Effect.mapError(effect, from_store);
 /**
- * A `where` at level `c` filters on its own fields and crosses only the layers its output declares, for every reader:
+ * A `where` at level `c` filters on its own fields and crosses only the relations its query joins, for every reader:
  * the workspace's reads too, though they compile unscoped.
  */
 const declared_hops = (cat: Catalog, c: ExposureInfo, p: Pred): Effect.Effect<void, FuselageError> =>
@@ -247,7 +252,7 @@ const declared_hops = (cat: Catalog, c: ExposureInfo, p: Pred): Effect.Effect<vo
 				const next = cat.layers.get(`${c.path}.${p.rel}`) ?? cat.exposures.get(p.target);
 				if ((c.relations !== 'all' && !c.relations.has(p.rel)) || next === undefined)
 					return yield* invalid(
-						`'${c.path}' declares no read layer '${p.rel}': a where filters on its own fields and crosses only the layers its output declares`
+						`'${c.path}' joins no '${p.rel}': a where filters on its own fields and crosses only the relations its query joins`
 					);
 				if (p.t === 'one' || p.t === 'many') yield* declared_hops(cat, next, p.pred);
 				return;
@@ -257,26 +262,66 @@ const declared_hops = (cat: Catalog, c: ExposureInfo, p: Pred): Effect.Effect<vo
 		}
 	});
 /**
- * A read request (`query({ ... })`) as one IR: decoded exactly, its paths checked against the declarations, each root
- * lowered with its named layers nested (a ref layer replaces its FK with the row or `null`, a many-layer lists or
- * measures its rows per parent row). A list with no `limit` answers every row or is refused past `READ_LIMIT`
- * (`too_large`), a root and a layer alike; authority is the reader's scope, per path.
+ * The layers a named read stands for, by the queries `cat` declares. A row still being written has none of the values the
+ * database works out for it (a number, a roll-up, a computed field), so an `as_of: 'write'` read leaves them out.
  */
+export const declared_layers = (cat: Catalog, model: string, read: unknown): Result.Result<ReadLayersJson, string> =>
+	Result.map(query_layers(cat, model, read), (layers) => {
+		const root = layers[model];
+		if (root?.as_of !== 'write' || root.fields === undefined) return layers;
+		const of = cat.models.get(model)?.fields;
+		const stored = (name: string) => {
+			const field = of?.get(name);
+			return field?.derived !== true && field?.computed !== true;
+		};
+		return { ...layers, [model]: { ...root, fields: root.fields.filter(stored) } };
+	});
+const query_layers = (cat: Catalog, model: string, read: unknown) =>
+	named_layers(model, read, cat.exposures.has(model) ? [DEFAULT_QUERY, ...(cat.queries.get(model)?.keys() ?? [])] : [], (name) => {
+		const query = query_of(cat, model, name);
+		return query === undefined
+			? undefined
+			: new Map([[model, query_fields(query.root)], ...[...query.layers].map(([path, level]) => [path, query_fields(level)] as const)]);
+	});
+/** A named read (`query.<model>({ name, … })`): the query's fields and joins, less what it omits, of the rows it asks for. */
+export const named = Effect.fn('Fuselage.read.named')(function* (
+	cat: Catalog,
+	model: string,
+	json: Json | undefined
+): Effect.fn.Return<ReadIR, FuselageError> {
+	const layers = declared_layers(cat, model, json);
+	if (Result.isFailure(layers)) return yield* invalid(layers.failure);
+	const { roots } = yield* lowered(cat, layers.success);
+	return { kind: 'request', roots, one: true };
+});
+/** A layer map (`view({ ... })`), the shape the kit's own views read in. */
 export const request = Effect.fn('Fuselage.read.request')(function* (
 	base: Catalog,
 	json: Json | undefined
 ): Effect.fn.Return<ReadIR, FuselageError> {
 	const decoded = decode_read_request(json);
 	if (Result.isFailure(decoded)) return yield* invalid(decoded.failure);
-	const plan = plan_read_request(decoded.success, declarationsOf(base));
+	return yield* lowered(base, decoded.success);
+});
+/**
+ * Query layers as one IR: their paths checked against the declarations, each root
+ * lowered with its named layers nested (a ref layer replaces its FK with the row or `null`, a many-layer lists or
+ * measures its rows per parent row). A list with no `limit` answers every row or is refused past `READ_LIMIT`
+ * (`too_large`), a root and a layer alike; authority is the reader's scope, per path.
+ */
+const lowered = Effect.fnUntraced(function* (
+	base: Catalog,
+	asked: ReadLayersJson
+): Effect.fn.Return<Extract<ReadIR, { kind: 'request' }>, FuselageError> {
+	const plan = plan_read_request(asked, declarationsOf(base));
 	if (Result.isFailure(plan)) return yield* invalid(plan.failure);
 	const roots = yield* Effect.forEach(Object.entries(plan.success), ([root, layers]) =>
 		Effect.gen(function* (): Effect.fn.Return<RequestRoot, FuselageError> {
 			const top = layers[root];
-			if (top === undefined) return yield* invalid(`'${root}' has no root read layer`);
-			// the root's output: its fields and layers replace the default ones for this root's reads
-			const cat = yield* store(catalog_for(base, root, top.output));
-			const output = top.output === undefined ? {} : { output: top.output };
+			if (top === undefined) return yield* invalid(`'${root}' is no model to read here`);
+			// the root's query: its fields and layers replace the default ones for this root's reads
+			const cat = yield* store(catalog_for(base, root, top.query));
+			const query = top.query === undefined ? {} : { query: top.query };
 			const below = Object.keys(layers).filter((path) => path !== root);
 			const only = (what: string) =>
 				below.length > 0
@@ -290,7 +335,7 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 					path === root ? read_where(cat, model, json) : where(cat, model, json)
 				);
 				const c = cat.layers.get(path) ?? cat.exposures.get(path);
-				if (c === undefined) return yield* invalid(`'${path}' has no read layer`);
+				if (c === undefined) return yield* invalid(`'${path}' is no relation this query joins`);
 				yield* declared_hops(cat, c, w);
 				return w;
 			});
@@ -314,7 +359,7 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 					const relations: { [rel: string]: RelSelectIR } = {};
 					for (const child of below.filter((p) => p.slice(0, p.lastIndexOf('.')) === path)) {
 						const rel = child.slice(child.lastIndexOf('.') + 1), layer = layers[child];
-						if (layer === undefined) return yield* invalid(`'${child}' has no read layer`);
+						if (layer === undefined) return yield* invalid(`'${child}' is no relation this query joins`);
 						const one = info?.one.get(rel),
 							many = info?.many.get(rel);
 						const target = one?.targets[0] ?? many?.child;
@@ -378,10 +423,10 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 						: { fields: ['id', ...fields], relations };
 				});
 			const asOf = top.as_of;
-			if (asOf === 'act') {
-				yield* only("an as_of 'act' read");
+			if (asOf === 'write') {
+				yield* only("an as_of 'write' read");
 				if (top.aggregate !== undefined || Predicate.isObject(top.search))
-					return yield* invalid(`'${root}': as_of 'act' reads a page of rows`);
+					return yield* invalid(`'${root}': as_of 'write' reads a page of rows`);
 			} else if (asOf === 'approved') {
 				if (Predicate.isObject(top.search))
 					return yield* invalid(`'${root}': as_of 'approved' reads a page of rows or an aggregate`);
@@ -398,7 +443,7 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 					as_of: ids.map((id) => ({
 						kind: 'history',
 						model: root,
-						...output,
+						...query,
 						id,
 						at: { _tag: 'Instant', instant: asOf },
 						full: true
@@ -420,7 +465,7 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 								...(by === undefined || top.after === undefined ? {} : { after: top.after })
 							})
 						)),
-						...output
+						...query
 					},
 					...(asOf === 'approved' ? { approved: true as const } : {})
 				};
@@ -438,12 +483,12 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 						? semantic(cat, root, { ...options, to: input })
 						: similar(cat, root, index, input, options)
 				);
-				return { root, read: { ...ir, select, ...output } };
+				return { root, read: { ...ir, select, ...query } };
 			}
 			const listed: ListRead = {
 				kind: 'read',
 				model: root,
-				...output,
+				...query,
 				select,
 				page: yield* store(page({ limit, ...(top.after === undefined ? {} : { after: top.after }) })),
 				// the first page counts every row the read matches (`total`), in the same statement; a later page's rows are
@@ -457,7 +502,7 @@ export const request = Effect.fn('Fuselage.read.request')(function* (
 			return {
 				root,
 				read: listed,
-				...(asOf === 'act' ? { prospective: true as const } : {}),
+				...(asOf === 'write' ? { prospective: true as const } : {}),
 				...(asOf === 'approved' ? { approved: true as const } : {}),
 				...(strict ? { strict: true as const } : {})
 			};
@@ -496,7 +541,7 @@ const HistoryPoint = Schema.Union([
 ]);
 const historyOptions = Schema.decodeUnknownEffect(Schema.Struct({
 	at: Schema.optionalKey(HistoryPoint),
-	output: Schema.optionalKey(Schema.String),
+	name: Schema.optionalKey(Schema.String),
 	view: Schema.optionalKey(Schema.Literal(true))
 }), { onExcessProperty: 'error' });
 function history_at(at: typeof HistoryPoint.Type): NonNullable<Extract<ReadIR, { kind: 'history' }>['at']> {
@@ -519,12 +564,12 @@ export const decodeRead = Effect.fn('Fuselage.read.decode')(function* (
 			case 'get':
 				return yield* get(cat, model, String(a), object(b));
 			case 'aggregate': {
-				// `output` names the reader's view, as a request root's does
-				const { output, ...options } = object(a);
-				return typeof output === 'string'
+				// `query` names the reader's view, as a request root's does
+				const { query, ...options } = object(a);
+				return typeof query === 'string'
 					? {
-							...(yield* store(aggregate(yield* store(catalog_for(cat, model, output)), model, options))),
-							output
+							...(yield* store(aggregate(yield* store(catalog_for(cat, model, query)), model, options))),
+							query
 						}
 					: yield* store(aggregate(cat, model, options));
 			}
@@ -544,10 +589,12 @@ export const decodeRead = Effect.fn('Fuselage.read.decode')(function* (
 					id: String(a),
 					...(options.view === true ? { view: true } : {}),
 					...(options.at == null ? {} : { at: history_at(options.at) }),
-					...(typeof options.output === 'string' ? { output: options.output } : {})
+					...(options.name === undefined ? {} : { query: options.name })
 				};
 			}
-			case 'request':
+			case 'query':
+				return yield* named(cat, model, a);
+			case 'view':
 				return yield* request(cat, args[0]);
 			default:
 				return yield* invalid(`'${member}' is not a read`);

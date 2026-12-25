@@ -23,11 +23,9 @@ const COLD_MOUNT_BUDGET_MS = 2500;
 const DELTA_BURST_BUDGET_MS = 1500;
 
 const INITIAL_ORDERS = {
-	orders: {
-		rows: [{ id: '0199a000-0000-7000-8000-000000000001', title: 'Order #1', amount: 100 }],
-		next: null,
-		total: 1
-	}
+	rows: [{ id: '0199a000-0000-7000-8000-000000000001', title: 'Order #1', amount: 100 }],
+	next: null,
+	total: 1
 };
 
 const manifest: ShellMountConfig['manifest'] = {
@@ -89,22 +87,7 @@ const boot: ShellBoot = {
 	push: null,
 	visitor: null,
 	automations: {},
-	read_catalog: {
-		orders: {
-			default: {
-				orders: {
-					model: 'orders',
-					many: true,
-					list_fields: ['id', 'title', 'amount'],
-					fields: {
-						id: { kind: 'text' },
-						title: { kind: 'text' },
-						amount: { kind: 'int' }
-					}
-				}
-			}
-		}
-	},
+	read_catalog: { models: { orders: { fields: { id: { kind: 'text' }, title: { kind: 'text' }, amount: { kind: 'int' } }, always: [], heavy: [] } }, queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } } },
 	operation_outputs: { automations: {} },
 	surfaces: { inbox: true, runs: true, settings: true, agent: true, studio: true },
 	catalog: {
@@ -145,12 +128,14 @@ function createHarness() {
 		stream?.onmessage?.(new MessageEvent('message', { data: JSON.stringify(frame) }));
 	};
 
+	const isOrdersRead = (read: { readonly m: string; readonly a: readonly unknown[] }) =>
+		read.m === 'query' && read.a[0] === 'orders';
 	const answerFor = (read: { readonly m: string; readonly a: readonly unknown[] }): Json => {
 		if (read.m === 'inbox') return { rows: [], unread: 0, requests: [] };
-		if (read.m !== 'query') return { rows: [], next: null };
+		if (isOrdersRead(read)) return INITIAL_ORDERS;
+		if (read.m !== 'view') return { rows: [], next: null };
 		const first = read.a[0];
 		if (typeof first !== 'object' || first === null || Array.isArray(first)) return {};
-		if ('orders' in first) return INITIAL_ORDERS;
 		const out: Record<string, Json> = {};
 		for (const [key, spec] of Object.entries(first)) {
 			if (typeof spec === 'object' && spec !== null && 'aggregate' in spec) {
@@ -163,12 +148,6 @@ function createHarness() {
 		}
 		return out;
 	};
-	const isOrdersRead = (read: { readonly m: string; readonly a: readonly unknown[] }) =>
-		read.m === 'query' &&
-		typeof read.a[0] === 'object' &&
-		read.a[0] !== null &&
-		!Array.isArray(read.a[0]) &&
-		'orders' in read.a[0];
 
 	const fetchMock: typeof fetch = async (input, init) => {
 		const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -309,7 +288,7 @@ it('applies a 50-frame live SSE delta burst in place within budget and with zero
 			ops: [
 				{
 					op: 'upsert',
-					path: ['orders'],
+					path: [],
 					index: i - 1,
 					row: {
 						id: `0199a000-0000-7000-8000-${String(i).padStart(12, '0')}`,

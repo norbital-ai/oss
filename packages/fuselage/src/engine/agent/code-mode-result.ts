@@ -31,29 +31,13 @@ export function formatCodeModeSuccess(
 	return [value, warnings, logs].filter((part) => part !== undefined && part !== '').join('\n\n');
 }
 
-/** Formats a Code Mode failure message 1-1 with OpenCode `CodeModeTool.formatResult` + `failedCall`. */
+/** Why a script failed, in the words of the call that did, and how many of its others went through. */
 export function formatCodeModeFailure(
-	input: {
-		readonly error: string;
-		readonly trace?: readonly {
-			readonly tool: string;
-			readonly args?: string;
-			readonly ok: boolean;
-		}[];
-	} & Printed
+	input: { readonly error: string; readonly trace?: readonly { readonly ok: boolean }[] } & Printed
 ): string {
-	const trace = input.trace ?? [];
-	const failed = trace.filter((call) => !call.ok);
-	const [call] = failed,
-		completed = trace.length - failed.length;
+	const completed = (input.trace ?? []).filter(({ ok }) => ok).length;
 	const which =
-		call === undefined || failed.length > 1 || completed === 0
-			? []
-			: [
-					'',
-					`Failed call: ${call.tool}(${call.args ?? '{}'})`,
-					`Other calls completed: ${completed}. A failed script doesn't undo them.`
-				];
+		completed === 0 ? [] : ['', `Other calls completed: ${completed}. A failed script doesn't undo them.`];
 	const message = [input.error, ...which].join('\n').trim();
 	const logs = logsOf(input);
 	return [message, logs].filter((part) => part !== undefined && part !== '').join('\n\n');

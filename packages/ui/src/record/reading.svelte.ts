@@ -6,11 +6,11 @@ import { by_id, first_of } from '../read/request.js';
 import { mapped, queryState, type ReadState } from '../read/state.js';
 import type { RecordCapabilities } from './types.js';
 
-/** A record to read and, beside the view output, the other outputs its caller holds. */
-type Asked = { readonly of: string; readonly id: string; readonly outputs: readonly string[] };
+/** A record to read and, beside the view query, the other queries its caller holds. */
+type Asked = { readonly of: string; readonly id: string; readonly queries: readonly string[] };
 export type RecordReading = {
-	/** The output the row was read through (absent: the view output). */
-	readonly output: string | undefined;
+	/** The query the row was read through (absent: the view query). */
+	readonly query: string | undefined;
 	readonly state: ReadState<Row | null>;
 	/** The record's permissions: absent until they arrive, `null` when it may not be changed or read. */
 	readonly permission: RecordCapabilities | null | undefined;
@@ -18,9 +18,9 @@ export type RecordReading = {
 	readonly permission_error: ReadError | undefined;
 };
 /**
- * The record `source()` names (call it while the component initializes). A row the view output misses opens in the
- * first other output the caller holds that has it (a broader policy's narrower output beside the member's own rows): one
- * output is read at a time, the next only once the one before answers that it has no such row; a failed read stops
+ * The record `source()` names (call it while the component initializes). A row the view query misses opens in the
+ * first other query the caller holds that has it (a broader policy's narrower query beside the member's own rows): one
+ * query is read at a time, the next only once the one before answers that it has no such row; a failed read stops
  * there and shows its failure.
  */
 export function record_reading(
@@ -28,26 +28,26 @@ export function record_reading(
 	source: () => Asked | null
 ): RecordReading {
 	const asked = $derived(source());
-	const outputs = $derived(asked === null ? [] : [undefined, ...asked.outputs]);
-	// how many of these outputs answered that they have no such row
+	const queries = $derived(asked === null ? [] : [undefined, ...asked.queries]);
+	// how many of these queries answered that they have no such row
 	let missed = $state.raw<{
-		readonly outputs: readonly (string | undefined)[];
+		readonly queries: readonly (string | undefined)[];
 		readonly count: number;
 	}>({
-		outputs: [],
+		queries: [],
 		count: 0
 	});
-	const tried = $derived(missed.outputs === outputs ? missed.count : 0);
+	const tried = $derived(missed.queries === queries ? missed.count : 0);
 	const reading = $derived.by(() => {
-		if (asked === null || tried >= outputs.length) return null;
+		if (asked === null || tried >= queries.length) return null;
 		const { of, id } = asked,
-			output = outputs[tried],
-			request = by_id(of, id, undefined, output),
+			query = queries[tried],
+			request = by_id(of, id, undefined, query),
 			client = fuselage();
 		const judged = client.permitted_query?.(request, true);
 		const record = mapped(judged ?? client.query(request), (answer) => first_of(answer, of));
 		return {
-			output,
+			query,
 			record,
 			permission: () => judged?.permissions.rows[of]?.[id],
 			error: () => judged?.permissions.error
@@ -56,13 +56,13 @@ export function record_reading(
 	watch(
 		() => (reading === null ? null : queryState(reading.record)),
 		(state) => {
-			if (state?.kind === 'ready' && state.value === null && tried < outputs.length - 1)
-				missed = { outputs, count: tried + 1 };
+			if (state?.kind === 'ready' && state.value === null && tried < queries.length - 1)
+				missed = { queries, count: tried + 1 };
 		}
 	);
 	return {
-		get output() {
-			return reading?.output;
+		get query() {
+			return reading?.query;
 		},
 		get state() {
 			return queryState(reading?.record ?? null);

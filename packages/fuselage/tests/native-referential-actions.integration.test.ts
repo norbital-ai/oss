@@ -50,24 +50,24 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		roots: {
-			outputs: { default: { roots: { fields: 'all' } } },
+			queries: { default: { roots: { fields: 'all' } } },
 			create: { columns: { roots: ['name'] } },
 			delete: {}
 		},
 		archives: {
-			outputs: { default: { archives: { fields: 'all' } } },
+			queries: { default: { archives: { fields: 'all' } } },
 			create: { columns: { archives: ['name'] } }
 		},
 		branches: {
-			outputs: { default: { branches: { fields: 'all' } } },
+			queries: { default: { branches: { fields: 'all' } } },
 			create: { columns: { branches: ['name', 'root'] } }
 		},
 		leaves: {
-			outputs: { default: { leaves: { fields: 'all' } } },
+			queries: { default: { leaves: { fields: 'all' } } },
 			create: { columns: { leaves: ['name', 'branch'] } }
 		},
 		watchers: {
-			outputs: { default: { watchers: { fields: 'all' } } },
+			queries: { default: { watchers: { fields: 'all' } } },
 			create: { columns: { watchers: ['name', 'first', 'second'] } },
 			update: { columns: { watchers: ['name'] } }
 		}
@@ -76,13 +76,13 @@ const manifest: EngineManifest = {
 		requester: {
 			description: 'Requests changes',
 			grants: {
-				roots: { outputs: { default: { history: true } }, delete: { verdict: true } },
-				watchers: { outputs: { default: { history: true } }, update: { verdict: true } }
+				roots: { queries: { default: { history: true } }, delete: { verdict: true } },
+				watchers: { queries: { default: { history: true } }, update: { verdict: true } }
 			}
 		},
 		reviewer: {
 			description: 'Reviews changes',
-			grants: { roots: { outputs: { default: {} } }, watchers: { outputs: { default: {} } } }
+			grants: { roots: { queries: { default: {} } }, watchers: { queries: { default: {} } } }
 		}
 	},
 };

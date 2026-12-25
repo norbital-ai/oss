@@ -12,7 +12,7 @@ const held = (value: unknown): value is { kind: 'pending_approval' | 'running' }
 
 /**
  * A page's writes in one call each (call it while the component initializes): `const save = use_act(ctx)`, then
- * `save.run(ctx.act({ … }), { saved, then, catch })`. The effect may be a whole chain (an upload, its write, a
+ * `save.run(ctx.update.orders([…]), { saved, then, catch })`. The effect may be a whole chain (an upload, its write, a
  * follow-up): `pending` is true until all of it ends; a run asked for meanwhile is dropped, never queued, so a
  * repeated click writes once (disable its control on `pending`). The commit or the hold is toasted in the shared words
  * (`saved` replaces "Saved") and a typed failure in its own `message`; then `then` receives the success or `catch` the

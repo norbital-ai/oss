@@ -63,7 +63,7 @@ export const recordsTool = defineTool('read', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
-		'Records of one or more models, joined and filtered, or their totals. Ask only for the fields you use; total with aggregate, not by reading rows.',
+		"Records of a model by one of its named queries, filtered, or their totals. The name decides a row's fields and joins; omit what you do without; total with aggregate, not by reading rows.",
 	parameters: ReadInput
 });
 
@@ -71,8 +71,8 @@ export const recordsTool = defineTool('read', {
 export const queryTool = defineTool('query', {
 	caller: 'client',
 	behavior: { data: true },
-	description: 'Records of one or more models, joined and filtered, or their totals.',
-	parameters: Schema.Struct({ request: Schema.Record(Schema.String, ToolJson) })
+	description: 'Records of a model by one of its named queries, or their totals.',
+	parameters: Schema.Struct({ model: Schema.String, read: ToolJson })
 });
 
 export const recordHistoryTool = defineTool('record_history', {
@@ -83,7 +83,7 @@ export const recordHistoryTool = defineTool('record_history', {
 		model: Schema.String,
 		id: Schema.String,
 		at: Schema.optionalKey(ToolJson),
-		output: Schema.optionalKey(Schema.String)
+		name: Schema.optionalKey(Schema.String)
 	})
 });
 
@@ -110,7 +110,7 @@ export const describeTool = defineTool('describe_workspace', {
 	caller: 'any',
 	behavior: { data: true },
 	description:
-		"Apps, models, automations and row counts. With names: a model's card (fields, relations, searches, writes), an automation, or a call's exact input: '<model>.<verb>' of ctx.act, 'ctx.query.<model>[.<relation>]', 'ctx.run.<automation>', 'ctx.sync_control.<model>.<sync>', 'tools.<name>'. 'system': settings, connections, envoys and channel setup.",
+		"Apps, models, automations and row counts. With names: a model's card (fields, a row of each query, searches, writes), an automation, or a call's exact input: 'ctx.update.<model>' (or another write), 'ctx.query.<model>[.<query>]', 'ctx.run.<automation>', 'ctx.sync_control.<model>.<sync>', 'tools.<name>'. 'system': settings, connections, envoys and channel setup.",
 	parameters: Schema.Struct({ names: Schema.optionalKey(Schema.Array(Schema.String)) })
 });
 
@@ -143,7 +143,7 @@ export const settingsTool = defineTool('settings', {
 	policy: { audiences: ['staff', 'system'], child: false },
 	behavior: { data: true },
 	description:
-		'Use listed ops. Own notifications apply immediately. Admin ops need confirmation (member edits: ctx.act sys_user.update).',
+		"Changes settings, by the listed ops alone: describe_workspace 'system' reads what is set. Own notifications apply immediately. Admin ops need confirmation (member edits: ctx.update.sys_user).",
 	parameters: SettingsInput
 });
 
@@ -238,7 +238,7 @@ export const logsTool = defineTool('logs', {
 export const auditTool = defineTool('audit', {
 	caller: 'script',
 	behavior: { data: true },
-	description: 'Who did what, newest first. One event by id adds its payload.',
+	description: 'Who did what, newest first. One by id adds its payload.',
 	parameters: Schema.Struct({
 		id: Schema.optionalKey(Schema.String),
 		text,
@@ -483,7 +483,7 @@ export const runJsTool = (grant: {
 	behavior: { data: true },
 	description: [
 		...(grant.bundler === 'off' ? [] : ['Choose code or file.']),
-		'Inline TypeScript ≤128 KiB over ctx, the client of the workspace pages. No imports, fences, disk or timers. await ctx.query(…), ctx.act(…), tools.<name>(input) (call direct tools outside run_js). Return a value. Strict tsc checks it first: type what starts empty (const by: Record<string, number> = {}), guard null.',
+		'Inline TypeScript ≤128 KiB over ctx, the client of the workspace pages. No imports, fences, disk or timers. await ctx.query.<model>({ name, … }), ctx.update.<model>([…]), tools.<name>(input) (call direct tools outside run_js). Return a value. Strict tsc checks it first: type what starts empty (const by: Record<string, number> = {}), write a list of names as const, guard null. No try or .catch: a failed call ends the script and says why.',
 		'Read input.files[0].bytes.',
 		...(grant.files ? ['Attach requested files: return { files: [{ name, text }] } or use base64.'] : []),
 		...(grant.bundler === 'module' && grant.files
@@ -494,7 +494,7 @@ export const runJsTool = (grant: {
 		'text',
 		'END',
 		'return inputs.x',
-		'Write last. A hold stops the script. Approval runs only that write. Only similar `ctx.act` writes may be allowed for the session.',
+		'Write last. A hold stops the script. Approval runs only that write. Only similar writes may be allowed for the session.',
 		`${RUN_JS.wallMs / 1000} s wall, ${RUN_JS.toolCalls} host calls, ${RUN_JS.batch} per batch.`
 	].join('\n'),
 	input: model_schema(Schema.Struct({
@@ -554,7 +554,7 @@ export const ffmpegTool = defineTool('ffmpeg', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
-		"Runs ffmpeg 8 on pictures, video and sound. args as on its command line: after each -i a file id ('<id>#page=2' of a PDF, '<id>#image=1' of a document), last a plain output name; -i alone describes a file, -f null - answers a filter's log. Crop by fractions of iw and ih: a view is scaled down. transpose=1 turns clockwise, 2 counterclockwise. Pictures come into view; save: true also gives them to the person, once they look right; sound and video are always given. A file you opened is in view already: look closer only at what you could not read, all in one step.",
+		"Runs ffmpeg 8 on pictures, video and sound. args as on its command line: after each -i a file id ('<id>#page=2' of a PDF, '<id>#image=1' of a document), last a plain output name; -i alone describes a file, -f null - answers a filter's log. Crop by fractions of iw and ih, as a view is scaled down: ['-i', id, '-vf', 'crop=iw/2:ih/4:0:ih/2,scale=1600:-1', 'a.jpg']. transpose=1 turns clockwise, 2 counterclockwise. Pictures come into view; save: true also gives them to the person, once they look right; sound and video are always given. A file you opened is in view already: look closer only at what you could not read, all in one step.",
 	parameters: Schema.Struct({
 		args: Schema.Array(Schema.String),
 		save: Schema.optionalKey(Schema.Boolean)

@@ -9,17 +9,18 @@ export default automation({
 	on: [{ cron: '0 2 * * *' }], // integrations own webhooks; row writes run their model's effect
 	policies: ['<policy>'],
 	run: function* (input, ctx) {
-		const { rows } = (yield* ctx.query({ <model>: { fields: ['id', 'revision', '<field>'] } })).<model>;
+		const { rows } = yield* ctx.query.<model>({ name: 'default' }); // several at once: Effect.all({ … }, { concurrency: 'unbounded' })
 		const id = new_id('<model>');
 		const creates: CreateInput<'<model>'>[] = [{ <field>: <value> }];
 		const updates: { target: (typeof rows)[number]; set: UpdateInput<'<model>'> }[] = rows.map((row) => ({
 			target: row, // pass the read row directly (carries branded id + revision)
 			set: { <field>: <value> }
 		}));
-		yield* ctx.act({
-			...(creates.length > 0 ? { '<model>.create': creates.map((c, i) => (i === 0 ? { id, ...c } : c)) } : {}),
-			...(updates.length > 0 ? { '<model>.update': updates } : {})
-		});
+		// one write alone: yield* ctx.update.<model>(updates)
+		yield* ctx.transaction([
+			ctx.create.<model>(creates.map((c, i) => (i === 0 ? { id, ...c } : c))),
+			ctx.update.<model>(updates)
+		]);
 	}
 });
 ```

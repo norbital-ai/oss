@@ -13,7 +13,7 @@ const catalog = {
 		record_label: 'record.name',
 		label: ['name'],
 		search: ['name', 'code'],
-		output: 'directory',
+		query: 'directory',
 		fields: {
 			name: { kind: 'text' as const, label: 'Customer name' },
 			code: { kind: 'text' as const }
@@ -124,7 +124,7 @@ it('Find requires an explicit model, explains search fields and explains unindex
 			'Search by Customer name, code.'
 		);
 		expect(requests).toEqual([
-			{ customers: { search: 'Acme', limit: 8, output: 'directory', fields: ['name'] } }
+			{ customers: { search: 'Acme', limit: 8, query: 'directory', fields: ['name'] } }
 		]);
 		await search.fill('/notes Acme');
 		await expect.element(search).toBeEnabled();
@@ -220,7 +220,7 @@ it('Norbius slash and @ share scopes, skip unavailable models and insert scoped 
 		await userEvent.keyboard('{Enter}');
 		await expect.element(input).toHaveValue('[@Acme](customers/c1) ');
 		expect(requests).toEqual([
-			{ customers: { search: 'Acme', limit: 8, output: 'directory', fields: ['name'] } }
+			{ customers: { search: 'Acme', limit: 8, query: 'directory', fields: ['name'] } }
 		]);
 		await input.fill('@sales');
 		await userEvent.keyboard('{Enter}');
@@ -241,7 +241,7 @@ it('Norbius slash and @ share scopes, skip unavailable models and insert scoped 
 		await userEvent.keyboard('{Enter}');
 		await expect.element(input).toHaveValue('[@Acme](customers/c1) ');
 		expect(requests.at(-1)).toEqual({
-			customers: { search: 'Acme & Sons', limit: 8, output: 'directory', fields: ['name'] }
+			customers: { search: 'Acme & Sons', limit: 8, query: 'directory', fields: ['name'] }
 		});
 		// with nothing to pick, Enter is the message's own again (it sends)
 		let sent = 0;

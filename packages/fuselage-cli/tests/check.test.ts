@@ -448,7 +448,7 @@ describe('fuselage check', () => {
 		const scoped = (v: string) => ({
 			description: 'Scoped customers',
 			grants: {
-				customers: { outputs: { default: { scopes: { customers: { name: { eq: { var: v } } } } } } }
+				customers: { queries: { default: { scopes: { customers: { name: { eq: { var: v } } } } } } }
 			}
 		});
 		const m: EngineManifest = {
@@ -480,13 +480,13 @@ describe('fuselage check', () => {
 				}
 			},
 			policies: {
-				sync: { description: 'Sync', grants: { customers: { outputs: { default: {} } } } },
+				sync: { description: 'Sync', grants: { customers: { queries: { default: {} } } } },
 				instance: scoped('actor.instance'),
 				own: scoped('actor.id')
 			},
 			exposures: {
 				customers: {
-					outputs: { default: { customers: { fields: 'all' } } },
+					queries: { default: { customers: { fields: 'all' } } },
 					syncs: {
 						sheet: { with: 'file', parser: ['xlsx', 'csv'] },
 						ofx: {
@@ -504,7 +504,7 @@ describe('fuselage check', () => {
 					}
 				},
 				events: {
-					outputs: { default: { events: { fields: 'all' } } },
+					queries: { default: { events: { fields: 'all' } } },
 					syncs: {
 						calendar: {
 							with: 'calendar',
@@ -628,7 +628,7 @@ describe('fuselage check', () => {
 			"app/embed shop: embed: 'https://*.example' is an origin, https://host[:port] (no path, no wildcard)"
 		]);
 	});
-	it('a visitor or kiosk reads only named outputs that list their fields and the label; a run names declared policies (access/visitor-grant, access/kiosk-grant, automation/policies)', () => {
+	it('a visitor or kiosk reads only queries that list their fields and the label; a run names declared policies (access/visitor-grant, access/kiosk-grant, automation/policies)', () => {
 		const page = { title: 'P' };
 		const shop = { title: 'S', description: 'S', icon: 'x', pages: { home: page } };
 		const m: EngineManifest = {
@@ -642,7 +642,7 @@ describe('fuselage check', () => {
 			},
 			exposures: {
 				items: {
-					outputs: {
+					queries: {
 						default: { items: { fields: 'all' } },
 						public: { items: { fields: ['name'] } },
 						unlabelled: { items: { fields: ['cost'] } }
@@ -652,14 +652,14 @@ describe('fuselage check', () => {
 				}
 			},
 			policies: {
-				anyone: { description: 'a', grants: { items: { outputs: { public: {} } } } },
+				anyone: { description: 'a', grants: { items: { queries: { public: {} } } } },
 				wide: {
 					description: 'w',
-					grants: { items: { outputs: { default: {}, unlabelled: {} } } }
+					grants: { items: { queries: { default: {}, unlabelled: {} } } }
 				},
 				desk: {
 					description: 'd',
-					grants: { items: { outputs: { public: {} }, create: {}, delete: {} } }
+					grants: { items: { queries: { public: {} }, create: {}, delete: {} } }
 				}
 			},
 			apps: {
@@ -683,8 +683,8 @@ describe('fuselage check', () => {
 				.map((f) => `${f.code} ${f.message}`)
 		).toEqual([
 			"automation/policies orphan: policies: there is no policy 'nobody'",
-			"access/visitor-grant wide: public in app 'shop': items: output 'default' reads every field; a visitor reads a named output that lists its fields",
-			"access/visitor-grant wide: public in app 'shop': items: output 'unlabelled' lists the label (name)",
+			"access/visitor-grant wide: public in app 'shop': items: query 'default' reads every field; a visitor reads one that lists its fields",
+			"access/visitor-grant wide: public in app 'shop': items: query 'unlabelled' lists the label (name)",
 			"access/kiosk-grant desk: kiosk 'lobby': items.create lists its fields explicitly; a kiosk takes no open grant",
 			"access/kiosk-grant desk: kiosk 'lobby': items: a kiosk never deletes"
 		]);
@@ -764,7 +764,7 @@ describe('fuselage check', () => {
 		const scoped = (v: string) => ({
 			description: 'Own notes',
 			grants: {
-				notes: { outputs: { default: { scopes: { notes: { owner: { eq: { var: v } } } } } } }
+				notes: { queries: { default: { scopes: { notes: { owner: { eq: { var: v } } } } } } }
 			}
 		});
 		const m: EngineManifest = {
@@ -796,17 +796,17 @@ describe('fuselage check', () => {
 			expect(
 				codes({
 					'src/lib/bad.ts':
-						'export const f = function* (ctx) {\n\ttry {\n\t\tyield* ctx.query({});\n\t} catch {}\n};',
+						'export const f = function* (ctx) {\n\ttry {\n\t\tyield* ctx.query.o({});\n\t} catch {}\n};',
 					'src/lib/good.ts':
-						'export const f = function* (ctx) {\n\tyield* ctx.query({}).pipe(Effect.catch(() => Effect.void));\n\ttry { JSON.parse(s); } catch {}\n\ttry { run(function* () { yield* x; }); } catch {}\n};'
+						'export const f = function* (ctx) {\n\tyield* ctx.query.o({}).pipe(Effect.catch(() => Effect.void));\n\ttry { JSON.parse(s); } catch {}\n\ttry { run(function* () { yield* x; }); } catch {}\n};'
 				})
 			).toEqual(['check/try-yield src/lib/bad.ts:2']);
 		});
 		it('a read inside a row loop of any server module (check/read-in-loop)', () => {
 			const loop =
-				'export default model("o", { update: function* (changes, ctx) {\n\tfor (const c of changes) yield* ctx.query({});\n\tchanges.map(function* () { yield* ctx\n\t\t.query({}); });\n} });';
+				'export default model("o", { update: function* (changes, ctx) {\n\tfor (const c of changes) yield* ctx.query.o({});\n\tchanges.map(function* () { yield* ctx\n\t\t.query.o({}); });\n} });';
 			const once =
-				'export default model("o", { update: function* (changes, ctx) {\n\tconst all = yield* ctx.query({});\n\tfor (const c of yield* ctx.query({})) c;\n} });';
+				'export default model("o", { update: function* (changes, ctx) {\n\tconst all = yield* ctx.query.o({});\n\tfor (const c of yield* ctx.query.o({})) c;\n} });';
 			expect(
 				codes({
 					'src/data/model/o/+model.ts': loop,
@@ -820,48 +820,49 @@ describe('fuselage check', () => {
 				'check/read-in-loop src/lib/helper.ts:3'
 			]);
 		});
-		it('an act inside a loop without keyed external I/O (check/act-in-loop) and nested batched query (check/nested-batch-query)', () => {
+		it('a write inside a loop without keyed external I/O (check/write-in-loop) and nested batched query (check/nested-batch-query)', () => {
 			expect(
 				codes({
 					'src/automation/+bad.automation.ts':
-						'export default automation({ body: function* (_, ctx) {\n\tfor (const x of xs) yield* ctx.act({ "o.update": [x] });\n\tfor (const x of xs) { yield* ctx.request("x", {}); yield* ctx.act({ "o.update": [x] }, { key: x.id }); }\n\tyield* ctx.query({ o: {} }, function* (rows) {\n\t\tyield* ctx.query({ p: {} }, function* (inner) { void inner; });\n\t});\n} });'
+						'export default automation({ body: function* (_, ctx) {\n\tfor (const x of xs) yield* ctx.update.o([x]);\n\tfor (const x of xs) { yield* ctx.request("x", {}); yield* ctx.update.o([x], { key: x.id }); }\n\tyield* ctx.query.o({ name: "default" }, function* (rows) {\n\t\tyield* ctx.query.p({ name: "default" }, function* (inner) { void inner; });\n\t});\n} });'
 				})
 			).toEqual([
 				'check/nested-batch-query src/automation/+bad.automation.ts:5',
-				'check/act-in-loop src/automation/+bad.automation.ts:2'
+				'check/write-in-loop src/automation/+bad.automation.ts:2'
 			]);
 		});
 		it('spots repeated Effect reads and commits and allows one bulk lookup and commit', () => {
 			expect(codes({
 				'src/lib/rates.ts': [
 					'export function* apply(rows, ctx) {',
-					'  yield* Effect.forEach(rows, row => ctx.query({ rates: { where: { id: row.id } } }));',
-					'  yield* Effect.forEach(rows, row => ctx.act({ "o.update": [row] }));',
-					'  const rates = yield* ctx.query({ rates: { where: { id: { in: rows.map(r => r.id) } } } });',
-					'  return yield* ctx.act({ "o.update": rows });',
+					'  yield* Effect.forEach(rows, row => ctx.query.rates({ name: "default", where: { id: row.id } }));',
+					'  yield* Effect.forEach(rows, row => ctx.update.o([row]));',
+					'  const rates = yield* ctx.query.rates({ name: "default", where: { id: { in: rows.map(r => r.id) } } });',
+					'  yield* Effect.forEach(rows, row => ctx.transaction([ctx.update.o([row]), ctx.update.p([row])]));',
+					'  return yield* ctx.transaction(rows.map(row => ctx.update.o([row])));',
 					'}'
 				].join('\n')
-			})).toEqual(['check/read-in-loop src/lib/rates.ts:2', 'check/act-in-loop src/lib/rates.ts:3']);
+			})).toEqual(['check/read-in-loop src/lib/rates.ts:2', 'check/write-in-loop src/lib/rates.ts:3', 'check/write-in-loop src/lib/rates.ts:5']);
 		});
 		it('distinguishes a single Effect value from iteration in a pipeline', () => {
 			expect(codes({
 				'src/lib/effects.ts': [
 					'export function* apply(rows, ctx) {',
-					'  yield* ctx.query({ rates: {} }).pipe(Effect.flatMap(result => ctx.act({ "o.update": result.rows })));',
-					'  yield* rows.pipe(Effect.forEach(row => ctx.act({ "o.update": [row] }), { concurrency: 2 }));',
-					'  yield* Effect.reduce(rows, 0, (total, row) => ctx.query({ rates: { where: { id: row.id } } }));',
+					'  yield* ctx.query.rates({ name: "default" }).pipe(Effect.flatMap(result => ctx.update.o(result.rows)));',
+					'  yield* rows.pipe(Effect.forEach(row => ctx.update.o([row]), { concurrency: 2 }));',
+					'  yield* Effect.reduce(rows, 0, (total, row) => ctx.query.rates({ name: "default", where: { id: row.id } }));',
 					'}'
 				].join('\n')
-			})).toEqual(['check/read-in-loop src/lib/effects.ts:4', 'check/act-in-loop src/lib/effects.ts:3']);
+			})).toEqual(['check/read-in-loop src/lib/effects.ts:4', 'check/write-in-loop src/lib/effects.ts:3']);
 		});
 		it('distinguishes groups of keys from a point lookup disguised as a list', () => {
 			expect(codes({
 				'src/lib/groups.ts': [
 					'export function* apply(groups, ctx) {',
-					'  yield* Effect.forEach(groups, ids => ctx.query({ rows: { where: { id: { in: ids } } } }));',
-					'  yield* Effect.forEach(groups, items => ctx.query({ rows: { where: { id: { in: items.map(x => x.id) } } } }));',
-					'  yield* Effect.forEach(groups, row => ctx.query({ rows: { where: { id: { in: [row.id] } } } }));',
-					'  yield* Effect.forEach(groups, items => ctx.query({ rows: { where: { or: items.map(x => ({id: x.id})) } } }));',
+					'  yield* Effect.forEach(groups, ids => ctx.query.rows({ name: "default", where: { id: { in: ids } } }));',
+					'  yield* Effect.forEach(groups, items => ctx.query.rows({ name: "default", where: { id: { in: items.map(x => x.id) } } }));',
+					'  yield* Effect.forEach(groups, row => ctx.query.rows({ name: "default", where: { id: { in: [row.id] } } }));',
+					'  yield* Effect.forEach(groups, items => ctx.query.rows({ name: "default", where: { or: items.map(x => ({id: x.id})) } }));',
 					'}'
 				].join('\n')
 			})).toEqual(['check/read-in-loop src/lib/groups.ts:4']);
@@ -875,19 +876,19 @@ describe('fuselage check', () => {
 				})
 			).toEqual(['check/set-before src/lib/bad.ts:1']);
 		});
-		it('two acts with nothing yielded between them, not two arms of one if or ?: nor after an exiting branch (check/act-split)', () => {
+		it('two writes with nothing yielded between them, not two arms of one if or ?: nor after an exiting branch (check/write-split)', () => {
 			expect(
 				codes({
 					'src/lib/bad.ts':
-						'export const f = function* (ctx) {\n\tif (a) yield* ctx.act({ x: [] });\n\tif (b) yield* ctx.act({ y: [] });\n};',
+						'export const f = function* (ctx) {\n\tif (a) yield* ctx.update.x([]);\n\tif (b) yield* ctx.update.y([]);\n};',
 					'src/lib/good.ts':
-						'export const f = function* (ctx) {\n\tyield* ctx.act({ x: [], y: [] });\n\tyield* ctx.query({});\n\tif (a) yield* ctx.act({ x: [] });\n\telse yield* ctx.act({ y: [] });\n\tyield* ctx.query({});\n\tyield* ctx.act({ z: [] });\n};',
+						'export const f = function* (ctx) {\n\tyield* ctx.transaction([ctx.update.x([]), ctx.update.y([])]);\n\tyield* ctx.query.o({});\n\tif (a) yield* ctx.update.x([]);\n\telse yield* ctx.update.y([]);\n\tyield* ctx.query.o({});\n\tyield* ctx.update.z([]);\n};',
 					'src/lib/either.ts':
-						'export const f = function* (ctx) {\n\tconst r = a ? yield* ctx.act({ x: [] }) : yield* ctx.act({ y: [] });\n};',
+						'export const f = function* (ctx) {\n\tconst r = a ? yield* ctx.update.x([]) : yield* ctx.update.y([]);\n};',
 					'src/lib/early.ts':
-						'export const f = function* (ctx) {\n\tif (a) {\n\t\tyield* ctx.act({ x: [] });\n\t\treturn;\n\t}\n\tyield* ctx.act({ y: [] });\n};'
+						'export const f = function* (ctx) {\n\tif (a) {\n\t\tyield* ctx.update.x([]);\n\t\treturn;\n\t}\n\tyield* ctx.update.y([]);\n};'
 				})
-			).toEqual(['check/act-split src/lib/bad.ts:3']);
+			).toEqual(['check/write-split src/lib/bad.ts:3']);
 		});
 		it('validates time trigger and write trigger manifest rules', () => {
 			const m: EngineManifest = {
@@ -1472,7 +1473,7 @@ describe('fuselage check', () => {
 		expect(
 			check(`
 				<script lang="ts">let { ctx, id } = $props();</script>
-				{#await ctx.query({ items: { where: { id: { eq: id } } } })}<p>...</p>{:then r}{r.items.rows.length}{/await}
+				{#await ctx.query.items({ name: 'default', where: { id: { eq: id } } })}<p>...</p>{:then r}{r.items.rows.length}{/await}
 				{#await ctx.history('items', id)}<p>...</p>{:then h}{h.length}{/await}
 			`)
 		).toHaveLength(2);
@@ -1481,9 +1482,9 @@ describe('fuselage check', () => {
 		expect(
 			check(`
 				<script lang="ts">let { ctx, items } = $props();</script>
-				<p>{ctx.query({ items: {} }).current?.items.rows.length}</p>
+				<p>{ctx.query.items({ name: 'default' }).current?.items.rows.length}</p>
 				{#each items as item (item.id)}
-					{@const row = ctx.query({ items: { where: { id: { eq: item.id } } } })}
+					{@const row = ctx.query.items({ name: 'default', where: { id: { eq: item.id } } })}
 					<span>{row.current?.items.rows[0]?.id}</span>
 				{/each}
 			`)
@@ -1494,7 +1495,7 @@ describe('fuselage check', () => {
 			check(`
 				<script lang="ts">
 					let { ctx, id } = $props();
-					const data = $derived(await ctx.query({ items: { where: { id: { eq: id } } } }));
+					const data = $derived(await ctx.query.items({ name: 'default', where: { id: { eq: id } } }));
 				</script>
 				<p>{data.items.rows.length}</p>
 			`)
@@ -1505,12 +1506,12 @@ describe('fuselage check', () => {
 			check(`
 				<script lang="ts">
 					let { ctx, id } = $props();
-					const items = $derived(ctx.query({ items: { where: { id: { eq: id } } } }));
+					const items = $derived(ctx.query.items({ name: 'default', where: { id: { eq: id } } }));
 					const history = $derived(ctx.history('items', id));
-					async function loadOnce() { return await ctx.query({ items: { limit: 1 } }); }
+					async function loadOnce() { return await ctx.query.items({ name: 'default', limit: 1 }); }
 				</script>
 				<p>{items.current?.items.rows.length ?? 0} / {history.current?.length ?? 0}</p>
-				<button onclick={async () => { await ctx.query({ items: { limit: 1 } }); }}>Check</button>
+				<button onclick={async () => { await ctx.query.items({ name: 'default', limit: 1 }); }}>Check</button>
 			`)
 		).toEqual([]);
 	});
@@ -1756,7 +1757,7 @@ describe('fuselage check', () => {
 		]);
 	});
 
-	it('flags discarded yield*/await ctx.act(...) outcomes in Svelte files (check/act-outcome-ignored)', () => {
+	it('flags discarded yield*/await write outcomes in Svelte files (check/write-outcome-ignored)', () => {
 		const found = sourceRules(
 			emptyManifest,
 			new Map([
@@ -1766,18 +1767,18 @@ describe('fuselage check', () => {
 						'<script lang="ts">',
 						'\tfunction save() {',
 						'\t\treturn Effect.gen(function* () {',
-						'\t\t\tyield* ctx.act({ "orders.update": [] });',
-						'\t\t\tconst outcome = yield* ctx.act({ "orders.update": [] });',
-						'\t\t\tyield* ctx.act({ "orders.update": [] }).pipe(Effect.tap(() => Effect.void));',
-						'\t\t\t// fuselage-check:allow act-outcome-ignored',
-						'\t\t\tyield* ctx.act({ "orders.delete": [] });',
-						'\t\t\treturn yield* ctx.act({ "orders.create": [] });',
+						'\t\t\tyield* ctx.update.orders([]);',
+						'\t\t\tconst outcome = yield* ctx.update.orders([]);',
+						'\t\t\tyield* ctx.update.orders([]).pipe(Effect.tap(() => Effect.void));',
+						'\t\t\t// fuselage-check:allow write-outcome-ignored',
+						'\t\t\tyield* ctx.delete.orders([]);',
+						'\t\t\treturn yield* ctx.create.orders([]);',
 						'\t\t});',
 						'\t}',
 						'\tasync function saveAsync() {',
-						'\t\tawait ctx.act({ "orders.update": [] });',
-						'\t\tconst res = await ctx.act({ "orders.update": [] });',
-						'\t\thandle(await ctx.act({ "orders.update": [] }));',
+						'\t\tawait ctx.update.orders([]);',
+						'\t\tconst res = await ctx.update.orders([]);',
+						'\t\thandle(await ctx.update.orders([]));',
 						'\t}',
 						'</script>'
 					].join('\n')
@@ -1787,18 +1788,18 @@ describe('fuselage check', () => {
 					[
 						'<script lang="ts">',
 						'\tconst run = function* () {',
-						'\t\tif (ready) yield* ctx.act({ "orders.update": [] });',
+						'\t\tif (ready) yield* ctx.update.orders([]);',
 						'\t};',
 						'</script>'
 					].join('\n')
 				],
 				[
 					'src/automation/+job.automation.ts',
-					'export default automation({ run: function* (_, ctx) { yield* ctx.act({ "orders.update": [] }); } });'
+					'export default automation({ run: function* (_, ctx) { yield* ctx.update.orders([]); } });'
 				]
 			]),
 			[]
-		).filter((f) => f.code === 'check/act-outcome-ignored');
+		).filter((f) => f.code === 'check/write-outcome-ignored');
 		expect(found.map((f) => `${f.path}:${f.line}`)).toEqual([
 			'src/app/sales/+orders.page.svelte:4',
 			'src/app/sales/+orders.page.svelte:13',
@@ -1895,7 +1896,7 @@ describe('fuselage check', () => {
 			models: { orders: { description: 'Orders', fields: { title: { kind: 'text' } } } },
 			exposures: {
 				orders: {
-					outputs: { default: { orders: { fields: 'all' } } },
+					queries: { default: { orders: { fields: 'all' } } },
 					syncs: { sheet: { with: 'file' } }
 				}
 			},

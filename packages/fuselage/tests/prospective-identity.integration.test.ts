@@ -52,7 +52,7 @@ const manifest: EngineManifest = {
 	exposures: {
 		...base.exposures,
 		sources: {
-			outputs: { default: { sources: { fields: 'all' } } },
+			queries: { default: { sources: { fields: 'all' } } },
 			create: {
 				columns: {
 					sources: ['reference'],
@@ -62,14 +62,14 @@ const manifest: EngineManifest = {
 			}
 		},
 		accounts: {
-			outputs: { default: { accounts: { fields: 'all' }, 'accounts.entries': { fields: 'all' } } },
+			queries: { default: { accounts: { fields: 'all' }, 'accounts.entries': { fields: 'all' } } },
 			create: {
 				columns: { accounts: ['code', 'source_id'], 'accounts.entries': ['memo', 'amount'] }
 			},
 			update: { columns: { accounts: ['state'], 'accounts.entries': ['memo', 'amount'] } }
 		},
 		entries: {
-			outputs: { default: { entries: { fields: 'all' } } },
+			queries: { default: { entries: { fields: 'all' } } },
 			create: { columns: { entries: ['memo', 'amount', 'account_id'] }, transform: true }
 		}
 	}
@@ -177,7 +177,7 @@ const fixture = Effect.gen(function* () {
 							read: { kind: 'request', roots: [{ root: query.model, read: query, prospective: true }] }
 						}
 					]);
-					// the root's page, as an `as_of: 'act'` root answers it
+					// the root's page, as an `as_of: 'write'` root answers it
 					const answer =
 						answered?.ok === true && Predicate.isObject(answered.value)
 							? { ok: true as const, value: answered.value[query.model] ?? null }

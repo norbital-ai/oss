@@ -38,13 +38,13 @@ import type { InferTool } from '../agent/ai.ts';
 import type { InferProgress } from '../agent/infer-turns.ts';
 import { infer_facility } from '../agent/infer.ts';
 import { catalog_of } from '../access/pred.ts';
-import { readsAny, viewOutput } from '../access/authority.ts';
+import { readsAny, viewQuery } from '../access/authority.ts';
 import { midnight, startOfDate } from '../query/eval.ts';
 import { materialize } from '../runs/time.ts';
 import {
 	can_aggregate_where,
 	catalog_for,
-	DEFAULT_OUTPUT,
+	DEFAULT_QUERY,
 	exposed_field,
 	KindSpec,
 	UNSORTABLE,
@@ -647,9 +647,9 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 		cat = catalog_of(m);
 	const reads = (a: Authority, c: string) => readsAny(a, c);
 	const viewOf = (a: Authority, c: string) => {
-		const output = viewOutput(m, a, c) ?? DEFAULT_OUTPUT;
-		return catalog_for(cat, c, output).pipe(
-			Effect.map((view) => ({ output, cat: view })),
+		const query = viewQuery(m, a, c) ?? DEFAULT_QUERY;
+		return catalog_for(cat, c, query).pipe(
+			Effect.map((view) => ({ query, cat: view })),
 			Effect.mapError(from_store)
 		);
 	};
@@ -660,7 +660,7 @@ function make_filter_describe(cfg: FilterDescribeConfig) {
 	) {
 		const v = yield* viewOf(a, c);
 		const read = yield* ir.read(v.cat, c, q);
-		return v.output === DEFAULT_OUTPUT ? read : { ...read, output: v.output };
+		return v.query === DEFAULT_QUERY ? read : { ...read, query: v.query };
 	});
 	const owner = (x: ExposureInfo) => x.path.split('.')[0] ?? x.path;
 	const spec = (c: string, f: string) => m.models[c]?.fields[f];

@@ -33,7 +33,7 @@ export type HistoryEntry = {
 	readonly restored_from: number | null;
 	/** The approval request this revision belongs to and that request's status now. */
 	readonly approval: { readonly request: string; readonly status: ApprovalStatus | null } | null;
-	/** The fields this revision wrote, as the read's output shows them. */
+	/** The fields this revision wrote, as the read's query shows them. */
 	readonly changed: Readonly<Record<string, Json>>;
 	readonly schema_version: string;
 	readonly incompatible: readonly string[];
@@ -275,21 +275,21 @@ export type ViewFuselage = {
 	/** Re-reads mounted queries without a polling timer. */
 	refresh(): Effect.Effect<void, Error>;
 	/**
-	 * One read request (`query({ <root>: { where?, fields?, order_by?, limit?, after?, search? }, '<root>.<layer>': { … } })`),
+	 * One read request (`query({ <root>: { query?, where?, fields?, order_by?, limit?, after?, search?, <relation>: { … } } })`),
 	 * answered as a page per root; a declared layer nests under its relation in each row.
 	 */
 	query(request: { readonly [path: string]: Json }): Query<QueryAnswer>;
-	/** Internal model-view read: the host selects and validates every promised default-output list field. */
+	/** Internal model-view read: the host selects and validates every list field the default query promises. */
 	model_query<C extends ModelKey>(model: C, request: Readonly<Record<string, Json>>, mode: 'list'): Query<QueryAnswer<RowOf<C> & Row>>;
-	/** Internal record-view read: the host selects and validates the complete default-output record. */
+	/** Internal record-view read: the host selects and validates the default query's complete record. */
 	model_query<C extends ModelKey>(model: C, request: Readonly<Record<string, Json>>, mode: 'record'): Query<QueryAnswer<RecordOf<C> & Row>>;
 	/** Internal source-linked model branch; a local source keeps its own rows instead. */
 	source_query<S extends ViewSource>(source: S, request: Readonly<Record<string, Json>>): Query<QueryAnswer<SourceRow<S> & Partial<SourceColumns<S>>>>;
 	/**
-	 * Internal projection for an authored representation of a row read through `output` (absent: the view output); null
+	 * Internal projection for an authored representation of a row read through `query` (absent: the view query); null
 	 * leaves narrower authorized data with the native view.
 	 */
-	project_record<C extends ModelKey>(model: C, record: Row, output?: string): (RecordOf<C> & Row) | null;
+	project_record<C extends ModelKey>(model: C, record: Row, query?: string): (RecordOf<C> & Row) | null;
 	/** Without `by`, one row over the scope (`Values`); with `by`, a page of buckets (`Page<Values>`). */
 	aggregate(model: string, args: Values & { readonly by: Value }): Query<Page<Values>>;
 	aggregate(model: string, args: Value): Query<Values | Page<Values>>;
@@ -297,9 +297,9 @@ export type ViewFuselage = {
 	history<C extends ModelKey>(
 		model: C,
 		id: string,
-		options: { at?: Json; output?: string; view: true }
+		options: { at?: Json; name?: string; view: true }
 	): Query<(HistorySnapshot & { readonly projection: (RecordOf<C> & Row) | null }) | null>;
-	history(model: string, id: string, options?: { at?: Json; output?: string }): Query<readonly HistoryEntry[]>;
+	history(model: string, id: string, options?: { at?: Json; name?: string }): Query<readonly HistoryEntry[]>;
 	/** With a unit, reactive (it changes at each minute, hour or day in the workspace zone); without, the page's open. */
 	clock(unit?: 'minute' | 'hour' | 'day'): Clock;
 	/** `query` with its rows' permissions; absent on a host that judges none, where a view leaves every control to the act. */
@@ -313,6 +313,8 @@ export type ViewFuselage = {
 		acts: Readonly<Record<string, Value>>,
 		options?: { key?: string }
 	): Effect.Effect<ActSuccess, ActFailure>;
+	/** The page's own writes, not yet sent, as `act` takes them. */
+	acts_of(writes: readonly object[]): Readonly<Record<string, Value>>;
 	/**
 	 * Per-record restore: `preview` says what taking a live record's own fields back to a past revision would
 	 * write; `run` writes it as one update observed at `live`, recorded in history as restored from that revision.

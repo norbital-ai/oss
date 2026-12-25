@@ -39,7 +39,7 @@ export const shop = {
 	},
 	exposures: {
 		orders: {
-			outputs: {
+			queries: {
 				default: {
 					orders: { fields: 'all' },
 					'orders.lines': { fields: ['product', 'quantity'] },
@@ -50,21 +50,21 @@ export const shop = {
 			create: { columns: { orders: ['title', 'net', 'due_on', 'depot'] } }
 		},
 		lines: {
-			outputs: { default: { lines: { fields: 'all' } } },
+			queries: { default: { lines: { fields: 'all' } } },
 			create: { columns: { lines: ['order', 'product', 'quantity'] } }
 		},
 		products: {
-			outputs: {
+			queries: {
 				default: { products: { fields: 'all' }, 'products.maker': { fields: ['name'] } }
 			},
 			create: { columns: { products: ['code', 'name', 'spec', 'maker'] } }
 		},
 		makers: {
-			outputs: { default: { makers: { fields: 'all' } } },
+			queries: { default: { makers: { fields: 'all' } } },
 			create: { columns: { makers: ['name', 'country'] } }
 		},
 		depots: {
-			outputs: { default: { depots: { fields: 'all' } } },
+			queries: { default: { depots: { fields: 'all' } } },
 			create: { columns: { depots: ['name'] } }
 		}
 	},
@@ -72,8 +72,8 @@ export const shop = {
 		clerk: {
 			description: 'Reads orders and the products of one maker code',
 			grants: {
-				orders: { outputs: { default: {} } },
-				products: { outputs: { default: { scopes: { products: { code: { eq: 'P-1' } } } } } }
+				orders: { queries: { default: {} } },
+				products: { queries: { default: { scopes: { products: { code: { eq: 'P-1' } } } } } }
 			}
 		}
 	},

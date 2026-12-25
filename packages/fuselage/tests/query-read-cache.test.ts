@@ -48,7 +48,7 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		orders: {
-			outputs: {
+			queries: {
 				default: { orders: { fields: ['title', 'customer', 'email', 'owner', 'team'] } }
 			},
 			create: { columns: { orders: ['title', 'customer', 'email', 'owner', 'team'] } },
@@ -61,7 +61,7 @@ const manifest: EngineManifest = {
 			description: 'Reads orders belonging to caller teams',
 			grants: {
 				orders: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: { orders: { team: { in: { var: 'actor.teams' } } } }
 						}
@@ -73,7 +73,7 @@ const manifest: EngineManifest = {
 			description: 'Reads only own orders',
 			grants: {
 				orders: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: { orders: { owner: { eq: { var: 'actor.id' } } } }
 						}
@@ -384,19 +384,19 @@ describe('read_engine parameterized & cross-user SQL plan cache', () => {
 					},
 					exposures: {
 						accounts: {
-							outputs: { default: { accounts: { fields: ['name', 'region'] } } },
+							queries: { default: { accounts: { fields: ['name', 'region'] } } },
 							create: { columns: { accounts: ['name', 'region'] } },
 							update: { columns: { accounts: ['name', 'region'] } },
 							delete: {}
 						},
 						vendors: {
-							outputs: { default: { vendors: { fields: ['name'] } } },
+							queries: { default: { vendors: { fields: ['name'] } } },
 							create: { columns: { vendors: ['name'] } },
 							update: { columns: { vendors: ['name'] } },
 							delete: {}
 						},
 						invoices: {
-							outputs: {
+							queries: {
 								default: {
 									invoices: { fields: ['title', 'amount', 'account', 'party'] },
 									'invoices.account': { fields: ['name', 'region'] },
@@ -412,19 +412,19 @@ describe('read_engine parameterized & cross-user SQL plan cache', () => {
 						all_accounts: {
 							description: 'Reads all invoices and all accounts',
 							grants: {
-								invoices: { outputs: { default: {} } },
-								accounts: { outputs: { default: {} } },
-								vendors: { outputs: { default: {} } }
+								invoices: { queries: { default: {} } },
+								accounts: { queries: { default: {} } },
+								vendors: { queries: { default: {} } }
 							}
 						},
 						eu_accounts: {
 							description: 'Identical invoices grant, restricted accounts grant',
 							grants: {
-								invoices: { outputs: { default: {} } },
+								invoices: { queries: { default: {} } },
 								accounts: {
-									outputs: { default: { scopes: { accounts: { region: { eq: 'EU' } } } } }
+									queries: { default: { scopes: { accounts: { region: { eq: 'EU' } } } } }
 								},
-								vendors: { outputs: { default: {} } }
+								vendors: { queries: { default: {} } }
 							}
 						}
 					},

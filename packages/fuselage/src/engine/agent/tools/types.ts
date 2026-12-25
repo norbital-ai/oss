@@ -18,7 +18,7 @@ import type { Authority, Bindings } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
 import type { SkillSpec } from '../../manifest.ts';
 import type { Geo, LogsShape } from '../../ports.ts';
-import { LayerRequestSchema } from '../../../protocol/read-request.ts';
+import { NamedReadSchema } from '../../../protocol/read-request.ts';
 import type { ToolAnswer } from '../ai.ts';
 import type { NotifyChannel, NotifySubscription } from '../completion-notice.ts';
 import type { AgentEngine as Engine } from '../index.ts';
@@ -304,7 +304,7 @@ export const RunInput = Schema.Struct({ automation: Schema.String, input: ToolJs
 /**
  * A `settings` call: the person's own `notifications`, or one of the Settings page's operations (`SettingsOp`) with that
  * page's input, which an administrator's Norbius may make on a card: never a secret, an API key, or a spending limit.
- * Member updates are `ctx.act`'s `sys_user.update`.
+ * Member updates are `ctx.update.sys_user`.
  */
 export const SettingsInput = Schema.Struct({
 	op: Schema.Literals([
@@ -355,7 +355,7 @@ export const Decide = Schema.Struct({
 });
 
 const ReadOptions = (() => {
-	const { order_by: _orderBy, aggregate, ...fields } = LayerRequestSchema.fields;
+	const { order_by: _orderBy, aggregate, ...fields } = NamedReadSchema.fields;
 	return Schema.Struct({
 		...fields,
 		order_by: Schema.optionalKey(ToolJson),
@@ -364,12 +364,4 @@ const ReadOptions = (() => {
 		)
 	});
 })();
-
-const ReadNode = Schema.StructWithRest(ReadOptions, [
-	Schema.Record(
-		Schema.String.check(Schema.makeFilter((name) => !Object.hasOwn(ReadOptions.fields, name))),
-		ToolJson
-	)
-]);
-
-export const ReadInput = Schema.Struct({ request: Schema.Record(Schema.String, ReadNode) });
+export const ReadInput = Schema.Struct({ model: Schema.String, read: ReadOptions });

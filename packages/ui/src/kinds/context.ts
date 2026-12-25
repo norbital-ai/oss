@@ -50,9 +50,9 @@ export type ModelExposure = {
 	audit?: false;
 	/** Model fields the caller may read or write (hidden ones included; `hidden` renders nothing). */
 	fields: Fields;
-	/** Fields and references a form may write and the caller's read output leaves out: no view reads them. */
+	/** Fields and references a form may write and the query the caller's views read leaves out: no view reads them. */
 	write_only?: readonly string[];
-	/** Non-hidden model fields omitted by the caller's read output: rendered in place as redacted without shifting layout. */
+	/** Non-hidden model fields omitted by the query the caller's views read: rendered in place as redacted without shifting layout. */
 	redacted?: Readonly<Record<string, { readonly wide?: true; readonly label?: string }>>;
 	/** One-relations as FK columns: `holder` → `employees`. A polymorphic ref lists every target. */
 	relations?: {
@@ -65,16 +65,16 @@ export type ModelExposure = {
 			where?: Where;
 		};
 	};
-	/** The root's declared one-level read layers (`'<model>.<rel>'`'s `rel`): the relations a list read may nest. */
+	/** The one-level layers the root's query declares (`'<model>.<rel>'`'s `rel`): the relations a list read may nest. */
 	layers?: readonly string[];
 	/** Many-relations (inverses) the model exposes; each child is the model whose relation names it as `inverse`. */
 	many?: readonly string[];
 	/** Read-side inverse identities; each child is read independently through its own policy. */
 	children?: Readonly<Record<string, Pick<ChildInput, 'model' | 'parent' | 'owned'>>>;
-	/** The named read output the caller's views read (absent: `default`); its fields, relations and layers are these. */
-	output?: string;
-	/** The other outputs the caller reads this model through: a record view reads a row `output` misses in the first that holds it. */
-	outputs?: readonly string[];
+	/** The named query the caller's views read (absent: `default`); its fields, relations and layers are these. */
+	query?: string;
+	/** The other queries the caller reads this model through: a record view reads a row `query` misses in the first that holds it. */
+	queries?: readonly string[];
 	create?: {
 		columns: readonly string[];
 		filled?: readonly string[];

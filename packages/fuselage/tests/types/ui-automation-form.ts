@@ -65,8 +65,8 @@ Form(null, { ctx: ui, of: { automation: 'render' }, fields: ['missing_field'] })
 // @ts-expect-error A record target belongs in the explicit automation input.
 Form(null, { ctx: ui, of: { automation: 'render' }, id: order });
 
-ctx.query({ sites: { fields: ['name', 'rating', 'checklist'], limit: 1 } }).pipe(
-	Effect.map(({ sites }) => {
+ctx.query.sites({ name: 'default', limit: 1 }).pipe(
+	Effect.map((sites) => {
 		Table(null, { ctx: ui, of: sites.rows, columns: ['name', 'rating', 'checklist'] });
 		// @ts-expect-error A picked row never gains fields through a loose ui registry fallback.
 		Table(null, { ctx: ui, of: sites.rows, columns: ['due'] });

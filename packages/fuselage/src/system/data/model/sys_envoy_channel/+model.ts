@@ -24,7 +24,7 @@ export default bind_system_model('sys_envoy_channel')({
 		one_per_envoy_channel: { unique: ['envoy', 'integration'] }
 	},
 	table: { primary: 'uuid' },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['envoy', 'integration', 'scope', 'group_messages', 'active'] },
 	update: { fields: ['scope', 'group_messages', 'active'] },
 	delete: {}

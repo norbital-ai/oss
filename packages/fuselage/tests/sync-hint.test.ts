@@ -18,7 +18,7 @@ const manifest = (syncs: ExposureSpec['syncs']) =>
 				}
 			},
 			relationships: {},
-			exposures: { contacts: { outputs: { default: { contacts: { fields: 'all' } } }, syncs } },
+			exposures: { contacts: { queries: { default: { contacts: { fields: 'all' } } }, syncs } },
 			integrations: {
 				crm: { description: 'CRM', driver: 'http', http: { base_url: 'https://crm.test' } },
 				other: { description: 'Other', driver: 'http', http: { base_url: 'https://other.test' } }

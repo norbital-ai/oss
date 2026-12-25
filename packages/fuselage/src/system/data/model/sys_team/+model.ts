@@ -17,7 +17,7 @@ export default bind_system_model('sys_team')({
 		revision: { kind: 'int', default: 1 }
 	},
 	table: { primary: 'text' },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['name', 'parent', 'policies'] },
 	update: { fields: ['name', 'parent', 'policies'] },
 	delete: {}

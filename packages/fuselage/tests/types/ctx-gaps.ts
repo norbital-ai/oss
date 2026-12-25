@@ -17,23 +17,21 @@ const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 automation({
 	...rt.orders_submit.spec,
 	run: function* (_, ctx) {
-		const near = yield* ctx.query({
-			orders: {
+		const near = yield* ctx.query.orders({
+				name: 'default',
 				search: { by_colour: { lab: [1, 2, 3] } },
 				limit: 3,
-				fields: ['note']
-			}
-		});
-		const first = near.orders.rows[0];
+			});
+		const first = near.rows[0];
 		if (first === undefined) return;
 		const d: number = first.$distance;
 		const n: string | null = first.note;
 		void d;
 		void n;
 		// @ts-expect-error S1 an undeclared similarity
-		yield* ctx.query({ orders: { search: { by_shape: {} }, limit: 1 } });
+		yield* ctx.query.orders({ name: 'default', search: { by_shape: {} }, limit: 1 });
 		// @ts-expect-error S2 a similarity input of the wrong shape
-		yield* ctx.query({ orders: { search: { by_colour: { lab: 'red' } }, limit: 1 } });
+		yield* ctx.query.orders({ name: 'default', search: { by_colour: { lab: 'red' } }, limit: 1 });
 	}
 });
 is<Eq<'refuse' extends keyof AutomationCtx ? 1 : 0, 1>>();
@@ -42,10 +40,9 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query({ orders: { where: { id: { eq: targetId } }, limit: 1 } })).orders
-				.rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
-		yield* ctx.act({ 'orders.update': [{ target, set: { note: 'observed' } }] });
+		yield* ctx.update.orders([{ target, set: { note: 'observed' } }]);
 	}
 });
 
@@ -53,12 +50,12 @@ automation({
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
-		const { notices, notice_notes } = yield* ctx.query({ notices: { fields: ['id'] }, notice_notes: { fields: ['id', 'revision'] } });
+		const { notices, notice_notes } = yield* Effect.all({ notices: ctx.query.notices({ name: 'default' }), notice_notes: ctx.query.notice_notes({ name: 'default' }) }, { concurrency: 'unbounded' });
 		const notice = notices.rows[0], note = notice_notes.rows[0];
-		if (notice !== undefined) yield* ctx.act({ 'notice_notes.import': {
+		if (notice !== undefined) yield* ctx.import.notice_notes({
 			rows: [{ notice: notice.id, note: 'x' }], on_conflict: 'update'
-		} });
-		if (note !== undefined) yield* ctx.act({ 'notice_notes.update': [{ target: note, set: { note: 'y' } }] });
+		});
+		if (note !== undefined) yield* ctx.update.notice_notes([{ target: note, set: { note: 'y' } }]);
 		return 1;
 	}
 });
@@ -73,7 +70,7 @@ is<
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
-		yield* ctx.act({ 'customers.create': [{ email: 'a@b.c' }] });
+		yield* ctx.create.customers([{ email: 'a@b.c' }]);
 		return 1;
 	}
 });

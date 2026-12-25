@@ -70,7 +70,7 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 					configuration: Json,
 					state = 'connected'
 				) {
-					const made = yield* admin.act({
+					const made = yield* admin.wire_act({
 						'sys_integration.create': [{ integration: 'mcp', name, owner: null, configuration }]
 					});
 					const id = made.kind === 'committed' ? made.records[0]?.id : undefined;
@@ -107,7 +107,7 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				// a row needs an address and whose account it uses
 				expect(
 					yield* Effect.flip(
-						admin.act({
+						admin.wire_act({
 							'sys_integration.create': [
 								{
 									integration: 'mcp',
@@ -270,7 +270,7 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				expect(yield* Effect.flip(mcp.call(close, {}, sales.authority))).toMatchObject({
 					_tag: 'Unavailable'
 				});
-				yield* admin.act({
+				yield* admin.wire_act({
 					'sys_integration.update': [
 						{
 							target: { id: integrationId(linear) },
@@ -288,7 +288,7 @@ layer(TestWorkspace.layer({ manifest }))('MCP servers as connections', (it) => {
 				expect(yield* Effect.flip(mcp.call(close, {}, support.authority))).toMatchObject({
 					_tag: 'Unavailable'
 				});
-				yield* admin.act({
+				yield* admin.wire_act({
 					'sys_integration.update': [
 						{ target: { id: integrationId(linear) }, set: { active: false } }
 					]

@@ -11,7 +11,7 @@ Do not map every prompt noun or UI tab to a model. Prefer in order:
 | Scalar/pair with built-in meaning (range, money, state, count, file)            | built-in field kind (never loose scalar pairs or duplicated sub-fields)       |
 | Same-stream variants sharing parent, timeline & actor                           | one polymorphic model (`kind` + union custom datatype or shaped `json`)       |
 | Reusable compound value with validation/editor                                  | `custom_field` + `+renderer.svelte`                                           |
-| Child rows needing FKs, row queries or independent edits under parent           | owned child model (`inverse`; commit atomically with parent via layers/`act`) |
+| Child rows needing FKs, row queries or independent edits under parent           | owned child model (`inverse`; saved with its parent, in its layers)          |
 | Authoritative accounting, balance, inventory or entitlement facts               | append-only `locked` ledger model (offsetting entries, derived balance)       |
 | Independent identity, lifecycle, permissions, history or relational queries     | separate model (nest child folders under owner: `data/model/<root>/<child>/`) |
 | Reused effective-dated business variation (rates, thresholds, rubrics, schemas) | validated runtime configuration model                                         |
@@ -44,7 +44,7 @@ Store every fact once, on the model whose lifecycle it belongs to; everything el
 
 - Match cardinality to reality: a parent with one primary artifact keeps it as a field; a breakdown derived from that artifact is a 1:1 model (`unique` on the parent ref) rendered inline, not behind a list. Its fields still sit in the tab of their concern (`product-ux`).
 - Priced or measured lines pick from a canonical catalog or artifact-derived breakdown: a required ref on standalone rows, batched write-callback validation on inline lines that derives units and labels server-side. Never free-text codes, units or descriptions.
-- Decide the aggregate boundary for every parent–child relation: one logical entity is edited in place and committed in one Save (`ChildGrid save="parent"`, `Form` `acts`); independent children (own lifecycle, permissions or volume) get their own `Table`/`Board`. Never split one entity across child drawers or per-row immediate `ctx.act()` writes.
+- Decide the aggregate boundary for every parent–child relation: one logical entity is edited in place and committed in one Save (`ChildGrid save="parent"`, `Form` `writes`); independent children (own lifecycle, permissions or volume) get their own `Table`/`Board`. Never split one entity across child drawers or into a write per row.
 - Before inlining a child model, confirm no FK target, independent approval or history, or cross-parent reuse is lost. Never replace an enforced FK with an unvalidated string (`custom_field.validate` is pure and cannot query; use batched write callbacks). Use native `StructuredData`/matrix editors rather than a model made only for a table editor.
 
 ## Runtime configuration, schemas & formulas

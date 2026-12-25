@@ -25,11 +25,11 @@ export const id_of = <C extends TargetName>(model: C): Schema.declare<Id<C>> =>
 	});
 /**
  * A fresh uuidv7 for a row of `model` the caller creates: a created root carrying it can be named by
- * a later act in the same act map, which then commits both together. A run mints the same ids on every attempt.
+ * a later write of the same `ctx.transaction`, which then commits both together. A run mints the same ids on every attempt.
  *
  * ```ts
  * const loan = new_id('loans');
- * yield* ctx.act({ 'loans.create': [{ id: loan, amount }], 'loan_repayments.create': [{ loan, due_on }] });
+ * yield* ctx.transaction([ctx.create.loans([{ id: loan, amount }]), ctx.create.loan_repayments([{ loan, due_on }])]);
  * ```
  */
 export const new_id = <C extends TargetName>(model: C): Id<C> =>

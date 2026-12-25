@@ -49,7 +49,7 @@ export const manifest: EngineManifest = {
 	},
 	exposures: {
 		orders: {
-			outputs: {
+			queries: {
 				default: {
 					orders: { fields: 'all' },
 					'orders.lines': { fields: 'all' },
@@ -67,13 +67,13 @@ export const manifest: EngineManifest = {
 			delete: {}
 		},
 		lines: {
-			outputs: { default: { lines: { fields: 'all' } } },
+			queries: { default: { lines: { fields: 'all' } } },
 			create: { columns: { lines: ['label', 'amount', 'order'] } },
 			update: { columns: { lines: lineCols } },
 			delete: {}
 		},
 		tags: {
-			outputs: { default: { tags: { fields: 'all' } } },
+			queries: { default: { tags: { fields: 'all' } } },
 			create: { columns: { tags: ['name'] } }
 		}
 	},

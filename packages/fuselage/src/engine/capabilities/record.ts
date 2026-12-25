@@ -141,7 +141,7 @@ export const record_capabilities = Effect.fn('Fuselage.recordCapabilities')(func
 		const permission = parentCaps.fields[parent.relation];
 		if (permission === undefined) return none;
 		path = `${parent.model}.${parent.relation}`;
-		// the child is read through the root's layer: that layer's scope in any output the caller holds (absent =
+		// the child is read through the root's layer: that layer's scope in any query the caller holds (absent =
 		// unscoped), never the child's own grant
 		const predicates = readPredicates(authority, path);
 		if (predicates !== undefined && predicates.length > 0 && current.length > 0) {

@@ -51,7 +51,6 @@ import {
 	compile as compileSource,
 	compile_gets as compileSourceGets,
 	decode_cursor_payload,
-	default_fields,
 	encode_cursor,
 	OVER,
 	query_hash,
@@ -59,7 +58,9 @@ import {
 	rebind_params,
 	total_of,
 	q,
-	DEFAULT_OUTPUT,
+	query_fields,
+	query_of,
+	DEFAULT_QUERY,
 	SEMANTIC,
 	stored_fields,
 	type Catalog,
@@ -69,7 +70,7 @@ import {
 	type RebindInput
 } from '@norbital-ai/store';
 import { catalog_of } from '../access/pred.ts';
-import { grantedArms, outputsOf, recordOutputs } from '../access/authority.ts';
+import { grantedArms, queriesOf, recordQueries } from '../access/authority.ts';
 import { actor_ref } from '../access/actor.ts';
 import { composable, isComposable, isPrinted, printed, readOptions, resolverOf } from './reader.ts';
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
@@ -110,7 +111,7 @@ type ReadEngineConfig = {
 	allBytes?: number;
 	/** `search.semantic`'s probe: one text embedded on the model's model class; absent → `/semantic` and `similar({ to: text })` are `unavailable`. */
 	embed?: (model: string, text: string) => Effect.Effect<readonly number[], EngineError>;
-	/** Where a caller's read of an output it does not hold leaves its `read.refused` line. */
+	/** Where a caller's read of a query it does not hold leaves its `read.refused` line. */
 	logs?: LogsShape;
 };
 const checkedRead = <A>(read: () => A) =>
@@ -425,7 +426,7 @@ function selectShape(s: SelectIR, ctx: ShapeExtract): unknown {
 function scopeSignature(
 	cat: Catalog,
 	model: string,
-	output: string,
+	query: string,
 	targets: ReadonlySet<string>,
 	reader: Reader
 ): string {
@@ -437,8 +438,8 @@ function scopeSignature(
 	for (const m of targets) {
 		for (const target of cat.models.get(m)?.label_link?.targets ?? []) labelTargets.add(target);
 	}
-	const rootPaths = (m: string, out: string) => {
-		const paths = auth.models[m]?.read[out];
+	const rootPaths = (m: string, name: string) => {
+		const paths = auth.models[m]?.read[name];
 		if (paths === undefined) return null;
 		return Object.fromEntries(
 			Object.entries(paths)
@@ -446,14 +447,14 @@ function scopeSignature(
 				.map(([path, arms]) => [path, arms.map((arm) => arm.where)])
 		);
 	};
-	const allOutputs = (m: string) => {
-		const outputs = auth.models[m]?.read;
-		if (outputs === undefined) return null;
+	const allQueries = (m: string) => {
+		const queries = auth.models[m]?.read;
+		if (queries === undefined) return null;
 		return Object.fromEntries(
-			Object.entries(outputs)
+			Object.entries(queries)
 				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([out, paths]) => [
-					out,
+				.map(([name, paths]) => [
+					name,
 					Object.fromEntries(
 						Object.entries(paths)
 							.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -463,12 +464,12 @@ function scopeSignature(
 		);
 	};
 	const entries: { [key: string]: unknown } = {
-		[`root:${model}:${output}`]: rootPaths(model, output)
+		[`root:${model}:${query}`]: rootPaths(model, query)
 	};
 	for (const m of [...targets].sort()) {
-		if (labelTargets.has(m)) entries[`all:${m}`] = allOutputs(m);
-		else if (m !== model || output !== DEFAULT_OUTPUT)
-			entries[`def:${m}`] = rootPaths(m, DEFAULT_OUTPUT);
+		if (labelTargets.has(m)) entries[`all:${m}`] = allQueries(m);
+		else if (m !== model || query !== DEFAULT_QUERY)
+			entries[`def:${m}`] = rootPaths(m, DEFAULT_QUERY);
 	}
 	return `scoped:${canonical(entries)}`;
 }
@@ -490,16 +491,16 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	const compiledGets = new BoundedLru<string, GetsTemplate>(COMPILED_ENTRIES);
 	let cacheHits = 0,
 		cacheMisses = 0;
-	// the store refuses a root output its caller holds no arm of: the refusal names what the caller holds, logged once
-	const unheld = (model: string, output: string, reader: Reader) => (error: FuselageError) => {
+	// the store refuses a query of a root its caller holds no arm of: the refusal names what the caller holds, logged once
+	const unheld = (model: string, query: string, reader: Reader) => (error: FuselageError) => {
 		if (error.code !== 'forbidden' || reader.as !== 'caller' || reader.authority.admin ||
-			grantedArms(reader.authority, model, output) !== undefined) return Effect.fail(error);
+			grantedArms(reader.authority, model, query) !== undefined) return Effect.fail(error);
 		const logs = config.logs;
-		const holds = outputsOf(config.manifest, model).filter((o) => grantedArms(reader.authority, model, o) !== undefined);
+		const holds = queriesOf(config.manifest, model).filter((o) => grantedArms(reader.authority, model, o) !== undefined);
 		const refused = FuselageError.make('forbidden', error.phase,
 			`${error.message}; the caller holds ${holds.length === 0 ? 'none' : holds.map((o) => `'${o}'`).join(', ')}`, error);
 		if (logs === undefined) return Effect.fail(refused);
-		return logs.write({ severity: 'warn', event: 'read.refused', attributes: { model, output, holds } }).pipe(
+		return logs.write({ severity: 'warn', event: 'read.refused', attributes: { model, output: query, holds } }).pipe(
 			madeByCaller(reader.authority, uuidv7()),
 			Effect.andThen(Effect.fail(refused))
 		);
@@ -507,7 +508,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 	const compile = (cat: Catalog, ir: ReadIR, reader: Reader, bindings: Bindings, probe?: Probe) => {
 		if (ir.kind !== 'read' && ir.kind !== 'get' && ir.kind !== 'aggregate' && ir.kind !== 'similar')
 			return Effect.fail(FuselageError.make('invalid', 'decode', `'${ir.kind}' is not a statement read`));
-		const output = ir.output ?? DEFAULT_OUTPUT;
+		const query = ir.query ?? DEFAULT_QUERY;
 		const ctx: ShapeExtract = {
 			irValues: [],
 			predSlots: new Map(),
@@ -605,12 +606,12 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			cacheMisses++;
 			return compileSource(cat, ir, options(reader, bindings), probe).pipe(
 				Effect.mapError(from_store),
-				Effect.catch(unheld(ir.model, output, reader))
+				Effect.catch(unheld(ir.model, query, reader))
 			);
 		}
 		const targets = readTargets(cat, ir, authority ?? undefined);
-		const scopeSig = scopeSignature(cat, ir.model, output, targets, reader);
-		const key = `${scopeSig}\u0000${ir.model}\u0000${output}\u0000${bindings.tz}\u0000${approvals.has(ir.model) ? '1' : '0'}\u0000${sourcesKey}\u0000${allBytes}\u0000${canonical(shapeObj)}`;
+		const scopeSig = scopeSignature(cat, ir.model, query, targets, reader);
+		const key = `${scopeSig}\u0000${ir.model}\u0000${query}\u0000${bindings.tz}\u0000${approvals.has(ir.model) ? '1' : '0'}\u0000${sourcesKey}\u0000${allBytes}\u0000${canonical(shapeObj)}`;
 		const memo = compiled.get(key);
 		if (
 			memo !== undefined &&
@@ -632,7 +633,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					cacheMisses++;
 					return compileSource(cat, ir, options(reader, bindings), probe).pipe(
 						Effect.mapError(from_store),
-						Effect.catch(unheld(ir.model, output, reader))
+						Effect.catch(unheld(ir.model, query, reader))
 					);
 				})
 			);
@@ -658,7 +659,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			probe
 		).pipe(
 			Effect.mapError(from_store),
-			Effect.catch(unheld(ir.model, output, reader)),
+			Effect.catch(unheld(ir.model, query, reader)),
 			Effect.tap((statement) =>
 				Effect.sync(() => {
 					if (usable) compiled.set(key, { compiled: statement, specs });
@@ -671,7 +672,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		model: string,
 		ids: readonly string[],
 		select: SelectIR,
-		output: string,
+		query: string,
 		reader: Reader,
 		bindings: Bindings
 	) => {
@@ -681,11 +682,11 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const resolve = resolverOf(bindings, authority);
 		const targets = readTargets(
 			cat,
-			{ kind: 'get', model, id: '', select, output },
+			{ kind: 'get', model, id: '', select, query },
 			authority ?? undefined
 		);
-		const scopeSig = scopeSignature(cat, model, output, targets, reader);
-		const key = `${scopeSig}\u0000${model}\u0000${output}\u0000${bindings.tz}\u0000${approvals.has(model) ? '1' : '0'}\u0000${sourcesKey}\u0000${canonical(selShape)}`;
+		const scopeSig = scopeSignature(cat, model, query, targets, reader);
+		const key = `${scopeSig}\u0000${model}\u0000${query}\u0000${bindings.tz}\u0000${approvals.has(model) ? '1' : '0'}\u0000${sourcesKey}\u0000${canonical(selShape)}`;
 		const memo = ctx.cacheable ? compiledGets.get(key) : undefined;
 		if (memo !== undefined) {
 			return rebind_params(memo.specs, { getsIds: ids, irValues: ctx.irValues, resolve }).pipe(
@@ -696,9 +697,9 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						return Effect.succeed<Sql>({ text: memo.text, params });
 					}
 					cacheMisses++;
-					return compileSourceGets(cat, model, ids, select, options(reader, bindings), output).pipe(
+					return compileSourceGets(cat, model, ids, select, options(reader, bindings), query).pipe(
 						Effect.mapError(from_store),
-						Effect.catch(unheld(model, output, reader))
+						Effect.catch(unheld(model, query, reader))
 					);
 				})
 			);
@@ -723,10 +724,10 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 					}
 				}
 			},
-			output
+			query
 		).pipe(
 			Effect.mapError(from_store),
-			Effect.catch(unheld(model, output, reader)),
+			Effect.catch(unheld(model, query, reader)),
 			Effect.tap((statement) =>
 				Effect.sync(() => {
 					if (usable) compiledGets.set(key, { text: statement.text, specs });
@@ -885,7 +886,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			probe.where === undefined
 				? undefined
 				: yield* read_where(cat, ir.model, probe.where).pipe(Effect.mapError(from_store));
-		// a rerank measures the whole row: a narrowed select is widened for it and narrowed back after
+		// a rerank measures the row as its query shows it: a narrowed select is widened for it and narrowed back after
 		const selected = bodies.rerank === undefined ? undefined : ir.select;
 		const want = selected?.fields ?? null;
 		const c = yield* exposure_of(cat, ir.model).pipe(Effect.mapError(from_store));
@@ -899,7 +900,9 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 							fields: [
 								...new Set([
 									...want,
-									...(reader.as === 'caller' ? default_fields(c) : stored_fields(c.model))
+									...(reader.as === 'caller'
+										? query_fields(query_of(cat, ir.model, ir.query ?? DEFAULT_QUERY)?.root ?? c)
+										: stored_fields(c.model))
 								])
 							]
 						}
@@ -976,7 +979,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		}
 		// a page ends early at one crossing's bytes, its cursor after the last row that fits
 		if (over && js.length === 0)
-			return yield* too_large(`a row${of} is larger than ${LIMITS.crossingBytes} bytes; select fewer fields`);
+			return yield* too_large(`a row${of} is larger than ${LIMITS.crossingBytes} bytes; \`omit\` the fields it does not need`);
 		if (c.limit === null) return yield* FuselageError.make('corrupt', 'decode', 'The paged read has no limit.');
 		const more = over || js.length > c.limit;
 		const page = js.slice(0, c.limit);
@@ -1018,7 +1021,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		if (batch.some((ir) => ir.kind === 'request')) {
 			const act = batch.flatMap((ir) => (ir.kind === 'request' ? ir.roots : [])).find((r) => 'read' in r && r.prospective === true);
 			if (act !== undefined)
-				return yield* FuselageError.make('invalid', 'decode', `'${act.root}': as_of 'act' reads only in a write callback`);
+				return yield* FuselageError.make('invalid', 'decode', `'${act.root}': as_of 'write' reads only in a write callback`);
 			type Part = { readonly ir: ReadIR; readonly approved: boolean };
 			const asked = batch.flatMap((ir): readonly Part[] =>
 				ir.kind === 'request'
@@ -1055,8 +1058,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			};
 			return yield* Effect.try({ try: () => batch.map((ir): Json => {
 				if (ir.kind !== 'request') return next();
-				return Object.fromEntries(
-					ir.roots.map((r) => {
+				const answers = ir.roots.map((r): readonly [string, Json] => {
 						if ('read' in r) {
 							const value = next();
 							if (
@@ -1066,7 +1068,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 									(value['next'] !== null && value['next'] !== undefined))
 							)
 								throw too_large(
-									`'${r.root}' matches more than ${LIMITS.page.max} rows or exceeds the single-read byte cap; specify limit or use batched ctx.query(req, onBatch)`
+									`'${r.root}' matches more than ${LIMITS.page.max} rows or exceeds the single-read byte cap; specify limit or use batched ctx.query.<model>(read, onBatch)`
 								);
 							return [r.root, value];
 						}
@@ -1081,8 +1083,9 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 							];
 						});
 						return [r.root, { rows, next: null, total: rows.length }];
-					})
-				);
+					});
+				const [only] = answers;
+				return ir.one === true && only !== undefined ? only[1] : Object.fromEntries(answers);
 			}), catch: (error) => error instanceof FuselageError ? error : FuselageError.make('corrupt', 'decode', 'The read request did not assemble.', error) });
 		}
 		if (config.ready !== undefined) yield* config.ready;
@@ -1116,7 +1119,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		const gets = irs.flatMap((ir, i) =>
 			ir.kind === 'get' && ir.cte === undefined ? [[ir, i] as const] : []
 		);
-		for (const g of Map.groupBy(gets, ([ir]) => JSON.stringify([ir.model, ir.select, ir.output])).values()) {
+		for (const g of Map.groupBy(gets, ([ir]) => JSON.stringify([ir.model, ir.select, ir.query])).values()) {
 			const first = g[0];
 			if (g.length < 2 || first === undefined) continue;
 			mergedSql.push(
@@ -1126,7 +1129,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 						first[0].model,
 						g.map(([ir]) => ir.id),
 						first[0].select,
-						first[0].output ?? DEFAULT_OUTPUT,
+						first[0].query ?? DEFAULT_QUERY,
 						reader,
 						bindings
 					))
@@ -1134,20 +1137,20 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			);
 			g.forEach(([, i], n) => merged.set(i, { s: mergedSql.length - 1, n }));
 		}
-		// history reads of one model, output and fold are one read of every record they name
+		// history reads of one model, query and fold are one read of every record they name
 		const histories = new Map<number, Effect.Effect<Json, EngineError>>();
 		for (const g of Map.groupBy(
 			irs.flatMap((ir, i) => (ir.kind === 'history' ? [[ir, i] as const] : [])),
-			([ir]) => JSON.stringify([ir.model, ir.output, ir.full, ir.view])
+			([ir]) => JSON.stringify([ir.model, ir.query, ir.full, ir.view])
 		).values()) {
 			const first = g[0];
 			if (first === undefined) continue;
-			const { model, output, full, view } = first[0];
+			const { model, query, full, view } = first[0];
 			const folded = yield* Effect.cached(
 				read_histories(
 					config.db,
 					config.manifest,
-					{ model, output, full, view, records: g.map(([ir]) => ({ id: ir.id, at: ir.at })) },
+					{ model, query, full, view, records: g.map(([ir]) => ({ id: ir.id, at: ir.at })) },
 					reader,
 					bindings
 				)
@@ -1585,23 +1588,6 @@ function armsFit(
 	};
 	walk(select, rows);
 }
-/**
- * The one read API's call (`query(request)`; `db.query` as the workspace) as the decoder's member: a read request, the
- * only shape `query` takes. Other members (`aggregate`, `history`, the engine's own `get`, `read`, `after`) pass through.
- */
-function decoderCall(member: string, args: readonly Json[]): Effect.Effect<[string, readonly Json[]], FuselageError> {
-	if (member !== 'query' && member !== 'db.query') return Effect.succeed<[string, readonly Json[]]>([member, args]);
-	const [request] = args;
-	if (args.length !== 1 || !Predicate.isObject(request))
-		return Effect.fail(
-			FuselageError.make(
-				'invalid',
-				'decode',
-				'query takes one read request: query({ <model>: { where?, fields?, order_by?, limit? }, … })'
-			)
-		);
-	return Effect.succeed<[string, readonly Json[]]>([member === 'db.query' ? 'db.request' : 'request', [request]]);
-}
 /** The host's one wire edge: every decode refusal is `invalid`. */
 export const lower_read = Effect.fn('Fuselage.lower_read')(function* (
 	m: EngineManifest,
@@ -1614,28 +1600,27 @@ export const lower_read = Effect.fn('Fuselage.lower_read')(function* (
 			'decode',
 			'A read holds a character no stored value can: a NUL or an unpaired surrogate.'
 		);
-	const [decoded, decodedArgs] = yield* decoderCall(member, args);
-	return yield* decodeRead(catalog_of(m), decoded, decodedArgs).pipe(
+	return yield* decodeRead(catalog_of(m), member, args).pipe(
 		Effect.mapError((error) => FuselageError.make('invalid', 'decode', error.message, error))
 	);
 });
 
 /**
  * Records as the caller's generic views read them, in `refs` order, every one in one crossing: each through the first
- * output it holds that reads the row, its view output (`default` when held) first. `null` for a record no such output
- * reads, of a model the caller reads no output of, or that no read can name (an unknown model, a malformed id).
+ * query it holds that reads the row, its view query (`default` when held) first. `null` for a record no such query
+ * reads, of a model the caller reads no query of, or that no read can name (an unknown model, a malformed id).
  */
 export const viewRows =
 	(read: ReadsShape['run'], m: EngineManifest, authority: Authority, b: Bindings) =>
 	(refs: readonly (readonly [model: string, id: string])[]): Effect.Effect<readonly (RowData | null)[], EngineError> =>
 		Effect.gen(function* () {
 			const asked = yield* Effect.forEach(refs, ([model, id]) => {
-				const outputs = recordOutputs(m, authority, model);
-				return outputs.length === 0
+				const queries = recordQueries(m, authority, model);
+				return queries.length === 0
 					? Effect.succeed<readonly ReadIR[]>([])
 					: lower_read(m, 'get', [model, id]).pipe(
 							Effect.map((ir): readonly ReadIR[] =>
-								ir.kind === 'get' ? outputs.map((output) => ({ ...ir, output })) : [ir]
+								ir.kind === 'get' ? queries.map((query) => ({ ...ir, query })) : [ir]
 							),
 							// a ref no read can name is no record the caller reads
 							Effect.catchIf(

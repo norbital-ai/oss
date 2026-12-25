@@ -11,7 +11,7 @@ layer(TestWorkspace.layer({ manifest }))('the team graph', (it) => {
 	/** An administrator's act, as a page sends it. */
 	const act = Effect.fnUntraced(function* (input: Readonly<Record<string, Json>>) {
 		const t = yield* TestWorkspace;
-		return yield* (yield* t.as(t.admin)).act(input);
+		return yield* (yield* t.as(t.admin)).wire_act(input);
 	});
 	const team = Effect.fnUntraced(function* (name: string, parent: string | null = null) {
 		const [record] = (yield* act({ 'sys_team.create': [{ name, parent }] })).records;
@@ -29,7 +29,7 @@ layer(TestWorkspace.layer({ manifest }))('the team graph', (it) => {
 			yield* t.as(t.member([], { email: 'desk@example.test', teams: [desk.id] }));
 			const read = Effect.gen(function* () {
 				const member = yield* t.as(yield* t.sign_in('desk@example.test'));
-				return yield* Effect.exit(member.query({ products: {} }));
+				return yield* Effect.exit(member.query.products({ name: 'default' }));
 			});
 			expect((yield* read)._tag).toBe('Failure');
 			yield* update(desk, { policies: ['viewer'] });
@@ -46,15 +46,8 @@ layer(TestWorkspace.layer({ manifest }))('the team graph', (it) => {
 			yield* update(finance, { policies: ['viewer'] });
 			yield* t.as(t.member([], { email: 'asker@example.test', teams: [finance.id] }));
 			const asker = yield* t.as(yield* t.sign_in('asker@example.test'));
-			const answer = yield* asker.query({
-				sys_team: { where: { policies: { has: 'viewer' } }, fields: ['name'] }
-			});
-			const { sys_team } = yield* Schema.decodeUnknownEffect(
-				Schema.Struct({
-					sys_team: Schema.Struct({ rows: Schema.Array(Schema.Struct({ name: Schema.String })) })
-				})
-			)(answer);
-			const names = sys_team.rows.map((row) => row.name);
+			const answer = yield* asker.query.sys_team({ name: 'default', where: { policies: { has: 'viewer' } }, });
+			const names = answer.rows.map((row) => row.name);
 			expect(names).toContain('Finance');
 			expect(names).not.toContain('Bystanders');
 		})

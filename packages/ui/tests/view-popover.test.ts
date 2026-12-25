@@ -628,7 +628,7 @@ const offers = (c: string): readonly Offer[] =>
 					kind: 'money'
 				}
 			];
-/** A job as the host answers it: every field its read output promises. */
+/** A job as the host answers it: every field its query promises. */
 const JOB = {
 	revision: 1, title: '', hours: null, scheduled_on: null, due_on: null, status: 'scheduled', tags: [], meta: null,
 	window: null, salary: '0', assignee: null, account: 'a1', subject: { model: 'accounts', id: 'a1' }
@@ -1628,7 +1628,7 @@ async function changingBoard(
 			return page(options);
 		},
 		changes: (read, emit) => {
-			if (read.m !== 'query') return () => {};
+			if (read.m !== 'view') return () => {};
 			readers.add(emit);
 			return () => {
 				readers.delete(emit);

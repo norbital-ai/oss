@@ -684,7 +684,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 		commit: readonly Captured[],
 		who: Authority = admin,
 		got: (r: ReadIR) => Json = () => null,
-		output?: string
+		name?: string
 	) {
 		let answered = false;
 		const { hub, frames, asked, connect } = yield* setup((r) =>
@@ -692,9 +692,9 @@ describe('engine/live: deltas from the RETURNING image', () => {
 		);
 		const c = yield* connect(who);
 		const ir =
-			output === undefined
+			name === undefined
 				? yield* read(cat, 'orders', query)
-				: { ...(yield* read(yield* catalog_for(cat, 'orders', output), 'orders', query)), output };
+				: { ...(yield* read(yield* catalog_for(cat, 'orders', name), 'orders', query)), query: name };
 		yield* hub.register(c, 'v', { read: ir });
 		yield* TestClock.adjust(0);
 		frames.length = 0;
@@ -802,11 +802,11 @@ describe('engine/live: deltas from the RETURNING image', () => {
 	/** Orders with a parent order: a layer, and a filter, that read the model again. */
 	const nested = (() => {
 		const exposure = present(manifest.exposures['orders']);
-		const outputs = { ...exposure.outputs, default: { ...exposure.outputs['default'], 'orders.parent': { fields: 'all' as const } } };
+		const queries = { ...exposure.queries, default: { ...exposure.queries['default'], 'orders.parent': { fields: 'all' as const } } };
 		const source: EngineManifest = {
 			...manifest,
 			relationships: { ...manifest.relationships, 'orders.parent': { to: 'orders', inverse: 'children' } },
-			exposures: { ...manifest.exposures, orders: { ...exposure, outputs } }
+			exposures: { ...manifest.exposures, orders: { ...exposure, queries } }
 		};
 		const owner = Effect.runSync(compile_authority(source, { actor: member('root'), policies: [], admin: true }, 'admin'));
 		/** The rows of `query` as `first` holds them, one commit, and the reads it caused. */
@@ -876,7 +876,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 			);
 			const frames: Frame[] = [];
 			const conn = (yield* connection(hub, admin, frames)).id;
-			const drafts = yield* lower_read(manifest, 'query', [{ orders: { where: { status: { eq: 'draft' } }, fields: ['title'], limit: 1 } }]);
+			const drafts = yield* lower_read(manifest, 'view', [{ orders: { where: { status: { eq: 'draft' } }, fields: ['title'], limit: 1 } }]);
 			yield* hub.register(conn, 'drafts', { read: drafts });
 			yield* TestClock.adjust(0);
 			asked.length = 0;
@@ -954,7 +954,7 @@ describe('engine/live: deltas from the RETURNING image', () => {
 	);
 
 	it.effect(
-		"each output's rows are its granting policies': `default` the caller's own, `audit` every row without `note`",
+		"each query's rows are its granting policies': `default` the caller's own, `audit` every row without `note`",
 		() =>
 			Effect.gen(function* () {
 				const both = yield* compile_authority(
@@ -1591,9 +1591,9 @@ const Page = Schema.Struct({
 /** A page client's read request answer: one root's page. */
 type Orders = { orders: typeof Page.Type };
 const OrdersAnswer = Schema.Struct({ orders: Page });
-const all_orders: { readonly read: WireRead } = { read: { m: 'query', a: [{ orders: {} }] } };
+const all_orders: { readonly read: WireRead } = { read: { m: 'view', a: [{ orders: {} }] } };
 const north_orders: { readonly read: WireRead } = {
-	read: { m: 'query', a: [{ orders: { where: { region: { eq: 'north' } } } }] }
+	read: { m: 'view', a: [{ orders: { where: { region: { eq: 'north' } } } }] }
 };
 const observe = Effect.fn('Test.observeClient')(function* <A, E>(stream: Stream.Stream<A, E>) {
 	const answers = yield* Queue.unbounded<A>();
@@ -1776,7 +1776,7 @@ describe('$fuselage client without a server', () => {
 							Effect.gen(function* () {
 								if (!invoked) {
 									invoked = true;
-									const result = yield* transportClient.fuselage.act({ 'orders.create': [
+									const result = yield* transportClient.fuselage.native_act({ 'orders.create': [
 										{
 											title: 'from live'
 										}
@@ -1983,7 +1983,7 @@ describe('$fuselage client without a server', () => {
 				});
 				yield* view.next;
 				const write = yield* c.fuselage
-					.act({ 'orders.create': [{ title: 'x' }] })
+					.native_act({ 'orders.create': [{ title: 'x' }] })
 					.pipe(Effect.flip, Effect.forkScoped);
 				yield* view.next;
 				yield* Deferred.succeed(painted, undefined);
@@ -1999,7 +1999,7 @@ describe('$fuselage client without a server', () => {
 				yield* view.next;
 				expect([during, view.current().orders.rows.length]).toEqual([2, 1]);
 				offline = true;
-				expect(yield* Effect.flip(c.fuselage.act({ 'orders.create': [{ title: 'x' }] }))).toMatchObject({
+				expect(yield* Effect.flip(c.fuselage.native_act({ 'orders.create': [{ title: 'x' }] }))).toMatchObject({
 					_tag: 'ActUnknown',
 					invocation: 'k1'
 				});
@@ -2074,7 +2074,7 @@ describe('$fuselage client without a server', () => {
 	it.effect('a delta changes the named root its path names and leaves the others as they are', () =>
 		Effect.gen(function* () {
 			const c = yield* client();
-			const both = { read: { m: 'query', a: [{ orders: {}, customers: {} }] } } as const;
+			const both = { read: { m: 'view', a: [{ orders: {}, customers: {} }] } } as const;
 			const view = yield* observe(
 				c.fuselage.observe(both, Schema.Struct({ orders: Page, customers: Page }))
 			);
@@ -2277,7 +2277,7 @@ describe('$fuselage client without a server', () => {
 		Effect.gen(function* () {
 			const c = yield* client();
 			const later: { readonly read: WireRead } = {
-				read: { m: 'query', a: [{ orders: { limit: 2, after: 'c1' } }] }
+				read: { m: 'view', a: [{ orders: { limit: 2, after: 'c1' } }] }
 			};
 			const view = yield* observe(c.fuselage.observe(later, OrdersAnswer));
 			yield* c.opened;

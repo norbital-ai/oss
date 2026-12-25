@@ -319,7 +319,7 @@ type SendPayload<N> =
  * error, and a member's personal instance refuses at run time. The returned `sys_message` id is queue admission, not
  * provider acceptance: keep it on the business record. An unpaired account keeps the message queued without spending
  * attempts, and pairing releases the queue, after a host restart too; order holds per account and conversation. Read
- * the message's status and `sent_at` under an explicit output grant before recording delivery or a Sent timestamp. A
+ * the message's status and `sent_at` under an explicit query grant before recording delivery or a Sent timestamp. A
  * provider timeout leaves the send `uncertain`; it is repeated only where the provider dedupes (`idempotent_sends`), and
  * a retried run may repeat its committed sends. A confirmed send joins the conversation, so a reply continues it. The
  * payload is `SendInput<'<integration>'>` of the instance's definition.
@@ -341,7 +341,7 @@ type RequestPayload<N, O> =
  * request through one `http` or `sqlserver` instance, an HTTP op (its path under the definition's base URL) or a
  * structured database program, with the credential host-side; it fails with a `FacilityFailure`, or `Unavailable`
  * while the instance is unpaired. Decode the provider's answer once. A later write of a row read before the request
- * carries that row's observed revision to `ctx.act`. The op is `RequestOf<'<integration>'>` of the instance's definition.
+ * carries that row's observed revision to its write. The op is `RequestOf<'<integration>'>` of the instance's definition.
  */
 export interface Request {
 	<const N extends string, const O extends InputKind = { kind: 'json' }>(
@@ -558,7 +558,7 @@ type InferModeBranch<Tools, Structured extends boolean> =
 				? {
 						/**
 						 * Read-only tools the model may invoke inside `run_js`: host tools the automation's policies name (host tools must
-						 * declare `read_only: true`), and `'read'`, workspace records read as those policies (granted outputs and row scopes
+						 * declare `read_only: true`), and `'read'`, workspace records read as those policies (granted queries and row scopes
 						 * as for `ctx.query`; a bounded page per call; batch up to 8).
 						 * @example Three-way matching: check an invoice against its open PO and goods receipts before answering.
 						 * ```ts

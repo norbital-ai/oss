@@ -262,7 +262,7 @@
 		savingBinding = binding.id;
 		fork(
 			fuselage
-				.act({
+				.native_act({
 					'sys_envoy_channel.update': [
 						{
 							target: { id: binding.id, revision: binding.revision },
@@ -305,7 +305,7 @@
 				Effect.flatMap((confirmed) =>
 					confirmed
 						? fuselage
-								.act({
+								.native_act({
 									'sys_envoy_channel.delete': [
 										{ target: { id: binding.id, revision: binding.revision } }
 									]
@@ -336,7 +336,7 @@
 				Effect.flatMap((confirmed) =>
 					confirmed
 						? fuselage
-								.act({
+								.native_act({
 									'sys_envoy.delete': [{ target: { id: envoy.id } }]
 								})
 								.pipe(
@@ -401,7 +401,7 @@
 		Effect.gen(function* () {
 			const integrationId = option.kind === 'existing' ? option.instance.id : crypto.randomUUID();
 			const name = option.kind === 'existing' ? option.instance.name : envoy.name || option.label;
-			const linkOutcome = yield* fuselage.act({
+			const linkOutcome = yield* fuselage.native_act({
 				...(option.kind === 'existing' ? {} : {
 					'sys_integration.create': [{ id: integrationId, integration: option.integration, name }]
 				}),

@@ -27,8 +27,6 @@ export { instance_id, integration, is_instance } from './decl/runtime/integratio
 export type { Actor } from './decl/access/actor.ts';
 export type { ApprovalFlow, ApprovalGate, ApprovalStepInput, Verdict } from './decl/access/policy.ts';
 export type {
-	ActInput,
-	ActOutput,
 	BodyError,
 	Callable,
 	CreatedRow,
@@ -50,15 +48,21 @@ export type {
 	IndexSearch,
 	Page,
 	BatchedQuery,
+	Committed,
+	PendingApproval,
 	PolicyCtx,
-	ReadAnswer,
-	ReadRequest,
-	ReadRequestBase,
+	QueryAnswer,
+	QueryRead,
+	QueryRow,
 	SnapshotQuery,
 	StoredTree,
 	UpdateInput,
 	WorkspaceQuery,
-	WriteCtx
+	WriteCtx,
+	Write,
+	WriteInput,
+	WriteOutput,
+	Writer
 } from './decl/ctx.ts';
 export type { InputFields, InputOf, ValueOf } from './decl/fields.ts';
 export type {

@@ -45,9 +45,10 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			orders: {
-				outputs: {
+				queries: {
 					default: { orders: { fields: 'all' } },
-					summary: { orders: { fields: ['title'] } }
+					summary: { orders: { fields: ['title'] } },
+					swatch: { orders: { fields: ['title', 'color'] } }
 				},
 				create: { columns: { orders: ['title', 'doc', 'color'] } },
 				update: { columns: { orders: ['title'] } }
@@ -58,26 +59,30 @@ const manifest = Result.getOrThrow(
 			rep: {
 				description: 'Rep',
 				grants: {
-					orders: { outputs: { default: { history: true } }, create: {}, update: {} }
+					orders: { queries: { default: { history: true } }, create: {}, update: {} }
 				}
 			},
 			reader: {
 				description: 'Current rows',
-				grants: { orders: { outputs: { default: {} } } }
+				grants: { orders: { queries: { default: {} } } }
 			},
 			historian: {
 				description: 'History of alpha orders',
 				grants: {
 					orders: {
-						outputs: {
+						queries: {
 							default: { history: true, scopes: { orders: { title: { like: 'alpha%' } } } }
 						}
 					}
 				}
 			},
+			sampler: {
+				description: 'Colours only',
+				grants: { orders: { queries: { swatch: {} } } }
+			},
 			named_historian: {
-				description: 'History through the summary output',
-				grants: { orders: { outputs: { summary: { history: true } } } }
+				description: 'History through the summary query',
+				grants: { orders: { queries: { summary: { history: true } } } }
 			}
 		},
 		automations: {},
@@ -180,7 +185,7 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 			Effect.gen(function* () {
 				const { q } = yield* setup();
 				const r = yield* q([
-					{ m: 'query', a: [{ orders: { fields: ['title'], order_by: 'title' } }] }
+					{ m: 'view', a: [{ orders: { fields: ['title'], order_by: 'title' } }] }
 				]);
 				expect(r.status).toBe(200);
 				const [answer] = answers(r.body);
@@ -198,7 +203,7 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 	it.effect('a read request with an unknown option is a 400 naming it, not a 500', () =>
 		Effect.gen(function* () {
 			const { q } = yield* setup();
-			const r = yield* q([{ m: 'query', a: [{ orders: { prefix: 'al' } }] }]);
+			const r = yield* q([{ m: 'view', a: [{ orders: { prefix: 'al' } }] }]);
 			expect(r.status).toBe(400);
 			expect('error' in r.body ? r.body.error.message : undefined).toContain('prefix');
 		})
@@ -212,7 +217,7 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 				const search = (hue: Json, fields?: readonly string[]) =>
 					q([
 						{
-							m: 'query',
+							m: 'view',
 							a: [
 								{
 									orders: {
@@ -250,6 +255,22 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 			})
 	);
 
+	it.effect('an indexed search measures its rows on the query it names, for a caller who holds no other', () =>
+		Effect.gen(function* () {
+			const { t, q } = yield* setup();
+			const { authority: sampler } = yield* t.as(t.member(['sampler']));
+			const r = yield* q(
+				[{ m: 'query', a: ['orders', { name: 'swatch', search: { hue: { r: 0 } }, limit: 1, omit: ['color'] }] }],
+				sampler
+			);
+			expect(r.status, JSON.stringify(r.body)).toBe(200);
+			const Swatches = Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) });
+			const [row] = (yield* Schema.decodeUnknownEffect(Swatches)(answers(r.body)[0])).rows;
+			expect(row).toMatchObject({ title: 'alder' });
+			expect(row).not.toHaveProperty('color');
+		})
+	);
+
 	it.effect('answers browser history without a point or with declared options', () =>
 		Effect.gen(function* () {
 			const { q, id } = yield* setup();
@@ -275,7 +296,7 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 		})
 	);
 
-	it.effect('history stays inside the output grant even beside a broader current-row grant', () =>
+	it.effect('history stays inside the query grant even beside a broader current-row grant', () =>
 		Effect.gen(function* () {
 			const { t, q, id } = yield* setup();
 			const reader = (yield* t.as(t.member(['reader']))).authority;
@@ -291,7 +312,7 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 			expect(yield* history(2, combined)).toEqual([]);
 			expect(yield* history(0, named)).toEqual([]);
 			const summary = yield* q(
-				[{ m: 'history', a: ['orders', id(0), { output: 'summary' }] }],
+				[{ m: 'history', a: ['orders', id(0), { name: 'summary' }] }],
 				named
 			);
 			expect(Schema.decodeUnknownSync(revisionRows)(answers(summary.body)[0])).toHaveLength(2);
@@ -304,7 +325,7 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 			Effect.gen(function* () {
 				const { q, id } = yield* setup();
 				const one = (n: number, fields?: readonly string[]): WireRead => ({
-					m: 'query',
+					m: 'view',
 					a: [
 						{
 							orders: {
@@ -345,7 +366,7 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 		Effect.gen(function* () {
 			const { q } = yield* setup();
 			const r = yield* q([
-				{ m: 'query', a: [{ orders: { search: '0002', limit: 5, fields: ['title', 'code'] } }] }
+				{ m: 'view', a: [{ orders: { search: '0002', limit: 5, fields: ['title', 'code'] } }] }
 			]);
 			expect(r.status).toBe(200);
 			expect(
@@ -366,8 +387,8 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 			const admin = (yield* t.as(t.admin)).authority;
 			const r = yield* q(
 				[
-					{ m: 'query', a: [{ sys_user: { where: { id: { eq: 'ada' } }, fields: ['name'] } }] },
-					{ m: 'query', a: [{ sys_user: { where: { id: { in: ['ada', 'nobody'] } }, limit: 5 } }] }
+					{ m: 'view', a: [{ sys_user: { where: { id: { eq: 'ada' } }, fields: ['name'] } }] },
+					{ m: 'view', a: [{ sys_user: { where: { id: { in: ['ada', 'nobody'] } }, limit: 5 } }] }
 				],
 				admin
 			);

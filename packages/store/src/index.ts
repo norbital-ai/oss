@@ -6,11 +6,14 @@ export {
 	catalog_for,
 	exposed_field,
 	default_fields,
+	HEAVY,
+	query_fields,
+	query_of,
 	stored_fields,
 	type FieldInfo,
 	type ModelInfo,
 	type ExposureInfo,
-	type OutputInfo,
+	type QueryInfo,
 	type Catalog,
 	SEARCH_COLUMN,
 	RECORD_LABEL_COLUMN,
@@ -22,7 +25,7 @@ export {
 	KindSpec,
 	CatalogTable,
 	CatalogExposure,
-	DEFAULT_OUTPUT,
+	DEFAULT_QUERY,
 	exposure_of
 } from './catalog.ts';
 export { q, literal } from './sql.ts';
@@ -70,6 +73,7 @@ export {
 	grant_sql,
 	OVER,
 	query_hash,
+	read_content,
 	rebind_params,
 	sync_state,
 	sync_visible,

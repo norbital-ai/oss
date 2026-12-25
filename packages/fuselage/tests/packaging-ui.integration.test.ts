@@ -23,7 +23,7 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		relationships: {},
-		exposures: { jobs: { outputs: { default: { jobs: { fields: 'all' } } } } },
+		exposures: { jobs: { queries: { default: { jobs: { fields: 'all' } } } } },
 		integrations: {},
 		policies: {},
 		apps: {},

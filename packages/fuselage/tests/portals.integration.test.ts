@@ -53,25 +53,25 @@ const source = {
 	},
 	exposures: {
 		services: {
-			outputs: {
+			queries: {
 				default: { services: { fields: 'all' } },
 				listing: { services: { fields: ['name'] } }
 			},
 			create: { columns: { services: ['name', 'cost'] } }
 		},
 		enquiries: {
-			outputs: { default: { enquiries: { fields: 'all' } } },
+			queries: { default: { enquiries: { fields: 'all' } } },
 			create: { columns: { enquiries: ['name'] } }
 		},
 		bookings: {
-			outputs: {
+			queries: {
 				default: { bookings: { fields: 'all' } },
 				own: { bookings: { fields: ['note', 'customer'] } }
 			},
 			create: { columns: { bookings: ['note', 'customer'] } }
 		},
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } }, own: { orders: { fields: ['note'] } } },
+			queries: { default: { orders: { fields: 'all' } }, own: { orders: { fields: ['note'] } } },
 			create: { columns: { orders: ['note', 'owner'] } }
 		}
 	},
@@ -80,16 +80,16 @@ const source = {
 		site_visitor: {
 			description: 'The public site: service names, and an enquiry',
 			grants: {
-				services: { outputs: { listing: {} } },
+				services: { queries: { listing: {} } },
 				enquiries: { create: { columns: { enquiries: ['name'] } } }
 			}
 		},
 		account_holder: {
 			description: 'The customer portal: service names, and their own bookings',
 			grants: {
-				services: { outputs: { listing: {} } },
+				services: { queries: { listing: {} } },
 				bookings: {
-					outputs: { own: { scopes: { bookings: { customer: { eq: { var: 'actor.id' } } } } } },
+					queries: { own: { scopes: { bookings: { customer: { eq: { var: 'actor.id' } } } } } },
 					create: { columns: { bookings: ['note', 'customer'] } }
 				}
 			}
@@ -98,7 +98,7 @@ const source = {
 			description: 'The shop: an anonymous visitor reads and adds its own orders',
 			grants: {
 				orders: {
-					outputs: { own: { scopes: { orders: { owner: { eq: { var: 'actor.id' } } } } } },
+					queries: { own: { scopes: { orders: { owner: { eq: { var: 'actor.id' } } } } } },
 					create: { columns: { orders: ['note'] } }
 				}
 			}
@@ -107,7 +107,7 @@ const source = {
 			description: 'The stall: its own orders, at most two anonymous users per IP an hour',
 			grants: {
 				orders: {
-					outputs: { own: { scopes: { orders: { owner: { eq: { var: 'actor.id' } } } } } }
+					queries: { own: { scopes: { orders: { owner: { eq: { var: 'actor.id' } } } } } }
 				}
 			}
 		},
@@ -115,7 +115,7 @@ const source = {
 		staff: {
 			description: 'Staff',
 			capabilities: { apps: ['desk'] },
-			grants: { services: { outputs: { default: {} } }, bookings: { outputs: { default: {} } } }
+			grants: { services: { queries: { default: {} } }, bookings: { queries: { default: {} } } }
 		}
 	},
 	apps: {
@@ -203,16 +203,16 @@ const boot = (j: Jar, kiosk?: string) =>
 const Rows = Schema.Array(
 	Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })
 );
-const read = (j: Jar, model: string, kiosk?: string, output?: string) =>
+const read = (j: Jar, model: string, kiosk?: string, query?: string) =>
 	call(
 		j,
 		'POST',
 		'/__fuselage/q',
-		{ reads: [{ m: 'query', a: [{ [model]: output === undefined ? {} : { output } }] }] },
+		{ reads: [{ m: 'view', a: [{ [model]: query === undefined ? {} : { query } }] }] },
 		kiosk
 	);
-const rows = (j: Jar, model: string, kiosk?: string, output?: string) =>
-	read(j, model, kiosk, output).pipe(
+const rows = (j: Jar, model: string, kiosk?: string, query?: string) =>
+	read(j, model, kiosk, query).pipe(
 		Effect.flatMap((r) =>
 			Schema.decodeUnknownEffect(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)))(
 				r.body?.answers
@@ -300,14 +300,14 @@ layer(
 			const services = yield* rows(v, 'services', 'site', 'listing');
 			expect(services).toEqual([expect.objectContaining({ name: 'Wash' })]);
 			expect(services[0]).not.toHaveProperty('cost');
-			// the default output is not the portal's
+			// the default query is not the portal's
 			expect((yield* read(v, 'services', 'site')).status).toBe(403);
 			// nor does its read ask what it may change: a visitor only adds
 			const judged = yield* call(
 				v,
 				'POST',
 				'/__fuselage/q',
-				{ reads: [{ m: 'query', a: [{ services: { output: 'listing' } }], permissions: true }] },
+				{ reads: [{ m: 'view', a: [{ services: { query: 'listing' } }], permissions: true }] },
 				'site'
 			);
 			expect(judged.status).toBe(403);

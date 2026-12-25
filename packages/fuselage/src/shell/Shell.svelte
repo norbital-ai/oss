@@ -294,11 +294,11 @@
 			? null
 			: fuselage.native_query(
 					{
-						m: 'query',
+						m: 'view',
 						a: [
 							{
 								sys_user: {
-									output: 'personal',
+									query: 'personal',
 									where: { id: { eq: boot.actor.id } },
 									fields: ['name', 'preferences', 'revision'],
 									limit: 1
@@ -337,7 +337,7 @@
 				code: 'not_found',
 				message: 'Your personal settings could not be loaded.'
 			});
-		yield* client.act({
+		yield* client.native_act({
 			'sys_user.update': [
 				{
 					target: { id: row.id, revision: row.revision },

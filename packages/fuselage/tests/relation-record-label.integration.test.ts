@@ -30,9 +30,9 @@ const decode_notes = Schema.decodeUnknownEffect(Schema.Struct({ notes: page(Sche
 const decode_inline = Schema.decodeUnknownEffect(Schema.Struct({ inline: page(Schema.Struct({
 	id: Schema.String, profile: Schema.Struct({ name: Schema.String })
 })) }), { onExcessProperty: 'error' });
-const decode_approvals = Schema.decodeUnknownEffect(Schema.Struct({ approval_request: page(Schema.Struct({
+const decode_approvals = Schema.decodeUnknownEffect(page(Schema.Struct({
 	id: Schema.String, model: Schema.String, $label: Schema.String, $records: Schema.Array(Schema.String)
-})) }), { onExcessProperty: 'error' });
+})));
 const approval = (t: Pick<Kit, 'db'>) => t.db.write({
 	text: `INSERT INTO approval_request (id, model, record, action, requester, status, step, steps, step_names, approver_teams, approver_users, superseder_teams, created_at)
 	VALUES ($1, 'visits', $2, 'update', 'ada', 'Approved', 0, 1, '[]', '[]', '[]', '[]', now()) ON CONFLICT (id) DO NOTHING`, params: [APPROVAL, VISIT]
@@ -47,7 +47,7 @@ const manifest: EngineManifest = {
 			description: 'Visits', record_label: "record.number + ' · ' + record.helper.name", fields: { number: { kind: 'text' } }
 		},
 		named_visits: {
-			description: 'Visits whose helper is exposed by a named output',
+			description: 'Visits whose helper is exposed by a named query',
 			record_label: "record.number + ' · ' + record.helper.name", fields: { number: { kind: 'text' } }
 		},
 		notes: { description: 'Notes', fields: { title: { kind: 'text' } } },
@@ -58,44 +58,44 @@ const manifest: EngineManifest = {
 	},
 	relationships: { 'visits.helper': { to: 'helpers' }, 'named_visits.helper': { to: 'helpers' }, 'notes.visit': { to: 'visits' } },
 	exposures: {
-		helpers: { outputs: { default: { helpers: { fields: 'all' } } }, update: { columns: { helpers: ['name'] } } },
+		helpers: { queries: { default: { helpers: { fields: 'all' } } }, update: { columns: { helpers: ['name'] } } },
 		visits: {
-			outputs: {
+			queries: {
 				default: { visits: { fields: ['number'] }, 'visits.helper': { fields: ['name'] } },
 				directory: { visits: { fields: ['number'] }, 'visits.helper': { fields: ['name'] } },
 				hidden: { visits: { fields: ['number'] }, 'visits.helper': { fields: ['code'] } },
 				plain: { visits: { fields: ['number'] } }
 			}
 		},
-		named_visits: { outputs: {
+		named_visits: { queries: {
 			default: { named_visits: { fields: ['number'] } },
 			directory: { named_visits: { fields: ['number'] }, 'named_visits.helper': { fields: ['name'] } }
 		} },
-		notes: { outputs: { default: {
+		notes: { queries: { default: {
 			notes: { fields: ['title'] }, 'notes.visit': { fields: ['number'] }, 'notes.visit.helper': { fields: ['name'] }
 		} } },
-		inline: { outputs: { default: { inline: { fields: ['profile'] } } } }
+		inline: { queries: { default: { inline: { fields: ['profile'] } } } }
 	},
 	policies: {
 		visible: { description: 'Visit and nested helper, no helper root grant', grants: {
-			visits: { outputs: { default: {} } }, notes: { outputs: { default: {} } }, approval_request: { outputs: { default: {} } }
+			visits: { queries: { default: {} } }, notes: { queries: { default: {} } }, approval_request: { queries: { default: {} } }
 		} },
-		named: { description: 'Named visit output only', grants: {
-			visits: { outputs: { directory: {} } }, approval_request: { outputs: { default: {} } }
+		named: { description: 'Named visit query only', grants: {
+			visits: { queries: { directory: {} } }, approval_request: { queries: { default: {} } }
 		} },
-		named_only: { description: 'Related label through a named output only', grants: {
-			named_visits: { outputs: { directory: {} } }
+		named_only: { description: 'Related label through a named query only', grants: {
+			named_visits: { queries: { directory: {} } }
 		} },
-		default_only: { description: 'Default output hides the label relation', grants: {
-			named_visits: { outputs: { default: {} } }
+		default_only: { description: 'Default query hides the label relation', grants: {
+			named_visits: { queries: { default: {} } }
 		} },
-		hidden: { description: 'The helper name is outside this output', grants: {
-			visits: { outputs: { hidden: {} } }, approval_request: { outputs: { default: {} } }
+		hidden: { description: 'The helper name is outside this query', grants: {
+			visits: { queries: { hidden: {} } }, approval_request: { queries: { default: {} } }
 		} },
-		plain: { description: 'No helper layer', grants: { visits: { outputs: { plain: {} } }, approval_request: { outputs: { default: {} } } } },
+		plain: { description: 'No helper layer', grants: { visits: { queries: { plain: {} } }, approval_request: { queries: { default: {} } } } },
 		blocked: { description: 'The helper row is outside the layer scope', grants: {
-			visits: { outputs: { default: { scopes: { 'visits.helper': { visible: { eq: false } } } } } },
-			approval_request: { outputs: { default: {} } }
+			visits: { queries: { default: { scopes: { 'visits.helper': { visible: { eq: false } } } } } },
+			approval_request: { queries: { default: {} } }
 		} }
 	},
 };
@@ -131,28 +131,28 @@ layer(TestWorkspace.layer({ manifest, seed: {
 				{ table_name: 'inline', is_generated: 'ALWAYS' },
 				{ table_name: 'visits', is_generated: 'NEVER' }
 			]);
-			for (const [policy, output] of [['hidden', 'hidden'], ['plain', 'plain'], ['blocked', 'default']] as const) {
+			for (const [policy, query] of [['hidden', 'hidden'], ['plain', 'plain'], ['blocked', 'default']] as const) {
 				const reader = yield* t.as(t.member([policy]));
-				expect((yield* reader.wire_query({ visits: { output, fields: ['number'] } })
+				expect((yield* reader.wire_query({ visits: { query, fields: ['number'] } })
 					.pipe(Effect.flatMap(decode_visits))).visits.rows)
 					.toEqual([{ id: VISIT, number: 'V1', $label: VISIT }]);
-				expect((yield* reader.wire_query({ visits: { output, fields: ['number'], search: 'Ada' } })
+				expect((yield* reader.wire_query({ visits: { query, fields: ['number'], search: 'Ada' } })
 					.pipe(Effect.flatMap(decode_visits))).visits.rows).toEqual([]);
 				if (policy !== 'blocked') expect((yield* exposure(manifest, reader.authority)).visits?.record_label).toBeUndefined();
 			}
 		})
 	);
-	it.effect('a named output exposes a valid label hidden by the default output', () =>
+	it.effect('a named query exposes a valid label hidden by the default query', () =>
 		Effect.gen(function* () {
 			const t = yield* TestWorkspace;
 			const named = yield* t.as(t.member(['named_only'])), hidden = yield* t.as(t.member(['default_only']));
 			expect(checkRules(manifest, { automations: [] }, (role, name) => `${role}/${name}`)
 				.filter((finding) => finding.code === 'model/label')).toEqual([]);
 			expect((yield* Effect.result(named.wire_query({ helpers: { fields: ['name'] } })))._tag).toBe('Failure');
-			expect((yield* named.wire_query({ named_visits: { output: 'directory', fields: ['number'] } })
+			expect((yield* named.wire_query({ named_visits: { query: 'directory', fields: ['number'] } })
 				.pipe(Effect.flatMap(decode_named_visits))).named_visits.rows)
 				.toEqual([{ id: NAMED_VISIT, number: 'N1', $label: 'N1 · Ada' }]);
-			expect((yield* named.wire_query({ named_visits: { output: 'directory', fields: ['number'], search: 'Ada' } })
+			expect((yield* named.wire_query({ named_visits: { query: 'directory', fields: ['number'], search: 'Ada' } })
 				.pipe(Effect.flatMap(decode_named_visits))).named_visits.rows)
 				.toEqual([{ id: NAMED_VISIT, number: 'N1', $label: 'N1 · Ada' }]);
 			expect((yield* hidden.wire_query({ named_visits: { fields: ['number'] } })
@@ -165,19 +165,19 @@ layer(TestWorkspace.layer({ manifest, seed: {
 			expect((yield* exposure(manifest, hidden.authority)).named_visits?.record_label).toBeUndefined();
 		})
 	);
-	it.effect('approval labels and search use each granted target output and never expose a hidden dependency', () =>
+	it.effect('approval labels and search use each granted target query and never expose a hidden dependency', () =>
 		Effect.gen(function* () {
 			const t = yield* TestWorkspace;
 			yield* approval(t);
 			for (const policy of ['visible', 'named', 'hidden', 'plain', 'blocked']) {
 				const reader = yield* t.as(t.member([policy]));
-				const rows = (yield* reader.query({ approval_request: { fields: ['model'], search: 'Ada' } })
-					.pipe(Effect.flatMap(decode_approvals))).approval_request.rows;
+				const rows = (yield* reader.query.approval_request({ name: 'default', search: 'Ada' })
+					.pipe(Effect.flatMap(decode_approvals))).rows;
 				expect(rows).toEqual(policy === 'visible' || policy === 'named'
 					? [{ id: APPROVAL, model: 'visits', $label: 'V1 · Ada', $records: [] }] : []);
 				if (policy !== 'visible' && policy !== 'named')
-					expect((yield* reader.query({ approval_request: { fields: ['model'] } })
-						.pipe(Effect.flatMap(decode_approvals))).approval_request.rows)
+					expect((yield* reader.query.approval_request({ name: 'default' })
+						.pipe(Effect.flatMap(decode_approvals))).rows)
 						.toEqual([{ id: APPROVAL, model: 'visits', $label: VISIT, $records: [] }]);
 			}
 		})
@@ -194,7 +194,7 @@ layer(TestWorkspace.layer({ manifest, seed: {
 				})
 			), Effect.forkScoped);
 			const conn = yield* Deferred.await(hello);
-			yield* live.register(conn, 'label', { read: (yield* lower_read(manifest, 'query', [{ visits: { fields: ['number'] } }])) });
+			yield* live.register(conn, 'label', { read: (yield* lower_read(manifest, 'view', [{ visits: { fields: ['number'] } }])) });
 			let current: Json | undefined;
 			const next = Effect.gen(function* () {
 				for (;;) {
@@ -206,7 +206,7 @@ layer(TestWorkspace.layer({ manifest, seed: {
 			expect(yield* next.pipe(Effect.flatMap(decode_visits))).toMatchObject({ visits: { rows: [{ id: VISIT, $label: 'V1 · Ada' }] } });
 			// `helpers` is this file's own manifest, outside the registered type corpus
 			const rename: Readonly<Record<string, Json>> = { 'helpers.update': [{ target: { id: HELPER, revision: 1 }, set: { name: 'Grace' } }] };
-			yield* (yield* t.as(t.admin)).act(rename);
+			yield* (yield* t.as(t.admin)).wire_act(rename);
 			yield* live.settled;
 			expect(yield* next.pipe(Effect.flatMap(decode_visits))).toMatchObject({ visits: { rows: [{ id: VISIT, $label: 'V1 · Grace' }] } });
 			expect((yield* viewer.wire_query({ visits: { fields: ['number'], search: 'Ada' } })
@@ -214,8 +214,8 @@ layer(TestWorkspace.layer({ manifest, seed: {
 			expect((yield* viewer.wire_query({ visits: { fields: ['number'], search: 'Grace' } })
 				.pipe(Effect.flatMap(decode_visits))).visits.rows)
 				.toEqual([{ id: VISIT, number: 'V1', $label: 'V1 · Grace' }]);
-			expect((yield* viewer.query({ approval_request: { fields: ['model'], search: 'Grace' } })
-				.pipe(Effect.flatMap(decode_approvals))).approval_request.rows)
+			expect((yield* viewer.query.approval_request({ name: 'default', search: 'Grace' })
+				.pipe(Effect.flatMap(decode_approvals))).rows)
 				.toEqual([{ id: APPROVAL, model: 'visits', $label: 'V1 · Grace', $records: [] }]);
 		}))
 	);

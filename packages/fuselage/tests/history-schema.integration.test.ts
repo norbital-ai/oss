@@ -44,7 +44,7 @@ const before: EngineManifest = {
 	},
 	exposures: {
 		documents: {
-			outputs: { default: { documents: { fields: 'all' } } },
+			queries: { default: { documents: { fields: 'all' } } },
 			update: { columns: { documents: ['title', 'quantity', 'removed', 'secret'] } },
 			// the erasures below are this model's: it opts in
 			erase: { fields: ['title', 'secret'] }
@@ -67,7 +67,7 @@ const after: EngineManifest = {
 	},
 	exposures: {
 		articles: {
-			outputs: { default: { articles: { fields: 'all' } } },
+			queries: { default: { articles: { fields: 'all' } } },
 			update: { columns: { articles: ['heading', 'quantity', 'secret'] } },
 			erase: { fields: ['heading', 'secret'] }
 		}
@@ -126,7 +126,7 @@ describe('versioned record history', () => {
 								fields: { title: { kind: 'text' }, price: { kind: 'money' } }
 							}
 						},
-						exposures: { items: { outputs: { default: { items: { fields: 'all' } } } } }
+						exposures: { items: { queries: { default: { items: { fields: 'all' } } } } }
 					};
 					const current: EngineManifest = {
 						...old,
@@ -344,7 +344,7 @@ describe('versioned record history', () => {
 					},
 					exposures: {
 						items: {
-							outputs: { default: { items: { fields: 'all' } } },
+							queries: { default: { items: { fields: 'all' } } },
 							update: { columns: { items: ['title', 'amount', 'location', 'span'] } }
 						}
 					}
@@ -371,7 +371,7 @@ describe('versioned record history', () => {
 					},
 					exposures: {
 						items: {
-							outputs: { default: { items: { fields: 'all' } } },
+							queries: { default: { items: { fields: 'all' } } },
 							update: { columns: { items: ['title', 'total', 'location', 'span'] } }
 						}
 					}
@@ -506,7 +506,7 @@ describe('versioned record history', () => {
 			})
 		).pipe(Effect.provide(Pristine.layer))
 	);
-	it.live('keeps historical fields outside a named output and hidden fields private', () =>
+	it.live('keeps historical fields outside a named query and hidden fields private', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const initial = schema_slice(before);
@@ -520,13 +520,13 @@ describe('versioned record history', () => {
 					policies: {
 						reader: {
 							description: '',
-							grants: { articles: { outputs: { summary: { history: true } } } }
+							grants: { articles: { queries: { summary: { history: true } } } }
 						}
 					},
 					exposures: {
 						articles: {
 							...after.exposures.articles,
-							outputs: {
+							queries: {
 								default: { articles: { fields: ['heading'] } },
 								summary: { articles: { fields: ['heading'] } }
 							}
@@ -534,7 +534,7 @@ describe('versioned record history', () => {
 					}
 				};
 				yield* TestDb.migrate(db, narrow, { accept: true });
-				// History is granted through the narrow output.
+				// History is granted through the narrow query.
 				const caller = yield* compile_authority(
 					narrow,
 					{ actor: member, admin: false, policies: ['reader'] },
@@ -544,7 +544,7 @@ describe('versioned record history', () => {
 					(yield* read_histories(
 						db,
 						narrow,
-						{ model: 'articles', output: 'summary', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
+						{ model: 'articles', query: 'summary', view: true, records: [{ id: ID, at: { _tag: 'Revision', revision: 1 } }] },
 						{ as: 'caller', authority: caller },
 						bindings
 					))[0]

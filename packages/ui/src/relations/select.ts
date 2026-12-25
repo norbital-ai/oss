@@ -41,7 +41,7 @@ export function unref(
 	return unrefWith(cat, of, refs, rows, recordText, all);
 }
 
-/** The one-relations in `refs` its root reads as no layer (a `sys_user` owner the output does not nest) whose single
+/** The one-relations in `refs` its root reads as no layer (a `sys_user` owner the query does not nest) whose single
  * target the caller can label. */
 const unlayered = (cat: Catalog, of: string, refs: readonly string[]) =>
 	refs.flatMap((rel) => {

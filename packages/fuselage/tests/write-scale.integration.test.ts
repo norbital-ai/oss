@@ -76,48 +76,48 @@ const manifest: EngineManifest = {
 		'visits.site': { to: 'sites' }
 	},
 	exposures: {
-		boxes: { outputs: { default: { boxes: { fields: 'all' } } } },
+		boxes: { queries: { default: { boxes: { fields: 'all' } } } },
 		items: {
-			outputs: { default: { items: { fields: 'all' } } },
+			queries: { default: { items: { fields: 'all' } } },
 			create: { columns: { items: ['code', 'amount', 'box'] }, transform: true },
 			update: { columns: { items: ['amount', 'status'] } },
 			delete: {}
 		},
 		regions: {
-			outputs: { default: { regions: { fields: 'all' } } },
+			queries: { default: { regions: { fields: 'all' } } },
 			update: { columns: { regions: ['tz'] } }
 		},
 		sites: {
-			outputs: { default: { sites: { fields: 'all' } } },
+			queries: { default: { sites: { fields: 'all' } } },
 			update: { columns: { sites: ['region'] } }
 		},
-		visits: { outputs: { default: { visits: { fields: 'all' } } } }
+		visits: { queries: { default: { visits: { fields: 'all' } } } }
 	},
 	policies: {
 		clerk: {
 			description: 'Keeps items, regions and sites',
 			grants: {
-				boxes: { outputs: { default: {} } },
-				items: { outputs: { default: {} }, create: {}, update: { moves: 'all' }, delete: {} },
-				regions: { outputs: { default: {} }, update: {} },
-				sites: { outputs: { default: {} }, update: {} },
-				visits: { outputs: { default: {} } }
+				boxes: { queries: { default: {} } },
+				items: { queries: { default: {} }, create: {}, update: { moves: 'all' }, delete: {} },
+				regions: { queries: { default: {} }, update: {} },
+				sites: { queries: { default: {} }, update: {} },
+				visits: { queries: { default: {} } }
 			},
 			capabilities: { automations: ['tally'] }
 		},
 		rostering: {
 			description: 'Adds items, each held for a lead',
 			grants: {
-				boxes: { outputs: { default: {} } },
-				items: { outputs: { default: {} }, create: { verdict: true } }
+				boxes: { queries: { default: {} } },
+				items: { queries: { default: {} }, create: { verdict: true } }
 			}
 		},
 		lead: {
 			description: 'Approves items',
 			grants: {
-				boxes: { outputs: { default: {} } },
-				items: { outputs: { default: {} } },
-				approval_request: { outputs: { default: {} } }
+				boxes: { queries: { default: {} } },
+				items: { queries: { default: {} } },
+				approval_request: { queries: { default: {} } }
 			}
 		}
 	},
@@ -130,12 +130,12 @@ const manifest: EngineManifest = {
 		}
 	}
 };
-// the create callback reads the act's own rows `as_of: 'act'` and their box as stored: both by key
+// the create callback reads the act's own rows `as_of: 'write'` and their box as stored: both by key
 const source = `export default {
 	model: { items: { bodies: { create: function* (changes, ctx) {
 		const codes = changes.map(({ set }) => set.code);
-		yield* ctx.query({ items: { as_of: 'act', where: { code: { in: codes } }, fields: ['id', 'code'] } });
-		yield* ctx.query({ boxes: { where: { id: { eq: ${JSON.stringify(box)} } }, fields: ['id', 'size'] } });
+		yield* ctx.query.items({ name: 'default', as_of: 'write', where: { code: { in: codes } }, });
+		yield* ctx.query.boxes({ name: 'default', where: { id: { eq: ${JSON.stringify(box)} } } });
 		return changes.map(({ set }) => set);
 	} } } },
 	policy: { rostering: { grants: { items: {

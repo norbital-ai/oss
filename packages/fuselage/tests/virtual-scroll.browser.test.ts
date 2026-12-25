@@ -79,7 +79,7 @@ it('virtualizes Table smoothly across rapid scrolls and flips pages without skel
 	const fixture = await scriptedFuselage({
 		catalog,
 		answer: async (read) => {
-			if (read.m !== 'query') return { rows: [], next: null };
+			if (read.m !== 'view') return { rows: [], next: null };
 			// page 2 is its own live read: the rows after page 1's cursor, held until the test releases it
 			if (queryOption(read, 'items', 'after') === 'p2') {
 				await new Promise<void>((resolve) => {

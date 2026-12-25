@@ -91,10 +91,6 @@ export function serializeDeclarations(namespace: unknown): string {
 				throw new Error(`model ${JSON.stringify(n)} cannot declare named actions`);
 			const b = m !== undefined && isRecord(m['bodies']) ? m['bodies'] : {};
 			if (hasBody(b)) bodies.models.push(n);
-			if (spec !== undefined && Object.hasOwn(spec, 'queries'))
-				throw new Error(
-					`model ${JSON.stringify(n)} cannot declare queries: read layers, then transform them in src/lib`
-				);
 			const effects = isRecord(b['effect']) ? Object.values(b['effect']) : [];
 			for (const body of [b['create'], b['update'], b['delete'], ...effects]) assertGenerator(body);
 			const syncs = isRecord(b['syncs']) ? Object.values(b['syncs']) : [];

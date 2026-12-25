@@ -1,5 +1,5 @@
 // The performance advice: code that works and costs more than its screen needs, read from each `src/**` module's syntax
-// like the source checks (`source.ts`). A page read past one screen of rows or every column of a wide output, a read
+// like the source checks (`source.ts`). A page read past one screen of rows or every column of a wide query, a read
 // waiting on another read, a table column whose labels arrive in a second read, a drawer, sheet or dialog in the
 // screen's bundle, a projection recomputed by the minute clock, an `Intl` formatter built per call or render and an
 // automation whose model calls wait for each other.
@@ -27,21 +27,10 @@ import {
 
 /** A list this long is no screen's: it is a page (`after`), an `aggregate` or a narrower `where`. */
 const PAGE_ROWS = 1000;
-/** A read without `fields` of an output this wide ships columns no screen shows. */
+/** A read without `fields` of a query this wide ships columns no screen shows. */
 const WIDE = 12;
 /** A read this short costs little whatever it selects. */
 const FEW = 50;
-const READ_OPTIONS = new Set([
-	'output',
-	'where',
-	'fields',
-	'order_by',
-	'limit',
-	'after',
-	'search',
-	'aggregate',
-	'as_of'
-]);
 const OVERLAYS = new Set(['drawer', 'sheet', 'dialog', 'modal']);
 const ITERATORS = new Set(['map', 'flatMap', 'filter', 'reduce', 'forEach', 'sort', 'toSorted']);
 const LOOPS = new Set([
@@ -119,10 +108,13 @@ const reactive = (node: unknown, visit: (n: Node) => void): void =>
 		}
 		visit(n);
 	});
-/** A call that reads: `ctx.query(…)`, or a helper given `ctx`. */
+/** The model a call reads: `orders` of `ctx.query.orders(…)`. */
+const modelRead = (n: Node): string | undefined =>
+	n.type === 'CallExpression' ? /^ctx\.query\.(\w+)$/.exec(dotted(n.callee) ?? '')?.[1] : undefined;
+/** A call that reads: `ctx.query.<model>(…)`, or a helper given `ctx`. */
 const readCall = (n: Node): boolean =>
 	n.type === 'CallExpression' &&
-	(dotted(n.callee) === 'ctx.query' ||
+	(modelRead(n) !== undefined ||
 		args(n).some((a) => isRecord(a) && a.type === 'Identifier' && a.name === 'ctx'));
 const hasReadCall = (node: unknown): boolean => {
 	let found = false;
@@ -218,85 +210,68 @@ const topBindings = (program: unknown): readonly Binding[] => {
 	);
 };
 
-/** A page read's root: past one screen of rows (`limit` ≥ 1000 or none), or every field of a wide output. */
+/** A page read's root: past one screen of rows (`limit` ≥ 1000 or none), or every field of a wide query. */
 function readShape(
 	m: EngineManifest,
 	program: unknown,
 	bindings: readonly Binding[],
 	emit: Emit
 ): void {
-	const requests = new Map(bindings.map((b) => [b.name, b.init]));
-	const layers = (path: string, node: Node) => {
-		const layer = objectLiteral(node);
-		if (layer === undefined) return;
-		const limit = layer.props.get('limit');
+	const bound = new Map(bindings.map((b) => [b.name, b.init]));
+	walk(program, (n) => {
+		const c = modelRead(n);
+		if (c === undefined) return;
+		const first = unwrapExpr(args(n)[0]);
+		const node =
+			isRecord(first) && first.type === 'Identifier' && typeof first.name === 'string'
+				? bound.get(first.name)
+				: first;
+		const read = objectLiteral(node);
+		if (read === undefined || read.props.has('aggregate') || read.props.has('search')) return;
+		const { props, spread } = read;
+		const id = objectLiteral(objectLiteral(props.get('where'))?.props.get('id'));
+		const limit = props.get('limit');
 		const rows = literal(limit);
 		if (typeof rows === 'number' && rows >= PAGE_ROWS)
 			emit(
 				'page-read-limit',
 				startOf(limit),
-				`${path}: reads up to ${rows} rows for each parent row; nest only what the screen shows, or aggregate the layer`
+				`${c}: reads up to ${rows} rows; a screen shows a page: set the limit to what it shows and page with after, aggregate the figure, or narrow the where`
 			);
-		for (const [k, v] of layer.props) if (!READ_OPTIONS.has(k)) layers(`${path}.${k}`, v);
-	};
-	walk(program, (n) => {
-		if (n.type !== 'CallExpression' || dotted(n.callee) !== 'ctx.query') return;
-		const first = unwrapExpr(args(n)[0]);
-		const request = objectLiteral(
-			isRecord(first) && first.type === 'Identifier' && typeof first.name === 'string'
-				? requests.get(first.name)
-				: first
-		);
-		for (const [c, node] of request?.props ?? []) {
-			const root = objectLiteral(node);
-			if (root === undefined || root.props.has('aggregate') || root.props.has('search')) continue;
-			const { props, spread } = root;
-			for (const [k, v] of props) if (!READ_OPTIONS.has(k)) layers(`${c}.${k}`, v);
-			const id = objectLiteral(objectLiteral(props.get('where'))?.props.get('id'));
-			const limit = props.get('limit');
-			const rows = literal(limit);
-			if (typeof rows === 'number' && rows >= PAGE_ROWS)
-				emit(
-					'page-read-limit',
-					startOf(limit),
-					`${c}: reads up to ${rows} rows; a screen shows a page: set the limit to what it shows and page with after, aggregate the figure, or narrow the where`
-				);
-			else if (limit === undefined && !spread && id === undefined)
-				emit(
-					'page-read-limit',
-					startOf(node),
-					`${c}: reads up to 10,000 rows (no limit); set the limit to what the screen shows and page with after, aggregate the figure, or narrow the where`
-				);
-			if (
-				props.has('fields') ||
-				spread ||
-				id?.props.has('eq') === true ||
-				(typeof rows === 'number' && rows < FEW)
-			)
-				continue;
-			const output = literal(props.get('output'));
-			const exposure = m.exposures[c] ?? SYSTEM.exposures[c];
-			const fields =
-				exposure?.outputs[typeof output === 'string' ? output : 'default']?.[c]?.fields;
-			const model = m.models[c] ?? SYSTEM.models[c];
-			const width =
-				fields === undefined || model === undefined
-					? 0
-					: fields === 'all'
-						? Object.keys(model.fields).length + Object.keys(model.computed ?? {}).length
-						: fields.length;
-			if (width >= WIDE)
-				emit(
-					'page-read-fields',
-					startOf(node),
-					`${c}: reads all ${width} fields of its output for every row; name the fields the screen shows`
-				);
-		}
+		else if (limit === undefined && !spread && id === undefined)
+			emit(
+				'page-read-limit',
+				startOf(node),
+				`${c}: reads up to 10,000 rows (no limit); set the limit to what the screen shows and page with after, aggregate the figure, or narrow the where`
+			);
+		if (
+			props.has('omit') ||
+			spread ||
+			id?.props.has('eq') === true ||
+			(typeof rows === 'number' && rows < FEW)
+		)
+			return;
+		const name = literal(props.get('name'));
+		if (typeof name !== 'string') return;
+		const fields = (m.exposures[c] ?? SYSTEM.exposures[c])?.queries[name]?.[c]?.fields;
+		const model = m.models[c] ?? SYSTEM.models[c];
+		const width =
+			fields === undefined || model === undefined
+				? 0
+				: fields === 'all'
+					? Object.keys(model.fields).length + Object.keys(model.computed ?? {}).length
+					: fields.length;
+		if (width >= WIDE)
+			emit(
+				'page-read-fields',
+				startOf(node),
+				`${c}: the query '${name}' gives ${width} fields for every row; read a narrower query, or omit what the screen does not show`
+			);
 	});
 }
 
 /**
- * The component's reads, each where it starts: a binding whose value is a `ctx.query` call, or a helper given `ctx` whose
+ * The component's reads, each where it starts: a binding whose value is a `ctx.query.<model>` call, or a helper given `ctx` whose
  * value the component reads as a query (`.current`, `.loading`, `.error`).
  */
 const pageReads = (bindings: readonly Binding[], text: string): ReadonlyMap<string, number> => {
@@ -306,7 +281,7 @@ const pageReads = (bindings: readonly Binding[], text: string): ReadonlyMap<stri
 			helper = false;
 		reactive(b.init, (n) => {
 			if (n.type !== 'CallExpression') return;
-			if (at === undefined && dotted(n.callee) === 'ctx.query') at = startOf(n);
+			if (at === undefined && modelRead(n) !== undefined) at = startOf(n);
 			if (readCall(n)) helper = true;
 		});
 		if (at !== undefined) reads.set(b.name, at);
@@ -500,7 +475,7 @@ const components = (
 };
 
 /**
- * A `<Table of="<model>">` column naming a one-relation its `default` output does not join as a layer: the table reads
+ * A `<Table of="<model>">` column naming a one-relation its `default` query does not join as a layer: the table reads
  * the targets' labels in a second request after its page, and shows the page once they answer.
  */
 function tableLabels(m: EngineManifest, root: AST.Root, emit: Emit): void {
@@ -515,9 +490,9 @@ function tableLabels(m: EngineManifest, root: AST.Root, emit: Emit): void {
 			Array.isArray(columns.value)
 		)
 			continue;
-		const output = (m.exposures[of] ?? SYSTEM.exposures[of])?.outputs.default;
-		if (output === undefined) continue;
-		const own = output[of]?.fields;
+		const query = (m.exposures[of] ?? SYSTEM.exposures[of])?.queries.default;
+		if (query === undefined) continue;
+		const own = query[of]?.fields;
 		const arrays: unknown[] = [];
 		collectColumnArrays(columns.value.expression, bindings, arrays);
 		for (const column of arrays.flatMap((a) => readControlledColumns(a, columns.start))) {
@@ -526,7 +501,7 @@ function tableLabels(m: EngineManifest, root: AST.Root, emit: Emit): void {
 				field === undefined ||
 				column.hasCell ||
 				field.includes('.') ||
-				`${of}.${field}` in output
+				`${of}.${field}` in query
 			)
 				continue;
 			if (own !== undefined && own !== 'all' && !own.includes(field)) continue;
@@ -544,7 +519,7 @@ function tableLabels(m: EngineManifest, root: AST.Root, emit: Emit): void {
 			emit(
 				'table-ref-label',
 				column.start,
-				`<Table of="${of}"> column '${field}' shows ${target} labels its default output does not join, so the table reads them in a second request after its page; declare the layer '${of}.${field}': { fields: [${fields.map((f) => `'${f}'`).join(', ')}] } in that output`
+				`<Table of="${of}"> column '${field}' shows ${target} labels its default query does not join, so the table reads them in a second request after its page; declare the layer '${of}.${field}': { fields: [${fields.map((f) => `'${f}'`).join(', ')}] } in that query`
 			);
 		}
 	}

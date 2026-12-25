@@ -80,9 +80,9 @@ export const render_record = (
 		// the identity's own read of the row: a record it cannot read is never printed
 		const catalog = catalog_of(m);
 		const readable = yield* Effect.gen(function* () {
-			const output = yield* exposure_of(catalog, model);
+			const level = yield* exposure_of(catalog, model);
 			const ir = yield* request(catalog, {
-				[model]: { output: 'default', fields: default_fields(output, true), where: { id: { in: [id] } }, limit: 1 }
+				[model]: { query: 'default', fields: default_fields(level, true), where: { id: { in: [id] } }, limit: 1 }
 			});
 			const [answer] = yield* read([ir]);
 			const page = Schema.decodeUnknownOption(

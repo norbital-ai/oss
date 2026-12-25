@@ -58,9 +58,9 @@ const manifest: EngineManifest = {
 	},
 	relationships: { 'contacts.company': { to: 'companies', optional: true } },
 	exposures: {
-		companies: { outputs: { default: { companies: { fields: 'all' } } } },
+		companies: { queries: { default: { companies: { fields: 'all' } } } },
 		contacts: {
-			outputs: { default: { contacts: { fields: 'all' } } },
+			queries: { default: { contacts: { fields: 'all' } } },
 			create: { columns: { contacts: ['name', 'company'] } },
 			update: { columns: { contacts: ['name'] } },
 			delete: {},
@@ -77,7 +77,7 @@ const manifest: EngineManifest = {
 		}
 	},
 	policies: {
-		clerk: { description: 'Reads contacts', grants: { contacts: { outputs: { default: {} } } } }
+		clerk: { description: 'Reads contacts', grants: { contacts: { queries: { default: {} } } } }
 	},
 	automations: {
 		tally: { description: 'Tallies', input: { n: { kind: 'int' } }, policies: ['clerk'] }

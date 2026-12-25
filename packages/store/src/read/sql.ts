@@ -2,7 +2,7 @@
 // root. A level with layers names its rows first (their keys and links), and each layer reads its rows for all of them
 // at once, through the relationship's index, bounded per parent by its own order and limit: a layer is read once a
 // statement, never once a row. A scoped read (`Scope`) is conjoined with the reader's row filters at every level of
-// the output it reads; an unscoped read is not. Rows come back as one JSON text each (`j`), in wire form and in the
+// the query it reads; an unscoped read is not. Rows come back as one JSON text each (`j`), in wire form and in the
 // form `jsonb` prints: written as text, never built as `jsonb` and printed again. The store never runs a statement:
 // the caller executes it and parses its rows.
 import { Array as EffectArray, Effect, Result, Schema } from 'effect';
@@ -37,7 +37,7 @@ import {
 	index_column,
 	stored_fields,
 	catalog_for,
-	DEFAULT_OUTPUT
+	DEFAULT_QUERY
 } from '../catalog.ts';
 import { argument_list, inline_leaf, UNSORTABLE } from '../decode.ts';
 import { ELEMENT, OUTBOX_STATUS, SYNC_STATUS, type PathTest, type SyncStatus } from '../ir.ts';
@@ -87,6 +87,18 @@ const object_text = (members: readonly Member[]): string => {
 		? `'{}'`
 		: `'{' || ${keys.map((k, i) => `${lit(`${i === 0 ? '' : ', '}${JSON.stringify(k)}: `)} || (${kept.get(k) ?? "'null'"})`).join(' || ')} || '}'`;
 };
+/**
+ * The columns every write moves. They say that a record changed, not what: counted, an edit of a field nobody read would
+ * be a change to the read.
+ */
+const TOUCHED: ReadonlySet<string> = new Set(['revision', 'updated_at', 'updated_by']);
+/**
+ * What rows of a read hold, as the text to digest: `rows`, a `jsonb` of its statement's row, without what every write
+ * moves (`TOUCHED`), on the row and its joined rows alike. A read prints those after a tab (`item`), which JSON skips
+ * and no value holds (a tab inside a string is escaped), so nothing else is taken for one.
+ */
+export const read_content = (rows: string) =>
+	`regexp_replace(${rows}::text, '": \\\\t(\\\\"[^"]*"|[a-z0-9]+)', '', 'g')`;
 /** The JSON text of a `jsonb` value, `null` for SQL null. */
 const jsonText = (jsonb: string) => `coalesce((${jsonb})::text, 'null')`;
 /** A list of JSON texts (`'[' … ']'`), in the order `by` gives; `[]` when there is none. */
@@ -143,10 +155,10 @@ export const budgeted = (rows: string, bytes: number) =>
  */
 export type Scope = {
 	/**
-	 * The row filter of one read level of `output` by its path (a root `'orders'`, a layer `'orders.lines'`), its arms
-	 * OR-ed: `undefined` reads every row, `[]` none. A layer is scoped by its root's arms for that output and path.
+	 * The row filter of one read level of `query` by its path (a root `'orders'`, a layer `'orders.lines'`), its arms
+	 * OR-ed: `undefined` reads every row, `[]` none. A layer is scoped by its root's arms for that query and path.
 	 */
-	readonly rows: (path: string, output: string) => readonly Pred[] | undefined;
+	readonly rows: (path: string, query: string) => readonly Pred[] | undefined;
 };
 /** Parameter binding specification recorded when compiling a reusable SQL plan template. */
 export type ParamSpec =
@@ -263,18 +275,18 @@ export class Build {
 	readonly scope: Scope | undefined;
 	readonly root: CompileOptions['root'];
 	readonly tz: string;
-	/** The root whose read output this statement reads, and that output; every other root reads its `default`. */
+	/** The root whose named query this statement reads, and that query; every other root reads its `default`. */
 	readonly readRoot: string | undefined;
-	readonly output: string;
+	readonly query: string;
 	private readonly options: CompileOptions;
 	constructor(
 		cat: Catalog,
 		options: CompileOptions = {},
-		read?: { readonly root: string; readonly output: string }
+		read?: { readonly root: string; readonly query: string }
 	) {
 		this.cat = cat;
 		this.readRoot = read?.root;
-		this.output = read?.output ?? DEFAULT_OUTPUT;
+		this.query = read?.query ?? DEFAULT_QUERY;
 		this.scope = options.scope;
 		this.root = options.root;
 		this.tz = options.tz ?? 'UTC';
@@ -299,9 +311,9 @@ export class Build {
 		this.touch(model);
 		return q(this.options.sources?.get(model) ?? model);
 	}
-	/** The output a level at `path` reads: the statement's own for its root, else `default`. */
-	outputOf(path: string): string {
-		return path.split('.', 1)[0] === this.readRoot ? this.output : DEFAULT_OUTPUT;
+	/** The query a level at `path` reads: the statement's own for its root, else `default`. */
+	queryOf(path: string): string {
+		return path.split('.', 1)[0] === this.readRoot ? this.query : DEFAULT_QUERY;
 	}
 	operand(o: Operand): Fx<Json> {
 		if (o._tag === 'Field') return invalid('a field operand has no value of its own');
@@ -356,7 +368,7 @@ export class Build {
 				});
 	}
 }
-/** How a level compiles: `'scoped'` conjoins the reader's scope and holds names to the output's exposure; `'raw'` bypasses both. */
+/** How a level compiles: `'scoped'` conjoins the reader's scope and holds names to the query's exposure; `'raw'` bypasses both. */
 type Level = 'raw' | 'scoped';
 export const RAW = 'raw' as const;
 
@@ -397,9 +409,9 @@ const scope = Effect.fnUntraced(function* (
 	c: ExposureInfo,
 	a: string,
 	lv: Level,
-	output = b.outputOf(c.path)
+	query = b.queryOf(c.path)
 ) {
-	const arms = lv === 'scoped' ? b.scope?.rows(c.path, output) : undefined;
+	const arms = lv === 'scoped' ? b.scope?.rows(c.path, query) : undefined;
 	if (arms === undefined) return null;
 	if (arms.length === 0) return 'false';
 	return `(${(yield* Effect.forEach(arms, (arm) => pred(b, c, a, arm, RAW))).join(' OR ')})`;
@@ -457,8 +469,11 @@ const rhs = Effect.fnUntraced(function* (
 	});
 });
 type Link = { t: ExposureInfo; link: (a: string, x: string) => Fx<string> };
+/** Whether a reader at `c` may cross `rel` into `target`: a scoped one only across what its query joins. */
+const joins = (b: Build, c: ExposureInfo, rel: string, target: string, lv: Level): boolean =>
+	lv !== 'scoped' || b.cat.layers.get(`${c.path}.${rel}`)?.name === target || exposed_relation(c, rel);
 /**
- * The level a hop from `c` through `rel` into `target` reads: the layer `c`'s root output declares at that path (its
+ * The level a hop from `c` through `rel` into `target` reads: the layer `c`'s root query declares at that path (its
  * exposure, the root's arms for that path; the target model's own policies never apply). A scoped reader selects,
  * filters and sorts only across declared layers; an unscoped reader may reach a model no model exposes.
  */
@@ -471,9 +486,9 @@ const level = (
 ): Fx<ExposureInfo> => {
 	const layer = b.cat.layers.get(`${c.path}.${rel}`);
 	if (layer !== undefined && layer.name === target) return Effect.succeed(layer);
-	if (lv === 'scoped' && !exposed_relation(c, rel))
+	if (!joins(b, c, rel, target, lv))
 		return invalid(
-			`'${c.path}' declares no read layer '${rel}': a read selects, filters and sorts only across the layers its model's read declares`
+			`'${c.path}' joins no '${rel}': a read filters and sorts on its own fields and those of the relations its query joins`
 		);
 	const root = b.cat.exposures.get(target);
 	if (root !== undefined) return Effect.succeed(root);
@@ -596,7 +611,8 @@ const searchLinks = Effect.fnUntraced(function* (
 	const relations = yield* Effect.forEach(
 		c.model.search.flatMap((f) => {
 			const rel = c.model.one.get(f);
-			return rel === undefined ? [] : rel.targets.map((target) => ({ rel: f, target }));
+			// a link outside the reader's query is in no document it matches, as a field outside it is
+			return (rel?.targets ?? []).filter((target) => joins(b, c, f, target, lv)).map((target) => ({ rel: f, target }));
 		}),
 		({ rel, target }) =>
 			via.includes(target) || b.cat.models.get(target)?.search.length === 0
@@ -641,7 +657,7 @@ const labelValue = Effect.fnUntraced(function* (
 	return tail.length === 0 ? value : `(${value} #> ${json_path(tail)})`;
 });
 /**
- * One-hop labels use their declaring output's related layers and scopes, never an unrelated target grant. Given the
+ * One-hop labels use their declaring query's related layers and scopes, never an unrelated target grant. Given the
  * rows of the level the row belongs to (`rows`, `rowsOf`), each related record is read for all of them at once and
  * looked up by key; else (a filter, which tests rows one at a time) it is a keyed lookup of its own.
  */
@@ -650,7 +666,7 @@ const recordLabel = Effect.fnUntraced(function* (
 	c: ExposureInfo,
 	a: string,
 	lv: Level,
-	output = b.outputOf(c.path),
+	query = b.queryOf(c.path),
 	layers: ReadonlyMap<string, ExposureInfo> = b.cat.layers,
 	rows?: string
 ) {
@@ -713,7 +729,7 @@ const recordLabel = Effect.fnUntraced(function* (
 	for (const [field, { t, x, k, values }] of related) {
 		b.touch(c.model.name, field);
 		const key = keyAt(b, t, x),
-			own = yield* scope(b, t, x, lv, output);
+			own = yield* scope(b, t, x, lv, query);
 		columns.push(
 			rows === undefined
 				? `(SELECT jsonb_build_array(${values.join(', ')}) FROM ${b.from(t.model.name)} ${x} WHERE ${conj(`${key} = ${a}.${q(field)}`, own)}) AS r${k}`
@@ -727,7 +743,7 @@ const recordLabel = Effect.fnUntraced(function* (
 		present.length === 0 ? expression : `(CASE WHEN ${present.join(' AND ')} THEN ${expression} END)`;
 	return `(${label_text_sql(guarded, `(SELECT ${columns.join(', ') || '1 AS unused'} OFFSET 0) ${inputs}`, true)})`;
 });
-/** Resolve live label references under the target's own readable outputs and row grants, including named-only outputs. */
+/** Resolve live label references under the target's own readable queries and row grants, including named-only queries. */
 const labelReferences = Effect.fnUntraced(function* (
 	b: Build,
 	c: ExposureInfo,
@@ -746,15 +762,15 @@ const labelReferences = Effect.fnUntraced(function* (
 		const primary = model?.key[0];
 		if (model?.record_label === undefined || model.key.length !== 1 || primary === undefined)
 			continue;
-		const outputs = [
-			[DEFAULT_OUTPUT, b.cat.exposures.get(target)] as const,
-			...[...(b.cat.outputs.get(target) ?? [])].map(
-				([name, output]) => [name, output.root] as const
+		const queries = [
+			[DEFAULT_QUERY, b.cat.exposures.get(target)] as const,
+			...[...(b.cat.queries.get(target) ?? [])].map(
+				([name, query]) => [name, query.root] as const
 			)
 		];
-		for (const [output, t] of outputs) {
+		for (const [query, t] of queries) {
 			if (t === undefined) continue;
-			const arms = lv === 'scoped' ? b.scope?.rows(target, output) : undefined;
+			const arms = lv === 'scoped' ? b.scope?.rows(target, query) : undefined;
 			if (arms?.length === 0) continue;
 			const x = b.alias();
 			const label = yield* recordLabel(
@@ -762,10 +778,10 @@ const labelReferences = Effect.fnUntraced(function* (
 				t,
 				x,
 				lv,
-				output,
-				output === DEFAULT_OUTPUT
+				query,
+				query === DEFAULT_QUERY
 					? b.cat.layers
-					: (b.cat.outputs.get(target)?.get(output)?.layers ?? b.cat.layers)
+					: (b.cat.queries.get(target)?.get(query)?.layers ?? b.cat.layers)
 			);
 			if (label === undefined) continue;
 			const rowScope =
@@ -811,9 +827,9 @@ const exposedAll = (
 /**
  * The search document a reader matches (`doc`), and the stored one its rows are found by (`index`, GIN). The stored
  * document holds every field the model searches and its unscoped label (a label across a relation kept by the database:
- * `record_labelObjects`). A reader whose output reads all of it, its label crossing to records it reads unscoped,
+ * `record_labelObjects`). A reader whose query reads all of it, its label crossing to records it reads unscoped,
  * matches the stored one; any other reader's is built from only the values it reads, so a match never reveals a field
- * or record outside its output. Built from a part of what the stored one holds, it matches only rows the stored one
+ * or record outside its query. Built from a part of what the stored one holds, it matches only rows the stored one
  * matches: the index finds the candidates, and only they are built and matched again (`matches`). A prospective read's
  * staged rows hold no label kept across a relation: its document is built.
  */
@@ -832,7 +848,7 @@ const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: str
 		label?.stored !== false ||
 		label.paths.every((path) => {
 			const [field = path, ...tail] = path.split('.');
-			const arms = tail.length === 0 || !c.model.one.has(field) ? undefined : b.scope?.rows(`${c.path}.${field}`, b.outputOf(c.path));
+			const arms = tail.length === 0 || !c.model.one.has(field) ? undefined : b.scope?.rows(`${c.path}.${field}`, b.queryOf(c.path));
 			return arms === undefined || arms.some((arm) => arm.t === 'const' && arm.value);
 		});
 	if (index !== undefined && hidden.length === 0 && (label === undefined || (readableLabel !== undefined && unscoped)))
@@ -1238,7 +1254,8 @@ const item = Effect.fnUntraced(function* (
 	lv: Level
 ) {
 	const f = yield* fieldOf(b, c, name, lv);
-	const m: Member = [name, wire_text(f, `${a}.${q(f.column)}`, a)];
+	const text = wire_text(f, `${a}.${q(f.column)}`, a);
+	const m: Member = [name, TOUCHED.has(name) ? `E'\\t' || ${text}` : text];
 	return m;
 });
 /**
@@ -1572,7 +1589,7 @@ const readable = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, p: stri
 		if (rel === undefined || target === undefined || rel.targets.length > 1)
 			return yield* bad(`'${x.path}.${s}' is not a relation this caller reads`);
 		const t = yield* level(b, x, s, target, lv).pipe(Effect.catch((error) => bad(error.message)));
-		if (lv === 'scoped' && b.scope?.rows(t.path, b.outputOf(t.path))?.length === 0)
+		if (lv === 'scoped' && b.scope?.rows(t.path, b.queryOf(t.path))?.length === 0)
 			return yield* bad(`'${t.path}' is not read by this caller`);
 		x = t;
 	}
@@ -1665,14 +1682,14 @@ const start = Effect.fnUntraced(function* (
 	base: Catalog,
 	model: string,
 	options: CompileOptions,
-	output = DEFAULT_OUTPUT
+	query = DEFAULT_QUERY
 ) {
-	const cat = yield* catalog_for(base, model, output);
+	const cat = yield* catalog_for(base, model, query);
 	const c = yield* exposure_of(cat, model);
 	const lv: Level = options.scope !== undefined ? 'scoped' : 'raw';
-	if (options.scope?.rows(model, output)?.length === 0)
-		return yield* forbidden(`no held policy grants reading '${model}' as its '${output}' output`);
-	return { c, b: new Build(cat, options, { root: model, output }), lv };
+	if (options.scope?.rows(model, query)?.length === 0)
+		return yield* forbidden(`no held policy grants reading '${model}' as its '${query}' query`);
+	return { c, b: new Build(cat, options, { root: model, query }), lv };
 });
 const pageLimit = (p: PageIR): number | 'all' => (p._tag === 'All' ? 'all' : p.limit);
 /** A probe resolved before compiling: the vector a similarity read orders by, and how many rows it takes. */
@@ -1699,7 +1716,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 	options: CompileOptions = {},
 	probe?: Probe
 ) {
-	const { c, b, lv } = yield* start(cat, ir.model, options, ir.output);
+	const { c, b, lv } = yield* start(cat, ir.model, options, ir.query);
 	const a = b.alias();
 	const table = `${b.from(c.model.name)} ${a}`;
 	const one = (text: string): Fx<Compiled> =>
@@ -1977,7 +1994,7 @@ export const compile = Effect.fn('Store.compile')(function* (
 	// a page crossing a hop its filter takes whole reads it from the side its reader's scope keeps narrow (`bounds`),
 	// decided before its filter compiles: a walked row is tested against the same set. A page led by a computed key reads
 	// every row its filter keeps, from the related side whenever the hop's set is held.
-	const arms = lv === 'scoped' ? b.scope?.rows(c.path, b.outputOf(c.path)) : undefined;
+	const arms = lv === 'scoped' ? b.scope?.rows(c.path, b.queryOf(c.path)) : undefined;
 	// a policy's arm compiles raw (its own paths, no exposure), as `scope` compiles it; the read's own `where` as the read
 	const gates = groups.length === 0 && c.model.key.length === 1 && c.model.key[0] === 'id' && !pinned(ir.where);
 	const armHop = gates && arms?.length === 1 ? gatedHop(arms[0]) : undefined;
@@ -2110,9 +2127,9 @@ export const compile_gets = Effect.fn('Store.compile_gets')(function* (
 	ids: readonly string[],
 	select: SelectIR,
 	options: CompileOptions = {},
-	output?: string
+	query?: string
 ) {
-	const { c, b, lv } = yield* start(cat, model, options, output);
+	const { c, b, lv } = yield* start(cat, model, options, query);
 	const a = b.alias();
 	const id = c.model.fields.get('id');
 	if (id === undefined)
@@ -2471,9 +2488,9 @@ export const where_sql = Effect.fn('Store.where_sql')(function* (
 	model: string,
 	p: Pred,
 	options: CompileOptions = {},
-	output?: string
+	query?: string
 ) {
-	const { c, b, lv } = yield* start(cat, model, options, output);
+	const { c, b, lv } = yield* start(cat, model, options, query);
 	const a = b.alias();
 	// rows named by id, or a write's images (`sources`), are few: each is tested through the hops it crosses
 	b.few = pinned(p) || options.sources !== undefined;

@@ -327,20 +327,20 @@ async function show(
 		}
 	};
 }
-/** The record shown through `jobs`' outputs, each answering as `answer` says; every output a read asked for is kept. */
-async function throughOutputs(answer: (output: string | undefined) => Value | Response) {
+/** The record shown through `jobs`' queries, each answering as `answer` says; every query a read asked for is kept. */
+async function throughQueries(answer: (query: string | undefined) => Value | Response) {
 	const shown = {
-		jobs: { ...catalog.jobs, outputs: ['crew_view', 'mine'] }
+		jobs: { ...catalog.jobs, queries: ['crew_view', 'mine'] }
 	} satisfies NonNullable<KindsHost['catalog']>;
 	const base = read_catalog_of(shown);
-	const view = required(base['jobs']?.['default']);
+	const view = required(base.queries['jobs']?.['default']);
 	const asked: (string | undefined)[] = [];
 	const { fuselage } = await viewFixture({
 		catalog: shown,
-		read_catalog: { ...base, jobs: { default: view, crew_view: view, mine: view } },
+		read_catalog: { ...base, queries: { ...base.queries, jobs: { default: view, crew_view: view, mine: view } } },
 		get: (_c, _id, _layers, options) => {
-			asked.push(options?.output);
-			return answer(options?.output);
+			asked.push(options?.query);
+			return answer(options?.query);
 		}
 	});
 	const target = document.createElement('div');
@@ -1079,28 +1079,28 @@ it.live(
 );
 
 it.live(
-	'a row the view output misses opens in the next output, which is read only once the one before has none',
+	'a row the view query misses opens in the next query, which is read only once the one before has none',
 	() =>
 		browser(async () => {
-			const { target, asked } = await throughOutputs((output) =>
-				output === 'crew_view' ? LIVE : null
+			const { target, asked } = await throughQueries((query) =>
+				query === 'crew_view' ? LIVE : null
 			);
 			assert.match(textOf(element<HTMLElement>(target, '[data-field=title]')), /Paint v3/);
 			assert.deepEqual([...new Set(asked)], [undefined, 'crew_view']);
 		})
 );
 
-it.live("a later output's failed read shows its failure, never 'Not found'", () =>
+it.live("a later query's failed read shows its failure, never 'Not found'", () =>
 	browser(async () => {
-		const { target, asked } = await throughOutputs((output) =>
-			output === 'crew_view'
+		const { target, asked } = await throughQueries((query) =>
+			query === 'crew_view'
 				? Response.json(
-						{ error: { code: 'refused', message: 'The crew output could not be read.' } },
+						{ error: { code: 'refused', message: 'The crew query could not be read.' } },
 						{ status: 500 }
 					)
 				: null
 		);
-		assert.match(textOf(target), /The crew output could not be read\./);
+		assert.match(textOf(target), /The crew query could not be read\./);
 		assert.doesNotMatch(textOf(target), /Not found or no access/);
 		assert.deepEqual([...new Set(asked)], [undefined, 'crew_view']);
 	})

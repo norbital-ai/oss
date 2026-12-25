@@ -55,10 +55,10 @@
 		editors,
 		viewers,
 		actions,
-		acts,
+		writes,
 		size = 'fill'
 	}: Pick<FormProps, 'ctx' | 'sections' | 'submit' | 'readonly' | 'disabled' | 'on_outcome' | 'on_reset' |
-		'confirm' | 'validate' | 'children' | 'editors' | 'viewers' | 'actions' | 'acts' | 'size'> & {
+		'confirm' | 'validate' | 'children' | 'editors' | 'viewers' | 'actions' | 'writes' | 'size'> & {
 		spec: FormSpec;
 		record: Row | null;
 		values: Row;
@@ -121,8 +121,8 @@
 					{ kind: 'save', draft: storageKey }
 				);
 	if (matching) untrack(() => form.prefill(values));
-	// a shared (RecordShell-owned) form takes this view's acts too: its one footer Save commits them
-	if (!matching || untrack(() => acts) !== undefined) form.extra = () => acts?.() ?? {};
+	// a shared (RecordShell-owned) form takes this view's writes too: its one footer Save commits them
+	if (!matching || untrack(() => writes) !== undefined) form.extra = () => (writes === undefined ? {} : fuselage.acts_of(writes()));
 	$effect(() => {
 		if (create_id !== undefined) form.create_id = create_id;
 	});
@@ -161,7 +161,7 @@
 				? {
 						of: spec.target.model,
 						id: spec.target.id,
-						outputs: ctx.ui.kinds.catalog?.[spec.target.model]?.outputs ?? []
+						queries: ctx.ui.kinds.catalog?.[spec.target.model]?.queries ?? []
 					}
 				: null
 	);

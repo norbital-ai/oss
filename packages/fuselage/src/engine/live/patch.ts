@@ -38,8 +38,8 @@ export type Known = {
 	readonly probed: (key: string, image: RowData, sync?: SyncState) => boolean | undefined;
 	/** A record's `$sync` at a capture, for a leaf whose filter tests it (`undefined`: not told, the view is read again). */
 	readonly sync: (c: Captured) => SyncAt | undefined;
-	/** Whether the reader's scope may hide a row of a layer (`orders.lines`) of an output: a hidden row reads as `null`. */
-	readonly scoped: (path: string, output: string) => boolean;
+	/** Whether the reader's scope may hide a row of a layer (`orders.lines`) of a query: a hidden row reads as `null`. */
+	readonly scoped: (path: string, query: string) => boolean;
 	/** The records (`model\u0000id`) an earlier capture of this flush already changed for this view. */
 	readonly earlier: ReadonlySet<string>;
 };
@@ -328,7 +328,7 @@ function holders(plan: Leaf, value: Json, c: Captured, reads: Reads, known: Know
 	const byId = (model: string) => known.cat.models.get(model)?.key.join() === 'id';
 	if ((c.model !== plan.model && reads.filter.has(c.model)) || select === undefined || rows === undefined || !byId(c.model))
 		return 'all';
-	const output = plan.source.kind === 'read' || plan.source.kind === 'get' ? plan.source.output ?? 'default' : 'default';
+	const query = plan.source.kind === 'read' || plan.source.kind === 'get' ? plan.source.query ?? 'default' : 'default';
 	const found = new Set<string>();
 	const walk = (model: string, at: string, s: SelectIR, items: readonly (readonly [ViewRow, string])[]): boolean => {
 		for (const [rel, r] of Object.entries(s.relations)) {
@@ -343,7 +343,7 @@ function holders(plan: Leaf, value: Json, c: Captured, reads: Reads, known: Know
 					for (const [row, root] of items) {
 						const held = row[rel];
 						if (held === null) {
-							if (r.where !== undefined || known.scoped(layer, output)) return false;
+							if (r.where !== undefined || known.scoped(layer, query)) return false;
 						} else if (!object(held)) return false;
 						else if (held['id'] === c.id && (r.targets === undefined || held['model'] === c.model)) found.add(root);
 					}
@@ -380,9 +380,9 @@ export function resolve(
 		if (!object(value)) return undefined;
 		const out: Resolved[] = [];
 		for (const root of plan.roots) {
-			const child = value[root.key];
+			const child = plan.one === true ? value : value[root.key];
 			if (child === undefined) return undefined;
-			const changes = resolve(root.plan, child, c, bindings, snapshots, known, [...path, root.key]);
+			const changes = resolve(root.plan, child, c, bindings, snapshots, known, plan.one === true ? path : [...path, root.key]);
 			if (changes === undefined) return undefined;
 			out.push(...changes);
 		}

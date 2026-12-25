@@ -12,7 +12,6 @@ import { Context, Effect, Layer, Result, Schema, Stream } from 'effect';
 import { where } from '@norbital-ai/store';
 import type { AiEvent, AiRequest, AiResponse } from '@norbital-ai/host-api';
 import { Port } from '@norbital-ai/host-api';
-import { exposed } from '../src/engine/access/authority.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import { decodeAutomationInput, decodeInput } from '../src/engine/callables/decode.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
@@ -33,7 +32,6 @@ import {
 	permissionScopesOf,
 	scopeMatches
 } from '../src/engine/agent/permission-scope.ts';
-import { LayerRequestSchema } from '../src/protocol/read-request.ts';
 import { sessionScoped } from '../src/protocol/schema.ts';
 import type { AgentTool } from '../src/engine/agent/tools/types.ts';
 import {
@@ -48,6 +46,7 @@ import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
 import { scriptWorkspace } from './support/script-checker.ts';
 import { checker, everything, lintScript, scopeFor } from './support/script-lint.ts';
 
+const READ_OPTIONS = ['name', 'where', 'order_by', 'limit', 'after', 'search', 'aggregate', 'as_of', 'omit'];
 /** What one call takes, as `describe_workspace` shows it; undefined for a call this scope does not hold. */
 const inputOf = async (
 	tools: readonly AgentTool[],
@@ -79,10 +78,10 @@ describe('code-mode static script & result linter', () => {
 			let after: string | undefined = undefined;
 			const names: string[] = [];
 			while (true) {
-				const page = await ctx.query({ quotes: { fields: ['title'], limit: 10, ...(after ? { after } : {}) } });
-				for (const row of page.quotes.rows) names.push(String(row.title));
-				if (!page.quotes.next) break;
-				after = page.quotes.next;
+				const page = await ctx.query.quotes({ name: 'default', limit: 10, ...(after ? { after } : {}) });
+				for (const row of page.rows) names.push(String(row.title));
+				if (!page.next) break;
+				after = page.next;
 			}
 			const out: Summary = { count: names.length, names };
 			return out;
@@ -137,19 +136,19 @@ describe('code-mode static script & result linter', () => {
 		};
 		for (const code of [
 			`const top = [['a', 14.5], ['b', 12]] as const; return top.map(([n, v]) => ({ n, share: v / 26.5 }));`,
-			`const by: Record<string, number> = {}; const all = []; for (const q of (await ctx.query({ quotes: { fields: ['title', 'amount'] } })).quotes.rows) { by[q.title ?? ''] = (by[q.title ?? ''] ?? 0) + 1; all.push(q); } return { by, all };`,
+			`const by: Record<string, number> = {}; const all = []; for (const q of (await ctx.query.quotes({ name: 'default' })).rows) { by[q.title ?? ''] = (by[q.title ?? ''] ?? 0) + 1; all.push(q); } return { by, all };`,
 			`const first = (rows) => rows[0]; return first([1, 2]);`,
-			`const { quotes } = await ctx.query({ quotes: { aggregate: { count: true, max: ['title'], by: ['title'] } } }); return quotes.rows.map((row) => [row.key.title, row.count + 1, row.max.title]);`
+			`const quotes = await ctx.query.quotes({ name: 'default', aggregate: { count: true, max: ['title'], by: ['title'] } }); return quotes.rows.map((row) => [row.key.title, row.count + 1, row.max.title]);`
 		])
 			expect(await of(code), code).toEqual([]);
 		for (const [code, said] of [
-			[`const r = await ctx.query({ quotes: { fields: ['title'] } });\nreturn r.quotes.rows.map((q) => q.title * 2);`, /^2 TS2362/],
-			[`return await ctx.query({ quotes: { limit: 'ten' } });`, /^1 TS2322 Type 'string' is not assignable to type 'number'/],
-			[`return await ctx.query({ pending: { fields: ['id'] } });`, /'pending' is no model that can be read here/],
-			[`return await ctx.query({ quotes: { choose: {} } });`, /'quotes\.choose' is not a read layer/],
-			[`return await ctx.query({ quotes: { fields: ['titel'] } });`, /Did you mean '"title"'\?/],
-			[`return await ctx.act({ 'quotes.create': [{ amount: 1 }] });`, /'title' is missing/],
-			[`return await ctx.act({ 'quote.create': [{ title: 'a' }] });`, /'quote\.create' is no write that can be made here/],
+			[`const r = await ctx.query.quotes({ name: 'default' });\nreturn r.rows.map((q) => q.title * 2);`, /^2 TS2362/],
+			[`return await ctx.query.quotes({ name: 'default', limit: 'ten' });`, /^1 TS2322 Type 'string' is not assignable to type 'number'/],
+			[`return await ctx.query.pending({ name: 'default' });`, /^1 TS2339 Property 'pending' does not exist/],
+			[`return await ctx.query.quotes({ name: 'chosen' });`, /Type '"chosen"' is not assignable to type '"default"'/],
+			[`return await ctx.query.quotes({ name: 'default', omit: ['titel'] });`, /Did you mean '"title"'\?/],
+			[`return await ctx.create.quotes([{ amount: 1 }]);`, /'title' is missing/],
+			[`return await ctx.create.quote([{ title: 'a' }]);`, /^1 TS2551 Property 'quote' does not exist .*Did you mean 'quotes'\?/],
 			[`return await tools.does_not_exist({});`, /^1 TS2339/],
 			[`return await fetch('https://example.com');`, /^1 TS2304/],
 			[`return await tools.runs({ colour: 'red' });`, /'colour' does not exist/],
@@ -310,14 +309,14 @@ describe('code-mode static script & result linter', () => {
 		expect(formatCodeModeSuccess({ value: null, logs: ['done'] })).toBe('Logs:\ndone');
 		expect(
 			formatCodeModeFailure({
-				error: 'act: refused',
+				error: 'ctx.update.orders: refused',
 				trace: [
-					{ tool: 'read', args: '{"request":{}}', ok: true },
-					{ tool: 'act', args: '{"acts":{}}', ok: false }
+					{ ok: true },
+					{ ok: false }
 				]
 			})
 		).toBe(
-			"act: refused\n\nFailed call: act({\"acts\":{}})\nOther calls completed: 1. A failed script doesn't undo them."
+			"ctx.update.orders: refused\n\nOther calls completed: 1. A failed script doesn't undo them."
 		);
 
 		expect(usesPatchModel('gpt-5')).toBe(true);
@@ -414,11 +413,11 @@ describe('code-mode static script & result linter', () => {
 			exposures: {
 				...manifest.exposures,
 				employments: {
-					outputs: { default: { employments: { fields: 'all' } } },
+					queries: { default: { employments: { fields: 'all' } } },
 					delete: {}
 				},
 				payslips: {
-					outputs: {
+					queries: {
 						default: {
 							payslips: { fields: 'all' },
 							'payslips.employment_id': { fields: 'all' }
@@ -433,32 +432,32 @@ describe('code-mode static script & result linter', () => {
 		expect(
 			(
 				await lint(
-					`const r = await ctx.query({ employments: { where: { effective_range: { contains: '2026-12-08' } } }, payslips: { where: { employment_id: { is: { effective_range: { overlaps: { from: '2026-01-01', to: null } } } } } } }); return r.employments.rows.length + r.payslips.rows.length;`
+					`const [employments, payslips] = await Promise.all([ctx.query.employments({ name: 'default', where: { effective_range: { contains: '2026-12-08' } } }), ctx.query.payslips({ name: 'default', where: { employment_id: { is: { effective_range: { overlaps: { from: '2026-01-01', to: null } } } } } })]); return employments.rows.length + payslips.rows.length;`
 				)
 			).ok
 		).toBe(true);
 		// a link still filters by id
 		expect(
-			(await lint(`return await ctx.query({ payslips: { where: { employment_id: { in: ['a', 'b'] } } } });`)).ok
+			(await lint(`return await ctx.query.payslips({ name: 'default', where: { employment_id: { in: ['a', 'b'] } } });`)).ok
 		).toBe(true);
 		// an aggregate root answers its measures (sums as decimal text), grouped by `by` its buckets
 		expect(
 			(
 				await lint(
-					`const r = await ctx.query({ employments: { aggregate: { sum: ['salary'], by: ['currency'] } }, payslips: { aggregate: { count: true, max: ['employment_id.title'] } } }); const sums: Array<string | null | undefined> = r.employments.rows.map((b) => b.sum?.salary); return { sums, n: r.payslips.count };`
+					`const [employments, payslips] = await Promise.all([ctx.query.employments({ name: 'default', aggregate: { sum: ['salary'], by: ['currency'] } }), ctx.query.payslips({ name: 'default', aggregate: { count: true, max: ['employment_id.title'] } })]); const sums: Array<string | null | undefined> = employments.rows.map((b) => b.sum?.salary); return { sums, n: payslips.count };`
 				)
 			).ok
 		).toBe(true);
 		expect(
 			(
 				await lint(
-					`const r = await ctx.query({ payslips: { aggregate: { count: true } } }); return r.payslips.rows.length;`
+					`const r = await ctx.query.payslips({ name: 'default', aggregate: { count: true } }); return r.rows.length;`
 				)
 			).ok
 		).toBe(false);
 		// `erase` is no write the agent has; a document answers the files it made
 		expect(
-			(await lint(`return await ctx.act({ 'employments.erase': { target: [{ id: 'e1' }] } });`)).ok
+			(await lint(`return await ctx.erase.employments({ target: [{ id: 'e1' }] });`)).ok
 		).toBe(false);
 		expect(
 			(
@@ -490,7 +489,7 @@ describe('code-mode static script & result linter', () => {
 		expect(resultWarnings(deep)).toEqual([]);
 	});
 
-	it('statically enforces declared output relation layers, exposed nested fields, and totals without fields', async () => {
+	it("holds a read to its query's joins and fields", async () => {
 		const relManifest: EngineManifest = {
 			...manifest,
 			models: {
@@ -516,10 +515,10 @@ describe('code-mode static script & result linter', () => {
 			},
 			exposures: {
 				companies: {
-					outputs: { default: { companies: { fields: 'all' } } }
+					queries: { default: { companies: { fields: 'all' } } }
 				},
 				projects: {
-					outputs: {
+					queries: {
 						default: {
 							projects: { fields: ['title', 'status'] },
 							'projects.company': { fields: ['name'] }
@@ -530,35 +529,34 @@ describe('code-mode static script & result linter', () => {
 		};
 		const spec = await scopeFor(sampleTools, relManifest, { http: false, files: true }, 'cm-rel');
 
-		// Undeclared nested relation ("signatory") rejected at static lint time
+		// a relation the query does not join is refused before the script runs
 		const badRel = await lintScript(
-			`const r = await ctx.query({ projects: { fields: ["title"], signatory: { fields: ["name"] } } }); return { n: r.projects.rows.length };`,
+			`const r = await ctx.query.projects({ name: 'default', omit: ['signatory'] }); return { n: r.rows.length };`,
 			spec
 		);
 		expect(badRel.ok).toBe(false);
 
-		// a field the layer does not declare is refused, though the company's own read has it
+		// a field the join does not declare is refused, though the company's own query has it
 		const ownField = await lintScript(
-			`const r = await ctx.query({ projects: { fields: ["title"], company: { fields: ["stage"] } } }); return r.projects.rows.length;`,
+			`const r = await ctx.query.projects({ name: 'default' }); return r.rows.map((project) => project.company?.stage);`,
 			spec
 		);
-		expect(ownField.ok ? '' : ownField.diagnostics.map(({ message }) => message).join()).toContain('"created_at" | "created_by" | "id" | "name"');
+		expect(ownField.ok ? '' : ownField.diagnostics.map(({ message }) => message).join()).toContain("Property 'stage' does not exist");
 
 		// Valid declared nested relation + separate aggregate read both pass
 		const good = await lintScript(
 			`
-			const r = await ctx.query({
-					projects: { fields: ["title", "status"], company: { fields: ["name"] }, limit: 10 },
-					companies: { aggregate: { count: true } }
-				});
-			return { projects: r.projects.rows.length, companies: r.companies.count };
+			const [projects, companies] = await Promise.all([
+				ctx.query.projects({ name: 'default', limit: 10 }),
+				ctx.query.companies({ name: 'default', aggregate: { count: true } })
+			]);
+			return { projects: projects.rows.length, companies: companies.count };
 			`,
 			spec
 		);
 		expect(good.ok).toBe(true);
 
-		// When a model exposes `fields: 'all'`, own FK columns (e.g. `finding_id`) are valid in `fields`,
-		// while inverse/many relations (`law_changes`) are no field.
+		// a link the query joins holds the linked row in place of its id
 		const fkAllManifest: EngineManifest = {
 			...relManifest,
 			models: {
@@ -580,9 +578,9 @@ describe('code-mode static script & result linter', () => {
 			},
 			exposures: {
 				...relManifest.exposures,
-				findings: { outputs: { default: { findings: { fields: 'all' } } } },
+				findings: { queries: { default: { findings: { fields: 'all' } } } },
 				changes: {
-					outputs: {
+					queries: {
 						default: {
 							changes: { fields: 'all' },
 							'changes.finding_id': { fields: ['title'] }
@@ -592,41 +590,38 @@ describe('code-mode static script & result linter', () => {
 			}
 		};
 		const fkSpec = await scopeFor(sampleTools, fkAllManifest, { http: false, files: true }, 'cm-fk');
-		const exposedChanges = exposed(fkAllManifest, 'changes', 'changes', 'changes', 'default');
-		expect(exposedChanges).toContain('finding_id');
-		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ${JSON.stringify(exposedChanges)}, limit: 10 } }); return { n: r.changes.rows.length, fk: r.changes.rows[0]?.finding_id };`, fkSpec)).toMatchObject({ ok: true });
+		expect(await lintScript(`const changes = await ctx.query.changes({ name: 'default', limit: 10 }); return { n: changes.rows.length, finding: changes.rows[0]?.finding_id?.title };`, fkSpec)).toMatchObject({ ok: true });
 		// order_by names what the store sorts by: of the system columns the id and its times
-		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ["effective_from"], order_by: [{ updated_at: "desc" }, { id: "asc" }], limit: 5 } }); return r.changes.rows;`, fkSpec)).toMatchObject({ ok: true });
+		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', order_by: [{ updated_at: "desc" }, { id: "asc" }], limit: 5 }); return r.rows;`, fkSpec)).toMatchObject({ ok: true });
 		const unsorted = await lintScript(
-			`const r = await ctx.query({ changes: { fields: ["effective_from"], order_by: [{ updated_at: "desc" }, { revision: "desc" }], limit: 5 } }); return r.changes.rows;`,
+			`const r = await ctx.query.changes({ name: 'default', order_by: [{ updated_at: "desc" }, { revision: "desc" }], limit: 5 }); return r.rows;`,
 			fkSpec
 		);
 		expect(unsorted.ok).toBe(false);
-		// Unexpanded FK field is strictly scalar `Id<'findings'>`; expanded relation layer is strictly `{ id, title } | null`
 		const expandedOk = await lintScript(
-			`const r = await ctx.query({ changes: { fields: ["effective_from"], finding_id: { fields: ["title"] }, limit: 10 } }); return r.changes.rows.map((c) => c.finding_id?.title ?? null);`,
+			`const r = await ctx.query.changes({ name: 'default', limit: 10 }); return r.rows.map((c) => c.finding_id?.title ?? null);`,
 			fkSpec
 		);
 		expect(expandedOk.ok).toBe(true);
 		const unexpandedObjRead = await lintScript(
-			`const r = await ctx.query({ changes: { fields: ["effective_from", "finding_id"], limit: 10 } }); return r.changes.rows.map((c) => c.finding_id.title);`,
+			`const r = await ctx.query.changes({ name: 'default', limit: 10 }); return r.rows.map((c) => c.finding_id.title);`,
 			fkSpec
 		);
-		expect(!unexpandedObjRead.ok && unexpandedObjRead.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
+		// a joined row may be missing: strict null checks are the page's own
+		expect(!unexpandedObjRead.ok && unexpandedObjRead.diagnostics.map((d) => d.code)).toEqual(['TS18047']);
 		const plain = await lintScript(
-			`const r = await ctx.query({ findings: { fields: ["title"], limit: 10 } }); return r.findings.rows.map((f) => f.title.id);`,
+			`const r = await ctx.query.findings({ name: 'default', limit: 10 }); return r.rows.map((f) => f.title.id);`,
 			fkSpec
 		);
 		expect(!plain.ok && plain.diagnostics.some((d) => d.code === 'TS2339')).toBe(true);
-		// a relation is no field
-		expect(await lintScript(`return await ctx.query({ findings: { fields: ["title", "law_changes"], limit: 10 } });`, fkSpec)).toMatchObject({ ok: false });
-		// System models also derive their fields from `tables_of` + `exposed`
-		const exposedTeam = exposed(fkAllManifest, 'sys_team', 'sys_team', 'sys_team', 'default');
-		expect(await lintScript(`const r = await ctx.query({ sys_team: { fields: ${JSON.stringify(exposedTeam)}, limit: 10 } }); return { n: r.sys_team.rows.length };`, fkSpec)).toMatchObject({ ok: true });
+		// the rows that link here are there only when the query joins them
+		expect(await lintScript(`return (await ctx.query.findings({ name: 'default', limit: 10 })).rows.map((f) => f.law_changes);`, fkSpec)).toMatchObject({ ok: false });
+		// a system model reads the same way
+		expect(await lintScript(`const teams = await ctx.query.sys_team({ name: 'default', omit: ['policies'], limit: 10 }); return teams.rows.map((t) => t.name);`, fkSpec)).toMatchObject({ ok: true });
 		// Persistent TS 7 snapshot reuse stays strictly isolated across valid/invalid/valid calls and distinct inputNames
-		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ["effective_from"], limit: 5 } }); return { ok: r.changes.rows.length, x: inputs.note };`, fkSpec, { inputNames: ['note'] })).toMatchObject({ ok: true });
-		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ["not_a_real_col"], limit: 5 } }); return { ok: r.changes.rows.length };`, fkSpec)).toMatchObject({ ok: false });
-		expect(await lintScript(`const r = await ctx.query({ changes: { fields: ["effective_from"], limit: 5 } }); return { ok: r.changes.rows.length };`, fkSpec)).toMatchObject({ ok: true });
+		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', limit: 5 }); return { ok: r.rows.length, x: inputs.note };`, fkSpec, { inputNames: ['note'] })).toMatchObject({ ok: true });
+		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', omit: ['nope'], limit: 5 }); return { ok: r.rows.length };`, fkSpec)).toMatchObject({ ok: false });
+		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', limit: 5 }); return { ok: r.rows.length };`, fkSpec)).toMatchObject({ ok: true });
 	});
 });
 
@@ -646,7 +641,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		quotes: {
-			outputs: { default: { quotes: { fields: 'all' } } },
+			queries: { default: { quotes: { fields: 'all' } } },
 			create: { columns: { quotes: ['title', 'amount'] } },
 			update: { columns: { quotes: ['title', 'amount'] } },
 			delete: {}
@@ -682,12 +677,10 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const res = await ctx.act({
-												'quotes.create': [
-													{ title: 'Alpha', amount: 10 },
-													{ title: 'Beta', amount: 20 }
-												]
-											});
+										const res = await ctx.create.quotes([
+												{ title: 'Alpha', amount: 10 },
+												{ title: 'Beta', amount: 20 }
+											]);
 										return { kind: res.kind, count: res.records?.length ?? 0 };
 									`
 								}
@@ -702,12 +695,10 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const res = await ctx.act({
-												'quotes.create': [
-													{ title: 'Gamma', amount: 30 },
-													{ title: 'Delta', amount: 40 }
-												]
-											});
+										const res = await ctx.create.quotes([
+												{ title: 'Gamma', amount: 30 },
+												{ title: 'Delta', amount: 40 }
+											]);
 										return { kind: res.kind, count: res.records?.length ?? 0 };
 									`
 								}
@@ -720,9 +711,9 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const found = await ctx.query({ quotes: { fields: ['id', 'revision', 'title'], limit: 1 } });
-										const row = found.quotes.rows[0];
-										const del = await ctx.act({ 'quotes.delete': [{ target: { id: row.id, revision: row.revision } }] });
+										const found = await ctx.query.quotes({ name: 'default', limit: 1 });
+										const row = found.rows[0];
+										const del = await ctx.delete.quotes([{ target: { id: row.id, revision: row.revision } }]);
 										return { deleted: del.kind };
 									`
 								}
@@ -889,14 +880,12 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const existing = await ctx.query({ quotes: { fields: ['id', 'title'], limit: 5 } });
+										const existing = await ctx.query.quotes({ name: 'default', limit: 5 });
 										const dynamicTitle: string = 'Quote-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-										const res = await ctx.act({
-												'quotes.create': [
-													{ title: dynamicTitle + '-A', amount: existing.quotes.rows.length + 100 },
-													{ title: dynamicTitle + '-B', amount: existing.quotes.rows.length + 200 }
-												]
-											});
+										const res = await ctx.create.quotes([
+												{ title: dynamicTitle + '-A', amount: existing.rows.length + 100 },
+												{ title: dynamicTitle + '-B', amount: existing.rows.length + 200 }
+											]);
 										return { created: dynamicTitle, kind: res.kind };
 									`
 								}
@@ -1012,7 +1001,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								description: 'Read-only quotes viewer',
 								grants: {
 									quotes: {
-										outputs: { default: {} }
+										queries: { default: {} }
 									}
 								}
 							}
@@ -1026,8 +1015,8 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										const got = await ctx.query({ quotes: { fields: ['id', 'title'] } });
-										return { count: got.quotes.rows.length, trace: [], summary: 'Nothing read' };
+										const got = await ctx.query.quotes({ name: 'default' });
+										return { count: got.rows.length, trace: [], summary: 'Nothing read' };
 									`
 								}
 							}
@@ -1039,7 +1028,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 								name: 'run_js',
 								input: {
 									code: `
-										return await ctx.act({ 'quotes.create': [{ title: 'Unauthorized', amount: 999 }] });
+										return await ctx.create.quotes([{ title: 'Unauthorized', amount: 999 }]);
 									`
 								}
 							}
@@ -1199,7 +1188,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		const takes = (path: string) => inputOf(sampleTools, richManifest, path, 'cm-rich');
 		const shown = {
 			read: await takes('ctx.query.quotes'),
-			create: await takes('ctx.act.quotes.create'),
+			create: await takes('ctx.create.quotes'),
 			run: await takes('ctx.run.allocate'),
 			sync: await takes('ctx.sync_control.quotes.sheet'),
 			runs: await takes('tools.runs'),
@@ -1211,22 +1200,22 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		}
 		expect(shown.read).toMatch(/\bwhere\?: \{ .*\btitle\?/);
 		expect(shown.read).toContain('in?: ("draft" | "sent")[]');
-		for (const option of Object.keys(LayerRequestSchema.fields)) expect(shown.read).toMatch(new RegExp(`\\b${option}\\b`));
+		for (const option of READ_OPTIONS) expect(shown.read).toMatch(new RegExp(`\\b${option}\\b`));
 		expect(shown.create).toContain('status?: "draft" | "sent"');
 		expect(shown.run).toContain('mode: "fifo" | "pro_rata"');
 		expect(shown.sync).toContain('mode: "import"; file: ');
 		expect(shown.document).toContain('landscape?: boolean');
 		// nothing for what the actor cannot start: a remote sync, an automation kept from agents, a tool or model it does not hold
-		for (const path of ['ctx.sync_control.quotes.erp', 'ctx.sync_control.quotes.push_only', 'ctx.act.quotes.approve', 'tools.nope'])
+		for (const path of ['ctx.sync_control.quotes.erp', 'ctx.sync_control.quotes.push_only', 'ctx.approve.quotes', 'ctx.erase.quotes', 'tools.nope'])
 			expect(await takes(path), path).toBeUndefined();
-		expect(await takes('ctx.query.ghost')).toBe('never');
+		await expect(takes('ctx.query.ghost')).rejects.toThrow('ReadableName');
 		const api = codeModeApi(scripted, { http: false, client: 'writes' });
 		// the canonical filter operators ride the reference (no invented `neq` / `starts_with`), with every option a read takes
 		expect(api).toContain('in');
 		expect(api).toContain('like');
 		expect(api).not.toContain('neq');
 		expect(api).not.toMatch(/\bstarts_with\b/);
-		for (const option of Object.keys(LayerRequestSchema.fields)) expect(api, option).toMatch(new RegExp(`\\b${option}\\??:`));
+		for (const option of READ_OPTIONS) expect(api, option).toMatch(new RegExp(`\\b${option}\\??:`));
 
 		// Valid automation calls (required input, input_file, no-input automation)
 		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['id-1'], mode: 'fifo', amount: '125.50' });`, spec)).toMatchObject({ ok: true });
@@ -1266,7 +1255,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			prune: { title: { ne: 'keep' } },
 			dry_run: true
 		};
-		expect(await lintScript(`return await ctx.act({ 'quotes.import': ${JSON.stringify(validImport)} });`, spec)).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.import.quotes(${JSON.stringify(validImport)});`, spec)).toMatchObject({ ok: true });
 		const plannedOk = Effect.runSync(importPlan(richManifest, 'quotes', validImport, ['title']));
 		expect('kind' in plannedOk).toBe(false);
 
@@ -1276,7 +1265,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			{ rows: [{ title: 'Q1' }], on_conflict: 'update', prune: true },
 			{ rows: [{ title: 'Q1' }], on_conflict: 'update', dry_run: false }
 		]) {
-			expect(await lintScript(`return await ctx.act({ 'quotes.import': ${JSON.stringify(badImport)} });`, spec)).toMatchObject({ ok: false });
+			expect(await lintScript(`return await ctx.import.quotes(${JSON.stringify(badImport)});`, spec)).toMatchObject({ ok: false });
 			const plannedBad = Effect.runSync(importPlan(richManifest, 'quotes', badImport, ['title']));
 			expect('kind' in plannedBad && plannedBad.kind === 'refused').toBe(true);
 		}
@@ -1293,7 +1282,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			seq_num: 7,
 			seq_code: 'Q-007'
 		};
-		expect(await lintScript(`return await ctx.act({ 'quotes.create': [${JSON.stringify(validRow)}] });`, spec)).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.create.quotes([${JSON.stringify(validRow)}]);`, spec)).toMatchObject({ ok: true });
 		expect(decodeInput(richQuoteFields, validRow).ok).toBe(true);
 
 		for (const badRow of [
@@ -1301,7 +1290,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			{ ...validRow, seq_num: '7' },
 			{ ...validRow, seq_code: 7 }
 		]) {
-			expect(await lintScript(`return await ctx.act({ 'quotes.create': [${JSON.stringify(badRow)}] });`, spec)).toMatchObject({ ok: false });
+			expect(await lintScript(`return await ctx.create.quotes([${JSON.stringify(badRow)}]);`, spec)).toMatchObject({ ok: false });
 			expect(decodeInput(richQuoteFields, badRow).ok).toBe(false);
 		}
 
@@ -1330,15 +1319,15 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 
 		// Valid decimal/money writes, input_file mutual exclusivity & order_by forms
 		expect(await lintScript(`
-				const q = await ctx.query({ quotes: { fields: ['title'], order_by: { title: 'asc' } } });
-				const a = await ctx.act({ 'quotes.create': [{ title: 'T', total: '99.50', rate: '1.2500' }] });
-				return { n: q.quotes.rows.length, kind: a.kind };
+				const q = await ctx.query.quotes({ name: 'default', order_by: { title: 'asc' } });
+				const a = await ctx.create.quotes([{ title: 'T', total: '99.50', rate: '1.2500' }]);
+				return { n: q.rows.length, kind: a.kind };
 				`, spec)).toMatchObject({ ok: true });
-		expect(await lintScript(`return await ctx.act({ 'quotes.create': [{ title: 'T' }] });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.act({ 'quotes.create': [{ title: 'T', total: { amount: '99.50', currency: 'USD' } }] });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.create.quotes([{ title: 'T' }]);`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.create.quotes([{ title: 'T', total: { amount: '99.50', currency: 'USD' } }]);`, spec)).toMatchObject({ ok: false });
 		expect(await lintScript(`return await ctx.run('refresh', { day: 1 });`, spec)).toMatchObject({ ok: false });
 
 		// Logical where operators: and, or, not
-		expect(await lintScript(`return await ctx.query({ quotes: { where: { or: [{ title: { like: '%a%' } }, { title: { like: '%b%' } }] }, fields: ['title'] } });`, spec)).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.query.quotes({ name: 'default', where: { or: [{ title: { like: '%a%' } }, { title: { like: '%b%' } }] }, });`, spec)).toMatchObject({ ok: true });
 	});
 });

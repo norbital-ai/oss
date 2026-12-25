@@ -190,7 +190,7 @@ describe('one wire literal per kind', () => {
 			}
 		},
 		relationships: {},
-		exposures: { clock: { outputs: { default: { clock: { fields: 'all' } } } } }
+		exposures: { clock: { queries: { default: { clock: { fields: 'all' } } } } }
 	});
 	it.effect('keeps exact decimal text and scale through the canonical tag and shorthand', () =>
 		Effect.gen(function* () {
@@ -378,7 +378,7 @@ describe('the widened language', () => {
 			})
 	);
 	it.effect(
-		"a related key compiles to a subselect only through a layer the caller's output reads, else invalidInput",
+		"a related key compiles to a subselect only through a layer the caller's query reads, else invalidInput",
 		() =>
 			Effect.gen(function* () {
 				const sql = (order_by: unknown, reader: Reader = { as: 'caller', authority: rep }) =>
@@ -392,14 +392,14 @@ describe('the widened language', () => {
 				expect(ok).toMatch(/a\d+\."\$k0" AS "\$s0"/);
 				expect(ok).toMatch(/jsonb_build_array\(a0\."\$s0"::text/); // the cursor carries the related value
 				expect(yield* code(sql({ account: { secret: 'asc' } }))).toBe('ok');
-				// the `brief` output's account layer omits `secret`: no ordering by it
+				// the `brief` query's account layer omits `secret`: no ordering by it
 				const brief = yield* catalog_for(cat, 'orders', 'brief');
 				const asClerk = (order_by: unknown) =>
 					read(brief, 'orders', { limit: 5, order_by }).pipe(
 						Effect.flatMap((ir) =>
 							compile(
 								brief,
-								{ ...ir, output: 'brief' },
+								{ ...ir, query: 'brief' },
 								readOptions({ as: 'caller', authority: clerk }, bindings)
 							)
 						)

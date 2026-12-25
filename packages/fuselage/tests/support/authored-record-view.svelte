@@ -6,9 +6,9 @@
 	// svelte-ignore state_referenced_locally
 	const today = ctx.clock('day').today;
 	// svelte-ignore state_referenced_locally
-	const all = ctx.query({ products: { fields: ['name'] } });
+	const all = ctx.query.products({ name: 'default' });
 </script>
 
 <p data-testid="authored-view">
-	{ctx.t('Product')}: {view.mode}, {today}, {all.current?.products.rows.length ?? 'loading'}
+	{ctx.t('Product')}: {view.mode}, {today}, {all.current?.rows.length ?? 'loading'}
 </p>

@@ -41,14 +41,14 @@ const manifest: EngineManifest = {
 	relationships: { 'steps.leaf': { to: 'leaves', inverse: 'steps', owned: true } },
 	exposures: {
 		leaves: {
-			outputs: { default: { leaves: { fields: 'all' }, 'leaves.steps': { fields: 'all' } } },
+			queries: { default: { leaves: { fields: 'all' }, 'leaves.steps': { fields: 'all' } } },
 			create: { columns: { leaves: ['name', 'days'], 'leaves.steps': ['label'] } },
 			update: { columns: { leaves: ['name', 'days'], 'leaves.steps': ['label'] } },
 			delete: {}
 		},
-		steps: { outputs: { default: { steps: { fields: 'all' } } } },
+		steps: { queries: { default: { steps: { fields: 'all' } } } },
 		probes: {
-			outputs: { default: { probes: { fields: 'all' } } },
+			queries: { default: { probes: { fields: 'all' } } },
 			create: { columns: { probes: ['seen', 'min'] }, transform: true }
 		}
 	},
@@ -57,7 +57,7 @@ const manifest: EngineManifest = {
 			description: 'Requests',
 			grants: {
 				leaves: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					create: { verdict: true },
 					update: { verdict: true },
 					delete: { verdict: true }
@@ -68,9 +68,9 @@ const manifest: EngineManifest = {
 			description: 'Reviews',
 			capabilities: { automations: ['snapshot'] },
 			grants: {
-				leaves: { outputs: { default: {} }, create: {} },
-				probes: { outputs: { default: {} }, create: {} },
-				approval_request: { outputs: { default: {} } }
+				leaves: { queries: { default: {} }, create: {} },
+				probes: { queries: { default: {} }, create: {} },
+				approval_request: { queries: { default: {} } }
 			}
 		}
 	},
@@ -86,11 +86,11 @@ const manifest: EngineManifest = {
 };
 const verdict = `{ verdict: function* (_rows, ctx) { return ctx.approve({ steps: [{ name: 'Manager', teams: ['managers'] }] }); } }`;
 const readApproved = `function* (min, ctx) {
-	const { leaves } = yield* ctx.query({ leaves: {
+	const leaves = yield* ctx.query.leaves({
+		name: 'default',
 		as_of: 'approved', where: { days: { gte: min } }, order_by: { name: 'asc' }, limit: 100,
-		steps: { fields: ['label'], order_by: { label: 'asc' }, limit: 100 }
-	} });
-	return leaves.rows.map((row) => row.name + ':' + row.days + ':' + row.steps.map((s) => s.label).join('+') + (row.$approval ? ' held' : '')).join(' | ');
+	});
+	return leaves.rows.map((row) => row.name + ':' + row.days + ':' + row.steps.map((s) => s.label).sort().join('+') + (row.$approval ? ' held' : '')).join(' | ');
 }`;
 const source = `const readApproved = ${readApproved};
 export default {
@@ -101,7 +101,7 @@ export default {
 	automation: { snapshot: { body: function* (input, ctx) {
 		const seen = yield* readApproved(input.min, ctx);
 		// Writing after an as_of 'approved' read exercises read-guard re-digest on the captured CTE statement.
-		yield* ctx.act({ 'probes.create': [{ seen, min: input.min }] });
+		yield* ctx.create.probes([{ seen, min: input.min }]);
 		return seen;
 	} } },
 	policy: { requester: { grants: { leaves: { create: ${verdict}, update: ${verdict}, delete: ${verdict} } } } }
@@ -270,7 +270,7 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 			);
 			const conn = yield* Deferred.await(hello);
 			for (const [view, request] of Object.entries(views))
-				yield* live.register(conn, view, { read: yield* lower_read(manifest, 'query', [request]) });
+				yield* live.register(conn, view, { read: yield* lower_read(manifest, 'view', [request]) });
 			const Shown = Schema.Struct({ leaves: Schema.Struct({ rows: Schema.Array(Schema.Struct({ name: Schema.String, days: Schema.Int })) }) }),
 				Summed = Schema.Struct({ leaves: Schema.Struct({ sum: Schema.Struct({ days: Schema.NumberFromString }) }) });
 			const shown = Effect.gen(function* () {

@@ -78,10 +78,13 @@ export const PermissionScopeSchema: Schema.Codec<PermissionScope> = Schema.Union
 /** The rows judged in one pass: one read and one guest run judge them all. */
 export const JUDGED_ROWS = 10;
 type AnsweredRow = { readonly key: string; readonly root: string; readonly id: string; readonly row: Json };
-/** A query answer's records, root by root (`key` names one across roots); an aggregate root answers none. */
-export function answered_rows(answer: Json | undefined): readonly AnsweredRow[] {
+/**
+ * A read's records, root by root (`key` names one across roots); an aggregate answers none. A named read answers its
+ * `model`'s page alone; without one, `answer` holds a page per root.
+ */
+export function answered_rows(answer: Json | undefined, model?: string): readonly AnsweredRow[] {
 	if (!Predicate.isObject(answer)) return [];
-	return Object.entries<Json>(answer).flatMap(([root, page]) => {
+	return Object.entries<Json>(model === undefined ? answer : { [model]: answer }).flatMap(([root, page]) => {
 		const rows = Predicate.isObject(page) && 'rows' in page ? page['rows'] : undefined;
 		return !jsonArray(rows)
 			? []

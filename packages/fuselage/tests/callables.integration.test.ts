@@ -18,7 +18,7 @@ import type { ActOutcome as Outcome } from '../src/engine/contracts.ts';
 import { ActConflict } from '../src/decl/errors.ts';
 import { act_failure } from '../src/decl/errors/act.ts';
 import { TestWorkspace, type TestOptions } from '../../fuselage-cli/src/test/index.ts';
-import type { ActOptions } from '../src/decl/ctx.ts';
+import type { WriteOptions } from '../src/decl/ctx.ts';
 
 const present = <A>(value: A | null | undefined): A => {
 	if (value === null || value === undefined) throw new Error('Missing fixture value');
@@ -80,25 +80,25 @@ const manifest = Result.getOrThrow(
 			'applications.opening': { to: 'openings', inverse: 'applications' }
 		},
 		exposures: {
-			customers: { outputs: { default: { customers: { fields: 'all' } } } },
+			customers: { queries: { default: { customers: { fields: 'all' } } } },
 			orders: {
-				outputs: { default: { orders: { fields: 'all' } } },
+				queries: { default: { orders: { fields: 'all' } } },
 				create: { columns: { orders: ['title', 'region', 'customer'] }, transform: true },
 				update: { columns: { orders: ['title', 'status'] } },
 				delete: {}
 			},
 			notes: {
-				outputs: { default: { notes: { fields: 'all' } } },
+				queries: { default: { notes: { fields: 'all' } } },
 				create: { columns: { notes: ['text', 'order'] } }
 			},
 			openings: {
-				outputs: {
+				queries: {
 					default: { openings: { fields: 'all' } },
 					listing: { openings: { fields: ['title', 'location', 'description'] } }
 				}
 			},
 			applications: {
-				outputs: { default: { applications: { fields: 'all' } } },
+				queries: { default: { applications: { fields: 'all' } } },
 				create: { columns: { applications: ['opening', 'name', 'email', 'cv'] } }
 			}
 		},
@@ -108,34 +108,34 @@ const manifest = Result.getOrThrow(
 				description: 'Rep',
 				capabilities: { automations: ['followup', 'place', 'revise'] },
 				grants: {
-					customers: { outputs: { default: {} } },
+					customers: { queries: { default: {} } },
 					orders: {
-						outputs: {
+						queries: {
 							default: { scopes: { orders: { created_by: { eq: { var: 'actor.id' } } } } }
 						},
 						create: {},
 						update: { moves: { status: ['draft->submitted'] } }
 					},
-					notes: { outputs: { default: {} }, create: {} }
+					notes: { queries: { default: {} }, create: {} }
 				}
 			},
 			// the runs' own: a run is the system identity, so the rep's own-orders scope would match nothing there
 			ordering: {
 				description: 'Place and revise orders',
 				grants: {
-					customers: { outputs: { default: {} } },
+					customers: { queries: { default: {} } },
 					orders: {
-						outputs: { default: {} },
+						queries: { default: {} },
 						create: {},
 						update: { moves: { status: ['draft->submitted'] } }
 					},
-					notes: { outputs: { default: {} }, create: {} }
+					notes: { queries: { default: {} }, create: {} }
 				}
 			},
 			applicant: {
 				description: 'Apply',
 				grants: {
-					openings: { outputs: { listing: { scopes: { openings: { status: { eq: 'open' } } } } } },
+					openings: { queries: { listing: { scopes: { openings: { status: { eq: 'open' } } } } } },
 					// a closed opening is no ref this visitor reads, so no write `where` is needed
 					applications: { create: {} }
 				}
@@ -190,16 +190,16 @@ export default {
  automation: {
   place: { body: function* (input, ctx) {
    if (input.title === 'no') return yield* Effect.fail(new ActRefused({code:'refused', message:'not that one', field:'title', rule:'place'}));
-   const o = yield* ctx.act({ 'orders.create': [{ title: input.title, region: 'north', customer: input.customer }] });
+   const o = yield* ctx.create.orders([{ title: input.title, region: 'north', customer: input.customer }]);
    const id = o.records[0].id;
-   yield* ctx.act({ 'notes.create': [{ text: 'placed ' + input.title, order: id }] });
+   yield* ctx.create.notes([{ text: 'placed ' + input.title, order: id }]);
    const run = yield* ctx.schedule('followup', { order: id }, { at: { var: 'now + hours(1)' } });
    yield* ctx.notify({ to: [{ policy: 'rep' }], title: 'Placed' });
-   const { orders } = yield* ctx.query({ orders: { fields: ['title'] } });
+   const orders = yield* ctx.query.orders({ name: 'default' });
    return id + ':' + run.automation + ':' + orders.rows.length;
   } },
   revise: { body: function* (input, ctx) {
-   yield* ctx.act({ 'orders.update': [{target:{id:input.order,revision:input.revision}, set:{title:'extracted'}}] });
+   yield* ctx.update.orders([{target:{id:input.order,revision:input.revision}, set:{title:'extracted'}}]);
    return 'extracted';
   } },
   followup: { body: function* (input) { return input.order; } }
@@ -243,7 +243,7 @@ const act = (
 	authority: Authority,
 	callable: string,
 	input: Json,
-	options: ActOptions & { address?: string } = {}
+	options: WriteOptions & { address?: string } = {}
 ) =>
 	act_reply(
 		f.route,
@@ -262,7 +262,7 @@ const act = (
 		})
 	);
 const answer = (f: Fixture, authority: Authority, a: readonly Json[]) =>
-	q_reply(f.route, authority, { reads: [{ m: 'query', a }] }).pipe(Effect.map((r) => r.answers[0]));
+	q_reply(f.route, authority, { reads: [{ m: 'view', a }] }).pipe(Effect.map((r) => r.answers[0]));
 const Pages = Schema.Record(
 	Schema.String,
 	Schema.Struct({
@@ -276,8 +276,8 @@ const pages = (f: Fixture, authority: Authority, request: Json) =>
 		Effect.flatMap((value) => Schema.decodeUnknownEffect(Pages)(value).pipe(Effect.orDie))
 	);
 /** Every row of one model the caller reads: a read request naming it alone. */
-const read = (f: Fixture, authority: Authority, model: string, output?: string) =>
-	pages(f, authority, { [model]: output === undefined ? {} : { output } }).pipe(
+const read = (f: Fixture, authority: Authority, model: string, query?: string) =>
+	pages(f, authority, { [model]: query === undefined ? {} : { query } }).pipe(
 		Effect.map((answer) => answer[model] ?? { rows: [], next: null })
 	);
 /** One record the caller reads, or `null`. */
@@ -412,7 +412,7 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 		);
 
 		it.effect(
-			'queued ctx.act retains its observed revision, and generated batches keep their per-item guards',
+			'a queued write retains its observed revision, and generated batches keep their per-item guards',
 			() =>
 				Effect.gen(function* () {
 					const f = yield* Fx;
@@ -615,7 +615,7 @@ layer(Layer.effect(Fx, fixture({ db: interceptedDb })), { excludeTestServices: t
 
 		// on the same workspace: a public visitor of the careers app
 		it.effect(
-			'lists open roles through its narrow output only, applies to an open role, and nothing else',
+			'lists open roles through its narrow query only, applies to an open role, and nothing else',
 			() =>
 				Effect.gen(function* () {
 					const f = yield* Fx,

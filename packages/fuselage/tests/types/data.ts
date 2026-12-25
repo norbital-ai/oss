@@ -33,6 +33,13 @@ is<
 is<Eq<Exact<{ extra: readonly [{ a: 1 }] | (() => void) }, {}>, { extra: Unknown<never> }>>();
 is<Eq<Exact<{ extra: unknown }, {}>, { extra: Unknown<never> }>>();
 is<Eq<Exact<{ extra: never }, {}>, { extra: Unknown<never> }>>();
+// (an arm without a key that another arm has is not the one meant: only the other says what is wrong)
+is<
+	Eq<
+		Exact<{ is: { keep: 1; extra: true } }, { eq: string } | { is: { keep: number } }>,
+		{ is: never } | { is: { keep: number; extra: Unknown<'keep'> } }
+	>
+>();
 
 // Array validation precedes function terminals, including values satisfying both types.
 declare const finance: Id<'sys_team'>;
@@ -71,7 +78,7 @@ is<Eq<Row<'orders'>['customer'], Id<'customers'>>>(); // inline ref field
 is<Eq<Row<'orders'>['owner'], Id<'sys_user'> | null>>();
 is<Eq<Row<'customers'>['tier'], 'basic' | 'gold'>>();
 is<Eq<Row<'customers'>['tags'], readonly string[] | null>>();
-// a named output's row holds that output's root fields only (no masks: a narrower shape is its own output)
+// a named query's row holds that query's root fields only (no masks: a narrower shape is its own query)
 is<
 	Eq<
 		Exclude<
@@ -420,7 +427,7 @@ model('orders', {
 	fields: {
 		...m.orders.spec.fields,
 		// @ts-expect-error R4 an inverse named after a grant key
-		customer: { kind: 'ref', to: 'customers', inverse: 'outputs' }
+		customer: { kind: 'ref', to: 'customers', inverse: 'queries' }
 	}
 });
 model('orders', {
@@ -504,7 +511,7 @@ model('orders', {
 	update: { fields: [], with: { lines: {} } }
 });
 // @ts-expect-error C10 an unexposable read field
-model('orders', { ...m.orders.spec, outputs: { default: { fields: ['nope'] } } });
+model('orders', { ...m.orders.spec, queries: { default: { fields: ['nope'] } } });
 // @ts-expect-error C10b a read without its path key (there is no `relations`)
 model('orders', { ...m.orders.spec, read: { fields: ['note'], relations: ['lines'] } });
 // @ts-expect-error C11 there are no declared queries: read the layers, transform in a src/lib helper
@@ -589,19 +596,17 @@ model('orders', {
 automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: id }, ctx) {
-		const target = (yield* ctx.query({ orders: { where: { id: { eq: id } }, limit: 1 } })).orders.rows[0];
+		const target = (yield* ctx.query.orders({ name: 'logistics', where: { id: { eq: id } }, limit: 1 })).rows[0];
 		if (target === undefined) return;
-		yield* ctx.act({ 'orders.update': [
+		yield* ctx.update.orders([
 			{
 				target: target,
 				set: { status: 'submitted' }
 			}
-		] });
+		]);
 		// a named ref layer (orders.customer) replaces its FK with the row or null
-		const open = yield* ctx.query({
-			orders: { where: { status: { ne: 'ordered' } }, fields: ['total', 'customer'], customer: { fields: ['name'] } }
-		});
-		const first = open.orders.rows[0];
+		const open = yield* ctx.query.orders({ name: 'default', where: { status: { ne: 'ordered' } }, });
+		const first = open.rows[0];
 		if (first !== undefined && first.customer !== null) {
 			const n: string = first.customer.name;
 			void n;
@@ -610,61 +615,59 @@ automation({
 			is<Eq<typeof first.$sync, Row<'orders'>['$sync']>>();
 			is<Eq<'$approval' extends keyof typeof first.customer ? 1 : 0, 0>>();
 		}
-		// @ts-expect-error B9 there is no single-model `query(model, args)` form: every read is a read request
+		// @ts-expect-error B9 there is no `query(model, args)` form: a model's queries are called on it
 		yield* ctx.query('orders', { all: true });
 	}
 });
 automation({
 	...rt.orders_renote.spec,
 	run: function* ({ ids, note }, ctx) {
-		const selected = (yield* ctx.query({ orders: { where: { id: { in: ids } } } })).orders.rows;
-		yield* ctx.act({ 'orders.update': selected.map((target) => ({ target, set: { note } })) });
+		const selected = (yield* ctx.query.orders({ name: 'default', where: { id: { in: ids } } })).rows;
+		yield* ctx.update.orders(selected.map((target) => ({ target, set: { note } })));
 		const id = ids[0];
 		const order =
 			id === undefined
 				? undefined
-				: (yield* ctx.query({
-						orders: { where: { id: { eq: id } }, fields: ['customer'], limit: 1 }
-					})).orders.rows[0];
+				: (yield* ctx.query.orders({ name: 'logistics', where: { id: { eq: id } }, limit: 1 })).rows[0];
 		if (order !== undefined)
-			yield* ctx.act({ 'orders.create': [
+			yield* ctx.create.orders([
 				{
 					customer: order.customer,
 					lines: [{ item: 'x', qty: '1', price: '2' }]
 				}
-			] });
-		const { customers } = yield* ctx.query({ customers: { where: { tier: { eq: 'gold' } } } });
+			]);
+		const customers = yield* ctx.query.customers({ name: 'default', where: { tier: { eq: 'gold' } } });
 		return customers.rows.length;
 	}
 });
 automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target }, ctx) {
-		// @ts-expect-error B4 act on an unknown callable
-		yield* ctx.act({ 'orders.shred': { target: target } });
+		// @ts-expect-error B4 a verb no model has
+		yield* ctx.shred.orders({ target: target });
 	}
 });
 automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target }, ctx) {
 		const order =
-			(yield* ctx.query({ orders: { where: { id: { eq: target } }, limit: 1 } })).orders.rows[0] ??
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: target } }, limit: 1 })).rows[0] ??
 			null;
 		if (order === null) return;
-		yield* ctx.act({ 'orders.update': [
+		yield* ctx.update.orders([
 			{
 				target: order,
 				// @ts-expect-error B5 a field outside the update allowlist
 				set: { customer: order.customer }
 			}
-		] });
+		]);
 	}
 });
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
 		// @ts-expect-error B6 a create missing a required field
-		yield* ctx.act({ 'orders.create': [{ note: 'x' }] });
+		yield* ctx.create.orders([{ note: 'x' }]);
 		return 1;
 	}
 });
@@ -674,7 +677,7 @@ automation({
 		const id = ids[0];
 		if (id !== undefined) {
 			// @ts-expect-error B7 there is no upsert; imports carry their conflict policy
-			yield* ctx.act({ 'orders.upsert': [{ id, note: 'x' }] });
+			yield* ctx.upsert.orders([{ id, note: 'x' }]);
 		}
 		return 1;
 	}
@@ -698,7 +701,7 @@ automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
 		// @ts-expect-error B11 a model without a create exposure has no create callable
-		yield* ctx.act({ 'notices.create': [{}] });
+		yield* ctx.create.notices([{}]);
 		return 1;
 	}
 });
@@ -709,39 +712,39 @@ model('orders', {
 	create: {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
-			const labels = yield* ctx.query({ orders: { fields: ['number'] } });
-			const first = labels.orders.rows[0];
+			const labels = yield* ctx.query.orders({ name: 'default' });
+			const first = labels.rows[0];
 			if (first === undefined) return inputs.map(({ set }) => set);
 			const number: string = first.number;
 			void number;
-			// a workspace read request reads the root layer's declared fields, unmasked: the sequence label, roll-ups and
+			// a workspace read answers the query's declared fields, unmasked: the sequence label, roll-ups and
 			// computed fields included (`read: 'all'` declares them)
-			const ordinary = yield* ctx.query({ orders: {} });
-			const row = ordinary.orders.rows[0];
+			const ordinary = yield* ctx.query.orders({ name: 'default' });
+			const row = ordinary.rows[0];
 			if (row === undefined) return inputs.map(({ set }) => set);
 			const label: string = row.number;
 			const total: Decimal = row.total;
 			const soon: PlainDate | null = row.due_soon;
 			void [label, total, soon];
-			// @ts-expect-error a field the root layer does not declare
-			yield* ctx.query({ orders: { fields: ['nope'] } });
+			// @ts-expect-error a field the query does not declare
+			void row.secret;
 			return inputs.map(({ set }) => set);
 		}
 	}
 });
 
-// ── named read outputs: each a fixed layer map beside `read` (the `default` output) ──
+// ── named queries: each fixes its fields and joins, beside `default` ──
 // prettier-ignore
-model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind: 'text' }, b: { kind: 'int' } }, outputs: { default: { fields: 'all' }, narrow: { fields: ['a'] }, whole: { fields: 'all' } } });
+model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind: 'text' }, b: { kind: 'int' } }, queries: { default: { fields: 'all' }, narrow: { fields: ['a'] }, whole: { fields: 'all' } } });
 // prettier-ignore
-// @ts-expect-error O1 `default` is the model's `read`, never a named output
-model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind: 'text' } }, outputs: { default: { fields: 'all' }, default: { fields: ['a'] } } });
+// @ts-expect-error O1 `default` is the model's own query, declared once
+model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind: 'text' } }, queries: { default: { fields: 'all' }, default: { fields: ['a'] } } });
 // prettier-ignore
-// @ts-expect-error O2 an output field the model lacks
-model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind: 'text' } }, outputs: { default: { fields: 'all' }, narrow: { fields: ['zone'] } } });
+// @ts-expect-error O2 a query field the model lacks
+model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind: 'text' } }, queries: { default: { fields: 'all' }, narrow: { fields: ['zone'] } } });
 // prettier-ignore
-// @ts-expect-error O3 outputs need the model's `read`
-model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind: 'text' } }, outputs: { narrow: { probe: { fields: ['a'] } } } });
+// @ts-expect-error O3 named queries need the model's `default`
+model('probe', { description: 'x', record_label: "record.a", fields: { a: { kind: 'text' } }, queries: { narrow: { probe: { fields: ['a'] } } } });
 
 // Display catalogues own model field text; there are no inline descriptor labels.
 model('probe', {

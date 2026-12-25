@@ -57,7 +57,7 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 describe('the wire Schemas', () => {
 	it('round-trips every body and frame', () => {
-		const read = { m: 'query', a: [{ orders: { where: { status: { eq: 'open' } } } }] };
+		const read = { m: 'view', a: [{ orders: { where: { status: { eq: 'open' } } } }] };
 		trip(WireRead, read);
 		for (const m of ['read', 'get', 'similar']) refuses(WireRead, { m, a: ['orders', {}] });
 		trip(QBody, { reads: [read, { m: 'transcript', a: ['c1', { tail: 20 }] }] });

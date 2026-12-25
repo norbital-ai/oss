@@ -23,7 +23,7 @@ Use synthetic records and grants, a test clock and scripted providers. Restrict 
 ## Breadth and cost
 
 1. Breadth lives in pure functions. Extract the rule from its body, then test it with `it.prop` (or `it.effect.prop`) from `@effect/vitest` over Schema or `Arbitrary` inputs, a fixed `seed` in its `arbitrary` options, and shrinking to the shortest failure.
-2. The engine proves wiring: a few `TestWorkspace` cases per mechanism (an admitted and a refused write, a trigger, a deadline), never random sequences of acts through the engine.
+2. The engine proves wiring: a few `TestWorkspace` cases per mechanism (an admitted and a refused write, a trigger, a deadline), never random sequences of writes through the engine.
 3. One workspace per file. Cases share it sequentially and filter to their own rows; a fresh workspace per case only where a case needs isolation it cannot get otherwise.
 4. Jump the clock to each deadline (`t.clock.set` or `advance`, then `t.run_due()`). Never walk a workspace day by day through weeks or months.
 5. Budget about 2 s of CPU per file (`bun run test` prints it). A slower file moves breadth into property tests or drops duplicate cases; never raise a timeout.

@@ -24,7 +24,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			items: {
-				outputs: { default: { items: { fields: 'all' } } },
+				queries: { default: { items: { fields: 'all' } } },
 				create: { columns: { items: ['title'] }, transform: true }
 			}
 		},
@@ -46,7 +46,7 @@ const manifest = Result.getOrThrow(
 			filer: {
 				description: 'Files items',
 				capabilities: { automations: ['tidy', 'count', 'price'], personal_connections: ['diary'] },
-				grants: { items: { outputs: { default: {} }, create: { columns: { items: ['title'] } } } }
+				grants: { items: { queries: { default: {} }, create: { columns: { items: ['title'] } } } }
 			}
 		},
 		automations: {
@@ -73,7 +73,7 @@ const setup = Effect.gen(function* () {
 	automation: { count: { body: function* () { throw new Error('lost count'); } }, price: { body: function* () { return 'seven'; } }, tidy: { body: function* (input, ctx) {
 		console.log('tidying', { person: 'somebody else', by: 'person' });
 		if (input.fail) throw new Error('the broom broke');
-		yield* ctx.act({ 'items.create': [{ title: 'tidied' }] });
+		yield* ctx.create.items([{ title: 'tidied' }]);
 	} } }
 };`);
 	const context = yield* Layer.build(

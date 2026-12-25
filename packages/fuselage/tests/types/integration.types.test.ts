@@ -247,7 +247,7 @@ policy({
 	description: 'x',
 	grants: {
 		// @ts-expect-error a customer reference is not an integration reference
-		orders: { outputs: { default: { where: { customer: { eq: { var: 'actor.instance' } } } } } }
+		orders: { queries: { default: { where: { customer: { eq: { var: 'actor.instance' } } } } } }
 	}
 });
 // @ts-expect-error only declared sync reads are startable

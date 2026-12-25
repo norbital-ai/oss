@@ -6,7 +6,7 @@
 	let { ctx }: { ctx: ShellPageContext } = $props();
 	const name = location.pathname.split('/').at(-1) ?? '';
 	// svelte-ignore state_referenced_locally
-	const read = ctx.query({ orders: { where: { title: { eq: name } }, fields: ['id'] } });
+	const read = ctx.query.orders({ name: 'default', where: { title: { eq: name } }, });
 </script>
 
 <AppShell title={`${name} page`} description={`About ${name}`} icon="lucide:list">

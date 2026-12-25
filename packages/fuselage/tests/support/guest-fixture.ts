@@ -18,13 +18,13 @@ export const fixture_manifest = Result.getOrThrow(
 		models: {},
 		relationships: {},
 		exposures: {
-			a: { outputs: { default: { a: { fields: 'all' } } }, create: { columns: { a: [] } } },
-			b: { outputs: { default: { b: { fields: 'all' } } }, update: { columns: { b: [] } } },
+			a: { queries: { default: { a: { fields: 'all' } } }, create: { columns: { a: [] } } },
+			b: { queries: { default: { b: { fields: 'all' } } }, update: { columns: { b: [] } } },
 			t: {
-				outputs: { default: { t: { fields: 'all' } } },
+				queries: { default: { t: { fields: 'all' } } },
 				create: { columns: { t: [] } }
 			},
-			jobs: { outputs: { default: { jobs: { fields: 'all' } } }, update: { columns: { jobs: [] } } }
+			jobs: { queries: { default: { jobs: { fields: 'all' } } }, update: { columns: { jobs: [] } } }
 		},
 		policies: { fixture: { description: 'Guest fixture authority', grants: {} } },
 		automations: {

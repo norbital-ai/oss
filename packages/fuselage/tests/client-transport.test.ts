@@ -9,7 +9,7 @@ import { browserTransport, updating } from '../src/protocol/client.ts';
 import { HEADERS, status_of } from '../src/protocol/wire.ts';
 import type { WireRead } from '../src/protocol/schema.ts';
 
-const count_read: WireRead = { m: 'query', a: [{ jobs: { aggregate: { count: true } } }] };
+const count_read: WireRead = { m: 'view', a: [{ jobs: { aggregate: { count: true } } }] };
 const Count = Schema.Struct({ jobs: Schema.Struct({ count: Schema.Number }) });
 
 it.effect('a dropped read connection retries; a lost mutation response never replays the action', () =>
@@ -60,7 +60,7 @@ it.effect('a fake HttpClient sees the act contract/key headers and reads revive 
 			uuid: () => 'request1',
 			contract: 'contract1'
 		});
-		const answer = yield* fuselage.native_query({ m: 'query', a: [{ jobs: { limit: 1 } }] }, Schema.Struct({
+		const answer = yield* fuselage.native_query({ m: 'view', a: [{ jobs: { limit: 1 } }] }, Schema.Struct({
 			jobs: Schema.Struct({
 				rows: Schema.Array(Schema.Struct({ id: Schema.String, amount: input_schema({ kind: 'decimal', scale: 2 }) })),
 				next: Schema.NullOr(Schema.String),
@@ -68,7 +68,7 @@ it.effect('a fake HttpClient sees the act contract/key headers and reads revive 
 			})
 		}));
 		expect(answer.jobs.rows[0]?.amount).toBeTypeOf('string');
-		yield* fuselage.act({ 'jobs.create': [{}] });
+		yield* fuselage.native_act({ 'jobs.create': [{}] });
 		expect(requests[1]?.headers[HEADERS.key.toLowerCase()]).toBe('request1');
 		expect(requests[1]?.headers[HEADERS.contract.toLowerCase()]).toBe('contract1');
 	})
@@ -253,7 +253,7 @@ it.effect('a running reply is the act answer, carrying its run id', () =>
 			Response.json({ outcome: { kind: 'running', run: 'r1' }, v: 0 }, { status: 202 });
 		const fuselage = yield* create_fuselage({ operation_outputs: { automations: {} }, base: 'https://workspace.test', actor: null,
 		policies: [], locale: 'en', fetch });
-		expect(yield* fuselage.act({ 'jobs.create': [{ title: 'slow' }] })).toEqual({ kind: 'running', run: 'r1' });
+		expect(yield* fuselage.native_act({ 'jobs.create': [{ title: 'slow' }] })).toEqual({ kind: 'running', run: 'r1' });
 		expect(status_of({ kind: 'running', run: 'r1' })).toBe(202);
 	})
 );

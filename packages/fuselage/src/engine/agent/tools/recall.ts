@@ -8,7 +8,7 @@ import { filesOf } from '../context.ts';
 import { given, isList, isObj } from '../json.ts';
 import { forget, memoryOwner, remember, searchMemory } from '../memory.ts';
 import { historyTool, memoryTool, readMessagesTool } from './definitions.ts';
-import { err, type Handling, type InputOf, ok, readOutputs } from './helpers.ts';
+import { err, type Handling, type InputOf, ok, readQueries } from './helpers.ts';
 import { readAs } from './read.ts';
 import type { AddTool, ToolContext } from './types.ts';
 
@@ -179,14 +179,14 @@ const messageFilter = (asked: Asked) => {
 /** The newest messages of other conversations that `asked` matches, as the caller reads `sys_message`. */
 const searchMessages = Effect.fnUntraced(function* (
 	x: ToolContext,
-	output: string,
+	name: string,
 	asked: Asked,
 	limit: number
 ) {
-	const ir = yield* lower_read(x.engine.manifest, 'query', [
+	const ir = yield* lower_read(x.engine.manifest, 'view', [
 		{
 			sys_message: {
-				...(output === 'default' ? {} : { output }),
+				...(name === 'default' ? {} : { query: name }),
 				where: messageFilter(asked),
 				fields: Object.keys(Listed.fields).filter((field) => field !== 'id'),
 				order_by: { seq: 'desc' },
@@ -204,9 +204,9 @@ const searchMessages = Effect.fnUntraced(function* (
 });
 
 export function bindReadMessages(x: ToolContext, add: AddTool): void {
-	const [output] = readOutputs(x.engine.manifest, x.authority, 'sys_message'),
+	const [name] = readQueries(x.engine.manifest, x.authority, 'sys_message'),
 		connected = x.conv.integration !== null;
-	if (!connected && output === undefined) return;
+	if (!connected && name === undefined) return;
 	add(readMessagesTool, function* (asked) {
 		const { conversation, integration, sender, query, before } = asked,
 			limit = Math.max(1, Math.min(asked.limit ?? 50, 50)),
@@ -215,8 +215,8 @@ export function bindReadMessages(x: ToolContext, add: AddTool): void {
 			const rows = yield* x.messages({ limit, ...given({ before }) });
 			return ok({ messages: rows.map((r) => listed(r, filesOf(r))) });
 		}
-		return output === undefined
+		return name === undefined
 			? err('Your policies do not grant reading messages from other connections.')
-			: yield* searchMessages(x, output, asked, limit);
+			: yield* searchMessages(x, name, asked, limit);
 	});
 }

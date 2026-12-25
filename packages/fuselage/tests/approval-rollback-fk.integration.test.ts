@@ -29,12 +29,12 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		folders: {
-			outputs: { default: { folders: { fields: 'all' } } },
+			queries: { default: { folders: { fields: 'all' } } },
 			create: { columns: { folders: ['name'] } },
 			delete: {}
 		},
 		documents: {
-			outputs: { default: { documents: { fields: 'all' } } },
+			queries: { default: { documents: { fields: 'all' } } },
 			create: { columns: { documents: ['name', 'folder'] } },
 			update: { columns: { documents: ['name', 'folder'] } }
 		}

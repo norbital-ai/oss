@@ -799,11 +799,12 @@ export function shell_fuselage(
 }
 export type ShellFuselage = Effect.Success<ReturnType<typeof shell_fuselage>>;
 /** What a mounted page receives: the shell client without its native transport members, and the `ui` its views take. */
-export type ShellPageContext = Omit<ShellFuselage, 'native_query' | 'observe' | 'closed' | 'sync'> &
+export type ShellPageContext = Omit<ShellFuselage, 'native_query' | 'native_act' | 'observe' | 'closed' | 'sync'> &
 	UiContext;
 export const page_context = (
 	{
 		native_query: _native,
+		native_act: _native_act,
 		observe: _observe,
 		closed: _closed,
 		sync: _sync,

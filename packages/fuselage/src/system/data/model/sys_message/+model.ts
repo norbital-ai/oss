@@ -109,7 +109,7 @@ export default bind_system_model('sys_message')({
 		primary: 'text',
 		identity: 'seq'
 	},
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	indexes: {
 		by_work_hint_age: {
 			on: ['created_at'],

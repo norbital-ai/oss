@@ -145,7 +145,7 @@ FROM kept, ${q(table)} t WHERE t.id = $3::${key}`,
 	const changes: RestorePreview['changes'][number][] = [],
 		skipped: RestorePreview['skipped'][number][] = [];
 	for (const field of snapshot.incompatible) {
-		// A current narrow output must not reveal an old value the caller cannot read.
+		// A current narrow query must not reveal an old value the caller cannot read.
 		if (!Object.hasOwn(visibleSnapshot.values, field)) continue;
 		skipped.push({
 			field,

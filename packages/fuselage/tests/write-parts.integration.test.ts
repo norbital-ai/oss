@@ -29,7 +29,7 @@ const EffectInput = Schema.Struct({
 	ids: Schema.Array(Schema.String),
 	changes: Schema.Array(Schema.Struct({ before: Schema.Null, after: Schema.Struct({ label: Schema.String }) }))
 });
-/** An act map over the write fixture's models, which the type registry does not name. */
+/** A write over the write fixture's models, which the type registry does not name. */
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 
 describe('a large act', () => {
@@ -72,7 +72,7 @@ describe('a large act', () => {
 					}
 				);
 
-				const created = yield* admin.act(
+				const created = yield* admin.wire_act(
 					untyped({
 						'orders.create': [
 							{ title: 'Large', lines: Array.from({ length: LINES }, (_, i) => ({ label: `line ${i}`, amount: '1.00' })) }
@@ -104,7 +104,7 @@ describe('a large act', () => {
 				stale = ids.at(-1)?.id;
 				statements.length = 0;
 				const failed = yield* admin
-					.act(untyped({ 'lines.update': ids.map((target) => ({ target, set: { amount: '2.00' } })) }))
+					.wire_act(untyped({ 'lines.update': ids.map((target) => ({ target, set: { amount: '2.00' } })) }))
 					.pipe(Effect.flip);
 				stale = undefined;
 				expect(statements).toContain(4);
@@ -138,7 +138,7 @@ const large = Effect.fnUntraced(function* () {
 		TestWorkspace
 	);
 	const admin = yield* t.as(t.admin);
-	yield* admin.act(
+	yield* admin.wire_act(
 		untyped({
 			'orders.create': [
 				{ title: 'Large', lines: Array.from({ length: LINES }, (_, i) => ({ label: `line ${i}`, amount: '1.00' })) }
@@ -168,7 +168,7 @@ describe('a large delete, erasure or restore', () => {
 				const { t, admin, gates, lines, stale } = yield* large();
 				const ids = yield* lines;
 				const remove = () =>
-					Effect.flatMap(lines, (rows) => admin.act(untyped({ 'lines.delete': rows.map((target) => ({ target })) })));
+					Effect.flatMap(lines, (rows) => admin.wire_act(untyped({ 'lines.delete': rows.map((target) => ({ target })) })));
 				const state = t.db.value(
 					Schema.Struct({ lines: Schema.Number, total: Schema.String, deleted: Schema.Number, transactions: Schema.Number }),
 					{
@@ -199,7 +199,7 @@ describe('a large delete, erasure or restore', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const anonymised = yield* large();
-				const kept = yield* anonymised.admin.act(
+				const kept = yield* anonymised.admin.wire_act(
 					untyped({ 'lines.erase': { target: yield* anonymised.lines, set: { label: 'erased' } } })
 				);
 				expect(anonymised.gates).toContain(3);
@@ -219,7 +219,7 @@ describe('a large delete, erasure or restore', () => {
 				).toEqual({ labels: LINES, queued: LINES, erased: LINES, transactions: 1 });
 
 				const removed = yield* large();
-				const gone = yield* removed.admin.act(
+				const gone = yield* removed.admin.wire_act(
 					untyped({ 'lines.erase': { target: yield* removed.lines } })
 				);
 				expect(removed.gates).toContain(3);

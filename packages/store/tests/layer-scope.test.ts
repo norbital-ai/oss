@@ -1,6 +1,6 @@
-// Read layers in one statement: every level is scoped by its PATH under the root and the output the read
-// names (`Scope.rows(path, output)`), never by the layer model's own name; a model without `read` is only a layer; a
-// relation the root's output does not declare is refused, and a layer exposes only its declared fields.
+// A query's layers in one statement: every level is scoped by its PATH under the root and the query the read
+// names (`Scope.rows(path, query)`), never by the layer model's own name; a model without `read` is only a layer; a
+// relation the root's query does not declare is refused, and a layer exposes only its declared fields.
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { catalog_of, compile, read, type Scope } from '../src/index.ts';
@@ -8,7 +8,7 @@ import { shop } from './fixture.ts';
 
 const cat = catalog_of(shop, {
 	order: {
-		outputs: { default: {
+		queries: { default: {
 			order: { fields: 'all' },
 			'order.customer': { fields: ['name'] },
 			'order.lines': { fields: 'all' }
@@ -16,13 +16,13 @@ const cat = catalog_of(shop, {
 	}
 });
 
-describe('read layers by path', () => {
+describe('query layers by path', () => {
 	it.effect('scopes each level by its path under the root, never by its model', () =>
 		Effect.gen(function* () {
 			const rows: string[] = [];
 			const scope: Scope = {
-				rows: (path, output) => {
-					rows.push(`${output}:${path}`);
+				rows: (path, query) => {
+					rows.push(`${query}:${path}`);
 					return path === 'order.lines' ? [{ t: 'const', value: false }] : undefined;
 				}
 			};
@@ -36,25 +36,25 @@ describe('read layers by path', () => {
 		})
 	);
 
-	it.effect('reads a named output: its fields and layers, scoped by that output', () =>
+	it.effect('reads a named query: its fields and layers, scoped by that query', () =>
 		Effect.gen(function* () {
 			const rows: string[] = [];
 			const scope: Scope = {
-				rows: (path, output) => {
-					rows.push(`${output}:${path}`);
+				rows: (path, query) => {
+					rows.push(`${query}:${path}`);
 					return undefined;
 				}
 			};
 			const ir = yield* read(cat, 'order', { with: { customer: true }, limit: 10 });
-			const { sql } = yield* compile(cat, { ...ir, output: 'brief' }, { scope });
+			const { sql } = yield* compile(cat, { ...ir, query: 'brief' }, { scope });
 			expect(new Set(rows)).toEqual(new Set(['brief:order', 'brief:order.customer']));
 			expect(sql.text).not.toContain('"total"');
 			const lines = yield* read(cat, 'order', { with: { lines: { limit: 10 } }, limit: 10 });
 			expect(
-				(yield* Effect.flip(compile(cat, { ...lines, output: 'brief' }, { scope }))).code
+				(yield* Effect.flip(compile(cat, { ...lines, query: 'brief' }, { scope }))).code
 			).toBe('invalid');
 			expect(
-				(yield* Effect.flip(compile(cat, { ...ir, output: 'missing' }, { scope }))).code
+				(yield* Effect.flip(compile(cat, { ...ir, query: 'missing' }, { scope }))).code
 			).toBe('invalid');
 		})
 	);
@@ -95,7 +95,7 @@ describe('read layers by path', () => {
 			for (const where of [{ notes: { some: {} } }, { notes: { count: { gt: 0 } } }]) {
 				const refused = yield* Effect.flip(compiled({ where, limit: 10 }));
 				expect(refused.code).toBe('invalid');
-				expect(refused.message).toContain("declares no read layer 'notes'");
+				expect(refused.message).toContain("joins no 'notes'");
 			}
 		})
 	);
@@ -104,7 +104,7 @@ describe('read layers by path', () => {
 		Effect.sync(() => {
 			expect(() =>
 				catalog_of(shop, {
-					order: { outputs: { default: { 'order.customer': { fields: ['name'] } } } }
+					order: { queries: { default: { 'order.customer': { fields: ['name'] } } } }
 				})
 			).toThrow(/root layer 'order'/);
 		})

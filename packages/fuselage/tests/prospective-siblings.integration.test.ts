@@ -1,4 +1,4 @@
-// An `as_of: 'act'` root reads every key of the act: a callback on one key sees the other keys' creates, updates'
+// An `as_of: 'write'` root reads every key of the act: a callback on one key sees the other keys' creates, updates'
 // after-images and deletes, each key as it was written (before its own callbacks), whichever order the keys are planned in.
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Predicate, Schema } from 'effect';
@@ -30,7 +30,7 @@ const manifest: EngineManifest = {
 	exposures: {
 		...base.exposures,
 		orders: {
-			outputs: {
+			queries: {
 				default: {
 					orders: { fields: 'all' },
 					'orders.lines': { fields: 'all' },
@@ -43,13 +43,13 @@ const manifest: EngineManifest = {
 		},
 		lines: {
 			...base.exposures.lines,
-			outputs: { default: { lines: { fields: 'all' } } },
+			queries: { default: { lines: { fields: 'all' } } },
 			create: { columns: { lines: ['order', ...lineCols] }, transform: true },
 			update: { columns: { lines: lineCols } },
 			delete: {}
 		},
 		tags: {
-			outputs: { default: { tags: { fields: 'all' } } },
+			queries: { default: { tags: { fields: 'all' } } },
 			create: { columns: { tags: ['name'] }, transform: true }
 		}
 	}

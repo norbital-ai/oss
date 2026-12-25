@@ -10,7 +10,7 @@ import { progressOf, runFiles } from '../src/runs/facts.ts';
 import { rangeText, searchRows, readTableState, writeTableState } from '../src/table/model.ts';
 import { readState, failed } from '../src/read/state.ts';
 import { series } from '../src/chart/series.ts';
-import { withOutputs } from '../src/client/context.ts';
+import { withQueries } from '../src/client/context.ts';
 import type { HistoryEntry } from '../src/client/contract.ts';
 import { listRequest, unref, refOf, label_read } from '../src/relations/select.ts';
 import { recordText } from '../src/kinds/record-text.ts';
@@ -114,30 +114,30 @@ it.effect('range and count', () =>
 	})
 );
 
-it.effect("a view's read names each root's view output unless it names one", () =>
+it.effect("a view's read names each root's view query unless it names one", () =>
 	Effect.sync(() => {
 		const catalog = {
 			people: {
 				record_label: 'record.name',
 				label: ['name'],
 				fields: { name: { kind: 'text' } },
-				output: 'directory'
+				query: 'directory'
 			},
 			jobs: { record_label: 'record.title', label: ['title'], fields: { title: { kind: 'text' } } }
 		} satisfies NonNullable<KindsHost['catalog']>;
 		assert.deepEqual(
-			withOutputs(
-				{ people: { limit: 5 }, 'people.jobs': {}, jobs: {}, sys_user: { output: 'default' } },
+			withQueries(
+				{ people: { limit: 5 }, 'people.jobs': {}, jobs: {}, sys_user: { query: 'default' } },
 				{ ...catalog, sys_user: { ...catalog.people } }
 			),
 			{
-				people: { limit: 5, output: 'directory' },
+				people: { limit: 5, query: 'directory' },
 				'people.jobs': {},
 				jobs: {},
-				sys_user: { output: 'default' }
+				sys_user: { query: 'default' }
 			}
 		);
-		assert.deepEqual(withOutputs({ people: {} }, undefined), { people: {} });
+		assert.deepEqual(withQueries({ people: {} }, undefined), { people: {} });
 	})
 );
 
@@ -175,7 +175,7 @@ it.effect('a list read names its light fields and FKs, plus any heavy column', (
 		assert.deepEqual(listRequest({ docs: ex }, 'docs', {}, ['name']), {
 			docs: { fields: ['name', 'owner'] }
 		});
-		// a form may write what the reader's output leaves out: a list never asks for it
+		// a form may write what the reader's query leaves out: a list never asks for it
 		assert.deepEqual(listRequest({ docs: { ...ex, write_only: ['owner'] } }, 'docs', {}, ['name']), {
 			docs: { fields: ['name'] }
 		});

@@ -13,7 +13,7 @@ when the host reads), Download, and Remove when `on_remove` is given.
 	import type { ReadError } from '../client/contract.js';
 	import type { Row } from '../model/types.js';
 	import { by_id } from '../read/request.js';
-	import { withOutputs } from '../client/context.js';
+	import { withQueries } from '../client/context.js';
 	import Button from '../primitives/button/button.svelte';
 	import Image from '../primitives/image/image.svelte';
 	import { format_file_size, ui_text } from '../primitives/utils.js';
@@ -33,11 +33,11 @@ when the host reads), Download, and Remove when `on_remove` is given.
 		const read = host.query;
 		return read === undefined
 			? Effect.succeed(undefined)
-			: read(withOutputs(by_id(model, id, fields), host.catalog)).pipe(
+			: read(withQueries(by_id(model, id, fields), host.catalog)).pipe(
 					Effect.map((answer) => answer[model]?.rows[0])
 				);
 	};
-	// only the fields the caller's `sys_file` output reads (a `meta` holder reads none of these)
+	// only the fields the caller's `sys_file` query reads (a `meta` holder reads none of these)
 	const details = $derived(
 		['size', 'sha256', 'created_at', 'created_by'].filter(
 			(f) => host.catalog === undefined || host.catalog['sys_file']?.fields[f] !== undefined

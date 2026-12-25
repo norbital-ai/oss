@@ -2,7 +2,7 @@
 import { Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
 import { attached, type AgentUse, type Body } from '../body.ts';
-import type { Act, BodyReturn, CallerQuery, Clock, Eff, Refuse, StaticMsg } from '../ctx.ts';
+import type { BodyReturn, CallerQuery, Clock, Eff, Refuse, StaticMsg, Writer } from '../ctx.ts';
 import type {
 	Checked,
 	Exact,
@@ -296,7 +296,7 @@ export type RunInput<S> = Simplify<S extends { input: infer I } ? AutomationInpu
 export type RunOutput<S> = S extends { output: infer O } ? ValueOf<O> : void;
 
 /**
- * `run`'s ctx: reads (`ctx.query`), writes (`ctx.act`), timers (`ctx.schedule` / `ctx.unschedule`), and facilities as
+ * `run`'s ctx: reads (`ctx.query`), writes (`ctx.create`, `ctx.update`, `ctx.delete`, `ctx.transaction`), timers (`ctx.schedule` / `ctx.unschedule`), and facilities as
  * its `policies`. `actor` is the reserved system identity; `trigger` records who or what started the run and, for a
  * job, its run `id`.
  */
@@ -343,12 +343,12 @@ type TriggerOf<S> = S extends { mode: 'call' }
 					: never);
 
 type RunCtx<A, Tools extends boolean> = Omit<Clock, 'actor'> &
-	CallerQuery & { invocation_id: string } & {
+	CallerQuery &
+	Writer & { invocation_id: string } & {
 		actor: A;
 		/** 1 on the first attempt. */
 		attempt: number;
 		progress(update: { ratio?: number | null; text?: string | null }): Eff<void>;
-		act: Act;
 		/** Stops the current body with an authored refusal; `row` and `field` name the input list row and field. */
 		refuse: Refuse<{ field?: string; row?: number }>;
 		schedule: Schedule;

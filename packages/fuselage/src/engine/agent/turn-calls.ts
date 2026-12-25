@@ -92,7 +92,7 @@ const prepare = Effect.fn('Agents.prepareCall')(function* (
 		scripted = toolset.available.some(
 			(tool) => tool.name === call.name && tool.caller === 'script'
 		),
-		inScript = scriptCall(call.name);
+		inScript = scriptCall(call.name, call.input);
 	const missing = scripted || inScript.startsWith('ctx.')
 		? `'${call.name}' runs inside run_js: await ${inScript}(…).`
 		: `No tool '${call.name}'.`;

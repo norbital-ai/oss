@@ -1,7 +1,7 @@
 // The strictness the type-cost work keeps: a cheaper Fuselage type
 // must answer the same types and refuse the same mistakes. Each `@ts-expect-error` line is a planted mistake.
-import type { Cursor, Id, PlainDate, ReadAnswer, Where, WorkspaceQuery } from '../../src/index.ts';
-import type { ReadRequest, ReadRequestBase } from '../../src/decl/ctx.ts';
+import type { Cursor, Id, PlainDate, QueryAnswer, Where, WorkspaceQuery } from '../../src/index.ts';
+import type { Read, ReadBase } from '../../src/decl/ctx.ts';
 import type { ReadableName } from '../../src/decl/names.ts';
 import type { ModelWhere } from '../../src/decl/where.ts';
 import type { Eff } from '../../src/decl/ctx.ts';
@@ -14,38 +14,30 @@ type Answer<X> = X extends Eff<infer A, unknown> ? A : never;
 
 declare const caller: CallerQuery;
 declare const db: WorkspaceQuery;
-/** A template's reader over both native reads (hrms's `Read`): one read request, either answer. */
-declare const both: <const R extends ReadRequestBase>(
-	request: ReadRequest<R>
-) => Eff<ReadAnswer<R>>;
+/** A template's reader over both native reads: one model's read, either answer. */
+declare const both: <const R extends ReadBase<'orders'>>(read: Read<'orders', R>) => Eff<QueryAnswer<'orders', R>>;
 declare const customer: Id<'customers'>;
 declare const after: Cursor;
 
-// ── a read request answers each root's own rows; a named ref layer replaces its FK ──
-const layered = caller.query({
-	orders: { where: { status: { eq: 'draft' } }, fields: ['number', 'due', 'customer'], customer: { fields: ['name'] } },
-	customers: { where: { id: { eq: customer } }, limit: 5, after }
-});
-type LayeredOrder = Answer<typeof layered>['orders']['rows'][number];
+// ── a read answers its query's rows; a joined link is the row, not its id ──
+const layered = caller.query.orders({ name: 'default', where: { status: { eq: 'draft' } }, limit: 5, after });
+type LayeredOrder = Answer<typeof layered>['rows'][number];
 is<Eq<LayeredOrder['number'], string>>(true);
 is<Eq<LayeredOrder['due'], PlainDate | null>>(true);
 is<Eq<NonNullable<LayeredOrder['customer']>['name'], string>>(true);
 is<Eq<NonNullable<LayeredOrder['customer']>['id'], Id<'customers'>>>(true);
-is<Eq<Answer<typeof layered>['customers']['next'], Cursor | null>>(true);
-// @ts-expect-error K0 there is no single-model `query(model, args)` form
-caller.query('orders', { all: true });
+is<Eq<Answer<typeof layered>['next'], Cursor | null>>(true);
+// @ts-expect-error K0 there is no `query(model, args)` form
+caller.query('orders', { limit: 1 });
 
-const stored = db.query({ orders: { where: { status: { eq: 'draft' } }, fields: ['note'] } });
-is<Eq<Answer<typeof stored>['orders']['rows'][number]['note'], string | null>>(true);
+const stored = db.query.customers({ name: 'directory', where: { id: { eq: customer } } });
+is<Eq<Answer<typeof stored>['rows'][number]['name'], string>>(true);
 
-const joint = both({ orders: { where: { status: { eq: 'draft' } }, fields: ['note'] } });
-is<Eq<'note' extends keyof Answer<typeof joint>['orders']['rows'][number] ? 1 : 0, 1>>(true);
-// an optional root (a conditional spread) is read like any other
+const joint = both({ name: 'logistics', where: { status: { eq: 'draft' } } });
+is<Eq<'note' extends keyof Answer<typeof joint>['rows'][number] ? 1 : 0, 0>>(true);
+// an option a condition adds is checked like any other
 declare const maybe: boolean;
-const optional = caller.query({
-	orders: { limit: 10 },
-	...(maybe ? {} : { customers: { where: { name: { eq: 'x' } } } })
-});
+const optional = caller.query.orders({ name: 'default', limit: 10, ...(maybe ? {} : { where: { number: { eq: 'x' } } }) });
 void [layered, stored, joint, optional];
 
 // ── a predicate over a generic name (a template helper's `C extends ReadableName`) ──
@@ -65,41 +57,31 @@ is<Eq<Where<'orders' | 'customers'>, Where<'orders'> | Where<'customers'>>>(true
 is<Eq<ModelWhere<'orders' | 'customers'>, ModelWhere<'orders'> | ModelWhere<'customers'>>>(true);
 is<Eq<Where<never>, never>>(true);
 
-// ── the mistakes a read request is refused for, through each reader ──
-// @ts-expect-error K2 an unknown root
-caller.query({ nope: {} });
+// ── the mistakes a read is refused for, through each reader ──
+// @ts-expect-error K2 an unknown model
+caller.query.nope({ name: 'default' });
 // @ts-expect-error K4 an operand of the wrong kind
-caller.query({ orders: { where: { due: { eq: 5 } } } });
+caller.query.orders({ name: 'default', where: { due: { eq: 5 } } });
 // @ts-expect-error K6 there is no `all`: a list defaults to 10,000
-caller.query({ orders: { all: true } });
+caller.query.orders({ name: 'default', all: true });
 // @ts-expect-error K7 an absent optional is absent, not `undefined` (exactOptionalPropertyTypes)
-caller.query({ orders: { limit: 1, after: undefined } });
-// @ts-expect-error K8 a layer the root does not declare
-caller.query({ orders: { owner: {} } });
-// @ts-expect-error K10 `after` belongs to a root
-caller.query({ orders: { lines: { after } } });
-// @ts-expect-error K11 there is no keyed `{ alias: { from } }` form
-caller.query({ o: { from: 'orders' } });
-declare const answer: Answer<typeof layered>;
-// @ts-expect-error K9 a root's answer has only its picked fields
-void answer.orders.rows[0]?.tier;
+caller.query.orders({ name: 'default', limit: 1, after: undefined });
+declare const answer: Answer<typeof stored>;
+// @ts-expect-error K9 a row has only its query's fields
+void answer.rows[0]?.email;
 // @ts-expect-error K2 workspace
-db.query({ nope: {} });
+db.query.nope({ name: 'default' });
 // @ts-expect-error K4 workspace
-db.query({ orders: { where: { due: { eq: 5 } } } });
+db.query.orders({ name: 'default', where: { due: { eq: 5 } } });
 // @ts-expect-error K6 workspace
-db.query({ orders: { all: true } });
+db.query.orders({ name: 'default', all: true });
 // @ts-expect-error K7 workspace
-db.query({ orders: { limit: 1, after: undefined } });
-// @ts-expect-error K8 workspace
-db.query({ orders: { owner: {} } });
-// @ts-expect-error K2 joint
-both({ nope: {} });
+db.query.orders({ name: 'default', limit: 1, after: undefined });
+// @ts-expect-error K1 joint
+both({ name: 'nope' });
 // @ts-expect-error K4 joint
-both({ orders: { where: { due: { eq: 5 } } } });
+both({ name: 'default', where: { due: { eq: 5 } } });
 // @ts-expect-error K6 joint
-both({ orders: { all: true } });
+both({ name: 'default', all: true });
 // @ts-expect-error K7 joint
-both({ orders: { limit: 1, after: undefined } });
-// @ts-expect-error K8 joint
-both({ orders: { owner: {} } });
+both({ name: 'default', limit: 1, after: undefined });

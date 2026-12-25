@@ -62,7 +62,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 	import { by_id } from '../read/request.js';
 	import { label_read } from '../relations/select.js';
 	import { label as fieldLabel } from '../text/messages.js';
-	import { optional_fuselage_of, withOutputs } from '../client/context.js';
+	import { optional_fuselage_of, withQueries } from '../client/context.js';
 	import { open_record } from '../record/navigation.js';
 
 	let {
@@ -161,7 +161,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		return Effect.gen(function* () {
 			yield* Effect.sleep(q === '' ? 0 : 250);
 			return yield* read(
-				withOutputs(
+				withQueries(
 					target?.record_label !== undefined
 						? label_read(
 								host.catalog,
@@ -186,7 +186,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 			id = value;
 		if (read === undefined || id === null) return null;
 		return read(
-			withOutputs(
+			withQueries(
 				target?.record_label !== undefined
 					? label_read(host.catalog, of, { where: { id: { eq: id } }, limit: 1 })
 					: by_id(of, id, labels),

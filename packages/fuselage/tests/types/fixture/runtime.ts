@@ -85,13 +85,11 @@ export const nightly = automation({
 	on: [{ cron: '0 2 * * *' }],
 	output: { kind: 'int' },
 	run: function* (_, ctx) {
-		const open = yield* ctx.query({
-			orders: {
+		const open = yield* ctx.query.orders({
+				name: 'default',
 				where: { status: { eq: 'submitted' } },
-				fields: ['number']
-			}
-		});
-		return open.orders.rows.length;
+			});
+		return open.rows.length;
 	}
 });
 
@@ -102,13 +100,11 @@ export const follow_up = automation({
 	retry: { attempts: 3, backoff: '1min' },
 	concurrency: { max: 1 },
 	run: function* ({ ids }, ctx) {
-		const orders = yield* ctx.query({
-			orders: {
+		const orders = yield* ctx.query.orders({
+				name: 'default',
 				where: { id: { in: ids } },
-				fields: ['number', 'owner']
-			}
-		});
-		for (const o of orders.orders.rows)
+			});
+		for (const o of orders.rows)
 			if (o.owner !== null)
 				yield* ctx.notify({
 					to: [{ user: o.owner }],
@@ -125,9 +121,7 @@ export const render = automation({
 	input: { order: { kind: 'ref', to: 'orders' } },
 	output: { kind: 'file', accept: ['application/pdf'], max: '5MiB' },
 	run: function* ({ order }, ctx) {
-		const { orders } = yield* ctx.query({
-			orders: { where: { id: { eq: order } }, limit: 1, fields: ['number'] }
-		});
+		const orders = yield* ctx.query.orders({ name: 'default', where: { id: { eq: order } }, limit: 1, });
 		return yield* ctx.convert.document(
 			{ markdown: `# Order ${orders.rows[0]?.number ?? ''}` },
 			{ to: 'pdf', page: 'A4', name: 'order.pdf', for: 'render' }
@@ -159,10 +153,9 @@ export const orders_submit = automation({
 	input: { target: { kind: 'ref', to: 'orders' } },
 	policies: ['sales_rep'],
 	run: function* ({ target }, ctx) {
-		const order = (yield* ctx.query({ orders: { where: { id: { eq: target } }, limit: 1 } })).orders
-			.rows[0];
+		const order = (yield* ctx.query.orders({ name: 'default', where: { id: { eq: target } }, limit: 1 })).rows[0];
 		if (order === undefined) return yield* ctx.refuse('errors.refused');
-		yield* ctx.act({ 'orders.update': [{ target: order, set: { status: 'submitted' } }] });
+		yield* ctx.update.orders([{ target: order, set: { status: 'submitted' } }]);
 	}
 });
 
@@ -172,18 +165,12 @@ export const orders_renote = automation({
 	output: { kind: 'int' },
 	policies: ['sales_rep'],
 	run: function* ({ ids, note }, ctx) {
-		const orders = yield* ctx.query({
-			orders: {
+		const orders = yield* ctx.query.orders({
+				name: 'default',
 				where: { id: { in: ids } },
-				fields: ['id', 'revision']
-			}
-		});
-		yield* ctx.act({
-			'orders.update': orders.orders.rows.map((order) => ({ target: order, set: { note } }))
-		});
-		const { customers } = yield* ctx.query({
-			customers: { where: { tier: { eq: 'gold' } }, fields: ['name'] }
-		});
+			});
+		yield* ctx.update.orders(orders.rows.map((order) => ({ target: order, set: { note } })));
+		const customers = yield* ctx.query.customers({ name: 'default', where: { tier: { eq: 'gold' } }, });
 		return customers.rows.length;
 	}
 });
@@ -221,8 +208,8 @@ export const customers_return_row = automation({
 	output: { kind: 'row', of: 'customers' },
 	policies: ['sales_rep'],
 	run: function* (_, ctx) {
-		const page = yield* ctx.query({ customers: { limit: 1 } });
-		const customer = page.customers.rows[0];
+		const page = yield* ctx.query.customers({ name: 'default', limit: 1 });
+		const customer = page.rows[0];
 		if (customer === undefined) return yield* ctx.refuse('errors.refused');
 		return customer;
 	}

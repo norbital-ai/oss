@@ -34,11 +34,11 @@ const manifest = Result.getOrThrow(
 		relationships: { 'logs.quote': { to: 'quotes', optional: true, on_delete: 'restrict' } },
 		exposures: {
 			quotes: {
-				outputs: { default: { quotes: { fields: 'all' } } },
+				queries: { default: { quotes: { fields: 'all' } } },
 				create: { columns: { quotes: ['title'] }, effect: true }
 			},
 			logs: {
-				outputs: { default: { logs: { fields: 'all' } } },
+				queries: { default: { logs: { fields: 'all' } } },
 				create: { columns: { logs: ['line', 'quote'] } }
 			}
 		},
@@ -46,8 +46,8 @@ const manifest = Result.getOrThrow(
 			rep: {
 				description: 'Rep',
 				grants: {
-					quotes: { outputs: { default: {} }, create: {} },
-					logs: { outputs: { default: {} }, create: {} }
+					quotes: { queries: { default: {} }, create: {} },
+					logs: { queries: { default: {} }, create: {} }
 				},
 				capabilities: { automations: ['quotes_mark'] }
 			}
@@ -71,11 +71,11 @@ const guest = {
 	source: `export default {
 	model: { quotes: { bodies: { effect: { create: function* (changes, ctx) {
 		const rows = changes.map(({ after }) => after);
-		for (const { id } of rows) yield* ctx.act({ 'logs.create': [{ line: 'quote ' + id }] });
+		for (const { id } of rows) yield* ctx.create.logs([{ line: 'quote ' + id }]);
 		yield* ctx.notify({ to: [{ policy: 'rep' }], title: 'Logged' });
 	} } } } },
 	automation: {
-	quotes_mark: { body: function* (input, ctx) { return (yield* ctx.act({ 'quotes.create': [{ title: input.title }] })).records[0].id; } } },
+	quotes_mark: { body: function* (input, ctx) { return (yield* ctx.create.quotes([{ title: input.title }])).records[0].id; } } },
 };`
 };
 
@@ -112,7 +112,7 @@ const workspace = Layer.unwrap(
 							use(
 								'run_js',
 								{
-									code: `const id = crypto.randomUUID(); return await ctx.act({ 'quotes.create': [{ id, title: 'Desk' }], 'logs.create': Array.from({ length: 60 }, (_, n) => ({ line: 'part ' + n, quote: id })) });`
+									code: `const id = crypto.randomUUID(); return await ctx.transaction([ctx.create.quotes([{ id, title: 'Desk' }]), ctx.create.logs(Array.from({ length: 60 }, (_, n) => ({ line: 'part ' + n, quote: id })))]);`
 								},
 								'k2'
 							),

@@ -238,8 +238,8 @@ it.effect('keeps implementation guidance and parameter documentation on the core
 		expect(contract?.examples?.length, name).toBeGreaterThan(0);
 		expect(contract?.docs, name).toContain('@returns');
 	}
-	expect(docs.symbol('fuselage', 'ActInput')?.summary).toContain('write exposure');
-	expect(docs.symbol('fuselage', 'ActOutput')?.summary).toContain('records');
+	expect(docs.symbol('fuselage', 'WriteInput')?.summary).toContain('write exposure');
+	expect(docs.symbol('fuselage', 'WriteOutput')?.summary).toContain('records');
 	expect(docs.symbol('fuselage', 'Row')?.summary).toContain('runtime');
 	expect(docs.symbol('fuselage', 'InputOf')?.examples?.[0]).toContain('optional: true');
 	const query = docs

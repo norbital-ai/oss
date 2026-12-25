@@ -1,8 +1,8 @@
-// `policy()`: per model, the read outputs holders may read and the rows of each (a model's policy guards the caller's
+// `policy()`: per model, the read queries holders may read and the rows of each (a model's policy guards the caller's
 // requests at its access points and every layer under them; rows a write callback carries are the model's own code,
 // admitted by the root write's grant), the fields each write grant admits, one typed `verdict` per write verb returning a
-// `Verdict` (an approval flow among them), `erase` on a model that opts into it, capabilities and manual starts. A read grant never changes an output's shape:
-// a narrower audience gets a narrower named output. Rate limits are the workspace's (`workspace({ limits })`).
+// `Verdict` (an approval flow among them), `erase` on a model that opts into it, capabilities and manual starts. A read grant never changes a query's shape:
+// a narrower audience gets a narrower named query. Rate limits are the workspace's (`workspace({ limits })`).
 // Everything a grant says is typed from the model's own declaration; nothing else type-checks.
 import { Effect, Schema } from 'effect';
 import { ApprovalRoute, type RouteGate } from '../../protocol/approval-flow.ts';
@@ -17,7 +17,7 @@ import type {
 	Columns,
 	HostToolName,
 	LayerColumn,
-	OutputName,
+	QueryName,
 	PathModel,
 	PersonalIntegrationName,
 	PolicyName,
@@ -103,10 +103,8 @@ const teamsHoldingImpl = Effect.fnUntraced(function* (
 	ctx: SnapshotQuery,
 	policy: PolicyName
 ): Effect.fn.Return<readonly Id<'sys_team'>[], ReadFailed> {
-	const { sys_team } = yield* ctx.query({
-		sys_team: { where: { policies: { has: policy } }, fields: ['id'] }
-	});
-	return [...sys_team.rows.map((team) => team.id)].sort();
+	const teams = yield* ctx.query.sys_team({ name: 'default', where: { policies: { has: policy } } });
+	return teams.rows.map((team) => team.id).sort();
 });
 
 /**
@@ -193,7 +191,7 @@ type Scope<C extends ModelName, O, P extends string> = {
 			: never
 	]?: Scope<C, O, Child>;
 };
-/** A grant of an output: `{}` for every row, or a scope on its root and any of its relations. History uses the root scope. */
+/** A grant of a query: `{}` for every row, or a scope on its root and any of its relations. History uses the root scope. */
 export type ReadGrant<C extends ModelName, O = 'default'> = Scope<C, O, C> & { history?: true } & object;
 /** A write grant narrows the model's declared fields at each nested child; its root may name those it leaves out instead (`{ exclude }`). */
 type WriteColumns<C, O extends 'create' | 'update', P extends string = C & string> = {
@@ -231,14 +229,14 @@ type DeleteGrant<C extends ModelName> = {
 type EraseGrant = { readonly [key: string]: never };
 type Declares<C, V> = ExposureSpecOf<C> extends { [P in V & string]: unknown } ? true : false;
 /**
- * A model grant names the `outputs` its holders may read (or `read` / `crud` shorthands) and the model verbs they may call.
+ * A model grant names the `queries` its holders may read (or `read` / `crud` shorthands) and the model verbs they may call.
  * State `moves` are part of `update`.
  */
 export type Grant<C extends ModelName> = {
-	outputs?: { [O in OutputName<C>]?: ReadGrant<C, O> };
-	/** Shorthand for `outputs: { default: {} }` (`true`) or `outputs: { default: grant }`. */
+	queries?: { [O in QueryName<C>]?: ReadGrant<C, O> };
+	/** Shorthand for `queries: { default: {} }` (`true`) or `queries: { default: grant }`. */
 	read?: true | ReadGrant<C, 'default'>;
-	/** Shorthand for `{ outputs: { default: {} }, create: {}, update: {}, delete: {} }`; explicit keys override. */
+	/** Shorthand for `{ queries: { default: {} }, create: {}, update: {}, delete: {} }`; explicit keys override. */
 	crud?: Declares<C, 'create'> extends true
 		? Declares<C, 'update'> extends true
 			? Declares<C, 'delete'> extends true
@@ -252,10 +250,10 @@ export type Grant<C extends ModelName> = {
 	/** Remove or anonymise records: only on a model that declares `erase` (not part of `crud`). */
 	erase?: Declares<C, 'erase'> extends true ? EraseGrant : never;
 };
-/** Identity models are read-only to every policy: their `default` output or a named one (`directory`), rows by scope. */
+/** Identity models are read-only to every policy: their `default` query or a named one (`directory`), rows by scope. */
 type IdentityGrant<C extends ModelName> = {
-	outputs?: { [O in OutputName<C>]?: ReadGrant<C, O> };
-	/** Shorthand for `outputs: { default: {} }` (`true`) or `outputs: { default: grant }`. */
+	queries?: { [O in QueryName<C>]?: ReadGrant<C, O> };
+	/** Shorthand for `queries: { default: {} }` (`true`) or `queries: { default: grant }`. */
 	read?: true | ReadGrant<C, 'default'>;
 };
 type Identity = 'sys_user' | 'sys_invitation';
@@ -292,19 +290,19 @@ interface PolicyFor<C extends Grantable> {
 type PolicyBase = {
 	/** What holding the policy is for, for people and the agent. */
 	description: string;
-	/** Per model, the granted outputs and their scopes and history, and the admitted model verbs. */
+	/** Per model, the granted queries and their scopes and history, and the admitted model verbs. */
 	grants: { readonly [model: string]: object } & VerdictSlots;
 	/** The apps, manual automation starts, remote `syncs`, host tools and `personal_connections` holders may use; every agent skill is open to all. */
 	capabilities?: { readonly [k: string]: readonly string[] };
 };
 
 /**
- * `src/access_control/policy/+<name>.policy.ts`: what holders may do: per-model `grants` (the read outputs they read —
- * the default and named `outputs` and a row filter per layer of each, `create`, `update` and `delete`
+ * `src/access_control/policy/+<name>.policy.ts`: what holders may do: per-model `grants` (the read queries they read —
+ * the default and named `queries` and a row filter per layer of each, `create`, `update` and `delete`
  * with the `fields` they admit per layer and a `verdict` returning `allow` or `approve`, or refusing, and `erase: {}` on a
  * model that declares `erase`), the
  * automations they may start, remote `syncs` they may refresh and capabilities (`apps`, `tools`, `personal_connections`).
- * A public audience's policy grants only narrow outputs, creates and `mode: 'call'` automations, each of which answers
+ * A public audience's policy grants only narrow queries, creates and `mode: 'call'` automations, each of which answers
  * its visitors its declared output and grants them no read.
  * A model's policy guards every caller request at its access points and every layer under them; rows a write callback
  * carries (`with`, `on_approved`, owned children) are admitted by the root write's grant, while native constraints,
@@ -323,15 +321,13 @@ type PolicyBase = {
  * 	description: 'Contractors raise variations on their own jobs.',
  * 	grants: {
  * 		variation_requests: {
- * 			outputs: { default: { where: { raised_by: { eq: { var: 'actor.id' } } } } },
+ * 			queries: { default: { where: { raised_by: { eq: { var: 'actor.id' } } } } },
  * 			create: {
  * 				fields: ['job_assignment_id', 'title', 'amount'],
  * 				verdict: function* (rows, ctx) {
- * 					const { job_assignments } = yield* ctx.query({
- * 						job_assignments: {
- * 							where: { id: { in: rows.map((r) => r.after.job_assignment_id) } },
- * 							fields: ['assignee_user_id', 'controller_team']
- * 						}
+ * 					const job_assignments = yield* ctx.query.job_assignments({
+ * 						name: 'default',
+ * 						where: { id: { in: rows.map((r) => r.after.job_assignment_id) } }
  * 					});
  * 					const [job] = job_assignments.rows;
  * 					const mine = job_assignments.rows.every((j) => j.assignee_user_id === ctx.actor.id);

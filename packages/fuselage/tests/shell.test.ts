@@ -298,7 +298,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 			relationships: { 'jobs.site': { to: 'sites', optional: true } },
 			exposures: {
 				jobs: {
-					outputs: {
+					queries: {
 						default: { jobs: { fields: ['title', 'pay', 'site'] }, 'jobs.site': { fields: 'all' } }
 					},
 					update: { columns: { jobs: ['title'] } }
@@ -315,7 +315,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 					...em,
 					exposures: {
 						jobs: {
-							outputs: { default: { jobs: { fields: ['title', 'pay'] } } },
+							queries: { default: { jobs: { fields: ['title', 'pay'] } } },
 							create: { columns: { jobs: ['title', 'pay'] } },
 							update: { columns: { jobs: ['title', 'pay'] } }
 						}
@@ -344,7 +344,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 				...em,
 				exposures: {
 					jobs: {
-						outputs: { default: { jobs: { fields: ['title'] } } },
+						queries: { default: { jobs: { fields: ['title'] } } },
 						syncs: {
 							report: {
 								with: 'file',
@@ -406,7 +406,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 			})
 	);
 	it.effect(
-		'a declared write layer exposes its child identity (model, parent FK, owned) beside the read layer',
+		'a declared write layer exposes its child identity (model, parent FK, owned) beside the query layer',
 		() =>
 			Effect.gen(function* () {
 				const source: EngineManifest = {
@@ -422,11 +422,11 @@ describe('exposure (the boot catalog ui reads)', () => {
 					relationships: { 'lines.job': { to: 'jobs', inverse: 'lines', owned: true } },
 					exposures: {
 						jobs: {
-							outputs: { default: { jobs: { fields: 'all' }, 'jobs.lines': { fields: 'all' } } },
+							queries: { default: { jobs: { fields: 'all' }, 'jobs.lines': { fields: 'all' } } },
 							update: { columns: { jobs: ['title'], 'jobs.lines': ['amount'] } }
 						},
 						lines: {
-							outputs: { default: { lines: { fields: 'all' } } },
+							queries: { default: { lines: { fields: 'all' } } },
 							create: { columns: { lines: ['amount', 'job'] } },
 							update: { columns: { lines: ['amount'] } }
 						}
@@ -458,7 +458,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 				},
 				exposures: {
 					jobs: {
-						outputs: {
+						queries: {
 							default: { jobs: { fields: ['title', 'site'] }, 'jobs.site': { fields: 'all' } }
 						}
 					}
@@ -480,7 +480,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 					relationships: { 'jobs.site': { to: 'sites', optional: true, owned: true } },
 					exposures: {
 						jobs: {
-							outputs: {
+							queries: {
 								default: {
 									jobs: { fields: ['title', 'pay', 'site'] },
 									'jobs.site': { fields: 'all' }
@@ -525,7 +525,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 			})
 	);
 	it.effect(
-		'sends relations, guarded write inputs and the fields of the output the views read; never an unexposed field',
+		'sends relations, guarded write inputs and the fields of the query the views read; never an unexposed field',
 		() =>
 			Effect.gen(function* () {
 				const auth: Authority = {
@@ -555,7 +555,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 			})
 	);
 	it.effect(
-		'a caller holding only a named output reads that output: its fields, its layers, its name',
+		'a caller holding only a named query reads that query: its fields, its layers, its name',
 		() =>
 			Effect.gen(function* () {
 				const jobs = em.exposures['jobs'];
@@ -565,7 +565,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 					exposures: {
 						jobs: {
 							...jobs,
-							outputs: { ...jobs.outputs, brief: { jobs: { fields: ['title'] } } }
+							queries: { ...jobs.queries, brief: { jobs: { fields: ['title'] } } }
 						}
 					}
 				};
@@ -581,7 +581,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 					search: ['$label', 'title'],
 					fields: { title: { kind: 'text' } },
 					redacted: { pay: {}, site: {} },
-					output: 'brief',
+					query: 'brief',
 					description: 'Work orders on site',
 					grants: { create: 'unsupported', update: 'denied', delete: 'unsupported' }
 				});
@@ -597,7 +597,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 						})
 					}
 				};
-				expect((yield* exposure(source, both))['jobs']).not.toHaveProperty('output');
+				expect((yield* exposure(source, both))['jobs']).not.toHaveProperty('query');
 				expect((yield* exposure(source, both))['jobs']?.fields).toHaveProperty('pay');
 			})
 	);
@@ -671,7 +671,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 						}
 					},
 					exposures: {
-						jobs: { ...em.exposures['jobs'], outputs: { default: { jobs: { fields: 'all' } } } }
+						jobs: { ...em.exposures['jobs'], queries: { default: { jobs: { fields: 'all' } } } }
 					}
 				})
 			);
@@ -719,7 +719,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 						}
 					},
 					relationships: { ...em.relationships, 'lines.order': { to: 'orders', inverse: 'lines' } },
-					exposures: { orders: { outputs: { default: { orders: { fields: 'all' } } } } }
+					exposures: { orders: { queries: { default: { orders: { fields: 'all' } } } } }
 				})
 			);
 			expect(
@@ -771,8 +771,8 @@ describe('exposure (the boot catalog ui reads)', () => {
 							'lines.bill': { to: 'bills', inverse: 'bill_lines' }
 						},
 						exposures: {
-							orders: { outputs: { default: { orders: { fields: 'all' } } } },
-							bills: { outputs: { default: { bills: { fields: 'all' } } } }
+							orders: { queries: { default: { orders: { fields: 'all' } } } },
+							bills: { queries: { default: { bills: { fields: 'all' } } } }
 						}
 					})
 				);
@@ -863,7 +863,7 @@ describe('exposure (the boot catalog ui reads)', () => {
 					record_label: 'record.name',
 					search: ['$label', 'name'],
 					fields: { name: { kind: 'text' } },
-					output: 'directory'
+					query: 'directory'
 				});
 			})
 	);
@@ -1029,7 +1029,7 @@ describe('preview environments drop the meta tools', () => {
 				push: null,
 				visitor: null,
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				catalog: {}
 			},
@@ -1255,21 +1255,21 @@ describe('visitor fetch', () => {
 			}
 		};
 		// a read request crosses as `query(request)`: every root must be one the visitor reads
-		expect(admits(visitor, { m: 'query', a: [{ openings: {} }] })).toBe(true);
+		expect(admits(visitor, { m: 'view', a: [{ openings: {} }] })).toBe(true);
 		expect(
-			admits(visitor, { m: 'query', a: [{ openings: { where: { id: { eq: 'id' } } } }] })
+			admits(visitor, { m: 'view', a: [{ openings: { where: { id: { eq: 'id' } } } }] })
 		).toBe(true);
-		expect(admits(visitor, { m: 'query', a: [{ orders: {} }] })).toBe(false);
+		expect(admits(visitor, { m: 'view', a: [{ orders: {} }] })).toBe(false);
 		expect(
 			FuselageRoutes['POST /__fuselage/live'].admits(visitor, {
-				m: 'query',
+				m: 'view',
 				a: [{ openings: {}, orders: {} }]
 			})
 		).toBe(false);
 		expect(FuselageRoutes['POST /__fuselage/live'].admits(visitor, undefined)).toBe(false);
 		expect(
 			FuselageRoutes['POST /__fuselage/live'].admits(member([]), {
-				m: 'query',
+				m: 'view',
 				a: [{ orders: {} }]
 			})
 		).toBe(true);
@@ -1323,7 +1323,7 @@ describe('sidebar model', () => {
 		push: null,
 		visitor: null,
 		automations: {},
-		read_catalog: {},
+		read_catalog: { models: {}, queries: {} },
 		operation_outputs: { automations: {} },
 		catalog: {}
 	});

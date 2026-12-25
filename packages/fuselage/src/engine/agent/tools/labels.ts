@@ -5,11 +5,11 @@ import type { Json } from '../../../decl/values.ts';
 import { exposed } from '../../access/authority.ts';
 import type { Authority } from '../../contracts.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
-import { readOutputs } from './helpers.ts';
+import { readQueries } from './helpers.ts';
 
 export type Labelled = {
 	readonly model: string;
-	readonly output: string;
+	readonly query: string;
 	readonly fields: readonly string[];
 };
 
@@ -19,12 +19,12 @@ export const labelledBy = (
 	a: Authority,
 	model: string
 ): Labelled | undefined => {
-	const [output] = readOutputs(m, a, model);
-	if (output === undefined) return undefined;
-	const readable = exposed(m, model, model, model, output),
+	const [query] = readQueries(m, a, model);
+	if (query === undefined) return undefined;
+	const readable = exposed(m, model, model, model, query),
 		paths = label_paths(layered(m).models[model]?.record_label),
 		fields = Result.getOrElse(paths, () => []).filter((path) => readable.includes(path));
-	return fields.length === 0 ? undefined : { model, output, fields };
+	return fields.length === 0 ? undefined : { model, query, fields };
 };
 
 export const labelOf = (

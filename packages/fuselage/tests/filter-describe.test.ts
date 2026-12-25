@@ -19,7 +19,7 @@ import {
 	off
 } from '@norbital-ai/host-api';
 import type { Pred } from '@norbital-ai/store';
-import { viewOutput } from '../src/engine/access/authority.ts';
+import { viewQuery } from '../src/engine/access/authority.ts';
 import type { Json } from '../src/decl/values.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { filter_describe } from '../src/engine/filter-describe/index.ts';
@@ -63,10 +63,10 @@ const manifest = {
 		'job_lines.job': { to: 'jobs', inverse: 'lines' }
 	},
 	exposures: {
-		members: { outputs: { default: { members: { fields: 'all' } } } },
-		job_lines: { outputs: { default: { job_lines: { fields: 'all' } } } },
+		members: { queries: { default: { members: { fields: 'all' } } } },
+		job_lines: { queries: { default: { job_lines: { fields: 'all' } } } },
 		jobs: {
-			outputs: {
+			queries: {
 				default: {
 					'jobs.assignee': { fields: 'all' },
 					'jobs.assignee.manager': { fields: 'all' },
@@ -123,10 +123,10 @@ const present = <A>(value: A | null | undefined): A => {
 const exposures: EngineManifest['exposures'] = manifest.exposures;
 const TRUE: Pred = { t: 'const', value: true };
 const arm: Arm = { policy: 'dispatch', where: TRUE };
-const grant = (model: string, output = 'default'): ModelAuthority => ({
+const grant = (model: string, query = 'default'): ModelAuthority => ({
 	read: {
-		[output]: Object.fromEntries(
-			Object.keys(present(present(exposures[model]).outputs[output])).map((path) => [path, [arm]])
+		[query]: Object.fromEntries(
+			Object.keys(present(present(exposures[model]).queries[query])).map((path) => [path, [arm]])
 		)
 	},
 	create: [],
@@ -178,13 +178,13 @@ const queryDb = TenantDb.typed({
 const reader = read_engine({ manifest, db: queryDb });
 const query = (where: Json, order_by?: Json, authority = caller(), raw = false) =>
 	Effect.gen(function* () {
-		const ir = yield* lower_read(manifest, 'query', [
+		const ir = yield* lower_read(manifest, 'view', [
 			{
 				jobs: {
 					where: raw ? where : yield* Effect.fromResult(materialize(where, AT)),
 					fields: ['id'],
 					limit: 1,
-					output: viewOutput(manifest, authority, 'jobs') ?? 'default',
+					query: viewQuery(manifest, authority, 'jobs') ?? 'default',
 					...(order_by === undefined ? {} : { order_by })
 				}
 			}
@@ -213,7 +213,7 @@ const refusesQuery = (
 
 describe('the real read boundary strictly validates the query shape the planner must obey', () => {
 	it.effect(
-		'refuses hidden fields, fields omitted by the caller output, unexposed relations and unknown fields',
+		'refuses hidden fields, fields omitted by the caller query, unexposed relations and unknown fields',
 		() =>
 			Effect.gen(function* () {
 				yield* refusesQuery(
@@ -223,7 +223,7 @@ describe('the real read boundary strictly validates the query shape the planner 
 				yield* refusesQuery({ notes: { like: '%pump%' } }, /'jobs' has no readable field 'notes'/);
 				yield* refusesQuery(
 					{ audit: { is: { note: { eq: 'x' } } } },
-					/'jobs' declares no read layer 'audit'/
+					/'jobs' joins no 'audit'/
 				);
 				yield* refusesQuery(
 					{ assignee: { is: { rate: { gt: 10 } } } },
@@ -261,7 +261,7 @@ describe('the real read boundary strictly validates the query shape the planner 
 				yield* acceptsQuery({ assignee: { is: { name: { eq: 'Bob' } } } }, undefined, noMembers);
 				yield* refusesQuery(
 					{ audit: { is: { note: { eq: 'x' } } } },
-					/'jobs' declares no read layer 'audit'/
+					/'jobs' joins no 'audit'/
 				);
 				yield* acceptsQuery(
 					{ assignee: { eq: '00000000-0000-4000-8000-000000000001' } },
@@ -309,7 +309,7 @@ describe('the real read boundary strictly validates the query shape the planner 
 				);
 				yield* refusesQuery(
 					{},
-					/order_by 'audit\.note': 'jobs' declares no read layer 'audit'/,
+					/order_by 'audit\.note': 'jobs' joins no 'audit'/,
 					{ audit: { note: 'asc' } }
 				);
 				yield* refusesQuery({}, /not sortable/, { assignee: { bogus: 'asc' } });
@@ -318,7 +318,7 @@ describe('the real read boundary strictly validates the query shape the planner 
 				yield* refusesQuery({}, /'jobs' has no readable field 'assignee'/, { assignee: 'asc' }, bare);
 				yield* refusesQuery(
 					{},
-					/'jobs' declares no read layer 'assignee'/,
+					/'jobs' joins no 'assignee'/,
 					{ assignee: { name: 'asc' } },
 					bare
 				);
@@ -410,7 +410,7 @@ const bindings = {
 };
 
 describe('filter.describe uses ai.infer over the caller exposure with strict validation and refuse tool', () => {
-	it.effect('public options and exposed schema exclude hidden fields, omitted output fields and unexposed relations', () =>
+	it.effect('public options and exposed schema exclude hidden fields, omitted query fields and unexposed relations', () =>
 		Effect.gen(function* () {
 			const port = system2([submitAnswer({ where: { status: { eq: 'open' } } })]);
 			const filters = nativeDescriber(port);
@@ -722,7 +722,7 @@ describe('filter.describe uses ai.infer over the caller exposure with strict val
 				},
 				exposures: {
 					...manifest.exposures,
-					terms: { outputs: { default: { terms: { fields: 'all' } } } }
+					terms: { queries: { default: { terms: { fields: 'all' } } } }
 				}
 			};
 			const termsAuthority = caller({

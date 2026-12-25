@@ -77,7 +77,7 @@ const withRecord = async (
 		catalog: options.catalog ?? catalog,
 		answer: (read) => {
 			if (read.m === 'history') return [];
-			if (read.m !== 'query') throw new Error(`Unexpected footer fixture read ${read.m}`);
+			if (read.m !== 'view') throw new Error(`Unexpected footer fixture read ${read.m}`);
 			return Object.fromEntries(Object.keys(readObject(read.a[0])).map((root) => {
 				const rows = data[root] ?? [];
 				return [root, { rows, next: null, total: rows.length }];

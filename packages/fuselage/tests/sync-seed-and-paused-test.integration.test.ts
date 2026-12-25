@@ -47,14 +47,14 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['code'] } },
 			update: { columns: { orders: ['code'] } },
 			delete: {},
 			syncs: { erp: { with: 'erp', policies: ['erp_sync'], read: true, write: true } }
 		},
 		order_lines: {
-			outputs: { default: { order_lines: { fields: 'all' } } },
+			queries: { default: { order_lines: { fields: 'all' } } },
 			create: { columns: { order_lines: ['order', 'amount'] } },
 			update: { columns: { order_lines: ['amount'] } },
 			delete: {}
@@ -72,8 +72,8 @@ const manifest: EngineManifest = {
 		erp_sync: {
 			description: 'ERP sync',
 			grants: {
-				orders: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				order_lines: { outputs: { default: {} }, create: {}, update: {}, delete: {} }
+				orders: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				order_lines: { queries: { default: {} }, create: {}, update: {}, delete: {} }
 			}
 		}
 	},
@@ -212,7 +212,7 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 				const t = Context.get(context, TestWorkspace);
 				const admin = yield* t.as(t.admin);
 				const mapped = new_id('orders'), missing = new_id('orders');
-				yield* admin.act(untyped({ 'orders.create': [{ id: mapped, code: 'SO-1' }, { id: missing, code: 'SO-2' }] }));
+				yield* admin.wire_act(untyped({ 'orders.create': [{ id: mapped, code: 'SO-1' }, { id: missing, code: 'SO-2' }] }));
 				yield* t.db.write({ text: 'DELETE FROM sys_outbox', params: [] });
 				yield* t.db.write({ text: `INSERT INTO sys_sync_row (id, sync, instance, partition, remote_id, record, cycle, acked_revision)
 						SELECT uuidv7(), 'orders.sync.erp', 'erp', '', code, id::text, 1, revision FROM orders WHERE code='SO-1'`,params: [] });
@@ -226,7 +226,7 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 				yield* handler.value(run.input, { id: run.id, starter: null });
 				const queued = () => t.db.rows(Schema.Struct({ record: Schema.String }), { text: 'SELECT record FROM sys_outbox ORDER BY seq', params: [] });
 				expect(yield* queued()).toEqual([{record:missing}]);
-				yield* admin.act(untyped({ 'orders.update': [{ target: { id: mapped, revision: 2 }, set: { code: 'EDITED' } }] }));
+				yield* admin.wire_act(untyped({ 'orders.update': [{ target: { id: mapped, revision: 2 }, set: { code: 'EDITED' } }] }));
 				expect(yield* queued()).toEqual([{record:missing},{record:mapped}]);
 			})
 		)
@@ -244,7 +244,7 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 				const t = Context.get(context, TestWorkspace);
 				const admin = yield* t.as(t.admin);
 				const [summed, edited] = [new_id('orders'), new_id('orders')];
-				yield* admin.act(
+				yield* admin.wire_act(
 					untyped({ 'orders.create': [{ id: summed, code: 'SO-1' }, { id: edited, code: 'SO-2' }] })
 				);
 				// both sent as created; a line then moves one's total and someone renames the other, neither sent
@@ -253,8 +253,8 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 						SELECT uuidv7(), 'orders.sync.erp', 'erp', '', code, id::text, 1, revision FROM orders`,
 					params: []
 				});
-				yield* admin.act(untyped({ 'order_lines.create': [{ order: summed, amount: '5.00' }] }));
-				yield* admin.act(
+				yield* admin.wire_act(untyped({ 'order_lines.create': [{ order: summed, amount: '5.00' }] }));
+				yield* admin.wire_act(
 					untyped({ 'orders.update': [{ target: { id: edited, revision: 1 }, set: { code: 'SO-3' } }] })
 				);
 				yield* t.db.write({ text: 'DELETE FROM sys_outbox', params: [] });
@@ -286,7 +286,7 @@ describe('cutover SYNC_SEED and paused Syncs.test', () => {
 								...manifest.exposures,
 								order_lines: {
 									...manifest.exposures['order_lines'],
-									outputs: { default: { order_lines: { fields: 'all' } } },
+									queries: { default: { order_lines: { fields: 'all' } } },
 									syncs: { erp: { with: 'erp', policies: ['erp_sync'], read: true } }
 								}
 							}

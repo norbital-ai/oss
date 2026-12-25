@@ -60,7 +60,7 @@ import { mcpServers } from '../engine/agent/mcp.ts';
 import { agentSettings, allowedModel, spent } from '../engine/agent/settings.ts';
 import { previewPdf } from '../engine/facilities.ts';
 import { lower_read, readableBy, viewRows } from '../engine/query/engine.ts';
-import { grantedArms, outputsOf, readsAny } from '../engine/access/authority.ts';
+import { grantedArms, queriesOf, readsAny } from '../engine/access/authority.ts';
 import { client_contract } from '../engine/access/operation-outputs.ts';
 import { delete_verdict, transformBridge } from '../engine/write/act.ts';
 import { record_capabilities } from '../engine/capabilities/record.ts';
@@ -83,7 +83,7 @@ import {
 	Agents,
 	Guest
 } from '../engine/services.ts';
-import { LayerRequestSchema } from './read-request.ts';
+import { NamedReadSchema } from './read-request.ts';
 import { ApprovalFilter, RunsWhere, type ReadIR, type RequestRoot } from './reads.ts';
 import {
 	ActBody,
@@ -98,6 +98,7 @@ import {
 	PreviewPdf,
 	PushBody,
 	QBody,
+	named_model,
 	type Frame,
 	type WireRead
 } from './schema.ts';
@@ -408,7 +409,7 @@ export const requestReadRate = Effect.fn('protocol.requestReadRate')(function* (
 /** Visitor wire reads are the same granted model pages and records as their server-loader IR: a visitor only creates, so no read of theirs judges permissions. */
 export const wireReadAdmitted = (authority: Authority, read: WireRead | undefined): boolean => {
 	if (authority.actor.kind !== 'visitor') return true;
-	if (read?.m !== 'query' || read.permissions !== undefined) return false;
+	if (read === undefined || (read.m !== 'query' && read.m !== 'view') || read.permissions !== undefined) return false;
 	const admits = (model: string | undefined, args: Json | undefined): boolean =>
 		model !== undefined &&
 		!(
@@ -417,8 +418,9 @@ export const wireReadAdmitted = (authority: Authority, read: WireRead | undefine
 			typeof args['search'] !== 'string'
 		) &&
 		readAdmitted(authority, { kind: 'read', model: model });
-	const [request] = read.a;
-	// a read request (the only query form): each path's root granted, no index search
+	const [request, named] = read.a;
+	if (read.m === 'query') return typeof request === 'string' && admits(request, named);
+	// a layer map: each path's root granted, no index search
 	return (
 		Schema.is(JsonObject)(request) &&
 		Object.entries(request).every(([path, layer]) => admits(path.split('.', 1)[0], layer))
@@ -910,7 +912,7 @@ export const FuselageRoutes = {
 				read.permissions === undefined
 					? Effect.succeed(null)
 					: row_judge(read.permissions).pipe(
-							Effect.flatMap(({ judge }) => judge(ids_by_root(answered_rows(values[index])), authority))
+							Effect.flatMap(({ judge }) => judge(ids_by_root(answered_rows(values[index], named_model(read))), authority))
 						)
 			);
 			return HttpServerResponse.jsonUnsafe({ answers: values, permissions });
@@ -1342,9 +1344,10 @@ export const needs_guest = Effect.fn('protocol.needsGuest')(
 				? (yield* requestBody(request, QBody)).reads
 				: ((yield* requestBody(request, LiveBody)).add?.map((view) => view.read) ?? []);
 		return reads.some((read) => {
-			if (read.m !== 'query') return false;
-			const [request] = read.a;
-			// a layer map is JSON read by the store; only a search body (an index's or semantic search) runs guest code
+			if (read.m !== 'query' && read.m !== 'view') return false;
+			const [request, named] = read.a;
+			// a read is JSON read by the store; only a search body (an index's or semantic search) runs guest code
+			if (read.m === 'query') return !Schema.is(JsonObject)(named) || Schema.is(JsonObject)(named['search']);
 			return (
 				!Schema.is(JsonObject)(request) ||
 				Object.values(request).some(
@@ -1386,12 +1389,9 @@ export const fuselage_routes = (request: HttpServerRequest.HttpServerRequest) =>
 	);
 
 /** What a read request's root takes, as JSON Schema; a layer under it takes all but the three a root alone may name. */
-const ROOT_OPTIONS = Schema.decodeUnknownSync(
+const READ_OPTIONS = Schema.decodeUnknownSync(
 	Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Json) })
-)(model_schema(LayerRequestSchema)).properties;
-const NESTED_OPTIONS = Object.fromEntries(
-	Object.entries(ROOT_OPTIONS).filter(([name]) => !['output', 'as_of', 'after'].includes(name))
-);
+)(model_schema(NamedReadSchema)).properties;
 function openapi(m: EngineManifest, authority: Authority, version: string): Json {
 	const may = (model: string, verb: 'read' | 'create' | 'update' | 'delete') =>
 		verb === 'read'
@@ -1527,35 +1527,16 @@ function openapi(m: EngineManifest, authority: Authority, version: string): Json
 			}
 		];
 	});
-	/** A model as a `query` root: the outputs the caller holds, and the layers they read under them. */
-	const query = (root: string): Json => {
-		const outputs = outputsOf(m, root).filter((name) => grantedArms(authority, root, name) !== undefined);
-		const paths = new Set(
-			outputs.flatMap((name) =>
-				Object.keys(m.exposures[root]?.outputs[name] ?? {}).filter(
-					(path) => grantedArms(authority, root, name, path) !== undefined
-				)
-			)
-		);
-		const layers = (path: string): Record<string, Json> =>
-			Object.fromEntries(
-				[...paths]
-					.filter((at) => at.slice(0, at.lastIndexOf('.')) === path)
-					.map((at) => [
-						at.slice(path.length + 1),
-						{
-							type: 'object',
-							additionalProperties: false,
-							properties: { ...NESTED_OPTIONS, ...layers(at) }
-						}
-					])
-			);
-		return {
-			type: 'object',
-			additionalProperties: false,
-			properties: { ...ROOT_OPTIONS, output: { enum: outputs }, ...layers(root) }
-		};
-	};
+	/** A read of one model: the queries the caller holds, and which rows of them. */
+	const query = (root: string): Json => ({
+		type: 'object',
+		required: ['name'],
+		additionalProperties: false,
+		properties: {
+			...READ_OPTIONS,
+			name: { enum: queriesOf(m, root).filter((name) => grantedArms(authority, root, name) !== undefined) }
+		}
+	});
 	const readable = exposed.filter((model) => may(model, 'read'));
 	/** One read's positional arguments: `rest` may be left out. */
 	const read = (method: string, args: readonly Json[], rest: readonly Json[] = []): Json => ({
@@ -1624,15 +1605,7 @@ function openapi(m: EngineManifest, authority: Authority, version: string): Json
 								type: 'array',
 								items: {
 									oneOf: [
-										read('query', [
-											{
-												type: 'object',
-												description: 'One or more models, each with what to read of it.',
-												minProperties: 1,
-												additionalProperties: false,
-												properties: Object.fromEntries(readable.map((model) => [model, query(model)]))
-											}
-										]),
+										...readable.map((model) => read('query', [{ const: model }, query(model)])),
 										read('aggregate', [{ enum: readable }, { type: 'object' }]),
 										read('history', [{ enum: readable }, { type: 'string' }], [{ type: 'object' }])
 									]

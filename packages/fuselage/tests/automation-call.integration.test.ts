@@ -10,9 +10,9 @@ const manifest = Result.getOrThrow(decode_projected_manifest({
 	workspace: { tz: 'UTC', locale: 'en' },
 	models: { items: { description: 'Item', record_label: 'record.title', fields: { title: { kind: 'text' } } } },
 	relationships: {},
-	exposures: { items: { outputs: { default: { items: { fields: 'all' } } }, create: { columns: { items: ['title'] } } } },
+	exposures: { items: { queries: { default: { items: { fields: 'all' } } }, create: { columns: { items: ['title'] } } } },
 	integrations: {},
-	policies: { filer: { description: 'Files items', grants: { items: { outputs: { default: {} }, create: { columns: { items: ['title'] } } } } } },
+	policies: { filer: { description: 'Files items', grants: { items: { queries: { default: {} }, create: { columns: { items: ['title'] } } } } } },
 	automations: { file: {
 		mode: 'call', description: 'File an item once', input: { title: { kind: 'text' } }, output: { kind: 'text' }, policies: ['filer']
 	} },
@@ -23,9 +23,9 @@ it.live('of two calls at once that read the same rows, one writes and the other 
 	Effect.scoped(Effect.gen(function* () {
 		const guest = yield* program(`export default {
 	automation: { file: { body: function* (input, ctx) {
-		const { items } = yield* ctx.query({ items: { where: { title: { eq: input.title } }, fields: ['title'] } });
+		const items = yield* ctx.query.items({ name: 'default', where: { title: { eq: input.title } }, });
 		if (items.rows.length > 0) return yield* ctx.refuse('taken');
-		yield* ctx.act({ 'items.create': [{ title: input.title }] });
+		yield* ctx.create.items([{ title: input.title }]);
 		return 'filed';
 	} } }
 };`);

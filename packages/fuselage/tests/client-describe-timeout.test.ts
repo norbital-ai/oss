@@ -79,7 +79,7 @@ it.effect('the describe deadline never aborts a mutating act', () =>
 			describe: true
 		});
 		const act = yield* fuselage
-			.act({ 'jobs.update': [{ target: { id: 'job1', revision: 1 }, set: { status: 'done' } }] })
+			.native_act({ 'jobs.update': [{ target: { id: 'job1', revision: 1 }, set: { status: 'done' } }] })
 			.pipe(Effect.forkScoped);
 		yield* TestClock.adjust('35 seconds');
 		expect(act.pollUnsafe() === undefined).toBe(true);

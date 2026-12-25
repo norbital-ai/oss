@@ -112,7 +112,7 @@ const boot = {
 			layers: ['holder'],
 			many: ['orders'],
 			children: { orders: { model: 'order', parent: 'customer', owned: true } },
-			output: 'brief',
+			query: 'brief',
 			create: {
 				columns: ['name'],
 				filled: ['holder'],
@@ -145,18 +145,7 @@ const boot = {
 			}
 		}
 	},
-	read_catalog: {
-		customer: {
-			brief: {
-				customer: {
-					model: 'customer',
-					many: false,
-					list_fields: ['name'],
-					fields: { name: { kind: 'text' } }
-				}
-			}
-		}
-	},
+	read_catalog: { models: { customer: { fields: { name: { kind: 'text' } }, always: [], heavy: [] } }, queries: { customer: { brief: { customer: { model: 'customer', fields: 'all' } } } } },
 	automations: { sync: { input: { since: { kind: 'date' } }, description: 'Sync' } },
 	operation_outputs: { automations: { sync: { mode: 'job', output: { kind: 'void' } } } },
 	ai_unconfigured: true,

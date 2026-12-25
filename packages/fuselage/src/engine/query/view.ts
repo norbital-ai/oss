@@ -119,8 +119,9 @@ type HistoryView = Common & {
 };
 type RequestView = Common & {
 	readonly kind: 'request';
-	/** Composed requests retain and update each named root. */
+	/** Composed requests retain and update each named root; a named read (`one`) answers as its only root does. */
 	readonly roots: readonly { readonly key: string; readonly plan: ViewPlan }[];
+	readonly one?: true | undefined;
 };
 export type ViewPlan = GetView | ReadView | CountView | OpaqueView | HistoryView | RequestView;
 export function sourceKeys(read: ReadIR): readonly string[] {
@@ -197,16 +198,16 @@ export class ViewCompiler {
 	 * Whether a stored image matches a read's filter and the reader's scope, where JavaScript can tell. A filter testing
 	 * `$sync` (`syncs`) is told given the record's state, each state's predicate decided once.
 	 */
-	private filter(model: string, output: string | undefined, where: Pred | undefined, authority: Authority) {
+	private filter(model: string, query: string | undefined, where: Pred | undefined, authority: Authority) {
 		const cat = this.cat;
-		const predicates = readPredicates(authority, model, output ?? 'default');
+		const predicates = readPredicates(authority, model, query ?? 'default');
 		const syncs = where === undefined ? [] : syncsIn(where);
 		const decide = (where: Pred | undefined) => {
 			const unknown = (where !== undefined && !decidable(cat, model, where)) || predicates?.some((p) => !decidable(cat, model, p));
 			return (row: RowData, bindings: Bindings): boolean | undefined => {
 				if (unknown) return undefined;
 				const env: EvalEnv = { cat, bindings, authority };
-				return canRead(env, model, row, output ?? 'default') && (where === undefined || evaluate(env, model, where, row));
+				return canRead(env, model, row, query ?? 'default') && (where === undefined || evaluate(env, model, where, row));
 			};
 		};
 		const plain = decide(where), given = new Map<string, ReturnType<typeof decide>>();
@@ -247,14 +248,14 @@ export class ViewCompiler {
 						}
 					});
 				}
-				return { ...common, kind: 'request', roots, models: new Set(roots.flatMap((root) => [...root.plan.models])) };
+				return { ...common, kind: 'request', roots, one: read.one, models: new Set(roots.flatMap((root) => [...root.plan.models])) };
 			}
 			case 'history': return { ...common, kind: 'history', target: { model: read.model, id: read.id } };
 			case 'aggregate': {
 				// a count alone is kept from each change, as a page's `total`; a measure or a bucket is read again
 				const measured = [read.sum, read.avg, read.min, read.max].some((fields) => (fields?.length ?? 0) > 0);
 				if (read.count !== true || read.by.length > 0 || measured || read.page !== undefined) return opaque();
-				const { matches, syncs, back } = this.filter(read.model, read.output, read.where, authority);
+				const { matches, syncs, back } = this.filter(read.model, read.query, read.where, authority);
 				return { ...common, kind: 'count', model: read.model, matches, syncs, counters: [{ key: 'count', includes: matches }],
 					...(back ? { invalidates: (capture: Captured) => capture.model === read.model } : {}) };
 			}
@@ -364,9 +365,9 @@ export class ViewCompiler {
 				// a first row per group, or rows in search-rank order, is placed only by the store: every change re-reads
 				if (read.kind === 'read' && ((read.first_per?.length ?? 0) > 0 || (read.search !== undefined &&
 					((read.order?.length ?? 0) === 0 || /^\/semantic(\s|$)/.test(read.search))))) return opaque();
-				const { cat } = this, model = read.model, output = read.output;
+				const { cat } = this, model = read.model, query = read.query;
 				const where = read.kind === 'get' ? undefined : read.where;
-				const filter = this.filter(model, output, where, authority), { syncs, back } = filter;
+				const filter = this.filter(model, query, where, authority), { syncs, back } = filter;
 				// a text search holds a row to its words too, which only the store tests: a row its filter keeps is not told
 				const searched = read.kind === 'read' && read.search !== undefined;
 				const matches: Rows['matches'] = (raw, bindings, sync) => {
@@ -374,7 +375,7 @@ export class ViewCompiler {
 					const kept = filter.matches(raw, bindings, sync);
 					return kept && searched ? undefined : kept;
 				};
-				const projected = yield* catalog_for(cat, model, output).pipe(
+				const projected = yield* catalog_for(cat, model, query).pipe(
 					Effect.flatMap((view) => exposure_of(view, model)),
 					Effect.mapError(from_store)
 				);

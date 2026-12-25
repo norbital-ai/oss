@@ -68,7 +68,7 @@ async function show(
 	of = 'jobs',
 	cat: NonNullable<KindsHost['catalog']> = catalog
 ) {
-	// every field the read output promises; the host answers only those requested
+	// every field the query promises; the host answers only those requested
 	const values: Readonly<Record<string, Value>> = of === 'orders'
 		? { status: 'draft', about: null }
 		: { enabled: true, count: 8, amount: '1.000', note: null, locked: 'L', secret: 'S', state: 'open' };

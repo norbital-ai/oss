@@ -18,7 +18,7 @@
 		configuration = null,
 		people = false,
 		integration_uis,
-		read_catalog = {}
+		read_catalog = { models: {}, queries: {} }
 	}: {
 		api: ShellApi;
 		fuselage: ShellFuselage;
@@ -52,7 +52,7 @@
 </script>
 
 {#if people}
-	<People {ctx} {api} {t} locale={workspace.locale} {configuration} />
+	<People {ctx} {api} {fuselage} {t} locale={workspace.locale} {configuration} />
 {:else}
 	<Settings {ctx} {api} {fuselage} {t} {tab} {workspace} {configuration} {integration_uis} {read_catalog} />
 {/if}

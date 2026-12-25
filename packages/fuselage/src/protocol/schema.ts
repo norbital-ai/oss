@@ -201,6 +201,7 @@ const READ_METHODS = [
 	'aggregate',
 	'history',
 	'query',
+	'view',
 	'transcript',
 	'inbox',
 	'conversations',
@@ -208,8 +209,8 @@ const READ_METHODS = [
 	'approvals'
 ] as const;
 /**
- * One read as the guest names it (`ctx.query('c', q)` → `{ m: 'query', a: ['c', q] }`; a read request
- * `ctx.query({ … })` → `{ m: 'query', a: [request] }`); `lower_read` decodes `a`.
+ * One read as it crosses: `ctx.query.orders({ name, … })` is `{ m: 'query', a: ['orders', { name, … }] }`; `view`
+ * (`a: [layer map]`) is the kit's own views', whose columns a person picks. `lower_read` decodes `a`.
  * `transcript` (`a: [conversation]`) and `conversations` (`a: []`, the member's own; `a: [{ archived: true }]` the archived
  * ones) are the agent panel's. `{ scope: 'workspace', id?, archived? }` is administrator inspection of all members'
  * in-app sessions and other readable AI transcripts; without `archived` it includes both lists. Reads are authorized
@@ -224,6 +225,11 @@ export const WireRead = Schema.Struct({
 	permissions: Schema.optionalKey(PermissionScopeSchema)
 });
 export type WireRead = typeof WireRead.Type;
+/** The model a named read (`query`) answers a page of; a `view`'s layer map answers one per root instead. */
+export const named_model = (read: Pick<WireRead, 'm' | 'a'>): string | undefined => {
+	const [model] = read.a;
+	return read.m === 'query' && typeof model === 'string' ? model : undefined;
+};
 /** Reads one `/q` body may carry: a page's wave is a handful, and each read's answer is bounded only on its own. */
 const Q_MAX_READS = 200;
 export const QBody = Schema.Struct({

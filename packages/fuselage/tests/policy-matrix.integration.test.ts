@@ -62,7 +62,7 @@ const manifest = Result.getOrThrow(
 			'component_entries.employment': { to: 'employments', inverse: 'entries' }
 		},
 		exposures: Object.fromEntries(
-			Object.keys(models).map((c) => [c, { outputs: { default: { [c]: { fields: 'all' } } } }])
+			Object.keys(models).map((c) => [c, { queries: { default: { [c]: { fields: 'all' } } } }])
 		),
 		integrations: {},
 		policies: {},

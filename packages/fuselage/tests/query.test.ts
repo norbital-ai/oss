@@ -229,19 +229,19 @@ describe('next query: decode', () => {
 	);
 
 	it.effect(
-		'an output is its fields: aggregating a field it omits is invalid; an ungranted output is forbidden',
+		'a query is its fields: aggregating a field it omits is invalid; an ungranted query is forbidden',
 		() =>
 			Effect.gen(function* () {
 				const brief = yield* catalog_for(cat, 'orders', 'brief');
 				const clerkReads = readOptions({ as: 'caller', authority: clerk }, bindings);
 				const omitted = {
 					...(yield* aggregate(brief, 'orders', { sum: ['total'] })),
-					output: 'brief'
+					query: 'brief'
 				};
 				expect(yield* code(compile(brief, omitted, clerkReads))).toBe('invalid');
 				const total = yield* aggregate(cat, 'orders', { sum: ['total'] });
 				expect(yield* code(compile(cat, total, clerkReads))).toBe('forbidden');
-				const qty = { ...(yield* aggregate(brief, 'orders', { max: ['qty'] })), output: 'brief' };
+				const qty = { ...(yield* aggregate(brief, 'orders', { max: ['qty'] })), query: 'brief' };
 				expect(yield* code(compile(brief, qty, clerkReads))).toBe('ok');
 				expect(
 					yield* code(compile(cat, total, readOptions({ as: 'caller', authority: rep }, bindings)))

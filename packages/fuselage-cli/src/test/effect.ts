@@ -19,6 +19,7 @@ import {
 	type TenantDbShape
 } from '@norbital-ai/fuselage/engine';
 import { fingerprint, KitInvalid, RunsFailed, schema_slice, TestEngine, test_engine } from '@norbital-ai/fuselage/tooling';
+import type { Committed, PendingApproval } from '@norbital-ai/fuselage';
 import type { Artifact } from '@norbital-ai/fuselage/artifact';
 import { node_guests } from '@norbital-ai/host-api/node';
 import { memory_audit } from './audit.ts';
@@ -47,14 +48,14 @@ type EngineKit = TestEngine['Service'];
 /**
  * Reads, writes, approval decisions, uploads and automation starts through the real host routes under one authority, with
  * native decoded values and typed failures. `query` takes a typed read request and answers `ReadAnswer<R>`, as a page's
- * `ctx.query` does; `act` answers as `ctx.act` does, its `records` typed by model. `wire_query` is Fuselage's own
- * host-conformance hook over ad hoc manifests, not for workspace tests.
+ * `ctx.query` does; its writes (`create.<model>`, `transaction` …) answer as `ctx`'s do, their `records` typed by model. `wire_query` and `wire_act` are Fuselage's own
+ * host-conformance hooks over ad hoc manifests, not for workspace tests.
  */
 export type Caller = Effect.Success<ReturnType<Kit['as']>>;
 /** Any read's answer, untyped: decoded pages or aggregates by root, whose dynamic field values retain their native values. */
 export type NativeReadAnswer = Effect.Success<ReturnType<Caller['wire_query']>>;
-/** Any map write's outcome, untyped, with each import result decoded using its actual model. */
-export type NativeActAnswer = Effect.Success<ReturnType<Caller['act']>>;
+/** Any write's outcome, whatever its model and verb: what a helper takes that serves several. */
+export type WriteAnswer = Committed<unknown> | PendingApproval;
 type EngineOptions<P extends TestPorts> = Parameters<typeof test_engine<P>>[0];
 /** Host port service keys a test may replace with native Layers, including file storage, conversion, web, geography, transport, AI, outbound HTTP and images. */
 export type TestPorts = Layer.Success<NonNullable<Parameters<typeof test_engine>[0]['ports']>>;

@@ -22,19 +22,19 @@ const manifest: EngineManifest = {
 	relationships: { 'lines.order': { to: 'orders', inverse: 'lines', owned: true } },
 	exposures: {
 		orders: {
-			outputs: { default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } } },
 			create: { columns: { orders: ['title'], 'orders.lines': ['label'] } },
 			update: { columns: { orders: ['title', 'note'], 'orders.lines': ['label'] } },
 			delete: {}
 		},
-		lines: { outputs: { default: { lines: { fields: 'all' } } } }
+		lines: { queries: { default: { lines: { fields: 'all' } } } }
 	},
 	policies: {
 		clerk: {
 			description: 'Notes orders and labels their lines',
 			grants: {
-				orders: { outputs: { default: {} }, update: { columns: { orders: ['note'], 'orders.lines': ['label'] } } },
-				lines: { outputs: { default: {} } }
+				orders: { queries: { default: {} }, update: { columns: { orders: ['note'], 'orders.lines': ['label'] } } },
+				lines: { queries: { default: {} } }
 			}
 		}
 	},
@@ -54,7 +54,7 @@ const setup = Effect.gen(function* () {
 	const admin = yield* t.as(t.admin),
 		clerk = yield* t.as(t.member(['clerk']));
 	const write = (input: Readonly<Record<string, Json>>) =>
-		Effect.flatMap(admin.act(input), Schema.decodeUnknownEffect(Written));
+		Effect.flatMap(admin.wire_act(input), Schema.decodeUnknownEffect(Written));
 	const made = yield* write({ 'orders.create': [{ title: 'Desk', lines: [{ label: 'Oak' }] }] });
 	const of = (model: string) => {
 		const record = made.records.find((row) => row.model === model);
@@ -73,10 +73,10 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })("a read'
 			const parent = { model: 'orders', id: order.id, relation: 'lines' };
 			const reply = yield* q_reply(route, clerk, {
 				reads: [
-					{ m: 'query', a: [{ orders: own }], permissions: true },
-					{ m: 'query', a: [{ lines }], permissions: { parent } },
-					{ m: 'query', a: [{ lines }], permissions: true },
-					{ m: 'query', a: [{ orders: own }] }
+					{ m: 'view', a: [{ orders: own }], permissions: true },
+					{ m: 'view', a: [{ lines }], permissions: { parent } },
+					{ m: 'view', a: [{ lines }], permissions: true },
+					{ m: 'view', a: [{ orders: own }] }
 				]
 			});
 			expect(reply.answers).toHaveLength(4);
@@ -97,7 +97,7 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })("a read'
 			expect(reply.permissions?.[2]?.['lines']?.[line.id]?.update.allowed).toBe(false);
 			expect(reply.permissions?.[3]).toBeNull();
 			// no read asked: the answer is as it always was
-			expect(yield* q_reply(route, clerk, { reads: [{ m: 'query', a: [{ orders: own }] }] })).not.toHaveProperty('permissions');
+			expect(yield* q_reply(route, clerk, { reads: [{ m: 'view', a: [{ orders: own }] }] })).not.toHaveProperty('permissions');
 		})
 	);
 
@@ -140,7 +140,7 @@ layer(TestWorkspace.layer({ manifest }), { excludeTestServices: true })("a read'
 					});
 				expect(
 					yield* register('lines', {
-						m: 'query',
+						m: 'view',
 						a: [{ lines: { where: { id: { eq: line.id } } } }],
 						permissions: { parent: { model: 'orders', id: order.id, relation: 'lines' } }
 					})

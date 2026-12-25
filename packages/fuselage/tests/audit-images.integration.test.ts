@@ -26,7 +26,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		items: {
-			outputs: { default: { items: { fields: 'all' } } },
+			queries: { default: { items: { fields: 'all' } } },
 			create: { columns: { items: ['title', 'amount', 'quantity'] } },
 			update: { columns: { items: ['title', 'amount', 'quantity'] } }
 		}

@@ -44,7 +44,7 @@
 	/**
 	 * An author's actions-menu item: an icon, a name, a line of description and the handler itself. The menu owns
 	 * the rest: an Effect the handler returns is the item's pending state, its failure or a refused outcome its error (in
-	 * place and as a toast), an `Outcome` (`ctx.act`) is toasted, and a run handle (`ctx.run`) shows its run under the
+	 * place and as a toast), an `Outcome` (a write's) is toasted, and a run handle (`ctx.run`) shows its run under the
 	 * toolbar. A handler that returns no Effect closes the menu (it opened a sheet or a file picker of its own).
 	 */
 	export type ToolbarItem<R = Row> = {

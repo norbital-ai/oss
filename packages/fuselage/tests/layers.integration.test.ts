@@ -1,5 +1,5 @@
 // Layer gates end to end on PGlite: authority is per access point. A root's policy alone filters
-// its read layers, and the output it reads fixes their fields; a layer model's own grants are never consulted; a model without `read` is a layer, never
+// its query layers, and the query it names fixes their fields; a layer model's own grants are never consulted; a model without `read` is a layer, never
 // a root; a user `where` only narrows. Writes are batches: `columns` are admitted before any guest code, then ONE
 // `check` per verb judges the whole batch tree; `deny` refuses it, `approve` holds it.
 import { expect, layer } from '@effect/vitest';
@@ -68,7 +68,7 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		orders: {
-			outputs: {
+			queries: {
 				default: {
 					orders: { fields: 'all' },
 					'orders.party': { fields: ['name', 'code', 'credit_limit'] },
@@ -89,7 +89,7 @@ const manifest: EngineManifest = {
 			delete: {}
 		},
 		// a root of its own that `rep` holds no grant on
-		order_lines: { outputs: { default: { order_lines: { fields: 'all' } } } }
+		order_lines: { queries: { default: { order_lines: { fields: 'all' } } } }
 	},
 	integrations: {},
 	policies: {
@@ -97,7 +97,7 @@ const manifest: EngineManifest = {
 			description: 'Northern sales, through the order tree',
 			grants: {
 				orders: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: { orders: { region: { eq: 'north' } }, 'orders.lines': { cost: { gt: 0 } } }
 						}
@@ -114,11 +114,11 @@ const manifest: EngineManifest = {
 				}
 			}
 		},
-		reviewer: { description: 'Finance', grants: { orders: { outputs: { default: {} } } } },
+		reviewer: { description: 'Finance', grants: { orders: { queries: { default: {} } } } },
 		partner: {
 			description: 'Northern orders, briefly',
 			grants: {
-				orders: { outputs: { brief: { scopes: { orders: { region: { eq: 'north' } } } } } }
+				orders: { queries: { brief: { scopes: { orders: { region: { eq: 'north' } } } } } }
 			}
 		}
 	},
@@ -174,7 +174,7 @@ const act = (route: FixtureRoute, t: Kit, who: Authority, callable: string, inpu
 	);
 /** A raw `/q` read: what a page or another host could put on the wire, typed or not. */
 const raw = (route: FixtureRoute, who: Authority, request: Json) =>
-	q_reply(route, who, { reads: [{ m: 'query', a: [request] }] });
+	q_reply(route, who, { reads: [{ m: 'view', a: [request] }] });
 const ids = (rows: readonly { readonly id: string }[]) => rows.map((row) => row.id);
 const orders_page = <A>(row: Schema.Decoder<A>) =>
 	Schema.Struct({ orders: Schema.Struct({ rows: Schema.Array(row) }) });
@@ -237,7 +237,7 @@ const OrdersWithLines = orders_page(
 // Reads never write, so one workspace serves every read; the writes share a second one.
 const run = <A, E, R>(body: Effect.Effect<A, E, R | Scope.Scope>) => Effect.scoped(body);
 
-layer(workspace)('read layers: one access point, the root policy alone', (it) => {
+layer(workspace)('query layers: one access point, the root policy alone', (it) => {
 	it.effect('the root `where` filters roots; a user `where` narrows it and never widens it', () =>
 		run(
 			Effect.gen(function* () {
@@ -267,11 +267,10 @@ layer(workspace)('read layers: one access point, the root policy alone', (it) =>
 				Effect.gen(function* () {
 					const { rep } = yield* setup;
 					const tree = { orders: { where: { number: { eq: 'N1' } }, lines: {} } };
-					const treePage = yield* rep.query(tree).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithLines)));
+					const treePage = yield* rep.wire_query(tree).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithLines)));
 					const [order] = treePage.orders.rows;
 					expect(order).toMatchObject({ id: N1, lines: [{ id: L5, product: 'paid' }] });
-					const lines = { order_lines: {} };
-					expect(yield* Effect.flip(rep.query(lines))).toMatchObject({ code: 'forbidden' });
+					expect(yield* Effect.flip(rep.query.order_lines({ name: 'default' }))).toMatchObject({ code: 'forbidden' });
 				})
 			)
 	);
@@ -287,7 +286,7 @@ layer(workspace)('read layers: one access point, the root policy alone', (it) =>
 				]);
 				const root = { parties: {} };
 				const refused = yield* Effect.flip(rep.wire_query(root));
-				expect(refused.message).toContain('no read root');
+				expect(refused.message).toContain('is no model to read here');
 			})
 		)
 	);
@@ -323,25 +322,25 @@ layer(workspace)('read layers: one access point, the root policy alone', (it) =>
 	);
 
 	it.effect(
-		'an output fixes its layer fields: a field it omits is refused even when named; its rows are its grant`s',
+		'a query fixes its layer fields: a field it omits is refused even when named; its rows are its grant`s',
 		() =>
 			run(
 				Effect.gen(function* () {
 					const { t } = yield* setup;
 					const partner = yield* t.as(t.member(['partner']));
-					const brief = { orders: { output: 'brief', where: { number: { eq: 'N1' } }, fields: ['party'], party: {} } };
+					const brief = { orders: { query: 'brief', where: { number: { eq: 'N1' } }, fields: ['party'], party: {} } };
 					const briefPage = yield* partner.wire_query(brief).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrdersWithBriefParty)));
 					const [row] = briefPage.orders.rows;
 					expect(row?.party).toEqual(expect.objectContaining({ name: 'Acme', code: 'AC' }));
 					expect(row?.party).not.toHaveProperty('credit_limit');
-					const named = { orders: { output: 'brief', fields: ['party'], party: { fields: ['name', 'credit_limit'] } } };
+					const named = { orders: { query: 'brief', fields: ['party'], party: { fields: ['name', 'credit_limit'] } } };
 					expect(yield* Effect.flip(partner.wire_query(named))).toMatchObject({ code: 'invalid' });
 					// the partner holds no `default` grant: reading it is forbidden
-					expect(yield* Effect.flip(partner.query({ orders: {} }))).toMatchObject({
+					expect(yield* Effect.flip(partner.query.orders({ name: 'default' }))).toMatchObject({
 						code: 'forbidden'
 					});
 					// the brief rows are the partner's grant's: the northern orders only
-					const all = { orders: { output: 'brief', order_by: 'number' } };
+					const all = { orders: { query: 'brief', order_by: 'number' } };
 					const allPage = yield* partner.wire_query(all).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
 					expect(ids(allPage.orders.rows)).toEqual([N1, N2]);
 					// a caller reading `default` reads the credit limit
@@ -377,10 +376,10 @@ layer(workspace)('read layers: one access point, the root policy alone', (it) =>
 			Effect.gen(function* () {
 				const { t } = yield* setup;
 				// order_lines declares no `order` layer: an unscoped read may not hop it either
-				const hop = { order_lines: { where: { order: { is: { region: { eq: 'north' } } } } } } as const;
-				// @ts-expect-error the hop is no declared layer
-				expect(yield* Effect.flip(t.stored_query(hop))).toMatchObject({
-					message: expect.stringContaining("declares no read layer 'order'")
+				const where = { order: { is: { region: { eq: 'north' } } } } as const;
+				// @ts-expect-error the hop is no relation its query joins
+				expect(yield* Effect.flip(t.stored_query.order_lines({ name: 'default', where }))).toMatchObject({
+					message: expect.stringContaining("joins no 'order'")
 				});
 			})
 		)
@@ -418,9 +417,8 @@ layer(workspace)('write layers: columns first, then one check over the batch', (
 					row: 1,
 					field: 'region'
 				});
-				const written = { orders: { where: { number: { in: ['OK', 'BAD'] } } } };
-				const writtenPage = yield* t.stored_query(written).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrderIds)));
-				expect(writtenPage.orders.rows).toEqual([]);
+				const written = yield* t.stored_query.orders({ name: 'default', where: { number: { in: ['OK', 'BAD'] } } });
+				expect(written.rows).toEqual([]);
 				expect(
 					yield* act(route, t, rep.authority, 'orders.delete', [{ target: { id: N1, revision: 1 } }])
 				).toMatchObject({ kind: 'refused', code: 'refused', rule: 'rep.orders.delete' });

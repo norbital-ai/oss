@@ -25,7 +25,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		notes: {
-			outputs: { default: { notes: { fields: 'all' } } },
+			queries: { default: { notes: { fields: 'all' } } },
 			create: { columns: { notes: ['note'] } },
 			syncs: {
 				plain: { with: 'file', parser: ['csv'] },
@@ -61,7 +61,7 @@ const guest = `export default {
 					},
 					streamed: {
 						write: function* ({ emit }, ctx) {
-							const { notes } = yield* ctx.query({ notes: { fields: ['note'] } });
+							const notes = yield* ctx.query.notes({ name: 'default' });
 							yield* emit(notes.rows.map((row) => ({ note: row.note.toUpperCase() })));
 						}
 					}

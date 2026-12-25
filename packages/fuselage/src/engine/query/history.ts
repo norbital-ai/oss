@@ -1,6 +1,6 @@
 import { Effect, Predicate, Schema } from 'effect';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
-// Committed history is scoped by current reader authority and shows the fields of the output the read names; pending
+// Committed history is scoped by current reader authority and shows the fields of the query the read names; pending
 // proposals append no revisions.
 import type { Json } from '../../decl/values.ts';
 import type { Sql } from '@norbital-ai/host-api';
@@ -11,9 +11,9 @@ import type { ReadIR } from '../../protocol/reads.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { catalog_of } from '../access/pred.ts';
-import { historyArms, viewOutput } from '../access/authority.ts';
+import { historyArms, viewQuery } from '../access/authority.ts';
 import { or } from '../access/pred.ts';
-import { catalog_for, exposure_of, exposed_field, q, DEFAULT_OUTPUT, SYSTEM_COLUMNS, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { catalog_for, exposure_of, exposed_field, q, DEFAULT_QUERY, SYSTEM_COLUMNS, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { grant_sql, canonical } from '@norbital-ai/store';
 import { resolverOf } from './reader.ts';
 import { open_sql } from '../approvals/sql.ts';
@@ -90,8 +90,8 @@ const VERSIONS = `SELECT s.id::text,s.lineage::text,s.model,s.definition,s.field
 			EXISTS(SELECT 1 FROM fus_history_current c WHERE c.schema=s.id AND c.model=$1 AND c.active) AS current FROM fus_history_schema s
 			WHERE s.lineage IN (SELECT v.lineage FROM fus_history_current c JOIN fus_history_schema v ON v.id=c.schema WHERE c.model=$1 AND c.active)`;
 type HistoryRead = Extract<ReadIR, { kind: 'history' }>;
-/** Records of one model under one history read's output and fold (`full` / `view`), each with its own cut. */
-export type HistoryReads = Pick<HistoryRead, 'model' | 'output' | 'full' | 'view'> & {
+/** Records of one model under one history read's query and fold (`full` / `view`), each with its own cut. */
+export type HistoryReads = Pick<HistoryRead, 'model' | 'query' | 'full' | 'view'> & {
 	readonly records: readonly Pick<HistoryRead, 'id' | 'at'>[];
 };
 /** A model's schema versions, checked: each revision decodes by its own version, then projects onto the current one. */
@@ -133,7 +133,7 @@ const fold = Effect.fnUntraced(function* (
 	read: HistoryReads,
 	{ id, at }: HistoryReads['records'][number],
 	reader: Reader,
-	output: string,
+	query: string,
 	c: ExposureInfo,
 	{ byId, currentKinds, currentFields }: Versions,
 	historyRows: readonly unknown[]
@@ -142,7 +142,7 @@ const fold = Effect.fnUntraced(function* (
 		compatibleHistoryValue(value, before, after, m.custom_fields);
 	const canSeeRemoved =
 		reader.as === 'workspace' ||
-		(reader.authority.admin && output === 'default' && c.fields === 'all');
+		(reader.authority.admin && query === 'default' && c.fields === 'all');
 	const visibleField = (identity: string, stored: HistoricalValue) => {
 		if (reader.as === 'workspace' || SYSTEM_COLUMN_SET.has(stored.field)) return true;
 		const archived = stored.version.definition.fields[stored.field] ?? stored.version.definition.computed?.[stored.field];
@@ -269,7 +269,7 @@ const fold = Effect.fnUntraced(function* (
 /**
  * Each of `read.records` folded as `read` asks (`fold`), in order, every record in one read: their history rows, the
  * model's schema versions and, for a caller who is no administrator, their history admission of every record at once.
- * A caller sees a record's history through a `history` grant of the output: a live record within that grant's scope,
+ * A caller sees a record's history through a `history` grant of the query: a live record within that grant's scope,
  * a deleted one only under an unconditional grant. A record they may not see, or that no uuid names, answers as one
  * without history does: `null` (`full` / `view`) or `[]`.
  */
@@ -283,8 +283,8 @@ export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 	const cat = catalog_of(m),
 		model = read.model,
 		auth = reader.as === 'caller' && !reader.authority.admin ? reader.authority : null,
-		output = read.output ?? (auth === null ? DEFAULT_OUTPUT : (viewOutput(m, auth, model) ?? DEFAULT_OUTPUT)),
-		c = yield* catalog_for(cat, model, output).pipe(
+		query = read.query ?? (auth === null ? DEFAULT_QUERY : (viewQuery(m, auth, model) ?? DEFAULT_QUERY)),
+		c = yield* catalog_for(cat, model, query).pipe(
 			Effect.flatMap((view) => exposure_of(view, model)),
 			Effect.mapError(from_store)
 		);
@@ -292,7 +292,7 @@ export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 		read.full === true || read.view === true ? null : []
 	);
 	const keyed = read.records.flatMap((record, n) => (UUID_PATTERN.test(record.id) ? [{ n, record }] : []));
-	const granted = auth === null ? [] : historyArms(auth, model, output);
+	const granted = auth === null ? [] : historyArms(auth, model, query);
 	if (keyed.length === 0 || (auth !== null && granted.length === 0)) return answers;
 	const ids = [...new Set(keyed.map(({ record }) => record.id.toLowerCase()))];
 	const statements: Sql[] = [
@@ -337,13 +337,13 @@ export const read_histories = Effect.fn('Fuselage.read_histories')(function* (
 	const live = new Set(existence?.rows.map((row) => String(row['id'])));
 	const scoped = new Set(scope?.rows.map((row) => String(row['id'])));
 	const unconditional = granted.some((arm) => isTrue(arm.where));
-	// a live row needs the history scope; a deleted one, an unconditional grant of the output
+	// a live row needs the history scope; a deleted one, an unconditional grant of the query
 	const visible = (id: string) => auth === null || (live.has(id) ? scoped.has(id) : unconditional);
 	const versions = yield* versionsOf(model, versionRows.rows);
 	const rows = Map.groupBy(history.rows, (row) => Number(row['n']));
 	for (const { n, record } of keyed)
 		if (visible(record.id.toLowerCase()))
-			answers[n] = yield* fold(m, read, record, reader, output, c, versions, (rows.get(n) ?? []).map(({ n: _, ...row }) => row));
+			answers[n] = yield* fold(m, read, record, reader, query, c, versions, (rows.get(n) ?? []).map(({ n: _, ...row }) => row));
 	return answers;
 });
 /** The history rows one retention pass judges at most: whole records, the first always, until their rows reach it. */

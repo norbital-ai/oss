@@ -280,12 +280,12 @@ const bound: EngineManifest = {
 	models: { ...source.models, assignments: { description: 'Memberships', fields: { until: { kind: 'date', optional: true } } } },
 	relationships: { ...source.relationships, 'assignments.member': { to: 'sys_user' }, 'assignments.team': { to: 'sys_team' } },
 	exposures: { ...source.exposures, assignments: {
-		outputs: { default: { assignments: { fields: 'all' } } },
+		queries: { default: { assignments: { fields: 'all' } } },
 		create: { columns: { assignments: ['team', 'member', 'until'] } },
 		delete: {}
 	} },
 	policies: { ...source.policies, attempted: { description: 'Tests direct grant protection', grants: {
-		assignments: { create: {}, outputs: { default: {} }, delete: {} }
+		assignments: { create: {}, queries: { default: {} }, delete: {} }
 	} } }
 };
 
@@ -302,15 +302,15 @@ layer(TestWorkspace.layer({ manifest: bound }))('protected membership rows', (it
 			const admitted = () => t.sign_in(address);
 			const signed = yield* t.as(yield* admitted()), admin = yield* t.as(t.admin);
 			const issue: Readonly<Record<string, Json>> = { 'assignments.create': [{ member: actor.id, team: 'sales-id' }] };
-			expect((yield* Effect.exit(signed.act(issue)))._tag).toBe('Failure');
-			const added = yield* admin.act(issue);
+			expect((yield* Effect.exit(signed.wire_act(issue)))._tag).toBe('Failure');
+			const added = yield* admin.wire_act(issue);
 			const record = added.records[0];
 			if (!record) throw new Error('expected one assignment');
 			const fresh = yield* admitted();
 			expect(fresh.actor).toMatchObject({ teams: ['basic', 'sales-id'], admin: false });
 			const revoke: Readonly<Record<string, Json>> = { 'assignments.delete': [{ target: { id: record.id, revision: record.revision } }] };
-			expect((yield* Effect.exit((yield* t.as(fresh)).act(revoke)))._tag).toBe('Failure');
-			yield* admin.act(revoke);
+			expect((yield* Effect.exit((yield* t.as(fresh)).wire_act(revoke)))._tag).toBe('Failure');
+			yield* admin.wire_act(revoke);
 			expect((yield* admitted()).actor).toMatchObject({ teams: ['basic'], admin: false });
 			if (fresh.actor.kind !== 'member') throw new Error('expected the original member');
 			const engine = yield* Automations;

@@ -17,6 +17,8 @@ import type { BodyError, BodyReturn } from '../ctx.ts';
 import { Refusal } from '../errors/refusal.ts';
 import { Verdict, type VerdictData } from '../access/policy.ts';
 import { act_failure_tag } from '../errors/act-failure-tag.ts';
+import { by_model } from './by-model.ts';
+import { writer } from './writer.ts';
 import type { FacilityMember } from './facility-members.ts';
 
 /** The prelude's raw crossing: member, args and the author's captured call site. */
@@ -68,7 +70,7 @@ const FAILED = {
 			)
 		)
 };
-const READS = new Set(['query', 'db.query', 'history']);
+const READS = new Set(['query', 'db.query', 'view', 'aggregate', 'history']);
 /**
  * The path of the first `undefined` inside a read's `where`s. JSON drops one, so it is refused here: the read would
  * match more rows than its author wrote. (A `where` that is itself `undefined` is one left out.)
@@ -96,7 +98,7 @@ const lifted = (call: Call, member: string, family: Family, callerSite?: Functio
 		const at: { stack?: string } = {};
 		Error.captureStackTrace(at, callerSite ?? cross); // the author's frame: by the time the Effect runs the stack is the fiber's
 		const site = at.stack?.split('\n')[1]?.trim() ?? 'unknown';
-		const lost = failureFamily === 'read' ? lost_operand(args[0]) : undefined;
+		const lost = failureFamily === 'read' ? lost_operand(args[1]) : undefined;
 		if (lost !== undefined)
 			return FAILED.read({
 				kind: 'fuselage',
@@ -208,7 +210,7 @@ const lift = (call: Call, raw: unknown): unknown => {
 		Effect.try({
 			try: () => `${scanCounter++}:${root}:${JSON.stringify(detail)}`,
 			catch: (cause) =>
-				new Error(`Batched ctx.query '${root}' requires JSON-serializable options: ${String(cause)}`)
+				new Error(`Batched ctx.query.${root} requires JSON-serializable options: ${String(cause)}`)
 		}).pipe(Effect.orDie);
 	const serializeScanState = () => ({
 		done: [...scanState.done],
@@ -228,38 +230,28 @@ const lift = (call: Call, raw: unknown): unknown => {
 	const isGenerator = (value: unknown): value is BodyReturn<unknown> =>
 		Predicate.isObject(value) && typeof Reflect.get(value, 'next') === 'function';
 	let activeBatch: { readonly salt: string; actSeq: number } | null = null;
-	const makeQuery = (member: string, allowBatch: boolean) => {
+	const makeQuery = (member: string, allowBatch: boolean) => by_model((model) => {
 		const queryFn = (
-			req: unknown,
+			read: unknown,
 			onBatch?: (rows: readonly unknown[], meta: { readonly index: number; readonly last: boolean; readonly acc?: unknown }) => unknown,
 			opts?: { readonly initial?: unknown }
 		): Effect.Effect<unknown, unknown> => {
-			if (onBatch === undefined) return baseQuery(req);
+			if (onBatch === undefined) return baseQuery(model, read);
 			if (!allowBatch)
 				return Effect.die(
-					new Error('Batched ctx.query(req, onBatch) is only available in automations, sync.read, and file.write.')
+					new Error(`Batched ctx.query.${model}(read, onBatch) is only available in automations, sync.read, and file.write.`)
 				);
 			if (typeof onBatch !== 'function')
-				return Effect.die(new Error('ctx.query second argument must be a batch callback function.'));
+				return Effect.die(new Error(`ctx.query.${model}: the second argument must be a batch callback function.`));
 			return Effect.gen(function* () {
 				if (activeBatch !== null)
-					return yield* Effect.die(new Error('Nested batched ctx.query(req, onBatch) calls are not allowed.'));
-				if (!Predicate.isObject(req) || isArray(req))
-					return yield* Effect.die(new Error('Batched ctx.query requires a single-root read request object.'));
-				const entries = Object.entries(req);
-				const first = entries[0];
-				if (entries.length !== 1 || first === undefined)
-					return yield* Effect.die(new Error('Batched ctx.query accepts exactly one root model.'));
-				const [rootName, rawNode] = first;
-				if (!Predicate.isObject(rawNode) || isArray(rawNode))
-					return yield* Effect.die(new Error(`Batched ctx.query root '${rootName}' must be an object.`));
+					return yield* Effect.die(new Error('Nested batched ctx.query reads are not allowed.'));
+				if (!Predicate.isObject(read) || isArray(read))
+					return yield* Effect.die(new Error(`ctx.query.${model}: a read is { name, where?, … }.`));
 				const hasInitial = opts !== undefined && Object.hasOwn(opts, 'initial');
-				const rawLimit = typeof rawNode['limit'] === 'number' ? rawNode['limit'] : 250;
+				const rawLimit = typeof read['limit'] === 'number' ? read['limit'] : 250;
 				const limit = Math.max(1, Math.min(1_000, Math.floor(rawLimit)));
-				const scanKey = yield* scanKeyOf(rootName, {
-					output: rawNode['output'] ?? 'default',
-					where: rawNode['where'] ?? null
-				});
+				const scanKey = yield* scanKeyOf(model, { name: read['name'], where: read['where'] ?? null });
 				if (scanState.done.has(scanKey)) {
 					return hasInitial ? scanState.results.get(scanKey) : undefined;
 				}
@@ -268,22 +260,16 @@ const lift = (call: Call, raw: unknown): unknown => {
 				let batchIndex = restored?.batchIndex ?? 0;
 				let acc: unknown = restored?.hasAcc ? restored.acc : hasInitial ? opts?.initial : undefined;
 				for (;;) {
-					const res = yield* baseQuery({
-						[rootName]: {
-							...rawNode,
-							order_by: ['id'],
-							limit,
-							...(afterCursor === null ? {} : { after: afterCursor })
-						}
+					const page = yield* baseQuery(model, {
+						...read,
+						order_by: ['id'],
+						limit,
+						...(afterCursor === null ? {} : { after: afterCursor })
 					});
-					const rawBucket = Predicate.isObject(res) && !isArray(res) ? res[rootName] : undefined;
-					const bucket = Predicate.isObject(rawBucket) && !isArray(rawBucket) ? rawBucket : undefined;
-					if (bucket === undefined || !isArray(bucket['rows']))
-						return yield* Effect.die(
-							new Error(`Batched ctx.query received a malformed response for root '${rootName}'.`)
-						);
-					const rows = bucket['rows'];
-					const nextCursor = typeof bucket['next'] === 'string' ? bucket['next'] : null;
+					if (!Predicate.isObject(page) || !isArray(page['rows']))
+						return yield* Effect.die(new Error(`Batched ctx.query.${model} received a malformed answer.`));
+					const rows = page['rows'];
+					const nextCursor = typeof page['next'] === 'string' ? page['next'] : null;
 					if (rows.length === 0) {
 						scanState.done.add(scanKey);
 						scanState.cursors.delete(scanKey);
@@ -332,28 +318,22 @@ const lift = (call: Call, raw: unknown): unknown => {
 		};
 		const baseQuery = lifted(call, member, 'engine', queryFn);
 		return queryFn;
-	};
-	const rawAct = cross('act', 'act');
-	const act = (...args: readonly unknown[]) => {
-		if (activeBatch !== null) {
-			const opts = Predicate.isObject(args[1]) && !isArray(args[1]) ? args[1] : undefined;
-			if (opts === undefined || typeof opts['key'] !== 'string') {
-				const salted = {
-					...(opts ?? {}),
-					key: `${String(raw['seed'] ?? '')}:scan:${activeBatch.salt}:${activeBatch.actSeq++}`
-				};
-				return rawAct(args[0], salted);
-			}
-		}
-		return rawAct(...args);
-	};
+	});
+	const written = writer((acts, options, site) => {
+		const act = lifted(call, 'act', 'act', site);
+		// a write of a batched read repeats under its batch's own key
+		const key = options?.key ?? (activeBatch === null
+			? undefined
+			: `${String(raw['seed'] ?? '')}:scan:${activeBatch.salt}:${activeBatch.actSeq++}`);
+		return key === undefined ? act(acts) : act(acts, { key });
+	});
 	const allowCallerBatch = kind === 'automation' || kind === 'effect';
 	const reads = {
 		query: makeQuery('query', allowCallerBatch),
 		history: cross('history')
 	};
 	const writes = {
-		act,
+		...written,
 		schedule: cross('schedule'),
 		unschedule: cross('unschedule'),
 		notify: cross('notify')
@@ -427,8 +407,9 @@ const lift = (call: Call, raw: unknown): unknown => {
 				refuse,
 				approve: Verdict.approve
 			};
+		// the compiler's own wrapper of a public page: it asks each read the page made, as the wire would carry it
 		case 'page':
-			return { ...clock, ...actor, ...reads };
+			return { ...clock, ...actor, read: (read: { readonly m: string; readonly a: readonly unknown[] }) => cross(read.m)(...read.a) };
 		case 'tool':
 			return {
 				...clock,
@@ -495,7 +476,7 @@ const lift = (call: Call, raw: unknown): unknown => {
 				...clock,
 				...actor,
 				...reads,
-				act: writes.act,
+				...written,
 				refuse,
 				instance: raw['instance'],
 				configuration: instance.configuration

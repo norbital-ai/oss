@@ -58,11 +58,11 @@ const manifest = {
 	},
 	exposures: {
 		entities: {
-			outputs: { default: { entities: { fields: 'all' } } },
+			queries: { default: { entities: { fields: 'all' } } },
 			create: { columns: { entities: ['name', 'hotline'] } }
 		},
 		payslips: {
-			outputs: { default: { payslips: { fields: 'all' } } },
+			queries: { default: { payslips: { fields: 'all' } } },
 			create: { columns: { payslips: ['period', 'net', 'entity', 'employee'] } },
 			update: { columns: { payslips: ['status'] } }
 		}
@@ -74,7 +74,7 @@ const manifest = {
 				"What the payroll hotline answers: the sender's own payslips of the entity whose hotline this is",
 			grants: {
 				payslips: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: {
 								payslips: {
@@ -89,7 +89,7 @@ const manifest = {
 		},
 		payroll: {
 			description: 'Payroll staff',
-			grants: { payslips: { outputs: { default: {} }, update: {} } }
+			grants: { payslips: { queries: { default: {} }, update: {} } }
 		}
 	},
 	automations: {},
@@ -157,12 +157,10 @@ function scriptedAi() {
 						return { content: 'Done.', tool_calls: [], finish: 'stop', usage };
 					const said = text(last.content);
 					if (/^(?:\[[^\]\n]*\] )?slips$/m.test(said))
-						return call('query', { payslips: {} });
+						return call('query.payslips', { name: 'default' });
 					const pay = /^(?:\[[^\]\n]*\] )?(pay|dynamic-pay) (\S+)$/m.exec(said);
 					if (pay !== null)
-						return call('act', {
-							'payslips.update': [{ target: present(pay[2]), set: { status: 'paid' } }]
-						}, pay[1] === 'dynamic-pay' ? '(ctx as any)' : 'ctx');
+						return call('update.payslips', [{ target: present(pay[2]), set: { status: 'paid' } }], pay[1] === 'dynamic-pay' ? '(ctx as any)' : 'ctx');
 					const find = /^(?:\[[^\]\n]*\] )?find (\S+)$/m.exec(said);
 					if (find !== null) return call('history', { query: present(find[1]), scope: 'mine' }, 'tools');
 					return { content: `echo: ${said}`, tool_calls: [], finish: 'stop', usage };
@@ -267,11 +265,9 @@ const build = Effect.gen(function* () {
 const setup = Effect.runSync(Effect.cached(build.pipe(Scope.provide(fileScope))));
 const nets = (result: Json) =>
 	Schema.decodeUnknownSync(
-		Schema.Struct({
-			payslips: Schema.Struct({ rows: Schema.Array(Schema.Struct({ net: Schema.Number })) })
-		})
+		Schema.Struct({ rows: Schema.Array(Schema.Struct({ net: Schema.Number })) })
 	)(result)
-		.payslips.rows.map((row) => row.net)
+		.rows.map((row) => row.net)
 		.sort();
 
 describe("an entity hotline ({ var: 'actor.instance' }, dm: 'envoy')", () => {
@@ -292,12 +288,12 @@ describe("an entity hotline ({ var: 'actor.instance' }, dm: 'envoy')", () => {
 					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `pay ${slip.ada_a}`);
 					expect(yield* lastResult()).toMatchObject({
 						error: 'TypeScript found 1 error; the script did not run.',
-						diagnostics: [{ message: expect.stringContaining("'payslips.update' is no write that can be made here") }]
+						diagnostics: [{ message: expect.stringContaining("Property 'payslips' does not exist") }]
 					});
 					// and the engine refuses it where no type is looked at
 					yield* dm('hotline_a', '6591234567@s.whatsapp.net', `dynamic-pay ${slip.ada_a}`);
 					expect(yield* lastResult()).toEqual({
-						error: 'Error: ctx.act: it is not yours to call here.'
+						error: 'Error: ctx.update.payslips: it is not yours to call here.'
 					});
 					expect(
 						(yield* Schema.decodeUnknownEffect(
@@ -310,7 +306,7 @@ describe("an entity hotline ({ var: 'actor.instance' }, dm: 'envoy')", () => {
 							(yield* q_reply(route, (yield* t.as(t.admin)).authority, {
 								reads: [
 									{
-										m: 'query',
+										m: 'view',
 										a: [{ payslips: { where: { id: { eq: slip.ada_a } }, fields: ['status'] } }]
 									}
 								]

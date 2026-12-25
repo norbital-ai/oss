@@ -4,7 +4,7 @@
 import { policy } from '../../src/index.ts';
 import type { CreateInput, Id, StoredTree, UpdateInput } from '../../src/index.ts';
 import './registry.ts';
-import type { LayerField, OutputName, PathModel, ReadPath, WritePath } from '../../src/decl/names.ts';
+import type { LayerField, QueryName, PathModel, ReadPath, WritePath } from '../../src/decl/names.ts';
 
 declare const sales: Id<'sys_team'>;
 
@@ -18,8 +18,8 @@ is<Eq<WritePath<'orders', 'create'>, 'orders' | 'orders.lines'>>();
 is<Eq<PathModel<'orders', 'orders.lines'>, 'order_lines'>>();
 is<Eq<PathModel<'orders', 'orders'>, 'orders'>>();
 is<Eq<Exclude<LayerField<'orders', 'orders.customer'>, System>, 'name' | 'tier'>>();
-// a named output's paths and fields are its own declaration
-is<Eq<OutputName<'orders'>, 'default' | 'logistics'>>();
+// a named query's paths and fields are its own declaration
+is<Eq<QueryName<'orders'>, 'default' | 'logistics'>>();
 is<Eq<ReadPath<'orders', 'logistics'>, 'orders' | 'orders.lines'>>();
 is<Eq<Exclude<LayerField<'orders', 'orders.lines', 'logistics'>, System>, 'item' | 'qty'>>();
 // ── the trees a check judges ──
@@ -33,7 +33,7 @@ export const layered = policy({
 	description: 'Sell to our customers, through the order tree',
 	grants: {
 		orders: {
-			outputs: {
+			queries: {
 				default: {
 					history: true,
 					where: { owner: { eq: { var: 'actor.id' } } },
@@ -49,9 +49,7 @@ export const layered = policy({
 					const bad = rows.findIndex((o) => (o.after.lines ?? []).some((l) => l.item === ''));
 					if (bad >= 0)
 						return yield* ctx.refuse('errors.refused', { row: bad });
-					const { customers } = yield* ctx.query({
-						customers: { where: { id: { in: rows.map((r) => r.after.customer) } }, fields: ['tier'] }
-					});
+					const customers = yield* ctx.query.customers({ name: 'default', where: { id: { in: rows.map((r) => r.after.customer) } }, });
 					return customers.rows.every((c) => c.tier === 'gold')
 						? ctx.allow()
 						: ctx.approve({ steps: [{ name: 'Sales review', teams: [sales] }] });
@@ -75,7 +73,7 @@ export const layered = policy({
 				}
 			}
 		},
-		notices: { outputs: { default: {} } },
+		notices: { queries: { default: {} } },
 		customers: { update: {} }
 	}
 });
@@ -83,13 +81,13 @@ export const layered = policy({
 // ── refused: each line one row of the plan's table ──
 policy({
 	description: 'x',
-	// @ts-expect-error a read layer the model does not declare (`owner` is a relation, never a layer)
-	grants: { orders: { outputs: { default: { owner: {} } } } }
+	// @ts-expect-error a query layer the model does not declare (`owner` is a relation, never a layer)
+	grants: { orders: { queries: { default: { owner: {} } } } }
 });
 policy({
 	description: 'x',
 	// @ts-expect-error a layer filter on a field of another layer (`note` is the root's)
-	grants: { orders: { outputs: { default: { customer: { where: { note: { is_null: true } } } } } } }
+	grants: { orders: { queries: { default: { customer: { where: { note: { is_null: true } } } } } } }
 });
 policy({
 	description: 'x',
@@ -121,7 +119,7 @@ policy({
 policy({
 	description: 'x',
 	// @ts-expect-error `read` on a model without `read`
-	grants: { sys_session: { outputs: { default: {} } } }
+	grants: { sys_session: { queries: { default: {} } } }
 });
 policy({
 	description: 'x',

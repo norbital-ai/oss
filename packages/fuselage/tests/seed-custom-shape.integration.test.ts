@@ -37,7 +37,7 @@ const manifest: EngineManifest = {
 			}
 		}
 	},
-	exposures: { logs: { outputs: { default: { logs: { fields: 'all' } } } } },
+	exposures: { logs: { queries: { default: { logs: { fields: 'all' } } } } },
 	policies: {}
 };
 

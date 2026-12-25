@@ -23,7 +23,7 @@ const declaring = (on: NonNullable<Job['on']>, batch?: Job['batch']): EngineMani
 		}
 	},
 	relationships: {},
-	exposures: { tasks: { outputs: { default: { tasks: { fields: 'all' } } } } },
+	exposures: { tasks: { queries: { default: { tasks: { fields: 'all' } } } } },
 	integrations: {},
 	policies: { ops: { description: '', grants: {} } },
 	automations: {

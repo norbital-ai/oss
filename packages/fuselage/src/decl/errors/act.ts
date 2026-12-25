@@ -38,7 +38,7 @@ export class ActUnknown extends Schema.TaggedError<ActUnknown>()('ActUnknown', {
 	readonly message = `the outcome of ${this.invocation} could not be confirmed`;
 }
 
-/** Every way `ctx.act` (and a kit caller's `act`) fails. */
+/** Every way a write (`ctx.create`, `ctx.update`, `ctx.transaction` …) fails. */
 export type ActFailure = ActRefused | ActConflict | ActUnknown;
 
 const decodeAct = Schema.decodeUnknownOption(

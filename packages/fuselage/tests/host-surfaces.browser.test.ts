@@ -39,7 +39,7 @@ const bootOf = (host_surfaces?: readonly HostSurface[]): ShellBoot => ({
 	push: null,
 	visitor: null,
 	automations: {},
-	read_catalog: {},
+	read_catalog: { models: {}, queries: {} },
 	operation_outputs: { automations: {} },
 	surfaces: { inbox: true, runs: true, settings: true, agent: false, studio: true },
 	catalog: {},

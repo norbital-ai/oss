@@ -13,9 +13,10 @@ import type {
 } from '@norbital-ai/ui';
 import { unref } from '@norbital-ai/ui/read';
 import { ReadFailed } from '../decl/errors.ts';
-import { read_answer, aggregate_answer, type ReadCatalog } from '../protocol/read-answer.ts';
+import { read_answer, aggregate_answer, query_levels, type ReadCatalog } from '../protocol/read-answer.ts';
 import { kind_value } from '../protocol/output-contract.ts';
 import { HistoryRevisionSchema, HistorySnapshotSchema } from '../protocol/record-contracts.ts';
+import { acts_of } from '../decl/runtime/writer.ts';
 import type { Fuselage } from './fuselage.ts';
 import type { WireRead } from '../protocol/wire.ts';
 import type { Query } from './page-fuselage.ts';
@@ -35,9 +36,9 @@ type SourcePages<S> = Readonly<
 >;
 type Host = Omit<
 	ViewFuselage,
-	'query' | 'model_query' | 'source_query' | 'project_record' | 'aggregate' | 'history'
+	'query' | 'model_query' | 'source_query' | 'project_record' | 'aggregate' | 'history' | 'act' | 'acts_of'
 > &
-	Pick<Fuselage, 'native_query'>;
+	Pick<Fuselage, 'native_query' | 'native_act'>;
 
 const Values = Schema.Record(Schema.String, Schema.Json);
 const Row = Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [Values]);
@@ -65,12 +66,12 @@ export function view_client(
 	read_catalog: ReadCatalog,
 	catalog: Readonly<Record<string, ModelExposure>>
 ): ViewFuselage {
-	/** A model view's row: the wire codec of `output`'s promised fields, the same codecs every read answer uses. */
-	const model_wire = (model: ModelKey, mode: 'list' | 'record', output = 'default') => {
-		const level = read_catalog[model]?.[output]?.[model];
+	/** A model view's row: the wire codec of the fields its query `name` promises, the same codecs every read answer uses. */
+	const model_wire = (model: ModelKey, mode: 'list' | 'record', name = 'default') => {
+		const level = query_levels(read_catalog, model, name)?.[model];
 		if (level === undefined)
 			return refused(
-				`The read output '${output}' of '${model}' is not granted for this model view.`
+				`The query '${name}' of '${model}' is not granted for this model view.`
 			);
 		const required = mode === 'record' ? Object.keys(level.fields) : level.list_fields;
 		const fields = Object.fromEntries(
@@ -87,9 +88,9 @@ export function view_client(
 	const model_row = <C extends ModelKey, M extends 'list' | 'record'>(
 		model: C,
 		mode: M,
-		output = 'default'
+		name = 'default'
 	) => {
-		const shape = Schema.toType(model_wire(model, mode, output)),
+		const shape = Schema.toType(model_wire(model, mode, name)),
 			complete = Schema.is(shape);
 		// Both the declared fields and the generated row type come from this supplied model, never an independent T.
 		return shape.pipe(
@@ -101,16 +102,16 @@ export function view_client(
 	const pages = (request: Readonly<Record<string, Json>>) =>
 		Schema.suspend(() => read_answer(read_catalog, request).pipe(Schema.decodeTo(Pages)));
 	const query: ViewFuselage['query'] = (request) =>
-		client.native_query({ m: 'query', a: [request] }, pages(request));
+		client.native_query({ m: 'view', a: [request] }, pages(request));
 	const permitted_query: ViewFuselage['permitted_query'] = (request, permissions) =>
-		client.native_query({ m: 'query', a: [request], permissions }, pages(request));
+		client.native_query({ m: 'view', a: [request], permissions }, pages(request));
 	const project_record = <C extends ModelKey>(
 		model: C,
 		record: Row,
-		output?: string
+		name?: string
 	): ModelRow<C, 'record'> | null => {
-		const read = output ?? catalog[model]?.output ?? 'default';
-		if (read_catalog[model]?.[read]?.[model] === undefined) return null;
+		const read = name ?? catalog[model]?.query ?? 'default';
+		if (query_levels(read_catalog, model, read)?.[model] === undefined) return null;
 		const decoded = Schema.decodeUnknownResult(model_row(model, 'record', read))(record);
 		return Result.isSuccess(decoded) ? decoded.success : null;
 	};
@@ -120,10 +121,10 @@ export function view_client(
 		request: Readonly<Record<string, Json>>,
 		mode: M
 	) {
-		// a model view reads the caller's view output, as `query` and `aggregate` do: `default` when held, else a named one
+		// a model view reads the caller's view query, as `query` and `aggregate` do: `default` when held, else a named one
 		const original = request[model],
-			view = catalog[model]?.output ?? 'default',
-			defaults = read_catalog[model]?.[view]?.[model];
+			view = catalog[model]?.query ?? 'default',
+			defaults = query_levels(read_catalog, model, view)?.[model];
 		const required =
 			defaults === undefined
 				? undefined
@@ -137,7 +138,7 @@ export function view_client(
 						...request,
 						[model]: {
 							...original,
-							output: original['output'] ?? view,
+							query: original['query'] ?? view,
 							...(isList(original['fields'])
 								? {
 										fields: [...new Set<Json>([...original['fields'], ...required])]
@@ -148,13 +149,13 @@ export function view_client(
 		const schema = Schema.suspend(() => {
 			if (defaults === undefined || required === undefined)
 				return refused(
-					`The read output '${view}' of '${model}' is not granted for this model view.`
+					`The query '${view}' of '${model}' is not granted for this model view.`
 				);
 			if (Object.keys(prepared).length !== 1 || !isObject(original))
 				return refused('A model view must read exactly its own model root.');
-			const output = original['output'] ?? view;
-			if (typeof output !== 'string') return refused('The model view output is not named.');
-			const selected = read_catalog[model]?.[output]?.[model];
+			const name = original['query'] ?? view;
+			if (typeof name !== 'string') return refused('The model view query is not named.');
+			const selected = query_levels(read_catalog, model, name)?.[model];
 			const picked = Arr.isArray(original['fields'])
 				? original['fields'].filter((field): field is string => typeof field === 'string')
 				: [];
@@ -165,7 +166,7 @@ export function view_client(
 				const expected = defaults.fields[field],
 					actual = selected?.fields[field];
 				if (expected === undefined || actual === undefined || !sameKind(expected, actual))
-					return refused(`'${model}.${output}' cannot supply the model view field '${field}'.`);
+					return refused(`'${model}.${name}' cannot supply the model view field '${field}'.`);
 			}
 			const pages = read_answer(read_catalog, prepared).pipe(Schema.decodeTo(Pages));
 			const normalized = pages.pipe(
@@ -206,7 +207,7 @@ export function view_client(
 		mode: M
 	) {
 		const { prepared, schema } = model_read(model, request, mode);
-		return client.native_query({ m: 'query', a: [prepared] }, schema);
+		return client.native_query({ m: 'view', a: [prepared] }, schema);
 	}
 	function source_query<S extends ViewSource>(
 		source: S,
@@ -216,7 +217,7 @@ export function view_client(
 		const { prepared, schema } = model_read(source, request, 'list');
 		const valid = Schema.is(Schema.toType(schema));
 		return client.native_query(
-			{ m: 'query', a: [prepared] },
+			{ m: 'view', a: [prepared] },
 			schema.pipe(
 				Schema.decodeTo(Schema.declare((value: unknown): value is SourcePages<S> => valid(value)))
 			)
@@ -248,7 +249,7 @@ export function view_client(
 	function history<C extends ModelKey>(
 		model: C,
 		id: string,
-		options: { at?: Json; output?: string; view: true }
+		options: { at?: Json; name?: string; view: true }
 	): Query<
 		| (typeof HistorySnapshotSchema.Type & { readonly projection: ModelRow<C, 'record'> | null })
 		| null
@@ -256,25 +257,25 @@ export function view_client(
 	function history(
 		model: string,
 		id: string,
-		options?: { at?: Json; output?: string }
+		options?: { at?: Json; name?: string }
 	): Query<readonly (typeof HistoryRevisionSchema.Type)[]>;
 	function history<C extends ModelKey>(
 		model: C,
 		id: string,
-		options: { at?: Json; output?: string; view?: true } = {}
+		options: { at?: Json; name?: string; view?: true } = {}
 	) {
 		const snapshot = Schema.NullOr(HistorySnapshotSchema);
 		const projected = Schema.suspend(() => {
-			const output = options.output ?? catalog[model]?.output ?? 'default';
+			const name = options.name ?? catalog[model]?.query ?? 'default';
 			const row =
-				read_catalog[model]?.[output]?.[model] === undefined
+				query_levels(read_catalog, model, name)?.[model] === undefined
 					? undefined
-					: model_row(model, 'record', output);
+					: model_row(model, 'record', name);
 			// stored values are wire JSON; the projected field then holds the decoded row
 			const record =
 				row === undefined
 					? undefined
-					: model_wire(model, 'record', output).pipe(Schema.decodeTo(row));
+					: model_wire(model, 'record', name).pipe(Schema.decodeTo(row));
 			return snapshot.pipe(
 				Schema.decodeTo(
 					Schema.NullOr(
@@ -312,7 +313,8 @@ export function view_client(
 		aggregate,
 		history,
 		clock: client.clock,
-		act: client.act,
+		act: client.native_act,
+		acts_of,
 		run: client.run,
 		sync_control: client.sync_control,
 		file_url: client.file_url,

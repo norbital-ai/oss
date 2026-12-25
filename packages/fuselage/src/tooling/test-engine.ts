@@ -31,17 +31,14 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
-	ActMap,
-	ActMapInput,
-	ActMapOutput,
-	ActOptions,
 	Committed,
 	HistoryOptions,
 	PendingApproval,
-	ReadAnswer,
-	ReadRequest,
-	ReadRequestBase
+	SnapshotQuery,
+	WriteOptions,
+	Writer
 } from '../decl/ctx.ts';
+import { writer } from '../decl/runtime/writer.ts';
 import { ActRefused, ActUnknown, act_failure, type ActFailure } from '../decl/errors/act.ts';
 import {
 	type AiPort,
@@ -184,7 +181,9 @@ import { facility_layers } from '../protocol/facility-layers.ts';
 import { FuselageHost, FuselageHostLive } from '../protocol/host.ts';
 import { SessionAuthority, bindings } from '../protocol/http.ts';
 import { PublicPages, public_pages } from '../protocol/pages.ts';
-import { decode_read_request, plan_read_request, type ReadPlan } from '../protocol/read-request.ts';
+import { by_model } from '../decl/runtime/by-model.ts';
+import { decode_read_request, plan_read_request, type ReadLayersJson, type ReadPlan } from '../protocol/read-request.ts';
+import { declared_layers } from '../protocol/reads.ts';
 import { RowStateFields } from '../protocol/record-contracts.ts';
 import { ActReply, NoticeLink, QReply, WireError } from '../protocol/schema.ts';
 import { HEADERS, PATHS, refusal_of_status } from '../protocol/wire.ts';
@@ -199,11 +198,11 @@ import {
 
 /**
  * Reads, writes, approval decisions, uploads and automation starts through the real host routes under one authority, with
- * native decoded values and typed failures. `query` takes the page's and `ctx.query`'s read request: a layer map of
- * roots and their declared layers, answered per root and typed as a page's `ctx.query` is. A run's result schema
- * describes the running manifest; use an explicit decoder when a test needs a more specific output type. Writes are batches: `act` takes a
- * map of generated callables to their inputs and answers as `ctx.act` does, its `records` typed by model; a policy `check` that denies fails with `ActRefused` (`rule`, `row`, `path`, `field`), one that
- * approves answers `pending_approval`.
+ * native decoded values and typed failures. `query` is `ctx.query`: a named read of one model, answered and typed as a
+ * page's is. A run's result schema
+ * describes the running manifest; use an explicit decoder when a test needs a more specific output type. Writes are `ctx`'s own
+ * (`create.<model>`, `update.<model>`, `transaction`), their `records` typed by model; a policy `check` that denies fails with
+ * `ActRefused` (`rule`, `row`, `path`, `field`), one that approves answers `pending_approval`.
  */
 type NativeAnswers = ReturnType<typeof nativeAnswers>;
 /** An untyped request's decoded pages or aggregates; dynamic field values retain their native values. */
@@ -226,34 +225,20 @@ type KitRunAnswer<A> = string extends A
 	: AutomationSpecOf<A> extends { mode: 'call' }
 		? StartOutput<A>
 		: NativeJobAnswer;
-interface KitQuery {
-	<const R extends ReadRequestBase>(
-		request: ReadRequest<R>
-	): Effect.Effect<ReadAnswer<R>, ReadFailed>;
-}
-/**
- * A map write's outcome as `ctx.act` answers it, its records typed by model. A runtime-indexed map names no generated
- * callable: its records and outputs stay as the wire carries them.
- */
-type KitActAnswer<A extends ActMap> = string extends keyof A
-	?
-			| typeof outcomes.pending_approval.Type
-			| (Omit<typeof outcomes.committed.Type, 'output'> & {
-					readonly output: { readonly [callable: string]: ImportReport | null };
-			  })
-	: Committed<ActMapOutput<A>> | PendingApproval;
-interface KitAct {
-	<const A extends ActMap>(
-		acts: ActMapInput<A>,
-		options?: ActOptions
-	): Effect.Effect<KitActAnswer<A>, ActFailure>;
-}
-interface Caller {
+type KitQuery = SnapshotQuery['query'];
+/** A map of writes by callable, as the wire carries it, and its outcome with each write's output under its callable. */
+type WireActs = { readonly [callable: string]: unknown };
+type WireActAnswer =
+	| typeof outcomes.pending_approval.Type
+	| (Omit<typeof outcomes.committed.Type, 'output'> & {
+			readonly output: { readonly [callable: string]: ImportReport | null };
+	  });
+interface Caller extends Writer {
 	readonly authority: Authority;
 	readonly query: KitQuery;
 	/**
-	 * Fuselage's own host-conformance suites only, over ad hoc manifests no generated names describe: a read request as the
-	 * wire carries it, decoded by the host's one decoder. `@norbital-ai/fuselage-cli`'s kit leaves it out.
+	 * Fuselage's own host-conformance suites only, over ad hoc manifests no generated names describe: a layer map as the
+	 * kit's views send it (`view`), decoded by the host's one decoder. `@norbital-ai/fuselage-cli`'s kit leaves it out.
 	 */
 	wire_query(request: object): Effect.Effect<NativeReadAnswer, ReadFailed>;
 	/**
@@ -265,7 +250,8 @@ interface Caller {
 		id: NoInfer<Id<C>>,
 		options?: HistoryOptions<C>
 	): Effect.Effect<KitHistory<C>, ReadFailed>;
-	readonly act: KitAct;
+	/** As `wire_query`, for Fuselage's own suites only: a map of writes by callable, as `/act` takes it. */
+	wire_act(acts: WireActs, options?: WriteOptions): Effect.Effect<WireActAnswer, ActFailure>;
 	/**
 	 * Starts an automation: answers a call's declared output, or a run's receipt, with native decoded values. An `output`
 	 * schema decodes that answer further (a narrower shape, or an automation named only as the test runs).
@@ -460,13 +446,13 @@ type Kit = {
 	readonly db: TenantDbShape;
 	/** A write callback's native stored reader (`ctx.query`), unscoped, in this workspace. */
 	readonly stored_query: KitQuery;
-	/** Fail the next single request containing all named query roots. Other reads continue normally. */
+	/** Fail the next reads made together that hold every named model. Other reads continue normally. */
 	fail_next_read(
 		roots: readonly [string, ...string[]],
 		message: string
 	): Effect.Effect<void, KitInvalid>;
-	/** An automation's native batch writer, under this caller's authority. */
-	body_acts(who: Holder | Authority): Effect.Effect<KitAct, FuselageError>;
+	/** An automation's own writes, under this caller's authority. */
+	body_writer(who: Holder | Authority): Effect.Effect<Writer & Pick<Caller, 'wire_act'>, FuselageError>;
 	readonly fakes: Fakes;
 	/**
 	 * The workspace's real integration sync runner: `read` runs a remote sync's read, `deliver` drains committed writes, `write`
@@ -651,11 +637,11 @@ const nativeAnswers = (manifest: EngineManifest) => {
 		max: loose
 	});
 	/**
-	 * One row of read layer `path` under `root`: `id`, any field of the layer's model (the host picks the exposed or named
+	 * One row of the layer `path` under `root`: `id`, any field of the layer's model (the host picks the exposed or named
 	 * ones), and each named sub-layer under its relation name in place of the FK (a ref: the row or `null`; a many-relation:
 	 * its rows, or its aggregate). Root rows carry `$distance` (an index search) and the row state.
 	 */
-	/** Every column of `model` but `id`, each optional (the host picks which come: the output's fields or the named ones). */
+	/** Every column of `model` but `id`, each optional (the host picks which come: the query's fields or the named ones). */
 	const anyColumns = (model: string) => {
 		const names = new Set<string>([
 			...SYSTEM_COLUMNS,
@@ -687,7 +673,7 @@ const nativeAnswers = (manifest: EngineManifest) => {
 	): Schema.Decoder<NativeReadRow> => {
 		const model = layers(m)[root]?.[path];
 		if (model === undefined)
-			throw new KitInvalid({ message: `'${path}' is not a read layer ${root} declares` });
+			throw new KitInvalid({ message: `'${path}' is no layer a query of ${root} declares` });
 		const columns: Record<
 			string,
 			Schema.Decoder<unknown> | Schema.optionalKey<Schema.Decoder<unknown>>
@@ -715,10 +701,10 @@ const nativeAnswers = (manifest: EngineManifest) => {
 				: { id: identity(model), ...columns, $label: RowStateFields.$label }
 		);
 	};
-	/** A read request's answer: per root a page of layer rows, or its aggregate (a page of buckets with `by`). */
-	const requestAnswer = (request: unknown) => {
+	/** Each root a read answers: a page of its rows, or its aggregate (a page of buckets with `by`). */
+	const answersOf = (layered: Result.Result<ReadLayersJson, string>) => {
 		const plan = Result.match(
-			Result.flatMap(decode_read_request(request), (json) => plan_read_request(json, m.exposures)),
+			Result.flatMap(layered, (json) => plan_read_request(json, m.exposures)),
 			{
 				onSuccess: (value) => value,
 				onFailure: (message) => {
@@ -726,21 +712,17 @@ const nativeAnswers = (manifest: EngineManifest) => {
 				}
 			}
 		);
-		return Schema.Struct(
-			Object.fromEntries(
-				Object.entries(plan).map(([root, named]) => {
-					const aggregate = named[root]?.aggregate;
-					return [
-						root,
-						aggregate === undefined
-							? page(requestRow(root, root, named))
-							: aggregate.by === undefined
-								? aggRow
-								: page(aggRow)
-					] as const;
-				})
-			)
-		);
+		return Object.entries(plan).map(([root, named]) => {
+			const aggregate = named[root]?.aggregate;
+			return [
+				root,
+				aggregate === undefined
+					? page(requestRow(root, root, named))
+					: aggregate.by === undefined
+						? aggRow
+						: page(aggRow)
+			] as const;
+		});
 	};
 	const page = <A>(member: Schema.Decoder<A>) =>
 		Schema.Struct({
@@ -787,7 +769,7 @@ const nativeAnswers = (manifest: EngineManifest) => {
 			records
 		})
 	]);
-	const mapCodec = (acts: ActMap) =>
+	const mapCodec = (acts: WireActs) =>
 		Schema.Union([
 			pendingApproval,
 			Schema.Struct({
@@ -821,11 +803,16 @@ const nativeAnswers = (manifest: EngineManifest) => {
 			return yield* Schema.decodeUnknownEffect(schema)(value);
 		});
 	return {
-		/** A read request's answer, per root, as native values under the request's own answer type. */
-		read: <const R extends ReadRequestBase>(request: ReadRequest<R>, value: unknown) =>
-			native(() => claimed<ReadAnswer<R>>(requestAnswer(request)), value),
-		/** The same answer for a request no generated name types (`wire_query`). */
-		wire: (request: unknown, value: unknown) => native(() => requestAnswer(request), value),
+		/** A named read's answer as native values. */
+		read: (model: string, read: unknown, value: unknown) =>
+			native(
+				(): Schema.Decoder<unknown> =>
+					answersOf(declared_layers(cat, model, read))[0]?.[1] ?? Schema.Never,
+				value
+			),
+		/** A layer map's answer, per root (`wire_query`). */
+		wire: (request: unknown, value: unknown) =>
+			native(() => Schema.Struct(Object.fromEntries(answersOf(decode_read_request(request)))), value),
 		history: <C>(model: string, value: unknown) =>
 			native(() => claimed<KitHistory<C>>(revisions(model)), value),
 		run: <A = unknown>(name: string, value: unknown) =>
@@ -837,8 +824,8 @@ const nativeAnswers = (manifest: EngineManifest) => {
 				)(value);
 				return yield* native(() => claimed<A>(output_schema(m, automation.output)), result.output);
 			}),
-		map: <const A extends ActMap>(value: unknown, input: ActMapInput<A>) =>
-			native(() => claimed<KitActAnswer<A>>(mapCodec(input)), value),
+		acts: (value: unknown, acts: WireActs) =>
+			native(() => claimed<WireActAnswer>(mapCodec(acts)), value),
 		queued: (value: unknown) => native(() => startCodec, value)
 	};
 };
@@ -1472,16 +1459,10 @@ export const test_engine = <P extends TestPorts = never>(
 						run: (batch, reader, bindings, from) =>
 							Effect.suspend(() => {
 								if (failures.length > 0) {
-									for (const request of batch) {
-										if (request.kind !== 'request') continue;
-										const names = new Set(request.roots.map(({ root }) => root));
-										const index = failures.findIndex(({ roots }) =>
-											roots.every((name) => names.has(name))
-										);
-										if (index < 0) continue;
-										const [failure] = failures.splice(index, 1);
-										if (failure) return Effect.fail(DbError.make('XX000', failure.message));
-									}
+									const names = new Set(batch.flatMap((read) => (read.kind === 'request' ? read.roots.map(({ root }) => root) : [])));
+									const index = failures.findIndex(({ roots }) => roots.every((name) => names.has(name)));
+									const [failure] = index < 0 ? [] : failures.splice(index, 1);
+									if (failure) return Effect.fail(DbError.make('XX000', failure.message));
 								}
 								return actual.run(batch, reader, bindings, from);
 							})
@@ -1614,11 +1595,10 @@ export const test_engine = <P extends TestPorts = never>(
 				);
 			const decodeArgs = (args: readonly unknown[]) =>
 				Effect.flatMap(wireJson(args), Schema.decodeUnknownEffect(Schema.Array(Schema.Json)));
-			const stored_query: KitQuery = (request) => {
+			const stored_query = by_model<KitQuery>((model) => (asked: unknown) => {
 				const query = Effect.gen(function* () {
 					const b = yield* bindings;
-					// a read request crosses as its one argument, all roots in one crossing
-					const args = yield* decodeArgs([request]);
+					const args = yield* decodeArgs([model, asked]);
 					const ir = yield* lower_read(m, 'db.query', args);
 					const value = (yield* storedReads.run([ir], { as: 'workspace' }, b))[0];
 					if (value === undefined)
@@ -1628,10 +1608,10 @@ export const test_engine = <P extends TestPorts = never>(
 								message: 'The host returned no stored read answer.'
 							})
 						);
-					return yield* answer.read(request, value);
+					return yield* answer.read(model, asked, value);
 				});
 				return query.pipe(Effect.mapError(readFailure), Effect.provide(hostContext));
-			};
+			});
 			const authorityOf = (who: Holder | Authority) =>
 				Effect.gen(function* () {
 					if ('models' in who) return who;
@@ -1643,11 +1623,11 @@ export const test_engine = <P extends TestPorts = never>(
 					const teamTree = [...new Set(actor.teams.flatMap((team) => closure(graph, team)))];
 					return yield* compile_authority(m, { ...who, teamTree }, `test:${randomUUID()}`);
 				});
-			const body_acts: Kit['body_acts'] = (who) =>
+			const body_writer: Kit['body_writer'] = (who) =>
 				Effect.map(
 					authorityOf(who),
-					(authority): KitAct =>
-						<const A extends ActMap>(acts: ActMapInput<A>, options: ActOptions = {}) =>
+					(authority) => {
+						const wire_act = (acts: WireActs, options: WriteOptions = {}) =>
 							Effect.gen(function* () {
 								const decoded = yield* wireJson(acts).pipe(
 									Effect.flatMap((input) => decode_acts(m, input, options)),
@@ -1676,8 +1656,10 @@ export const test_engine = <P extends TestPorts = never>(
 									.pipe(Effect.orDie);
 								const failure = act_failure(outcome);
 								if (Option.isSome(failure)) return yield* Effect.fail(failure.value);
-								return yield* answer.map(outcome, acts).pipe(Effect.orDie);
-							}).pipe(Effect.provide(hostContext))
+								return yield* answer.acts(outcome, acts).pipe(Effect.orDie);
+							}).pipe(Effect.provide(hostContext));
+						return { ...writer(wire_act), wire_act };
+					}
 				);
 			const caller = (authority: Authority, address = '203.0.113.7'): Caller => {
 				const key = randomUUID();
@@ -1718,7 +1700,7 @@ export const test_engine = <P extends TestPorts = never>(
 					);
 				const sendAct = (
 					body: Readonly<Record<string, unknown>>,
-					opts: ActOptions = {},
+					opts: WriteOptions = {},
 					path: string = PATHS.act
 				) =>
 					Effect.gen(function* () {
@@ -1756,16 +1738,16 @@ export const test_engine = <P extends TestPorts = never>(
 					}).pipe(Effect.catchTag('KitInvalid', Effect.die));
 				const readError = (error: { readonly message: string }) =>
 					new ReadFailed({ code: 'protocol', message: error.message });
-				// a read request crosses as `{ m: 'query', a: [request] }`, as the page's and a body's do
 				const wire_query = (request: object) =>
-					read('query', [request]).pipe(
+					read('view', [request]).pipe(
 						Effect.flatMap((value) => answer.wire(request, value).pipe(Effect.mapError(readError)))
 					);
-				const callerQuery: KitQuery = (request) =>
-					read('query', [request]).pipe(
-						Effect.flatMap((value) => answer.read(request, value).pipe(Effect.mapError(readError)))
-					);
-				// History crosses with its full options object, including the selected output.
+				const callerQuery = by_model<KitQuery>((model) => (asked: unknown) =>
+					read('query', [model, asked]).pipe(
+						Effect.flatMap((value) => answer.read(model, asked, value).pipe(Effect.mapError(readError)))
+					)
+				);
+				// History crosses with its full options object, including the query it is shown by.
 				const history = <C extends string>(
 					model: Is<C, ReadableName>,
 					id: NoInfer<Id<C>>,
@@ -1775,19 +1757,21 @@ export const test_engine = <P extends TestPorts = never>(
 						Effect.flatMap((value) => answer.history<C>(model, value).pipe(Effect.mapError(readError)))
 					);
 				};
+				const wire_act = (acts: WireActs, opts?: WriteOptions) =>
+					sendAct({ acts }, opts).pipe(
+						Effect.flatMap((value) =>
+							value.kind === 'running'
+								? Effect.die(new Error(`A kit write was handed off to run ${value.run}.`))
+								: answer.acts(value, acts).pipe(Effect.orDie)
+						)
+					);
 				return {
 					authority,
 					query: callerQuery,
 					wire_query,
 					history,
-					act: <const A extends ActMap>(acts: ActMapInput<A>, opts?: ActOptions) =>
-						sendAct({ acts }, opts).pipe(
-							Effect.flatMap((value) =>
-								value.kind === 'running'
-									? Effect.die(new Error(`A kit write was handed off to run ${value.run}.`))
-									: answer.map(value, acts).pipe(Effect.orDie)
-							)
-						),
+					...writer(wire_act),
+					wire_act,
 					run: <const A extends string, O = KitRunAnswer<A>>(
 						name: string extends A ? string : Is<A, AutomationName>,
 						input: NoInfer<string extends A ? Json : StartInput<A>>,
@@ -1940,7 +1924,7 @@ export const test_engine = <P extends TestPorts = never>(
 								return yield* new KitInvalid({ message: `Unknown test read root '${name}'.` });
 						failures.push({ roots: [...roots], message });
 					}),
-				body_acts,
+				body_writer,
 				fakes,
 				syncs: {
 					read: (name, options = {}) =>

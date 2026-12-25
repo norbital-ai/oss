@@ -3,19 +3,21 @@ import type { PermittedQuery } from '../../page/page-fuselage.ts';
 import { page_reads, readValue } from '../../page/read-value.ts';
 import { view_client } from '../../page/view-client.ts';
 import { read_wire } from '../../protocol/read-answer.ts';
-import { ReadFailed } from '../../decl/errors.ts';
+import type { Running } from '../../decl/ctx.ts';
+import { type ProtocolFailed, ReadFailed } from '../../decl/errors.ts';
 import { message_text } from '../../decl/errors/refusal.ts';
 import { public_read_key, type PublicBoot } from '../../protocol/public-page.ts';
 import type { WireRead } from '../../protocol/wire.ts';
 import type { Json } from '../../decl/values.ts';
 import type { PublicClient } from './client.ts';
 import { public_context, public_ui } from './context.ts';
+import { writer } from '../../decl/runtime/writer.ts';
 
 const unavailable = (): never => {
 	throw new Error('Start interactive page effects on mount.');
 };
 
-type PublicRead = WireRead & { readonly m: 'query' | 'aggregate' | 'history' };
+type PublicRead = WireRead & { readonly m: 'query' | 'view' | 'aggregate' | 'history' };
 type Lookup = (read: PublicRead) => Json | undefined;
 
 const pageRead = <A>(lookup: Lookup, method: PublicRead['m'], args: readonly Json[], schema: () => Schema.Decoder<A>): PermittedQuery<A> => {
@@ -70,7 +72,7 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		file_bytes: unavailable,
 		preview_pdf: unavailable,
 		delete_verdict: unavailable,
-		act: unavailable,
+		...writer<Running, ProtocolFailed>(unavailable),
 		run: unavailable,
 		sync_control: unavailable,
 		describe: unavailable,
@@ -84,8 +86,8 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		locale: boot.workspace.locale,
 		t: (key, vars) => message_text(boot.messages, key, vars)
 	};
-	const views = view_client({ ...page, native_query: <A>(read: WireRead, schema: Schema.Decoder<A>) => {
-		if (read.m !== 'query' && read.m !== 'aggregate' && read.m !== 'history')
+	const views = view_client({ ...page, native_act: unavailable, native_query: <A>(read: WireRead, schema: Schema.Decoder<A>) => {
+		if (read.m !== 'query' && read.m !== 'view' && read.m !== 'aggregate' && read.m !== 'history')
 			throw new ReadFailed({ code: 'protocol', message: 'This read is unavailable on a public page.' });
 		return pageRead(lookup, read.m, read.a, () => schema);
 	} }, boot.read_catalog, boot.catalog);

@@ -6,7 +6,7 @@ import { FOLDER_NOTES, role_at } from '../../../decl/layout.ts';
 import type { Json } from '../../../decl/values.ts';
 import { SYSTEM } from '../../../system/index.ts';
 import { actor_ref } from '../../access/actor.ts';
-import { outputsOf, readsAny } from '../../access/authority.ts';
+import { queriesOf, readsAny } from '../../access/authority.ts';
 import { routesApproval } from '../../approvals/lock.ts';
 import type { Authority, Bindings, DeleteArm, Outcome, WriteArm } from '../../contracts.ts';
 import { stableId } from '../../conversations/store.ts';
@@ -335,30 +335,30 @@ const ADMIN_READS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The read outputs of `root` the actor may read (`default` first, then the named ones in declaration order). An
+ * The read queries of `root` the actor may read (`default` first, then the named ones in declaration order). An
  * administrator reads every workspace model and `ADMIN_READS`; another built-in model only through a grant.
  */
-export function readOutputs(m: EngineManifest, a: Authority, root: string): readonly string[] {
+export function readQueries(m: EngineManifest, a: Authority, root: string): readonly string[] {
 	if (root === 'sys_run') return [];
 	const administered = !Object.hasOwn(SYSTEM.models, root) || ADMIN_READS.has(root);
-	return outputsOf(m, root).filter((output) =>
-		(a.models[root]?.read[output]?.[root] ?? []).some((arm) => administered || arm.policy !== '$admin')
+	return queriesOf(m, root).filter((query) =>
+		(a.models[root]?.read[query]?.[root] ?? []).some((arm) => administered || arm.policy !== '$admin')
 	);
 }
 
-export const outputLayers = (m: EngineManifest, root: string, output: string) => {
+export const queryLayers = (m: EngineManifest, root: string, query: string) => {
 	const spec = layered(m).exposures[root];
-	return spec?.outputs[output] ?? {};
+	return spec?.queries[query] ?? {};
 };
 
 /**
- * What the actor may read: each read root (a model with `read`, never the run ledger) with an output it may read, with
- * every layer path those outputs declare.
+ * What the actor may read: each read root (a model with `read`, never the run ledger) with a query it may read, with
+ * every layer path those queries declare.
  */
 export function readPaths(m: EngineManifest, a: Authority): string[] {
 	return Object.keys(layered(m).exposures).flatMap((root) => [
 		...new Set(
-			readOutputs(m, a, root).flatMap((output) => Object.keys(outputLayers(m, root, output)))
+			readQueries(m, a, root).flatMap((query) => Object.keys(queryLayers(m, root, query)))
 		)
 	]);
 }

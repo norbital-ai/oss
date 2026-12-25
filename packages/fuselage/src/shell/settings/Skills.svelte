@@ -44,7 +44,7 @@ and whether it is on, then the platform's own. -->
 			| 'set_skill_active'
 			| 'remove_skill'
 		>;
-		fuselage: Pick<ShellFuselage, 'act'>;
+		fuselage: Pick<ShellFuselage, 'native_act'>;
 		t: (key: string) => string;
 		settings: Pick<Settings, 'instances' | 'members'>;
 		locale: string;
@@ -140,7 +140,7 @@ and whether it is on, then the platform's own. -->
 			destructive: true
 		});
 		if (!also) return;
-		const outcome = yield* fuselage.act({
+		const outcome = yield* fuselage.native_act({
 			'sys_integration.delete': brought.map(({ id, revision }) => ({ target: { id, revision } }))
 		});
 		yield* reload();

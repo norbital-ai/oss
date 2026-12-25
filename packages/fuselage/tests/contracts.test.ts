@@ -50,7 +50,7 @@ describe('next engine contracts', () => {
 			const m = engine_manifest(manifest);
 			expect(Object.keys(m.exposures).sort()).toEqual(['customers', 'notices', 'orders']);
 			expect(m.exposures.orders).not.toHaveProperty('bodies');
-			expect(m.exposures.orders).toHaveProperty('outputs.default.orders');
+			expect(m.exposures.orders).toHaveProperty('queries.default.orders');
 			expect(m.integrations.mail).toEqual({
 				description: 'The notices mailbox',
 				driver: 'email'

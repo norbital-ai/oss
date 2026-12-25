@@ -40,7 +40,7 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		relationships: {},
-		exposures: { openings: { outputs: { default: { openings: { fields: 'all' } } } } },
+		exposures: { openings: { queries: { default: { openings: { fields: 'all' } } } } },
 		integrations: {
 			erp: { description: 'ERP webhook', driver: 'http' }
 		},
@@ -48,7 +48,7 @@ const manifest = Result.getOrThrow(
 			rep: {
 				description: 'Rep',
 				capabilities: { apps: ['sales'] },
-				grants: { openings: { outputs: { default: {} } } }
+				grants: { openings: { queries: { default: {} } } }
 			}
 		},
 		apps: {
@@ -239,7 +239,7 @@ layer(workspace)('shell administration', (it) => {
 						const act: Readonly<Record<string, Json>> = {
 							'sys_user.update': [{ target: { id, revision: member.revision }, set }]
 						};
-						return yield* Effect.result(actor.act(act));
+						return yield* Effect.result(actor.wire_act(act));
 					});
 				const id = (yield* settings(admin)).members.find(
 					(u) => u['email'] === 'rep@acme.example'
@@ -371,7 +371,7 @@ layer(workspace)('shell administration', (it) => {
 						const act: Readonly<Record<string, Json>> = {
 							'sys_user.update': [{ target: { id: repId, revision: member.revision }, set: { team } }]
 						};
-						return yield* Effect.result(actor.act(act));
+						return yield* Effect.result(actor.wire_act(act));
 					});
 				expect((yield* setTeam(repSession, null))._tag).toBe('Failure');
 				expect((yield* setTeam(bossSession, 'undeclared'))._tag).toBe('Failure');
@@ -399,14 +399,14 @@ layer(workspace)('shell administration', (it) => {
 				const create: Readonly<Record<string, Json>> = {
 					'sys_team.create': [{ name: 'Field', parent: teamId, policies: [] }]
 				};
-				const [made] = (yield* boss.act(create)).records;
+				const [made] = (yield* boss.wire_act(create)).records;
 				if (made === undefined) throw new Error('expected one team');
 				const update: Readonly<Record<string, Json>> = {
 					'sys_team.update': [
 						{ target: { id: made.id, revision: made.revision }, set: { policies: ['rep'] } }
 					]
 				};
-				yield* boss.act(update);
+				yield* boss.wire_act(update);
 				expect(yield* teams).toContainEqual({
 					id: made.id,
 					name: 'Field',
@@ -414,7 +414,7 @@ layer(workspace)('shell administration', (it) => {
 					policies: ['rep']
 				});
 				const member = yield* t.as(yield* t.sign_in('rep@acme.example'));
-				const refused = yield* Effect.exit(member.act({ 'sys_team.create': [{ name: 'Mine' }] }));
+				const refused = yield* Effect.exit(member.wire_act({ 'sys_team.create': [{ name: 'Mine' }] }));
 				expect(refused._tag).toBe('Failure');
 				expect((yield* teams).map((team) => team.name)).not.toContain('Mine');
 			})
@@ -458,7 +458,7 @@ layer(workspace)('shell administration', (it) => {
 						const act: Readonly<Record<string, Json>> = {
 							'sys_user.update': [{ target: { id, revision: member.revision }, set }]
 						};
-						return yield* Effect.result(bossSession.act(act));
+						return yield* Effect.result(bossSession.wire_act(act));
 					});
 				const before = yield* settings(admin);
 				const boss = before.members.find((m) => m.email === 'boss@acme.example');

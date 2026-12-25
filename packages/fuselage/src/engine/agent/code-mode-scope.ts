@@ -200,16 +200,20 @@ const members = (entries: readonly string[]): string =>
 	entries.length === 0 ? '{}' : `{\n${entries.join('\n')}\n}`;
 
 const SDK = "import('@norbital-ai/fuselage')";
-/** A call's full path (`ctx.act.<model>.<verb>`), from the short name the catalogue lists it by. */
+/** The writes of `ctx`, by verb. */
+export const WRITE_VERBS = ['create', 'update', 'delete', 'import', 'erase'] as const;
+const WRITE_PATH = new RegExp(`^ctx\\.(${WRITE_VERBS.join('|')})\\.([^.]+)$`);
+/** A call's full path (`ctx.update.<model>`), from the short name the catalogue lists it by. */
 const callPath = (named: string, scope: WorkspaceScope, tools: readonly DeclaredTool[]): string => {
-	if (scope.acts.has(named)) return `ctx.act.${named}`;
+	const [model, verb] = named.split('.');
+	if (scope.acts.has(named)) return `ctx.${verb}.${model}`;
 	if (scope.syncs.has(named)) return `ctx.sync_control.${named}`;
 	return tools.some((tool) => tool.name === named) ? `tools.${named}` : named;
 };
 /** One call: the type of what it takes, for the checker to spell out, and the call as a script writes it around that. */
 export type CallInput = { readonly type: string; readonly call: (input: string) => string };
 /**
- * What one call takes: `ctx.query.<model>[.<relation>]`, `ctx.act.<model>.<verb>`, `ctx.run.<automation>`,
+ * What one call takes: `ctx.query.<model>[.<query>]`, `ctx.update.<model>` (or another write), `ctx.run.<automation>`,
  * `ctx.sync_control.<model>.<sync>` or `tools.<name>`, or a write, sync or tool as the catalogue lists it; undefined for
  * what this actor does not hold.
  */
@@ -224,18 +228,21 @@ export function callInput(
 		return tools.some(({ name }) => name === tool)
 			? { type: `Parameters<typeof tools[${JSON.stringify(tool)}]>[0]`, call: (input) => `tools.${tool}(${input})` }
 			: undefined;
-	const [, member, of = ''] = /^ctx\.(query|act|run|sync_control)\.(.+)$/.exec(path) ?? [],
+	const [, verb, written] = WRITE_PATH.exec(path) ?? [];
+	if (verb !== undefined)
+		return scope.acts.has(`${written}.${verb}`)
+			? { type: `${SDK}.WriteInput<${JSON.stringify(`${written}.${verb}`)}>`, call: (input) => `${path}(${input})` }
+			: undefined;
+	const [, member, of = ''] = /^ctx\.(query|run|sync_control)\.(.+)$/.exec(path) ?? [],
 		quoted = JSON.stringify(of);
 	switch (member) {
-		case 'query':
+		case 'query': {
+			const [model = '', query] = of.split('.');
 			return {
-				type: `${SDK}.CodeModeQueryShown<${quoted}>`,
-				call: (input) => (of.includes('.') ? `ctx.query, at ${of}: ${input}` : `ctx.query({ ${of}: ${input} })`)
+				type: `${SDK}.CodeModeQueryShown<${[model, ...(query === undefined ? [] : [query])].map((name) => JSON.stringify(name)).join(', ')}>`,
+				call: (input) => `ctx.query.${model}(${input})`
 			};
-		case 'act':
-			return scope.acts.has(of)
-				? { type: `${SDK}.ActInput<${quoted}>`, call: (input) => `ctx.act({ ${quoted}: ${input} })` }
-				: undefined;
+		}
 		case 'run':
 			return scope.automations.has(of)
 				? { type: `${SDK}.StartInput<${quoted}>`, call: (input) => `ctx.run(${quoted}, ${input})` }
@@ -250,6 +257,10 @@ export function callInput(
 			return undefined;
 	}
 }
+
+/** The type of a row of `query`, for the checker to spell out, less what every row may carry of its approval and syncs. */
+export const rowType = (model: string, query: string): string =>
+	`Omit<${SDK}.QueryRow<${JSON.stringify(model)}, ${JSON.stringify(query)}>, \`$\${string}\`>`;
 
 /** The workspace a script has a client of, as one actor reaches it. */
 export type ScriptWorkspace = {

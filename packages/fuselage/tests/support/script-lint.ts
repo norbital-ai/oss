@@ -9,7 +9,7 @@ import { scriptChecker, scriptWorkspace } from './script-checker.ts';
 
 export const checker = scriptChecker();
 
-/** A manifest with every output, write, automation and file sync in reach, its system models' included. */
+/** A manifest with every query, write, automation and file sync in reach, its system models' included. */
 export const everything = (manifest: EngineManifest): WorkspaceScope => ({
 	writable: (model, verb, path) => new Set(layered(manifest).exposures[model]?.[verb]?.columns[path] ?? []),
 	acts: new Set(

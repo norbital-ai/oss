@@ -270,7 +270,7 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 	},
 	test: {
 		'fuselage-cli/test': [
-			'TestWorkspace', 'Kit', 'Caller', 'TestOptions', 'JobResult', 'NativeReadRow', 'NativeReadAnswer', 'NativeActAnswer'
+			'TestWorkspace', 'Kit', 'Caller', 'TestOptions', 'JobResult', 'NativeReadRow', 'NativeReadAnswer', 'WriteAnswer'
 		]
 	}
 };

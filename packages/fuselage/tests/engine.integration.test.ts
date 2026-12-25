@@ -49,7 +49,7 @@ const Row = Schema.Record(Schema.String, Schema.Json);
 const Page = Schema.Struct({ rows: Schema.Array(Row), next: Schema.NullOr(Schema.String) });
 /** One root's page through `/q`: the read request `{ [model]: layer }`, answered per root. */
 const read = (route: FixtureRoute, authority: Authority, model: string, layer: Json = {}) =>
-	q_reply(route, authority, { reads: [{ m: 'query', a: [{ [model]: layer }] }] }).pipe(
+	q_reply(route, authority, { reads: [{ m: 'view', a: [{ [model]: layer }] }] }).pipe(
 		Effect.flatMap((reply) =>
 			Schema.decodeUnknownEffect(Schema.Record(Schema.String, Page))(reply.answers[0])
 		),
@@ -184,7 +184,7 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 
 	// engine: authority end to end
 	it.effect(
-		"scopes rows per output, an output fixes its fields, and rep's checks keep its writes in the north",
+		"scopes rows per query, a query fixes its fields, and rep's checks keep its writes in the north",
 		() =>
 			Effect.gen(function* () {
 				const t = yield* TestWorkspace;
@@ -218,20 +218,20 @@ layer(workspace, { excludeTestServices: true })('engine', (it) => {
 					(yield* read(route, (yield* t.as(a)).authority, 'orders')).rows.map((r) => r['title'])
 				).toEqual(['a-order']);
 				expect(yield* get(route, (yield* t.as(a)).authority, 'orders', theirs)).toBeNull();
-				// rep's `default` output: its own rows, every field; the auditor's `audit` output: every row, never `note`
+				// rep's `default` query: its own rows, every field; the auditor's `audit` query: every row, never `note`
 				const own = (yield* read(route, (yield* t.as(b)).authority, 'orders', {
 					order_by: [{ title: 'asc' }]
 				})).rows;
 				expect(own.map((r) => [r['title'], r['note']])).toEqual([['b-order', 'visible']]);
 				const audited = (yield* read(route, (yield* t.as(b)).authority, 'orders', {
-					output: 'audit',
+					query: 'audit',
 					order_by: [{ title: 'asc' }]
 				})).rows;
 				expect(audited.map((r) => r['title'])).toEqual(['a-order', 'b-order']);
 				expect(audited.every((r) => !('note' in r))).toBe(true);
-				// an aggregate names its output too: the auditor counts every row
+				// an aggregate names its query too: the auditor counts every row
 				const counted = yield* q_reply(route, (yield* t.as(b)).authority, {
-					reads: [{ m: 'aggregate', a: ['orders', { count: true, output: 'audit' }] }]
+					reads: [{ m: 'aggregate', a: ['orders', { count: true, query: 'audit' }] }]
 				});
 				expect(counted.answers[0]).toMatchObject({ count: 2 });
 

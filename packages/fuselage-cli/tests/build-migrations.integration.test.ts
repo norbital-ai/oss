@@ -17,7 +17,7 @@ it.live('generates editable migrations and preserves the previously published bu
 		);
 		const model = join(models, '+model.ts');
 		const note = (fields: string) =>
-			`import { model } from '@norbital-ai/fuselage'; export default model('note',{description:'A note',fields:{${fields}},outputs:{default:{fields:'all'}}});`;
+			`import { model } from '@norbital-ai/fuselage'; export default model('note',{description:'A note',fields:{${fields}},queries:{default:{fields:'all'}}});`;
 		yield* fs.writeFileString(model, note("name:{kind:'text'}"));
 		const bundle = join(root, '.norbital/bundle');
 		const editable = join(root, 'migrations');

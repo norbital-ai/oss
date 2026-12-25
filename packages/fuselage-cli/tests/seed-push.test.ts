@@ -15,7 +15,7 @@ const manifest = Result.getOrThrow(
 			entities: { description: 'A legal entity', record_label: 'record.name', fields: { name: { kind: 'text' } } }
 		},
 		relationships: { 'entities.hotline': { to: 'sys_integration', optional: true } },
-		exposures: { entities: { outputs: { default: { entities: { fields: 'all' } } } } },
+		exposures: { entities: { queries: { default: { entities: { fields: 'all' } } } } },
 		integrations: {},
 		policies: {},
 		automations: {},
@@ -73,7 +73,7 @@ it.live("a bank row's `{ asset }` file value restores as the file reference the 
 					}
 				},
 				relationships: {},
-				exposures: { photos: { outputs: { default: { photos: { fields: 'all' } } } } },
+				exposures: { photos: { queries: { default: { photos: { fields: 'all' } } } } },
 				integrations: {},
 				policies: {},
 				automations: {},

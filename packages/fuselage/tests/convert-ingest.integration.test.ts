@@ -25,7 +25,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			calls: {
-				outputs: { default: { calls: { fields: 'all' } } },
+				queries: { default: { calls: { fields: 'all' } } },
 				create: { columns: { calls: ['title', 'audio'] } }
 			}
 		},
@@ -37,7 +37,7 @@ const manifest = Result.getOrThrow(
 		policies: {
 			ops: {
 				description: 'Ops',
-				grants: { calls: { outputs: { default: {} } } },
+				grants: { calls: { queries: { default: {} } } },
 				capabilities: { automations: ['listen', 'summarise'] }
 			}
 		},

@@ -22,7 +22,7 @@ const before: EngineManifest = {
 	models: { entry: { description: 'An entry', record_label: 'record.name', fields: { name: { kind: 'text' } } } },
 	relationships: {},
 	exposures: {
-		entry: { outputs: { default: { entry: { fields: 'all' } } }, create: { columns: { entry: ['name'] } } }
+		entry: { queries: { default: { entry: { fields: 'all' } } }, create: { columns: { entry: ['name'] } } }
 	},
 	policies: {}
 };

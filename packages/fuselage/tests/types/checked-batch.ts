@@ -1,42 +1,50 @@
-// Atomic maps correlate statically known results; dynamic maps retain native schema validation.
+// A write answers its own output; a transaction answers each write's, in the order given.
 import { expectTypeOf } from '@effect/vitest';
 import type { Effect } from 'effect';
-import type { Act, Committed, PendingApproval, WriteTarget } from '../../src/decl/ctx.ts';
+import type { Committed, ImportReport, PendingApproval, Write, Writer, WriteTarget } from '../../src/decl/ctx.ts';
 import type { ActConflict, ActRefused } from '../../src/decl/errors.ts';
 import type { ActUnknown } from '../../src/decl/errors/act.ts';
-import type { Row } from '../../src/index.ts';
-import type { Json } from '../../src/decl/values.ts';
+import type { Id, Row } from '../../src/index.ts';
 import './registry.ts';
 
-declare const act: Act;
+declare const ctx: Writer;
 declare const target: Row<'orders'>;
-declare const dynamic: Readonly<Record<string, Json>>;
-const checked = act(dynamic);
-expectTypeOf<Effect.Success<typeof checked>>().toEqualTypeOf<
-	Committed<Readonly<Record<string, Json>>> | PendingApproval
+declare const customer: Id<'customers'>;
+const removed = ctx.delete.orders([{ target }]);
+expectTypeOf(removed).toEqualTypeOf<Write<'orders.delete'>>();
+expectTypeOf<Effect.Success<typeof removed>>().toEqualTypeOf<Committed<null> | PendingApproval>();
+expectTypeOf<Effect.Error<typeof removed>>().toEqualTypeOf<ActRefused | ActConflict | ActUnknown>();
+declare const outcome: Effect.Success<typeof removed>;
+// @ts-expect-error a held write has no committed output
+void outcome.output;
+
+const together = ctx.transaction([
+	ctx.create.orders([{ customer }]),
+	ctx.import.notice_notes({ rows: [], on_conflict: 'keep' }),
+	...(customer === '' ? [] : [ctx.delete.orders([{ target }])])
+]);
+expectTypeOf<Effect.Error<typeof together>>().toEqualTypeOf<ActRefused | ActConflict | ActUnknown>();
+const pair = ctx.transaction([ctx.create.orders([{ customer }]), ctx.import.notice_notes({ rows: [], on_conflict: 'keep' })]);
+expectTypeOf<Effect.Success<typeof pair>>().toEqualTypeOf<
+	Committed<readonly [null, ImportReport<'notice_notes'>]> | PendingApproval
 >();
-expectTypeOf<Effect.Error<typeof checked>>().toEqualTypeOf<ActRefused | ActConflict | ActUnknown>();
-declare const result: Effect.Success<typeof checked>;
-// @ts-expect-error a held batch has no committed output
-void result.output;
-if (result.kind === 'committed') expectTypeOf(result.output).toEqualTypeOf<Readonly<Record<string, Json>>>();
-const correlated = act({ 'orders.delete': [{ target }] });
-expectTypeOf<Effect.Success<typeof correlated>>().toEqualTypeOf<
-	Committed<{ readonly 'orders.delete': null }> | PendingApproval
->();
-act({ 'orders.update': [{ target, set: { note: 'checked' } }] }, { key: 'save-order' });
+ctx.transaction([customer].map((id) => ctx.create.orders([{ customer: id }])), { key: 'one' });
+// @ts-expect-error a transaction takes writes, never what one answered
+ctx.transaction([outcome]);
+
+ctx.update.orders([{ target, set: { note: 'checked' } }], { key: 'save-order' });
 // @ts-expect-error delete requires a selected row
-act({ 'orders.delete': [{}] });
+ctx.delete.orders([{}]);
 // @ts-expect-error string ids carry no observed revision
-act({ 'orders.delete': [{ target: target.id }] });
-// @ts-expect-error a dynamic map must contain JSON
-act({ [String(target.id)]: new Date() });
+ctx.delete.orders([{ target: target.id }]);
+// @ts-expect-error one row is a list of one
+ctx.delete.orders({ target });
 
 // a batch built from rows keeps the literals its callback writes, as one written out does
 declare const customers: readonly WriteTarget<'customers'>[];
 declare const optional: { readonly email?: string };
-act({
-	'customers.update': customers.map((target) => ({ target, set: { tier: 'gold', ...(optional.email == null ? {} : { email: optional.email }) } }))
-});
+ctx.update.customers(
+	customers.map((target) => ({ target, set: { tier: 'gold', ...(optional.email == null ? {} : { email: optional.email }) } }))
+);
 // @ts-expect-error a value the field does not hold is refused there too
-act({ 'customers.update': customers.map((target) => ({ target, set: { tier: 'platinum' } })) });
+ctx.update.customers(customers.map((target) => ({ target, set: { tier: 'platinum' } })));

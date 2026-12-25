@@ -97,7 +97,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	export type TableProps<S = TableSource, R extends Values = RowIn<S>, K = ColumnsIn<S>> = {
 		/** The page context (`ctx`), passed whole. */
 		ctx: UiContext;
-		/** The rows: a model name (paged, filtered and sorted by the host, read in the viewer's output: `default` when held, else the first named output they hold), or a local array. */
+		/** The rows: a model name (paged, filtered and sorted by the host, read in the viewer's query: `default` when held, else the first named query they hold), or a local array. */
 		of: S & TableSource<R & Partial<K>>;
 		/** The columns in order. Default: every field the model exposes to the viewer. */
 		columns?: readonly Col<R, K>[];
@@ -230,7 +230,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';
 	import { open_record } from '../record/navigation.js';
 	import { provide_model } from '../model/context.js';
-	import { optional_fuselage_of, withOutputs } from '../client/context.js';
+	import { optional_fuselage_of, withQueries } from '../client/context.js';
 	import type { ViewFuselage } from '../client/contract.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
@@ -1007,7 +1007,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 				? { kind: 'ready', value: pageState.value.rows }
 				: pageState
 	);
-	// a relation its output reads as no layer (a `sys_user` owner) labels its targets in one read after the page; the page
+	// a relation its query joins as no layer (a `sys_user` owner) labels its targets in one read after the page; the page
 	// shows once they are named, so no cell holds an id first and no column is measured by one
 	const labelRequest = $derived(
 		kind === 'model' && unnamed.kind === 'ready'
@@ -1937,7 +1937,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		const labels = targetExp?.label ?? [];
 		const q = pe.query.trim();
 		return read(
-			withOutputs(
+			withQueries(
 				targetExp?.record_label !== undefined
 					? label_read(kinds.catalog, targetModel, picker_read(targetExp, labels, { limit: 25 }, q))
 					: { [targetModel]: picker_read(targetExp, labels, { limit: 25 }, q) },

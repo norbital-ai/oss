@@ -1,5 +1,5 @@
 // What server bodies see and the write shapes they call with: rows, `query` (the one read of records; `history`
-// reads one record's revisions), `act`, write results, and each body's ctx. Every ctx member answers an Effect with typed failures: bodies are generators that
+// reads one record's revisions), the writes (`Writer`), write results, and each body's ctx. Every ctx member answers an Effect with typed failures: bodies are generators that
 // `yield*` them. Pages read through the same `query` (`page/page-fuselage.ts`).
 import type { Effect } from 'effect';
 import type { Cursor } from '@norbital-ai/store';
@@ -15,6 +15,7 @@ import type {
 	ColumnValue,
 	DateField,
 	ExposureSpecOf,
+	FieldName,
 	HasSemantic,
 	HeavyField,
 	IndexInput,
@@ -29,10 +30,12 @@ import type {
 	NamesPart,
 	OmittableOnInsert,
 	OneRels,
-	OutputName,
+	QueryName,
 	OwnedFk,
 	OwnedInverse,
 	PathModel,
+	QueriesOf,
+	QueryField,
 	ReadableName,
 	ReadField,
 	ReadPath,
@@ -83,7 +86,7 @@ export type BodyReturn<O> = Effect.fn.Return<O, BodyError>;
 export type { Cursor };
 /** One page of a read: its `rows`, and the `next` cursor, `null` on the last page. */
 export type Page<T> = { readonly rows: readonly T[]; readonly next: Cursor | null };
-/** The relations a view nests: the root's declared one-level read layers (`'<C>.<rel>'`). */
+/** The relations a view nests: the one-level layers the root's `default` query declares (`'<C>.<rel>'`). */
 type SelectRel<C> = SubLayer<ReadPath<C>, C & string>;
 /** A model's import key as values; exists only where the model declares `key`. */
 export type KeyValues<C> =
@@ -92,14 +95,14 @@ export type KeyValues<C> =
 		: never;
 /** Historical evidence retains its schema version and archived wire values. */
 export type Revision = typeof import('../protocol/record-contracts.ts').HistoryRevisionSchema.Type;
-/** The fields every output `C` declares reads. */
+/** The fields every query `C` declares reads. */
 type SharedField<C> = keyof {
-	[O in OutputName<C>]: { readonly [F in ReadField<C, O> & string]: true };
-}[OutputName<C>];
+	[O in QueryName<C>]: { readonly [F in ReadField<C, O> & string]: true };
+}[QueryName<C>];
 type LightRow<C> = Omit<Row<C>, HeavyField<C>>;
 /**
  * A view's list row: the caller row less its heavy fields. A native view given a model name (`Table`, `Board`, `Map`)
- * reads its viewer's output, `default` when held, else the first named output held, so a field some declared output
+ * reads its viewer's query, `default` when held, else the first named query held, so a field some declared query
  * leaves out is optional.
  */
 export type ListRow<C> = Simplify<
@@ -117,15 +120,15 @@ export type IndexSearch<C> =
 			: never);
 // ── aggregates ──
 type Unit = 'day' | 'week' | 'month' | 'quarter' | 'year';
-/** One-hop `one` relation keys declared by output `O` on root `C`. */
+/** One-hop `one` relation keys declared by query `O` on root `C`. */
 type OneLayerRel<C, O> = SubLayer<ReadPath<C, O>, C & string> & keyof OneRels<C> & string;
-/** Dotted `rel.field` paths through one-hop `one` relations declared in output `O`, and the ends of its own periods. */
+/** Dotted `rel.field` paths through one-hop `one` relations declared in query `O`, and the ends of its own periods. */
 type HopReadField<C, O> = {
 	[R in OneLayerRel<C, O>]: `${R}.${LayerField<C, `${C & string}.${R}`, O> & string}`;
 }[OneLayerRel<C, O>] | PeriodEnd<C, ReadField<C, O>>;
 /** The ends of the periods among fields `F`, as timers name them: `term.from`, `slot.end`. */
 type PeriodEnd<C, F> = Extract<DateField<C> | InstantField<C>, `${F & string}.${string}`>;
-/** Dotted numeric `rel.field` paths through one-hop `one` relations declared in output `O`. */
+/** Dotted numeric `rel.field` paths through one-hop `one` relations declared in query `O`. */
 type HopNumericField<C, O> = {
 	[R in OneLayerRel<C, O>]: `${R}.${NumericColumns<
 		PathModel<C, `${C & string}.${R}`>,
@@ -151,7 +154,7 @@ type BucketOf<B> = B extends string
 		: never;
 /** The fields a `by` buckets on: a bucket's own field, or the field a calendar unit truncates. */
 export type BucketField<B> = B extends readonly (infer X)[] ? BucketOf<X> : BucketOf<B>;
-/** Scalar numeric columns, limited to the fields this read layer exposes. */
+/** Scalar numeric columns, limited to the fields this layer exposes. */
 type NumericColumns<C, F extends string> = {
 	[P in F & keyof Columns<C>]: Columns<C>[P] extends {
 		kind: 'int' | 'number' | 'decimal' | 'money' | 'sum' | 'count';
@@ -204,226 +207,197 @@ type Extreme<V> = V extends DatePeriod ? PlainDate : V extends InstantPeriod ? I
 /** Where a record's `history` ends: an instant, a revision, or just before an approval request. */
 export type HistoryOptions<C = string> = {
 	at?: { instant: Instant } | { revision: number } | { before: RequestId };
-	/** The read output whose fields each revision shows (`default` when absent); the caller must hold it. */
-	output?: OutputName<C>;
+	/** The query whose fields each revision shows (`default` when absent); the caller must hold it. */
+	name?: QueryName<C>;
 };
 
-// ── read requests: one layer map for pages, `ctx.query` (server bodies, Norbius's scripts) and policies ──
-// A request names models at its root, with one nested node per declared relation. Each model is a root once. A list (a root page or a nested
-// many-layer) with no `limit` answers every row, or is refused past 10,000 (the host cap), in the root's default order; only a root pages (`after`, `next`).
-// JSON only: the same value crosses the page wire and `ctx.query` (`protocol/read-request.ts`).
-type Dir = 'asc' | 'desc';
-/** A deeper layer's order: its exposed fields, ascending, or `{ field: dir }`; up to four keys, then `id`. */
-export type LayerOrderBy<F extends string> =
-	F | { readonly [K in F]?: Dir } | readonly (F | { readonly [K in F]?: Dir })[];
-/** What a layer `aggregate` measures over the layer's rows (per parent row on a nested layer), bucketed `by` fields. */
-export type LayerAggregate<C, P, O = 'default'> = {
-	count?: true;
-	sum?: readonly NoInfer<NumericColumns<PathModel<C, P>, LayerField<C, P, O> & string>>[];
-	avg?: readonly NoInfer<NumericColumns<PathModel<C, P>, LayerField<C, P, O> & string>>[];
-	min?: readonly (LayerField<C, P, O> & string)[];
-	max?: readonly (LayerField<C, P, O> & string)[];
-	by?: (LayerField<C, P, O> & string) | readonly (LayerField<C, P, O> & string)[];
-};
+// ── reads: a model's declared queries, by name, for pages, server bodies and Norbius's scripts ──
+// `ctx.query.<model>({ name, … })` reads one query the model declares (`queries` in its `+model.ts`): the name fixes the
+// fields and joins of the answer, the call says which rows. JSON only: the same value crosses the page wire and
+// `ctx.query` (`protocol/read-request.ts`).
+/** What a query shows at path `P` that a read may do without: never `id`, nor the `revision` a write names. */
+type Omissible<C, P, N> = Exclude<QueryField<C, P, N> & string, 'id' | 'revision'>;
+/** What `omit` may name: a field of the query, a relation it joins, or a field of one (`'lines'`, `'lines.notes'`). */
+export type OmitPath<C, N = 'default'> = {
+	[P in ReadPath<C, N>]: P extends C
+		? Omissible<C, P, N>
+		: P extends `${C & string}.${infer Relation}`
+			? Relation | `${Relation}.${Omissible<C, P, N>}`
+			: never;
+}[ReadPath<C, N>];
 /**
- * A root layer of `C`: the read `output` it answers (`default` when absent), its filter, fields, order and page, a text
- * or index search, an aggregate, and `as_of`. Its `where` names the output's fields, crosses only the layers it declares
- * and tests a row's state with its write syncs (`$sync`).
+ * A read of model `C`'s query `N`. The name fixes the answer's fields and joins; the rest says which rows, in which order
+ * and how many. A `where`, `order_by` or `aggregate` names the query's fields and crosses only the relations it joins.
  */
-export type RootRequest<C, O = 'default'> = {
-	/** The model's named read output: its fixed fields and layers. The caller's policies grant it and filter its rows. */
-	output?: OutputName<C>;
-	where?: Where<C, O>;
-	// (`& string`: a refused name's error then lists the fields there are, not this alias)
-	fields?: readonly (ReadField<C, O> & string)[];
-	order_by?: OrderBy<C, O>;
+export type QueryRead<C, N = 'default'> = {
+	/** One of the queries the model declares. The caller's policies grant it and filter its rows. */
+	name: N;
+	where?: Where<C, N>;
+	order_by?: OrderBy<C, N>;
 	/** 1 to 10,000. Without it, every row, refused past 10,000 (`too_large`). */
 	limit?: number;
+	/** The previous page's `next`. */
 	after?: Cursor;
 	/** Words, or a named index. Best match first; with `order_by`, only the rows matching every word. */
 	search?: string | IndexSearch<C>;
-	aggregate?: Omit<Measures<C, O>, 'where'> & {
-		// (written out for the same reason)
+	/** What this read does without: a field, a joined relation, or a field of one (`'lines'`, `'lines.notes'`). The answer has none of it. */
+	// (written out, so a refused name's error lists the names there are, not an alias)
+	omit?: readonly { [P in OmitPath<C, N>]: P }[OmitPath<C, N>][];
+	/** Totals over the rows it matches, in place of the rows. */
+	aggregate?: Omit<Measures<C, N>, 'where'> & {
+		// (written out, `& string`, so a refused name's error lists the fields there are, not an alias)
 		by?:
-			| ((ReadField<C, O> | HopReadField<C, O>) & string)
-			| Exclude<Bucket<C, O>, string>
-			| readonly (((ReadField<C, O> | HopReadField<C, O>) & string) | Exclude<Bucket<C, O>, string>)[];
+			| ((ReadField<C, N> | HopReadField<C, N>) & string)
+			| Exclude<Bucket<C, N>, string>
+			| readonly (((ReadField<C, N> | HopReadField<C, N>) & string) | Exclude<Bucket<C, N>, string>)[];
 	};
 	/**
-	 * An ISO instant: the root and its layers as they stood then (folded from history). In a write callback, `'act'`:
-	 * the stored rows overlaid with the rows of every key of this act (`WriteCtx.query`). `'approved'`: the stored rows and
-	 * layers without what still waits for approval, a held row as it stood before its request (none, if the request
-	 * created it), as a page or an aggregate. It keeps its `$approval`: only its request changes it.
+	 * An ISO instant: the rows as they stood then (folded from history), of the ids `where` names. In a write callback,
+	 * `'write'`: the stored rows overlaid with every row being written with this one (`WriteCtx.query`), without what the
+	 * database works out for a row (a number, a roll-up, a computed field). Both answer the model's own fields, a link as its id. `'approved'`: the stored rows and joins without what still waits for
+	 * approval, a held row as it stood before its request (none, if the request created it), as a page or an aggregate.
+	 * It keeps its `$approval`: only its request changes it.
 	 */
-	as_of?: Instant | 'act' | 'approved';
+	as_of?: Instant | 'write' | 'approved';
 };
-/** A deeper layer `P` of `C`'s output `O`: `where` filters that layer's rows (a list) or nulls it (a ref), never removing the root. */
-export type LayerRequest<C, P, O = 'default'> = {
-	where?: LayerWhere<C, P, O>;
-	fields?: readonly (LayerField<C, P, O> & string)[];
-	order_by?: LayerOrderBy<LayerField<C, P, O> & string>;
-	/** 1 to 10,000 rows per parent row. Without it, every row of each parent, refused past 10,000 (`too_large`). */
-	limit?: number;
-	search?: string;
-	aggregate?: LayerAggregate<C, P, O>;
-};
-/** The general shape a read request literal is inferred against (the constraint, not the check); JSON only, so a function is never a `where`. */
-type ReadNodeBase = {
-	readonly output?: string;
+/** The general shape a read literal is inferred against (the constraint, not the check); JSON only, so a function is never a `where`. */
+export type ReadBase<C> = {
+	// `QueryName<C>` spelled out, so a name the model lacks is answered with those it has
+	readonly name: keyof QueriesOf<C> & string;
 	readonly where?: { readonly [key: string]: unknown };
-	readonly fields?: readonly string[];
 	readonly order_by?: unknown;
 	readonly limit?: number;
 	readonly after?: Cursor;
 	readonly search?: unknown;
+	readonly omit?: readonly string[];
 	readonly aggregate?: object;
-	readonly as_of?: Instant | 'act' | 'approved';
-	readonly [relation: string]: unknown;
+	readonly as_of?: Instant | 'write' | 'approved';
 };
-/** The loose shape every read request satisfies: read roots mapped to their options and nested relation layers. */
-export type ReadRequestBase = Readonly<Record<string, ReadNodeBase>>;
-type ReadOption = 'output' | 'where' | 'fields' | 'order_by' | 'limit' | 'after' | 'search' | 'aggregate' | 'as_of';
-/** The output root `C` of request `R` names (`default` when it names none). */
-export type OutputOf<R, C> = C extends keyof R
-	? R[C] extends { output: infer O extends string }
-		? O
-		: 'default'
-	: 'default';
-type RequestChildren<C, P extends string, Node, O> = {
-	[Relation in Exclude<keyof Node, ReadOption>]: Relation extends string
-		? `${P}.${Relation}` extends ReadPath<C, O>
-			? LayerRequest<C, `${P}.${Relation}`, O> & TotalsOnly<Node[Relation]> & RequestChildren<C, `${P}.${Relation}`, Node[Relation], O>
-			: `error: '${P}.${Relation}' is not a read layer this output declares`
-		: never;
-};
-/** What a layer that asks for totals leaves out: they answer no rows. */
-type TotalsOnly<Node> = Node extends { readonly aggregate: object }
+/** Totals answer no rows: what a read asking for them leaves out. */
+type TotalsOnly<R> = R extends { readonly aggregate: object }
 	? {
-			fields?: 'error: an aggregate answers totals, not rows, and takes no fields; a page has its total already';
+			omit?: 'error: an aggregate answers totals, not rows; a page has its total already';
 			search?: 'error: an aggregate takes no search';
 		}
 	: {};
-/** Each root and nested relation is checked against its selected output. */
-type RequestSpec<R> = {
-	[C in keyof R]: C extends ReadableName
-		? RootRequest<C, OutputOf<R, C>> & TotalsOnly<R[C]> & RequestChildren<C, C, R[C], OutputOf<R, C>>
-		: `error: '${C & string}' is no model that can be read here`;
-};
-/**
- * A read request literal, checked exactly: an unknown key, path, field or option fails to type-check (and is refused at
- * run time). The same JSON tree serves pages, `ctx.query` and policy verdicts. Each root
- * appears once; relations nest under their parent, never as dotted keys. The caller's `where`, a view's prefilter and
- * the granting policy compose per root (`where` ANDed, `limit` capped), so nothing widens the policy; one answer page is
- * at most 4 MiB. Derive several views of one root from one read on the client. A past state is `as_of` on the root; a
- * revision is `history(…, { at: { revision } })`.
- */
-export type ReadRequest<R> = R & NoInfer<Checked<ReadRequestBase, R, Exact<R, RequestSpec<R>>>>;
-type At<R, P> = P extends `${infer Head}.${infer Tail}`
-	? Head extends keyof R ? At<R[Head], Tail> : {}
-	: P extends keyof R ? R[P] : {};
-type LayerPick<C, P, R> =
-	At<R, P> extends { fields: readonly (infer F)[] }
-		? F & string
-		: LayerField<C, P, OutputOf<R, RootOf<P>>>;
-/** A layer aggregate row; grouped (`by`), each bucket carries its `key` and row `count`. */
-export type LayerAggRow<C, P, O, By = never> = AggregateRow<PathModel<C, P>, LayerField<C, P, O> & string, By>;
-type SubAnswer<C, Q extends string, R, T, S> = S extends keyof OneRels<T>
-	? LayerRow<C, Q, R> | null
-	: At<R, Q> extends { aggregate: infer A }
-		? A extends { by: infer By }
-			? readonly Asked<LayerAggRow<C, Q, OutputOf<R, C>, By>, A>[]
-			: Asked<LayerAggRow<C, Q, OutputOf<R, C>>, A>
-		: readonly LayerRow<C, Q, R>[];
-/**
- * One row of layer `P` of the root's output: `id`, its picked fields (all the output exposes there without `fields`),
- * and each named sub-layer under its relation name in place of the FK (a ref: the row or `null`; a many-relation: its
- * rows).
- */
-export type LayerRow<
+/** A read literal, checked exactly: an unknown query, option, path or field fails to type-check (and is refused at run time). */
+export type Read<C, R extends ReadBase<C>> = R &
+	NoInfer<Checked<ReadBase<C>, R, Exact<R, QueryRead<C, R['name']> & TotalsOnly<R>>>>;
+/** Of `omit`'s paths, those a level below `D` names (`D`: `''` at the root, `'lines.'` below `lines`). */
+type OmittedAt<X, D extends string> = X extends `${D}${infer Name}` ? Name : never;
+type RowLevel<
 	C,
+	N,
+	X,
+	Joined,
 	P extends string,
-	R,
+	D extends string,
 	T = PathModel<C, P>,
-	S extends string = Exclude<keyof At<R, P>, ReadOption> & string
+	S extends string = Joined extends true ? Exclude<SubLayer<ReadPath<C, N>, P>, OmittedAt<X, D>> : never
 > = Simplify<
 	{ readonly id: Id<T & string> } & {
 		readonly [
-			F in Exclude<LayerPick<C, P, R>, S | 'id'> & (keyof Columns<T> | keyof OneRels<T>)
+			F in Exclude<QueryField<C, P, N>, S | 'id' | OmittedAt<X, D>> & (keyof Columns<T> | keyof OneRels<T>)
 		]: ColumnValue<T, F>;
-	} & { readonly [Q in S]: SubAnswer<C, `${P}.${Q}`, R, T, Q> }
+	} & {
+		readonly [Q in S]: Q extends keyof OneRels<T>
+			? RowLevel<C, N, X, Joined, `${P}.${Q}`, `${D}${Q}.`> | null
+			: readonly RowLevel<C, N, X, Joined, `${P}.${Q}`, `${D}${Q}.`>[];
+	}
 >;
-export type RootRow<C extends string, R> = LayerRow<C, C, R> & RowState<C>;
+/**
+ * A row of model `C`'s query `N`, without the paths `X` omits: `id`, `revision`, the fields the query declares, and each
+ * relation it joins under its name in place of the link's id (a linked row or `null`; or the rows that link here).
+ * @example
+ * type Order = QueryRow<'orders', 'list'>;
+ */
+export type QueryRow<C extends string, N = 'default', X = never> = N extends unknown
+	? RowLevel<C, N, X, true, C, ''> & RowState<C>
+	: never;
+/** A row as it stood at an instant, or as a write leaves it: the query's own fields, no join. */
+type FlatRow<C extends string, N, X> = N extends unknown ? RowLevel<C, N, X, false, C, ''> & RowState<C> : never;
+/** What the database works out for a row, which one still being written has no value of: numbers, roll-ups, computed fields. */
+type WorkedOut<C> = Exclude<FieldName<C>, WritableField<C>>;
+type Omitted<R> = R extends { readonly omit: readonly (infer X)[] } ? X & string : never;
+type RowOfRead<C extends string, R extends ReadBase<C>> = 'as_of' extends keyof R
+	? R['as_of'] extends 'approved' | undefined
+		? QueryRow<C, R['name'], Omitted<R>>
+		: FlatRow<C, R['name'], Omitted<R> | (R['as_of'] extends 'write' ? WorkedOut<C> : never)>
+	: QueryRow<C, R['name'], Omitted<R>>;
 /**
  * A first page's `total`: every row the read matches (scope, `where`, text search), its `limit` aside. A later page
  * (`after`) has none: it reads the same rows past its cursor, so the first page's count stands.
  */
-export type PageTotal<N> = 'after' extends keyof N ? { readonly total?: number } : { readonly total: number };
+type PageTotal<R> = 'after' extends keyof R ? { readonly total?: number } : { readonly total: number };
 /**
- * A root's answer: its aggregate, its index or semantic search's nearest rows (each with `$distance`), or its page with
- * its `total` (`PageTotal`).
+ * What `ctx.query.<C>(read)` answers: its totals, its index or semantic search's nearest rows (each with `$distance`), or
+ * its page of rows with their `total` (`PageTotal`).
  */
-type RootAnswer<C extends string, R> =
-	At<R, C> extends { aggregate: infer A }
-		? A extends { by: infer B }
-			? Page<Asked<AggRow<C, B, OutputOf<R, C>>, A>>
-			: Asked<AggRow<C, never, OutputOf<R, C>>, A>
-		: At<R, C> extends { search: object }
-			? Page<RootRow<C, R> & { readonly $distance: number }>
-			: Page<RootRow<C, R>> & PageTotal<At<R, C>>;
-/** A read request's answer: per root, a page of layer rows (or its aggregate), typed from its output's named layers. */
-export type ReadAnswer<R> = {
-	readonly [C in keyof R & string]: RootAnswer<C, R>;
-};
+export type QueryAnswer<C extends string, R extends ReadBase<C>> = R extends { readonly aggregate: infer A }
+	? A extends { by: infer B }
+		? Page<Asked<AggRow<C, B, R['name']>, A>>
+		: Asked<AggRow<C, never, R['name']>, A>
+	: R extends { readonly search: object }
+		? Page<RowOfRead<C, R> & { readonly $distance: number }>
+		: Page<RowOfRead<C, R>> & PageTotal<R>;
 
-/** The single-root row type yielded to a 2-arg batched `ctx.query(req, onBatch)` callback. */
-type BatchRowOf<R> = { [C in keyof R & string]: RootRow<C, R> }[keyof R & string];
-/** Bounded 1-arg snapshot read (`<= 10,000` rows; un-limited queries matching `> 10,000` rows fail `too_large`). */
-export interface SnapshotQuery {
+/** One model's reads: `ctx.query.orders({ name: 'list', where: { … }, limit: 20 })`. */
+export interface ModelQuery<C extends string> {
 	/**
-	 * A read request: a layer map of roots (models with `outputs`) and the layers of the output each names, in one crossing
-	 * and ONE statement. Un-limited queries matching more than 10,000 rows fail `too_large` rather than truncating.
+	 * Reads one of the model's declared queries, in one statement. The caller's `where` and the granting policy's
+	 * compose, so nothing widens the policy. Without a `limit`, every row, refused past 10,000 (`too_large`) rather than cut.
+	 * Reads started together (`Effect.all([ctx.query.orders(…), ctx.query.customers(…)], { concurrency: 'unbounded' })`)
+	 * travel as one request and answer from one moment. One answer is at most 4 MiB.
 	 */
-	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Eff<ReadAnswer<R>, ReadFailed>;
+	<const R extends ReadBase<C>>(read: Read<C, R>): Eff<QueryAnswer<C, R>, ReadFailed>;
 }
-/** Snapshot 1-arg reads plus 2-arg keyset-batched scan (`ctx.query(req, onBatch, opts?)`). */
-export interface BatchedQuery extends SnapshotQuery {
-	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Eff<ReadAnswer<R>, ReadFailed>;
+/** One model's reads where a body may also work through every row in batches. */
+export interface ModelBatchQuery<C extends string> extends ModelQuery<C> {
+	<const R extends ReadBase<C>>(read: Read<C, R>): Eff<QueryAnswer<C, R>, ReadFailed>;
 	/**
-	 * Keyset-batched scan over a single root (`id > lastId`, `limit` default 250 max 1,000) with a durable fold
-	 * accumulator persisted in `sys_run.progress`. Returns the final accumulator value.
+	 * Every row it matches in batches (`id > lastId`, `limit` rows each, default 250, at most 1,000), folding a value kept
+	 * in `sys_run.progress`. Answers the final value.
 	 */
-	query<const R extends ReadRequestBase, Acc extends Json, E extends BodyError = never>(
-		request: ReadRequest<R>,
+	<const R extends ReadBase<C>, Acc extends Json, E extends BodyError = never>(
+		read: Read<C, R>,
 		onBatch: (
-			rows: readonly BatchRowOf<R>[],
+			rows: readonly RowOfRead<C, R>[],
 			meta: { readonly index: number; readonly last: boolean; readonly acc: Acc }
 		) => Effect.fn.Return<Acc, E>,
 		options: { readonly initial: Acc }
 	): Eff<Acc, ReadFailed | E>;
 	/**
-	 * Keyset-batched scan over a single root (`id > lastId`, `limit` default 250 max 1,000) with durable checkpointing,
-	 * chunk-scoped read guards, and automatic batch-salted idempotency for `ctx.act`.
+	 * Every row it matches in batches (`id > lastId`, `limit` rows each, default 250, at most 1,000), with durable
+	 * checkpoints, read guards per batch and a batch-salted idempotency key for each write.
 	 */
-	query<const R extends ReadRequestBase, E extends BodyError = never>(
-		request: ReadRequest<R>,
+	<const R extends ReadBase<C>, E extends BodyError = never>(
+		read: Read<C, R>,
 		onBatch: (
-			rows: readonly BatchRowOf<R>[],
+			rows: readonly RowOfRead<C, R>[],
 			meta: { readonly index: number; readonly last: boolean }
 		) => Effect.fn.Return<void, E>
 	): Eff<void, ReadFailed | E>;
 }
+/** Reads by model and query name: `ctx.query.<model>({ name, where, … })`. */
+export interface SnapshotQuery {
+	readonly query: { readonly [C in ReadableName]: ModelQuery<C> };
+}
+/** Reads by model and query name, a batch at a time when a callback is given. */
+export interface BatchedQuery {
+	readonly query: { readonly [C in ReadableName]: ModelBatchQuery<C> };
+}
 /**
- * Reading records as the caller (automations under their policies, effects as the writer, pages): each root reads one named
- * output, the rows its granting policies admit. Pages call the same `query` on `fuselage` (`PageFuselage`); every read is one
- * read request (a layer map). An automation reads as its `policies`, a model effect as its writer; a recoverable read
- * failure is `ReadFailed` (a page's read may also fail `TransportFailed`).
+ * Reading records as the caller (automations under their policies, effects as the writer, pages): a declared query of a
+ * model, of the rows its granting policies admit. Pages call the same `query` on `fuselage` (`PageFuselage`). An
+ * automation reads as its `policies`, a model effect as its writer; a recoverable read failure is `ReadFailed` (a page's
+ * read may also fail `TransportFailed`).
  */
 export interface CallerQuery extends BatchedQuery {
 	/**
 	 * A record's revisions, oldest first, up to an instant, a revision or just before an approval request. Every
 	 * committed write appends one (who, when, cause, changed fields); pruning keeps the newest 256 per record and folds
 	 * the rest into a full-row anchor. Each revision keeps the schema version it was written under and is marked
-	 * `valid` when it projects into today's schema. Reading needs the record's current output grant (`history: true`).
+	 * `valid` when it projects into today's schema. Reading needs the record's current query grant (`history: true`).
 	 */
 	history<C extends string>(
 		model: Is<C, ReadableName>,
@@ -544,22 +518,23 @@ export type Callable = {
 	[C in ModelName]: `${C}.${Verbs<C>}`;
 }[ModelName];
 /**
- * The input of a generated model write. Always a batch: create takes insert trees, update takes
- * `{ target, set }` entries and delete takes `{ target }`; erase, on a model that declares it, takes one `{ target }` (a row or
- * rows) to remove them, or `{ target, set }` to overwrite their declared personal fields. A created root may carry an `id` its writer minted
- * (`new_id(model)`), so a later act in the same map can name the row in a ref.
- * Import takes `{ rows, on_conflict, on_missing?, prune?, dry_run? }`: one atomic act matching rows by the model's key;
+ * What a write takes, by its callable: what `ctx.create.orders(…)` is given is `WriteInput<'orders.create'>`. Always a
+ * batch: create takes insert trees, update takes `{ target, set }` entries and delete takes `{ target }`; erase, on a model
+ * that declares it, takes one `{ target }` (a row or rows) to remove them, or `{ target, set }` to overwrite their declared
+ * personal fields. A created root may carry an `id` its writer minted (`new_id(model)`), so a later write of the same
+ * transaction can name the row in a ref.
+ * Import takes `{ rows, on_conflict, on_missing?, prune?, dry_run? }`: one atomic write matching rows by the model's key;
  * `dry_run` runs every callback and writes nothing.
- * Fields and child layers come from the model's write exposure, not its read output or complete storage schema.
+ * Fields and child layers come from the model's write exposure, not its named queries or complete storage schema.
  * Optional/defaulted insert fields may be omitted; update patches contain only the fields being changed.
  * An unknown verb resolves to `never`. Regenerate workspace names after changing declarations before inspecting this type.
  * @example
- * type CreateOrders = ActInput<'orders.create'>;
- * type UpdateOrders = ActInput<'orders.update'>;
+ * type CreateOrders = WriteInput<'orders.create'>;
+ * type UpdateOrders = WriteInput<'orders.update'>;
  * @see Callable
- * @see ActOutput
+ * @see WriteOutput
  */
-export type ActInput<N> = N extends `${infer C}.${infer V}`
+export type WriteInput<N> = N extends `${infer C}.${infer V}`
 	? V extends 'create'
 		? readonly (CreateInput<C> & { readonly id?: Id<C> })[]
 		: V extends 'import'
@@ -600,41 +575,29 @@ export type ImportReport<C> = {
 	}[];
 };
 /**
- * The output inside a successful generated write receipt: create/update/delete/erase return `null`;
- * import returns a per-row resolution report. Written ids and revisions are
- * on the receipt's `records`; this type is not the whole receipt and does not imply that approval has completed.
+ * The `output` of a committed write, by its callable: create/update/delete/erase answer `null`; import a per-row
+ * resolution report. Written ids and revisions are on the receipt's `records`; this type is not the whole receipt and
+ * does not imply that approval has completed.
  * @example
- * type ImportResult = ActOutput<'orders.import'>;
- * @see ActInput
+ * type ImportResult = WriteOutput<'orders.import'>;
+ * @see WriteInput
  * @see Committed
  * @see PendingApproval
  */
-export type ActOutput<N> = N extends `${infer C}.${infer V}`
+export type WriteOutput<N> = N extends `${infer C}.${infer V}`
 	? V extends 'import' ? ImportReport<C> : V extends 'create' | 'update' | 'delete' | 'erase' ? null : never
 	: never;
 /** A selected row carries the revision checked by its write. Versionless system records carry their id. */
 export type WriteTarget<C extends string> = { readonly id: Id<C> } & (C extends SystemModelName
 	? { readonly revision?: number }
 	: { readonly revision: number });
-/** Explicit idempotency for one atomic write. Import conflict policy belongs to its input. */
-export type ActOptions = {
+/** Explicit idempotency for one write or transaction. Import conflict policy belongs to its input. */
+export type WriteOptions = {
 	/**
-	 * The same key commits once and answers from that commit. A retried run's act answers from its earlier commit
+	 * The same key commits once and answers from that commit. A retried run's write answers from its earlier commit
 	 * under its own key (keys do not include the attempt); give one to make a write idempotent across separate runs.
 	 */
 	readonly key?: string;
-};
-export type ActMap = Readonly<Record<string, unknown>>;
-/** Each write under its own input; one named only at run time (its key any string) is JSON, checked at the native boundary. */
-export type ActMapInput<A extends ActMap> = A & {
-	readonly [N in keyof A]: N extends Callable
-		? NoInfer<ActInput<N>>
-		: string extends N
-			? Json
-			: `error: '${N & string}' is no write that can be made here: a write goes under '<model>.<verb>', as 'orders.update'`;
-};
-export type ActMapOutput<A extends ActMap> = {
-	readonly [N in keyof A]: string extends N ? Json : ActOutput<N>;
 };
 // ── write results: what a write answers; refusal, conflict and an unconfirmed outcome are typed failures ──
 type Stored = AuthoredModelName | SystemModelName;
@@ -643,7 +606,7 @@ type Written = readonly {
 	[C in Stored]: { readonly model: C; readonly id: Id<C>; readonly revision: number };
 }[Stored][];
 /**
- * The write is in the database: `output` is the generated write's result, `records` every row the act wrote itself (its
+ * The write is in the database: `output` is the generated write's result, `records` every row the write made itself (its
  * nested rows and erasures included, cascades and derived rollups not) with its new revision.
  */
 export type Committed<O> = { kind: 'committed'; output: O; records: Written };
@@ -654,33 +617,76 @@ export type PendingApproval = {
 	records: Written;
 };
 /**
- * Pages only. The act outlived the 60 s a person waits: the write continues in the background as run `run`; its
+ * Pages only. The write outlived the 60 s a person waits: the write continues in the background as run `run`; its
  * row reports the outcome. A page follows it with ui's `<RunStatus {ctx} automation="<callable>" {run} />`.
  */
 export type Running = { kind: 'running'; run: Id<'sys_run'> };
+declare const written: unique symbol;
 /**
- * One map of generated writes, planned together and committed as one SQL statement whatever the row count, all or
- * nothing: the rows, the cascades and `set_null` unlinks their deletes imply, roll-ups, history, the approval hold,
- * queued effects and notices, the sync outbox and the idempotency outcome. Separate acts are separate commits: put writes
- * that must commit together in one map, in the order they depend on each other; nest dependent children in the parent's
- * write layers. A later entry may name a row an earlier one creates when the create carries an id its writer minted
- * (`new_id(model)`): the map is then planned in order. One map writes a row once. A row written directly that a delete
- * also cascades to is a conflict. Its output is keyed by the same callable names; update and delete targets carry the
- * observed revision, checked before commit (`ActConflict` when it moved).
- *
- * Pages, automations (as their policies), model effects (as the writer) and the test kit call it; write callbacks
- * return sets and carried rows instead, verdicts return a verdict, syncs return rows.
- * @example
- * yield* ctx.act({ 'orders.update': [{ target: order, set: { notes } }] }, { key: `notes:${order.id}` });
- * const loan = new_id('loans');
- * yield* ctx.act({ 'loans.create': [{ id: loan, amount }], 'loan_repayments.create': schedule.map((due) => ({ loan, ...due })) });
+ * One write, made and not yet sent: run it (`yield*`) and it commits by itself, or give it to `ctx.transaction` to commit with
+ * others. It answers its receipt; a refusal, a conflict and an unconfirmed outcome are its typed failures.
  */
-export interface Act {
-	// (one signature: an overload tried first would fix the literals of a batch its callback builds)
-	<const A extends ActMap>(
-		acts: ActMapInput<A>,
-		options?: ActOptions
-	): Eff<Committed<ActMapOutput<A>> | PendingApproval, ActRefused | ActConflict | ActUnknown>;
+export interface Write<out N, out Also = never, out Failed = never>
+	extends Eff<
+		Committed<WriteOutput<N>> | PendingApproval | Also,
+		ActRefused | ActConflict | ActUnknown | Failed
+	> {
+	readonly [written]: N;
+}
+/** The writes `V` of every model that declares it, by model. */
+type WritesBy<V extends string, Also, Failed> = {
+	readonly [C in ModelName as V extends Verbs<C> ? C : never]: (
+		input: WriteInput<`${C}.${V}`>,
+		options?: WriteOptions
+	) => Write<`${C}.${V}`, Also, Failed>;
+};
+/** What each write of a transaction answers, in the order they were given. */
+type WriteOutputs<W> = {
+	readonly [I in keyof W]: W[I] extends Write<infer N, unknown, unknown> ? WriteOutput<N> : never;
+};
+/**
+ * Writing records, by verb and model: `ctx.create.orders([…])`, `ctx.update.orders([{ target, set }])`,
+ * `ctx.delete.orders([{ target }])`. A model declares its writes (`create`, `update`, `delete`) beside its queries, and its
+ * policies grant them.
+ *
+ * Each write takes a batch and commits it as one SQL statement, all or nothing: the rows, the
+ * cascades and `set_null` unlinks their deletes imply, roll-ups, history, the approval hold, queued effects and notices, the
+ * sync outbox and the idempotency outcome. Two writes yielded one after another are two commits. Update and delete targets
+ * carry the observed revision, checked before commit (`ActConflict` when it moved). Dependent children nest in the parent's
+ * write layers.
+ *
+ * Pages, automations (as their policies), model effects (as the writer), Norbius's scripts and the test kit write alike;
+ * write callbacks, verdicts and syncs return theirs instead. A page's write may also answer `Running`.
+ * @example
+ * yield* ctx.update.orders([{ target: order, set: { notes } }], { key: `notes:${order.id}` });
+ * const loan = new_id('loans');
+ * yield* ctx.transaction([
+ * 	ctx.create.loans([{ id: loan, amount }]),
+ * 	ctx.create.loan_repayments(schedule.map((due) => ({ loan, ...due })))
+ * ]);
+ */
+export interface Writer<out Also = never, out Failed = never> {
+	readonly create: WritesBy<'create', Also, Failed>;
+	/** Changes rows as last read: `target` is the row, or its id and revision; `set` only the fields that change. */
+	readonly update: WritesBy<'update', Also, Failed>;
+	readonly delete: WritesBy<'delete', Also, Failed>;
+	/** Creates or updates rows by the model's `key` in one write, as `on_conflict` says. */
+	readonly import: WritesBy<'import', Also, Failed>;
+	/** Removes rows with their history, or only their personal fields, as the model's `erase` declares. */
+	readonly erase: WritesBy<'erase', Also, Failed>;
+	/**
+	 * Several writes in one commit: all of them or none, under one approval. Put them in the order they depend on each
+	 * other: a later write may name a row an earlier one creates when the create carries an id its writer minted
+	 * (`new_id(model)`). One transaction writes a row once; a row written directly that a delete also cascades to is a
+	 * conflict. `output` holds each write's own, in order.
+	 */
+	transaction<const W extends readonly Write<Callable, Also, Failed>[]>(
+		writes: W,
+		options?: WriteOptions
+	): Eff<
+		Committed<WriteOutputs<W>> | PendingApproval | Also,
+		ActRefused | ActConflict | ActUnknown | Failed
+	>;
 }
 
 // ── contexts ──
@@ -738,7 +744,7 @@ type Unlisted<M, Cols, Fixed = never> = {
 /**
  * One create set: its create tree (the root columns the writer sent, required ones
  * required, and the declared child layers), any other writable field it derives. Derived and system columns are `never`;
- * the `id` is the act's own (the transform reads it, `CreatedRow`).
+ * the `id` is the write's own (the transform reads it, `CreatedRow`).
  */
 export type CreateSet<M> = CreateInput<M> &
 	Unlisted<M, LayerColumn<M, 'create', M>> &
@@ -796,10 +802,11 @@ export type DeleteAnswer =
 	| void
 	| (Carried & { readonly length?: never } & ({ readonly with: CarriedWrites } | { readonly on_approved: CarriedWrites }));
 /**
- * What a write callback sees: the clock, the writer's policies, the workspace reads (unmasked; `as_of: 'act'` sees
- * the act's rows, every key's) and `refuse`. A callback crosses into the host at most 10 times per call (`LIMITS.crossings.write`),
- * whatever the batch size: read for the whole batch at once (`yield* ctx.query({ customers: …, prices: … })` is one
- * read), never inside a loop over the rows (`fuselage check` refuses a read in a loop). Verdicts, effects and approval
+ * What a write callback sees: the clock, the writer's policies, the workspace reads (unmasked; `as_of: 'write'` sees
+ * every row being written) and `refuse`. A callback crosses into the host at most 10 times per call (`LIMITS.crossings.write`),
+ * whatever the batch size: read for the whole batch at once (`where: { id: { in: ids } }`; reads made together with
+ * `Effect.all({ customers: …, prices: … }, { concurrency: 'unbounded' })` are one crossing), never inside a loop over the
+ * rows (`fuselage check` refuses a read in a loop). Verdicts, effects and approval
  * callbacks read the same way: once per dependency wave, each request counting toward the limit.
  * It performs no writes itself: the sets it returns, and any rows it carries (`with`, `on_approved`), are written in
  * the writer's one transaction.
@@ -818,9 +825,9 @@ export interface WriteCtx<in out M> extends Clock, SnapshotQuery {
 	/** Refuses the whole write; `field` names the field, `row` the offending row's index in the batch received. */
 	refuse: Refuse<{ field?: WritableField<M>; row?: number }>;
 	/**
-	 * Workspace reads (1-arg bounded snapshots only). A root with `as_of: 'act'` reads the stored rows overlaid with
-	 * the rows of every key of this act (each `model.verb` of one `ctx.act`): its creates, its updates' after-images,
-	 * its deletes gone — what the model will hold once the act commits. This callback's own key reads as it stands
+	 * Workspace reads (1-arg bounded snapshots only). A root with `as_of: 'write'` reads the stored rows overlaid with
+	 * every row written with this one (each write of one `ctx.transaction`): its creates, its updates' after-images,
+	 * its deletes gone — what the model will hold once it commits. This callback's own write reads as it stands
 	 * when the callback runs; every other key as it was written, before its own callbacks transform its rows or carry
 	 * rows of their own, whatever order the keys are planned in.
 	 */
@@ -907,6 +914,5 @@ export type ViewNames = [keyof NamesPart<'exposures'>] extends [never]
 	? never
 	: {
 			models: { [C in ModelName]: ModelView<C> };
-			actions: { [N in Callable]: ActInput<N> };
 			automations: { [A in AutomationName]: StartInput<A> };
 		};

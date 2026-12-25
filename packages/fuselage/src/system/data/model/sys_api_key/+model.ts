@@ -20,7 +20,7 @@ export default bind_system_model('sys_api_key')({
 	},
 	constraints: { prefix: { unique: ['prefix'] } },
 	table: { primary: 'text' },
-	outputs: {
+	queries: {
 		default: {
 			fields: [
 				'name',

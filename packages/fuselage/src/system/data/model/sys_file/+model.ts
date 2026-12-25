@@ -19,7 +19,7 @@ export default bind_system_model('sys_file')({
 		updated_by: { kind: 'text', optional: true }
 	},
 	table: { primary: 'text' },
-	outputs: {
+	queries: {
 		default: {
 			fields: [
 				'name',

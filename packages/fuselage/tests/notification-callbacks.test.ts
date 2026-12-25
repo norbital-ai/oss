@@ -60,20 +60,20 @@ if (changes[0]?.after.title === 'Desk' && changes[0].changed('title'))
 					calls.push(batch);
 					return batch.map((call): CrossAnswer => {
 						if (call._tag === 'read') return { ok: true,
-							value: { orders: { rows: [{ id: 'order', title: 'Visible desk' }], next: null } } };
+							value: { rows: [{ id: 'order', title: 'Visible desk' }], next: null } };
 						if (call._tag === 'notify') return { ok: true, value: null };
 						throw new Error('Unexpected effect call');
 					});
 				})
 			};
 			const context = yield* Layer.build(guest_layer(yield* program(source_of(`
-if (typeof ctx.act !== 'function' || typeof ctx.request !== 'function' || 'after' in ctx.query || 'db' in ctx)
+if (typeof ctx.update.orders !== 'function' || typeof ctx.request !== 'function' || 'after' in ctx.query || 'db' in ctx)
  throw new Error('wrong effect capabilities');
-const row = (yield* ctx.query({ orders: { where: { id: { eq: 'order' } } } })).orders.rows[0];
+const row = (yield* ctx.query.orders({ name: 'default', where: { id: { eq: 'order' } } })).rows[0];
 yield* ctx.notify({ title: row.title, to: [{ user: '${writer}' }] });`)), {
 				lower_read: (member, args) => {
 					expect(member).toBe('query');
-					expect(args).toEqual([{ orders: { where: { id: { eq: 'order' } } } }]);
+					expect(args).toEqual(['orders', { name: 'default', where: { id: { eq: 'order' } } }]);
 					return Effect.succeed({ kind: 'get', model: 'orders', id: 'order', select: { fields: null, relations: {} } });
 				}, console: () => {}
 			}));

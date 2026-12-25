@@ -3,8 +3,8 @@ import { Context, Effect, Exit, Layer, Schema } from 'effect';
 import { it } from '@effect/vitest';
 import { expectTypeOf } from 'vitest';
 import { input_schema } from '@norbital-ai/store/kind';
-import { id_of, type Id, type ReadAnswer, type ReadRequest, type ReadRequestBase } from '@norbital-ai/fuselage';
-import type { ActRefused, ReadFailed } from '@norbital-ai/fuselage/errors';
+import { id_of, type Id, type SnapshotQuery } from '@norbital-ai/fuselage';
+import type { ActRefused } from '@norbital-ai/fuselage/errors';
 import { uuidv7 } from '@norbital-ai/host-api';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
 import {
@@ -18,7 +18,7 @@ import {
 	runAutomation,
 	settledRun,
 	type Kit,
-	type NativeActAnswer,
+	type WriteAnswer,
 	type NativeReadAnswer
 } from '../src/test/index.ts';
 import { program } from '../src/test/guest.ts';
@@ -29,11 +29,9 @@ const pageOf = <A>(row: Schema.Decoder<A>) =>
 		next: Schema.optionalKey(Schema.NullOr(Schema.String)),
 		total: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
 	});
-const CustomerPage = Schema.Struct({
-	customers: pageOf(
-		Schema.Struct({ id: id_of('customers'), revision: Schema.Int, name: Schema.String })
-	)
-});
+const CustomerPage = pageOf(
+	Schema.Struct({ id: id_of('customers'), revision: Schema.Int, name: Schema.String })
+);
 
 const manifest = {
 	workspace: { tz: 'UTC', locale: 'en' },
@@ -69,14 +67,14 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		customers: {
-			outputs: { default: { customers: { fields: 'all' } } },
+			queries: { default: { customers: { fields: 'all' } } },
 			create: { columns: { customers: ['name'] } }
 		}
 	},
 	policies: {
 		reader: {
 			description: 'Reads customers',
-			grants: { customers: { outputs: { default: {} } } }
+			grants: { customers: { queries: { default: {} } } }
 		}
 	},
 	automations: {},
@@ -146,36 +144,35 @@ it.live(
 				TestWorkspace
 			);
 			const caller = yield* t.as(t.admin);
-			const created = yield* caller.act({ 'customers.create': [{ name: 'Acme' }] });
+			const created = yield* caller.create.customers([{ name: 'Acme' }]);
 			if (created.kind !== 'committed') throw new Error('The fixture did not commit.');
 			const record = created.records.find((row) => row.model === 'customers');
 			if (record === undefined) throw new Error('The fixture returned no customer.');
 			// the one customer this fixture holds
-			const customer = { customers: { fields: ['name', 'revision'], limit: 1 } } as const;
 			const readCustomer = () =>
-				caller.query(customer).pipe(Effect.flatMap(Schema.decodeUnknownEffect(CustomerPage)));
-			expect((yield* readCustomer()).customers.rows[0]).toMatchObject({
+				caller.query.customers({ name: 'default', limit: 1 }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(CustomerPage)));
+			expect((yield* readCustomer()).rows[0]).toMatchObject({
 				name: 'created:Acme'
 			});
 			const target = {
 				id: yield* Schema.decodeUnknownEffect(id_of('customers'))(record.id),
 				revision: record.revision
 			};
-			yield* caller.act({ 'customers.update': [{ target, set: { name: 'Edited' } }] });
-			expect((yield* readCustomer()).customers.rows[0]).toMatchObject({
+			yield* caller.wire_act({ 'customers.update': [{ target, set: { name: 'Edited' } }] });
+			expect((yield* readCustomer()).rows[0]).toMatchObject({
 				name: 'updated:Edited'
 			});
-			const selected = (yield* readCustomer()).customers.rows[0];
+			const selected = (yield* readCustomer()).rows[0];
 			if (selected === undefined) throw new Error('Missing updated customer.');
-			const batch = yield* (yield* t.body_acts(t.admin))({
+			const batch = yield* (yield* t.body_writer(t.admin)).wire_act({
 				'customers.update': [{ target: selected, set: { name: 'Batch' } }],
 				'customers.create': [{ name: 'Other' }]
 			});
 			if (batch.kind !== 'committed') throw new Error('The fixture batch is held for approval.');
 			expect(batch.output).toEqual({ 'customers.update': null, 'customers.create': null });
-			const retained = (yield* readCustomer()).customers.rows[0];
+			const retained = (yield* readCustomer()).rows[0];
 			if (retained === undefined) throw new Error('Missing retained customer.');
-			expect(yield* caller.act({ 'customers.delete': [{ target: retained }] })).toMatchObject({
+			expect(yield* caller.wire_act({ 'customers.delete': [{ target: retained }] })).toMatchObject({
 				kind: 'committed'
 			});
 			expect(t.manifest.exposures['customers']).toMatchObject({
@@ -184,7 +181,7 @@ it.live(
 				delete: {}
 			});
 			expect(callbacks.exposures.customers).toEqual({
-				outputs: { default: { customers: { fields: 'all' } } },
+				queries: { default: { customers: { fields: 'all' } } },
 				create: { columns: { customers: ['name'] } },
 				update: { columns: { customers: ['name'] } },
 				delete: {}
@@ -293,7 +290,7 @@ it.live(
 				}
 			} satisfies EngineManifest;
 			const guest = yield* program(
-				`export default { automation: { customers_return_row: { body: function* (_, ctx) { return (yield* ctx.query({ customers: { where: { id: { eq: '${id}' } } } })).customers.rows[0]; } } } };`
+				`export default { automation: { customers_return_row: { body: function* (_, ctx) { return (yield* ctx.query.customers({ name: 'default', where: { id: { eq: '${id}' } } })).rows[0]; } } } };`
 			);
 			const context = yield* Layer.build(
 				TestWorkspace.layer({
@@ -311,38 +308,35 @@ it.live(
 				document: Schema.Struct({ note: Schema.String })
 			});
 			const caller = yield* t.as(t.admin);
-			const nativeAnswer = Schema.Struct({ customers: pageOf(nativeRow) });
-			const request = { customers: { limit: 1 } } as const;
+			const nativeAnswer = pageOf(nativeRow);
+			const first = { name: 'default', limit: 1 } as const;
 			const called = yield* caller
-				.query(request)
+				.query.customers(first)
 				.pipe(Effect.flatMap(Schema.decodeUnknownEffect(nativeAnswer)));
 			const stored = yield* t
-				.stored_query(request)
+				.stored_query.customers(first)
 				.pipe(Effect.flatMap(Schema.decodeUnknownEffect(nativeAnswer)));
-			expect(called.customers.rows[0]?.balance).toBeTypeOf('string');
-			expect(stored.customers.rows[0]?.balance).toBeTypeOf('string');
-			expect(called.customers.next).toBeNull();
-			expect(stored.customers.next).toBeNull();
-			expect(called.customers.total).toBe(1);
-			expect(stored.customers.total).toBe(1);
+			expect(called.rows[0]?.balance).toBeTypeOf('string');
+			expect(stored.rows[0]?.balance).toBeTypeOf('string');
+			expect(called.next).toBeNull();
+			expect(stored.next).toBeNull();
+			expect(called.total).toBe(1);
+			expect(stored.total).toBe(1);
 			// computed NULL values decode without widening required computed strings, for every exposed field
-			const selected = { customers: {} } as const;
-			const computed = Schema.Struct({
-				customers: pageOf(
-					Schema.Struct({
-						name: Schema.String,
-						email_lower: Schema.Null,
-						name_upper: Schema.String,
-						email_label: Schema.String,
-						email_default: Schema.String,
-						email_chain: Schema.Null
-					})
-				)
-			});
+			const computed = pageOf(
+				Schema.Struct({
+					name: Schema.String,
+					email_lower: Schema.Null,
+					name_upper: Schema.String,
+					email_label: Schema.String,
+					email_default: Schema.String,
+					email_chain: Schema.Null
+				})
+			);
 			const own = yield* caller
-				.query(selected)
+				.query.customers({ name: 'default' })
 				.pipe(Effect.flatMap(Schema.decodeUnknownEffect(computed)));
-			expect(own.customers.rows[0]).toMatchObject({
+			expect(own.rows[0]).toMatchObject({
 				name: 'Acme',
 				email_lower: null,
 				name_upper: 'ACME',
@@ -351,24 +345,20 @@ it.live(
 				email_chain: null
 			});
 			const readable = yield* (yield* t.as(t.member(['reader'])))
-				.query(selected)
+				.query.customers({ name: 'default' })
 				.pipe(Effect.flatMap(Schema.decodeUnknownEffect(computed)));
-			expect(readable.customers.rows[0]).toMatchObject({
+			expect(readable.rows[0]).toMatchObject({
 				email_lower: null,
 				name_upper: 'ACME',
 				email_default: 'unknown',
 				email_chain: null
 			});
-			const members = yield* caller.query({ sys_user: {} }).pipe(
+			const members = yield* caller.query.sys_user({ name: 'default' }).pipe(
 				Effect.flatMap(
-					Schema.decodeUnknownEffect(
-						Schema.Struct({
-							sys_user: pageOf(Schema.Struct({ party_id: Schema.Null, phone_key: Schema.Null }))
-						})
-					)
+					Schema.decodeUnknownEffect(pageOf(Schema.Struct({ party_id: Schema.Null, phone_key: Schema.Null })))
 				)
 			);
-			expect(members.sys_user.rows[0]).toMatchObject({
+			expect(members.rows[0]).toMatchObject({
 				party_id: null,
 				phone_key: null
 			});
@@ -619,7 +609,7 @@ it.live(
 					...manifest.policies,
 					sync: {
 						description: 'Writes synced customers',
-						grants: { customers: { outputs: { default: {} }, create: {} } }
+						grants: { customers: { queries: { default: {} }, create: {} } }
 					}
 				}
 			} satisfies EngineManifest;
@@ -657,7 +647,7 @@ it.live(
 			]);
 			expect(yield* t.syncs.deliver()).toEqual({ delivered: 0 });
 			expect(
-				(yield* (yield* t.as(t.admin)).act({ 'customers.create': [{ name: 'Local customer' }] }))
+				(yield* (yield* t.as(t.admin)).wire_act({ 'customers.create': [{ name: 'Local customer' }] }))
 					.kind
 			).toBe('committed');
 			expect(yield* t.syncs.deliver()).toEqual({ delivered: 1 });
@@ -748,7 +738,7 @@ it.live(
 					params: []
 				})
 			).toBe(0);
-			yield* (yield* b.as(b.admin)).query({ customers: {} });
+			yield* (yield* b.as(b.admin)).query.customers({ name: 'default' });
 			expect(yield* connection(b)).toEqual([{ configuration: { lag: 15 } }]);
 			expect(
 				yield* b.db.rows(Schema.Struct({ name: Schema.String }), {
@@ -840,14 +830,14 @@ it.live('answers carry their request\'s types, and the four helpers say what a t
 			TestWorkspace
 		);
 		const caller = yield* t.as(t.admin);
-		const made = committed(yield* caller.act({ 'customers.create': [{ name: 'Acme' }] }));
+		const made = committed(yield* caller.create.customers([{ name: 'Acme' }]));
 		const customer = made.of('customers');
 		expectTypeOf(customer).toEqualTypeOf<{ id: Id<'customers'>; revision: number }>();
 		expect(() => made.of('sys_user')).toThrow('The write committed no sys_user');
 		const rename = (target: typeof customer, name: string) =>
-			caller.act({ 'customers.update': [{ target, set: { name } }] });
+			caller.update.customers([{ target, set: { name } }]);
 		// a helper typed on the untyped answers takes the typed ones
-		const kind = (answer: NativeActAnswer) => answer.kind;
+		const kind = (answer: WriteAnswer) => answer.kind;
 		expect(kind(yield* rename(customer, 'Beta'))).toBe('committed');
 		// the row as it stands now is what the next write names
 		const target = yield* t.target('customers', customer.id);
@@ -856,22 +846,19 @@ it.live('answers carry their request\'s types, and the four helpers say what a t
 		const stale = yield* Effect.flip(rename(target, 'Delta'));
 		expect(stale._tag).toBe('ActConflict');
 
-		const request = { customers: { fields: ['name'] } } as const;
-		const { customers } = yield* caller.query(request);
+		const every = { name: 'default' } as const;
+		const customers = yield* caller.query.customers(every);
 		expectTypeOf(customers.rows[0]?.name).toEqualTypeOf<string | undefined>();
 		expect(customers.rows.map((row) => row.name)).toEqual(['Gamma']);
-		expect((yield* t.stored_query(request)).customers.total).toBe(1);
+		expect((yield* t.stored_query.customers(every)).total).toBe(1);
 		const rows = (answer: NativeReadAnswer, root: string) => answer[root];
-		expect(rows(yield* caller.query(request), 'customers')).toMatchObject({ total: 1 });
+		expect(rows(yield* caller.wire_query({ customers: {} }), 'customers')).toMatchObject({ total: 1 });
 		// a caller's query is the reader a page's and server code's `ctx.query` are: a helper written for one takes it
-		const through = <const R extends ReadRequestBase>(
-			read: <const Q extends ReadRequestBase>(request: ReadRequest<Q>) => Effect.Effect<ReadAnswer<Q>, ReadFailed>,
-			asked: ReadRequest<R>
-		) => read(asked);
-		expectTypeOf((yield* through(caller.query, request)).customers.rows[0]?.name).toEqualTypeOf<string | undefined>();
+		const through = (ctx: SnapshotQuery) => ctx.query.customers(every);
+		expectTypeOf((yield* through(caller)).rows[0]?.name).toEqualTypeOf<string | undefined>();
 
 		const refused = yield* refusal(
-			(yield* t.as(t.member(['reader']))).act({ 'customers.create': [{ name: 'Nope' }] })
+			(yield* t.as(t.member(['reader']))).wire_act({ 'customers.create': [{ name: 'Nope' }] })
 		);
 		expectTypeOf(refused).toEqualTypeOf<ActRefused>();
 		expect(refused.code).toBe('forbidden');
@@ -892,18 +879,18 @@ it.live('a read fault is consumed once by its named roots and ends with its work
 			);
 		const t = yield* open();
 		const caller = yield* t.as(t.admin);
-		const read = () => caller.query({ customers: {} });
+		const read = () => caller.query.customers({ name: 'default' });
 		expect(yield* Effect.flip(t.fail_next_read(['absent'], 'typo'))).toBeInstanceOf(KitInvalid);
 		yield* t.fail_next_read(['customers'], 'facts unavailable');
-		yield* caller.query({ sys_user: {} });
+		yield* caller.query.sys_user({ name: 'default' });
 		expect((yield* Effect.flip(read())).message).toBe('The request failed.');
 		yield* t.fail_next_read(['customers'], 'storage read failed');
-		expect((yield* Effect.flip(t.stored_query({ customers: {} }))).message).toContain(
+		expect((yield* Effect.flip(t.stored_query.customers({ name: 'default' }))).message).toContain(
 			'storage read failed'
 		);
 		yield* read();
 		yield* t.fail_next_read(['customers'], 'expired');
 		const other = yield* open();
-		yield* (yield* other.as(other.admin)).query({ customers: {} });
+		yield* (yield* other.as(other.admin)).query.customers({ name: 'default' });
 	})
 );

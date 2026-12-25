@@ -14,6 +14,6 @@ export default model('orders', {
 		}
 	},
 	constraints: { placed: { locked: { status: { eq: 'placed' } } } },
-	outputs: { default: { fields: 'all', customer: { fields: ['name', 'rating'] } } },
+	queries: { default: { fields: 'all', customer: { fields: ['name', 'rating'] } } },
 	create: { fields: ['customer', 'amount'] }
 });

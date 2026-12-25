@@ -150,15 +150,15 @@ const cellOf = (m: EngineManifest, source: string) =>
 			}).pipe(Effect.provide(context));
 			const fuselage = {
 				...created,
-				act: (...args: Parameters<typeof created.act>) =>
-					created.act(...args).pipe(Effect.provide(context))
+				act: (...args: Parameters<typeof created.native_act>) =>
+					created.native_act(...args).pipe(Effect.provide(context))
 			};
 			const orders = () =>
 				Effect.gen(function* () {
 					const seen: (readonly Readonly<Record<string, unknown>>[])[] = [],
 						answered = yield* Queue.unbounded<typeof BrowserPage.Type>();
 					let current: typeof BrowserPage.Type | undefined;
-					yield* fuselage.observe({ read: { m: 'query', a: [{ orders: {} }] } }, Schema.Unknown).pipe(
+					yield* fuselage.observe({ read: { m: 'view', a: [{ orders: {} }] } }, Schema.Unknown).pipe(
 						Stream.runForEach((answer) =>
 							Effect.gen(function* () {
 								const page = Predicate.hasProperty(answer, 'orders') ? answer.orders : undefined;
@@ -375,9 +375,9 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 						const id = String(present(view.rows()[0])['id']);
 						expect(id).not.toMatch(/^pending:/);
 						expect(
-							yield* fuselage.native_query({ m: 'query', a: [{ orders: { where: { id: { eq: id } } } }] }, Schema.Unknown)
+							yield* fuselage.native_query({ m: 'view', a: [{ orders: { where: { id: { eq: id } } } }] }, Schema.Unknown)
 						).toMatchObject({ orders: { rows: [{ title: 'desk' }] } });
-						expect(yield* fuselage.native_query({ m: 'query', a: [{ nope: {} }] }, Schema.Unknown).pipe(Effect.flip)).toMatchObject({
+						expect(yield* fuselage.native_query({ m: 'view', a: [{ nope: {} }] }, Schema.Unknown).pipe(Effect.flip)).toMatchObject({
 							code: expect.any(String)
 						});
 					})
@@ -587,7 +587,7 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 					Effect.gen(function* () {
 						const { rep, live, queries, watcher, register, settled, other } = yield* cell;
 						const w = yield* watcher(rep);
-						const tree = yield* lower_read(manifest, 'query', [
+						const tree = yield* lower_read(manifest, 'view', [
 							{ orders: { fields: ['title'], lines: { fields: ['label', 'amount'] } } }
 						]);
 						const another = yield* other();
@@ -654,7 +654,7 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 				Effect.scoped(
 					Effect.gen(function* () {
 						const { rep, live, queries, count, watcher, register, settled, other } = yield* cell;
-						const tree = yield* lower_read(manifest, 'query', [
+						const tree = yield* lower_read(manifest, 'view', [
 							{ orders: { fields: ['title'], lines: { fields: ['label', 'amount'] } } }
 						]);
 						const another = yield* other();
@@ -718,7 +718,7 @@ layer(Layer.effect(Cell, cellOf(imaged, guest.source)), { excludeTestServices: t
 							Array.from({ length: 7 }, (_, i) => ({ title: `row ${i}`, region: 'north', customer: ACME, note }))
 						);
 						const w = yield* watcher(rep);
-						const roots = yield* lower_read(manifest, 'query', [
+						const roots = yield* lower_read(manifest, 'view', [
 							{ orders: { fields: ['title'], where: { note: { eq: note } } }, customers: { fields: ['name'] } }
 						]);
 						yield* register(w, 'roots', { read: roots });
@@ -1161,7 +1161,7 @@ const autoManifest: EngineManifest = {
 		worker: {
 			description: 'Automation worker',
 			grants: {
-				orders: { outputs: { default: {} }, update: { verdict: true } }
+				orders: { queries: { default: {} }, update: { verdict: true } }
 			}
 		}
 	},
@@ -1187,7 +1187,7 @@ export default {
 		extract: {
 			body: function* ({ target }, ctx) {
 				for (const row of target) {
-					yield* ctx.act({ 'orders.update': [{ target: row, set: { title: 'held-by-run' } }] });
+					yield* ctx.update.orders([{ target: row, set: { title: 'held-by-run' } }]);
 				}
 			}
 		}
@@ -1211,7 +1211,7 @@ layer(Layer.effect(Cell, cellOf(autoManifest, autoGuest)), { excludeTestServices
 					const q = yield* Queue.unbounded<Record<string, unknown>>();
 					yield* fuselage
 						.observe(
-							{ read: { m: 'query', a: [{ orders: { where: { id: { eq: id } }, limit: 1 } }] } },
+							{ read: { m: 'view', a: [{ orders: { where: { id: { eq: id } }, limit: 1 } }] } },
 							Schema.Unknown
 						)
 						.pipe(

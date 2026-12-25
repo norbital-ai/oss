@@ -13,12 +13,12 @@ const manifest = {
 	},
 	relationships: {},
 	exposures: {
-		logs: { outputs: { default: { logs: { fields: 'all' } } }, create: { columns: { logs: ['note'] } } }
+		logs: { queries: { default: { logs: { fields: 'all' } } }, create: { columns: { logs: ['note'] } } }
 	},
 	policies: {
 		ops: {
 			description: 'Ops',
-			grants: { logs: { outputs: { default: {} }, create: {} } },
+			grants: { logs: { queries: { default: {} }, create: {} } },
 			capabilities: { automations: ['note'] }
 		}
 	},
@@ -32,7 +32,7 @@ const manifest = {
 const guestSource = `export default {
 	automation: {
 		note: { body: function* (_input, ctx) {
-			yield* ctx.act({ 'logs.create': [{ note: 'ran' }] });
+			yield* ctx.create.logs([{ note: 'ran' }]);
 		} }
 	}
 };`;

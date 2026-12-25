@@ -3,18 +3,19 @@
 import type { AuditEvent, AuditQuery, ConvertTarget, GeoHit, LogMaker, PaperSize } from '@norbital-ai/host-api';
 import type { PageFuselage } from '../page/page-fuselage.ts';
 import type { Actor } from './access/actor.ts';
-import type { Act, LayerRequest, RootRequest } from './ctx.ts';
-import type { OutputName, ReadableName, ReadPath, RootOf } from './names.ts';
+import type { QueryRead, Writer } from './ctx.ts';
+import type { QueryName, ReadableName } from './names.ts';
 import type { FileRef, Id, Json, Point } from './values.ts';
 
 /**
  * `ctx` in a script: the page's own client (`PageFuselage`), less what only a mounted page or a browser's session has. It
- * writes as an automation does (`Act`: no write goes on in the background), and its `actor` is of the `Kind` it runs as.
+ * writes as an automation does (`Writer`: no write goes on in the background), and its `actor` is of the `Kind` it runs as.
  */
 export type ScriptCtx<Kind extends Actor['kind'] = Actor['kind']> = Pick<
 	PageFuselage,
 	'query' | 'history' | 'run' | 'sync_control' | 'approvals' | 'clock' | 'policies'
-> & { readonly act: Act; readonly actor: Extract<Actor, { readonly kind: Kind }> };
+> &
+	Writer & { readonly actor: Extract<Actor, { readonly kind: Kind }> };
 
 // ── ledgers (`tools.runs`, `tools.logs`, `tools.audit`) ──
 
@@ -112,43 +113,27 @@ export type AuditLedgerRow = Pick<
 
 // ── the parts of what a call takes ──
 
-/** What `ctx.query` takes at `P`, a model or a relation path below one, all options at once: the types a request is checked by. */
-type CodeModeQueryNode<P extends string> = RootOf<P> extends infer C extends ReadableName
-	? Held<C> extends infer O
-		? P extends C
-			? RootRequest<C, O>
-			: P extends ReadPath<C, O>
-				? LayerRequest<C, P, O>
-				: never
-		: never
-	: never;
-/** The output a read that names none is answered by, or where none is `default` those held. */
-type Held<C> = 'default' extends OutputName<C> ? 'default' : OutputName<C>;
 /**
- * `CodeModeQueryNode` as `describe_workspace` shows it: an order and a grouping take the fields listed under `fields`, which
- * the compiler would spell out again for each.
+ * What `ctx.query.<C>` takes for the query `N`, as `describe_workspace` shows it: an order, an omission and a grouping take
+ * the fields listed under `where`, which the compiler would spell out again for each.
  */
-export type CodeModeQueryShown<P extends string> = CodeModeQueryNode<P> extends infer Node
-	? [Node] extends [never]
-		? never
-		: Omit<Node, 'order_by' | 'aggregate'> & {
-				readonly order_by?: P extends `${string}.${string}`
-					? "a field, { <field>: 'asc' | 'desc' }, or a list of these"
-					: "a field, { <field>: 'asc' | 'desc' }, { <link>: { <its field>: 'desc' } }, or a list of these";
-				readonly aggregate?: {
-					readonly count?: true;
-					readonly sum?: readonly Summed<Node>[];
-					readonly avg?: readonly Summed<Node>[];
-					readonly min?: 'a list of fields';
-					readonly max?: 'a list of fields';
-					readonly by?: P extends `${string}.${string}`
-						? 'a field, or a list of these'
-						: 'a field, <link>.<its field>, { day | week | month | quarter | year: <date field> }, or a list of these';
-				};
-			}
-	: never;
-/** The model's own numbers a read node sums; those of a link are `<link>.<its field>`. */
-type Summed<Node> = Node extends { readonly aggregate?: infer A }
+export type CodeModeQueryShown<C extends ReadableName, N extends QueryName<C> = QueryName<C>> = Omit<
+	QueryRead<C, N>,
+	'order_by' | 'aggregate' | 'omit'
+> & {
+	readonly order_by?: "a field, { <field>: 'asc' | 'desc' }, { <link>: { <its field>: 'desc' } }, or a list of these";
+	readonly omit?: "a list of what this read does without: '<field>', '<joined relation>' or '<joined relation>.<its field>'";
+	readonly aggregate?: {
+		readonly count?: true;
+		readonly sum?: readonly Summed<C, N>[];
+		readonly avg?: readonly Summed<C, N>[];
+		readonly min?: 'a list of fields';
+		readonly max?: 'a list of fields';
+		readonly by?: 'a field, <link>.<its field>, { day | week | month | quarter | year: <date field> }, or a list of these';
+	};
+};
+/** The model's own numbers a read sums; those of a link are `<link>.<its field>`. */
+type Summed<C, N> = QueryRead<C, N> extends { readonly aggregate?: infer A }
 	? NonNullable<A> extends { readonly sum?: readonly (infer F)[] }
 		? Exclude<F, `${string}.${string}` | 'revision'>
 		: never

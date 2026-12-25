@@ -117,7 +117,7 @@ describe('decode_manifest', () => {
 						fields: { number: { kind: 'text' } }
 					}
 				},
-				exposures: { orders: { outputs: { default: { orders: { fields: 'all' } } } } },
+				exposures: { orders: { queries: { default: { orders: { fields: 'all' } } } } },
 				automations: {
 					orders_submit: {
 						description: 'Submit an order through its native update.',
@@ -132,10 +132,10 @@ describe('decode_manifest', () => {
 			policies: ['clerk'],
 			input: { target: { kind: 'ref', to: 'orders' } }
 		});
-		expect(m.exposures.orders).toEqual({ outputs: { default: { orders: { fields: 'all' } } } });
+		expect(m.exposures.orders).toEqual({ queries: { default: { orders: { fields: 'all' } } } });
 	});
 
-	it('decodes each grant once: read layers, the columns and check marker of a write arm and moves arrive typed', () => {
+	it('decodes each grant once: query layers, the columns and check marker of a write arm and moves arrive typed', () => {
 		const m = Result.getOrThrow(
 			decode_manifest({
 				...base,
@@ -144,7 +144,7 @@ describe('decode_manifest', () => {
 						description: '',
 						grants: {
 							orders: {
-								outputs: {
+								queries: {
 									default: {
 										scopes: {
 											orders: { region: { eq: 'north' } },
@@ -156,14 +156,14 @@ describe('decode_manifest', () => {
 								update: { verdict: true, moves: { status: ['draft->sent'] } },
 								delete: { verdict: true }
 							},
-							lines: { outputs: { default: {} } }
+							lines: { queries: { default: {} } }
 						}
 					}
 				}
 			})
 		);
 		const grant = m.policies.rep?.grants.orders;
-		expect(grant?.outputs?.default).toEqual({
+		expect(grant?.queries?.default).toEqual({
 			scopes: {
 				orders: { region: { eq: 'north' } },
 				'orders.lines': { qty: { gt: 0 } }
@@ -172,7 +172,7 @@ describe('decode_manifest', () => {
 		expect(grant?.create).toEqual({ columns: { orders: ['region'], 'orders.lines': ['qty'] } });
 		expect(grant?.update).toEqual({ verdict: true, moves: { status: ['draft->sent'] } });
 		expect(grant?.delete).toEqual({ verdict: true });
-		expect(m.policies.rep?.grants.lines?.outputs?.default).toEqual({});
+		expect(m.policies.rep?.grants.lines?.queries?.default).toEqual({});
 	});
 
 	it.live(
@@ -208,7 +208,7 @@ describe('project_manifest', () => {
 									doubled: { kind: 'int', computed: 'amount * 2' }
 								},
 								indexes: { by_title: { on: ['title'] }, find: { text: ['title'] } },
-								outputs: { default: { fields: 'all' } }
+								queries: { default: { fields: 'all' } }
 							}
 						}
 					})
@@ -224,7 +224,7 @@ describe('project_manifest', () => {
 			search: { text: ['title'] }
 		});
 	});
-	it('splits each model into its storage, its refs and the exposure declared by its outputs', () => {
+	it('splits each model into its storage, its refs and the exposure declared by its queries', () => {
 		const m = Result.getOrThrow(
 			decode_projected_manifest(
 				project_manifest(
@@ -246,7 +246,7 @@ describe('project_manifest', () => {
 										numbered: { check: { number: { ne: '' } } },
 										unassigned: { locked: { customer: { is_null: true } }, except: ['customer'] }
 									},
-									outputs: { default: { fields: 'all' } },
+									queries: { default: { fields: 'all' } },
 									create: { fields: ['number', 'customer'], transform: true },
 									update: { fields: ['number'], transform: () => [] },
 									delete: {}
@@ -274,7 +274,7 @@ describe('project_manifest', () => {
 			'orders.customer': { to: 'customers', inverse: 'orders', was: 'buyer' }
 		});
 		expect(m.exposures.orders).toEqual({
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['number', 'customer'] }, transform: true },
 			update: { columns: { orders: ['number'] }, transform: true },
 			delete: {}
@@ -295,7 +295,7 @@ describe('project_manifest', () => {
 									orders: {
 										update: { fields: ['number'], verdict: function* () {} },
 										delete: { verdict: function* () {} },
-										outputs: { default: {} }
+										queries: { default: {} }
 									}
 								}
 							}
@@ -334,8 +334,8 @@ describe('project_manifest', () => {
 		});
 		expect(m.integrations.crm).toEqual({ description: 'CRM', driver: 'http', test: true });
 	});
-	it("names an output grant's keys when a nested key is no relation", () => {
-		const grant = (output: unknown) =>
+	it("names a query grant's keys when a nested key is no relation", () => {
+		const grant = (query: unknown) =>
 			project_manifest(
 				loaded({
 					model: {
@@ -343,14 +343,14 @@ describe('project_manifest', () => {
 							description: 'Orders',
 							record_label: 'record.number',
 							fields: { number: { kind: 'text' }, customer: { kind: 'ref', to: 'customers' } },
-							outputs: { default: { fields: 'all' } }
+							queries: { default: { fields: 'all' } }
 						}
 					},
-					policy: { mine: { description: '', grants: { orders: { outputs: { default: output } } } } }
+					policy: { mine: { description: '', grants: { orders: { queries: { default: query } } } } }
 				})
 			);
 		expect(() => grant({ scope: { created_by: { eq: { var: 'actor.id' } } } })).toThrow(
-			"'orders.scope': an output grant's keys are 'where', 'history' and the relations of orders ('customer'); row filters go under 'where'"
+			"'orders.scope': a query grant's keys are 'where', 'history' and the relations of orders ('customer'); row filters go under 'where'"
 		);
 		expect(() => grant({ customer: { where: {} } })).not.toThrow();
 	});

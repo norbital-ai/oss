@@ -11,5 +11,5 @@ export default model('notices', {
 	constraints: {
 		one_message: { unique: ['inbox', 'message_id'], import_key: true }
 	},
-	outputs: { default: { fields: 'all' } }
+	queries: { default: { fields: 'all' } }
 });

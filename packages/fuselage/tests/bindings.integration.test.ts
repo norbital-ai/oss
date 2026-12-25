@@ -38,7 +38,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			notes: {
-				outputs: { default: { notes: { fields: 'all' } } },
+				queries: { default: { notes: { fields: 'all' } } },
 				create: { columns: { notes: ['title', 'due', 'photo'] }, transform: true }
 			}
 		},
@@ -47,7 +47,7 @@ const manifest = Result.getOrThrow(
 		policies: {
 			reader: {
 				description: 'Reads due notes',
-				grants: { notes: { outputs: { default: { scopes: { notes: { due: { lte: TODAY } } } } } } }
+				grants: { notes: { queries: { default: { scopes: { notes: { due: { lte: TODAY } } } } } } }
 			}
 		},
 		automations: {},

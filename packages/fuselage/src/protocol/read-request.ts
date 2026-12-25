@@ -1,8 +1,9 @@
-// The one read request: a page's `fuselage.query`, an automation's or policy's `ctx.query` and the
-// agent's scripts send the same JSON tree: one model root, reading one named output (`default` when absent),
-// then one key per nested relation. Native resolved paths stay within `LAYER_MAX_DEPTH` segments. `decode_read_request` refuses anything but that JSON (an unknown option, a sixth level,
-// `output`/`as_of`/`after` below a root, a function); `plan_read_request` checks the paths against the declarations and
-// groups them by root, implied parents filled in.
+// The two shapes a read crosses in. Authors and Norbius read by name: `['orders', { name: 'list', where, … }]`, one of the
+// queries the model declares; `named_layers` turns the name into what it shows, less what the read omits. The kit's own
+// views, whose columns a person picks, read a layer map (`view`): model roots, each reading one query's fields and
+// layers. `decode_read_request` refuses anything but that JSON (an unknown option, a sixth level, `query`/`as_of`/`after`
+// below a root, a function); `plan_read_request` checks the paths against the declarations and groups them by root,
+// implied parents filled in.
 import { Predicate, Result, Schema } from 'effect';
 import type { Json } from '../decl/values.ts';
 import { LAYER_MAX_DEPTH, type ExposureSpec } from '../decl/model.ts';
@@ -21,10 +22,15 @@ const Aggregate = Schema.Struct({
 	/** A field, a list of fields, or a calendar bucket (`{ month: 'issued_on' }`) on a root. */
 	by: Schema.optionalKey(Schema.Json)
 });
-/** One layer's value; `output`, `as_of` and `after` belong to a root only. `{}` reads every exposed field with the defaults. */
+/** A search's text, refused before PostgreSQL would. */
+const searched = (search: unknown): string | undefined =>
+	typeof search === 'string' && new TextEncoder().encode(search).length > SEARCH_MAX_BYTES
+		? `search takes at most ${SEARCH_MAX_BYTES} bytes of text`
+		: undefined;
+/** One layer's value; `query`, `as_of` and `after` belong to a root only. `{}` reads every exposed field with the defaults. */
 export const LayerRequestSchema = Schema.Struct({
-	/** The root's named read output (`default` when absent): its fixed fields and layers. */
-	output: Schema.optionalKey(Schema.String),
+	/** The root's named query (`default` when absent): its fixed fields and layers. */
+	query: Schema.optionalKey(Schema.String),
 	where: Schema.optionalKey(Schema.JsonObject),
 	fields: Schema.optionalKey(Fields),
 	order_by: Schema.optionalKey(Schema.Json),
@@ -57,10 +63,10 @@ function layersOf(request: Readonly<Record<string, Json>>): Result.Result<ReadLa
 			decoded.success.fields === undefined
 				? decoded.success
 				: { ...decoded.success, fields: [...new Set(decoded.success.fields)] };
-		if (typeof layer.search === 'string' && new TextEncoder().encode(layer.search).length > SEARCH_MAX_BYTES)
-			return `${path}: search takes at most ${SEARCH_MAX_BYTES} bytes of text`;
-		if (depth > 1 && (layer.output !== undefined || layer.as_of !== undefined || layer.after !== undefined))
-			return `${path}: output, as_of and after belong to a root`;
+		const wordy = searched(layer.search);
+		if (wordy !== undefined) return `${path}: ${wordy}`;
+		if (depth > 1 && (layer.query !== undefined || layer.as_of !== undefined || layer.after !== undefined))
+			return `${path}: query, as_of and after belong to a root`;
 		layers.set(path, layer);
 		for (const [relation, child] of entries) {
 			if (OPTIONS.has(relation)) continue;
@@ -78,7 +84,63 @@ function layersOf(request: Readonly<Record<string, Json>>): Result.Result<ReadLa
 	}
 	return Result.succeed(Object.fromEntries(layers));
 }
-/** Schema of a read request as JSON (an agent's `infer` reads by one): model roots and nested relations that lower to valid read layers. Host-internal; authors write typed literals. */
+const { query: _query, fields: _fields, ...rowsOf } = LayerRequestSchema.fields;
+/** A read of one model's named query as it crosses: which query, which rows, and what it does without. */
+export const NamedReadSchema = Schema.Struct({
+	name: Schema.String,
+	...rowsOf,
+	/** Fields, joined relations or fields of one (`'notes'`, `'lines'`, `'lines.notes'`) the answer leaves out. */
+	omit: Schema.optionalKey(Fields)
+});
+const decodeNamed = Schema.decodeUnknownResult(NamedReadSchema, { onExcessProperty: 'error' });
+/** What a named query shows: its fields by path, the root's under the model's own name, a parent before its layers. */
+export type QueryShape = ReadonlyMap<string, readonly string[]>;
+/**
+ * A named read as the layers it stands for: every field and relation its query shows, less what it omits. Totals, and rows
+ * as they stood or as an act leaves them, are of the model's own fields: no relation is joined.
+ */
+export function named_layers(
+	model: string,
+	read: unknown,
+	names: readonly string[],
+	shape: (name: string) => QueryShape | undefined
+): Result.Result<ReadLayersJson, string> {
+	const queries = `its queries: ${names.join(', ')}`;
+	if (names.length === 0) return Result.fail(`'${model}' is no model to read here`);
+	if (!Predicate.isObject(read) || typeof Reflect.get(read, 'name') !== 'string')
+		return Result.fail(`'${model}': a read names a query, as { name: '${names[0] ?? 'default'}' }; ${queries}`);
+	const decoded = decodeNamed(read);
+	if (Result.isFailure(decoded)) return Result.fail(`${model}: ${decoded.failure.message}`);
+	const { name, omit = [], ...rows } = decoded.success;
+	const shows = shape(name);
+	if (shows === undefined) return Result.fail(`'${model}' has no query '${name}'; ${queries}`);
+	const wordy = searched(rows.search);
+	if (wordy !== undefined) return Result.fail(`${model}: ${wordy}`);
+	const at = (path: string) => (path === model ? '' : `${path.slice(model.length + 1)}.`);
+	const omitted = new Set(omit);
+	const known = new Set([...shows].flatMap(([path, fields]) => [
+		...(path === model ? [] : [at(path).slice(0, -1)]),
+		...fields.filter((field) => field !== 'id' && field !== 'revision').map((field) => `${at(path)}${field}`)
+	]));
+	const stray = omit.filter((path) => !known.has(path));
+	if (stray.length > 0)
+		return Result.fail(`'${model}': ${stray.map((path) => `'${path}'`).join(', ')} is nothing to omit from '${name}'; it shows: ${[...known].join(', ')}`);
+	if (rows.aggregate !== undefined) {
+		if (omit.length > 0) return Result.fail(`'${model}': aggregate answers totals, not rows, and omits nothing`);
+		return Result.succeed({ [model]: { query: name, ...rows } });
+	}
+	const joined = rows.as_of === undefined || rows.as_of === 'approved';
+	const layers: { [path: string]: LayerRequestJson } = {};
+	for (const [path, fields] of shows) {
+		const parent = path.slice(0, path.lastIndexOf('.'));
+		if (path !== model && (!joined || layers[parent] === undefined || omitted.has(at(path).slice(0, -1)))) continue;
+		// (a joined relation answers its row under the link's own name)
+		const kept = fields.filter((field) => !omitted.has(`${at(path)}${field}`) && !(joined && shows.has(`${path}.${field}`)));
+		layers[path] = { ...(path === model ? { query: name, ...rows } : {}), fields: kept };
+	}
+	return Result.succeed(layers);
+}
+/** Schema of a read request as JSON (an agent's `infer` reads by one): model roots and nested relations that lower to valid query layers. Host-internal; authors write typed literals. */
 export const ReadRequestJson = Schema.JsonObject.check(Schema.makeFilter((request) => {
 	const decoded = layersOf(request);
 	return Result.isFailure(decoded) ? decoded.failure : undefined;
@@ -95,7 +157,7 @@ export type ReadPlan = {
 };
 /**
  * The request checked against the declarations (`exposures`, the built-in layer's included): each root is a model with
- * `read` other than a ledger reading an output it declares, each path one that output declares. Naming
+ * `read` other than a ledger reading a query it declares, each path one that query declares. Naming
  * `'orders.lines.product'` implies `'orders'` and `'orders.lines'`. Authority, defaults and lowering are the host's
  * (`ReadEngine`).
  */
@@ -115,19 +177,19 @@ export function plan_read_request(
 			);
 		const segments = path.split('.');
 		const [root] = segments;
-		if (root === undefined) return Result.fail(`'${path}' is no read root: a root is a model with read`);
+		if (root === undefined) return Result.fail(`'${path}' is no model to read here`);
 		const spec = Object.hasOwn(exposures, root) ? exposures[root] : undefined;
 		if (spec === undefined || root === 'sys_run')
-			return Result.fail(`'${root}' is no read root: a root is a model with read`);
-		const output = request[root]?.output ?? 'default';
-		const read = Object.hasOwn(spec.outputs, output) ? spec.outputs[output] : undefined;
+			return Result.fail(`'${root}' is no model to read here`);
+		const query = request[root]?.query ?? 'default';
+		const read = Object.hasOwn(spec.queries, query) ? spec.queries[query] : undefined;
 		if (read === undefined)
 			return Result.fail(
-				`'${root}' declares no read output '${output}'; it declares: ${Object.keys(spec.outputs).join(', ')}`
+				`'${root}' declares no query '${query}'; it declares: ${Object.keys(spec.queries).join(', ')}`
 			);
 		if (!Object.hasOwn(read, path))
 			return Result.fail(
-				`'${path}' is not a read layer ${root}${output === 'default' ? '' : `'s ${output} output`} declares`
+				`'${path}' is no relation ${root}'s query '${query}' joins`
 			);
 		const layers = (plan[root] ??= {});
 		for (let i = 1; i < segments.length; i++) layers[segments.slice(0, i).join('.')] ??= {};

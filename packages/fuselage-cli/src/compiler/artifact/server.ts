@@ -68,7 +68,7 @@ export default { page: { ${key(route)}: { body: attached(function* (input, ctx) 
 	const rendered = yield* renderPublicPage(
 		boot,
 		ctx.now,
-		(read) => ctx[read.m](...read.a),
+		ctx.read,
 		(context) => render(Page, { props: { boot, ctx: context } })
 	);
 	return { ...rendered, messages };

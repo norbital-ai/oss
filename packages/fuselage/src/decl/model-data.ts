@@ -1,8 +1,8 @@
 // Native compiled model metadata. The authoring module imports only its types; executable codecs stay off the guest edge.
 import { Predicate, Record as EffectRecord, Result, Schema } from 'effect';
 import { FieldData } from './field-data.ts';
-import { ExprSchema, COMPUTED_KINDS, computed_expr } from '@norbital-ai/store';
-import { column_layers, exclude_fields, LAYER_MAX_DEPTH, type ExposureSpec, type ModelParts, type ModelSpec, type ReadLayers, type SearchIndexSpec, type SyncEntry } from './model.ts';
+import { ExprSchema, COMPUTED_KINDS, computed_expr, SYSTEM_COLUMNS } from '@norbital-ai/store';
+import { column_layers, exclude_fields, LAYER_MAX_DEPTH, type ExposureSpec, type ModelParts, type ModelSpec, type QueryLayers, type SearchIndexSpec, type SyncEntry } from './model.ts';
 import type { RelationshipSpec } from './names.ts';
 
 const ModelFields = Schema.Record(Schema.String, FieldData);
@@ -26,7 +26,7 @@ const ModelMetadata = {
 	 * references, approval requests and record search in Find and the agent (explicit titles and snippets override it).
 	 * An own-field label is a generated `fus_record_label` column in the row's text search document, recomputed on
 	 * every write; changing the expression migrates existing rows. One-hop ref fields resolve at read time from the
-	 * selected output under its grants, unstored; a hidden dependency shows the id. Use conditionals for optional values
+	 * selected query under its grants, unstored; a hidden dependency shows the id. Use conditionals for optional values
 	 * (`record.name != null ? record.name : 'Unnamed'`) and `string(...)` for numbers; clocks and `actor` are excluded.
 	 * Omitted, records show their id, and record search needs a `text` index.
 	 * @example
@@ -139,7 +139,7 @@ const SourceModelData = Schema.Struct({
 	])),
 	constraints: Schema.optionalKey(ConstraintData),
 	indexes: Schema.optionalKey(Schema.Record(Schema.String, SourceIndexData)),
-	outputs: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ default: Schema.Unknown }), [
+	queries: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ default: Schema.Unknown }), [
 		Schema.Record(Schema.String, Schema.Unknown)
 	])),
 	create: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({
@@ -175,8 +175,8 @@ const decodeSystemModel = Schema.decodeUnknownSync(Schema.Struct({
 const decodeRelationship = Schema.decodeUnknownSync(RelationshipData, { onExcessProperty: 'error' });
 const decodeWhere = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json));
 const decodeStrings = Schema.decodeUnknownResult(ModelStrings);
-const OutputFields = Schema.Union([Schema.Literal('all'), ModelStrings]);
-const decodeOutputFields = Schema.decodeUnknownResult(OutputFields);
+const QueryFields = Schema.Union([Schema.Literal('all'), ModelStrings]);
+const decodeQueryFields = Schema.decodeUnknownResult(QueryFields);
 
 /** An erase's personal fields: at least one, each a stored own value (no single ref, counter, roll-up or state). */
 function erase_fields(
@@ -201,7 +201,7 @@ function erase_fields(
 }
 /**
  * Splits a model literal into storage (`ModelSpec`, refs removed), its refs (`RelationshipSpec` by `'<name>.<field>'`) and,
- * when it declares `outputs.default`, its exposure (`ExposureSpec`). Output trees become native read paths and
+ * when it declares `queries.default`, its exposure (`ExposureSpec`). Query trees become native read paths and
  * a body (a function or the check serializer's `true`) becomes its marker.
  */
 export function split_model(name: string, source: unknown): ModelParts {
@@ -220,7 +220,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 		fields,
 		constraints,
 		indexes,
-		outputs,
+		queries,
 		create,
 		update,
 		delete: del,
@@ -332,12 +332,12 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 					}
 				})
 	};
-	if (outputs === undefined) {
-		if (syncs !== undefined) throw new Error(`${name}: a sync exchanges an exposed model's rows; declare outputs.default`);
-		if (erase !== undefined) throw new Error(`${name}: erase is an exposed model's write; declare outputs.default`);
+	if (queries === undefined) {
+		if (syncs !== undefined) throw new Error(`${name}: a sync exchanges an exposed model's rows; declare queries.default`);
+		if (erase !== undefined) throw new Error(`${name}: erase is an exposed model's write; declare queries.default`);
 		return { model: stored, relationships };
 	}
-	const { default: defaultOutput, ...named } = outputs;
+	const { default: defaultQuery, ...named } = queries;
 	const allFields = Object.keys(fields);
 	const writable = (upd: boolean) =>
 		Object.entries(fields).flatMap(([f, k]) =>
@@ -349,7 +349,8 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 				? []
 				: [f]
 		);
-	const layersOf = (output: unknown): ReadLayers => {
+	const columns = [...new Set([...allFields, ...SYSTEM_COLUMNS])];
+	const layersOf = (query: unknown): QueryLayers => {
 		const layers: Record<string, { fields: 'all' | readonly string[] }> = {};
 		const add = (path: string, layer: unknown, depth: number) => {
 			if (layer === 'all' && depth <= LAYER_MAX_DEPTH) {
@@ -357,7 +358,7 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 				return;
 			}
 			if (depth > LAYER_MAX_DEPTH || !Predicate.isReadonlyObject(layer) || Array.isArray(layer))
-				throw new Error(`${path}: expected a nested output at most ${LAYER_MAX_DEPTH} levels deep`);
+				throw new Error(`${path}: expected a joined relation at most ${LAYER_MAX_DEPTH} levels deep`);
 			const raw = layer['fields'];
 			if (
 				Predicate.isReadonlyObject(raw) &&
@@ -367,24 +368,24 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 			) {
 				if (depth !== 1) throw new Error(`${path}: { exclude } is root-only`);
 				const ex = decodeStrings(raw['exclude']);
-				if (Result.isFailure(ex)) throw new Error(`${path}: an output's fields: ${ex.failure.message}`);
-				layers[path] = { fields: exclude_fields(allFields, ex.success, path) };
+				if (Result.isFailure(ex)) throw new Error(`${path}: a query's fields: ${ex.failure.message}`);
+				layers[path] = { fields: exclude_fields(columns, ex.success, path) };
 			} else {
-				const parsed = decodeOutputFields(raw);
-				if (Result.isFailure(parsed)) throw new Error(`${path}: an output's fields: ${parsed.failure.message}`);
+				const parsed = decodeQueryFields(raw);
+				if (Result.isFailure(parsed)) throw new Error(`${path}: a query's fields: ${parsed.failure.message}`);
 				layers[path] = { fields: parsed.success };
 			}
 			for (const [relation, child] of Object.entries(layer)) {
 				if (relation === 'fields') continue;
-				if (relation.includes('.')) throw new Error(`${path}.${relation}: use a nested output`);
+				if (relation.includes('.')) throw new Error(`${path}.${relation}: nest the relation`);
 				add(`${path}.${relation}`, child, depth + 1);
 			}
 		};
-		add(name, output, 1);
+		add(name, query, 1);
 		return layers;
 	};
 	const exposure: ExposureSpec = {
-		outputs: { default: layersOf(defaultOutput), ...EffectRecord.map(named, layersOf) },
+		queries: { default: layersOf(defaultQuery), ...EffectRecord.map(named, layersOf) },
 		...(create === undefined
 			? {}
 			: {

@@ -7,10 +7,10 @@ import { relations as manifestRelations } from '../manifest.ts';
 import { nullable_of_expr, type LayerColumns } from '../../decl/model.ts';
 import { FieldsSchema } from '../../protocol/public-page.ts';
 import { SYSTEM } from '../../system/index.ts';
-import { grantedArms, historyArms, recordOutputs, sync_owned, viewOutput } from './authority.ts';
+import { grantedArms, historyArms, queriesOf, recordQueries, sync_owned, viewQuery } from './authority.ts';
 import { label_paths } from '@norbital-ai/store/label';
 import { catalog_of } from './pred.ts';
-import { default_fields, type ExposureInfo, type OutputInfo } from '@norbital-ai/store';
+import { default_fields, HEAVY, query_fields, query_of, SYSTEM_COLUMNS, type ExposureInfo, type ModelInfo } from '@norbital-ai/store';
 import type { Fields as KindFields, Kind } from '@norbital-ai/store/kind';
 import { customShape } from '../callables/kinds.ts';
 import type { ReadCatalog } from '../../protocol/read-answer.ts';
@@ -18,7 +18,7 @@ import { FuselageError } from '../../protocol/errors.ts';
 
 /** A catalogue fault: the validated manifest does not hold what its own catalogue names. */
 const fault = (message: string) => Effect.fail(FuselageError.make('internal', 'derive', message));
-/** Validation metadata is separate from the generic views' chosen output, and never includes an ungranted output. */
+/** What the caller's client decodes reads by; a query they do not hold is not in it. */
 export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: EngineManifest, a: Authority) {
 	const cat = catalog_of(m), models = { ...SYSTEM.models, ...m.models }, relationships = { ...SYSTEM.relationships, ...m.relationships };
 	const expand = (kind: Kind, seen: ReadonlySet<string>): Effect.Effect<Kind, FuselageError> => {
@@ -62,16 +62,17 @@ export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: Eng
 			default: return Effect.succeed(kind);
 		}
 	};
-	const fields_of = Effect.fnUntraced(function* (level: ExposureInfo) {
-		const model = models[level.name];
-		if (model === undefined) return yield* fault(`Missing read model '${level.name}'.`);
+	/** Every field of a model a read may answer, whatever query shows it. */
+	const fields_of = Effect.fnUntraced(function* (info: ModelInfo) {
+		const model = models[info.name];
+		if (model === undefined) return yield* fault(`Missing read model '${info.name}'.`);
 		const relations: (readonly [string, unknown])[] = [];
 		for (const [path, relation] of Object.entries(relationships)) {
-			if (!path.startsWith(`${level.name}.`) || path.slice(level.name.length + 1).includes('.')) continue;
+			if (!path.startsWith(`${info.name}.`) || path.slice(info.name.length + 1).includes('.')) continue;
 			const targets = typeof relation.to === 'string' ? [relation.to] : relation.to;
 			const first = targets[0];
 			if (first === undefined) return yield* fault(`Read relation '${path}' has no target.`);
-			relations.push([path.slice(level.name.length + 1), { kind: 'ref', ...relation, to: targets.length === 1 ? first : targets }]);
+			relations.push([path.slice(info.name.length + 1), { kind: 'ref', ...relation, to: targets.length === 1 ? first : targets }]);
 		}
 		const fields = yield* fieldsOf([
 			...Object.entries(model.fields),
@@ -81,38 +82,53 @@ export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: Eng
 				...(nullable_of_expr(computed.expr, model) ? { optional: true } : {})
 			}] as const),
 			...relations,
-			...(!level.model.fields.has('id') ? [] : [['id', { kind: 'ref', to: level.name }] as const]),
-			...(level.model.audit !== true ? [] : [
+			...(!info.fields.has('id') ? [] : [['id', { kind: 'ref', to: info.name }] as const]),
+			...(info.audit !== true ? [] : [
 				['revision', { kind: 'int' }],
 				['created_at', { kind: 'instant' }], ['updated_at', { kind: 'instant' }],
 				['created_by', { kind: 'ref', to: 'sys_user', optional: true }], ['updated_by', { kind: 'ref', to: 'sys_user', optional: true }]
 			] as const)
 		]);
-		const read: Record<string, Kind> = {};
-		for (const name of default_fields(level, true)) {
-			const kind = fields[name];
-			if (kind === undefined) return yield* fault(`Missing read field '${level.name}.${name}'.`);
-			read[name] = yield* expand(kind, new Set());
-		}
-		return read;
+		return fields;
 	});
-	const entries = new Map<string, ReadCatalog[string]>();
-	for (const [model, root] of cat.exposures) {
-		if (model === 'sys_run') continue;
-		const outputs = new Map<string, OutputInfo>([['default', { root, layers: new Map([...cat.layers].filter(([path]) => path.startsWith(`${model}.`))) }], ...(cat.outputs.get(model) ?? [])]);
-		const held = new Map<string, ReadCatalog[string][string]>();
-		for (const [name, output] of outputs) {
-			if (!a.admin && grantedArms(a, model, name) === undefined) continue;
-			const levels = new Map<string, ReadCatalog[string][string][string]>();
-			for (const [path, level] of [[model, output.root] as const, ...output.layers]) {
-				const at = path.lastIndexOf('.'), parent = at < 0 ? undefined : (path.slice(0, at) === model ? output.root : output.layers.get(path.slice(0, at)));
-				levels.set(path, { model: level.name, many: parent?.model.many.has(path.slice(at + 1)) === true, list_fields: default_fields(level), fields: yield* fields_of(level) });
-			}
-			held.set(name, Object.fromEntries(levels));
+	const queries: { [root: string]: { [name: string]: ReadCatalog['queries'][string][string] } } = {};
+	const described = new Map<string, { readonly info: ModelInfo; readonly named: Set<string> }>();
+	/** A level as a client decodes it, its model's fields noted for the model's own entry. */
+	const level_of = (level: ExposureInfo, many: boolean): ReadCatalog['queries'][string][string][string] => {
+		const shown = query_fields(level), held = described.get(level.name) ?? { info: level.model, named: new Set<string>() };
+		described.set(level.name, held);
+		for (const field of default_fields(level, true)) held.named.add(field);
+		return { model: level.name, ...(many ? { many: true as const } : {}), fields: level.fields === 'all' ? 'all' : shown };
+	};
+	for (const root of cat.exposures.keys()) {
+		if (root === 'sys_run') continue;
+		for (const name of queriesOf(m, root)) {
+			const query = query_of(cat, root, name);
+			if (query === undefined || (!a.admin && grantedArms(a, root, name) === undefined)) continue;
+			(queries[root] ??= {})[name] = Object.fromEntries([
+				[root, level_of(query.root, false)],
+				...[...query.layers].map(([path, level]) => {
+					const at = path.lastIndexOf('.'), parent = path.slice(0, at) === root ? query.root : query.layers.get(path.slice(0, at));
+					return [path, level_of(level, parent?.model.many.has(path.slice(at + 1)) === true)] as const;
+				})
+			]);
 		}
-		if (held.size > 0) entries.set(model, Object.fromEntries(held));
 	}
-	const catalog: ReadCatalog = Object.fromEntries(entries);
+	const known: { [model: string]: ReadCatalog['models'][string] } = {};
+	for (const [name, { info, named }] of described) {
+		const kinds = yield* fields_of(info), fields: Record<string, Kind> = {};
+		for (const field of named) {
+			const kind = kinds[field];
+			if (kind === undefined) return yield* fault(`Missing read field '${name}.${field}'.`);
+			fields[field] = yield* expand(kind, new Set());
+		}
+		known[name] = {
+			fields,
+			always: SYSTEM_COLUMNS.filter((column) => info.fields.has(column)),
+			heavy: [...named].filter((field) => HEAVY.has(info.fields.get(field)?.kind ?? ''))
+		};
+	}
+	const catalog: ReadCatalog = { models: known, queries };
 	return catalog;
 });
 
@@ -323,9 +339,9 @@ const verbGrant = (
 };
 
 /**
- * The caller's models for ui: the model's label and search fields, the fields, one-relations and layers of the output
- * the caller's views read (`default` when granted, else the first named output it holds; `output` names a named one),
- * the other outputs it holds (`outputs`: a record view reads a row its view output misses through them), and the
+ * The caller's models for ui: the model's label and search fields, the fields, one-relations and layers of the query
+ * the caller's views read (`default` when granted, else the first named query it holds; `query` names a named one),
+ * the other queries it holds (`queries`: a record view reads a row its view query misses through them), and the
  * create/update columns the caller holds.
  */
 export const exposure = Effect.fn('fuselage.exposure')(function* (
@@ -351,14 +367,14 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 	for (const [c, spec] of Object.entries(m.exposures)) {
 		const ca = a.models[c],
 			model = m.models[c];
-		const output = viewOutput(m, a, c);
-		const reads = output !== undefined;
-		const read = spec.outputs[output ?? 'default'] ?? {};
+		const query = viewQuery(m, a, c);
+		const reads = query !== undefined;
+		const read = spec.queries[query ?? 'default'] ?? {};
 		const writes = (['create', 'update'] as const).filter(
 			(v) => spec[v] !== undefined && (a.admin || (ca?.[v].length ?? 0) > 0)
 		);
 		if (model === undefined || (!reads && writes.length === 0)) continue;
-		// the root layer's fields in the output the caller's views read
+		// the root layer's fields in the query the caller's views read
 		const declared = read[c]?.fields ?? [];
 		const readable = (f: string) => reads && (declared === 'all' || declared.includes(f));
 		const label_readable = (path: string) => {
@@ -415,7 +431,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 				]);
 			}
 		)).flat();
-		// the root's declared read layers (one-level and nested dotted paths); the many-relations among top-level ones
+		// the root query's declared layers (one-level and nested dotted paths); the many-relations among top-level ones
 		const layers = !reads
 			? []
 			: Object.keys(read).flatMap((path) => {
@@ -456,8 +472,8 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 					)
 				)
 			: [];
-		// non-hidden default-output fields omitted by this caller's read output: layout-preserving redacted placeholders
-		const defaultDeclared = spec.outputs['default']?.[c]?.fields ?? 'all';
+		// non-hidden default-query fields omitted by the query this caller's views read: layout-preserving redacted placeholders
+		const defaultDeclared = spec.queries['default']?.[c]?.fields ?? 'all';
 		const inDefault = (f: string) => defaultDeclared === 'all' || defaultDeclared.includes(f);
 		const isWide = (k: Kind): boolean =>
 			['object', 'record', 'union', 'json', 'custom', 'point'].includes(k.kind) ||
@@ -490,14 +506,14 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 					]
 				: [];
 		const redacted = Object.fromEntries(redactedEntries);
-		const others = recordOutputs(m, a, c).slice(1);
+		const others = recordQueries(m, a, c).slice(1);
 		out[c] = {
 			...(yield* labelMetadata(model, label_readable)),
-			...(output === undefined || output === 'default' ? {} : { output }),
-			...(others.length === 0 ? {} : { outputs: others }),
+			...(query === undefined || query === 'default' ? {} : { query }),
+			...(others.length === 0 ? {} : { queries: others }),
 			...(model.search?.semantic === undefined ? {} : { semantic: true as const }),
 			...(catalogued.models.get(c)?.audit === true &&
-			(a.admin || (output !== undefined && historyArms(a, c, output).length > 0))
+			(a.admin || (query !== undefined && historyArms(a, c, query).length > 0))
 				? {}
 				: { audit: false as const }),
 			fields: yield* fieldsOf(fields),
@@ -557,14 +573,14 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			...syncs_of(m, a, c, reads)
 		};
 	}
-	// the system targets a relation, an `id` input or a file field points at: the fields of the output the caller's grants
+	// the system targets a relation, an `id` input or a file field points at: the fields of the query the caller's grants
 	// or the kernel directory let it read
 	for (const c of TARGETS) {
-		const output = viewOutput(m, a, c);
-		if (output === undefined) continue;
+		const query = viewQuery(m, a, c);
+		if (query === undefined) continue;
 		const model = SYSTEM.models[c], spec = SYSTEM.exposures[c];
 		if (model === undefined || spec === undefined) return yield* fault(`The native catalogue is missing '${c}'.`);
-		const read = spec.outputs[output]?.[c]?.fields ?? [];
+		const read = spec.queries[query]?.[c]?.fields ?? [];
 		const shown = (f: string) => read === 'all' || read.includes(f);
 		const readable = Object.entries(model.fields).filter(([f]) => shown(f));
 		const relations = Object.entries(SYSTEM.relationships).flatMap(([key, relation]) => {
@@ -586,7 +602,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 			...(c === 'approval_request' && shown('model') && shown('record')
 				? { search: ['$label', 'model'] }
 				: {}),
-			...(output === 'default' ? {} : { output }),
+			...(query === 'default' ? {} : { query }),
 			fields: yield* fieldsOf(readable),
 			...(relations.length > 0 ? { relations: Object.fromEntries(relations) } : {})
 		};

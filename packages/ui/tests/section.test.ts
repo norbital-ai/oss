@@ -412,7 +412,7 @@ it.live(
 				jobs: {
 					record_label: 'record.title',
 					label: ['title'],
-					output: 'logistics',
+					query: 'logistics',
 					fields: {
 						title: { kind: 'text' },
 						code: { kind: 'text', optional: true }

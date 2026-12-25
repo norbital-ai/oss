@@ -44,15 +44,15 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			notes: {
-				outputs: { default: { notes: { fields: 'all' } } },
+				queries: { default: { notes: { fields: 'all' } } },
 				create: { columns: { notes: ['title'] } }
 			},
 			docs: {
-				outputs: { default: { docs: { fields: 'all' } } },
+				queries: { default: { docs: { fields: 'all' } } },
 				create: { columns: { docs: ['title', 'file'] } }
 			},
 			secrets: {
-				outputs: { default: { secrets: { fields: 'all' } } },
+				queries: { default: { secrets: { fields: 'all' } } },
 				create: { columns: { secrets: ['title', 'file'] } }
 			}
 		},
@@ -64,8 +64,8 @@ const manifest = Result.getOrThrow(
 			ops: {
 				description: 'Ops',
 				grants: {
-					notes: { outputs: { default: {} }, create: {} },
-					docs: { outputs: { default: {} } }
+					notes: { queries: { default: {} }, create: {} },
+					docs: { queries: { default: {} } }
 				},
 				capabilities: { automations: ['report', 'long', 'bundle', 'read_doc'] }
 			}
@@ -95,7 +95,7 @@ const source = `import { Effect } from 'effect'; export default { automation: {
 		yield* ctx.progress({ ratio: 0.1, text: 'start' });
 		yield* ctx.web.read('https://hq.example/pause');
 		if (input.title === 'progress') yield* ctx.progress({ ratio: 0.5, text: 'half' });
-		yield* ctx.act({ 'notes.create': [{ title: input.title }] });
+		yield* ctx.create.notes([{ title: input.title }]);
 		return 'finished';
 	} },
 	bundle: { body: function* (_, ctx) {

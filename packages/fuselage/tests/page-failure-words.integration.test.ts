@@ -25,7 +25,7 @@ const orders = split_model('orders', {
 		one_number: { unique: ['number', 'placed_on'] },
 		some: { check: { quantity: { gt: 0 } } }
 	},
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['number', 'placed_on', 'quantity', 'scan'] }
 });
 const manifest: EngineManifest = {
@@ -69,8 +69,8 @@ it.live('a refused act and upload name what the person sees; a read that broke i
 			for (const locale of ['en', 'zh'] as const) {
 				const ctx = yield* page(locale);
 				const refusal = (row: object) =>
-					Effect.map(Effect.flip(ctx.act({ 'orders.create': [{ ...order, ...row }] })), ({ message }) => said.push(message));
-				if (locale === 'en') yield* ctx.act({ 'orders.create': [order] });
+					Effect.map(Effect.flip(ctx.native_act({ 'orders.create': [{ ...order, ...row }] })), ({ message }) => said.push(message));
+				if (locale === 'en') yield* ctx.native_act({ 'orders.create': [order] });
 				yield* refusal({});
 				yield* refusal({ number: 'A-2', quantity: 0 });
 				yield* refusal({ number: 'A-3', quantity: 'many' });
@@ -99,7 +99,7 @@ it.live('a refused act and upload name what the person sees; a read that broke i
 			t.fakes.logs.splice(0);
 			yield* t.db.returning(Schema.Unknown, { text: 'ALTER TABLE orders RENAME TO gone', params: [] });
 			const ctx = yield* page('en');
-			const read = { m: 'query', a: [{ orders: { limit: 1 } }] } as const;
+			const read = { m: 'view', a: [{ orders: { limit: 1 } }] } as const;
 			expect(yield* Effect.flip(ctx.native_query(read, Schema.Json))).toMatchObject({
 				message: 'Something went wrong on our side. Try again; if it keeps happening, tell an administrator.'
 			});

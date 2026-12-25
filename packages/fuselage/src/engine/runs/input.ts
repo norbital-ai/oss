@@ -35,9 +35,9 @@ export const loadInputRows = Effect.fn('Runs.loadInputRows')(function* (
 			Effect.mapError((error) => FuselageError.make('invalid_input', 'decode', `${field}: ${error.message}`))
 		);
 		if (ids.length === 0) { loaded[field] = []; continue; }
-		const output = yield* exposure_of(catalog, kind.of).pipe(Effect.mapError(from_store));
+		const level = yield* exposure_of(catalog, kind.of).pipe(Effect.mapError(from_store));
 		queries.push(yield* request(catalog, { [kind.of]: {
-			output: 'default', fields: default_fields(output, true), where: { id: { in: ids } }, limit: ids.length
+			query: 'default', fields: default_fields(level, true), where: { id: { in: ids } }, limit: ids.length
 		} }));
 		wanted.push({ field, model: kind.of, ids });
 	}

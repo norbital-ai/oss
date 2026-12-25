@@ -47,7 +47,7 @@ const initial: EngineManifest = {
 		}
 	},
 	relationships: {},
-	exposures: { entry: { outputs: { default: { entry: { fields: 'all' } } } } },
+	exposures: { entry: { queries: { default: { entry: { fields: 'all' } } } } },
 	policies: {}
 };
 const extended: EngineManifest = {
@@ -464,7 +464,7 @@ describe('committed workspace migrations', () => {
 								fields: { title: { kind: 'text', was: 'name' } }
 							}
 						},
-						exposures: { entry: { outputs: { default: { entry: { fields: 'all' } } } } }
+						exposures: { entry: { queries: { default: { entry: { fields: 'all' } } } } }
 					};
 					yield* prepare_migrations(directory, next, { kind: 'generate' });
 					expect(yield* fs.readFileString(join(source, original.name))).toBe(original.sql);

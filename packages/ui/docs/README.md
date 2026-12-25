@@ -37,10 +37,10 @@ Use `Form` and `RecordShell` for record editing; they own loading, drafts and mu
 `RecordShell` always keeps its native header and footer outside the scrolling content, including custom
 representations and read-only records. Its `footer` and `footer_actions` decorate that existing footer;
 workspace code supplies the body instead of recreating the frame or putting the whole record in a scrollport.
-Table, Board, RecordShell and the pickers read the caller's view output of the model
-(`ModelExposure.output`: `default` when granted, else the first granted named output).
+Table, Board, RecordShell and the pickers read the caller's view query of the model
+(`ModelExposure.query`: `default` when granted, else the first granted named query).
 For custom workspace reads, use the `ctx` prop and capture reactive arguments in `$derived`.
-`ctx.query(request)` returns a `Query<T>` whose `.current`, `.error` and `.loading` subscribe
+`ctx.query.<model>({ name, … })` returns a `Query<T>` whose `.current`, `.error` and `.loading` subscribe
 when read in a component. The same query reads once when awaited in an event handler and composes
 as an Effect with `yield*`.
 
@@ -50,12 +50,14 @@ as an Effect with `yield*`.
 	import type { PageContext } from '@norbital-ai/fuselage/page';
 	let { ctx, selected }: { ctx: PageContext; selected: Id<'orders'> | null } = $props();
 	const order = $derived(
-		selected === null ? null : ctx.query({ orders: { where: { id: { eq: selected } }, limit: 1 } })
+		selected === null
+			? null
+			: ctx.query.orders({ name: 'default', where: { id: { eq: selected } }, limit: 1 })
 	);
 </script>
 
-{#if order?.loading}<p>Loading…</p>{:else if order?.current?.orders.rows[0]}<p>
-		{order.current.orders.rows[0].number}
+{#if order?.loading}<p>Loading…</p>{:else if order?.current?.rows[0]}<p>
+		{order.current.rows[0].number}
 	</p>{/if}
 ```
 
@@ -101,7 +103,7 @@ The controller retains its field permissions, state locks, drafts and native chi
    record passes `on_open` (`Table`, `Board`, `Map`).
 6. A custom grid sits under `CustomView`'s toolbar; `WorkspaceOperations` does.
 
-A page's write is one call: `const save = use_act(ctx)`, then `save.run(ctx.act({ … }), { saved, then, catch })`.
+A page's write is one call: `const save = use_act(ctx)`, then `save.run(ctx.update.orders([…]), { saved, then, catch })`.
 `save.pending` is true while it runs; the commit, the hold or the typed failure is toasted in the shared words, then
 `then` receives the success or `catch` the failure. A chain (an upload, its write, a follow-up) is one Effect.
 
@@ -120,7 +122,7 @@ approval. A page adds ad-hoc rows (running an automation by hand) with
 toolbar={{
 	actions: [
 		{ icon: 'lucide:check', name: ctx.t('settle'), description: ctx.t('settle_hint'), requires_selection: true,
-			run: (ids) => settle(ids) }, // the selected ids: read their rows' `revision`, then return one `ctx.act`
+			run: (ids) => settle(ids) }, // the selected ids: read their rows' `revision`, then return one `ctx.update`
 		{ icon: 'lucide:refresh-cw', name: ctx.t('refresh'), run: () => ctx.run('catalogue_refresh', {}) }
 	]
 }}
@@ -128,7 +130,7 @@ toolbar={{
 
 The menu derives each row's state from what `run` returns: nothing closes the menu; an Effect is
 pending (spinner, disabled) then Done, or its typed failure is shown in the row and as a toast.
-An act's committed or pending-approval answer is toasted; a start Effect's `id` and `automation`
+A write's committed or pending-approval answer is toasted; a start Effect's `id` and `automation`
 let the toolbar show its live run. Return the Effect directly; the toolbar owns its execution
 and teardown.
 `requires_selection` turns selection on and disables the row until records are selected; without it the row runs

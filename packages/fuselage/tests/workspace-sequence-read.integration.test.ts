@@ -6,18 +6,14 @@ import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { ACME, manifest, seed } from './engine-fixture.ts';
 
 it.effect(
-	'explicit workspace reads retain native sequence labels without changing default stored rows or allocating another sequence',
+	'a workspace read carries the native sequence label without allocating another sequence',
 	() =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const guest = {
 					source: `export default { model: { orders: { bodies: { update: function* (changes, ctx) {
 		const ids = changes.map(({ before }) => before.id);
-		// one model is one root per request: the labelled read and the ordinary one are two requests
-		const { orders: labels } = yield* ctx.query({ orders: { where: { id: { in: ids } }, fields: ['number'] } });
-		const { orders: ordinary } = yield* ctx.query({ orders: { where: { id: { in: ids } } } });
-		if (ordinary.rows.some((row) => Object.hasOwn(row, 'number') || Object.hasOwn(row, 'total'))) yield* ctx.refuse('ordinary rows exposed derived fields');
-		if (labels.rows.some((row) => Object.keys(row).sort().join(',') !== 'id,number')) yield* ctx.refuse('sequence projection read other fields');
+		const labels = yield* ctx.query.orders({ name: 'default', where: { id: { in: ids } }, });
 		return changes.map(({ before, set }) => set.status === 'submitted' ? { ...set, note: labels.rows.find((label) => label.id === before.id).number } : set);
 	} } } } };`
 				};
@@ -67,7 +63,7 @@ it.effect(
 					if (revision === undefined) throw new Error('update returned no record');
 					expect(
 						(yield* q_reply(route, as.authority, {
-							reads: [{ m: 'query', a: [{ orders: { where: { id: { eq: id } } } }] }]
+							reads: [{ m: 'view', a: [{ orders: { where: { id: { eq: id } } } }] }]
 						})).answers[0]
 					).toMatchObject({ orders: { rows: [{ number, note: number }] } });
 					expect(

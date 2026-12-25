@@ -19,11 +19,9 @@ import './support/shell.css';
 // served under a path of its own: its stream's lock is no other file's
 const BASE = '/page-load';
 const ORDERS = {
-	orders: {
-		rows: [{ id: '0199a000-0000-7000-8000-000000000001', title: 'Order #1', amount: 100 }],
-		next: null,
-		total: 1
-	}
+	rows: [{ id: '0199a000-0000-7000-8000-000000000001', title: 'Order #1', amount: 100 }],
+	next: null,
+	total: 1
 };
 const manifest: ShellMountConfig['manifest'] = {
 	workspace: { locale: 'en', tz: 'UTC', landing: { app: 'sales' } },
@@ -73,18 +71,7 @@ const boot: ShellBoot = {
 	push: null,
 	visitor: null,
 	automations: {},
-	read_catalog: {
-		orders: {
-			default: {
-				orders: {
-					model: 'orders',
-					many: true,
-					list_fields: ['id', 'title', 'amount'],
-					fields: { id: { kind: 'text' }, title: { kind: 'text' }, amount: { kind: 'int' } }
-				}
-			}
-		}
-	},
+	read_catalog: { models: { orders: { fields: { id: { kind: 'text' }, title: { kind: 'text' }, amount: { kind: 'int' } }, always: [], heavy: [] } }, queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } } },
 	operation_outputs: { automations: {} },
 	surfaces: { inbox: true, runs: true, settings: true, agent: true, studio: true },
 	catalog: {
@@ -158,8 +145,7 @@ const host = () => {
 				unread: 1,
 				requests: []
 			};
-		const first = read.a[0];
-		return typeof first === 'object' && first !== null && 'orders' in first ? ORDERS : undefined;
+		return read.m === 'query' && read.a[0] === 'orders' ? ORDERS : undefined;
 	};
 	const fetch: typeof globalThis.fetch = async (input, init) => {
 		const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -265,7 +251,7 @@ it.live('tabs share a view by a native digest of the boot, never by hashing its 
 			operation_outputs: boot.operation_outputs
 		};
 		const fuselage = yield* create_fuselage(config);
-		const read: WireRead = { m: 'query', a: [{ orders: {} }] };
+		const read: WireRead = { m: 'query', a: ['orders', { name: 'default' }] };
 		yield* fuselage.observe({ read }, Schema.Unknown).pipe(
 			Stream.take(1),
 			Stream.runDrain,

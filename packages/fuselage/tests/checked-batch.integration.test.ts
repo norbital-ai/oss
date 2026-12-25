@@ -33,12 +33,12 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		customers: {
-			outputs: { default: { customers: { fields: 'all' } } },
+			queries: { default: { customers: { fields: 'all' } } },
 			create: { columns: { customers: ['name', 'note'] } },
 			update: { columns: { customers: ['name', 'note'] } }
 		},
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['title'] } }
 		}
 	},
@@ -47,24 +47,24 @@ const manifest: EngineManifest = {
 			description: 'Writes both models',
 			capabilities: { automations: ['followup'] },
 			grants: {
-				customers: { outputs: { default: {} }, create: {}, update: {} },
-				orders: { outputs: { default: {} }, create: {} }
+				customers: { queries: { default: {} }, create: {}, update: {} },
+				orders: { queries: { default: {} }, create: {} }
 			}
 		},
 		restricted: {
 			description: 'Writes customers only',
 			grants: {
-				customers: { outputs: { default: {} }, create: {}, update: {} },
-				orders: { outputs: { default: {} } }
+				customers: { queries: { default: {} }, create: {}, update: {} },
+				orders: { queries: { default: {} } }
 			}
 		},
 		requester: {
 			description: 'Requests customer creation',
-			grants: { customers: { outputs: { default: {} }, create: { verdict: true } } }
+			grants: { customers: { queries: { default: {} }, create: { verdict: true } } }
 		},
 		reviewer: {
 			description: 'Reviews requests',
-			grants: { customers: { outputs: { default: {} } } }
+			grants: { customers: { queries: { default: {} } } }
 		}
 	},
 	automations: {
@@ -79,7 +79,7 @@ const manifest: EngineManifest = {
 const guest = program(`import { Effect } from 'effect';
 export default {
  automation:{
-  followup:{body:function*(input,ctx){return yield* ctx.act(input.operations);}}
+  followup:{body:function*(input,ctx){return yield* ctx.transaction(Object.entries(input.operations).map(([callable, rows]) => { const [model, verb] = callable.split('.'); return ctx[verb][model](rows); }));}}
  },
  policy:{requester:{grants:{customers:{create:{verdict:function*(_rows,ctx){return ctx.approve({ steps: [{ name: 'Review', teams: ['Reviewers'] }] });}}}}}}
 };`);
@@ -94,7 +94,7 @@ const fixture = Effect.gen(function* () {
 	const restricted = t.member(['restricted']);
 	const requester = t.member(['requester'], { teams: ['Requesters'], team_path: ['Requesters'] });
 	const reviewer = t.member(['reviewer'], { teams: ['Reviewers'], team_path: ['Reviewers'] });
-	yield* (yield* t.as(t.admin)).query({ customers: {} });
+	yield* (yield* t.as(t.admin)).query.customers({ name: 'default' });
 	const calls = Context.get(context, Callables);
 	const writerAuthority = (yield* t.as(writer)).authority;
 	const bindings = () => ({
@@ -197,15 +197,15 @@ it.live(
 				expect(yield* f.count('customers')).toBe(1);
 				expect(yield* f.count('orders')).toBe(1);
 				const denied = yield* Effect.flip(
-					(yield* f.t.body_acts(f.restricted))(inputs({
+					(yield* f.t.body_writer(f.restricted)).wire_act(inputs({
 						'customers.create': [{ name: 'Also roll back' }],
 						'orders.create': [{ title: 'Forbidden' }]
 					}))
 				);
 				expect(denied).toMatchObject({ _tag: 'ActRefused', code: 'forbidden' });
 				expect(yield* f.count('customers')).toBe(1);
-				// Operation lists fail at the guest JSON boundary.
-				expect(yield* f.dynamic_json([{ callable: 'customers.import', input: {} }])).toMatchObject({
+				// A write that is no list fails where the guest's JSON is decoded.
+				expect(yield* f.dynamic_json({ 'customers.create': {} })).toMatchObject({
 					_tag: 'Some',
 					value: { state: 'failed', error: { code: 'invalid_input' } }
 				});
@@ -233,14 +233,14 @@ it.live(
 						text: 'SELECT output FROM sys_run WHERE id = $1',
 						params: [id]
 					})
-				).toMatchObject({ kind: 'committed', output: { 'customers.create': null } });
+				).toMatchObject({ kind: 'committed', output: [null] });
 				const created = yield* f.batch([
                     { model: 'customers', verb: 'create', input: [{ name: 'Second', note: 'Original' }] }
                 ]);
                 if (created.outcome.kind !== 'committed') throw new Error('The customer did not commit.');
                 const record = created.outcome.records[0];
                 if (record === undefined) throw new Error('The batch returned no customer.');
-                const acts = yield* f.t.body_acts(f.writer);
+                const { wire_act: acts } = yield* f.t.body_writer(f.writer);
                 const atomic = (input: Readonly<Record<string, Json>>) => acts(input);
                 expect(yield* atomic({ 'customers.import': {
                     rows: [{ name: 'Second', note: 'Updated' }], on_conflict: 'update'
@@ -248,7 +248,7 @@ it.live(
                 expect(yield* atomic({ 'customers.import': {
                     rows: [{ name: 'Second', note: 'Ignored' }], on_conflict: 'keep'
                 } })).toMatchObject({ kind: 'committed' });
-                expect(yield* f.dynamic_json({ 'customers.upsert': [{ name: 'Second' }] })).toMatchObject({
+                expect(yield* f.dynamic_json({ 'customers.erase': [{ name: 'Second' }] })).toMatchObject({
                     _tag: 'Some', value: { state: 'failed', error: { code: 'unknown_callable' } }
                 });
                 expect(yield* Effect.flip(atomic({ 'customers.update': [{
@@ -271,7 +271,7 @@ it.live(
 		Effect.scoped(
 			Effect.gen(function* () {
 				const f = yield* fixture;
-				const checked = yield* (yield* f.t.body_acts(f.requester))(inputs({ 'customers.create': [{ name: 'Held checked' }] }));
+				const checked = yield* (yield* f.t.body_writer(f.requester)).wire_act(inputs({ 'customers.create': [{ name: 'Held checked' }] }));
 				for (const result of [checked]) {
 					expect(result.kind).toBe('pending_approval');
 					expect('output' in result).toBe(false);

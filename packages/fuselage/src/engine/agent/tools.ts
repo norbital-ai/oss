@@ -17,7 +17,7 @@ import {
 	bindWalkthrough
 } from './tools/conversation.ts';
 import { geocodeTool } from './tools/definitions.ts';
-import { bindDescribeWorkspaceTool, bindSkillTool, type Declarations } from './tools/describe.ts';
+import { bindDescribeWorkspaceTool, bindSkillTool } from './tools/describe.ts';
 import { briefing } from './tools/facts.ts';
 import { callablesFor, mcpNames, ok, scriptHttp, syncsFor, workspaceScope } from './tools/helpers.ts';
 import { bindContributedTools } from './tools/host.ts';
@@ -29,6 +29,7 @@ import { bindHistory, bindMemory, bindReadMessages } from './tools/recall.ts';
 import { bindApprovals, bindReads } from './tools/records.ts';
 import { bindScript } from './tools/script.ts';
 import { bindSettings } from './tools/settings.ts';
+import type { Declarations } from './tools/shapes.ts';
 import { bindSourceTools, visibleSource } from './tools/source.ts';
 import { toolTable } from './tools/table.ts';
 import { APPROVE, type AddTool, type Catalogue, type ToolContext } from './tools/types.ts';
@@ -128,7 +129,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	return {
 		direct: offered.filter((tool) => tool.caller !== 'script'),
-		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, client: agent ? 'writes' : 'reads', described: true }),
+		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, client: agent ? 'writes' : 'reads', described: true, settings: scope.settings }),
 		available: [...offered, ...mcpTools],
 		index: catalogueIndex(
 			e.manifest,
@@ -156,7 +157,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			syncs,
 			member === null ? 'none' : administers
 		),
-		briefing: (keys, changes) => briefing(x, keys, changes),
+		briefing: (keys, changes) => briefing(x, declared, keys, changes),
 		warm: warmChecker(x.typeService, declared.scopeDts),
 		presentation: table.presentation,
 		run: table.run

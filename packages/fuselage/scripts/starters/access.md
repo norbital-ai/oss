@@ -7,7 +7,7 @@ import { policy } from '@norbital-ai/fuselage';
 const where = { <owner>: { eq: { var: 'actor.id' } } } as const;
 export default policy({
 	description: '<what holders may do>',
-	grants: { <model>: { outputs: { default: { where } }, create: { where }, update: { where, fields: ['<editable>'] } } }
+	grants: { <model>: { queries: { default: { where } }, create: { where }, update: { where, fields: ['<editable>'] } } }
 });
 ```
 

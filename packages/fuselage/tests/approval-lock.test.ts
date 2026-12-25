@@ -38,7 +38,7 @@ const manifest = (
 	exposures: Object.fromEntries(
 		Object.keys(models).map((name): [string, EngineManifest['exposures'][string]] => [
 			name,
-			{ outputs: { default: { [name]: { fields: 'all' } } }, delete: {} }
+			{ queries: { default: { [name]: { fields: 'all' } } }, delete: {} }
 		])
 	),
 	policies,
@@ -114,7 +114,7 @@ describe('approval relationship traversal', () => {
 			{
 				requester: {
 					description: 'Requests root deletion: its delete check may approve',
-					grants: { root: { outputs: { default: {} }, delete: { verdict: true } } }
+					grants: { root: { queries: { default: {} }, delete: { verdict: true } } }
 				}
 			}
 		);

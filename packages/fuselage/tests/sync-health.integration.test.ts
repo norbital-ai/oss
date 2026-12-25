@@ -32,7 +32,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		contacts: {
-			outputs: { default: { contacts: { fields: 'all' } } },
+			queries: { default: { contacts: { fields: 'all' } } },
 			syncs: { crm: { with: 'crm', read: true, write: true } }
 		}
 	},
@@ -43,7 +43,7 @@ const manifest: EngineManifest = {
 		self: {
 			description: 'Manages their own integration instances',
 			grants: {
-				sys_integration: { outputs: { default: {} }, update: { verdict: true } }
+				sys_integration: { queries: { default: {} }, update: { verdict: true } }
 			}
 		}
 	},

@@ -44,7 +44,7 @@ const manifest: EngineManifest = Result.getOrThrow(
 			reader: {
 				description: 'Read all integration rows',
 				grants: {
-					sys_integration: { outputs: { default: {} } }
+					sys_integration: { queries: { default: {} } }
 				}
 			}
 		},
@@ -56,20 +56,18 @@ const manifest: EngineManifest = Result.getOrThrow(
 );
 
 const Integrations = Schema.Struct({
-	sys_integration: Schema.Struct({
-		rows: Schema.Array(
-			Schema.Struct({
-				id: Schema.String,
-				name: Schema.String,
-				integration: Schema.String,
-				owner: Schema.NullOr(Schema.String),
-				active: Schema.Boolean,
-				revision: Schema.Number
-			})
-		),
-		next: Schema.NullOr(Schema.String),
-		total: Schema.Number
-	})
+	rows: Schema.Array(
+		Schema.Struct({
+			id: Schema.String,
+			name: Schema.String,
+			integration: Schema.String,
+			owner: Schema.NullOr(Schema.String),
+			active: Schema.Boolean,
+			revision: Schema.Number
+		})
+	),
+	next: Schema.NullOr(Schema.String),
+	total: Schema.Number
 });
 
 layer(TestWorkspace.layer({ manifest }))('personal connections and integration scope', (it) => {
@@ -83,24 +81,24 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 			// scope: 'personal' allows owner = member, refuses owner = null even as admin
 			expect(
 				yield* Effect.flip(
-					admin.act({
+					admin.wire_act({
 						'sys_integration.create': [{ integration: 'gcal', name: 'Shared Cal', owner: null }]
 					})
 				)
 			).toMatchObject({ _tag: 'ActRefused' });
-			const ownCal = yield* admin.act({
+			const ownCal = yield* admin.wire_act({
 				'sys_integration.create': [{ integration: 'gcal', name: 'Alice Cal', owner: userId(alice.id) }]
 			});
 			expect(ownCal.kind).toBe('committed');
 
 			// custom email without scope defaults to 'workspace': allows owner = null, refuses owner = member
-			const desk = yield* admin.act({
+			const desk = yield* admin.wire_act({
 				'sys_integration.create': [{ integration: 'desk_mail', name: 'Support Desk', owner: null }]
 			});
 			expect(desk.kind).toBe('committed');
 			expect(
 				yield* Effect.flip(
-					admin.act({
+					admin.wire_act({
 						'sys_integration.create': [
 							{ integration: 'desk_mail', name: 'Personal Desk', owner: userId(alice.id) }
 						]
@@ -111,14 +109,14 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 			// built-in whatsapp is the workspace's number: owner = null only; a member's own is personal_whatsapp, owner = member only
 			expect(
 				(
-					yield* admin.act({
+					yield* admin.wire_act({
 						'sys_integration.create': [{ integration: 'whatsapp', name: 'Main WA', owner: null }]
 					})
 				).kind
 			).toBe('committed');
 			expect(
 				yield* Effect.flip(
-					admin.act({
+					admin.wire_act({
 						'sys_integration.create': [
 							{ integration: 'whatsapp', name: 'Alice WA', owner: userId(alice.id) }
 						]
@@ -127,7 +125,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 			).toMatchObject({ _tag: 'ActRefused' });
 			expect(
 				(
-					yield* admin.act({
+					yield* admin.wire_act({
 						'sys_integration.create': [
 							{ integration: 'personal_whatsapp', name: 'Alice WA', owner: userId(alice.id) }
 						]
@@ -136,7 +134,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 			).toBe('committed');
 			expect(
 				yield* Effect.flip(
-					admin.act({
+					admin.wire_act({
 						'sys_integration.create': [
 							{ integration: 'personal_whatsapp', name: 'Shared WA', owner: null }
 						]
@@ -159,7 +157,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				const extCaller = yield* t.as(external);
 
 				// Bob creates his own whatsapp and gcal accounts
-				const createdWa = yield* bobCaller.act({
+				const createdWa = yield* bobCaller.wire_act({
 					'sys_integration.create': [
 						{ integration: 'personal_whatsapp', name: 'Bob WA', owner: userId(bob.id) }
 					]
@@ -169,13 +167,13 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 					createdWa.kind === 'committed' ? createdWa.records[0]?.id : undefined;
 				if (waId === undefined) throw new Error('Missing created whatsapp id');
 
-				const createdCal = yield* bobCaller.act({
+				const createdCal = yield* bobCaller.wire_act({
 					'sys_integration.create': [{ integration: 'gcal', name: 'Bob Cal', owner: userId(bob.id) }]
 				});
 				expect(createdCal.kind).toBe('committed');
 
 				// Carol creates her own whatsapp account
-				const carolWa = yield* carolCaller.act({
+				const carolWa = yield* carolCaller.wire_act({
 					'sys_integration.create': [
 						{ integration: 'personal_whatsapp', name: 'Carol WA', owner: userId(carol.id) }
 					]
@@ -186,28 +184,26 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 
 				// Carol (without reader policy) reads ONLY her own allowed rows
 				const carolRows = yield* Schema.decodeUnknownEffect(Integrations)(
-					yield* carolCaller.query({
-						sys_integration: {
-							fields: ['name', 'integration', 'owner', 'active', 'revision'],
+					yield* carolCaller.query.sys_integration({
+							name: 'default',
 							limit: 50
-						}
-					})
+						})
 				);
-				expect(carolRows.sys_integration.rows.map((r) => [r.integration, r.owner])).toEqual([
+				expect(carolRows.rows.map((r) => [r.integration, r.owner])).toEqual([
 					['personal_whatsapp', carol.id]
 				]);
 
 				// Refused creates: workspace owner=null, other owner, unallowed integration (email), envoy field, external actor
 				expect(
 					yield* Effect.flip(
-						bobCaller.act({
+						bobCaller.wire_act({
 							'sys_integration.create': [{ integration: 'personal_whatsapp', name: 'Shared', owner: null }]
 						})
 					)
 				).toMatchObject({ _tag: 'ActRefused' });
 				expect(
 					yield* Effect.flip(
-						bobCaller.act({
+						bobCaller.wire_act({
 							'sys_integration.create': [
 								{ integration: 'personal_whatsapp', name: 'For Carol', owner: userId(carol.id) }
 							]
@@ -216,7 +212,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				).toMatchObject({ _tag: 'ActRefused' });
 				expect(
 					yield* Effect.flip(
-						bobCaller.act({
+						bobCaller.wire_act({
 							'sys_integration.create': [{ integration: 'email', name: 'Bob Mail', owner: userId(bob.id) }]
 						})
 					)
@@ -226,12 +222,12 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 						{ integration: 'personal_whatsapp', name: 'Envoy WA', owner: bob.id, envoy: 'e1' }
 					]
 				};
-				expect(yield* Effect.flip(bobCaller.act(withEnvoy))).toMatchObject({
+				expect(yield* Effect.flip(bobCaller.wire_act(withEnvoy))).toMatchObject({
 					_tag: 'ActRefused'
 				});
 				expect(
 					yield* Effect.flip(
-						extCaller.act({
+						extCaller.wire_act({
 							'sys_integration.create': [
 								{ integration: 'personal_whatsapp', name: 'Ext WA', owner: userId(external.id) }
 							]
@@ -246,7 +242,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				expect(yield* t.integrations.may(carol, waId)).toBe(false);
 				expect(
 					yield* Effect.flip(
-						bobCaller.act({
+						bobCaller.wire_act({
 							'sys_integration.update': [
 								{ target: { id: integrationId(carolWaId) }, set: { name: 'Hijacked' } }
 							]
@@ -255,7 +251,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				).toMatchObject({ _tag: 'ActRefused' });
 				expect(
 					yield* Effect.flip(
-						bobCaller.act({
+						bobCaller.wire_act({
 							'sys_integration.delete': [{ target: { id: integrationId(carolWaId) } }]
 						})
 					)
@@ -264,7 +260,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				// Bob CAN update his own account's name, active, and listening scope (`listen`), and delete it
 				expect(
 					(
-						yield* bobCaller.act({
+						yield* bobCaller.wire_act({
 							'sys_integration.update': [
 								{
 									target: { id: integrationId(waId) },
@@ -342,7 +338,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 
 				expect(
 					(
-						yield* bobCaller.act({
+						yield* bobCaller.wire_act({
 							'sys_integration.update': [
 								{ target: { id: integrationId(waId) }, set: { active: false } }
 							]
@@ -351,7 +347,7 @@ layer(TestWorkspace.layer({ manifest }))('personal connections and integration s
 				).toBe('committed');
 				expect(
 					(
-						yield* bobCaller.act({
+						yield* bobCaller.wire_act({
 							'sys_integration.delete': [{ target: { id: integrationId(waId) } }]
 						})
 					).kind

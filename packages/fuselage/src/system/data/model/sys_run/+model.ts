@@ -52,7 +52,7 @@ export default bind_system_model('sys_run')({
 	},
 	constraints: { key: { unique: ['key'] } },
 	table: { primary: 'text' },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	indexes: {
 		by_due_at: { on: ['due_at'], where: { state: { eq: 'queued' } } },
 		by_automation_state: { on: ['automation', 'state'] },

@@ -38,18 +38,18 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		shifts: {
-			outputs: { default: { shifts: { fields: 'all' } } },
+			queries: { default: { shifts: { fields: 'all' } } },
 			create: { columns: { shifts: ['code', 'deadline_at', 'done'] } },
 			update: { columns: { shifts: ['code', 'deadline_at', 'done'] } },
 			delete: {}
 		},
 		settings: {
-			outputs: { default: { settings: { fields: 'all' } } },
+			queries: { default: { settings: { fields: 'all' } } },
 			create: { columns: { settings: ['name'] } },
 			update: { columns: { settings: ['name'] } }
 		},
 		logs: {
-			outputs: { default: { logs: { fields: 'all' } } },
+			queries: { default: { logs: { fields: 'all' } } },
 			create: { columns: { logs: ['note'] } }
 		}
 	},
@@ -57,9 +57,9 @@ const manifest = {
 		ops: {
 			description: 'Ops',
 			grants: {
-				shifts: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				settings: { outputs: { default: {} }, create: {}, update: {} },
-				logs: { outputs: { default: {} }, create: {} }
+				shifts: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				settings: { queries: { default: {} }, create: {}, update: {} },
+				logs: { queries: { default: {} }, create: {} }
 			},
 			capabilities: { automations: ['horizon', 'fail_wake', 'keyed', 'canceller', 'burst', 'asked', 'twice'] }
 		},
@@ -125,7 +125,7 @@ const guestSource = `export default {
 	automation: {
 		horizon: { body: function* (_, ctx) {
 			const nowMs = Date.parse(ctx.now);
-			const { shifts } = yield* ctx.query({ shifts: { where: { done: { eq: false } }, fields: ['id', 'revision', 'code', 'deadline_at'], limit: 100 } });
+			const shifts = yield* ctx.query.shifts({ name: 'default', where: { done: { eq: false } }, limit: 100 });
 			const due = [];
 			let nextMs = null;
 			for (const s of shifts.rows) {
@@ -136,10 +136,10 @@ const guestSource = `export default {
 			if (due.length > 0) {
 				const cause = ctx.trigger.kind === 'system' ? ctx.trigger.cause : 'person';
 				const sched = ctx.trigger.kind === 'system' && ctx.trigger.cause === 'schedule' ? ctx.trigger.at : '';
-				yield* ctx.act({
-					'shifts.update': due.map((s) => ({ target: { id: s.id, revision: s.revision }, set: { done: true } })),
-					'logs.create': due.map((s) => ({ note: 'fired:' + s.code + ':' + cause + ':' + sched }))
-				});
+				yield* ctx.transaction([
+					ctx.update.shifts(due.map((s) => ({ target: { id: s.id, revision: s.revision }, set: { done: true } }))),
+					ctx.create.logs(due.map((s) => ({ note: 'fired:' + s.code + ':' + cause + ':' + sched })))
+				]);
 			}
 			if (nextMs === null) yield* ctx.unschedule('horizon', 'next');
 			else yield* ctx.schedule('horizon', {}, { at: new Date(nextMs).toISOString(), key: 'next' });
@@ -187,7 +187,7 @@ const guestSource = `export default {
 				return yield* ctx.refuse('boom');
 			}
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'schedule') {
-				yield* ctx.act({ 'logs.create': [{ note: 'keyed:' + ctx.trigger.key + ':' + (input.label ?? '') + ':' + ctx.trigger.at }] });
+				yield* ctx.create.logs([{ note: 'keyed:' + ctx.trigger.key + ':' + (input.label ?? '') + ':' + ctx.trigger.at }]);
 				return;
 			}
 			if (input.op === 'cancel') {
@@ -202,26 +202,24 @@ const guestSource = `export default {
 		} },
 		canceller: { body: function* (input, ctx) {
 			const res = yield* ctx.unschedule('keyed', input.key);
-			yield* ctx.act({ 'logs.create': [{ note: 'cancelled:' + input.key + ':' + String(res.cancelled) }] });
+			yield* ctx.create.logs([{ note: 'cancelled:' + input.key + ':' + String(res.cancelled) }]);
 		} },
 		asked: { body: function* (input, ctx) {
-			yield* ctx.act({ 'logs.create': [{ note: 'asked:' + JSON.stringify(ctx.starter) }] });
+			yield* ctx.create.logs([{ note: 'asked:' + JSON.stringify(ctx.starter) }]);
 			if (input.again) yield* ctx.schedule('asked', {});
 		} },
 		twice: { body: function* (input, ctx) {
-			const read = () => ctx.query({ settings: { fields: ['name'] } });
+			const read = () => ctx.query.settings({ name: 'default' });
 			const first = yield* read();
 			yield* ctx.web.read('https://slow.test');
-			const { settings } = input.again ? yield* read() : first;
-			yield* ctx.act({ 'logs.create': [{ note: 'twice:' + ctx.attempt + ':' + settings.rows.map((row) => row.name).join(',') }] });
+			const settings = input.again ? yield* read() : first;
+			yield* ctx.create.logs([{ note: 'twice:' + ctx.attempt + ':' + settings.rows.map((row) => row.name).join(',') }]);
 		} },
 		burst: { body: function* (_, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
-				yield* ctx.act({
-					'logs.create': [{
-						note: 'burst:' + ctx.trigger.changes.map(({ model, verb }) => model + '.' + verb).sort().join(',') + ':' + String(ctx.trigger.overflow === true)
-					}]
-				});
+				yield* ctx.create.logs([{
+					note: 'burst:' + ctx.trigger.changes.map(({ model, verb }) => model + '.' + verb).sort().join(',') + ':' + String(ctx.trigger.overflow === true)
+				}]);
 			}
 		} }
 	}
@@ -285,7 +283,7 @@ describe('keyed schedule contract', () => {
 			const write = scheduleWrite(c, t.db, {
 				tables: ['settings'], fingerprints: [{ sql, digest }], sourceEpoch: 'test'
 			}, 'true');
-			const changed = yield* ops.act(untyped({ 'settings.create': [{ name: 'later' }] }));
+			const changed = yield* ops.wire_act(untyped({ 'settings.create': [{ name: 'later' }] }));
 			expect(changed.kind).toBe('committed');
 			expect(scheduleConflict(yield* Effect.flip(write(c.sql(next + ' AS next'))))).toBe(true);
 			expect(yield* queued('keyed')).toEqual([]);
@@ -414,7 +412,7 @@ describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 			Effect.gen(function* () {
 				const { t, ops, notes, queued } = yield* fixture();
 				// Two shifts 2 minutes apart (below old 5-min BUCKET_MS) — exact firing, zero depth cliff
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'shifts.create': [
 							{ code: 'S1', deadline_at: '2026-09-25T10:02:13.000Z', done: false },
@@ -566,17 +564,17 @@ describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 			Effect.gen(function* () {
 				const { t, ops, notes, queued } = yield* fixture();
 				// Three separate statements within the 2s batch window → 1 queued run with the 3 changes
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'shifts.create': [{ code: 'B1', deadline_at: '2026-09-25T12:00:00.000Z', done: false }]
 					})
 				);
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'shifts.create': [{ code: 'B2', deadline_at: '2026-09-25T12:00:00.000Z', done: false }]
 					})
 				);
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'shifts.create': [{ code: 'B3', deadline_at: '2026-09-25T12:00:00.000Z', done: false }]
 					})
@@ -588,12 +586,12 @@ describe('reactive schedules (ctx.schedule, ctx.unschedule, batch)', () => {
 				expect(yield* notes()).toEqual(['burst:shifts.create,shifts.create,shifts.create:false']);
 
 				// Cross-model burst (shifts + settings in same 2s window) → 1 run with both
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'shifts.create': [{ code: 'B4', deadline_at: '2026-09-25T12:00:00.000Z', done: false }]
 					})
 				);
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'settings.create': [{ name: 'late_minutes' }]
 					})

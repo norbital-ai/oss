@@ -36,7 +36,7 @@ const manifest: EngineManifest = {
 	exposures: {
 		...base.exposures,
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['title', 'note', 'status'] }, effect: true },
 			update: { columns: { orders: ['title', 'note', 'status'] } },
 			delete: {}
@@ -50,11 +50,11 @@ const manifest: EngineManifest = {
 	policies: {
 		pinger: { description: 'Pings', grants: {} },
 		author: { description: 'Requests orders', grants: { orders: {
-			outputs: { default: {} }, create: { verdict: true }
+			queries: { default: {} }, create: { verdict: true }
 		} } },
-		reviewer: { description: 'Reviews orders', grants: { orders: { outputs: { default: {} } } } },
+		reviewer: { description: 'Reviews orders', grants: { orders: { queries: { default: {} } } } },
 		restricted: { description: 'Only reads visible orders', capabilities: { automations: ['digest'] }, grants: { orders: {
-			outputs: { default: { scopes: { orders: { title: { eq: 'visible' } } } } }, create: {}
+			queries: { default: { scopes: { orders: { title: { eq: 'visible' } } } } }, create: {}
 		} } }
 	},
 };
@@ -157,9 +157,9 @@ describe('notifications from durable model effects', () => {
 		Effect.scoped(Effect.gen(function* () {
 			const f = yield* setup(`function* (_changes, ctx) {
  if (ctx.actor.id !== '${scoped_writer}') return;
- const orders = yield* ctx.query({ orders: { fields: ['title'], limit: 20 } });
- if (orders.orders.rows.length !== 1 || orders.orders.rows[0].title !== 'visible') throw new Error('Writer scope escaped');
- yield* ctx.notify({ title: orders.orders.rows[0].title, to: [{ user: '${recipient}' }], once: 'scoped' });
+ const orders = yield* ctx.query.orders({ name: 'default', limit: 20 });
+ if (orders.rows.length !== 1 || orders.rows[0].title !== 'visible') throw new Error('Writer scope escaped');
+ yield* ctx.notify({ title: orders.rows[0].title, to: [{ user: '${recipient}' }], once: 'scoped' });
 }`);
 			expect((yield* f.writes.acts(one_act(f.request('visible')))).outcome.kind).toBe('committed');
 			expect((yield* f.writes.acts(one_act(f.request('hidden', restricted)))).outcome.kind).toBe('committed');

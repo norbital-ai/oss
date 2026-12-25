@@ -121,7 +121,7 @@ function show(given: {
 			ctx: { ui: { kinds: { locale: 'en' } } },
 			api,
 			fuselage: {
-				act: (acts: Json) =>
+				native_act: (acts: Json) =>
 					hears('act', acts).pipe(
 						Effect.as({
 							kind: 'committed' as const,

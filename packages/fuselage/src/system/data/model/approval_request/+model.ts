@@ -41,6 +41,6 @@ export default bind_system_model('approval_request')({
 	},
 	table: { primary: 'uuid' },
 	// Target labels are searched through `model` and `record` by the query catalogue.
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	indexes: { find: { text: ['model'] } }
 });

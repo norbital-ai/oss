@@ -12,7 +12,7 @@ import {
 	type Handling,
 	type InputOf,
 	ok,
-	readOutputs,
+	readQueries,
 	receipt,
 	requestId,
 	settled,
@@ -79,12 +79,7 @@ function* act(
 ): Handling {
 	const list = Object.entries(i.acts),
 		unheld = list.find(([callable]) => !acts.has(callable) || callable === APPROVE);
-	if (unheld !== undefined)
-		return err(
-			unheld[0].includes('.')
-				? `You may not write '${unheld[0]}'.`
-				: `'${unheld[0]}' is no write: each goes under '<model>.<verb>', as '${unheld[0]}.update'.`
-		);
+	if (unheld !== undefined) return err(`You may not write '${unheld[0]}'.`);
 	const reach = reachOf(x, acts, list);
 	const held =
 		refusedReach(consent, reach) ??
@@ -120,13 +115,13 @@ const readBack = (x: ToolContext, records: Records) => {
 	const { manifest } = x.engine,
 		request = Object.fromEntries(
 			[...Map.groupBy(records, ({ model }) => model)].flatMap(([model, rows]) => {
-				const [output] = readOutputs(manifest, x.authority, model);
-				return output === undefined
+				const [query] = readQueries(manifest, x.authority, model);
+				return query === undefined
 					? []
-					: [[model, { output, where: { id: { in: rows.slice(0, READ_BACK).map(({ id }) => id) } } }] as const];
+					: [[model, { query, where: { id: { in: rows.slice(0, READ_BACK).map(({ id }) => id) } } }] as const];
 			})
 		);
-	return Object.keys(request).length === 0 ? Effect.succeed({}) : clientRead(x, 'query', [request]);
+	return Object.keys(request).length === 0 ? Effect.succeed({}) : clientRead(x, 'view', [request]);
 };
 
 const QueuedRow = Schema.Struct({ id: Schema.String, automation: Schema.String });

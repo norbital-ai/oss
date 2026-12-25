@@ -80,19 +80,19 @@ const manifest = {
 	},
 	exposures: {
 		entity: {
-			outputs: { default: { entity: { fields: 'all' } } },
+			queries: { default: { entity: { fields: 'all' } } },
 			create: { columns: { entity: ['name', 'time_zone'] } },
 			update: { columns: { entity: ['name', 'time_zone'] } },
 			delete: {}
 		},
 		employment: {
-			outputs: { default: { employment: { fields: 'all' } } },
+			queries: { default: { employment: { fields: 'all' } } },
 			create: { columns: { employment: ['code', 'effective_range', 'entity_id'] } },
 			update: { columns: { employment: ['code', 'effective_range', 'entity_id'] } },
 			delete: {}
 		},
 		contract_terms: {
-			outputs: { default: { contract_terms: { fields: 'all' } } },
+			queries: { default: { contract_terms: { fields: 'all' } } },
 			create: {
 				columns: {
 					contract_terms: ['code', 'effective_from', 'signed_contract_period', 'status', 'employment_id']
@@ -106,19 +106,19 @@ const manifest = {
 			delete: {}
 		},
 		tasks: {
-			outputs: { default: { tasks: { fields: 'all' } } },
+			queries: { default: { tasks: { fields: 'all' } } },
 			create: { columns: { tasks: ['title', 'due_on', 'status', 'note', 'entity_id'] } },
 			update: { columns: { tasks: ['title', 'due_on', 'status', 'note', 'entity_id'] } },
 			delete: {}
 		},
 		vehicles: {
-			outputs: { default: { vehicles: { fields: 'all' } } },
+			queries: { default: { vehicles: { fields: 'all' } } },
 			create: { columns: { vehicles: ['plate', 'status', 'last_ping_at', 'next_service_date'] } },
 			update: { columns: { vehicles: ['plate', 'status', 'last_ping_at', 'next_service_date'] } },
 			delete: {}
 		},
 		events_log: {
-			outputs: { default: { events_log: { fields: 'all' } } },
+			queries: { default: { events_log: { fields: 'all' } } },
 			create: { columns: { events_log: ['kind', 'detail', 'at'] } }
 		}
 	},
@@ -126,12 +126,12 @@ const manifest = {
 		ops: {
 			description: 'Ops',
 			grants: {
-				entity: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				employment: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				contract_terms: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				tasks: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				vehicles: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				events_log: { outputs: { default: {} }, create: {} }
+				entity: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				employment: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				contract_terms: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				tasks: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				vehicles: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				events_log: { queries: { default: {} }, create: {} }
 			},
 			capabilities: { automations: ['schedule_local', 'call_schedule', 'spin_self', 'fan_self'] }
 		},
@@ -139,14 +139,14 @@ const manifest = {
 			description: 'Needs approval to create tasks',
 			grants: {
 				tasks: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					create: { verdict: true }
 				}
 			}
 		},
 		approver: {
 			description: 'Approves tasks',
-			grants: { tasks: { outputs: { default: {} } }, approval_request: { outputs: { default: {} } } }
+			grants: { tasks: { queries: { default: {} } }, approval_request: { queries: { default: {} } } }
 		}
 	},
 	automations: {
@@ -292,65 +292,65 @@ const guestSource = `export default {
 	automation: {
 		task_ladder: { body: function* (_, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'time') {
-				yield* ctx.act({ 'events_log.create': [{
+				yield* ctx.create.events_log([{
 					kind: 'task_ladder',
 					detail: ctx.trigger.field + ':' + ctx.trigger.offset + ':' + ctx.trigger.records.join(','),
 					at: ctx.trigger.at
-				}] });
+				}]);
 			}
 		} },
 		anniversary: { body: function* (_, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'time') {
-				yield* ctx.act({ 'events_log.create': [{
+				yield* ctx.create.events_log([{
 					kind: 'anniversary',
 					detail: ctx.trigger.field + ':' + ctx.trigger.records.join(','),
 					at: ctx.trigger.at
-				}] });
+				}]);
 			}
 		} },
 		contract_expiry: { body: function* (_, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'time') {
-				yield* ctx.act({ 'events_log.create': [{
+				yield* ctx.create.events_log([{
 					kind: 'contract_expiry',
 					detail: ctx.trigger.model + '.' + ctx.trigger.field + ':' + ctx.trigger.offset + ':' + ctx.trigger.records.join(','),
 					at: ctx.trigger.at
-				}] });
+				}]);
 			}
 		} },
 		fleet_health: { body: function* (_, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'time') {
-				yield* ctx.act({ 'events_log.create': [{
+				yield* ctx.create.events_log([{
 					kind: 'fleet_health',
 					detail: ctx.trigger.field + ':' + ctx.trigger.offset + ':' + ctx.trigger.records.length,
 					at: ctx.trigger.at
-				}] });
+				}]);
 			}
 		} },
 		annual_notice: { body: function* (_, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'cron') {
-				yield* ctx.act({ 'events_log.create': [{
+				yield* ctx.create.events_log([{
 					kind: 'annual_notice',
 					detail: ctx.trigger.zone,
 					at: ctx.trigger.at
-				}] });
+				}]);
 			}
 		} },
 		task_entered_done: { body: function* (_, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'write') {
-				yield* ctx.act({ 'events_log.create': [{
+				yield* ctx.create.events_log([{
 					kind: 'entered_done',
 					detail: ctx.trigger.changes.map(({ verb, id }) => verb + ':' + id).join(','),
 					at: ctx.now
-				}] });
+				}]);
 			}
 		} },
 		schedule_local: { body: function* (input, ctx) {
 			if (ctx.trigger.kind === 'system' && ctx.trigger.cause === 'schedule') {
-				yield* ctx.act({ 'events_log.create': [{
+				yield* ctx.create.events_log([{
 					kind: 'scheduled',
 					detail: (ctx.trigger.key ?? '') + ':' + (input.label ?? ''),
 					at: ctx.trigger.at
-				}] });
+				}]);
 				return;
 			}
 			if (input.day) {
@@ -369,7 +369,7 @@ const guestSource = `export default {
 			return 'ok:' + input.label;
 		} },
 		spin_self: { body: function* (input, ctx) {
-			yield* ctx.act({ 'events_log.create': [{ kind: 'spin', detail: String(input.remaining), at: ctx.now }] });
+			yield* ctx.create.events_log([{ kind: 'spin', detail: String(input.remaining), at: ctx.now }]);
 			if (input.remaining > 1) {
 				yield* ctx.schedule('spin_self', { remaining: input.remaining - 1 }, { at: ctx.now, key: 'loop' });
 			}
@@ -379,7 +379,7 @@ const guestSource = `export default {
 				for (const part of [1, 2, 3]) yield* ctx.schedule('fan_self', { part }, { key: 'fan:' + part });
 				return;
 			}
-			yield* ctx.act({ 'events_log.create': [{ kind: 'fan', detail: String(input.part), at: ctx.now }] });
+			yield* ctx.create.events_log([{ kind: 'fan', detail: String(input.part), at: ctx.now }]);
 		} }
 	}
 };`;
@@ -417,14 +417,14 @@ describe('automation delivery contract', () => {
 	it.live('drops a stale occurrence when an open task moves between dispatch and claim', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { t, ops, logs, timerCount } = yield* setup('2026-03-04T00:59:00.000Z');
-			const created = yield* ops.act(untyped({
+			const created = yield* ops.wire_act(untyped({
 				'tasks.create': [{ title: 'Moved', due_on: '2026-03-05', status: 'open' }]
 			}));
 			if (created.kind !== 'committed' || created.records[0] === undefined) throw new Error('missing task');
 			const id = created.records[0].id;
 			t.clock.advance('61s');
 			yield* dispatchTimers(t.manifest, t.db, () => 0, Date.parse('2026-03-04T01:00:01Z'));
-			const moved = yield* ops.act(untyped({
+			const moved = yield* ops.wire_act(untyped({
 				'tasks.update': [{ target: { id, revision: 1 }, set: { due_on: '2026-04-05' } }]
 			}));
 			expect(moved.kind).toBe('committed');
@@ -439,13 +439,13 @@ describe('automation delivery contract', () => {
 			const { t, ops, logs, timerCount } = yield* setup('2026-03-04T00:59:00.000Z', `export default {
 				automation: { task_ladder: { body: function* (_, ctx) {
 					const id = ctx.trigger.records[0];
-					yield* ctx.act({
-						'tasks.update': [{ target: { id, revision: 1 }, set: { status: 'done' } }],
-						'events_log.create': [{ kind: 'done', detail: id, at: ctx.trigger.at }]
-					});
+					yield* ctx.transaction([
+						ctx.update.tasks([{ target: { id, revision: 1 }, set: { status: 'done' } }]),
+						ctx.create.events_log([{ kind: 'done', detail: id, at: ctx.trigger.at }])
+					]);
 				} }, task_entered_done: { body: function* () {} } }
 			}`);
-			const created = yield* ops.act(untyped({
+			const created = yield* ops.wire_act(untyped({
 				'tasks.create': [{ title: 'Complete', due_on: '2026-03-05', status: 'open' }]
 			}));
 			if (created.kind !== 'committed' || !created.records[0]) throw new Error('missing task');
@@ -459,7 +459,7 @@ describe('automation delivery contract', () => {
 	it.live('retains a pending reminder through cutover and fences its effects after a move during execution', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { t, ops } = yield* setup('2026-03-04T00:59:00.000Z');
-			const created = yield* ops.act(untyped({
+			const created = yield* ops.wire_act(untyped({
 				'tasks.create': [{ title: 'Moved', due_on: '2026-03-05', status: 'open' }]
 			}));
 			if (created.kind !== 'committed' || !created.records[0]) throw new Error('missing task');
@@ -481,7 +481,7 @@ describe('automation delivery contract', () => {
 			const valid = () => t.db.write({ text: 'SELECT ' + guard + ' AS valid', params: c.params })
 				.pipe(Effect.map((answer) => answer.rows[0]?.valid));
 			expect(yield* valid()).toBe(true);
-			const moved = yield* ops.act(untyped({
+			const moved = yield* ops.wire_act(untyped({
 				'tasks.update': [{ target: { id: task, revision: 1 }, set: { due_on: '2026-04-05' } }]
 			}));
 			expect(moved.kind).toBe('committed');
@@ -492,7 +492,7 @@ describe('automation delivery contract', () => {
 	it.live('keeps the other record when one member of a dispatched batch moves away and back', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { t, ops, logs } = yield* setup('2026-03-04T00:59:00.000Z');
-			const created = yield* ops.act(untyped({
+			const created = yield* ops.wire_act(untyped({
 				'tasks.create': ['Move', 'Stay'].map((title) => ({ title, due_on: '2026-03-05', status: 'open' }))
 			}));
 			if (created.kind !== 'committed') throw new Error('missing tasks');
@@ -501,7 +501,7 @@ describe('automation delivery contract', () => {
 			t.clock.advance('61s');
 			yield* dispatchTimers(t.manifest, t.db, () => 0, Date.parse('2026-03-04T01:00:01Z'));
 			for (const [revision, due_on] of [[1, '2026-04-05'], [2, '2026-03-05']] as const) {
-				const moved = yield* ops.act(untyped({
+				const moved = yield* ops.wire_act(untyped({
 					'tasks.update': [{ target: { id: move.id, revision }, set: { due_on } }]
 				}));
 				expect(moved.kind).toBe('committed');
@@ -553,7 +553,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 			Effect.gen(function* () {
 				const { t, ops, run, logs, timerCount } = yield* setup('2026-03-01T00:00:00.000Z');
 				// Create task with NULL entity_id -> falls back to workspace zone Asia/Singapore (09:00 SGT = 01:00Z)
-				const created = yield* ops.act(
+				const created = yield* ops.wire_act(
 					untyped({
 						'tasks.create': [{ title: 'Follow up', due_on: '2026-03-05', status: 'open' }]
 					})
@@ -580,7 +580,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 					})
 				)[0];
 				if (revRow === undefined) throw new Error('missing revision');
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'tasks.update': [{ target: { id: taskId, revision: revRow.revision }, set: { status: 'done' } }]
 					})
@@ -589,7 +589,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				expect(yield* t.quiet('task_ladder')).toBe(true);
 
 				// Retroactive overdue task: due_on 2026-02-20 (all 4 rungs in the past) -> Decision 1b fires ONLY latest rung (`3d`)
-				const overdue = yield* ops.act(
+				const overdue = yield* ops.wire_act(
 					untyped({
 						'tasks.create': [{ title: 'Overdue', due_on: '2026-02-20', status: 'open' }]
 					})
@@ -608,7 +608,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, ops, logs, timerCount } = yield* setup('2026-01-25T00:00:00.000Z');
-				const eRes = yield* ops.act(
+				const eRes = yield* ops.wire_act(
 					untyped({
 						'entity.create': [
 							{ name: 'SG Co', time_zone: 'Asia/Singapore' },
@@ -620,7 +620,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 					throw new Error('entity failed');
 				const sgId = eRes.records[0].id;
 				const inId = eRes.records[1].id;
-				const empRes = yield* ops.act(
+				const empRes = yield* ops.wire_act(
 					untyped({
 						'employment.create': [
 							{
@@ -633,7 +633,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				);
 				if (empRes.kind !== 'committed' || empRes.records[0] === undefined) throw new Error('emp failed');
 				const empId = empRes.records[0].id;
-				const ctRes = yield* ops.act(
+				const ctRes = yield* ops.wire_act(
 					untyped({
 						'contract_terms.create': [
 							{
@@ -671,7 +671,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 					})
 				)[0];
 				if (ctRevRow === undefined) throw new Error('missing ctRev');
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'contract_terms.update': [{ target: { id: ctId, revision: ctRevRow.revision }, set: { status: 'paused' } }]
 					})
@@ -697,7 +697,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 					})
 				)[0];
 				if (ctRevRow2 === undefined || empRevRow === undefined) throw new Error('missing revisions');
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'contract_terms.update': [{ target: { id: ctId, revision: ctRevRow2.revision }, set: { status: 'active' } }],
 						'employment.update': [{ target: { id: empId, revision: empRevRow.revision }, set: { entity_id: inId } }]
@@ -731,7 +731,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 			Effect.gen(function* () {
 				const { t, ops, run, logs } = yield* setup('2026-03-08T00:00:00.000Z');
 				// Two vehicles ping 2 minutes apart -> +30min rounded up to 5min grain (00:35Z) fires ONCE with both vehicles!
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'vehicles.create': [
 							{ plate: 'V1', status: 'en_route', last_ping_at: '2026-03-08T00:01:00.000Z' },
@@ -760,7 +760,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				]);
 
 				// Dynamic-zone cron: entities in Asia/Singapore (+08) and America/New_York (-05 in Jan)
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({
 						'entity.create': [
 							{ name: 'SG', time_zone: 'Asia/Singapore' },
@@ -787,7 +787,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, ops, run, logs, timerCount } = yield* setup('2026-03-01T00:00:00.000Z');
-				const created = yield* ops.act(
+				const created = yield* ops.wire_act(
 					untyped({ 'tasks.create': [{ title: 'T1', status: 'open', note: 'a' }] })
 				);
 				if (created.kind !== 'committed' || created.records[0] === undefined) throw new Error('task failed');
@@ -796,14 +796,14 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				expect(yield* logs('entered_done')).toEqual([]);
 
 				// Editing `note` while status stays open -> does NOT fire
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({ 'tasks.update': [{ target: { id, revision: 1 }, set: { note: 'b' } }] })
 				);
 				yield* t.run_due();
 				expect(yield* logs('entered_done')).toEqual([]);
 
 				// Entering `status: 'done'` -> fires once
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({ 'tasks.update': [{ target: { id, revision: 2 }, set: { status: 'done' } }] })
 				);
 				yield* t.run_due();
@@ -812,7 +812,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				]);
 
 				// Editing `note` while already `done` -> does NOT re-fire `enters: true`
-				yield* ops.act(
+				yield* ops.wire_act(
 					untyped({ 'tasks.update': [{ target: { id, revision: 3 }, set: { note: 'c' } }] })
 				);
 				yield* t.run_due();
@@ -833,7 +833,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				});
 				const req = yield* t.as(t.member(['requester']));
 				const appr = yield* t.as(t.member(['approver'], { teams: ['approvers'] }));
-				const heldReject = yield* req.act(
+				const heldReject = yield* req.wire_act(
 					untyped({ 'tasks.create': [{ title: 'HeldReject', due_on: '2026-03-10', status: 'open' }] })
 				);
 				expect(heldReject.kind).toBe('pending_approval');
@@ -843,7 +843,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 				}
 				expect(yield* timerCount('task_ladder')).toBe(0);
 
-				const held = yield* req.act(
+				const held = yield* req.wire_act(
 					untyped({ 'tasks.create': [{ title: 'Held', due_on: '2026-03-10', status: 'open' }] })
 				);
 				expect(held.kind).toBe('pending_approval');
@@ -907,7 +907,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 					if (op <= 1 || createdIds.length === 0) {
 						const day = 1 + (nextRand() % 20);
 						const due = `2026-05-${String(day).padStart(2, '0')}`;
-						const r = yield* ops.act(
+						const r = yield* ops.wire_act(
 							untyped({ 'tasks.create': [{ title: `R${step}`, due_on: due, status: 'open' }] })
 						);
 						if (r.kind === 'committed' && r.records[0] !== undefined) {
@@ -918,7 +918,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 						if (item !== undefined) {
 							const nextOpen = !item.open;
 							const day = 2 + (nextRand() % 22);
-							const r = yield* ops.act(
+							const r = yield* ops.wire_act(
 								untyped({
 									'tasks.update': [
 										{
@@ -937,7 +937,7 @@ describe('time triggers, write filters, dynamic crons, and staged schedules', ()
 						const idx = nextRand() % createdIds.length;
 						const item = createdIds.splice(idx, 1)[0];
 						if (item !== undefined) {
-							yield* ops.act(
+							yield* ops.wire_act(
 								untyped({ 'tasks.delete': [{ target: { id: item.id, revision: item.rev } }] })
 							);
 						}
@@ -988,7 +988,7 @@ if (process.env['MEASURE_AUTOMATIONS'] === '1')
 			for (const n of [100, 1000, 5000, 10000]) {
 				while (count < n) {
 					const size = Math.min(250, n - count);
-					const res = yield* ops.act(untyped({
+					const res = yield* ops.wire_act(untyped({
 						'tasks.create': Array.from({ length: size }, (_, i) => ({
 							title: 'Task ' + (i + count), due_on: '2026-03-05', status: 'open'
 						}))

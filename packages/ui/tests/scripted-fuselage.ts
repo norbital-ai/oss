@@ -28,7 +28,7 @@ export type Script = {
 	act?(body: ActBody, key: string): WireOutcome | Effect.Effect<WireOutcome, Error>;
 	sync_control?(body: SyncControlBody, key: string): WireOutcome | Effect.Effect<WireOutcome, Error>;
 	operation_outputs?: FuselageConfig['operation_outputs'];
-	/** The granted read outputs every model view and answer decodes against. */
+	/** The granted queries every model view and answer decodes against. */
 	read_catalog?: ReadCatalog;
 	catalog?: Parameters<typeof view_client>[2];
 	/** The permissions of each row a read that asks for them answers; a `Response` refuses them all. */
@@ -58,15 +58,17 @@ const decodeError = Schema.decodeUnknownOption(WireError);
 const decodeJson = Schema.decodeUnknownSync(Schema.Json);
 const decodeJsonText = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 type Catalog = Parameters<typeof view_client>[2];
-type Level = ReadCatalog[string][string][string];
+type Model = ReadCatalog['models'][string];
+type Paths = ReadCatalog['queries'][string][string];
 
 /**
- * The read outputs a host grants for a model catalogue, as `read_catalog` builds them from the same manifest: each model's
- * `default` (and named `output`) reads its fields, relation refs, `id` and audit columns, nesting its declared layers.
+ * The queries a host grants for a model catalogue, as `read_catalog` builds them from the same manifest: each model's
+ * `default` (and the named one its views read) shows its fields, relation refs, `id` and audit columns, and joins its
+ * declared relations.
  */
 export function read_catalog_of(catalog: Catalog): ReadCatalog {
-	const level = (model: string, exposure: Catalog[string], many: boolean): Level => {
-		const fields: Level['fields'] = {
+	const described = (model: string, exposure: Catalog[string]): Model => {
+		const fields: Model['fields'] = {
 			// the host expands a custom field to JSON of its shape; the fixture knows no shapes
 			...Object.fromEntries(Object.entries(exposure.fields).map(([name, kind]) => {
 				if (kind.kind !== 'custom') return [name, kind];
@@ -83,45 +85,34 @@ export function read_catalog_of(catalog: Catalog): ReadCatalog {
 			id: { kind: 'ref', to: model },
 			...(exposure.audit === false ? {} : { revision: { kind: 'int' } })
 		};
-		// a list reads every field but the heavy ones (json, custom, file), as the store's `default_fields`
-		const list_fields = Object.entries(fields).filter(([, kind]) => !['json', 'custom', 'file'].includes(kind.kind)).map(([name]) => name);
-		return { model, many, list_fields, fields };
+		return { fields, always: [], heavy: Object.keys(fields).filter((name) => ['json', 'custom', 'file'].includes(fields[name]?.kind ?? '')) };
 	};
-	return Object.fromEntries(Object.entries(catalog).map(([model, exposure]) => {
-		const root = level(model, exposure, false);
-		const layers = [
-			// every one-relation nests (fixture catalogues seldom list `layers`)
-			...Object.entries(exposure.relations ?? {}).map(([rel, relation]) => [rel, relation.targets[0], false] as const),
-			...(exposure.many ?? []).map((rel) => [rel, exposure.children?.[rel]?.model, true] as const)
-		].flatMap(([rel, target, many]) => {
-			const nested = target === undefined ? undefined : catalog[target];
-			return target === undefined || nested === undefined ? [] : [[`${model}.${rel}`, level(target, nested, many)] as const];
-		});
-		const nestedLayers = (exposure.layers ?? []).flatMap((path) => {
-			if (!path.includes('.')) return [];
-			let curModel: string | undefined = model;
-			let curMany = false;
-			for (const seg of path.split('.')) {
-				const curExp: Catalog[string] | undefined = curModel === undefined ? undefined : catalog[curModel];
-				if (curExp === undefined) return [];
-				const rel: { readonly targets: readonly string[] } | undefined = curExp.relations?.[seg];
-				const child: { readonly model: string } | undefined = curExp.children?.[seg];
-				if (rel !== undefined) {
-					curModel = rel.targets[0];
-					curMany = false;
-				} else if (child !== undefined) {
-					curModel = child.model;
-					curMany = true;
-				} else return [];
+	const queries = Object.entries(catalog).map(([model, exposure]) => {
+		/** The model a path of relations ends at, and whether it lists rows; `undefined` where the catalogue has none. */
+		const at = (path: string): Paths[string] | undefined => {
+			let of: string | undefined = model, many = false;
+			for (const relation of path.split('.')) {
+				const here: Catalog[string] | undefined = of === undefined ? undefined : catalog[of];
+				many = here?.relations?.[relation] === undefined;
+				of = here?.relations?.[relation]?.targets[0] ?? here?.children?.[relation]?.model;
 			}
-			const leafExp = curModel === undefined ? undefined : catalog[curModel];
-			return curModel === undefined || leafExp === undefined
-				? []
-				: [[`${model}.${path}`, level(curModel, leafExp, curMany)] as const];
-		});
-		const output = { [model]: root, ...Object.fromEntries(layers), ...Object.fromEntries(nestedLayers) };
-		return [model, { default: output, ...(exposure.output === undefined ? {} : { [exposure.output]: output }) }];
-	}));
+			return of === undefined || catalog[of] === undefined ? undefined : { model: of, fields: 'all', ...(many ? { many } : {}) };
+		};
+		// every one-relation nests (fixture catalogues seldom list `layers`)
+		const joined = [...Object.keys(exposure.relations ?? {}), ...(exposure.many ?? []), ...(exposure.layers ?? [])];
+		const paths: Paths = {
+			[model]: { model, fields: 'all' },
+			...Object.fromEntries(joined.flatMap((path) => {
+				const level = at(path);
+				return level === undefined ? [] : [[`${model}.${path}`, level]];
+			}))
+		};
+		return [model, { default: paths, ...(exposure.query === undefined ? {} : { [exposure.query]: paths }) }] as const;
+	});
+	return {
+		models: Object.fromEntries(Object.entries(catalog).map(([model, exposure]) => [model, described(model, exposure)])),
+		queries: Object.fromEntries(queries)
+	};
 }
 
 /**

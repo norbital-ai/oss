@@ -254,7 +254,7 @@ const withComposer = async (
 					});
 					const api = shell_api(fetch, { base: location.origin });
 					// the rail searches no records: a finder read over no models
-					const view = view_client(client, {}, {});
+					const view = view_client(client, { models: {}, queries: {} }, {});
 					const fuselage: typeof client = {
 						...client,
 						file_url: (file, options) => imageFixtures.get(file.id) ?? client.file_url(file, options)

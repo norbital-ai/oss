@@ -1,7 +1,7 @@
 import { required } from './support/required.ts';
 // `ctx.ai.sys_2.infer({ tools: ['read'] })` in an automation: Code Mode runs `run_js` with `tools.read` as the run's
-// policies over several turns (granted outputs, row scopes, bounded pages), then submits; a model outside the policies
-// and an ungranted output are refused, a field outside the granted output never reaches the model, `steps` still caps
+// policies over several turns (granted queries, row scopes, bounded pages), then submits; a model outside the policies
+// and an ungranted query are refused, a field outside the granted query never reaches the model, `steps` still caps
 // the tool turns, and a run whose policies grant no read cannot offer `read`.
 import { type AiRequest, FacilityFailure, Port } from '@norbital-ai/host-api';
 import { describe, expect, it } from '@effect/vitest';
@@ -48,19 +48,19 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		invoices: {
-			outputs: { default: { invoices: { fields: 'all' } } },
+			queries: { default: { invoices: { fields: 'all' } } },
 			create: { columns: { invoices: ['number', 'supplier', 'amount'] }, effect: true },
 			update: { columns: { invoices: ['note'] } }
 		},
 		purchase_orders: {
-			outputs: {
+			queries: {
 				default: { purchase_orders: { fields: 'all' } },
 				matching: { purchase_orders: { fields: ['number', 'supplier', 'amount'] } }
 			},
 			create: { columns: { purchase_orders: ['number', 'supplier', 'amount', 'margin'] } }
 		},
 		ledgers: {
-			outputs: { default: { ledgers: { fields: 'all' } } },
+			queries: { default: { ledgers: { fields: 'all' } } },
 			create: { columns: { ledgers: ['title'] } }
 		}
 	},
@@ -68,17 +68,17 @@ const manifest = {
 		matcher: {
 			description: 'Matches invoices',
 			grants: {
-				invoices: { outputs: { default: {} }, update: {} },
-				purchase_orders: { outputs: { matching: {} } }
+				invoices: { queries: { default: {} }, update: {} },
+				purchase_orders: { queries: { matching: {} } }
 			}
 		},
 		noter: { description: 'Notes ledgers', grants: { ledgers: { create: {} } } },
 		clerk: {
 			description: 'Enters documents',
 			grants: {
-				invoices: { outputs: { default: {} }, create: {}, update: {} },
-				purchase_orders: { outputs: { default: {} }, create: {} },
-				ledgers: { outputs: { default: {} }, create: {} }
+				invoices: { queries: { default: {} }, create: {}, update: {} },
+				purchase_orders: { queries: { default: {} }, create: {} },
+				ledgers: { queries: { default: {} }, create: {} }
 			},
 			capabilities: { automations: ['relay'] }
 		}
@@ -112,14 +112,14 @@ model: { invoices: { bodies: { effect: { create: function* (changes, ctx) {
 automation: {
 	match: { body: function* (input, ctx) {
 		for (const id of input.ids) {
-			const inv = (yield* ctx.query({ invoices: { where: { id: { eq: id } } } })).invoices.rows[0];
+			const inv = (yield* ctx.query.invoices({ name: 'default', where: { id: { eq: id } } })).rows[0];
 			const r = yield* infer(ctx, inv);
-			yield* ctx.act({ 'invoices.update': [{ target: inv, set: { note: Result.isFailure(r) ? 'failed' : JSON.stringify(r.success) } }] });
+			yield* ctx.update.invoices([{ target: inv, set: { note: Result.isFailure(r) ? 'failed' : JSON.stringify(r.success) } }]);
 		}
 	} },
 	relay: { body: function* (input, ctx) {
 		const r = yield* infer(ctx, { number: input.id });
-		yield* ctx.act({ 'ledgers.create': [{ title: Result.isFailure(r) ? r.failure._tag + ': ' + r.failure.reason : 'answered' }] });
+		yield* ctx.create.ledgers([{ title: Result.isFailure(r) ? r.failure._tag + ': ' + r.failure.reason : 'answered' }]);
 	} }
 } };`);
 
@@ -193,7 +193,7 @@ const create = (t: Kit, route: FixtureRoute, callable: string, input: Json) =>
 	);
 const note = (t: Kit, route: FixtureRoute, id: string) =>
 	clerk(t).pipe(Effect.flatMap((authority) => q_reply(route, authority, {
-		reads: [{ m: 'query', a: [{ invoices: { where: { id: { eq: id } }, fields: ['note'] } }] }]
+		reads: [{ m: 'view', a: [{ invoices: { where: { id: { eq: id } }, fields: ['note'] } }] }]
 	})),
 		Effect.map(
 			(reply) =>
@@ -216,7 +216,7 @@ const toolResults = (request: AiRequest) =>
 
 describe("sys_2.infer tools: ['read']", () => {
 	it.live(
-		"reads over two Code Mode turns as the run's policies (refused root and output, a narrow output), then the spent budget leaves only submit and refuse",
+		"reads over two Code Mode turns as the run's policies (refused root and query, a narrow query), then the spent budget leaves only submit and refuse",
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -226,7 +226,7 @@ describe("sys_2.infer tools: ['read']", () => {
 								id: 'r1',
 								name: 'run_js',
 								input: {
-									code: "return await tools.read({ request: { purchase_orders: { output: 'matching', where: { supplier: { eq: 'Acme' } } } } });"
+									code: "return await tools.read({ model: 'purchase_orders', read: { name: 'matching', where: { supplier: { eq: 'Acme' } } } });"
 								}
 							}
 						]),
@@ -234,12 +234,12 @@ describe("sys_2.infer tools: ['read']", () => {
 							{
 								id: 'r2',
 								name: 'run_js',
-								input: { code: 'return await tools.read({ request: { ledgers: {} } });' }
+								input: { code: "return await tools.read({ model: 'ledgers', read: { name: 'default' } });" }
 							},
 							{
 								id: 'r3',
 								name: 'run_js',
-								input: { code: 'return await tools.read({ request: { purchase_orders: {} } });' }
+								input: { code: "return await tools.read({ model: 'purchase_orders', read: { name: 'default' } });" }
 							}
 						]),
 						use([
@@ -275,13 +275,9 @@ describe("sys_2.infer tools: ['read']", () => {
 					const [pageRaw] = toolResults(required(ai.requests[1]));
 					const rows = Schema.decodeUnknownSync(
 						Schema.fromJsonString(
-							Schema.Struct({
-								purchase_orders: Schema.Struct({
-									rows: Schema.Array(Schema.Record(Schema.String, Schema.Json))
-								})
-							})
+							Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })
 						)
-					)(pageRaw).purchase_orders.rows;
+					)(pageRaw).rows;
 					expect(rows.map((row) => row['number'])).toEqual(['PO-1']);
 					expect(rows[0]).not.toHaveProperty('margin');
 					const [, ledgers, defaults] = toolResults(required(ai.requests[2]));
@@ -289,7 +285,7 @@ describe("sys_2.infer tools: ['read']", () => {
 					expect(ledgers).toMatchObject({
 						error: expect.stringContaining("no held policy grants reading 'ledgers'")
 					});
-					// purchase orders' `default` output is not granted: a read naming none is refused, as in ctx.query
+					// purchase orders' `default` query is not granted: refused, as in ctx.query
 					expect(defaults).toHaveProperty('error');
 					expect(JSON.stringify(defaults)).not.toContain('margin');
 					// steps: 2 spent on the two reads; the final turn offers only `submit` and `refuse`
@@ -323,7 +319,7 @@ describe("sys_2.infer tools: ['read']", () => {
 				});
 				yield* t.run_due();
 				const ledgers = yield* q_reply(route, yield* clerk(t), {
-					reads: [{ m: 'query', a: [{ ledgers: { fields: ['title'] } }] }]
+					reads: [{ m: 'view', a: [{ ledgers: { fields: ['title'] } }] }]
 				});
 				expect(JSON.stringify(ledgers.answers[0])).toContain(
 					"Unavailable: 'read' needs an automation's policies that grant a read"

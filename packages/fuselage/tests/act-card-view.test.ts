@@ -56,7 +56,7 @@ async function show(
 	const fixture = await scriptedFuselage({
 		catalog,
 		answer: (read) =>
-			read.m === 'query'
+			read.m === 'view'
 				? {
 						jobs: {
 							rows: [{ id: 'j1', revision: 3, title: 'Paint', crew: 'B' }],

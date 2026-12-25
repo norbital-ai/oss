@@ -1,6 +1,6 @@
 // The approval requests a caller may see, as their views (`approvals.list`, and the live `approvals` read).
 import { Clock, Effect, Schema } from 'effect';
-import { DEFAULT_OUTPUT, literal, q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { DEFAULT_QUERY, literal, q, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { Json } from '../../decl/values.ts';
 import {
@@ -65,13 +65,13 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 	const cat = catalog_of(m);
 	const table = (model: string) => cat.exposures.get(model)?.model.name ?? model;
 	const keyType = (model: string) => cat.models.get(model)?.fields.get('id')?.pg ?? 'text';
-	/** The fields of `model` the viewer reads: their granted outputs' own layer, and the default output a participant reads. */
+	/** The fields of `model` the viewer reads: their granted queries' own layer, and the default query a participant reads. */
 	const readFields = (auth: Authority, model: string, participating: boolean): 'all' | ReadonlySet<string> => {
 		if (auth.admin) return 'all';
 		const fields = new Set<string>();
-		const outputs = new Set([...Object.keys(auth.models[model]?.read ?? {}), ...(participating ? [DEFAULT_OUTPUT] : [])]);
-		for (const output of outputs) {
-			const layer = m.exposures[model]?.outputs[output]?.[model]?.fields;
+		const queries = new Set([...Object.keys(auth.models[model]?.read ?? {}), ...(participating ? [DEFAULT_QUERY] : [])]);
+		for (const query of queries) {
+			const layer = m.exposures[model]?.queries[query]?.[model]?.fields;
 			if (layer === 'all') return 'all';
 			for (const field of layer ?? []) fields.add(field);
 		}

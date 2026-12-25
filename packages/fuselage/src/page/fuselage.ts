@@ -28,7 +28,9 @@ import {
 	Unavailable,
 	uuidv7
 } from '@norbital-ai/host-api';
+import type { Running } from '../decl/ctx.ts';
 import { ActConflict, ActRefused, ProtocolFailed, ReadFailed } from '../decl/errors.ts';
+import { writer } from '../decl/runtime/writer.ts';
 import { DescribeTimeout, FAULT, TransportFailed } from '../decl/errors/browser.ts';
 import { ActUnknown } from '../decl/errors/act.ts';
 import { Refusal, message_text } from '../decl/errors/refusal.ts';
@@ -51,6 +53,7 @@ import {
 	type WireRead
 } from '../protocol/wire.ts';
 import {
+	named_model,
 	ActReply,
 	DescribeStreamEvent,
 	EngineActorSchema,
@@ -182,9 +185,9 @@ type View = {
 const viewServer = (view: View): Json | undefined =>
 	view.phase._tag === 'synced' ? view.phase.server : view.phase.cached;
 /** `known` with `latest` over it, of the rows `value` answers alone: a row that left takes its permissions along. */
-const judgedRows = (value: Json | undefined, known: RecordPermissions, latest: RecordPermissions): RecordPermissions =>
+const judgedRows = (view: Pick<WireRead, 'm' | 'a'>, value: Json | undefined, known: RecordPermissions, latest: RecordPermissions): RecordPermissions =>
 	Object.fromEntries(
-		Object.entries(ids_by_root(answered_rows(value))).map(([root, ids]) => [
+		Object.entries(ids_by_root(answered_rows(value, named_model(view)))).map(([root, ids]) => [
 			root,
 			Object.fromEntries(
 				ids.flatMap((id) => {
@@ -394,7 +397,9 @@ export function patched(
 }
 
 const rootsOf = (read: WireRead): readonly string[] => {
-	const request = read.m === 'query' ? read.a[0] : undefined;
+	const named = named_model(read);
+	if (named !== undefined) return [named];
+	const request = read.m === 'view' ? read.a[0] : undefined;
 	return isRow(request) ? Object.keys(request).filter((path) => !path.includes('.')) : [];
 };
 function paintOf(model: string, verb: string, input: Json, key: string): Paint {
@@ -519,7 +524,10 @@ export const create_fuselage = (config: FuselageConfig) =>
 			if (value !== undefined)
 				for (const paint of paints)
 					if (isRow(value) && rootsOf(view.read).includes(paint.model)) {
-						const next: Row = { ...value, [paint.model]: paint.apply(value[paint.model] ?? null) };
+						const next: Json =
+							named_model(view.read) === undefined
+								? { ...value, [paint.model]: paint.apply(value[paint.model] ?? null) }
+								: paint.apply(value);
 						// A partial create cannot invent the defaults or computed values of a typed row.
 						if (validate(view, next) === undefined) value = next;
 					}
@@ -532,7 +540,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			});
 		const permitted = (view: View, latest: RecordPermissions) =>
 			SubscriptionRef.update(view.permissions, ({ rows }) => ({
-				rows: judgedRows(viewServer(view), rows, latest),
+				rows: judgedRows(view.read, viewServer(view), rows, latest),
 				error: undefined
 			}));
 		const unjudged = (view: View, error: ReadFailed | TransportFailed) =>
@@ -649,7 +657,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 		const weigh = (view: View) => {
 			const warn = config.on_warning;
 			if (warn === undefined || view.phase._tag !== 'synced' || warned.has(view.key)) return;
-			const rows = answered_rows(view.phase.server).length;
+			const rows = answered_rows(view.phase.server, named_model(view.read)).length;
 			if (view.size <= HEAVY_BYTES && rows <= HEAVY_ROWS) return;
 			warned.add(view.key);
 			warn(
@@ -1546,7 +1554,9 @@ export const create_fuselage = (config: FuselageConfig) =>
 					config.tz,
 					() => (config.now === undefined ? new Date() : new Date(config.now()))
 				),
-			act,
+			/** A map of writes by callable, for the kit's view client and the shell's own surfaces. */
+			native_act: act,
+			...writer<Running, ProtocolFailed>(act),
 			delete_verdict: (model: string, ids: readonly string[]) =>
 				getValue(
 					`${PATHS.delete_verdict}?${new URLSearchParams([['model', model], ...ids.map((id) => ['id', id])])}`,

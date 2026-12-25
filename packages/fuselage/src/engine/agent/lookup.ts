@@ -116,16 +116,6 @@ const tells = (key: string, changes: boolean) =>
 	changes && key.startsWith(MODEL) ? [key, `write:${key}`] : [key];
 
 const HEADING = '[Looked up for this request]';
-/** How one request reads these models, in their own names: the nearest pattern is the one a script copies. */
-const howToRead = (keys: readonly string[]): readonly string[] => {
-	const models = keys.filter((key) => key.startsWith(MODEL)).map(nameOf);
-	return models.length === 0
-		? []
-		: [
-				`const a = await ctx.query({ ${models.map((model) => `${model}: {…}`).join(', ')} }); a.${models[0]}.rows. const b = await ctx.query({ ${models[0]}: { aggregate: {…} } }); b.${models[0]}.count. An aggregate takes no fields or order_by; with by it answers b.${models[0]}.rows, each { key: { <by> }, count, sum: { <field> } }, for the script to sort.`
-			];
-};
-
 /** The look-up note's row for the newest input, or none: nothing new to look up, or nothing it needs. */
 export const lookUp = Effect.fn('Agents.lookUp')(function* (
 	{ rows }: Served,
@@ -170,7 +160,7 @@ export const lookUp = Effect.fn('Agents.lookUp')(function* (
 	if (keys.length === 0) return [];
 	return [
 		yield* systemRow(
-			[HEADING, ...howToRead(keys), ...(yield* briefing(keys, changes))].join('\n'),
+			[HEADING, ...(yield* briefing(keys, changes))].join('\n'),
 			{
 				tag: 'note',
 				told: keys.flatMap((key) => tells(key, changes))

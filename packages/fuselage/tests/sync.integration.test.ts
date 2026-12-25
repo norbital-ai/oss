@@ -34,7 +34,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		contacts: {
-			outputs: { default: { contacts: { fields: 'all' } } },
+			queries: { default: { contacts: { fields: 'all' } } },
 			create: { columns: { contacts: ['name', 'note'] } },
 			update: { columns: { contacts: ['name', 'note'] } },
 			delete: {},
@@ -48,11 +48,11 @@ const manifest: EngineManifest = {
 	policies: {
 		crm_sync: {
 			description: 'Writes synced contacts',
-			grants: { contacts: { outputs: { default: {} }, create: {}, update: {}, delete: {} } }
+			grants: { contacts: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
 		},
 		annotator: {
 			description: 'Annotates a queried contact',
-			grants: { contacts: { outputs: { default: {} }, update: {} } }
+			grants: { contacts: { queries: { default: {} }, update: {} } }
 		}
 	},
 	automations: {
@@ -76,11 +76,11 @@ const source = `export default { model: { contacts: { bodies: { syncs: { crm: {
 		return acks;
 	}
 } } } } }, automation: { annotate: { body: function* (_, ctx) {
-	const page = yield* ctx.query({contacts:{where:{name:{eq:'Observed contact'}},fields:['name','revision']}});
-	const row = page.contacts.rows[0];
+	const page = yield* ctx.query.contacts({ name: 'default',where:{name:{eq:'Observed contact'}},});
+	const row = page.rows[0];
 	if (row === undefined || row.$sync?.crm?.status !== 'pending') throw new Error('Missing pending contact');
 	yield* ctx.progress({text:'Read contact'});
-	const outcome = yield* ctx.act({ 'contacts.update': [{target:row,set:{note:row.name}}] });
+	const outcome = yield* ctx.update.contacts([{target:row,set:{note:row.name}}]);
 	return {kind:outcome.kind,seen:row.$sync.crm.status};
 } } } };`;
 const Op = Schema.Struct({
@@ -399,7 +399,7 @@ describe('durable model sync', () => {
 					name: { kind: 'text' }, note: { kind: 'text', optional: true }, visits: { kind: 'int' }
 				} } },
 				exposures: { contacts: {
-					outputs: { default: { contacts: { fields: 'all' } } },
+					queries: { default: { contacts: { fields: 'all' } } },
 					create: { columns: { contacts: ['name', 'note', 'visits'] } },
 					syncs: { crm: { with: 'crm', policies: ['crm_sync'], read: true, write: true } }
 				} }
@@ -426,7 +426,7 @@ describe('durable model sync', () => {
 				...manifest,
 				relationships: { 'contacts.owner': { to: 'sys_user', optional: true } },
 				exposures: { contacts: {
-					outputs: { default: { contacts: { fields: 'all' } } },
+					queries: { default: { contacts: { fields: 'all' } } },
 					create: { columns: { contacts: ['name', 'note'] } },
 					update: { columns: { contacts: ['name', 'note', 'owner'] } },
 					syncs: { crm: { with: 'crm', policies: ['crm_sync'], read: true, write: true } }
@@ -435,7 +435,7 @@ describe('durable model sync', () => {
 					...manifest.policies,
 					asker: {
 						description: 'Asks for an owner',
-						grants: { contacts: { outputs: { default: {} }, update: { verdict: true } } }
+						grants: { contacts: { queries: { default: {} }, update: { verdict: true } } }
 					}
 				}
 			};
@@ -1296,7 +1296,7 @@ describe('durable model sync', () => {
 					const id = Schema.decodeUnknownSync(id_of('sys_integration'))('crm');
 					const set = change === 'pause' ? { active: false } :
 						change === 'rename' ? { name: 'Other label' } : { configuration: { route: 'other' } };
-					expect((yield* admin.act({ 'sys_integration.update': [{ target: { id }, set }] })).kind).toBe('committed');
+					expect((yield* admin.wire_act({ 'sys_integration.update': [{ target: { id }, set }] })).kind).toBe('committed');
 					yield* f.finish;
 					yield* replaceWorker(f, fixture, body);
 					expect(f.calls.map((call) => call.body?.name)).toEqual(change === 'rename' ? ['Once@initial'] : []);
@@ -1411,7 +1411,7 @@ describe('durable model sync', () => {
 					exposures: {
 						contacts: {
 							...manifest.exposures.contacts,
-							outputs: { default: { contacts: { fields: 'all' } } },
+							queries: { default: { contacts: { fields: 'all' } } },
 							syncs: { crm: { with: 'crm', policies: ['crm_sync'], partitions: 'areas', read: true } }
 						}
 					},

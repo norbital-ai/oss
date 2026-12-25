@@ -22,7 +22,7 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		docs: {
-			outputs: { default: { docs: { fields: 'all' } } },
+			queries: { default: { docs: { fields: 'all' } } },
 			create: { columns: { docs: ['title', 'file'] } }
 		}
 	},
@@ -33,7 +33,7 @@ const manifest = {
 	policies: {
 		ops: {
 			description: 'Ops',
-			grants: { docs: { outputs: { default: {} } } },
+			grants: { docs: { queries: { default: {} } } },
 			capabilities: { automations: ['read'] }
 		}
 	},

@@ -65,8 +65,8 @@ export type GuestOptions = {
 export const GuestConfig = Context.Reference<GuestOptions>('fuselage/GuestConfig', {
 	defaultValue: () => ({})
 });
-const PAGE_READS = new Set(['query', 'history']);
-const SERVER_READS = new Set(['query', 'history', 'db.query']);
+const PAGE_READS = new Set(['query', 'view', 'aggregate', 'history']);
+const SERVER_READS = new Set([...PAGE_READS, 'db.query']);
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 const utf8 = new TextEncoder();
@@ -484,8 +484,11 @@ const run = (
 							if (forbidden !== undefined)
 								return failed('forbidden', `a policy check cannot call '${forbidden[0]}'`);
 						}
-						if (crossings + calls.length > invocation.budget.crossings) {
-							const over = calls[Math.max(0, invocation.budget.crossings - crossings)] ?? first;
+						// reads started together are answered together, in one round trip: one crossing
+						const others = calls.filter(([member]) => !SERVER_READS.has(member));
+						const made = others.length + (others.length < calls.length ? 1 : 0);
+						if (crossings + made > invocation.budget.crossings) {
+							const over = others[Math.max(0, invocation.budget.crossings - crossings)] ?? calls.at(-1) ?? first;
 							return failed(
 								'crossing_budget',
 								`the invocation made more than ${invocation.budget.crossings} crossings; the next was at ${where(over[2])}`
@@ -497,7 +500,7 @@ const run = (
 								'too_large',
 								`a ctx call's arguments are over ${limits.args_bytes} bytes at ${where(big[2])}`
 							);
-						crossings += calls.length;
+						crossings += made;
 						const lowered = yield* Effect.forEach(calls, ([member, json, , id], i) =>
 							Effect.gen(function* () {
 								const args = yield* argsOf(json).pipe(
@@ -657,9 +660,9 @@ const run = (
 						const big = answer.lowered[biggestAt],
 							large = answers[biggestAt],
 							read = big !== undefined && isCall(big) && big._tag === 'read',
-							// a read request answers per root: name the largest
+							// a layer map answers per root: name the largest
 							member =
-								read && isCall(big) && big._tag === 'read' && big.read.kind === 'request'
+								read && isCall(big) && big._tag === 'read' && big.read.kind === 'request' && big.read.one !== true
 									? Object.entries(object(large?.ok ? large.value : null))
 											.map(
 												([key, value]) => [key, byteLength(JSON.stringify(value) ?? '')] as const
@@ -674,12 +677,12 @@ const run = (
 										? `read '${member[0]}'`
 										: 'model' in big.read
 											? `read '${big.read.model}'`
-											: 'read data'
+											: `read '${big.read.roots[0]?.root ?? ''}'`
 									: big._tag === 'act'
-										? 'complete ctx.act'
+										? 'complete the write'
 										: `complete ctx.${big._tag}`;
 						const hint = read
-							? 'page it with `limit` and the returned cursor, or `select` fewer fields'
+							? 'page it with `limit` and the returned cursor, read a narrower query, or `omit` what it does without'
 							: 'return less from it';
 						return failed(
 							'too_large',

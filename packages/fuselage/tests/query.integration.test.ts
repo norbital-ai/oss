@@ -308,7 +308,7 @@ describe('next query engine (PGlite)', () => {
 		"a read request's targets are its roots, its layers and every model its filters hop into",
 		() =>
 			Effect.gen(function* () {
-				const request = yield* lower_read(manifest, 'query', [
+				const request = yield* lower_read(manifest, 'view', [
 					{
 						orders: {
 							where: { lines: { some: { sku: { eq: 's1' } } } },
@@ -342,7 +342,7 @@ describe('next query engine (PGlite)', () => {
 				const page = Effect.fnUntraced(function* (reader: Reader, after?: string) {
 					const [answer] = yield* run(
 						reader,
-						yield* lower_read(manifest, 'query', [
+						yield* lower_read(manifest, 'view', [
 							{
 								orders: {
 									where: { status: { ne: 'held' } },
@@ -575,7 +575,7 @@ describe('next query engine (PGlite)', () => {
 							!f.computed &&
 							(EXPOSED[m] ?? [f.name]).includes(f.name)
 					);
-				// a relation only through the read layers `path` declares: a read filters across no other
+				// a relation only through the layers its query declares: a read filters across no other
 				function gen(m: string, depth: number, o: Opts, path = m): object {
 					const info = present(cat.models.get(m));
 					const r = rnd();
@@ -881,7 +881,7 @@ describe('next query engine (PGlite)', () => {
 			})
 	);
 	it.live(
-		'a related sort key orders by the target field, pages through it by cursor, and needs the target in the read output',
+		'a related sort key orders by the target field, pages through it by cursor, and needs the target in the query',
 		() =>
 			Effect.gen(function* () {
 				yield* setup();
@@ -984,7 +984,7 @@ describe('next query engine (PGlite)', () => {
 						)
 					)
 				).toMatchObject({ code: 'bad_cursor' });
-				// a target field the output's layer omits and an unread target refuse; the workspace sorts by any of them
+				// a target field the query's layer omits and an unread target refuse; the workspace sorts by any of them
 				const brief = yield* catalog_for(cat, 'orders', 'brief');
 				const asClerk = (order_by: Json) =>
 					read(brief, 'orders', { order_by, limit: 5 }).pipe(
@@ -1111,10 +1111,10 @@ describe('next query engine (PGlite)', () => {
 				expect(far).toBeNull();
 			})
 	);
-	/** A list or aggregate read of the `brief` output. */
+	/** A list or aggregate read of the `brief` query. */
 	const as_brief = (read: ReadIR): ReadIR => {
-		if (read.kind !== 'read' && read.kind !== 'aggregate') throw new Error('Only a list or aggregate names one output');
-		return { ...read, output: 'brief' };
+		if (read.kind !== 'read' && read.kind !== 'aggregate') throw new Error('Only a list or aggregate names one query');
+		return { ...read, query: 'brief' };
 	};
 	/** A batch read labelled as a keyed query's member. */
 	const member = (read: ReadIR, key: string, cte?: string): ReadIR => {
@@ -1342,7 +1342,7 @@ describe('next query engine (PGlite)', () => {
 			})
 	);
 	it.live(
-		"an output is its fields: one it omits neither filters, orders, selects nor aggregates; its rows are its grant's; an ungranted output is forbidden",
+		"a query is its fields: one it omits neither filters, orders, selects nor aggregates; its rows are its grant's; an ungranted query is forbidden",
 		() =>
 			Effect.gen(function* () {
 				yield* setup();
@@ -1375,16 +1375,16 @@ describe('next query engine (PGlite)', () => {
 				const max = yield* aggregate(brief, 'orders', { max: ['total'] }).pipe(
 					Effect.mapError(from_store)
 				);
-				expect(yield* Effect.flip(run(clerkReads, { ...max, output: 'brief' }))).toMatchObject({
+				expect(yield* Effect.flip(run(clerkReads, { ...max, query: 'brief' }))).toMatchObject({
 					code: expect.stringMatching(/^invalid/)
 				});
-				// the clerk holds no `default` output of orders
+				// the clerk holds no `default` query of orders
 				expect(
 					yield* Effect.flip(run(clerkReads, yield* read(cat, 'orders', { all: true })))
 				).toMatchObject({ code: 'forbidden' });
 			})
 	);
-	it.effect('a read of an output its caller does not hold logs one warn line naming the asked and held outputs', () =>
+	it.effect('a read of a query its caller does not hold logs one warn line naming the asked and held queries', () =>
 		Effect.gen(function* () {
 			const lines: LogEvent[] = [];
 			const logged = read_engine({
@@ -1400,7 +1400,7 @@ describe('next query engine (PGlite)', () => {
 				yield* Effect.flip(logged.run([yield* read(cat, 'orders', { all: true })], clerkReads, bindings))
 			).toMatchObject({
 				code: 'forbidden',
-				message: "no held policy grants reading 'orders' as its 'default' output; the caller holds 'brief'"
+				message: "no held policy grants reading 'orders' as its 'default' query; the caller holds 'brief'"
 			});
 			expect(lines).toMatchObject([
 				{
@@ -1412,13 +1412,13 @@ describe('next query engine (PGlite)', () => {
 			]);
 		})
 	);
-	it.live('concurrent gets keep the output they name: a caller holding only that output is answered', () =>
+	it.live('concurrent gets keep the query they name: a caller holding only that query is answered', () =>
 		Effect.gen(function* () {
 			// its own database: one a finished test released may be closed or handed on by the pool
 			yield* setup();
 			const brief = (id: string) =>
 				get(cat, 'orders', id).pipe(
-					Effect.map((ir): ReadIR => (ir.kind === 'get' ? { ...ir, output: 'brief' } : ir))
+					Effect.map((ir): ReadIR => (ir.kind === 'get' ? { ...ir, query: 'brief' } : ir))
 				);
 			const gets = [yield* brief(present(ORDERS[0]).id), yield* brief(present(ORDERS[1]).id)];
 			const answers = yield* run({ as: 'caller', authority: clerk }, ...gets);
@@ -1472,7 +1472,7 @@ describe('next query engine (PGlite)', () => {
 				yield* setup();
 				const [answer] = yield* run(
 					caller,
-					yield* lower_read(manifest, 'query', [
+					yield* lower_read(manifest, 'view', [
 						{ orders: { search: { hue: {} }, fields: ['color'], limit: 2 } }
 					])
 				);
@@ -1632,7 +1632,7 @@ describe('next query engine (PGlite)', () => {
 				yield* setup();
 				const account = present(ACCOUNTS[0]).id;
 				const ask = (orders: { limit?: number }) =>
-					lower_read(manifest, 'query', [
+					lower_read(manifest, 'view', [
 						{ accounts: { where: { id: { eq: account } }, fields: ['name'], orders: { fields: ['status'], ...orders } } }
 					]);
 				const held = Effect.fnUntraced(function* (orders: { limit?: number }) {
@@ -1702,7 +1702,7 @@ describe('next query engine (PGlite)', () => {
 					)
 				).toMatchObject({
 					code: 'too_large',
-					message: `a row of notes is larger than ${LIMITS.crossingBytes} bytes; select fewer fields`
+					message: `a row of notes is larger than ${LIMITS.crossingBytes} bytes; \`omit\` the fields it does not need`
 				});
 			})
 	);

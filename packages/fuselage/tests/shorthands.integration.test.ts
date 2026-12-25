@@ -1,4 +1,4 @@
-// Phase 4A authoring shorthands: model field expansions (`'all'`, `{ exclude }`, `outputs.default: 'all'`),
+// Phase 4A authoring shorthands: model field expansions (`'all'`, `{ exclude }`, `queries.default: 'all'`),
 // policy grant lowering (`read`, `crud`), declarative native write/delete `where` (+ `refuse`) with zero guest calls,
 // and sparse locale `{ partial: true }` metadata.
 import { Context, Effect, Layer, Schema } from 'effect';
@@ -9,6 +9,7 @@ import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { split_model } from '../src/decl/model-data.ts';
 import { messages, PARTIAL_MESSAGES } from '../src/decl/runtime/app.ts';
 import { ROLES } from '../src/decl/layout.ts';
+import { SYSTEM_COLUMNS } from '@norbital-ai/store';
 import { compile_authority } from '../src/engine/access/authority.ts';
 import type { EngineActor } from '../src/engine/contracts.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
@@ -26,7 +27,7 @@ const emptyLoaded = (): LoadedManifest =>
 	)(Object.fromEntries(ROLES.map((r) => [r.role, {}])));
 
 describe('Phase 4A authoring shorthands', () => {
-	it('expands model output/create/update shorthands and keeps models without outputs unexposed', () => {
+	it('expands model query/create/update shorthands and keeps models without queries unexposed', () => {
 		const internal = split_model('internal_audit', {
 			description: 'Unexposed table',
 			fields: { note: { kind: 'text' } }
@@ -45,7 +46,7 @@ describe('Phase 4A authoring shorthands', () => {
 				total: { kind: 'sum', of: 'sub_items.amount' },
 				upper_code: { kind: 'text', computed: 'upper(code)' }
 			},
-			outputs: {
+			queries: {
 				default: 'all',
 				slim: { fields: { exclude: ['secret'] } }
 			},
@@ -54,9 +55,9 @@ describe('Phase 4A authoring shorthands', () => {
 			delete: {}
 		});
 
-		expect(parts.exposure?.outputs.default).toEqual({ items: { fields: 'all' } });
-		expect(parts.exposure?.outputs['slim']).toEqual({
-			items: { fields: ['code', 'title', 'number', 'parent', 'line_count', 'total', 'upper_code'] }
+		expect(parts.exposure?.queries.default).toEqual({ items: { fields: 'all' } });
+		expect(parts.exposure?.queries['slim']).toEqual({
+			items: { fields: ['code', 'title', 'number', 'parent', 'line_count', 'total', 'upper_code', ...SYSTEM_COLUMNS] }
 		});
 		// create excludes computed, seq, sum, count; retains owned ref
 		expect(parts.exposure?.create?.columns).toEqual({
@@ -70,9 +71,9 @@ describe('Phase 4A authoring shorthands', () => {
 		// unknown excluded fields fail closed
 		expect(() =>
 			split_model('bad_out', {
-				description: 'Bad output exclude',
+				description: 'Bad query exclude',
 				fields: { title: { kind: 'text' } },
-				outputs: { default: { fields: { exclude: ['missing'] } } }
+				queries: { default: { fields: { exclude: ['missing'] } } }
 			})
 		).toThrow(/unknown field 'missing'/);
 		expect(() =>
@@ -82,7 +83,7 @@ describe('Phase 4A authoring shorthands', () => {
 					title: { kind: 'text' },
 					parent: { kind: 'ref', to: 'parents', owned: true }
 				},
-				outputs: { default: 'all' },
+				queries: { default: 'all' },
 				update: { fields: { exclude: ['parent'] } }
 			})
 		).toThrow(/unknown field 'parent'/);
@@ -112,7 +113,7 @@ describe('Phase 4A authoring shorthands', () => {
 					secret: { kind: 'text', optional: true },
 					owner: { kind: 'ref', to: 'sys_user', default: { var: 'actor.id' } }
 				},
-				outputs: {
+				queries: {
 					default: 'all',
 					slim: { fields: { exclude: ['secret'] } }
 				},
@@ -126,7 +127,7 @@ describe('Phase 4A authoring shorthands', () => {
 			grants: {
 				docs: {
 					read: true,
-					outputs: { slim: {} }
+					queries: { slim: {} }
 				}
 			}
 		};
@@ -146,10 +147,10 @@ describe('Phase 4A authoring shorthands', () => {
 		};
 		const manifest = engine_manifest(loaded);
 		expect(manifest.policies['reader']?.grants['docs']).toEqual({
-			outputs: { default: {}, slim: {} }
+			queries: { default: {}, slim: {} }
 		});
 		expect(manifest.policies['scoped_crud']?.grants['docs']).toEqual({
-			outputs: { default: { scopes: { docs: { owner: { eq: { var: 'actor.id' } } } } } },
+			queries: { default: { scopes: { docs: { owner: { eq: { var: 'actor.id' } } } } } },
 			create: {},
 			update: {
 				columns: { docs: ['title'] },
@@ -186,7 +187,7 @@ describe('Phase 4A authoring shorthands', () => {
 							name: { kind: 'text' },
 							owner: { kind: 'ref', to: 'sys_user', default: { var: 'actor.id' } }
 						},
-						outputs: { default: 'all' },
+						queries: { default: 'all' },
 						create: { fields: 'all' },
 						update: { fields: 'all' },
 						delete: {}
@@ -209,7 +210,7 @@ describe('Phase 4A authoring shorthands', () => {
 								states: { draft: { to: ['published'] }, published: {} }
 							}
 						},
-						outputs: {
+						queries: {
 							default: 'all',
 							slim: { fields: { exclude: ['secret'] } }
 						},
@@ -222,7 +223,7 @@ describe('Phase 4A authoring shorthands', () => {
 					description: 'Read-only via read: true',
 					grants: {
 						projects: { read: true },
-						tickets: { read: true, outputs: { slim: {} } }
+						tickets: { read: true, queries: { slim: {} } }
 					}
 				};
 				loaded.policy['full_crud'] = {
@@ -291,13 +292,13 @@ describe('Phase 4A authoring shorthands', () => {
 				const editor = yield* t.as(t.member(['full_crud'], { email: 'editor@example.com' }));
 
 				// Editor (crud: true) creates a project owned by editor
-				const projRes = yield* editor.act(untyped({ 'projects.create': [{ name: 'Editor Project' }] }));
+				const projRes = yield* editor.wire_act(untyped({ 'projects.create': [{ name: 'Editor Project' }] }));
 				if (projRes.kind !== 'committed') throw new Error(projRes.kind);
 				const editorProjectId = projRes.records[0]?.id;
 				if (editorProjectId === undefined) throw new Error('missing project');
 
 				// Alice creates own ticket without project (allowed natively, 0 guest calls)
-				const created = yield* alice.act(
+				const created = yield* alice.wire_act(
 					untyped({
 						'tickets.create': [{ code: 'T-1', title: 'Initial', secret: 'top-secret' }]
 					})
@@ -308,7 +309,7 @@ describe('Phase 4A authoring shorthands', () => {
 
 				// Alice cannot create a ticket under Editor's project (relation `where` on create, 0 guest calls)
 				const badCreate = yield* alice
-					.act(
+					.wire_act(
 						untyped({
 							'tickets.create': [{ code: 'T-2', title: 'Intruder', project: editorProjectId }]
 						})
@@ -320,8 +321,8 @@ describe('Phase 4A authoring shorthands', () => {
 					expect(badCreate.message).toBe('Only the project owner may add tasks.');
 				}
 
-				// Reader sees slim output without `secret`
-				const slimPage = (yield* reader.wire_query({ tickets: { output: 'slim' } }))['tickets'];
+				// Reader sees slim query without `secret`
+				const slimPage = (yield* reader.wire_query({ tickets: { query: 'slim' } }))['tickets'];
 				const slimRows = slimPage !== undefined && 'rows' in slimPage ? slimPage.rows : [];
 				expect(slimRows).toHaveLength(1);
 				expect(slimRows[0]).not.toHaveProperty('secret');
@@ -329,12 +330,12 @@ describe('Phase 4A authoring shorthands', () => {
 
 				// Reader cannot create
 				const readerWrite = yield* reader
-					.act(untyped({ 'tickets.create': [{ code: 'T-3', title: 'Nope' }] }))
+					.wire_act(untyped({ 'tickets.create': [{ code: 'T-3', title: 'Nope' }] }))
 					.pipe(Effect.flip);
 				expect(readerWrite._tag).toBe('ActRefused');
 
 				// Alice updates own ticket title (allowed natively, 0 guest calls)
-				const updated = yield* alice.act(
+				const updated = yield* alice.wire_act(
 					untyped({
 						'tickets.update': [
 							{ target: { id: ticket.id, revision: ticket.revision }, set: { title: 'Updated' } }
@@ -347,7 +348,7 @@ describe('Phase 4A authoring shorthands', () => {
 
 				// Update rejects excluded `code` column
 				const excludedCol = yield* alice
-					.act(
+					.wire_act(
 						untyped({
 							'tickets.update': [{ target: { id: ticket.id, revision: rev2 }, set: { code: 'HACK' } }]
 						})
@@ -357,7 +358,7 @@ describe('Phase 4A authoring shorthands', () => {
 
 				// Bob cannot update Alice's ticket -> refused natively with `not_owner` (0 guest calls)
 				const bobUpdate = yield* bob
-					.act(
+					.wire_act(
 						untyped({
 							'tickets.update': [{ target: { id: ticket.id, revision: rev2 }, set: { title: 'Hijack' } }]
 						})
@@ -371,7 +372,7 @@ describe('Phase 4A authoring shorthands', () => {
 
 				// Bob with default_refuse cannot delete Alice's ticket -> refused with default 'forbidden' (0 guest calls)
 				const bobDelDefault = yield* bobDefaultRefuse
-					.act(untyped({ 'tickets.delete': [{ target: { id: ticket.id, revision: rev2 } }] }))
+					.wire_act(untyped({ 'tickets.delete': [{ target: { id: ticket.id, revision: rev2 } }] }))
 					.pipe(Effect.flip);
 				expect(bobDelDefault._tag).toBe('ActRefused');
 				if (bobDelDefault._tag === 'ActRefused') {
@@ -380,7 +381,7 @@ describe('Phase 4A authoring shorthands', () => {
 				}
 
 				// Alice publishes her ticket, then tries to delete -> refused natively with `only_draft`
-				const pub = yield* alice.act(
+				const pub = yield* alice.wire_act(
 					untyped({
 						'tickets.update': [{ target: { id: ticket.id, revision: rev2 }, set: { status: 'published' } }]
 					})
@@ -390,7 +391,7 @@ describe('Phase 4A authoring shorthands', () => {
 				if (rev3 === undefined) throw new Error('missing revision');
 
 				const delPublished = yield* alice
-					.act(untyped({ 'tickets.delete': [{ target: { id: ticket.id, revision: rev3 } }] }))
+					.wire_act(untyped({ 'tickets.delete': [{ target: { id: ticket.id, revision: rev3 } }] }))
 					.pipe(Effect.flip);
 				expect(delPublished._tag).toBe('ActRefused');
 				if (delPublished._tag === 'ActRefused') {
@@ -399,7 +400,7 @@ describe('Phase 4A authoring shorthands', () => {
 				}
 
 				// Editor (crud: true) can delete the published ticket
-				const delEditor = yield* editor.act(
+				const delEditor = yield* editor.wire_act(
 					untyped({ 'tickets.delete': [{ target: { id: ticket.id, revision: rev3 } }] })
 				);
 				expect(delEditor.kind).toBe('committed');
@@ -422,7 +423,7 @@ describe('Phase 4A authoring shorthands', () => {
 							title: { kind: 'text' },
 							owner: { kind: 'ref', to: 'sys_user', default: { var: 'actor.id' } }
 						},
-						outputs: { default: 'all' },
+						queries: { default: 'all' },
 						create: { fields: 'all' },
 						update: { fields: 'all' },
 						delete: {}
@@ -447,7 +448,7 @@ describe('Phase 4A authoring shorthands', () => {
 				const t = Context.get(context, TestWorkspace);
 				const alice = yield* t.as(t.member(['reader', 'writer'], { email: 'alice@example.com' }));
 				const bob = yield* t.as(t.member(['reader', 'writer'], { email: 'bob@example.com' }));
-				const made = yield* alice.act(untyped({ 'notes.create': [{ title: 'Hers' }] }));
+				const made = yield* alice.wire_act(untyped({ 'notes.create': [{ title: 'Hers' }] }));
 				if (made.kind !== 'committed') throw new Error(made.kind);
 				const [target] = made.records;
 				if (target === undefined) throw new Error('no record');
@@ -455,7 +456,7 @@ describe('Phase 4A authoring shorthands', () => {
 					{ 'notes.update': [{ target, set: { title: 'His' } }] },
 					{ 'notes.delete': [{ target }] }
 				]) {
-					const refusal = yield* bob.act(untyped(act)).pipe(Effect.flip);
+					const refusal = yield* bob.wire_act(untyped(act)).pipe(Effect.flip);
 					expect(refusal).toMatchObject({
 						_tag: 'ActRefused',
 						code: 'refused',
@@ -482,7 +483,7 @@ describe('Phase 4A authoring shorthands', () => {
 							name: { kind: 'text' },
 							owner: { kind: 'text' }
 						},
-						outputs: { default: 'all' },
+						queries: { default: 'all' },
 						create: { fields: 'all' },
 						update: { fields: 'all' },
 						delete: {}
@@ -497,7 +498,7 @@ describe('Phase 4A authoring shorthands', () => {
 							title: { kind: 'text' },
 							project: { kind: 'ref', to: 'projects', inverse: 'tickets' }
 						},
-						outputs: { default: 'all' },
+						queries: { default: 'all' },
 						create: { fields: 'all' },
 						update: { fields: 'all' },
 						delete: {}

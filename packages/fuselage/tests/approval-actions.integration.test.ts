@@ -24,7 +24,7 @@ const salesId = '0199a000-0000-7000-8000-000000000001',
 const left = '0199a000-0000-7000-8000-000000000011',
 	right = '0199a000-0000-7000-8000-000000000012';
 const grant: GrantData = {
-	outputs: { default: {} },
+	queries: { default: {} },
 	update: { columns: { orders: ['note'] }, verdict: true }
 };
 const manifest: EngineManifest = {
@@ -40,13 +40,13 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			update: { columns: { orders: ['note'] }, effect: true }
 		}
 	},
 	policies: {
 		seller: { description: 'Seller', grants: { orders: grant } },
-		reviewer: { description: 'Reviewer', grants: { orders: { outputs: { default: {} } } } }
+		reviewer: { description: 'Reviewer', grants: { orders: { queries: { default: {} } } } }
 	},
 	automations: {},
 	integrations: {},

@@ -2,8 +2,8 @@
 // surface answers. `LooseAt` names the paths that do not; each surface below must name none.
 import type { BigDecimal, Effect } from 'effect';
 import type { BoardProps, FormProps, RecordOf, TableProps } from '@norbital-ai/ui';
-import type { ReadAnswer } from '../../src/decl/ctx.ts';
-import type { AuthoredModelName, AutomationName, ReadableName } from '../../src/decl/names.ts';
+import type { QueryAnswer, QueryRow } from '../../src/decl/ctx.ts';
+import type { AuthoredModelName, AutomationName, QueryName, ReadableName } from '../../src/decl/names.ts';
 import type {
 	AutomationCtx,
 	CreateInput,
@@ -61,11 +61,8 @@ typed<{ [A in AutomationName]: { input: StartInput<A>; output: StartOutput<A> } 
 // ── what a body is given, and what a read answers it ──
 typed<{ [M in AuthoredModelName]: WriteCtx<M> }>();
 typed<{ automation: AutomationCtx; page: PageContext }>();
-type Asked = {
-	readonly orders: { readonly customer: {}; readonly lines: {} };
-	readonly customers: { readonly aggregate: { readonly by: 'tier'; readonly count: true; readonly max: readonly ['created_at'] } };
-};
-typed<ReadAnswer<Asked>>();
+typed<{ [M in ReadableName]: QueryRow<M, QueryName<M>> }>();
+typed<QueryAnswer<'customers', { readonly name: 'default'; readonly aggregate: { readonly by: 'tier'; readonly count: true; readonly max: readonly ['created_at'] } }>>();
 
 // ── what a view hands the page back ──
 type Given<Callback> = Callback extends (...args: infer P) => unknown ? P : never;
@@ -83,7 +80,7 @@ declare const who: Effect.Success<ReturnType<Kit['as']>>;
 declare const order: Row<'orders'>['id'];
 const render = () => who.run('render', { order }),
 	revisions = () => who.history('orders', order),
-	stored = () => who.query({ orders: { customer: {} } });
+	stored = () => who.query.orders({ name: 'default' });
 typed<Effect.Success<ReturnType<typeof render>>>();
 typed<Effect.Success<ReturnType<typeof revisions>>>();
 typed<Effect.Success<ReturnType<typeof stored>>>();

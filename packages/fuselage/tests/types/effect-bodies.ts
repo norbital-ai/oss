@@ -20,40 +20,38 @@ const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
-		const open = yield* ctx.query({
-			orders: {
+		const open = yield* ctx.query.orders({
+				name: 'default',
 				where: { status: { ne: 'ordered' } },
-				fields: ['total']
-			}
-		});
-		return open.orders.rows.length;
+			});
+		return open.rows.length;
 	}
 });
-// two reads in one crossing: a concurrent `Effect.all`, or one read request of two roots
+// two reads in one crossing: a concurrent `Effect.all`, of a list or of names
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
-		const customers = yield* ctx.query({ customers: { fields: ['id'] } });
-		const first = customers.customers.rows[0];
+		const customers = yield* ctx.query.customers({ name: 'default' });
+		const first = customers.rows[0];
 		const [orders, customer] = yield* Effect.all(
 			[
-				ctx.query({ orders: {} }),
+				ctx.query.orders({ name: 'default' }),
 				first === undefined
 					? Effect.succeed(null)
-					: ctx.query({ customers: { where: { id: { eq: first.id } }, limit: 1 } })
+					: ctx.query.customers({ name: 'default', where: { id: { eq: first.id } }, limit: 1 })
 			],
 			{ concurrency: 'unbounded' }
 		);
 		void customer;
-		const both = yield* ctx.query({ orders: { limit: 1 }, customers: { limit: 1 } });
-		return orders.orders.rows.length + both.orders.rows.length + both.customers.rows.length;
+		const both = yield* Effect.all({ orders: ctx.query.orders({ name: 'default', limit: 1 }), customers: ctx.query.customers({ name: 'default', limit: 1 }) }, { concurrency: 'unbounded' });
+		return orders.rows.length + both.orders.rows.length + both.customers.rows.length;
 	}
 });
 automation({
 	...rt.orders_renote.spec,
 	// @ts-expect-error E1 an unyielded effect returned as the output
 	run: function* (_, ctx) {
-		return ctx.query({ orders: {} });
+		return ctx.query.orders({ name: 'default' });
 	}
 });
 automation({
@@ -93,15 +91,14 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query({ orders: { where: { id: { eq: targetId } }, limit: 1 } })).orders
-				.rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
-		const submit = ctx.act({ 'orders.update': [
+		const submit = ctx.update.orders([
 			{
 				target,
 				set: { status: 'submitted' }
 			}
-		] });
+		]);
 		is<Eq<Effect.Error<typeof submit>, ActRefused | ActConflict | ActUnknown>>();
 		const kept = submit.pipe(
 			Effect.catchTag('ActRefused', (refused) => Effect.succeed(refused.code))
@@ -114,10 +111,9 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query({ orders: { where: { id: { eq: targetId } }, limit: 1 } })).orders
-				.rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
-		yield* ctx.act({ 'orders.update': [{ target, set: {} }] }).pipe(
+		yield* ctx.update.orders([{ target, set: {} }]).pipe(
 			// @ts-expect-error E4 a tag act never fails with
 			Effect.catchTag('Refusal', () => Effect.void)
 		);
@@ -147,7 +143,7 @@ model('orders', {
 });
 declare const automationCtx: AutomationCtx;
 // @ts-expect-error E6 ctx members have no Promise facet
-const promiseRead: Promise<unknown> = automationCtx.query({ orders: {} });
+const promiseRead: Promise<unknown> = automationCtx.query.orders({ name: 'default' });
 
 // ── a model effect holds no policy: it runs as the writer, without host tools ──
 declare const effectCtx: EffectCtx;
@@ -157,9 +153,9 @@ void effectCtx.ai.sys_2.infer({ mode: 'multi', prompt: 'x', tools: ['browser'] }
 // @ts-expect-error E9 nor record reads
 void effectCtx.ai.sys_2.infer({ mode: 'multi', prompt: 'x', tools: ['read'] });
 
-// ── literal reads keep their output inference and their real ReadFailed channel ──
-const literalRead = automationCtx.query({ orders: { fields: ['number'], limit: 1 } });
-is<Eq<Effect.Success<typeof literalRead>['orders']['rows'][number]['number'], string>>();
+// ── literal reads keep their query's inference and their real ReadFailed channel ──
+const literalRead = automationCtx.query.orders({ name: 'default', limit: 1 });
+is<Eq<Effect.Success<typeof literalRead>['rows'][number]['number'], string>>();
 is<Eq<Effect.Error<typeof literalRead>, ReadFailed>>();
 const recoveredRead = literalRead.pipe(
 	Effect.catchTag('ReadFailed', (failure) => {

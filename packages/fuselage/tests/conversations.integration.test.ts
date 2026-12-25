@@ -80,7 +80,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			sent_emails: {
-				outputs: { default: { sent_emails: { fields: 'all' } } },
+				queries: { default: { sent_emails: { fields: 'all' } } },
 				create: { columns: { sent_emails: ['to', 'subject', 'body'] } },
 				syncs: { mail: { with: 'customer_notices', policies: ['mail_sync'], read: true, write: true } },
 				update: {
@@ -97,7 +97,7 @@ const manifest = Result.getOrThrow(
 				}
 			},
 			supplier_mail: {
-				outputs: { default: { supplier_mail: { fields: 'all' } } },
+				queries: { default: { supplier_mail: { fields: 'all' } } },
 				create: { columns: { supplier_mail: ['message_id', 'subject', 'files'] } },
 				update: { columns: { supplier_mail: ['message_id', 'subject', 'files'] } },
 				delete: {},
@@ -119,13 +119,13 @@ const manifest = Result.getOrThrow(
 			staff: {
 				description: 'Staff',
 				grants: {
-					sent_emails: { outputs: { default: {} }, create: {}, update: { moves: 'all' } }
+					sent_emails: { queries: { default: {} }, create: {}, update: { moves: 'all' } }
 				}
 			},
-			mail_sync: { description: 'Records deliveries', grants: { sent_emails: { outputs: { default: {} }, update: {} } } },
+			mail_sync: { description: 'Records deliveries', grants: { sent_emails: { queries: { default: {} }, update: {} } } },
 			inbox_sync: {
 				description: 'Files supplier mail',
-				grants: { supplier_mail: { outputs: { default: {} }, create: {}, update: {}, delete: {} } }
+				grants: { supplier_mail: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
 			}
 		},
 		automations: {},
@@ -294,7 +294,7 @@ const fixture = () =>
 			]).pipe(Effect.map((o) => ok(o).records[0]?.id ?? ''));
 		const row = (id: string) =>
 			q_reply(route, adminAuthority, {
-				reads: [{ m: 'query', a: [{ sent_emails: { where: { id: { eq: id } } } }] }]
+				reads: [{ m: 'view', a: [{ sent_emails: { where: { id: { eq: id } } } }] }]
 			}).pipe(
 				Effect.flatMap((r) =>
 					Schema.decodeUnknownEffect(

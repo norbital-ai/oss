@@ -42,11 +42,11 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			quotes: {
-				outputs: { default: { quotes: { fields: 'all' } } },
+				queries: { default: { quotes: { fields: 'all' } } },
 				create: { columns: { quotes: ['title'] } }
 			}
 		},
-		policies: { rep: { description: 'Rep', grants: { quotes: { outputs: { default: {} } } } } },
+		policies: { rep: { description: 'Rep', grants: { quotes: { queries: { default: {} } } } } },
 
 		agent: { internal: 'Staff brief.', external: 'Customer brief.', skills: {} },
 		integrations: {},

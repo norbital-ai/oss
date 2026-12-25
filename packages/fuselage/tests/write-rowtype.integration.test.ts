@@ -36,12 +36,12 @@ const manifest: EngineManifest = {
 	relationships: { 'line.point': { to: 'point', inverse: 'lines' } },
 	exposures: {
 		point: {
-			outputs: { default: { point: { fields: 'all' } } },
+			queries: { default: { point: { fields: 'all' } } },
 			create: { columns: { point: ['code'] } },
 			update: { columns: { point: ['code'] } }
 		},
 		line: {
-			outputs: { default: { line: { fields: 'all' } } },
+			queries: { default: { line: { fields: 'all' } } },
 			create: { columns: { line: ['code', 'amount', 'point'] } },
 			update: { columns: { line: ['code', 'amount'] } },
 			delete: {}

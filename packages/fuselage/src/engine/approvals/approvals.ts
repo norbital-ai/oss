@@ -1205,7 +1205,7 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 				},
 				budget: { crossings: LIMITS.crossings.write, readBytes: LIMITS.readBytes }
 			};
-			// the held rows are stored already: an `as_of: 'act'` root reads them as a plain read
+			// the held rows are stored already: an `as_of: 'write'` root reads them as a plain read
 			const bridge = transformBridge(m, db, invocation);
 			const g = yield* guest.invoke(invocation, {
 				...bridge,

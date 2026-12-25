@@ -1,11 +1,11 @@
 import { Result, Schema } from 'effect';
 import { ReadFailed } from '../decl/errors.ts';
 import type { Json } from '@norbital-ai/store';
-import { read_wire, typed_read_answer, type ReadCatalog } from '../protocol/read-answer.ts';
+import { query_answer, read_wire, type ReadCatalog } from '../protocol/read-answer.ts';
 import { HistoryRevisionSchema } from '../protocol/record-contracts.ts';
-import type { ReadRequest, ReadRequestBase } from '../decl/ctx.ts';
+import { by_model } from '../decl/runtime/by-model.ts';
 import type { PermissionScope } from '../protocol/record-contracts.ts';
-import type { PermittedQuery, Query } from './page-fuselage.ts';
+import type { PageFuselage, PermittedQuery, Query } from './page-fuselage.ts';
 
 type ReadSource = <A>(
 	method: 'query' | 'history',
@@ -25,20 +25,14 @@ export const page_reads = (catalog: ReadCatalog | undefined, source: ReadSource)
 		return () => (cached ??= build());
 	};
 	return {
-		query: <const R extends ReadRequestBase>(
-			request: ReadRequest<R>,
-			options: { readonly permissions?: PermissionScope } = {}
-		) =>
-			source(
-				'query',
-				[read_wire(request)],
-				memo(() => typed_read_answer(metadata(), request)),
-				options.permissions
-			),
+		query: by_model<PageFuselage['query']>(
+			(model) => (read: unknown, options: { readonly permissions?: PermissionScope } = {}) =>
+				source('query', [model, read_wire(read)], memo(() => query_answer(metadata(), model, read)), options.permissions)
+		),
 		history: (
 			model: string,
 			id: string,
-			options: { at?: Json; output?: string } = {}
+			options: { at?: Json; name?: string } = {}
 		): Query<readonly (typeof HistoryRevisionSchema.Type)[]> =>
 			source('history', [model, id, options], memo(() => Schema.Array(HistoryRevisionSchema)))
 	};

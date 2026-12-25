@@ -1,12 +1,12 @@
 // A model declaration: one entity in `src/data/model/<name>/+model.ts`: what it stores (fields, `ref` fields,
-// keys, checks, computed fields, search), what callers see and send (`outputs`, `create`, `update`, `delete`, an opted-in
+// keys, checks, computed fields, search), what callers see and send (`queries`, `create`, `update`, `delete`, an opted-in
 // `erase`), and its code
 // (write transforms/effects, search indexes), every callback inside the literal; its syncs are their own files. The data part is
 // checked against the literal itself; each body is typed from the generated names by the model's `name`, never from the
 // literal, so no type reads its own file. Cross-model names (an inverse, a roll-up, a FK in `record_label`) are checked by `Verify`.
 // `split_model` turns a literal into the engine's three manifest parts: storage, relationships, exposure; `layer_models`
 // resolves each declared layer path (`'orders.lines.product'`) to the model behind it.
-import type { CatalogExposure, ComputedKind, Expr, KindSpec } from '@norbital-ai/store';
+import type { CatalogExposure, ComputedKind, Expr, KindSpec, SYSTEM_COLUMNS } from '@norbital-ai/store';
 export type { ComputedKind } from '@norbital-ai/store';
 import type { ConstraintData, ModelData, SyncData } from './model-data.ts';
 import { Predicate, Result, Schema } from 'effect';
@@ -267,7 +267,7 @@ type OwnFields<F> = {
 };
 
 // ── ref fields ──
-type GrantKey = 'outputs' | 'create' | 'update' | 'delete' | 'erase';
+type GrantKey = 'queries' | 'create' | 'update' | 'delete' | 'erase';
 // A second inverse of one name on one target is `Verify`'s (`DuplicateInverse`): a pairwise check here cost O(n²).
 type InverseSpec<I, T> = I extends GrantKey
 	? `error: inverse '${I}' is a grant key`
@@ -380,9 +380,9 @@ type Personal<F, Own = OwnFields<F>> = {
 	[P in keyof Own]: Own[P] extends { kind: 'seq' | 'sum' | 'count' | 'state' } ? never : P;
 }[keyof Own] &
 	string;
-type Exposed<S, X> = S extends { outputs: { default: unknown } }
+type Exposed<S, X> = S extends { queries: { default: unknown } }
 	? X
-	: 'error: a model without outputs.default is not exposed: declare it first';
+	: 'error: a model without queries.default is not exposed: declare it first';
 type FieldExclusion<Field extends string = string> = { readonly exclude: readonly Field[] };
 type WriteFields<Field extends string = string> = 'all' | readonly Field[] | FieldExclusion<Field>;
 /** A write tree: `fields`, then one nested tree per child relation; a root's `Reserved` keys are no relation. */
@@ -414,24 +414,25 @@ type UpdateFor<S, F> = ColumnTreeFor<
 	transform?: unknown;
 	effect?: unknown;
 };
-type OutputFields<Field extends string = string, Root extends boolean = false> =
+type QueryFields<Field extends string = string, Root extends boolean = false> =
 	| 'all'
 	| readonly Field[]
 	| (Root extends true ? FieldExclusion<Field> : never);
-/** A model output names its fields (or `'all'`), then one nested output per related model. */
-type ReadOutput =
+/** A query names its fields (or `'all'`), then one nested level per relation it joins. */
+type QueryTree =
 	| 'all'
 	| {
-			readonly fields: OutputFields<string, true>;
-			readonly [relation: string]: OutputFields<string, true> | ReadOutput;
+			readonly fields: QueryFields<string, true>;
+			readonly [relation: string]: QueryFields<string, true> | QueryTree;
 	  };
-type OutputFor<L, Field extends string, Root extends boolean = false> = L extends 'all'
+type QueryFor<L, Field extends string, Root extends boolean = false> = L extends 'all'
 	? 'all'
-	: { readonly fields: OutputFields<Field, Root> } & {
-			readonly [R in Exclude<keyof L, 'fields'>]: OutputFor<L[R], string>;
+	: { readonly fields: QueryFields<Field, Root> } & {
+			readonly [R in Exclude<keyof L, 'fields'>]: QueryFor<L[R], string>;
 	  };
-type OutputsFor<O, F, C> = {
-	readonly [N in keyof O]: OutputFor<O[N], (keyof F | keyof C) & string, true>;
+/** (a row's own columns, `created_at` and the rest, are shown by `'all'`, or where a query lists them) */
+type QueriesFor<O, F, C> = {
+	readonly [N in keyof O]: QueryFor<O[N], ((keyof F | keyof C) & string) | (typeof SYSTEM_COLUMNS)[number], true>;
 };
 type Part<S, K extends string> = S extends { [P in K]: infer V } ? V : {};
 
@@ -547,7 +548,7 @@ interface ModelFor<
 		[R in keyof Part<S, 'constraints'>]: ConstraintFor<Part<S, 'constraints'>[R], F & CK, All>;
 	};
 	indexes?: IndexesFor<F & CK, Part<S, 'indexes'>, Embedding>;
-	outputs?: OutputsFor<Part<S, 'outputs'>, F, C>;
+	queries?: QueriesFor<Part<S, 'queries'>, F, C>;
 	create?: Exposed<S, CreateFor<S, F>>;
 	update?: Exposed<S, UpdateFor<S, F>>;
 	delete?: Exposed<S, { transform?: unknown; effect?: unknown }>;
@@ -568,7 +569,7 @@ interface BodiesFor<K> {
 	create?: {
 		/**
 		 * Runs for every row created in this model, by every path, before it is written: a page or Form, the agent, and
-		 * `ctx.act` in an automation; a sync's `read` and a file import; an upsert's creates; and a child created
+		 * a write in an automation; a sync's `read` and a file import; an upsert's creates; and a child created
 		 * through its parent's write layers, after the parent's own callback, in the same statement. One call per batch (up
 		 * to 1,000 rows), never per row: each row carries the `id` it will have; returns the rows to insert with derived
 		 * values filled, or refuses. It may instead return `{ sets, with, on_approved }`, carrying rows of other models in the
@@ -584,8 +585,8 @@ interface BodiesFor<K> {
 		/**
 		 * Work that follows a committed write: queued by the write's own statement, run after the commit once per batch as
 		 * the durable, retried run `<model>.effect.create`. It runs with the writer's authority (the writer's policies, never
-		 * a policy of its own); its rows are the root fields of the writer's output (`default` when held, else the first
-		 * named output held; a writer with no read output of the model sees its rows as stored), with the `created_at`,
+		 * a policy of its own); its rows are the root fields of the writer's query (`default` when held, else the first
+		 * named query held; a writer with no query of the model sees its rows as stored), with the `created_at`,
 		 * `created_by`, `updated_at` and `updated_by` every read carries. A held write's effects wait for final
 		 * approval and are discarded on rejection. Writes it makes may queue further effects; one past
 		 * `LIMITS.writeDepth` (8) is refused.
@@ -595,7 +596,7 @@ interface BodiesFor<K> {
 	update?: {
 		/**
 		 * Runs for every row updated in this model, by every path, before it is written: a page or Form, the agent, and
-		 * `ctx.act` in an automation; a sync's `read` and a file import; an upsert's updates; a bulk edit; an
+		 * a write in an automation; a sync's `read` and a file import; an upsert's updates; a bulk edit; an
 		 * approval resubmit (the requester's save) and a per-record restore; a link or unlink of a child (an update of that
 		 * child); and a child updated through its parent's write layers, after the parent's own callback. Receives `{ before, set }`
 		 * per row (the stored row and the change) and returns the sets to write, in order, or refuses. Seed packs and
@@ -610,7 +611,7 @@ interface BodiesFor<K> {
 	};
 	delete?: {
 		/**
-		 * Runs for every row deleted in this model, by every path, before it is written: a page, the agent and `ctx.act`.
+		 * Runs for every row deleted in this model, by every path, before it is written: a page, the agent and an automation.
 		 * One call per batch: each change carries the stored row (`before`). It returns nothing, or `{ with, on_approved }`:
 		 * rows of other models committed in the delete's own statement (`Carried`). It never returns rows; it may refuse.
 		 * A delete held for approval commits only its request: it runs at once, so a refusal answers at once, yet its rows
@@ -629,8 +630,8 @@ interface BodiesFor<K> {
 }
 
 // ── the general literal, and the engine's parts ──
-/** A read layer map as the engine holds it: per path, the fields the layer exposes (`'all'`: every field). */
-export type ReadLayers = CatalogExposure['outputs']['default'];
+/** A query's layer map as the engine holds it: per path, the fields the layer exposes (`'all'`: every field). */
+export type QueryLayers = CatalogExposure['queries']['default'];
 /** A write layer map as the engine holds it: per path, the columns a writer may send. */
 export type LayerColumns = { readonly [path: string]: readonly string[] };
 /** A write's column tree: the root's fields followed by one nested tree per child relation. */
@@ -702,7 +703,7 @@ export function column_layers(
 			const fields = columns(raw);
 			if (Result.isFailure(fields))
 				throw new Error(
-					`${label} '${path}.fields': lists column names ['a', 'b'] ('all' is an output's): ${fields.failure.message}`
+					`${label} '${path}.fields': lists column names ['a', 'b'] ('all' is a query's): ${fields.failure.message}`
 				);
 			list = fields.success;
 		}
@@ -736,18 +737,20 @@ export type ModelLiteral = ModelMetadata & {
 	 * Named indexes: physical (`{ on }`), text (`{ text }`, fields matched beside `record_label`), `{ semantic }` and custom
 	 * vector indexes (pure `vector`, `probe`, optional `rerank`; the engine computes the vector on every committed write,
 	 * keeps it in a hidden HNSW column, and `null` leaves a row out; a vector that needs I/O is an ordinary `vector` field
-	 * an automation fills, named as `vector: '<field>'`). Search one with `query({ m: { search: { <index>: input } } })`;
-	 * rows carry `$distance` and the output and grants still apply. Each also appears as a toolbar search mode.
+	 * an automation fills, named as `vector: '<field>'`). Search one with `ctx.query.<model>({ name, search: { <index>: input } })`;
+	 * rows carry `$distance` and the query and grants still apply. Each also appears as a toolbar search mode.
 	 */
 	indexes?: Readonly<Record<string, IndexLiteral>>;
 	/**
-	 * A `default` read output and optional named outputs: each lists `fields` (or `'all'`) and nests one projection per
-	 * relation it exposes. A read names one output (`default` when absent); a policy grants outputs and filters their
-	 * rows, never their fields. A model without outputs still stores rows and may appear in another model's output tree.
+	 * The model's read API: `default` and any others, by name. Each lists `fields` (or `'all'`) and nests one tree per
+	 * relation it joins. Every reader (a page, a server body, an assistant's script) names one: `ctx.query.<model>({ name })`.
+	 * A policy grants queries and filters their rows, never their fields, and a grant covers the queries that show no more
+	 * than the one it names. The record page, forms and kit tables read `default`. A model without queries still stores
+	 * rows and may be joined by another model's query.
 	 */
-	outputs?: { readonly default: ReadOutput; readonly [output: string]: ReadOutput };
+	queries?: { readonly default: QueryTree; readonly [name: string]: QueryTree };
 	/**
-	 * The generated `create`: a write tree like an output's (`fields`, then one nested tree per child relation) beside
+	 * The generated `create`: a write tree like a query's (`fields`, then one nested tree per child relation) beside
 	 * `filled` (the fields its `transform` fills when omitted, in the same tree), `transform` and `effect`; a relation
 	 * cannot be named after one of those. A layer below the root is a many-relation (the child rows) and never lists the
 	 * key to its parent; a non-owned child may also be an existing `{ id, revision }`, which links it.
@@ -783,7 +786,7 @@ export type SearchIndexSpec = NonNullable<NonNullable<typeof ModelData.Type.sear
 export type ModelSpec = typeof ModelData.Type;
 export type SyncEntry = typeof SyncData.Type;
 /**
- * A model's exposure as the engine's `exposures` part holds it: its outputs (each root key is the model), the
+ * A model's exposure as the engine's `exposures` part holds it: its queries (each root key is the model), the
  * `create`/`update` column layers, `delete`, an opted-in `erase` and syncs; `true` marks a body the model declares (`transform`,
 	 * an `effect` verb), which runs in the guest. Each path's model is `layer_models`'.
  */
@@ -869,7 +872,7 @@ function bodiesOf(
 
 /**
  * `src/data/model/<name>/+model.ts`: one entity. Its storage (`fields`, `ref` fields that relate it to other models, keys,
- * constraints, computed fields (a CEL string over its own fields) and indexes), its exposure (`outputs`; `create`, `update`
+ * constraints, computed fields (a CEL string over its own fields) and indexes), its exposure (`queries`; `create`, `update`
  * and `delete` with their field trees, transforms and effects); each sync is its own `+<sync>.sync.ts` beside it. Every callback sits on what triggers it, inside the literal, and is
  * typed by the model's name. Until the next sync a body does not see a field just added.
  * Model folders may nest under other models or grouping folders; the leaf folder names the model, unique across the
@@ -894,11 +897,11 @@ function bodiesOf(
  * 		customer: { kind: 'ref', to: 'customers', inverse: 'orders' },
  * 		notes: { kind: 'text', optional: true }
  * 	},
- * 	outputs: { default: { fields: 'all', customer: { fields: ['name'] } } },
+ * 	queries: { default: { fields: 'all', customer: { fields: ['name'] } } },
  * 	create: {
  * 		fields: ['customer', 'notes'],
  * 		transform: function* (changes, ctx) {
- * 			const { customers } = yield* ctx.query({ customers: { where: { id: { in: changes.map((c) => c.after.customer) } }, fields: ['id', 'blocked'], limit: changes.length } });
+ * 			const customers = yield* ctx.query.customers({ name: 'default', where: { id: { in: changes.map((c) => c.after.customer) } } });
  * 			const blocked = new Set(customers.rows.filter((c) => c.blocked).map((c) => c.id));
  * 			const row = changes.findIndex((c) => blocked.has(c.after.customer));
  * 			if (row >= 0) return yield* ctx.refuse('errors.customer_blocked', { row, field: 'customer' });
@@ -907,7 +910,7 @@ function bodiesOf(
  * 	}
  * });
  * @param name The model's name: its leaf folder.
- * @param spec Storage, read outputs, guarded write layers and their callbacks.
+ * @param spec Storage, read queries, guarded write layers and their callbacks.
  */
 /* @__NO_SIDE_EFFECTS__ */
 export function model<const K extends string, const S extends ModelLiteral>(
@@ -948,7 +951,7 @@ export type ModelParts = {
 	readonly model: ModelSpec;
 	/** Each ref field, keyed `'<model>.<field>'`. */
 	readonly relationships: { readonly [key: string]: RelationshipSpec };
-	/** The exposure; absent when the model declares no `outputs.default`. */
+	/** The exposure; absent when the model declares no `queries.default`. */
 	readonly exposure?: ExposureSpec;
 };
 /**
@@ -983,8 +986,8 @@ export function layer_models(
 		{ readonly [path: string]: unknown } | undefined,
 		boolean
 	])[] = [
-		...Object.entries(c.outputs).map(
-			([output, layers]) => [`outputs.${output}`, layers, false] as const
+		...Object.entries(c.queries).map(
+			([name, layers]) => [`queries.${name}`, layers, false] as const
 		),
 		['create', c.create?.columns, true],
 		['create.filled', c.create?.filled, true],

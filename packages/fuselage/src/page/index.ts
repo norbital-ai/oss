@@ -26,7 +26,7 @@ export type IntegrationViewProps = { ctx: PageContext; connection: Id<'sys_integ
 
 /**
  * A page's `ctx`: the typed page operations (`PageFuselage`), the page's locale and zone, the viewer's `catalog` (the models
- * and outputs it may read and write), the `device` it runs on, `href` to app pages, the workspace `org`, the agent panel,
+ * and queries it may read and write), the `device` it runs on, `href` to app pages, the workspace `org`, the agent panel,
  * integration instance controls and the run ledger (`runs`). Its `ui` is what every `@norbital-ai/ui` view takes, so a
  * page passes `ctx` whole (`<Table {ctx} of="projects">`). Nothing else of the shell client is the page's.
  */

@@ -1695,7 +1695,7 @@ const record_labelObjects = Effect.fnUntraced(function* (t: Table, tz: string, a
 	const follows = new Map<string, { fk: string; table: Table; key: string; fields: Set<string> }>();
 	for (const path of program.paths) {
 		const [field = path, next] = path.split('.');
-		// A to-one label resolves under the output's related layer when read; its search text reads the record itself.
+		// A to-one label resolves under the query's related layer when read; its search text reads the record itself.
 		const related = t.spec.fields[field];
 		if (next !== undefined && related?.kind === 'ref') {
 			if (related.many === true) return yield* fail(`${t.model}.record_label: '${path}' must follow a to-one relation`);

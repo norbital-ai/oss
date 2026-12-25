@@ -20,7 +20,7 @@ is<Eq<WriteField<'orders', 'update'>, 'status' | 'note' | 'due' | 'placed_at'>>(
 is<Eq<WriteField<'orders', 'create', 'orders.lines'>, 'item' | 'qty' | 'price'>>();
 // no declared queries: no `'<model>.<query>'` limit keys
 is<Eq<Extract<LimitKey, `orders.${string}`>, never>>();
-is<Eq<'outputs' extends keyof Grant<'notices'> ? 1 : 0, 1>>();
+is<Eq<'queries' extends keyof Grant<'notices'> ? 1 : 0, 1>>();
 
 // a team is held as an id read from a row
 declare const sales: Id<'sys_team'>;
@@ -34,16 +34,14 @@ export const salesRep = policy({
 	description: 'Sell to our customers',
 	grants: {
 		orders: {
-			outputs: { default: { history: true, where: ownOrders } },
+			queries: { default: { history: true, where: ownOrders } },
 			create: {
 				fields: ['customer', 'note'],
 				lines: { fields: ['item', 'qty'] },
 				// one read over the batch, never a relation-hop `where`; steps in order, `if` adds one only when it
 				// holds, finance may decide in any step's place
 				verdict: function* (rows, ctx) {
-					const { customers } = yield* ctx.query({
-						customers: { where: { id: { in: rows.map((r) => r.after.customer) } }, fields: ['tier'] }
-					});
+					const customers = yield* ctx.query.customers({ name: 'default', where: { id: { in: rows.map((r) => r.after.customer) } }, });
 					if (customers.rows.some((c) => c.tier !== 'gold'))
 						return yield* ctx.refuse('errors.refused', { field: 'customer' });
 					return ctx.approve({
@@ -82,16 +80,16 @@ export const salesRep = policy({
 				}
 			}
 		},
-		// a narrow named output: the shape is the model's, the grant only filters rows
+		// a narrow named query: the shape is the model's, the grant only filters rows
 		customers: {
-			outputs: { directory: { where: { orders: { some: ownOrders } } } },
+			queries: { directory: { where: { orders: { some: ownOrders } } } },
 			update: {}
 		},
-		notices: { outputs: { default: {} } },
+		notices: { queries: { default: {} } },
 		sites: {
-			outputs: { summary: { where: { customer: { eq: { var: 'actor.party' } } } } }
+			queries: { summary: { where: { customer: { eq: { var: 'actor.party' } } } } }
 		},
-		sys_user: { outputs: { directory: { where: { team: { in: { var: 'actor.team_tree' } } } } } }
+		sys_user: { queries: { directory: { where: { team: { in: { var: 'actor.team_tree' } } } } } }
 	},
 	capabilities: {
 		apps: ['sales'],
@@ -104,7 +102,7 @@ export const salesRep = policy({
 policy({
 	description: 'Open sites',
 	grants: {
-		sites: { outputs: { summary: { where: { open: { contains: { var: 'today' } } } } } },
+		sites: { queries: { summary: { where: { open: { contains: { var: 'today' } } } } } },
 		customers: { read: { where: { sites: { some: { open: { contains: { var: 'today' } } } } } } }
 	}
 });
@@ -115,7 +113,7 @@ policy({ description: 'x', grants: { sites: { update: { where: { open: { contain
 export const applicant = policy({
 	description: 'Anyone may apply',
 	grants: {
-		customers: { outputs: { directory: { where: { tier: { eq: 'gold' } } } } },
+		customers: { queries: { directory: { where: { tier: { eq: 'gold' } } } } },
 		orders: { create: { fields: ['customer'] } }
 	}
 });
@@ -163,39 +161,39 @@ export const updateCheck: UpdateVerdict<'orders'> = salesRep.grants.orders.updat
 // ── grants ──
 // @ts-expect-error A1 an unknown model
 // prettier-ignore
-policy({ description: 'x', grants: { oders: { outputs: { default: {} } } } });
-// @ts-expect-error A2 a read grant never names fields: the output's shape is the model's
+policy({ description: 'x', grants: { oders: { queries: { default: {} } } } });
+// @ts-expect-error A2 a read grant never names fields: the query's shape is the model's
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { outputs: { default: { sites: { fields: ['name'] } } } } } });
-// @ts-expect-error A2b nor does a named output's grant
+policy({ description: 'x', grants: { sites: { queries: { default: { sites: { fields: ['name'] } } } } } });
+// @ts-expect-error A2b nor does a named query's grant
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { outputs: { summary: { sites: { fields: ['name'] } } } } } });
-// @ts-expect-error A2c an output the model does not declare
+policy({ description: 'x', grants: { sites: { queries: { summary: { sites: { fields: ['name'] } } } } } });
+// @ts-expect-error A2c a query the model does not declare
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { outputs: { full: {} } } } });
-// The default output uses the same grant form as named outputs.
+policy({ description: 'x', grants: { sites: { queries: { full: {} } } } });
+// The default query uses the same grant form as named queries.
 // prettier-ignore
-policy({ description: 'x', grants: { sites: { outputs: { default: {} } } } });
-// @ts-expect-error A2e a grant path outside its output (logistics has no orders.customer layer)
+policy({ description: 'x', grants: { sites: { queries: { default: {} } } } });
+// @ts-expect-error A2e a grant path outside its query (logistics has no orders.customer layer)
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { outputs: { logistics: { customer: { where: { tier: { eq: 'gold' } } } } } } } });
-// @ts-expect-error A2f a history-enabled output grants its model-defined shape
+policy({ description: 'x', grants: { orders: { queries: { logistics: { customer: { where: { tier: { eq: 'gold' } } } } } } } });
+// @ts-expect-error A2f a history-enabled query grants its model-defined shape
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { outputs: { default: { history: true, where: { note: { is_null: true } }, fields: ['note'] } } } } });
+policy({ description: 'x', grants: { orders: { queries: { default: { history: true, where: { note: { is_null: true } }, fields: ['note'] } } } } });
 // @ts-expect-error A2g an identity grant names no fields beside its read
 // prettier-ignore
-policy({ description: 'x', grants: { sys_user: { outputs: { default: {} }, fields: ['name'] } } });
-// a named output's layer filter names that output's paths
+policy({ description: 'x', grants: { sys_user: { queries: { default: {} }, fields: ['name'] } } });
+// a named query's layer filter names that query's paths
 policy({
 	description: 'x',
-	grants: { orders: { outputs: { logistics: { lines: { where: { qty: { gt: 0 } } } } } } }
+	grants: { orders: { queries: { logistics: { lines: { where: { qty: { gt: 0 } } } } } } }
 });
 // @ts-expect-error A3 a layer scope naming an unknown field
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { outputs: { default: { where: { nope: { eq: 1 } } } } } } });
-// @ts-expect-error A3b a bare `Where` is wrapped in the output's `where`
+policy({ description: 'x', grants: { orders: { queries: { default: { where: { nope: { eq: 1 } } } } } } });
+// @ts-expect-error A3b a bare `Where` is wrapped in the query's `where`
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { outputs: { default: { owner: { eq: { var: 'actor.id' } } } } } } });
+policy({ description: 'x', grants: { orders: { queries: { default: { owner: { eq: { var: 'actor.id' } } } } } } });
 // @ts-expect-error A4 a create column outside the declared create columns
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { create: { fields: ['status'] } } } });
@@ -204,7 +202,7 @@ policy({ description: 'x', grants: { orders: { create: { where: { note: { is_nul
 // @ts-expect-error A6c write `where` naming an unknown field is rejected
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { create: { where: { nope: { is_null: true } } } } } });
-// @ts-expect-error A8 a write layer is a declared write path (orders.customer is a read layer only)
+// @ts-expect-error A8 a write layer is a declared write path (orders.customer is a query layer only)
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { create: { fields: ['customer'], customer: { fields: ['name'] } } } } });
 // @ts-expect-error A9 a move along an undeclared edge
@@ -218,21 +216,21 @@ policy({ description: 'x', grants: { orders: { update: { moves: { note: ['a->b']
 policy({ description: 'x', grants: {}, capabilities: { automations: ['orders_ship'] } });
 // @ts-expect-error A13 `erase` on a model that does not opt into it
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { outputs: { default: {} }, erase: {} } } });
+policy({ description: 'x', grants: { orders: { queries: { default: {} }, erase: {} } } });
 // a model that opts into erasure grants it as `{}`
-policy({ description: 'x', grants: { customers: { outputs: { default: {} }, erase: {} } } });
+policy({ description: 'x', grants: { customers: { queries: { default: {} }, erase: {} } } });
 // @ts-expect-error A13b an erase grant has no predicate, verdict or flow
 // prettier-ignore
-policy({ description: 'x', grants: { customers: { outputs: { default: {} }, erase: { where: { tier: { eq: 'gold' } } } } } });
+policy({ description: 'x', grants: { customers: { queries: { default: {} }, erase: { where: { tier: { eq: 'gold' } } } } } });
 // @ts-expect-error A14 a create grant on a model that declares no create
 // prettier-ignore
-policy({ description: 'x', grants: { products: { outputs: { default: {} }, create: {} } } });
+policy({ description: 'x', grants: { products: { queries: { default: {} }, create: {} } } });
 // @ts-expect-error A15 a sync-owned model without a declared create takes no create grant
 // prettier-ignore
-policy({ description: 'x', grants: { notices: { outputs: { default: {} }, create: {} } } });
+policy({ description: 'x', grants: { notices: { queries: { default: {} }, create: {} } } });
 // @ts-expect-error A16 identity-field-write: sys_user grants read only
 // prettier-ignore
-policy({ description: 'x', grants: { sys_user: { outputs: { default: {} }, update: {} } } });
+policy({ description: 'x', grants: { sys_user: { queries: { default: {} }, update: {} } } });
 // @ts-expect-error A18 an unknown grant key
 // prettier-ignore
 policy({ description: 'x', grants: { orders: { mutate: true } } });
@@ -257,9 +255,9 @@ policy({
 	description: 'x',
 	grants: {
 		orders: {
-			outputs: {
+			queries: {
 				default: {
-					// @ts-expect-error AP1 a verdict on an output grant
+					// @ts-expect-error AP1 a verdict on a query grant
 					verdict: function* (_: unknown, ctx: { allow(): unknown }) {
 						return ctx.allow();
 					}
@@ -300,10 +298,10 @@ policy({ description: 'x', grants: { orders: { create: { verdict: function* (_, 
 policy({ description: 'x', grants: { orders: { create: { verdict: function* (_, ctx) { return yield* ctx.refuse('Only drafts.'); } } } } });
 // @ts-expect-error AP12c a grant is an object: `{}` grants every row or column
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { outputs: { default: true }, update: true } } });
+policy({ description: 'x', grants: { orders: { queries: { default: true }, update: true } } });
 // @ts-expect-error AP13 a check's ctx holds no `act`
 // prettier-ignore
-policy({ description: 'x', grants: { orders: { delete: { verdict: function* (_, ctx) { yield* ctx.act({ 'orders.delete': [] }); return ctx.allow(); } } } } });
+policy({ description: 'x', grants: { orders: { delete: { verdict: function* (_, ctx) { yield* ctx.delete.orders([]); return ctx.allow(); } } } } });
 
 // ── the policy, capabilities and limits ──
 // @ts-expect-error A29 a policy without a description

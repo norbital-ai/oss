@@ -52,19 +52,19 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		tickets: {
-			outputs: { default: { tickets: { fields: 'all' } } },
+			queries: { default: { tickets: { fields: 'all' } } },
 			create: { columns: { tickets: ['subject', 'photo', 'ref_id'] }, effect: true },
 			update: { columns: { tickets: ['queue', 'urgent', 'level', 'note'] } }
 		},
 		secret_docs: {
-			outputs: { default: { secret_docs: { fields: 'all' } } },
+			queries: { default: { secret_docs: { fields: 'all' } } },
 			create: { columns: { secret_docs: ['title', 'doc'] } }
 		}
 	},
 	policies: {
 		desk: {
 			description: 'Desk',
-			grants: { tickets: { outputs: { default: {} }, create: {}, update: {} } }
+			grants: { tickets: { queries: { default: {} }, create: {}, update: {} } }
 		}
 	},
 	automations: {},
@@ -81,13 +81,13 @@ const questions = {
 	urgency: { type: 'score', instructions: 'How urgent?', criteria: ['low', 'medium', 'high'] } };
 export default { model: { tickets: { bodies: { effect: { create: function* (changes, ctx) {
 	for (const { after: { id } } of changes) {
-		const t = (yield* ctx.query({ tickets: { where: { id: { eq: id } }, fields: ['subject', 'photo', 'ref_id', 'revision'] } })).tickets.rows[0];
+		const t = (yield* ctx.query.tickets({ name: 'default', where: { id: { eq: id } }, })).rows[0];
 		const photo = t.ref_id ? { id: t.ref_id, name: 'x.png', mime: 'image/png' } : t.photo;
 		const r = yield* Effect.result(ctx.ai.sys_1.decide({ state: { subject: t.subject, ...(photo ? { photo } : {}) }, questions }));
-		if (Result.isFailure(r)) { yield* ctx.act({ 'tickets.update': [{ target: t, set: { note: r.failure._tag === 'Unavailable' ? 'unavailable' : r.failure.kind } }] }); continue; }
+		if (Result.isFailure(r)) { yield* ctx.update.tickets([{ target: t, set: { note: r.failure._tag === 'Unavailable' ? 'unavailable' : r.failure.kind } }]); continue; }
 		const result = r.success;
-		yield* ctx.act({ 'tickets.update': [{ target: t, set: { queue: result.answers.queue.choice, urgent: result.answers.blocked.noul > 0.5,
-			level: result.answers.urgency.level, note: 'cost ' + result.cost_usd } }] });
+		yield* ctx.update.tickets([{ target: t, set: { queue: result.answers.queue.choice, urgent: result.answers.blocked.noul > 0.5,
+			level: result.answers.urgency.level, note: 'cost ' + result.cost_usd } }]);
 	}
 } } } } } };`);
 
@@ -190,7 +190,7 @@ const get = (t: Kit, route: FixtureRoute, id: string) =>
 	desk(t).pipe(
 		Effect.flatMap((authority) =>
 			q_reply(route, authority, {
-				reads: [{ m: 'query', a: [{ tickets: { where: { id: { eq: id } } } }] }]
+				reads: [{ m: 'view', a: [{ tickets: { where: { id: { eq: id } } } }] }]
 			})
 		),
 		Effect.flatMap((reply) => Schema.decodeUnknownEffect(Tickets)(reply.answers[0])),

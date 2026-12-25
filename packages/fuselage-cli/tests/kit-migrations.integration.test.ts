@@ -24,7 +24,7 @@ const initial: EngineManifest = {
 		}
 	},
 	relationships: {},
-	exposures: { [entry]: { outputs: { default: { [entry]: { fields: 'all' } } } } },
+	exposures: { [entry]: { queries: { default: { [entry]: { fields: 'all' } } } } },
 	policies: {}
 };
 const extended: EngineManifest = {

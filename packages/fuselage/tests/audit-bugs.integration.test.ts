@@ -146,7 +146,7 @@ const sheet: EngineManifest = {
 	models: { documents: { description: 'Documents', record_label: 'record.code', fields: { code: { kind: 'text' } } } },
 	exposures: {
 		documents: {
-			outputs: { default: { documents: { fields: 'all' } } },
+			queries: { default: { documents: { fields: 'all' } } },
 			syncs: { sheet: { with: 'file', parser: ['csv'] } }
 		}
 	}
@@ -220,7 +220,7 @@ describe('bug 45: seed chunks are measured in bytes', () => {
 			const notes: EngineManifest = {
 				...empty,
 				models: { notes: { description: 'A note', record_label: 'record.body', fields: { body: { kind: 'text' } } } },
-				exposures: { notes: { outputs: { default: { notes: { fields: 'all' } } } } }
+				exposures: { notes: { queries: { default: { notes: { fields: 'all' } } } } }
 			};
 			const { db } = yield* open(notes);
 			// 300,000 two-byte characters each: 600 kB of text, 1.2 MB of UTF-8 together, over the 1 MiB chunk

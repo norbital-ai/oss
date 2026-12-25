@@ -265,7 +265,7 @@ describe('finder', () => {
 					record_label: 'record.name',
 					label: ['name'],
 					search: ['name', 'code'],
-					output: 'directory',
+					query: 'directory',
 					fields: {
 						name: { kind: 'text' as const, label: 'Customer name' },
 						code: { kind: 'text' as const }
@@ -310,12 +310,12 @@ describe('finder', () => {
 			});
 			expect(requests).toEqual(
 				Array.from({ length: 2 }, () => ({
-					customers: { search: 'Acme', limit: 8, output: 'directory', fields: ['name'] }
+					customers: { search: 'Acme', limit: 8, query: 'directory', fields: ['name'] }
 				}))
 			);
 			yield* searchRecords(catalog, read, 'articles', 'meaning', (key) => key);
 			expect(requests.at(-1)).toEqual({
-				articles: { search: '/semantic meaning', limit: 8, output: 'default', fields: ['name'] }
+				articles: { search: '/semantic meaning', limit: 8, query: 'default', fields: ['name'] }
 			});
 		})
 	);

@@ -1,5 +1,5 @@
 // A small workspace for the query engine's tests: accounts ← orders ← lines, an arc on notes, and a narrower `brief`
-// read output of accounts and orders (no `secret`, no `total`).
+// read query of accounts and orders (no `secret`, no `total`).
 import type { Authority, Bindings, ModelAuthority } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { search_functions } from '@norbital-ai/store';
@@ -67,7 +67,7 @@ export const manifest: EngineManifest = {
 	},
 	exposures: {
 		accounts: {
-			outputs: {
+			queries: {
 				default: {
 					accounts: { fields: 'all' },
 					'accounts.orders': { fields: 'all' },
@@ -77,7 +77,7 @@ export const manifest: EngineManifest = {
 			}
 		},
 		orders: {
-			outputs: {
+			queries: {
 				default: {
 					orders: { fields: 'all' },
 					'orders.account': { fields: 'all' },
@@ -89,8 +89,8 @@ export const manifest: EngineManifest = {
 				}
 			}
 		},
-		lines: { outputs: { default: { lines: { fields: 'all' }, 'lines.order': { fields: 'all' } } } },
-		notes: { outputs: { default: { notes: { fields: ['body', 'about'] } } } }
+		lines: { queries: { default: { lines: { fields: 'all' }, 'lines.order': { fields: 'all' } } } },
+		notes: { queries: { default: { notes: { fields: ['body', 'about'] } } } }
 	},
 	integrations: {},
 	policies: {},
@@ -138,14 +138,14 @@ const eq = (field: string, value: string): Pred => ({
 	arg: { _tag: 'Lit', value }
 });
 const TRUE: Pred = { t: 'const', value: true };
-/** Read-only access points of policy `rep`: per output, one arm per read path (its `where`). */
+/** Read-only access points of policy `rep`: per query, one arm per read path (its `where`). */
 const arm = (
 	read: { readonly [path: string]: Pred },
-	output = 'default',
+	query = 'default',
 	policy = 'rep'
 ): ModelAuthority => ({
 	read: {
-		[output]: Object.fromEntries(
+		[query]: Object.fromEntries(
 			Object.entries(read).map(([path, where]) => [path, [{ policy, where }]])
 		)
 	},
@@ -157,7 +157,7 @@ const arm = (
 });
 const north = eq('region', 'north');
 /**
- * A rep: reads the `default` output of the northern accounts and their orders. Each root's own arms scope its layers:
+ * A rep: reads the `default` query of the northern accounts and their orders. Each root's own arms scope its layers:
  * `orders.account` repeats the northern scope.
  */
 export const rep: Authority = {
@@ -190,7 +190,7 @@ export const rep: Authority = {
 	limits: [],
 	teamTree: ['t1', 't2']
 };
-/** A clerk: reads only the `brief` output of the northern accounts and their orders, never `default`. */
+/** A clerk: reads only the `brief` query of the northern accounts and their orders, never `default`. */
 export const clerk: Authority = {
 	...rep,
 	key: 'clerk',

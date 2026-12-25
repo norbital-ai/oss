@@ -35,7 +35,7 @@ const Jobs = Schema.Struct({
 const jobs = (...titles: string[]) => ({
 	jobs: { rows: titles.map((title) => ({ id: `j-${title}`, title })), next: null }
 });
-const read: WireRead = { m: 'query', a: [{ jobs: {} }], permissions: true };
+const read: WireRead = { m: 'view', a: [{ jobs: {} }], permissions: true };
 const until = (ready: () => boolean) =>
 	Effect.repeat(Effect.sleep('2 millis'), { until: ready, times: 500 });
 /** The page client over a scripted host: what it registered and asked, and its stream. */
@@ -122,7 +122,7 @@ it.live('a read awaited once asks for its rows alone', () =>
 		Effect.gen(function* () {
 			const { fuselage, asked } = yield* page('stream', () => ({ answers: [jobs('a')] }));
 			expect(yield* fuselage.native_query(read, Jobs)).toEqual(jobs('a'));
-			expect(asked).toEqual([{ reads: [{ m: 'query', a: [{ jobs: {} }] }] }]);
+			expect(asked).toEqual([{ reads: [{ m: 'view', a: [{ jobs: {} }] }] }]);
 		})
 	)
 );

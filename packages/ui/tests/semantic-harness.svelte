@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { UiContext } from '../src/client/contract.js';
 	// A record (shared header Save) or a create form (footer Save) whose `FormState` is handed to the test.
-	import { Layer, ManagedRuntime } from 'effect';
+	import { type Effect, Layer, ManagedRuntime } from 'effect';
 	import { onDestroy } from 'svelte';
 	import { mount_edge } from '../src/effect/index.js';
 	onDestroy(mount_edge(ManagedRuntime.make(Layer.empty)));
@@ -18,11 +18,13 @@
 		fuselage,
 		catalog,
 		part,
+		writes,
 		onForm
 	}: {
 		fuselage: ViewFuselage;
 		catalog: Record<string, ModelExposure>;
 		part: 'record' | 'create' | 'sheet';
+		writes?: () => readonly Effect.Effect<unknown, unknown>[];
 		onForm(form: FormState): void;
 	} = $props();
 	let open = $state(true);
@@ -52,7 +54,7 @@
 {/if}
 
 {#snippet create()}
-	<Form {ctx} of="jobs" mode="create" {validate}>
+	<Form {ctx} of="jobs" mode="create" {validate} {...writes === undefined ? {} : { writes }}>
 		{#snippet children(form)}<div {@attach () => onForm(form)}>
 				<Field {ctx} name="title" />
 			</div>{/snippet}

@@ -296,7 +296,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				readonly id: string | undefined;
 				readonly loaded: ReadState<Row | null>;
 				readonly live: Row | null;
-				readonly output: string | undefined;
+				readonly query: string | undefined;
 				readonly permission: RecordReading['permission'];
 				readonly permission_error: RecordReading['permission_error'];
 				readonly approvals: Approvals;
@@ -384,8 +384,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		get live() {
 			return live;
 		},
-		get output() {
-			return readOutput;
+		get query() {
+			return readQuery;
 		},
 		get permission() {
 			return permission;
@@ -428,15 +428,15 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		() => fuselage,
 		() =>
 			!sameRecord && mode !== 'create' && readId !== undefined
-				? { of: readOf, id: readId, outputs: kinds.catalog?.[readOf]?.outputs ?? [] }
+				? { of: readOf, id: readId, queries: kinds.catalog?.[readOf]?.queries ?? [] }
 				: null
 	);
 	const loaded = $derived(sameRecord && parent !== undefined ? parent.loaded : found.state);
 	const live = $derived(
 		sameRecord && parent !== undefined ? parent.live : loaded.kind === 'ready' ? loaded.value : null
 	);
-	// the output the row was read through (absent: the view output)
-	const readOutput = $derived(sameRecord && parent !== undefined ? parent.output : found.output);
+	// the query the row was read through (absent: the view query)
+	const readQuery = $derived(sameRecord && parent !== undefined ? parent.query : found.query);
 	// what the viewer may do with it, live with the row it follows
 	const permission = $derived(
 		sameRecord && parent !== undefined ? parent.permission : found.permission
@@ -445,7 +445,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		sameRecord && parent !== undefined ? parent.permission_error : found.permission_error
 	);
 	const complete = $derived(
-		live === null ? null : fuselage.project_record(readOf, live, readOutput)
+		live === null ? null : fuselage.project_record(readOf, live, readQuery)
 	);
 	// ── the scrubber (owner only): the revision the body shows, read as of that revision; live when idle ──
 	type HistoryScrub =
@@ -1036,8 +1036,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		const diff = changed(target.base, target.values);
 		const childrenOps = target.children;
 		const hasChildren = Object.values(childrenOps).some((ops) => ops.length > 0);
-		const extra = target.extra();
-		const hasExtra = Object.values(extra).some((rows) => rows.length > 0);
+		const extra = target.extra_acts;
+		const hasExtra = Object.keys(extra).length > 0;
 		if (Object.keys(diff).length === 0 && !hasChildren && !hasExtra) return '';
 		return JSON.stringify({ diff, children: childrenOps, extra });
 	}
@@ -1707,7 +1707,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				})}{/key}
 		</div>
 	{:else if controller !== null && shown !== null && exposure !== undefined}
-		<!-- Narrow outputs keep their real native draft; only complete records enter an authored representation. -->
+		<!-- Narrow queries keep their real native draft; only complete records enter an authored representation. -->
 		<FormBody
 			{ctx}
 			spec={controller.spec}

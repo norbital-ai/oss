@@ -209,7 +209,7 @@ export type ActResult = {
 export type ParsedCallable =
 	| { readonly _tag: 'Verb'; readonly model: string; readonly verb: Verb }
 	| { readonly _tag: 'Automation'; readonly automation: string };
-/** `Server` is `ctx.act`/`ctx.query` from server code; everything else (`/act`, `/q`, the page client, HTTP, agent) is `Client`. */
+/** `Server` is a write or `ctx.query` from server code; everything else (`/act`, `/q`, the page client, HTTP, agent) is `Client`. */
 export type Entry = 'Client' | 'Server';
 export type CallerContext = {
 	readonly authority: Authority;
@@ -334,7 +334,7 @@ export type AutomationJob = {
 	readonly schedules: ScheduleIntent[];
 	scheduleReads?: ReadGuards;
 	/**
-	 * Durable attempt suspension: `Continued` set by `scan.checkpoint` when a 2-arg `ctx.query(req, onBatch)` yields a continuation slice.
+	 * Durable attempt suspension: `Continued` set by `scan.checkpoint` when a 2-arg `ctx.query.<model>(read, onBatch)` yields a continuation slice.
 	 */
 	suspension?: { readonly _tag: 'Continued' };
 };
@@ -911,7 +911,7 @@ export type CrossCall =
 	| { readonly _tag: 'request'; readonly to: string | null; readonly operation: Json }
 	/** `ctx.progress` (automations only). */
 	| { readonly _tag: 'progress'; readonly progress: Json }
-	/** `scan.checkpoint`: durable checkpoint + chunk-scoped readGuard reset at each 2-arg `ctx.query(req, onBatch)` boundary. */
+	/** `scan.checkpoint`: durable checkpoint + chunk-scoped readGuard reset at each 2-arg `ctx.query.<model>(read, onBatch)` boundary. */
 	| {
 			readonly _tag: 'scan.checkpoint';
 			readonly checkpoint?: Json | undefined;

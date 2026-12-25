@@ -36,7 +36,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			contacts: {
-				outputs: { default: { contacts: { fields: 'all' } } },
+				queries: { default: { contacts: { fields: 'all' } } },
 				create: { columns: { contacts: ['name'] } },
 				syncs: {
 					crm: { with: 'crm', policies: ['staff'], read: true },
@@ -51,7 +51,7 @@ const manifest = Result.getOrThrow(
 			staff: {
 				description: 'Staff',
 				capabilities: { apps: ['ops'] },
-				grants: { contacts: { outputs: { default: {} }, create: {} } }
+				grants: { contacts: { queries: { default: {} }, create: {} } }
 			}
 		},
 		apps: {
@@ -80,7 +80,7 @@ const guest = program(`export default {
 		nightly: { body: function* () { throw new Error('Upstream 500'); } },
 		pay: { body: function* (input, ctx) {
 			if (input.then === 'break') throw new Error('No such account');
-			if (input.then === 'write') yield* ctx.act({ 'contacts.create': [{}] });
+			if (input.then === 'write') yield* ctx.create.contacts([{}]);
 			if (input.then === 'wait') yield* ctx.web.read('https://bank.example');
 			return yield* ctx.refuse('errors.nothing_to_pay');
 		} }

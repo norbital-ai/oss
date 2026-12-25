@@ -91,7 +91,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		quotes: {
-			outputs: {
+			queries: {
 				default: { quotes: { fields: 'all' } },
 				titles: { quotes: { fields: ['title'] } }
 			},
@@ -103,14 +103,14 @@ const manifest: EngineManifest = {
 	policies: {
 		narrow: {
 			description: 'Titles only',
-			grants: { quotes: { outputs: { titles: {} } } }
+			grants: { quotes: { queries: { titles: {} } } }
 		},
 		rep: {
 			description: 'Rep',
-			grants: { quotes: { outputs: { default: {} }, create: {}, update: {} } },
+			grants: { quotes: { queries: { default: {} }, create: {}, update: {} } },
 			capabilities: { automations: ['quotes_mark'] }
 		},
-		reader: { description: 'Reads quotes', grants: { quotes: { outputs: { default: {} } } } }
+		reader: { description: 'Reads quotes', grants: { quotes: { queries: { default: {} } } } }
 	},
 
 	agent: {
@@ -183,7 +183,7 @@ const runtimeEnvoys = [
 ] as const;
 
 const guest = program(`export default { automation: { quotes_mark: { body: function* (input, ctx) {
-	return (yield* ctx.act({ 'quotes.create': [{ title: input.title }] })).records[0].id;
+	return (yield* ctx.create.quotes([{ title: input.title }])).records[0].id;
 } }, quotes_tally: { body: function* (input, ctx) {
 	if (input.fail) throw new Error('no tally for ' + input.title);
 	if (input.fan) {
@@ -215,9 +215,20 @@ const useJs = (name: string, input: Json, id?: string, used?: number): Step =>
 /** A script that makes one call of its client. */
 const useCtx = (member: string, args: readonly Json[], id?: string, used?: number): Step =>
 	use('run_js', { code: `return await ctx.${member}(${args.map((arg) => JSON.stringify(arg)).join(', ')});` }, id, used);
-// A request TypeScript cannot see reaches native validation; one written out stops at the checker.
-const readInput = (input: Json, id?: string): Step =>
-	use('run_js', { code: 'return await ctx.query(JSON.parse(input.query));', input: { query: JSON.stringify(input) } }, id);
+/** Writes, rows by callable, as a script makes them: one alone, several in a transaction. */
+const useWrites = (writes: { readonly [callable: string]: Json }, id?: string): Step => {
+	const calls = Object.entries(writes).map(([callable, rows]) => {
+		const [model, verb] = callable.split('.');
+		return `ctx.${verb}.${model}(${JSON.stringify(rows)})`;
+	});
+	return use('run_js', { code: `return await ${calls.length === 1 ? calls[0] : `ctx.transaction([${calls.join(', ')}])`};` }, id);
+};
+/** One read of a model's query (`default` unless it names another), as a script writes it. */
+const useRead = (model: string, read: { readonly [option: string]: Json } = {}, id?: string): Step =>
+	use('run_js', { code: `return await ctx.query.${model}(${JSON.stringify({ name: 'default', ...read })});` }, id);
+// A read TypeScript cannot see reaches native validation; one written out stops at the checker.
+const readInput = (model: string, read: { readonly [option: string]: Json }, id?: string): Step =>
+	use('run_js', { code: 'const query: any = ctx.query; return await query[input.model](input.read);', input: { model, read: { name: 'default', ...read } } }, id);
 const jsonResult = (value: Json | undefined): Json =>
 	typeof value === 'string'
 		? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(value)
@@ -765,7 +776,7 @@ describe('in-app turns', () => {
 			const ai = cassette([use('run_js', {
 				http: true,
 				code: `await http({ method: 'GET', url: '${url}' });
-					await ctx.act({ 'quotes.create': [{ title: '${title}' }] });
+					await ctx.create.quotes([{ title: '${title}' }]);
 					await http({ method: 'GET', url: '${new URL('/accept', provider.url).href}' });
 					return { files: [{ name: '${title}.txt', text: 'after stop' }] };`
 			})]);
@@ -826,7 +837,7 @@ describe('in-app turns', () => {
 			const ai = cassette([
 				(request) => Stream.unwrap(Deferred.succeed(started, undefined).pipe(
 					Effect.andThen(Deferred.await(gate)),
-					Effect.as(useCtx('act', [{ 'quotes.create': [{ title }] }])(request))
+					Effect.as(useWrites({ 'quotes.create': [{ title }] })(request))
 				))
 			]);
 			const other = yield* Layer.build(TestWorkspace.layer({
@@ -860,7 +871,7 @@ describe('in-app turns', () => {
 			const ai = cassette([
 				(request) => Stream.unwrap(Deferred.succeed(started, undefined).pipe(
 					Effect.andThen(Deferred.await(gate)),
-					Effect.as(useCtx('act', [{ 'quotes.create': [{ title }] }])(request))
+					Effect.as(useWrites({ 'quotes.create': [{ title }] })(request))
 				)),
 				say('Stale reply.')
 			]);
@@ -916,9 +927,9 @@ describe('in-app turns', () => {
 				});
 				const conversation = yield* agent.start({ owner: member });
 				const propose = Effect.fnUntraced(function* (revision: number) {
-					ai.arm([useCtx('act', [{ 'quotes.update': ids.map((id) => ({
+					ai.arm([useWrites({ 'quotes.update': ids.map((id) => ({
 						target: { id, revision }, set: { title: 'Reviewed' }
-					})) }]), say('Checked.')]);
+					})) }), say('Checked.')]);
 					yield* agent.post({ conversation, as: { member }, text: 'Review both quotes' });
 					yield* agent.drain(conversation);
 					return required((yield* agent.transcript(conversation)).find((r) => r.state === 'confirm'));
@@ -954,7 +965,7 @@ describe('in-app turns', () => {
 		Effect.scoped(Effect.gen(function* () {
 			const title = randomUUID();
 			const { agent, t, user, authority } = yield* setup([
-				useCtx('act', [{ 'quotes.create': [{ title }, { title }] }])
+				useWrites({ 'quotes.create': [{ title }, { title }] })
 			]);
 			const admin = yield* user('previewer', { admin: true });
 			const rep = yield* user('previewed', { team: 'rep' });
@@ -979,7 +990,7 @@ describe('in-app turns', () => {
 			Effect.scoped(Effect.gen(function* () {
 				const title = randomUUID();
 				const { agent, t, user, authority } = yield* setup([
-					useCtx('act', [{ 'quotes.create': [{ title }] }]), say('Checked.')
+					useWrites({ 'quotes.create': [{ title }] }), say('Checked.')
 				]);
 				const member = yield* user('task-reviewer', { admin: true });
 				const reviewer = yield* authority(member);
@@ -1247,17 +1258,17 @@ describe('in-app turns', () => {
 				const setAdmin =
 					(admin: boolean, revision: number): Step =>
 					(request) =>
-						useCtx('act', [{
+						useWrites({
 								'sys_user.update': [{ target: { id: bob.id, revision }, set: { admin } }]
-							}])(request);
+							})(request);
 				const { agent, user, authority, t } = yield* setup([
 					setAdmin(true, 1),
 					say('Bob administers.'),
 					setAdmin(false, 2),
 					say('Asked.'),
-					useCtx('act', [{ 'sys_team.create': [{ name: 'Night crew' }] }]),
+					useWrites({ 'sys_team.create': [{ name: 'Night crew' }] }),
 					say('Team made.'),
-					useCtx('act', [{ 'sys_team.create': [{ name: 'Day crew' }] }]),
+					useWrites({ 'sys_team.create': [{ name: 'Day crew' }] }),
 					say('Asked.')
 				]);
 				const ann = yield* user('session-admin', { admin: true });
@@ -1489,7 +1500,7 @@ describe('in-app turns', () => {
 							existing = randomUUID(),
 							title = `Atomic ${id}`;
 						const { agent, user, authority, t, ai } = yield* setup([
-							useCtx('act', [{
+							useWrites({
 									'quotes.create': [{ id, title }],
 									'quotes.update': [
 										{
@@ -1497,7 +1508,7 @@ describe('in-app turns', () => {
 											set: { region: 'south' }
 										}
 									]
-								}]),
+								}),
 							say('Result checked.')
 						]);
 						yield* t.db.write({
@@ -1835,7 +1846,7 @@ describe('in-app turns', () => {
 					expect(paused).toContainEqual({ id: instance, state: 'paused' });
 
 					const remove: Record<string, Json> = { 'sys_integration.delete': [{ target: { id: instance } }] };
-					expect((yield* (yield* t.as(yield* authority(ann))).act(remove)).kind).toBe('committed');
+					expect((yield* (yield* t.as(yield* authority(ann))).wire_act(remove)).kind).toBe('committed');
 					expect(yield* ask({ instance }, 'And now?')).toBeUndefined();
 					expect(toolResults(required(ai.requests.at(-1))).at(-2)).toEqual({ error: 'Connection unavailable.' });
 					expect(yield* stored(instance)).toEqual([]);
@@ -2134,11 +2145,11 @@ describe('in-app turns', () => {
 	it.live('a refused read names everything wrong with it at once', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const invalid = { quotes: { fields: ['nope', 'nada'] } };
+				const invalid = { omit: ['nope', 'nada'] };
 				const { agent, user, ai } = yield* setup([
-					readInput(invalid),
-					readInput({ quotes: { limit: 1 }, sys_user: { fields: ['nope'] } }),
-					useCtx('query', [invalid]),
+					readInput('quotes', invalid),
+					readInput('sys_user', { omit: ['nope'] }),
+					useRead('quotes', invalid),
 					say('Done.')
 				]);
 				const ann = yield* user('refused', { admin: true });
@@ -2153,8 +2164,8 @@ describe('in-app turns', () => {
 					error: 'TypeScript found 1 error; the script did not run.',
 					diagnostics: [{ message: expect.stringMatching(/"nope".*"nada".* is not assignable to type .*"title"/) }]
 				});
-				expect(JSON.stringify(fields)).toContain("no readable fields 'nope', 'nada'");
-				expect(JSON.stringify(roots)).toContain("no readable field 'nope'");
+				expect(JSON.stringify(fields)).toContain("'nope', 'nada' is nothing to omit from 'default'");
+				expect(JSON.stringify(roots)).toContain("'nope' is nothing to omit from");
 			})
 		)
 	);
@@ -2162,7 +2173,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const batch = (length: number) => ({
-					code: `return (await Promise.all(Array.from({length:${length}}, () => ctx.query({quotes:{limit:1}})))).length;`
+					code: `return (await Promise.all(Array.from({length:${length}}, () => ctx.query.quotes({ name: 'default',limit:1})))).length;`
 				});
 				const oversized = batch(RUN_JS.batch + 1);
 				const { agent, user, ai } = yield* setup([
@@ -2437,7 +2448,7 @@ describe('in-app turns', () => {
 	it.live('learns from committed work across chats and forgets on expiry, withdrawal or a different actor', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, ai, authority, t, user } = yield* setup([
-				useCtx('act', [{ 'quotes.create': [{ title: 'Private desk' }] }]),
+				useWrites({ 'quotes.create': [{ title: 'Private desk' }] }),
 				say('Done.')
 			]);
 			const ann = yield* user('ann', { team: 'rep' });
@@ -2482,7 +2493,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
-					useCtx('act', [{ 'quotes.create': [{ title: 'Desk' }] }]),
+					useWrites({ 'quotes.create': [{ title: 'Desk' }] }),
 					say('Created the Desk quote.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -2529,7 +2540,7 @@ describe('in-app turns', () => {
 						expect(new Set(tool.map((x) => x.id)).size).toBe(1);
 						expect(required(tool.at(-1)).tool).toMatchObject({
 							name: 'run_js',
-							args: expect.stringContaining('quotes.create'),
+							args: expect.stringContaining('create.quotes'),
 							ms: expect.any(Number)
 						});
 						expect((yield* agent.conversation(c)).status).toBe('idle');
@@ -2558,7 +2569,7 @@ describe('in-app turns', () => {
 									: Stream.unwrap(
 											Deferred.await(gate).pipe(
 												Effect.as(
-													useCtx('query', [{ quotes: { fields: ['title'], limit: 5 } }])(
+													useRead('quotes', { limit: 5 })(
 														request
 													)
 												)
@@ -2643,7 +2654,7 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[0])).not.toContain('run_tool');
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
-						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(18494);
+						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(20206);
 						// the Code Mode API rides the system prompt; the skill tool is direct
 						expect(ai.requests[0]?.system).toContain('declare const ctx: {');
 						expect(toolNames(ai.requests[0])).toContain('skill');
@@ -2655,7 +2666,7 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[1])).toContain('skill');
 						expect(bobCatalogue).toContain('- pricing — ');
 						expect(ai.requests[1]?.system).not.toContain('pricing');
-						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(18415);
+						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(20127);
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
@@ -2823,9 +2834,7 @@ describe('in-app turns', () => {
 		const SearchResult = Schema.Struct({
 			results: Schema.Array(Schema.Struct({ url: Schema.String }))
 		});
-		const ReadQuotesResult = Schema.Struct({
-			quotes: Schema.Struct({ rows: Schema.Array(QuoteRow) })
-		});
+		const ReadQuotesResult = Schema.Struct({ rows: Schema.Array(QuoteRow) });
 		const FetchResult = Schema.Struct({
 			status: Schema.Number,
 			body: Schema.String
@@ -2926,7 +2935,7 @@ describe('in-app turns', () => {
 						expect(before.map((row) => row.revision)).toEqual([1, 1]);
 
 						const read = () =>
-							useCtx('query', [{ quotes: { where: { id: { in: [...ids] } }, fields: ['title', 'revision', 'id'] } }]);
+							useRead('quotes', { where: { id: { in: [...ids] } } });
 						const lookup = useJs('web_search', { query: 'lot terms' });
 						const fetchTerms: Step = (request) => {
 							const source = required(
@@ -2942,20 +2951,20 @@ describe('in-app turns', () => {
 						const writeQuotes: Step = (request) => {
 							const rows = Schema.decodeUnknownSync(ReadQuotesResult)(
 								jsonResult(toolResults(request).at(-3))
-							).quotes.rows;
+							).rows;
 							const fetched = Schema.decodeUnknownSync(FetchResult)(latestTool(request));
 							expect(fetched.status).toBe(200);
 							const rate = Schema.decodeUnknownSync(TermsPayload)(fetched.body);
 							expect(rate.revision).toBe('r5');
-							return useCtx('act', [{
+							return useWrites({
 									'quotes.update': rows.map((row) => ({
 										target: { id: row.id, revision: row.revision },
 										set: { title: `${row.title} SGD ${Number(row.title.slice(4)) * rate.unit}` }
 									}))
-								}])(request);
+								})(request);
 						};
 						const exportCsv: Step = (request) => {
-							const rows = Schema.decodeUnknownSync(ReadQuotesResult)(latestTool(request)).quotes.rows;
+							const rows = Schema.decodeUnknownSync(ReadQuotesResult)(latestTool(request)).rows;
 							return use('run_js', {
 								code: "const lines = input.rows.map(r => [r.id, r.title, r.revision, input.url].join(',')); return { files: [{ name: 'lots.csv', text: 'id,title,revision,source\\n' + lines.sort().join('\\n') + '\\n' }] };",
 								input: {
@@ -3580,7 +3589,7 @@ describe('durable turns', () => {
 					const { t, ai, user } = fixture;
 					const root = yield* user('root', { admin: true });
 					const engine = yield* Scope.make();
-					const reading = useCtx('query', [{ quotes: {} }]);
+					const reading = useRead('quotes');
 					const slow: Step = (request) =>
 						Stream.unwrap(
 							Deferred.succeed(started, undefined).pipe(
@@ -3699,7 +3708,7 @@ describe('durable turns', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const fixture = yield* setup([
-						useCtx('query', [{ quotes: {} }]),
+						useRead('quotes'),
 						say('interim'),
 						say('Two quotes.')
 					]);
@@ -3737,7 +3746,7 @@ describe('durable turns', () => {
 	it.live('a resumed step does not repeat a call the dead generation left running', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const input = { code: 'return await ctx.query({ quotes: {} });' };
+				const input = { code: 'return await ctx.query.quotes({ name: "default" });' };
 				const fixture = yield* setup([]);
 				return yield* Effect.gen(function* () {
 					const { t, ai, agent, user } = fixture;
@@ -3797,11 +3806,10 @@ describe('a replayed ingest takes its fewest calls', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const fixture = yield* setup([
-						useCtx('query', [{
-								sys_user: { where: { name: { like: '%Ivo%' } }, fields: ['id', 'name', 'team'] },
-								quotes: { where: { title: { like: 'Company A%' } }, fields: ['id', 'title', 'region'] }
-							}]),
-						useCtx('act', [{ 'quotes.create': [{ title: 'Company A enquiry 1' }] }]),
+						use('run_js', {
+							code: "const [people, quotes] = await Promise.all([ctx.query.sys_user({ name: 'default', where: { name: { like: '%Ivo%' } } }), ctx.query.quotes({ name: 'default', where: { title: { like: 'Company A%' } } })]); return { people: people.rows, quotes: quotes.rows };"
+						}),
+						useWrites({ 'quotes.create': [{ title: 'Company A enquiry 1' }] }),
 						say('Opened the Company A enquiry; Ivo is the sales person on the form.')
 					]);
 					return yield* Effect.gen(function* () {
@@ -3822,8 +3830,8 @@ describe('a replayed ingest takes its fewest calls', () => {
 						expect(note).toMatch(/- sys_user\(/);
 						expect(note).toMatch(/- quotes\(.*title: text/);
 						expect(jsonResult(toolResults(required(ai.requests[1]))[0])).toMatchObject({
-							sys_user: { rows: [{ id: ivo, name: 'Ivo', team: 'rep' }] },
-							quotes: { rows: [] }
+							people: [{ id: ivo, name: 'Ivo', team: 'rep' }],
+							quotes: []
 						});
 						expect(jsonResult(toolResults(required(ai.requests[2])).at(-1))).toMatchObject({
 							answer: { kind: 'committed' }
@@ -3984,9 +3992,9 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 							say('Reading the tender; I file its lines when it is read.'),
 							// the wake-up turn, opened by the job's message
 							useJs('read_file', { id: 'o1', offset: 5, limit: 2 }),
-							useCtx('act', [{ 'quotes.create': [{ title: 'Lot 7 at 12.50' }] }]),
+							useWrites({ 'quotes.create': [{ title: 'Lot 7 at 12.50' }] }),
 							useJs('read_file', { id: 'o1', image: 1 }),
-							useCtx('query', [{ quotes: { where: { title: { eq: 'Lot 7 at 12.50' } } } }]),
+							useRead('quotes', { where: { title: { eq: 'Lot 7 at 12.50' } } }),
 							say('Filed Lot 7 at 12.50 and read it back against the table.')
 						]);
 						const c = yield* agent.start({ owner: root });
@@ -4081,7 +4089,7 @@ describe('the host tool catalogue', () => {
 				yield* agent.drain(c);
 				const [request, called] = ai.requests;
 				if (request === undefined || called === undefined) throw new Error('The native host script needs two model steps.');
-				expect(firstTurnBytes(request)).toBeLessThanOrEqual(23606);
+				expect(firstTurnBytes(request)).toBeLessThanOrEqual(26049);
 				expect(toolNames(request)).not.toContain('plans');
 				expect(called.tools).toEqual(request.tools);
 				expect(request.system).toContain('  /** Reads a plan. */\n  plans(input');
@@ -4221,8 +4229,8 @@ describe('a tool answer that stops short says so in itself', () => {
 			Effect.gen(function* () {
 				const titles = ['Paged one', 'Paged two', 'Paged three'];
 				const fixture = yield* setup([
-					useCtx('act', [{ 'quotes.create': titles.map((title) => ({ title })) }]),
-					useCtx('query', [{ quotes: { where: { title: { like: 'Paged %' } }, limit: 2 } }]),
+					useWrites({ 'quotes.create': titles.map((title) => ({ title })) }),
+					useRead('quotes', { where: { title: { like: 'Paged %' } }, limit: 2 }),
 					say('Three.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -4236,7 +4244,8 @@ describe('a tool answer that stops short says so in itself', () => {
 					if (held === undefined) throw new Error('Expected the write to wait for confirmation');
 					yield* agent.confirm(held.id, true, yield* authority(root));
 					expect(jsonResult(toolResults(required(ai.requests[2])).at(-1))).toMatchObject({
-						quotes: { total: 3, next: expect.any(String) }
+						total: 3,
+						next: expect.any(String)
 					});
 					expect(JSON.stringify(ai.requests[2]?.messages)).not.toContain('stopped short');
 				}).pipe(Effect.provide(fixture.context));
@@ -4247,8 +4256,8 @@ describe('a tool answer that stops short says so in itself', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
-					useCtx('act', [{ 'quotes.create': [{ title: `Long ${'x'.repeat(RESULT_BYTES + 1_000)}` }] }]),
-					useCtx('query', [{ quotes: { where: { title: { like: 'Long %' } } } }], 'long-read'),
+					useWrites({ 'quotes.create': [{ title: `Long ${'x'.repeat(RESULT_BYTES + 1_000)}` }] }),
+					useRead('quotes', { where: { title: { like: 'Long %' } } }, 'long-read'),
 					say('One.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -4268,16 +4277,16 @@ describe('a tool answer that stops short says so in itself', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
-					useCtx('act', [{ 'quotes.create': [{ title: `Long ${'x'.repeat(RESULT_BYTES + 1_000)}` }] }]),
+					useWrites({ 'quotes.create': [{ title: `Long ${'x'.repeat(RESULT_BYTES + 1_000)}` }] }),
 					// an inner read reaches the script whole: only what the script returns meets the bound
 					use(
 						'run_js',
 						{
-							code: "const page = await ctx.query({ quotes: { where: { title: { like: 'Long %' } } } }); return page.quotes.rows[0].title.length;"
+							code: "const page = await ctx.query.quotes({ name: 'default', where: { title: { like: 'Long %' } } }); return page.rows[0].title.length;"
 						},
 						'whole-read'
 					),
-					useCtx('query', [{ quotes: { where: { title: { like: 'Long %' } } } }], 'long-read'),
+					useRead('quotes', { where: { title: { like: 'Long %' } } }, 'long-read'),
 					use(
 						'run_js',
 						{ code: "const whole = await tools.read_output({ call: 'long-read' }); return whole.length;" },
@@ -4305,14 +4314,14 @@ describe('a tool answer that stops short says so in itself', () => {
 	it.live('a call that failed repeatedly runs again after another call worked', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
-				const bad = { nope: { limit: 1 } };
+				const bad = { limit: 1, nope: 1 };
 				const fixture = yield* setup([
-					readInput(bad, 'bad-1'),
-					readInput(bad, 'bad-2'),
-					readInput(bad, 'bad-3'),
-					readInput(bad, 'skipped'),
-					useCtx('query', [{ quotes: { limit: 1 } }], 'good'),
-					readInput(bad, 'bad-4'),
+					readInput('quotes', bad, 'bad-1'),
+					readInput('quotes', bad, 'bad-2'),
+					readInput('quotes', bad, 'bad-3'),
+					readInput('quotes', bad, 'skipped'),
+					useRead('quotes', { limit: 1 }, 'good'),
+					readInput('quotes', bad, 'bad-4'),
 					say('One.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -4323,7 +4332,7 @@ describe('a tool answer that stops short says so in itself', () => {
 					yield* agent.drain(c);
 					expect(toolResults(required(ai.requests[4]))[3]).toMatchObject({ error: expect.stringContaining('Not run') });
 					const last = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.String }))(toolResults(required(ai.requests[6])).at(-1));
-					expect(last.error).toContain("'nope' is no read root");
+					expect(last.error).toContain('at ["nope"]');
 					expect(last.error).not.toContain('Not run');
 				}).pipe(Effect.provide(fixture.context));
 			})
@@ -4812,7 +4821,7 @@ describe('nothing started in the background ends silently', () => {
 						const other = cassette([
 					(request) => Stream.unwrap(Deferred.succeed(started, undefined).pipe(
 						Effect.andThen(Deferred.await(gate)),
-						Effect.as(useCtx('query', [{ quotes: { fields: ['title'] } }])(request))
+						Effect.as(useRead('quotes')(request))
 					)),
 					say('Should not be asked.')
 				]);
@@ -4882,7 +4891,7 @@ describe('system agent tasks', () => {
 			Effect.gen(function* () {
 				const { agent, t } = yield* armed([
 					useCtx('run', ['quotes_mark', { title: 'held' }], 'start'),
-					useCtx('act', [{ 'quotes.create': [{ title: 'by the system agent' }] }], 'write'),
+					useWrites({ 'quotes.create': [{ title: 'by the system agent' }] }, 'write'),
 					say('Filed one quote.')
 				]);
 				const conversation = yield* agent.task({

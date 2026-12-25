@@ -41,21 +41,21 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		quotes: {
-			outputs: { default: { quotes: { fields: 'all' } } },
+			queries: { default: { quotes: { fields: 'all' } } },
 			create: { columns: { quotes: ['title'] } }
 		},
 		products: {
-			outputs: { default: { products: { fields: 'all' } } },
+			queries: { default: { products: { fields: 'all' } } },
 			create: { columns: { products: ['code', 'name'] } },
 			update: { columns: { products: ['code', 'name'] } },
 			syncs: { erp: { with: 'erp', policies: ['feeds'], read: true } }
 		},
 		chats: {
-			outputs: { default: { chats: { fields: 'all' } } },
+			queries: { default: { chats: { fields: 'all' } } },
 			syncs: { desk: { with: 'desk', read: true } }
 		},
 		entries: {
-			outputs: { default: { entries: { fields: 'all' } } },
+			queries: { default: { entries: { fields: 'all' } } },
 			syncs: { cal: { with: 'cal', read: true } }
 		}
 	},
@@ -72,10 +72,10 @@ const manifest = {
 		cal: { description: 'Calendars', driver: 'calendar' }
 	},
 	policies: {
-		ops: { description: 'Ops', grants: { quotes: { outputs: { default: {} }, create: {} } } },
+		ops: { description: 'Ops', grants: { quotes: { queries: { default: {} }, create: {} } } },
 		feeds: {
 			description: 'Writes synced rows',
-			grants: { products: { outputs: { default: {} }, create: {}, update: {} } }
+			grants: { products: { queries: { default: {} }, create: {}, update: {} } }
 		}
 	},
 	automations: {
@@ -112,11 +112,11 @@ const manifest = {
 const guestSource = `export default {
 	automation: {
 		tidy: { body: function* (input, ctx) {
-			yield* ctx.act({ 'quotes.create': [{ title: ctx.trigger.kind === 'system' ? ctx.trigger.cause : 'requested' }] }); } },
+			yield* ctx.create.quotes([{ title: ctx.trigger.kind === 'system' ? ctx.trigger.cause : 'requested' }]); } },
 		nothing: { body: function* () { return 0; } },
-		watch: { body: function* (input, ctx) { yield* ctx.query({ quotes: {} }); } },
+		watch: { body: function* (input, ctx) { yield* ctx.query.quotes({ name: 'default' }); } },
 		peek: { body: function* (input, ctx) {
-			const n = (yield* ctx.query({ quotes: {} })).quotes.rows.length;
+			const n = (yield* ctx.query.quotes({ name: 'default' })).rows.length;
 			if (n > 1) throw new Error('too many quotes');
 			return n;
 		} },
@@ -124,7 +124,7 @@ const guestSource = `export default {
 	},
 	model: {
 		products: { bodies: { syncs: { erp: { read: function* ({cursor, local_unchanged}, ctx) {
-			if (!local_unchanged) yield* ctx.query({ quotes: { fields: ['title'] } });
+			if (!local_unchanged) yield* ctx.query.quotes({ name: 'default' });
 			return (yield* ctx.request({ op: 'values', values: {cursor, local_unchanged} })).rows[0].page; } } } } },
 		chats: { bodies: { syncs: { desk: { read: function* () { return { rows: [] }; } } } } },
 		entries: { bodies: { syncs: { cal: { read: function* () { return { rows: [] }; } } } } }
@@ -395,15 +395,13 @@ layer(Fixture, { excludeTestServices: true })('crons on the host clock', (it) =>
 					})
 				]
 			});
-			const AccountPage = Schema.Struct({ sys_integration: Schema.Struct({ rows: Schema.Array(
-				Schema.Struct({ id: id_of('sys_integration'), revision: Schema.Int })
-			) }) });
+			const AccountPage = Schema.Struct({ rows: Schema.Array(Schema.Struct({ id: id_of('sys_integration'), revision: Schema.Int })) });
 			const active = (value: boolean) => Effect.gen(function* () {
-				const { sys_integration: instances } = yield* (yield* t.as(t.admin)).query({ sys_integration: { fields: ['revision'] } })
+				const instances = yield* (yield* t.as(t.admin)).query.sys_integration({ name: 'default' })
 					.pipe(Effect.flatMap(Schema.decodeUnknownEffect(AccountPage)));
 				const target = instances.rows.find((row) => row.id === 'erp1');
 				if (target === undefined) return yield* Effect.die('no erp1');
-				return yield* (yield* t.as(t.admin)).act({ 'sys_integration.update': [{ target, set: { active: value } }] });
+				return yield* (yield* t.as(t.admin)).wire_act({ 'sys_integration.update': [{ target, set: { active: value } }] });
 			});
 			yield* active(false);
 			yield* active(true);

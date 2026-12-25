@@ -68,22 +68,22 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		jobs: {
-			outputs: { default: { jobs: { fields: 'all' } } },
+			queries: { default: { jobs: { fields: 'all' } } },
 			create: { columns: { jobs: ['title', 'status'] } },
 			update: { columns: { jobs: ['status'] } }
 		},
 		sent_emails: {
-			outputs: { default: { sent_emails: { fields: 'all' } } },
+			queries: { default: { sent_emails: { fields: 'all' } } },
 			create: { columns: { sent_emails: ['to', 'subject', 'body'] } },
 			update: { columns: { sent_emails: ['sent_at', 'delivered_at', 'failed_reason'] } },
 			syncs: { mail: { with: 'customer_notices', read: true, write: true } }
 		},
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['title'] } }
 		},
 		tickets: {
-			outputs: { default: { tickets: { fields: 'all' } } },
+			queries: { default: { tickets: { fields: 'all' } } },
 			create: { columns: { tickets: ['title'] }, effect: true }
 		}
 	},
@@ -96,21 +96,21 @@ const manifest = {
 	policies: {
 		desk: {
 			description: 'What the envoys may do',
-			grants: { jobs: { outputs: { default: {} } } }
+			grants: { jobs: { queries: { default: {} } } }
 		},
-		contractor: { description: 'Contractors', grants: { jobs: { outputs: { default: {} } } } },
+		contractor: { description: 'Contractors', grants: { jobs: { queries: { default: {} } } } },
 		staff: {
 			description: 'Staff',
 			grants: {
-				sent_emails: { outputs: { default: {} }, create: {} },
-				tickets: { outputs: { default: {} }, create: {} }
+				sent_emails: { queries: { default: {} }, create: {} },
+				tickets: { queries: { default: {} }, create: {} }
 			}
 		},
 		sales: {
 			description: 'Sales',
-			grants: { orders: { outputs: { default: {} }, create: { verdict: true } } }
+			grants: { orders: { queries: { default: {} }, create: { verdict: true } } }
 		},
-		finance: { description: 'Finance', grants: { orders: { outputs: { default: {} } } } }
+		finance: { description: 'Finance', grants: { orders: { queries: { default: {} } } } }
 	},
 	automations: {},
 	

@@ -11,8 +11,8 @@ export default model('<name>', {
 		<field>: { kind: 'text' },
 		<other>: { kind: 'ref', to: '<model>', inverse: '<field on it>', on_delete: 'restrict' }
 	},
-	outputs: { default: { fields: 'all' } },
-	// write trees mirror outputs: { fields: [...], <child_relation>: { fields: [...] } } (never nest create/update/delete inside a child relation)
+	queries: { default: { fields: 'all' } }, // each named read: its fields, and the joins that come with every row
+	// write trees mirror queries: { fields: [...], <child_relation>: { fields: [...] } } (never nest create/update/delete inside a child relation)
 	create: { fields: ['<field>', '<other>'], <lines>: { fields: ['<child_field>'] } },
 	update: { fields: ['<field>', '<other>'], <lines>: { fields: ['<child_field>'] } },
 	delete: {}

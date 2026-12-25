@@ -44,9 +44,9 @@ it.live('compiles a public component and renders its caller query in the isolate
 			'src/app/site/+app.ts': `export default ${JSON.stringify(app)};`,
 			'src/app/site/+home.page.svelte': `<script>
 				let { ctx } = $props();
-				const jobs = ctx.query({ jobs: { fields: ['title'] } });
+				const jobs = ctx.query.jobs({ name: 'default' });
 			</script>
-			<h1>{jobs.current?.jobs.rows[0]?.title ?? 'Loading'}</h1>`
+			<h1>{jobs.current?.rows[0]?.title ?? 'Loading'}</h1>`
 		});
 		const found = yield* discover(root);
 		expect(found.errors).toEqual([]);
@@ -85,24 +85,13 @@ it.live('compiles a public component and renders its caller query in the isolate
 			describe: false,
 			messages: {},
 			catalog: {},
-			// the page decodes its answer against the caller's granted output, so the boot carries it
-			read_catalog: {
-				jobs: {
-					default: {
-						jobs: {
-							model: 'jobs',
-							many: true,
-							list_fields: ['title'],
-							fields: { id: { kind: 'ref', to: 'jobs' }, title: { kind: 'text' } }
-						}
-					}
-				}
-			},
+			// the page decodes its answer against the caller's granted query, so the boot carries it
+			read_catalog: { models: { jobs: { fields: { id: { kind: 'text' }, title: { kind: 'text' } }, always: [], heavy: [] } }, queries: { jobs: { default: { jobs: { model: 'jobs', fields: 'all' } } } } },
 			automations: {},
 			operation_outputs: { automations: {} }
 		};
 		const calls: CrossCall[] = [];
-		const value = { jobs: { rows: [{ id: 'job', title: 'Admitted row' }], next: null, total: 1 } };
+		const value = { rows: [{ id: 'job', title: 'Admitted row' }], next: null, total: 1 };
 		const result = yield* guest.invokeProgram(
 			{ source },
 			{
@@ -132,7 +121,7 @@ it.live('compiles a public component and renders its caller query in the isolate
 			output: {
 				body: expect.stringContaining('Admitted row'),
 				reads: {
-					[JSON.stringify({ m: 'query', a: [{ jobs: { fields: ['title'] } }] })]: value
+					[JSON.stringify({ m: 'query', a: ['jobs', { name: 'default' }] })]: value
 				}
 			}
 		});

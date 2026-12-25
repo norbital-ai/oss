@@ -38,7 +38,7 @@ import { Origin, madeBy } from './log.ts';
 import { Ai, Logs } from './ports.ts';
 import { Decisions, type DecisionUse, type ReadsShape, type ShapeOf } from './services.ts';
 import { catalog_of } from './access/pred.ts';
-import { exposed, grantedArms, outputsOf } from './access/authority.ts';
+import { exposed, grantedArms, queriesOf } from './access/authority.ts';
 import { q } from '@norbital-ai/store';
 import { PUBLIC_ENVOY } from './agent/conversation-list.ts';
 import { clip } from './agent/schema.ts';
@@ -210,7 +210,7 @@ const RUN_PAGE = 100;
 
 /**
  * Which of stored files `ids`, all of `owner`, `authority` may read, as `GET /__fuselage/files/<id>` checks one: an
- * administrator, or a row holding it in its model's file field that an output the caller holds reads.
+ * administrator, or a row holding it in its model's file field that a query the caller holds reads.
  * A conversation's file (`sys_conversation.inputs` / `outputs`) is its uploader's, and then the conversation's: its owner, a member who
  * posted in it (in the app or as a linked envoy sender), and staff for an instance's conversation. Filed into a record (an
  * envoy's photo), it is also that record's: whoever reads it there, as for any file field.
@@ -239,7 +239,7 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 		if (!grant(notified.map((row) => row.id))) return readable;
 	}
 	/**
-	 * Of the files left, those a row of any `(model, field)` pair holds in that file field that an output the caller
+	 * Of the files left, those a row of any `(model, field)` pair holds in that file field that a query the caller
 	 * holds reads: each pair's holders of them all in one statement (one scan of its table), then every candidate read in
 	 * one batch. ponytail: ≤ 20 holders per file and pair.
 	 */
@@ -256,14 +256,14 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 		const cat = catalog_of(o.manifest);
 		const reads = yield* Effect.forEach(granted.entries(), ([index, [model, field]]) => {
 			const holders = [...new Set((found[index]?.rows ?? []).flatMap((row) => (typeof row['id'] === 'string' ? [row['id']] : [])))];
-			const outputs = outputsOf(o.manifest, model).filter(
-				(output) =>
-					(o.authority.admin || grantedArms(o.authority, model, output) !== undefined) &&
-					exposed(o.manifest, model, model, model, output).includes(field)
+			const queries = queriesOf(o.manifest, model).filter(
+				(query) =>
+					(o.authority.admin || grantedArms(o.authority, model, query) !== undefined) &&
+					exposed(o.manifest, model, model, model, query).includes(field)
 			);
-			return Effect.forEach(outputs.flatMap((output) => holders.map((holder) => [output, holder] as const)), ([output, holder]) =>
+			return Effect.forEach(queries.flatMap((query) => holders.map((holder) => [query, holder] as const)), ([query, holder]) =>
 				Effect.map(ir.get(cat, model, holder, { select: { [field]: true } }), (read) =>
-					({ field, read: read.kind === 'get' ? { ...read, output } : read })));
+					({ field, read: read.kind === 'get' ? { ...read, query } : read })));
 		});
 		const candidates = reads.flat();
 		if (candidates.length === 0) return [];
@@ -287,15 +287,15 @@ export const readableFiles = Effect.fn('Decisions.readableFiles')(function* (
 				});
 				if (msgRows.length > 0) {
 					const cat = catalog_of(o.manifest);
-					const outputs = outputsOf(o.manifest, 'sys_message').filter(
-						(output) => o.authority.admin || grantedArms(o.authority, 'sys_message', output) !== undefined
+					const queries = queriesOf(o.manifest, 'sys_message').filter(
+						(query) => o.authority.admin || grantedArms(o.authority, 'sys_message', query) !== undefined
 					);
 					const messages = [...new Set(msgRows.map((row) => row.message))];
 					const reads = yield* Effect.forEach(
-						outputs.flatMap((output) => messages.map((msgId) => [output, msgId] as const)),
-						([output, msgId]) =>
+						queries.flatMap((query) => messages.map((msgId) => [query, msgId] as const)),
+						([query, msgId]) =>
 							Effect.map(ir.get(cat, 'sys_message', msgId, { select: { id: true } }), (read) =>
-								read.kind === 'get' ? { ...read, output } : read
+								read.kind === 'get' ? { ...read, query } : read
 							)
 					);
 					if (reads.length > 0) {

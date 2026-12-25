@@ -32,7 +32,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		quotes: {
-			outputs: { default: { quotes: { fields: 'all' } } },
+			queries: { default: { quotes: { fields: 'all' } } },
 			create: { columns },
 			update: { columns },
 			delete: {}
@@ -51,10 +51,15 @@ const answer = (content: string, tool_calls: AiResponse['tool_calls'] = []): AiR
 	finish: tool_calls.length > 0 ? 'tool' : 'stop',
 	usage: { input: 10, output: 5 }
 });
-const acts = (input: Json): AiResponse =>
-	answer('', [
-		{ id: randomUUID(), name: 'run_js', input: { code: `return await ctx.act(${JSON.stringify(input)});` } }
-	]);
+/** A script writing `input`, rows by callable, as one write or one transaction. */
+const acts = (input: Readonly<Record<string, Json>>): AiResponse => {
+	const writes = Object.entries(input).map(([callable, rows]) => {
+		const [model, verb] = callable.split('.');
+		return `ctx.${verb}.${model}(${JSON.stringify(rows)})`;
+	});
+	const code = writes.length === 1 ? writes[0] : `ctx.transaction([${writes.join(', ')}])`;
+	return answer('', [{ id: randomUUID(), name: 'run_js', input: { code: `return await ${code};` } }]);
+};
 const Quote = Schema.Struct({
 	id: Schema.String,
 	title: Schema.String,

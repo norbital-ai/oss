@@ -41,10 +41,10 @@ type Memberships<Model extends string> = {
 	bundles?: { assignments: Model; levels: Model };
 };
 /** Extra requirements for member navigation. A route is visible only when the caller can read
- * a row for every required key through the named model output. Ordinary model policies govern data. */
+ * a row for every required key through the model's named query. Ordinary model policies govern data. */
 type NavigationVisibility<Model extends string, App extends string> = {
 	model: Model;
-	output: string;
+	query: string;
 	field: string;
 	apps?: Partial<Record<App, readonly string[]>>;
 	pages?: Partial<Record<`${App}/${string}`, readonly string[]>>;

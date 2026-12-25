@@ -293,7 +293,7 @@ export type ShellBoot = {
 	visitor: { app: string; site_key?: string } | null;
 	/** What ui's generated forms and record views read per model (its `ModelExposure`), as this caller may use it. */
 	catalog: { readonly [model: string]: ModelExposure };
-	/** Field schemas for every output this caller holds, including its relation layers. */
+	/** Field schemas for every query this caller holds, including its relation layers. */
 	read_catalog: ReadCatalog;
 	/** Inputs of the automations this caller may start; the host still validates every start. */
 	automations: Readonly<Record<string, AutomationExposure>>;

@@ -36,9 +36,9 @@ const manifest: EngineManifest = {
 	},
 	relationships: { 'entries.run': { to: 'runs', inverse: 'entries', owned: true } },
 	exposures: {
-		catalog: { outputs: { default: { catalog: { fields: 'all' } } } },
+		catalog: { queries: { default: { catalog: { fields: 'all' } } } },
 		runs: {
-			outputs: { default: { runs: { fields: 'all' } } },
+			queries: { default: { runs: { fields: 'all' } } },
 			create: { columns: { runs: ['period'], 'runs.entries': ['code', 'amount'] }, transform: true }
 		}
 	},
@@ -48,7 +48,7 @@ const guest =
 	program(`export default { model: { runs: { bodies: { create: function* (changes, ctx) {
 	const sets = [];
 	for (const { set } of changes) {
-		const { catalog } = yield* ctx.query({ catalog: { where: { code: { eq: set.period } } } });
+		const catalog = yield* ctx.query.catalog({ name: 'default', where: { code: { eq: set.period } } });
 		const rates = catalog.rows[0].lookup.rates;
 		sets.push({ ...set, entries: rates.map((rate, i) => ({ code: set.period + ':' + i, amount: rate })) });
 	}
@@ -150,9 +150,9 @@ const labelled: EngineManifest = {
 	},
 	relationships: { 'entry.contract': { to: 'contract' } },
 	exposures: {
-		contract: { outputs: { default: { contract: { fields: 'all' } } } },
+		contract: { queries: { default: { contract: { fields: 'all' } } } },
 		entry: {
-			outputs: { default: { entry: { fields: 'all' }, 'entry.contract': { fields: 'all' } } }
+			queries: { default: { entry: { fields: 'all' }, 'entry.contract': { fields: 'all' } } }
 		}
 	},
 	policies: {},

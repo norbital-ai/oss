@@ -8,6 +8,6 @@ export default model('customers', {
 		rating: { kind: 'custom', of: 'rating', optional: true },
 		order_count: { kind: 'count', of: 'orders' }
 	},
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['name', 'rating'] }
 });

@@ -49,7 +49,7 @@ export default bind_system_model('sys_envoy')({
 		}
 	},
 	table: { primary: 'uuid' },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: {
 		fields: [
 			'name',

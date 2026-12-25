@@ -205,7 +205,7 @@ envoys and their channels. -->
 				request: { status: 'submitting' }
 			};
 			return fuselage
-				.act({
+				.native_act({
 					'sys_integration.create': [
 						{
 							integration,
@@ -261,7 +261,7 @@ envoys and their channels. -->
 					return null;
 				}
 			}
-			const outcome = yield* fuselage.act({
+			const outcome = yield* fuselage.native_act({
 				'sys_integration.create': [
 					{
 						integration: def.name,
@@ -276,7 +276,7 @@ envoys and their channels. -->
 
 	const resumeInstance = (i: Instance) =>
 		fuselage
-			.act({
+			.native_act({
 				'sys_integration.update': [{ target: { id: i.id, revision: i.revision }, set: { active: true } }]
 			})
 			.pipe(
@@ -288,7 +288,7 @@ envoys and their channels. -->
 			);
 
 	const deleteInstanceDirect = (i: Instance) =>
-		fuselage.act({ 'sys_integration.delete': [{ target: { id: i.id, revision: i.revision } }] }).pipe(
+		fuselage.native_act({ 'sys_integration.delete': [{ target: { id: i.id, revision: i.revision } }] }).pipe(
 			Effect.flatMap((outcome) =>
 				outcome.kind === 'committed'
 					? Effect.sync(() => {

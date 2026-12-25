@@ -22,7 +22,7 @@ import { ManifestInvalid } from './errors.ts';
 import { NEEDS, needs_of } from '../facilities/needs.ts';
 
 // ── parts without a decl type of their own: the literal as the manifest holds it ──
-/** An output grant: its row scopes by read path (none: every row) and whether its holders read history. */
+/** A query grant: its row scopes by read path (none: every row) and whether its holders read history. */
 const ReadGrantData = Schema.Struct({
 	scopes: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
 	history: Schema.optionalKey(Schema.Literal(true))
@@ -52,16 +52,16 @@ const UpdateGrantData = Schema.Struct({
 });
 const DeleteGrantData = Schema.Struct(grantGuard);
 type DeleteGrantData = typeof DeleteGrantData.Type;
-/** A policy's grant on one model, with each output's scopes keyed by the compiled read paths. */
+/** A policy's grant on one model, with each query's scopes keyed by the compiled read paths. */
 const GrantData = Schema.Struct({
-	outputs: Schema.optionalKey(Schema.Record(Schema.String, ReadGrantData)),
+	queries: Schema.optionalKey(Schema.Record(Schema.String, ReadGrantData)),
 	create: Schema.optionalKey(WriteGrantData),
 	update: Schema.optionalKey(UpdateGrantData),
 	delete: Schema.optionalKey(DeleteGrantData),
 	/** `{}`: erase the rows this policy reads, on a model that declares `erase`. */
 	erase: Schema.optionalKey(Schema.Struct({}))
 });
-/** A policy's decoded grant on one model: per-output read scopes and its create, update, delete and erase grants. */
+/** A policy's decoded grant on one model: per-query read scopes and its create, update, delete and erase grants. */
 export type GrantData = typeof GrantData.Type;
 /** One `limits` entry: a bare rate counts per actor (an envoy key: per sender); a list applies every rule. */
 const LimitData = Schema.Union([
@@ -91,14 +91,14 @@ const CustomFieldData = Schema.Struct({
 	description: Schema.String, shape: FieldData,
 	label: Schema.optionalKey(Schema.String), search: Marker, check: Marker
 });
-const ReadLayers = Schema.Record(
+const QueryLayers = Schema.Record(
 	Schema.String,
 	Schema.Struct({ fields: Schema.Union([Schema.Literal('all'), Schema.Array(Schema.String)]) })
 );
 const Columns = Schema.Record(Schema.String, Schema.Array(Schema.String));
 const ExposureData = Schema.Struct({
-	outputs: Schema.StructWithRest(Schema.Struct({ default: ReadLayers }), [
-		Schema.Record(Schema.String, ReadLayers)
+	queries: Schema.StructWithRest(Schema.Struct({ default: QueryLayers }), [
+		Schema.Record(Schema.String, QueryLayers)
 	]),
 	create: Schema.optionalKey(
 		Schema.Struct({
@@ -146,7 +146,7 @@ const Workspace = Schema.Struct({
 	apps: Schema.optionalKey(Schema.Array(Schema.String)),
 	landing: Schema.optionalKey(Schema.Struct({ app: Schema.String, single_app: Schema.optionalKey(Schema.Literal(true)) })),
 	navigation_visibility: Schema.optionalKey(Schema.Struct({
-		model: Schema.String, output: Schema.String, field: Schema.String,
+		model: Schema.String, query: Schema.String, field: Schema.String,
 		apps: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 		pages: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String)))
 	})),
@@ -299,7 +299,7 @@ const handled = (d: { readonly [key: string]: unknown }) => {
 		: d;
 };
 type Relationships = { readonly [key: string]: RelationshipSpec };
-/** The layers a model's output grant may nest, each with the model it lands in: its refs (no arcs) and inverses. */
+/** The layers a model's query grant may nest, each with the model it lands in: its refs (no arcs) and inverses. */
 const layersOf = (relationships: Relationships, model: string): ReadonlyMap<string, string> => {
 	const layers = new Map<string, string>();
 	for (const [key, r] of Object.entries(relationships)) {
@@ -310,31 +310,31 @@ const layersOf = (relationships: Relationships, model: string): ReadonlyMap<stri
 	}
 	return layers;
 };
-/** Lower an output's nested scopes to the same paths as the model output. */
-function outputGrant(model: string, output: unknown, relationships: Relationships): unknown {
-	if (!Predicate.isObject(output)) return output;
+/** Lower a query's nested scopes to the same paths as the model's query. */
+function queryGrant(model: string, query: unknown, relationships: Relationships): unknown {
+	if (!Predicate.isObject(query)) return query;
 	const scopes: Record<string, unknown> = {};
 	const visit = (path: string, at: string, value: Readonly<Record<string, unknown>>) => {
 		const { where, history, ...children } = value;
 		if (history !== undefined && path !== model)
-			throw new Error(`'${path}': history belongs on the root output grant`);
+			throw new Error(`'${path}': history belongs on the root query grant`);
 		if (where !== undefined || path !== model) scopes[path] = where === undefined ? {} : where;
 		const layers = layersOf(relationships, at);
 		for (const [relation, child] of Object.entries(children)) {
 			const target = layers.get(relation);
 			if (target === undefined)
 				throw new Error(
-					`'${path}.${relation}': an output grant's keys are 'where'${path === model ? ", 'history'" : ''} and the relations of ${at} (${[...layers.keys()].map((r) => `'${r}'`).join(', ') || 'none'}); row filters go under 'where', e.g. { where: { created_by: { eq: { var: 'actor.id' } } } }`
+					`'${path}.${relation}': a query grant's keys are 'where'${path === model ? ", 'history'" : ''} and the relations of ${at} (${[...layers.keys()].map((r) => `'${r}'`).join(', ') || 'none'}); row filters go under 'where', e.g. { where: { created_by: { eq: { var: 'actor.id' } } } }`
 				);
 			if (!Predicate.isObject(child))
-				throw new Error(`'${path}.${relation}': expected a nested output grant ({ where?, <relation>? })`);
+				throw new Error(`'${path}.${relation}': expected a nested query grant ({ where?, <relation>? })`);
 			visit(`${path}.${relation}`, target, child);
 		}
 	};
-	visit(model, model, output);
+	visit(model, model, query);
 	return defined({
 		scopes: Object.keys(scopes).length === 0 ? undefined : scopes,
-		history: output['history']
+		history: query['history']
 	});
 }
 /** `declared`: the root fields the model's verb declares, which a grant's `fields: { exclude }` is resolved against. */
@@ -351,24 +351,24 @@ const writeGrant = (model: string, op: string, arm: unknown, declared?: readonly
 };
 const lowerGrant = (model: string, grant: unknown, rels: Relationships, declared?: ExposureSpec): unknown => {
 	if (!Predicate.isObject(grant)) return grant;
-	const { read, crud, outputs, create, update, delete: del, ...rest } = grant;
+	const { read, crud, queries, create, update, delete: del, ...rest } = grant;
 	const okCrud = crud === true,
 		okRead = read === true || Predicate.isObject(read);
 	const out: Record<string, unknown> = { ...rest };
 	if (crud !== undefined && !okCrud) out['crud'] = crud;
 	if (read !== undefined && !okRead) out['read'] = read;
 	const rawOut =
-		outputs !== undefined && !Predicate.isObject(outputs)
-			? outputs
-			: okRead || okCrud || outputs !== undefined
+		queries !== undefined && !Predicate.isObject(queries)
+			? queries
+			: okRead || okCrud || queries !== undefined
 				? {
 						...(okRead ? { default: read === true ? {} : read } : okCrud ? { default: {} } : {}),
-						...(Predicate.isObject(outputs) ? outputs : {})
+						...(Predicate.isObject(queries) ? queries : {})
 					}
 				: undefined;
 	if (rawOut !== undefined)
-		out['outputs'] = Predicate.isObject(rawOut)
-			? Object.fromEntries(Object.entries(rawOut).map(([n, o]) => [n, outputGrant(model, o, rels)]))
+		out['queries'] = Predicate.isObject(rawOut)
+			? Object.fromEntries(Object.entries(rawOut).map(([n, o]) => [n, queryGrant(model, o, rels)]))
 			: rawOut;
 	if (create !== undefined || okCrud) out['create'] = writeGrant(model, 'create', create ?? {}, declared?.create?.columns[model]);
 	if (update !== undefined || okCrud) out['update'] = writeGrant(model, 'update', update ?? {}, declared?.update?.columns[model]);
@@ -388,7 +388,7 @@ const policyData = (p: unknown, relationships: Relationships, exposures: { reado
 				)
 			}
 		: p;
-/** Split each model into its storage, its refs and the exposure defined by its outputs. */
+/** Split each model into its storage, its refs and the exposure defined by its queries. */
 function modelParts(role: Record<string, unknown>) {
 	const models: { [name: string]: unknown } = {},
 		relationships: { [key: string]: RelationshipSpec } = {},

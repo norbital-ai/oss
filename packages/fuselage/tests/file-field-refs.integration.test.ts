@@ -19,7 +19,7 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		reports: {
-			outputs: { default: { reports: { fields: 'all' } } },
+			queries: { default: { reports: { fields: 'all' } } },
 			create: { columns: { reports: ['name', 'cover', 'pages'] } }
 		}
 	},

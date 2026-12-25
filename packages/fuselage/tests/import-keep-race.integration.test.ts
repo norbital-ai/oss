@@ -8,7 +8,7 @@ import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import type { Json } from '../src/decl/values.ts';
 import { manifest as base, NOW } from './write-fixture.ts';
 
-/** An act map over this file's model, which the type registry does not name. */
+/** A write over this file's model, which the type registry does not name. */
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 
 const manifest: EngineManifest = {
@@ -25,7 +25,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		customers: {
-			outputs: { default: { customers: { fields: 'all' } } },
+			queries: { default: { customers: { fields: 'all' } } },
 			create: { columns: { customers: ['name', 'note'] } },
 			update: { columns: { customers: ['name', 'note'] } }
 		}
@@ -57,7 +57,7 @@ describe('a keep import', () => {
 				const t = Context.get(context, TestWorkspace);
 				const admin = yield* t.as(t.admin);
 				const keep = (note: string) =>
-					admin.act(untyped({ 'customers.import': { rows: [{ name: 'Same', note }], on_conflict: 'keep' } }));
+					admin.wire_act(untyped({ 'customers.import': { rows: [{ name: 'Same', note }], on_conflict: 'keep' } }));
 				const [a, b] = yield* Effect.all([keep('first'), keep('second')], { concurrency: 'unbounded' });
 				expect(arrived).toBe(2);
 				expect([a.kind, b.kind]).toEqual(['committed', 'committed']);

@@ -102,7 +102,7 @@ type ExportInput = Extract<typeof FileSyncInput.Type, { mode: 'template' | 'expo
 
 /**
  * Who may start file sync `<model>.sync.<sync>` (its rows enter and leave as the member; the act judges each row
- * again): an import needs a create or update grant on the model, a template or export its `default` output.
+ * again): an import needs a create or update grant on the model, a template or export its `default` query.
  */
 export function fileSyncAdmits(auth: Authority, model: string, input: Json): boolean {
 	if (auth.actor.kind !== 'member') return false;

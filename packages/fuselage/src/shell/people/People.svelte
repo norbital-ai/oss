@@ -196,7 +196,7 @@
 	) {
 		mutationError = null;
 		const res = yield* Effect.result(
-			fuselage.act({ 'sys_user.update': [{ target: { id, revision }, set }] })
+			fuselage.native_act({ 'sys_user.update': [{ target: { id, revision }, set }] })
 		);
 		yield* read.refetch();
 		if (res._tag === 'Failure') return { ok: false as const, message: res.failure.message };

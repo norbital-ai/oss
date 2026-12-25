@@ -7,7 +7,7 @@ import type { EngineManifest } from '../manifest.ts';
 import { Effect, Result, Schema } from 'effect';
 import { copiedSql, db_error, DbError, type RawDb, type Sql } from '@norbital-ai/host-api';
 import { LIMITS, type Outcome, type RowData } from '../contracts.ts';
-import { canonical, literal, sha256 } from '@norbital-ai/store';
+import { canonical, literal, read_content, sha256 } from '@norbital-ai/store';
 import { TenantDb, type SqlReadCaptureService, type TenantDbShape } from '../db/tenant-db.ts';
 import { RATE_LIMITED } from '../../protocol/wire.ts';
 import { rebased } from '../db/wire.ts';
@@ -354,7 +354,7 @@ export type ReadGuards = {
 	readonly inconsistent?: true;
 };
 export const digestOf = (text: string): string =>
-	`(SELECT md5(coalesce(string_agg(to_jsonb(s)::text, E'\\n'), '')) FROM (${text}) s)`;
+	`(SELECT md5(coalesce(string_agg(${read_content('to_jsonb(s)')}, E'\\n'), '')) FROM (${text}) s)`;
 /** Transactions counted one by one since a read; past this many, its digest is taken again without counting. */
 const COUNTED = 1024;
 /**
@@ -393,7 +393,7 @@ const readFingerprints = Effect.fn('Fuselage.readFingerprints')(function* (
 			composable({
 				text: `WITH __fuselage_read AS MATERIALIZED (SELECT to_jsonb(x) AS r FROM (${s.text}) x)
 SELECT false AS fp, r FROM __fuselage_read
-UNION ALL SELECT true, jsonb_build_object('digest', md5(coalesce(string_agg(r::text, E'\\n'), '')), 'snapshot', pg_current_snapshot()::text)
+UNION ALL SELECT true, jsonb_build_object('digest', md5(coalesce(string_agg(${read_content('r')}, E'\\n'), '')), 'snapshot', pg_current_snapshot()::text)
 FROM __fuselage_read`,
 				params: s.params
 			})

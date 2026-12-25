@@ -41,16 +41,16 @@ const m: EngineManifest = {
 	exposures: {
 		// a payslip holds an employee's personal data: it opts into erasure; a line does not
 		payslips: {
-			outputs: { default: { payslips: { fields: 'all' } } },
+			queries: { default: { payslips: { fields: 'all' } } },
 			erase: { fields: ['employee_name', 'bank', 'net', 'gross', 'email'] }
 		},
-		lines: { outputs: { default: { lines: { fields: 'all' } } } }
+		lines: { queries: { default: { lines: { fields: 'all' } } } }
 	},
 	integrations: {},
 	policies: {
 		eraser: {
 			description: 'Answers erasure requests',
-			grants: { payslips: { outputs: { default: {} }, erase: {} } }
+			grants: { payslips: { queries: { default: {} }, erase: {} } }
 		}
 	},
 	automations: {},

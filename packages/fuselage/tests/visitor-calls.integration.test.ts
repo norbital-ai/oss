@@ -28,7 +28,7 @@ const manifest = Result.getOrThrow(
 			}
 		},
 		relationships: {},
-		exposures: { deliveries: { outputs: { default: { deliveries: { fields: 'all' } } } } },
+		exposures: { deliveries: { queries: { default: { deliveries: { fields: 'all' } } } } },
 		integrations: {},
 		policies: {
 			// the build refuses the job it names; the host refuses it too
@@ -37,7 +37,7 @@ const manifest = Result.getOrThrow(
 				grants: {},
 				capabilities: { automations: ['track', 'resync'] }
 			},
-			tracker: { description: 'What tracking reads', grants: { deliveries: { outputs: { default: {} } } } }
+			tracker: { description: 'What tracking reads', grants: { deliveries: { queries: { default: {} } } } }
 		},
 		automations: {
 			track: {
@@ -75,7 +75,7 @@ const workspace = Layer.unwrap(
 	automation: {
 		track: { body: function* (input, ctx) {
 			if (input.token === 'boom') throw new Error('the courier database is at 10.0.0.5');
-			const { deliveries } = yield* ctx.query({ deliveries: { where: { token: { eq: input.token } }, limit: 1 } });
+			const deliveries = yield* ctx.query.deliveries({ name: 'default', where: { token: { eq: input.token } }, limit: 1 });
 			const [found] = deliveries.rows;
 			return found === undefined ? yield* ctx.refuse('tracking.unknown') : { number: found.number, consignee: found.consignee };
 		} },
@@ -172,7 +172,7 @@ layer(workspace, { excludeTestServices: true })("a public page's calls", (it) =>
 				status: 400,
 				body: { outcome: { kind: 'refused', code: 'invalid_input' } }
 			});
-			expect(yield* v.post('/__fuselage/q', { reads: [{ m: 'query', a: [{ deliveries: {} }] }] })).toMatchObject(
+			expect(yield* v.post('/__fuselage/q', { reads: [{ m: 'view', a: [{ deliveries: {} }] }] })).toMatchObject(
 				FORBIDDEN
 			);
 		})

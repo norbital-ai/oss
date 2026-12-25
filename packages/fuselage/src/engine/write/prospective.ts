@@ -1,4 +1,4 @@
-// A write callback's `as_of: 'act'` read roots: stored rows overlaid with the rows of every key of the act (what the model
+// A write callback's `as_of: 'write'` read roots: stored rows overlaid with the rows of every key of the act (what the model
 // will hold once the act commits), answered inside the act's one planning scope; every other read goes to the act's
 // workspace bridge.
 import { Effect, Predicate } from 'effect';
@@ -29,7 +29,7 @@ import { k, type ActRows, type WriteEngine } from './shared.ts';
 import { isObj } from '../agent/json.ts';
 
 /**
- * A write callback's bridge: an `as_of: 'act'` root overlays `act` on stored rows: the calling key's rows as they stand
+ * A write callback's bridge: an `as_of: 'write'` root overlays `act` on stored rows: the calling key's rows as they stand
  * when the callback runs, and each other key's as it staged them (`stagedRows`).
  */
 export function prospectiveBridge(
@@ -41,7 +41,7 @@ export function prospectiveBridge(
 	originalBridge: ReturnType<NonNullable<WriteEngine['bridge']>>
 ): ReturnType<NonNullable<WriteEngine['bridge']>> {
 	const m = e.manifest;
-	/** One read of a root with `as_of: 'act'`: the stored rows overlaid with every key's (`act`). */
+	/** One read of a root with `as_of: 'write'`: the stored rows overlaid with every key's (`act`). */
 	const overlay = (nativeRead: ListRead) =>
 		Effect.gen(function* (): Effect.fn.Return<CrossAnswer, EngineError> {
 			// The original bridge captures the stored source baseline for the act's native lock/fingerprint contract.
@@ -241,7 +241,7 @@ export function prospectiveBridge(
 		...originalBridge,
 		cross: (calls) =>
 			Effect.gen(function* () {
-				// a read request's `as_of: 'act'` roots are answered here; every other root and read crosses as it was
+				// a read request's `as_of: 'write'` roots are answered here; every other root and read crosses as it was
 				const forwarded = calls.flatMap((call): CrossCall[] => {
 					if (call._tag !== 'read' || call.read.kind !== 'request') return [call];
 					const roots = call.read.roots.filter((root) => !('read' in root && root.prospective === true));
@@ -274,7 +274,7 @@ export function prospectiveBridge(
 					let failed: CrossAnswer | undefined;
 					for (const root of prospective) {
 						if (root.read.kind !== 'read')
-							return yield* FuselageError.make('prepared_read', 'guest', `'${root.root}': as_of 'act' reads a page of rows.`);
+							return yield* FuselageError.make('prepared_read', 'guest', `'${root.root}': as_of 'write' reads a page of rows.`);
 						const answer = yield* overlay(root.read);
 						if (!answer.ok) {
 							failed = answer;
@@ -282,7 +282,9 @@ export function prospectiveBridge(
 						}
 						value[root.root] = answer.value;
 					}
-					answers.push(failed ?? { ok: true, value });
+					const [first] = prospective;
+					const only = call._tag === 'read' && call.read.kind === 'request' && call.read.one === true && first !== undefined ? value[first.root] : undefined;
+					answers.push(failed ?? { ok: true, value: only ?? value });
 				}
 				return answers;
 			}).pipe(

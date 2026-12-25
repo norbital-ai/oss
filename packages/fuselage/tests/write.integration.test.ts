@@ -132,20 +132,20 @@ const ext = {
 	exposures: {
 		...manifest.exposures,
 		projects: {
-			outputs: { default: { projects: { fields: 'all' } } },
+			queries: { default: { projects: { fields: 'all' } } },
 			create: { columns: { projects: ['title', 'profile', 'stock', 'owner'] } }
 		},
 		quotes: {
-			outputs: { default: { quotes: { fields: 'all' } } },
+			queries: { default: { quotes: { fields: 'all' } } },
 			create: { columns: { quotes: ['title'] } }
 		},
 		activities: {
-			outputs: { default: { activities: { fields: 'all' } } },
+			queries: { default: { activities: { fields: 'all' } } },
 			create: { columns: { activities: ['subject', 'regarding'] } },
 			update: { columns: { activities: ['regarding'] } }
 		},
 		notes: {
-			outputs: { default: { notes: { fields: 'all' } } },
+			queries: { default: { notes: { fields: 'all' } } },
 			create: { columns: { notes: ['body', 'line'] } }
 		}
 	}

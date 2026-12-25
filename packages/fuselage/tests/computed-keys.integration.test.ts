@@ -19,7 +19,7 @@ const colours = split_model('colours', {
 	},
 	constraints: { one_code: { unique: ['code'] } },
 	indexes: { search: { text: ['code'] } },
-	outputs: { default: { fields: ['name', 'code'] } },
+	queries: { default: { fields: ['name', 'code'] } },
 	create: { fields: ['name', 'series'] }
 });
 const manifest: EngineManifest = {
@@ -40,7 +40,7 @@ layer(TestWorkspace.layer({ manifest, now: '2026-11-14T08:00:00.000Z' }), { excl
 		Effect.gen(function* () {
 			const t = yield* TestWorkspace;
 			const admin = yield* t.as(t.admin);
-			yield* admin.act(untyped({ 'colours.create': [{ name: 'a', series: 'F' }, { name: 'b', series: 'F' }, { name: 'c', series: 'K' }] }));
+			yield* admin.wire_act(untyped({ 'colours.create': [{ name: 'a', series: 'F' }, { name: 'b', series: 'F' }, { name: 'c', series: 'K' }] }));
 			const read = yield* admin.wire_query({ colours: { fields: ['name', 'code'], order_by: 'name' } });
 			expect((yield* Schema.decodeUnknownEffect(Codes)(read)).colours.rows.map((row) => row.code)).toEqual(['F001', 'F002', 'K001']);
 			const found = yield* admin.wire_query({ colours: { search: 'F002', fields: ['name', 'code'] } });

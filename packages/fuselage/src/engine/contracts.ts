@@ -47,7 +47,7 @@ export const LIMITS = {
 	/** Read crossings per invocation: `write` for one create/update transform, reading the whole batch;
 	 * `sync` for every other synchronous body; `syncRead` for background remote sync reads; `automation` for runs. */
 	crossings: { sync: 40, syncRead: 200, write: 10, automation: 10_000 },
-	/** Maximum 2-arg `ctx.query(req, onBatch)` batches executed in one attempt before yielding a durable continuation. */
+	/** Maximum 2-arg `ctx.query.<model>(read, onBatch)` batches executed in one attempt before yielding a durable continuation. */
 	scanContinuationBatches: 200,
 	/** Rows per write-callback invocation: a batch of N rows is ⌈N/1000⌉ calls per verb per model, one 3 s budget each. */
 	writeChunk: 1_000,
@@ -96,7 +96,7 @@ export type Bindings = {
 	today: string;
 	tz: string;
 };
-/** Who reads: a caller's Authority (scoped to the outputs it holds), or the workspace (the transform: unscoped). */
+/** Who reads: a caller's Authority (scoped to the queries it holds), or the workspace (the transform: unscoped). */
 export type Reader = { as: 'caller'; authority: Authority } | { as: 'workspace' };
 // ── changes: everything one act's statement writes besides the engine's bookkeeping ──
 /** A row's stored values in wire form: a decimal as its exact text; dates and instants as ISO strings. */
@@ -148,8 +148,11 @@ export type RunTrigger = typeof RunTriggerSchema.Type;
 export type TriggerBy = typeof TriggerBySchema.Type;
 /** A run's trigger as the ledger shows it (decl `RunTriggerView`): a person by actor ref and display name. */
 export type RunTriggerView = typeof RunTriggerViewSchema.Type;
-/** One read arm of one layer of one output: its policy's row filter; arms of every held policy union. */
-export type Arm = { policy: string; where: Pred; history?: true };
+/**
+ * One read arm of one level of one query: its policy's row filter; arms of every held policy union. `lent`: the policy
+ * grants a wider query, and this one is that with something left out.
+ */
+export type Arm = { policy: string; where: Pred; history?: true; lent?: true };
 /**
  * A create or update arm: the columns it admits per write path (checked before any guest code) and whether its policy
  * declares a `verdict` (`policy.<p>.grants.<model>.<op>.verdict`, invocation kind `policy`); without one the arm allows. The
@@ -174,12 +177,12 @@ export type EraseArm = { policy: string };
  */
 export type ModelAuthority = {
 	/**
-	 * Per read output the caller is granted (`default`, a named one), per read path of that output (`'<model>'`,
+	 * Per query the caller is granted (`default`, a named one), per read path of that query (`'<model>'`,
 	 * `'<model>.<rel>'`, …): one arm per policy granting it. The root arm's `where` scopes the roots; a deeper arm's
-	 * scopes that layer's rows (a ref layer: nulls it). A path a grant does not name is `{ where: true }`. An output
+	 * scopes that layer's rows (a ref layer: nulls it). A path a grant does not name is `{ where: true }`. A query
 	 * absent here is not granted.
 	 */
-	read: { readonly [output: string]: { readonly [path: string]: readonly Arm[] } };
+	read: { readonly [query: string]: { readonly [path: string]: readonly Arm[] } };
 	create: readonly WriteArm[];
 	update: readonly WriteArm[];
 	delete: readonly DeleteArm[];

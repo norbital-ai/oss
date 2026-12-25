@@ -24,7 +24,7 @@ describe('page contexts', () => {
 				visitor: null,
 				catalog: {},
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} }
 			} satisfies Parameters<typeof shell_fuselage>[0];
 			const first = yield* shell_fuselage(boot, { messages: { x: 'ms:x' } });

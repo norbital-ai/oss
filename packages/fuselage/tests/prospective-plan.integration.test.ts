@@ -1,4 +1,4 @@
-// An `as_of: 'act'` read touches the act's staged rows and the stored rows it asks for, never a copy of the table: its
+// An `as_of: 'write'` read touches the act's staged rows and the stored rows it asks for, never a copy of the table: its
 // buffers stay the same however many rows the table holds.
 import { expect, it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';

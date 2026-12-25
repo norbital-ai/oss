@@ -20,11 +20,11 @@ automation({
 			expectTypeOf(t.overflow).toEqualTypeOf<true | undefined>();
 			const users = t.changes.filter((change) => change.model === 'sys_user');
 			expectTypeOf(users).toEqualTypeOf<Written<'sys_user', 'create' | 'update'>[]>();
-			yield* ctx.query({ sys_user: { where: { id: { in: users.map(({ id }) => id) } } } });
+			yield* ctx.query.sys_user({ name: 'default', where: { id: { in: users.map(({ id }) => id) } } });
 			const invited = t.changes.flatMap((change) => (change.model === 'sys_invitation' ? [change.id] : []));
 			expectTypeOf(invited).toEqualTypeOf<Id<'sys_invitation'>[]>();
-			const { sys_invitation } = yield* ctx.query({
-				sys_invitation: {
+			const sys_invitation = yield* ctx.query.sys_invitation({
+					name: 'default',
 					where: {
 						id: { in: invited },
 						accepted_at: { is_null: true },
@@ -33,11 +33,10 @@ automation({
 						team: { is_null: false },
 						or: [{ email: { eq: 'a@b.example' } }, { phone: { eq: '+6581234567' } }]
 					}
-				}
-			});
+				});
 			expectTypeOf(sys_invitation.rows[0]?.id).toEqualTypeOf<Id<'sys_invitation'> | undefined>();
 			// @ts-expect-error a change of one model is no id of another
-			yield* ctx.query({ sys_invitation: { where: { id: { in: users.map(({ id }) => id) } } } });
+			yield* ctx.query.sys_invitation({ name: 'default', where: { id: { in: users.map(({ id }) => id) } } });
 		}
 	}
 });

@@ -29,7 +29,7 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		quotes: {
-			outputs: { default: { quotes: { fields: 'all' } } },
+			queries: { default: { quotes: { fields: 'all' } } },
 			create: { columns: { quotes: ['title'] }, effect: true },
 			update: { columns: { quotes: ['status'] } }
 		}
@@ -38,7 +38,7 @@ const manifest = {
 		// the writer's effect schedules the follow-up from code: no start grant needed
 		ops: {
 			description: 'Ops',
-			grants: { quotes: { outputs: { default: {} }, create: {}, update: {} } }
+			grants: { quotes: { queries: { default: {} }, create: {}, update: {} } }
 		}
 	},
 	automations: {
@@ -61,8 +61,8 @@ const guestSource = `export default {
 		yield* ctx.schedule('remind', { ids: changes.map((change) => change.after.id) }, { at });
 	} } } } },
 	automation: { remind: { body: function* (input, ctx) {
-		const { quotes } = yield* ctx.query({ quotes: { where: { id: { in: input.ids } } } });
-		yield* ctx.act({ 'quotes.update': quotes.rows.map((row) => ({ target: row, set: { status: 'sent' } })) });
+		const quotes = yield* ctx.query.quotes({ name: 'default', where: { id: { in: input.ids } } });
+		yield* ctx.update.quotes(quotes.rows.map((row) => ({ target: row, set: { status: 'sent' } })));
 	} } }
 };`;
 
@@ -104,7 +104,7 @@ describe('a created effect that schedules a delayed follow-up', () => {
 						})
 					)(
 						(yield* q_reply(route, ops.authority, {
-							reads: [{ m: 'query', a: [{ quotes: { where: { id: { eq: id } } } }] }]
+							reads: [{ m: 'view', a: [{ quotes: { where: { id: { eq: id } } } }] }]
 						})).answers[0]
 					).pipe(Effect.map((answer) => answer.quotes.rows[0]))
 				).toMatchObject({ status: 'draft' });
@@ -119,7 +119,7 @@ describe('a created effect that schedules a delayed follow-up', () => {
 						})
 					)(
 						(yield* q_reply(route, ops.authority, {
-							reads: [{ m: 'query', a: [{ quotes: { where: { id: { eq: id } } } }] }]
+							reads: [{ m: 'view', a: [{ quotes: { where: { id: { eq: id } } } }] }]
 						})).answers[0]
 					).pipe(Effect.map((answer) => answer.quotes.rows[0]))
 				).toMatchObject({ status: 'sent' });
@@ -184,7 +184,7 @@ describe('a started automation whose body fails', () => {
 								policies: {
 									ops: {
 										description: 'Ops',
-										grants: { quotes: { outputs: { default: {} }, create: {}, update: {} } },
+										grants: { quotes: { queries: { default: {} }, create: {}, update: {} } },
 										capabilities: { automations: ['quotes_boom'] }
 									}
 								},

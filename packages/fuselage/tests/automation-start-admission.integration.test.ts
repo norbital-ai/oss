@@ -21,13 +21,13 @@ const manifest: EngineManifest = {
 		}
 	},
 	relationships: {},
-	exposures: { documents: { outputs: { default: { documents: { fields: 'all' } } } } },
+	exposures: { documents: { queries: { default: { documents: { fields: 'all' } } } } },
 	policies: {
 		starter: {
 			description: 'Start with a readable document',
 			capabilities: { automations: ['inspect'] },
 			grants: {
-				documents: { outputs: { default: { scopes: { documents: { visible: { eq: true } } } } } }
+				documents: { queries: { default: { scopes: { documents: { visible: { eq: true } } } } } }
 			}
 		}
 	},
@@ -41,7 +41,7 @@ const manifest: EngineManifest = {
 	}
 };
 const guest = program(`export default { automation: { inspect: { body: function* (input, ctx) {
-	const { documents } = yield* ctx.query({ documents: { where: { id: { eq: input.document } } } });
+	const documents = yield* ctx.query.documents({ name: 'default', where: { id: { eq: input.document } } });
 	return documents.rows[0]?.title;
 } } } };`);
 const fixture = Effect.gen(function* () {

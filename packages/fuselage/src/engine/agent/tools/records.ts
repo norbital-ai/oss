@@ -7,8 +7,8 @@ import type { AddTool, ToolContext } from './types.ts';
 
 export function bindReads(x: ToolContext, add: AddTool): void {
 	if (readPaths(x.engine.manifest, x.authority).length === 0) return;
-	add(queryTool, function* ({ request }) {
-		return ok(yield* clientRead(x, 'query', [request]));
+	add(queryTool, function* ({ model, read }) {
+		return ok(yield* clientRead(x, 'query', [model, read]));
 	});
 	add(recordHistoryTool, function* ({ model, id, ...options }) {
 		return ok(yield* clientRead(x, 'history', [model, id, options]));

@@ -40,12 +40,12 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			photos: {
-				outputs: { default: { photos: { fields: 'all' } } },
+				queries: { default: { photos: { fields: 'all' } } },
 				create: { columns: { photos: ['title', 'file'] } }
 			}
 		},
 		policies: {
-			inspector: { description: 'Inspectors', grants: { photos: { outputs: { default: {} } } } }
+			inspector: { description: 'Inspectors', grants: { photos: { queries: { default: {} } } } }
 		},
 		agent: { internal: 'Staff brief.', skills: {} },
 		integrations: {},

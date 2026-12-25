@@ -99,7 +99,7 @@ export const decode_acts = Effect.fn('Callables.decodeActs')(function* (
 	const outputs = Object.keys(inputs);
 	if (outputs.length === 0)
 		return yield* Effect.fail(
-			FuselageError.make('invalid_input', 'decode', "An act map names at least one write: { '<model>.<verb>': [rows] }.")
+			FuselageError.make('invalid_input', 'decode', 'A transaction holds at least one write.')
 		);
 	for (const [name, input] of Object.entries<Json>(inputs)) {
 		const callable = yield* Effect.fromResult(parse_callable(name, manifest));

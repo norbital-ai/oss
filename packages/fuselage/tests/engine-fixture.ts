@@ -1,6 +1,6 @@
 // The integration workspace: customers ← orders (a seq, a state with an explicit lock, a roll-up) → owned lines; a
 // callbacks on orders that read the customer and refuse a blocked one; two policies, `rep` (own rows; its write verdicts
-// keep orders in the north) and `auditor` (every row through the narrower `audit` output, which omits `note`). Lines are a layer of orders (read and written through it) and their own access point.
+// keep orders in the north) and `auditor` (every row through the narrower `audit` query, which omits `note`). Lines are a layer of orders (read and written through it) and their own access point.
 import type { EngineManifest } from '../src/engine/manifest.ts';
 
 const lineCols = ['label', 'amount'];
@@ -53,11 +53,11 @@ export const manifest = {
 	},
 	exposures: {
 		customers: {
-			outputs: { default: { customers: { fields: 'all' } } },
+			queries: { default: { customers: { fields: 'all' } } },
 			create: { columns: { customers: ['name', 'blocked'] } }
 		},
 		orders: {
-			outputs: {
+			queries: {
 				default: {
 					orders: { fields: 'all' },
 					'orders.customer': { fields: 'all' },
@@ -80,7 +80,7 @@ export const manifest = {
 			delete: {}
 		},
 		lines: {
-			outputs: { default: { lines: { fields: 'all' } } },
+			queries: { default: { lines: { fields: 'all' } } },
 			update: { columns: { lines: lineCols } }
 		}
 	},
@@ -89,9 +89,9 @@ export const manifest = {
 		rep: {
 			description: 'Sales rep',
 			grants: {
-				customers: { outputs: { default: {} } },
+				customers: { queries: { default: {} } },
 				orders: {
-					outputs: {
+					queries: {
 						default: { scopes: { orders: { created_by: { eq: { var: 'actor.id' } } } } }
 					},
 					create: { verdict: true },
@@ -99,7 +99,7 @@ export const manifest = {
 					delete: { verdict: true }
 				},
 				lines: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: { lines: { order: { is: { created_by: { eq: { var: 'actor.id' } } } } } }
 						}
@@ -111,8 +111,8 @@ export const manifest = {
 		auditor: {
 			description: 'Reads every order',
 			grants: {
-				customers: { outputs: { default: {} } },
-				orders: { outputs: { audit: {} } }
+				customers: { queries: { default: {} } },
+				orders: { queries: { audit: {} } }
 			}
 		}
 	},
@@ -144,7 +144,7 @@ export const callbacks = {
 export const guest = {
 	source: `function* checkCustomers(rows, ctx) {
 	const ids = [...new Set(rows.flatMap((row) => row.customer == null ? [] : [row.customer]))];
-	const customers = ids.length === 0 ? [] : (yield* ctx.query({ customers: { where: { id: { in: ids } } } })).customers.rows;
+	const customers = ids.length === 0 ? [] : (yield* ctx.query.customers({ name: 'default', where: { id: { in: ids } } })).rows;
 	for (const customer of customers) if (customer.blocked) yield* ctx.refuse(customer.name + ' is blocked', { field: 'customer' });
 }
 const trim = (rows) => rows.map((row) => row.title === undefined ? row : { ...row, title: row.title.trim() });
@@ -176,7 +176,7 @@ policy: { rep: { grants: {
 	},
 	lines: {
 		update: { verdict: function* (changes, ctx) {
-			const { orders } = yield* ctx.query({ orders: { where: { id: { in: changes.map((c) => c.before.order) } }, fields: ['region'] } });
+			const orders = yield* ctx.query.orders({ name: 'default', where: { id: { in: changes.map((c) => c.before.order) } }, });
 			return orders.rows.every((o) => o.region === 'north') ? ctx.allow() : yield* ctx.refuse('Reps change lines of northern orders.');
 		} }
 	}

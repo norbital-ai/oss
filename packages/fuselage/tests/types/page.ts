@@ -3,9 +3,9 @@
 import { Effect } from 'effect';
 import { Form, Table, type UiContext } from '@norbital-ai/ui';
 import type { PageContext } from '../../src/page/index.ts';
-import type { ActOutput, Id, PlainDate, Row } from '../../src/index.ts';
+import type { WriteOutput, Id, PlainDate, Row } from '../../src/index.ts';
 import type { Decimal } from '@norbital-ai/store';
-import type { ActInput, Callable, Committed, PendingApproval } from '../../src/decl/ctx.ts';
+import type { WriteInput, Callable, Committed, PendingApproval } from '../../src/decl/ctx.ts';
 import './registry.ts';
 import type { RowApproval, RowState } from '../../src/decl/names.ts';
 import type { Running } from '../../src/decl/ctx.ts';
@@ -17,27 +17,27 @@ type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 
 const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 declare const order: Row<'orders'>, customer: Id<'customers'>, since: PlainDate;
 
-// ── reads: one read request (a layer map) per read ──
-ctx.query({ orders: { where: { status: { eq: 'draft' } }, order_by: { due: 'asc' }, limit: 10 } });
+// ── reads: a model's named queries ──
+ctx.query.orders({ name: 'default', where: { status: { eq: 'draft' } }, order_by: { due: 'asc' }, limit: 10 });
 // @ts-expect-error P1 an unknown field in where
-ctx.query({ orders: { where: { nope: { eq: 'draft' } }, limit: 10 } });
+ctx.query.orders({ name: 'default', where: { nope: { eq: 'draft' } }, limit: 10 });
 // @ts-expect-error P2 an unknown sort key
-ctx.query({ orders: { order_by: { nope: 'asc' }, limit: 10 } });
-// @ts-expect-error P3 an unknown root
-ctx.query({ orderz: { limit: 10 } });
-ctx.query({ orders: { fields: ['note'], limit: 1 } }).pipe(
-	Effect.map(({ orders }) => {
-		type Picked = (typeof orders.rows)[number];
-		is<Eq<keyof Picked, 'id' | 'note' | keyof RowState>>();
-		is<Eq<Picked['id'], Id<'orders'>>>();
-		is<Eq<Picked['note'], string | null>>();
-		// @ts-expect-error P5 a field the request did not pick
-		void orders.rows[0]?.due;
+ctx.query.orders({ name: 'default', order_by: { nope: 'asc' }, limit: 10 });
+// @ts-expect-error P3 an unknown model
+ctx.query.orderz({ name: 'default', limit: 10 });
+ctx.query.customers({ name: 'directory', limit: 1 }).pipe(
+	Effect.map((customers) => {
+		type Picked = (typeof customers.rows)[number];
+		is<Eq<keyof Picked, 'id' | 'revision' | 'name' | 'tier' | keyof RowState<'customers'>>>();
+		is<Eq<Picked['id'], Id<'customers'>>>();
+		is<Eq<Picked['name'], string>>();
+		// @ts-expect-error P5 a field the query does not have
+		void customers.rows[0]?.email;
 	})
 );
-// one root, all its output's fields: a policy filters rows, never masks a field
-ctx.query({ sites: { limit: 10 } }).pipe(
-	Effect.map(({ sites }) => {
+// every field of its query: a policy filters rows, never masks a field
+ctx.query.sites({ name: 'default', limit: 10 }).pipe(
+	Effect.map((sites) => {
 		for (const row of sites.rows) {
 			is<Eq<typeof row.rating, { readonly score: number; readonly note?: string | null } | null>>();
 			is<Eq<typeof row.checklist, readonly { readonly item: string; readonly done: boolean }[]>>();
@@ -46,20 +46,18 @@ ctx.query({ sites: { limit: 10 } }).pipe(
 		}
 	})
 );
-ctx.query({ orders: { where: { id: { eq: order.id } }, limit: 1 } }).pipe(
-	Effect.map(({ orders }) => {
+ctx.query.orders({ name: 'default', where: { id: { eq: order.id } }, limit: 1 }).pipe(
+	Effect.map((orders) => {
 		const row = orders.rows[0];
 		if (row !== undefined) is<Eq<typeof row.total, Decimal>>();
 	})
 );
-// a read request: roots and their declared layers, answered per root in one read
+// the relations its query joins come with it
 ctx
-	.query({
-		orders: { where: { due: { gte: since } }, fields: ['total'], lines: { fields: ['qty'] } }
-	})
+	.query.orders({ name: 'default', where: { due: { gte: since } } })
 	.pipe(
 		Effect.map((answer) => {
-			const row = answer.orders.rows[0];
+			const row = answer.rows[0];
 			if (row !== undefined) {
 				is<Eq<typeof row.total, Decimal>>();
 				is<Eq<(typeof row.lines)[number]['qty'], Decimal>>();
@@ -67,42 +65,42 @@ ctx
 		})
 	);
 // @ts-expect-error P6 an operand of the wrong kind
-ctx.query({ orders: { where: { due: { gte: 5 } } } });
+ctx.query.orders({ name: 'default', where: { due: { gte: 5 } } });
 // permissions ride with a read that asks for them, and only with one that does
-const judged = ctx.query({ orders: { fields: ['note'], limit: 1 } }, { permissions: true });
-is<Eq<NonNullable<typeof judged.current>['orders']['rows'][number]['note'], string | null>>();
+const judged = ctx.query.orders({ name: 'default', limit: 1 }, { permissions: true });
+is<Eq<NonNullable<typeof judged.current>['rows'][number]['note'], string | null>>();
 judged.permissions.rows['orders']?.[order.id]?.update.allowed;
-ctx.query({ orders: {} }, { permissions: { parent: { model: 'customers', id: customer, relation: 'orders' } } });
+ctx.query.orders({ name: 'default' }, { permissions: { parent: { model: 'customers', id: customer, relation: 'orders' } } });
 // @ts-expect-error a read that did not ask carries none
-void ctx.query({ orders: {} }).permissions;
+void ctx.query.orders({ name: 'default' }).permissions;
 // the approval list is a live read like any other
 const requests: readonly { readonly id: string }[] | undefined = ctx.approvals.list({ model: 'orders' }).current;
 void requests;
-// @ts-expect-error P7 an unknown root
-ctx.query({ nope: {} });
-const live = ctx.query({ customers: {} });
+// @ts-expect-error P7 an unknown model
+ctx.query.nope({ name: 'default' });
+const live = ctx.query.customers({ name: 'default' });
 void live.current;
 void live.loading;
 void live.error;
 
-const promised: PromiseLike<unknown> = ctx.query({ orders: { limit: 1 } });
+const promised: PromiseLike<unknown> = ctx.query.orders({ name: 'default', limit: 1 });
 void promised;
-ctx.query({ orders: { limit: 1 } }).then(() => {});
+ctx.query.orders({ name: 'default', limit: 1 }).then(() => {});
 
-// ── acts ──
+// ── writes ──
 ctx
-	.act({ 'orders.update': [{ target: order, set: { note: 'x' } }] })
+	.update.orders([{ target: order, set: { note: 'x' } }])
 	.pipe(
 		Effect.map((outcome) =>
 			is<
 				Eq<
 					typeof outcome,
-					Committed<{ readonly 'orders.update': null }> | PendingApproval | Running
+					Committed<null> | PendingApproval | Running
 				>
 			>()
 		)
 	);
-ctx.act({ 'orders.create': [{ customer, note: 'x' }] }).pipe(
+ctx.create.orders([{ customer, note: 'x' }]).pipe(
 	Effect.map((o) => {
 		if (o.kind === 'committed')
 			for (const record of o.records) {
@@ -113,38 +111,38 @@ ctx.act({ 'orders.create': [{ customer, note: 'x' }] }).pipe(
 // an import is one act: its rows and how it meets the stored rows its key matches
 declare const notice: Id<'notices'>;
 ctx
-	.act({ 'notice_notes.import': {
+	.import.notice_notes({
 		rows: [{ notice, note: 'x' }],
 		on_conflict: 'update',
 		dry_run: true
-	} })
+	})
 	.pipe(
 		Effect.map((o) => {
-			if (o.kind === 'committed') is<Eq<typeof o.output, { readonly 'notice_notes.import': ActOutput<'notice_notes.import'> }>>();
+			if (o.kind === 'committed') is<Eq<typeof o.output, WriteOutput<'notice_notes.import'>>>();
 		})
 	);
 // @ts-expect-error P11 an import is not a bare batch of rows
-ctx.act({ 'notice_notes.import': [{ notice, note: 'x' }] });
+ctx.import.notice_notes([{ notice, note: 'x' }]);
 // @ts-expect-error P12 an import names how it meets a stored row
-ctx.act({ 'notice_notes.import': { rows: [{ notice, note: 'x' }] } });
+ctx.import.notice_notes({ rows: [{ notice, note: 'x' }] });
 // @ts-expect-error P8 an automation's input
 ctx.run('orders_renote', { ids: [order.id], note: 5 });
-// @ts-expect-error P9 an unknown callable
-ctx.act({ 'orders.nope': {} });
+// @ts-expect-error P9 a write the model does not declare
+ctx.import.orders({ rows: [], on_conflict: 'keep' });
 // erase is a callable of a model that opts into it alone: its declared personal fields, a row or rows
 declare const buyer: Row<'customers'>;
-ctx.act({ 'customers.erase': { target: buyer } });
-ctx.act({ 'customers.erase': { target: [buyer], set: { name: 'Erased', email: null } } });
-is<Eq<ActOutput<'customers.erase'>, null>>();
+ctx.erase.customers({ target: buyer });
+ctx.erase.customers({ target: [buyer], set: { name: 'Erased', email: null } });
+is<Eq<WriteOutput<'customers.erase'>, null>>();
 is<Eq<Extract<Callable, `${string}.erase`>, 'customers.erase'>>();
-is<Eq<ActInput<'orders.erase'>, never>>();
+is<Eq<WriteInput<'orders.erase'>, never>>();
 // @ts-expect-error P13 a model that declares no erase has none
-ctx.act({ 'orders.erase': { target: order } });
+ctx.erase.orders({ target: order });
 // @ts-expect-error P14 an anonymised field takes its own kind's value
-ctx.act({ 'customers.erase': { target: buyer, set: { name: 5 } } });
-ctx.act({ 'orders.update': [{ target: order, set: { note: 'x' } }] });
+ctx.erase.customers({ target: buyer, set: { name: 5 } });
+ctx.update.orders([{ target: order, set: { note: 'x' } }]);
 // @ts-expect-error P10 a field the update allowlist leaves out
-ctx.act({ 'orders.update': [{ target: order, set: { number: 'x' } }] });
+ctx.update.orders([{ target: order, set: { number: 'x' } }]);
 ctx.run('nightly', {});
 ctx.run('nightly', [{}, {}]);
 declare const nightlyInputs: readonly Record<string, never>[];

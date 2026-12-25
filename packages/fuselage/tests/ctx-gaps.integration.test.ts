@@ -22,7 +22,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			rates: {
-				outputs: { default: { rates: { fields: 'all' } } },
+				queries: { default: { rates: { fields: 'all' } } },
 				create: { columns: { rates: ['code', 'value'] } },
 				update: { columns: { rates: ['value'] } }
 			}
@@ -33,7 +33,7 @@ const manifest = Result.getOrThrow(
 				description: 'Rep',
 				capabilities: { automations: ['put'] },
 				grants: {
-					rates: { outputs: { default: {} }, create: {}, update: {} }
+					rates: { queries: { default: {} }, create: {}, update: {} }
 				}
 			}
 		},
@@ -57,12 +57,12 @@ const manifest = Result.getOrThrow(
 );
 const guest = program(`export default {
  automation: { put: { body: function* (input, ctx) {
-		const prior = (yield* ctx.query({ rates: { where: input.id ? { id: { eq: input.id } } : { code: { eq: input.code } }, limit: 1 } })).rates.rows[0];
-		const saved = yield* ctx.act(prior
-			? { 'rates.update': [{ target: prior, set: { value: String(input.v) } }] }
-			: { 'rates.create': [{ code: input.code, value: String(input.v) }] });
+		const prior = (yield* ctx.query.rates({ name: 'default', where: input.id ? { id: { eq: input.id } } : { code: { eq: input.code } }, limit: 1 })).rows[0];
+		const saved = yield* (prior
+			? ctx.update.rates([{ target: prior, set: { value: String(input.v) } }])
+			: ctx.create.rates([{ code: input.code, value: String(input.v) }]));
 		if(saved.kind!=='committed'||!saved.records[0])throw Error('Expected a committed rate');
-		const rate=(yield* ctx.query({rates:{where:{id:{eq:saved.records[0].id}}}})).rates.rows[0];
+		const rate=(yield* ctx.query.rates({ name: 'default',where:{id:{eq:saved.records[0].id}}})).rows[0];
 		if(!rate||rate.value!==String(input.v))throw Error('The committed rate was not readable');
 		return typeof input.v;
 	} } }
@@ -91,7 +91,7 @@ const fixture = Effect.gen(function* () {
 			params: [id]
 		});
 	const read = () =>
-		q_reply(route, rep, { reads: [{ m: 'query', a: [{ rates: {} }] }] }).pipe(
+		q_reply(route, rep, { reads: [{ m: 'view', a: [{ rates: {} }] }] }).pipe(
 			Effect.flatMap((reply) =>
 				Schema.decodeUnknownEffect(
 					Schema.Struct({

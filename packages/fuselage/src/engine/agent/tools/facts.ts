@@ -8,11 +8,12 @@ import type { Authority } from '../../contracts.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import { isList, isObj } from '../json.ts';
 import { clip } from '../schema.ts';
-import { modelDetail, said } from './catalogue.ts';
+import { modelDetail, said, toldShapes } from './catalogue.ts';
 import { settingsNow, skillText } from './describe.ts';
-import { readOutputs } from './helpers.ts';
+import { readQueries } from './helpers.ts';
 import { labelledBy, labelOf } from './labels.ts';
 import { clientRead } from './read.ts';
+import { shapesOf, type Declarations, type Shown } from './shapes.ts';
 import type { ReadToolContext, ToolContext } from './types.ts';
 
 /** The kinds of catalogue key a briefing tells. */
@@ -39,7 +40,7 @@ const STAMPS: ReadonlySet<string> = new Set([
 
 type Asked = {
 	readonly model: string;
-	readonly output: string;
+	readonly query: string;
 	/** Its states and options, and the fields that hold a day or an instant. */
 	readonly options: readonly string[];
 	readonly days: readonly string[];
@@ -57,8 +58,8 @@ const rowOf = (
 	model: string,
 	fields: readonly string[]
 ): Asked['row'] =>
-	model === 'sys_user' && a.actor.kind === 'member' && readOutputs(m, a, model).includes('personal')
-		? { called: 'yours', node: { output: 'personal', where: { id: { eq: a.actor.id } } } }
+	model === 'sys_user' && a.actor.kind === 'member' && readQueries(m, a, model).includes('personal')
+		? { called: 'yours', node: { query: 'personal', where: { id: { eq: a.actor.id } } } }
 		: {
 				called: 'newest',
 				node: {
@@ -68,9 +69,9 @@ const rowOf = (
 				}
 			};
 
-const askedOf = (m: EngineManifest, a: Authority, model: string, output: string): Asked => {
+const askedOf = (m: EngineManifest, a: Authority, model: string, query: string): Asked => {
 	const spec = layered(m).models[model]?.fields ?? {},
-		fields = exposed(m, model, model, model, output),
+		fields = exposed(m, model, model, model, query),
 		own = fields.filter((field) => !STAMPS.has(field)),
 		of = (...kinds: readonly string[]) =>
 			own
@@ -85,7 +86,7 @@ const askedOf = (m: EngineManifest, a: Authority, model: string, output: string)
 				.slice(0, FIELDS);
 	return {
 		model,
-		output,
+		query,
 		options: of('state', 'enum', 'currency'),
 		days: [...of('date', 'instant'), ...fields.filter((field) => field === 'created_at')],
 		row: rowOf(
@@ -139,7 +140,7 @@ const filled = (row: Json | undefined): string =>
 
 /** What a read of the briefing answers; a request stands without a briefing that could not be read. */
 const told = (x: ReadToolContext, request: { readonly [model: string]: Json }) =>
-	clientRead(x, 'query', [request]).pipe(
+	clientRead(x, 'view', [request]).pipe(
 		Effect.tapCause(Effect.logWarning),
 		Effect.orElseSucceed((): Json => null)
 	);
@@ -151,8 +152,8 @@ const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
 ) {
 	const { engine, authority } = x,
 		asked = models.flatMap((model) => {
-			const [output] = readOutputs(engine.manifest, authority, model);
-			return output === undefined ? [] : [askedOf(engine.manifest, authority, model, output)];
+			const [query] = readQueries(engine.manifest, authority, model);
+			return query === undefined ? [] : [askedOf(engine.manifest, authority, model, query)];
 		});
 	if (asked.length === 0) return new Map<string, readonly string[]>();
 	const answerOf = (
@@ -161,7 +162,7 @@ const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
 	) =>
 		of.length === 0
 			? Effect.succeed(null)
-			: told(x, Object.fromEntries(of.map((one) => [one.model, { output: one.output, ...node(one) }])));
+			: told(x, Object.fromEntries(of.map((one) => [one.model, { query: one.query, ...node(one) }])));
 	const [totals, one, ...counts] = yield* Effect.all(
 		[
 			answerOf(asked, ({ days }) => ({
@@ -211,7 +212,7 @@ const linkRows = Effect.fn('AgentTool.linkRows')(function* (
 	if (asked.length === 0) return [];
 	const result = yield* told(
 		x,
-		Object.fromEntries(asked.map(({ model, output, fields }) => [model, { output, fields, limit: LISTED }]))
+		Object.fromEntries(asked.map(({ model, query, fields }) => [model, { query, fields, limit: LISTED }]))
 	);
 	const lines = asked.flatMap((one) => {
 		const rows = rowsOf(result, one.model).filter(isObj),
@@ -231,9 +232,22 @@ const aboutModel = (m: EngineManifest, model: string): string => {
 	return key === undefined ? '' : `${said(m, key)} `;
 };
 
+/** How one request reads these models, in their own names: the nearest pattern is the one a script copies. */
+const howToRead = (shown: readonly Shown[]): readonly string[] => {
+	const reads = shown.flatMap(({ model, queries: [query] }) => (query === undefined ? [] : [{ model, query }])),
+		[first] = reads;
+	if (first === undefined) return [];
+	const read = ({ model, query }: { readonly model: string; readonly query: string }, rest: string) =>
+		`ctx.query.${model}({ name: ${JSON.stringify(query)}, ${rest} })`;
+	return [
+		`const [${reads.map(({ model }) => model).join(', ')}] = await Promise.all([${reads.map((one) => read(one, 'where: {…}')).join(', ')}]); ${first.model}.rows. const totals = await ${read(first, 'aggregate: {…}')}; totals.count. An aggregate takes no omit or order_by; with by it answers totals.rows, each { key: { <by> }, count, sum: { <field> } }, for the script to sort.`
+	];
+};
+
 /** What the catalogue's line of each of these keys leaves out. `changes`: the request writes, so a model tells its writes too. */
 export const briefing = Effect.fn('AgentTool.briefing')(function* (
 	x: ToolContext,
+	declared: Declarations,
 	keys: readonly string[],
 	changes: boolean
 ) {
@@ -241,15 +255,23 @@ export const briefing = Effect.fn('AgentTool.briefing')(function* (
 			key.slice(0, key.indexOf(':') + 1)
 		),
 		nameOf = (key: string) => key.slice(key.indexOf(':') + 1),
-		facts = yield* rowFacts(x, models.map(nameOf)),
-		links = changes ? yield* linkRows(x, models.map(nameOf)) : [];
+		asked = models.map(nameOf),
+		{ manifest } = x.engine,
+		shown = toldShapes(manifest, x.authority, asked, changes),
+		[facts, links, shapes] = yield* Effect.all(
+			[
+				rowFacts(x, asked),
+				changes ? linkRows(x, asked) : Effect.succeed([]),
+				shapesOf(x.typeService, declared, shown)
+			],
+			{ concurrency: 'unbounded' }
+		);
 	return [
-		...models
-			.map(nameOf)
-			.flatMap((model) => [
-				`${model}: ${aboutModel(x.engine.manifest, model)}${(facts.get(model) ?? ['not yours to read']).join('\n  ')}`,
-				...modelDetail(x.engine.manifest, x.authority, model, changes)
-			]),
+		...howToRead(shown),
+		...asked.flatMap((model) => [
+			`${model}: ${aboutModel(manifest, model)}${(facts.get(model) ?? ['not yours to read']).join('\n  ')}`,
+			...modelDetail(manifest, x.authority, model, changes, shapes)
+		]),
 		...links,
 		...(keys.includes(SETTINGS) ? yield* settingsNow(x.engine.db) : []),
 		...named.map(nameOf).flatMap((name) => {

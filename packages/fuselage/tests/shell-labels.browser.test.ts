@@ -60,7 +60,7 @@ async function show(
 				push: null,
 				visitor: null,
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				surfaces: { inbox: true, runs: true, settings: true, agent: false, studio: false },
 				catalog: {

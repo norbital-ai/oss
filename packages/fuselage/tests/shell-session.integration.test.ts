@@ -181,7 +181,7 @@ describe('the session cookie', () => {
 							},
 							exposures: {
 								photos: {
-									outputs: { default: { photos: { fields: 'all' } } },
+									queries: { default: { photos: { fields: 'all' } } },
 									create: { columns: { photos: ['title', 'visible', 'image'] } }
 								}
 							},
@@ -190,7 +190,7 @@ describe('the session cookie', () => {
 									description: 'Visible photos',
 									grants: {
 										photos: {
-											outputs: { default: { scopes: { photos: { visible: { eq: true } } } } }
+											queries: { default: { scopes: { photos: { visible: { eq: true } } } } }
 										}
 									}
 								}

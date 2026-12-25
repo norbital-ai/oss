@@ -453,7 +453,7 @@ describe('engine/write: erase', () => {
 });
 
 describe('engine/query: history', () => {
-	// a narrower `brief` output of orders, without `note`
+	// a narrower `brief` query of orders, without `note`
 	const orders = required(manifest.exposures['orders'], 'orders exposure');
 	const viewed: EngineManifest = {
 		...manifest,
@@ -461,7 +461,7 @@ describe('engine/query: history', () => {
 			...manifest.exposures,
 			orders: {
 				...orders,
-				outputs: { ...orders.outputs, brief: { orders: { fields: ['title', 'status'] } } }
+				queries: { ...orders.queries, brief: { orders: { fields: ['title', 'status'] } } }
 			}
 		}
 	};
@@ -469,7 +469,7 @@ describe('engine/query: history', () => {
 		id: string,
 		reader: Authority,
 		at?: { revision: number } | { before: string },
-		output?: string
+		query?: string
 	) {
 		const { db } = yield* P2Fixture;
 		const [answer] = yield* read_histories(
@@ -477,7 +477,7 @@ describe('engine/query: history', () => {
 			viewed,
 			{
 				model: 'orders',
-				output,
+				query,
 				records: [
 					{
 						id,
@@ -534,7 +534,7 @@ describe('engine/query: history', () => {
 			{
 				model: 'orders',
 				full: true,
-				output: 'brief',
+				query: 'brief',
 				records: [{ id, at: { _tag: 'Revision', revision } }]
 			},
 			{ as: 'caller', authority: reader },
@@ -544,7 +544,7 @@ describe('engine/query: history', () => {
 	});
 
 	it.effect(
-		'reads revisions in order, cut by `at`, showing the output the read names, with a read grant admitting them; folded as of a revision',
+		'reads revisions in order, cut by `at`, showing the query the read names, with a read grant admitting them; folded as of a revision',
 		() =>
 			Effect.gen(function* () {
 				const id = yield* order('desk');
@@ -561,7 +561,7 @@ describe('engine/query: history', () => {
 					id: admin.actor.kind === 'member' ? admin.actor.id : ''
 				});
 				expect(yield* history(id, admin, { revision: 2 })).toHaveLength(2);
-				// a reader holding only the `brief` output: its revisions show brief's fields, never `note`
+				// a reader holding only the `brief` query: its revisions show brief's fields, never `note`
 				const brief = authority({
 					orders: grants('orders', { read: { brief: { orders: [{ ...arm(), history: true }] } } })
 				});
@@ -577,7 +577,7 @@ describe('engine/query: history', () => {
 				const briefRevisions = yield* history(id, brief, undefined, 'brief');
 				expect(briefRevisions).toHaveLength(3);
 				expect(briefRevisions.every((r) => !('note' in r.changed))).toBe(true);
-				// no output named: the only granted output is used
+				// no query named: the only granted query is used
 				const briefDefault = yield* history(id, brief);
 				expect(briefDefault).toHaveLength(3);
 				expect(briefDefault.every((r) => !('note' in r.changed))).toBe(true);
@@ -679,7 +679,7 @@ describe('engine/query: history', () => {
 			}).pipe(Effect.provide(P2FixtureLive))
 	);
 
-	it.effect('answers a batch\'s history reads of one model, output and fold in one read', () =>
+	it.effect('answers a batch\'s history reads of one model, query and fold in one read', () =>
 		Effect.gen(function* () {
 			const { db } = yield* P2Fixture;
 			const desk = yield* order('desk'),

@@ -44,10 +44,10 @@ const manifest: EngineManifest = {
 	},
 	relationships: {},
 	exposures: {
-		earlier: { outputs: { default: { earlier: { fields: 'all' } } } },
-		runs: { outputs: { default: { runs: { fields: 'all' } } }, create: { columns: { runs: ['period'] }, transform: true } },
-		slips: { outputs: { default: { slips: { fields: 'all' } } }, create: { columns: { slips: ['period', 'breakdown'] } } },
-		entries: { outputs: { default: { entries: { fields: 'all' } } }, create: { columns: { entries: ['account', 'amount'] } } }
+		earlier: { queries: { default: { earlier: { fields: 'all' } } } },
+		runs: { queries: { default: { runs: { fields: 'all' } } }, create: { columns: { runs: ['period'] }, transform: true } },
+		slips: { queries: { default: { slips: { fields: 'all' } } }, create: { columns: { slips: ['period', 'breakdown'] } } },
+		entries: { queries: { default: { entries: { fields: 'all' } } }, create: { columns: { entries: ['account', 'amount'] } } }
 	},
 	policies: {},
 	apps: {},
@@ -59,7 +59,7 @@ const manifest: EngineManifest = {
 const guest = program(`export default {
  model:{runs:{bodies:{
   create:function*(changes,ctx){
-   const {earlier}=yield* ctx.query({earlier:{fields:['period','breakdown'],limit:10000}});
+   const earlier=yield* ctx.query.earlier({ name: 'default',limit:10000});
    const lines=earlier.rows[0].breakdown.lines;
    return {
     sets:changes.map(({set})=>set),
@@ -72,7 +72,7 @@ const guest = program(`export default {
  }}}
 };`);
 
-/** An act map over this file's models, which the type registry does not name. */
+/** A write over this file's models, which the type registry does not name. */
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 
 describe('a March-shaped act', () => {
@@ -123,7 +123,7 @@ describe('a March-shaped act', () => {
 				const t = Context.get(context, TestWorkspace);
 				const admin = yield* t.as(t.admin);
 				const count = (table: string) => t.db.value(Schema.Number, { text: `SELECT count(*)::int FROM ${table}`, params: [] });
-				const act = (period: string) => admin.act(untyped({ 'runs.create': [{ period }] }));
+				const act = (period: string) => admin.wire_act(untyped({ 'runs.create': [{ period }] }));
 
 				batches.length = 0;
 				const done = yield* act('2026-03');

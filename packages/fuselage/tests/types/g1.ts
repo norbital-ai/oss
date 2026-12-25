@@ -99,11 +99,9 @@ model('orders', {
 	create: {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
-			const stored = yield* ctx.query({
-				orders: { where: { status: { eq: 'draft' } }, limit: 10 }
-			});
+			const stored = yield* ctx.query.orders({ name: 'default', where: { status: { eq: 'draft' } }, limit: 10 });
 			// a workspace read is unmasked
-			is<Eq<(typeof stored.orders.rows)[number]['note'], string | null>>();
+			is<Eq<(typeof stored.rows)[number]['note'], string | null>>();
 			is<Eq<'due_soon' extends keyof StoredRow<'orders'> ? 1 : 0, 0>>(); // never computed, seq or roll-up
 			return inputs.map(({ set }) => set);
 		}
@@ -169,7 +167,7 @@ model('orders', {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
 			return (
-				(yield* ctx.query({ orders: { fields: ['note'], limit: 1 } })).orders.rows[0]?.note,
+				(yield* ctx.query.orders({ name: 'default', limit: 1 })).rows[0]?.note,
 				inputs.map(({ set }) => set)
 			);
 		}
@@ -181,23 +179,23 @@ model('orders', {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
 			// T6b a read request reads what the root layer declares, roll-ups included (`read: 'all'`)
-			const read = yield* ctx.query({ orders: { fields: ['total'], limit: 1 } });
-			is<Eq<(typeof read.orders.rows)[number]['total'], Decimal>>();
+			const read = yield* ctx.query.orders({ name: 'default', limit: 1 });
+			is<Eq<(typeof read.rows)[number]['total'], Decimal>>();
 			return inputs.map(({ set }) => set);
 		}
 	}
 });
-// Workspace selections retain the generated sequence and id, including read requests.
+// A workspace read keeps the generated sequence and id.
 model('orders', {
 	...m.orders.spec,
 	create: {
 		...m.orders.spec.create,
 		transform: function* (inputs, ctx) {
-			const selected = yield* ctx.query({ orders: { fields: ['number'], limit: 1 } });
+			const selected = yield* ctx.query.customers({ name: 'directory', limit: 1 });
 			is<
 				Eq<
-					(typeof selected.orders.rows)[number],
-					{ readonly id: Id<'orders'>; readonly number: string } & RowState
+					(typeof selected.rows)[number],
+					{ readonly id: Id<'customers'>; readonly revision: number; readonly name: string; readonly tier: 'basic' | 'gold' } & RowState<'customers'>
 				>
 			>();
 			return inputs.map(({ set }) => set);
@@ -224,45 +222,42 @@ automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query({ orders: { where: { id: { eq: targetId } }, limit: 1 } })).orders
-				.rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
-		yield* ctx.act({ 'orders.update': [
+		yield* ctx.update.orders([
 			{
 				target,
 				// @ts-expect-error Q1 `set` naming a computed field
 				set: { due_soon: target.due_soon }
 			}
-		] });
+		]);
 	}
 });
 automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query({ orders: { where: { id: { eq: targetId } }, limit: 1 } })).orders
-				.rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		// @ts-expect-error Q2 a relation array never replaces a set: relation actions are explicit
-		yield* ctx.act({ 'orders.update': [{ target, set: { lines: [] } }] });
+		yield* ctx.update.orders([{ target, set: { lines: [] } }]);
 	}
 });
 automation({
 	...rt.orders_submit.spec,
 	run: function* ({ target: targetId }, ctx) {
 		const target =
-			(yield* ctx.query({ orders: { where: { id: { eq: targetId } }, limit: 1 } })).orders
-				.rows[0] ?? null;
+			(yield* ctx.query.orders({ name: 'default', where: { id: { eq: targetId } }, limit: 1 })).rows[0] ?? null;
 		if (target === null) return yield* ctx.refuse('errors.refused');
 		// @ts-expect-error Q3 a state value outside the state's states
-		yield* ctx.act({ 'orders.update': [{ target, set: { status: 'shipped' } }] });
+		yield* ctx.update.orders([{ target, set: { status: 'shipped' } }]);
 	}
 });
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
 		const out = yield* ctx
-			.act({ 'orders.delete': [] })
+			.delete.orders([])
 			.pipe(
 				Effect.catchTag('ActRefused', (refused) =>
 					Effect.succeed({ kind: 'refused' as const, code: refused.code })
@@ -277,40 +272,36 @@ automation({
 automation({
 	...rt.orders_submit.spec,
 	run: function* (_, ctx) {
-		const { records } = yield* ctx.act({ 'customers.create': [{ name: 'Acme' }] });
+		const { records } = yield* ctx.create.customers([{ name: 'Acme' }]);
 		for (const record of records)
 			if (record.model === 'customers') is<Eq<typeof record.id, Id<'customers'>>>();
 	}
 });
 
-// ── a caller row is its output's fields, plain values; policies filter rows, never mask a field ──
+// ── a caller row is its query's fields, plain values; policies filter rows, never mask a field ──
 is<Eq<Row<'customers'>['email'], string | null>>();
 is<Eq<Row<'customers', 'directory'>['name'], string>>();
-// a view's row holds what every output reads; a field `directory` leaves out may be absent for its viewers
+// a view's row holds what every query reads; a field `directory` leaves out may be absent for its viewers
 is<Eq<ListRow<'customers'>['name'], string>>();
 is<Eq<ListRow<'customers'>['email'], string | null | undefined>>();
-// @ts-expect-error K0 a field outside the named output is not on its row
+// @ts-expect-error K0 a field outside the named query is not on its row
 type DirectoryEmail = Row<'customers', 'directory'>['email'];
 is<Eq<StoredRow<'customers'>['email'], string | null>>();
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
-		const page = yield* ctx.query({
-			customers: {
-				output: 'directory',
+		const page = yield* ctx.query.customers({
+				name: 'directory',
 				limit: 1
-			}
-		});
-		const first = page.customers.rows[0];
+			});
+		const first = page.rows[0];
 		const name: string | undefined = first?.name;
-		// @ts-expect-error K1 the directory output carries no email
+		// @ts-expect-error K1 the directory query carries no email
 		void first?.email;
 		void name;
-		const { orders } = yield* ctx.query({
-			orders: { output: 'logistics', limit: 1, lines: {} }
-		});
+		const orders = yield* ctx.query.orders({ name: 'logistics', limit: 1, });
 		const qty = orders.rows[0]?.lines[0]?.qty;
-		// @ts-expect-error K2 a layer field outside the named output (logistics lines carry item and qty)
+		// @ts-expect-error K2 a layer field outside the named query (logistics lines carry item and qty)
 		void orders.rows[0]?.lines[0]?.price;
 		void qty;
 		return 0;
@@ -338,13 +329,13 @@ model('probe', {
 });
 model('order_lines', {
 	...m.order_lines.spec,
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['order', 'item', 'qty', 'price'] },
 	update: { fields: ['qty'] }
 });
 model('order_lines', {
 	...m.order_lines.spec,
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	// @ts-expect-error O1 an owned child's parent key never changes after create
 	update: { fields: ['order', 'qty'] }
 });
@@ -356,22 +347,22 @@ void mine;
 policy({
 	description: 'Customers read themselves',
 	grants: {
-		customers: { outputs: { default: { where: { email: { eq: { var: 'actor.email' } } } } } }
+		customers: { queries: { default: { where: { email: { eq: { var: 'actor.email' } } } } } }
 	}
 });
 // @ts-expect-error E1 on text that is not an email
 // prettier-ignore
-policy({ description: 'x', grants: { customers: { outputs: { default: { where: { name: { eq: { var: 'actor.email' } } } } } } } });
+policy({ description: 'x', grants: { customers: { queries: { default: { where: { name: { eq: { var: 'actor.email' } } } } } } } });
 policy({
 	description: 'x',
 	grants: {
 		// @ts-expect-error E2 on a number
-		order_lines: { outputs: { default: { where: { qty: { eq: { var: 'actor.email' } } } } } }
+		order_lines: { queries: { default: { where: { qty: { eq: { var: 'actor.email' } } } } } }
 	}
 });
 // @ts-expect-error E3 an unknown actor operand
 // prettier-ignore
-policy({ description: 'x', grants: { customers: { outputs: { default: { where: { email: { eq: { actor: 'mail' } } } } } } } });
+policy({ description: 'x', grants: { customers: { queries: { default: { where: { email: { eq: { actor: 'mail' } } } } } } } });
 model('probe', {
 	description: 'x',
 	record_label: 'record.e',
@@ -386,14 +377,14 @@ void guest;
 policy({
 	description: 'Guests read their own rows',
 	grants: {
-		customers: { outputs: { default: { where: { name: { eq: { var: 'actor.visitor' } } } } } }
+		customers: { queries: { default: { where: { name: { eq: { var: 'actor.visitor' } } } } } }
 	}
 });
 policy({
 	description: 'x',
 	grants: {
 		// @ts-expect-error V1 on a number
-		order_lines: { outputs: { default: { where: { qty: { eq: { var: 'actor.visitor' } } } } } }
+		order_lines: { queries: { default: { where: { qty: { eq: { var: 'actor.visitor' } } } } } }
 	}
 });
 
@@ -401,32 +392,32 @@ policy({
 const run: Id<'sys_run'> | undefined = undefined;
 void run;
 // @ts-expect-error L1 run-grant: no grant names sys_run
-policy({ description: 'x', grants: { sys_run: { outputs: { default: {} } } } });
+policy({ description: 'x', grants: { sys_run: { queries: { default: {} } } } });
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
 		// @ts-expect-error L2 run-ctx-read: server code cannot read sys_run
-		return (yield* ctx.query({ sys_run: { limit: 1 } })).rows.length;
+		return (yield* ctx.query.sys_run({ name: 'default', limit: 1 })).rows.length;
 	}
 });
 automation({
 	...rt.orders_renote.spec,
 	run: function* (_, ctx) {
 		// @ts-expect-error L3 nor write it
-		yield* ctx.act({ 'sys_run.create': [{}] });
+		yield* ctx.create.sys_run([{}]);
 		return 0;
 	}
 });
 // @ts-expect-error L4 nor trigger on it
 automation({ ...rt.nightly.spec, on: [{ created: 'sys_run' }] });
-policy({ description: 'x', grants: { sys_invitation: { outputs: { default: {} } } } });
+policy({ description: 'x', grants: { sys_invitation: { queries: { default: {} } } } });
 policy({
 	description: 'x',
 	// @ts-expect-error Invitations remain read-only.
-	grants: { sys_invitation: { outputs: { default: {} }, create: {} } }
+	grants: { sys_invitation: { queries: { default: {} }, create: {} } }
 });
 // @ts-expect-error API keys take no grant.
-policy({ description: 'x', grants: { sys_api_key: { outputs: { default: {} } } } });
+policy({ description: 'x', grants: { sys_api_key: { queries: { default: {} } } } });
 
 // ── a computed field in a unique constraint and a text search index; a floored seq per series ──
 model('probe_codes', {
@@ -439,5 +430,5 @@ model('probe_codes', {
 	},
 	constraints: { one_code: { unique: ['code'] } },
 	indexes: { search: { text: ['code'] } },
-	outputs: { default: { fields: ['series', 'number', 'code'] } }
+	queries: { default: { fields: ['series', 'number', 'code'] } }
 });

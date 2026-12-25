@@ -20,7 +20,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			customers: {
-				outputs: { default: { customers: { fields: 'all' } } },
+				queries: { default: { customers: { fields: 'all' } } },
 				create: { columns: { customers: ['name'] } },
 				erase: { fields: ['name'] }
 			}
@@ -28,7 +28,7 @@ const manifest = Result.getOrThrow(
 		policies: {
 			reader: {
 				description: 'Reads customers',
-				grants: { customers: { outputs: { default: {} } } }
+				grants: { customers: { queries: { default: {} } } }
 			}
 		},
 		automations: {},
@@ -43,7 +43,7 @@ it.effect('dispatches generated verbs through the host catalogue and records typ
 	Effect.gen(function* () {
 		const t = yield* TestWorkspace;
 		expect(VERBS).toContain('erase');
-		const created = yield* (yield* t.as(t.admin)).act({ 'customers.create': [{ name: 'Acme' }] });
+		const created = yield* (yield* t.as(t.admin)).wire_act({ 'customers.create': [{ name: 'Acme' }] });
 		expect(created.kind).toBe('committed');
 		if (created.kind !== 'committed') throw new Error('the create did not commit');
 		const record = created.records.find((record) => record.model === 'customers');
@@ -54,9 +54,9 @@ it.effect('dispatches generated verbs through the host catalogue and records typ
 			revision: record.revision
 		};
 		expect(
-			yield* Effect.flip((yield* t.as(t.member(['reader']))).act({ 'customers.erase': { target } }))
+			yield* Effect.flip((yield* t.as(t.member(['reader']))).wire_act({ 'customers.erase': { target } }))
 		).toMatchObject({ _tag: 'ActRefused', code: 'forbidden' });
-		expect(yield* (yield* t.as(t.admin)).act({ 'customers.erase': { target } })).toMatchObject({
+		expect(yield* (yield* t.as(t.admin)).wire_act({ 'customers.erase': { target } })).toMatchObject({
 			kind: 'committed'
 		});
 		expect(
@@ -64,7 +64,7 @@ it.effect('dispatches generated verbs through the host catalogue and records typ
 				?.rows
 		).toEqual([{ n: 0 }]);
 		const failure = yield* Effect.flip(
-			(yield* t.as(t.member(['reader']))).act({ 'customers.create': [{ name: 'Beta' }] })
+			(yield* t.as(t.member(['reader']))).wire_act({ 'customers.create': [{ name: 'Beta' }] })
 		);
 		expect(failure).toBeInstanceOf(ActRefused);
 		expect(failure).toMatchObject({ _tag: 'ActRefused', code: 'forbidden' });

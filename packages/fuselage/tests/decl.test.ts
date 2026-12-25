@@ -55,8 +55,8 @@ describe('declarations', () => {
 		expect(parts.exposure?.update?.effect).toBe(true);
 		expect(parts.exposure?.delete).toEqual({ effect: true });
 		expect(parts.exposure).not.toHaveProperty('notify');
-		// the read layer map keys by path, the root first
-		expect(Object.keys(parts.exposure?.outputs.default ?? {})[0]).toBe('orders');
+		// a query's layer map keys by path, the root first
+		expect(Object.keys(parts.exposure?.queries.default ?? {})[0]).toBe('orders');
 		const privateModel = split_model('private', {
 			description: 'Private rows',
 			record_label: 'record.name',
@@ -89,7 +89,7 @@ describe('declarations', () => {
 		const order = {
 			description: 'Orders',
 			fields: { code: { kind: 'text' } },
-			outputs: { default: { fields: 'all' } }
+			queries: { default: { fields: 'all' } }
 		};
 		// root create/update accept 'all'; a child write layer or bad fields value still refuses naming the path
 		expect(split_model('purchase_order', { ...order, create: { fields: 'all' } }).exposure?.create?.columns).toEqual({
@@ -102,8 +102,8 @@ describe('declarations', () => {
 			split_model('purchase_order', { ...order, update: { fields: ['code'], lines: {} } })
 		).toThrow(/^update 'purchase_order\.lines\.fields': lists column names/);
 		expect(() =>
-			split_model('purchase_order', { ...order, outputs: { default: { fields: 'all', lines: {} } } })
-		).toThrow(/^purchase_order\.lines: an output's fields/);
+			split_model('purchase_order', { ...order, queries: { default: { fields: 'all', lines: {} } } })
+		).toThrow(/^purchase_order\.lines: a query's fields/);
 		// a malformed key names its path and the model
 		expect(() => split_model('purchase_order', { ...order, indexes: { by: { on: 'code' } } })).toThrow(
 			/^model 'purchase_order': Expected array\n\s+at \["indexes"\]\["by"\]\["on"\]/
@@ -120,7 +120,7 @@ describe('declarations', () => {
 				team: { kind: 'ref', to: 'sys_team', optional: true },
 				shout: { kind: 'text', computed: 'upper(name)' }
 			},
-			outputs: { default: 'all' }
+			queries: { default: 'all' }
 		};
 		expect(split_model('person', person).exposure?.erase).toBeUndefined();
 		expect(split_model('person', { ...person, erase: { fields: ['name'] } }).exposure?.erase).toEqual({ fields: ['name'] });
@@ -129,8 +129,8 @@ describe('declarations', () => {
 				new RegExp(`erase.fields: '${field}' is no stored own value`)
 			);
 		expect(() => split_model('person', { ...person, erase: { fields: [] } })).toThrow(/erase.fields names/);
-		const { outputs: _outputs, ...hidden } = person;
-		expect(() => split_model('person', { ...hidden, erase: { fields: ['name'] } })).toThrow(/declare outputs.default/);
+		const { queries: _queries, ...hidden } = person;
+		expect(() => split_model('person', { ...hidden, erase: { fields: ['name'] } })).toThrow(/declare queries.default/);
 	});
 
 	it('keeps physical key metadata private to native models and rejects it at the workspace boundary', () => {

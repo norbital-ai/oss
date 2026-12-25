@@ -46,34 +46,34 @@ const manifest: EngineManifest = {
 	relationships: { 'steps.leaf': { to: 'leaves', inverse: 'steps', owned: true } },
 	exposures: {
 		leaves: {
-			outputs: { default: { leaves: { fields: 'all' } } },
+			queries: { default: { leaves: { fields: 'all' } } },
 			create: { columns: { leaves: ['name'], 'leaves.steps': ['label'] }, transform: true },
 			update: { columns: { leaves: ['note'] }, transform: true }
 		},
 		holds: {
-			outputs: { default: { holds: { fields: 'all' } } },
+			queries: { default: { holds: { fields: 'all' } } },
 			create: { columns: { holds: ['name'] } }
 		},
 		postings: {
-			outputs: { default: { postings: { fields: 'all' } } },
+			queries: { default: { postings: { fields: 'all' } } },
 			create: { columns: { postings: ['source', 'carrier'] }, transform: true }
 		}
 	},
 	policies: {
 		requester: {
 			description: 'Requests',
-			grants: { leaves: { outputs: { default: {} }, create: { verdict: true } } }
+			grants: { leaves: { queries: { default: {} }, create: { verdict: true } } }
 		},
 		reviewer: {
 			description: 'Reviews',
 			grants: {
-				leaves: { outputs: { default: {} }, update: {} },
-				approval_request: { outputs: { default: {} } }
+				leaves: { queries: { default: {} }, update: {} },
+				approval_request: { queries: { default: {} } }
 			}
 		},
 		checked: {
 			description: 'Reviews; its own edits need approval',
-			grants: { leaves: { outputs: { default: {} }, update: { verdict: true } } }
+			grants: { leaves: { queries: { default: {} }, update: { verdict: true } } }
 		}
 	},
 	automations: {
@@ -87,11 +87,11 @@ const source = `export default { model: {
 			if (ctx.approving && rows.some((row) => row.name === 'refused on approval')) return yield* ctx.refuse('Not on approval.');
 			if (rows.some((row) => row.name === 'stepped') && rows.some((row) => (row.steps ?? []).length !== 2)) return yield* ctx.refuse('Steps went missing.');
 			if (rows.some((row) => row.name === 'counted')) {
-				const { leaves } = yield* ctx.query({ leaves: { as_of: 'act', where: { name: { eq: 'counted' } } } });
+				const leaves = yield* ctx.query.leaves({ name: 'default', as_of: 'write', where: { name: { eq: 'counted' } } });
 				if (leaves.rows.length !== 1) return yield* ctx.refuse('The act read lost its row.');
 			}
 			if (ctx.approving && rows.some((row) => row.name === 'stamped')) {
-				const { holds } = yield* ctx.query({ holds: { where: { name: { eq: 'hold stamped' } } } });
+				const holds = yield* ctx.query.holds({ name: 'default', where: { name: { eq: 'hold stamped' } } });
 				return {
 					sets: changes.map(({ set }) => set),
 					on_approved: {
@@ -257,7 +257,7 @@ layer(workspace, { excludeTestServices: true })('on_approved', (it) => {
 		})
 	);
 
-	it.effect("asks again with an as_of 'act' read, answered from the held rows already stored", () =>
+	it.effect("asks again with an as_of 'write' read, answered from the held rows already stored", () =>
 		Effect.gen(function* () {
 			const f = yield* fixture;
 			const request = held(yield* f.act('create', [{ name: 'counted' }]));

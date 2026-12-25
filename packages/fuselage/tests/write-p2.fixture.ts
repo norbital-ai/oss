@@ -70,17 +70,17 @@ export const manifest = Result.getOrThrow(
 				erase: { fields: ['note'] }
 			},
 			tags: {
-				outputs: { default: { tags: { fields: 'all' } } },
+				queries: { default: { tags: { fields: 'all' } } },
 				create: { columns: { tags: ['name'] } },
 				delete: {}
 			},
 			receipts: {
-				outputs: { default: { receipts: { fields: 'all' } } },
+				queries: { default: { receipts: { fields: 'all' } } },
 				create: { columns: { receipts: ['memo', 'order'] } },
 				update: { columns: { receipts: ['memo', 'order'] } }
 			},
 			people: {
-				outputs: { default: { people: { fields: 'all' } } },
+				queries: { default: { people: { fields: 'all' } } },
 				create: { columns: { people: ['code', 'name', 'email'] } },
 				update: { columns: { people: ['name', 'email', 'status'] } },
 				delete: {},

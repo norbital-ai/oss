@@ -45,7 +45,7 @@ A long suite runs in parts: `fuselage test --list` prints its files as a JSON ar
 
 Use `yield* t.fail_next_read(['items'], 'temporarily unavailable')` with a TestWorkspace to fail the next matching read. Other roots and other workspaces continue normally. Test both the refusal and a retry.
 
-The compiler identifies queries or acts repeated per row, including Effect iterators. Collect keys, read them together with an `in` filter, and submit one act for an atomic group. A lookup over a group of keys is supported.
+The compiler identifies reads or writes repeated per row, including Effect iterators. Collect keys, read them together with an `in` filter, and write the rows in one call, or one `ctx.transaction` for an atomic group. A lookup over a group of keys is supported.
 
 For signed seed delivery, pass the full operations URL through `--target`, or pass an origin and set `NORBITAL_OPS_PATH` to the host's path. Provide `--tenant` alongside the target. Redirects are refused.
 

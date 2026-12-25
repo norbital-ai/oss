@@ -6,7 +6,7 @@ import { madeBy, originOfRun } from '../log.ts';
 import type { AutomationSpec } from '../../decl/runtime/automation.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
-import { exposed, viewOutput, type Holder } from '../access/authority.ts';
+import { exposed, viewQuery, type Holder } from '../access/authority.ts';
 import { SCHEDULED_RUN } from '../agent/queue.ts';
 import { THROTTLE_RUN } from '../agent/throttle.ts';
 import { TURN_RUN } from '../agent/turns.ts';
@@ -68,8 +68,8 @@ const policyHolder = (head: Row, policies: readonly string[]): Holder => ({
 /** The columns the write itself stamps: no writer sends one. */
 const STAMPS: ReadonlySet<string> = new Set(['created_at', 'created_by', 'updated_at', 'updated_by']);
 /**
- * An effect's images as its writer reads them: the root fields of the writer's output of the model (`default` when it
- * holds it, else the first named output it holds, in declaration order). A writer holding none sees its own write as
+ * An effect's images as its writer reads them: the root fields of the writer's query of the model (`default` when it
+ * holds it, else the first named query it holds, in declaration order). A writer holding none sees its own write as
  * stored, as a system read does: the rows are its own write, admitted by its grant. As every read's, a row carries its
  * audit columns; a change's `set`, what was sent, carries none.
  */
@@ -79,8 +79,8 @@ function writerInput(
 	model: string,
 	input: typeof EffectInput.Type
 ): Json {
-	const output = viewOutput(m, a, model);
-	const keep = a.admin || output === undefined ? undefined : new Set([...SYSTEM_COLUMNS, ...exposed(m, model, model, model, output)]);
+	const query = viewQuery(m, a, model);
+	const keep = a.admin || query === undefined ? undefined : new Set([...SYSTEM_COLUMNS, ...exposed(m, model, model, model, query)]);
 	// stored images keep int8 and numeric cells as exact text; the body reads them as the read compiler's wire values
 	const columns = new Map([...(catalog_of(m).models.get(model)?.fields.values() ?? [])]
 		.filter((field) => field.arms === undefined).map((field) => [field.column, field]));
@@ -320,7 +320,7 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		return settled.next_queued == null ? due : Date.parse(settled.next_queued);
 	});
 	/**
-	 * A long 2-arg `ctx.query(req, onBatch)` yielded a durable continuation slice: requeue immediately with
+	 * A long 2-arg `ctx.query.<model>(read, onBatch)` yielded a durable continuation slice: requeue immediately with
 	 * `progress -> '$scan'` preserved and attempts reset so the next slice starts with a fresh crossing/CPU budget.
 	 */
 	const requeueContinuation = Effect.fn('Runs.requeueContinuation')(function* (rows: readonly Row[]) {

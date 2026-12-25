@@ -79,13 +79,13 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		projects: {
-			outputs: { default: { projects: { fields: 'all' } } },
+			queries: { default: { projects: { fields: 'all' } } },
 			create: { columns: { projects: ['code', 'external_key'] } },
 			update: { columns: { projects: ['code', 'external_key'] } },
 			delete: {}
 		},
 		sheets: {
-			outputs: { default: { sheets: { fields: 'all' } } },
+			queries: { default: { sheets: { fields: 'all' } } },
 			create: { columns: { sheets: ['code', 'title', 'project_code'] } },
 			update: { columns: { sheets: ['code', 'title', 'project_code'] } },
 			delete: {},
@@ -100,13 +100,13 @@ const manifest: EngineManifest = {
 			}
 		},
 		outputs: {
-			outputs: { default: { outputs: { fields: 'all' } } },
+			queries: { default: { outputs: { fields: 'all' } } },
 			create: { columns: { outputs: ['code', 'label'] } },
 			update: { columns: { outputs: ['code', 'label'] } },
 			delete: {}
 		},
 		csv_rows: {
-			outputs: { default: { csv_rows: { fields: 'all' } } },
+			queries: { default: { csv_rows: { fields: 'all' } } },
 			create: { columns: { csv_rows: ['code', 'label'] } },
 			update: { columns: { csv_rows: ['code', 'label'] } },
 			delete: {},
@@ -115,7 +115,7 @@ const manifest: EngineManifest = {
 			}
 		},
 		outbox_items: {
-			outputs: { default: { outbox_items: { fields: 'all' } } },
+			queries: { default: { outbox_items: { fields: 'all' } } },
 			create: { columns: { outbox_items: ['code', 'label'] } },
 			update: { columns: { outbox_items: ['code', 'label'] } },
 			delete: {},
@@ -131,11 +131,11 @@ const manifest: EngineManifest = {
 		sync_policy: {
 			description: 'Sync policy',
 			grants: {
-				projects: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				sheets: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				outputs: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				csv_rows: { outputs: { default: {} }, create: {}, update: {}, delete: {} },
-				outbox_items: { outputs: { default: {} }, create: {}, update: {}, delete: {} }
+				projects: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				sheets: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				outputs: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				csv_rows: { queries: { default: {} }, create: {}, update: {}, delete: {} },
+				outbox_items: { queries: { default: {} }, create: {}, update: {}, delete: {} }
 			}
 		}
 	},
@@ -189,8 +189,8 @@ export default {
 							const batchSize = typeof meta?.batch === 'number' ? meta.batch : 10;
 							const nextWatermark = meta?.nextCursor !== undefined ? meta.nextCursor : cursor;
 							const collected = [];
-							yield* ctx.query(
-								{ projects: { where: { external_key: { is_null: false } }, fields: ['code', 'external_key'], limit: batchSize } },
+							yield* ctx.query.projects(
+								{ name: 'default', where: { external_key: { is_null: false } }, limit: batchSize },
 								function* (projects) {
 									const keys = projects.map((p) => p.external_key).join(',');
 									const res = yield* ctx.request({
@@ -213,8 +213,8 @@ export default {
 								return { rows: [], snapshot: 'end', cursor: 'snap-2', more: false };
 							}
 							const collected = [];
-							yield* ctx.query(
-								{ projects: { fields: ['code'], limit: 10 } },
+							yield* ctx.query.projects(
+								{ name: 'default', limit: 10 },
 								function* (projects) {
 									const res = yield* ctx.request({
 										method: 'GET',
@@ -244,7 +244,7 @@ export default {
 					},
 					all_filtered: {
 						read: function* (_input, ctx) {
-							yield* ctx.query({ projects: { fields: ['code'], limit: 1 } }, function* () {});
+							yield* ctx.query.projects({ name: 'default', limit: 1 }, function* () {});
 							return { rows: [], cursor: 'filtered-done', more: false };
 						}
 					}
@@ -280,8 +280,8 @@ export default {
 							};
 						},
 						write: function* ({ emit }, ctx) {
-							yield* ctx.query(
-								{ csv_rows: { fields: ['code', 'label'], limit: 200 } },
+							yield* ctx.query.csv_rows(
+								{ name: 'default', limit: 200 },
 								function* (rows) {
 									yield* emit(rows.map((o) => ({ code: o.code, label: o.label })));
 								}
@@ -296,16 +296,14 @@ export default {
 		bulk_generate: {
 			body: function* (input, ctx) {
 				const crashAt = typeof input?.crash_at_batch === 'number' ? input.crash_at_batch : -1;
-				return yield* ctx.query(
-					{ projects: { fields: ['code'], limit: 25 } },
+				return yield* ctx.query.projects(
+					{ name: 'default', limit: 25 },
 					function* (projects, { index, acc }) {
 						if (ctx.attempt === 1 && crashAt >= 0 && index === crashAt) {
 							// Trigger transient upstream 503 so the job auto-retries on attempt 2!
 							yield* ctx.request('erp', { method: 'GET', path: '/fail-transient' });
 						}
-						yield* ctx.act({
-							'outputs.create': projects.map((p) => ({ code: 'OUT-' + p.code, label: 'Built ' + p.code }))
-						});
+						yield* ctx.create.outputs(projects.map((p) => ({ code: 'OUT-' + p.code, label: 'Built ' + p.code })));
 						return { processed: acc.processed + projects.length, batches: acc.batches + 1 };
 					},
 					{ initial: { processed: 0, batches: 0 } }
@@ -315,10 +313,8 @@ export default {
 		big_in_lookup: {
 			body: function* (input, ctx) {
 				const codes = Array.from({ length: input.count }, (_, i) => 'P-' + String(i).padStart(5, '0'));
-				const res = yield* ctx.query({
-					projects: { where: { code: { in: codes } }, fields: ['code'], limit: 10000 }
-				});
-				return { matched: res.projects.rows.length };
+				const res = yield* ctx.query.projects({ name: 'default', where: { code: { in: codes } }, limit: 10000 });
+				return { matched: res.rows.length };
 			}
 		}
 	}

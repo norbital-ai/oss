@@ -205,7 +205,7 @@ it.effect(
 				})
 			);
 			const watched = yield* watch(live, yield* memberOf(randomUUID(), true));
-			const read = yield* lower_read(manifest, 'query', [{ orders: {} }]);
+			const read = yield* lower_read(manifest, 'view', [{ orders: {} }]);
 			const known = sha256_hex(JSON.stringify(value));
 			const commit = Effect.suspend(() => {
 				live.publish([

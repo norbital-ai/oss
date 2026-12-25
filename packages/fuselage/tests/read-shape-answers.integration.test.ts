@@ -33,14 +33,14 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		account: {
-			outputs: {
+			queries: {
 				default: { account: { fields: 'all' } },
 				ledger: { account: { fields: 'all' }, 'account.deals': { fields: 'all' } }
 			},
 			update: { columns: { account: ['name'] } }
 		},
 		deal: {
-			outputs: {
+			queries: {
 				default: { deal: { fields: 'all' }, 'deal.account': { fields: 'all' } },
 				brief: { deal: { fields: ['title'] } },
 				chain: { deal: { fields: ['title'] } },
@@ -54,7 +54,7 @@ const manifest: EngineManifest = {
 			description: 'The deals of the accounts a rep owns',
 			grants: {
 				account: {
-					outputs: {
+					queries: {
 						default: { scopes: { account: { owner: { eq: { var: 'actor.id' } } } } },
 						// every account of a region, and only the deals of its own accounts: a layer's scope crossing two hops
 						ledger: {
@@ -66,11 +66,11 @@ const manifest: EngineManifest = {
 					}
 				},
 				deal: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: { deal: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } }
 						},
-						// a policy's `is` crosses a relationship whatever layers the output declares
+						// a policy's `is` crosses a relationship whatever layers the query declares
 						brief: { scopes: { deal: { account: { is: { owner: { eq: { var: 'actor.id' } } } } } } },
 						// …and a chain of two
 						chain: { scopes: { deal: { account: { is: { owner: { is: { id: { eq: { var: 'actor.id' } } } } } } } } }
@@ -81,7 +81,7 @@ const manifest: EngineManifest = {
 		viewer: {
 			description: 'Every deal, the accounts of one region',
 			grants: {
-				deal: { outputs: { default: { scopes: { 'deal.account': { region: { eq: 'r1' } } } } } }
+				deal: { queries: { default: { scopes: { 'deal.account': { region: { eq: 'r1' } } } } } }
 			}
 		}
 	},
@@ -91,7 +91,7 @@ const manifest: EngineManifest = {
 	custom_fields: {},
 	agent: { skills: {} }
 };
-/** An act map over this suite's ad hoc models, which the type registry does not name. */
+/** A write over this suite's ad hoc models, which the type registry does not name. */
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 const ACCOUNTS = 400,
 	OWNED = 12;
@@ -183,7 +183,7 @@ it.live('each read shape answers as the stored rows say', () =>
 			expect(repByKey.laterCounted).toBe(false);
 			const brief = yield* paged((after) =>
 				member.wire_query({
-					deal: { output: 'brief', limit: 7, ...(after === undefined ? {} : { after }) }
+					deal: { query: 'brief', limit: 7, ...(after === undefined ? {} : { after }) }
 				})
 			);
 			expect(ids(brief.rows)).toEqual(ids(mine));
@@ -321,7 +321,7 @@ it.live('each read shape answers as the stored rows say', () =>
 
 			// a chain of two hops on a root: the rep's deals, every page
 			const chained = yield* paged((after) =>
-				member.wire_query({ deal: { output: 'chain', limit: 7, ...(after === undefined ? {} : { after }) } })
+				member.wire_query({ deal: { query: 'chain', limit: 7, ...(after === undefined ? {} : { after }) } })
 			);
 			expect(ids(chained.rows)).toEqual(ids(mine));
 			expect(chained.total).toBe(mine.length);
@@ -332,7 +332,7 @@ it.live('each read shape answers as the stored rows say', () =>
 				})
 			});
 			const ledger = Schema.decodeUnknownSync(Ledger)(
-				yield* member.wire_query({ account: { output: 'ledger', limit: 1000, deals: { fields: ['title'], limit: 10 } } })
+				yield* member.wire_query({ account: { query: 'ledger', limit: 1000, deals: { fields: ['title'], limit: 10 } } })
 			).account.rows;
 			const regional = [...new Set(stored.filter((row) => row.region === 'r1').map((row) => row.account))].sort();
 			expect(ledger.map((row) => row.id)).toEqual(regional);
@@ -347,7 +347,7 @@ it.live('each read shape answers as the stored rows say', () =>
 				account: Schema.Struct({ rows: Schema.Array(Schema.Struct({ id: Schema.String })) })
 			});
 			const accounts = (where: object) =>
-				Effect.map(admin.wire_query({ account: { output: 'ledger', where, limit: 1000 } }), (answer) =>
+				Effect.map(admin.wire_query({ account: { query: 'ledger', where, limit: 1000 } }), (answer) =>
 					ids(Schema.decodeUnknownSync(Accounts)(answer).account.rows)
 				);
 			const dealsOf = Map.groupBy(stored, (row) => row.account);
@@ -365,7 +365,7 @@ it.live('each read shape answers as the stored rows say', () =>
 			const deepest = yield* paged((after) =>
 				admin.wire_query({
 					deal: {
-						output: 'deep',
+						query: 'deep',
 						limit: 50,
 						where: { account: { is: { deals: { some: { amount: { gte: 990 } } } } } },
 						...(after === undefined ? {} : { after })
@@ -414,14 +414,14 @@ it.live('each read shape answers as the stored rows say', () =>
 				params: [renamed.account]
 			});
 			if (account === undefined) throw new Error('no account');
-			yield* admin.act(untyped({ 'account.update': [{ target: { ...account }, set: { name: 'Zebra Quokka' } }] }));
+			yield* admin.wire_act(untyped({ 'account.update': [{ target: { ...account }, set: { name: 'Zebra Quokka' } }] }));
 			const quokka = () =>
 				Effect.map(admin.wire_query({ deal: { search: 'quokka', limit: 100 } }), (answer) =>
 					ids(Schema.decodeUnknownSync(Deals)(answer).deal.rows).toSorted()
 				);
 			expect(yield* quokka()).toEqual(before.map((row) => row.id));
 			expect(yield* revisions).toEqual(before);
-			yield* admin.act(
+			yield* admin.wire_act(
 				untyped({ 'deal.create': [{ account: renamed.account, title: 'Late', stage: 'open', amount: '1.00' }] })
 			);
 			expect(yield* quokka()).toHaveLength(before.length + 1);

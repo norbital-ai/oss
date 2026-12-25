@@ -8,6 +8,7 @@ import {
 	type DecisionRequest,
 	type DecisionResult
 } from '@norbital-ai/host-api';
+import { typing_port } from '@norbital-ai/host-api/node';
 import { Context, Effect, Layer, Result, Stream } from 'effect';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import type { Json } from '../src/decl/values.ts';
@@ -16,8 +17,11 @@ import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { Ai, Files, Images } from '../src/engine/ports.ts';
 import { bindingsAt } from '../src/engine/query/reader.ts';
 import { Approvals, Automations, Callables, Live, Reads, Wake } from '../src/engine/services.ts';
+import { scriptChecker, scriptWorkspace } from './support/script-checker.ts';
 
-/** An act map over this suite's models, which the type registry does not name. */
+const checker = scriptChecker();
+
+/** A write over this suite's models, which the type registry does not name. */
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 
 const manifest = Result.getOrThrow(
@@ -52,11 +56,11 @@ const manifest = Result.getOrThrow(
 		},
 		exposures: {
 			products: {
-				outputs: { default: { products: { fields: 'all' } } },
+				queries: { default: { products: { fields: 'all' } } },
 				create: { columns: { products: ['id', 'name'] } }
 			},
 			orders: {
-				outputs: { default: { orders: { fields: 'all' }, 'orders.product': { fields: ['name'] } } },
+				queries: { default: { orders: { fields: 'all' }, 'orders.product': { fields: ['name'] } } },
 				create: { columns: { orders: ['code', 'status', 'placed_on', 'left', 'product', 'spare'] } }
 			}
 		},
@@ -140,6 +144,7 @@ const workspace = Effect.gen(function* () {
 		bindings: Effect.sync(() => bindingsAt(t.clock.now(), 'UTC')),
 		announce: Context.get(context, Wake).at,
 		media: { files: Context.get(context, Files), images: Context.get(context, Images) },
+		typeService: typing_port(yield* checker, () => scriptWorkspace('agent-lookup')),
 		// the administrator may change the workspace's source
 		draft: () => Promise.resolve({ files: async () => [], read: async () => null })
 	}).pipe(Effect.provide(context));
@@ -173,7 +178,7 @@ it.live(
 			Effect.gen(function* () {
 				const { admin, asked, send } = yield* workspace;
 				const product = randomUUID();
-				yield* admin.act(
+				yield* admin.wire_act(
 					untyped({
 						'products.create': [{ id: product, name: 'Resin' }],
 						'orders.create': [
@@ -204,12 +209,13 @@ it.live(
 					expect(note).toContain(line);
 				// a label that says no more than its name is left out, and a question tells no writes
 				expect(note).not.toContain('placed_on "Placed"');
-				expect(note).not.toContain('create {');
+				expect(note).toContain('rows of "default": {');
+				expect(note).not.toContain('ctx.create');
 				// told once; a change tells what the writes take as well
 				expect((yield* send('And which are closed?', look)).notes).toEqual([]);
 				const change = yield* send('Close A-1.', { ...look, yes: ['model:orders', 'changes'] });
 				expect(change.notes).toEqual([
-					expect.stringContaining('create { code, status, placed_on, left, product, spare? }')
+					expect.stringMatching(/ctx\.create\.orders\(\(?\{ code, .*\bspare\?: null \| string/)
 				]);
 				// and the rows its links may point to, by label and id
 				expect(change.notes[0]).toContain(`nothing to look up:\n  products: Resin ${product}`);

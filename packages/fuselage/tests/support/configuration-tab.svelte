@@ -3,4 +3,4 @@
 	let { ctx, connection }: IntegrationViewProps = $props();
 </script>
 
-<p>Tab reads {'query' in ctx ? typeof ctx.query : 'nothing'} of {connection}</p>
+<p>Tab {'query' in ctx ? 'reads' : 'reads nothing'} of {connection}</p>

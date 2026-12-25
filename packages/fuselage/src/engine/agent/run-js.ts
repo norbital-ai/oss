@@ -71,7 +71,10 @@ const headOf = (
 	{ client, files = [], http, tool }: Pick<RunJs, 'client' | 'files' | 'http' | 'tool'>,
 	inputsJson: string | undefined
 ) =>
-	`${http === undefined && client === undefined ? '' : HTTP}${client === undefined ? '' : clientHead(client)}${tool === undefined ? '' : TOOL}${inputsJson === undefined ? '' : `const inputs = Object.freeze(${inputsJson}); `}export default { run: async (input) => { ${files.length === 0 ? '' : FILES}`;
+	`${http === undefined && client === undefined ? '' : HTTP}${client === undefined ? '' : clientHead(client)}${tool === undefined ? '' : TOOL}${inputsJson === undefined ? '' : `const inputs = Object.freeze(${inputsJson}); `}const script = async (input) => { ${files.length === 0 ? '' : FILES}`;
+/** After the script: with a client, one that ends leaving a write unsent has failed. */
+const tailOf = ({ client }: Pick<RunJs, 'client'>) =>
+	`\n}; export default { run: ${client === undefined ? 'script' : 'async (input) => { const answer = await script(input); all_sent(); return answer; }'} };`;
 
 /** `line:column` in the script, from a `guest.mjs` position; `undefined` inside the head (the `http` wrapper). */
 const at = (head: number, line: number, column: number): string | undefined => {
@@ -181,7 +184,7 @@ const callTool = Effect.fnUntraced(function* (
 		return pause(left, given({ ...inner, scope, revision: answer.revision }));
 	}
 	const { result, more } = answer,
-		called = scriptCall(name),
+		called = scriptCall(name, input),
 		failed = errorIn(result);
 	const summary = summarizeCrossing(name, input, result);
 	left.trace.push(crossing(left.trace, { name, input }, { ms, ok: failed === undefined, summary }));
@@ -225,7 +228,11 @@ const serveInline = (run: RunJs, left: Crossings, member: string, args: string):
 	if (client !== undefined && called !== undefined)
 		return Option.match(decodeClientCall(args), {
 			onNone: () => Effect.succeed(refuse(`ctx.${member} takes JSON`)),
-			onSome: (given) => callTool(run, client.call, left, called.entry, called.input(given))
+			onSome: (given) =>
+				Result.match(Result.try({ try: () => called.input(given), catch: (error) => (error instanceof Error ? error.message : String(error)) }), {
+					onFailure: (message) => Effect.succeed(refuse(message)),
+					onSuccess: (input) => callTool(run, client.call, left, called.entry, input)
+				})
 		});
 	if (member !== 'http') return Effect.succeed(refuse(`a script has no '${member}'`));
 	return http === undefined ? Effect.succeed(refuse('this run has no http: give run_js http: true (GET, HEAD) or http: "send"')) : callHttp(run, http, left, args);
@@ -535,7 +542,7 @@ export const runJs = Effect.fn('Agents.runJs')(function* (
 		log = emptyLog();
 	const outcome = yield* execute({
 		guest: run.guest,
-		source: `${head}${js}\n} };${/\bBuffer\b/.test(js) ? BUFFER_SHIM : ''}`,
+		source: `${head}${js}${tailOf(run)}${/\bBuffer\b/.test(js) ? BUFFER_SHIM : ''}`,
 		input: run.input,
 		invocation: run.invocation,
 		log,

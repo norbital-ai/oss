@@ -42,15 +42,15 @@ it.effect('a read request supplies the row revision an update sends as its targe
 			fetch
 		});
 		const request = { jobs: { where: { id: { eq: 'j1' } } } };
-		const answer = yield* fuselage.native_query({ m: 'query', a: [request] }, Jobs);
+		const answer = yield* fuselage.native_query({ m: 'view', a: [request] }, Jobs);
 		expect(answer).toMatchObject({
 			jobs: { rows: [{ revision: 3, title: 'live' }] }
 		});
 		expect(Schema.decodeUnknownSync(QBody)(present(sent[0]).body).reads[0]).toEqual({
-			m: 'query',
+			m: 'view',
 			a: [request]
 		});
-		yield* Effect.flip(fuselage.act({ 'jobs.update': [{ target: present(answer.jobs.rows[0]), set: { title: 'x' } }] }));
+		yield* Effect.flip(fuselage.native_act({ 'jobs.update': [{ target: present(answer.jobs.rows[0]), set: { title: 'x' } }] }));
 		expect(Schema.decodeUnknownSync(ActBody)(present(sent[1]).body)).toMatchObject({
 			acts: { 'jobs.update': [{ target: { id: 'j1', revision: 3, title: 'live' }, set: { title: 'x' } }] }
 		});
@@ -86,13 +86,13 @@ it.effect(
 				locale: 'en',
 				fetch
 			});
-			const read: WireRead = { m: 'query', a: [{ jobs: { where: { id: { eq: 'j1' } } } }] };
+			const read: WireRead = { m: 'view', a: [{ jobs: { where: { id: { eq: 'j1' } } } }] };
 			const opened = yield* fuselage.native_query(read, Jobs);
 			const target = present(opened.jobs.rows[0]);
 			revision = 4;
 			yield* fuselage.native_query(read, Jobs);
 			const outcome = yield* Effect.flip(
-				fuselage.act({ 'jobs.update': [{ target, set: { title: 'draft' } }] })
+				fuselage.native_act({ 'jobs.update': [{ target, set: { title: 'draft' } }] })
 			);
 			expect(sent[2]).toMatchObject({
 				acts: { 'jobs.update': [{ target: { id: 'j1', revision: 3, title: 'live' }, set: { title: 'draft' } }] }

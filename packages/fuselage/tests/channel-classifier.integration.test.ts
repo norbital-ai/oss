@@ -39,7 +39,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			notes: {
-				outputs: { default: { notes: { fields: 'all' } } },
+				queries: { default: { notes: { fields: 'all' } } },
 				create: { columns: { notes: ['body', 'source_message'] } }
 			}
 		},
@@ -53,16 +53,16 @@ const manifest = Result.getOrThrow(
 			filer: {
 				description: 'Files inbound messages and reads attachments',
 				grants: {
-					sys_integration: { outputs: { default: {} } },
-					sys_conversation: { outputs: { default: {} } },
-					sys_message: { outputs: { default: {} } },
-					notes: { outputs: { default: {} }, create: {} }
+					sys_integration: { queries: { default: {} } },
+					sys_conversation: { queries: { default: {} } },
+					sys_message: { queries: { default: {} } },
+					notes: { queries: { default: {} }, create: {} }
 				}
 			},
 			reviewer: {
 				description: 'Separate policy for worker isolation checks',
 				grants: {
-					notes: { outputs: { default: {} } }
+					notes: { queries: { default: {} } }
 				}
 			}
 		},
@@ -101,12 +101,12 @@ export default {
 			body: function* (_input, ctx) {
 				const ids = (ctx.trigger?.changes ?? []).map(({ id }) => id);
 				for (const id of ids) {
-					const msgs = yield* ctx.query({ sys_message: { where: { id: { eq: id } }, fields: ['text', 'direction', 'conversation'], limit: 1 } });
-					const row = msgs.sys_message.rows[0];
-					yield* ctx.act({ 'notes.create': [{ body: 'on_msg:' + (row?.direction ?? 'inbound') + ':' + (row?.text ?? ''), source_message: id }] });
+					const msgs = yield* ctx.query.sys_message({ name: 'default', where: { id: { eq: id } }, limit: 1 });
+					const row = msgs.rows[0];
+					yield* ctx.create.notes([{ body: 'on_msg:' + (row?.direction ?? 'inbound') + ':' + (row?.text ?? ''), source_message: id }]);
 					if (!row?.conversation) continue;
-					const convs = yield* ctx.query({ sys_conversation: { where: { id: { eq: row.conversation } }, fields: ['inputs'], limit: 1 } });
-					const inputs = convs.sys_conversation.rows[0]?.inputs ?? [];
+					const convs = yield* ctx.query.sys_conversation({ name: 'default', where: { id: { eq: row.conversation } }, limit: 1 });
+					const inputs = convs.rows[0]?.inputs ?? [];
 					const own = Array.isArray(inputs) ? inputs.filter((f) => f && typeof f === 'object' && f.message === id && typeof f.id === 'string') : [];
 					if (own.length === 0) continue;
 					const spawned = yield* ctx.ai.sys_2
@@ -118,7 +118,7 @@ export default {
 						})
 						.pipe(Effect.catchTag('Unavailable', (e) => Effect.succeed({ unavailable: e.reason })));
 					if ('unavailable' in spawned) {
-						yield* ctx.act({ 'notes.create': [{ body: 'fallback:' + spawned.unavailable, source_message: id }] });
+						yield* ctx.create.notes([{ body: 'fallback:' + spawned.unavailable, source_message: id }]);
 					}
 				}
 			}
@@ -127,9 +127,9 @@ export default {
 			body: function* (_input, ctx) {
 				const ids = (ctx.trigger?.changes ?? []).map(({ id }) => id);
 				for (const id of ids) {
-					const msgs = yield* ctx.query({ sys_message: { where: { id: { eq: id } }, fields: ['text'], limit: 1 } });
-					const row = msgs.sys_message.rows[0];
-					yield* ctx.act({ 'notes.create': [{ body: 'other_msg:' + (row?.text ?? ''), source_message: id }] });
+					const msgs = yield* ctx.query.sys_message({ name: 'default', where: { id: { eq: id } }, limit: 1 });
+					const row = msgs.rows[0];
+					yield* ctx.create.notes([{ body: 'other_msg:' + (row?.text ?? ''), source_message: id }]);
 				}
 			}
 		},
@@ -334,7 +334,7 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 
 				// 1. Classifier is accepted on conversation integrations (whatsapp/email) and refused on HTTP/data integrations
 				const badHttp = yield* Effect.flip(
-					admin.act({
+					admin.wire_act({
 						'sys_integration.update': [
 							{ target: { id: integrationId('erp_http') }, set: { classifier: { enabled: true } } }
 						]
@@ -342,7 +342,7 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 				);
 				expect(badHttp._tag).toBe('ActRefused');
 
-				const setGuidance = yield* admin.act({
+				const setGuidance = yield* admin.wire_act({
 					'sys_integration.update': [
 						{
 							target: { id: integrationId('wa_smart') },
@@ -457,7 +457,7 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 				expect(typeof msgId).toBe('string');
 
 				// 6. Turning auto-processing off suppresses triage and reactive automations while preserving History
-				const setOff = yield* admin.act({
+				const setOff = yield* admin.wire_act({
 					'sys_integration.update': [
 						{
 							target: { id: integrationId('wa_smart') },
@@ -554,7 +554,7 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 						ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
 					params: []
 				});
-				yield* admin.act({
+				yield* admin.wire_act({
 					'sys_integration.update': [
 						{ target: { id: integrationId('wa_smart') }, set: { classifier: { enabled: true } } }
 					]

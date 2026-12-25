@@ -2,7 +2,7 @@ import { addIcon, getIcon } from '@iconify/svelte/dist/functions';
 import { driverIcon } from '../src/shell/integration/setup.ts';
 import { required } from './support/required.ts';
 import { expect, it } from '@effect/vitest';
-import { Effect, Exit, Layer, ManagedRuntime, Schema, Scope, Stream } from 'effect';
+import { Effect, Exit, Layer, ManagedRuntime, Record, Schema, Scope, Stream } from 'effect';
 import { mount_edge } from '@norbital-ai/ui/effect';
 import { mount, unmount } from 'svelte';
 import { page, userEvent } from 'vitest/browser';
@@ -151,7 +151,7 @@ it.each(['secret', 'key', 'integration'] as const)(
 					push: null,
 					visitor: null,
 					automations: {},
-					read_catalog: {},
+					read_catalog: { models: {}, queries: {} },
 					operation_outputs: { automations: {} },
 					surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false },
 					catalog: {
@@ -440,7 +440,7 @@ it('organization settings are one tab per concern, each saving only its own', as
 				push: null,
 				visitor: null,
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false },
 				catalog: {
@@ -539,12 +539,10 @@ it.each([
 		policies: { kind: 'text', many: true }
 	} satisfies ShellBoot['catalog'][string]['fields'];
 	const levels = { [model]: fields, sys_integration: { id: fields.id, revision: fields.revision } };
-	const read_catalog: ReadCatalog = Object.fromEntries(
-		Object.entries(levels).map(([name, level]) => [
-			name,
-			{ default: { [name]: { model: name, many: false, fields: level, list_fields: Object.keys(level) } } }
-		])
-	);
+	const read_catalog: ReadCatalog = {
+		models: Record.map(levels, (level) => ({ fields: level, always: [], heavy: [] })),
+		queries: Record.map(levels, (_, name) => ({ default: { [name]: { model: name, fields: 'all' } } }))
+	};
 	// source has since dropped `retired`
 	const stored = { id, revision: 4, name: 'Front desk', policies: ['quoting', 'retired'] };
 	const allowed = { allowed: true, proposal: false, reasons: [] },
@@ -710,7 +708,7 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 				push: null,
 				visitor: null,
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false },
 				catalog: {
@@ -828,7 +826,7 @@ it('an invitation request opens the native invitation dialog without sending an 
 			push: null,
 			visitor: null,
 			automations: {},
-			read_catalog: {},
+			read_catalog: { models: {}, queries: {} },
 			operation_outputs: { automations: {} },
 			catalog: {},
 			surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false }
@@ -890,18 +888,7 @@ it("the members table names each member's team by its label, and a member is sig
 	const catalog: ShellBoot['catalog'] = {
 		sys_user: { record_label: 'record.name', label: ['name'], fields }
 	};
-	const read_catalog: ReadCatalog = {
-		sys_user: {
-			default: {
-				sys_user: {
-					model: 'sys_user',
-					many: false,
-					fields,
-					list_fields: Object.keys(fields)
-				}
-			}
-		}
-	};
+	const read_catalog: ReadCatalog = { models: { sys_user: { fields, always: [], heavy: [] } }, queries: { sys_user: { default: { sys_user: { model: 'sys_user', fields: 'all' } } } } };
 
 	const fuselage = await runtime.runPromise(
 		shell_fuselage(
@@ -1048,7 +1035,7 @@ it('deleting a connection is guarded by the revision the settings read', async (
 				push: null,
 				visitor: null,
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false },
 				catalog: {
@@ -1137,7 +1124,7 @@ it("a connection opens in its own row, with its definition's own tab beside the 
 				push: null,
 				visitor: null,
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false },
 				catalog: {}
@@ -1181,7 +1168,7 @@ it("a connection opens in its own row, with its definition's own tab beside the 
 			)
 			.toBe('details');
 		await page.getByRole('tab', { name: 'integrations.erp.views.commercial', exact: true }).click();
-		await expect.element(page.getByText('Tab reads function of erp', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('Tab reads of erp', { exact: true })).toBeVisible();
 	} finally {
 		await unmount(view);
 		await runtime.runPromise(Scope.close(scope, Exit.void));
@@ -1212,7 +1199,7 @@ it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('ope
 				push: null,
 				visitor: null,
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				surfaces: { inbox: false, runs: false, settings: true, agent: false, studio: false },
 				catalog: {

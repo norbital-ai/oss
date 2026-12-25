@@ -49,22 +49,23 @@ const attach_unknown = (body: unknown): void => {
 const EDGE_BODIES = `import { automation } from '@norbital-ai/fuselage';
 import { Effect } from ${EFFECT};
 import { Refusal } from ${ERRORS};
+const ids = (reads, options) => Effect.map(Effect.all(reads, options), (pages) => pages.map((page) => page.rows[0].id));
 const gen = function* (input, ctx) {
 	switch (input.case) {
 		case 'refuse': return yield* Effect.fail(new Refusal({ message: 'no', field: 'x' }));
-		case 'act': return yield* ctx.act({ 't.create': [{}] });
+		case 'act': return yield* ctx.create.t([{}]);
 		case 'boom': throw new Error('boom');
-		case 'read': return yield* ctx.query({ t: { where: { id: { eq: 'x' } } } });
-		case 'lost operand': return yield* ctx.query({ t: { where: { id: { eq: 'x', ne: undefined } } } });
-		case 'lost condition': return yield* ctx.query({ t: { where: { id: { eq: 'x' }, title: undefined } } });
-		case 'lost in a list': return yield* ctx.query({ t: { where: { or: [{ id: { eq: 'x' } }, { id: { in: [undefined] } }] } } });
-		case 'caught lost': return yield* ctx.query({ t: { where: { id: undefined } } }).pipe(Effect.catchTag('ReadFailed', (failed) => Effect.succeed(failed.code)));
-		case 'left out': return yield* ctx.query({ t: { where: { id: { eq: 'x' } }, limit: undefined } });
-		case 'caught': return yield* ctx.act({ 't.create': [{}] }).pipe(Effect.catchTag('ActRefused', (refused) => Effect.succeed(refused.code)));
-		case 'all': return yield* Effect.all([ctx.query({ t: { where: { id: { eq: 'x' } } } }), ctx.query({ t: { where: { id: { eq: 'y' } } } }), ctx.query({ t: { where: { id: { eq: 'z' } } } })], { concurrency: 'unbounded' });
-		case 'sequential': return yield* Effect.all([ctx.query({ t: { where: { id: { eq: 'x' } } } }), ctx.query({ t: { where: { id: { eq: 'y' } } } }), ctx.query({ t: { where: { id: { eq: 'z' } } } })]);
-		case 'sibling': return yield* Effect.all([ctx.query({ t: { where: { id: { eq: 'x' } } } }), Effect.die(new Error('sibling'))], { concurrency: 'unbounded' });
-		case 'unyielded': { ctx.act({ 't.create': [{}] }); return 1; }
+		case 'read': return yield* ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } });
+		case 'lost operand': return yield* ctx.query.t({ name: 'default', where: { id: { eq: 'x', ne: undefined } } });
+		case 'lost condition': return yield* ctx.query.t({ name: 'default', where: { id: { eq: 'x' }, title: undefined } });
+		case 'lost in a list': return yield* ctx.query.t({ name: 'default', where: { or: [{ id: { eq: 'x' } }, { id: { in: [undefined] } }] } });
+		case 'caught lost': return yield* ctx.query.t({ name: 'default', where: { id: undefined } }).pipe(Effect.catchTag('ReadFailed', (failed) => Effect.succeed(failed.code)));
+		case 'left out': return yield* ctx.query.t({ name: 'default', where: { id: { eq: 'x' } }, limit: undefined });
+		case 'caught': return yield* ctx.create.t([{}]).pipe(Effect.catchTag('ActRefused', (refused) => Effect.succeed(refused.code)));
+		case 'all': return yield* ids([ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } }), ctx.query.t({ name: 'default', where: { id: { eq: 'y' } } }), ctx.query.t({ name: 'default', where: { id: { eq: 'z' } } })], { concurrency: 'unbounded' });
+		case 'sequential': return yield* ids([ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } }), ctx.query.t({ name: 'default', where: { id: { eq: 'y' } } }), ctx.query.t({ name: 'default', where: { id: { eq: 'z' } } })]);
+		case 'sibling': return yield* Effect.all([ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } }), Effect.die(new Error('sibling'))], { concurrency: 'unbounded' });
+		case 'unyielded': { ctx.create.t([{}]); return 1; }
 		case 'timers': {
 			const real = globalThis.setTimeout;
 			let timers = 0;
@@ -77,9 +78,9 @@ const gen = function* (input, ctx) {
 const reference = function* (input, ctx) {
 	switch (input.case) {
 		case 'refuse': return yield* Effect.fail(new Refusal({ message: 'no', field: 'x' }));
-		case 'act': return yield* ctx.act({ 't.create': [{}] });
+		case 'act': return yield* ctx.create.t([{}]);
 		case 'boom': throw new Error('boom');
-		case 'read': return yield* ctx.query({ t: { where: { id: { eq: 'x' } } } });
+		case 'read': return yield* ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } });
 	}
 };
 `;
@@ -102,7 +103,7 @@ export default automation({ description: 'Facilities', policies: ['edge'], input
 const model = (name: string) => ({
 	[`src/data/model/${name}/+model.ts`]: `import { model } from '@norbital-ai/fuselage';
 
-export default model('${name}', { description: 'A ${name}', record_label: 'record.title', fields: { title: { kind: 'text' } }, outputs: { default: { fields: 'all' } } });
+export default model('${name}', { description: 'A ${name}', record_label: 'record.title', fields: { title: { kind: 'text' } }, queries: { default: { fields: 'all' } } });
 `
 });
 
@@ -159,17 +160,17 @@ const invocation = (kind: InvocationKind, target: string, input: Json): Invocati
 		readBytes: LIMITS.readBytes
 	}
 });
-/** The stub lowers a read request `{ <model>: { where: { id: { eq } } } }` as one record. */
-const IdRequest = Schema.Record(
+/** The stub lowers a read `ctx.query.<model>({ where: { id: { eq } } })` as one record. */
+const IdRead = Schema.Tuple([
 	Schema.String,
 	Schema.Struct({ where: Schema.Struct({ id: Schema.Struct({ eq: Schema.String }) }) })
-);
+]);
 const lower_read: GuestOptions['lower_read'] = (_member, args) => {
-	const [root = '', layer] = Object.entries(Schema.decodeUnknownSync(IdRequest)(args[0]))[0] ?? [];
+	const [model, { where }] = Schema.decodeUnknownSync(IdRead)(args);
 	return Effect.succeed({
 		kind: 'get',
-		model: root,
-		id: layer?.where.id.eq ?? '',
+		model,
+		id: where.id.eq,
 		select: { fields: null, relations: {} }
 	});
 };
@@ -226,9 +227,9 @@ describe('a filter that lost a value', () => {
 		() =>
 			Effect.gen(function* () {
 				for (const [lost, path] of [
-					['lost operand', 't.where.id.ne'],
-					['lost condition', 't.where.title'],
-					['lost in a list', 't.where.or[1].id.in[0]']
+					['lost operand', 'where.id.ne'],
+					['lost condition', 'where.title'],
+					['lost in a list', 'where.or[1].id.in[0]']
 				] as const) {
 					const { crossings, bridge } = recorder();
 					const outcome = yield* run('automation', 'edge_gen', { case: lost }, bridge);
@@ -363,7 +364,7 @@ describe('typed failures settle as an async body settles', () => {
 describe('crossings', () => {
 	const ids = (call: CrossCall): CrossAnswer => ({
 		ok: true,
-		value: call._tag === 'read' && call.read.kind === 'get' ? call.read.id : null
+		value: call._tag === 'read' && call.read.kind === 'get' ? { rows: [{ id: call.read.id }], next: null } : null
 	});
 	it.live('a concurrent Effect.all crosses once; a sequential one crosses per call', () =>
 		Effect.gen(function* () {

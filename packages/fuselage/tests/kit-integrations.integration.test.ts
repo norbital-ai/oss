@@ -23,7 +23,7 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		products: {
-			outputs: { default: { products: { fields: 'all' } } },
+			queries: { default: { products: { fields: 'all' } } },
 			create: { columns: { products: ['code', 'name'] } },
 			update: { columns: { products: ['code', 'name'] } },
 			delete: {},
@@ -34,10 +34,10 @@ const manifest = {
 		erp: { description: 'The ERP', driver: 'http', test: true, http: { base_url: 'https://erp.example/api' } }
 	},
 	policies: {
-		clerk: { description: 'Reads products', grants: { products: { outputs: { default: {} }, create: {} } } },
+		clerk: { description: 'Reads products', grants: { products: { queries: { default: {} }, create: {} } } },
 		erp_sync: {
 			description: 'Writes synced products',
-			grants: { products: { outputs: { default: {} }, create: {}, update: {}, delete: {} } }
+			grants: { products: { queries: { default: {} }, create: {}, update: {}, delete: {} } }
 		}
 	},
 	automations: {},
@@ -135,7 +135,7 @@ layer(Fixture, { excludeTestServices: true })('kit integration verbs', (it) => {
 			// a member's create, granted or not, is refused: the sync alone writes the model
 			const clerk = yield* t.as(t.member(['clerk'])),
 				create: Record<string, Json> = { 'products.create': [{ code: 'P9', name: 'Pin' }] };
-			expect(yield* Effect.flip(clerk.act(create))).toMatchObject({ _tag: 'ActRefused' });
+			expect(yield* Effect.flip(clerk.wire_act(create))).toMatchObject({ _tag: 'ActRefused' });
 		})
 	);
 

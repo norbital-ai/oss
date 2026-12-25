@@ -48,14 +48,14 @@ it.live('a parent write admits its child file upload, without admitting read-onl
 			},
 			relationships: { 'attachments.form': { to: 'forms', inverse: 'attachments', owned: true } },
 			exposures: { forms: {
-				outputs: { default: { forms: { fields: 'all' }, 'forms.attachments': { fields: 'all' } } },
+				queries: { default: { forms: { fields: 'all' }, 'forms.attachments': { fields: 'all' } } },
 				create: { columns: { forms: ['title'], 'forms.attachments': ['title', 'file', 'restricted'] } },
 				update: { columns: { forms: ['title'], 'forms.attachments': ['file'] } }
 			} },
 			policies: {
 				writer: { description: 'Creates attachments through forms', grants: { forms: { create: { columns: { forms: ['title'], 'forms.attachments': ['title', 'file'] } } } } },
 				editor: { description: 'Updates attachment files through forms', grants: { forms: { update: {} } } },
-				reader: { description: 'Reads forms', grants: { forms: { outputs: { default: {} } } } }
+				reader: { description: 'Reads forms', grants: { forms: { queries: { default: {} } } } }
 			}
 		} satisfies EngineManifest;
 		const context = yield* Layer.build(TestWorkspace.layer({ manifest: nested }));
@@ -290,7 +290,7 @@ it.live(
 					},
 					exposures: {
 						photos: {
-							outputs: { default: { photos: { fields: 'all' } } },
+							queries: { default: { photos: { fields: 'all' } } },
 							create: { columns: { photos: ['name', 'photo'] } }
 						}
 					},
@@ -490,7 +490,7 @@ it.live("a file sync's upload keeps its dotted field: `<model>.$import.<sync>`",
 				},
 				exposures: {
 					documents: {
-						outputs: { default: { documents: { fields: 'all' } } },
+						queries: { default: { documents: { fields: 'all' } } },
 						syncs: { sheet: { with: 'file', parser: ['csv'], schema: { title: { kind: 'text' } } } }
 					}
 				}

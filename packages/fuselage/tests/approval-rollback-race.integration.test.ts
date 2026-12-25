@@ -42,24 +42,24 @@ const manifest: EngineManifest = {
 	},
 	relationships: {},
 	exposures: {
-		settings: { outputs: { default: { settings: { fields: 'all' } } } },
+		settings: { queries: { default: { settings: { fields: 'all' } } } },
 		postings: {
-			outputs: { default: { postings: { fields: 'all' } } },
+			queries: { default: { postings: { fields: 'all' } } },
 			create: { columns: { postings: ['label'] } }
 		},
 		documents: {
-			outputs: { default: { documents: { fields: 'all' } } },
+			queries: { default: { documents: { fields: 'all' } } },
 			update: { columns: { documents: ['title'] }, transform: true }
 		}
 	},
 	policies: {
 		requester: {
 			description: 'Requests changes',
-			grants: { documents: { outputs: { default: {} }, update: { verdict: true } } }
+			grants: { documents: { queries: { default: {} }, update: { verdict: true } } }
 		},
 		reviewer: {
 			description: 'Reviews and edits changes',
-			grants: { documents: { outputs: { default: {} }, update: {} } }
+			grants: { documents: { queries: { default: {} }, update: {} } }
 		}
 	}
 };
@@ -68,7 +68,7 @@ const guest = program(`export default {
 	update: function* (changes, ctx) {
 		const sets = changes.map(({set}) => set);
 		if (!ctx.approving) return sets;
-		const { settings } = yield* ctx.query({ settings: {} });
+		const settings = yield* ctx.query.settings({ name: 'default' });
 		const label = settings.rows[0].label;
 		if (label === 'stop') return yield* ctx.refuse('Paused.');
 		if (label === 'skip') return sets;

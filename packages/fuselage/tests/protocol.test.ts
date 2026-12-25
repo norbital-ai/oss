@@ -40,9 +40,9 @@ describe('needs_guest', () => {
 					post('/__fuselage/q', {
 						reads: [
 							// a read request is JSON: no guest code reads it
-							{ m: 'query', a: [{ t: {} }] },
-							{ m: 'query', a: [{ t: { where: { id: { eq: 'x' } } } }] },
-							{ m: 'query', a: [{ t: { where: { title: { eq: 'x' } }, lines: {} } }] }
+							{ m: 'view', a: [{ t: {} }] },
+							{ m: 'view', a: [{ t: { where: { id: { eq: 'x' } } } }] },
+							{ m: 'view', a: [{ t: { where: { title: { eq: 'x' } }, lines: {} } }] }
 						]
 					})
 				)
@@ -83,9 +83,9 @@ describe('needs_guest', () => {
 				yield* needs_guest(
 					post('/__fuselage/q', {
 						reads: [
-							{ m: 'query', a: [{ t: { where: { id: { eq: 'x' } } } }] },
+							{ m: 'view', a: [{ t: { where: { id: { eq: 'x' } } } }] },
 							// a read request's index search probes through the guest
-							{ m: 'query', a: [{ t: { search: { like: {} }, limit: 1 } }] }
+							{ m: 'view', a: [{ t: { search: { like: {} }, limit: 1 } }] }
 						]
 					})
 				)
@@ -93,7 +93,7 @@ describe('needs_guest', () => {
 			expect(
 				yield* needs_guest(
 					post('/__fuselage/q', {
-						reads: [{ m: 'query', a: [{ t: { search: { like: {} } } }] }]
+						reads: [{ m: 'view', a: [{ t: { search: { like: {} } } }] }]
 					})
 				)
 			).toBe(true);

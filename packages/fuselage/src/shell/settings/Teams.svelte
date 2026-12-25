@@ -238,7 +238,7 @@
 		if (current === undefined || current.parent === source) return;
 		error = null;
 		fork(
-			fuselage.act({ 'sys_team.update': [{ target: { id: target }, set: { parent: source } }] }).pipe(
+			fuselage.native_act({ 'sys_team.update': [{ target: { id: target }, set: { parent: source } }] }).pipe(
 				Effect.tap((outcome) =>
 					Effect.sync(() => {
 						if (outcome.kind !== 'committed') {
@@ -267,7 +267,7 @@
 			}).pipe(
 				Effect.flatMap((confirmed) =>
 					confirmed
-						? fuselage.act({ 'sys_team.delete': [{ target: { id: team.id } }] }).pipe(
+						? fuselage.native_act({ 'sys_team.delete': [{ target: { id: team.id } }] }).pipe(
 								Effect.tap((outcome) =>
 									Effect.sync(() => {
 										if (outcome.kind === 'committed') closeSheet();

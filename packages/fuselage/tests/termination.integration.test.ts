@@ -44,14 +44,14 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			docs: {
-				outputs: { default: { docs: { fields: 'all' } } },
+				queries: { default: { docs: { fields: 'all' } } },
 				create: { columns: { docs: ['title'] } }
 			}
 		},
 		policies: {
 			p: {
 				description: 'P',
-				grants: { docs: { outputs: { default: {} }, create: {} } },
+				grants: { docs: { queries: { default: {} }, create: {} } },
 				capabilities: { automations: ['hang', 'pair', 'relay'] }
 			}
 		},

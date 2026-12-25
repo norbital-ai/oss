@@ -48,15 +48,15 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			jobs: {
-				outputs: { default: { jobs: { fields: 'all' } } },
+				queries: { default: { jobs: { fields: 'all' } } },
 				create: { columns: { jobs: ['title', 'status'] } },
 				update: { columns: { jobs: ['status'] } }
 			}
 		},
 		integrations: {},
 		policies: {
-			desk: { description: 'Desk', grants: { jobs: { outputs: { default: {} } } } },
-			contractor: { description: 'Contractors', grants: { jobs: { outputs: { default: {} } } } }
+			desk: { description: 'Desk', grants: { jobs: { queries: { default: {} } } } },
+			contractor: { description: 'Contractors', grants: { jobs: { queries: { default: {} } } } }
 		},
 		automations: {},
 		

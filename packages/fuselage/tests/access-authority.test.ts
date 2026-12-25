@@ -10,7 +10,7 @@ import {
 	grantedArms,
 	historyArms,
 	readPredicates,
-	viewOutput,
+	viewQuery,
 	writePredicates,
 	type Holder
 } from '../src/engine/access/authority.ts';
@@ -79,15 +79,15 @@ const m: EngineManifest = {
 	relationships: { 'lines.order': { to: 'orders', inverse: 'lines', owned: true } },
 	exposures: {
 		orders: {
-			outputs: {
+			queries: {
 				default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } },
 				summary: { orders: { fields: ['status', 'region'] } }
 			},
 			update: { columns: { orders: ['note', 'status'], 'orders.lines': ['qty'] } }
 		},
-		lines: { outputs: { default: { lines: { fields: 'all' } } } },
+		lines: { queries: { default: { lines: { fields: 'all' } } } },
 		employees: {
-			outputs: { default: { employees: { fields: 'all' } } },
+			queries: { default: { employees: { fields: 'all' } } },
 			update: { columns: { employees: ['face', 'checked_at'] } }
 		}
 	},
@@ -96,14 +96,14 @@ const m: EngineManifest = {
 		clerk: {
 			description: '',
 			grants: {
-				orders: { outputs: { summary: { scopes: { orders: { region: { eq: 'south' } } } } } }
+				orders: { queries: { summary: { scopes: { orders: { region: { eq: 'south' } } } } } }
 			}
 		},
 		rep: {
 			description: '',
 			grants: {
 				orders: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: { orders: { region: { eq: 'north' } }, 'orders.lines': { qty: { gt: 0 } } }
 						}
@@ -116,20 +116,20 @@ const m: EngineManifest = {
 				}
 			}
 		},
-		// a device reading only a named output, writing through it
+		// a device reading only a named query, writing through it
 		counter: {
 			description: '',
 			grants: {
 				orders: {
-					outputs: { summary: { scopes: { orders: { region: { eq: 'south' } } } } },
+					queries: { summary: { scopes: { orders: { region: { eq: 'south' } } } } },
 					update: { columns: { orders: ['note'] } }
 				}
 			}
 		},
-		auditor: { description: '', grants: { orders: { outputs: { default: {} } } } },
+		auditor: { description: '', grants: { orders: { queries: { default: {} } } } },
 		root_only: {
 			description: '',
-			grants: { orders: { outputs: { default: { scopes: { orders: {} } } } } }
+			grants: { orders: { queries: { default: { scopes: { orders: {} } } } } }
 		},
 		kiosk: {
 			description: '',
@@ -179,17 +179,19 @@ const member = (over: Partial<Extract<EngineActor, { kind: 'member' }>> = {}): E
 const auth = (policies: string[], over: Partial<Holder> = {}) =>
 	Effect.runSync(compile_authority(m, { actor: member(), admin: false, policies, ...over }, 'k'));
 
-const combined_scope = (authority: ReturnType<typeof auth>, model: string, output = 'default') => {
-	const predicates = readPredicates(authority, model, output);
+const combined_scope = (authority: ReturnType<typeof auth>, model: string, query = 'default') => {
+	const predicates = readPredicates(authority, model, query);
 	return predicates === undefined || predicates.length === 0 ? undefined : or(predicates);
 };
 
 describe('engine/access: Authority', () => {
-	it('grants union per output and path; an output no held grant names is not read; outputs fix their fields', () => {
+	it('grants union per query and path; a query no held grant names or is wider than is not read; queries fix their fields', () => {
 		const rep = auth(['rep']);
-		expect(Object.keys(required(rep.models.orders).read)).toEqual(['default']);
-		expect(grantedArms(rep, 'orders', 'summary')).toBeUndefined();
-		expect(viewOutput(m, rep, 'orders')).toBe('default');
+		// `summary` shows less than the `default` rep holds, and answers the same rows
+		expect(Object.keys(required(rep.models.orders).read)).toEqual(['default', 'summary']);
+		expect(combined_scope(rep, 'orders', 'summary')).toEqual(combined_scope(rep, 'orders'));
+		expect(grantedArms(rep, 'orders', 'summary')?.every((arm) => arm.lent === true)).toBe(true);
+		expect(viewQuery(m, rep, 'orders')).toBe('default');
 		const clerk = auth(['clerk']);
 		expect(grantedArms(clerk, 'orders')).toBeUndefined();
 		expect(combined_scope(clerk, 'orders')).toBeUndefined();
@@ -199,8 +201,8 @@ describe('engine/access: Authority', () => {
 			op: 'eq',
 			arg: { _tag: 'Lit', value: 'south' }
 		});
-		expect(viewOutput(m, clerk, 'orders')).toBe('summary');
-		expect(viewOutput(m, auth(['kiosk']), 'orders')).toBeUndefined();
+		expect(viewQuery(m, clerk, 'orders')).toBe('summary');
+		expect(viewQuery(m, auth(['kiosk']), 'orders')).toBeUndefined();
 		const both = auth(['rep', 'auditor']);
 		expect(
 			required(required(required(both.models.orders).read.default).orders).map((a) => a.policy)
@@ -216,7 +218,7 @@ describe('engine/access: Authority', () => {
 			'amount',
 			'note'
 		]);
-		// a relationship's foreign key is a field of the output that reads it
+		// a relationship's foreign key is a field of the query that reads it
 		expect(exposed(m, 'lines', 'lines', 'lines')).toEqual(['qty', 'order']);
 	});
 
@@ -250,7 +252,7 @@ describe('engine/access: Authority', () => {
 							description: '',
 							grants: {
 								orders: {
-									outputs: {
+									queries: {
 										default: { history: true, scopes: { orders: { region: { eq: 'north' } } } }
 									}
 								}
@@ -310,7 +312,7 @@ describe('engine/access: Authority', () => {
 		expect(required(admin.models.sys_user).update).toEqual([{ policy: '$personal', columns: { sys_user: ['name', 'preferences', 'time_zone'] }, check: false }]); // protected identity fields keep their native admin verbs
 	});
 
-	it("update reaches its own policy's default scope, else that policy's named outputs; never another policy's", () => {
+	it("update reaches its own policy's default scope, else that policy's named queries; never another policy's", () => {
 		const scope = (policies: string[]) =>
 			(writePredicates(auth(policies), 'orders', 'update') ?? []).map((p) => JSON.stringify(p));
 		const south = JSON.stringify(required(combined_scope(auth(['clerk']), 'orders', 'summary')));
@@ -354,7 +356,7 @@ describe('engine/access: Authority', () => {
 		expect(
 			required(required(auth(['root_only']).models.orders).read.default)['orders.lines']
 		).toEqual([{ policy: 'root_only', ...open }]);
-		expect(required(auth(['auditor']).models.orders).read).toEqual({
+		expect(required(auth(['auditor']).models.orders).read).toMatchObject({
 			default: {
 				orders: [{ policy: 'auditor', ...open }],
 				'orders.lines': [{ policy: 'auditor', ...open }]
@@ -378,7 +380,7 @@ describe('engine/access: Authority', () => {
 						...m.policies,
 						open: {
 							description: '',
-							grants: { orders: { outputs: { default: {} }, update: { verdict: true } } }
+							grants: { orders: { queries: { default: {} }, update: { verdict: true } } }
 						}
 					}
 				};

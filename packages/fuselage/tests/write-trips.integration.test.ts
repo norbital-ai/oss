@@ -41,23 +41,23 @@ const manifest: EngineManifest = {
 	relationships: { 'parts.item': { to: 'items', inverse: 'parts', owned: true } },
 	exposures: {
 		items: {
-			outputs: { default: { items: { fields: 'all' }, 'items.parts': { fields: 'all' } } },
+			queries: { default: { items: { fields: 'all' }, 'items.parts': { fields: 'all' } } },
 			create: { columns: { items: ['name', 'note'], 'items.parts': ['label'] } },
 			update: { columns: { items: ['name', 'note'], 'items.parts': ['label'] } },
 			delete: {}
 		},
-		parts: { outputs: { default: { parts: { fields: 'all' } } } },
+		parts: { queries: { default: { parts: { fields: 'all' } } } },
 		notes: {
-			outputs: { default: { notes: { fields: 'all' } } },
+			queries: { default: { notes: { fields: 'all' } } },
 			create: { columns: { notes: ['title'] } }
 		}
 	},
 	policies: {
 		requester: {
 			description: 'Requests item creation',
-			grants: { items: { outputs: { default: {} }, create: { verdict: true } } }
+			grants: { items: { queries: { default: {} }, create: { verdict: true } } }
 		},
-		reviewer: { description: 'Reviews', grants: { items: { outputs: { default: {} } } } }
+		reviewer: { description: 'Reviews', grants: { items: { queries: { default: {} } } } }
 	}
 };
 const guest = program(`export default {
@@ -172,7 +172,7 @@ it.live('create of N rows with owned children costs what one row costs', () =>
 	Effect.scoped(
 		Effect.gen(function* () {
 			const f = yield* fixture;
-			yield* both('create', (n) => f.measure(f.admin.act(acts({ 'items.create': items(n) }))));
+			yield* both('create', (n) => f.measure(f.admin.wire_act(acts({ 'items.create': items(n) }))));
 			// the same statements wrote every row's history: 51 items and their 102 parts
 			const history = (model: string) =>
 				f.t.db.value(Schema.Number, {
@@ -190,13 +190,13 @@ it.live('update of N rows costs what one row costs', () =>
 			yield* both('update', (n) =>
 				Effect.gen(function* () {
 					const rows = items(n);
-					yield* f.admin.act(acts({ 'items.create': rows }));
+					yield* f.admin.wire_act(acts({ 'items.create': rows }));
 					const targets = yield* ids(
 						f.admin,
 						rows.map((r) => r.name)
 					);
 					return yield* f.measure(
-						f.admin.act(
+						f.admin.wire_act(
 							acts({
 								'items.update': targets.map((target) => ({ target, set: { note: 'changed' } }))
 							})
@@ -214,13 +214,13 @@ it.live('delete of N rows (cascading their children) costs what one row costs', 
 			yield* both('delete', (n) =>
 				Effect.gen(function* () {
 					const rows = items(n);
-					yield* f.admin.act(acts({ 'items.create': rows }));
+					yield* f.admin.wire_act(acts({ 'items.create': rows }));
 					const targets = yield* ids(
 						f.admin,
 						rows.map((r) => r.name)
 					);
 					return yield* f.measure(
-						f.admin.act(acts({ 'items.delete': targets.map((target) => ({ target })) }))
+						f.admin.wire_act(acts({ 'items.delete': targets.map((target) => ({ target })) }))
 					);
 				})
 			);
@@ -238,14 +238,14 @@ it.live('import of N rows (half new, half matched) costs what one row costs', ()
 						name,
 						note: 'old'
 					}));
-					yield* f.admin.act(acts({ 'items.create': existing }));
+					yield* f.admin.wire_act(acts({ 'items.create': existing }));
 					const fresh = items(Math.max(1, n - existing.length)).map(({ name }) => ({
 						name,
 						note: 'new'
 					}));
 					const rows: Json[] = [...existing.map((r) => ({ ...r, note: 'imported' })), ...fresh];
 					return yield* f.measure(
-						f.admin.act(acts({ 'items.import': { rows, on_conflict: 'update' } }))
+						f.admin.wire_act(acts({ 'items.import': { rows, on_conflict: 'update' } }))
 					);
 				})
 			);
@@ -257,10 +257,10 @@ it.live('a write routed to approval of N rows costs what one row costs', () =>
 		Effect.gen(function* () {
 			const f = yield* fixture;
 			// the first request reads the team graph, remembered after it
-			yield* f.requester.act(acts({ 'items.create': items(1) }));
+			yield* f.requester.wire_act(acts({ 'items.create': items(1) }));
 			yield* both('approval', (n) =>
 				Effect.gen(function* () {
-					const m = yield* f.measure(f.requester.act(acts({ 'items.create': items(n) })));
+					const m = yield* f.measure(f.requester.wire_act(acts({ 'items.create': items(n) })));
 					expect(m.answer).toMatchObject({ kind: 'pending_approval' });
 					// the checkpoint holds every created row, written by the same statements
 					const held = yield* f.t.db.value(Schema.Number, {
@@ -289,9 +289,9 @@ it.live('a bulk create is one write statement whose SQL text does not grow with 
 		Effect.gen(function* () {
 			const f = yield* fixture;
 			// the first act has no earlier audit acknowledgements to carry; compare acts that both do
-			yield* f.admin.act(acts({ 'items.create': items(1) }));
-			const one = yield* f.measure(f.admin.act(acts({ 'items.create': items(1) })));
-			const many = yield* f.measure(f.admin.act(acts({ 'items.create': items(100) })));
+			yield* f.admin.wire_act(acts({ 'items.create': items(1) }));
+			const one = yield* f.measure(f.admin.wire_act(acts({ 'items.create': items(1) })));
+			const many = yield* f.measure(f.admin.wire_act(acts({ 'items.create': items(100) })));
 			expect(one.writeStatements).toBe(1);
 			expect(many.writeStatements).toBe(1);
 			expect(many.trips).toBe(one.trips);
@@ -343,7 +343,7 @@ it.live(
 							const fresh = { name: 'new' + state, note };
 							const result = yield* Effect.flip(
 								item && op === 1
-									? admin.act(
+									? admin.wire_act(
 											acts({
 												'items.create': [fresh],
 												'items.update': [
@@ -351,14 +351,14 @@ it.live(
 												]
 											})
 										)
-									: admin.act(acts({ 'items.create': [fresh, fresh] }))
+									: admin.wire_act(acts({ 'items.create': [fresh, fresh] }))
 							);
 							expect(['ActRefused', 'ActConflict'], trace).toContain(result._tag);
 							expect(yield* history, trace).toBe(before);
 							expect(yield* snapshot, trace).toEqual(current);
 						} else if (op === 2 || op === 3) {
 							const mode = op === 2 ? 'keep' : 'update';
-							yield* admin.act(
+							yield* admin.wire_act(
 								acts({ 'items.import': { rows: [{ name, note }], on_conflict: mode } })
 							);
 							if (!item || mode === 'update')
@@ -368,17 +368,17 @@ it.live(
 								{ length: (state >>> 15) % 4 },
 								(_, index) => note + '-' + index
 							);
-							yield* admin.act(
+							yield* admin.wire_act(
 								acts({ 'items.create': [{ name, note, parts: parts.map((label) => ({ label })) }] })
 							);
 							expected.set(name, { note, parts });
 						} else {
 							const target = { id: item.id, revision: item.revision };
 							if (op === 4) {
-								yield* admin.act(acts({ 'items.delete': [{ target }] }));
+								yield* admin.wire_act(acts({ 'items.delete': [{ target }] }));
 								expected.delete(name);
 							} else {
-								yield* admin.act(acts({ 'items.update': [{ target, set: { note } }] }));
+								yield* admin.wire_act(acts({ 'items.update': [{ target, set: { note } }] }));
 								expected.set(name, { note, parts: expected.get(name)?.parts ?? [] });
 							}
 						}
@@ -426,13 +426,13 @@ it.live('flat writes scale with batches and leave one history entry per row per 
 						name: 'row-' + (total + i),
 						note: 'new'
 					}));
-					check('create', yield* measure(admin.act(acts({ 'items.create': batch }))));
+					check('create', yield* measure(admin.wire_act(acts({ 'items.create': batch }))));
 					const created = yield* targets('new');
 					expect(created).toHaveLength(count);
 					check(
 						'update',
 						yield* measure(
-							admin.act(
+							admin.wire_act(
 								acts({
 									'items.update': created.map((target) => ({ target, set: { note: 'changed' } }))
 								})
@@ -444,7 +444,7 @@ it.live('flat writes scale with batches and leave one history entry per row per 
 					check(
 						'delete',
 						yield* measure(
-							admin.act(
+							admin.wire_act(
 								acts({
 									'items.delete': changed.map((target) => ({ target }))
 								})

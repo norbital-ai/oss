@@ -22,7 +22,7 @@ const manifest = {
 	policies: {
 		reporter: {
 			description: 'Writes and reads reports',
-			grants: { orders: { outputs: { default: {} }, create: {} } },
+			grants: { orders: { queries: { default: {} }, create: {} } },
 			capabilities: { automations: ['print', 'blind'] }
 		},
 		nothing: { description: 'Reads nothing', grants: {} }
@@ -47,7 +47,7 @@ const failed = (error) => Effect.succeed(error._tag === 'Unavailable'
 	? { kind: 'unavailable', reason: error.reason } : { kind: error.kind, message: error.message });
 export default { automation: {
 	print: { body: function* ({ to }, ctx) {
-		const id = (yield* ctx.act({ 'orders.create': [{ title: 'Daily report' }] })).records[0].id;
+		const id = (yield* ctx.create.orders([{ title: 'Daily report' }])).records[0].id;
 		const pdf = yield* ctx.convert.record('orders', id, { to: 'pdf' });
 		const sent = yield* ctx.send('desk', { to: '6591234567@s.whatsapp.net', text: 'Your report', attachments: [pdf] });
 		const { messages } = yield* ctx.notify({ title: 'Daily report', to: [{ user: to }], via: ['desk'], attachments: [pdf] });

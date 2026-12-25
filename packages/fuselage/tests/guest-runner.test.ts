@@ -127,7 +127,7 @@ it.live('identifies an oversized atomic write-map response through its current o
 			_tag: 'act', acts: [{ model: 'a', verb: 'create', input: [] }], outputs: ['a.create']
 		}]);
 		expect(outcome).toMatchObject({ kind: 'failed', error: {
-			code: 'too_large', message: expect.stringContaining('Could not complete ctx.act:')
+			code: 'too_large', message: expect.stringContaining('Could not complete the write:')
 		} });
 	})
 );

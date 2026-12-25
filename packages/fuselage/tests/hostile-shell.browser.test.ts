@@ -707,7 +707,7 @@ for (const width of WIDTHS)
 					live: 'snapshot'
 				}).pipe(Effect.provideService(Scope.Scope, scope))
 			);
-			const records = view_client(client, {}, {});
+			const records = view_client(client, { models: {}, queries: {} }, {});
 			const view = mount(Agent, {
 				target,
 				props: {
@@ -937,7 +937,7 @@ for (const width of WIDTHS)
 						push: null,
 						visitor: null,
 						automations: {},
-						read_catalog: {},
+						read_catalog: { models: {}, queries: {} },
 						operation_outputs: { automations: {} },
 						surfaces: { inbox: true, runs: true, settings: true, agent: false, studio: false },
 						catalog: { orders: { record_label: 'record.id', label: ['id'], fields: { id: { kind: 'text' } } } }

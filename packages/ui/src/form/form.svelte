@@ -66,7 +66,7 @@ approval control and repeat no declared default.
 		mode?: 'view' | 'edit' | 'create' | 'update';
 		/** The row a model update edits. */
 		id?: S extends string ? IdOf<S> : never;
-		/** A create's own id (`new_id(model)`), for sibling `acts` to name. */
+		/** A create's own id (`new_id(model)`), for the form's other `writes` to name. */
 		create_id?: S extends string ? IdOf<S> : never;
 		/** The stored row, when the page already reads it; else the enclosing `RecordShell`'s shown row for this record, else the form reads it once. */
 		record?: (S extends string ? RecordOf<S> : never) | null;
@@ -112,10 +112,10 @@ approval control and repeat no declared default.
 		/** Extra buttons beside submit. */
 		actions?: Snippet<[FormState]>;
 		/**
-		 * Other writes the view's own editors leave (`{ 'jurisdiction_change.create': rows }`), committed in this form's act
-		 * by its one Save, which they enable while any is pending. A view has one Save: never give a section its own.
+		 * Other writes the view's own editors leave (`() => [ctx.create.jurisdiction_change(rows)]`), committed with this
+		 * form's by its one Save, which they enable while any holds a row. A view has one Save: never give a section its own.
 		 */
-		acts?: () => Readonly<Record<string, readonly Value[]>>;
+		writes?: () => readonly Effect.Effect<unknown, unknown>[];
 		/** `fill` (default): the height left in its parent, its fields scrolling inside; `content`: its own height. */
 		size?: LayoutSize;
 	};
@@ -157,7 +157,7 @@ approval control and repeat no declared default.
 		editors,
 		viewers,
 		actions,
-		acts,
+		writes,
 		size
 	}: FormProps<S> = $props();
 	const fuselage = $derived(fuselage_of(ctx));
@@ -286,7 +286,7 @@ approval control and repeat no declared default.
 				{editors}
 				{viewers}
 				{actions}
-				{acts}
+				{writes}
 				{size}
 			/>
 		{/key}

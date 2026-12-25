@@ -40,9 +40,9 @@ describe('Phase 4A compiler rules', () => {
 				'tickets.project': { to: 'projects', inverse: 'tickets', optional: true }
 			},
 			exposures: {
-				projects: { outputs: { default: { projects: { fields: 'all' } } } },
+				projects: { queries: { default: { projects: { fields: 'all' } } } },
 				tickets: {
-					outputs: { default: { tickets: { fields: 'all' } } },
+					queries: { default: { tickets: { fields: 'all' } } },
 					create: { columns: { tickets: ['title', 'status', 'owner', 'project'] } },
 					update: { columns: { tickets: ['title', 'status'] } },
 					delete: {}
@@ -57,7 +57,7 @@ describe('Phase 4A compiler rules', () => {
 					description: 'Valid write where predicates',
 					grants: {
 						tickets: {
-							outputs: { default: {} },
+							queries: { default: {} },
 							create: { where: { project: { is: { owner: { eq: { var: 'actor.id' } } } } } },
 							update: { where: { owner: { eq: { var: 'actor.id' } } }, refuse: 'not_owner' },
 							delete: { where: { status: { eq: 'draft' } }, refuse: 'only_draft' }
@@ -77,7 +77,7 @@ describe('Phase 4A compiler rules', () => {
 					description: 'Invalid write where predicates',
 					grants: {
 						tickets: {
-							outputs: { default: {} },
+							queries: { default: {} },
 							create: { where: { nonexistent: { eq: 'x' } } },
 							update: { where: { project: { is: { unknown_field: { eq: 'x' } } } } },
 							delete: { where: { status: { eq: 'not_an_enum_value' } } }

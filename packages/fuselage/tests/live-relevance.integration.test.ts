@@ -20,7 +20,7 @@ import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 
 const NOW = '2026-09-25T10:00:00.000Z';
 const exposed = {
-	outputs: { default: { tasks: { fields: 'all' }, 'tasks.project': { fields: 'all' }, 'tasks.parent': { fields: 'all' } } },
+	queries: { default: { tasks: { fields: 'all' }, 'tasks.project': { fields: 'all' }, 'tasks.parent': { fields: 'all' } } },
 	create: { columns: { tasks: ['title', 'note', 'rank', 'done', 'project', 'parent'] } },
 	update: { columns: { tasks: ['title', 'note', 'rank', 'done', 'project', 'parent'] } },
 	delete: {}
@@ -54,7 +54,7 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		projects: {
-			outputs: { default: { projects: { fields: 'all' } } },
+			queries: { default: { projects: { fields: 'all' } } },
 			create: { columns: { projects: ['name', 'owner'] } },
 			update: { columns: { projects: ['name', 'owner'] } }
 		},
@@ -64,8 +64,8 @@ const manifest: EngineManifest = {
 		member: {
 			description: 'Reads the tasks of the projects they own',
 			grants: {
-				projects: { outputs: { default: {} } },
-				tasks: { outputs: { default: { scopes: { tasks: { project: { is: { owner: { eq: { var: 'actor.id' } } } } } } } } }
+				projects: { queries: { default: {} } },
+				tasks: { queries: { default: { scopes: { tasks: { project: { is: { owner: { eq: { var: 'actor.id' } } } } } } } } }
 			}
 		}
 	},
@@ -167,7 +167,7 @@ const fixture = (manifest: EngineManifest) => Effect.gen(function* () {
 			yield* live.reached(w.authority);
 			while (!w.frames.some((frame) => 'v' in frame && frame.v >= v)) yield* Queue.take(w.received);
 		});
-	const register = (w: Watcher, view: string, m: 'query' | 'get', args: readonly Json[]) =>
+	const register = (w: Watcher, view: string, m: 'view' | 'get', args: readonly Json[]) =>
 		Effect.gen(function* () {
 			const read = yield* lower_read(manifest, m, args);
 			w.views.set(view, { read, kind: m === 'get' ? 'get' : 'page', image: undefined });
@@ -200,7 +200,7 @@ const fixture = (manifest: EngineManifest) => Effect.gen(function* () {
 		Effect.gen(function* () {
 			const field = model === 'projects' ? 'name' : 'title';
 			const names = rows.map(() => `${model} ${named++}`);
-			yield* admin.act(acts({ [`${model}.create`]: rows.map((row, i) => ({ ...row, [field]: names[i] ?? '' })) }));
+			yield* admin.wire_act(acts({ [`${model}.create`]: rows.map((row, i) => ({ ...row, [field]: names[i] ?? '' })) }));
 			const answer = yield* admin.wire_query({ [model]: { where: { [field]: { in: names } }, fields: [field, 'revision'], limit: names.length } });
 			const found = Schema.decodeUnknownSync(Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) }))(answer[model]).rows;
 			return names.map((name) => {
@@ -217,9 +217,9 @@ const fixture = (manifest: EngineManifest) => Effect.gen(function* () {
 			return row;
 		});
 	const update = (model: 'projects' | 'tasks', id: string, set: { readonly [field: string]: Json }) =>
-		Effect.flatMap(target(model, id), (row) => admin.act(acts({ [`${model}.update`]: [{ target: row, set }] })));
+		Effect.flatMap(target(model, id), (row) => admin.wire_act(acts({ [`${model}.update`]: [{ target: row, set }] })));
 	const remove = (id: string) =>
-		Effect.flatMap(target('tasks', id), (row) => admin.act(acts({ 'tasks.delete': [{ target: row }] })));
+		Effect.flatMap(target('tasks', id), (row) => admin.wire_act(acts({ 'tasks.delete': [{ target: row }] })));
 	/** A member who owns one project. */
 	const member = Effect.gen(function* () {
 		const authority = (yield* t.as(t.member(['member']))).authority;
@@ -280,7 +280,7 @@ layer(Layer.effect(Fixture, fixture(manifest)), { excludeTestServices: true })('
 						);
 						const moved = ids[0];
 						if (moved === undefined) return yield* Effect.die('no task');
-						for (const person of people) yield* f.register(yield* f.watch(person.authority), 'tasks', 'query', tasks);
+						for (const person of people) yield* f.register(yield* f.watch(person.authority), 'tasks', 'view', tasks);
 						yield* f.flush;
 						// a column no view reads
 						yield* f.update('tasks', moved, { note: 'seen' });
@@ -334,15 +334,15 @@ layer(Layer.effect(Fixture, fixture(manifest)), { excludeTestServices: true })('
 					// a reader whose scope JavaScript cannot judge (the probe does), and one who reads every row
 					for (const authority of [one.authority, f.admin.authority]) {
 						const w = yield* f.watch(authority);
-						yield* f.register(w, 'tasks', 'query', tasks);
+						yield* f.register(w, 'tasks', 'view', tasks);
 						// a filter, and layers: the project, and the parent task, of the model itself
-						yield* f.register(w, 'open', 'query', [
+						yield* f.register(w, 'open', 'view', [
 							{ tasks: { where: { done: { eq: false } }, fields: ['title', 'rank'], project: { fields: ['name'] }, parent: { fields: ['title'] }, limit: 50 } }
 						]);
 						// ordered by text too, which only the store places
-						yield* f.register(w, 'ranked', 'query', [{ tasks: { fields: ['title'], order_by: [{ rank: 'desc' }, { title: 'asc' }], limit: 50 } }]);
+						yield* f.register(w, 'ranked', 'view', [{ tasks: { fields: ['title'], order_by: [{ rank: 'desc' }, { title: 'asc' }], limit: 50 } }]);
 						// a search in an order of its own: its total counts the rows its words find, never those its filter alone keeps
-						yield* f.register(w, 'found', 'query', [{ tasks: { search: 'edited', fields: ['title'], order_by: [{ rank: 'asc' }], limit: 50 } }]);
+						yield* f.register(w, 'found', 'view', [{ tasks: { search: 'edited', fields: ['title'], order_by: [{ rank: 'asc' }], limit: 50 } }]);
 						yield* f.register(w, 'one', 'get', ['tasks', watched, { fields: ['title', 'done'], parent: { fields: ['title'] } }]);
 					}
 					yield* f.flush;
@@ -423,7 +423,7 @@ layer(Layer.effect(Fixture, fixture(synced)), { excludeTestServices: true })('li
 				const [task] = yield* f.create('tasks', [{ rank: 1, project: one.project, note: 'set' }]);
 				if (task === undefined) return yield* Effect.die('no task');
 				const watchers = [yield* f.watch(one.authority), yield* f.watch(f.admin.authority)];
-				for (const w of watchers) for (const [name, args] of Object.entries(watched)) yield* f.register(w, name, 'query', args);
+				for (const w of watchers) for (const [name, args] of Object.entries(watched)) yield* f.register(w, name, 'view', args);
 				yield* f.flush;
 				const counts = () =>
 					watchers.map((w) =>
@@ -473,7 +473,7 @@ layer(Layer.effect(Fixture, fixture(synced)), { excludeTestServices: true })('li
 				const [task] = yield* f.create('tasks', [{ rank: 1, project: one.project, note: 'set' }]);
 				if (task === undefined) return yield* Effect.die('no task');
 				const w = yield* f.watch(one.authority);
-				for (const [name, args] of Object.entries(watched)) yield* f.register(w, name, 'query', args);
+				for (const [name, args] of Object.entries(watched)) yield* f.register(w, name, 'view', args);
 				yield* f.flush;
 				// the delivery is claimed and refused; the edit queues the next one before the refusal reaches the lane
 				yield* f.deliver(task, 'sending');
@@ -515,7 +515,7 @@ layer(Layer.effect(Fixture, fixture(synced)), { excludeTestServices: true })('li
 					// a reader whose scope JavaScript cannot judge (the probe does), and one who reads every row
 					for (const authority of [one.authority, f.admin.authority]) {
 						const w = yield* f.watch(authority);
-						for (const [name, args] of Object.entries(watched)) yield* f.register(w, name, 'query', args);
+						for (const [name, args] of Object.entries(watched)) yield* f.register(w, name, 'view', args);
 					}
 					yield* f.flush;
 					const at = (i: number) => live[i % live.length];

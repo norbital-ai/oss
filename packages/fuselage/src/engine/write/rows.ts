@@ -54,7 +54,7 @@ export function writableBy(
 
 /**
  * Reads raw rows and, with a caller `scope`, which of them its native read scope admits, keyed `model␀id`: a row any
- * output the caller holds admits. Only a model the caller reads is checked; any other row is not readable. The two reads
+ * query the caller holds admits. Only a model the caller reads is checked; any other row is not readable. The two reads
  * are issued together (one round trip over a coalescing reader); the visibility read is fingerprinted.
  */
 export const readRows = Effect.fn('Fuselage.readRows')(function* (
@@ -168,7 +168,7 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 			? undefined
 			: writePredicates(writeScope.authority, c, writeScope.verb);
 	if (preds !== undefined && preds.length === 0) return ids.map(() => null);
-	// a write reads every stored layer it may touch, whatever its caller's read outputs show: the caller's write scope
+	// a write reads every stored layer it may touch, whatever its caller's queries show: the caller's write scope
 	// picks the rows alone
 	const [res, within] = yield* read_composed(db, [
 		composable(

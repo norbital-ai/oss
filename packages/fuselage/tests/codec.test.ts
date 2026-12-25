@@ -33,7 +33,7 @@ describe('codec: guest reads hand plain JSON values', () => {
 		() =>
 			Effect.gen(function* () {
 				const source = `export default { automation: { a: { body: function* (input, ctx) {
-	const row = (yield* ctx.query({ t: { where: { id: { eq: 'x' } } } })).t.rows[0];
+	const row = (yield* ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } })).rows[0];
 	return { amount: typeof row.amount === 'string', text: row.amount, day: row.day, at: row.at, span: row.span, json: row.json, input: input.due };
 } } } };`;
 				const row = {
@@ -46,7 +46,7 @@ describe('codec: guest reads hand plain JSON values', () => {
 				const bridge: Bridge = {
 					cross: (calls) =>
 						Effect.succeed(
-							calls.map(() => ({ ok: true, value: { t: { rows: [row], next: null } } }))
+							calls.map(() => ({ ok: true, value: { rows: [row], next: null } }))
 						)
 				};
 				const guest = yield* program(source);
@@ -115,7 +115,7 @@ describe('codec: $fuselage reads hand pages real values', () => {
 				open_stream: () => ({ onmessage: null, onerror: null, close() {} })
 			});
 			const decimal = input_schema({ kind: 'decimal', scale: 2 });
-			const { t: page } = yield* fuselage.native_query({ m: 'query', a: [{ t: { limit: 1 } }] }, Schema.Struct({
+			const { t: page } = yield* fuselage.native_query({ m: 'view', a: [{ t: { limit: 1 } }] }, Schema.Struct({
 				t: Schema.Struct({
 					rows: Schema.Array(Schema.Struct({
 						id: Schema.String,

@@ -3,7 +3,7 @@ export {
 	it,
 	expect,
 	type NativeReadAnswer,
-	type NativeActAnswer,
+	type WriteAnswer,
 	type Caller,
 	KitInvalid,
 	RunsFailed,

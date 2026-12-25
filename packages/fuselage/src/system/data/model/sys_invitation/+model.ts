@@ -32,6 +32,6 @@ export default bind_system_model('sys_invitation')({
 		}
 	},
 	table: { primary: 'text' },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	indexes: { by_expression: { on: [{ lower: 'email' }] }, by_phone: { on: ['phone'] } }
 });

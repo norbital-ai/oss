@@ -327,17 +327,21 @@ type Leaf = string | number | boolean | null | undefined;
  * array position with its spec, which TS compares member by member (~1k instantiations an array). A literal that fails
  * gets `T & V`, whose unknown keys and spec types point tsc at the offending line as before. */
 export type Checked<Base, T, V> = Base extends T ? unknown : T extends V ? unknown : V;
-interface Slot<T, S, K extends keyof T> {
-	// (`& string`: the error then lists the keys there are, not `keyof` of an alias)
+interface Slot<T, S, K extends keyof T, All> {
+	// (`& string`: the error then lists the keys there are, not `keyof` of an alias; an arm without a key that another arm
+	// has is not the one meant, and says nothing)
 	readonly value: K extends keyof S
 		? Exact<T[K], S[K]>
-		: { readonly 'no such key': K; readonly 'there are': keyof S & string };
+		: K extends KeyOfAny<All>
+			? never
+			: { readonly 'no such key': K; readonly 'there are': KeyOfAny<All> & string };
 }
+type KeyOfAny<U> = U extends unknown ? keyof U : never;
 /** `T` checked against spec `S`: a key `S` lacks becomes a type that names it and those there are, recursively; a union spec is matched arm by arm. Plain
  * values and arrays of them are left to their spec as is: there is nothing to be exact about. Members recurse through Exact.
  * A spec arm's required `error` key survives, so a refused shape's type error names its rule. */
 export type Exact<T, S> = ExactResult<T, S>['value'];
-interface ExactResult<T, S> {
+interface ExactResult<T, S, All = S> {
 	readonly value: T extends readonly unknown[]
 		? T extends readonly Leaf[]
 			? S
@@ -351,7 +355,7 @@ interface ExactResult<T, S> {
 			: S extends object
 				? S extends readonly unknown[]
 					? S
-					: { [K in keyof T]: Slot<T, S, K>['value'] } &
+					: { [K in keyof T]: Slot<T, S, K, All>['value'] } &
 							(S extends { readonly error: infer E extends string } ? { error: E } : unknown)
 				: S;
 }

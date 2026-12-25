@@ -27,7 +27,7 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		items: {
-			outputs: { default: { items: { fields: 'all' } } },
+			queries: { default: { items: { fields: 'all' } } },
 			create: { columns: { items: ['title'] } },
 			update: { columns: { items: ['title'] } },
 			// an item's title may name a person: the model opts into erasure
@@ -107,8 +107,8 @@ it.live(
 				const store = memory_audit();
 				const guest = yield* program(`export default {
 	automation: { file: { body: function* (input, ctx) {
-		yield* ctx.act({ 'items.create': [{ title: input.title }] });
-		yield* ctx.act({ 'items.create': [{ title: input.title + ' again' }] });
+		yield* ctx.create.items([{ title: input.title }]);
+		yield* ctx.create.items([{ title: input.title + ' again' }]);
 		return 'filed';
 	} } }
 };`);
@@ -125,7 +125,7 @@ it.live(
 						relationships: {},
 						exposures: {
 							items: {
-								outputs: { default: { items: { fields: 'all' } } },
+								queries: { default: { items: { fields: 'all' } } },
 								create: { columns: { items: ['title'] } }
 							}
 						},
@@ -212,7 +212,7 @@ it.live('audited writes can create and update a model named receipt', () =>
 				},
 				exposures: {
 					receipt: {
-						outputs: { default: { receipt: { fields: 'all' } } },
+						queries: { default: { receipt: { fields: 'all' } } },
 						create: { columns: { receipt: ['title', 'supports'] } },
 						update: { columns: { receipt: ['title'] } }
 					}
@@ -220,11 +220,11 @@ it.live('audited writes can create and update a model named receipt', () =>
 			});
 			const member = yield* f.t.as(f.t.admin);
 			const acts = (value: Record<string, import('../src/decl/values.ts').Json>) => value;
-			const created = yield* member.act(acts({ 'receipt.create': [{ title: 'Proof' }] }));
+			const created = yield* member.wire_act(acts({ 'receipt.create': [{ title: 'Proof' }] }));
 			const [row] = created.records;
 			if (row === undefined) throw new Error('Expected a committed receipt');
 			expect(
-				(yield* member.act(
+				(yield* member.wire_act(
 					acts({
 						'receipt.update': [
 							{

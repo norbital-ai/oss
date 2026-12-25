@@ -25,11 +25,11 @@ const manifest: EngineManifest = {
 	relationships: {},
 	exposures: {
 		people: {
-			outputs: { default: { people: { fields: 'all' } } },
+			queries: { default: { people: { fields: 'all' } } },
 			create: { columns: { people: ['name'] } }
 		},
 		stints: {
-			outputs: { default: { stints: { fields: 'all' } } },
+			queries: { default: { stints: { fields: 'all' } } },
 			create: { columns: { stints: ['person'] }, transform: true }
 		}
 	},
@@ -38,7 +38,7 @@ const manifest: EngineManifest = {
 };
 const source = `export default { model: { stints: { bodies: {
 	create: function* (changes, ctx) {
-		const { people } = yield* ctx.query({ people: { where: { id: { in: changes.map(({ set }) => set.person) } }, fields: ['number'] } });
+		const people = yield* ctx.query.people({ name: 'default', where: { id: { in: changes.map(({ set }) => set.person) } }, });
 		const numbers = new Map(people.rows.map((row) => [row.id, row.number]));
 		return changes.map(({ set }) => ({ ...set, number: numbers.get(set.person) ?? null }));
 	}
@@ -72,7 +72,7 @@ layer(workspace, { excludeTestServices: true })('a patterned seq', (it) => {
 			expect(
 				(yield* Schema.decodeUnknownEffect(People)(seeded)).people.rows.map((row) => row.number)
 			).toEqual(['HR-0007']);
-			yield* admin.act(untyped({ 'people.create': [{ name: 'Ada' }, { name: 'Grace' }] }));
+			yield* admin.wire_act(untyped({ 'people.create': [{ name: 'Ada' }, { name: 'Grace' }] }));
 			const read = yield* admin.wire_query({ people: { order_by: 'name' } });
 			const people = yield* Schema.decodeUnknownEffect(People)(read);
 			expect(people.people.rows.map((row) => row.number)).toEqual([
@@ -86,7 +86,7 @@ layer(workspace, { excludeTestServices: true })('a patterned seq', (it) => {
 			expect(
 				(yield* Schema.decodeUnknownEffect(People)(stored)).people.rows.map((row) => row.number)
 			).toEqual(['HR-0008', 'HR-0009', 'HR-0007']);
-			yield* admin.act(
+			yield* admin.wire_act(
 				untyped({ 'stints.create': people.people.rows.map((row) => ({ person: row.id })) })
 			);
 			const stints = yield* admin.wire_query(

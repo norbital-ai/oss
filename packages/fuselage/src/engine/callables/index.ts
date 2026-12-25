@@ -58,7 +58,7 @@ import { RATE_LIMITED } from '../../protocol/wire.ts';
 import { RateLimits } from '../access/limits.ts';
 import { chargedPiece, parse_rate, type Charge } from '../access/rate.ts';
 import { catalog_of } from '../access/pred.ts';
-import { readsAny, viewOutput } from '../access/authority.ts';
+import { readsAny, viewQuery } from '../access/authority.ts';
 
 import * as ir from '../../protocol/reads.ts';
 import { constraintIndex } from '../schema/plan.ts';
@@ -66,7 +66,7 @@ import { coalescing } from '../query/engine.ts';
 import { dry_run, stage, transformBridge, type Staging, type Verb, type WriteEngine } from '../write/act.ts';
 import { checked, compileCommit, executeCommit, compile_outcome_record, CommitAnswer, committed, type Commit, type RateCharge } from '../write/commit.ts';
 import { settleCommit } from '../write/result.ts';
-import { canonical, DEFAULT_OUTPUT, sha256_hex } from '@norbital-ai/store';
+import { canonical, DEFAULT_QUERY, sha256_hex } from '@norbital-ai/store';
 import { Chain, decided, KEY_REUSE, storedOutcome } from '../write/sql.ts';
 import { decodeInput, decodeAutomationInput, type Decoded } from './decode.ts';
 import { unwritableFile } from '../decision.ts';
@@ -163,7 +163,7 @@ export type BatchEngine = WriteEngine & {
  * The one act pipeline: every generated verb, however it is called, is a batch planned by `stage` and committed here.
  * Each act records into the one commit; the first (in order) that does not commit is the outcome, recorded (it ran
  * guest code). Every act is staged (judged, its roots resolved) before any act's callbacks run, so each callback's
- * `as_of: 'act'` root reads every act's rows, whatever order they are planned in. Independent acts are staged, then
+ * `as_of: 'write'` root reads every act's rows, whatever order they are planned in. Independent acts are staged, then
  * planned, at once over one coalesced reader — one round trip, one statement per step for the whole batch. A batch that
  * creates a row under a writer-minted `id` is staged and planned in order instead, each act seeing the rows the acts
  * before it create, so a later act's ref may name one.
@@ -605,9 +605,9 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		if (no !== null) return no;
 		const spec = m.automations[r.automation];
 		if (spec === undefined) return refused('not_found', `'${r.automation}' is not an automation.`);
-		// the scope a run may aim at, as a write grant's: the `default` output when the starter holds it, else its own
-		// named output (a narrower audience's); a wider output never widens a starter that holds `default`
-		const aim = (model: string) => viewOutput(m, r.authority, model);
+		// the scope a run may aim at, as a write grant's: the `default` query when the starter holds it, else its own
+		// named query (a narrower audience's); a wider query never widens a starter that holds `default`
+		const aim = (model: string) => viewQuery(m, r.authority, model);
 		const inputs: Json[] = [];
 		for (const input of r.inputs) {
 			const decoded = decodeAutomationInput(spec.input, input);
@@ -628,7 +628,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 								select: { id: true },
 								limit: 1
 							}),
-							(read) => (read.kind === 'read' ? { ...read, output: aim(ref.model) ?? DEFAULT_OUTPUT } : read)
+							(read) => (read.kind === 'read' ? { ...read, query: aim(ref.model) ?? DEFAULT_QUERY } : read)
 						)
 					),
 					{ as: 'caller', authority: r.authority },

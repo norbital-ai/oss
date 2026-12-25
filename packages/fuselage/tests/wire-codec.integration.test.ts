@@ -39,7 +39,7 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		items: {
-			outputs: { default: { items: { fields: 'all' } } },
+			queries: { default: { items: { fields: 'all' } } },
 			create: { columns: { items: columns } },
 			update: { columns: { items: columns } }
 		}
@@ -57,7 +57,7 @@ const manifest = {
 const guest =
 	program(`export default { model: { items: { bodies: { update: function* (changes, ctx) {
 	const shape = (r) => r === null ? null : { amount: String(r.amount), day: r.day, at: r.at, span: r.span, slot: r.slot };
-	const { items: page } = yield* ctx.query({ items: { where: { id: { in: changes.map(({ before }) => before.id) } } } });
+	const page = yield* ctx.query.items({ name: 'default', where: { id: { in: changes.map(({ before }) => before.id) } } });
 	const rows = new Map(page.rows.map((row) => [row.id, row]));
 	return changes.map(({ before, set }) => ({ ...set, seen: { before: shape(before), query: shape(rows.get(before.id) ?? null) } }));
 } } } } };`);
@@ -109,7 +109,7 @@ const open = Effect.fn('Test.wireCodec')(function* () {
 		);
 	const get = (id: string) =>
 		q_reply(route, authority, {
-			reads: [{ m: 'query', a: [{ items: { where: { id: { eq: id } } } }] }]
+			reads: [{ m: 'view', a: [{ items: { where: { id: { eq: id } } } }] }]
 		}).pipe(
 			Effect.flatMap((reply) =>
 				Schema.decodeUnknownEffect(
@@ -156,10 +156,10 @@ describe('wire codec: one shape per kind, both ways', () => {
 			const { route, authority } = yield* shared;
 			const { answers } = yield* q_reply(route, authority, {
 				reads: [
-					{ m: 'query', a: [{ items: { aggregate: { count: true, by: [{ month: 'slot' }, 'span.from'], min: ['slot.start', 'span.to'] } } }] },
-					{ m: 'query', a: [{ items: { aggregate: { max: ['slot.start', 'slot.end', 'span.from'] } } }] },
+					{ m: 'view', a: [{ items: { aggregate: { count: true, by: [{ month: 'slot' }, 'span.from'], min: ['slot.start', 'span.to'] } } }] },
+					{ m: 'view', a: [{ items: { aggregate: { max: ['slot.start', 'slot.end', 'span.from'] } } }] },
 					// (a period is as early, and as late, as its start)
-					{ m: 'query', a: [{ items: { aggregate: { min: ['slot'], max: ['span'] } } }] }
+					{ m: 'view', a: [{ items: { aggregate: { min: ['slot'], max: ['span'] } } }] }
 				]
 			});
 			const start = '2026-01-02T09:00:00.000Z';
@@ -242,7 +242,7 @@ describe('wire codec: one shape per kind, both ways', () => {
 				const pages: (string | null)[] = [null];
 				for (const after of pages) {
 					const reply = yield* q_reply(route, authority, {
-						reads: [{ m: 'query', a: [{ items: {
+						reads: [{ m: 'view', a: [{ items: {
 							fields: ['name'], where: { name: { in: ['first', 'second', 'third', 'unplanned'] } }, order_by, limit: 1, ...(after === null ? {} : { after })
 						} }] }]
 					});

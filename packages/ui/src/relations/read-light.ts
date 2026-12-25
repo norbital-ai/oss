@@ -58,7 +58,7 @@ export const MANY_SHOWN = 20;
 /**
  * A list read of `of` as one read request: the root's `root` options and its fields (`root.fields`, else visible light ones and the FKs,
  * plus any hidden, json, custom or file field `named`), and each relation
- * in `refs` its root declares as a read layer read with its target's label in the same statement (no read per row): a one-relation as a nested row, a named many-relation as its first `MANY_SHOWN + 1` rows, or every row when
+ * in `refs` its root's query declares as a layer read with its target's label in the same statement (no read per row): a one-relation as a nested row, a named many-relation as its first `MANY_SHOWN + 1` rows, or every row when
  * `all` (an export).
  */
 export function listRequest(
@@ -142,7 +142,7 @@ export function listRequest(
 }
 
 /** Read only the optional record label's own-field dependencies; missing labels read no extra fields. */
-export function label_read(cat: Catalog, of: string, options: Layer & { output?: string } = {}) {
+export function label_read(cat: Catalog, of: string, options: Layer = {}) {
 	const fields = cat?.[of]?.label_paths ?? cat?.[of]?.label ?? [];
 	const request = listRequest(cat, of, options, fields);
 	// a nested path is a relation layer or a JSON member; the root reads its first segment

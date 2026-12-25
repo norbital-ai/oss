@@ -66,7 +66,7 @@ export function viewCatalog(cat: Catalog): StoreCatalog {
 		Object.fromEntries(
 			[...known].map((c): [string, CatalogExposure] => [
 				c,
-				{ outputs: { default: { [c]: { fields: 'all' } } } }
+				{ queries: { default: { [c]: { fields: 'all' } } } }
 			])
 		)
 	);
@@ -238,7 +238,7 @@ export type Resolved =
 
 const RESERVED = new Set(['and', 'or', 'not']);
 
-/** Fields a viewer may filter on: readable in its output, not hidden. */
+/** Fields a viewer may filter on: readable in its query, not hidden. */
 export const filterable = (x: ModelExposure, f: string) =>
 	!RESERVED.has(f) &&
 	x.fields[f] !== undefined &&

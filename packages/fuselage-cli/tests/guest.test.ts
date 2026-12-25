@@ -65,22 +65,14 @@ const invocation = (
 		...budget
 	}
 });
-/** A read request's first root and, when it filters `id: { eq }`, that id (the stub lowers it as one record). */
-const IdRequest = Schema.Record(
+/** A read's model and, when it filters `id: { eq }`, that id (the stub lowers it as one record). */
+const IdRead = Schema.Tuple([
 	Schema.String,
-	Schema.Struct({
-		where: Schema.optionalKey(Schema.Struct({ id: Schema.Struct({ eq: Schema.String }) }))
-	})
-);
-const lower_read: GuestOptions['lower_read'] = (member, args) => {
-	const [root = member, layer] =
-		Object.entries(Schema.decodeUnknownSync(IdRequest)(args[0]))[0] ?? [];
-	return Effect.succeed({
-		kind: 'get',
-		model: root,
-		id: layer?.where?.id.eq ?? member,
-		select: { fields: null, relations: {} }
-	});
+	Schema.Struct({ where: Schema.optionalKey(Schema.Struct({ id: Schema.Struct({ eq: Schema.String }) })) })
+]);
+const lower_read: GuestOptions['lower_read'] = (_member, args) => {
+	const [model, read] = Schema.decodeUnknownSync(IdRead)(args);
+	return Effect.succeed({ kind: 'get', model, id: read.where?.id.eq ?? '', select: { fields: null, relations: {} } });
 };
 const recorder = (
 	answer: (call: CrossCall) => CrossAnswer | Effect.Effect<CrossAnswer> = () => ({
@@ -225,7 +217,7 @@ describe('next guest runner', () => {
 			Effect.gen(function* () {
 				const page =
 					yield* program(`export default { page: { "portal/read": { body: function* (_, ctx) {
-				const answer = yield* ctx.query({ orders: { limit: 1 } });
+				const answer = yield* ctx.read({ m: 'query', a: ['orders', { name: 'default', limit: 1 }] });
 				return { answer, actor: ctx.actor, today: ctx.today, keys: Object.keys(ctx).sort() };
 			} } } };`);
 				const context = yield* Layer.build(
@@ -248,10 +240,9 @@ describe('next guest runner', () => {
 					today: base.ctx.today,
 					keys: [
 						'actor',
-						'history',
 						'invocation_id',
 						'now',
-						'query',
+						'read',
 						'today',
 						'today_in',
 						'tz'
@@ -294,8 +285,8 @@ describe('next guest runner', () => {
 		Effect.gen(function* () {
 			const page =
 				yield* program(`export default { page: { "portal/read": { body: function* (_, ctx) {
-				yield* ctx.query({ orders: { limit: 1 } });
-				return yield* ctx.query({ orders: { limit: 1 } });
+				yield* ctx.read({ m: 'query', a: ['orders', { name: 'default', limit: 1 }] });
+				return yield* ctx.read({ m: 'query', a: ['orders', { name: 'default', limit: 1 }] });
 			} } } };`);
 			const context = yield* Layer.build(
 				guest_layer({ source: 'export default {};' }, { lower_read })
@@ -435,7 +426,7 @@ describe('next guest runner', () => {
 			Effect.gen(function* () {
 				const source = `export default { model: { orders: { bodies: {
 				create: function* (rows, ctx) {
-					for (let i = 0; i < ${LIMITS.crossings.write + 1}; i++) yield* ctx.query({ orders: { where: { id: { eq: 'x' } } } });
+					for (let i = 0; i < ${LIMITS.crossings.write + 1}; i++) yield* ctx.query.orders({ name: 'default', where: { id: { eq: 'x' } } });
 					return rows;
 				},
 				update: function* (changes, ctx) {
@@ -489,7 +480,7 @@ describe('next guest runner', () => {
 		Effect.gen(function* () {
 			const { crossings, bridge } = recorder(() => ({ ok: true, value: { kind: 'committed', output: { 'jobs.update': null }, records: [] } }));
 			ok(yield* runIn(automation(`function* (_, ctx) {
-				return yield* ctx.act({ 'jobs.update': [{ target: { id: 'job', revision: 3 }, set: { title: 'new' } }] });
+				return yield* ctx.update.jobs([{ target: { id: 'job', revision: 3 }, set: { title: 'new' } }]);
 			}`), invocation(), bridge));
 			expect(crossings).toEqual([[{
 				_tag: 'act', acts: [{ model: 'jobs', verb: 'update', input: [{ target: { id: 'job', revision: 3 }, set: { title: 'new' } }] }],
@@ -497,7 +488,7 @@ describe('next guest runner', () => {
 			}]]);
 			for (const revision of [-1, 1.5, '3', null]) {
 				const rejected = yield* runIn(automation(`function* (_, ctx) {
-					return yield* ctx.act({ 'jobs.update': [{ target: { id: 'job', revision: ${JSON.stringify(revision)} }, set: {} }] });
+					return yield* ctx.update.jobs([{ target: { id: 'job', revision: ${JSON.stringify(revision)} }, set: {} }]);
 				}`));
 				expect(failure(rejected)).toMatchObject({ code: 'invalid_input' });
 			}
@@ -512,8 +503,8 @@ describe('next guest runner', () => {
 			}));
 			const o = yield* runIn(
 				automation(`function* (_, ctx) {
-			const [a, b, c] = yield* Effect.all([ctx.query({ t: { where: { id: { eq: 'x' } } } }), ctx.query({ t: { where: { id: { eq: 'y' } } } }), ctx.query({ t: { where: { id: { eq: 'z' } } } })], { concurrency: 'unbounded' });
-			const d = yield* ctx.query({ t: { where: { id: { eq: 'w' } } } });
+			const [a, b, c] = yield* Effect.all([ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } }), ctx.query.t({ name: 'default', where: { id: { eq: 'y' } } }), ctx.query.t({ name: 'default', where: { id: { eq: 'z' } } })], { concurrency: 'unbounded' });
+			const d = yield* ctx.query.t({ name: 'default', where: { id: { eq: 'w' } } });
 			return [a, b, c, d];
 		}`),
 				invocation(),
@@ -533,7 +524,7 @@ describe('next guest runner', () => {
 			ok(
 				yield* runIn(
 					automation(`function* (_, ctx) {
-			yield* Effect.all([ctx.act({ 't.create': [{ a: 1 }] }, { key: 'k' }), ctx.schedule('b', {}, { key: 'q' }), ctx.notify({ to: [{ team: 'x' }], title: 'hi' }),
+			yield* Effect.all([ctx.create.t([{ a: 1 }], { key: 'k' }), ctx.schedule('b', {}, { key: 'q' }), ctx.notify({ to: [{ team: 'x' }], title: 'hi' }),
 				ctx.send('mail', { to: 'a' }), ctx.request('crm', { method: 'POST', path: '/x', output: { kind: 'json' } }), ctx.web.read('https://a.test')], { concurrency: 'unbounded' });
 		}`),
 					invocation(),
@@ -596,7 +587,7 @@ describe('next guest runner', () => {
 			const slow = ctx.web.read('https://slow.test');
 			const fast = Effect.gen(function* () {
 				yield* ctx.web.read('https://fast.test');
-				const [row] = yield* Effect.all([ctx.query({ t: { where: { id: { eq: 'x' } } } }), ctx.act({ 'a.create': [{}] }), ctx.act({ 'b.update': [{ target: { id: '0199a000-0000-7000-8000-000000000001', revision: 1 }, set: {} }] })], { concurrency: 'unbounded' });
+				const [row] = yield* Effect.all([ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } }), ctx.create.a([{}]), ctx.update.b([{ target: { id: '0199a000-0000-7000-8000-000000000001', revision: 1 }, set: {} }])], { concurrency: 'unbounded' });
 				return row;
 			});
 			return yield* Effect.all([slow, fast], { concurrency: 'unbounded' });
@@ -655,7 +646,7 @@ describe('next guest runner', () => {
 			const { bridge } = recorder(() => poisoned);
 			const o = yield* runIn(
 				automation(
-					'function* (_, ctx) { return yield* Effect.catchCause(Effect.as(ctx.query({ t: { where: { id: { eq: "x" } } } }), "resolved"), (cause) => Effect.succeed(Cause.squash(cause).code)); }'
+					'function* (_, ctx) { return yield* Effect.catchCause(Effect.as(ctx.query.t({ name: "default", where: { id: { eq: "x" } } }), "resolved"), (cause) => Effect.succeed(Cause.squash(cause).code)); }'
 				),
 				invocation(),
 				bridge
@@ -703,7 +694,7 @@ describe('next guest runner', () => {
 				ok(
 					yield* runIn(
 						automation(
-							'function* (_, ctx) { return [yield* Effect.catchTag(ctx.act({ "t.create": [{}] }), "ActRefused", (e) => Effect.succeed(e.message)), yield* Effect.catchTag(Effect.as(ctx.act({ "t.create": [{}] }), "committed"), "ActRefused", () => Effect.succeed("refused"))]; }'
+							'function* (_, ctx) { return [yield* Effect.catchTag(ctx.create.t([{}]), "ActRefused", (e) => Effect.succeed(e.message)), yield* Effect.catchTag(Effect.as(ctx.create.t([{}]), "committed"), "ActRefused", () => Effect.succeed("refused"))]; }'
 						),
 						invocation(),
 						bridge
@@ -732,7 +723,7 @@ describe('next guest runner', () => {
 				// the native family rides the failed run: the readable conflict message plus the rows that moved
 				expect(
 					yield* runIn(
-						automation('function* (_, ctx) { return yield* ctx.act({ "t.update": [{ target: { id: "row", revision: 1 }, set: {} }] }); }'),
+						automation('function* (_, ctx) { return yield* ctx.update.t([{ target: { id: "row", revision: 1 }, set: {} }]); }'),
 						invocation(),
 						bridge
 					)
@@ -746,7 +737,7 @@ describe('next guest runner', () => {
 					ok(
 						yield* runIn(
 							automation(
-								'function* (_, ctx) { return yield* Effect.catchTag(Effect.as(ctx.act({ "t.update": [{ target: { id: "row", revision: 1 }, set: {} }] }), "committed"), "ActConflict", () => Effect.succeed("conflict")); }'
+								'function* (_, ctx) { return yield* Effect.catchTag(Effect.as(ctx.update.t([{ target: { id: "row", revision: 1 }, set: {} }]), "committed"), "ActConflict", () => Effect.succeed("conflict")); }'
 							),
 							invocation(),
 							bridge
@@ -788,7 +779,7 @@ describe('next guest runner', () => {
 		Effect.gen(function* () {
 			const o = yield* runIn(
 				automation(
-					'function* (_, ctx) { yield* ctx.query({ t: { where: { id: { eq: "x" } } } }); yield* Effect.never; }'
+					'function* (_, ctx) { yield* ctx.query.t({ name: "default", where: { id: { eq: "x" } } }); yield* Effect.never; }'
 				)
 			);
 			expect(failure(o)).toMatchObject({
@@ -800,11 +791,11 @@ describe('next guest runner', () => {
 		})
 	);
 
-	it.live('counts each call as a crossing, not each batch', () =>
+	it.live('counts reads made together as one crossing, and every other call as its own', () =>
 		Effect.gen(function* () {
 			const o = yield* runIn(
 				automation(
-					'function* (_, ctx) {\n  yield* Effect.all([ctx.query({ t: { where: { id: { eq: "a" } } } }), ctx.query({ t: { where: { id: { eq: "b" } } } })], { concurrency: "unbounded" });\n  yield* Effect.all([ctx.query({ t: { where: { id: { eq: "c" } } } }), ctx.query({ t: { where: { id: { eq: "d" } } } })], { concurrency: "unbounded" });\n}'
+					'function* (_, ctx) {\n  yield* Effect.all([ctx.query.t({ name: "default" }), ctx.query.u({ name: "default" })], { concurrency: "unbounded" });\n  yield* Effect.all([ctx.web.read("https://a.test"), ctx.web.read("https://b.test"), ctx.web.read("https://c.test")], { concurrency: "unbounded" });\n}'
 				),
 				invocation(null, { crossings: 3 })
 			);
@@ -828,7 +819,7 @@ describe('next guest runner', () => {
 			const { bridge } = recorder(() => ({ ok: true, value: 'x'.repeat(600) }));
 			const o = yield* runIn(
 				automation(
-					'function* (_, ctx) { yield* ctx.query({ t: { where: { id: { eq: "a" } } } }); yield* ctx.query({ t: { where: { id: { eq: "b" } } } }); }'
+					'function* (_, ctx) { yield* ctx.query.t({ name: "default", where: { id: { eq: "a" } } }); yield* ctx.query.t({ name: "default", where: { id: { eq: "b" } } }); }'
 				),
 				invocation(null, { readBytes: 1_000 }),
 				bridge
@@ -849,7 +840,7 @@ describe('next guest runner', () => {
 				}));
 				const outcome = yield* runIn(
 					automation(
-						'function* (_, ctx) { return yield* Effect.all([ctx.query({ t: { where: { id: { eq: "a" } } } }), ctx.query({ t: { where: { id: { eq: "b" } } } })], { concurrency: "unbounded" }); }'
+						'function* (_, ctx) { return yield* Effect.all([ctx.query.t({ name: "default", where: { id: { eq: "a" } } }), ctx.query.t({ name: "default", where: { id: { eq: "b" } } })], { concurrency: "unbounded" }); }'
 					),
 					invocation(),
 					bridge
@@ -857,7 +848,7 @@ describe('next guest runner', () => {
 				expect(crossings.map((calls) => calls.length)).toEqual([2]);
 				expect(failure(outcome)).toEqual({
 					code: 'too_large',
-					message: `Could not read 't': too much data returned at once (${(total / 1024 / 1024).toFixed(1)} MB total, over the ${LIMITS.crossingBytes / 1024 / 1024} MB limit). Largest response: ${(each / 1024 / 1024).toFixed(1)} MB. At guest.mjs:2; page it with \`limit\` and the returned cursor, or \`select\` fewer fields.`
+					message: `Could not read 't': too much data returned at once (${(total / 1024 / 1024).toFixed(1)} MB total, over the ${LIMITS.crossingBytes / 1024 / 1024} MB limit). Largest response: ${(each / 1024 / 1024).toFixed(1)} MB. At guest.mjs:2; page it with \`limit\` and the returned cursor, read a narrower query, or \`omit\` what it does without.`
 				});
 			})
 	);
@@ -870,7 +861,7 @@ describe('next guest runner', () => {
 			let metered = 0n;
 			const o = yield* runIn(
 				automation(
-					'function* (_, ctx) { for (;;) { spin(10); yield* ctx.query({ t: { where: { id: { eq: "x" } } } }); } }',
+					'function* (_, ctx) { for (;;) { spin(10); yield* ctx.query.t({ name: "default", where: { id: { eq: "x" } } }); } }',
 					spin
 				),
 				invocation(),
@@ -891,7 +882,7 @@ describe('next guest runner', () => {
 			const o = yield* answeredLate(
 				runIn(
 					automation(
-						'function* (_, ctx) { for (let i = 0; i < 3; i++) yield* ctx.query({ t: { where: { id: { eq: "x" } } } }); return "done"; }'
+						'function* (_, ctx) { for (let i = 0; i < 3; i++) yield* ctx.query.t({ name: "default", where: { id: { eq: "x" } } }); return "done"; }'
 					),
 					invocation(),
 					bridge,
@@ -922,25 +913,21 @@ describe('next guest runner', () => {
 						select: { fields: null, relations: {} }
 					});
 				};
-				const answer = { t: { rows: [{ id: 'x' }], next: null }, u: { rows: [], next: null } };
+				const answer = { rows: [{ id: 'x' }], next: null };
 				const { crossings, bridge } = recorder(() => ({ ok: true, value: answer }));
-				const request = {
-					t: { where: { id: { eq: 'x' } }, fields: ['id'] },
-					't.lines': { limit: 5 },
-					u: { limit: 1 }
-				};
+				const request = { name: 'default', where: { id: { eq: 'x' } }, omit: ['lines'], limit: 5 };
 				const o = yield* runIn(
-					automation(`function* (_, ctx) { return yield* ctx.query(${JSON.stringify(request)}); }`),
+					automation(`function* (_, ctx) { return yield* ctx.query.t(${JSON.stringify(request)}); }`),
 					invocation(null, { crossings: 1 }),
 					bridge,
 					{ lower_read: stub }
 				);
 				expect(ok(o)).toEqual(answer);
 				expect(crossings.map((c) => c.length)).toEqual([1]);
-				expect(lowered).toEqual([['query', request]]);
+				expect(lowered).toEqual([['query', 't', request]]);
 			})
 	);
-	it.live('lowers an atomic write map to one crossing', () =>
+	it.live('lowers a transaction to one crossing', () =>
 		Effect.gen(function* () {
 			const { crossings, bridge } = recorder((call) => ({
 				ok: true,
@@ -949,9 +936,9 @@ describe('next guest runner', () => {
 				} : null
 			}));
 			const o = yield* runIn(automation(`function* (_, ctx) {
-				return (yield* ctx.act({ 'a.create': [{ x: 1 }], 'b.update': [] })).output;
+				return (yield* ctx.transaction([ctx.create.a([{ x: 1 }]), ctx.update.b([])])).output;
 			}`), invocation(), bridge);
-			expect(ok(o)).toEqual({ 'a.create': null, 'b.update': null });
+			expect(ok(o)).toEqual([null, null]);
 			expect(crossings).toEqual([[{
 				_tag: 'act', acts: [
 					{ model: 'a', verb: 'create', input: [{ x: 1 }] },
@@ -967,20 +954,20 @@ describe('next guest runner', () => {
 				error: {
 					kind: 'fuselage',
 					code: 'invalid',
-					message: "'u.nope' is not a read layer u declares"
+					message: "'u' declares no query 'nope'"
 				}
 			}));
 			expect(
 				ok(
 					yield* runIn(
 						automation(
-							`function* (_, ctx) { return yield* Effect.catchCause(ctx.query({ t: {}, 'u.nope': {} }), (cause) => { const e = Cause.squash(cause); return Effect.succeed(e.code + ' ' + e.message); }); }`
+							`function* (_, ctx) { return yield* Effect.catchCause(ctx.query.u({ name: 'nope' }), (cause) => { const e = Cause.squash(cause); return Effect.succeed(e.code + ' ' + e.message); }); }`
 						),
 						invocation(),
 						bridge
 					)
 				)
-			).toBe("invalid 'u.nope' is not a read layer u declares");
+			).toBe("invalid 'u' declares no query 'nope'");
 		})
 	);
 
@@ -1276,7 +1263,7 @@ describe('next guest globals', () => {
 	it.live('ignores tenant snapshot properties and evaluates source in a fresh isolated heap', () =>
 		Effect.gen(function* () {
 			const source = automation(
-				`function* (_, ctx) { return [++globalThis.count, crypto.randomUUID(), yield* ctx.query({ t: { where: { id: { eq: 'x' } } } })]; }`,
+				`function* (_, ctx) { return [++globalThis.count, crypto.randomUUID(), yield* ctx.query.t({ name: 'default', where: { id: { eq: 'x' } } })]; }`,
 				'globalThis.count = 0;'
 			);
 			const built = yield* sourceProgram(source);

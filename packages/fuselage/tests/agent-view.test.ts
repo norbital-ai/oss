@@ -321,9 +321,7 @@ describe('source edits on the panel', () => {
 		);
 		expect(stepView('task', { action: 'read', task_id: 'c' }).verb).toBe('Checked a subagent');
 		expect(stepView('task', { action: 'stop', task_id: 'c' }).verb).toBe('Stopped a subagent');
-		expect(stepView('query', { request: { orders: { limit: 5 }, sys_user: {} } }).target).toBe(
-			'orders, sys user'
-		);
+		expect(stepView('query', { model: 'sys_user', read: { name: 'default', limit: 5 } }).target).toBe('sys user');
 	});
 });
 
@@ -711,7 +709,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			...Array.from({ length: 12 }, (_, i) => ({
 				seq: i + 1,
 				tool: 'query',
-				args: JSON.stringify({ request: { contacts: { limit: 4, after: `c${i}` } } }),
+				args: JSON.stringify({ model: 'contacts', read: { name: 'default', limit: 4, after: `c${i}` } }),
 				ms: 5,
 				ok: true,
 				summary: 'contacts: 4 rows'
@@ -727,7 +725,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			{
 				seq: 14,
 				tool: 'query',
-				args: JSON.stringify({ request: { contacts: { limit: 1 } } }),
+				args: JSON.stringify({ model: 'contacts', read: { name: 'default', limit: 1 } }),
 				ms: 4,
 				ok: true,
 				summary: 'contacts: 1 row'
@@ -771,13 +769,13 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 
 	it('detects interleaved multi-tool loops (A, B, A, B, A, B) losslessly in compressTraceFlow', () => {
 		const interleaved = [
-			{ seq: 1, tool: 'query', args: '{"request":{"companies":{}}}', ms: 5, ok: true, summary: 'companies: 3 rows' },
-			{ seq: 2, tool: 'query', args: '{"request":{"contacts":{"where":{"company":"c1"}}}}', ms: 3, ok: true, summary: 'contacts: 1 row' },
-			{ seq: 3, tool: 'query', args: '{"request":{"projects":{"where":{"company":"c1"}}}}', ms: 4, ok: true, summary: 'projects: 2 rows' },
-			{ seq: 4, tool: 'query', args: '{"request":{"contacts":{"where":{"company":"c2"}}}}', ms: 3, ok: true, summary: 'contacts: 2 rows' },
-			{ seq: 5, tool: 'query', args: '{"request":{"projects":{"where":{"company":"c2"}}}}', ms: 4, ok: true, summary: 'projects: 1 row' },
-			{ seq: 6, tool: 'query', args: '{"request":{"contacts":{"where":{"company":"c3"}}}}', ms: 2, ok: false, summary: 'timeout' },
-			{ seq: 7, tool: 'query', args: '{"request":{"projects":{"where":{"company":"c3"}}}}', ms: 3, ok: true, summary: 'projects: 0 rows' }
+			{ seq: 1, tool: 'query', args: '{"model":"companies","read":{"name":"default"}}', ms: 5, ok: true, summary: 'companies: 3 rows' },
+			{ seq: 2, tool: 'query', args: '{"model":"contacts","read":{"name":"default","where":{"company":"c1"}}}', ms: 3, ok: true, summary: 'contacts: 1 row' },
+			{ seq: 3, tool: 'query', args: '{"model":"projects","read":{"name":"default","where":{"company":"c1"}}}', ms: 4, ok: true, summary: 'projects: 2 rows' },
+			{ seq: 4, tool: 'query', args: '{"model":"contacts","read":{"name":"default","where":{"company":"c2"}}}', ms: 3, ok: true, summary: 'contacts: 2 rows' },
+			{ seq: 5, tool: 'query', args: '{"model":"projects","read":{"name":"default","where":{"company":"c2"}}}', ms: 4, ok: true, summary: 'projects: 1 row' },
+			{ seq: 6, tool: 'query', args: '{"model":"contacts","read":{"name":"default","where":{"company":"c3"}}}', ms: 2, ok: false, summary: 'timeout' },
+			{ seq: 7, tool: 'query', args: '{"model":"projects","read":{"name":"default","where":{"company":"c3"}}}', ms: 3, ok: true, summary: 'projects: 0 rows' }
 		];
 		const flow = compressTraceFlow(interleaved);
 		expect(flow).toHaveLength(2);
@@ -803,9 +801,9 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			'{"broken json'
 		] as const;
 		const loopedWithFailure = [
-			{ seq: 1, tool: 'query', args: '{"request":{"items":{}}}', ms: 10, ok: true, summary: 'items: 2 rows' },
-			{ seq: 2, tool: 'query', args: '{"request":{"items":{}}}', ms: 12, ok: false, summary: longA },
-			{ seq: 3, tool: 'query', args: '{"request":{"items":{}}}', ms: 8, ok: true, summary: 'items: 3 rows' },
+			{ seq: 1, tool: 'query', args: '{"model":"items","read":{"name":"default"}}', ms: 10, ok: true, summary: 'items: 2 rows' },
+			{ seq: 2, tool: 'query', args: '{"model":"items","read":{"name":"default"}}', ms: 12, ok: false, summary: longA },
+			{ seq: 3, tool: 'query', args: '{"model":"items","read":{"name":"default"}}', ms: 8, ok: true, summary: 'items: 3 rows' },
 			{ seq: 4, tool: 'query', args: brokenJson, ms: 3, ok: false, summary: xss },
 			{ seq: 5, tool: 'http', args: JSON.stringify({ url: bidi }), ms: 9, ok: true, summary: bidi }
 		];

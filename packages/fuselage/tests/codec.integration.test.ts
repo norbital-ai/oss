@@ -36,11 +36,11 @@ const manifest: EngineManifest = {
 	relationships: { 'breaks.shift': { to: 'shifts', inverse: 'breaks', owned: true } },
 	exposures: {
 		shifts: {
-			outputs: { default: { shifts: { fields: 'all' } } },
+			queries: { default: { shifts: { fields: 'all' } } },
 			create: { columns: { shifts: cols, 'shifts.breaks': ['name', 'span'] } },
 			update: { columns: { shifts: cols } }
 		},
-		breaks: { outputs: { default: { breaks: { fields: 'all' } } } }
+		breaks: { queries: { default: { breaks: { fields: 'all' } } } }
 	}
 };
 
@@ -209,7 +209,7 @@ describe('codec: the update callback reads `before` in wire form', () => {
 								exposures: {
 									...manifest.exposures,
 									shifts: {
-										outputs: { default: { shifts: { fields: 'all' } } },
+										queries: { default: { shifts: { fields: 'all' } } },
 										update: { columns: { shifts: cols }, transform: true }
 									}
 								}

@@ -1,6 +1,6 @@
 // The typed operations on a page context use the same names, rows and inputs as server code. A read is `query` (and
 // `history` for one record's revisions), the same name and arguments as server code's `ctx.query`, answering a `Query<T>`: live where a
-// component reads it, one read where it is awaited outside one, and an Effect to `yield*`. Acts, starts, uploads,
+// component reads it, one read where it is awaited outside one, and an Effect to `yield*`. Writes, starts, uploads,
 // conversions, approval decisions and the session are Effects failing with typed tags; `clock`, `file_url`,
 // `t` and `actor` stay plain. Pages run Effects on the ui edge (`run`, `fork`, `attach` from `@norbital-ai/ui/effect`).
 // A failure's `message` is written for the person: print `.error.message` as it is, in any of the page's languages.
@@ -12,19 +12,16 @@ import type { AutomationSpecOf } from '../decl/runtime/names.ts';
 import type { StartOutput } from '../decl/runtime/facilities.ts';
 import type { SyncControlInput } from '../decl/runtime/sync.ts';
 import type {
-	ActMap,
-	ActMapInput,
-	ActMapOutput,
-	ActOptions,
 	Committed,
 	HistoryOptions,
 	MessageKey,
 	PendingApproval,
-	ReadAnswer,
-	ReadRequest,
-	ReadRequestBase,
+	QueryAnswer,
+	Read,
+	ReadBase,
 	Revision,
-	Running
+	Running,
+	Writer
 } from '../decl/ctx.ts';
 import type { ConvertSource, PreviewPdfOptions, Unavailable } from '@norbital-ai/host-api';
 import type {
@@ -54,8 +51,8 @@ import type { WireRead } from '../protocol/wire.ts';
  * A page's read (`ctx.query`, `ctx.history`). Bind the handle once in `<script>` (or `$derived` when its inputs
  * are reactive) and read `.current`, `.loading` and `.error` in markup. It subscribes on the first reactive read,
  * unsubscribes 30 s after its last reader is destroyed, and shares one subscription across identical reads.
- * Do not call `ctx.query(...)` / `ctx.history(...)` inline inside `{#await ...}`, `{...}`, or `{@const ...}` markup
- * (each reactive pass allocates a new handle); in an async event handler outside reactivity, `await ctx.query(...)`
+ * Do not call `ctx.query.<model>(...)` / `ctx.history(...)` inline inside `{#await ...}`, `{...}`, or `{@const ...}` markup
+ * (each reactive pass allocates a new handle); in an async event handler outside reactivity, `await ctx.query.<model>(...)`
  * performs a one-shot read. It is also an Effect, so it `yield*`s in a page's Effect code. `read` is its wire form.
  */
 export interface Query<out T>
@@ -77,16 +74,16 @@ export type ReadPermissions = {
 	/** Why the latest rows could not be judged; the next change of the rows judges them again. */
 	readonly error: ReadFailed | TransportFailed | undefined;
 };
-/** A live read whose rows' permissions come with it (`query(request, { permissions })`). Awaited, it answers its rows alone. */
+/** A live read whose rows' permissions come with it (`{ permissions }`). Awaited, it answers its rows alone. */
 export interface PermittedQuery<out T> extends Query<T> {
 	readonly permissions: ReadPermissions;
 }
 /**
- * A caller-authorized write: committed output, a held approval proposal, or `running` (the write outlived the person-wait
+ * A decision on a held write: committed output, a held approval proposal, or `running` (it outlived the person-wait
  * and continues as a run, followed with ui's `RunStatus`) succeeds; refusal, conflict and uncertain settlement are typed
  * failures, each `message` ready to show in the viewer's language.
  */
-type PageAct<O> = Effect.Effect<
+type PageDecision<O> = Effect.Effect<
 	Committed<O> | PendingApproval | Running,
 	ActRefused | ActConflict | ActUnknown | ProtocolFailed
 >;
@@ -131,39 +128,52 @@ type ApprovalFilter = {
 	all?: boolean;
 };
 
-/** The typed members of a page context; a page reads and acts as its viewer, so rows are caller rows. */
-export interface PageFuselage {
-	/** Re-reads mounted queries, surfaces read failures, and waits for their subscribers to receive the answers. */
-	refresh(): Effect.Effect<void, ReadFailed | TransportFailed>;
+/** One model's reads on a page: `ctx.query.orders({ name: 'list', where: { … }, limit: 100 })`. */
+export interface PageModelQuery<C extends string> {
 	/**
-	 * A read request, as server code's `ctx.query`: roots (models with `outputs`) and their declared layers in one read, the
-	 * answer typed from the named layers; live by every row it read, layers included.
+	 * A read of one of the model's declared queries, as server code's `ctx.query`: the name fixes the row's fields and
+	 * joins, `omit` drops what this read does without; live by every row it read, joined ones included.
 	 * Bind the handle once in `<script>`. Use `$derived` if its inputs change. Read `orders.loading`, `orders.current`
 	 * and `orders.error` in markup: the first load, the last good answer and the latest answer's failure.
-	 * Avoid calling `ctx.query(…)` inline inside `{#await …}` or markup expressions.
-	 * Awaiting inside an async event handler reads once.
-	 * @param request Declared roots and layers with caller-scoped filters and pagination; it never bypasses policies.
-	 * @returns A Query whose `error` marks `current` as an answer retained from before a failure. Each root contains its own page or aggregate.
+	 * Avoid calling it inline inside `{#await …}` or markup expressions. Awaiting inside an async event handler reads once.
+	 * @returns A Query whose `error` marks `current` as an answer retained from before a failure.
 	 * @see Query
 	 * @example
-	 * const orders = $derived(ctx.query({
-	 * 	orders: { where: { status: { eq: 'issued' } }, fields: ['number', 'total'], order_by: { due_on: 'asc' }, limit: 100,
-	 * 		party: { fields: ['name'] }, lines: { fields: ['quantity', 'net'] } }
+	 * const orders = $derived(ctx.query.orders({
+	 * 	name: 'list', where: { status: { eq: 'issued' } }, order_by: { due_on: 'asc' }, limit: 100
 	 * }));
+	 * // orders.current?.rows[0]?.number
 	 */
-	query<const R extends ReadRequestBase>(request: ReadRequest<R>): Query<ReadAnswer<R>>;
+	<const R extends ReadBase<C>>(read: Read<C, R>): Query<QueryAnswer<C, R>>;
 	/**
-	 * The same read with each root row's field and operation permissions, live with it: what the viewer may change,
+	 * The same read with each row's field and operation permissions, live with it: what the viewer may change,
 	 * delete or propose. They follow the rows on the same stream, so the rows never wait on them.
 	 * @param options.permissions `true` for the rows as records; `{ parent }` for child rows edited through their parent.
 	 * @example
-	 * const orders = ctx.query({ orders: { limit: 50 } }, { permissions: true });
+	 * const orders = ctx.query.orders({ name: 'list', limit: 50 }, { permissions: true });
 	 * const may = (id: string) => orders.permissions.rows.orders?.[id]?.delete.allowed === true;
 	 */
-	query<const R extends ReadRequestBase>(
-		request: ReadRequest<R>,
+	<const R extends ReadBase<C>>(
+		read: Read<C, R>,
 		options: { readonly permissions: PermissionScope }
-	): PermittedQuery<ReadAnswer<R>>;
+	): PermittedQuery<QueryAnswer<C, R>>;
+}
+
+/**
+ * The typed members of a page context; a page reads and writes as its viewer, so rows are caller rows. Its writes (`Writer`) may
+ * also answer `running`, and fail `ProtocolFailed`.
+ */
+export interface PageFuselage extends Writer<Running, ProtocolFailed> {
+	/** Re-reads mounted queries and waits until each subscriber has its answer. */
+	refresh(): Effect.Effect<void, ReadFailed | TransportFailed>;
+	/**
+	 * Reads by model and query name: the name fixes the rows' fields and joins. Reads started together travel as one.
+	 * @returns A live `Query` of the answer: `{ rows, next, total }`, or the totals an `aggregate` asks for.
+	 * @see PageModelQuery
+	 * @example
+	 * const orders = ctx.query.orders({ name: 'list', where: { status: { eq: 'issued' } }, limit: 100 });
+	 */
+	readonly query: { readonly [C in ReadableName]: PageModelQuery<C> };
 	/** A record's revisions, oldest first, up to an instant, a revision or just before an approval request. */
 	history<C extends string>(
 		model: Is<C, ReadableName>,
@@ -175,13 +185,11 @@ export interface PageFuselage {
 	 * workspace zone, ticking only while the page is visible. Without one, a fixed snapshot taken when the page opened.
 	 */
 	clock(unit?: 'minute' | 'hour' | 'day'): PageClock;
-	/** Whether deleting these records would commit (`allow`), be held for approval (`approve`) or be refused (`refuse`), in one read. */
+	/** Whether deleting these records would commit, be held for approval or be refused, in one read. */
 	delete_verdict<C extends string>(
 		model: Is<C, ReadableName>,
 		ids: readonly NoInfer<Id<C>>[]
 	): PageCall<'allow' | 'approve' | 'refuse', TransportFailed | ProtocolFailed>;
-	/** Plans every named generated write together and commits them as one statement. */
-	act<const A extends ActMap>(acts: ActMapInput<A>, options?: ActOptions): PageAct<ActMapOutput<A>>;
 	/**
 	 * Starts an automation as the viewer (their policy's `capabilities.automations`). A `call` is the page RPC, the one
 	 * request/response path to server code: it runs in this request and answers its declared output. A job queues one
@@ -203,8 +211,8 @@ export interface PageFuselage {
 			}
 		: PageRun<A>;
 	/**
-	 * Native sync controls, separate from automation calls and schedules; execution stays visible in the run ledger as
-	 * `<model>.sync.<name>`, and the handle's run id follows progress and the exported file. Grants as `SyncControlInput`.
+	 * Native sync controls: the run is `<model>.sync.<name>` in the run ledger, and its id follows progress and the exported
+	 * file. Grants as `SyncControlInput`.
 	 * @example
 	 * ctx.sync_control('work_logs', 'work_sheet', { mode: 'import', file, context: { company } });
 	 */
@@ -239,8 +247,7 @@ export interface PageFuselage {
 	 */
 	file_url(ref: Pick<FileRef, 'id'>, options?: FileUrlOptions): string;
 	/**
-	 * Fetches a stored file's raw bytes as a `Uint8Array` (the original, or an image preview with
-	 * `{ preview: 64 | 512 | 1024 }`). Uses the viewer's session, returns typed `ReadFailed | TransportFailed`
+	 * A stored file's bytes: the original, or an image preview as `file_url` answers. Uses the viewer's session, returns typed `ReadFailed | TransportFailed`
 	 * failures, and cancels the underlying request cleanly when the calling fiber is interrupted.
 	 */
 	file_bytes(
@@ -264,7 +271,7 @@ export interface PageFuselage {
 				decision: 'approve' | 'reject' | 'request_changes' | 'withdraw';
 				reason?: string;
 			}
-		): PageAct<ApprovalDecided>;
+		): PageDecision<ApprovalDecided>;
 		/** One request's view (its steps, timeline and the viewer's moves); `null` when not visible. */
 		get(id: RequestId): PageCall<ApprovalView | null, TransportFailed | ProtocolFailed>;
 		/** The requests the viewer may see, newest first: live by every request's moves where a component reads it. */
@@ -273,8 +280,8 @@ export interface PageFuselage {
 	/** A message of `+messages.ts` in the page's locale, `{name}` placeholders filled from `vars`. */
 	t(key: MessageKey, vars?: { readonly [name: string]: string | number }): string;
 	/**
-	 * On-page sign-in: `send_code` texts or emails a six-digit code, `verify` proves it, signs the viewer in — a
-	 * newcomer joins where the workspace declares `signup` — and reloads the page as them. A refusal is a `Refusal`. ui's
+	 * On-page sign-in: `send_code` texts or emails a six-digit code; `verify` signs the viewer in (a newcomer joins where
+	 * the workspace declares `signup`) and reloads the page. A refusal is a `Refusal`. ui's
 	 * `<PhoneVerify {ctx} session={ctx.session} />` is the whole control.
 	 */
 	session: {
@@ -283,6 +290,6 @@ export interface PageFuselage {
 	};
 	/** Who the page runs as; `null` before a visitor page has one. */
 	actor: Actor | null;
-	/** The policies the actor holds: what a page checks to show or hide what a policy grants. */
+	/** The policies the actor holds, for showing or hiding what one grants. */
 	policies: readonly PolicyName[];
 }

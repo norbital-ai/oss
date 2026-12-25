@@ -81,7 +81,7 @@ const withDb = (db: TenantDbShape) =>
 			auth: Authority = admin,
 			options: Partial<WriteEngine> = {},
 			parent?: RecordParentContext,
-			output?: string
+			query?: string
 		) => {
 			const engine: WriteEngine = { manifest, db, ...options };
 			const reads = read_engine({ manifest: engine.manifest, db });
@@ -99,7 +99,7 @@ const withDb = (db: TenantDbShape) =>
 								model,
 								id,
 								select: { fields: null, relations: {} },
-								...(output === undefined ? {} : { output })
+								...(query === undefined ? {} : { query })
 							})),
 							{ as: 'caller', authority: auth },
 							bindings
@@ -115,9 +115,9 @@ const withDb = (db: TenantDbShape) =>
 			auth: Authority = admin,
 			options: Partial<WriteEngine> = {},
 			parent?: RecordParentContext,
-			output?: string
+			query?: string
 		) =>
-			batch(model, [id], auth, options, parent, output).pipe(
+			batch(model, [id], auth, options, parent, query).pipe(
 				Effect.map(([advice]) => advice ?? null)
 			);
 		return { db, write, create, capabilities, batch };
@@ -131,7 +131,7 @@ it.live(
 			const { parent, child } = yield* create();
 			const source: EngineManifest = {
 				...manifest,
-				exposures: { ...manifest.exposures, lines: { outputs: { default: { lines: { fields: 'all' } } } } }
+				exposures: { ...manifest.exposures, lines: { queries: { default: { lines: { fields: 'all' } } } } }
 			};
 			const readOnly = grants('lines', { create: [], update: [], delete: [] });
 			const layer = { 'orders.lines': ['label', 'amount'] };
@@ -254,7 +254,7 @@ it.live('free links and declared unlinks gain only their nested foreign-key capa
 			...manifest,
 			exposures: {
 				...manifest.exposures,
-				tags: { outputs: { default: { tags: { fields: 'all' } } }, create: { columns: { tags: ['name'] } } }
+				tags: { queries: { default: { tags: { fields: 'all' } } }, create: { columns: { tags: ['name'] } } }
 			}
 		};
 		const records = yield* write('tags', 'create', [{ name: 'Free' }], source);
@@ -282,7 +282,7 @@ it.live('free links and declared unlinks gain only their nested foreign-key capa
 	})
 );
 
-it.live('publishes the fields of the output the caller reads; an output it lacks hides them', () =>
+it.live('publishes the fields of the query the caller reads; a query it lacks hides them', () =>
 	Effect.gen(function* () {
 		const { create, capabilities } = yield* setup();
 		const { parent } = yield* create();
@@ -291,7 +291,7 @@ it.live('publishes the fields of the output the caller reads; an output it lacks
 			...manifest,
 			exposures: {
 				...manifest.exposures,
-				orders: { ...orders, outputs: { ...orders.outputs, brief: { orders: { fields: ['note', 'status'] } } } }
+				orders: { ...orders, queries: { ...orders.queries, brief: { orders: { fields: ['note', 'status'] } } } }
 			}
 		};
 		const auth = authority({
@@ -318,7 +318,7 @@ it.live('publishes the fields of the output the caller reads; an output it lacks
 		expect(caps?.update.allowed).toBe(true);
 		expect(JSON.stringify(caps)).not.toContain('number');
 		expect(JSON.stringify(caps)).not.toContain('title');
-		// the default output is not granted: reading it is refused
+		// the default query is not granted: reading it is refused
 		expect(
 			yield* Effect.flip(capabilities('orders', parent, auth, { manifest: source }))
 		).toMatchObject({ code: 'forbidden' });
@@ -459,7 +459,7 @@ it.live(
 				exposures: {
 					...manifest.exposures,
 					tags: {
-						outputs: { default: { tags: { fields: 'all' } } },
+						queries: { default: { tags: { fields: 'all' } } },
 						create: { columns: { tags: ['name'] } },
 						update: { columns: { tags: ['name'] } }
 					}
@@ -565,7 +565,7 @@ it.live(
 				...manifest,
 				exposures: {
 					...manifest.exposures,
-					lines: { outputs: { default: { lines: { fields: 'all' } } } }
+					lines: { queries: { default: { lines: { fields: 'all' } } } }
 				}
 			};
 			const auth = authority({
@@ -669,7 +669,7 @@ it.live('a delete verdict reads every record once and judges them in one verdict
 	})
 );
 
-it.effect('exposure reports redacted non-hidden fields omitted by a narrow read output', () =>
+it.effect('exposure reports redacted non-hidden fields omitted by a narrow query', () =>
 	Effect.gen(function* () {
 		const orders = required(manifest.models['orders']);
 		const ordersExposure = required(manifest.exposures['orders']);
@@ -690,8 +690,8 @@ it.effect('exposure reports redacted non-hidden fields omitted by a narrow read 
 				...manifest.exposures,
 				orders: {
 					...ordersExposure,
-					outputs: {
-						...ordersExposure.outputs,
+					queries: {
+						...ordersExposure.queries,
 						logistics: { orders: { fields: ['title'] } }
 					}
 				}
@@ -708,7 +708,7 @@ it.effect('exposure reports redacted non-hidden fields omitted by a narrow read 
 			}
 		});
 		const exposed = yield* exposure(source, narrow);
-		expect(exposed['orders']?.output).toBe('logistics');
+		expect(exposed['orders']?.query).toBe('logistics');
 		expect(Object.keys(exposed['orders']?.fields ?? {})).toEqual(['title']);
 		expect(exposed['orders']?.redacted).toMatchObject({
 			note: {},

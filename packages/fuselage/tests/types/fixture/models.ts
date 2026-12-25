@@ -31,7 +31,7 @@ export const customers = model('customers', {
 		email_chain: { kind: 'text', computed: 'upper(email_lower)' }
 	},
 
-	outputs: { default: { fields: 'all' }, directory: { fields: ['name', 'tier'] } },
+	queries: { default: { fields: 'all' }, directory: { fields: ['name', 'tier'] } },
 	create: {
 		fields: ['name', 'email', 'tier'],
 		filled: { fields: ['name'] },
@@ -121,7 +121,7 @@ export const orders = model('orders', {
 		ordered: { locked: { status: { eq: 'ordered' } } }
 	},
 
-	outputs: {
+	queries: {
 		default: { fields: 'all', customer: { fields: ['name', 'tier'] }, lines: { fields: 'all' } },
 		logistics: { fields: ['number', 'status', 'customer'], lines: { fields: ['item', 'qty'] } }
 	},
@@ -129,23 +129,22 @@ export const orders = model('orders', {
 		fields: ['customer', 'note', 'due'],
 		lines: { fields: ['item', 'qty', 'price'] },
 		transform: function* (rows, ctx) {
-			const known = yield* ctx.query({
-				customers: {
+			const known = yield* ctx.query.customers({
+					name: 'default',
 					where: { id: { in: rows.map((r) => r.after.customer) } },
-					fields: ['tier']
-				}
-			});
-			const at = rows.findIndex((r) => !known.customers.rows.some((c) => c.id === r.after.customer));
+				});
+			const at = rows.findIndex((r) => !known.rows.some((c) => c.id === r.after.customer));
 			if (at >= 0) return yield* ctx.refuse('errors.refused', { field: 'customer', row: at });
 			return rows.map(({ set }) => ({ ...set, placed_at: ctx.now }));
 		},
 		effect: function* (changes, ctx) {
-			const buyers = yield* ctx.query({ customers: {
-				where: { id: { in: changes.map(({ after }) => after.customer) } }, fields: ['name']
-			} });
+			const buyers = yield* ctx.query.customers({
+				name: 'default',
+				where: { id: { in: changes.map(({ after }) => after.customer) } },
+			});
 			for (const { after } of changes) yield* ctx.notify({
 				title: `New order ${after.number}`,
-				description: buyers.customers.rows.find((c) => c.id === after.customer)?.name ?? '',
+				description: buyers.rows.find((c) => c.id === after.customer)?.name ?? '',
 				to: [{ team: finance }], via: [whatsapp_account],
 				attachments: [{ document: { html: `<h1>${after.number}</h1>` }, to: 'pdf', name: 'order.pdf' }],
 				link: { model: 'orders', id: after.id }
@@ -166,9 +165,7 @@ export const orders = model('orders', {
 		},
 		effect: function* (changes, ctx) {
 			const moved = changes.filter(({ before, after }) => before.status !== after.status);
-			if (moved.length > 0) yield* ctx.act({
-				'orders.update': moved.map(({ after }) => ({ target: after, set: { note: 'moved' } }))
-			});
+			if (moved.length > 0) yield* ctx.update.orders(moved.map(({ after }) => ({ target: after, set: { note: 'moved' } })));
 		}
 	},
 	delete: {
@@ -240,13 +237,11 @@ export const orders_sheet = sync('orders', 'sheet', {
 	},
 	context: { since: { kind: 'date' } },
 	read: function* ({ records, context }, ctx) {
-		const known = yield* ctx.query({
-			customers: {
+		const known = yield* ctx.query.customers({
+				name: 'default',
 				where: { name: { in: records.map((r) => r.customer) } },
-				fields: ['name']
-			}
-		});
-		const id_of = (name: string) => known.customers.rows.find((c) => c.name === name)?.id;
+			});
+		const id_of = (name: string) => known.rows.find((c) => c.name === name)?.id;
 		return {
 			rows: records.flatMap((r) => {
 				const customer = id_of(r.customer);
@@ -263,13 +258,11 @@ export const orders_sheet = sync('orders', 'sheet', {
 		};
 	},
 	write: function* ({ context }, ctx) {
-		const open = yield* ctx.query({
-			orders: {
+		const open = yield* ctx.query.orders({
+				name: 'default',
 				where: { due: { gte: context.since } },
-				fields: ['customer', 'note']
-			}
-		});
-		return open.orders.rows.map((o) => ({ customer: String(o.customer), note: o.note }));
+			});
+		return open.rows.map((o) => ({ customer: String(o.customer), note: o.note }));
 	}
 });
 
@@ -287,7 +280,7 @@ export const order_lines = model('order_lines', {
 		}
 	},
 
-	outputs: { default: { fields: 'all' } }
+	queries: { default: { fields: 'all' } }
 });
 
 export const notices = model('notices', {
@@ -301,7 +294,7 @@ export const notices = model('notices', {
 		received_at: { kind: 'instant' }
 	},
 
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	indexes: {
 		find: { text: ['subject'] },
 		semantic: { semantic: { fields: ['subject'], model: 'text_small', dim: 1536 } }
@@ -342,7 +335,7 @@ export const notice_notes = model('notice_notes', {
 		note: { kind: 'text' }
 	},
 	constraints: { one_notice: { unique: ['notice'], import_key: true } },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['notice', 'note'] },
 	update: { fields: ['note'] }
 });
@@ -382,7 +375,7 @@ export const sites = model('sites', {
 		no_overlapping_sites: { no_overlap: 'open', per: ['name'] },
 		zoned: { locked: { zone: { is_null: false } } }
 	},
-	outputs: {
+	queries: {
 		default: { fields: ['name', 'location', 'customer', 'open', 'rating', 'checklist'] },
 		summary: { fields: ['name', 'open'] }
 	},
@@ -401,7 +394,7 @@ export const products = model('products', {
 		price: { kind: 'decimal', scale: 2, optional: true },
 		commission_factor: { kind: 'decimal', scale: 4, optional: true }
 	},
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	update: { fields: ['commission_factor'] }
 });
 
@@ -439,7 +432,7 @@ export const entries = model('entries', {
 		event_status: { kind: 'enum', values: ['confirmed', 'tentative', 'cancelled'] },
 		filed: { kind: 'bool', default: false }
 	},
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	update: { fields: ['filed'] }
 });
 
@@ -478,5 +471,5 @@ export const base = {
 	description: 'x',
 	record_label: 'record.note',
 	fields: { note: { kind: 'text', optional: true } },
-	outputs: { default: { fields: 'all' } }
+	queries: { default: { fields: 'all' } }
 } as const;

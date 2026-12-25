@@ -115,7 +115,7 @@ function haversine(a: { lat: number; lng: number }, b: { lat: number; lng: numbe
 }
 
 /**
- * One row's evaluation. A relation predicate is decided only in SQL, which scopes each hop by the reader's root output
+ * One row's evaluation. A relation predicate is decided only in SQL, which scopes each hop by the reader's root query
  * (access/authority.ts): the in-memory evaluator reads no related rows, so it has one scoping rule fewer to keep.
  */
 export type EvalEnv = {
@@ -147,10 +147,10 @@ function info(env: EvalEnv, c: string, name: string): FieldInfo {
 			: ` (fields: ${fields.slice(0, 30).join(', ')}${fields.length > 30 ? `, … +${fields.length - 30}` : ''})`;
 	throw invalid(`unknown field '${name}' on '${c}'${hint}`);
 }
-/** Admit a row through one output, or any granted output for related-row and write visibility. */
-export function canRead(env: EvalEnv, model: string, row: RowData, output?: string): boolean {
+/** Admit a row through one query, or any granted query for related-row and write visibility. */
+export function canRead(env: EvalEnv, model: string, row: RowData, query?: string): boolean {
 	if (env.authority == null) return true;
-	const predicates = readPredicates(env.authority, model, output);
+	const predicates = readPredicates(env.authority, model, query);
 	return predicates === undefined || predicates.some((where) =>
 		evaluate(env, model, where, row)
 	);
@@ -317,7 +317,7 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 		case 'similar':
 		case 'sync':
 			throw invalid(`$${p.t} is decided by a read, not in memory`);
-		// a relation is decided only in SQL, scoped by the reader's root output: one rule, never a second in memory
+		// a relation is decided only in SQL, scoped by the reader's root query: one rule, never a second in memory
 		case 'one':
 		case 'many':
 		case 'count':

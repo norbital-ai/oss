@@ -1,4 +1,4 @@
-// Whatever a page's `.error.message` can print, from `ctx.query`, `ctx.run` or `ctx.act`, is a sentence for its reader in
+// Whatever a page's `.error.message` can print, from `ctx.query`, `ctx.run` or a write, is a sentence for its reader in
 // their language: what happened and what to do next, with no id, class name, path or code in it.
 import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
@@ -30,9 +30,7 @@ const printed = (verb: 'query' | 'run' | 'act', locale: string, answer: () => Re
 			actor: null,
 			policies: [],
 			catalog: { lines: { label: [], fields: {}, relations: { order: { targets: ['orders'] } } } },
-			read_catalog: {
-				orders: { default: { orders: { model: 'orders', many: true, list_fields: ['id'], fields: { id: { kind: 'text' } } } } }
-			},
+			read_catalog: { models: { orders: { fields: { id: { kind: 'text' } }, always: [], heavy: [] } }, queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } } },
 			locale,
 			messages: {
 				...framework_text(locale),
@@ -52,10 +50,10 @@ const printed = (verb: 'query' | 'run' | 'act', locale: string, answer: () => Re
 		});
 		const failing = yield* (
 			verb === 'query'
-				? Effect.flip(page.query({ orders: { limit: 1 } }))
+				? Effect.flip(page.query.orders({ name: 'default', limit: 1 }))
 				: verb === 'run'
 					? Effect.flip(page.run('price', {}))
-					: Effect.flip(page.act({ 'orders.create': [{}] }))
+					: Effect.flip(page.native_act({ 'orders.create': [{}] }))
 		).pipe(Effect.forkScoped);
 		// a read the network lost is asked again on a backoff first
 		yield* TestClock.adjust('5 seconds');
@@ -146,7 +144,7 @@ const CASES: readonly (readonly [
 	['a record waiting for approval', 'act', refused('locked', 'Under approval: its approvers or requester may change it.', { data: { request_id: KEY } }), 'ActRefused',
 		['This record is waiting for approval and cannot be changed until that is decided.', '此记录正在等待审批，审批完成前无法修改。']],
 	['code behind a write that threw', 'act', refused('internal', "Cannot read properties of undefined (reading 'x')"), 'ActRefused', FAULT],
-	['a read with no grant', 'query', wire(403, 'forbidden', "output 'default' of 'orders' is not granted; the caller holds none"), 'ReadFailed', FORBIDDEN],
+	['a read with no grant', 'query', wire(403, 'forbidden', "query 'default' of 'orders' is not granted; the caller holds none"), 'ReadFailed', FORBIDDEN],
 	['a fault behind a read', 'query', wire(500, 'bug', 'unexpected database error 42P01'), 'ReadFailed', FAULT],
 	['a read of too much', 'query', wire(413, 'too_large', 'orders answers over 8 MiB'), 'ReadFailed',
 		['This is too much at once. Try a smaller part.', '一次处理的内容过多。请减少内容后重试。']],

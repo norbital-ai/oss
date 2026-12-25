@@ -11,15 +11,15 @@ const manifest = {
 	models: { logs: { description: 'A log line', record_label: 'record.note', fields: { note: { kind: 'text' } } } },
 	relationships: {},
 	exposures: {
-		logs: { outputs: { default: { logs: { fields: 'all' } } }, create: { columns: { logs: ['note'] } } }
+		logs: { queries: { default: { logs: { fields: 'all' } } }, create: { columns: { logs: ['note'] } } }
 	},
 	policies: {
 		ops: {
 			description: 'Ops',
-			grants: { logs: { outputs: { default: {} }, create: {} } },
+			grants: { logs: { queries: { default: {} }, create: {} } },
 			capabilities: { automations: ['ingest'] }
 		},
-		viewer: { description: 'Viewer', grants: { logs: { outputs: { default: {} } } } }
+		viewer: { description: 'Viewer', grants: { logs: { queries: { default: {} } } } }
 	},
 	automations: {
 		ingest: {
@@ -38,7 +38,7 @@ const guestSource = `export default {
 	automation: {
 		ingest: { body: function* (input, ctx) {
 			const bytes = yield* ctx.files.get(input.file);
-			yield* ctx.act({ 'logs.create': [{ note: new TextDecoder().decode(bytes) }] });
+			yield* ctx.create.logs([{ note: new TextDecoder().decode(bytes) }]);
 		} }
 	}
 };`;

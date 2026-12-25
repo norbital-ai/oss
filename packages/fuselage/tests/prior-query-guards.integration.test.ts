@@ -38,11 +38,17 @@ const manifest: EngineManifest = {
 	relationships: { 'ledger.account': { to: 'accounts', inverse: 'ledger' } },
 	exposures: {
 		accounts: {
-			outputs: { default: { accounts: { fields: 'all' } } },
+			queries: {
+				default: { accounts: { fields: 'all' } },
+				named: {
+					accounts: { fields: ['name', 'updated_at', 'updated_by'] },
+					'accounts.ledger': { fields: ['label', 'updated_at'] }
+				}
+			},
 			update: { columns: { accounts: ['balance'] } }
 		},
 		ledger: {
-			outputs: { default: { ledger: { fields: 'all' } } },
+			queries: { default: { ledger: { fields: 'all' } } },
 			create: {
 				columns: { ledger: ['account', 'label', 'amount', 'balance_before', 'balance_after'] }
 			}
@@ -51,10 +57,10 @@ const manifest: EngineManifest = {
 	policies: {
 		debit: {
 			description: 'Start and execute debits',
-			capabilities: { automations: ['debit_a', 'debit_b', 'reread', 'fanout'] },
+			capabilities: { automations: ['debit_a', 'debit_b', 'reread', 'fanout', 'titled'] },
 			grants: {
-				accounts: { outputs: { default: {} }, update: {} },
-				ledger: { outputs: { default: {} }, create: {} }
+				accounts: { queries: { default: {}, named: {} }, update: {} },
+				ledger: { queries: { default: {} }, create: {} }
 			}
 		}
 	},
@@ -67,24 +73,26 @@ const manifest: EngineManifest = {
 			output: { kind: 'json' },
 			policies: ['debit']
 		},
-		fanout: { description: 'Independent writes after one shared read', input, output: { kind: 'json' }, policies: ['debit'] }
+		fanout: { description: 'Independent writes after one shared read', input, output: { kind: 'json' }, policies: ['debit'] },
+		titled: { description: 'A write after a read of names alone', input, output: { kind: 'json' }, policies: ['debit'] }
 	}
 };
 const guest = program(`import { Effect } from 'effect';
-const operations = (input,account) => ({
- 'accounts.update':[{target:account,set:{balance:account.balance-input.amount}}],
- 'ledger.create':[{
+const debited = (ctx,input,account) => ctx.transaction([
+ ctx.update.accounts([{target:account,set:{balance:account.balance-input.amount}}]),
+ ctx.create.ledger([{
   account:input.account,label:input.label,amount:input.amount,
   balance_before:account.balance,balance_after:account.balance-input.amount
- }]
-});
+ }])
+]);
 function* debit(input,ctx){
- const {accounts:page}=yield* ctx.query({accounts:{
-  where:{id:{eq:input.account}},fields:['balance','revision']
- }});
+ const page=yield* ctx.query.accounts({
+  name: 'default',
+  where:{id:{eq:input.account}},
+ });
  const account=page.rows[0];
  if(account===undefined)throw new Error('The debit account is missing');
- return yield* ctx.act(operations(input,account)).pipe(
+ return yield* debited(ctx,input,account).pipe(
   Effect.map(outcome=>({result:outcome.kind,readBalance:account.balance,label:input.label})),
   Effect.catchTag('ActConflict',error=>Effect.succeed({
    result:error._tag,readBalance:account.balance,label:input.label
@@ -94,23 +102,34 @@ function* debit(input,ctx){
 export default {automation:{
  debit_a:{body:debit},
  debit_b:{body:debit},
+ titled:{body:function*(input,ctx){
+  const page=yield* ctx.query.accounts({ name: 'named', where:{id:{eq:input.account}} });
+  const account=page.rows[0];
+  const {outcome}=yield* ctx.create.ledger([{
+   account:account.id,label:account.name,amount:input.amount,balance_before:0,balance_after:0
+  }]).pipe(
+   Effect.map(({kind})=>({outcome:kind})),
+   Effect.catchTag('ActConflict',error=>Effect.succeed({outcome:error._tag}))
+  );
+  return {outcome,revisions:[account.revision,...account.ledger.map(line=>line.revision)]};
+ }},
  fanout:{body:function*(input,ctx){
-  const {accounts:page}=yield* ctx.query({accounts:{fields:['balance','revision']}});
-  return yield* Effect.all(page.rows.map(account=>ctx.act({'accounts.update':[{
+  const page=yield* ctx.query.accounts({ name: 'default' });
+  return yield* Effect.all(page.rows.map(account=>ctx.update.accounts([{
    target:account,set:{balance:account.balance-input.amount}
-  }]}).pipe(Effect.map(outcome=>outcome.kind))),{concurrency:'unbounded'});
+  }]).pipe(Effect.map(outcome=>outcome.kind))),{concurrency:'unbounded'});
  }},
  reread:{body:function*(input,ctx){
-  const query={accounts:{where:{id:{eq:input.account}},fields:['balance','revision']}};
-  const first=yield* ctx.query(query);
-  const account=first.accounts.rows[0];
+  const query={name:'default',where:{id:{eq:input.account}}};
+  const first=yield* ctx.query.accounts(query);
+  const account=first.rows[0];
   if(account===undefined)throw new Error('The reread account is missing');
   let secondReturned=false;
-  const readCode=yield* ctx.query(query).pipe(
+  const readCode=yield* ctx.query.accounts(query).pipe(
    Effect.map(()=>{secondReturned=true;return 'returned';}),
    Effect.catchTag('ReadFailed',error=>Effect.succeed(error.code))
   );
-  const write=yield* ctx.act(operations(input,account)).pipe(
+  const write=yield* debited(ctx,input,account).pipe(
    Effect.map(outcome=>outcome.kind),
    Effect.catchTag('ActConflict',error=>Effect.succeed(error._tag))
   );
@@ -138,7 +157,8 @@ const required = <A>(value: A | undefined): A => {
 	if (value === undefined) throw new Error('Missing prior-read fixture row');
 	return value;
 };
-const fixture = (mode: 'concurrent' | 'aba') =>
+/** `mode`: both runs read before either writes; the balance moves and comes back; or `edit` runs right after the read. */
+const fixture = (mode: 'concurrent' | 'aba' | { readonly edit: string }) =>
 	Effect.gen(function* () {
 		const bothRead = yield* Deferred.make<void>();
 		let armed = false,
@@ -165,6 +185,8 @@ const fixture = (mode: 'concurrent' | 'aba') =>
 						if (mode === 'concurrent') {
 							if (pass === 2) yield* Deferred.succeed(bothRead, undefined);
 							yield* Deferred.await(bothRead);
+						} else if (mode !== 'aba') {
+							if (pass === 1) yield* db.write({ text: mode.edit, params: [ACCOUNT] });
 						} else {
 							// The second result contains 200, but the database is back at its original value before delivery.
 							yield* db.write({
@@ -322,4 +344,40 @@ it.live(
 				expect(yield* f.ledger()).toEqual([]);
 			})
 		)
+);
+
+it.live.each([
+	[
+		'a field it did not read',
+		'update accounts set balance=5,revision=revision+1,updated_at=now(),updated_by=$1::uuid where id=$1::uuid',
+		'committed'
+	],
+	[
+		'a field it did not read of a joined row',
+		'update ledger set amount=5,revision=revision+1,updated_at=now() where account=$1::uuid',
+		'committed'
+	],
+	['a field it read', "update accounts set name='Renamed',revision=revision+1 where id=$1::uuid", 'ActConflict'],
+	[
+		'a field it read of a joined row',
+		"update ledger set label='Renamed',revision=revision+1 where account=$1::uuid",
+		'ActConflict'
+	]
+] as const)('a write after an edit to %s', ([, edit, outcome]) =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const f = yield* fixture({ edit });
+			yield* f.t.db.write({
+				text: "insert into ledger(id,account,label,amount,balance_before,balance_after) values ('0199a000-0000-7000-8000-000000000003',$1::uuid,'Opening',1,0,1)",
+				params: [ACCOUNT]
+			});
+			const started = yield* f.start('titled', 'edited');
+			f.arm();
+			yield* f.t.run_due();
+			expect(yield* f.run(started.id)).toMatchObject({
+				state: 'succeeded',
+				output: { outcome, revisions: [1, 1] }
+			});
+		})
+	)
 );

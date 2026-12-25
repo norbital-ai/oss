@@ -1,5 +1,5 @@
-// A model view (a board's lanes, a model table, a map) reads the caller's view output, as `query` and `aggregate` do:
-// a member who holds only a named output reads that one, never the `default` it does not hold.
+// A model view (a board's lanes, a model table, a map) reads the caller's view query, as `query` and `aggregate` do:
+// a member who holds only a named query reads that one, never the `default` it does not hold.
 import { Effect, Schema } from 'effect';
 import { expect, it } from '@effect/vitest';
 import { HttpClient, HttpClientResponse, type HttpClientRequest } from 'effect/http';
@@ -8,7 +8,7 @@ import { view_client } from '../src/page/view-client.ts';
 
 const QBody = Schema.Struct({ reads: Schema.Array(Schema.Unknown) });
 
-it.effect('a model view reads the output the catalog gives the caller', () =>
+it.effect('a model view reads the query the catalog gives the caller', () =>
 	Effect.gen(function* () {
 		const sent: HttpClientRequest.HttpClientRequest[] = [];
 		const http_client = HttpClient.make((request) => {
@@ -32,19 +32,8 @@ it.effect('a model view reads the output the catalog gives the caller', () =>
 		});
 		const view = view_client(
 			fuselage,
-			{
-				customers: {
-					directory: {
-						customers: {
-							model: 'customers',
-							many: false,
-							list_fields: ['name'],
-							fields: { id: { kind: 'text' }, name: { kind: 'text' } }
-						}
-					}
-				}
-			},
-			{ customers: { label: ['name'], fields: { name: { kind: 'text' } }, output: 'directory' } }
+			{ models: { customers: { fields: { id: { kind: 'text' }, name: { kind: 'text' } }, always: [], heavy: [] } }, queries: { customers: { directory: { customers: { model: 'customers', fields: 'all' } } } } },
+			{ customers: { label: ['name'], fields: { name: { kind: 'text' } }, query: 'directory' } }
 		);
 		const answer = yield* view.model_query('customers', { customers: { limit: 1 } }, 'list');
 		expect(answer['customers']?.rows).toEqual([{ id: 'c1', name: 'Acme' }]);
@@ -53,6 +42,6 @@ it.effect('a model view reads the output the catalog gives the caller', () =>
 		const reads = Schema.decodeUnknownSync(QBody)(
 			JSON.parse(new TextDecoder().decode(body.body))
 		).reads;
-		expect(reads[0]).toMatchObject({ m: 'query', a: [{ customers: { output: 'directory' } }] });
+		expect(reads[0]).toMatchObject({ m: 'view', a: [{ customers: { query: 'directory' } }] });
 	})
 );

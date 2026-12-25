@@ -30,13 +30,13 @@ const manifest = {
 	relationships: { 'notes.order': { to: 'orders', inverse: 'notes' } },
 	exposures: {
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			create: {
 				columns: { orders: ['title'], 'orders.notes': ['text'] }
 			}
 		},
 		notes: {
-			outputs: { default: { notes: { fields: 'all' } } },
+			queries: { default: { notes: { fields: 'all' } } },
 			create: { columns: { notes: ['text', 'order'] } }
 		}
 	},
@@ -44,8 +44,8 @@ const manifest = {
 		rep: {
 			description: 'Rep',
 			grants: {
-				orders: { outputs: { default: {} }, create: {} },
-				notes: { outputs: { default: {} }, create: {} }
+				orders: { queries: { default: {} }, create: {} },
+				notes: { queries: { default: {} }, create: {} }
 			},
 			capabilities: { automations: ['orders_place'] }
 		}
@@ -65,9 +65,9 @@ const manifest = {
 	needs: []
 } satisfies EngineManifest;
 const guest = program(`export default { automation: { orders_place: { body: function* (input, ctx) {
-	const made = yield* ctx.act({ 'orders.create': [{
+	const made = yield* ctx.create.orders([{
 		title: input.title, notes: [{ text: 'placed ' + input.title }],
-	}] });
+	}]);
 	if (made.kind !== 'committed') throw new Error('The order did not commit.');
 	const order = made.records.find((row) => row.model === 'orders');
 	if (order === undefined) throw new Error('The order result is missing.');
@@ -180,7 +180,7 @@ describe('a read request (`fuselage.query({ … })`)', () => {
 			...manifest.exposures,
 			orders: {
 				...manifest.exposures.orders,
-				outputs: { default: { orders: { fields: 'all' }, 'orders.notes': { fields: 'all' } } }
+				queries: { default: { orders: { fields: 'all' }, 'orders.notes': { fields: 'all' } } }
 			}
 		},
 		policies: {
@@ -188,10 +188,10 @@ describe('a read request (`fuselage.query({ … })`)', () => {
 				description: 'Rep',
 				grants: {
 					orders: {
-						outputs: { default: { scopes: { orders: { status: { eq: 'open' } } } } },
+						queries: { default: { scopes: { orders: { status: { eq: 'open' } } } } },
 						create: {}
 					},
-					notes: { outputs: { default: {} }, create: {} }
+					notes: { queries: { default: {} }, create: {} }
 				}
 			}
 		},
@@ -247,11 +247,11 @@ describe('a read request (`fuselage.query({ … })`)', () => {
 						params: []
 					});
 					const rep = yield* t.as(t.member(['rep']));
-					yield* q_reply(route, rep.authority, { reads: [{ m: 'query', a: [request] }] });
+					yield* q_reply(route, rep.authority, { reads: [{ m: 'view', a: [request] }] });
 					t.count.reset();
 					const s0 = statements;
 					expect(
-						(yield* q_reply(route, rep.authority, { reads: [{ m: 'query', a: [request] }] }))
+						(yield* q_reply(route, rep.authority, { reads: [{ m: 'view', a: [request] }] }))
 							.answers[0]
 					).toMatchObject({
 						// the closed order is outside the root's scope; its layer follows the root

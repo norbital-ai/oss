@@ -33,7 +33,7 @@ export default bind_system_model('sys_integration')({
 		one_per_member: { unique: ['owner', 'integration'], where: { owner: { is_null: false } } }
 	},
 	table: { primary: 'text' },
-	outputs: {
+	queries: {
 		default: {
 			fields: [
 				'integration',

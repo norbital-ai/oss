@@ -51,3 +51,4 @@ vite.config.*.timestamp-*
 .building
 
 /packages/fuselage/src/engine/agent/skills.generated.ts
+/packages/fuselage/src/engine/agent/tools.generated.ts

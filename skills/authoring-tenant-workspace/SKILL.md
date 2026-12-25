@@ -12,7 +12,7 @@ Read fuselage-primer for the source workflow. Choose the relevant reference belo
 | Entity boundaries, data load & storage economy, one fact one owner, runtime config | `references/model-boundaries.md` |
 | Field kinds, relations, layers, locks, callbacks, search, syncs | `references/models-and-modeling.md` |
 | Dates, instants, periods, zones | `references/dates-and-time.md` |
-| Reads, atomic act maps, revisions, aggregates | `references/data-access.md` |
+| Named queries, writes, transactions, revisions, aggregates | `references/data-access.md` |
 | Read size, waterfalls, table labels, lazy overlays, clocks, formatters | `references/performance.md` |
 | Workspace, secrets, apps, SSR, kiosks, anonymous users | `references/apps-and-surfaces.md` |
 | Theme, accent, light/dark palette, fonts and radius | `references/apps-and-surfaces.md`, Workspace theme |
@@ -49,5 +49,5 @@ Policies, teams, limits, approvals: `norbital-platform`, `references/approvals-a
 
 - See the primer for state, grant, migration and guest rules. Check the installed types before reading generated names. A declaration alone confers no authority.
 - Decode unknown inputs once. Propagate failures through typed Effects. Use native `ctx` facilities for I/O in server and SSR guests.
-- Adjacent acts commit separately. For a single transaction, order dependent entries within one act map. Use `new_id(model)` when a later entry needs an earlier row. Recheck current revisions before edits.
+- Adjacent writes commit separately. Writes that must save together go in one `ctx.transaction([…])`, in the order they depend on each other. Use `new_id(model)` when a later entry needs an earlier row. Recheck current revisions before edits.
 - Keep customer data and credentials out of source, tests and diagnostics. Name the first failing boundary and verify the corrected outcome independently.

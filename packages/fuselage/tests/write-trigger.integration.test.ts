@@ -33,16 +33,16 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			profiles: {
-				outputs: { default: { profiles: { fields: 'all' } } },
+				queries: { default: { profiles: { fields: 'all' } } },
 				create: { columns: { profiles: ['user'] } }
 			}
 		},
 		integrations: {},
 		policies: {
-			staff: { description: 'Reads profiles', grants: { profiles: { outputs: { default: {} } } } },
+			staff: { description: 'Reads profiles', grants: { profiles: { queries: { default: {} } } } },
 			provisioner: {
 				description: 'Creates profiles',
-				grants: { profiles: { outputs: { default: {} }, create: {} } }
+				grants: { profiles: { queries: { default: {} }, create: {} } }
 			}
 		},
 		apps: {},
@@ -102,7 +102,7 @@ const signIn = (email: string) =>
 
 const guest = program(`export default { automation: { provision: { body: function* (_, ctx) {
 	const t = ctx.trigger;
-	yield* ctx.act({ 'profiles.create': t.changes.map(({ model, verb, id }) => ({ user: t.cause + ':' + model + ':' + verb + ':' + id })) });
+	yield* ctx.create.profiles(t.changes.map(({ model, verb, id }) => ({ user: t.cause + ':' + model + ':' + verb + ':' + id })));
 } } } };`);
 
 const workspace = Layer.effectContext(
@@ -233,7 +233,7 @@ const rolled = Result.getOrThrow(
 );
 // the body catches around a refused act: the failure ends the body all the same, so the run fails
 const hearing = program(`export default { automation: { heard: { body: function* (_, ctx) {
-	try { yield* ctx.act({ 'customers.create': [{ name: 'not mine to write' }] }); } catch (error) {}
+	try { yield* ctx.create.customers([{ name: 'not mine to write' }]); } catch (error) {}
 } } } };`);
 
 it.effect('a roll-up that moves no stored field of its parent queues no write event, as it queues no effect; a caught failure still fails the run', () =>
@@ -291,7 +291,7 @@ it.effect('a batch window keeps each change of every model and verb once and a d
 		const t = Context.get(context, TestWorkspace),
 			admin = yield* t.as(t.admin);
 		const act = (acts: { readonly [callable: string]: Json }) =>
-			Effect.map(admin.act(acts), (outcome) => (outcome.kind === 'committed' ? outcome.records : []));
+			Effect.map(admin.wire_act(acts), (outcome) => (outcome.kind === 'committed' ? outcome.records : []));
 		const triggers = (automation: string) =>
 			t.db
 				.rows(

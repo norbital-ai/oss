@@ -58,7 +58,7 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		jobs: {
-			outputs: { default: { jobs: { fields: 'all' } } },
+			queries: { default: { jobs: { fields: 'all' } } },
 			create: { columns: { jobs: ['title', 'status'] } },
 			update: { columns: { jobs: ['status'] } }
 		}
@@ -67,11 +67,11 @@ const manifest = {
 	policies: {
 		desk: {
 			description: 'What the envoys may do',
-			grants: { jobs: { outputs: { default: {} }, create: {} } }
+			grants: { jobs: { queries: { default: {} }, create: {} } }
 		},
 		contractor: {
 			description: 'Contractors',
-			grants: { jobs: { outputs: { default: {} }, update: {} } }
+			grants: { jobs: { queries: { default: {} }, update: {} } }
 		},
 		desk_turns: {
 			description: 'The public desk turn budget',
@@ -188,11 +188,9 @@ function scriptedAi(sent: (instance: string) => string[]) {
 									id: `c${++n}`,
 									name: 'run_js',
 									input: {
-										code: `return await ctx.act(${JSON.stringify({
-											'jobs.update': [
-												{ target: { id: present(close[1]), revision: 1 }, set: { status: 'done' } }
-											]
-										})});`
+										code: `return await ctx.update.jobs(${JSON.stringify([
+											{ target: { id: present(close[1]), revision: 1 }, set: { status: 'done' } }
+										])});`
 									}
 								}
 							],
@@ -255,7 +253,7 @@ const setup = Effect.gen(function* () {
 		});
 	const status = (id: string) =>
 		q_reply(r, adminAuthority, {
-			reads: [{ m: 'query', a: [{ jobs: { where: { id: { eq: id } }, fields: ['status'] } }] }]
+			reads: [{ m: 'view', a: [{ jobs: { where: { id: { eq: id } }, fields: ['status'] } }] }]
 		}).pipe(
 			Effect.flatMap((reply) =>
 				Schema.decodeUnknownEffect(
@@ -593,7 +591,7 @@ layer(
 		Effect.gen(function* () {
 			const { t } = yield* setup;
 			const refused = yield* Effect.flip(
-				(yield* t.as(t.admin)).act({
+				(yield* t.as(t.admin)).wire_act({
 					'sys_envoy.create': [{ name: 'Typo desk', policies: ['desk', 'dsek'] }]
 				})
 			);
@@ -605,15 +603,15 @@ layer(
 			const { t } = yield* setup;
 			const admin = yield* t.as(t.admin);
 			expect(
-				yield* Effect.flip(admin.act({ 'sys_envoy.create': [{ name: 'Silent desk' }] }))
+				yield* Effect.flip(admin.wire_act({ 'sys_envoy.create': [{ name: 'Silent desk' }] }))
 			).toMatchObject({ _tag: 'ActRefused', field: 'policies' });
-			const made = yield* admin.act({ 'sys_envoy.create': [{ name: 'New desk', policies: ['desk'] }] });
+			const made = yield* admin.wire_act({ 'sys_envoy.create': [{ name: 'New desk', policies: ['desk'] }] });
 			const { id, revision } = present(made.records[0]);
 			const target = { id: Schema.decodeUnknownSync(id_of('sys_envoy'))(id), revision };
 			expect(
-				yield* Effect.flip(admin.act({ 'sys_envoy.update': [{ target, set: { policies: [] } }] }))
+				yield* Effect.flip(admin.wire_act({ 'sys_envoy.update': [{ target, set: { policies: [] } }] }))
 			).toMatchObject({ _tag: 'ActRefused', field: 'policies' });
-			expect((yield* admin.act({ 'sys_envoy.update': [{ target, set: { active: false } }] })).kind).toBe('committed');
+			expect((yield* admin.wire_act({ 'sys_envoy.update': [{ target, set: { active: false } }] })).kind).toBe('committed');
 		})
 	);
 	it.effect('a channel sees earlier writes in the same act and a refusal leaves neither parent behind', () =>
@@ -623,7 +621,7 @@ layer(
 			const envoy = Schema.decodeUnknownSync(id_of('sys_envoy'))(crypto.randomUUID());
 			const integration = Schema.decodeUnknownSync(id_of('sys_integration'))(crypto.randomUUID());
 			const create = (target = envoy) =>
-				admin.act({
+				admin.wire_act({
 					'sys_envoy.create': [
 						{ id: envoy, name: 'New desk', policies: ['desk'] }
 					],
@@ -647,7 +645,7 @@ layer(
 	it.effect('a tenant-created envoy queues its answer until its new channel is paired', () =>
 		Effect.gen(function* () {
 			const { t, rows, paused, steps } = yield* setup;
-			const created = yield* (yield* t.as(t.admin)).act({
+			const created = yield* (yield* t.as(t.admin)).wire_act({
 				'sys_envoy.create': [
 				{
 					name: 'Runtime desk',
@@ -662,7 +660,7 @@ layer(
 			});
 			if (created.kind !== 'committed') throw new Error(created.kind);
 			const envoy = present(created.records[0]).id;
-			const line = yield* (yield* t.as(t.admin)).act({
+			const line = yield* (yield* t.as(t.admin)).wire_act({
 				'sys_integration.create': [{ integration: 'whatsapp', name: 'Runtime line' }]
 			});
 			expect(line.kind).toBe('committed');
@@ -672,7 +670,7 @@ layer(
 				]))[0]
 			).rows[0]?.['id'];
 			if (typeof instance !== 'string') throw new Error('Missing runtime line');
-			const bound = yield* (yield* t.as(t.admin)).act({
+			const bound = yield* (yield* t.as(t.admin)).wire_act({
 				'sys_envoy_channel.create': [
 					{
 						envoy: Schema.decodeUnknownSync(id_of('sys_envoy'))(envoy),
@@ -827,12 +825,12 @@ layer(
 
 				expect(yield* bound).toEqual([fieldOpsEnvoy]);
 				expect(
-					(yield* admin.act({ 'sys_envoy.update': [{ target: { id: envoy }, set: { active: false } }] })).kind
+					(yield* admin.wire_act({ 'sys_envoy.update': [{ target: { id: envoy }, set: { active: false } }] })).kind
 				).toBe('committed');
 				expect(yield* active).toEqual([{ active: false }]);
 				yield* unanswered(cal, 'is the desk closed?');
 				expect(
-					(yield* admin.act({ 'sys_envoy.update': [{ target: { id: envoy }, set: { active: true } }] })).kind
+					(yield* admin.wire_act({ 'sys_envoy.update': [{ target: { id: envoy }, set: { active: true } }] })).kind
 				).toBe('committed');
 				expect(yield* active).toEqual([{ active: true }]);
 				yield* answered(ada, 'the desk is open again');
@@ -845,7 +843,7 @@ layer(
 					}))[0]
 				).id;
 				expect(
-					(yield* admin.act({
+					(yield* admin.wire_act({
 						'sys_envoy_channel.delete': [
 							{ target: { id: Schema.decodeUnknownSync(id_of('sys_envoy_channel'))(binding) } }
 						]
@@ -854,7 +852,7 @@ layer(
 				expect(yield* bound).toEqual([]);
 				yield* unanswered(cal, 'is the line cut?');
 				expect(
-					(yield* admin.act({
+					(yield* admin.wire_act({
 						'sys_envoy_channel.create': [
 							{ envoy, integration: Schema.decodeUnknownSync(id_of('sys_integration'))('field_wa') }
 						]

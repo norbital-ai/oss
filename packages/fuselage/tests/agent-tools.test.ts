@@ -147,7 +147,7 @@ const member = (
 	},
 	admin: o.admin ?? false,
 	policies: [],
-	// an administrator reads every output of every workspace model, as `compile_authority` grants it
+	// an administrator reads every query of every workspace model, as `compile_authority` grants it
 	models:
 		o.admin === true
 			? Effect.runSync(
@@ -172,7 +172,7 @@ const manifest: EngineManifest = {
 	workspace: { tz: 'UTC', locale: 'en', agent: { triage: false } },
 	exposures: {
 		tasks: {
-			outputs: { default: { tasks: { fields: 'all' } } },
+			queries: { default: { tasks: { fields: 'all' } } },
 			create: { columns: { tasks: ['title'] } }
 		}
 	},
@@ -440,7 +440,7 @@ const declared = (m: EngineManifest, a: Authority) => automationSignatures(m, sc
 /** What a write takes for this authority, as the host's checker spells it. */
 const takenBy = (m: EngineManifest, a: Authority, act: string, tenant = 'agent-tools-describe') =>
 	Effect.gen(function* () {
-		const expr = `import('@norbital-ai/fuselage').ActInput<"${act}">`;
+		const expr = `import('@norbital-ai/fuselage').WriteInput<"${act}">`;
 		const scripted = fixedTools('staff', false, { source: false, delegation: false }).filter((t) => t.caller === 'script');
 		const preamble = buildCodeModeScopeDts({ manifest: m, authority: a, scope: scopeOf(m, a) }, scripted, { http: false, files: true });
 		const { answer } = yield* (yield* checker).describe(scriptWorkspace(tenant), {
@@ -700,9 +700,7 @@ it.effect('a host without source or delegation never advertises those tools', ()
 			{ actor: member().actor, admin: false, policies: ['staff'] },
 			'writer'
 		);
-		expect((yield* catalogue(yield* ctx({ authority }))).index['model:tasks']).toContain(
-			'reads none'
-		);
+		expect((yield* catalogue(yield* ctx({ authority }))).index['model:tasks']).toContain('no query');
 		const offered = (yield* catalogue(plain)).direct.map((tool) => tool.name);
 		for (const name of [
 			'workspace_read',
@@ -940,11 +938,11 @@ describe('tool schemas', () => {
 });
 describe('fewer calls for the common paths', () => {
 
-	it.effect('query takes one layer map as the client sends it: every root in one crossing', () =>
+	it.effect('query takes a model and its read as the client sends them', () =>
 		Effect.gen(function* () {
 			const reads: Parameters<AgentEngine['read']>[0][number][] = [];
 			const id = '01a17f00-7596-7197-9dc4-f6789dfe8829';
-			const answer = { tasks: { rows: [{ id, title: 'Fix the van' }], next: 'cursor' } };
+			const answer = { rows: [{ id, title: 'Fix the van' }], next: 'cursor' };
 			const x = yield* ctx(
 				{},
 				{
@@ -956,18 +954,18 @@ describe('fewer calls for the common paths', () => {
 				}
 			);
 			expect(
-				yield* result(x, 'query', { request: { tasks: { where: { id: { eq: id } }, search: '', after: 'c0' } } })
+				yield* result(x, 'query', { model: 'tasks', read: { name: 'default', where: { id: { eq: id } }, search: '', after: 'c0' } })
 			).toMatchObject({ result: answer });
 			expect(reads).toHaveLength(1);
 			// no default of the agent's own and no dropped option: the request is lowered as the client's is
 			expect(JSON.stringify(reads)).toContain('"limit":10000,"after":"c0"');
-			yield* result(x, 'query', { request: { tasks: { limit: 5, aggregate: { count: true } } } });
+			yield* result(x, 'query', { model: 'tasks', read: { name: 'default', limit: 5, aggregate: { count: true } } });
 			expect(JSON.stringify(reads.at(-1))).toContain('aggregate');
 			expect(reads).toHaveLength(2);
-			expect(yield* result(x, 'query', { request: { tasks: {}, secrets: {} } })).toEqual({
-				result: { error: "'secrets' is no read root: a root is a model with read" }
+			expect(yield* result(x, 'query', { model: 'secrets', read: { name: 'default' } })).toEqual({
+				result: { error: "'secrets' is no model to read here" }
 			});
-			expect(yield* result(x, 'query', { request: { tasks: { describe: true } } })).toEqual({ result: { error: 'tasks.describe: expected a read node at most 5 levels deep' } });
+			expect(yield* result(x, 'query', { model: 'tasks', read: { name: 'default', describe: true } })).toEqual({ result: { error: 'tasks: Expected no excess property\n  at ["describe"]' } });
 			expect(reads).toHaveLength(2);
 		})
 	);
@@ -1007,13 +1005,13 @@ describe('fewer calls for the common paths', () => {
 					read: (irs) =>
 						Effect.sync(() => {
 							reads.push(...irs);
-							return [{ tasks: { rows: [] } }];
+							return [{ rows: [] }];
 						})
 				}
 			);
 			const card = yield* described(x, 'tasks');
 			expect(card).toMatch(/\n {2}fields .*title text/);
-			expect(card).toMatch(/\n {2}create \{ title/);
+			expect(card).toMatch(/\n {2}ctx\.create\.tasks$/);
 			expect(reads).toHaveLength(0);
 		})
 	);
@@ -1027,11 +1025,11 @@ describe('fewer calls for the common paths', () => {
 		},
 		exposures: {
 			tasks: {
-				outputs: { default: { tasks: { fields: 'all' } }, brief: { tasks: { fields: ['title'] } } }
+				queries: { default: { tasks: { fields: 'all' } }, brief: { tasks: { fields: ['title'] } } }
 			}
 		},
 		policies: {
-			viewer: { description: '', grants: { tasks: { outputs: { brief: {} } } } }
+			viewer: { description: '', grants: { tasks: { queries: { brief: {} } } } }
 		}
 	};
 	const viewer = Effect.runSync(
@@ -1052,7 +1050,7 @@ describe('fewer calls for the common paths', () => {
 				relationships: { 'tasks.project': { to: 'project' } },
 				exposures: {
 					tasks: {
-						outputs: {
+						queries: {
 							default: { tasks: { fields: 'all' }, 'tasks.project': { fields: ['title'] } }
 						}
 					}
@@ -1071,7 +1069,7 @@ describe('fewer calls for the common paths', () => {
 			const grouped = (aggregate: string) =>
 				Effect.map(
 					result(x, 'run_js', {
-						code: `return await ctx.query({ tasks: { aggregate: ${aggregate} } });`
+						code: `return await ctx.query.tasks({ name: 'default', aggregate: ${aggregate} });`
 					}),
 					JSON.stringify
 				);
@@ -1079,10 +1077,63 @@ describe('fewer calls for the common paths', () => {
 			expect(yield* grouped("{ count: true, by: 'project.code' }")).toMatch(said);
 			expect(yield* grouped("{ count: true, by: ['title', 'project.code'] }")).toMatch(said);
 			expect(yield* grouped("{ max: ['project.code'] }")).toMatch(said);
+			// a filter across the link: its card shows the form, and a field the joined row lacks is named with those it has
+			expect(yield* described(x, 'tasks')).toContain(
+				'where of "default", by the fields its rows show: { project: { in: ids } or { is: { title: { eq: … } } } }'
+			);
+			const crossed = yield* result(x, 'run_js', {
+				code: "return await ctx.query.tasks({ name: 'default', where: { project: { is: { code: { eq: 'a' } } } } });"
+			});
+			expect(JSON.stringify(crossed)).toMatch(/no such key': \\"code\\"; readonly 'there are': [^}]*title/);
+			expect(JSON.stringify(crossed)).not.toContain('no such key\': \\"is\\"');
+		})
+	);
+	it.live('a list a script is answered is its own to sort and add to, and filter(Boolean) leaves no empty value', () =>
+		Effect.gen(function* () {
+			const authority = yield* compile_authority(
+				outputs,
+				{ actor: member({ admin: true }).actor, admin: true, policies: [] },
+				'a'
+			);
+			const x = yield* ctx(
+				{ authority, typeService: yield* typingPortFor(outputs, 'agent-tools-output') },
+				{ manifest: outputs }
+			);
+			const said = JSON.stringify(
+				yield* result(x, 'run_js', {
+					code: `const { rows } = await ctx.query.tasks({ name: 'default' });
+rows.sort((a, b) => a.title.localeCompare(b.title));
+rows.push(...rows);
+const makers: string[] = rows.map((row) => row.created_by).filter(Boolean);
+const wrong: number = makers;
+return makers;`
+				})
+			);
+			// the one slip there is, and nothing said of the lines above it
+			expect(said).toContain("Type 'string[]' is not assignable to type 'number'");
+			expect(said).not.toContain('readonly');
+			expect(said.match(/"code\\?":\\?"TS/g)).toHaveLength(1);
+		})
+	);
+	it.live('the catalogue tells the queries that show the most, and a card every one held', () =>
+		Effect.gen(function* () {
+			const authority = yield* compile_authority(
+				outputs,
+				{ actor: member({ admin: true }).actor, admin: true, policies: [] },
+				'a'
+			);
+			const x = yield* ctx({ authority }, { manifest: outputs });
+			const line = (yield* catalogue(x)).index['model:tasks'];
+			expect(line).toContain('default');
+			expect(line).not.toContain('brief');
+			expect(yield* described(x, 'tasks')).toContain('  queries default · brief');
+			// who holds the narrow one alone is told it
+			const y = yield* ctx({ authority: viewer }, { manifest: outputs });
+			expect((yield* catalogue(y)).index['model:tasks']).toContain('brief');
 		})
 	);
 	it.live(
-		'a field no output has is refused with the output asked and what it does offer',
+		'a field no query has is refused with the query asked and what it does offer',
 		() =>
 			Effect.gen(function* () {
 				const authority = yield* compile_authority(
@@ -1094,10 +1145,10 @@ describe('fewer calls for the common paths', () => {
 					{ authority, typeService: yield* typingPortFor(outputs, 'agent-tools-output') },
 					{ manifest: outputs }
 				);
-				const read = (output: string) =>
+				const read = (query: string) =>
 					Effect.map(
 						result(x, 'run_js', {
-							code: `return await ctx.query({ tasks: { output: '${output}', fields: ['worth'] } });`
+							code: `return await ctx.query.tasks({ name: '${query}', omit: ['worth'] });`
 						}),
 						JSON.stringify
 					);
@@ -1124,7 +1175,7 @@ describe('fewer calls for the common paths', () => {
 								description: '',
 								grants: {
 									tasks: {
-										outputs: { brief: {} },
+										queries: { brief: {} },
 										...(writable ? { create: {} } : {})
 									}
 								}
@@ -1140,15 +1191,18 @@ describe('fewer calls for the common paths', () => {
 					const expected = writable ? 'writes create' : 'read-only';
 					expect(callablesFor(m, authority).has('tasks.create')).toBe(writable);
 					expect((yield* catalogue(x)).index['model:tasks']).toContain(expected);
-					for (const names of [[], ['tasks']])
+					for (const [names, queries] of [
+						[[], 'brief { every field but created_at and created_by and updated_at and updated_by }'],
+						[['tasks'], 'brief']
+					] as const)
 						expect(describeWorkspace(m, authority, declared(m, authority), names)).toContain(
-							'  reads brief\n  ' + expected
+							`  queries ${queries}\n  ${expected}`
 						);
 				}
 			})
 	);
 	it.effect(
-		'query names one output per root; the catalogue and describe answer per output the caller holds',
+		'a read names its query; the catalogue and describe answer with the queries the caller holds',
 		() =>
 			Effect.gen(function* () {
 				const reads: Parameters<AgentEngine['read']>[0][number][] = [];
@@ -1163,19 +1217,18 @@ describe('fewer calls for the common paths', () => {
 							})
 					}
 				);
-				// the catalogue note gives each model's fields in the output the caller holds, never another's
+				// the catalogue note gives each model's fields in the queries the caller holds, never another's
 				const line = (yield* catalogue(x)).index['model:tasks'] ?? '';
 				expect(line).toContain('title: text');
-				expect(line).toContain('reads brief');
+				expect(line).toContain('queries brief');
 				expect(line).not.toContain('cost');
-				// the read names its output; the engine reads it
-				yield* result(x, 'query', { request: { tasks: { output: 'brief' } } });
-				expect(JSON.stringify(reads)).toContain('"output":"brief"');
-				// a root that names none reads default, as ctx.query does
+				yield* result(x, 'query', { model: 'tasks', read: { name: 'brief' } });
+				expect(JSON.stringify(reads)).toContain('"query":"brief"');
+				// a read that names none is refused before it leaves
 				reads.length = 0;
-				yield* result(x, 'query', { request: { tasks: {} } });
-				expect(JSON.stringify(reads)).not.toContain('"output":"brief"');
-				// an administrator reads every output: describe of default names both
+				expect(yield* result(x, 'query', { model: 'tasks', read: {} })).toMatchObject({ result: { error: expect.stringContaining('name') } });
+				expect(reads).toEqual([]);
+				// an administrator reads every query
 				const admin = yield* compile_authority(
 					outputs,
 					{ actor: member({ admin: true }).actor, admin: true, policies: [] },
@@ -1185,17 +1238,18 @@ describe('fewer calls for the common paths', () => {
 					yield* ctx({ authority: admin }, { manifest: outputs }),
 					'tasks'
 				);
-				expect(card).toContain('  reads default · brief');
+				expect(card).toContain('  queries default');
+				expect(card).toContain('brief');
 				expect(card).toContain('  fields title text, cost int');
 			})
 	);
-	it.effect("describe of a narrower holder shows the output it holds, never another's fields", () =>
+	it.effect("describe of a narrower holder shows the query it holds, never another's fields", () =>
 		Effect.gen(function* () {
 			const card = yield* described(
 				yield* ctx({ authority: viewer }, { manifest: outputs }),
 				'tasks'
 			);
-			expect(card).toContain('  fields of output brief title text');
+			expect(card).toContain('  fields title text');
 			expect(card).not.toContain('cost');
 		})
 	);
@@ -1211,7 +1265,7 @@ describe('fewer calls for the common paths', () => {
 				},
 				exposures: {
 					tasks: {
-						outputs: { default: { tasks: { fields: 'all' } } },
+						queries: { default: { tasks: { fields: 'all' } } },
 						create: { columns: { tasks: ['title', 'status'] } }
 					}
 				},
@@ -1219,7 +1273,7 @@ describe('fewer calls for the common paths', () => {
 					clerk: {
 						description: '',
 						grants: {
-							tasks: { outputs: { default: {} }, create: { columns: { tasks: ['title'] } } }
+							tasks: { queries: { default: {} }, create: { columns: { tasks: ['title'] } } }
 						}
 					}
 				}
@@ -1229,8 +1283,11 @@ describe('fewer calls for the common paths', () => {
 				{ actor: member().actor, admin: false, policies: ['clerk'] },
 				'k'
 			);
-			const x = yield* ctx({ authority: clerk }, { manifest: narrow });
-			expect(yield* described(x, 'tasks')).toMatch(/\n {2}create \{ title \}\n {2}no write sets status$/);
+			const x = yield* ctx(
+				{ authority: clerk, typeService: yield* typingPortFor(narrow, 'lab-narrow') },
+				{ manifest: narrow }
+			);
+			expect(yield* described(x, 'tasks')).toMatch(/\n {2}ctx\.create\.tasks\(\{ title, id\?: string \}\[\]\)$/);
 		})
 	);
 	it.effect(
@@ -1244,7 +1301,7 @@ describe('fewer calls for the common paths', () => {
 							description: '',
 							grants: {
 								tasks: {
-									outputs: { default: {} },
+									queries: { default: {} },
 									create: { columns: { tasks: ['title'] }, verdict: true }
 								}
 							}
@@ -1269,9 +1326,9 @@ describe('fewer calls for the common paths', () => {
 	);
 	it.effect("describe names the columns each write takes and a create's required ones", () =>
 		Effect.gen(function* () {
-			const x = yield* ctx({});
+			const x = yield* ctx({ typeService: yield* typingPortFor(manifest) });
 			// `?` marks what may be left out
-			expect(yield* described(x, 'tasks')).toMatch(/\n {2}create \{ title \}$/);
+			expect(yield* described(x, 'tasks')).toMatch(/\n {2}ctx\.create\.tasks\(\{ title, id\?: string \}\[\]\)$/);
 		})
 	);
 	it.effect(
@@ -1300,7 +1357,7 @@ describe('fewer calls for the common paths', () => {
 							}
 						}
 					},
-					exposures: { tasks: { outputs: { default: { tasks: { fields: ['title'] } } } } },
+					exposures: { tasks: { queries: { default: { tasks: { fields: ['title'] } } } } },
 					custom_fields: {
 						lab: {
 							description: 'L*a*b*',
@@ -1310,7 +1367,7 @@ describe('fewer calls for the common paths', () => {
 				};
 				const x = yield* ctx({}, { manifest: searched });
 				const card = yield* described(x, 'tasks');
-				// `note` is outside the output read, so a search never matches it
+				// `note` is outside the query read, so a search never matches it
 				expect(card).toContain('  search "<words>" ranks over title;');
 				expect(card).toContain(
 					'  search { colour: {"light":"enum D65 | A","lab":{"l":"number 0..100"}} } Colour'
@@ -1784,7 +1841,7 @@ describe('reading the source is every staff member’s; changing it is an admini
 		compile_authority(
 			{
 				...manifest,
-				policies: { staff: { description: '', grants: { tasks: { outputs: { default: {} } } } } }
+				policies: { staff: { description: '', grants: { tasks: { queries: { default: {} } } } } }
 			},
 			{ actor: member().actor, policies: ['staff'], admin: false },
 			'reader'
@@ -1876,15 +1933,10 @@ describe('reading the source is every staff member’s; changing it is an admini
 					text: `INSERT INTO sys_team (id, name) VALUES ($1, 'Field crew')`,
 					params: [team]
 				});
-				const request = { sys_team: { where: { id: { eq: team } }, fields: ['name'] } };
-				expect(
-					yield* result(admin, 'query', { request: { ...request, sys_invitation: { limit: 1 } } })
-				).toMatchObject({
-					result: {
-						sys_team: { rows: [{ id: team, name: 'Field crew' }], total: 1 },
-						sys_invitation: { rows: [] }
-					}
-				});
+				const teams = { model: 'sys_team', read: { name: 'default', where: { id: { eq: team } } } };
+				const invitations = { model: 'sys_invitation', read: { name: 'default', limit: 1 } };
+				expect(yield* result(admin, 'query', teams)).toMatchObject({ result: { rows: [{ id: team, name: 'Field crew' }], total: 1 } });
+				expect(yield* result(admin, 'query', invitations)).toMatchObject({ result: { rows: [] } });
 				const staff = yield* ctx({
 					authority: yield* compile_authority(
 						manifest,
@@ -1892,11 +1944,9 @@ describe('reading the source is every staff member’s; changing it is an admini
 						'm'
 					)
 				});
-				expect(yield* result(staff, 'query', { request })).toMatchObject({
-					result: { sys_team: { rows: [{ id: team, name: 'Field crew' }] } }
-				});
-				expect(yield* result(staff, 'query', { request: { sys_invitation: {} } })).toEqual({
-					result: { error: "no held policy grants reading 'sys_invitation' as its 'default' output; the caller holds none" }
+				expect(yield* result(staff, 'query', teams)).toMatchObject({ result: { rows: [{ id: team, name: 'Field crew' }] } });
+				expect(yield* result(staff, 'query', invitations)).toEqual({
+					result: { error: "no held policy grants reading 'sys_invitation' as its 'default' query; the caller holds none" }
 				});
 				yield* admin.engine.db.write({
 					text: 'DELETE FROM sys_team WHERE id = $1',
@@ -2058,16 +2108,16 @@ describe('describe_workspace', () => {
 		relationships: { 'trial_line.trial': { to: 'trial', inverse: 'lines', owned: true } },
 		exposures: {
 			trial: {
-				outputs: { default: { trial: { fields: 'all' }, 'trial.lines': { fields: 'all' } } },
+				queries: { default: { trial: { fields: 'all' }, 'trial.lines': { fields: 'all' } } },
 				create: { columns: { trial: ['code'] }, effect: true },
 				syncs: { import_csv: { with: 'file', parser: ['csv'] } }
 			},
-			secret: { outputs: { default: { secret: { fields: 'all' } } }, delete: {} }
+			secret: { queries: { default: { secret: { fields: 'all' } } }, delete: {} }
 		},
 		policies: {
 			matcher: {
 				description: '',
-				grants: { trial: { outputs: { default: {} }, create: {} } },
+				grants: { trial: { queries: { default: {} }, create: {} } },
 				capabilities: { apps: ['lab/trials'], automations: ['close_month'] }
 			}
 		},
@@ -2123,7 +2173,7 @@ describe('describe_workspace', () => {
 			).toContain('trial "a colour-matching attempt" · 3 rows');
 			expect(map).toContain('  writes create');
 			expect(map).toContain('status state draft | approved');
-			expect(map).toContain('  nests lines: trial_line[]');
+			expect(map).toContain('lines');
 			expect(map).toContain('  effects and notices on create');
 			expect(map).toContain('  syncs import_csv (file)');
 			expect(map).toContain(
@@ -2160,9 +2210,7 @@ describe('describe_workspace', () => {
 					{ manifest: all }
 				);
 				const text = yield* described(adminX, 'sys_envoy');
-				// no read shows its fields, so each column it writes says its kind
-				expect(text).toMatch(/\n {2}create \{ .*\bname: text\b/);
-				expect(text).toMatch(/\n {2}create \{ .*\baudience\??: enum /);
+				expect(text).toMatch(/\n {2}ctx\.create\.sys_envoy\(\(\{ name, .*\baudience\?: "private" \| "public"/);
 				expect(text).toContain('write-only');
 				expect(text).not.toContain('  fields ');
 				expect(readPaths(all, admin)).not.toContain('sys_envoy');
@@ -2217,7 +2265,7 @@ describe('describe_workspace', () => {
 				exposures: {
 					...lab.exposures,
 					trial: {
-						outputs: { default: { trial: { fields: 'all' }, 'trial.lines': { fields: 'all' } } },
+						queries: { default: { trial: { fields: 'all' }, 'trial.lines': { fields: 'all' } } },
 						create: { columns: { trial: ['code'], 'trial.lines': ['value'] } },
 						update: { columns: { trial: ['code'], 'trial.lines': ['value'] } }
 					}
@@ -2225,7 +2273,7 @@ describe('describe_workspace', () => {
 				policies: {
 					matcher: {
 						description: '',
-						grants: { trial: { outputs: { default: {} }, create: {}, update: {} } }
+						grants: { trial: { queries: { default: {} }, create: {}, update: {} } }
 					}
 				}
 			};
@@ -2277,7 +2325,7 @@ describe('describe_workspace', () => {
 					exposures: {
 						...lab.exposures,
 						trial: {
-							outputs: { default: { trial: { fields: 'all' } } },
+							queries: { default: { trial: { fields: 'all' } } },
 							create: {
 								columns: { trial: ['code', 'ledger', 'trade'] },
 								filled: { trial: ['ledger'] }
@@ -2287,7 +2335,7 @@ describe('describe_workspace', () => {
 					policies: {
 						matcher: {
 							description: '',
-							grants: { trial: { outputs: { default: {} }, create: { verdict: true } } }
+							grants: { trial: { queries: { default: {} }, create: { verdict: true } } }
 						}
 					}
 				};
@@ -2313,9 +2361,9 @@ describe('describe_workspace', () => {
 				const adminCard = yield* described(adminX, 'trial');
 				const staffCard = yield* described(staffX, 'trial');
 				// `filled` columns and a union's arms are said; only a person held to a check is told of it
-				expect(adminCard).toMatch(/\n {2}create \{ code, ledger\?, trade \}$/);
-				expect(staffCard).toMatch(/\n {2}create \{ code, ledger\?, trade \} · checked by matcher$/);
-				const takes = yield* described(adminX, 'ctx.act.trial.create');
+				expect(adminCard).toMatch(/\n {2}ctx\.create\.trial\(\(\{ code, ledger\?, id\?: string; trade: .*\}\)\[\]\)$/);
+				expect(staffCard).toMatch(/\n {2}ctx\.create\.trial\(.*\) · checked by matcher$/);
+				const takes = yield* described(adminX, 'ctx.create.trial');
 				expect(takes).toContain('{ delivery_date?: null | PlainDate; kind: "domestic" }');
 				expect(takes).toMatch(/\{ kind: "foreign"; shipping_terms: "CIF" \| "FOB" \}/);
 				expect(takes).not.toMatch(/\b(any|unknown|never)\b/);
@@ -2356,7 +2404,7 @@ describe('describe_workspace', () => {
 					...Object.fromEntries(
 						Object.keys(many).map((n) => [
 							n,
-							{ outputs: { default: { [n]: { fields: 'all' as const } } } }
+							{ queries: { default: { [n]: { fields: 'all' as const } } } }
 						])
 					)
 				}
@@ -2389,7 +2437,7 @@ describe('describe_workspace', () => {
 				result: expect.stringContaining(
 					[
 						'trial "a colour-matching attempt"',
-						'  reads default',
+						'  queries default',
 						'  writes create',
 						'  effects and notices on create',
 						'  syncs import_csv (file)'
@@ -2397,32 +2445,30 @@ describe('describe_workspace', () => {
 				)
 			});
 			const card = yield* described(x, 'trial');
-			expect(card).toContain('  nests lines: trial_line[] { … }');
-			expect(card).toMatch(/\n {2}create \{ code \}\n {2}no write sets status$/);
+			expect(card).toMatch(/\n {2}rows of "default": \{ id, code: string; .*\blines: \(?\{ id, .*\bvalue/);
+			expect(card).toMatch(/\n {2}ctx\.create\.trial\(\{ code\b[^?].*: string.*\}\[\]\)$/);
 			// a write by its name answers its exact input, a relation path the fields a read of it nests
 			expect(yield* described(x, 'trial.create')).toMatch(
-				/^ctx\.act\(\{ "trial\.create": \{ code\b[^?].*: string.*\}\[\] \}\)$/
+				/^ctx\.create\.trial\(\{ code\b[^?].*: string.*\}\[\]\)$/
 			);
-			expect(yield* described(x, 'ctx.act.trial.create')).toMatch(/^ctx\.act\(\{ "trial\.create": \{ code\b/);
-			// a read's options are spelled out, its filter by each field's kind; a relation has its own path
+			expect(yield* described(x, 'ctx.create.trial')).toMatch(/^ctx\.create\.trial\(\{ code\b/);
+			// a read's options are spelled out, its filter by each field's kind
 			const read = yield* described(x, 'ctx.query.trial');
 			expect(read).toMatch(/where\?: \{ .*\bcode\?.*like\?: string/);
 			expect(read).toMatch(
-				/^ctx\.query\(\{ trial: \{ .*\} \}\)\nJoins, each with all it gives:\n {2}lines: \{ fields: \[any of trial_line\] \}$/
+				/^ctx\.query\.trial\(\{ name: "default"; .*\} \}\)$/
 			);
-			expect(yield* described(x, 'ctx.query.trial.lines')).toContain('value');
 			// a field a joined record does not offer is refused with those it does
 			const refused = JSON.stringify(
 				yield* result(x, 'run_js', {
-					code: "const r = await ctx.query({ trial: { lines: { fields: ['shade', 'hue'] } } }); return r.trial.rows[0]?.lines[0]?.shade;"
+					code: "const r = await ctx.query.trial({ name: 'default' }); return r.rows[0]?.lines[0]?.shade;"
 				})
 			);
-			expect(refused).toMatch(/shade.* is not assignable to type .*\bvalue\b/);
+			expect(refused).toMatch(/Property 'shade' does not exist on type .*\bvalue\b/);
 			expect(yield* described(x, 'ctx.query.secret')).toBe(
 				'Nothing named ctx.query.secret that you can call.'
 			);
 			expect(yield* described(x, 'ctx.query')).toContain('ctx.query.<model>');
-			expect(yield* described(x, 'trial.lines')).toContain('  fields value text');
 			expect(yield* result(x, 'describe_workspace', { names: ['secret'] })).toEqual({
 				result: 'Nothing named secret that you can reach.'
 			});
@@ -3667,7 +3713,7 @@ describe('native automation and sync controls', () => {
 					policies: {},
 					exposures: {
 						tasks: {
-							outputs: { default: { tasks: { fields: 'all' } } },
+							queries: { default: { tasks: { fields: 'all' } } },
 							syncs: {
 								sheet: { with: 'file', parser: ['json'], schema: { a: { kind: 'int' } } },
 								erp: { with: 'erp', read: true }
@@ -4229,7 +4275,7 @@ describe('run_js', () => {
 		Effect.gen(function* () {
 			const described = (yield* requiredTool(yield* ctx(), 'run_js')).description;
 			expect(described).toContain(
-				'Only similar `ctx.act` writes may be allowed for the session.'
+				'Only similar writes may be allowed for the session.'
 			);
 			expect(sessionScoped('act:quotes.create')).toBe(true);
 			for (const scope of ['run:nightly_sync', 'settings:set_agent', 'act:sys_team.create'])
@@ -5007,11 +5053,13 @@ describe('run_js', () => {
 				})
 			});
 			for (const [code, said] of [
-				["ctx.query({ tasks: { fields: ['title'], limit: '5' } })", /^Type 'string' is not assignable to type 'number'\.$/],
-				["ctx.query({ tasks: { where: { title: { contains_text: 'a' } } } })", /'no such key': "contains_text"; readonly 'there are': .*"like"/],
-				["ctx.query({ tasks: { fields: ['title'], owner: { fields: ['name'] } } })", /'tasks\.owner' is not a read layer/],
-				["ctx.act({ 'tasks.create': [{ name: 'a' }] })", /'name' does not exist in type '\{ readonly title: string;/],
-				["ctx.act({ 'tasks.create': [{}] })", /Property 'title' is missing/]
+				["ctx.query.tasks({ name: 'default', limit: '5' })", /^Type 'string' is not assignable to type 'number'\.$/],
+				["ctx.query.tasks({ name: 'default', where: { title: { contains_text: 'a' } } })", /'no such key': "contains_text"; readonly 'there are': .*"like"/],
+				["ctx.query.tasks({ name: 'default', omit: ['owner'] })", /Type '"owner"' is not assignable to type/],
+				// (a query of every field answers the system columns too: only the last is refused)
+				["(await ctx.query.tasks({ name: 'default' })).rows.map((r) => [r.created_at, r.updated_by, r.colour])", /^Property 'colour' does not exist/],
+				["ctx.create.tasks([{ name: 'a' }])", /'name' does not exist in type '\{ readonly title: string;/],
+				["ctx.create.tasks([{}])", /Property 'title' is missing/]
 			] as const) {
 				const { result } = Schema.decodeUnknownSync(Refused)(yield* run(x, { code: `return await ${code};` }));
 				expect(result.error).toBe('TypeScript found 1 error; the script did not run.');
@@ -5247,7 +5295,7 @@ describe('confirmation coverage', () => {
 					...manifest,
 					exposures: {
 						tasks: {
-							outputs: { default: { tasks: { fields: 'all' as const } } },
+							queries: { default: { tasks: { fields: 'all' as const } } },
 							create: { columns: { tasks: ['title'] } },
 							update: { columns: { tasks: ['title'] } }
 						}
@@ -6533,11 +6581,11 @@ describe('approvals, record history and the audit trail', () => {
 				const { api } = yield* catalogue(x);
 				expect(api).toContain('Order = Field | { [Field]: "asc" | "desc" }');
 				expect(
-					yield* result(x, 'query', { request: { tasks: { order_by: [{ title: 'desc' }] } } })
-				).toMatchObject({ result: { tasks: { rows: expect.any(Array) } } });
+					yield* result(x, 'query', { model: 'tasks', read: { name: 'default', order_by: [{ title: 'desc' }] } })
+				).toMatchObject({ result: { rows: expect.any(Array) } });
 				// `field` is no field's name: the field names the key
 				expect(
-					yield* result(x, 'query', { request: { tasks: { order_by: [{ field: 'title' }] } } })
+					yield* result(x, 'query', { model: 'tasks', read: { name: 'default', order_by: [{ field: 'title' }] } })
 				).toMatchObject({ result: { error: expect.stringContaining("'field' is asc or desc") } });
 			})
 	);
@@ -6573,7 +6621,7 @@ it.effect('offers only bound ledgers in the script API', () =>
 			})) {
 				expect(c.api.includes(`  ${key}(input`), key).toBe(bound);
 			}
-			expect(c.api).not.toMatch(/\b(any|unknown)\b/);
+			expect(c.api.replaceAll(/"[^"]*"/g, '')).not.toMatch(/\b(any|unknown)\b/);
 		}
 	})
 );
@@ -6726,7 +6774,7 @@ describe('the catalogue', () => {
 		};
 		// the first note lists every line, the MCP servers among them
 		expect(catalogueNote(base, undefined)).toBe(
-			"[Catalogue]\nSkills (skill reads one):\n- pricing — How we price\nModels (name(fields) nests relations. `?` may be null. `link to` joins its model under the field's name: {} is all the join gives, … being every field. `id of` is only an id: read that model by it. Workspace models and joins of them also have id, revision, created_at, updated_at, and created_by and updated_by, ids of sys_user. Only the listed writes are there, 'orders.update' being the key of one):\n- tasks(title: text) writes create\nMCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input):\n- search (Search) — 1 tool: search__web_search"
+			"[Catalogue]\nSkills (skill reads one):\n- pricing — How we price\nModels (name(fields): `?` may be null, `id of` is an id. Each query is a name to read by and what its rows hold, joined rows in braces, … being all their fields: where, order_by and aggregate name nothing else. Rows have id and revision, and with every field created_at, updated_at, created_by and updated_by, but those left out by name. Only the listed writes are there: update is ctx.update.<model>):\n- tasks(title: text) writes create\nMCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input):\n- search (Search) — 1 tool: search__web_search"
 		);
 		expect(catalogueNote(base, base)).toBeUndefined();
 		const merged = {
@@ -7398,7 +7446,7 @@ describe('capability identity: one advertised name, one operation', () => {
 				expect(offered.direct.filter((t) => t.name === 'describe_workspace')).toHaveLength(1);
 				// `act` stays the native atomic write: its own answer, never a host call
 				expect(yield* offered.run('act', { acts: {} }, 'c1')).toEqual({
-					result: { error: "An act map names at least one write: { '<model>.<verb>': [rows] }." }
+					result: { error: 'A transaction holds at least one write.' }
 				});
 				expect(yield* offered.run('web.search', {}, 'c3')).toMatchObject(unavailable('web.search'));
 				expect(calls).toEqual([]);

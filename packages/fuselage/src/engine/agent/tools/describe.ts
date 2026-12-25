@@ -1,6 +1,6 @@
 // `describe_workspace` and `skill`: the workspace as a map, one name's card, and the skills this caller may read.
 import { Effect } from 'effect';
-import { Port, SKILL_FILE, type TypingPort } from '@norbital-ai/host-api';
+import { SKILL_FILE, type TypingPort } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import { EFFECT_VERBS } from '../../../decl/model.ts';
 import { scope_of } from '../../../decl/runtime/integration.ts';
@@ -15,22 +15,14 @@ import { size } from '../context.ts';
 import { isObj } from '../json.ts';
 import { agentSettings } from '../settings.ts';
 import type { ModelListing } from '../models.ts';
-import { fieldKinds, joinsText, modelCard, nested, said } from './catalogue.ts';
+import { fieldKinds, modelCard, queryGives, readFields, said, toldQueries, toldShapes } from './catalogue.ts';
 import { internal } from './consent.ts';
-import type { CallInput } from '../code-mode-scope.ts';
+import { WRITE_VERBS } from '../code-mode-scope.ts';
 import { connectTool, describeTool, grepSource, skillTool } from './definitions.ts';
-import { before, callablesFor, err, mcpNames, ok, readOutputs, readPaths, skillOf } from './helpers.ts';
+import { before, callablesFor, err, mcpNames, ok, readQueries, readPaths, skillOf } from './helpers.ts';
 import { clientRead } from './read.ts';
+import { shapesOf, typeTexts, type Declarations, type Shapes } from './shapes.ts';
 import { OVERVIEW_BYTES, type AddTool, type Skill, type ToolContext } from './types.ts';
-
-/** What the catalogue declares beside models: each automation's call on one line, and the type of one call's input. */
-export type Declarations = {
-	readonly signatures: ReadonlyMap<string, string>;
-	/** The declarations a script is checked under. */
-	readonly scopeDts: string;
-	/** `callInput` for this caller. */
-	readonly inputOf: (path: string) => CallInput | undefined;
-};
 
 // A settings link must have a usable destination, including in a blank workspace.
 export function setupBlock(m: EngineManifest, setup: string, record?: string) {
@@ -122,6 +114,8 @@ type MapView = {
 	readonly roots: ReadonlySet<string>;
 	/** Whether names were asked for: a named model's fields, relations and searches are its card's. */
 	readonly named: boolean;
+	/** The rows and writes of the models named, as the checker spells them out. */
+	readonly shapes: Shapes;
 };
 type MapSection = {
 	readonly title: string;
@@ -158,28 +152,26 @@ const modelItem = ({ m, a, t, acts, roots, totals, named }: MapView, name: strin
 		spec = all.models[name],
 		ex = all.exposures[name];
 	if (spec === undefined) return name;
-	const outputs = roots.has(name) ? readOutputs(m, a, name) : [],
-		shown = named ? undefined : outputs[0],
+	const queries = roots.has(name) ? (named ? readQueries(m, a, name) : toldQueries(m, a, name)) : [],
+		fields = readFields(m, a, name),
 		writes = acts.filter((c) => c.startsWith(`${name}.`)).map((c) => c.slice(name.length + 1)),
 		effects = EFFECT_VERBS.filter((verb) => ex?.[verb]?.effect === true),
 		total = totals.get(name);
 	const overview =
-		shown === undefined
+		named || queries.length === 0
 			? []
 			: [
 					...line(
 						'fields',
-						Object.entries(fieldKinds(m, name, shown)).map((pair) => pair.join(' '))
-					),
-					...line(
-						'nests',
-						nested(m, name, shown).map((one) => `${one.relation}: ${one.holds}`)
+						Object.entries(fieldKinds(m, name, fields)).map((pair) => pair.join(' '))
 					),
 					...line('search', Object.keys(spec.search?.indexes ?? {}))
 				];
 	return [
 		`${name} "${before(t(spec.description), '\n').trim()}"${total === undefined ? '' : ` · ${total} ${total === 1 ? 'row' : 'rows'}`}`,
-		...(outputs.length === 0 ? ['  write-only'] : line('reads', outputs)),
+		...(queries.length === 0
+			? ['  write-only']
+			: line('queries', named ? queries : queries.map((query) => queryGives(m, name, query, fields)))),
 		...(writes.length === 0 ? ['  read-only'] : line('writes', writes)),
 		...overview,
 		...line('effects and notices on', effects),
@@ -247,7 +239,7 @@ const mapSections = ({ m, a, acts, roots }: MapView): readonly MapSection[] => [
 /** One asked name in full: its item of the map, then its card. */
 const namedItem = (view: MapView, sections: readonly MapSection[], name: string): string => {
 	const item = sections.find((one) => one.names.includes(name))?.render(view, name);
-	const parts = [item, modelCard(view.m, view.a, name)].filter((part) => part !== undefined);
+	const parts = [item, modelCard(view.m, view.a, name, view.shapes)].filter((part) => part !== undefined);
 	return parts.length === 0 ? `Nothing named ${name} that you can reach.` : parts.join('\n');
 };
 
@@ -281,16 +273,17 @@ const sectionItems = (view: MapView, { names, render }: MapSection, used: number
 
 /**
  * The workspace as a map, scoped to the caller: its basics, the apps they open (group ▸ app ▸ pages), the models they
- * read or write (description, outputs, writes, links, states, effects, syncs, search, notices) and the automations they
+ * read or write (description, queries, writes, links, states, effects, syncs, search, notices) and the automations they
  * start (signature, description, trigger, agent use). `names` answers each named item in full with its declaration: a
- * model or layer path (with its search, layers and your writes), an app, an automation, a file sync or an MCP tool.
+ * model (with a row of each query, its search and your writes), an app, an automation, a file sync or an MCP tool.
  */
 export function describeWorkspace(
 	m: EngineManifest,
 	a: Authority,
 	signatures: ReadonlyMap<string, string>,
 	names: readonly string[] = [],
-	totals: ReadonlyMap<string, number> = new Map()
+	totals: ReadonlyMap<string, number> = new Map(),
+	shapes: Shapes = new Map()
 ): string {
 	const view: MapView = {
 		m,
@@ -300,7 +293,8 @@ export function describeWorkspace(
 		totals,
 		acts: [...callablesFor(m, a).keys()],
 		roots: new Set(readPaths(m, a).filter((path) => !path.includes('.'))),
-		named: names.length > 0
+		named: names.length > 0,
+		shapes
 	};
 	const sections = mapSections(view);
 	if (names.length > 0) return names.map((name) => namedItem(view, sections, name)).join('\n\n');
@@ -334,17 +328,20 @@ export const sharedConnections = (
 });
 
 /** The members of `ctx` whose call is typed by what it is for, never by the member's name alone. */
-const FAMILIES: ReadonlySet<string> = new Set(['ctx.query', 'ctx.act', 'ctx.run', 'ctx.sync_control']);
+const FAMILIES: ReadonlySet<string> = new Set([
+	'ctx.query',
+	...WRITE_VERBS.map((verb) => `ctx.${verb}`),
+	'ctx.run',
+	'ctx.sync_control'
+]);
 const noCall = (path: string) =>
-	`Nothing named ${path} that you can call.${FAMILIES.has(path) ? ' Say what for: ctx.query.<model>, <model>.<verb> for ctx.act, ctx.run.<automation>, ctx.sync_control.<model>.<sync>.' : ''}`;
+	`Nothing named ${path} that you can call.${FAMILIES.has(path) ? ' Say what for: ctx.query.<model>, ctx.update.<model>, ctx.run.<automation>, ctx.sync_control.<model>.<sync>.' : ''}`;
 
 /** What each named call takes, as the checker holds it: the shape an editor shows on hover, before any script is written. */
 const inputsOf = Effect.fnUntraced(function* (
 	typing: TypingPort | undefined,
 	declared: Declarations,
-	paths: readonly string[],
-	/** What a read of a path joins, said after what it takes. */
-	joins: (path: string) => string
+	paths: readonly string[]
 ) {
 	const known = paths.flatMap((path) => {
 		const input = declared.inputOf(path);
@@ -353,21 +350,13 @@ const inputsOf = Effect.fnUntraced(function* (
 	if (known.length === 0) return paths.map(noCall);
 	if (typing === undefined)
 		return ['This host runs no type checker: write calls from the Code Mode API.'];
-	const described = yield* Port.attempt('typing', (signal) =>
-		typing.describe_types(
-			{
-				preamble: declared.scopeDts,
-				expressions: known.map(({ type }) => type)
-			},
-			signal
-		)
-	);
-	const calls = new Map(
-		known.map(({ path, call }, at) => {
-			const one = described[at];
-			return [path, one?.ok === true && one.type !== 'never' ? `${call(one.type)}${joins(path)}` : noCall(path)];
-		})
-	);
+	const types = yield* typeTexts(typing, declared, known.map(({ path, type }) => [path, type] as const)),
+		calls = new Map(
+			known.map(({ path, call }) => {
+				const type = types.get(path);
+				return [path, type === undefined ? noCall(path) : call(type)];
+			})
+		);
 	return paths.map((path) => calls.get(path) ?? noCall(path));
 });
 
@@ -448,7 +437,7 @@ const systemReport = Effect.fnUntraced(function* (
 const rowTotals = Effect.fnUntraced(function* (x: DescribeContext, roots: readonly string[]) {
 	if (roots.length === 0) return new Map<string, number>();
 	// (the map stands without its counts)
-	const pages = yield* clientRead(x, 'query', [
+	const pages = yield* clientRead(x, 'view', [
 		Object.fromEntries(roots.map((root) => [root, { limit: 1 }]))
 	]).pipe(
 		Effect.tapCause(Effect.logWarning),
@@ -516,14 +505,13 @@ export function bindDescribeWorkspaceTool(
 			...servers.map((name) => mcpReport(x, name, offers)),
 			...(names.some((name) => SYSTEM_NAMES.has(name)) ? [yield* systemReport(x, names, offers)] : [])
 		];
-		const inputs = yield* inputsOf(x.typeService, declared, calls, (path) =>
-			joinsText(manifest, a, path)
-		);
+		const inputs = yield* inputsOf(x.typeService, declared, calls);
 		if (names.length > 0 && other.length === 0) return ok([...inputs, ...setup].join('\n\n'));
 		const roots =
 			names.length > 0 ? [] : readPaths(manifest, a).filter((path) => !path.includes('.'));
-		const totals = yield* rowTotals(x, roots);
-		const described = describeWorkspace(manifest, a, declared.signatures, other, totals);
+		const totals = yield* rowTotals(x, roots),
+			shapes = yield* shapesOf(x.typeService, declared, toldShapes(manifest, a, other, true));
+		const described = describeWorkspace(manifest, a, declared.signatures, other, totals, shapes);
 		return ok([described, ...inputs, ...setup].join('\n\n'));
 	});
 }

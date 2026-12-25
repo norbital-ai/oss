@@ -25,7 +25,7 @@ type NamesShape = {
 	models: { [model: string]: ModelSpec };
 	/** Each ref field, keyed `'<model>.<field>'` (`split_model(name, literal).relationships`). */
 	relationships: { [key: `${string}.${string}`]: RelationshipSpec };
-	/** Each exposed model's exposure (`split_model(name, literal).exposure`); a model without `outputs.default` has none. */
+	/** Each exposed model's exposure (`split_model(name, literal).exposure`); a model without `queries.default` has none. */
 	exposures: { [model: string]: ExposureSpec };
 	/** Each exposed model's declared layer paths below its root → the model behind each (`layer_models`). */
 	layers: { [model: string]: { [path: string]: string } };
@@ -146,7 +146,7 @@ type ComputedEntry<C, P extends keyof C, F> = C[P] extends { kind: infer K; expr
 	: never;
 
 /** A name parameter's check. Name parameters are constrained to `string` and checked through `Is<N, Names>`: while a
- * call is inferred, its literal arguments are typed against the uninstantiated `Where<C>`, `Select<C>`, `ActInput<N>`
+ * call is inferred, its literal arguments are typed against the uninstantiated `Where<C>`, `Select<C>`, `WriteInput<N>`
  * or model spec, and a constraint over the whole names index made TS expand every model for each literal
  * (G1 scale fixture: ~40 ms per nested literal). */
 export type Is<N, Names> = N extends Names ? N : Names;
@@ -377,14 +377,14 @@ type SpecOf<C> = C extends keyof Exposed
 	? Exposed[C]
 	: C extends SystemName
 		? SystemNames['exposures'][C]
-		: { outputs: { default: { readonly [path: string]: { fields: 'all' } } } };
-type OutputsOf<C> = SpecOf<C> extends { outputs: infer O } ? O : {};
-/** The read outputs model `C` declares, including `default`. */
-export type OutputName<C> = keyof OutputsOf<C> & string;
-/** The layer map of output `O` of `C`. */
-type ReadSpec<C, O = 'default'> = OutputsOf<C>[O & keyof OutputsOf<C>];
+		: { queries: { default: { readonly [path: string]: { fields: 'all' } } } };
+export type QueriesOf<C> = SpecOf<C> extends { queries: infer O } ? O : {};
+/** The read queries model `C` declares, including `default`. */
+export type QueryName<C> = keyof QueriesOf<C> & string;
+/** The layer map of query `O` of `C`. */
+type ReadSpec<C, O = 'default'> = QueriesOf<C>[O & keyof QueriesOf<C>];
 type RootSpec<C, O> = ReadSpec<C, O> extends infer R ? (C extends keyof R ? R[C] : never) : never;
-/** Fields of `C`'s root layer in output `O` (system columns always). */
+/** Fields of `C`'s root layer in query `O` (system columns always). */
 export type ReadField<C, O = 'default'> =
 	| (RootSpec<C, O> extends { fields: 'all' }
 			? FieldName<C>
@@ -392,7 +392,7 @@ export type ReadField<C, O = 'default'> =
 				? F & string
 				: never)
 	| keyof SystemColumns<C>;
-/** The relations path `P` of its root's output `O` declares as layers (`'<P>.<rel>'`): the only ones a filter or sort crosses. */
+/** The relations path `P` of its root's query `O` declares as layers (`'<P>.<rel>'`): the only ones a filter or sort crosses. */
 export type LayerRelation<P, O = 'default'> =
 	ReadPath<RootOf<P>, O> extends infer K
 		? K extends `${P & string}.${infer R}`
@@ -402,7 +402,7 @@ export type LayerRelation<P, O = 'default'> =
 			: never
 		: never;
 /**
- * Relations of `C` a `Where` or a sort may cross: the layers its output `O` declares. A relation it does not declare is
+ * Relations of `C` a `Where` or a sort may cross: the layers its query `O` declares. A relation it does not declare is
  * a type error, never the target model's own access point.
  */
 export type ReadRelation<C, O = 'default'> = LayerRelation<C, O>;
@@ -410,7 +410,7 @@ export type ExposureSpecOf<C> = SpecOf<C>;
 
 // ── layer paths: generated literal unions, so a path's type is a lookup, never a recursive walk ──
 type Layers = NamesPart<'layers'>;
-/** The read paths output `O` of `C` declares: `'<C>'` and each `'<C>.<rel>…'` layer. */
+/** The read paths query `O` of `C` declares: `'<C>'` and each `'<C>.<rel>…'` layer. */
 export type ReadPath<C, O = 'default'> = keyof ReadSpec<C, O> & string;
 type WriteLayers<C, V> = SpecOf<C> extends { [P in V & string]: { columns: infer L } } ? L : {};
 /** The write paths `C`'s `create` or `update` declares: `'<C>'` and each child layer of its `columns`. */
@@ -426,7 +426,7 @@ export type PathModel<C, P> = P extends C
 			: never
 		: never;
 type LayerSpec<C, P, O> = ReadSpec<C, O> extends infer R ? R[P & keyof R] : never;
-/** The fields layer `P` of `C`'s output `O` exposes (system columns always): what its `where` and `fields` name. */
+/** The fields layer `P` of `C`'s query `O` exposes (system columns always): what its `where` and `fields` name. */
 export type LayerField<C, P, O = 'default'> =
 	| (LayerSpec<C, P, O> extends { fields: 'all' }
 			? FieldName<PathModel<C, P>>
@@ -434,6 +434,14 @@ export type LayerField<C, P, O = 'default'> =
 				? F & string
 				: never)
 	| keyof SystemColumns<PathModel<C, P>>;
+/** What a row of `C`'s query `O` carries at path `P`: the fields it declares (`'all'`: every one), always `id` and the `revision` a write names. */
+export type QueryField<C, P, O = 'default'> =
+	| (LayerSpec<C, P, O> extends { fields: 'all' }
+			? FieldName<PathModel<C, P>> | keyof SystemColumns<PathModel<C, P>>
+			: LayerSpec<C, P, O> extends { fields: readonly (infer F)[] }
+				? F & string
+				: never)
+	| Extract<'id' | 'revision', keyof Columns<PathModel<C, P>>>;
 /** The columns layer `P` of `C`'s `create` or `update` admits. */
 export type LayerColumn<C, V extends 'create' | 'update', P> =
 	WriteLayers<C, V> extends infer L
@@ -529,16 +537,16 @@ type ColumnValues<M, P extends PropertyKey, Rels = OneRels<M>> = {
 	readonly [K in P & keyof Columns<M>]: ValueOf<Columns<M>[K]>;
 } & { readonly [K in P & keyof Rels]: FkValue<Rels[K]> };
 /**
- * A model's root row for read output `O` (`default` when omitted): its declared fields, foreign-key ids and system
+ * A model's root row for its query `O` (`default` when omitted): its declared fields, foreign-key ids and system
  * columns. This is a read shape, not an insert/update input and not the complete stored row. Relationship layers
  * and a query's selected fields are reflected by `ReadAnswer` instead. The type does not grant access: runtime
- * policies still filter the rows a caller can read. Names and outputs come from the workspace's generated registry.
+ * policies still filter the rows a caller can read. Names and queries come from the workspace's generated registry.
  * Keep it through helpers (with `ValueOf<Kind>` for custom values) rather than widening to JSON and re-guarding.
  * @example
  * type Order = Row<'orders'>;
  * type PublicOrder = Row<'orders', 'public'>;
  * @see ReadAnswer
- * @see ActInput
+ * @see WriteInput
  */
 export type Row<C, O = 'default'> = RowOf<C, O> & RowState<C>;
 /** What a read, the caller's or the workspace's, attaches to each root row of model `C` beside its fields, whatever it selects. */

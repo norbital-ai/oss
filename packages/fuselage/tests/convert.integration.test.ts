@@ -29,7 +29,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			docs: {
-				outputs: { default: { docs: { fields: 'all' } } },
+				queries: { default: { docs: { fields: 'all' } } },
 				create: { columns: { docs: ['title', 'file'] } }
 			}
 		},
@@ -40,7 +40,7 @@ const manifest = Result.getOrThrow(
 		policies: {
 			ops: {
 				description: 'Ops',
-				grants: { docs: { outputs: { default: {} } } },
+				grants: { docs: { queries: { default: {} } } },
 				capabilities: { automations: ['make'] }
 			}
 		},

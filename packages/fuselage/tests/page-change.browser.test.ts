@@ -62,18 +62,7 @@ const boot: ShellBoot = {
 	push: null,
 	visitor: null,
 	automations: {},
-	read_catalog: {
-		orders: {
-			default: {
-				orders: {
-					model: 'orders',
-					many: true,
-					list_fields: ['id', 'title'],
-					fields: { id: { kind: 'text' }, title: { kind: 'text' } }
-				}
-			}
-		}
-	},
+	read_catalog: { models: { orders: { fields: { id: { kind: 'text' }, title: { kind: 'text' } }, always: [], heavy: [] } }, queries: { orders: { default: { orders: { model: 'orders', fields: 'all' } } } } },
 	operation_outputs: { automations: {} },
 	surfaces: { inbox: true, runs: true, settings: true, agent: false, studio: false },
 	catalog: {
@@ -125,7 +114,7 @@ const fetchFixture: typeof globalThis.fetch = async (input, init) => {
 		const value: Json =
 			read.m === 'inbox'
 				? { rows: [], unread: 0, requests: [] }
-				: { orders: { rows: [], next: null, total: 0 } };
+				: { rows: [], next: null, total: 0 };
 		const answer = () => source?.push({ t: 'answer', view, v: 1, value });
 		const held = [...waiting].find(([name]) => JSON.stringify(read).includes(`"${name}"`));
 		if (held === undefined) queueMicrotask(answer);

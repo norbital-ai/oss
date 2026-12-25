@@ -4,6 +4,7 @@ import { Cause, Effect, Queue, Schema, Stream } from 'effect';
 import type { Json } from '@norbital-ai/store';
 import type { Value } from '@norbital-ai/store/kind';
 import type { ActBody, Outcome as WireOutcome } from '../../fuselage/build/protocol/schema.js';
+import { query_levels } from '../../fuselage/build/protocol/read-answer.js';
 import type { RecordCapabilities, RecordParentContext } from '../src/record/types.ts';
 import type { ViewFuselage } from '../src/client/contract.ts';
 import { READ_LIMIT } from '../src/read/request.ts';
@@ -45,7 +46,7 @@ afterEach(async () => {
 
 /** One root's layer of a read request (or an aggregate's options), its sub-layers by path below the root (`lines.product`). */
 export const ReadOptions = Schema.Struct({
-	output: Schema.optionalKey(Schema.String),
+	query: Schema.optionalKey(Schema.String),
 	fields: Schema.optionalKey(Schema.Array(Schema.String)),
 	layers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
 	where: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
@@ -69,13 +70,13 @@ export type ViewScript = {
 	read(model: string, options: ReadOptions): ReadReply;
 	/**
 	 * A read of one record by id (`where: { id: { eq } }`): its row or null, its sub-layers by path below the root, and
-	 * the output it reads through (absent: the view output).
+	 * the query it reads through (absent: the view query).
 	 */
 	get(
 		model: string,
 		id: string,
 		layers?: Readonly<Record<string, Json>>,
-		options?: { as_of?: string; fields?: readonly string[]; output?: string }
+		options?: { as_of?: string; fields?: readonly string[]; query?: string }
 	): ReadReply;
 	aggregate(model: string, options: ReadOptions): ReadReply;
 	history(model: string, id: string, options?: Readonly<Record<string, Json>>): ReadReply;
@@ -113,7 +114,7 @@ const idOf = (where: Json | undefined): string | undefined => {
 };
 /** The roots a wire read asks for one record of, by id. */
 export const recordRootsOf = (read: { m: string; a: readonly Json[] }): readonly string[] =>
-	read.m === 'query'
+	read.m === 'view'
 		? Object.entries(jsonRecord(read.a[0])).flatMap(([root, layer]) =>
 				!root.includes('.') && idOf(jsonRecord(layer).where) !== undefined ? [root] : []
 			)
@@ -128,12 +129,12 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		...extra
 	};
 	const read_catalog = script.read_catalog ?? read_catalog_of(script.catalog ?? {});
-	type Output = NonNullable<typeof read_catalog[string][string]>;
+	type Levels = NonNullable<ReturnType<typeof query_levels>>;
 	const plain = (value: Value | undefined): value is Readonly<Record<string, Value>> =>
 		value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
 	/** The host answers exactly a node's requested fields (absent values as null, refs as ids), its row state and its nested layers. */
-	const project = (output: Output, path: string, node: Json, row: Value): Value => {
-		const level = output[path];
+	const project = (levels: Levels, path: string, node: Json, row: Value): Value => {
+		const level = levels[path];
 		if (level === undefined || !plain(row)) return row;
 		const request = jsonRecord(node);
 		const named = Array.isArray(request.fields) ? request.fields.filter((field) => typeof field === 'string') : undefined;
@@ -150,8 +151,8 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 			if (queryOptions.has(key)) continue;
 			const value = row[key] ?? null;
 			out[key] = jsonRecord(child).aggregate !== undefined ? value
-				: Array.isArray(value) ? value.map((item) => project(output, `${path}.${key}`, child, item))
-				: value === null ? null : project(output, `${path}.${key}`, child, value);
+				: Array.isArray(value) ? value.map((item) => project(levels, `${path}.${key}`, child, item))
+				: value === null ? null : project(levels, `${path}.${key}`, child, value);
 		}
 		return out;
 	};
@@ -159,16 +160,16 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 	 * A search page has no total, nor a later page (`after`): its first page counted. A first page counts its rows when
 	 * the script names none.
 	 */
-	const projectPage = (output: Output | undefined, root: string, node: Json, page: Value): Value => {
-		if (output === undefined || !plain(page) || !Array.isArray(page.rows)) return page;
+	const projectPage = (levels: Levels | undefined, root: string, node: Json, page: Value): Value => {
+		if (levels === undefined || !plain(page) || !Array.isArray(page.rows)) return page;
 		const { total, ...rest } = page,
 			request = jsonRecord(node);
-		const rows = page.rows.map((row) => project(output, root, node, row));
+		const rows = page.rows.map((row) => project(levels, root, node, row));
 		return plain(request.search ?? null) || request.after !== undefined
 			? { ...rest, rows }
 			: { ...rest, rows, total: total ?? rows.length };
 	};
-	const queryOptions = new Set(['output', 'where', 'fields', 'order_by', 'limit', 'after', 'as_of', 'search', 'aggregate']);
+	const queryOptions = new Set(['query', 'where', 'fields', 'order_by', 'limit', 'after', 'as_of', 'search', 'aggregate']);
 	// Native requests nest each relation under its root. Only this assertion helper projects their paths into `layers`.
 	const query = async (request: Json | undefined): Promise<Value | Response> => {
 		const paths = jsonRecord(request ?? {});
@@ -196,21 +197,21 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 				answer[root] = result;
 				continue;
 			}
-			const output = read_catalog[root]?.[input.output ?? 'default'];
+			const levels = query_levels(read_catalog, root, input.query ?? 'default');
 			const id = idOf(input.where);
 			if (id === undefined) {
 				const page = await script.read(root, input);
 				if (page instanceof Response) return page;
-				answer[root] = projectPage(output, root, layer, page);
+				answer[root] = projectPage(levels, root, layer, page);
 				continue;
 			}
 			const row = await script.get(root, id, nested, {
 				...(input.as_of === undefined ? {} : { as_of: input.as_of }),
 				...(input.fields === undefined ? {} : { fields: input.fields }),
-				...(input.output === undefined ? {} : { output: input.output })
+				...(input.query === undefined ? {} : { query: input.query })
 			});
 			if (row instanceof Response) return row;
-			answer[root] = projectPage(output, root, layer, { rows: row === null ? [] : [row], next: null, total: row === null ? 0 : 1 });
+			answer[root] = projectPage(levels, root, layer, { rows: row === null ? [] : [row], next: null, total: row === null ? 0 : 1 });
 		}
 		return answer;
 	};
@@ -218,7 +219,7 @@ export async function viewFixture(extra: Partial<ViewScript> = {}) {
 		answer: (read) => {
 			const [target, arg] = read.a;
 			switch (read.m) {
-				case 'query':
+				case 'view':
 					return query(target);
 				case 'aggregate':
 					return script.aggregate(strings(target), options(arg));

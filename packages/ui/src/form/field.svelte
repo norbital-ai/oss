@@ -174,7 +174,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 {#if form === undefined}
 	<p class="text-xs text-destructive">Field "{name}" is outside a Form.</p>
 {:else if redacted}
-	<!-- redacted by the caller's read output: keep the field's slot and span intact so layout never shifts -->
+	<!-- redacted by the query the caller reads: keep the field's slot and span intact so layout never shifts -->
 	<FieldControl
 		id={`${id}-${name}`}
 		label={label ?? fieldLabel(name, redactedMeta?.label ?? field?.kind.label)}

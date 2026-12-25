@@ -182,7 +182,7 @@ describe('a write that carries other models', () => {
         Effect.scoped(Effect.gen(function* () {
             const context = yield* Layer.build(TestWorkspace.layer({ manifest: base }));
             const t = Context.get(context, TestWorkspace);
-            const acts = yield* t.body_acts(t.admin);
+            const { wire_act: acts } = yield* t.body_writer(t.admin);
             const write = (input: Readonly<Record<string, Json>>) => acts(input);
             const made = yield* write({ 'orders.create': [{ title: 'stool' }] });
             if (made.kind !== 'committed') throw new Error('The stool must commit.');

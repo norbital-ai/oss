@@ -260,19 +260,19 @@ export type ExposureInfo = {
 	fields: 'all' | ReadonlySet<string>;
 	relations: 'all' | ReadonlySet<string>;
 };
-/** One read output of a root: its root level and its layers by full path. */
-export type OutputInfo = {
+/** One named query of a root: its root level and its layers by full path. */
+export type QueryInfo = {
 	readonly root: ExposureInfo;
 	readonly layers: ReadonlyMap<string, ExposureInfo>;
 };
 export type Catalog = {
 	models: ReadonlyMap<string, ModelInfo>;
-	/** The read roots by model name, as their `default` output declares them. */
+	/** The read roots by model name, as their `default` query declares them. */
 	exposures: ReadonlyMap<string, ExposureInfo>;
-	/** Every declared layer below a root, by its full path, in the root's `default` output. */
+	/** Every declared layer below a root, by its full path, in the root's `default` query. */
 	layers: ReadonlyMap<string, ExposureInfo>;
-	/** Each root's named outputs (never `default`). */
-	outputs: ReadonlyMap<string, ReadonlyMap<string, OutputInfo>>;
+	/** Each root's named queries (never `default`). */
+	queries: ReadonlyMap<string, ReadonlyMap<string, QueryInfo>>;
 };
 
 export const SEARCH_COLUMN = 'fus_search';
@@ -477,16 +477,16 @@ export type CatalogTable = typeof CatalogTable.Type;
 /** The data the catalog consumes of a schema; unrelated storage metadata remains with its owner. */
 export const CatalogSchema = Schema.Struct({ tables: Schema.Record(Schema.String, CatalogTable) });
 export type CatalogSchema = typeof CatalogSchema.Type;
-/** What the catalog reads of a model: its read layers by path (the root's key is its name). */
+/** What the catalog reads of a query: its layers by path (the root's key is its model's name). */
 const LayerFields = Schema.Record(Schema.String, Schema.Struct({ fields: Schema.Union([Schema.Literal('all'), CatalogStrings]) }));
 type LayerFields = typeof LayerFields.Type;
-/** A model's read outputs, each a layer map with the model name at its root. */
-export const CatalogExposure = Schema.Struct({ outputs: Schema.StructWithRest(Schema.Struct({ default: LayerFields }), [
+/** A model's queries, each a layer map with the model name at its root. */
+export const CatalogExposure = Schema.Struct({ queries: Schema.StructWithRest(Schema.Struct({ default: LayerFields }), [
 	Schema.Record(Schema.String, LayerFields)
 ]) });
 export type CatalogExposure = typeof CatalogExposure.Type;
-/** The output a read names when it names none. */
-export const DEFAULT_OUTPUT = 'default';
+/** The query a read names when it names none. */
+export const DEFAULT_QUERY = 'default';
 
 const PG: { readonly [kind: string]: string } = {
 	text: 'text',
@@ -754,43 +754,43 @@ export function catalog_of(
 	);
 	const exposed = new Map<string, ExposureInfo>(),
 		layers = new Map<string, ExposureInfo>(),
-		outputs = new Map<string, Map<string, OutputInfo>>();
+		queries = new Map<string, Map<string, QueryInfo>>();
 	if (exposures === undefined) {
 		for (const [name, model] of byName)
 			exposed.set(name, { name, path: name, model, fields: 'all', relations: 'all' });
-		return { models: byName, exposures: exposed, layers, outputs };
+		return { models: byName, exposures: exposed, layers, queries };
 	}
 	for (const [root, spec] of Object.entries(exposures)) {
 		if (!byName.has(root)) continue;
-		const { default: defaultOutput, ...named } = spec.outputs;
-		const declared = levels(byName, root, defaultOutput);
+		const { default: defaultQuery, ...named } = spec.queries;
+		const declared = levels(byName, root, defaultQuery);
 		if (declared === undefined)
 			throw StoreError.of(
 				'schema_invalid',
 				'decode',
-				`exposure '${root}' default output must declare its root layer '${root}'`
+				`exposure '${root}' default query must declare its root layer '${root}'`
 			);
 		exposed.set(root, declared.root);
 		for (const [path, info] of declared.layers) layers.set(path, info);
 		for (const [name, read] of Object.entries(named)) {
-			const output = levels(byName, root, read);
-			if (output === undefined)
+			const query = levels(byName, root, read);
+			if (query === undefined)
 				throw StoreError.of(
 					'schema_invalid',
 					'decode',
-					`exposure '${root}' output '${name}' must declare its root layer '${root}'`
+					`exposure '${root}' query '${name}' must declare its root layer '${root}'`
 				);
-			outputs.set(root, (outputs.get(root) ?? new Map()).set(name, output));
+			queries.set(root, (queries.get(root) ?? new Map()).set(name, query));
 		}
 	}
-	return { models: byName, exposures: exposed, layers, outputs };
+	return { models: byName, exposures: exposed, layers, queries };
 }
 /** One layer map's levels: its root and each layer whose parent resolves, shortest path first. */
 function levels(
 	byName: ReadonlyMap<string, ModelInfo>,
 	root: string,
 	read: LayerFields
-): OutputInfo | undefined {
+): QueryInfo | undefined {
 	const out = new Map<string, ExposureInfo>();
 	const declarations = Object.entries(read).sort(([a], [b]) => a.split('.').length - b.split('.').length);
 	const paths = declarations.map(([path]) => path);
@@ -827,25 +827,25 @@ function levels(
 }
 const viewed = new WeakMap<Catalog, Map<string, Catalog>>();
 /**
- * The catalog a read of `root`'s `output` compiles against: that output's root level and layers in place of the
- * `default` ones (every other root unchanged); an output `root` does not declare is `invalid`.
+ * The catalog a read of `root`'s `query` compiles against: that query's root level and layers in place of the
+ * `default` ones (every other root unchanged); a query `root` does not declare is `invalid`.
  */
 export function catalog_for(
 	cat: Catalog,
 	root: string,
-	output: string | undefined
+	query: string | undefined
 ): Effect.Effect<Catalog, StoreError> {
-	if (output === undefined || output === DEFAULT_OUTPUT) return Effect.succeed(cat);
-	const key = `${root}\u0000${output}`;
+	if (query === undefined || query === DEFAULT_QUERY) return Effect.succeed(cat);
+	const key = `${root}\u0000${query}`;
 	const seen = viewed.get(cat)?.get(key);
 	if (seen !== undefined) return Effect.succeed(seen);
-	const info = cat.outputs.get(root)?.get(output);
+	const info = cat.queries.get(root)?.get(query);
 	if (info === undefined)
 		return Effect.fail(
 			StoreError.of(
 				'invalid',
 				'decode',
-				`'${root}' declares no read output '${output}'; it declares: ${[DEFAULT_OUTPUT, ...(cat.outputs.get(root)?.keys() ?? [])].join(', ')}`
+				`'${root}' declares no query '${query}'; it declares: ${[DEFAULT_QUERY, ...(cat.queries.get(root)?.keys() ?? [])].join(', ')}`
 			)
 		);
 	const layers = new Map([...cat.layers].filter(([path]) => !path.startsWith(`${root}.`)));
@@ -890,7 +890,8 @@ export function exposed_relation(c: ExposureInfo, rel: string): boolean {
 		? c.model.one.has(rel) || c.model.many.has(rel)
 		: c.relations.has(rel);
 }
-const HEAVY = new Set(['json', 'custom', 'file']);
+/** Kinds a list leaves out unless a read names them. */
+export const HEAVY: ReadonlySet<string> = new Set(['json', 'custom', 'file']);
 /** A scoped reader's default projection: a list leaves out `json`, `custom`, `file` values; a single record keeps them; no polymorphic arm pseudo-fields. */
 export function default_fields(c: ExposureInfo, heavy = false): string[] {
 	return [...c.model.fields.values()]
@@ -898,6 +899,22 @@ export function default_fields(c: ExposureInfo, heavy = false): string[] {
 			(f) => !f.name.includes('.') && (heavy || !HEAVY.has(f.kind)) && exposed_field(c, f.name)
 		)
 		.map((f) => f.name);
+}
+/** What a named query's row carries at one level: the fields it declares (`'all'`: every one), always the key and the revision a write names. */
+export function query_fields(c: ExposureInfo): string[] {
+	const { fields } = c;
+	if (fields === 'all') return default_fields(c, true);
+	return [...c.model.fields.values()]
+		.filter((f) => !f.name.includes('.') && (fields.has(f.name) || f.name === 'id' || f.name === 'revision'))
+		.map((f) => f.name);
+}
+/** One root's named query as levels: its root under the model's own name, then each layer by path; `undefined` for a name the model does not declare. */
+export function query_of(cat: Catalog, root: string, name: string): QueryInfo | undefined {
+	if (name !== DEFAULT_QUERY) return cat.queries.get(root)?.get(name);
+	const at = cat.exposures.get(root);
+	return at === undefined
+		? undefined
+		: { root: at, layers: new Map([...cat.layers].filter(([path]) => path.startsWith(`${root}.`))) };
 }
 /** An unscoped default row: stored fields, computed (generated stored) fields and FKs plus the key and audit columns; no seq or roll-up. */
 export function stored_fields(m: ModelInfo): string[] {

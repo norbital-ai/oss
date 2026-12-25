@@ -44,13 +44,13 @@ const manifest = Result.getOrThrow(
 		exposures: {
 			// what a visitor or kiosk reads of a role: its title
 			openings: {
-				outputs: {
+				queries: {
 					default: { openings: { fields: 'all' } },
 					public: { openings: { fields: ['title'] } }
 				}
 			},
 			applications: {
-				outputs: { default: { applications: { fields: 'all' } } },
+				queries: { default: { applications: { fields: 'all' } } },
 				create: { columns: { applications: ['opening', 'name'] } }
 			}
 		},
@@ -59,14 +59,14 @@ const manifest = Result.getOrThrow(
 			applicant: {
 				description: 'Apply',
 				grants: {
-					openings: { outputs: { public: { scopes: { openings: { status: { eq: 'open' } } } } } },
+					openings: { queries: { public: { scopes: { openings: { status: { eq: 'open' } } } } } },
 					applications: { create: { verdict: true } }
 				}
 			},
 			lobby: {
 				description: 'Lobby kiosk',
 				grants: {
-					openings: { outputs: { public: { scopes: { openings: { status: { eq: 'open' } } } } } },
+					openings: { queries: { public: { scopes: { openings: { status: { eq: 'open' } } } } } },
 					applications: {
 						create: { columns: { applications: ['opening', 'name'] }, verdict: true }
 					}
@@ -75,12 +75,12 @@ const manifest = Result.getOrThrow(
 			rep: {
 				description: 'Rep',
 				capabilities: { apps: ['sales', 'desk'] },
-				grants: { openings: { outputs: { default: {} } } }
+				grants: { openings: { queries: { default: {} } } }
 			},
 			proposer: {
 				description: 'Propose an application',
 				grants: {
-					openings: { outputs: { default: {} } },
+					openings: { queries: { default: {} } },
 					applications: { create: { verdict: true } }
 				}
 			}
@@ -351,7 +351,7 @@ const workspace = Layer.effectContext(
 				manifest,
 				// applicant and lobby apply to open roles only (one read over the batch); a proposer's application waits for review
 				guest: yield* program(`function* toOpen(rows, ctx) {
-					const { openings } = yield* ctx.query({ openings: { where: { id: { in: rows.map((r) => r.after.opening) } }, fields: ['status'] } });
+					const openings = yield* ctx.query.openings({ name: 'default', where: { id: { in: rows.map((r) => r.after.opening) } }, });
 					const open = new Set(openings.rows.filter((o) => o.status === 'open').map((o) => o.id));
 					const row = rows.findIndex((r) => !open.has(r.after.opening));
 					return row >= 0 ? yield* ctx.refuse('That role is closed.', { row, field: 'opening' }) : ctx.allow();
@@ -530,16 +530,16 @@ layer(workspace)('shell routes', (it) => {
 						false
 					);
 					for (const [read, answers] of [
-						[{ m: 'query', a: [{ openings: {} }] }, true],
-						[{ m: 'query', a: [{ applications: { where: { name: { eq: 'Ada' } }, limit: 5 } }] }, true],
-						[{ m: 'query', a: [{ openings: { output: 'public' } }] }, true],
+						[{ m: 'query', a: ['openings', { name: 'default' }] }, true],
+						[{ m: 'query', a: ['applications', { name: 'default', where: { name: { eq: 'Ada' } }, limit: 5 }] }, true],
+						[{ m: 'query', a: ['openings', { name: 'public' }] }, true],
 						[{ m: 'aggregate', a: ['openings', { count: true }] }, true],
 						[{ m: 'history', a: ['openings', OPEN] }, true],
 						[{ m: 'query', a: ['openings'] }, false],
-						[{ m: 'query', a: [{ ghosts: {} }] }, false],
-						[{ m: 'query', a: [{ openings: { output: 'secret' } }] }, false],
-						[{ m: 'query', a: [{ openings: { applications: {} } }] }, false],
-						[{ m: 'query', a: [{ openings: { limit: 0 } }] }, false]
+						[{ m: 'query', a: ['ghosts', { name: 'default' }] }, false],
+						[{ m: 'query', a: ['openings', { name: 'secret' }] }, false],
+						[{ m: 'query', a: ['openings', { name: 'default', omit: 'title' }] }, false],
+						[{ m: 'query', a: ['openings', { name: 'default', limit: 0 }] }, false]
 					] as const) {
 						expect([read, q.validate({ reads: [read] }).valid]).toEqual([read, answers]);
 						const answered = yield* call(admin, 'POST', '/__fuselage/q', { reads: [read] });
@@ -799,17 +799,17 @@ layer(workspace)('shell routes', (it) => {
 						visitor: { app: 'careers', site_key: 'dev' },
 						surfaces: { inbox: false, agent: false }
 					});
-					// the views read the output the visitor holds: its fields
+					// the views read the query the visitor holds: its fields
 					expect(b.catalog['openings']?.fields).toEqual({ title: { kind: 'text' } });
-					expect(b.catalog['openings']?.output).toBe('public');
+					expect(b.catalog['openings']?.query).toBe('public');
 					expect(b.catalog['applications']?.create).toEqual({ columns: ['opening', 'name'] });
 					expect(b.nav.map((n) => n.name)).toEqual(['careers']);
-					// the output's grant scopes the rows; the output fixes the fields
+					// the query's grant scopes the rows; the query fixes the fields
 					const request = yield* call(
 						j,
 						'POST',
 						'/__fuselage/q',
-						{ reads: [{ m: 'query', a: [{ openings: { output: 'public', fields: ['title'] } }] }] },
+						{ reads: [{ m: 'view', a: [{ openings: { query: 'public', fields: ['title'] } }] }] },
 						V
 					);
 					expect(request.status).toBe(200);
@@ -827,7 +827,7 @@ layer(workspace)('shell routes', (it) => {
 							j,
 							'POST',
 							'/__fuselage/q',
-							{ reads: [{ m: 'query', a: [{ openings: {}, applications: {} }] }] },
+							{ reads: [{ m: 'view', a: [{ openings: {}, applications: {} }] }] },
 							V
 						)).status
 					).toBe(403);
@@ -845,7 +845,7 @@ layer(workspace)('shell routes', (it) => {
 							j,
 							'POST',
 							'/__fuselage/q',
-							{ reads: [{ m: 'query', a: [{ applications: {} }] }] },
+							{ reads: [{ m: 'view', a: [{ applications: {} }] }] },
 							V
 						)).status
 					).toBe(403);
@@ -861,7 +861,7 @@ layer(workspace)('shell routes', (it) => {
 						admin,
 						'POST',
 						'/__fuselage/q',
-						{ reads: [{ m: 'query', a: [{ applications: {} }] }] },
+						{ reads: [{ m: 'view', a: [{ applications: {} }] }] },
 						V
 					)).status
 				).toBe(403);
@@ -934,12 +934,12 @@ layer(workspace)('shell routes', (it) => {
 
 	describe('kiosks (standalone surfaces running as their assigned policies)', () => {
 		const K = (kiosk: string) => ({ 'Fuselage-Kiosk': kiosk });
-		const read = (j: Jar, model: string, headers: Record<string, string> = {}, output?: string) =>
+		const read = (j: Jar, model: string, headers: Record<string, string> = {}, query?: string) =>
 			call(
 				j,
 				'POST',
 				'/__fuselage/q',
-				{ reads: [{ m: 'query', a: [{ [model]: output === undefined ? {} : { output } }] }] },
+				{ reads: [{ m: 'view', a: [{ [model]: query === undefined ? {} : { query } }] }] },
 				headers
 			);
 		const act = (j: Jar, acts: Readonly<Record<string, Json>>, headers: Record<string, string> = {}) =>
@@ -991,8 +991,8 @@ layer(workspace)('shell routes', (it) => {
 					const j = jar();
 					yield* boot(j, undefined, 'lobby');
 					// no sign-in, no requestor policy: the kiosk policy answers
-					const rows = (jj: Jar, headers: Record<string, string>, output?: string) =>
-						read(jj, 'openings', headers, output).pipe(
+					const rows = (jj: Jar, headers: Record<string, string>, query?: string) =>
+						read(jj, 'openings', headers, query).pipe(
 							Effect.flatMap((reply) =>
 								Schema.decodeUnknownEffect(
 									Schema.Struct({
@@ -1104,7 +1104,7 @@ it.effect(
 							visitor: null,
 							catalog: {},
 							automations: {},
-							read_catalog: {},
+							read_catalog: { models: {}, queries: {} },
 							operation_outputs: { automations: {} },
 							contract: 'booted'
 						} satisfies ShellBoot

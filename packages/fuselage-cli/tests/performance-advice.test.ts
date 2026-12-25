@@ -28,10 +28,10 @@ const m: EngineManifest = {
 		'orders.carrier': { to: 'carriers' }
 	},
 	exposures: {
-		products: { outputs: { default: { products: { fields: 'all' } } } },
-		tags: { outputs: { default: { tags: { fields: 'all' } } } },
+		products: { queries: { default: { products: { fields: 'all' } } } },
+		tags: { queries: { default: { tags: { fields: 'all' } } } },
 		orders: {
-			outputs: {
+			queries: {
 				default: { orders: { fields: 'all' }, 'orders.customer': { fields: ['name'] } }
 			}
 		}
@@ -57,41 +57,40 @@ const page = (script: readonly string[], markup: readonly string[] = []) =>
 describe('performance advice', () => {
 	it('a page read past one screen of rows (check/page-read-limit)', () => {
 		const reads = page([
-			'const a = ctx.query({ tags: { limit: 1000 } });',
-			'const b = ctx.query({ tags: { limit: 50 } });',
-			"const c = ctx.query({ tags: { fields: ['name'] } });",
-			'const d = ctx.query({ tags: { where: { id: { in: ids } } } });',
-			'const e = ctx.query({ tags: { aggregate: { count: true } } });',
-			'const f = ctx.query({ tags: { ...scope } });',
-			'const g = ctx.query({ orders: { limit: 20, lines: { limit: 5000 } } });',
-			'const request = { tags: { limit: 10_000 } };',
-			'const h = $derived(ctx.query(request));',
+			'const a = ctx.query.tags({ name: "default", limit: 1000 });',
+			'const b = ctx.query.tags({ name: "default", limit: 50 });',
+			"const c = ctx.query.tags({ name: 'default' });",
+			'const d = ctx.query.tags({ name: "default", where: { id: { in: ids } } });',
+			'const e = ctx.query.tags({ name: "default", aggregate: { count: true } });',
+			'const f = ctx.query.tags({ name: "default", ...scope });',
+			'const g = ctx.query.orders({ name: "default", limit: 20 });',
+			'const request = { name: "default", limit: 10_000 };',
+			'const h = $derived(ctx.query.tags(request));',
 			'// fuselage-check:allow page-read-limit',
-			'const i = ctx.query({ tags: { limit: 2000 } });'
+			'const i = ctx.query.tags({ name: "default", limit: 2000 });'
 		]);
 		expect(
 			advice('page-read-limit', {
 				'src/app/ops/+home.page.svelte': reads,
 				'src/automation/+sweep.automation.ts':
-					'const all = yield* ctx.query({ tags: { limit: 5000 } });'
+					'const all = yield* ctx.query.tags({ name: "default", limit: 5000 });'
 			})
 		).toEqual([
 			'src/app/ops/+home.page.svelte:2',
 			'src/app/ops/+home.page.svelte:4',
-			'src/app/ops/+home.page.svelte:8',
 			'src/app/ops/+home.page.svelte:9'
 		]);
 	});
 
-	it('every field of a wide output for a list (check/page-read-fields)', () => {
+	it('every field of a wide query for a list (check/page-read-fields)', () => {
 		expect(
 			advice('page-read-fields', {
 				'src/app/ops/+home.page.svelte': page([
-					'const a = ctx.query({ products: { limit: 100 } });',
-					"const b = ctx.query({ products: { fields: ['f0'], limit: 100 } });",
-					'const c = ctx.query({ products: { limit: 10 } });',
-					'const d = ctx.query({ products: { where: { id: { eq: id } } } });',
-					'const e = ctx.query({ tags: { limit: 100 } });'
+					'const a = ctx.query.products({ name: "default", limit: 100 });',
+					'const b = ctx.query.products({ name: "default", omit: ["notes"], limit: 100 });',
+					'const c = ctx.query.products({ name: "default", limit: 10 });',
+					'const d = ctx.query.products({ name: "default", where: { id: { eq: id } } });',
+					'const e = ctx.query.tags({ name: "default", limit: 100 });'
 				])
 			})
 		).toEqual(['src/app/ops/+home.page.svelte:2']);
@@ -100,11 +99,11 @@ describe('performance advice', () => {
 	it('a read that starts once another answers (check/page-read-waterfall)', () => {
 		const source = page(
 			[
-				'const first = $derived(ctx.query({ orders: { limit: 20 } }));',
+				'const first = $derived(ctx.query.orders({ name: "default", limit: 20 }));',
 				'const ids = $derived(first.current?.orders.rows.map((r) => r.id) ?? []);',
-				'const second = $derived(ctx.query({ tags: { where: { id: { in: ids } }, limit: 20 } }));',
-				'const apart = $derived(ctx.query({ tags: { limit: 20 } }));',
-				'const either = $derived(wide ? ctx.query({ tags: { limit: 5 } }) : first);',
+				'const second = $derived(ctx.query.tags({ name: "default", where: { id: { in: ids } }, limit: 20 }));',
+				'const apart = $derived(ctx.query.tags({ name: "default", limit: 20 }));',
+				'const either = $derived(wide ? ctx.query.tags({ name: "default", limit: 5 }) : first);',
 				'const loaded = $derived(groups(ctx, ids));'
 			],
 			['{loaded.current}']
@@ -119,13 +118,13 @@ describe('performance advice', () => {
 		const source = page([
 			"const clock = ctx.clock('minute');",
 			"const day = ctx.clock('day');",
-			'const list = $derived(ctx.query({ tags: { limit: 20 } }));',
+			'const list = $derived(ctx.query.tags({ name: "default", limit: 20 }));',
 			'const due = $derived(list.current?.tags.rows.filter((r) => r.at < clock.now) ?? []);',
 			'const time = $derived(clock.now.slice(11, 16));',
 			'const now = $derived(Date.parse(clock.now));',
 			'const late = $derived(items.filter((i) => i.at < now));',
 			'const kept = $derived(list.current?.tags.rows.filter((r) => r.on < day.today) ?? []);',
-			'const recent = $derived(ctx.query({ tags: { where: { at: { lt: clock.now } }, limit: 5 } }));',
+			'const recent = $derived(ctx.query.tags({ name: "default", where: { at: { lt: clock.now } }, limit: 5 }));',
 			'const shaped = $derived(availability(list.current, { now: clock.now }));'
 		]);
 		expect(advice('minute-clock', { 'src/app/ops/+home.page.svelte': source })).toEqual([
@@ -170,7 +169,7 @@ describe('performance advice', () => {
 		).toEqual(['src/lib/format.ts:2', 'src/lib/format.ts:16', 'src/app/ops/+home.page.svelte:5']);
 	});
 
-	it('a Table column whose labels the output leaves to a second read (check/table-ref-label)', () => {
+	it('a Table column whose labels the query leaves to a second read (check/table-ref-label)', () => {
 		const source = page(
 			["const cols = ['number', 'owner', 'customer', 'carrier', 'agent'];"],
 			[
@@ -247,7 +246,7 @@ describe('performance advice', () => {
 					].join('\n'),
 					// the helper it takes from that module asks nothing
 					'src/automation/+labels.automation.ts': automation(
-						["\tyield* ctx.act({ 'tags.create': [{ name: label(input.name) }] });"],
+						["\tyield* ctx.create.tags([{ name: label(input.name) }]);"],
 						"import { label } from '../lib/reading.ts';"
 					),
 					'src/automation/+wide.automation.ts': automation(asks),

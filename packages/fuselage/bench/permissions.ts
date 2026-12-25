@@ -19,7 +19,7 @@ import type { Json } from '../src/decl/values.ts';
 const ROWS = 50;
 const HELD = 10;
 const orders = { title: { kind: 'text' }, note: { kind: 'text', optional: true }, amount: { kind: 'decimal', scale: 2 } } as const;
-const all = { outputs: { default: {} } } as const;
+const all = { queries: { default: {} } } as const;
 const manifest = {
 	workspace: { tz: 'UTC', locale: 'en' },
 	models: {
@@ -44,19 +44,19 @@ const manifest = {
 		'lines.order': { to: 'orders', inverse: 'lines', owned: true }
 	},
 	exposures: {
-		regions: { outputs: { default: { regions: { fields: 'all' } } }, create: { columns: { regions: ['name'] } } },
-		staff: { outputs: { default: { staff: { fields: 'all' } } }, create: { columns: { staff: ['member', 'region'] } } },
+		regions: { queries: { default: { regions: { fields: 'all' } } }, create: { columns: { regions: ['name'] } } },
+		staff: { queries: { default: { staff: { fields: 'all' } } }, create: { columns: { staff: ['member', 'region'] } } },
 		accounts: {
-			outputs: { default: { accounts: { fields: 'all' } } },
+			queries: { default: { accounts: { fields: 'all' } } },
 			create: { columns: { accounts: ['name', 'region'] } }
 		},
 		orders: {
-			outputs: { default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } } },
 			create: { columns: { orders: ['title', 'note', 'amount', 'account'], 'orders.lines': ['label', 'amount'] } },
 			update: { columns: { orders: ['title', 'note', 'amount'], 'orders.lines': ['label', 'amount'] } },
 			delete: {}
 		},
-		lines: { outputs: { default: { lines: { fields: 'all' } } } }
+		lines: { queries: { default: { lines: { fields: 'all' } } } }
 	},
 	integrations: {},
 	policies: {
@@ -71,7 +71,7 @@ const manifest = {
 			description: 'Sales, by region',
 			grants: {
 				orders: {
-					outputs: {
+					queries: {
 						default: {
 							scopes: {
 								orders: {
@@ -107,11 +107,11 @@ const manifest = {
 const GUEST = `
 const judged = function* (changes, ctx) {
 	const ids = changes.map((change) => change.before.id);
-	const read = yield* ctx.query({ lines: { where: { order: { in: ids } }, fields: ['amount', 'order'], limit: 500 } });
-	const accounts = yield* ctx.query({ accounts: { fields: ['name', 'region'], limit: 100 } });
+	const read = yield* ctx.query.lines({ name: 'default', where: { order: { in: ids } }, limit: 500 });
+	const accounts = yield* ctx.query.accounts({ name: 'default', limit: 100 });
 	let total = 0;
-	for (const line of read.lines.rows) total += Number(line.amount);
-	return total / Math.max(1, changes.length) < 500000 && accounts.accounts.rows.length > 0
+	for (const line of read.rows) total += Number(line.amount);
+	return total / Math.max(1, changes.length) < 500000 && accounts.rows.length > 0
 		? ctx.allow()
 		: ctx.approve({ steps: [{ name: 'Finance', teams: ['finance'] }] });
 };
@@ -203,7 +203,7 @@ const open = (p: Page, asks: boolean) =>
 			conn: p.conn,
 			add: Object.entries(VIEWS).map(([name, request]) => ({
 				view: `${tag}:${name}`,
-				read: { m: 'query', a: [request], ...(asks && name === 'orders' ? { permissions: true } : {}) }
+				read: { m: 'view', a: [request], ...(asks && name === 'orders' ? { permissions: true } : {}) }
 			}))
 		}).pipe(Effect.forkScoped({ startImmediately: true }));
 		const rows = yield* Effect.forEach(
@@ -274,7 +274,7 @@ const scenario = (policy: 'simple' | 'deep', samples: number) =>
 		const seller = t.member([policy]);
 		const clerk = yield* t.as(seller);
 		const write = (input: Readonly<Record<string, Json>>) =>
-			Effect.flatMap(admin.act(input), Schema.decodeUnknownEffect(Written));
+			Effect.flatMap(admin.wire_act(input), Schema.decodeUnknownEffect(Written));
 		const region = (yield* write({ 'regions.create': [{ name: 'North' }] })).records[0]?.id ?? '';
 		const colleague = t.member([policy]);
 		yield* write({ 'staff.create': [seller, colleague].map(({ id }) => ({ member: id, region })) });
@@ -333,7 +333,7 @@ const scenario = (policy: 'simple' | 'deep', samples: number) =>
 				// as 0.0.27 judged: a call of its own, the moment the rows are in
 				if (mode === 'call')
 					yield* q_reply(route, clerk.authority, {
-						reads: [{ m: 'query', a: [VIEWS['orders'] ?? null], permissions: true }]
+						reads: [{ m: 'view', a: [VIEWS['orders'] ?? null], permissions: true }]
 					}).pipe(Effect.forkScoped({ startImmediately: true }));
 				// another member's page opens while these rows are judged, at any moment of it
 				yield* moment;

@@ -5,18 +5,18 @@ import { layer } from '../../fuselage-cli/src/test/effect.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { manifest as base } from './engine-fixture.ts';
 
-const rule = { model:'switches',output:'visible',field:'key',
+const rule = { model:'switches',query:'visible',field:'key',
   apps:{pilot:['feature']},pages:{'office/private':['feature','private']} } as const;
 const manifest:EngineManifest={...base,
   workspace:{...base.workspace,navigation_visibility:rule},
   models:{...base.models,switches:{description:'Scoped feature keys',fields:{key:{kind:'text'},who:{kind:'text'}}}},
-  exposures:{...base.exposures,switches:{outputs:{default:{switches:{fields:'all'}},visible:{switches:{fields:['key']}}}}},
+  exposures:{...base.exposures,switches:{queries:{default:{switches:{fields:'all'}},visible:{switches:{fields:['key']}}}}},
   apps:{
     pilot:{title:'Pilot',description:'',icon:'i',pages:{overview:{title:'Overview'}}},
     office:{title:'Office',description:'',icon:'i',pages:{private:{title:'Private'},news:{title:'News'}}}
   },
   policies:{...base.policies,pages:{description:'Read assigned switch names',capabilities:{apps:['pilot','office']},
-    grants:{switches:{outputs:{visible:{scopes:{switches:{who:{eq:{var:'actor.id'}}}}}}}}}}
+    grants:{switches:{queries:{visible:{scopes:{switches:{who:{eq:{var:'actor.id'}}}}}}}}}}
 };
 const Reply=Schema.Struct({value:Schema.Struct({nav:Schema.Array(Schema.Struct({name:Schema.String,href:Schema.String,
   pages:Schema.Array(Schema.Struct({name:Schema.String}))}))})});

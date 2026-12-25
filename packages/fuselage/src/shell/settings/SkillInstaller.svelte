@@ -41,7 +41,7 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 		on_close
 	}: {
 		api: Pick<ShellApi, 'review_skills' | 'install_skills'>;
-		fuselage: Pick<ShellFuselage, 'act'>;
+		fuselage: Pick<ShellFuselage, 'native_act'>;
 		t: (key: string) => string;
 		/** Where it opens: at the source, or at the review an update was found by. */
 		start: InstallStep;
@@ -136,7 +136,7 @@ to pick, when it is a list of them), and what installing it brings, which nothin
 		);
 		const servers = missing(found);
 		if (servers.length > 0) {
-			const outcome = yield* fuselage.act({
+			const outcome = yield* fuselage.native_act({
 				'sys_integration.create': servers.map(({ name, url }) => ({
 					integration: 'mcp',
 					name,

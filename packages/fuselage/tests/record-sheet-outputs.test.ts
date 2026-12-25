@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// A member holding an own-rows policy (the `default` output) and a broader one (a narrower named output) opens a row
-// only the broader one grants in that policy's output: the shell's `?record=` sheet reads it, its permissions and its
-// authored view through that output; a member holding only the broader one opens it so too. A member holding only the
+// A member holding an own-rows policy (the `default` query) and a broader one (a narrower named query) opens a row
+// only the broader one grants in that policy's query: the shell's `?record=` sheet reads it, its permissions and its
+// authored view through that query; a member holding only the broader one opens it so too. A member holding only the
 // own-rows policy still cannot.
 import './setup-happy-dom.ts';
 import { randomUUID } from 'node:crypto';
@@ -30,8 +30,8 @@ const manifest = Result.getOrThrow(
 		relationships: { 'remarks.day': { to: 'days', inverse: 'remarks' } },
 		exposures: {
 			days: {
-				outputs: { default: { days: { fields: 'all' } }, board: { days: { fields: ['region'] } } },
-				// a write reaches the remarks no read output shows
+				queries: { default: { days: { fields: 'all' } }, board: { days: { fields: ['region'] } } },
+				// a write reaches the remarks no query shows
 				update: { columns: { days: ['region'], 'days.remarks': ['text'] } },
 				delete: {}
 			}
@@ -41,14 +41,14 @@ const manifest = Result.getOrThrow(
 			// own rows, read whole
 			own: {
 				description: 'Own days',
-				grants: { days: { outputs: { default: { scopes: { days: { region: { eq: 'mine' } } } } } } }
+				grants: { days: { queries: { default: { scopes: { days: { region: { eq: 'mine' } } } } } } }
 			},
 			// the crew's rows through the narrower board, deleted directly
 			lead: {
 				description: 'Crew board',
 				grants: {
 					days: {
-						outputs: { board: { scopes: { days: { region: { eq: 'crew' } } } } },
+						queries: { board: { scopes: { days: { region: { eq: 'crew' } } } } },
 						update: { columns: { days: ['region'] }, where: { region: { eq: 'crew' } } },
 						delete: {}
 					}
@@ -154,7 +154,7 @@ const opened = (policies: readonly string[], id: string) =>
 	);
 
 it.live(
-	"a row only a broader policy grants opens in that policy's output; own rows alone do not reach it",
+	"a row only a broader policy grants opens in that policy's query; own rows alone do not reach it",
 	() =>
 		Effect.gen(function* () {
 			expect(yield* opened(['own', 'lead'], crew)).toBe('crew, delete true');

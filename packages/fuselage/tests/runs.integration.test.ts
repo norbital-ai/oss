@@ -66,7 +66,7 @@ const base: EngineManifest = {
 	relationships: {},
 	exposures: {
 		quotes: {
-			outputs: {
+			queries: {
 				default: { quotes: { fields: 'all' } },
 				titles: { quotes: { fields: ['title'] } }
 			},
@@ -84,15 +84,15 @@ const base: EngineManifest = {
 	policies: {
 		ops: {
 			description: 'Ops',
-			grants: { quotes: { outputs: { default: {} }, create: {}, update: {}, delete: {} } },
+			grants: { quotes: { queries: { default: {} }, create: {}, update: {}, delete: {} } },
 			capabilities: { automations: ['classify'] }
 		},
-		// a writer that reads the `titles` output only: its effects see the rows it wrote as that output
+		// a writer that reads the `titles` query only: its effects see the rows it wrote as that query
 		clerk: {
 			description: 'Write quotes, read their titles',
 			grants: {
 				quotes: {
-					outputs: { titles: {} },
+					queries: { titles: {} },
 					create: {},
 					update: {},
 					delete: {}
@@ -101,14 +101,14 @@ const base: EngineManifest = {
 		},
 		limited: {
 			description: 'Read quote titles and start a manual review',
-			grants: { quotes: { outputs: { titles: {} } } },
+			grants: { quotes: { queries: { titles: {} } } },
 			capabilities: { automations: ['review'] }
 		},
 		writer: {
 			description: 'Write quotes; starts nothing',
-			grants: { quotes: { outputs: { default: {} }, create: {} } }
+			grants: { quotes: { queries: { default: {} }, create: {} } }
 		},
-		// a writer that reads no output of quotes: its effects see its own write as stored
+		// a writer that reads no query of quotes: its effects see its own write as stored
 		blind: {
 			description: 'Create quotes, read none',
 			grants: { quotes: { create: {} } }
@@ -123,7 +123,7 @@ const base: EngineManifest = {
 			description: "Retitle the requestor's quotes",
 			grants: {
 				quotes: {
-					outputs: {
+					queries: {
 						default: { scopes: { quotes: { created_by: { eq: { var: 'actor.id' } } } } }
 					},
 					update: {}
@@ -875,7 +875,7 @@ const effectTargets = (input: Json) => Schema.decodeUnknownSync(EffectImages)(in
 });
 describe('model effects and starts', () => {
 	it.effect(
-		'each committed verb queues one effect run as its writer, due at its commit, its rows the writer’s view output; its schedule needs no start grant and records the effect as its trigger; a write that changes nothing queues none; a manual start keeps its rows',
+		'each committed verb queues one effect run as its writer, due at its commit, its rows the writer’s view query; its schedule needs no start grant and records the effect as its trigger; a write that changes nothing queues none; a manual start keeps its rows',
 		() =>
 			Effect.gen(function* () {
 				const w = yield* world(base, {
@@ -1648,7 +1648,7 @@ describe('leases, settles, keys and wakes', () => {
 			]);
 		})
 	);
-	it.effect('a writer that reads no output of the model sees its own write in its effect, as stored', () =>
+	it.effect('a writer that reads no query of the model sees its own write in its effect, as stored', () =>
 		Effect.gen(function* () {
 			const w = yield* world(base, { 'quotes.effect.create': () => Effect.void });
 			const outcome = (yield* w.e.acts(one_act({

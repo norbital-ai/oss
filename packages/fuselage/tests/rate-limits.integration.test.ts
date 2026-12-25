@@ -42,7 +42,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			notes: {
-				outputs: { default: { notes: { fields: 'all' } } },
+				queries: { default: { notes: { fields: 'all' } } },
 				create: { columns: { notes: ['title'] } }
 			}
 		},
@@ -50,15 +50,15 @@ const manifest = Result.getOrThrow(
 		policies: {
 			writer: {
 				description: 'Writes notes, two a minute',
-				grants: { notes: { outputs: { default: {} }, create: {} } }
+				grants: { notes: { queries: { default: {} }, create: {} } }
 			},
 			chatter: {
 				description: 'Two agent posts a minute',
-				grants: { notes: { outputs: { default: {} } } }
+				grants: { notes: { queries: { default: {} } } }
 			},
 			reader: {
 				description: 'Public reads, two a minute per IP',
-				grants: { notes: { outputs: { default: {} } } }
+				grants: { notes: { queries: { default: {} } } }
 			}
 		},
 		automations: {},
@@ -163,7 +163,7 @@ layer(workspace)('rate limits over HTTP', (it) => {
 				const q = (cookie: string) =>
 					send('/__fuselage/q', {
 						headers: { cookie },
-						body: { reads: [{ m: 'query', a: [{ notes: {} }] }] }
+						body: { reads: [{ m: 'view', a: [{ notes: {} }] }] }
 					}).pipe(Effect.map((r) => r.answer));
 				const cookie = yield* t.session(t.member(['writer'], { teams: ['Writers'] }).id);
 				const answers = [yield* q(cookie), yield* q(cookie), yield* q(cookie)];
@@ -202,7 +202,7 @@ layer(workspace)('rate limits over HTTP', (it) => {
 				const read = (headers: Record<string, string>) =>
 					send('/__fuselage/q', {
 						headers,
-						body: { reads: [{ m: 'query', a: [{ notes: {} }] }] }
+						body: { reads: [{ m: 'view', a: [{ notes: {} }] }] }
 					}).pipe(Effect.map((r) => r.answer));
 				const save = send('/__fuselage/act', {
 					headers: { ...key, 'Idempotency-Key': uuidv7() },
@@ -287,7 +287,7 @@ layer(workspace)('rate limits over HTTP', (it) => {
 					answers.push(
 						(yield* send('/__fuselage/q', {
 							headers,
-							body: { reads: [{ m: 'query', a: [{ notes: {} }] }] }
+							body: { reads: [{ m: 'view', a: [{ notes: {} }] }] }
 						})).answer
 					);
 				expect(statuses(answers)).toEqual([200, 200, 429]);
@@ -378,11 +378,11 @@ const runs = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			notes: {
-				outputs: { default: { notes: { fields: 'all' } } },
+				queries: { default: { notes: { fields: 'all' } } },
 				create: { columns: { notes: ['title'] }, effect: true }
 			},
 			logs: {
-				outputs: { default: { logs: { fields: 'all' } } },
+				queries: { default: { logs: { fields: 'all' } } },
 				create: { columns: { logs: ['title'] } }
 			}
 		},
@@ -391,8 +391,8 @@ const runs = Result.getOrThrow(
 			worker: {
 				description: 'Writes notes and logs, starts the manual automation',
 				grants: {
-					notes: { outputs: { default: {} }, create: {} },
-					logs: { outputs: { default: {} }, create: {} }
+					notes: { queries: { default: {} }, create: {} },
+					logs: { queries: { default: {} }, create: {} }
 				},
 				capabilities: { automations: ['manual'] }
 			}
@@ -411,7 +411,7 @@ const runs = Result.getOrThrow(
 	})
 );
 const lines = (tag: string) =>
-	`function* (_, ctx) { for (const i of [1, 2, 3]) yield* ctx.act({ 'logs.create': [{ title: '${tag}' + i }] }); }`;
+	`function* (_, ctx) { for (const i of [1, 2, 3]) yield* ctx.create.logs([{ title: '${tag}' + i }]); }`;
 const automations = Effect.gen(function* () {
 	return TestWorkspace.layer({
 		manifest: runs,
@@ -490,12 +490,12 @@ const counted = Result.getOrThrow(
 			}
 		},
 		relationships: {},
-		exposures: { notes: { outputs: { default: { notes: { fields: 'all' } } } } },
+		exposures: { notes: { queries: { default: { notes: { fields: 'all' } } } } },
 		integrations: {},
 		policies: {
 			worker: {
 				description: 'Talks to the assistant and starts the manual automation',
-				grants: { notes: { outputs: { default: {} } } },
+				grants: { notes: { queries: { default: {} } } },
 				capabilities: { automations: ['manual'] }
 			},
 			desk: { description: 'The public desk', grants: {} }

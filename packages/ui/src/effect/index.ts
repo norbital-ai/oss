@@ -264,7 +264,7 @@ export function reactive_query<A, E>(
 					waiting.clear();
 					// When only `.then` subscribed (no `.current`/`.loading`/`.error` getter read), the first
 					// emission settles any awaiting promise directly. Skipping `update()` on that initial emit
-					// stops an inline `{#await ctx.query(...)}` from re-evaluating into an infinite replay loop.
+					// stops an inline `{#await ctx.query.<model>(...)}` from re-evaluating into an infinite replay loop.
 					if (gettersRead || !first) update();
 				})
 			)

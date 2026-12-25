@@ -11,6 +11,6 @@ export default bind_system_model('sys_workspace')({
 	},
 	constraints: { singleton: { check: { id: { eq: WORKSPACE_SETTINGS_ID } } } },
 	table: { primary: 'text' },
-	outputs: { default: { fields: ['name', 'revision'] } },
+	queries: { default: { fields: ['name', 'revision'] } },
 	update: { fields: ['name'] }
 });

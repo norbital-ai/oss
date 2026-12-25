@@ -390,7 +390,7 @@ export default model('ping', {
 	description: 'Scheduled ping',
 	record_label: 'record.title',
 	fields: { title: { kind: 'text' }, due_at: { kind: 'instant' } },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['title', 'due_at'] }
 });
 `
@@ -402,7 +402,7 @@ export default model('fired', {
 	description: 'Fired log',
 	record_label: 'record.note',
 	fields: { note: { kind: 'text' } },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['note'] }
 });
 `
@@ -413,8 +413,8 @@ export default model('fired', {
 export default policy({
 	description: 'Ops',
 	grants: {
-		ping: { outputs: { default: {} }, create: {} },
-		fired: { outputs: { default: {} }, create: {} }
+		ping: { queries: { default: {} }, create: {} },
+		fired: { queries: { default: {} }, create: {} }
 	}
 });
 `
@@ -427,7 +427,7 @@ export default automation({
 	policies: ['ops'],
 	on: [{ model: 'ping', at: 'due_at' }],
 	run: function* (_input, ctx) {
-		yield* ctx.act({ 'fired.create': [{ note: 'recovered' }] });
+		yield* ctx.create.fired([{ note: 'recovered' }]);
 	}
 });
 `

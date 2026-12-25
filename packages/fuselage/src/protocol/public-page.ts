@@ -82,10 +82,10 @@ const exposure = {
 	relations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct(relation))),
 	many: Schema.optionalKey(strings),
 	children: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct(childIdentity))),
-	/** The named read output the caller's views read this model as (absent: `default`). */
-	output: Schema.optionalKey(Schema.String),
-	/** The other outputs the caller reads this model through: a record view reads a row `output` misses in the first that holds it. */
-	outputs: Schema.optionalKey(strings),
+	/** The named query the caller's views read this model as (absent: `default`). */
+	query: Schema.optionalKey(Schema.String),
+	/** The other queries the caller reads this model through: a record view reads a row `query` misses in the first that holds it. */
+	queries: Schema.optionalKey(strings),
 	create: Schema.optionalKey(
 		Schema.Struct({
 			columns: strings,
@@ -107,7 +107,7 @@ const exposure = {
 /** Caller-filtered presentation metadata, decoded without trusting a manifest or arbitrary object cast. */
 const PublicCatalog = Schema.Record(Schema.String, Schema.Struct(exposure));
 /** One model as the signed-in shell's catalog exposes it to its caller (ui's `ModelExposure`): a relation's static
- * `where`, the read layers and the own-field lock as well. */
+ * `where`, its query's layers and the own-field lock as well. */
 export const ModelExposureSchema = Schema.Struct({
 	...exposure,
 	relations: Schema.optionalKey(

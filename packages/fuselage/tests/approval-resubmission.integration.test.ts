@@ -48,7 +48,7 @@ const manifest: EngineManifest = {
 			description: 'Changes orders, each change held for a lead',
 			grants: {
 				orders: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					update: { verdict: true },
 					delete: { verdict: true }
 				}
@@ -58,7 +58,7 @@ const manifest: EngineManifest = {
 			description: 'Imports orders too, held alike',
 			grants: {
 				orders: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					create: { verdict: true },
 					update: { verdict: true },
 					delete: { verdict: true }
@@ -67,7 +67,7 @@ const manifest: EngineManifest = {
 		},
 		approver: {
 			description: 'Decides, and may correct what waits on them',
-			grants: { orders: { outputs: { default: {} }, update: {} } }
+			grants: { orders: { queries: { default: {} }, update: {} } }
 		}
 	}
 };
@@ -85,10 +85,10 @@ const grants = `{ orders: { create: ${verdict}, update: ${verdict}, delete: ${ve
 const source = `export default {
 	model: { orders: { bodies: { update: function* (changes, ctx) {
 		const split = changes.filter(({ after }) => after.note === 'split');
-		const made = yield* ctx.query({ orders: { where: { title: { in: changes.filter(({ after }) => after.note !== 'split').map(({ after }) => after.title + ' (split)') } }, fields: ['revision'] } });
+		const made = yield* ctx.query.orders({ name: 'default', where: { title: { in: changes.filter(({ after }) => after.note !== 'split').map(({ after }) => after.title + ' (split)') } }, });
 		return { sets: changes.map(({ set }) => set), with: { orders: {
 			create: split.map(({ after }) => ({ title: after.title + ' (split)', amount: '70.00' })),
-			update: made.orders.rows.map(({ id, revision }) => ({ target: { id, revision }, set: { note: 'marked' } }))
+			update: made.rows.map(({ id, revision }) => ({ target: { id, revision }, set: { note: 'marked' } }))
 		} } };
 	} } } },
 	policy: { clerk: { grants: ${grants} }, importer: { grants: ${grants} } }

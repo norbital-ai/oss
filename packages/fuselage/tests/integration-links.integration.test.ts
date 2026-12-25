@@ -146,7 +146,7 @@ const manifest = {
 		self: {
 			description: 'Manages their own accounts',
 			grants: {
-				sys_integration: { outputs: { default: {} }, update: { verdict: true } }
+				sys_integration: { queries: { default: {} }, update: { verdict: true } }
 			}
 		}
 	},

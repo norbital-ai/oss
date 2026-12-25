@@ -41,7 +41,7 @@ it('renders the record view without chrome and signals ready when its reads sett
 	const fixture = await scriptedFuselage({
 		catalog,
 		answer: async (read) => {
-			if (read.m !== 'query') return [];
+			if (read.m !== 'view') return [];
 			await held;
 			return {
 				jobs: {
@@ -86,7 +86,7 @@ it('renders charts with real dimensions and a white page background when print s
 	const fixture = await scriptedFuselage({
 		catalog: reportCatalog,
 		answer: async (read) => {
-			if (read.m !== 'query') return [];
+			if (read.m !== 'view') return [];
 			return {
 				report: {
 					rows: [{ id: 'r1', revision: 1, title: 'Portfolio report · 2026-12-02' }],

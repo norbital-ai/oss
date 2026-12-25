@@ -19,8 +19,8 @@ const manifest = {
 	workspace: { tz: 'UTC', locale: 'en' },
 	models: { leads: { description: 'A lead', record_label: 'record.name', fields: { name: { kind: 'text' } } } },
 	relationships: {},
-	exposures: { leads: { outputs: { default: { leads: { fields: 'all' } } }, create: { columns: { leads: ['name'] } } } },
-	policies: { inbound: { description: 'Inbound', grants: { leads: { outputs: { default: {} }, create: {} } } } },
+	exposures: { leads: { queries: { default: { leads: { fields: 'all' } } }, create: { columns: { leads: ['name'] } } } },
+	policies: { inbound: { description: 'Inbound', grants: { leads: { queries: { default: {} }, create: {} } } } },
 	automations: {},
 	integrations: {
 		crm: {
@@ -39,7 +39,7 @@ const manifest = {
 const guestSource = `export default {
 	integration_definition: { crm: { bodies: { webhook: function* (request, ctx) {
 		if (request.body.name === '') return yield* ctx.refuse('A lead has a name.');
-		yield* ctx.act({ 'leads.create': [{ name: request.body.name }] }, { key: request.headers['x-delivery'] });
+		yield* ctx.create.leads([{ name: request.body.name }], { key: request.headers['x-delivery'] });
 		return { status: 202, body: { received: request.body.name } };
 	} } } }
 };`;

@@ -20,16 +20,16 @@ const manifest: EngineManifest = {
 	},
 	relationships: {},
 	exposures: {
-		prices: { outputs: { default: { prices: { fields: 'all' } } } },
-		quotes: { outputs: { default: { quotes: { fields: 'all' } } }, create: { columns: { quotes: ['title'] }, transform: true } }
+		prices: { queries: { default: { prices: { fields: 'all' } } } },
+		quotes: { queries: { default: { quotes: { fields: 'all' } } }, create: { columns: { quotes: ['title'] }, transform: true } }
 	},
 	policies: {}
 };
-/** An act map over this file's models, which the type registry does not name. */
+/** A write over this file's models, which the type registry does not name. */
 const untyped = (acts: { readonly [callable: string]: Json }) => acts;
 const guest = program(`export default { model: { quotes: { bodies: {
 	create: function* (changes, ctx) {
-		const { prices } = yield* ctx.query({ prices: {} });
+		const prices = yield* ctx.query.prices({ name: 'default' });
 		return changes.map(({ set }) => ({ ...set, note: String(prices.rows[0].doubled) }));
 	}
 } } } };`);
@@ -48,7 +48,7 @@ it.live('a write callback reads computed fields through an unscoped read', () =>
 			);
 			const t = Context.get(context, TestWorkspace);
 			const admin = yield* t.as(t.admin);
-			expect((yield* admin.act(untyped({ 'quotes.create': [{ title: 'q' }] }))).kind).toBe('committed');
+			expect((yield* admin.wire_act(untyped({ 'quotes.create': [{ title: 'q' }] }))).kind).toBe('committed');
 			expect(yield* t.db.value(Schema.String, { text: 'SELECT note FROM quotes', params: [] })).toBe('42');
 		})
 	)

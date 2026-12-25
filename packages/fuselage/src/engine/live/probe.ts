@@ -54,17 +54,17 @@ export const probe = Effect.fn('Live.probe')(function* (
 		const asked = keyOf(authority, plan.key, sync);
 		if (!groupOf.has(asked)) {
 			const { source } = plan;
-			const output = source.kind === 'read' || source.kind === 'get' || source.kind === 'aggregate' ? source.output ?? 'default' : 'default';
+			const query = source.kind === 'read' || source.kind === 'get' || source.kind === 'aggregate' ? source.query ?? 'default' : 'default';
 			const filter = source.kind === 'read' || source.kind === 'aggregate' ? source.where ?? TRUE : TRUE;
 			const where = sync === undefined ? filter : withSync(filter, sync);
-			const scope = readPredicates(authority, plan.model, output) ?? [];
+			const scope = readPredicates(authority, plan.model, query) ?? [];
 			// the images would stand in for the table a relation back to it reads
 			const compiled = [where, ...scope].some((p) => rereads(p, plan.model))
 				? undefined
 				: yield* where_sql(cat, plan.model, where, {
 						...readOptions({ as: 'caller', authority }, bindings),
 						sources: new Map([[plan.model, '$images']])
-					}, output).pipe(
+					}, query).pipe(
 						Effect.catch((error) =>
 							Effect.logWarning('A live view’s filter could not be compiled for its probe; the view is read again', error).pipe(
 								Effect.as(undefined)

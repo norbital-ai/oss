@@ -63,5 +63,5 @@ export default bind_system_model('sys_conversation')({
 		// what a lease renewal leaves alone
 		by_running: { on: ['parent'], where: { status: { eq: 'running' } } }
 	},
-	outputs: { default: { fields: 'all' } }
+	queries: { default: { fields: 'all' } }
 });

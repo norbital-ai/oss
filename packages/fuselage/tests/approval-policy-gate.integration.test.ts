@@ -48,7 +48,7 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		claims: {
-			outputs: { default: { claims: { fields: 'all' } } },
+			queries: { default: { claims: { fields: 'all' } } },
 			create: { columns: { claims: ['title', 'route', 'amount'] } },
 			update: { columns: { claims: ['title', 'route', 'amount'] } }
 		}
@@ -59,7 +59,7 @@ const manifest: EngineManifest = {
 			description: 'Submits claims without sys_team read access',
 			grants: {
 				claims: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					create: { verdict: true },
 					update: { verdict: true }
 				}
@@ -68,28 +68,28 @@ const manifest: EngineManifest = {
 		finance_approver: {
 			description: 'Approves finance claims',
 			grants: {
-				claims: { outputs: { default: {} } },
-				approval_request: { outputs: { default: {} } }
+				claims: { queries: { default: {} } },
+				approval_request: { queries: { default: {} } }
 			}
 		},
 		legal_approver: {
 			description: 'Approves legal claims',
 			grants: {
-				claims: { outputs: { default: {} } },
-				approval_request: { outputs: { default: {} } }
+				claims: { queries: { default: {} } },
+				approval_request: { queries: { default: {} } }
 			}
 		},
 		auditor: {
 			description: 'No team holds this policy by default',
 			grants: {
-				claims: { outputs: { default: {} } }
+				claims: { queries: { default: {} } }
 			}
 		},
 		escalated_requester: {
 			description: 'Submits claims for finance then legal review',
 			grants: {
 				claims: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					create: { verdict: true }
 				}
 			}
@@ -97,8 +97,8 @@ const manifest: EngineManifest = {
 		bystander: {
 			description: 'Cannot approve',
 			grants: {
-				claims: { outputs: { default: {} } },
-				approval_request: { outputs: { default: {} } }
+				claims: { queries: { default: {} } },
+				approval_request: { queries: { default: {} } }
 			}
 		}
 	}
@@ -107,9 +107,9 @@ const manifest: EngineManifest = {
 const source = `import { teams_holding } from '@norbital-ai/fuselage';
 export default {
 	automation: { file: { body: function* (input, ctx) {
-		const { claims } = yield* ctx.query({ claims: { where: { title: { eq: input.title } }, fields: ['title'] } });
+		const claims = yield* ctx.query.claims({ name: 'default', where: { title: { eq: input.title } }, });
 		if (claims.rows.length > 0) return 'filed already';
-		return (yield* ctx.act({ 'claims.create': [{ title: input.title, route: 'policy', amount: '10.00' }] })).kind;
+		return (yield* ctx.create.claims([{ title: input.title, route: 'policy', amount: '10.00' }])).kind;
 	} } },
 	policy: {
 		requester: {

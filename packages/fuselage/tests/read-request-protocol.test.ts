@@ -10,7 +10,7 @@ import { FuselageError } from '../src/protocol/errors.ts';
 import { Guest, Manifest, Reads, type ReadsShape } from '../src/engine/services.ts';
 import { RateLimits } from '../src/engine/access/limits.ts';
 import { FuselageRoutes } from '../src/protocol/http.ts';
-import { decodeRead, type ReadIR } from '../src/protocol/reads.ts';
+import { declared_layers, decodeRead, type ReadIR } from '../src/protocol/reads.ts';
 import { catalog_of } from '../src/engine/access/pred.ts';
 import { decode_read_request, plan_read_request } from '../src/protocol/read-request.ts';
 import { QReply, type QBody } from '../src/protocol/schema.ts';
@@ -55,6 +55,17 @@ const reply = (response: HttpServerResponse.HttpServerResponse) =>
 		catch: (error) => FuselageError.make('invalid', 'decode', String(error))
 	}).pipe(Effect.flatMap(Schema.decodeUnknownEffect(QReply)));
 
+describe('a named read', () => {
+	it('of rows still being written leaves out what the database works out for them', () => {
+		const cat = catalog_of(manifest);
+		const fields = (read: Json) => Result.getOrThrow(declared_layers(cat, 'accounts', read))['accounts']?.fields;
+		expect(fields({ name: 'default' })).toEqual(expect.arrayContaining(['id', 'name', 'shout']));
+		const written = fields({ name: 'default', as_of: 'write' });
+		expect(written).toEqual(expect.arrayContaining(['id', 'name']));
+		expect(written).not.toContain('shout');
+	});
+});
+
 describe('native /q read requests', () => {
 	it.effect(
 		'lowers each request to one read of the caller’s one batch and answers it per root',
@@ -72,7 +83,7 @@ describe('native /q read requests', () => {
 					{
 						reads: [
 							{
-								m: 'query',
+								m: 'view',
 								a: [
 									{
 										accounts: {
@@ -84,7 +95,7 @@ describe('native /q read requests', () => {
 									}
 								]
 							},
-							{ m: 'query', a: [{ accounts: { where: { name: { eq: 'South' } } } }] }
+							{ m: 'view', a: [{ accounts: { where: { name: { eq: 'South' } } } }] }
 						]
 					},
 					{
@@ -125,7 +136,7 @@ describe('native /q read requests', () => {
 			for (const body of refused) {
 				const result = yield* Effect.result(
 					run(
-						{ reads: [{ m: 'query', a: [body] }] },
+						{ reads: [{ m: 'view', a: [body] }] },
 						{
 							run: () =>
 								Effect.sync(() => {
@@ -145,7 +156,7 @@ describe('native /q read requests', () => {
 	it.effect('rejects a missing native answer', () =>
 		Effect.gen(function* () {
 			const missing = yield* Effect.result(
-				run({ reads: [{ m: 'query', a: [{ accounts: {} }] }] }, { run: () => Effect.succeed([]) })
+				run({ reads: [{ m: 'view', a: [{ accounts: {} }] }] }, { run: () => Effect.succeed([]) })
 			);
 			expect(Result.isFailure(missing)).toBe(true);
 			if (Result.isFailure(missing)) expect(missing.failure.message).toMatch(/answer/);
@@ -194,7 +205,7 @@ describe('decode_read_request and plan_read_request', () => {
 				{ at: 2 },
 				{ at: '2026-09-01T00:00:00.000Z' },
 				{ at: { revision: 2, before: 'request' } },
-				{ output: 'default', extra: true }
+				{ query: 'default', extra: true }
 			])
 				expect(
 					Exit.isFailure(
@@ -227,6 +238,6 @@ describe('decode_read_request and plan_read_request', () => {
 		const outside = Result.flatMap(decode_read_request({ notes: { about: {} } }), (json) =>
 			plan_read_request(json, manifest.exposures)
 		);
-		expect(outside).toEqual(Result.fail("'notes.about' is not a read layer notes declares"));
+		expect(outside).toEqual(Result.fail("'notes.about' is no relation notes's query 'default' joins"));
 	});
 });

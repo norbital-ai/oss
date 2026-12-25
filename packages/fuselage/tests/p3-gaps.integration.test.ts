@@ -35,7 +35,7 @@ const manifest = Result.getOrThrow(
 		relationships: {},
 		exposures: {
 			docs: {
-				outputs: { default: { docs: { fields: 'all' } } },
+				queries: { default: { docs: { fields: 'all' } } },
 				create: { columns: { docs: ['title', 'body'] } },
 				update: { columns: { docs: ['title', 'body'] } },
 				erase: { fields: ['title', 'body'] }
@@ -44,7 +44,7 @@ const manifest = Result.getOrThrow(
 		policies: {
 			p: {
 				description: 'P',
-				grants: { docs: { outputs: { default: {} }, create: {}, update: {} } },
+				grants: { docs: { queries: { default: {} }, create: {}, update: {} } },
 				capabilities: { automations: ['tidy'] }
 			}
 		},
@@ -192,7 +192,7 @@ layer(workspace, { excludeTestServices: true })('p3 gaps', (it) => {
 		limit: number,
 		...bindings: Parameters<Effect.Success<ReturnType<typeof setup>>['read']>[2][]
 	) =>
-		read('query', [{ docs: { search, limit } }], ...bindings).pipe(
+		read('view', [{ docs: { search, limit } }], ...bindings).pipe(
 			Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ docs: Schema.Json }))),
 			Effect.map((answer) => answer.docs)
 		);
@@ -234,7 +234,7 @@ layer(workspace, { excludeTestServices: true })('p3 gaps', (it) => {
 					expect(hybrid.rows).toHaveLength(3);
 					expect(
 						(yield* Effect.flip(
-							lower_read(t.manifest, 'query', [{ docs: { search: { semantic: '' }, limit: 1 } }])
+							lower_read(t.manifest, 'view', [{ docs: { search: { semantic: '' }, limit: 1 } }])
 						)).message
 					).toMatch(/to: text/);
 				})

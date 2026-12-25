@@ -1,25 +1,67 @@
 import { Result, Schema } from 'effect';
 import { input_schema, KindSchema, type Kind, type Value } from '@norbital-ai/store/kind';
 import type { Json } from '@norbital-ai/store';
-import type { ReadAnswer, ReadRequestBase } from '../decl/ctx.ts';
 import { ReadFailed } from '../decl/errors.ts';
-import { decode_read_request, type LayerRequestJson } from './read-request.ts';
+import { decode_read_request, named_layers, type LayerRequestJson, type ReadLayersJson } from './read-request.ts';
 import { RowLabelField, RowStateFields } from './record-contracts.ts';
 import { kind_value } from './output-contract.ts';
 
-/** Exact field descriptors of each granted output; a layer uses its root's grant, never its target's root grant. */
-const ReadOutputs = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Struct({
-	model: Schema.String,
-	many: Schema.Boolean,
-	list_fields: Schema.Array(Schema.String),
-	fields: Schema.Record(Schema.String, KindSchema)
-})));
-type ReadOutputs = typeof ReadOutputs.Type;
-export const ReadCatalog = Schema.Record(Schema.String, ReadOutputs);
+/**
+ * What a client decodes its reads by: each model's fields once, and by query name the fields and joined relations the
+ * caller may read. A joined level reads under its root's grant, never its target's own.
+ */
+export const ReadCatalog = Schema.Struct({
+	models: Schema.Record(Schema.String, Schema.Struct({
+		fields: Schema.Record(Schema.String, KindSchema),
+		/** Its columns every reader may name: `id`, and `revision` and the times and writers where it has them. */
+		always: Schema.Array(Schema.String),
+		/** Those a list leaves out unless asked: json, custom and file values. */
+		heavy: Schema.Array(Schema.String)
+	})),
+	/** Root model → query name → path → the level there; `fields`: what the query shows, `'all'` for every one. */
+	queries: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Struct({
+		model: Schema.String,
+		many: Schema.optionalKey(Schema.Literal(true)),
+		fields: Schema.Union([Schema.Literal('all'), Schema.Array(Schema.String)])
+	}))))
+});
 export type ReadCatalog = typeof ReadCatalog.Type;
+export const NO_READS: ReadCatalog = { models: {}, queries: {} };
 type Codec = Schema.Codec<Value, Json>;
 type Field = Codec | Schema.optionalKey<Codec>;
-type Level = ReadOutputs[string][string];
+/** One path of a query: the model there, every field a read may name, those the query shows and those a list shows. */
+type Level = {
+	readonly model: string;
+	readonly many: boolean;
+	readonly fields: { readonly [field: string]: Kind };
+	readonly shown: readonly string[];
+	readonly list_fields: readonly string[];
+};
+type Levels = { readonly [path: string]: Level };
+const levels = new WeakMap<ReadCatalog, Map<string, Levels>>();
+/** A query's levels by path, made once per catalog. */
+export function query_levels(catalog: ReadCatalog, model: string, name: string): Levels | undefined {
+	const paths = own(own(catalog.queries, model) ?? {}, name);
+	if (paths === undefined) return undefined;
+	const known = levels.get(catalog) ?? new Map<string, Levels>(), key = `${model}\u0000${name}`;
+	levels.set(catalog, known);
+	const made = known.get(key);
+	if (made !== undefined) return made;
+	const out: Levels = Object.fromEntries(Object.entries(paths).map(([path, at]): [string, Level] => {
+		const of = own(catalog.models, at.model) ?? failed(`No read schema is available for '${at.model}'.`);
+		const { fields } = at, heavy = new Set(of.heavy);
+		const readable = fields === 'all' ? Object.keys(of.fields) : [...new Set([...fields, ...of.always])];
+		return [path, {
+			model: at.model,
+			many: at.many === true,
+			fields: Object.fromEntries(readable.map((field) => [field, own(of.fields, field) ?? failed(`No declared schema exists for '${at.model}.${field}'.`)])),
+			shown: fields === 'all' ? readable : fields,
+			list_fields: readable.filter((field) => !heavy.has(field))
+		}];
+	}));
+	known.set(key, out);
+	return out;
+}
 
 function failed(message: string): never {
 	throw new ReadFailed({ code: 'protocol', message });
@@ -61,11 +103,11 @@ export function read_wire(value: unknown): Json {
 }
 const own = <A>(record: Readonly<Record<string, A>>, key: string): A | undefined =>
 	Object.hasOwn(record, key) ? record[key] : undefined;
-const output_of = (catalog: ReadCatalog, model: string, output: string): ReadOutputs[string] => {
-	const outputs = own(catalog, model);
-	return outputs === undefined ? failed(`No read schema is available for '${model}'.`)
-		: own(outputs, output) ?? failed(`No granted read schema is available for '${model}.${output}'.`);
-};
+const levels_of = (catalog: ReadCatalog, model: string, query: string): Levels =>
+	query_levels(catalog, model, query) ??
+	failed(own(catalog.queries, model) === undefined
+		? `No read schema is available for '${model}'.`
+		: `No granted read schema is available for '${model}.${query}'.`);
 /** A field an aggregate names: the layer's own, or one a declared `one` relation away (`rel.field`), which no row may have. */
 const aggregated = (level: Level, through: (relation: string) => Level | undefined, name: string): Kind | undefined => {
 	const at = name.indexOf('.');
@@ -78,7 +120,7 @@ const aggregated = (level: Level, through: (relation: string) => Level | undefin
 };
 const field_of = (level: Level, name: string): Codec => {
 	const kind = own(level.fields, name);
-	return kind === undefined ? failed(`'${level.model}.${name}' is not a field of this read output.`) : kind_value(kind);
+	return kind === undefined ? failed(`'${level.model}.${name}' is not a field of this query.`) : kind_value(kind);
 };
 const page = (row: Codec, total = false): Codec => total
 	? Schema.Struct({ rows: Schema.Array(row), next: Schema.NullOr(Schema.String), total: count })
@@ -125,7 +167,7 @@ function aggregate(
 		const values = new Map<string, Codec>();
 		for (const field of picked) {
 			const kind = kind_of(field);
-			if (kind === undefined) failed(`'${level.model}.${field}' is not a field of this read output.`);
+			if (kind === undefined) failed(`'${level.model}.${field}' is not a field of this query.`);
 			if ((measure === 'sum' || measure === 'avg') &&
 				(!['int', 'number', 'decimal', 'money', 'sum', 'count'].includes(kind.kind) || kind.many === true))
 				failed(`'${level.model}.${field}' is not a numeric aggregate field.`);
@@ -137,16 +179,28 @@ function aggregate(
 	return by.length === 0 ? row : root ? page(row) : Schema.Array(row);
 }
 
-/** A dynamic request's runtime decoder. Its output is structural values; callers cannot select an unrelated type. */
+/** A layer map's decoder. Its output is structural values; callers cannot select an unrelated type. */
 export function read_answer(catalog: ReadCatalog, request: unknown): Codec {
 	const decoded = decode_read_request(read_wire(request));
-	if (Result.isFailure(decoded)) return failed(decoded.failure);
-	const layers = decoded.success;
+	return Result.isFailure(decoded)
+		? failed(decoded.failure)
+		: Schema.Struct(Object.fromEntries(answers_of(catalog, decoded.success)));
+}
+/** A named read's decoder: what its query shows, less what it omits. */
+export function query_answer(catalog: ReadCatalog, model: string, read: unknown): Codec {
+	const layers = named_layers(model, read_wire(read), Object.keys(own(catalog.queries, model) ?? {}), (name) => {
+		const at = query_levels(catalog, model, name);
+		return at === undefined ? undefined : new Map(Object.entries(at).map(([path, level]) => [path, level.shown]));
+	});
+	if (Result.isFailure(layers)) return failed(layers.failure);
+	return answers_of(catalog, layers.success).get(model) ?? failed(`No read schema is available for '${model}'.`);
+}
+function answers_of(catalog: ReadCatalog, layers: ReadLayersJson): ReadonlyMap<string, Codec> {
 	const answers = new Map<string, Codec>();
 	for (const [root, top] of Object.entries(layers)) {
 		if (root.includes('.')) continue;
-		const output = output_of(catalog, root, top.output ?? 'default');
-		const layer = (path: string): Level => own(output, path) ?? failed(`'${path}' is not a layer of this read output.`);
+		const query = levels_of(catalog, root, top.query ?? 'default');
+		const layer = (path: string): Level => own(query, path) ?? failed(`'${path}' is not joined by this query.`);
 		const row = (path: string, distance = false): Codec => {
 			const level = layer(path), node = own(layers, path);
 			if (node === undefined) return failed(`'${path}' has no read node.`);
@@ -162,7 +216,7 @@ export function read_answer(catalog: ReadCatalog, request: unknown): Codec {
 				const name = child.slice(path.length + 1);
 				if (!target.many && child_node.aggregate !== undefined) return failed(`'${child}' is a ref, not an aggregate layer.`);
 				fields.set(name, child_node.aggregate !== undefined
-					? aggregate(target, child_node.aggregate, false, (relation) => own(output, `${child}.${relation}`))
+					? aggregate(target, child_node.aggregate, false, (relation) => own(query, `${child}.${relation}`))
 					: target.many ? Schema.Array(row(child)) : Schema.NullOr(row(child)));
 			}
 			for (const [name, field] of Object.entries(path === root ? RowStateFields : RowLabelField)) fields.set(name, field);
@@ -171,25 +225,18 @@ export function read_answer(catalog: ReadCatalog, request: unknown): Codec {
 		};
 		if (top.aggregate !== undefined) {
 			if (Object.keys(layers).some((path) => path.startsWith(`${root}.`))) failed('An aggregate root cannot select relationship layers.');
-			answers.set(root, aggregate(layer(root), top.aggregate, true, (relation) => own(output, `${root}.${relation}`)));
+			answers.set(root, aggregate(layer(root), top.aggregate, true, (relation) => own(query, `${root}.${relation}`)));
 		} else {
 			const search = top.search !== null && typeof top.search === 'object';
 			// a later page (`after`) carries no total: the first page counted the same rows
 			answers.set(root, page(row(root, search), !search && top.after === undefined));
 		}
 	}
-	return Schema.Struct(Object.fromEntries(answers));
-}
-
-/** The refinement is tied to this exact request and its granted output schemas, after rich field decoding. */
-export function typed_read_answer<const R extends ReadRequestBase>(catalog: ReadCatalog, request: R) {
-	const answer = read_answer(catalog, request);
-	const valid = Schema.is(Schema.toType(answer));
-	return answer.pipe(Schema.decodeTo(Schema.declare((value: unknown): value is ReadAnswer<R> => valid(value))));
+	return answers;
 }
 
 const AggregateArguments = Schema.Struct({
-	output: Schema.optionalKey(Schema.String),
+	query: Schema.optionalKey(Schema.String),
 	count: Schema.optionalKey(Schema.Literal(true)),
 	sum: Schema.optionalKey(Schema.Array(Schema.String)), avg: Schema.optionalKey(Schema.Array(Schema.String)),
 	min: Schema.optionalKey(Schema.Array(Schema.String)), max: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -199,8 +246,8 @@ export const aggregate_answer = (catalog: ReadCatalog, model: string, args: unkn
 	const decoded = Schema.decodeUnknownResult(AggregateArguments)(read_wire(args));
 	if (Result.isFailure(decoded)) return failed(decoded.failure.message);
 	const options = decoded.success;
-	const output = output_of(catalog, model, options.output ?? 'default');
-	const level = own(output, model) ?? failed(`'${model}' has no root read schema.`);
-	const { output: _output, ...measures } = options;
-	return aggregate(level, measures, true, (relation) => own(output, `${model}.${relation}`));
+	const query = levels_of(catalog, model, options.query ?? 'default');
+	const level = own(query, model) ?? failed(`'${model}' has no root read schema.`);
+	const { query: _query, ...measures } = options;
+	return aggregate(level, measures, true, (relation) => own(query, `${model}.${relation}`));
 };

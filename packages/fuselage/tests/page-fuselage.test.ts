@@ -42,7 +42,7 @@ const decimal = (value: unknown) => {
 	if (!(typeof value === 'string')) throw new Error('Expected decimal text');
 	return value;
 };
-const all_jobs = { read: { m: 'query', a: [{ jobs: {} }] } } as const;
+const all_jobs = { read: { m: 'view', a: [{ jobs: {} }] } } as const;
 
 const client = (answer: (url: string, body: unknown) => Response, messages?: Readonly<Record<string, string>>) =>
 	Effect.gen(function* () {
@@ -93,8 +93,8 @@ describe('reads', () => {
 					answers: [{ jobs: { rows: [{ id: 'a', amount: '1.50' }], next: null, total: 1 } }]
 				})
 			);
-			const read = fuselage.native_query({ m: 'query', a: [{ jobs: { limit: 1 } }] }, Amounts);
-			expect(read.read).toEqual({ m: 'query', a: [{ jobs: { limit: 1 } }] });
+			const read = fuselage.native_query({ m: 'view', a: [{ jobs: { limit: 1 } }] }, Amounts);
+			expect(read.read).toEqual({ m: 'view', a: [{ jobs: { limit: 1 } }] });
 			expect('then' in read).toBe(true);
 			expect(sent).toHaveLength(0);
 			const answer = yield* read;
@@ -116,7 +116,7 @@ describe('reads', () => {
 				Response.json({ error: { code: 'forbidden', message: 'No access' } }, { status: 403 })
 			);
 			const failure = yield* Effect.flip(
-				fuselage.native_query({ m: 'query', a: [{ jobs: { limit: 1 } }] }, Amounts)
+				fuselage.native_query({ m: 'view', a: [{ jobs: { limit: 1 } }] }, Amounts)
 			);
 			expect(failure).toBeInstanceOf(ReadFailed);
 			expect(failure).toMatchObject({ code: 'forbidden' });
@@ -131,7 +131,7 @@ describe('reads', () => {
 				}
 			});
 			const failedRead = yield* Effect.flip(
-				offline.native_query({ m: 'query', a: [{ jobs: { where: { id: { eq: 'j1' } } } }] }, Ids)
+				offline.native_query({ m: 'view', a: [{ jobs: { where: { id: { eq: 'j1' } } } }] }, Ids)
 			).pipe(Effect.forkScoped);
 			yield* TestClock.adjust('2 seconds');
 			expect(yield* Fiber.join(failedRead)).toBeInstanceOf(TransportFailed);
@@ -308,7 +308,7 @@ describe('reads', () => {
 			});
 			yield* Queue.take(answered);
 			const act = yield* fuselage
-				.act({
+				.native_act({
 					'jobs.update': [{ target: { id: 'a', revision: 1 }, set: { amount: '0' } }]
 				})
 				.pipe(Effect.forkScoped);
@@ -434,10 +434,10 @@ describe('acts, starts, uploads and the session', () => {
 			const localized = yield* client(outcome(failure), { 'errors.stale': '{record} 已更改。' });
 			const original = yield* client(outcome(failure), {});
 			const write = { 'jobs.create': [{}] };
-			expect(yield* Effect.flip(localized.fuselage.act(write))).toMatchObject({
+			expect(yield* Effect.flip(localized.fuselage.native_act(write))).toMatchObject({
 				_tag: 'ActRefused', key: failure.key, values: failure.values, field: 'price', row: 3, message: 'A-17 已更改。'
 			});
-			expect(yield* Effect.flip(original.fuselage.act(write))).toMatchObject({ message: failure.message });
+			expect(yield* Effect.flip(original.fuselage.native_act(write))).toMatchObject({ message: failure.message });
 		})
 	);
 	it.effect('acts are lazy and their refusal carries the field', () =>
@@ -445,7 +445,7 @@ describe('acts, starts, uploads and the session', () => {
 			const { fuselage, sent } = yield* client(
 				outcome({ kind: 'refused', code: 'refused', message: 'Closed', field: 'status' })
 			);
-			const act = fuselage.act({
+			const act = fuselage.native_act({
 				'jobs.update': [{ target: { id: 'j1', revision: 1 }, set: { status: 'x' } }]
 			});
 			expect(sent).toHaveLength(0);
@@ -478,7 +478,7 @@ describe('acts, starts, uploads and the session', () => {
 			)).fuselage;
 			expect(
 				yield* Effect.flip(
-					conflict.act({ 'jobs.update': [{ target: { id: 'j1', revision: 1 }, set: {} }] })
+					conflict.native_act({ 'jobs.update': [{ target: { id: 'j1', revision: 1 }, set: {} }] })
 				)
 			).toBeInstanceOf(ActConflict);
 			const offline = yield* create_fuselage({
@@ -492,7 +492,7 @@ describe('acts, starts, uploads and the session', () => {
 					throw new TypeError('offline');
 				}
 			});
-			const unconfirmed = yield* Effect.flip(offline.act({ 'jobs.create': [{}] }));
+			const unconfirmed = yield* Effect.flip(offline.native_act({ 'jobs.create': [{}] }));
 			expect(unconfirmed).toBeInstanceOf(ActUnknown);
 			expect(unconfirmed).toMatchObject({ invocation: 'k9' });
 			const done = yield* create_fuselage({
@@ -528,7 +528,7 @@ describe('acts, starts, uploads and the session', () => {
 			const refused = (yield* client(
 				outcome({ kind: 'refused', code: 'forbidden', message: 'No.' })
 			)).fuselage;
-			expect(yield* Effect.flip(refused.act({ 'jobs.create': [{}] }))).toBeInstanceOf(ActRefused);
+			expect(yield* Effect.flip(refused.native_act({ 'jobs.create': [{}] }))).toBeInstanceOf(ActRefused);
 		})
 	);
 	it.effect('run names its job at once and submits it when executed', () =>
@@ -860,7 +860,7 @@ it.effect(
 			expect(yield* Queue.take(values)).toEqual(value);
 			// Another mounted read keeps the shared stream alive while this page's grace expires.
 			yield* Stream.runDrain(
-				fuselage.observe({ read: { m: 'query', a: [{ jobs: { limit: 1 } }] } }, Ids)
+				fuselage.observe({ read: { m: 'view', a: [{ jobs: { limit: 1 } }] } }, Ids)
 			).pipe(Effect.scoped, Effect.forkScoped);
 			yield* Queue.take(registrations);
 			yield* Fiber.interrupt(first);
@@ -937,7 +937,7 @@ it.effect('outside production the author hears of a heavy answer, and of reads t
 				return source;
 			}
 		});
-		const read = (limit: number) => ({ read: { m: 'query', a: [{ jobs: { limit } }] } }) as const;
+		const read = (limit: number) => ({ read: { m: 'view', a: [{ jobs: { limit } }] } }) as const;
 		const observe = (limit: number) =>
 			Stream.runDrain(fuselage.observe(read(limit), Ids)).pipe(Effect.scoped, Effect.forkScoped);
 		yield* observe(1);

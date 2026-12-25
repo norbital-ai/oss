@@ -11,7 +11,7 @@ import type { Actor, Handle } from '../access/actor.ts';
 import { Record as EffectRecord, Schema } from 'effect';
 import { FieldData } from '../field-data.ts';
 import { attached, type Body } from '../body.ts';
-import type { Act, BodyReturn, CallerQuery, Clock, Eff, Refuse, StaticMsg } from '../ctx.ts';
+import type { BodyReturn, CallerQuery, Clock, Eff, Refuse, StaticMsg, Writer } from '../ctx.ts';
 import type {
 	DatabaseRequest,
 	DatabaseResult,
@@ -61,7 +61,7 @@ export type WebhookScheme = string;
  * Checks the definition of a read integration instance before using its id in a definition-pinned ref (`ctx.send`,
  * `ctx.request`, a notice's `via`), without a cast; throws `RangeError` for another definition's instance.
  * @example
- * const { sys_integration } = yield* ctx.query({ sys_integration: { where: { name: { eq: 'Hotline' } }, limit: 1 } });
+ * const sys_integration = yield* ctx.query.sys_integration({ name: 'default', where: { name: { eq: 'Hotline' } }, limit: 1 });
  * yield* ctx.send(instance_id('whatsapp', sys_integration.rows[0]), { to, text });
  */
 export function instance_id<const D extends string>(
@@ -509,22 +509,22 @@ export type WebhookRequest = {
 /** What `handle` answers the provider: `status` (200 by default) and `body` (a string as text, other JSON as JSON). */
 export type WebhookReply = { readonly status?: number; readonly body?: Json } | void;
 /**
- * `handle`'s ctx: reads (`query`) and writes (`act`) as the reserved system identity holding the webhook's `policies`,
- * the receiving instance and its configuration. Each act commits on its own; one act map commits together.
+ * `handle`'s ctx: reads (`query`) and writes (`create`, `update`, `delete`) as the reserved system identity holding the webhook's `policies`,
+ * the receiving instance and its configuration. Each write commits on its own; those of one `transaction` commit together.
  */
 export type WebhookCtx<S> = Omit<Clock, 'actor'> &
-	CallerQuery & {
+	CallerQuery &
+	Writer & {
 		readonly actor: Extract<Actor, { kind: 'system' }>;
 		readonly invocation_id: string;
 		readonly instance: Id<'sys_integration'>;
 		readonly configuration: ConfigurationIn<S>;
-		act: Act;
 		/** Answers the provider 422 with this message. */
 		refuse: Refuse<{}>;
 	};
 /**
  * Runs for each verified delivery to an instance and answers the provider: what it returns is the response (a refusal
- * 422, a failure 500, so the provider redelivers). A provider that redelivers repeats the body: key an act by the
+ * 422, a failure 500, so the provider redelivers). A provider that redelivers repeats the body: key a write by the
  * delivery's own id (`{ key }`) to write once.
  */
 type WebhookBody<N> = (request: WebhookRequest, ctx: WebhookCtx<SpecOf<N>>) => BodyReturn<WebhookReply>;
@@ -622,7 +622,7 @@ export type Integration<N extends string, S> = {
  * 		verify: { scheme: 'standard', secret: 'signing_secret' },
  * 		policies: ['crm_inbound'],
  * 		handle: function* (request, ctx) {
- * 			yield* ctx.act({ 'leads.import': { rows: [{ ref: String(request.headers['webhook-id']) }], on_conflict: 'keep' } });
+ * 			yield* ctx.import.leads({ rows: [{ ref: String(request.headers['webhook-id']) }], on_conflict: 'keep' });
  * 			return { status: 202 };
  * 		}
  * 	},

@@ -44,16 +44,16 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		invoices: {
-			outputs: { default: { invoices: { fields: 'all' } } },
+			queries: { default: { invoices: { fields: 'all' } } },
 			create: { columns: { invoices: ['number', 'supplier', 'amount'] }, effect: true },
 			update: { columns: { invoices: ['note'] } }
 		},
 		purchase_orders: {
-			outputs: { default: { purchase_orders: { fields: 'all' } } },
+			queries: { default: { purchase_orders: { fields: 'all' } } },
 			create: { columns: { purchase_orders: ['number', 'supplier', 'amount', 'margin'] } }
 		},
 		ledgers: {
-			outputs: { default: { ledgers: { fields: 'all' } } },
+			queries: { default: { ledgers: { fields: 'all' } } },
 			create: { columns: { ledgers: ['title'] }, effect: true },
 			update: { columns: { ledgers: ['note'] } }
 		}
@@ -62,15 +62,15 @@ const manifest = {
 		matcher: {
 			description: 'Matches invoices',
 			grants: {
-				invoices: { outputs: { default: {} }, update: {} },
-				purchase_orders: { outputs: { default: {} } }
+				invoices: { queries: { default: {} }, update: {} },
+				purchase_orders: { queries: { default: {} } }
 			},
 			capabilities: { tools: ['web_search'] }
 		},
 		prober: {
 			description: 'Probes fail-closed host tool gates',
 			grants: {
-				ledgers: { outputs: { default: {} }, create: {}, update: {} }
+				ledgers: { queries: { default: {} }, create: {}, update: {} }
 			},
 			capabilities: {
 				tools: ['needs_confirm', 'writable_tool', 'studio_preview', 'edit_source']
@@ -79,9 +79,9 @@ const manifest = {
 		clerk: {
 			description: 'Enters documents',
 			grants: {
-				invoices: { outputs: { default: {} }, create: {}, update: {} },
-				purchase_orders: { outputs: { default: {} }, create: {} },
-				ledgers: { outputs: { default: {} }, create: {}, update: {} }
+				invoices: { queries: { default: {} }, create: {}, update: {} },
+				purchase_orders: { queries: { default: {} }, create: {} },
+				ledgers: { queries: { default: {} }, create: {}, update: {} }
 			},
 			capabilities: { automations: ['probe'] }
 		}
@@ -117,22 +117,22 @@ model: {
 		for (const change of changes) {
 			if (change.after.title !== 'admin-probe') continue;
 			const r = yield* Effect.result(ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'Admin tool check', output, tools: ['web_search'] }));
-			yield* ctx.act({ 'ledgers.update': [{ target: change.after, set: { note: Result.isFailure(r) ? r.failure._tag + ': ' + r.failure.reason : 'allowed' } }] });
+			yield* ctx.update.ledgers([{ target: change.after, set: { note: Result.isFailure(r) ? r.failure._tag + ': ' + r.failure.reason : 'allowed' } }]);
 		}
 	} } } }
 },
 automation: {
 	match: { body: function* (input, ctx) {
 		for (const id of input.ids) {
-			const inv = (yield* ctx.query({ invoices: { where: { id: { eq: id } } } })).invoices.rows[0];
+			const inv = (yield* ctx.query.invoices({ name: 'default', where: { id: { eq: id } } })).rows[0];
 			const r = yield* infer(ctx, inv);
-			yield* ctx.act({ 'invoices.update': [{ target: inv, set: { note: Result.isFailure(r) ? 'failed' : JSON.stringify(r.success) } }] });
+			yield* ctx.update.invoices([{ target: inv, set: { note: Result.isFailure(r) ? 'failed' : JSON.stringify(r.success) } }]);
 		}
 	} },
 	probe: { body: function* (input, ctx) {
 		const r = yield* Effect.result(ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'Probe ' + input.tool, output, tools: [input.tool] }));
 		const summary = Result.isFailure(r) ? r.failure._tag + ': ' + r.failure.reason : 'allowed';
-		yield* ctx.act({ 'ledgers.create': [{ title: input.tool + ' => ' + summary }] });
+		yield* ctx.create.ledgers([{ title: input.tool + ' => ' + summary }]);
 	} }
 } };`);
 
@@ -274,7 +274,7 @@ const create = (t: Kit, route: FixtureRoute, callable: string, input: Json) =>
 	);
 const note = (t: Kit, route: FixtureRoute, id: string) =>
 	clerk(t).pipe(Effect.flatMap((authority) => q_reply(route, authority, {
-		reads: [{ m: 'query', a: [{ invoices: { where: { id: { eq: id } }, fields: ['note'] } }] }]
+		reads: [{ m: 'view', a: [{ invoices: { where: { id: { eq: id } }, fields: ['note'] } }] }]
 	})),
 		Effect.map(
 			(reply) =>
@@ -391,7 +391,7 @@ describe('sys_2.infer host tools', () => {
 					yield* t.run_due();
 
 					const ledgersReply = yield* q_reply(route, adminAuth, {
-						reads: [{ m: 'query', a: [{ ledgers: { fields: ['title', 'note'] } }] }]
+						reads: [{ m: 'view', a: [{ ledgers: { fields: ['title', 'note'] } }] }]
 					});
 					const ledgerRows = Schema.decodeUnknownSync(
 						Schema.Struct({

@@ -124,7 +124,7 @@ export type ReadVisibility = {
 	visibility: Map<string, boolean>;
 	/**
 	 * With it, which rows each held `update` / `delete` grant's own scope admits, keyed `verb␀model␀id` (see
-	 * `writePredicates`): what an update or delete may target, never the union of readable outputs.
+	 * `writePredicates`): what an update or delete may target, never the union of readable queries.
 	 */
 	writable?: Map<string, boolean>;
 	/** An erase reads `writable` for its own grant's scope instead of update's and delete's. */
@@ -134,16 +134,16 @@ export type ReadVisibility = {
 	/** Tables touched by those visibility reads, for the commit's SHARE ROW EXCLUSIVE lock. */
 	tables?: Set<string>;
 };
-/** One key's rows as an `as_of: 'act'` root overlays them: its changes, and the stored rows its updates start from. */
+/** One key's rows as an `as_of: 'write'` root overlays them: its changes, and the stored rows its updates start from. */
 export type ActRows = { readonly items: readonly Item[]; readonly pre: ReadonlyMap<string, RowData> };
 /**
  * A key of an act staged: judged and its roots resolved, before any of its callbacks runs. `rows` is what the act's
- * other keys read of it `as_of: 'act'`; `plan` plans the rest, its callbacks reading `siblings` (the other keys'
+ * other keys read of it `as_of: 'write'`; `plan` plans the rest, its callbacks reading `siblings` (the other keys'
  * staged rows) beside its own.
  */
 export type Staging<A> = {
 	readonly rows: ActRows;
-	/** Post-transform rows once `plan` completes, for later acts in an ordered batch (`as_of: 'act'`). */
+	/** Post-transform rows once `plan` completes, for later acts in an ordered batch (`as_of: 'write'`). */
 	readonly plannedRows?: () => ActRows | undefined;
 	readonly plan: (siblings: readonly ActRows[]) => Effect.Effect<A, EngineError>;
 };

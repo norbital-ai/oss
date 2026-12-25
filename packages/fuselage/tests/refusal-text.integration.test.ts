@@ -26,14 +26,14 @@ const manifest = {
 	relationships: {},
 	exposures: {
 		quotes: {
-			outputs: { default: { quotes: { fields: 'all' } } },
+			queries: { default: { quotes: { fields: 'all' } } },
 			create: { columns: { quotes: ['title'] } }
 		}
 	},
 	policies: {
 		ops: {
 			description: 'Ops',
-			grants: { quotes: { outputs: { default: {} }, create: { verdict: true } } },
+			grants: { quotes: { queries: { default: {} }, create: { verdict: true } } },
 			capabilities: { automations: ['restock'] }
 		}
 	},
@@ -84,7 +84,7 @@ layer(Fixture, { excludeTestServices: true })('refusal text', (it) => {
 			// this file's names index is the type corpus's: the fixture's callables are a runtime-indexed map
 			const short: Record<string, Json> = { 'quotes.create': [{ title: 'ok' }, { title: 'short' }] },
 				late: Record<string, Json> = { 'quotes.create': [{ title: 'late' }] };
-			expect(yield* Effect.flip(ops.act(short))).toMatchObject({
+			expect(yield* Effect.flip(ops.wire_act(short))).toMatchObject({
 				_tag: 'ActRefused',
 				code: 'refused',
 				message: 'Only 1 of 3 bolts are in stock.',
@@ -93,7 +93,7 @@ layer(Fixture, { excludeTestServices: true })('refusal text', (it) => {
 				rule: 'ops.quotes.create',
 				row: 1
 			});
-			expect(yield* Effect.flip(ops.act(late))).toMatchObject({
+			expect(yield* Effect.flip(ops.wire_act(late))).toMatchObject({
 				message: 'Quotes are closed.',
 				key: 'errors.closed',
 				field: 'title'

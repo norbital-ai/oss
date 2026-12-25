@@ -40,13 +40,13 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		orders: {
-			outputs: { default: { orders: { fields: ['title', 'owner', 'team'] } } },
+			queries: { default: { orders: { fields: ['title', 'owner', 'team'] } } },
 			create: { columns: { orders: ['title', 'owner', 'team'] } },
 			update: { columns: { orders: ['title', 'owner', 'team'] } },
 			delete: {}
 		},
 		notes: {
-			outputs: { default: { notes: { fields: ['body'] } } },
+			queries: { default: { notes: { fields: ['body'] } } },
 			create: { columns: { notes: ['body'] } },
 			update: { columns: { notes: ['body'] } },
 			delete: {}
@@ -57,10 +57,10 @@ const manifest: EngineManifest = {
 			description: 'Reads orders by team',
 			grants: {
 				orders: {
-					outputs: { default: { scopes: { orders: { team: { in: { var: 'actor.teams' } } } } } }
+					queries: { default: { scopes: { orders: { team: { in: { var: 'actor.teams' } } } } } }
 				},
 				notes: {
-					outputs: { default: {} }
+					queries: { default: {} }
 				}
 			}
 		},
@@ -68,7 +68,7 @@ const manifest: EngineManifest = {
 			description: 'Reads only own orders',
 			grants: {
 				orders: {
-					outputs: { default: { scopes: { orders: { owner: { eq: { var: 'actor.id' } } } } } }
+					queries: { default: { scopes: { orders: { owner: { eq: { var: 'actor.id' } } } } } }
 				}
 			}
 		}
@@ -450,7 +450,7 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 		)
 	);
 
-	it.effect('isolates linked search/aggregate target grants, omitted history outputs, and bypasses cache for policy age predicates', () =>
+	it.effect('isolates linked search/aggregate target grants, omitted history queries, and bypasses cache for policy age predicates', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				yield* TestClock.setTime(Date.parse('2026-09-25T10:00:00.000Z'));
@@ -483,13 +483,13 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 					},
 					exposures: {
 						accounts: {
-							outputs: { default: { accounts: { fields: ['name', 'region'] } } },
+							queries: { default: { accounts: { fields: ['name', 'region'] } } },
 							create: { columns: { accounts: ['name', 'region'] } },
 							update: { columns: { accounts: ['name', 'region'] } },
 							delete: {}
 						},
 						invoices: {
-							outputs: {
+							queries: {
 								default: {
 									invoices: { fields: ['title', 'secret', 'amount', 'account'] },
 									'invoices.account': { fields: ['name', 'region'] }
@@ -505,30 +505,30 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 						all_accounts: {
 							description: 'All invoices and all accounts',
 							grants: {
-								invoices: { outputs: { default: { history: true } } },
-								accounts: { outputs: { default: {} } }
+								invoices: { queries: { default: { history: true } } },
+								accounts: { queries: { default: {} } }
 							}
 						},
 						eu_accounts: {
 							description: 'All invoices and only EU accounts',
 							grants: {
-								invoices: { outputs: { default: { history: true } } },
+								invoices: { queries: { default: { history: true } } },
 								accounts: {
-									outputs: { default: { scopes: { accounts: { region: { eq: 'EU' } } } } }
+									queries: { default: { scopes: { accounts: { region: { eq: 'EU' } } } } }
 								}
 							}
 						},
 						slim_history: {
-							description: 'Slim-only invoice output with history',
+							description: 'Slim-only invoice query with history',
 							grants: {
-								invoices: { outputs: { slim: { history: true } } }
+								invoices: { queries: { slim: { history: true } } }
 							}
 						},
 						recent_only: {
 							description: 'Age-scoped invoices',
 							grants: {
 								invoices: {
-									outputs: { default: { scopes: { invoices: { created_at: { older_than: '5min' } } } } }
+									queries: { default: { scopes: { invoices: { created_at: { older_than: '5min' } } } } }
 								}
 							}
 						}
@@ -608,7 +608,7 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 				yield* hub.register(cEu.id, 'agg', { read: aggIr });
 				expect(dbReads).toBe(4);
 
-				// (b) History read with omitted `output` resolves viewOutput -> default vs slim NEVER share cache!
+				// (b) History read with omitted `query` resolves viewQuery -> default vs slim NEVER share cache!
 				const histIr: ReadIR = {
 					kind: 'history',
 					model: 'invoices',
@@ -687,7 +687,7 @@ describe('LiveHub shared view snapshots & cross-node delta hooks', () => {
 					exposures: {
 						...manifest.exposures,
 						tasks: {
-							outputs: { default: { tasks: { fields: ['title', 'assignee'] } } },
+							queries: { default: { tasks: { fields: ['title', 'assignee'] } } },
 							create: { columns: { tasks: ['title', 'assignee'] } },
 							update: { columns: { tasks: ['title', 'assignee'] } },
 							delete: {}

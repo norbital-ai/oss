@@ -46,8 +46,8 @@ const mixed = automation({
 	],
 	run: function* ({ ids = [] }, ctx) {
 		is<Eq<typeof ctx.actor.kind, 'system'>>();
-		const orders = (yield* ctx.query({ orders: { where: { id: { in: ids } } } })).orders.rows;
-		yield* ctx.act({ 'orders.update': orders.map((target) => ({ target, set: { note: 'swept' } })) });
+		const orders = (yield* ctx.query.orders({ name: 'default', where: { id: { in: ids } } })).rows;
+		yield* ctx.update.orders(orders.map((target) => ({ target, set: { note: 'swept' } })));
 		const id = ids[0];
 		if (id !== undefined) yield* ctx.schedule('render', { order: id });
 		yield* ctx.schedule('nightly', {});
@@ -369,15 +369,14 @@ sync('notice_notes', 'sheet', {
 	context: { notice: { kind: 'ref', to: 'notices' } },
 	read: function* ({ records, context }, ctx) {
 		is<Eq<typeof context.notice, Id<'notices'>>>();
-		const notices = yield* ctx.query({
-			notices: {
+		const notices = yield* ctx.query.notices({
+				name: 'default',
 				where: { id: { eq: context.notice } },
 				limit: 1
-			}
-		});
+			});
 		return {
 			rows:
-				notices.notices.rows.length === 0
+				notices.rows.length === 0
 					? []
 					: records.map((r) => ({ notice: context.notice, note: r.note })),
 			scope: { by: ['notice'] },
@@ -551,7 +550,7 @@ automation({
 	description: 'Note selected orders', policies: ['sales_rep'],
 	input: { orders: { kind: 'rows', of: 'orders' } },
 	run: function* ({ orders }, ctx) {
-		yield* ctx.act({ 'orders.update': orders.map((order) => ({ target: order, set: { note: 'checked' } })) });
+		yield* ctx.update.orders(orders.map((order) => ({ target: order, set: { note: 'checked' } })));
 	}
 });
 // @ts-expect-error rows inputs select readable models

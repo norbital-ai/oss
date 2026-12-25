@@ -28,9 +28,9 @@ const manifest: EngineManifest = {
 	},
 	relationships: {},
 	exposures: {
-		quota: { outputs: { default: { quota: { fields: 'all' } } } },
+		quota: { queries: { default: { quota: { fields: 'all' } } } },
 		orders: {
-			outputs: { default: { orders: { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' } } },
 			create: { columns: { orders: ['title'] }, transform: true }
 		}
 	},
@@ -39,8 +39,8 @@ const manifest: EngineManifest = {
 			description: 'Synthetic operator',
 			capabilities: { automations: ['place', 'queryplace'] },
 			grants: {
-				quota: { outputs: { default: {} } },
-				orders: { outputs: { default: {} }, create: {} }
+				quota: { queries: { default: {} } },
+				orders: { queries: { default: {} }, create: {} }
 			}
 		}
 	},
@@ -66,13 +66,13 @@ const manifest: EngineManifest = {
 const guest = program(`import { Effect } from 'effect';
 const conflict = (effect) => effect.pipe(Effect.catchTag('ActConflict', error =>
  Effect.succeed({kind:'conflict',records:error.records})));
-const place = (input,ctx) => ctx.act({'orders.create':[input]});
+const place = (input,ctx) => ctx.create.orders([input]);
 export default {
  model:{orders:{bodies:{
   create:function*(changes,ctx){
    const inputs=changes.map(({set})=>set);
    if(inputs.every(input=>input.title==='querypriced'))return inputs.map(input=>({...input,derived:'priced'}));
-   const {quota:source}=yield* ctx.query({quota:{fields:['cap']}});
+   const source=yield* ctx.query.quota({ name: 'default' });
    if(source.rows[0].cap===0)return yield* ctx.refuse('source changed');
    return inputs.map(input=>({...input,derived:String(source.rows[0].cap)}));
   }
@@ -80,9 +80,9 @@ export default {
  automation:{
   place:{body:function*(input,ctx){return yield* conflict(place(input,ctx));}},
   queryplace:{body:function*(input,ctx){
-   const {quota}=yield* ctx.query({quota:{fields:['cap']}});
+   const quota=yield* ctx.query.quota({ name: 'default' });
    if(quota.rows[0].cap===0)return 'source changed';
-   return yield* conflict(ctx.act({'orders.create':[{title:'querypriced'}]}));
+   return yield* conflict(ctx.create.orders([{title:'querypriced'}]));
   }}
  }
 };`);

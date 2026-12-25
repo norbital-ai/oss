@@ -54,7 +54,7 @@ const things = split_model('things', {
 		shout: { kind: 'text', computed: "title + '!'" }
 	},
 	indexes: { find: { text: ['title', 'note'] } },
-	outputs: { default: { fields: 'all', parts: { fields: 'all' } } },
+	queries: { default: { fields: 'all', parts: { fields: 'all' } } },
 	create: { fields: COLUMNS, parts: { fields: ['label'] } },
 	update: { fields: COLUMNS, parts: { fields: ['label'] } },
 	delete: {}
@@ -63,14 +63,14 @@ const owners = split_model('owners', {
 	description: 'Owners',
 	record_label: 'record.name',
 	fields: { name: { kind: 'text' } },
-	outputs: { default: { fields: 'all' } },
+	queries: { default: { fields: 'all' } },
 	create: { fields: ['name'] }
 });
 const parts = split_model('parts', {
 	description: 'Parts',
 	record_label: 'record.label',
 	fields: { label: { kind: 'text' }, thing: { kind: 'ref', to: 'things', owned: true, inverse: 'parts' } },
-	outputs: { default: { fields: 'all' } }
+	queries: { default: { fields: 'all' } }
 });
 const split = { things, owners, parts };
 const manifest: EngineManifest = {
@@ -95,7 +95,7 @@ const Outcome = Schema.Struct({
 });
 const Rows = Schema.Struct({
 	answers: Schema.Tuple([
-		Schema.Struct({ things: Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) }) })
+		Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) })
 	])
 });
 /** Codes that say "the engine failed", not "your input is refused". */
@@ -366,7 +366,10 @@ const KNOWN: ReadonlyMap<string, string> = new Map([
 
 /** A read request (or a whole `/q` body) that must answer rows or a typed refusal. */
 type Read = readonly [what: string, request: string];
-const q = (layer: string): string => `{"reads":[{"m":"query","a":[{"things":${layer}}]}]}`;
+const q = (read: string): string =>
+	`{"reads":[{"m":"query","a":["things",${read.startsWith('{') ? `{"name":"default"${read === '{}' ? '' : ','}${read.slice(1)}` : read}]}]}`;
+/** The same of the wire's other read, which the record views send: a map of layers. */
+const view = (layer: string): string => `{"reads":[{"m":"view","a":[{"things":${layer}}]}]}`;
 const READS: readonly Read[] = [
 	...STRINGS.flatMap(([what, value]): Read[] => [
 		[`search: ${what}`, q(j({ search: value }))],
@@ -440,27 +443,40 @@ const READS: readonly Read[] = [
 	['sort: a bad direction', q(j({ order_by: { note: 'sideways' } }))],
 	['sort: 100 keys', q(j({ order_by: Array.from({ length: 100 }, () => 'note') }))],
 	['sort: an empty list', q('{"order_by": []}')],
-	['fields: unknown', q(j({ fields: ['nope'] }))],
-	['fields: empty', q('{"fields": []}')],
-	['fields: duplicates', q(j({ fields: ['note', 'note'] }))],
-	['fields: sql', q(j({ fields: ['note" from things; --'] }))],
-	['fields: 10,000 names', q(j({ fields: Array.from({ length: 10_000 }, () => 'note') }))],
-	['output: unknown', q(j({ output: 'nope' }))],
-	['output: __proto__', q(j({ output: '__proto__' }))],
+	['fields: unknown', view(j({ fields: ['nope'] }))],
+	['fields: empty', view('{"fields": []}')],
+	['fields: duplicates', view(j({ fields: ['note', 'note'] }))],
+	['fields: sql', view(j({ fields: ['note" from things; --'] }))],
+	['fields: 10,000 names', view(j({ fields: Array.from({ length: 10_000 }, () => 'note') }))],
+	['query: unknown', view(j({ query: 'nope' }))],
+	['query: __proto__', view(j({ query: '__proto__' }))],
+	['name: unknown', '{"reads":[{"m":"query","a":["things",{"name":"nope"}]}]}'],
+	['name: missing', '{"reads":[{"m":"query","a":["things",{}]}]}'],
+	['name: __proto__', '{"reads":[{"m":"query","a":["things",{"name":"__proto__"}]}]}'],
+	['name: a number', '{"reads":[{"m":"query","a":["things",{"name":1}]}]}'],
+	['read: unknown option', q('{"nope": 1}')],
+	['read: a list', q('[]')],
+	['read: null', q('null')],
+	['omit: unknown', q(j({ omit: ['nope'] }))],
+	['omit: __proto__', q(j({ omit: ['__proto__'] }))],
+	['omit: a scalar', q(j({ omit: 'note' }))],
+	['omit: sql', q(j({ omit: ['note" from things; --'] }))],
+	['omit: 10,000 names', q(j({ omit: Array.from({ length: 10_000 }, () => 'note') }))],
 	['as_of: prose', q(j({ as_of: 'yesterday' }))],
 	['as_of: year zero', q(j({ as_of: '0000-01-01T00:00:00Z' }))],
 	['aggregate: sum of text', q(j({ aggregate: { sum: ['note'] } }))],
 	['aggregate: by an unknown field', q(j({ aggregate: { count: true, by: 'nope' } }))],
 	['aggregate: by a json field', q(j({ aggregate: { count: true, by: 'blob' } }))],
-	['layer: unknown option', q('{"nope": 1}')],
-	['layer: an unknown relation', q('{"ghosts": {}}')],
-	['layer: a list', q('[]')],
-	['layer: null', q('null')],
-	['root: unknown model', '{"reads":[{"m":"query","a":[{"ghosts":{}}]}]}'],
-	['root: __proto__', '{"reads":[{"m":"query","a":[{"__proto__":{}}]}]}'],
-	['root: constructor', '{"reads":[{"m":"query","a":[{"constructor":{}}]}]}'],
-	['root: a system table', '{"reads":[{"m":"query","a":[{"fus_seq":{}}]}]}'],
-	['request: no roots', '{"reads":[{"m":"query","a":[{}]}]}'],
+	['layer: unknown option', view('{"nope": 1}')],
+	['layer: an unknown relation', view('{"ghosts": {}}')],
+	['layer: a list', view('[]')],
+	['layer: null', view('null')],
+	...['ghosts', '__proto__', 'constructor', 'fus_seq'].flatMap((model): Read[] => [
+		[`model: ${model}`, `{"reads":[{"m":"query","a":["${model}",{"name":"default"}]}]}`],
+		[`root: ${model}`, `{"reads":[{"m":"view","a":[{"${model}":{}}]}]}`]
+	]),
+	['request: no roots', '{"reads":[{"m":"view","a":[{}]}]}'],
+	['request: a layer map', '{"reads":[{"m":"query","a":[{"things":{}}]}]}'],
 	['request: no arguments', '{"reads":[{"m":"query","a":[]}]}'],
 	['request: a scalar argument', '{"reads":[{"m":"query","a":[1]}]}'],
 	['request: unknown method', '{"reads":[{"m":"drop","a":[]}]}'],
@@ -471,15 +487,16 @@ const READS: readonly Read[] = [
 	['request: aggregate with junk', '{"reads":[{"m":"aggregate","a":["things",{"sum":1}]}]}'],
 	['request: runs with junk', '{"reads":[{"m":"runs","a":[{"limit":"x","id":1}]}]}'],
 	['request: reads is an object', '{"reads":{}}'],
-	['request: 1,000 reads of nothing', `{"reads":[${Array.from({ length: 1_000 }, () => `{"m":"query","a":[{"things":{"where":{"id":{"eq":${j(ID)}}}}}]}`).join(',')}]}`],
+	['request: 1,000 reads of nothing', `{"reads":[${Array.from({ length: 1_000 }, () => `{"m":"query","a":["things",{"name":"default","where":{"id":{"eq":${j(ID)}}}}]}`).join(',')}]}`],
 	['body: empty', ''],
 	['body: not json', 'reads=1'],
 	['body: a NaN token', '{"reads":[{"m":"query","a":[NaN]}]}'],
-	['body: truncated', '{"reads":[{"m":"query","a":[{"things":'],
+	['body: truncated', '{"reads":[{"m":"query","a":["things",{"name":'],
 	['body: null', 'null'],
 	['body: a list', '[]'],
 	['body: an extra key', '{"reads":[],"extra":1}'],
-	['body: 1,000 deep', `{"reads":[{"m":"query","a":[${deep(1_000)}]}]}`],
+	['body: 1,000 deep', `{"reads":[{"m":"query","a":["things",${deep(1_000)}]}]}`],
+	['body: a view 1,000 deep', `{"reads":[{"m":"view","a":[${deep(1_000)}]}]}`],
 	['body: 100,000 deep', `{"reads":${deep(100_000)}}`],
 	['body: __proto__', '{"__proto__":{"reads":[]}}']
 ];
@@ -598,7 +615,7 @@ layer(TestWorkspace.layer({ manifest, now: NOW }), { excludeTestServices: true }
 		const one = (id: string) =>
 			Effect.gen(function* () {
 				const text = yield* rows('read back', q(j({ where: { id: { eq: id } } })));
-				const [row] = Schema.decodeUnknownSync(Schema.fromJsonString(Rows))(text ?? '').answers[0].things.rows;
+				const [row] = Schema.decodeUnknownSync(Schema.fromJsonString(Rows))(text ?? '').answers[0].rows;
 				if (row === undefined) throw new Error(`the row ${id} is not read back`);
 				return row;
 			});
@@ -674,7 +691,7 @@ layer(TestWorkspace.layer({ manifest, now: NOW }), { excludeTestServices: true }
 		Effect.gen(function* () {
 			const { act, rows, now } = yield* kit;
 			yield* act('a wide row', create(now, `{"title":"wide","note":${j('x'.repeat(1 << 20))}}`));
-			const read = `{"m":"query","a":[{"things":{"where":{"title":{"eq":"wide"}}}}]}`;
+			const read = `{"m":"query","a":["things",{"name":"default","where":{"title":{"eq":"wide"}}}]}`;
 			yield* rows('1,000 reads of a 1 MiB row', `{"reads":[${Array.from({ length: 1_000 }, () => read).join(',')}]}`);
 		})
 	);
@@ -685,7 +702,7 @@ layer(TestWorkspace.layer({ manifest, now: NOW }), { excludeTestServices: true }
 			const Page = Schema.fromJsonString(
 				Schema.Struct({
 					answers: Schema.Tuple([
-						Schema.Struct({ things: Schema.Struct({ next: Schema.NullOr(Schema.String) }) })
+						Schema.Struct({ next: Schema.NullOr(Schema.String) })
 					])
 				})
 			);
@@ -696,7 +713,7 @@ layer(TestWorkspace.layer({ manifest, now: NOW }), { excludeTestServices: true }
 					q(j(after === null ? { limit: 10_000 } : { limit: 10_000, after }))
 				);
 				expect(text).not.toBeNull();
-				after = Schema.decodeUnknownSync(Page)(text ?? '').answers[0].things.next;
+				after = Schema.decodeUnknownSync(Page)(text ?? '').answers[0].next;
 			} while (after !== null);
 			expect(yield* rows('all rows, searched', q(j({ search: 't', limit: 10_000 })))).not.toBeNull();
 			for (const field of [...COLUMNS, 'shout']) yield* rows(`sorted by ${field}`, q(j({ order_by: field, limit: 5 })));

@@ -162,7 +162,7 @@ declare module '../../src/index.ts' {
 		};
 		exposures: {
 			customers: {
-				outputs: {
+				queries: {
 					default: {
 						customers: { fields: 'all' };
 					};
@@ -187,7 +187,7 @@ declare module '../../src/index.ts' {
 				};
 			};
 			orders: {
-				outputs: {
+				queries: {
 					default: {
 						orders: { fields: 'all' };
 						'orders.customer': { fields: readonly ['name', 'tier'] };
@@ -251,14 +251,14 @@ declare module '../../src/index.ts' {
 				};
 			};
 			order_lines: {
-				outputs: {
+				queries: {
 					default: {
 						order_lines: { fields: 'all' };
 					};
 				};
 			};
 			notices: {
-				outputs: {
+				queries: {
 					default: {
 						notices: { fields: 'all' };
 					};
@@ -271,7 +271,7 @@ declare module '../../src/index.ts' {
 				};
 			};
 			notice_notes: {
-				outputs: {
+				queries: {
 					default: {
 						notice_notes: { fields: 'all' };
 					};
@@ -306,7 +306,7 @@ declare module '../../src/index.ts' {
 				};
 			};
 			sites: {
-				outputs: {
+				queries: {
 					default: {
 						sites: {
 							fields: readonly ['name', 'location', 'customer', 'open', 'rating', 'checklist'];
@@ -319,7 +319,7 @@ declare module '../../src/index.ts' {
 				};
 			};
 			products: {
-				outputs: {
+				queries: {
 					default: {
 						products: { fields: 'all' };
 					};
@@ -335,7 +335,7 @@ declare module '../../src/index.ts' {
 				};
 			};
 			entries: {
-				outputs: {
+				queries: {
 					default: {
 						entries: { fields: 'all' };
 					};
@@ -895,7 +895,7 @@ declare module '../../src/index.ts' {
 				description: 'Sell to our customers';
 				grants: {
 					orders: {
-						outputs: {
+						queries: {
 							default: { history: true; where: { owner: { eq: { var: 'actor.id' } } } };
 						};
 						create: {
@@ -913,23 +913,23 @@ declare module '../../src/index.ts' {
 						delete: { verdict: true };
 					};
 					customers: {
-						outputs: {
+						queries: {
 							directory: {
 								where: { orders: { some: { owner: { eq: { var: 'actor.id' } } } } };
 							};
 						};
 						update: {};
 					};
-					notices: { outputs: { default: {} } };
+					notices: { queries: { default: {} } };
 					sites: {
-						outputs: {
+						queries: {
 							summary: {
 								where: { customer: { eq: { var: 'actor.party' } } };
 							};
 						};
 					};
 					sys_user: {
-						outputs: { directory: { where: { team: { in: { var: 'actor.team_tree' } } } } };
+						queries: { directory: { where: { team: { in: { var: 'actor.team_tree' } } } } };
 					};
 				};
 				capabilities: {
@@ -939,11 +939,11 @@ declare module '../../src/index.ts' {
 					syncs: readonly ['products.ledger'];
 				};
 			};
-			// reads the narrow logistics output of every order
+			// reads the narrow logistics query of every order
 			auditor: {
 				description: 'Audit orders';
 				grants: {
-					orders: { outputs: { logistics: {} } };
+					orders: { queries: { logistics: {} } };
 				};
 			};
 		};

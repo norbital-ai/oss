@@ -244,8 +244,8 @@ export type Bucket = {
 export type ListRead = {
 	readonly kind: 'read';
 	readonly model: string;
-	/** The root's read output whose fields and layers the read answers (`default` when absent). */
-	readonly output?: string | undefined;
+	/** The root's named query whose fields and layers the read answers (`default` when absent). */
+	readonly query?: string | undefined;
 	readonly where?: Pred | undefined;
 	readonly select: SelectIR;
 	readonly order?: Order | undefined;
@@ -264,7 +264,7 @@ export type ReadIR =
 	| {
 			readonly kind: 'get';
 			readonly model: string;
-			readonly output?: string | undefined;
+			readonly query?: string | undefined;
 			readonly id: string;
 			readonly select: SelectIR;
 			readonly member?: string | undefined;
@@ -273,14 +273,14 @@ export type ReadIR =
 	| (Measures & {
 			readonly kind: 'aggregate';
 			readonly model: string;
-			readonly output?: string | undefined;
+			readonly query?: string | undefined;
 			readonly where?: Pred | undefined;
 			readonly page?: PageIR | undefined;
 	  })
 	| {
 			readonly kind: 'similar';
 			readonly model: string;
-			readonly output?: string | undefined;
+			readonly query?: string | undefined;
 			/** A `search.indexes` entry, or `SEMANTIC` for `search.semantic`. */
 			readonly index: string;
 			readonly input: Json;

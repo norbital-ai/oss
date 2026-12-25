@@ -123,7 +123,7 @@ const sliceManifest = {
 	...callbacks,
 	policies: {
 		...callbacks.policies,
-		ops: { description: 'Ops', grants: { customers: { outputs: { default: {} }, create: {} } } }
+		ops: { description: 'Ops', grants: { customers: { queries: { default: {} }, create: {} } } }
 	},
 	automations: {
 		stamp: { description: 'Files a customer', on: [{ cron: '*/15 * * * *' }], policies: ['ops'] },
@@ -134,9 +134,9 @@ const sliceManifest = {
 const sliceSource = guest.source.replace(
 	'export default {',
 	`export default { automation: {
-	stamp: { body: function* (input, ctx) { yield* ctx.act({ 'customers.create': [{ name: 'stamp' }] }); } },
-	stray: { body: function* (input, ctx) { yield* ctx.act({ 'customers.create': { name: 'stray' } }); } },
-	peek: { body: function* (input, ctx) { return (yield* ctx.query({ customers: {} })).customers.rows.length; } }
+	stamp: { body: function* (input, ctx) { yield* ctx.create.customers([{ name: 'stamp' }]); } },
+	stray: { body: function* (input, ctx) { yield* ctx.create.customers({ name: 'stray' }); } },
+	peek: { body: function* (input, ctx) { return (yield* ctx.query.customers({ name: 'default' })).rows.length; } }
 },`
 );
 /** The kit's release: the slice plus an integration whose unowned instance the kit seeds and administers. */
@@ -399,7 +399,7 @@ const watching = async (side: Side) => {
 		(await frames(reader, (f) => f.some((x) => x.includes('"hello"')))).find((x) => x.includes('"hello"')) ?? '{}'
 	);
 	if (hello.t !== 'hello') throw new Error('The live stream did not greet its connection');
-	const read = { m: 'query', a: [{ sys_integration: { fields: ['active', 'revision'] } }] };
+	const read = { m: 'view', a: [{ sys_integration: { fields: ['active', 'revision'] } }] };
 	expect(
 		(
 			await call(side, cookie, 'POST', '/__fuselage/live', {
@@ -691,7 +691,7 @@ describe('HOST_API conformance (D10a)', () => {
 					call(side, verify.cookie, 'POST', path, body, headers);
 
 				// q
-				const read = { m: 'query', a: [{ customers: {} }] };
+				const read = { m: 'view', a: [{ customers: {} }] };
 				expect((await post('/__fuselage/q', { reads: [read] })).status).toBe(200);
 				// act: a create under the booted contract commits; a retired one is refused release_changed
 				const create = { acts: { 'customers.create': [{ name: 'Acme' }] }, issued_at: issuedAt };

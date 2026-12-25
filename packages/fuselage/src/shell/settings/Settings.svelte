@@ -127,7 +127,7 @@
 			requested,
 			source
 				.observe(
-					{ read: { m: 'query', a: [revisions] } },
+					{ read: { m: 'view', a: [revisions] } },
 					Schema.suspend(() => read_answer(catalog, revisions))
 				)
 				.pipe(Stream.map(() => undefined))

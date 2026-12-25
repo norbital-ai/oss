@@ -60,7 +60,7 @@ export const manifest = {
 	relationships: { 'lines.order': { to: 'orders', inverse: 'lines', owned: true } },
 	exposures: {
 		orders: {
-			outputs: { default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } } },
+			queries: { default: { orders: { fields: 'all' }, 'orders.lines': { fields: 'all' } } },
 			create: {
 				columns: { orders: ['title', 'region', 'note', 'amount'], 'orders.lines': ['label', 'amount'] }
 			},
@@ -68,9 +68,9 @@ export const manifest = {
 				columns: { orders: ['title', 'region', 'note', 'amount'], 'orders.lines': ['label', 'amount'] }
 			}
 		},
-		lines: { outputs: { default: { lines: { fields: 'all' } } } },
+		lines: { queries: { default: { lines: { fields: 'all' } } } },
 		settings: {
-			outputs: { default: { settings: { fields: 'all' } } },
+			queries: { default: { settings: { fields: 'all' } } },
 			create: { columns: { settings: ['name', 'terms'] } },
 			update: { columns: { settings: ['name', 'terms'] } }
 		}
@@ -80,9 +80,9 @@ export const manifest = {
 		clerk: {
 			description: 'Keeps orders and their document configuration',
 			grants: {
-				orders: { outputs: { default: {} }, create: {}, update: {} },
-				lines: { outputs: { default: {} } },
-				settings: { outputs: { default: {} }, create: {}, update: {} }
+				orders: { queries: { default: {} }, create: {}, update: {} },
+				lines: { queries: { default: {} } },
+				settings: { queries: { default: {} }, create: {}, update: {} }
 			}
 		}
 	},
@@ -139,7 +139,7 @@ export const workspace = (rows: number) =>
 		const revisions = new Map<string, number>();
 		const write = (input: Readonly<Record<string, Json>>) =>
 			Effect.gen(function* () {
-				const written = yield* Schema.decodeUnknownEffect(Written)(yield* clerk.act(input));
+				const written = yield* Schema.decodeUnknownEffect(Written)(yield* clerk.wire_act(input));
 				for (const row of written.records) revisions.set(row.id, row.revision);
 				return written.records;
 			});
@@ -162,7 +162,7 @@ export const workspace = (rows: number) =>
 		const order = (i: number) => ids[i % rows] ?? first;
 		const view = (configured: boolean) =>
 			Effect.map(
-				lower_read(manifest, 'query', [
+				lower_read(manifest, 'view', [
 					{ orders: { limit: rows, lines: {} }, ...(configured ? { settings: {} } : {}) }
 				]),
 				(read): LiveView => ({ read })

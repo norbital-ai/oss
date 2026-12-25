@@ -31,14 +31,12 @@ const required = <A>(value: A | undefined): A => {
  return value;
 };
 const ApprovalSearch = Schema.Struct({
-	approval_request: Schema.Struct({
-		rows: Schema.Array(
-			Schema.StructWithRest(
-				Schema.Struct({ ...NativeReadRow.schema.fields, model: Schema.String }),
-				NativeReadRow.records
-			)
+	rows: Schema.Array(
+		Schema.StructWithRest(
+			Schema.Struct({ ...NativeReadRow.schema.fields, model: Schema.String }),
+			NativeReadRow.records
 		)
-	})
+	)
 });
 const requesterId = '0199a000-0000-7000-8000-000000000001',
 	managerId = '0199a000-0000-7000-8000-000000000002',
@@ -73,7 +71,7 @@ const manifest: EngineManifest = {
 	},
 	exposures: {
 		expenses: {
-			outputs: { default: { expenses: { fields: 'all' } } },
+			queries: { default: { expenses: { fields: 'all' } } },
 			create: {
 				columns: {
 					expenses: ['name', 'amount', 'manager', 'receipt', 'cost_centre'],
@@ -88,7 +86,7 @@ const manifest: EngineManifest = {
 			delete: { effect: true }
 		},
 		lines: {
-			outputs: { default: { lines: { fields: 'all' } } },
+			queries: { default: { lines: { fields: 'all' } } },
 			create: { columns: { lines: ['name', 'expense'] } },
 			update: { columns: { lines: ['name'] } },
 			delete: {}
@@ -98,9 +96,9 @@ const manifest: EngineManifest = {
 		requester: {
 			description: 'Requests',
 			grants: {
-				sys_user: { outputs: { default: {} } },
+				sys_user: { queries: { default: {} } },
 				expenses: {
-					outputs: { default: {} },
+					queries: { default: {} },
 					create: {
 						columns: { expenses: ['name', 'amount', 'manager', 'receipt'], 'expenses.lines': ['name'] },
 						verdict: true
@@ -110,12 +108,12 @@ const manifest: EngineManifest = {
 				}
 			}
 		},
-		bystander: { description: 'Reads no expense', grants: { approval_request: { outputs: { default: {} } } } },
+		bystander: { description: 'Reads no expense', grants: { approval_request: { queries: { default: {} } } } },
 		reviewer: {
 			description: 'Reviews',
 			grants: {
-				expenses: { outputs: { default: {} } },
-				approval_request: { outputs: { default: {} } }
+				expenses: { queries: { default: {} } },
+				approval_request: { queries: { default: {} } }
 			}
 		}
 	},
@@ -154,7 +152,7 @@ export default { automation: {
 	elsewhere: { body: function* () {} },
 	// reads the requests it was started for, under its policy's grant
 	decided: { body: function* (_, ctx) {
-		const { approval_request } = yield* ctx.query({ approval_request: { where: { id: { in: ctx.trigger.changes.map(({ id }) => id) } }, fields: ['status'] } });
+		const approval_request = yield* ctx.query.approval_request({ name: 'default', where: { id: { in: ctx.trigger.changes.map(({ id }) => id) } }, });
 		yield* ctx.notify(approval_request.rows.map((row) => ({ title: 'request:' + row.status + ':' + row.$records.join(','), to: [{ user: '${managerId}' }] })));
 	} }
 }, model: { expenses: { bodies: {
@@ -270,14 +268,12 @@ const fixture = Effect.gen(function* () {
 	const search = (query: string, authority = manager) =>
 		t.as(authority).pipe(
 				Effect.flatMap((caller) =>
-					caller.query(
-						{
-							approval_request: { search: query, fields: ['model'], limit: 20 }
-						}
+					caller.query.approval_request(
+						{ name: 'default', search: query, limit: 20 }
 					)
 				),
 				Effect.flatMap(Schema.decodeUnknownEffect(ApprovalSearch)),
-				Effect.map((answer) => answer.approval_request.rows)
+				Effect.map((answer) => answer.rows)
 			);
 	const notices = () =>
 		Effect.gen(function* () {
@@ -874,12 +870,12 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 					const id = result.outcome.records[0]?.id;
 					if (id === undefined) throw new Error('Missing expense');
 					expect(Option.getOrThrow(yield* f.row(id)).name).toBe('Travel');
-					expect(yield* f.search('Travel Manager')).toContainEqual({
+					expect(yield* f.search('Travel Manager')).toContainEqual(expect.objectContaining({
 						id: result.outcome.request_id,
 						model: 'expenses',
 						$label: 'TRAVEL · Manager',
 						$records: [id]
-					});
+					}));
 					expect(yield* f.search(id)).toEqual([]);
 					expect(yield* f.search('150')).not.toContainEqual(
 						expect.objectContaining({ id: result.outcome.request_id })
@@ -941,12 +937,12 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 						(yield* f.act('update', [{ target: id, set: { name: '  Clarified  ' } }])).outcome
 					).toMatchObject({ kind: 'pending_approval', request_id });
 					expect(Option.getOrThrow(yield* f.row(id)).name).toBe('Clarified');
-					expect(yield* f.search('Clarified Manager')).toContainEqual({
+					expect(yield* f.search('Clarified Manager')).toContainEqual(expect.objectContaining({
 						id: request_id,
 						model: 'expenses',
 						$label: 'CLARIFIED · Manager',
 						$records: [id]
-					});
+					}));
 					expect(yield* f.request(request_id)).toMatchObject({ state: 'Pending', step: 1 });
 					yield* f.decide(request_id, 'request_changes', f.finance, 'Reduce');
 					yield* f.act('update', [{ target: id, set: { amount: 50 } }]);
@@ -1338,12 +1334,12 @@ layer(
 			const result = (yield* f.act('create', [{ name: 'Travel', amount: 150, manager: managerId }]))
 				.outcome;
 			if (result.kind !== 'pending_approval') throw new Error(JSON.stringify(result));
-			expect(yield* f.search('expenses')).toContainEqual({
+			expect(yield* f.search('expenses')).toContainEqual(expect.objectContaining({
 				id: result.request_id,
 				model: 'expenses',
 				$label: result.records[0]?.id,
 				$records: result.records.map((row) => row.id)
-			});
+			}));
 			expect(yield* f.search('Travel')).toEqual([]);
 		})
 	);

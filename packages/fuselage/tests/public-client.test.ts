@@ -25,7 +25,7 @@ const boot: PublicBoot = {
 	messages: {},
 	catalog: {},
 	automations: {},
-	read_catalog: {},
+	read_catalog: { models: {}, queries: {} },
 	operation_outputs: { automations: {} }
 };
 const body = {
@@ -129,7 +129,7 @@ it.effect(
 				visitor: { app: 'portal' },
 				catalog: {},
 				automations: {},
-				read_catalog: {},
+				read_catalog: { models: {}, queries: {} },
 				operation_outputs: { automations: {} },
 				contract: boot.contract
 			};
@@ -155,7 +155,7 @@ it.effect(
 it.effect('seeds the hydrated query with its native decimal before the stream answers', () =>
 	Effect.gen(function* () {
 		const request = { jobs: { fields: ['total'] } };
-		const key = public_read_key({ m: 'query', a: [request] });
+		const key = public_read_key({ m: 'view', a: [request] });
 		const rows = [{ id: 'job', total: '12.5' }];
 		const props = yield* decodePublicHydration(
 			JSON.stringify({ ...body, reads: { [key]: { jobs: { rows, next: null, total: 1 } } } }),
@@ -169,7 +169,7 @@ it.effect('seeds the hydrated query with its native decimal before the stream an
 			initial_read: (read) => props.reads[public_read_key(read)]
 		});
 		const query = client.native_query(
-			{ m: 'query', a: [request] },
+			{ m: 'view', a: [request] },
 			Schema.Struct({
 				jobs: Schema.Struct({
 					rows: Schema.Array(

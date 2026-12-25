@@ -1,6 +1,6 @@
 // The build checks tsc cannot carry: numeric
 // ranges, `seq` patterns, labels naming an id, calendar days declared as instants, state names and reachability, search
-// index widths, cron strings, event inputs, rates, IP limits, visitor grants and refs, layer maps and outputs
+// index widths, cron strings, event inputs, rates, IP limits, visitor grants and refs, layer maps and queries
 // (a model's read and write layers, a policy's grant layers), syncs (their connection, parsers, cadence and instance), embedding
 // origins, and an automation holding a policy scoped by `actor.*`. The source checks are `source.ts`'s. Each finding
 // names the declaring file.
@@ -46,26 +46,26 @@ const PRECISION: Readonly<Record<string, readonly string[]>> = {
 	time: ['hour', 'minute']
 };
 
-const grantedOutputs = (g: GrantData) => Object.entries(g.outputs ?? {});
-/** The layer map output `output` of `c` declares (`undefined`: no such output). */
-const outputLayers = (m: EngineManifest, c: string, output: string) => {
+const grantedQueries = (g: GrantData) => Object.entries(g.queries ?? {});
+/** The layers query `query` of `c` declares (`undefined`: no such query). */
+const queryLayers = (m: EngineManifest, c: string, query: string) => {
 	const spec = m.exposures[c] ?? SYSTEM.exposures[c];
-	return spec?.outputs[output];
+	return spec?.queries[query];
 };
-/** The root fields output `output` of `c` lists; `undefined`: every field (`'all'`) or no such output. */
-const outputFields = (
+/** The root fields query `query` of `c` lists; `undefined`: every field (`'all'`) or no such query. */
+const queryFields = (
 	m: EngineManifest,
 	c: string,
-	output: string
+	query: string
 ): readonly string[] | undefined => {
-	const fields = outputLayers(m, c, output)?.[c]?.fields;
+	const fields = queryLayers(m, c, query)?.[c]?.fields;
 	return fields === undefined || fields === 'all' ? undefined : fields;
 };
 /** A read grant whose root `where` scopes to the actor's own rows: `{ <sys_user ref>: { eq: { var: 'actor.id' } } }`. */
 const ownRows = (
 	m: EngineManifest,
 	c: string,
-	read: NonNullable<GrantData['outputs']>[string]
+	read: NonNullable<GrantData['queries']>[string]
 ): boolean => {
 	const where = read.scopes?.[c];
 	return (
@@ -97,11 +97,11 @@ function workspaceRules({ m, bodies, at }: RuleContext): void {
 	const visibility = m.workspace.navigation_visibility;
 	if (visibility) {
 		const issue = (message: string) => at('workspace/navigation_visibility', 'workspace', 'workspace', message);
-		const {model,output,field} = visibility;
+		const {model,query,field} = visibility;
 		const kind = m.models[model]?.fields[field];
-		const fields = outputFields(m, model, output);
-		if (!outputLayers(m,model,output)?.[model] || !kind || !['text','enum'].includes(kind.kind) || (fields && !fields.includes(field)))
-			issue(`visibility source '${model}.${output}' must expose its text or enum field '${field}'`);
+		const fields = queryFields(m, model, query);
+		if (!queryLayers(m,model,query)?.[model] || !kind || !['text','enum'].includes(kind.kind) || (fields && !fields.includes(field)))
+			issue(`visibility source '${model}.${query}' must expose its text or enum field '${field}'`);
 		const checkKeys = (keys: readonly string[]) => {
 			if (!keys.length || keys.some(key=>!key || (kind?.kind==='enum' && !kind.values.includes(key))))
 				issue('each controlled route must list at least one valid visibility key');
@@ -426,7 +426,7 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 		}
 		// the search reads each linked row's own search text, and through its links theirs: every link on the way is a
 		// layer the model's read declares, read under its policies
-		const read = m.exposures[model]?.outputs.default;
+		const read = m.exposures[model]?.queries.default;
 		const undeclared = (at: string, of: string, seen: readonly string[]): string[] =>
 			(m.models[of]?.search?.text ?? []).flatMap((f) => {
 				const rel = m.relationships[`${of}.${f}`];
@@ -482,7 +482,7 @@ function modelRules({ m, bodies, at }: RuleContext): void {
  * Layer maps: each model's read and write paths resolve segment by segment (`layer_models`); a layer names
  * fields its model has, a write layer only writable columns and never the FK that ties its rows to the layer above
  * (the engine sets it); `filled` stays within `create`'s fields. A policy grants
- * outputs its model declares and filters only their paths, and it grants a write verb only beside the model's own
+ * queries its model declares and filters only their paths, and it grants a write verb only beside the model's own
  * (`erase` only on a model that opts into it).
  */
 function layerRules({ m, at }: RuleContext): void {
@@ -536,13 +536,13 @@ function layerRules({ m, at }: RuleContext): void {
 						'model/layer',
 						'model',
 						model,
-						`${where}: '${f}' is no ${where.startsWith('outputs.') ? 'field' : 'writable column'} of ${path} (${models[path]})`
+						`${where}: '${f}' is no ${where.startsWith('queries.') ? 'field' : 'writable column'} of ${path} (${models[path]})`
 					);
 		};
-		for (const [output, read] of Object.entries(c.outputs))
+		for (const [query, read] of Object.entries(c.queries))
 			for (const [path, layer] of Object.entries(read))
 				if (models[path] !== undefined && layer.fields !== 'all')
-					unknown(`outputs.${output}`, path, layer.fields, fieldsOf(models[path]));
+					unknown(`queries.${query}`, path, layer.fields, fieldsOf(models[path]));
 		for (const [verb, map] of [
 			['create', c.create?.columns],
 			['update', c.update?.columns]
@@ -577,16 +577,16 @@ function layerRules({ m, at }: RuleContext): void {
 			const declared = m.exposures[c] ?? SYSTEM.exposures[c];
 			if (declared === undefined) continue;
 			const bad = (message: string) => at('access/layer', 'policy', p, `${c}: ${message}`);
-			for (const [output, read] of grantedOutputs(g)) {
-				const layers = outputLayers(m, c, output);
+			for (const [query, read] of grantedQueries(g)) {
+				const layers = queryLayers(m, c, query);
 				if (layers === undefined) {
-					bad(`grants output '${output}', which ${c} does not declare`);
+					bad(`grants query '${query}', which ${c} does not declare`);
 					continue;
 				}
 				for (const path of Object.keys(read.scopes ?? {}))
 					if (layers[path] === undefined)
 						bad(
-							`outputs.${output} names '${path}', which that output does not declare as a read layer`
+							`queries.${query} names '${path}', which that query does not join`
 						);
 			}
 			if (g.erase !== undefined && declared.erase === undefined)
@@ -621,7 +621,7 @@ function layerRules({ m, at }: RuleContext): void {
 
 /**
  * The models a holder of `policies` may update, delete or erase but never reach: a write targets only the rows read by a
- * policy that itself grants the verb, so a holder whose granting policies read no output of the model reaches none.
+ * policy that itself grants the verb, so a holder whose granting policies hold no query of the model reaches none.
  */
 const blindWrites = (m: EngineManifest, policies: readonly string[]): readonly string[] => {
 	const out: string[] = [];
@@ -629,7 +629,7 @@ const blindWrites = (m: EngineManifest, policies: readonly string[]): readonly s
 	for (const model of new Set(grants.map(([c]) => c)))
 		for (const verb of ['update', 'delete', 'erase'] as const) {
 			const granting = grants.filter(([c, g]) => c === model && g[verb] !== undefined);
-			if (granting.length > 0 && granting.every(([, g]) => grantedOutputs(g).length === 0))
+			if (granting.length > 0 && granting.every(([, g]) => grantedQueries(g).length === 0))
 				out.push(`${verb} of ${model} is granted, but no policy that grants it reads ${model}; the write reaches no row`);
 		}
 	return out;
@@ -658,12 +658,12 @@ function grantRules({ m, at }: RuleContext): void {
 							at('access/move', 'policy', p, `${c}: moves.${field} lists '${edge}', which ${c} does not declare`);
 					}
 				}
-			if ((g.update !== undefined || g.delete !== undefined || g.erase !== undefined) && grantedOutputs(g).length === 0)
+			if ((g.update !== undefined || g.delete !== undefined || g.erase !== undefined) && grantedQueries(g).length === 0)
 				at(
 					'access/blind-write-policy',
 					'policy',
 					p,
-					`${c}: grants update/delete/erase without reading any output of ${c}; add outputs so the write can reach rows`
+					`${c}: grants update/delete/erase without any query of ${c}; add queries so the write can reach rows`
 				);
 			const admitted = grantColumns(g.create, c);
 			if (admitted === undefined) continue;
@@ -732,8 +732,8 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 			const model = m.exposures[kind.of] ?? SYSTEM.exposures[kind.of];
 			if (kind.of === 'sys_run' || model === undefined)
 				at('automation/rows', 'automation', name, `input.${field}: '${kind.of}' is no readable model`);
-			else if (!a.policies.some((policy) => m.policies[policy]?.grants[kind.of]?.outputs?.['default'] !== undefined))
-				at('automation/rows', 'automation', name, `input.${field}: the automation's policies must grant ${kind.of}'s default output`);
+			else if (!a.policies.some((policy) => m.policies[policy]?.grants[kind.of]?.queries?.['default'] !== undefined))
+				at('automation/rows', 'automation', name, `input.${field}: the automation's policies must grant ${kind.of}'s default query`);
 		}
 		if (!bodies.automations.includes(name))
 			at(
@@ -1025,8 +1025,8 @@ function kioskRules({ m, bodies, at }: RuleContext): void {
 				at('kiosk/policy', 'app', kiosk, `policies: there is no policy '${p}'`);
 		if (Object.keys(s.pages ?? {}).length === 0)
 			at('kiosk/pages', 'app', kiosk, 'a kiosk has at least one page');
-		// A kiosk's authority is fixed and always on: its policies admit no open-ended grant. Every output it reads
-		// lists its fields (a narrow named output; its history shows the same), every create and update lists its
+		// A kiosk's authority is fixed and always on: its policies admit no open-ended grant. Every query it reads
+		// lists its fields (a narrow one; its history shows the same), every create and update lists its
 		// fields, and nothing deletes.
 		for (const p of policies) {
 			const held = m.policies[p];
@@ -1035,10 +1035,10 @@ function kioskRules({ m, bodies, at }: RuleContext): void {
 				at('access/kiosk-grant', 'policy', p, `kiosk '${kiosk}': ${message}`);
 			for (const [c, g] of Object.entries(held.grants)) {
 				if (c.startsWith('sys_')) continue;
-				for (const [output] of grantedOutputs(g))
-					if (outputFields(m, c, output) === undefined)
+				for (const [query] of grantedQueries(g))
+					if (queryFields(m, c, query) === undefined)
 						narrow(
-							`${c}: output '${output}' reads every field; a kiosk reads a named output that lists its fields`
+							`${c}: query '${query}' reads every field; a kiosk reads one that lists its fields`
 						);
 				for (const op of ['create', 'update'] as const)
 					if (g[op] !== undefined && (grantColumns(g[op], c)?.length ?? 0) === 0)
@@ -1237,7 +1237,7 @@ const RULES = [
 ] as const;
 
 /**
- * What a workspace may want to know and need not fix: a field a policy lets its holders write that none of its outputs
+ * What a workspace may want to know and need not fix: a field a policy lets its holders write that none of its queries
  * shows them, and a model no policy reads.
  */
 export function checkAdvice(
@@ -1250,20 +1250,20 @@ export function checkAdvice(
 	const read = new Set<string>();
 	for (const [p, spec] of Object.entries(m.policies))
 		for (const [c, g] of Object.entries(spec.grants)) {
-			const outputs = grantedOutputs(g);
-			if (outputs.length > 0) read.add(c);
-			const shown = outputs.map(([output]) => outputFields(m, c, output));
-			// an output that shows every field shows every written one
-			if (outputs.length === 0 || shown.some((fields) => fields === undefined)) continue;
+			const queries = grantedQueries(g);
+			if (queries.length > 0) read.add(c);
+			const shown = queries.map(([query]) => queryFields(m, c, query));
+			// a query that shows every field shows every written one
+			if (queries.length === 0 || shown.some((fields) => fields === undefined)) continue;
 			for (const verb of ['create', 'update'] as const)
 				for (const col of grantColumns(g[verb], c) ?? [])
 					if (!shown.some((fields) => fields?.includes(col)))
-						at('access/unseen-field', 'policy', p, `${c}: ${verb} admits '${col}', which no output this policy grants shows`);
+						at('access/unseen-field', 'policy', p, `${c}: ${verb} admits '${col}', which no query this policy grants shows`);
 		}
-	// a model another's output reads as a layer is read through that model
+	// a model another's query joins is read through that model
 	const layered = new Set(
 		Object.entries(m.exposures).flatMap(([c, e]) =>
-			Object.values(e.outputs).flatMap((layers) =>
+			Object.values(e.queries).flatMap((layers) =>
 				Object.keys(layers)
 					.filter((layer) => layer !== c)
 					.map((layer) => layer_models(c, e, m.relationships).models[layer])
@@ -1344,13 +1344,13 @@ function visitorShape(
 	const reads = new Set(
 		policies.flatMap(([, s]) =>
 			Object.entries(s.grants)
-				.filter(([, g]) => grantedOutputs(g).length > 0)
+				.filter(([, g]) => grantedQueries(g).length > 0)
 				.map(([c]) => c)
 		)
 	);
 	for (const [p, s] of policies) {
 		const bad = (message: string) => options.bad(p, message);
-		// a visitor starts nothing but the calls its pages make, and reads of each exactly the fields its output lists
+		// a visitor starts nothing but the calls its pages make, and reads of each exactly the fields its query lists
 		for (const [capability, names] of Object.entries(s.capabilities ?? {}))
 			if (capability !== 'automations')
 				bad(`capabilities: a ${options.forbidden} holds only automations, never ${capability}`);
@@ -1369,22 +1369,22 @@ function visitorShape(
 				continue;
 			}
 			for (const k of Object.keys(g))
-				if (k !== 'outputs' && k !== 'create')
+				if (k !== 'queries' && k !== 'create')
 					bad(`${c}: a ${options.title} may only read or create, never ${k}`);
-			for (const [output, read] of grantedOutputs(g)) {
-				const fields = outputFields(m, c, output);
+			for (const [query, read] of grantedQueries(g)) {
+				const fields = queryFields(m, c, query);
 				const parsedLabel = label_paths(m.models[c]?.record_label);
 				const label = Result.isSuccess(parsedLabel)
 					? parsedLabel.success.map((path) => path.split('.')[0] ?? path)
 					: [];
 				if (fields === undefined)
 					bad(
-						`${c}: output '${output}' reads every field; a ${options.title} reads a named output that lists its fields`
+						`${c}: query '${query}' reads every field; a ${options.title} reads one that lists its fields`
 					);
 				else if (Result.isFailure(parsedLabel))
 					bad(`${c}: invalid record_label: ${parsedLabel.failure}`);
 				else if (label.some((l) => !fields.includes(l)))
-					bad(`${c}: output '${output}' lists the label (${label.join(', ')})`);
+					bad(`${c}: query '${query}' lists the label (${label.join(', ')})`);
 				// an anonymous visitor reads back only what it owns: a `sys_user` ref holding `actor.id`
 				if (creates.has(c) && !ownRows(m, c, read))
 					bad(

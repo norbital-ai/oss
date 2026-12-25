@@ -26,9 +26,9 @@ const manifest = Result.getOrThrow(
 		},
 		relationships: {},
 		exposures: {
-			notes: { outputs: { default: { notes: { fields: 'all' } } } },
+			notes: { queries: { default: { notes: { fields: 'all' } } } },
 			echoes: {
-				outputs: { default: { echoes: { fields: 'all' } } },
+				queries: { default: { echoes: { fields: 'all' } } },
 				create: { columns: { echoes: ['said'] } }
 			}
 		},
@@ -36,7 +36,7 @@ const manifest = Result.getOrThrow(
 		policies: {
 			scribe: {
 				description: 'Writes what it heard',
-				grants: { echoes: { outputs: { default: {} }, create: {} } }
+				grants: { echoes: { queries: { default: {} }, create: {} } }
 			}
 		},
 		apps: {},
@@ -48,7 +48,7 @@ const manifest = Result.getOrThrow(
 	})
 );
 const guest = program(`export default { automation: { heard: { body: function* (_, ctx) {
-	yield* ctx.act({ 'echoes.create': [{ said: JSON.stringify(ctx.trigger.changes) }] });
+	yield* ctx.create.echoes([{ said: JSON.stringify(ctx.trigger.changes) }]);
 } } } };`);
 
 const QUEUED = '019a0000-0000-7000-8000-000000000001',

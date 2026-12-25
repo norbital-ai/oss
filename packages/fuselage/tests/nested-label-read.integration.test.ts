@@ -26,10 +26,10 @@ const manifest: EngineManifest = {
 		'loan.contract': { to: 'contract', inverse: 'loans' }
 	},
 	exposures: {
-		person: { outputs: { default: { person: { fields: 'all' } } } },
-		contract: { outputs: { default: { contract: { fields: 'all' }, 'contract.person': { fields: 'all' } } } },
+		person: { queries: { default: { person: { fields: 'all' } } } },
+		contract: { queries: { default: { contract: { fields: 'all' }, 'contract.person': { fields: 'all' } } } },
 		loan: {
-			outputs: {
+			queries: {
 				default: { loan: { fields: 'all' }, 'loan.contract': { fields: 'all' }, 'loan.contract.person': { fields: 'all' } }
 			}
 		}
@@ -56,7 +56,7 @@ layer(TestWorkspace.layer({ manifest, seed }))('nested labels on the page client
 			const request = {
 				loan: { where: { contract: { eq: E } }, fields: ['purpose', 'contract'], contract: { fields: ['title'] } }
 			};
-			const reply = yield* q_reply(route, admin.authority, { reads: [{ m: 'query', a: [request] }] });
+			const reply = yield* q_reply(route, admin.authority, { reads: [{ m: 'view', a: [request] }] });
 			const catalog = yield* read_catalog(manifest, admin.authority);
 			const decoded = readValue(() => read_answer(catalog, request), reply.answers[0]);
 			expect(Result.isSuccess(decoded) ? decoded.success : decoded.failure.message).toMatchObject({
@@ -78,7 +78,7 @@ layer(TestWorkspace.layer({ manifest, seed }))('nested labels on the page client
 					}
 				}
 			};
-			const reply = yield* q_reply(route, admin.authority, { reads: [{ m: 'query', a: [request] }] });
+			const reply = yield* q_reply(route, admin.authority, { reads: [{ m: 'view', a: [request] }] });
 			const catalog = yield* read_catalog(manifest, admin.authority);
 			const decoded = readValue(() => read_answer(catalog, request), reply.answers[0]);
 			expect(Result.isSuccess(decoded) ? decoded.success : decoded.failure.message).toMatchObject({

@@ -19,7 +19,7 @@ const named = (description: string) => ({
 	fields: { name: { kind: 'text' } }
 }) as const;
 const mirrored = (model: string, fields: readonly string[], more = {}) => ({
-	outputs: { default: { [model]: { fields: 'all' as const } } },
+	queries: { default: { [model]: { fields: 'all' as const } } },
 	create: { columns: { [model]: fields } },
 	update: { columns: { [model]: fields } },
 	syncs: { erp: { with: 'erp', policies: ['feeds'], read: true as const, ...more } }
@@ -40,7 +40,7 @@ const manifest = {
 		orders: mirrored('orders', ['name']),
 		lines: mirrored('lines', ['name']),
 		stock: mirrored('stock', ['name'], { report_observation: true }),
-		places: { outputs: { default: { places: { fields: 'all' } } }, create: { columns: { places: ['name'] } } }
+		places: { queries: { default: { places: { fields: 'all' } } }, create: { columns: { places: ['name'] } } }
 	},
 	integrations: {
 		erp: {
@@ -58,11 +58,11 @@ const manifest = {
 			grants: Object.fromEntries(
 				['orders', 'lines', 'stock'].map((model) => [
 					model,
-					{ outputs: { default: {} }, create: {}, update: {} }
+					{ queries: { default: {} }, create: {}, update: {} }
 				])
 			)
 		},
-		asker: { description: 'Asks for a place', grants: { places: { outputs: { default: {} }, create: { verdict: true } } } }
+		asker: { description: 'Asks for a place', grants: { places: { queries: { default: {} }, create: { verdict: true } } } }
 	},
 	automations: {},
 	apps: {},
@@ -77,9 +77,9 @@ const guest = `export default {
 	integration_definition: { erp: { bodies: { check: function* (ctx) {
 		return (yield* ctx.request({ op: 'values', values: { ask: 'check' } })).rows[0].stamps; } } } },
 	model: {
-		orders: ${read('orders', "if (!local_unchanged) yield* ctx.query({ sys_integration: { fields: ['configuration'] } });")},
+		orders: ${read('orders', "if (!local_unchanged) yield* ctx.query.sys_integration({ name: 'default' });")},
 		lines: ${read('lines')},
-		stock: ${read('stock', "if (!local_unchanged) yield* ctx.query({ places: { fields: ['name'] } });")}
+		stock: ${read('stock', "if (!local_unchanged) yield* ctx.query.places({ name: 'default' });")}
 	},
 	policy: { asker: { grants: { places: { create: { verdict: function* (_rows, ctx) {
 		return ctx.approve({ steps: [{ name: 'Manager', teams: ['managers'] }] }); } } } } } }

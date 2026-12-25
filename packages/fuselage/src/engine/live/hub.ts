@@ -19,7 +19,7 @@ import {
 } from 'effect';
 import { actor_ref } from '../access/actor.ts';
 import { membershipModels } from '../identity/teams.ts';
-import { grantedArms, historyArms, operand_value, readPredicates, viewOutput } from '../access/authority.ts';
+import { grantedArms, historyArms, operand_value, readPredicates, viewQuery } from '../access/authority.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { readTargets } from '../query/engine.ts';
@@ -28,7 +28,7 @@ import { TenantDb } from '../db/tenant-db.ts';
 import type { Json } from '../../decl/values.ts';
 import {
 	argument_list,
-	DEFAULT_OUTPUT,
+	DEFAULT_QUERY,
 	type Catalog,
 	type Pred,
 	type SelectIR
@@ -181,8 +181,8 @@ const reach = (plan: ViewPlan, reads: ReadonlyMap<string, LeafReads>): ReadonlyM
 	return out;
 };
 /** Whether the reader's scope may hide a row of a layer (`orders.lines`): an arm short of `true` filters it. */
-const layerScoped = (authority: Authority, path: string, output: string): boolean => {
-	const arms = readPredicates(authority, path, output);
+const layerScoped = (authority: Authority, path: string, query: string): boolean => {
+	const arms = readPredicates(authority, path, query);
 	return arms !== undefined && arms.length > 0 && !arms.some((arm) => arm.t === 'const' && arm.value);
 };
 const isActorPrivate = (item: ReadIR): boolean => {
@@ -198,7 +198,7 @@ const isActorPrivate = (item: ReadIR): boolean => {
 		item.kind === 'runs'
 	)
 		return true;
-	return item.model === 'sys_user' && item.output === 'personal';
+	return item.model === 'sys_user' && item.query === 'personal';
 };
 const predHasAge = (p: Pred | undefined): boolean => {
 	if (p === undefined) return false;
@@ -294,19 +294,19 @@ const resolveVarValues = (
 	}
 	return { ok: true, values };
 };
-const historyOutputOf = (
+const historyQueryOf = (
 	catalog: Catalog,
 	authority: Authority,
 	model: string,
 	manifest?: EngineManifest
 ): string => {
-	if (manifest !== undefined) return viewOutput(manifest, authority, model) ?? DEFAULT_OUTPUT;
-	if (authority.admin) return DEFAULT_OUTPUT;
-	const outputs = [
-		...(catalog.exposures.has(model) ? [DEFAULT_OUTPUT] : []),
-		...(catalog.outputs.get(model)?.keys() ?? [])
+	if (manifest !== undefined) return viewQuery(manifest, authority, model) ?? DEFAULT_QUERY;
+	if (authority.admin) return DEFAULT_QUERY;
+	const queries = [
+		...(catalog.exposures.has(model) ? [DEFAULT_QUERY] : []),
+		...(catalog.queries.get(model)?.keys() ?? [])
 	];
-	return outputs.find((o) => grantedArms(authority, model, o) !== undefined) ?? DEFAULT_OUTPUT;
+	return queries.find((o) => grantedArms(authority, model, o) !== undefined) ?? DEFAULT_QUERY;
 };
 /**
  * Canonical read-scope key for sharing view snapshots and coalescing DB reads safely across subscribers:
@@ -352,8 +352,8 @@ export function scopeKey(
 	for (const m of targets) {
 		for (const target of catalog.models.get(m)?.label_link?.targets ?? []) labelTargets.add(target);
 	}
-	const readPathsOf = (m: string, out: string) => {
-		const paths = authority.models[m]?.read[out];
+	const readPathsOf = (m: string, name: string) => {
+		const paths = authority.models[m]?.read[name];
 		if (paths === undefined) return null;
 		return Object.fromEntries(
 			Object.entries(paths)
@@ -367,14 +367,14 @@ export function scopeKey(
 				})
 		);
 	};
-	const allOutputsOf = (m: string) => {
-		const outputs = authority.models[m]?.read;
-		if (outputs === undefined) return null;
+	const allQueriesOf = (m: string) => {
+		const queries = authority.models[m]?.read;
+		if (queries === undefined) return null;
 		return Object.fromEntries(
-			Object.entries(outputs)
+			Object.entries(queries)
 				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-				.map(([out, paths]) => [
-					out,
+				.map(([name, paths]) => [
+					name,
 					Object.fromEntries(
 						Object.entries(paths)
 							.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -393,20 +393,20 @@ export function scopeKey(
 	for (const r of roots) {
 		if (!('model' in r)) continue;
 		if (r.kind === 'history') {
-			const out = r.output ?? historyOutputOf(catalog, authority, r.model, manifest);
-			const arms = historyArms(authority, r.model, out);
-			scopeEntries[`hist:${r.model}:${out}`] = arms.map((arm) => {
+			const name = r.query ?? historyQueryOf(catalog, authority, r.model, manifest);
+			const arms = historyArms(authority, r.model, name);
+			scopeEntries[`hist:${r.model}:${name}`] = arms.map((arm) => {
 				collectPredVars(arm.where, vars);
 				return arm.where;
 			});
 		} else {
-			const out = 'output' in r && r.output !== undefined ? r.output : DEFAULT_OUTPUT;
-			scopeEntries[`root:${r.model}:${out}`] = readPathsOf(r.model, out);
+			const name = 'query' in r && r.query !== undefined ? r.query : DEFAULT_QUERY;
+			scopeEntries[`root:${r.model}:${name}`] = readPathsOf(r.model, name);
 		}
 	}
 	for (const m of [...targets].sort()) {
-		if (labelTargets.has(m)) scopeEntries[`all:${m}`] = allOutputsOf(m);
-		else scopeEntries[`def:${m}`] = readPathsOf(m, DEFAULT_OUTPUT);
+		if (labelTargets.has(m)) scopeEntries[`all:${m}`] = allQueriesOf(m);
+		else scopeEntries[`def:${m}`] = readPathsOf(m, DEFAULT_QUERY);
 	}
 	const resolved = resolveVarValues(authority, vars);
 	if (!resolved.ok) return `private\u0000${authority.key}`;
@@ -917,7 +917,8 @@ export const liveHub = (
 			const view = conn.views.get(id);
 			const asked = view?.permissions;
 			if (view === undefined || asked === undefined) return;
-			const rows = answered_rows(view.value);
+			const { read } = view;
+			const rows = answered_rows(view.value, read.kind === 'request' && read.one === true ? read.roots[0]?.root : undefined);
 			const present = new Set(rows.map(({ key }) => key));
 			for (const key of asked.judged.keys()) if (!present.has(key)) asked.judged.delete(key);
 			const changed = rows.filter(({ key, row }) => {
@@ -1077,7 +1078,7 @@ export const liveHub = (
 								changed: changedOf,
 								probed: (key, image, state) => probed?.(conn.authority, key, image, state),
 								sync,
-								scoped: (path, output) => layerScoped(conn.authority, path, output),
+								scoped: (path, query) => layerScoped(conn.authority, path, query),
 								earlier
 							};
 							let unsure = value === undefined;

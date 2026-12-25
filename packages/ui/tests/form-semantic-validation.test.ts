@@ -293,3 +293,35 @@ it.live(
 			assert.equal(yield* form.prepare(), true);
 		})
 );
+
+it.live("a form's one Save commits the writes the view's own editors leave with its record", () =>
+	Effect.gen(function* () {
+		const acts: Json[] = [];
+		const { fuselage, client } = yield* browser(() =>
+			viewFixture({ catalog, act: (body) => (acts.push('acts' in body ? body.acts : null), committed(body)) })
+		);
+		const target = document.body.appendChild(document.createElement('div'));
+		let form: Form | undefined;
+		const app = mount(Harness, {
+			target,
+			props: {
+				fuselage,
+				catalog,
+				part: 'create' as const,
+				writes: () => [client.update.sys_envoy([]), client.create.sys_envoy([{ name: 'Desk' }])],
+				onForm: (f: Form) => (form = f)
+			}
+		});
+		mounted.push(async () => {
+			await unmount(app);
+			target.remove();
+		});
+		yield* browser(() => settle());
+		assert.equal(required(form).dirty, true, 'a write that holds a row is something to save');
+		yield* browser(() => type(target, 'Paint'));
+		button(target, 'Create').click();
+		yield* browser(() => settle());
+		// a write of no rows is left out
+		assert.deepEqual(acts, [{ 'jobs.create': [{ title: 'Paint' }], 'sys_envoy.create': [{ name: 'Desk' }] }]);
+	})
+);

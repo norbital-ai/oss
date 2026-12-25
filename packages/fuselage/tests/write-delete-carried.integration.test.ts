@@ -37,23 +37,23 @@ const manifest: EngineManifest = {
 	relationships: { 'entries.owner': { to: 'sys_user', optional: true } },
 	exposures: {
 		entries: {
-			outputs: { default: { entries: { fields: 'all' } } },
+			queries: { default: { entries: { fields: 'all' } } },
 			create: { columns: { entries: ['name', 'owner'] } },
 			delete: { transform: true }
 		},
 		ledger: {
-			outputs: { default: { ledger: { fields: 'all' } } },
+			queries: { default: { ledger: { fields: 'all' } } },
 			create: { columns: { ledger: ['source', 'carrier'] }, transform: true, effect: true }
 		}
 	},
 	policies: {
 		requester: {
 			description: 'Requests',
-			grants: { entries: { outputs: { default: {} }, create: {}, delete: { verdict: true } } }
+			grants: { entries: { queries: { default: {} }, create: {}, delete: { verdict: true } } }
 		},
 		reviewer: {
 			description: 'Reviews',
-			grants: { approval_request: { outputs: { default: {} } }, entries: { outputs: { default: {} } } }
+			grants: { approval_request: { queries: { default: {} } }, entries: { queries: { default: {} } } }
 		}
 	},
 	automations: {
@@ -68,7 +68,7 @@ const source = `export default { model: {
 			const at = rows.findIndex((row) => row.name === 'refuse');
 			if (at >= 0) return yield* ctx.refuse('This entry stays.', { row: at });
 			// one read for the whole batch: a row a later run already counted stays
-			const { ledger } = yield* ctx.query({ ledger: { where: { source: { in: rows.map((row) => 'counted ' + row.name) } } } });
+			const ledger = yield* ctx.query.ledger({ name: 'default', where: { source: { in: rows.map((row) => 'counted ' + row.name) } } });
 			const counted = rows.findIndex((row) => ledger.rows.some((entry) => entry.source === 'counted ' + row.name));
 			if (counted >= 0) return yield* ctx.refuse('A later run already counted it.', { row: counted, field: 'name' });
 			return {
