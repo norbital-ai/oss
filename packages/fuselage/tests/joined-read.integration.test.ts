@@ -209,6 +209,61 @@ it.live('a link is filtered by what its own read gives, and finds only what the 
 	)
 );
 
+it.live('a filter reads a day named for a time as that whole day in the workspace\'s zone, and one value for a list as one it holds', () =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const { t, read } = yield* asked({
+				...shop,
+				workspace: { ...shop.workspace, tz: 'Asia/Singapore' },
+				models: {
+					...shop.models,
+					orders: {
+						...shop.models.orders,
+						fields: { ...shop.models.orders.fields, tags: { kind: 'text', many: true, default: [] } }
+					}
+				}
+			});
+			const [admin, depot] = [randomUUID(), randomUUID()];
+			for (const [text, ...params] of [
+				["INSERT INTO sys_user (id, email, name, admin, kind) VALUES ($1,'admin@x.test','Admin',true,'staff')", admin],
+				["INSERT INTO depots (id, name, created_at) VALUES ($1,'North','2026-07-18T16:00:00Z')", depot],
+				[
+					`INSERT INTO orders (id, title, net, tags, depot, created_at) VALUES
+						(gen_random_uuid(),'eve',1,'{}',NULL,'2026-07-18T15:59:59Z'), (gen_random_uuid(),'dawn',1,'{rush}',$1,'2026-07-18T16:00:00Z'),
+						(gen_random_uuid(),'dusk',1,'{gift,rush}',NULL,'2026-07-19T15:59:59Z'), (gen_random_uuid(),'after',1,'{gift}',NULL,'2026-07-19T16:00:00Z')`,
+					depot
+				]
+			] as const)
+				yield* t.db.write({ text, params: params.map((id) => required(id)) });
+			const titles = (where: Json) =>
+				Effect.map(read(admin, { orders: { fields: ['title'], where } }), (answer) =>
+					['eve', 'dawn', 'dusk', 'after'].filter((title) => answer.replaceAll('\\', '').includes(`"title":"${title}"`))
+				);
+			const day = '2026-07-19';
+			for (const [held, found] of [
+				[day, ['dawn', 'dusk']],
+				[{ eq: day }, ['dawn', 'dusk']],
+				[{ gte: day }, ['dawn', 'dusk', 'after']],
+				[{ gt: day }, ['after']],
+				[{ lt: day }, ['eve']],
+				[{ lte: day }, ['eve', 'dawn', 'dusk']],
+				[{ gte: day, lte: day }, ['dawn', 'dusk']],
+				[{ gte: day, lt: '2026-07-19T15:59:59Z' }, ['dawn']]
+			] as const)
+				expect(yield* titles({ created_at: held }), JSON.stringify(held)).toEqual(found);
+			// through a link, and beside another filter
+			expect(yield* titles({ depot: { is: { created_at: { eq: day } } } })).toEqual(['dawn']);
+			expect(yield* titles({ not: { or: [{ created_at: { lt: day } }, { title: { eq: 'dusk' } }] } })).toEqual(['dawn', 'after']);
+			for (const held of ['rush', { eq: 'rush' }, { has: 'rush' }])
+				expect(yield* titles({ tags: held }), JSON.stringify(held)).toEqual(['dawn', 'dusk']);
+			expect(yield* titles({ tags: { eq: ['gift', 'rush'] } })).toEqual(['dusk']);
+			// one of several has no such reading
+			for (const held of [{ in: [day] }, { lte: '9999-12-31' }])
+				expect(yield* read(admin, { orders: { where: { created_at: held } } }), JSON.stringify(held)).toContain('takes an ISO instant');
+		})
+	)
+);
+
 it.live('a read of more rows than a page holds answers its first page, and says so unless the script reads on', () =>
 	Effect.scoped(
 		Effect.gen(function* () {

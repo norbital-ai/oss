@@ -92,6 +92,23 @@ it('reads a slip that has one meaning as that, and says so with the answer', asy
 		[read("{ products: { fields: ['makers'], maker: { fields: ['name'] } } }", 'return r.products.rows.map((p) => p.maker?.name);'), 'fields: ["id"], maker', "products has no 'makers': left out"],
 		[read("{ products: { fields: ['name', 'maker'] } }", 'return r.products.rows.map((p) => [p.maker?.id ?? p.maker, p.maker?.name]);'), '"maker": { fields: ["id", "name"] }', 'maker is an id in fields'],
 		["const r = await tools.read({ request: { orders: { fields: ['title'] } } });\nreturn { rows: r.orders.rows };}", 'return { rows: r.orders.rows };', 'one closing bracket too many at the end'],
+		// (the id stands where a name is missing)
+		[
+			read("{ products: { fields: ['name', 'maker'] } }", 'return r.products.rows.map((p) => [p.maker?.name ?? p.maker, p.maker?.country]);'),
+			'[p.maker?.name ?? p.maker?.id, p.maker?.country]',
+			'maker is an id in fields'
+		],
+		[
+			read("{ orders: { aggregate: { count: true, by: ['depot_id'] } } }", 'return r.orders.rows.map((o) => o.key.depot_id);'),
+			'by: ["depot"] } } } }); return r.orders.rows.map((o) => o.key.depot)',
+			"'depot_id' is depot"
+		],
+		// (typed as anything, its key is read by the name it has now all the same)
+		[
+			read("{ products: { aggregate: { count: true, by: ['maker_id.name', 'code'] } } }", "return (r.products.rows as any[]).map((o) => o.key['maker_id.name']);"),
+			'o.key["maker.name"]',
+			"'maker_id' is maker"
+		],
 		["return await describe_workspace({ names: ['orders'] });", "tools.describe_workspace({ names:", 'describe_workspace is called as tools.describe_workspace'],
 		["return (await read({ request: { orders: { fields: ['title'] } } })).orders.rows;", 'await tools.read({ request:', 'read is called as tools.read'],
 		[read('{ runs: { model: "$runs", limit: 1 } }'), 'runs: { ledger: "$runs", limit: 1 }', '$runs is a ledger: runs: { ledger: "$runs", … }'],
@@ -107,6 +124,13 @@ it('reads a slip that has one meaning as that, and says so with the answer', asy
 		[read("{ orders: { order_by: { field: 'worth', dir: 'desc' } } }"), /field/],
 		[read("{ orders: { fields: ['colour'] } }"), /^'colour' is no field of orders you may read/],
 		[read("{ orders: { fields: ['title', 'colour'] } }", 'return r.orders.rows.map((o) => o.colour);'), /^'colour' is no field of orders you may read/],
+		[read("{ orders: { aggregate: { count: true, by: ['colour'] } } }"), /^'colour' is no field of orders you may group by/],
+		[read("{ lines: { aggregate: { count: true, by: ['quantity', 'product.maker.name'] } } }"), /^'product\.maker\.name' is two links away: by takes a field of lines or of a record it links/],
+		// (what types nothing would read the old name as nothing)
+		[
+			read("{ orders: { aggregate: { count: true, by: ['depot_id'] } } }", 'return (r.orders.rows as any[]).map((o) => o.key).map((k) => k.depot_id);'),
+			/^'depot_id' is no field of orders you may group by/
+		],
 		[read("{ orders: { filter: { net: { gt: 1 } } } }"), /'filter' is no relation of orders and no read option/],
 		[read("{ products: { fields: ['maker'] } }", 'return r.products.rows.map((p) => [p.maker, p.maker?.name]);'), /A link listed in fields is its id/],
 	] as const) {

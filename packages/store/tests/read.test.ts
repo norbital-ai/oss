@@ -764,7 +764,12 @@ describe('compiled reads and aggregates', () => {
 				booking: table({
 					audit: true,
 					key: 'text',
-					fields: { room: { kind: 'text' }, stay: { kind: 'period', of: 'date', optional: true } }
+					fields: {
+						room: { kind: 'text' },
+						stay: { kind: 'period', of: 'date', optional: true },
+						terms: { kind: 'object', fields: { meals: { kind: 'text' } }, optional: true },
+						paid: { kind: 'bool', default: false }
+					}
 				})
 			});
 			const cat = catalog_of(bookings);
@@ -789,6 +794,16 @@ describe('compiled reads and aggregates', () => {
 				[{ from: '2026-10-02', to: '2026-10-02' }, 1],
 				[null, 1]
 			]);
+			// a stored object is one value too: a page of its groups goes on where the last one ended
+			yield* script(pg, `UPDATE booking SET terms = '{"meals":"half"}' WHERE id <> 'later'`);
+			const half = yield* agg(cat, pg, 'booking', { by: 'terms', count: true, limit: 1 });
+			const none = yield* agg(cat, pg, 'booking', { by: 'terms', count: true, limit: 5, after: half.next ?? '' });
+			expect([...half.rows, ...none.rows]).toEqual([
+				{ key: { terms: { meals: 'half' } }, count: 2 },
+				{ key: { terms: null }, count: 1 }
+			]);
+			for (const field of ['paid', 'terms'])
+				expect(yield* failure(agg(cat, pg, 'booking', { max: [field] }))).toContain(`'${field}' cannot be aggregated`);
 			expect(yield* failure(query(cat, pg, 'booking', { first_per: ['stay'], all: true }))).toContain(
 				"first_per 'stay' is a period"
 			);

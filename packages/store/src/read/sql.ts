@@ -1499,6 +1499,8 @@ function metres(b: Build, x: string, pt: { lat: number; lng: number }): string {
 // ── order and keyset cursors ──
 type Key = { expr: string; pg: string; dir: 'asc' | 'desc' };
 const UNORDERED = new Set([...UNSORTABLE, 'daterange', 'tstzrange']);
+/** Stored types PostgreSQL has no least or greatest of. */
+const UNMEASURED = new Set(['bool', 'jsonb']);
 /** A sort key that is a row's own column (`a0."name"`), read as it is stored. */
 const column = /^a\d+\."(?:[^"]|"")+"$/;
 /**
@@ -2246,8 +2248,8 @@ const measures = Effect.fnUntraced(function* (
 					? `date_trunc('${bucket.unit}', ${day})::date`
 					: `(date_trunc('${bucket.unit}', ${day}, ${b.bind(b.tz, 'text')}) AT TIME ZONE ${b.bind(b.tz, 'text')})::date`;
 			pg = 'date';
-			// (a list or a period is one value: rows of the same one are a group)
-		} else if (UNSORTABLE.has(f.kind)) return yield* invalid(`'${bucket.field}' cannot be a bucket`);
+			// (a list, a period or a stored object is one value: rows of the same one are a group)
+		} else if (UNSORTABLE.has(f.kind) && f.pg !== 'jsonb') return yield* invalid(`'${bucket.field}' cannot be a bucket`);
 		groups.push({ expr: g, pg, dir: 'asc' });
 		key.push(
 			`${lit(bucket.field)}, ${bucket.unit === undefined ? wire(f, g, at) : `to_jsonb(${g}::text)`}`
@@ -2268,7 +2270,7 @@ const measures = Effect.fnUntraced(function* (
 					: asked;
 				if ((fn === 'sum' || fn === 'avg') && !NUM.has(f.kind))
 					return yield* invalid(`'${name}' is not numeric`);
-				if (UNORDERED.has(f.kind) || UNORDERED.has(f.pg) || f.many === true)
+				if (UNORDERED.has(f.kind) || UNORDERED.has(f.pg) || UNMEASURED.has(f.pg) || f.many === true)
 					return yield* invalid(`'${name}' cannot be aggregated`);
 				const agg = `${fn}(${expr})`;
 				return `${lit(name)}, ${fn === 'sum' || fn === 'avg' ? dec(`${agg}::numeric`) : wire(f, agg, at)}`;

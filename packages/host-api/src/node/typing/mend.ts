@@ -89,6 +89,16 @@ const fieldLists = (sf: SourceFile): readonly ArrayLiteralExpression[] => {
 	});
 	return lists;
 };
+/** What a read groups by, one name or a list of them, at every place it says so. */
+const groupedBy = (sf: SourceFile): readonly Expression[] => {
+	const by: Expression[] = [];
+	everyNode(sf, (node) => {
+		if (!isPropertyAssignment(node) || propKeyName(node.name) !== 'by') return;
+		if (propertiesAt(sf, node.initializer.getStart(sf)).some((one) => propKeyName(one.name) === 'aggregate'))
+			by.push(...(isArrayLiteralExpression(node.initializer) ? node.initializer.elements : [node.initializer]));
+	});
+	return by;
+};
 const elementNamed = (list: ArrayLiteralExpression, name: string) =>
 	list.elements.find((one) => stringTextOf(one) === name);
 /** `name` taken out of a field list (`id` is always answered) and read as `joined` beside it. */
@@ -358,7 +368,8 @@ const likeText = (value: Expression, sf: SourceFile, before: string, after: stri
 const empty = (value: Expression) => value.kind === SyntaxKind.NullKeyword;
 /** The comparisons other query languages have, as a filter here says them: of several readings, the likeliest first. */
 const OPERATORS: { readonly [name: string]: (value: Expression, sf: SourceFile) => readonly string[] } = {
-	eq: (value) => (empty(value) ? ['is_null: true'] : []),
+	// (one value a list is held to: the list holds it)
+	eq: (value, sf) => [empty(value) ? 'is_null: true' : `has: ${value.getText(sf)}`],
 	ne: (value) => (empty(value) ? ['is_null: false'] : []),
 	equals: (value, sf) => [empty(value) ? 'is_null: true' : `eq: ${value.getText(sf)}`],
 	neq: (value, sf) => [empty(value) ? 'is_null: false' : `ne: ${value.getText(sf)}`],
@@ -583,16 +594,18 @@ const nothingThere = (sf: SourceFile, { pos, message }: Complaint): readonly Men
 const linkRead = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
 	if (!message.includes('A link listed in fields is its id')) return [];
 	const reads: { readonly link: string; readonly of: string; readonly pos: number }[] = [],
-		alone = new Set<string>();
+		alone = new Set<string>(),
+		instead: { readonly link: string; readonly end: number }[] = [];
 	everyNode(sf, (node) => {
 		if (!isPropertyAccessExpression(node)) return;
 		const { parent } = node,
 			link = node.name.text;
 		if (isPropertyAccessExpression(parent) && parent.expression === node)
 			reads.push({ link, of: parent.name.text, pos: parent.name.getStart(sf) });
-		// (`row.party?.id ?? row.party` is the id either way)
-		else if (!(isBinaryExpression(parent) && parent.right === node && new RegExp(`\\.${link}\\??\\.id$`).test(parent.left.getText(sf))))
-			alone.add(link);
+		// (`row.party?.name ?? row.party` is the id where the name is missing)
+		else if (isBinaryExpression(parent) && parent.right === node && new RegExp(`\\.${link}\\??\\.\\w+$`).test(parent.left.getText(sf)))
+			instead.push({ link, end: node.getEnd() });
+		else alone.add(link);
 	});
 	const link = reads.find((one) => one.pos === pos)?.link;
 	if (link === undefined || alone.has(link)) return [];
@@ -602,7 +615,7 @@ const linkRead = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] 
 		.filter((edits) => edits.length > 0)
 		.map((edits) => ({
 			at: pos,
-			edits,
+			edits: [...edits, ...instead.filter((one) => one.link === link).map(({ end }) => ({ start: end, end, text: '?.id' }))],
 			said: `${link} is an id in fields: joined, it is ${link}: { fields: ${JSON.stringify(fields)} }`
 		}));
 };
@@ -627,6 +640,31 @@ const linkNamed = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[]
 			edits.push({ start: pos, end: node.name.getEnd(), text: other });
 	});
 	return edits.map((edit) => ({ at: pos, edits: [edit], said }));
+};
+
+/** A link grouped by under its name with or without `_id`: by its other name there, and where a total's key is read by it. */
+const linkGrouped = (sf: SourceFile, { pos, message }: Complaint): readonly Mend[] => {
+	const [, name, field = ''] = /^'(\w+)(\.\w+)?' is no field of \w+ you may group by/.exec(message) ?? [],
+		asked = groupedBy(sf).find((one) => one.getStart(sf) === pos);
+	if (name === undefined || asked === undefined || stringTextOf(asked) !== name + field) return [];
+	const other = name.endsWith('_id') ? name.slice(0, -'_id'.length) : `${name}_id`,
+		edits: Edit[] = [{ start: pos, end: asked.getEnd(), text: quoted(other + field) }],
+		isKey = (node: Expression) => (isPropertyAccessExpression(node) ? node.name.text : node.getText(sf)) === 'key';
+	let untyped = false,
+		elsewhere = false;
+	everyNode(sf, (node) => {
+		untyped ||= node.kind === SyntaxKind.AnyKeyword;
+		if (isPropertyAccessExpression(node) && node.name.text === name && field === '') {
+			if (isKey(node.expression)) edits.push({ start: node.name.getStart(sf), end: node.name.getEnd(), text: other });
+			else elsewhere = true;
+		} else if (isElementAccessExpression(node) && stringTextOf(node.argumentExpression) === name + field) {
+			if (isKey(node.expression))
+				edits.push({ start: node.argumentExpression.getStart(sf), end: node.argumentExpression.getEnd(), text: quoted(other + field) });
+			else elsewhere = true;
+		}
+	});
+	// (a script that types nothing would read the old name as nothing, and say so nowhere)
+	return untyped && elsewhere ? [] : [{ at: pos, edits, said: `'${name}' is ${other}` }];
 };
 
 /** A field no read has, asked beside others it does have or records it joins, and used nowhere: the read answers those. */
@@ -1130,6 +1168,7 @@ export function mendsOf(
 		...brackets(sf, one, complaints),
 		...modelMeant(sf, one, models),
 		...linkNamed(sf, one),
+		...linkGrouped(sf, one),
 		...leftOut(sf, one),
 		...linkRead(sf, one),
 		...noField(sf, one, complaints),

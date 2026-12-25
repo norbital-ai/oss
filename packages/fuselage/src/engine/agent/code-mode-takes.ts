@@ -70,6 +70,15 @@ const joined = (joins: readonly string[]) =>
 
 /** A field a joined record or a named output does not offer (what a model offers by default is on its card). */
 const NOT_OFFERED = /^'[^']+' is no field of ((\S+?)(?: \(output '([^']+)'\))?) you may read\.$/;
+/** A name a total cannot be grouped by, of a link. */
+const NOT_GROUPED = /^'([^'.]+)\.([^'.]+)' is no field of (\S+) you may group by/;
+/** A total or a grouping by `<link>.<field>` that link does not offer to the read at `path`. */
+const linkOffers = (path: string, link: string, field: string, layerOf: CallTypes['layerOf']): string | undefined => {
+	const offered = layerOf(`${path}.${link}`)?.totals;
+	return offered === undefined || offered.includes(field)
+		? undefined
+		: `'${link}.${field}' is no field a total takes. ${link} offers it only ${offered.join(', ')}.`;
+};
 /** The first wrong field of each joined record and named output, with the fields it does offer. */
 const sayWhatIsOffered = (
 	found: readonly ScriptDiagnostic[],
@@ -77,6 +86,9 @@ const sayWhatIsOffered = (
 ): readonly ScriptDiagnostic[] => {
 	const told = new Set<string>();
 	return found.map((error) => {
+		const [, link, field = '', model = ''] = NOT_GROUPED.exec(error.message) ?? [],
+			grouped = link === undefined ? undefined : linkOffers(model, link, field, layerOf);
+		if (grouped !== undefined) return { ...error, message: grouped };
 		const [, at = '', path = '', output] = NOT_OFFERED.exec(error.message) ?? [],
 			layer =
 				told.has(at) || (output === undefined && !path.includes('.'))
@@ -91,12 +103,11 @@ const sayWhatIsOffered = (
 	});
 };
 
-/** A total or a grouping by `<link>.<field>` the link does not offer: its type is only a pattern, which this fits. */
+/** A total by `<link>.<field>` the link does not offer: its type is only a pattern, which this fits. */
 const sayWhatLinkOffers = (message: string, call: string, layerOf: CallTypes['layerOf']) => {
-	for (const [, link, field = ''] of (givenIn(message) ?? '').matchAll(/"([^".]+)\.([^".]+)"/g)) {
-		const offered = layerOf(`${call.slice(READS.length)}.${link}`)?.totals;
-		if (offered !== undefined && !offered.includes(field))
-			return `'${link}.${field}' is no field a total takes. ${link} offers it only ${offered.join(', ')}.`;
+	for (const [, link = '', field = ''] of (givenIn(message) ?? '').matchAll(/"([^".]+)\.([^".]+)"/g)) {
+		const offered = linkOffers(call.slice(READS.length), link, field, layerOf);
+		if (offered !== undefined) return offered;
 	}
 	return undefined;
 };

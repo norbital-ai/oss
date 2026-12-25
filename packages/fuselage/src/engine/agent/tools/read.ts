@@ -1,5 +1,6 @@
 // `read`: the caller's own reads as one request over models, relations and totals.
 import * as EffectArray from 'effect/Array';
+import { is_plain_date } from '@norbital-ai/store/kind';
 import { Effect, Result, Schema } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
@@ -9,6 +10,7 @@ import { actorVarsOf } from '../../access/authority.ts';
 import type { EngineError } from '../../errors.ts';
 import { layered, layers, type EngineManifest } from '../../manifest.ts';
 import { lower_read } from '../../query/engine.ts';
+import { midnight } from '../../query/eval.ts';
 import { materializeEach } from '../../runs/time.ts';
 import type { InferTool, ToolAnswer } from '../ai.ts';
 import { given, isObj } from '../json.ts';
@@ -169,6 +171,47 @@ type Answered = Result.Result<Json, string>;
 
 /** The keys of a filter that say how, not what: what they hold is of the rows they stand on. */
 const JOINS_FILTERS: ReadonlySet<string> = new Set(['and', 'or', 'not', 'is', 'some', 'none', 'every']);
+/** The times every row has. */
+const WRITTEN_AT: ReadonlySet<string> = new Set(['created_at', 'updated_at']);
+/** The day after `date`. */
+const dayAfter = (date: string): string => new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10);
+/** What a time is held to, where a filter names a day for it: that whole day in the workspace's zone. */
+const wholeDay = (held: Json, tz: string): Json => {
+	const asked = isObj(held) ? held : { eq: held },
+		said: [string, Json][] = Object.entries(asked).flatMap(([op, value]): [string, Json][] => {
+			// (the last day a date can say has no day after it)
+			if (typeof value !== 'string' || !is_plain_date(value) || !is_plain_date(dayAfter(value))) return [[op, value]];
+			const from = midnight(value, tz),
+				to = midnight(dayAfter(value), tz);
+			if (op === 'eq') return [['gte', from], ['lt', to]];
+			if (op === 'gte' || op === 'lt') return [[op, from]];
+			return op === 'gt' ? [['gte', to]] : op === 'lte' ? [['lt', to]] : [[op, value]];
+		});
+	// (two bounds of one side stay as they were written, and are refused)
+	return new Set(said.map(([op]) => op)).size === said.length ? Object.fromEntries(said) : held;
+};
+/** What a list is held to, where a filter names one value for it: it holds that one. */
+const oneOfList = (held: Json): Json => {
+	if (!isObj(held)) return held === null || Array.isArray(held) ? held : { has: held };
+	const { eq, ...rest } = held;
+	return eq === undefined || eq === null || typeof eq === 'object' || 'has' in rest ? held : { ...rest, has: eq };
+};
+/** `where`, a filter of the rows of `model`, with a day it names for a time, or one value for a list, as the engine takes them. */
+const valuesMeant = (m: EngineManifest, model: string | undefined, where: Json, tz: string): Json => {
+	if (model === undefined) return where;
+	if (Array.isArray(where)) return where.map((one: Json) => valuesMeant(m, model, one, tz));
+	if (!isObj(where)) return where;
+	return Object.fromEntries(
+		Object.entries(where).map(([key, value]) => {
+			if (JOINS_FILTERS.has(key)) return [key, valuesMeant(m, model, value, tz)];
+			const field = layered(m).models[model]?.fields[key];
+			if (WRITTEN_AT.has(key) || (field?.kind === 'instant' && field.many !== true)) return [key, wholeDay(value, tz)];
+			if (field?.many === true) return [key, oneOfList(value)];
+			return [key, valuesMeant(m, linkedModel(m, model, [key]), value, tz)];
+		})
+	);
+};
+
 /** Those that hold a whole filter of the rows a relation lists. */
 const OF_MANY: ReadonlySet<string> = new Set(['some', 'none', 'every']);
 /** `where`, a whole filter of the rows the layer `path` lists: by the ids the actor's own read finds, where it names what the layer does not offer. */
@@ -252,11 +295,13 @@ const nodeHeld: (
 	at: { readonly as_of?: Json }
 ) => Effect.Effect<Answered, EngineError> = Effect.fnUntraced(function* (x, path, output, node, at) {
 	if (!isObj(node)) return Result.succeed(node);
+	const [root = '', ...links] = path.split('.'),
+		{ manifest } = x.engine;
 	const held: [string, Json][] = [];
 	for (const [key, value] of Object.entries(node)) {
 		const each: Answered =
 			key === 'where'
-				? yield* linksHeld(x, path, output, value, at)
+				? yield* linksHeld(x, path, output, valuesMeant(manifest, linkedModel(manifest, root, links), value, x.bindings.tz), at)
 				: Object.hasOwn(ReadOptions.fields, key)
 					? Result.succeed(key === 'limit' && typeof value === 'number' ? Math.min(value, READ_LIMIT) : value)
 					: yield* nodeHeld(x, `${path}.${key}`, output, value, at);

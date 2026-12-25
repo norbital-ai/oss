@@ -305,6 +305,22 @@ type FieldList<C, P extends string, O, F, Node> = Node extends { readonly fields
 			}
 	: readonly F[];
 
+/** What a total is grouped by at `C`, each name checked on its own so a wrong one is the one named. */
+type BucketList<C, O, Aggregate> = Aggregate extends { readonly by: infer By }
+	? By extends readonly unknown[]
+		? { readonly [I in keyof By]: BucketNamed<C, O, By[I]> }
+		: BucketNamed<C, O, By>
+	: Bucket<C, O> | readonly Bucket<C, O>[];
+type BucketNamed<C, O, B> = B extends Bucket<C, O>
+	? B
+	: B extends string
+		? string extends B
+			? Bucket<C, O>
+			: B extends `${string}.${string}.${string}`
+				? NotAField<`error: '${B}' is two links away: by takes a field of ${C & string} or of a record it links`>
+				: NotAField<`error: '${B}' is no field of ${C & string} you may group by: by takes its own fields or '<link>.<field>'`>
+		: Bucket<C, O>;
+
 /** `Reach`: whether a filter through a link takes what the link's layer offers (`'none'`), or its own model's read too (`'own'`). */
 type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = never, Reach extends 'none' | 'own' = 'none'> = Node extends {
 	readonly aggregate: CodeModeJsonNode;
@@ -313,7 +329,7 @@ type CodeModeRootRequest<C, O, AllowedOutputs extends string, Node = {}, Own = n
 			readonly output?: AllowedOutputs;
 			readonly where?: QueryWhere<C, O, Reach>;
 			readonly aggregate: Omit<Measures<C, O>, 'where'> & {
-				readonly by?: Bucket<C, O> | readonly Bucket<C, O>[];
+				readonly by?: BucketList<C, O, Node['aggregate']>;
 			};
 			readonly fields?: NoRowsInAggregate;
 			readonly search?: NoRowsInAggregate;
