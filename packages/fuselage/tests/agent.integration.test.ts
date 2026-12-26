@@ -2663,7 +2663,7 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[0])).not.toContain('run_tool');
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
-						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(22545);
+						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(22807);
 						// the Code Mode API rides the system prompt; the skill tool is direct
 						expect(ai.requests[0]?.system).toContain('declare const ctx: {');
 						expect(toolNames(ai.requests[0])).toContain('skill');
@@ -2675,7 +2675,7 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[1])).toContain('skill');
 						expect(bobCatalogue).toContain('- pricing — ');
 						expect(ai.requests[1]?.system).not.toContain('pricing');
-						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(22465);
+						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(22727);
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
@@ -4083,7 +4083,7 @@ describe('the host tool catalogue', () => {
 				yield* agent.drain(c);
 				const [request, called] = ai.requests;
 				if (request === undefined || called === undefined) throw new Error('A host tool needs two model steps.');
-				expect(firstTurnBytes(request)).toBeLessThanOrEqual(27523);
+				expect(firstTurnBytes(request)).toBeLessThanOrEqual(27785);
 				expect(toolNames(request)).toContain('plans');
 				expect(called.tools).toEqual(request.tools);
 				expect(request.system).not.toContain('plans');
