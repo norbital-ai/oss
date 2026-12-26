@@ -101,6 +101,8 @@ export type HostTool = {
 	name: string;
 	description: string;
 	input: Json;
+	/** Its answer's JSON Schema. Only a release before Fuselage 0.0.127 reads it: there an inference's scripts are typed by it. */
+	readonly output?: Json;
 	/** Declared once here; the release does not infer behavior from the operation's name. */
 	readonly behavior: ToolBehavior;
 	/** How a call reads in the panel; without it the panel names the tool and its `query`, `url`, `name`, `id` or `text`. */

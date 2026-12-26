@@ -123,12 +123,14 @@ function scriptedAi() {
 	const text = (c: Json) =>
 		typeof c === 'string' ? c : String(Predicate.isObject(c) ? (c['text'] ?? '') : '');
 	const usage = { input: 10, output: 5 };
-	const call = (member: string, input: Json, on = 'ctx') => ({
+	const tool = (name: string, input: Json) => ({
 		content: '',
-		tool_calls: [{ id: `c${++n}`, name: 'run_js', input: { code: `return await ${on}.${member}(${JSON.stringify(input)});` } }],
+		tool_calls: [{ id: `c${++n}`, name, input }],
 		finish: 'tool' as const,
 		usage
 	});
+	const call = (member: string, input: Json, on = 'ctx') =>
+		tool('run_js', { code: `return await ${on}.${member}(${JSON.stringify(input)});` });
 	const layer = Layer.succeed(Ai, {
 		ask: respond_system_1,
 		maxChoices: undefined,
@@ -162,7 +164,7 @@ function scriptedAi() {
 					if (pay !== null)
 						return call('update.payslips', [{ target: present(pay[2]), set: { status: 'paid' } }], pay[1] === 'dynamic-pay' ? '(ctx as any)' : 'ctx');
 					const find = /^(?:\[[^\]\n]*\] )?find (\S+)$/m.exec(said);
-					if (find !== null) return call('history', { query: present(find[1]), scope: 'mine' }, 'tools');
+					if (find !== null) return tool('history', { query: present(find[1]), scope: 'mine' });
 					return { content: `echo: ${said}`, tool_calls: [], finish: 'stop', usage };
 				})
 			).pipe(Stream.map((response) => ({ _tag: 'Response' as const, response })))

@@ -877,7 +877,7 @@ it('keeps a screenshot small on the line of the work, and on its own step once t
 it('shows a saved decision only after the server claims the call, including after a reload', async () => {
 	const card: AgentRow = {
 		id: 'held', seq: 1, role: 'tool', text: null, state: 'confirm', tag: 'confirm',
-		call: { name: 'http', input: { method: 'POST', url: 'https://example.test/' } }
+		call: { name: 'request', input: { to: 'desk', op: { method: 'POST', path: '/', output: { kind: 'json' } } } }
 	};
 	await withPanel({ rows: [card] }, async (host, { target, refresh, remount }) => {
 		const status = () => target.querySelector('[data-role="confirm"] [role="status"]')?.textContent;
@@ -1511,7 +1511,7 @@ it.each([390, 1100])('reaches Approve on a confirmation card from the message by
 				rows: [
 					{
 						id: 'held', seq: 1, role: 'tool', text: null, state: 'confirm', tag: 'confirm',
-						call: { name: 'http', input: { method: 'POST', url: 'https://example.test/' } }
+						call: { name: 'request', input: { to: 'desk', op: { method: 'POST', path: '/', output: { kind: 'json' } } } }
 					}
 				]
 			},
@@ -1539,7 +1539,7 @@ it.each([390, 1100])('reaches Approve on a confirmation card from the message by
 it('keeps the answers of a card longer than the panel in view as it scrolls', async () => {
 	const card: AgentRow = {
 		id: 'held', seq: 1, role: 'tool', text: null, state: 'confirm', tag: 'confirm',
-		call: { name: 'http', input: { method: 'POST', url: 'https://example.test/' } }
+		call: { name: 'request', input: { to: 'desk', op: { method: 'POST', path: '/', output: { kind: 'json' } } } }
 	};
 	await withPanel({ rows: [card] }, async (_, { target }) => {
 		const approve = page.getByRole('button', { name: 'Approve', exact: true });
@@ -1577,7 +1577,7 @@ it('keeps composer messages, confirmation actions and draft text at AA contrast 
 							text: null,
 							state: 'confirm',
 							tag: 'confirm',
-							call: { name: 'http', input: { method: 'POST', url: 'https://example.test/notice' } }
+							call: { name: 'request', input: { to: 'desk', op: { method: 'POST', path: '/notice', output: { kind: 'json' } } } }
 						}
 					]
 				},
