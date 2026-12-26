@@ -22,6 +22,7 @@ import {
 	background,
 	checkpointSections,
 	childStatus,
+	held_agents,
 	contextView,
 	modelDividers,
 	orbState,
@@ -477,6 +478,13 @@ describe('a sub-agent chip', () => {
 			childStatus([row(1), row(2, { role: 'assistant', tag: 'reply', asked: true })], 'idle')
 		).toBe('asking');
 		expect(childStatus([row(1), reply(2, undefined, 'failed')], 'idle')).toBe('failed');
+		expect(childStatus([row(1), step, row(3, { role: 'tool', state: 'confirm' })], 'idle')).toBe('waiting');
+	});
+	it('brings its card to the person while its latest report says it waits for them', () => {
+		const report = (seq: number, conversation: string, held?: true) =>
+			row(seq, { report: { conversation, ...(held && { held }) } });
+		expect(held_agents([report(1, 'a', true), report(2, 'b', true), report(3, 'c')])).toEqual(['a', 'b']);
+		expect(held_agents([report(1, 'a', true), report(2, 'a')])).toEqual([]);
 	});
 });
 

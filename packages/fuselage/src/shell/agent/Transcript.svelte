@@ -11,6 +11,7 @@
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { fly } from 'svelte/transition';
+	import AgentCards from './AgentCards.svelte';
 	import Aside from './Aside.svelte';
 	import type { Chat } from './chat.svelte.ts';
 	import { code_copy } from './code-copy.ts';
@@ -29,7 +30,7 @@
 	import SystemNote from './SystemNote.svelte';
 	import { keep_items, replying_to, transcript_items, type Item } from './transcript-items.ts';
 	import UserMessage from './UserMessage.svelte';
-	import { contextView, modelDividers, waiting_question } from './view.ts';
+	import { contextView, held_agents, modelDividers, waiting_question } from './view.ts';
 	import WorkGroup from './WorkGroup.svelte';
 	import WorkingLine from './WorkingLine.svelte';
 
@@ -94,6 +95,7 @@
 			)
 		)
 	);
+	const holding = $derived(open.writable ? held_agents(rows) : []);
 	const last_pending = $derived(rows.findLast((row) => row.state === 'pending')?.id);
 	/** The first call that asked for each approval carries its card. */
 	const asking = $derived.by(() => {
@@ -372,6 +374,7 @@
 				data-spacer
 				style="height:{turns.after}px"
 			></li>{/if}
+		{#each holding as id (id)}<li class="empty:hidden" data-role="agent-cards"><AgentCards {chat} {id} named /></li>{/each}
 		{#if tail !== 'answered'}<WorkingLine working={tail === 'working'} {t} />{/if}
 	</ol>
 </Scroll>

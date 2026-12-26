@@ -2,7 +2,7 @@
 // (or ends), and the child's report arrives in its conversation as a message.
 import { Effect, FiberSet, Option, PubSub, Schema } from 'effect';
 import { sql } from '../db/sql.ts';
-import { writesOf } from './calls.ts';
+import { given } from './json.ts';
 import { AGENT_LIMITS } from './limits.ts';
 import { clip } from './schema.ts';
 import type { ToolContext } from './tools/types.ts';
@@ -61,14 +61,14 @@ export const delegation = (
 			own(
 				task,
 				Effect.gen(function* () {
-					const { status } = yield* store.conversation(task);
+					const status = (yield* store.children(id)).find(({ task_id }) => task_id === task)?.status;
 					const rows = (yield* store.transcript(task)).flatMap(
 						(row) => transcriptRow(row, true, false) ?? []
 					);
 					const tools = rows.flatMap(({ tool }) => tool ?? []),
 						worked = tools.filter(({ failed }) => !failed);
 					return {
-						status,
+						...given({ status }),
 						messages: rows
 							.filter(({ role, text }) => (role === 'user' || role === 'assistant') && !!text)
 							.slice(-10)
@@ -82,7 +82,8 @@ export const delegation = (
 						})),
 						records: rows.flatMap(({ receipts }) => receipts ?? []),
 						writes: worked
-							.flatMap(({ name, args }) => (name === 'act' ? writesOf(args) : []))
+							.flatMap(({ trace }) => trace ?? [])
+							.flatMap(({ tool, ok, args, summary }) => (tool === 'act' && ok ? [given({ args, summary })] : []))
 							.slice(-50),
 						source: worked
 							.flatMap(({ changes }) => changes ?? [])
@@ -92,6 +93,8 @@ export const delegation = (
 					};
 				})
 			),
+		list: () => store.children(id),
+		owns: (task) => store.ownChild(id, task),
 		stop: (task) => own(task, Effect.as(stop(task), { stopped: true })),
 		running: () => store.runningChildren(id),
 		// a report waiting in this conversation (it is claimed at the next step), or none at the bound

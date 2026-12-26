@@ -381,13 +381,14 @@ export class Browser extends Context.Service<
 export class Geo extends Context.Service<
 	Geo,
 	{
+		readonly off?: true;
 		readonly search: (query: string) => Effect.Effect<readonly GeoHit[], PortFailure>;
 		readonly reverse: (point: Point) => Effect.Effect<GeoHit | null, PortFailure>;
 	}
 >()('fuselage/Geo') {
 	static fromAbi(port: GeocoderPort | Off): Layer.Layer<Geo> {
 		return is_off(port)
-			? Layer.succeed(Geo, { search: () => turnedOff('geo'), reverse: () => turnedOff('geo') })
+			? Layer.succeed(Geo, { off: true, search: () => turnedOff('geo'), reverse: () => turnedOff('geo') })
 			: Layer.succeed(Geo, {
 					search: lift('geo', port.search.bind(port)),
 					reverse: lift('geo', port.reverse.bind(port))

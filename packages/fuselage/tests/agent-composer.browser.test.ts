@@ -898,6 +898,31 @@ it('shows a saved decision only after the server claims the call, including afte
 	});
 });
 
+it("brings a sub-agent's held write to the main conversation, named, until its next report", async () => {
+	const report = (id: string, seq: number, held: boolean): AgentRow => ({
+		id, seq, role: 'user', text: `<task id="helper" state="${held ? 'confirm' : 'completed'}">`, state: 'consumed', tag: 'report',
+		report: { conversation: 'helper', ...(held && { held }) }
+	});
+	const waiting = report('waits', 1, true);
+	const child: AgentRow[] = [
+		{ id: 'brief', seq: 1, role: 'user', text: 'Make the lamp quote', state: 'consumed', tag: null },
+		{
+			id: 'held', seq: 2, role: 'tool', text: null, state: 'confirm', tag: 'confirm',
+			call: { name: 'request', input: { to: 'desk', op: { method: 'POST', path: '/', output: { kind: 'json' } } } }
+		}
+	];
+	await withPanel({ rows: [waiting], forks: [{ conversation: conversation('idle', 'helper'), rows: child }] }, async (host, { target, refresh }) => {
+		const cards = () => target.querySelectorAll('[data-role="agent-cards"] [data-confirm-agent="helper"]').length;
+		await expect.poll(cards).toBe(1);
+		await expect.element(page.getByText('Make the lamp quote', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Approve', exact: true }).click();
+		await expect.poll(() => host.acts).toMatchObject([{ callable: 'sys_message.confirm', input: { message: 'held', approve: true } }]);
+		host.rows = [waiting, report('done', 2, false)];
+		await refresh();
+		await expect.poll(cards).toBe(0);
+	});
+});
+
 it('keeps approval ReadTable column widths locked at 0px shift when opening nested structured cells', async () => {
 	await withPanel(
 		{

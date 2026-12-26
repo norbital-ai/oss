@@ -1,5 +1,5 @@
 <!--
-	A delegated sub-agent, read-only: `compact`, one line in the session panel's list
+	A delegated sub-agent, read-only but for the cards it waits on: `compact`, one line in the session panel's list
 	(its mark, task and state) that opens it; otherwise its whole view in the session panel — its task,
 	steps as they land (the panel's own `Steps`), what it changed and made, its exchange with the delegating agent
 	(a question it stopped on, the answer it got) and its answer. Sub-agents run detached and several at once; one spawns
@@ -13,6 +13,7 @@
 	import { Button, elapsed_text, Icon, ReadonlyMarkdown } from '@norbital-ai/ui';
 	import { TranscriptReadAnswer } from '../api-types.ts';
 	import AgentAvatar from './AgentAvatar.svelte';
+	import AgentCards from './AgentCards.svelte';
 	import Attachments from './Attachments.svelte';
 	import ChangeList from './ChangeList.svelte';
 	import type { Chat } from './chat.svelte.ts';
@@ -76,6 +77,7 @@
 	const LABEL = {
 		running: 'is working',
 		asking: 'Waiting for an answer',
+		waiting: 'Waiting for your approval',
 		stopped: 'Stopped',
 		failed: 'Failed',
 		done: 'Done'
@@ -174,6 +176,7 @@
 					<p class="pt-2 whitespace-pre-wrap text-muted-foreground">{task.text}</p>
 				</details>{/if}
 			{#if steps.length > 0}<Steps {ctx} {steps} {t} activity file_href={chat.file_href} />{/if}
+			{#if status === 'waiting'}<AgentCards {chat} {id} />{/if}
 			<!-- what it changed in the workspace -->
 			{#if receipts.length > 0}<ChangeList {receipts} icon="lucide:square-pen" class="gap-1" {t} />{/if}
 			<!-- the files it made -->

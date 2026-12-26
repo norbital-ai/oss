@@ -49,6 +49,11 @@ const stateOf = (reply: MessageRow | null, held: boolean, stopped: boolean): Tas
 /** What a confirmation card holds, by name. */
 const heldName = ({ meta }: MessageRow): string =>
 	meta?.tag === 'confirm' ? (meta.inner ?? meta.call).name : '';
+/** What a sub-agent's report says while its card waits for the person. */
+const waitsFor = (held: MessageRow): string => {
+	const writes = held.meta?.tag === 'confirm' ? held.meta.acts : undefined;
+	return `Its ${writes?.join(', ') ?? heldName(held)} waits for the person, who answers its card in this conversation. It then goes on by itself and reports again. Say what waits and end your turn.`;
+};
 /** A sub-agent's report, as its parent reads it. */
 const reportText = (child: string, state: TaskEnd['state'], title: string, said: string): string => {
 	const tag = state === 'error' ? 'task_error' : 'task_result';
@@ -218,7 +223,7 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 			const text = held === undefined ? said : heldName(held);
 			return yield* tellStarter(config, { run: as.run, conversation: child, state, text });
 		}
-		const text = reportText(child, state, title ?? '', said);
+		const text = reportText(child, state, title ?? '', held === undefined ? said : waitsFor(held));
 		yield* store.insert({
 			conversation: parent,
 			role: 'user',
@@ -231,7 +236,10 @@ export const makeAgentLifecycle = (deps: LifecycleDeps) => {
 			meta: {
 				tag: 'report',
 				conversation: child,
-				...given({ asked: asks(reply) ? (true as const) : undefined })
+				...given({
+					asked: asks(reply) ? (true as const) : undefined,
+					held: held === undefined ? undefined : (true as const)
+				})
 			}
 		});
 		yield* PubSub.publish(reports, parent);

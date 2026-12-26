@@ -13,11 +13,9 @@ const isFileRef = Schema.is(FileRef);
 
 /**
  * What the panel reads of a step's result: its `error`, the run a `wait` `settled`
- * (whose answer may be a file), an `act`'s write (`results` only in transcripts from the retired write list), a
- * `preview` URL and a held `approval`. A result of any other shape shows none of them.
+ * (whose answer may be a file), a `preview` URL and a held `approval`. A result of any other shape shows none of them.
  */
 const Outcome = Schema.Struct({
-	results: Schema.optionalKey(Schema.Array(Schema.Json)),
 	error: Schema.optionalKey(Schema.Json),
 	settled: Schema.optionalKey(
 		Schema.NullOr(
@@ -118,34 +116,18 @@ const filesMade = ({ name, answer, outcome, made = [] }: Step): readonly FileRef
 	];
 };
 
-/** The runs one `act` write started (`run`) and queued (`runs`); a write of another shape started none. */
-const decodeRuns = Schema.decodeUnknownOption(
-	Schema.Struct({
-		run: Schema.optionalKey(Schema.String),
-		runs: Schema.optionalKey(
-			Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String) }))
-		)
-	})
-);
-const STARTS_RUNS: ReadonlySet<string> = new Set(['act', 'run', 'sync']);
-const runsOf = ({ name, result, outcome }: Step): readonly string[] => {
-	if (!STARTS_RUNS.has(name)) return [];
-	const ids = [result, ...(outcome.results ?? [])]
-		.flatMap((write) => Option.toArray(decodeRuns(write)))
-		.flatMap(({ run, runs }) => [run, ...(runs ?? []).map((queued) => queued.run)]);
-	return [...new Set(ids.flatMap((id) => id ?? []))];
-};
-
 const decodeWalkthrough = Schema.decodeUnknownOption(
 	Schema.Struct({ walkthrough: Schema.Literal(true), goal: Schema.String })
 );
 const goalOf = ({ name, answer }: Step): string | undefined =>
 	name === 'walkthrough' ? Option.getOrUndefined(decodeWalkthrough(answer))?.goal : undefined;
 
+const traceOf = (step: Step | null) => (step?.trace?.length ? step.trace : undefined);
+
 /** What a step started or opened, by ids and words never clipped. */
 const linksOf = (step: Step) => {
 	const { name, result, outcome } = step;
-	const runs = runsOf(step);
+	const runs = [...new Set(traceOf(step)?.flatMap((call) => call.runs ?? []))];
 	return given({
 		child:
 			name === 'task' && typeof result === 'string'
@@ -157,8 +139,6 @@ const linksOf = (step: Step) => {
 		approval: outcome.approval?.id
 	});
 };
-
-const traceOf = (step: Step | null) => (step?.trace?.length ? step.trace : undefined);
 
 /** What a step shows. Only `wait` can relay a host job's trusted role; an ordinary tool's data cannot create a preview. */
 const shownBy = ({ name, result, outcome, studio }: Step) => {
@@ -217,7 +197,7 @@ const marksOf = (
 			return given({ receipts, asked, question, answered, usage });
 		}
 		case 'report':
-			return { report: given({ conversation: meta.conversation, asked: meta.asked }) };
+			return { report: given({ conversation: meta.conversation, asked: meta.asked, held: meta.held }) };
 		case 'confirm': {
 			const { name, input } = meta.inner ?? meta.call;
 			return { call: given({ name, input, scope: meta.scope, pre_trace: traceOf(step) }) };

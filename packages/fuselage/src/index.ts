@@ -68,6 +68,7 @@ export type {
 export type { InputFields, InputOf, ValueOf } from './decl/fields.ts';
 export type {
 	Names,
+	AutomationName,
 	ModelName,
 	PolicyName,
 	InstanceId,

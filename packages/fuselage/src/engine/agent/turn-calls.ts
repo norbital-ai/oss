@@ -167,12 +167,6 @@ const finish = Effect.fn('Agents.finishCall')(function* (
 	// what the call opened goes right after the call's result, on the next request
 	for (const file of state.files) file.call ??= call.id;
 	if ('confirm' in answer) {
-		if (conv.parent !== null) {
-			const error =
-				"This needs the person's confirmation; hand it back to the delegating agent.";
-			yield* wrote(yield* rewrite(row, { content: { ...entry.content, ms, result: { error } } }));
-			return false;
-		}
 		const { meta, role } = cardOf(step, call, answer);
 		yield* wrote(
 			yield* rewrite(row, {

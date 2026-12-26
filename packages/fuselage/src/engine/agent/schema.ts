@@ -128,7 +128,8 @@ const MetaSchema = Schema.Union([
 	Schema.Struct({
 		tag: Schema.Literal('report'),
 		conversation: Schema.String,
-		asked: Schema.optionalKey(Schema.Literal(true))
+		asked: Schema.optionalKey(Schema.Literal(true)),
+		held: Schema.optionalKey(Schema.Literal(true))
 	}),
 	Schema.Struct({ tag: Schema.Literal('cut'), continuation: Schema.optionalKey(Schema.String) }),
 	Schema.Struct({

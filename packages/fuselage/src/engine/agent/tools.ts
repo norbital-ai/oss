@@ -121,7 +121,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	return {
 		direct: table.direct(),
-		api: e.guest === undefined ? '' : codeModeApi({ client: agent ? 'writes' : 'reads', held }),
+		api: e.guest === undefined ? '' : codeModeApi(held),
 		index: catalogueIndex(
 			e.manifest,
 			a,

@@ -64,11 +64,28 @@ export const summarizeCrossing = (tool: string, input: Json, result: Json): stri
 	summaryOf(tool, result, RESULT, input) ??
 	summaryOf(tool, input, ASKED, input);
 
+/** The runs a call started (`output.ids` of its receipt), or its write queued (`runs` of what it left beside). */
+export const runsIn = (result: Json, more: Json | undefined): readonly string[] | undefined => {
+	const output = isObj(result) && result['kind'] === 'committed' ? result['output'] : undefined,
+		started = isObj(output) ? output['ids'] : undefined,
+		queued = isObj(more) ? more['runs'] : undefined;
+	const ids = [
+		...(isList(started) ? started : []),
+		...(isList(queued) ? queued : []).map((run) => (isObj(run) ? run['id'] : undefined))
+	].filter((id) => typeof id === 'string');
+	return ids.length === 0 ? undefined : ids;
+};
+
 /** A call's entry, the next after those `before` it. */
 export const crossing = (
 	before: readonly ScriptTraceEntry[],
 	call: { readonly name: string; readonly input: Json },
-	came: { readonly ms: number; readonly ok: boolean; readonly summary: string | undefined }
+	came: {
+		readonly ms: number;
+		readonly ok: boolean;
+		readonly summary: string | undefined;
+		readonly runs: readonly string[] | undefined;
+	}
 ): ScriptTraceEntry =>
 	given({
 		seq: before.length + 1,
@@ -76,5 +93,6 @@ export const crossing = (
 		args: argsOf(call.input),
 		ms: Math.max(0, came.ms),
 		ok: came.ok,
-		summary: came.summary
+		summary: came.summary,
+		runs: came.runs
 	});

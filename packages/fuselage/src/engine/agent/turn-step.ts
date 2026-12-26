@@ -220,6 +220,7 @@ const equip = Effect.fnUntraced(function* (
 				brief,
 				task: envoy?.task,
 				authors: ctx.draft !== undefined,
+				child: ctx.child,
 				authority,
 				api: toolset.api
 			}),

@@ -582,6 +582,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Stop run': '停止运行',
 	'Stop sub-agent': '停止子智能体',
 	'Waiting for an answer': '等待回复',
+	'Waiting for your approval': '等待您批准',
 	'Main agent': '主智能体',
 	'Asks the main agent': '向主智能体提问',
 	Default: '默认',

@@ -12,8 +12,7 @@ const READS = `/**
  * const open = await ctx.query.orders({ name: "default", where: { status: { eq: "open" }, created_at: { gte: since }, customer_id: { is: { name: { like: "%Lim%" } } } }, order_by: { created_at: "desc" }, limit: 20 });
  * const first = open.rows[0]?.customer_id?.name, ids = open.rows.flatMap((o) => o.customer_id?.id ?? []);
  * const { count } = await ctx.query.invoices({ name: "default", where: { due_on: { lt: from } }, aggregate: { count: true } }); // no by: no rows
- * const sums = await ctx.query.invoices({ name: "default", where: { customer_id: { in: ids } }, aggregate: { count: true, sum: ["net"], by: ["currency", { month: "due_on" }] } });
- * const lines = sums.rows.map((s) => [s.key.currency, s.key.due_on, s.count, s.sum.net]);
+ * const sums = await ctx.query.invoices({ name: "default", where: { customer_id: { in: ids } }, aggregate: { count: true, sum: ["net"], by: ["currency", { month: "due_on" }] } }); // sums.rows[0]?.key.due_on
  */
 /** The name alone decides what a row holds: a read lists no fields and adds no joins. */
 type Read = {
@@ -52,8 +51,9 @@ type Groups = { rows: readonly (Totals & { key })[]; next }; // with by: no over
 
 /** Written values, by the kind the catalogue gives a field. */
 const WRITES = `/** Values are written as rows show them, instants with a zone; a link is its id (to one of several models { model, id }), a file whole as a row or a tool answered it, null clears. */
-type Save<Rows> = { [Model]: (rows: Rows, options?: { key?: string }) => Promise<Receipt> }; // key: to retry one write
-type Receipt = { kind: "committed"; output; records: { model, id, revision }[] } | // nested rows too: .find((r) => r.model === "orders")?.id
+type Save<Rows> = { [Model]: (rows: Rows, options?: { key?: string }) => Promise<Receipt> }; // key: to retry one write`;
+/** What a write or a start answers. */
+const RECEIPT = `type Receipt = { kind: "committed"; output; records: { model, id, revision }[] } | // nested rows too: .find((r) => r.model === "orders")?.id
   { kind: "pending_approval"; request_id; records };`;
 
 /** A call of `ctx` longer than this many characters is left to `describe_workspace`: every turn pays for the reference. */
@@ -68,7 +68,7 @@ const MEMBERS: readonly {
 	{
 		group: 'runs',
 		answer: 'Run',
-		about: 'Automation runs, newest first, limit ≤500.'
+		about: 'Automation runs, newest first, limit ≤500. An AutomationName is one the catalogue lists.'
 	},
 	{
 		group: 'logs',
@@ -161,11 +161,12 @@ const memberLines = (held: Held): readonly string[] =>
 		return [...(whole ? [`  /** ${about} */`] : []), `  ${group}: {`, ...calls.map((call) => `    ${call}`), '  };'];
 	});
 
-/** What `ctx` holds for a step that writes, and for one that only reads: beside its records, the members `held`. */
-const clientApi = (writes: boolean, held: Held): string =>
+/** The reference in the system prompt: `ctx` as this step holds it, no call of it that the step does not. */
+export const codeModeApi = (held: Held): string =>
 	[
 		READS,
-		...(writes ? [WRITES] : []),
+		...(held('write') ? [WRITES] : []),
+		...(['write', 'run', 'sync_control'].some(held) ? [RECEIPT] : []),
 		`type Approval = ${CLIENT_ANSWERS.Approval};`,
 		`type Revision = ${CLIENT_ANSWERS.Revision};`,
 		...MEMBERS.flatMap((member) =>
@@ -177,23 +178,29 @@ const clientApi = (writes: boolean, held: Held): string =>
 		'  query: { [Model]: (read: Read) => Promise<Page | Totals | Groups> };',
 		"  /** A record's revisions, oldest first. */",
 		'  history(model: Model, id: Id, options?: { at: { instant: string } | { revision: number } }): Promise<Revision[]>;',
-		...(writes
+		...(held('write')
 			? [
 					`  /** Each saves its list, all or none. ≤${LIMITS.act.rows.toLocaleString('en-US')} rows, ≤${LIMITS.act.inputBytes / 1_048_576} MiB, one approval. */`,
 					'  create: Save<NewRow[]>; // give id: crypto.randomUUID() to name it later in a transaction',
 					'  update: Save<{ target: { id, revision }; set: Changes }[]>; // revision as last read',
 					'  delete: Save<{ target: { id, revision } }[]>;',
 					'  import: Save<{ rows: NewRow[]; on_conflict: "update" | "keep" | "refuse"; dry_run?: true }>; // matches rows by the model\'s key',
-					'  transaction(writes: Write[], options?): Promise<Receipt>; // all or none: [ctx.create.orders([…]), ctx.update.customers([…])], not awaited',
-					'  /** Starts an automation; the person confirms. A call answers its output, a job { kind, output: { id, ids } } at once. A list of inputs is one run each. */',
-					'  run(automation: string, input: object | object[]): Promise<output | Receipt>;',
-					'  sync_control(model: string, sync: string, input: Input /* describe_workspace "<model>.<sync>" */): Promise<Receipt>;'
+					'  transaction(writes: Write[], options?): Promise<Receipt>; // all or none: [ctx.create.orders([…]), ctx.update.customers([…])], not awaited'
 				]
+			: []),
+		...(held('run')
+			? [
+					'  /** Starts an automation; the person confirms. A call answers its output, a job { kind, output: { id, ids } } at once. A list of inputs is one run each. */',
+					'  run(automation: AutomationName, input: object | object[]): Promise<output | Receipt>;'
+				]
+			: []),
+		...(held('sync_control')
+			? ['  sync_control(model: string, sync: string, input: Input /* describe_workspace "<model>.<sync>" */): Promise<Receipt>;']
 			: []),
 		'  approvals: {',
 		'    list(filter?: { model?: Model; records?: string[]; ids?: string[]; all?: boolean }): Promise<Approval[]>; // open ones unless all',
 		'    get(id: string): Promise<Approval | null>;',
-		...(writes
+		...(held('approvals.decide')
 			? ['    decide(id: string, decision: { revision: number; decision: "approve" | "reject" | "request_changes" | "withdraw"; reason?: string }): Promise<object>; // the person confirms']
 			: []),
 		'  };',
@@ -203,12 +210,3 @@ const clientApi = (writes: boolean, held: Held): string =>
 		'};',
 		`// Beside ctx a script has ${SCRIPT_VALUES.join(', ')} and ES2025: nothing else is there.`
 	].join('\n');
-
-/** The reference in the system prompt: `ctx` as this step holds it. */
-export const codeModeApi = ({
-	client,
-	held
-}: {
-	readonly client: 'reads' | 'writes';
-	readonly held: Held;
-}): string => clientApi(client === 'writes', held);

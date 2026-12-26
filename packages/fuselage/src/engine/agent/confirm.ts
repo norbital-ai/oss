@@ -9,7 +9,7 @@ import type { Authority } from '../contracts.ts';
 import { sql } from '../db/sql.ts';
 import type { EngineError } from '../errors.ts';
 import { failedResult } from './calls.ts';
-import { crossing, errorIn, summarizeCrossing } from './code-mode-trace.ts';
+import { crossing, errorIn, runsIn, summarizeCrossing } from './code-mode-trace.ts';
 import { bound, wholeResult } from './context.ts';
 import { changedActs, checkEdits, editedCall } from './edits.ts';
 import { given, isObj, j } from './json.ts';
@@ -185,7 +185,7 @@ const claim = Effect.fnUntraced(function* (answering: Answering) {
 const traceTo = Effect.fnUntraced(function* (
 	{ card: { row }, target }: Answering,
 	from: number,
-	came: { readonly ok: boolean; readonly summary: string | undefined }
+	came: Omit<Parameters<typeof crossing>[2], 'ms'>
 ) {
 	const before = row.content.trace ?? [],
 		ms = (yield* Clock.currentTimeMillis) - from;
@@ -258,7 +258,7 @@ const runSaved = Effect.fnUntraced(function* (
 		summary = summarizeCrossing(target.name, target.input, result);
 	return given({
 		whole: { ...edited, ...said, rest: REST_NOT_RUN },
-		trace: yield* traceTo(answering, from, { ok: failed === undefined, summary }),
+		trace: yield* traceTo(answering, from, { ok: failed === undefined, summary, runs: runsIn(result, more) }),
 		made,
 		sessionAuthority
 	});

@@ -119,6 +119,8 @@ export type HostTool = {
 	 * call's `job` as `id`): a generation closing under it writes no line for it, and holds no record of it.
 	 */
 	reports_end?: true;
+	/** The main agent's alone, never a sub-agent's: it commits, merges, or runs the tests of what every agent of the conversation wrote. */
+	child?: false;
 	/** The call's `files: [{ id }]` are read for it, as `run_js`'s are. */
 	files?: true;
 	/** Whether this call waits for the person's confirmation card (it sends, submits or saves); an envoy is refused it. */

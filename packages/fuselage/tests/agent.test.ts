@@ -79,14 +79,14 @@ const row = (
 type Step = Ai['Service']['infer'];
 describe('guidance follows the tools actually available', () => {
 	it('adds what source is only to an author, and names no tool or step', () => {
-		expect(system({ authors: false, api: '' })).not.toContain('# Source');
-		expect(system({ authors: false, api: '' })).toContain('Source editing is unavailable');
-		const prompt = system({ authors: true, api: '' });
+		expect(system({ authors: false, child: false, api: '' })).not.toContain('# Source');
+		expect(system({ authors: false, child: false, api: '' })).toContain('Source editing is unavailable');
+		const prompt = system({ authors: true, child: false, api: '' });
 		expect(prompt).toContain('# Source');
 		expect(prompt).not.toMatch(/workspace_list|workspace_grep|workspace_glob|workspace_lang|run_tool|fuselage-primer|\bhost\b/);
 	});
 	it('a channel conversation gets its own guidance and the native-question rule', () => {
-		const prompt = system({ envoy: 'Desk', authors: false, api: '' });
+		const prompt = system({ envoy: 'Desk', authors: false, child: false, api: '' });
 		expect(prompt).toContain('You are Desk, answering on a messaging channel.');
 		expect(prompt).toContain('Never repeat what a card shows.');
 	});
@@ -253,7 +253,7 @@ describe('the context projection', () => {
 		]);
 	});
 	it('the system prompt is the kernel, the Code Mode API, brief, envoy, task, source note and identity: no skills, date or conversation state', () => {
-		const s = system({ envoy: 'Norbius', brief: 'Brief.', task: 'Task.', authors: false, api: 'declare const ctx: {};' });
+		const s = system({ envoy: 'Norbius', brief: 'Brief.', task: 'Task.', authors: false, child: false, api: 'declare const ctx: {};' });
 		// what every conversation shares first (the brief), then the envoy's channel guidance and its task
 		expect(s).toContain('\n\n# Brief\nBrief.\n\nYou are Norbius');
 		expect(s.endsWith('\n\nTask.')).toBe(true);
@@ -265,7 +265,7 @@ describe('the context projection', () => {
 		// and it may not narrate the workspace's own checks
 		expect(s).toContain("Never describe the workspace's own automated checks");
 		// the author's source note follows the shared parts
-		const layout = system({ brief: 'Brief.', authors: true, api: '' });
+		const layout = system({ brief: 'Brief.', authors: true, child: false, api: '' });
 		expect(layout.indexOf('# Brief')).toBeLessThan(layout.indexOf('# Source'));
 		expect(layout).not.toMatch(/workspace_list|workspace_grep|workspace_glob|workspace_lang/);
 	});

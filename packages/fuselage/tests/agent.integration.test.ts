@@ -2626,9 +2626,11 @@ describe('in-app turns', () => {
 					// its report wakes the idle parent, which reads the task and answers
 					while (!(yield* agent.transcript(c)).some((r) => r.text === 'The lamp quote check finished.')) yield* Effect.sleep('10 millis');
 					yield* Effect.gen(function* () {
-						// subagent never receives approval-gated tools like `act`
-						const childReq = ai.requests.find((r) => texts(r).join('\n').includes('Task lamp'));
-						expect(toolNames(required(childReq))).not.toContain('act');
+						// it reads and writes as the person does; what is the main agent's alone is not there
+						const childReq = required(ai.requests.find((r) => texts(r).join('\n').includes('Task lamp')));
+						expect(required(childReq.system)).toContain('# Subagent');
+						expect(childReq.system).toContain('create: Save<');
+						expect(childReq.system).not.toContain('decide(');
 						expect((yield* agent.transcript(c)).find((r) => r.meta?.tag === 'report')).toMatchObject({
 						role: 'user',
 						text: `<task id="${task}" state="completed">\n<summary>Background task completed: Check lamp quotes</summary>\n<task_result>\nChecked the Task lamp quotes.\n</task_result>\n</task>`
@@ -2640,6 +2642,66 @@ describe('in-app turns', () => {
 						source: []
 					});
 					}).pipe(Effect.provide(fixture.context));
+				})
+			)
+	);
+
+	it.live(
+		"a sub-agent's write waits on its card, which its report brings to the person; approved, it goes on and reports what it wrote",
+		() =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const title = 'Subagent lamp';
+					const route: Step = (request) => {
+						const seen = JSON.stringify(request.messages);
+						if (request.system?.includes('# Subagent') === true)
+							return request.messages.some(({ role }) => role === 'tool')
+								? say('Made the quote.')(request)
+								: useWrites({ 'quotes.create': [{ title }] })(request);
+						if (seen.includes('state=\\"completed\\"')) return say('The quote is made.')(request);
+						if (seen.includes('state=\\"confirm\\"'))
+							return (seen.includes('task_id') ? say('It waits for you.') : use('task', { action: 'read' }))(request);
+						const started = /<task id=\\+"([\w-]+)/.exec(seen)?.[1];
+						return (
+							started === undefined
+								? use('task', { description: 'Make a lamp quote', prompt: 'Create the quote.' })
+								: use('wait', { jobs: [started], seconds: 20 })
+						)(request);
+					};
+					const fixture = yield* setup(Array.from({ length: 8 }, () => route));
+					const { agent, user, t } = fixture;
+					// a report wakes the idle parent by itself, on the live clock
+					const said = (conversation: string, text: string) =>
+						Effect.gen(function* () {
+							while (!(yield* agent.transcript(conversation)).some((r) => r.text === text)) yield* Effect.sleep('10 millis');
+						});
+					const { ann, c } = yield* Effect.gen(function* () {
+						const ann = yield* user('ann', { team: 'rep' });
+						const c = yield* agent.start({ owner: ann });
+						yield* agent.post({ conversation: c, as: { member: ann }, text: 'Have a sub-agent make a lamp quote' });
+						yield* agent.drain(c);
+						return { ann, c };
+					}).pipe(Effect.provide(fixture.context));
+					yield* said(c, 'It waits for you.');
+					const answers = (yield* agent.transcript(c)).flatMap(({ role, content }) => (role === 'tool' ? [content.result] : []));
+					expect(answers.slice(1)).toMatchObject([
+						{ report: 'arrived' },
+						{ tasks: [{ title: 'Make a lamp quote', status: 'waits for the person' }] }
+					]);
+					const child = yield* Effect.gen(function* () {
+						const report = (yield* agent.transcript(c)).flatMap(({ meta }) => (meta?.tag === 'report' ? [meta] : []))[0];
+						expect(report).toMatchObject({ held: true });
+						const child = required(report).conversation;
+						// nothing is written until the person says so, on the sub-agent's own card
+						expect(yield* quotes(t, title)).toEqual([]);
+						yield* approveHeld(fixture, child, ann);
+						return child;
+					}).pipe(Effect.provide(fixture.context));
+					yield* said(c, 'The quote is made.');
+					expect(yield* quotes(t, title)).toEqual([{ title, created_by: ann }]);
+					expect((yield* agent.transcript(child)).find((r) => r.role === 'tool')?.content.trace).toMatchObject([
+						{ tool: 'act', ok: true, summary: 'committed (1 quotes)' }
+					]);
 				})
 			)
 	);

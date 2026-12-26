@@ -109,9 +109,25 @@ function btoa(data: string): string;
 function structuredClone<T>(value: T): T;`;
 
 /** The SDK's own values a page imports, which a script finds declared. */
-const SDK_VALUES = `const Instant: typeof SdkInstant;
-const PlainDate: typeof SdkPlainDate;
-const instance_id: typeof sdk_instance_id;`;
+const SDK_VALUES = `const Instant: typeof Sdk.Instant;
+const PlainDate: typeof Sdk.PlainDate;
+const instance_id: typeof Sdk.instance_id;`;
+/** The SDK's own types a workspace's source imports, which a script names as they are. */
+const SDK_TYPES = `type Cursor = Sdk.Cursor;
+type Decimal = Sdk.Decimal;
+type FileRef = Sdk.FileRef;
+type Id<C extends string> = Sdk.Id<C>;
+type Instant = Sdk.Instant;
+type PlainDate = Sdk.PlainDate;
+type Point = Sdk.Point;
+type ModelName = Sdk.ModelName;
+type AutomationName = Sdk.AutomationName;
+type QueryRow<C extends string, N = 'default', X = never> = Sdk.QueryRow<C, N, X>;
+type Row<C, N = 'default'> = Sdk.Row<C, N>;
+type Where<C, N = 'default'> = Sdk.Where<C, N>;
+type CreateInput<C> = Sdk.CreateInput<C>;
+type UpdateInput<C> = Sdk.UpdateInput<C>;
+type WriteInput<N> = Sdk.WriteInput<N>;`;
 /** Every value a script finds beside `ctx` and the language, by name: what the reference closes with. */
 export const SCRIPT_VALUES: readonly string[] = [
 	'input',
@@ -204,24 +220,23 @@ export function buildCodeModeScopeDts(
 	options: { readonly files: boolean }
 ): string {
 	return [
-		"import type { CodeModeScriptInput, Cursor as SdkCursor, Decimal as SdkDecimal, FileRef as SdkFileRef, Id as SdkId, Instant as SdkInstant, Json as SdkJson, PlainDate as SdkPlainDate, ScriptCtx, instance_id as sdk_instance_id } from '@norbital-ai/fuselage';",
+		"import type * as Sdk from '@norbital-ai/fuselage';",
 		'export {};',
 		...(workspace === undefined
 			? []
 			: [scriptNames(workspace.manifest, workspace.authority, workspace.scope)]),
 		'declare global {',
-		'type Json = SdkJson;',
+		'type Json = Sdk.Json;',
 		...(workspace === undefined
 			? []
 			: [
-					`const ctx: ScriptCtx<${JSON.stringify(workspace.authority.actor.kind)}>;`,
-					// (the names a shape is told in, which a page imports)
-					'type Id<M extends string> = SdkId<M>; type Cursor = SdkCursor; type Decimal = SdkDecimal; type FileRef = SdkFileRef; type Instant = SdkInstant; type PlainDate = SdkPlainDate;',
+					`const ctx: Sdk.ScriptCtx<${JSON.stringify(workspace.authority.actor.kind)}>;`,
+					SDK_TYPES,
 					SDK_VALUES,
 					// (and those the reference declares, as `ctx` answers them)
 					ANSWER_TYPES
 				]),
-		`type CodeModeInput = CodeModeScriptInput<${options.files}>;`,
+		`type CodeModeInput = Sdk.CodeModeScriptInput<${options.files}>;`,
 		SCRIPT_GLOBAL_MEMBERS,
 		'}'
 	].join('\n');

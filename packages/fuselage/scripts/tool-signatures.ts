@@ -97,7 +97,7 @@ const written = (type: ts.Type, depth = Infinity, top = false): string => {
 		name = alias === undefined || top ? undefined : NAMED.get(alias);
 	if (name !== undefined) return name;
 	if (alias === 'Json') return 'Json';
-	if (type.isStringLiteral() && type.value === AUTOMATION) return 'string';
+	if (type.isStringLiteral() && type.value === AUTOMATION) return 'AutomationName';
 	if (alias === 'Id' || alias === 'TextId' || (type.flags & ts.TypeFlags.TemplateLiteral && plain(type) === ID_TEXT)) return 'Id';
 	const arms = present(type);
 	// (beside `undefined` the alias is lost)

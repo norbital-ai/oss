@@ -29,10 +29,7 @@ const roots = () => {
 	const text = readFileSync(join(root, 'src/engine/agent/code-mode-scope.ts'), 'utf8');
 	return [
 		...new Set([
-			...[...text.matchAll(/import type \{([^}]+)\} from '@norbital-ai\/fuselage'/g)].flatMap(([, names = '']) =>
-				names.split(',').map((name) => name.trim().split(' as ')[0] ?? '')
-			),
-			...[...text.matchAll(/\$\{SDK\}\.(\w+)/g)].map(([, name = '']) => name),
+			...[...text.matchAll(/(?:\bSdk|\$\{SDK\})\.(\w+)/g)].map(([, name = '']) => name),
 			// `names.ts` augments it here
 			'Names',
 			'Check',

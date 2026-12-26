@@ -69,24 +69,9 @@ type NumericKind<K> = K extends { kind: 'decimal' | 'money' | 'sum' }
 		: K;
 type Ordered = { kind: NumKind | 'date' | 'instant' | 'time' | 'text' | 'seq' };
 
-type ScalarVar = 'actor.id' | 'actor.email' | 'actor.phone' | 'actor.visitor' | 'actor.instance' | 'actor.party';
-type VarRule = {
-	'actor.id': 'a ref to sys_user (created_by, updated_by)';
-	'actor.email': "a text field with format 'email'";
-	'actor.phone': "a text field with format 'phone'";
-	'actor.visitor': 'a text field';
-	'actor.instance': 'a ref to sys_integration';
-	'actor.party': 'a ref field';
-};
-// A var a position refuses matches an arm whose required `error` no literal carries: the type error names the rule.
-type WrongVar<V extends ScalarVar, Rule = never> = V extends ScalarVar
-	? { var: V; error: [Rule] extends [never] ? `${V} matches only ${VarRule[V]}` : Rule }
-	: never;
 // Operands a value position admits, by kind; S = static (check, unique, ref `where`).
-type Dyn<K, S extends boolean> = S extends true
-	? WrongVar<ScalarVar, 'a check, unique or ref where takes no actor variable; filter by actor in a policy query grant or a read'>
-	: DynOk<K> | WrongVar<Exclude<ScalarVar, DynOk<K>['var']>>;
-type DynOk<K> =
+type Dyn<K, S extends boolean> = S extends true ? never : ActorVar<K>;
+type ActorVar<K> =
 	| (K extends { kind: 'text'; format: 'email' } ? { var: 'actor.email' } : never)
 	| (K extends { kind: 'text'; format: 'phone' } ? { var: 'actor.phone' } : never)
 	/** The anonymous identity (`__Host-fuselage-visitor`): guest-owned rows on a text field, scoped per browser. */

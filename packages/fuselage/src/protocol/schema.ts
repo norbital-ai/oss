@@ -592,7 +592,9 @@ export const ScriptTraceEntry = Schema.Struct({
 	args: Schema.optionalKey(Schema.String),
 	ms: Schema.Number,
 	ok: Schema.Boolean,
-	summary: Schema.optionalKey(Schema.String)
+	summary: Schema.optionalKey(Schema.String),
+	/** The automation runs it started, or its write queued. */
+	runs: Schema.optionalKey(Schema.Array(Schema.String))
 });
 export type ScriptTraceEntry = typeof ScriptTraceEntry.Type;
 /** The built-in models whose writes set the workspace up: a card for one is never allowed for the session. */
@@ -678,11 +680,12 @@ export const AgentRow = Schema.Struct({
 	question: Schema.optionalKey(AgentQuestion),
 	answered: Schema.optionalKey(Schema.Literal(true)),
 	answer_to: Schema.optionalKey(Schema.String),
-	/** A sub-agent's report in its parent (tag `report`): which sub-agent, and whether it asks something. */
+	/** A sub-agent's report in its parent (tag `report`): which sub-agent, whether it asks something, and whether a call of its waits for the person. */
 	report: Schema.optionalKey(
 		Schema.Struct({
 			conversation: Schema.String,
-			asked: Schema.optionalKey(Schema.Literal(true))
+			asked: Schema.optionalKey(Schema.Literal(true)),
+			held: Schema.optionalKey(Schema.Literal(true))
 		})
 	),
 	/** Who wrote it, and a failed turn's reason (staff only). */

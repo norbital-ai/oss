@@ -20,6 +20,7 @@ import type {
 	Convert,
 	Drivers,
 	Files,
+	Geo,
 	GuestIsolates,
 	Http,
 	Images,
@@ -64,6 +65,7 @@ export type AgentEngine = {
 	/** What an automation's facilities are answered by, and a script's (`tools/facilities.ts`) with them. */
 	facilities?: FacilitiesShape | undefined;
 	web?: WebRead['Service'] | undefined;
+	geo?: Geo['Service'] | undefined;
 	browser?: Browser['Service'] | undefined;
 	/** The live links a script's `ctx.request` goes through. */
 	drivers?: Drivers['Service'] | undefined;

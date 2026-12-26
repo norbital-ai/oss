@@ -118,7 +118,7 @@ export type ToolContext = {
 	/** Target seen at review, supplied by the stored card only. */
 	reviewedRevision?: string | undefined;
 	delegation: boolean;
-	/** A sub-agent's turn: no plan of its own and no sub-agents (one level deep). */
+	/** A sub-agent's turn: it reads and writes as the person does; plans, sub-agents, approvals and settings are its main agent's. */
 	child: boolean;
 	mcp: McpConnections;
 	/** The host's runtime log (`logs`, `automation_runs { id }`). */
@@ -193,6 +193,10 @@ export type ToolContext = {
 			task?: string | undefined;
 		}): Effect.Effect<{ id: string; running: boolean } | { error: string }, EngineError>;
 		read(task: string): Effect.Effect<Json, EngineError>;
+		/** This conversation's sub-agents, newest first: each one's id, title and status. */
+		list(): Effect.Effect<Json, EngineError>;
+		/** Whether an id is one of this conversation's sub-agents. */
+		owns(task: string): Effect.Effect<boolean, EngineError>;
 		stop(task: string): Effect.Effect<Json, EngineError>;
 		/** How many of this conversation's sub-agents are working. */
 		running(): Effect.Effect<number, EngineError>;

@@ -184,7 +184,8 @@ function rowText(m: EngineManifest, { model, query }: Read, noted: (about: strin
 				const row = at(`${path}.${relation}`);
 				return [keyText(relation), relationships[`${of}.${relation}`] === undefined ? listOf(row) : `${row} | null`] as const;
 			});
-		return noted(of, `${kept ? 'Kept & ' : ''}${objectText([...own, ...joined])}`);
+		// a joined row has fewer fields than its model's own: its name says so
+		return noted(path === model ? of : `joined_${of}`, `${kept ? 'Kept & ' : ''}${objectText([...own, ...joined])}`);
 	};
 	return at(model);
 }

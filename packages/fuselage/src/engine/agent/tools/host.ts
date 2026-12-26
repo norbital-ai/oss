@@ -42,7 +42,10 @@ const hostTools = (x: ToolContext): readonly HostTool[] => {
 	if (!task && !(x.inApp && internal(a))) return [];
 	const authors = x.draft !== undefined || (!task && x.workspace !== undefined && a.admin);
 	return host_tools.filter(
-		(host) => (authors || !isStudioAuthoringTool(host)) && (!(x.child || task) || !asksApproval(host))
+		(host) =>
+			(authors || !isStudioAuthoringTool(host)) &&
+			(!(x.child || task) || !asksApproval(host)) &&
+			!(x.child && host.child === false)
 	);
 };
 const mayUse = ({ audience, authority: a }: ToolContext, host: HostTool): boolean =>

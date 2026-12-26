@@ -52,7 +52,7 @@ const profileOf = ({ audience, authority: a, conv, engine, mode }: ToolContext):
 
 /** `browses`: the person's scripts have the whole of `ctx.browser`, not its `download` alone. */
 export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): { readonly browses: boolean } {
-	const { convert, facilities, files, web } = x.engine;
+	const { convert, facilities, files, geo, web } = x.engine;
 	if (facilities === undefined || files === undefined) return { browses: false };
 	const theirs: FacilityFiles = {
 		store: (bytes, file) => filed(storeFile(x, files, { ...file, bytes })),
@@ -93,7 +93,7 @@ export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): 
 			const [first = null, options] = args;
 			return cross({ _tag: member, args: member === 'convert.document' ? [first, owned(options)] : args });
 		});
-	add(geoTool, ({ member, args }) => cross({ _tag: member, args }));
+	if (geo?.off !== true) add(geoTool, ({ member, args }) => cross({ _tag: member, args }));
 	if (profile !== undefined) bindViewPage(x, add, profile);
 	return { browses: profile !== undefined };
 }

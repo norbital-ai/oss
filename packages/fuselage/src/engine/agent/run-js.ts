@@ -30,7 +30,7 @@ import { checkScript, type ScriptTypes } from './code-mode-check.ts';
 import { explainInputBlockCollision } from './code-mode-input-blocks.ts';
 import { formatCodeModeFailure, formatCodeModeSuccess, resultWarnings } from './code-mode-result.ts';
 import { CLIENT_CALLS, clientHead, type ClientFacts, scriptCall } from './client-calls.ts';
-import { crossing, errorIn, summarizeCrossing } from './code-mode-trace.ts';
+import { crossing, errorIn, runsIn, summarizeCrossing } from './code-mode-trace.ts';
 import { isValidUtf8 } from './ingest.ts';
 import { given, isList, isObj } from './json.ts';
 import { permissionScopeOf } from './permission-scope.ts';
@@ -178,7 +178,7 @@ const callTool = Effect.fnUntraced(function* (
 		called = scriptCall(name, input) ?? name,
 		failed = errorIn(result);
 	const summary = summarizeCrossing(name, input, result);
-	left.trace.push(crossing(left.trace, { name, input }, { ms, ok: failed === undefined, summary }));
+	left.trace.push(crossing(left.trace, { name, input }, { ms, ok: failed === undefined, summary, runs: runsIn(result, more) }));
 	if (more !== undefined) left.more.push(`${called} also left ${JSON.stringify(more)}`);
 	if (failed !== undefined) left.failed.push(`${called}: ${failed}`);
 	// a failed call throws at its line with the tool's own words, never a value the script reads on past

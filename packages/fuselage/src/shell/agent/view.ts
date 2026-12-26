@@ -128,8 +128,9 @@ export function modelDividers(rows: readonly AgentRow[]): ReadonlyMap<string, st
 export function childStatus(
 	rows: readonly AgentRow[],
 	status: 'idle' | 'running' | 'stopped' | undefined
-): 'running' | 'stopped' | 'failed' | 'asking' | 'done' {
+): 'running' | 'stopped' | 'failed' | 'asking' | 'waiting' | 'done' {
 	if (status === 'stopped') return 'stopped';
+	if (rows.some((r) => r.state === 'confirm')) return 'waiting';
 	const last = rows.findLast((r) => r.role === 'assistant');
 	if (
 		rows.some((r) => r.state === 'streaming' || r.state === 'running') ||
@@ -150,6 +151,16 @@ export const exchangeOf = (rows: readonly AgentRow[]): readonly AgentRow[] =>
 				!!r.text &&
 				(r.role === 'user' || (r.role === 'assistant' && (r.tag === 'reply' || r.tag === 'failed')))
 		);
+
+/** The sub-agents whose latest report says a call of theirs waits for the person. */
+export function held_agents(rows: readonly AgentRow[]): readonly string[] {
+	const latest = new Map(
+		rows.flatMap(({ report }) =>
+			report === undefined ? [] : [[report.conversation, report.held === true] as const]
+		)
+	);
+	return [...latest].flatMap(([id, held]) => (held ? [id] : []));
+}
 
 /** The detached work a conversation started, in the order it started: each sub-agent and each automation run, once. */
 export function background(

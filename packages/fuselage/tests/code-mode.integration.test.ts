@@ -1230,7 +1230,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		for (const path of ['quotes.erp', 'quotes.push_only', 'ctx.approve.quotes', 'ctx.erase.quotes', 'describe_workspace'])
 			expect(await takes(path), path).toBeUndefined();
 		await expect(takes('ctx.query.ghost')).rejects.toThrow('ReadableName');
-		const api = codeModeApi({ client: 'writes', held: () => true });
+		const api = codeModeApi(() => true);
 		// the canonical filter operators ride the reference (no invented `neq` / `starts_with`), with every option a read takes
 		expect(api).toContain('in');
 		expect(api).toContain('like');

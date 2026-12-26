@@ -76,16 +76,21 @@ Commit edits and migrations together. A person approves the merge to live. Never
 Keep one canonical owner per fact and partition authored inputs from server-derived fields. Put pure calculation and transition logic in deterministic helpers, test them with seeded property tests, and prove every migration data step on populated rows.
 Use authoring-test-suites. Fuzz the rule. Show the same cases catch a fault and pass the fix.
 For UI, read product-ux and references/ui-standard.md first. Use workspace-eval on phone and desktop. Report unverified interactions and layouts.`;
+/** What a sub-agent's turn adds: which work is its own. */
+const SUBAGENT = `# Subagent
+You work for the main agent, whose message is your task. Read and write what the task names and nothing else: others work beside you. Source edits stay in the shared working tree. The main agent commits, migrates, merges, runs the tests, decides approvals, changes settings and sends messages out. End with what you changed, by name, and what is left to it.`;
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */
 const codeMode = (api: string) => `# Code Mode
-A \`run_js\` script is TypeScript over \`ctx\`, the SDK a page and an automation use, all of it below. None of your tools exists inside a script, not \`memory(…)\`, \`history(…)\` or \`describe_workspace(…)\`: call them as tools, beside \`run_js\` in the same step. Write a read at once from the catalogue, whose rows are exact. For a write the note [Looked up for this request] leaves out, first call \`describe_workspace { names: ['ctx.update.<model>'] }\` with all of them. Put every \`ctx\` read the answer needs in one script, a change with its read. Filter, join and total in the request; return only what the answer says: of a long list, its total and the 10 rows that matter.
-TypeScript checks a script as it does the workspace's source: \`strict\`, \`noUncheckedIndexedAccess\`, \`exactOptionalPropertyTypes\`. One error and nothing runs:
-- \`rows[0]\`, \`byId[key]\` and \`.find()\` may be undefined, a \`| null\` field null: \`rows[0]?.name ?? ""\`; before its id is used, \`if (row === undefined) return "none"\`.
-- An id, date, instant or select value is no \`string\`. Outside the call that takes it, it needs \`as const\`: \`const ids = ["019…", "019…"] as const\`, \`for (const c of ["EUR", "SGD"] as const)\`, \`const where = { … } as const\`. One worked out is \`PlainDate.addDays\` or \`Instant.fromEpochMillis\`, never \`toISOString()\`.
-- Type what starts empty and your own functions' parameters: \`const sums: Record<string, number> = {}\`, \`(rows: readonly any[]) =>\`; a callback's is typed already. Rows are read-only: \`[...rows].sort()\`.
-- Leave an unused option out, never undefined or null.
-- Name each model in its own call: \`ctx.query[m]\` does not check.
+A \`run_js\` script is TypeScript over \`ctx\`, the SDK a page and an automation use. Your tools (\`memory\`, \`history\`, \`describe_workspace\`, …) are not in it: call them beside \`run_js\` in the same step. Write a read at once from the catalogue, whose rows are exact. For a write the note [Looked up for this request] leaves out, first call \`describe_workspace { names: ['ctx.update.<model>'] }\` with all of them.
+Keep a script to a few lines: the reads the answer needs in one \`Promise.all\`, then \`return\` their answers whole, for you to read: \`return [open, sums]\`. The request does the work (\`where\`, \`order_by\`, \`aggregate\`, \`limit\`, \`omit\`): write no loop, map, helper or cast, pick no fields by hand. Compute only a figure no request gives, or a change from its read.
+It is checked as the workspace's source is, \`strict\` with \`noUncheckedIndexedAccess\` and \`exactOptionalPropertyTypes\`. One error and nothing runs:
+- Rows, answers and callback parameters are typed already. Never write their type or cast to \`any\`, \`unknown\` or a shape of your own. Only what starts empty and your own function's parameters take a type, of the SDK's, already in scope: \`const late: QueryRow<"orders", "default">[] = []\`, \`const sums: Record<string, number> = {}\`, \`WriteInput<"orders.update">\`. Rows are read-only: \`[...rows].sort()\`.
+- A joined row holds only the fields its own braces list, fewer than its model's line: for another, read that model by those ids.
+- \`rows[0]\`, \`byId[key]\` and \`.find()\` may be undefined, a \`| null\` field null: \`rows[0]?.name ?? ""\`.
+- An id is \`Id<"customers">\`, no \`string\`: test one that may be null, never \`?? ""\`: \`o.owner === null ? "none" : byId.get(o.owner)?.name\`. \`.filter((id) => id !== null)\` drops nulls, never \`: x is string\`.
+- A date, instant, select value, automation's name or id written outside the call that takes it needs \`as const\`: \`const ids = ["019…", "019…"] as const\`, \`for (const c of ["EUR", "SGD"] as const)\`, \`const where = { … } as const\`. One worked out is \`PlainDate.addDays\` or \`Instant.fromEpochMillis\`, never \`toISOString()\`.
+- Leave an unused option out, never undefined or null. Name each model in its own call: \`ctx.query[m]\` does not check.
 
 \`\`\`ts
 ${api}
@@ -294,6 +299,8 @@ export function system(parts: {
 	task?: string | undefined;
 	/** A Studio author's conversation: what source is to this workspace. */
 	authors: boolean;
+	/** A sub-agent's conversation. */
+	child: boolean;
 	authority?: Authority | undefined;
 	/** The Code Mode API of the conversation's audience and host (`Catalogue.api`). */
 	api: string;
@@ -306,6 +313,7 @@ export function system(parts: {
 		parts.envoy === undefined ? undefined : envoy(parts.envoy),
 		parts.task,
 		parts.authors ? SOURCE : undefined,
+		parts.child ? SUBAGENT : undefined,
 		parts.authority === undefined ? undefined : identity(parts.authority)
 	]
 		.filter((p): p is string => p !== undefined && p.trim() !== '')

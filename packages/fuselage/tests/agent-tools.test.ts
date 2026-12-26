@@ -351,6 +351,8 @@ const ctx = (
 			subagent: {
 				task: () => Effect.succeed({ id: 'child', running: false }),
 				read: () => Effect.succeed(null),
+				list: () => Effect.succeed([]),
+				owns: () => Effect.succeed(false),
 				stop: () => Effect.succeed(null),
 				running: () => Effect.succeed(0),
 				report: () => Effect.succeed(false)
@@ -788,7 +790,7 @@ it.effect('omits the script API and instructions when the host has no guest runt
 		const c = yield* catalogue({ ...x, engine: { ...x.engine, guest: undefined } });
 		expect(c.direct.map((t) => t.name)).not.toContain('run_js');
 		expect(c.api).toBe('');
-		expect(system({ api: c.api, authors: false })).not.toContain('# Code Mode');
+		expect(system({ api: c.api, authors: false, child: false })).not.toContain('# Code Mode');
 	})
 );
 
@@ -986,6 +988,7 @@ describe('tool schemas', () => {
 				// the JSON Schema each tool is offered with, its definitions included
 				for (const t of tools) {
 					const schema = t.input;
+					expect(Predicate.isObject(schema) && schema['type'], `${t.name}: Moonshot refuses a form with no type at its root`).toBe('object');
 					walk(schema, t.name);
 					const defs = Predicate.isObject(schema) ? schema['$defs'] : undefined;
 					if (Predicate.isObject(defs))
@@ -2468,16 +2471,16 @@ describe('describe_workspace', () => {
 				expect(takes).toMatch(/\{ kind: "foreign"; shipping_terms: "CIF" \| "FOB" \}/);
 				expect(takes).not.toMatch(/\b(any|unknown|never)\b/);
 				const adminPrompt = system({
-					authors: false,
+					authors: false, child: false,
 					authority: adminAuth,
 					api: 'declare const ctx: {};'
 				});
 				expect(adminPrompt).toContain(
 					'Administrators hold full access across all workspace models and settings regardless of team policies'
 				);
-				expect(adminPrompt).toContain('None of your tools exists inside a script');
+				expect(adminPrompt).toContain('are not in it: call them beside');
 				const staffPrompt = system({
-					authors: false,
+					authors: false, child: false,
 					authority: staffAuth,
 					api: 'declare const ctx: {};'
 				});
@@ -5969,9 +5972,8 @@ describe('a sub-agent', () => {
 				expect(yield* result(parent, 'task', { action: 'stop', task_id: 'child' })).toMatchObject({
 					result: expect.any(Object)
 				});
-				expect(yield* result(parent, 'task', { action: 'read' })).toMatchObject({
-					result: { error: expect.stringContaining('task_id') }
-				});
+				// without an id, read lists its sub-agents
+				expect(yield* result(parent, 'task', { action: 'read' })).toEqual({ result: { tasks: [] } });
 				expect(yield* result(parent, 'task', { action: 'stop' })).toMatchObject({
 					result: { error: expect.stringContaining('task_id') }
 				});
@@ -5991,7 +5993,11 @@ describe('a sub-agent', () => {
 				])
 					expect(child).not.toContain(n);
 				expect(child).toEqual(expect.arrayContaining(['wait', 'ask']));
-				expect(yield* onCtx(yield* ctx({ child: true }), 'runs')).toBe(true);
+				// it writes and starts what the person may; decisions and settings stay with its delegating agent
+				const working = yield* ctx({ child: true });
+				const { api } = yield* catalogue(working);
+				for (const call of ['  create: Save<', '  runs: {']) expect(api).toContain(call);
+				for (const call of ['decide(', 'settings: {', 'stop(']) expect(api).not.toContain(call);
 				const childHost = yield* names(
 					yield* ctx({
 						child: true,
@@ -6022,12 +6028,29 @@ describe('a sub-agent', () => {
 								input: { type: 'object', properties: {} },
 								confirm: () => true,
 								call: async () => ({ ok: true })
+							},
+							{
+								name: 'workspace_test',
+								description: 'test',
+								child: false,
+								behavior: {},
+								input: { type: 'object', properties: {} },
+								call: async () => ({ ok: true })
+							},
+							{
+								name: 'workspace_edit',
+								description: 'edit',
+								behavior: { source_edit: true },
+								input: { type: 'object', properties: {} },
+								call: async () => ({ ok: true })
 							}
-						]
+						],
+						draft: { files: async () => [], read: async () => null }
 					})
 				);
-				for (const n of ['mcp', 'workspace_merge', 'confirmed_tool'])
+				for (const n of ['mcp', 'workspace_merge', 'confirmed_tool', 'workspace_test'])
 					expect(childHost).not.toContain(n);
+				expect(childHost).toContain('workspace_edit');
 				expect(
 					yield* result(yield* ctx({ child: true }), 'ask', { question: 'Which one?' })
 				).toEqual({

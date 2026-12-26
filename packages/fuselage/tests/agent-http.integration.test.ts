@@ -589,7 +589,7 @@ describe('conversation controls over /__fuselage/act', () => {
 	);
 
 	it.live(
-		"the owner stops a sub-agent of their conversation, no one else; a transcript's act step names the runs it started",
+		"the owner stops a sub-agent of their conversation, no one else; a script's step names the runs it started",
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -603,37 +603,29 @@ describe('conversation controls over /__fuselage/act', () => {
 						{ kind: 'committed' }
 					);
 					expect((yield* agent.conversation(child)).status).toBe('stopped');
-					// one write's queued run, a started run, and a batch's results: each run once
-					for (const [i, result] of [
-						{ kind: 'committed', runs: [{ run: 'r1', automation: 'tidy' }] },
-						{ run: 'r2', outcome: { kind: 'committed' } },
-						{ results: [{ run: 'r2', alreadyActive: true }, { kind: 'committed' }, { run: 'r3' }] }
-					].entries()) {
-						const assistant = crypto.randomUUID();
-						yield* t.db.write({
-							text: `INSERT INTO sys_message (id,conversation,role,content) VALUES ($1,$2,'assistant',$3::jsonb)`,
-							params: [
+					// the runs its script's calls started or queued, each once
+					const assistant = crypto.randomUUID(),
+						crossed = (seq: number, tool: string, runs?: readonly string[]) => ({ seq, tool, ms: 1, ok: true, ...(runs && { runs }) });
+					yield* t.db.write({
+						text: `INSERT INTO sys_message (id,conversation,role,content) VALUES ($1,$2,'assistant',$3::jsonb)`,
+						params: [assistant, c, { text: '', toolCalls: [{ id: 'call', name: 'run_js', input: {} }] }]
+					});
+					yield* t.db.write({
+						text: `INSERT INTO sys_message (id, conversation, role, content) VALUES ($1, $2, 'tool', $3::jsonb)`,
+						params: [
+							crypto.randomUUID(),
+							c,
+							JSON.stringify({
+								id: 'call',
 								assistant,
-								c,
-								{ text: '', toolCalls: [{ id: `call-${i}`, name: 'act', input: {} }] }
-							]
-						});
-						yield* t.db.write({
-							text: `INSERT INTO sys_message (id, conversation, role, content) VALUES ($1, $2, 'tool', $3::jsonb)`,
-							params: [
-								crypto.randomUUID(),
-								c,
-								JSON.stringify({
-									id: `call-${i}`,
-									assistant,
-									name: 'act',
-									behavior: { data: true },
-									args: '{}',
-									result
-								})
-							]
-						});
-					}
+								name: 'run_js',
+								behavior: { data: true },
+								args: '{}',
+								result: 'null',
+								trace: [crossed(1, 'act', ['r1']), crossed(2, 'query'), crossed(3, 'run', ['r2', 'r3']), crossed(4, 'act', ['r2'])]
+							})
+						]
+					});
 					const response = yield* call('ann', 'GET', `/__fuselage/agent?conversation=${c}`);
 					const body = yield* Effect.tryPromise({
 						try: () => response.json(),
@@ -644,7 +636,7 @@ describe('conversation controls over /__fuselage/act', () => {
 					)(body);
 					expect(
 						value.rows.flatMap((row) => (row.tool === undefined ? [] : [row.tool.runs]))
-					).toEqual([['r1'], ['r2'], ['r2', 'r3']]);
+					).toEqual([['r1', 'r2', 'r3']]);
 				})
 			)
 	);

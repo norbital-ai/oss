@@ -131,9 +131,10 @@ export function bindTask(x: ToolContext, add: AddTool): void {
 	add(taskTool, function* (i) {
 		const { action = 'start', task_id: task } = i;
 		if (action === 'start') return yield* startTask(x, i);
-		return task?.trim()
-			? ok(yield* x.subagent[action](task))
-			: err(`task action '${action}' requires task_id.`);
+		if (task?.trim()) return ok(yield* x.subagent[action](task));
+		return action === 'read'
+			? ok({ tasks: yield* x.subagent.list() })
+			: err("task action 'stop' requires task_id.");
 	});
 }
 
@@ -241,8 +242,10 @@ const waitForJobs = Effect.fnUntraced(function* (
 });
 
 const waitFor = Effect.fnUntraced(function* (x: ToolContext, ids: readonly string[], ms: number) {
-	const { jobs } = x;
-	if (ids.length > 0 && ids.every((id) => !jobs.has(id))) return yield* waitForRuns(x, ids, ms);
+	const { jobs, subagent } = x,
+		[first] = ids;
+	if (first !== undefined && ids.every((id) => !jobs.has(id)))
+		return yield* (yield* subagent.owns(first)) ? waitForReport(x, ms) : waitForRuns(x, ids, ms);
 	if (ids.length === 0 && jobs.pending().length === 0) return yield* waitForReport(x, ms);
 	return yield* waitForJobs(x, ids, ms);
 });

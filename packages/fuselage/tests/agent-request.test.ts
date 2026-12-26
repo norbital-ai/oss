@@ -35,15 +35,16 @@ it('bounds fixed operations and serialized context across audiences', () => {
 	}
 	expect(names.size).toBeLessThanOrEqual(22);
 	// the whole of `ctx`, for a step that holds every member of it
-	for (const [client, limit] of [
-		['writes', 12985],
-		['reads', 11366]
+	const WRITES = ['write', 'run', 'sync_control', 'approvals.decide'];
+	for (const [client, held, limit] of [
+		['writes', () => true, 12985],
+		['reads', (path: string) => !WRITES.includes(path), 11366]
 	] as const)
-		expect(Buffer.byteLength(codeModeApi({ client, held: () => true })), client).toBeLessThanOrEqual(limit);
+		expect(Buffer.byteLength(codeModeApi(held)), client).toBeLessThanOrEqual(limit);
 });
 
 it('gives a script the workspace SDK and nothing beside it', () => {
-	const api = codeModeApi({ client: 'writes', held: () => true });
+	const api = codeModeApi(() => true);
 	expect(api).toContain('declare const ctx: {');
 	expect(api).not.toMatch(/\btools\b/);
 	// its last line names every other value a script finds, so what is not there is plain

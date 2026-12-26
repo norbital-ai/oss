@@ -37,6 +37,13 @@ const Claimed = Schema.Struct({
 const queuedTurn = (chain: Chain, id: string) =>
 	`automation = '${TURN_RUN}' AND state = 'queued' AND input->>'conversation' = ${chain.p(id)}`;
 
+/** A sub-agent as its delegating conversation lists it. */
+const ChildRow = Schema.Struct({
+	task_id: Schema.String,
+	title: Schema.NullOr(Schema.String),
+	status: Schema.Union([Conversation.fields.status, Schema.Literal('waits for the person')])
+});
+
 /** The input an `agent.turn` run carries. */
 export const TurnInput = Schema.Struct({ conversation: Schema.String });
 
@@ -141,14 +148,21 @@ export const makeConversations = ({ db, commit, announce, now }: ConversationDep
 		return id;
 	});
 
-	const runningChildren = (parent: string) =>
-		db.value(
-			Schema.Number,
+	/** A conversation's sub-agents, newest first. One with input to take is about to run; one whose card is up waits for its answer. */
+	const children = (parent: string) =>
+		db.rows(
+			ChildRow,
 			sql(
-				`SELECT count(*)::int AS n FROM sys_conversation WHERE parent = $1 AND status = 'running'`,
+				`SELECT c.id AS task_id, c.title, CASE WHEN c.status <> 'idle' THEN c.status
+					WHEN EXISTS (SELECT 1 FROM sys_message m WHERE m.conversation = c.id AND m.state = 'queued') THEN 'running'
+					WHEN EXISTS (SELECT 1 FROM sys_message m WHERE m.conversation = c.id AND m.state = 'confirm') THEN 'waits for the person'
+					ELSE 'idle' END AS status
+				FROM sys_conversation c WHERE c.parent = $1 ORDER BY c.created_at DESC`,
 				parent
 			)
 		);
+	const runningChildren = (parent: string) =>
+		Effect.map(children(parent), (all) => all.filter(({ status }) => status === 'running').length);
 
 	const ownChild = Effect.fn('Agents.ownChild')(function* (parent: string, child: string) {
 		return (yield* maybeConversation(child))?.parent === parent;
@@ -272,6 +286,7 @@ export const makeConversations = ({ db, commit, announce, now }: ConversationDep
 		maybeConversation,
 		start,
 		runningChildren,
+		children,
 		ownChild,
 		claim,
 		active,
