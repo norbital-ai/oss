@@ -372,16 +372,21 @@ export class Build {
 type Level = 'raw' | 'scoped';
 export const RAW = 'raw' as const;
 
+/** Whether a caller reads a field: one its query declares, or a link its query joins, whose row carries that id. */
+const reads = (b: Build, c: ExposureInfo, name: string, lv: Level): boolean =>
+	lv !== 'scoped' ||
+	exposed_field(c, name) ||
+	(c.model.one.get(name)?.targets.some((target) => joins(b, c, name, target, lv)) ?? false);
 /** What a layer exposes, named in a refusal so a caller (often a model) can correct the read in one step. */
-const readableFields = (c: ExposureInfo, lv: Level) =>
-	[...c.model.fields.keys()].filter((k) => lv !== 'scoped' || exposed_field(c, k));
+const readableFields = (b: Build, c: ExposureInfo, lv: Level) =>
+	[...c.model.fields.keys()].filter((k) => reads(b, c, k, lv));
 const fieldOf = (b: Build, c: ExposureInfo, name: string, lv: Level): Fx<FieldInfo> => {
 	const f = c.model.fields.get(name);
-	if (f !== undefined && !(lv === 'scoped' && !exposed_field(c, name))) {
+	if (f !== undefined && reads(b, c, name, lv)) {
 		b.touch(c.model.name, name);
 		return Effect.succeed(f);
 	}
-	const readable = readableFields(c, lv);
+	const readable = readableFields(b, c, lv);
 	return invalid(
 		`'${c.path}' has no readable field '${name}'${/\p{Cf}/u.test(name) ? ' (the name holds invisible characters)' : ''}; it exposes: ${readable.join(', ')}`
 	);
@@ -1314,7 +1319,7 @@ export const items: (
 	const fields =
 		s.fields ??
 		(b.scope !== undefined ? default_fields(c, one || s.whole === true) : stored_fields(c.model));
-	const readable = readableFields(c, lv),
+	const readable = readableFields(b, c, lv),
 		unread = (s.fields ?? []).filter(
 			(f) => !key.includes(f) && !readable.includes(f) && s.relations[f] === undefined
 		);

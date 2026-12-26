@@ -8,11 +8,20 @@ import type { Id, Row } from '../../src/index.ts';
 import './registry.ts';
 
 declare const ctx: Writer;
+/** The rows a receipt lists, of these models. */
+type Receipt<C extends 'orders' | 'order_lines' | 'notices'> = readonly {
+	[M in C]: { readonly model: M; readonly id: Id<M>; readonly revision: number };
+}[C][];
+// a write lists rows of the models it writes alone: one that nests none names its own row
+declare const site: Effect.Success<ReturnType<typeof ctx.create.customers>>;
+expectTypeOf(site.records[0]?.id).toEqualTypeOf<Id<'customers'> | undefined>();
 declare const target: Row<'orders'>;
 declare const customer: Id<'customers'>;
 const removed = ctx.delete.orders([{ target }]);
 expectTypeOf(removed).toEqualTypeOf<Write<'orders.delete'>>();
-expectTypeOf<Effect.Success<typeof removed>>().toEqualTypeOf<Committed<null> | PendingApproval>();
+expectTypeOf<Effect.Success<typeof removed>>().toEqualTypeOf<
+	Committed<null, Receipt<'orders' | 'order_lines'>> | PendingApproval<Receipt<'orders' | 'order_lines'>>
+>();
 expectTypeOf<Effect.Error<typeof removed>>().toEqualTypeOf<ActRefused | ActConflict | ActUnknown>();
 declare const outcome: Effect.Success<typeof removed>;
 // @ts-expect-error a held write has no committed output

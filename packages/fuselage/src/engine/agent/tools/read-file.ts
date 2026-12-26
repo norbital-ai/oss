@@ -148,7 +148,7 @@ const readFile = Effect.fn('AgentTool.readFile')(function* (
 		return yield* showVideo(x, x.engine.convert.transform, file);
 	if (how === 'video' || how === 'unsupported')
 		return err(unparsed(file.name, file.mime, file.size));
-	const part = [path, i.offset, i.limit, i.text, i.page].some((asked) => asked !== undefined);
+	const part = [path, i.offset, i.limit, i.find, i.page].some((asked) => asked !== undefined);
 	const converts = how === 'convert' || how === 'audio';
 	if (!converts && !sniffed && !part && i.image === undefined)
 		return yield* readWhole(x, x.attachments, input ?? { id }, file);

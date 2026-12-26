@@ -33,11 +33,25 @@ const unparsed = ({ line, column, message }: InputBlockError): Json => ({
 });
 /** A syntax error may come from an input block that ended early. */
 const isSyntax = ({ code }: ScriptDiagnostic) => code.startsWith('TS1');
+/** As much of a refused line as is shown, about the place the compiler names. */
+const SOURCE = { before: 60, after: 100 } as const;
+/** The code a diagnostic is about: its line, a long one from just before the place. */
+const sourceAt = (code: string, { line, column }: ScriptDiagnostic): string => {
+	const text = code.split('\n')[line - 1] ?? '',
+		from = text.length <= SOURCE.before + SOURCE.after ? 0 : Math.max(0, column - 1 - SOURCE.before);
+	return text.slice(from, from + SOURCE.before + SOURCE.after).trim();
+};
 const refusal = (found: readonly ScriptDiagnostic[], blocks: Blocks): Json => {
 	const said = `TypeScript found ${found.length} ${found.length === 1 ? 'error' : 'errors'}; the script did not run.`;
 	return {
 		error: found.some(isSyntax) ? explainInputBlockCollision(blocks, said) : said,
-		diagnostics: found.map(({ code, severity, line, column, message }) => ({ code, severity, line, column, message }))
+		diagnostics: found.map((one) => ({
+			code: one.code,
+			line: one.line,
+			column: one.column,
+			source: sourceAt(blocks.code, one),
+			message: one.message
+		}))
 	};
 };
 

@@ -14,16 +14,16 @@ import { CLIENT_ANSWERS, SETTINGS_CALLS, TOOL_CALLS } from './tools.generated.ts
 
 /** The reads of `ctx`. `Field`, `Relation` and `Model` stand for names the catalogue lists. */
 const READS = `/**
- * ctx is the client this workspace's pages and automations have. "orders" stands for a model, "list" for one of its queries:
- * const open = await ctx.query.orders({ name: "list", where: { status: { eq: "open" }, created_at: { gte: from, lt: to }, customer_id: { is: { name: { like: "%Lim%" } } } }, order_by: { created_at: "desc" }, limit: 20, omit: ["notes"] });
- * open is { rows, next, total }. Where "list" joins customer_id: open.rows[0]?.customer_id?.name. Where it does not, customer_id is the linked id, a string.
- * Totals: const sums = await ctx.query.orders({ name: "list", where: { … }, aggregate: { count: true, sum: ["net"], by: ["status", "currency"] } });
- * sums is { rows: [{ key: { status, currency }, count, sum: { net } }], next }; without by, { count, sum: { net } }, no rows.
+ * ctx is the client this workspace's pages and automations have. "orders" stands for a model, "default" for one of its queries:
+ * const open = await ctx.query.orders({ name: "default", where: { status: { eq: "open" }, created_at: { gte: from, lt: to }, customer_id: { is: { name: { like: "%Lim%" } } } }, order_by: { created_at: "desc" }, limit: 20, omit: ["notes"] });
+ * open is { rows, next, total }. If "default" joins customer_id: open.rows[0]?.customer_id?.name; if not, customer_id is the linked id.
+ * Totals: const sums = await ctx.query.orders({ name: "default", where: { … }, aggregate: { count: true, sum: ["net"], by: ["status", "currency"] } });
+ * sums is { rows: [{ key: { status, currency }, count, sum: { net } }], next }, no overall figure; without by, { count, sum: { net } }, no rows.
  * A write: await ctx.update.orders([{ target: { id, revision }, set: { status: "sent" } }]).
  */
 /** What a read of a model takes. The name alone decides what a row holds: a read lists no fields and adds no joins. */
 type Read = {
-  name: Query; // one the catalogue lists. Every row has id and revision too
+  name: Query; // one the catalogue lists
   omit?: string[]; // what this read does without: a field, a join, or "<join>.<its field>". Leave out what is long and unused
   where?: Where; // every key must hold
   order_by?: Order | Order[]; // Order = Field | { [Field]: "asc" | "desc" } | { [link]: { [Field]: "asc" } }
@@ -44,13 +44,12 @@ type Where = {
   and?: Where[]; or?: Where[]; not?: Where; $search?: string; // $search: every word
 };
 type Aggregate = {
-  count?: true; min?: Field[]; max?: Field[]; // "link.field" reaches through one link
+  count?: true; min?: Field[]; max?: Field[]; // "link.field": through links the query joins
   sum?: Field[]; avg?: Field[]; // of money: put its currency field in by
-  by?: Group | Group[]; // Group = Field | "link.field" | { day | week | month | quarter | year: Field }
+  by?: Group | Group[]; // Group = Field | "link.field" | { day | week | month | quarter | year: Field }, in key by its Field
 };
-/** A decimal or money value and every sum is text: Number(x) to compute. */
+/** Decimals, money and sums are text: Number(x) to compute. */
 type Page = { rows: readonly Row[]; next: string | null; total: number }; // total: of all the rows it matches, on the first page
-/** With by: { rows: ({ key: { [Field]: value } } & Totals)[], next }. */
 type Totals = { count: number; sum: { [Field]: string | null }; avg; min; max };`;
 
 /** Written values, by the kind the catalogue gives a field. */
@@ -66,7 +65,7 @@ const clientApi = (writes: boolean): string =>
 		`type Approval = ${CLIENT_ANSWERS.Approval};`,
 		`type Revision = ${CLIENT_ANSWERS.Revision};`,
 		'declare const ctx: {',
-		'  /** Records by a named query, or their totals. Total with aggregate, not by reading rows. */',
+		'  /** Records by a named query, or with aggregate their totals. */',
 		'  query: { [Model]: (read: Read) => Promise<Page | Totals> };',
 		"  /** A record's revisions, oldest first: who, when, what changed. */",
 		'  history(model: string, id: string, options?: { at: { instant: string } | { revision: number } }): Promise<Revision[]>;',

@@ -120,30 +120,41 @@ export type IndexSearch<C> =
 			: never);
 // ── aggregates ──
 type Unit = 'day' | 'week' | 'month' | 'quarter' | 'year';
-/** One-hop `one` relation keys declared by query `O` on root `C`. */
-type OneLayerRel<C, O> = SubLayer<ReadPath<C, O>, C & string> & keyof OneRels<C> & string;
-/** Dotted `rel.field` paths through one-hop `one` relations declared in query `O`, and the ends of its own periods. */
-type HopReadField<C, O> = {
-	[R in OneLayerRel<C, O>]: `${R}.${LayerField<C, `${C & string}.${R}`, O> & string}`;
-}[OneLayerRel<C, O>] | PeriodEnd<C, ReadField<C, O>>;
+/** Whether `Rest` goes from layer `P` of `C` through `one` relations alone. */
+type ThroughOne<C, P extends string, Rest> = Rest extends `${infer R}.${infer More}`
+	? R extends keyof OneRels<PathModel<C, P>>
+		? ThroughOne<C, `${P}.${R}`, More>
+		: false
+	: Rest extends keyof OneRels<PathModel<C, P>>
+		? true
+		: false;
+/** The links query `O` joins, however deep, as dotted paths from the root (`booking`, `booking.service`). */
+type JoinedLink<C, O, P = ReadPath<C, O>> = P extends `${C & string}.${infer Rest}`
+	? ThroughOne<C, C & string, Rest> extends true
+		? Rest
+		: never
+	: never;
+/** Dotted `rel.field` paths through those links. */
+type HopField<C, O, R extends string = JoinedLink<C, O>> = R extends unknown
+	? `${R}.${LayerField<C, `${C & string}.${R}`, O> & string}`
+	: never;
+/** Those paths, and the ends of the root's own periods. */
+type HopReadField<C, O> = HopField<C, O> | PeriodEnd<C, ReadField<C, O>>;
 /** The ends of the periods among fields `F`, as timers name them: `term.from`, `slot.end`. */
 type PeriodEnd<C, F> = Extract<DateField<C> | InstantField<C>, `${F & string}.${string}`>;
-/** Dotted numeric `rel.field` paths through one-hop `one` relations declared in query `O`. */
-type HopNumericField<C, O> = {
-	[R in OneLayerRel<C, O>]: `${R}.${NumericColumns<
-		PathModel<C, `${C & string}.${R}`>,
-		LayerField<C, `${C & string}.${R}`, O> & string
-	>}`;
-}[OneLayerRel<C, O>];
-/** Resolves a root field, a period's end or a one-hop `rel.field` column value on `C`. */
-type AggColumnValue<C, K> = K extends `${infer R}.${infer F}`
-	? R extends keyof OneRels<C>
-		? ColumnValue<PathModel<C, `${C & string}.${R}`>, F> | null
+/** The numeric ones of those paths. */
+type HopNumericField<C, O, R extends string = JoinedLink<C, O>> = R extends unknown
+	? `${R}.${NumericColumns<PathModel<C, `${C & string}.${R}`>, LayerField<C, `${C & string}.${R}`, O> & string>}`
+	: never;
+/** Resolves a root field, a period's end or a `rel.field` column value of layer `P` of `C`. */
+type AggColumnValue<C, K, P extends string = C & string> = K extends `${infer R}.${infer F}`
+	? R extends keyof OneRels<PathModel<C, P>>
+		? AggColumnValue<C, F, `${P}.${R & string}`> | null
 		: K extends DateField<C> ? PlainDate | null
 		: K extends InstantField<C> ? Instant | null
 		: never
-	: ColumnValue<C, K>;
-/** What `aggregate` buckets by: a readable field (or one-hop `rel.field`, or a period's end), or a date, instant or period field (by its start) truncated to a calendar unit. */
+	: ColumnValue<PathModel<C, P>, K>;
+/** What `aggregate` buckets by: a readable field (or `rel.field` through the links the query joins, or a period's end), or a date, instant or period field (by its start) truncated to a calendar unit. */
 export type Bucket<C, O = 'default'> =
 	| ((ReadField<C, O> | HopReadField<C, O>) & string)
 	| { [U in Unit]: { readonly [P in U]: ReadField<C, O> | HopReadField<C, O> } }[Unit];
@@ -163,7 +174,7 @@ type NumericColumns<C, F extends string> = {
 		: never;
 }[F & keyof Columns<C>] &
 	string;
-/** Readable fields `sum` and `avg` measure (root fields and declared one-hop `rel.field` paths). */
+/** Readable fields `sum` and `avg` measure (root fields and `rel.field` paths through the links the query joins). */
 type NumericField<C, O = 'default'> = NumericColumns<C, ReadField<C, O> & string> | HopNumericField<C, O>;
 /** What an `aggregate` measures over its scope (`where`): a `count`, sums and averages of numbers, minimums and maximums (of a period, by its start). */
 export type Measures<C, O = 'default'> = {
@@ -215,8 +226,8 @@ export type HistoryOptions<C = string> = {
 // `ctx.query.<model>({ name, … })` reads one query the model declares (`queries` in its `+model.ts`): the name fixes the
 // fields and joins of the answer, the call says which rows. JSON only: the same value crosses the page wire and
 // `ctx.query` (`protocol/read-request.ts`).
-/** What a query shows at path `P` that a read may do without: never `id`, nor the `revision` a write names. */
-type Omissible<C, P, N> = Exclude<QueryField<C, P, N> & string, 'id' | 'revision'>;
+/** What a query shows at path `P` that a read may do without: all but `id`. */
+type Omissible<C, P, N> = Exclude<QueryField<C, P, N> & string, 'id'>;
 /** What `omit` may name: a field of the query, a relation it joins, or a field of one (`'lines'`, `'lines.notes'`). */
 export type OmitPath<C, N = 'default'> = {
 	[P in ReadPath<C, N>]: P extends C
@@ -433,12 +444,20 @@ type Values<T, Cols extends string, Opt> = {
 } & {
 	readonly [F in Cols & Opt]?: WriteColumnValue<T, F>;
 };
+/** The states among `Cols`: a new row starts at each one's first, and moves from there. */
+type StateOf<T, Cols extends string> = {
+	[F in Cols & keyof Columns<T>]: Columns<T>[F] extends { kind: 'state' } ? F : never;
+}[Cols & keyof Columns<T>];
+/** What a new row takes: `Values`, a state only as it starts. */
+type NewValues<T, Cols extends string, Opt> = Values<T, Exclude<Cols, StateOf<T, Cols>>, Opt> & {
+	readonly [F in StateOf<T, Cols>]?: Columns<T>[F] extends { initial: infer S } ? S : never;
+};
 type CreateLayer<
 	C,
 	P extends string,
 	T = PathModel<C, P>,
 	Cols extends string = LayerColumn<C, 'create', P>
-> = Values<T, Cols, OptionalOf<T, Cols> | LayerFilled<C, P>> & {
+> = NewValues<T, Cols, OptionalOf<T, Cols> | LayerFilled<C, P>> & {
 	readonly [S in SubLayer<WritePath<C, 'create'>, P>]?: readonly (
 		| CreateLayer<C, `${P}.${S}`>
 		| (S extends OwnedInverse<T> ? never : WriteTarget<ManyRels<T>[S & keyof ManyRels<T>] & string>)
@@ -455,7 +474,7 @@ type ChildCreate<
 	Q extends string,
 	T = PathModel<C, Q>,
 	Cols extends string = LayerColumn<C, 'update', Q>
-> = Values<T, Cols, OptionalOf<T, Cols>> & {
+> = NewValues<T, Cols, OptionalOf<T, Cols>> & {
 	readonly [S in SubLayer<WritePath<C, 'update'>, Q>]?: readonly ChildCreate<C, `${Q}.${S}`>[];
 };
 type ChildChanges<C, Q extends string, T, S, Child extends string = PathModel<C, Q> & string> = {
@@ -602,19 +621,25 @@ export type WriteOptions = {
 // ── write results: what a write answers; refusal, conflict and an unconfirmed outcome are typed failures ──
 type Stored = AuthoredModelName | SystemModelName;
 /** Nested and erased rows retain their actual stored model, whose discriminator determines the id's brand. */
-type Written = readonly {
-	[C in Stored]: { readonly model: C; readonly id: Id<C>; readonly revision: number };
-}[Stored][];
+type Written<C extends Stored = Stored> = readonly {
+	[M in C]: { readonly model: M; readonly id: Id<M>; readonly revision: number };
+}[C][];
+/** The rows write `N` makes itself: its model's, and those its write layers nest. */
+type WrittenBy<N> = N extends `${infer C}.${infer V}`
+	? V extends 'erase'
+		? Written
+		: Written<(C | PathModel<C, WritePath<C, 'create'> | WritePath<C, 'update'>>) & Stored>
+	: never;
 /**
  * The write is in the database: `output` is the generated write's result, `records` every row the write made itself (its
  * nested rows and erasures included, cascades and derived rollups not) with its new revision.
  */
-export type Committed<O> = { kind: 'committed'; output: O; records: Written };
+export type Committed<O, R = Written> = { kind: 'committed'; output: O; records: R };
 /** The write is held for approval: `request_id` names the approval request, `records` the held rows. */
-export type PendingApproval = {
+export type PendingApproval<R = Written> = {
 	kind: 'pending_approval';
 	request_id: RequestId;
-	records: Written;
+	records: R;
 };
 /**
  * Pages only. The write outlived the 60 s a person waits: the write continues in the background as run `run`; its
@@ -628,7 +653,7 @@ declare const written: unique symbol;
  */
 export interface Write<out N, out Also = never, out Failed = never>
 	extends Eff<
-		Committed<WriteOutput<N>> | PendingApproval | Also,
+		Committed<WriteOutput<N>, WrittenBy<N>> | PendingApproval<WrittenBy<N>> | Also,
 		ActRefused | ActConflict | ActUnknown | Failed
 	> {
 	readonly [written]: N;

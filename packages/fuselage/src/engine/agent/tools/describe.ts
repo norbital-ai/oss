@@ -17,7 +17,6 @@ import { agentSettings } from '../settings.ts';
 import type { ModelListing } from '../models.ts';
 import { fieldKinds, modelCard, queryGives, readFields, said, toldQueries, toldShapes } from './catalogue.ts';
 import { internal } from './consent.ts';
-import { WRITE_VERBS } from '../code-mode-scope.ts';
 import { connectTool, describeTool, grepSource, skillTool } from './definitions.ts';
 import { before, callablesFor, err, mcpNames, ok, readQueries, readPaths, skillOf } from './helpers.ts';
 import { clientRead } from './read.ts';
@@ -223,7 +222,7 @@ const mapSections = ({ m, a, acts, roots }: MapView): readonly MapSection[] => [
 		render: modelItem
 	},
 	{
-		title: '# Automations (start with ctx.run("<name>", input))',
+		title: '# Automations',
 		names: a.automations.filter((name) => m.automations[name] !== undefined),
 		render: automationItem
 	},
@@ -327,15 +326,8 @@ export const sharedConnections = (
 	params: [filter.provider ?? null, filter.instance ?? null, filter.envoy ?? null]
 });
 
-/** The members of `ctx` whose call is typed by what it is for, never by the member's name alone. */
-const FAMILIES: ReadonlySet<string> = new Set([
-	'ctx.query',
-	...WRITE_VERBS.map((verb) => `ctx.${verb}`),
-	'ctx.run',
-	'ctx.sync_control'
-]);
 const noCall = (path: string) =>
-	`Nothing named ${path} that you can call.${FAMILIES.has(path) ? ' Say what for: ctx.query.<model>, ctx.update.<model>, ctx.run.<automation>, ctx.sync_control.<model>.<sync>.' : ''}`;
+	`Nothing named ${path} that you can call.${/^ctx\.(?:\w+$|run\.|sync_control\.)/.test(path) ? ' Name ctx.query.<model> or ctx.update.<model>, and an automation or a <model>.<sync> alone.' : ''}`;
 
 /** What each named call takes, as the checker holds it: the shape an editor shows on hover, before any script is written. */
 const inputsOf = Effect.fnUntraced(function* (

@@ -47,16 +47,18 @@ const roots = () => {
 const BRANDS = /(readonly \[(?:brand|cursor|definition)\]):/g;
 /** What a page's client answers with, by its type argument. */
 const ANSWERS: ReadonlySet<string> = new Set(['Query', 'PageCall']);
-/** `readonly X[]` where a call answers it: the whole answer, or the rows of a page (what has a `next`). */
+/** `readonly X[]` where a call answers it: the whole answer, the rows of a page (what has a `next`), or a vector to compute with. */
 const answered = ({ parent }: ts.TypeOperatorNode, file: ts.SourceFile): boolean =>
 	ts.isTypeReferenceNode(parent)
 		? ANSWERS.has(parent.typeName.getText(file))
-		: ts.isPropertySignature(parent) &&
-			ts.isTypeLiteralNode(parent.parent) &&
-			parent.parent.members.some((member) => member.name?.getText(file) === 'next');
+		: ts.isTypeAliasDeclaration(parent)
+			? parent.name.text === 'Vector'
+			: ts.isPropertySignature(parent) &&
+				ts.isTypeLiteralNode(parent.parent) &&
+				parent.parent.members.some((member) => member.name?.getText(file) === 'next');
 const AWAITED = `declare module "effect/dist/Effect" { interface Effect<out A, out E, out R> extends Promise<A> {} }`;
 const KEPT = ['Array', 'ReadonlyArray']
-	.map((list) => `interface ${list}<T> { filter(keeps: BooleanConstructor): Exclude<T, null | undefined | false | 0 | "">[] }`)
+	.map((list) => `interface ${list}<T> { filter<S extends T>(keeps: BooleanConstructor): Exclude<S, null | undefined | false | 0 | "">[] }`)
 	.join('\n');
 
 /** One reached file: the statements it keeps, the names those import, and what it exports beside its own modifiers. */

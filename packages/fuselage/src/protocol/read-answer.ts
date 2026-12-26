@@ -108,14 +108,16 @@ const levels_of = (catalog: ReadCatalog, model: string, query: string): Levels =
 	failed(own(catalog.queries, model) === undefined
 		? `No read schema is available for '${model}'.`
 		: `No granted read schema is available for '${model}.${query}'.`);
-/** A field an aggregate names: the layer's own, or one a declared `one` relation away (`rel.field`), which no row may have. */
+/** A field an aggregate names: the layer's own, or one through declared `one` relations (`rel.field`, `rel.rel.field`), which no row may have. */
 const aggregated = (level: Level, through: (relation: string) => Level | undefined, name: string): Kind | undefined => {
 	const at = name.indexOf('.');
 	if (at < 0) return own(level.fields, name);
-	const period = own(level.fields, name.slice(0, at));
+	const relation = name.slice(0, at), period = own(level.fields, relation);
 	if (period?.kind === 'period') return period.of === 'date' ? { kind: 'date', optional: true } : { kind: 'instant', optional: true };
-	const target = through(name.slice(0, at));
-	const kind = target === undefined || target.many ? undefined : own(target.fields, name.slice(at + 1));
+	const target = through(relation);
+	const kind = target === undefined || target.many
+		? undefined
+		: aggregated(target, (next) => through(`${relation}.${next}`), name.slice(at + 1));
 	return kind === undefined ? undefined : { ...kind, optional: true };
 };
 const field_of = (level: Level, name: string): Codec => {

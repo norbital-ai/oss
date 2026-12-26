@@ -1287,7 +1287,7 @@ return makers;`
 				{ authority: clerk, typeService: yield* typingPortFor(narrow, 'lab-narrow') },
 				{ manifest: narrow }
 			);
-			expect(yield* described(x, 'tasks')).toMatch(/\n {2}ctx\.create\.tasks\(\{ title, id\?: string \}\[\]\)$/);
+			expect(yield* described(x, 'tasks')).toMatch(/\n {2}ctx\.create\.tasks\(\{ title: string; id\?: Id \}\[\]\)/);
 		})
 	);
 	it.effect(
@@ -1328,7 +1328,7 @@ return makers;`
 		Effect.gen(function* () {
 			const x = yield* ctx({ typeService: yield* typingPortFor(manifest) });
 			// `?` marks what may be left out
-			expect(yield* described(x, 'tasks')).toMatch(/\n {2}ctx\.create\.tasks\(\{ title, id\?: string \}\[\]\)$/);
+			expect(yield* described(x, 'tasks')).toMatch(/\n {2}ctx\.create\.tasks\(\{ title: string; id\?: Id \}\[\]\)/);
 		})
 	);
 	it.effect(
@@ -1368,7 +1368,7 @@ return makers;`
 				const x = yield* ctx({}, { manifest: searched });
 				const card = yield* described(x, 'tasks');
 				// `note` is outside the query read, so a search never matches it
-				expect(card).toContain('  search "<words>" ranks over title;');
+				expect(card).toContain('  search: "<words>" ranks over title; where: { $search: "<words>" } keeps the rows that hold every word');
 				expect(card).toContain(
 					'  search { colour: {"light":"enum D65 | A","lab":{"l":"number 0..100"}} } Colour'
 				);
@@ -2160,6 +2160,59 @@ describe('describe_workspace', () => {
 		expect(catalog).toMatch(/^personal_email .* · owner me$/m);
 		expect(catalog).toMatch(/^forge .*The code host\..* · owner workspace$/m);
 	});
+	it.effect('a write says where a state may move for its caller, and what it does not take', () =>
+		Effect.gen(function* () {
+			const moving: EngineManifest = {
+				...manifest,
+				models: {
+					job: {
+						description: 'A job',
+						record_label: 'record.title',
+						fields: {
+							title: { kind: 'text' },
+							fee: { kind: 'decimal', scale: 2 },
+							tags: { kind: 'text', many: true, default: [] },
+							status: {
+								kind: 'state',
+								initial: 'open',
+								states: { open: { to: ['doing', 'dropped'] }, doing: { to: ['done'] }, done: {}, dropped: { to: ['open'] } }
+							}
+						}
+					}
+				},
+				exposures: {
+					job: {
+						queries: { default: { job: { fields: 'all' } } },
+						create: { columns: { job: ['title', 'fee', 'tags'] } },
+						update: { columns: { job: ['fee', 'tags', 'status'] } }
+					}
+				},
+				policies: {
+					fitter: {
+						description: '',
+						grants: {
+							job: { queries: { default: {} }, update: { columns: { job: ['fee', 'tags', 'status'] }, moves: { status: ['open->doing', 'doing->done'] } } }
+						}
+					}
+				}
+			};
+			const card = Effect.fnUntraced(function* (admin: boolean) {
+				const authority = yield* compile_authority(
+					moving,
+					{ actor: member({ admin }).actor, admin, policies: admin ? [] : ['fitter'] },
+					admin ? 'boss' : 'fitter'
+				);
+				return yield* described(yield* ctx({ authority }, { manifest: moving }), 'job');
+			});
+			const own = yield* card(true),
+				fitter = yield* card(false);
+			expect(own).toContain('  create takes no status; update takes no title');
+			expect(own).toContain('  status moves only from open to doing or dropped, doing to done, dropped to open');
+			expect(fitter).toContain('  status moves only from open to doing, doing to done');
+			expect(fitter).not.toContain('create takes no');
+			expect(own).toContain('tags: { has: value }');
+		})
+	);
 	it.effect('maps what the caller reaches, and nothing it cannot', () =>
 		Effect.gen(function* () {
 			const map = describeWorkspace(lab, matcher, declared(lab, matcher));
@@ -2177,7 +2230,7 @@ describe('describe_workspace', () => {
 			expect(map).toContain('  effects and notices on create');
 			expect(map).toContain('  syncs import_csv (file)');
 			expect(map).toContain(
-				'close_month({ month: string }) "closes the month" · cron 0 2 1 * * · agent confirm'
+				'ctx.run("close_month", { month: string }) "closes the month" · cron 0 2 1 * * · agent confirm'
 			);
 			expect(map).not.toContain('secret');
 			expect(map).not.toContain('purge');
@@ -2361,7 +2414,7 @@ describe('describe_workspace', () => {
 				const adminCard = yield* described(adminX, 'trial');
 				const staffCard = yield* described(staffX, 'trial');
 				// `filled` columns and a union's arms are said; only a person held to a check is told of it
-				expect(adminCard).toMatch(/\n {2}ctx\.create\.trial\(\(\{ code, ledger\?, id\?: string; trade: .*\}\)\[\]\)$/);
+				expect(adminCard).toMatch(/\n {2}ctx\.create\.trial\(\(\{ code, ledger\?: string; trade: .*; id\?: Id \}\)\[\]\)$/);
 				expect(staffCard).toMatch(/\n {2}ctx\.create\.trial\(.*\) · checked by matcher$/);
 				const takes = yield* described(adminX, 'ctx.create.trial');
 				expect(takes).toContain('{ delivery_date?: null | PlainDate; kind: "domestic" }');
@@ -2445,11 +2498,12 @@ describe('describe_workspace', () => {
 				)
 			});
 			const card = yield* described(x, 'trial');
-			expect(card).toMatch(/\n {2}rows of "default": \{ id, code: string; .*\blines: \(?\{ id, .*\bvalue/);
-			expect(card).toMatch(/\n {2}ctx\.create\.trial\(\{ code\b[^?].*: string.*\}\[\]\)$/);
+			expect(card).toMatch(/\n {2}rows of "default": \{ id: Id; code: string; .*\blines: \(?\{ id, .*\bvalue/);
+			// what a read shows and a write does not take is said beside the write
+			expect(card).toMatch(/\n {2}ctx\.create\.trial\(\{ code: string; id\?: Id \}\[\]\)\n {2}create takes no status$/);
 			// a write by its name answers its exact input, a relation path the fields a read of it nests
 			expect(yield* described(x, 'trial.create')).toMatch(
-				/^ctx\.create\.trial\(\{ code\b[^?].*: string.*\}\[\]\)$/
+				/^ctx\.create\.trial\(\{ code: string; id\?: Id \}\[\]\)$/
 			);
 			expect(yield* described(x, 'ctx.create.trial')).toMatch(/^ctx\.create\.trial\(\{ code\b/);
 			// a read's options are spelled out, its filter by each field's kind
@@ -2475,13 +2529,13 @@ describe('describe_workspace', () => {
 			const closeDesc = yield* result(x, 'describe_workspace', { names: ['close_month'] });
 			expect(closeDesc).toEqual({
 				result: expect.stringContaining(
-					'close_month({ month: string }) "closes the month" · cron 0 2 1 * * · agent confirm'
+					'ctx.run("close_month", { month: string }) "closes the month" · cron 0 2 1 * * · agent confirm'
 				)
 			});
 			// a file sync is named as the catalogue lists it
 			const syncDesc = yield* result(x, 'describe_workspace', { names: ['trial.import_csv'] });
 			expect(syncDesc).toEqual({
-				result: expect.stringContaining('ctx.sync_control("trial", "import_csv", { mode: "import"; file: string')
+				result: expect.stringContaining('ctx.sync_control("trial", "import_csv", { mode: "import"; file: Id')
 			});
 			expect(syncDesc).toEqual({
 				result: expect.stringContaining('mode: "import"')
@@ -2678,7 +2732,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 					bytes: new TextEncoder().encode(`order,qty\n${sample},75\n`)
 				};
 				const raw = yield* holding(randomUUID(), file);
-				expect(yield* result(raw.x, 'read_file', { id: raw.id, text: sample })).toMatchObject({
+				expect(yield* result(raw.x, 'read_file', { id: raw.id, find: sample })).toMatchObject({
 					result: { total: 1, hits: [{ from: 2, text: `${sample},75` }] }
 				});
 				const converted = yield* holding(randomUUID(), file, {
@@ -2818,7 +2872,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 				// read_file collected the job: no steering line follows
 				expect(x.jobs.take()).toEqual([]);
 				expect(yield* result(x, 'read_file', { id: 'o1' })).toEqual({ result: parsed });
-				expect(yield* result(x, 'read_file', { id: 'o1', text: 'Labour' })).toEqual({
+				expect(yield* result(x, 'read_file', { id: 'o1', find: 'Labour' })).toEqual({
 					result: { error: expect.stringContaining('o1 is data, not lines: find it with run_js') }
 				});
 				// where a stored file prints, the summary names the call; a plan makes no files
@@ -3095,7 +3149,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 					].join('\n')
 				});
 				expect(x.files.map((f) => f.mime)).toEqual(['image/png']);
-				expect(yield* result(x, 'read_file', { id: 'o1', text: '12.50' })).toMatchObject({
+				expect(yield* result(x, 'read_file', { id: 'o1', find: '12.50' })).toMatchObject({
 					result: {
 						total: 1,
 						hits: [{ from: 4, to: 7, text: '<tr><td>7</td><td>12.50</td></tr>' }]
@@ -3755,7 +3809,7 @@ describe('native automation and sync controls', () => {
 				const authority = { ...member({ admin: true }), automations: ['tidy'] };
 				const x = yield* ctx({ authority, inApp: false }, { manifest: m, calls, db });
 				expect(describeWorkspace(m, authority, declared(m, authority))).toContain(
-					'tidy({ day?: string | null })'
+					'ctx.run("tidy", { day?: string | null })'
 				);
 				expect(
 					yield* result(x, 'run', { automation: 'tidy', input: { day: '2026-09-01' } })
@@ -3792,8 +3846,8 @@ describe('native automation and sync controls', () => {
 				]);
 				// the catalogue lists the file sync with its modes, and the remote one as a refresh
 				const index = (yield* catalogue(x)).index;
-				expect(index['sync:tasks.sheet']).toBe('tasks.sheet — import | template | export');
-				expect(index['sync:tasks.erp']).toBe('tasks.erp — refresh');
+				expect(index['sync:tasks.sheet']).toBe('ctx.sync_control("tasks", "sheet", { mode, … }) — import | template | export');
+				expect(index['sync:tasks.erp']).toBe('ctx.sync_control("tasks", "erp", {}) — refresh');
 				active = 'run-1';
 				expect(
 					yield* result(x, 'run', { automation: 'tidy', input: { day: '2026-09-01' } })
@@ -5763,23 +5817,23 @@ describe('run_js over a repository reference', () => {
 			expect(yield* listing({ id: `${NAME}/src/lib` })).toMatchObject({
 				result: expect.stringContaining(`${NAME}/src/lib/add.js`)
 			});
-			expect(yield* listing({ id: `${NAME}/src/lib/`, text: 'a + b' })).toMatchObject({
+			expect(yield* listing({ id: `${NAME}/src/lib/`, find: 'a + b' })).toMatchObject({
 				result: `${NAME}/src/lib/add.js:1: module.exports.add = (a, b) => a + b;`
 			});
 			// Searching a second page advances by matching lines, even when one line contains the term twice.
 			expect(
-				yield* listing({ id: NAME, path: 'src/main.js', text: 'add', limit: 1 })
+				yield* listing({ id: NAME, path: 'src/main.js', find: 'add', limit: 1 })
 			).toMatchObject({
 				result: expect.stringContaining('Continue with offset: 2')
 			});
 			expect(
-				yield* listing({ id: NAME, path: 'src/main.js', text: 'add', offset: 2 })
+				yield* listing({ id: NAME, path: 'src/main.js', find: 'add', offset: 2 })
 			).toMatchObject({
 				result: expect.stringMatching(new RegExp(`^${NAME}/src/main\\.js:2: console\\.log`))
 			});
 			// Attachments and repository references share the id + path form.
 			for (const id of [NAME, first(kept.result.settled.result.files).id]) {
-				expect(yield* listing({ id, path: 'src/main.js', text: 'console.log' })).toMatchObject({
+				expect(yield* listing({ id, path: 'src/main.js', find: 'console.log' })).toMatchObject({
 					result: expect.stringMatching(new RegExp(`^${id}/src/main\\.js:2: console\\.log`))
 				});
 				expect(yield* listing({ id, path: 'absent.txt' })).toEqual({
@@ -5793,10 +5847,10 @@ describe('run_js over a repository reference', () => {
 			expect(yield* listing({ id: NAME, offset: 2, limit: 1 })).toMatchObject({
 				result: expect.not.stringContaining('src/main.js')
 			});
-			expect(yield* listing({ id: `${NAME}/src/main.js`, text: 'console.log' })).toMatchObject({
+			expect(yield* listing({ id: `${NAME}/src/main.js`, find: 'console.log' })).toMatchObject({
 				result: expect.stringMatching(new RegExp(`^${NAME}/src/main\\.js:2: console\\.log`))
 			});
-			expect(yield* listing({ id: `${NAME}/src/main.js`, text: 'missing' })).toMatchObject({
+			expect(yield* listing({ id: `${NAME}/src/main.js`, find: 'missing' })).toMatchObject({
 				result: `Nothing in ${NAME}/src/main.js holds 'missing'.`
 			});
 			expect(yield* listing({ id: `${NAME}/tests` })).toEqual({
@@ -6774,7 +6828,7 @@ describe('the catalogue', () => {
 		};
 		// the first note lists every line, the MCP servers among them
 		expect(catalogueNote(base, undefined)).toBe(
-			"[Catalogue]\nSkills (skill reads one):\n- pricing — How we price\nModels (name(fields): `?` may be null, `id of` is an id. Each query is a name to read by and what its rows hold, joined rows in braces, … being all their fields: where, order_by and aggregate name nothing else. Rows have id and revision, and with every field created_at, updated_at, created_by and updated_by, but those left out by name. Only the listed writes are there: update is ctx.update.<model>):\n- tasks(title: text) writes create\nMCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input):\n- search (Search) — 1 tool: search__web_search"
+			"[Catalogue]\nSkills (skill reads one):\n- pricing — How we price\nModels (name(fields): `id of` is an id. Each query is a name to read by and what its rows hold, joined rows in braces, … being all their fields: where, order_by and aggregate name nothing else. Rows have id and revision, and with every field created_at, updated_at, created_by and updated_by, but those left out by name. Only the listed writes are there: update is ctx.update.<model>):\n- tasks(title: text) writes create\nMCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input):\n- search (Search) — 1 tool: search__web_search"
 		);
 		expect(catalogueNote(base, base)).toBeUndefined();
 		const merged = {

@@ -110,7 +110,7 @@ export const describeTool = defineTool('describe_workspace', {
 	caller: 'any',
 	behavior: { data: true },
 	description:
-		"Apps, models, automations and row counts. With names: a model's card (fields, a row of each query, searches, writes), an automation, or a call's exact input: 'ctx.update.<model>' (or another write), 'ctx.query.<model>[.<query>]', 'ctx.run.<automation>', 'ctx.sync_control.<model>.<sync>', 'tools.<name>'. 'system': settings, connections, envoys and channel setup.",
+		"Apps, models, automations and row counts. With names: a model's card (fields, a row of each query, searches, writes), the call of an automation or a '<model>.<sync>', or a call's exact input: 'ctx.update.<model>' (or another write), 'ctx.query.<model>[.<query>]', 'tools.<name>'. 'system': settings, connections, envoys and channel setup.",
 	parameters: Schema.Struct({ names: Schema.optionalKey(Schema.Array(Schema.String)) })
 });
 
@@ -315,7 +315,7 @@ export const readFileTool = defineTool('read_file', {
 	caller: 'script',
 	behavior: { data: true },
 	description:
-		"Read by id or reference/path. Name alone lists recent versions. Cite repo, revision, lines. Page or search docs, audio, archives via offset/limit/text. Sheets show columns, counts, sample rows. View image, PDF page, image n or a video's frames: it stays in view this turn, a large one with its parts enlarged.",
+		"Read by id or reference/path. Name alone lists recent versions. Cite repo, revision, lines. Page or search docs, audio, archives via offset/limit/find. Sheets show columns, counts, sample rows. View image, PDF page, image n or a video's frames: it stays in view this turn, a large one with its parts enlarged.",
 	parameters: Schema.Struct({
 		id: Schema.optionalKey(Schema.String),
 		name: Schema.optionalKey(Schema.String),
@@ -323,10 +323,10 @@ export const readFileTool = defineTool('read_file', {
 			description: "path inside a reference or archive ('a.zip/b.txt')"
 		}),
 		offset: Schema.optionalKey(Schema.Int).annotate({
-			description: '1-based start line, or hit ordinal with text'
+			description: '1-based start line, or hit ordinal with find'
 		}),
 		limit: Schema.optionalKey(Schema.Int).annotate({ description: `lines, at most ${READ_LINES}` }),
-		text: Schema.optionalKey(Schema.String),
+		find: Schema.optionalKey(Schema.String),
 		image: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
 		page: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
 		password: Schema.optionalKey(Schema.String).annotate({

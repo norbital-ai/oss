@@ -271,6 +271,19 @@ layer(seeded, { excludeTestServices: true })('/q page reads', (it) => {
 		})
 	);
 
+	it.effect('a read leaves out a revision it does not write by, and always answers the id', () =>
+		Effect.gen(function* () {
+			const { q, id } = yield* setup();
+			const read = (omit: readonly string[]) => q([{ m: 'query', a: ['orders', { name: 'default', where: { id: { eq: id(0) } }, omit }] }]);
+			const [row] = (yield* Schema.decodeUnknownEffect(Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) }))(
+				answers((yield* read(['revision'])).body)[0]
+			)).rows;
+			expect(row).toMatchObject({ id: id(0) });
+			expect(row).not.toHaveProperty('revision');
+			expect(JSON.stringify((yield* read(['id'])).body)).toContain("'id' is nothing to omit");
+		})
+	);
+
 	it.effect('answers browser history without a point or with declared options', () =>
 		Effect.gen(function* () {
 			const { q, id } = yield* setup();

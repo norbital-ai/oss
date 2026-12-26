@@ -498,7 +498,8 @@ describe('code-mode static script & result linter', () => {
 					record_label: 'record.name',
 					fields: {
 						name: { kind: 'text' },
-						stage: { kind: 'enum', values: ['lead', 'client'] }
+						stage: { kind: 'enum', values: ['lead', 'client'] },
+						look: { kind: 'vector', dim: 3, metric: 'cosine', optional: true }
 					}
 				},
 				projects: {
@@ -555,6 +556,26 @@ describe('code-mode static script & result linter', () => {
 			spec
 		);
 		expect(good.ok).toBe(true);
+		// the lists of several models, each looked through in turn
+		expect(
+			await lintScript(
+				`const [projects, companies] = await Promise.all([ctx.query.projects({ name: 'default' }), ctx.query.companies({ name: 'default' })]);
+				const hits: string[] = [];
+				for (const [model, rows] of Object.entries({ projects: projects.rows, companies: companies.rows }))
+					if (rows.filter((row) => JSON.stringify(row).includes('a')).length > 0) hits.push(model);
+				return hits;`,
+				spec
+			)
+		).toMatchObject({ ok: true });
+		// a vector is computed with as any list of numbers
+		expect(
+			await lintScript(
+				`const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * (b[i] ?? 0), 0);
+				const { rows } = await ctx.query.companies({ name: 'default' });
+				return rows.map((row) => (row.look === null ? null : dot(row.look, row.look)));`,
+				spec
+			)
+		).toMatchObject({ ok: true });
 
 		// a link the query joins holds the linked row in place of its id
 		const fkAllManifest: EngineManifest = {
@@ -1189,8 +1210,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		const shown = {
 			read: await takes('ctx.query.quotes'),
 			create: await takes('ctx.create.quotes'),
-			run: await takes('ctx.run.allocate'),
-			sync: await takes('ctx.sync_control.quotes.sheet'),
+			sync: await takes('quotes.sheet'),
 			runs: await takes('tools.runs'),
 			document: await takes('tools.convert')
 		};
@@ -1201,12 +1221,13 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		expect(shown.read).toMatch(/\bwhere\?: \{ .*\btitle\?/);
 		expect(shown.read).toContain('in?: ("draft" | "sent")[]');
 		for (const option of READ_OPTIONS) expect(shown.read).toMatch(new RegExp(`\\b${option}\\b`));
-		expect(shown.create).toContain('status?: "draft" | "sent"');
-		expect(shown.run).toContain('mode: "fifo" | "pro_rata"');
+		// a new row starts at its state's first
+		expect(shown.create).toMatch(/status\?: "draft"[;,} ]/);
+		expect(shown.create).not.toContain('"sent"');
 		expect(shown.sync).toContain('mode: "import"; file: ');
 		expect(shown.document).toContain('landscape?: boolean');
 		// nothing for what the actor cannot start: a remote sync, an automation kept from agents, a tool or model it does not hold
-		for (const path of ['ctx.sync_control.quotes.erp', 'ctx.sync_control.quotes.push_only', 'ctx.approve.quotes', 'ctx.erase.quotes', 'tools.nope'])
+		for (const path of ['quotes.erp', 'quotes.push_only', 'ctx.approve.quotes', 'ctx.erase.quotes', 'tools.nope'])
 			expect(await takes(path), path).toBeUndefined();
 		await expect(takes('ctx.query.ghost')).rejects.toThrow('ReadableName');
 		const api = codeModeApi(scripted, { http: false, client: 'writes' });
@@ -1278,7 +1299,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			amount: 10,
 			total: '99.50',
 			rate: '1.2500',
-			status: 'sent',
+			status: 'draft',
 			seq_num: 7,
 			seq_code: 'Q-007'
 		};
@@ -1293,6 +1314,16 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 			expect(await lintScript(`return await ctx.create.quotes([${JSON.stringify(badRow)}]);`, spec)).toMatchObject({ ok: false });
 			expect(decodeInput(richQuoteFields, badRow).ok).toBe(false);
 		}
+
+		// a state is no choice of a new row: the database starts it at its first
+		expect(await lintScript(`return await ctx.create.quotes([${JSON.stringify({ ...validRow, status: 'sent' })}]);`, spec)).toMatchObject({ ok: false });
+		// what a write answers names its own rows, in the type names a shape is told in
+		expect(
+			await lintScript(
+				`const made = await ctx.create.quotes([${JSON.stringify(validRow)}]); const [row] = made.records; const id: Id<'quotes'> = row.id; return await ctx.update.quotes([{ target: { id, revision: row.revision }, set: { title: 'U' } }]);`,
+				spec
+			)
+		).toMatchObject({ ok: true });
 
 		// Runtime-backed parity: canonical `where` filter operators (`ne`, `like` succeed; `neq`, `starts_with` fail)
 		const cat = catalog_of(richManifest);

@@ -121,7 +121,7 @@ const VIEWS: { readonly [tool: string]: View } = {
 	read_file: (a) =>
 		(a['image'] !== undefined || a['page'] !== undefined
 			? reads('lucide:image', 'Viewed an image')
-			: reads('lucide:file-text', 'Read file', field('text')))(a),
+			: reads('lucide:file-text', 'Read file', field('find')))(a),
 	read_output: reads('lucide:file-output', 'Read the full result'),
 	geocode: reads(
 		'lucide:map-pin',

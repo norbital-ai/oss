@@ -88,6 +88,9 @@ void promised;
 ctx.query.orders({ name: 'default', limit: 1 }).then(() => {});
 
 // ── writes ──
+type Written = readonly {
+	[M in 'orders' | 'order_lines']: { readonly model: M; readonly id: Id<M>; readonly revision: number };
+}['orders' | 'order_lines'][];
 ctx
 	.update.orders([{ target: order, set: { note: 'x' } }])
 	.pipe(
@@ -95,7 +98,7 @@ ctx
 			is<
 				Eq<
 					typeof outcome,
-					Committed<null> | PendingApproval | Running
+					Committed<null, Written> | PendingApproval<Written> | Running
 				>
 			>()
 		)

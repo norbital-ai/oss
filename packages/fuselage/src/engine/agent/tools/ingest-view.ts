@@ -176,7 +176,7 @@ export const readIngest = Effect.fn('AgentTool.readIngest')(function* (
 			x.engine.convert?.transform !== undefined &&
 			ingest.entry === undefined;
 	if (main.mime === 'application/json')
-		return i.text
+		return i.find
 			? err(`${o} is data, not lines: find it with run_js { files: [{ id: '${main.id}' }] }.`)
 			: summaryOf(
 					o,
@@ -187,7 +187,7 @@ export const readIngest = Effect.fn('AgentTool.readIngest')(function* (
 					printable ? ingest.source : undefined,
 					yield* writtenText(x, entry)
 				);
-	if (i.text) return ok(hitsOf(o, text, i.text, i));
+	if (i.find) return ok(hitsOf(o, text, i.find, i));
 	const lines = yield* pageOf({ heading: `Read ${name} (${o})`, id: o, text, format: 'html' }, i),
 		inLines = imagesIn(lines, [...images.keys()]),
 		shown = inLines.slice(0, WINDOW_IMAGES);

@@ -78,8 +78,9 @@ const oneOf = (kind: Kind): string => {
 		case 'instant':
 		case 'time':
 		case 'currency':
-		case 'ref':
 			return 'string';
+		case 'ref':
+			return 'Id';
 		case 'int':
 		case 'number':
 		case 'count':
@@ -117,6 +118,7 @@ const oneOf = (kind: Kind): string => {
 				})
 				.join(' | ');
 		case 'json':
+			return kind.shape === undefined ? 'Json' : kindSignature(kind.shape);
 		case 'custom':
 			return 'Json';
 	}
@@ -133,7 +135,7 @@ const inputSignature = ([name, kind]: readonly [string, Kind]): string => {
 		absent = kind.optional === true && !type.includes('null') ? ' | null' : '';
 	return `${fieldKey(name, kind)}: ${type}${absent}`;
 };
-/** Compact one-line automation signatures for the catalogue index (pure manifest metadata, zero `any`). */
+/** Each automation's start on one line, as a page and a script write it, for the catalogue (pure manifest metadata, zero `any`). */
 export function automationSignatures(
 	manifest: EngineManifest,
 	scope: Pick<WorkspaceScope, 'automations'>
@@ -144,7 +146,7 @@ export function automationSignatures(
 	return new Map(
 		offered.map(([name, spec]) => {
 			const fields = Object.entries(automation_fields(spec.input)).map(inputSignature);
-			return [name, fields.length === 0 ? `${name}()` : `${name}({ ${fields.join(', ')} })`];
+			return [name, `ctx.run(${JSON.stringify(name)}, ${fields.length === 0 ? '{}' : `{ ${fields.join(', ')} }`})`];
 		})
 	);
 }
@@ -207,21 +209,23 @@ const WRITE_PATH = new RegExp(`^ctx\\.(${WRITE_VERBS.join('|')})\\.([^.]+)$`);
 const callPath = (named: string, scope: WorkspaceScope, tools: readonly DeclaredTool[]): string => {
 	const [model, verb] = named.split('.');
 	if (scope.acts.has(named)) return `ctx.${verb}.${model}`;
-	if (scope.syncs.has(named)) return `ctx.sync_control.${named}`;
 	return tools.some((tool) => tool.name === named) ? `tools.${named}` : named;
 };
 /** One call: the type of what it takes, for the checker to spell out, and the call as a script writes it around that. */
 export type CallInput = { readonly type: string; readonly call: (input: string) => string };
 /**
- * What one call takes: `ctx.query.<model>[.<query>]`, `ctx.update.<model>` (or another write), `ctx.run.<automation>`,
- * `ctx.sync_control.<model>.<sync>` or `tools.<name>`, or a write, sync or tool as the catalogue lists it; undefined for
- * what this actor does not hold.
+ * What one call takes: `ctx.query.<model>[.<query>]`, `ctx.update.<model>` (or another write), `tools.<name>`, or a sync,
+ * write or tool by its own name; undefined for what this actor does not hold. An automation's line says all of its call.
  */
 export function callInput(
 	named: string,
 	scope: WorkspaceScope,
 	tools: readonly DeclaredTool[]
 ): CallInput | undefined {
+	if (scope.syncs.has(named)) {
+		const names = named.split('.').map((name) => JSON.stringify(name)).join(', ');
+		return { type: `${SDK}.SyncControlInput<${names}>`, call: (input) => `ctx.sync_control(${names}, ${input})` };
+	}
 	const path = callPath(named, scope, tools),
 		[, tool] = /^tools\.([^.]+)$/.exec(path) ?? [];
 	if (tool !== undefined)
@@ -233,29 +237,13 @@ export function callInput(
 		return scope.acts.has(`${written}.${verb}`)
 			? { type: `${SDK}.WriteInput<${JSON.stringify(`${written}.${verb}`)}>`, call: (input) => `${path}(${input})` }
 			: undefined;
-	const [, member, of = ''] = /^ctx\.(query|run|sync_control)\.(.+)$/.exec(path) ?? [],
-		quoted = JSON.stringify(of);
-	switch (member) {
-		case 'query': {
-			const [model = '', query] = of.split('.');
-			return {
+	const [, model, query] = /^ctx\.query\.([^.]+)(?:\.(.+))?$/.exec(path) ?? [];
+	return model === undefined
+		? undefined
+		: {
 				type: `${SDK}.CodeModeQueryShown<${[model, ...(query === undefined ? [] : [query])].map((name) => JSON.stringify(name)).join(', ')}>`,
 				call: (input) => `ctx.query.${model}(${input})`
 			};
-		}
-		case 'run':
-			return scope.automations.has(of)
-				? { type: `${SDK}.StartInput<${quoted}>`, call: (input) => `ctx.run(${quoted}, ${input})` }
-				: undefined;
-		case 'sync_control': {
-			const names = of.split('.').map((name) => JSON.stringify(name)).join(', ');
-			return scope.syncs.has(of)
-				? { type: `${SDK}.SyncControlInput<${names}>`, call: (input) => `ctx.sync_control(${names}, ${input})` }
-				: undefined;
-		}
-		default:
-			return undefined;
-	}
 }
 
 /** The type of a row of `query`, for the checker to spell out, less what every row may carry of its approval and syncs. */
@@ -282,7 +270,7 @@ export function buildCodeModeScopeDts(
 			workspace === undefined ? [] : sorted.filter((t) => NATIVE_SCRIPT_TOOLS.has(t.name)),
 		extra = sorted.filter((t) => !native.includes(t));
 	return [
-		"import type { CodeModeHttpRequest, CodeModeHttpResponse, CodeModeScriptInput, CodeModeTools as SdkTools, Json, ScriptCtx } from '@norbital-ai/fuselage';",
+		"import type { CodeModeHttpRequest, CodeModeHttpResponse, CodeModeScriptInput, CodeModeTools as SdkTools, Id as SdkId, Instant as SdkInstant, Json, PlainDate as SdkPlainDate, ScriptCtx } from '@norbital-ai/fuselage';",
 		'export {};',
 		...(workspace === undefined
 			? []
@@ -293,7 +281,9 @@ export function buildCodeModeScopeDts(
 			? ['type CodeModeTools = CodeModeExtraTools;']
 			: [
 					`type CodeModeTools = SdkTools<${JSON.stringify(workspace.scope.settings)}, ${literals(native.map((t) => t.name))}, CodeModeExtraTools>;`,
-					`const ctx: ScriptCtx<${JSON.stringify(workspace.authority.actor.kind)}>;`
+					`const ctx: ScriptCtx<${JSON.stringify(workspace.authority.actor.kind)}>;`,
+					// (the names a shape is told in, which a page imports)
+					'type Id<M extends string> = SdkId<M>; type Instant = SdkInstant; type PlainDate = SdkPlainDate;'
 				]),
 		'const tools: CodeModeTools;',
 		'function tool<K extends keyof CodeModeTools>(name: K, input?: Json): Promise<Json>;',

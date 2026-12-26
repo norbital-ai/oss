@@ -44,6 +44,12 @@ is<Eq<Exclude<keyof NonNullable<Trimmed['customer']>, State>, 'id' | 'revision' 
 const trimmed = ctx.query.orders({ name: 'default', omit: ['note', 'customer.tier'] });
 is<Eq<'note' extends keyof Success<typeof trimmed>['rows'][number] ? 1 : 0, 0>>();
 is<Eq<Success<typeof trimmed>['rows'][number]['lines'][number]['item'], string>>();
+// a read that writes nothing does without the revision; the id always comes
+const unwritten = ctx.query.orders({ name: 'default', omit: ['revision', 'customer.revision'] });
+is<Eq<'revision' extends keyof Success<typeof unwritten>['rows'][number] ? 1 : 0, 0>>();
+is<Eq<Exclude<keyof NonNullable<Success<typeof unwritten>['rows'][number]['customer']>, State>, 'id' | 'name' | 'tier'>>();
+// @ts-expect-error a row always has its id
+ctx.query.orders({ name: 'default', omit: ['id'] });
 
 // ── a page counts every row it matches; totals answer in place of rows ──
 const page = ctx.query.orders({ name: 'logistics', limit: 5 });

@@ -8,7 +8,7 @@ import type { Authority } from '../../contracts.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import { isList, isObj } from '../json.ts';
 import { clip } from '../schema.ts';
-import { modelDetail, said, toldShapes } from './catalogue.ts';
+import { joinedLinks, modelDetail, said, toldShapes } from './catalogue.ts';
 import { settingsNow, skillText } from './describe.ts';
 import { readQueries } from './helpers.ts';
 import { labelledBy, labelOf } from './labels.ts';
@@ -72,6 +72,7 @@ const rowOf = (
 const askedOf = (m: EngineManifest, a: Authority, model: string, query: string): Asked => {
 	const spec = layered(m).models[model]?.fields ?? {},
 		fields = exposed(m, model, model, model, query),
+		joined = joinedLinks(m, model, query),
 		own = fields.filter((field) => !STAMPS.has(field)),
 		of = (...kinds: readonly string[]) =>
 			own
@@ -93,7 +94,8 @@ const askedOf = (m: EngineManifest, a: Authority, model: string, query: string):
 			m,
 			a,
 			model,
-			fields.filter((field) => !LONG.has(spec[field]?.kind ?? ''))
+			// (a link the query joins is a row there: its bare id here would say otherwise)
+			fields.filter((field) => !LONG.has(spec[field]?.kind ?? '') && !joined.has(field))
 		)
 	};
 };
@@ -240,7 +242,7 @@ const howToRead = (shown: readonly Shown[]): readonly string[] => {
 	const read = ({ model, query }: { readonly model: string; readonly query: string }, rest: string) =>
 		`ctx.query.${model}({ name: ${JSON.stringify(query)}, ${rest} })`;
 	return [
-		`const [${reads.map(({ model }) => model).join(', ')}] = await Promise.all([${reads.map((one) => read(one, 'where: {…}')).join(', ')}]); ${first.model}.rows. const totals = await ${read(first, 'aggregate: {…}')}; totals.count. An aggregate takes no omit or order_by; with by it answers totals.rows, each { key: { <by> }, count, sum: { <field> } }, for the script to sort.`
+		`const [${reads.map(({ model }) => model).join(', ')}] = await Promise.all([${reads.map((one) => read(one, 'where: {…}')).join(', ')}]); ${first.model}.rows. const totals = await ${read(first, 'aggregate: {…}')}; totals.count. An aggregate takes no omit or order_by; with by it answers totals.rows alone, each { key: { <by> }, count, sum: { <field> } }, for the script to sort and add up.`
 	];
 };
 

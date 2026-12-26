@@ -120,7 +120,7 @@ export function named_layers(
 	const omitted = new Set(omit);
 	const known = new Set([...shows].flatMap(([path, fields]) => [
 		...(path === model ? [] : [at(path).slice(0, -1)]),
-		...fields.filter((field) => field !== 'id' && field !== 'revision').map((field) => `${at(path)}${field}`)
+		...fields.filter((field) => field !== 'id').map((field) => `${at(path)}${field}`)
 	]));
 	const stray = omit.filter((path) => !known.has(path));
 	if (stray.length > 0)

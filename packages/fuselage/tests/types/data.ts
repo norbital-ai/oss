@@ -41,6 +41,16 @@ is<
 	>
 >();
 
+// (an object where only an id goes is refused as that, never by the methods a branded string has)
+declare const link: Id<'sys_team'>;
+is<Eq<Exact<{ id: typeof link; name: string }, Id<'sys_team'>>, Id<'sys_team'>>>();
+is<
+	Eq<
+		Exact<{ name: string }, Id<'sys_team'> | { eq: string }>,
+		Id<'sys_team'> | { name: { readonly 'no such key': 'name'; readonly 'there are': 'eq' } }
+	>
+>();
+
 // Array validation precedes function terminals, including values satisfying both types.
 declare const finance: Id<'sys_team'>;
 declare const callableJsonObjects: (() => void) & readonly { a: boolean }[];

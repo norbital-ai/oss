@@ -237,7 +237,7 @@ export type CodeModeReadFileById = {
 	readonly path?: string;
 	readonly offset?: number;
 	readonly limit?: number;
-	readonly text?: string;
+	readonly find?: string;
 	readonly image?: number;
 	readonly page?: number;
 	readonly password?: string;

@@ -336,7 +336,8 @@ interface Slot<T, S, K extends keyof T, All> {
 			? never
 			: { readonly 'no such key': K; readonly 'there are': KeyOfAny<All> & string };
 }
-type KeyOfAny<U> = U extends unknown ? keyof U : never;
+// (a branded string and a list are objects to TypeScript, but their methods are no keys a literal may have)
+type KeyOfAny<U> = U extends Leaf | readonly unknown[] ? never : U extends unknown ? keyof U : never;
 /** `T` checked against spec `S`: a key `S` lacks becomes a type that names it and those there are, recursively; a union spec is matched arm by arm. Plain
  * values and arrays of them are left to their spec as is: there is nothing to be exact about. Members recurse through Exact.
  * A spec arm's required `error` key survives, so a refused shape's type error names its rule. */
@@ -352,12 +353,14 @@ interface ExactResult<T, S, All = S> {
 				: S
 		: T extends Leaf | Fn
 			? S
-			: S extends object
-				? S extends readonly unknown[]
-					? S
-					: { [K in keyof T]: Slot<T, S, K, All>['value'] } &
-							(S extends { readonly error: infer E extends string } ? { error: E } : unknown)
-				: S;
+			: S extends Leaf
+				? S
+				: S extends object
+					? S extends readonly unknown[]
+						? S
+						: { [K in keyof T]: Slot<T, S, K, All>['value'] } &
+								(S extends { readonly error: infer E extends string } ? { error: E } : unknown)
+					: S;
 }
 
 type Common<D> = {

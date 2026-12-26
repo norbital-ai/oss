@@ -3,7 +3,7 @@
 // caller's authority.
 import { query_fields, query_of } from '@norbital-ai/store';
 import { describe_kind, kind_label } from '@norbital-ai/store/kind';
-import { exposed, narrowerThan, writable_columns } from '../../access/authority.ts';
+import { admitMove, exposed, narrowerThan, writable_columns } from '../../access/authority.ts';
 import { catalog_of } from '../../access/pred.ts';
 import type { Authority } from '../../contracts.ts';
 import { layered, layers, type EngineManifest } from '../../manifest.ts';
@@ -41,6 +41,10 @@ const currencyOf = (
 	const code = d.currency ?? m.workspace.currency;
 	return code === undefined ? undefined : { code };
 };
+
+/** The links of a model that a query answers as the row they point to, not as its id. */
+export const joinedLinks = (m: EngineManifest, model: string, query: string): ReadonlySet<string> =>
+	new Set(nested(m, model, query).flatMap(({ relation, many }) => (many ? [] : [relation])));
 
 /** The relations a query joins below `path`, each with its model and what it answers: a row or `null`, or a list. */
 function nested(m: EngineManifest, path: string, query: string) {
@@ -170,6 +174,7 @@ export function modelDetail(
 	return [
 		...rowLines(model, queries, shapes),
 		...queries.slice(0, 1).flatMap((query) => whereLine(m, model, query)),
+		...amountLine(m, model, fields),
 		...(queries.length === 0 ? [] : [...labelLine(m, model, fields), ...searchLines(m, model, fields)]),
 		...(writes ? writeLines(m, a, model, shapes) : [])
 	];
@@ -190,6 +195,14 @@ const columnKind = (m: EngineManifest, model: string, field: string): string => 
 	return 'field' in currency
 		? `${kind} in each row's ${currency.field}`
 		: `${kind} ${currency.code}`;
+};
+
+/** The kinds whose value is a number written as text. */
+const AMOUNTS: ReadonlySet<string> = new Set(['decimal', 'money', 'sum']);
+/** A shape says `string` of an amount as it does of a name: which fields hold one. */
+const amountLine = (m: EngineManifest, model: string, fields: readonly string[]): readonly string[] => {
+	const amounts = fields.filter((field) => AMOUNTS.has(layered(m).models[model]?.fields[field]?.kind ?? ''));
+	return amounts.length === 0 ? [] : [`  amounts, text like "12.50" and never a number: ${amounts.join(', ')}`];
 };
 
 /** A model's fields by name, each with its kind. */
@@ -234,9 +247,10 @@ function whereLine(m: EngineManifest, model: string, query: string): readonly st
 		column = (path: string) => {
 			const shown = shownAt(m, path, query),
 				of = layers(m)[model]?.[path] ?? '';
-			return (shown === 'all' ? Object.keys(all.models[of]?.fields ?? {}) : shown).find((field) =>
-				['text', 'enum'].includes(all.models[of]?.fields[field]?.kind ?? '')
-			);
+			return (shown === 'all' ? Object.keys(all.models[of]?.fields ?? {}) : shown).find((field) => {
+				const spec = all.models[of]?.fields[field];
+				return (spec?.kind === 'text' || spec?.kind === 'enum') && spec.many !== true;
+			});
 		},
 		crossed = (many: boolean) =>
 			joins.flatMap((one) => {
@@ -251,10 +265,16 @@ function whereLine(m: EngineManifest, model: string, query: string): readonly st
 		several = links.find(({ to }) => to.length > 1),
 		rows = crossed(false),
 		[list] = crossed(true),
+		// a list of values is filtered by one it holds
+		lists = fields.filter((field) => {
+			const spec = all.models[model]?.fields[field];
+			return (spec?.kind === 'text' || spec?.kind === 'enum') && spec.many === true;
+		}),
 		// a link is filtered by what its row shows only where the query joins it: each is said, so none is taken for another
 		alone = links.filter(({ field, to }) => to.length === 1 && !joins.some(({ relation }) => relation === field)),
 		forms = [
 			...(period === undefined ? [] : [`${period}: { starts_within | overlaps: ${columnKind(m, model, period).slice('period '.length)} }`]),
+			...(lists.length === 0 ? [] : [`${lists.join(' | ')}: { has: value }`]),
 			...(several === undefined ? [] : [`${several.field}: { ${several.to[0]}: { eq: id } }`]),
 			...[...Map.groupBy(rows, ({ by }) => by)].map(([by, of]) => `${of.map(({ relation }) => relation).join(' | ')}: { in: ids } or ${by}`),
 			...(alone.length === 0 ? [] : [`${alone.map(({ field }) => field).join(' | ')}: { in: ids }${rows.length === 0 ? '' : ' alone, not joined'}`]),
@@ -297,6 +317,28 @@ const neverSet = (
 };
 type Verb = (typeof VERBS)[number];
 
+/** What a read shows that one of these writes does not take, or where that is most of it, all it takes: a value asked for another is not dropped unsaid. */
+const untakenLine = (m: EngineManifest, a: Authority, model: string, verbs: readonly ('create' | 'update')[]): readonly string[] => {
+	const said = verbs.flatMap((verb) => {
+		const takes = new Set(settable(m, a, model, verb)),
+			untaken = readFields(m, a, model).filter((field) => !takes.has(field));
+		if (untaken.length === 0) return [];
+		return [untaken.length > takes.size ? `${verb} takes only ${[...takes].join(', ')} of these fields` : `${verb} takes no ${untaken.join(', ')}`];
+	});
+	return said.length === 0 ? [] : [`  ${said.join('; ')}`];
+};
+/** Where an update may take each state from where it stands: a shape lists every state, and most moves are refused. */
+const moveLines = (m: EngineManifest, a: Authority, model: string): readonly string[] =>
+	settable(m, a, model, 'update').flatMap((field) => {
+		const spec = layered(m).models[model]?.fields[field];
+		if (spec?.kind !== 'state') return [];
+		const from = Object.entries(spec.states).flatMap(([state, { to = [] }]) => {
+			const open = to.filter((next) => admitMove(a, model, field, state, next));
+			return open.length === 0 ? [] : [`${state} to ${open.join(' or ')}`];
+		});
+		return [`  ${field} moves only from ${from.length === 0 ? 'nowhere: no update changes it' : from.join(', ')}`];
+	});
+
 /** The policies whose check judges a write; none where a grant lets it through unchecked. */
 const judgesOf = (a: Authority, model: string, verb: Verb): readonly string[] => {
 	const arms = a.admin ? [] : writeArms(a, model, verb);
@@ -314,9 +356,15 @@ function writeLines(m: EngineManifest, a: Authority, model: string, shapes: Shap
 			checked = judges.length === 0 ? '' : ` · checked by ${judges.join(', ')}`;
 		return `${shapeLine('', shapes.get(writeKey(model, verb)) ?? writeKey(model, verb))}${checked}`;
 	});
-	return lines.length === 0 || moved.length === 0
-		? lines
-		: [...lines, `  filled by itself: ${moved.map(({ field, moves }) => `${field} when ${moves.join(' or ')}`).join(', ')}`];
+	if (lines.length === 0) return lines;
+	return [
+		...lines,
+		...untakenLine(m, a, model, SHAPED.filter((verb) => acts.has(`${model}.${verb}`))),
+		...(acts.has(`${model}.update`) ? moveLines(m, a, model) : []),
+		...(moved.length === 0
+			? []
+			: [`  filled by itself: ${moved.map(({ field, moves }) => `${field} when ${moves.join(' or ')}`).join(', ')}`])
+	];
 }
 
 /** How a read of `model` searches: its ranked words, its named indexes and its meaning. */
@@ -326,7 +374,7 @@ function searchLines(m: EngineManifest, model: string, fields: readonly string[]
 	return [
 		...(text.length === 0
 			? []
-			: [`  search "<words>" ranks over ${text.join(', ')}; where $search requires every word`]),
+			: [`  search: "<words>" ranks over ${text.join(', ')}; where: { $search: "<words>" } keeps the rows that hold every word`]),
 		...Object.entries(spec?.indexes ?? {}).map(
 			([name, index]) =>
 				`  search { ${name}: ${JSON.stringify(
@@ -384,7 +432,7 @@ const modelLine = (
 		set = unset?.set ?? [],
 		limits = never.length === 0 ? '' : never.length > set.length ? ` (${set.length === 0 ? 'no field of its own' : `only ${set.join(', ')}`})` : ` (none sets ${never.join(', ')})`;
 	const shown = ([field, kind]: readonly [string, string]) =>
-		`${field}${mayBeNull(m, model, field) ? '?' : ''}: ${kind.replace(/^link to /, 'id of ')}`;
+		`${field}: ${kind.replace(/^link to /, 'id of ')}${mayBeNull(m, model, field) ? ' | null' : ''}`;
 	return [
 		`${model}(${fields.map(shown).join(', ')})`,
 		queries.length === 0 ? 'no query' : `queries ${queries.map((query) => queryGives(m, model, query, readable)).join('; ')}`,
@@ -458,7 +506,7 @@ export function catalogueIndex(
 		]),
 		...syncs.map(({ model, sync, modes }): Line => [
 			`sync:${model}.${sync}`,
-			`${model}.${sync} — ${modes.length === 0 ? 'refresh' : modes.join(' | ')}`
+			`ctx.sync_control(${JSON.stringify(model)}, ${JSON.stringify(sync)}, ${modes.length === 0 ? '{}' : '{ mode, … }'}) — ${modes.length === 0 ? 'refresh' : modes.join(' | ')}`
 		]),
 		...(a.admin ? [WORKSPACE] : []),
 		...(personal ? [personalLine(m, a.admin, notices)] : []),
@@ -486,11 +534,11 @@ const SECTIONS = [
 	['skill:', 'Skills (skill reads one)'],
 	[
 		'model:',
-		"Models (name(fields): `?` may be null, `id of` is an id. Each query is a name to read by and what its rows hold, joined rows in braces, … being all their fields: where, order_by and aggregate name nothing else. Rows have id and revision, and with every field created_at, updated_at, created_by and updated_by, but those left out by name. Only the listed writes are there: update is ctx.update.<model>)"
+		"Models (name(fields): `id of` is an id. Each query is a name to read by and what its rows hold, joined rows in braces, … being all their fields: where, order_by and aggregate name nothing else. Rows have id and revision, and with every field created_at, updated_at, created_by and updated_by, but those left out by name. Only the listed writes are there: update is ctx.update.<model>)"
 	],
 	['native:', 'Native operations'],
-	['automation:', 'Automations (ctx.run)'],
-	['sync:', 'Syncs (ctx.sync_control)'],
+	['automation:', 'Automations'],
+	['sync:', 'Syncs'],
 	[
 		'mcp:',
 		"MCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input)"

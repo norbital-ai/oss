@@ -174,8 +174,9 @@ type RefWhere<M, R, X, O, S extends boolean> =
 				: never
 			: never
 		: never;
+// (a link the query joins is filtered by its id too: its row carries it)
 type OneRelWhere<M, R, X, O, S extends boolean> = [RefWhere<M, R, X, O, S>] extends [never]
-	? | (R extends Visible<M, X, R, O> ? IdOps<OneTarget<M, R>, S> : never)
+	? | (R extends Visible<M, X, R, O> | Crossable<X, R, O> ? IdOps<OneTarget<M, R>, S> : never)
 		| (R extends Crossable<X, R, O> ? { is: Next<OneTarget<M, R>, X, R, O, S> } : never)
 	: RefWhere<M, R, X, O, S>;
 type CmpOps<V> = { eq?: V; ne?: V; lt?: V; lte?: V; gt?: V; gte?: V };

@@ -53,13 +53,13 @@ const openReference = Effect.fn('Agents.referenceIndex')(function* (x: ToolConte
 
 type Opened = Effect.Success<ReturnType<typeof openReference>>;
 
-/** The lines of `under` holding `text`, from the hit `offset` on. */
+/** The lines of `under` holding `find`, from the hit `offset` on. */
 const searchReference = Effect.fnUntraced(function* (
 	{ read }: Opened,
 	under: Opened['index']['files'],
 	of: { readonly name: string; readonly id: string },
 	i: {
-		readonly text: string;
+		readonly find: string;
 		readonly offset?: number | undefined;
 		readonly limit?: number | undefined;
 	}
@@ -79,7 +79,7 @@ const searchReference = Effect.fnUntraced(function* (
 			{ concurrency: BATCH }
 		);
 		for (const { path, text } of texts) {
-			const found = grep(text, i.text, limit + 1 - hits.length, 'text', skip);
+			const found = grep(text, i.find, limit + 1 - hits.length, 'text', skip);
 			skip = Math.max(0, skip - found.total);
 			hits.push(...found.hits.map((hit) => `${of.name}/${path}:${hit.from}: ${hit.text}`));
 			if (hits.length > limit)
@@ -92,10 +92,10 @@ const searchReference = Effect.fnUntraced(function* (
 	if (hits.length > 0) return hits.join('\n');
 	return offset > 1
 		? `No matching lines at offset ${offset} in ${of.id}.`
-		: `Nothing in ${of.id} holds '${i.text}'.`;
+		: `Nothing in ${of.id} holds '${i.find}'.`;
 });
 
-/** `read_file` of a reference: a file's lines, a folder's files, or with `text` the lines that hold it. */
+/** `read_file` of a reference: a file's lines, a folder's files, or with `find` the lines that hold it. */
 export const readReference = Effect.fn('Agents.readReference')(function* (
 	x: ToolContext,
 	reference: string,
@@ -103,7 +103,7 @@ export const readReference = Effect.fn('Agents.readReference')(function* (
 		readonly path?: string | undefined;
 		readonly offset?: number | undefined;
 		readonly limit?: number | undefined;
-		readonly text?: string | undefined;
+		readonly find?: string | undefined;
 	}
 ) {
 	const entry = i.path?.replace(/^\/+|\/+$/g, ''),
@@ -117,8 +117,8 @@ export const readReference = Effect.fn('Agents.readReference')(function* (
 		folder = path === '' ? '' : `${path.replace(/\/$/, '')}/`,
 		under = file === undefined ? index.files.filter((one) => one.path.startsWith(folder)) : [file];
 	if (under.length === 0) return yield* FacilityFailure.invalid(`${name} has no file '${path}'.`);
-	if (i.text)
-		return ok(yield* searchReference(opened, under, { name, id }, { ...i, text: i.text }));
+	if (i.find)
+		return ok(yield* searchReference(opened, under, { name, id }, { ...i, find: i.find }));
 	if (file !== undefined) {
 		const heading = `Read ${JSON.stringify(id)} (${index.repository} @ ${index.commit ?? `tree ${index.digest}`})`;
 		if (file.bytes === 0 && (i.offset ?? 1) === 1) return ok(`${heading}, 0 lines`);
