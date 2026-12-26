@@ -287,7 +287,6 @@ export function buildCodeModeScopeDts(
 					ANSWER_TYPES
 				]),
 		'const tools: CodeModeTools;',
-		'function tool<K extends keyof CodeModeTools>(name: K, input?: Json): Promise<Json>;',
 		...(options.http
 			? ['function http(request: CodeModeHttpRequest): Promise<CodeModeHttpResponse>;']
 			: []),

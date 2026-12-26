@@ -2996,7 +2996,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 		Effect.gen(function* () {
 			const { x, id } = yield* scan();
 			const count = {
-				code: `const r = await tool('read_file', { id: '${id}', offset: 1, limit: 4 }); return r.split('\\n').filter((l) => /^\\d+: /.test(l)).length;`
+				code: `const r = await tools.read_file({ id: '${id}', offset: 1, limit: 4 }); return r.split('\\n').filter((l) => /^\\d+: /.test(l)).length;`
 			};
 			expect(yield* result(x, 'run_js', count)).toMatchObject({ result: '4' });
 			for (let again = 0; again < 2; again++)
@@ -5057,7 +5057,7 @@ describe('run_js', () => {
 					expect(yield* said(at, "return await tools.workspace_read({ path: 'src/example.ts' })")).toContain('second');
 					expect(yield* said(at, "return await tools.describe_workspace({ names: ['tasks'] })")).toContain('rows of \\"default\\"');
 				}
-				expect(yield* said(x, "return await tool('ask', { questions: [] })")).toContain(
+				expect(yield* said(x, "return await tools.ask({ questions: [] })")).toContain(
 					"A script cannot call 'ask': call it directly as its own tool call."
 				);
 				expect(yield* said(checked, 'return await tools.ask({ questions: [] })')).toContain("Property 'ask' does not exist");
@@ -6339,7 +6339,7 @@ describe('host web search', () => {
 			expect(
 				Schema.decodeUnknownSync(Schema.Struct({ result: Schema.fromJsonString(Schema.Json) }))(
 					yield* result(x, 'run_js', {
-						code: "const found = await tool('web_search', {}); let asked; try { await tool('ask', { question: 'x' }) } catch (e) { asked = e.message } return { found, asked };"
+						code: "const found = await tools.web_search({}); let asked; try { await tools.ask({ question: 'x' }) } catch (e) { asked = e.message } return { found, asked };"
 					})
 				)
 			).toEqual({

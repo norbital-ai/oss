@@ -62,7 +62,7 @@ export const RUN_JS = {
 const HTTP =
 	"const http = (request) => globalThis[Symbol.for('norbital.fuselage.call')]('http', [request]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); ";
 const TOOL =
-	"const tool = (name, input) => globalThis[Symbol.for('norbital.fuselage.call')]('tool', [name, input]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); const tools = new Proxy({}, { get(_, k) { return typeof k === 'string' ? (arg = {}) => tool(k, arg) : undefined; } }); ";
+	"const tools = new Proxy({}, { get(_, name) { return typeof name === 'string' ? (input = {}) => globalThis[Symbol.for('norbital.fuselage.call')]('tool', [name, input]).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }) : undefined; } }); ";
 /** The shape `input.files` has: the conversation files a call names, in its order. */
 export const FILE_SHAPE = '{ id, name, type, size, bytes: Uint8Array }';
 // the files cross as bytes, never text: a property a file or the list lacks throws, naming the shape
@@ -107,7 +107,7 @@ const failureOf = (error: FuselageError, head: number): string => {
 const HttpCall = Schema.fromJsonString(Schema.Tuple([ScriptRequest]));
 /** What a member of `ctx` was called with. */
 const ClientCall = Schema.fromJsonString(Schema.Array(Schema.Json));
-/** Inline code's own tools: `tool(name, input)`. */
+/** What `tools.<name>(input)` crosses as. */
 const ToolCall = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Json]));
 /** A bytes value across the bridge: its index among the call's bytes. */
 const Bin = Schema.Struct({ $bin: Schema.Number });
