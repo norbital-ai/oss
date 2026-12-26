@@ -72,6 +72,7 @@ const KERNEL = `Policies govern access. Follow workspace rules and finish author
 /** What a Studio author's turn adds: what source is to this workspace. */
 const SOURCE = `# Source
 Commit edits and migrations together. A person approves the merge to live. Never prepare it with live writes.
+Keep one canonical owner per fact and partition authored inputs from server-derived fields. Put pure calculation and transition logic in deterministic helpers, test them with seeded property tests, and prove every migration data step on populated rows.
 Use authoring-test-suites. Fuzz the rule. Show the same cases catch a fault and pass the fix.
 For UI, read product-ux and references/ui-standard.md first. Use workspace-eval on phone and desktop. Report unverified interactions and layouts.`;
 

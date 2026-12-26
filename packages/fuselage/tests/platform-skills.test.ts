@@ -41,4 +41,6 @@ it('workspace authors receive the same UI flow review and interaction craft stan
 			expect(PLATFORM_SKILLS[name]?.text, `${name} -> ${file}`).toContain(file);
 		}
 	}
+	expect(AUTHORING_SKILLS.has('authoring-test-suites')).toBe(true);
+	expect(PLATFORM_SKILLS['authoring-test-suites']?.files).toContain('references/coverage-rules.md');
 });

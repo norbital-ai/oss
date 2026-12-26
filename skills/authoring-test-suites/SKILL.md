@@ -1,5 +1,7 @@
 ---
 name: authoring-test-suites
+agent: true
+authoring: true
 description: Test a workspace rule with reproducible inputs, a failure that proves sensitivity and independent checks of the result.
 license: MIT
 metadata:
@@ -8,25 +10,26 @@ metadata:
 
 # Authoring test suites
 
-Start from the rule that must hold for a class of inputs. Pick the smallest real boundary that can disprove it. Use a separate oracle such as a conservation law, a state machine or a round trip. A regression example can seed the test. A missing string, retired API, snapshot or green build alone proves no behaviour.
+Test observable behavior, not implementation: persisted rows, return values, typed refusals and external effects. Pick the smallest real boundary that can disprove the rule, using an independent oracle such as a conservation law, state machine or round trip. A missing string, retired API, snapshot, copied expectation or green build proves nothing.
 
-Use synthetic records and grants, a test clock and scripted providers. Restrict network traffic to loopback. Keep the test independent of external workspaces.
+Use synthetic records and grants inside the template, a test clock and scripted providers. Keep network traffic to loopback and never read external workspaces or external seed banks.
 
 ## Protocol
 
-1. Name a plausible fault and the observation that would expose it. Choose the boundary in `references/coverage-rules.md`.
-2. Copy the kit's shapes from `starters/test.md` and `test.md` of `fuselage-contract`. Ask `workspace_lang` only for a member they leave out.
-3. Fuzz a small reproducible set. Vary one factor across a boundary, then combine two. Keep the seed and shortest failure.
-4. Check persisted outcomes independently. Pair an allowed action with refusal through the same route. Change scope before and during a write, then read as each affected actor. Replay an interrupted effect and count it.
-5. Run unchanged tests against the original defect or one reversible fault in isolated source. Require the predicted assertion to fail. A setup error, skipped case or passing mutant proves nothing. Strengthen weak tests. Restore the correct source and run the same cases with workspace_test or fuselage test. Report the failing case and passing revision, or mark sensitivity unverified.
+1. Name a plausible fault and the observable failure that exposes it. Choose the boundary in `references/coverage-rules.md`.
+2. Copy the kit's shapes from `starters/test.md` and `test.md` of `fuselage-contract`. Ask `workspace_lang` only for members they leave out.
+3. Prove pure domain kernels with seeded `@effect/vitest` `it.prop` invariants (conservation, idempotence, convergence on edit, delete, backdate and retry) over `Schema` or `Arbitrary` inputs, with a fixed `seed` and shrinking to the shortest failure.
+4. Check persisted outcomes independently through the public boundary. Pair every refusal (`refusal(...)`) with an admitted action through the same route. Change scope before and during a write, then read as each affected actor. Replay an interrupted effect and assert the final count.
+5. Verify every migration `-- step data:` backfill on populated pre-migration rows (valid and edge rows), asserting both the post-migration check and resulting data.
+6. Prove sensitivity: run unchanged tests against the original defect or one reversible fault in isolated source and require the predicted assertion to fail. Strengthen weak tests, restore the source and rerun with `workspace_test` or `fuselage test`. Report the failing case and passing revision, or mark sensitivity unverified.
 
 ## Breadth and cost
 
-1. Breadth lives in pure functions. Extract the rule from its body, then test it with `it.prop` (or `it.effect.prop`) from `@effect/vitest` over Schema or `Arbitrary` inputs, a fixed `seed` in its `arbitrary` options, and shrinking to the shortest failure.
-2. The engine proves wiring: a few `TestWorkspace` cases per mechanism (an admitted and a refused write, a trigger, a deadline), never random sequences of writes through the engine.
-3. One workspace per file. Cases share it sequentially and filter to their own rows; a fresh workspace per case only where a case needs isolation it cannot get otherwise.
-4. Jump the clock to each deadline (`t.clock.set` or `advance`, then `t.run_due()`). Never walk a workspace day by day through weeks or months.
-5. Budget about 2 s of CPU per file (`bun run test` prints it). A slower file moves breadth into property tests or drops duplicate cases; never raise a timeout.
+1. Put breadth in pure functions tested with seeded `it.prop` (or `it.effect.prop`), not random write sequences through the engine.
+2. Use `TestWorkspace` to prove wiring: admitted and refused writes, triggers, deadlines and zero failed background runs (`t.run_due()` succeeds without `RunsFailed`).
+3. Boot one shared `TestWorkspace` per DB test file. Cases share it sequentially and filter to their own rows; boot a second workspace only when isolation requires it.
+4. Jump the clock to each deadline (`t.clock.set` or `advance`, then `t.run_due()`). Never step day by day through weeks or months.
+5. Budget about 2 s of CPU per file (`bun run test` prints it). Move breadth into property tests or drop duplicate cases; never raise a timeout.
 
 ## Routing
 
@@ -40,6 +43,6 @@ Use synthetic records and grants, a test clock and scripted providers. Restrict 
 ## Limits
 
 - One mechanism, once, in the package owning it. Templates do not retest Fuselage; Fuselage does not retest ui.
-- Keep generators bounded by the suite’s CPU and memory budget. Prefer shrinking to adding fixtures.
+- Keep generators bounded by the suite's CPU and memory budget. Prefer shrinking to adding fixtures.
 - No sleeps, spawns, builds or network beyond loopback in a test.
 - Probes are uncommitted scratch, deleted when done.
