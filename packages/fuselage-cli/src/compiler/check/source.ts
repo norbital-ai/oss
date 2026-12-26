@@ -2,6 +2,7 @@
 // (a component's `<script>` blocks included) with the parser the bundle stage uses, plus static Svelte markup guards.
 // A `try` around a `yield*`, a read in a write callback's loop, `set ?? before`, two writes one after another (separate
 // commits) and UX/layout invariants on `.svelte` files.
+import { posix } from 'node:path';
 import { Result } from 'effect';
 import { parse as parseSvelte, type AST } from 'svelte/compiler';
 import { parseSync, Visitor, type ESTree } from 'vite';
@@ -31,10 +32,36 @@ const SYSTEM_FIELDS = [
 	'updated_by'
 ] as const;
 const REP_PATH = /^src\/data\/model\/(?:.+\/)?([^/]+)\/\+representation\.svelte$/;
+const SYNC_PATH = /^src\/data\/model\/(?:.+\/)?([^/]+)\/\+([^/]+)\.sync\.ts$/;
+const AUTOMATION_PATH = /^src\/automation\/(?:.+\/)?\+([^/]+)\.automation\.ts$/;
 const CATALOG_PATH = /\/\+([^/]+\.)?messages\.ts$/;
 
 const ITERATORS = new Set(['map', 'flatMap', 'forEach', 'filter', 'reduce', 'some', 'every']);
 const EXTERNAL_IO = /^ctx\.(?:request|send|web\.\w+|ai\.(?:sys_1|sys_2|embed)(?:\.\w+)?|browser\.\w+|geo\.\w+)$/;
+const EXTERNAL_WALL_IO = /^ctx\.(?:request|send|web\.\w+|browser\.\w+)$/;
+const LOCAL_DATA_IO = /^(?:ctx\.(?:query|create|update|delete|import|erase)(?:\.\w+|\[.+\])|ctx\.transaction)$/;
+const LAYOUT_PRIMITIVES = new Set([
+	'Stack',
+	'Inline',
+	'Cluster',
+	'Center',
+	'Cover',
+	'Bound',
+	'Frame',
+	'Grid',
+	'Columns',
+	'Column',
+	'Split',
+	'Scroll',
+	'Imposter'
+]);
+const FORM_FIELDS = new Set(['Field', 'FieldControl']);
+const MARGIN_OR_SPACE_BAD = /(?:^|[\s:'"`])(-?(?:mt|mb|ml|mr|my|mx|ms|me|space-x|space-y)-(?:\d+(?:\.\d+)?|px|auto|\[[^\s'"`]+\]))(?=$|[\s'"`])/;
+const VIEWPORT_UNIT_BAD = /(?:^|[\s:'"`])((?:min-|max-)?(?:h|w)-screen|(?:min-|max-)?(?:h|w)-\[[^\s'"`\]]*\d+(?:\.\d+)?v[hw][^\s'"`\]]*\])(?=$|[\s'"`])/;
+const DARK_PREFIX_BAD = /(?:^|[\s'"`])(dark:[^\s'"`]+)/;
+const MOTION_OR_WRAP_BAD = /(?:^|[\s:'"`])(transition-all|ease-in|scale-0|break-all)(?=$|[\s'"`])/;
+const RESPONSIVE_LAYOUT_BAD = /(?:^|[\s'"`])((?:sm|md|lg|xl|2xl):(?:flex|inline-flex|flex-(?:row|col|wrap|nowrap|1|auto|initial|none)|grid|inline-grid|grid-cols-[^\s'"`]+|col-span-[^\s'"`]+|row-span-[^\s'"`]+|gap-[^\s'"`]+|p[xytrblse]?-[^\s'"`]+|w-[^\s'"`]+|min-w-[^\s'"`]+|max-w-[^\s'"`]+|h-[^\s'"`]+|min-h-[^\s'"`]+|max-h-[^\s'"`]+))(?=$|[\s'"`])/;
+const PRIMITIVE_LAYOUT_BAD = /(?:^|[\s:'"`])(flex|inline-flex|flex-col|flex-row|flex-1|grow|shrink-0|grid|inline-grid|grid-cols-[^\s'"`]+|gap-(?:[xy]-)?[^\s'"`]+|items-[^\s'"`]+|justify-[^\s'"`]+|self-[^\s'"`]+|place-[^\s'"`]+|divide-[^\s'"`]+|overflow-[^\s'"`]+|h-full|h-dvh|absolute|fixed|sticky|(?:h|w)-\[[^\s'"`]+\])(?=$|[\s'"`])/;
 const SCRIPT = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
 const CHART_TAG = /<Chart\b([^>]*?)\/?>/g;
 const CHART_MEASURE = /^(?:count|(?:sum|avg|min|max)\.\w+)$/;
@@ -317,6 +344,88 @@ const directBodyScrolls = (nodes: readonly FragmentNode[], out: AST.Component[])
 	}
 };
 
+const directChildComponents = (
+	nodes: readonly FragmentNode[],
+	name: string,
+	out: AST.Component[] = []
+): AST.Component[] => {
+	for (const node of nodes) {
+		if (node.type === 'SnippetBlock') continue;
+		if (node.type === 'Component' && node.name === name) {
+			out.push(node);
+		} else if (node.type === 'IfBlock') {
+			directChildComponents(node.consequent.nodes, name, out);
+			if (node.alternate !== null) directChildComponents(node.alternate.nodes, name, out);
+		} else if (node.type === 'KeyBlock') {
+			directChildComponents(node.fragment.nodes, name, out);
+		} else if (node.type === 'EachBlock') {
+			directChildComponents(node.body.nodes, name, out);
+			if (node.fallback !== undefined) directChildComponents(node.fallback.nodes, name, out);
+		} else if (node.type === 'AwaitBlock') {
+			if (node.pending !== null) directChildComponents(node.pending.nodes, name, out);
+			if (node.then !== null) directChildComponents(node.then.nodes, name, out);
+			if (node.catch !== null) directChildComponents(node.catch.nodes, name, out);
+		}
+	}
+	return out;
+};
+
+const branchTimeInputs = (nodes: readonly FragmentNode[]): AST.Component[] => {
+	const found: AST.Component[] = [];
+	for (const node of nodes) {
+		if (node.type === 'SnippetBlock') continue;
+		if (node.type === 'Component' && node.name === 'TimeInput') {
+			found.push(node);
+		} else if (node.type === 'Component' && node.name === 'FieldControl') {
+			const nested = directChildComponents(node.fragment.nodes, 'TimeInput');
+			if (nested.length === 1 && nested[0] !== undefined) found.push(nested[0]);
+		} else if (node.type === 'IfBlock') {
+			const a = branchTimeInputs(node.consequent.nodes);
+			const b = node.alternate === null ? [] : branchTimeInputs(node.alternate.nodes);
+			found.push(...(a.length >= b.length ? a : b));
+		} else if (node.type === 'KeyBlock') {
+			found.push(...branchTimeInputs(node.fragment.nodes));
+		}
+	}
+	return found;
+};
+
+const hasDescendantComponent = (
+	nodes: readonly FragmentNode[],
+	names: ReadonlySet<string>
+): boolean => {
+	for (const node of nodes) {
+		if (node.type === 'SnippetBlock') continue;
+		if (node.type === 'Component') {
+			if (names.has(node.name)) return true;
+			if (!REGION_BOUNDARIES.has(node.name) && hasDescendantComponent(node.fragment.nodes, names))
+				return true;
+		} else if (node.type === 'RegularElement' || node.type === 'SvelteElement' || node.type === 'KeyBlock') {
+			if (hasDescendantComponent(node.fragment.nodes, names)) return true;
+		} else if (node.type === 'IfBlock') {
+			if (
+				hasDescendantComponent(node.consequent.nodes, names) ||
+				(node.alternate !== null && hasDescendantComponent(node.alternate.nodes, names))
+			)
+				return true;
+		} else if (node.type === 'EachBlock') {
+			if (
+				hasDescendantComponent(node.body.nodes, names) ||
+				(node.fallback !== undefined && hasDescendantComponent(node.fallback.nodes, names))
+			)
+				return true;
+		} else if (node.type === 'AwaitBlock') {
+			if (
+				(node.pending !== null && hasDescendantComponent(node.pending.nodes, names)) ||
+				(node.then !== null && hasDescendantComponent(node.then.nodes, names)) ||
+				(node.catch !== null && hasDescendantComponent(node.catch.nodes, names))
+			)
+				return true;
+		}
+	}
+	return false;
+};
+
 type WalkCtx = {
 	readonly inProse: boolean;
 	readonly skipUntranslated: boolean;
@@ -325,6 +434,8 @@ type WalkCtx = {
 	readonly directUnderScroll: boolean;
 	readonly inScrollViewportBound: boolean;
 	readonly formModel: string | undefined;
+	readonly inForm: boolean;
+	readonly inSplit: boolean;
 };
 
 const ROOT_CTX: WalkCtx = {
@@ -334,7 +445,9 @@ const ROOT_CTX: WalkCtx = {
 	scrollLine: undefined,
 	directUnderScroll: false,
 	inScrollViewportBound: false,
-	formModel: undefined
+	formModel: undefined,
+	inForm: false,
+	inSplit: false
 };
 
 const validFieldsForModel = (m: EngineManifest, model: string): ReadonlySet<string> => {
@@ -1133,7 +1246,66 @@ function checkSvelteMarkup(
 							c.start,
 							`do not pair '${role[1]}' with '${leading[1]}'; typography roles set their own leading`
 						);
+					const margin = MARGIN_OR_SPACE_BAD.exec(c.value);
+					if (margin !== null)
+						emit(
+							'banned-layout-class',
+							c.start,
+							`avoid '${margin[1]}'; space siblings with parent gap props (<Stack>, <Inline>, <Cluster>) or <Center>`,
+							elementLine
+						);
+					const viewport = VIEWPORT_UNIT_BAD.exec(c.value);
+					if (viewport !== null)
+						emit(
+							'banned-layout-class',
+							c.start,
+							`avoid legacy viewport class '${viewport[1]}'; use layout size="fill", <Bound size="viewport">, or dvh/svh`,
+							elementLine
+						);
+					const dark = DARK_PREFIX_BAD.exec(c.value);
+					if (dark !== null)
+						emit(
+							'banned-layout-class',
+							c.start,
+							`avoid '${dark[1]}'; use semantic theme tokens instead of dark: overrides`,
+							elementLine
+						);
+					const motion = MOTION_OR_WRAP_BAD.exec(c.value);
+					if (motion !== null)
+						emit(
+							'banned-layout-class',
+							c.start,
+							`avoid '${motion[1]}'; list exact transition properties, use ease-out or subtle opacity/scale, and prefer break-words over break-all`,
+							elementLine
+						);
+					const isSelfSized = node.type === 'Component' && SELF_SIZED_CONTROLS.has(node.name);
+					const responsive = RESPONSIVE_LAYOUT_BAD.exec(c.value);
+					if (responsive !== null && !(isSelfSized && SELF_SIZED_CLASS.test(responsive[1] ?? '')))
+						emit(
+							'banned-layout-class',
+							c.start,
+							`avoid viewport breakpoint layout class '${responsive[1]}'; use container-driven layout primitives (<Grid minimum>, <Split>, <Cluster>, <Bound inset>)`,
+							elementLine
+						);
+					if (node.type === 'Component' && LAYOUT_PRIMITIVES.has(node.name)) {
+						const prim = PRIMITIVE_LAYOUT_BAD.exec(c.value);
+						if (prim !== null && !(isSelfSized && SELF_SIZED_CLASS.test(prim[1] ?? '')))
+							emit(
+								'banned-layout-class',
+								c.start,
+								`avoid raw layout class '${prim[1]}' on <${node.name}>; pass layout props instead`,
+								elementLine
+							);
+					}
 				}
+				const pairedTimes = branchTimeInputs(node.fragment.nodes);
+				if (pairedTimes.length >= 2 && pairedTimes[1] !== undefined)
+					emit(
+						'form-structure',
+						pairedTimes[1].start,
+						'use <TimeRangeInput> instead of paired <TimeInput> controls',
+						elementLine
+					);
 				if (node.type === 'RegularElement') {
 					if (node.name === 'select')
 						emit('raw-select', node.start, 'use <Combobox> or <Select> instead of raw <select>');
@@ -1144,6 +1316,30 @@ function checkSvelteMarkup(
 							`avoid <${node.name}> outside prose/markdown; use typography roles or font-medium`
 						);
 				} else if (node.type === 'Component') {
+					if (node.name === 'Stack') {
+						for (const label of directChildComponents(node.fragment.nodes, 'Label'))
+							emit(
+								'form-structure',
+								label.start,
+								'use <FieldControl label={...}> instead of <Stack><Label>',
+								elementLine
+							);
+					}
+					if (node.name === 'Grid' && ctx.inForm && !ctx.inSplit) {
+						const minAttr = findAttr(node, 'minimum');
+						const staticMin = staticAttr(node, 'minimum');
+						if (
+							findAttr(node, 'tracks') === undefined &&
+							(minAttr === undefined || (staticMin !== undefined && staticMin !== 'compact')) &&
+							hasDescendantComponent(node.fragment.nodes, FORM_FIELDS)
+						)
+							emit(
+								'form-structure',
+								node.start,
+								'<Grid> holding form fields defaults to minimum="card"; set minimum="compact" (or tracks) for compact multi-column forms',
+								elementLine
+							);
+					}
 					if (SELF_SIZED_CONTROLS.has(node.name)) {
 						for (const c of classes) {
 							const fixed = SELF_SIZED_CLASS.exec(c.value);
@@ -1162,11 +1358,18 @@ function checkSvelteMarkup(
 							'do not wrap <Chart> in <Bound size="viewport">; give charts a bounded panel height (~16–20rem)',
 							ctx.viewportBoundLine
 						);
-					if (ctx.directUnderScroll && (node.name === 'Tabs' || node.name === 'Form'))
+					if (ctx.directUnderScroll && (node.name === 'Tabs' || node.name === 'Form' || node.name === 'Board'))
 						emit(
 							'scroll-ownership',
 							node.start,
 							`<Scroll> must not directly wrap <${node.name}>`,
+							ctx.scrollLine
+						);
+					if (ctx.scrollLine !== undefined && node.name === 'Scroll' && staticAttr(node, 'axis') !== 'x')
+						emit(
+							'scroll-ownership',
+							node.start,
+							'nested vertical <Scroll> inside <Scroll>; keep one scroll owner per axis',
 							ctx.scrollLine
 						);
 					if (
@@ -1316,7 +1519,9 @@ function checkSvelteMarkup(
 							inScrollViewportBound: isVerticalScroll
 								? false
 								: ctx.inScrollViewportBound || (ctx.scrollLine !== undefined && isViewportBound),
-							formModel: nextFormModel
+							formModel: nextFormModel,
+							inForm: ctx.inForm || (node.type === 'Component' && node.name === 'Form'),
+							inSplit: ctx.inSplit || (node.type === 'Component' && node.name === 'Split')
 						},
 						curEnv
 					);
@@ -1624,6 +1829,34 @@ export function sourceRules(
 								);
 						}
 					}
+					if (callee === 'ctx.ai.sys_2.infer' && n.arguments.length >= 1) {
+						const arg = n.arguments[0];
+						const req = arg !== undefined && arg.type !== 'SpreadElement' ? unwrapEstree(arg) : undefined;
+						if (req?.type === 'ObjectExpression') {
+							let hasSpread = false;
+							let mode: string | undefined;
+							let needsMulti = false;
+							for (const prop of req.properties) {
+								if (prop.type === 'SpreadElement') {
+									hasSpread = true;
+									break;
+								}
+								const key = propName(prop.key, prop.computed);
+								if (key === 'mode') {
+									const val = unwrapEstree(prop.value);
+									if (val.type === 'Literal' && typeof val.value === 'string') mode = val.value;
+								} else if (key === 'tools' || key === 'initial' || key === 'files' || key === 'rules') {
+									needsMulti = true;
+								}
+							}
+							if (!hasSpread && mode === 'multi' && !needsMulti)
+								at(
+									'ai-infer-mode',
+									n,
+									"ctx.ai.sys_2.infer uses mode: 'multi' without tools, initial, files or rules; use mode: 'single' for single-shot structured output"
+								);
+						}
+					}
 					if (callee === 'ctx.transaction') transactions.push(n);
 					if (WRITE_CALLEE.test(callee)) writeCalls.push({ span: n, keyed: n.arguments.length >= 2 });
 					if (path.endsWith('.svelte') && callee === '$derived' && n.arguments.length === 1) {
@@ -1771,6 +2004,7 @@ export function sourceRules(
 			);
 		}
 	}
+	checkSyncAndCronHygiene(m, sources, out);
 	if (messageRefs !== undefined && m.messages !== undefined) {
 		const catalogPath =
 			files.find((f) => f.role === 'messages')?.path ??
@@ -1801,5 +2035,160 @@ export function sourceRules(
 		}
 	}
 	return out;
+}
+
+const resolveRelativeTs = (
+	sources: ReadonlyMap<string, string>,
+	from: string,
+	spec: string
+): string | undefined => {
+	if (!spec.startsWith('./') && !spec.startsWith('../')) return undefined;
+	const base = posix.normalize(posix.join(posix.dirname(from), spec));
+	return [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, `${base}/index.ts`].find((p) =>
+		sources.has(p)
+	);
+};
+
+const reachableModules = (
+	sources: ReadonlyMap<string, string>,
+	entry: string
+): readonly { readonly path: string; readonly code: string; readonly program: ESTree.Program }[] => {
+	const out: { readonly path: string; readonly code: string; readonly program: ESTree.Program }[] = [];
+	const seen = new Set<string>([entry]);
+	const queue = [entry];
+	for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
+		const code = sources.get(current);
+		if (code === undefined) continue;
+		const { program, errors } = parseSync(`${current}.ts`, code);
+		if (errors.length > 0) continue;
+		out.push({ path: current, code, program });
+		for (const stmt of program.body) {
+			if (stmt.type === 'ImportDeclaration' && stmt.importKind !== 'type') {
+				const target = resolveRelativeTs(sources, current, stmt.source.value);
+				if (target !== undefined && !seen.has(target)) {
+					seen.add(target);
+					queue.push(target);
+				}
+			}
+		}
+	}
+	return out;
+};
+
+const isPollingCron = (cron: string): boolean => {
+	const minuteField = cron.trim().split(/\s+/)[0];
+	if (minuteField === undefined || minuteField === '') return false;
+	const minutes = new Set<number>();
+	for (const part of minuteField.split(',')) {
+		const [rawRange = '', rawStep] = part.split('/');
+		const step = rawStep === undefined ? 1 : Number(rawStep);
+		if (!Number.isInteger(step) || step < 1) continue;
+		let start: number;
+		let end: number;
+		if (rawRange === '*') {
+			start = 0;
+			end = 59;
+		} else if (rawRange.includes('-')) {
+			const [a, b] = rawRange.split('-').map(Number);
+			if (a === undefined || b === undefined || !Number.isInteger(a) || !Number.isInteger(b)) continue;
+			start = a;
+			end = b;
+		} else {
+			const single = Number(rawRange);
+			if (!Number.isInteger(single)) continue;
+			start = single;
+			end = rawStep === undefined ? single : 59;
+		}
+		for (let m = Math.max(0, start); m <= Math.min(59, end); m += step) minutes.add(m);
+	}
+	return minutes.size >= 4;
+};
+
+const declarationLine = (text: string, callee: string): number => {
+	const match = new RegExp(`\\b${callee}\\s*\\(`).exec(text);
+	return match === null ? 1 : text.slice(0, match.index).split('\n').length;
+};
+
+function checkSyncAndCronHygiene(
+	m: EngineManifest,
+	sources: ReadonlyMap<string, string>,
+	out: Finding[]
+): void {
+	for (const [path, text] of sources) {
+		const lines = text.split('\n');
+		const syncMatch = SYNC_PATH.exec(path);
+		if (syncMatch !== null) {
+			const model = syncMatch[1];
+			const syncName = syncMatch[2];
+			const spec =
+				model !== undefined && syncName !== undefined
+					? m.exposures[model]?.syncs?.[syncName]
+					: undefined;
+			if (spec !== undefined && spec.with !== 'file' && spec.read === true) {
+				let checksUnchanged = false;
+				for (const mod of reachableModules(sources, path)) {
+					new Visitor({
+						Identifier: (n) => {
+							if (n.name === 'local_unchanged') checksUnchanged = true;
+						},
+						Literal: (n) => {
+							if (n.value === 'local_unchanged') checksUnchanged = true;
+						}
+					}).visit(mod.program);
+					if (checksUnchanged) break;
+				}
+				const line = declarationLine(text, 'sync');
+				if (!checksUnchanged && !isSuppressed(lines, 'sync-unchanged', line, 1))
+					out.push({
+						code: 'check/sync-unchanged',
+						path,
+						line,
+						message: `${path}:${line}: remote read sync '${model}.${syncName}' never checks local_unchanged; skip workspace reads when local_unchanged is true and upstream is quiet`
+					});
+			}
+			continue;
+		}
+		const autoMatch = AUTOMATION_PATH.exec(path);
+		if (autoMatch === null) continue;
+		const name = autoMatch[1];
+		const spec = name === undefined ? undefined : m.automations[name];
+		if (spec === undefined) continue;
+		const crons = (spec.on ?? []).filter(
+			(on): on is Extract<NonNullable<typeof spec.on>[number], { readonly cron: string }> =>
+				'cron' in on
+		);
+		if (crons.length === 0) continue;
+		const line = declarationLine(text, 'automation');
+		for (const trigger of crons) {
+			if (isPollingCron(trigger.cron) && !isSuppressed(lines, 'cron-polling', line, 1))
+				out.push({
+					code: 'check/cron-polling',
+					path,
+					line,
+					message: `${path}:${line}: cron '${trigger.cron}' wakes every <=15m; use a declarative time trigger, filtered write trigger, ctx.schedule, or +<sync>.sync.ts instead`
+				});
+		}
+		if (crons.some((trigger) => trigger.rest === undefined)) {
+			let usesLocalData = false;
+			let usesExternalWallIo = false;
+			for (const mod of reachableModules(sources, path)) {
+				const source = (n: Span) => mod.code.slice(n.start, n.end);
+				new Visitor({
+					CallExpression: (n) => {
+						const callee = source(n.callee).replace(/\s+/g, '');
+						if (EXTERNAL_WALL_IO.test(callee)) usesExternalWallIo = true;
+						if (LOCAL_DATA_IO.test(callee)) usesLocalData = true;
+					}
+				}).visit(mod.program);
+			}
+			if (usesLocalData && !usesExternalWallIo && !isSuppressed(lines, 'cron-missing-rest', line, 1))
+				out.push({
+					code: 'check/cron-missing-rest',
+					path,
+					line,
+					message: `${path}:${line}: workspace-data cron '${name}' omits rest; declare rest (e.g. rest: '24h') so idle tenants stay asleep`
+				});
+		}
+	}
 }
 

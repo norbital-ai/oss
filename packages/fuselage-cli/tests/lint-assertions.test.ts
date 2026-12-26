@@ -476,3 +476,21 @@ it('flags flat optional bags with a literal-union discriminator and 5+ optional 
 	]);
 	expect(lintAssertions('src/types.test.ts', source)).toEqual([]);
 });
+
+it('flags multiple TestWorkspace.layer() boots in template tests unless explicitly allowed', () => {
+	const multi = [
+		'const A = TestWorkspace.layer({ root });',
+		'const B = TestWorkspace.layer({ root });'
+	].join('\n');
+	expect(lintTest('tests/a.test.ts', multi, { template: true })).toEqual([
+		'tests/a.test.ts:2 boots TestWorkspace.layer() more than once (2 times); share one TestWorkspace per file or allow with // fuselage-check:allow multi-boot-test -- <reason>'
+	]);
+	expect(lintTest('tests/a.test.ts', multi)).toEqual([]);
+	expect(lintTest('tests/a.test.ts', 'const A = TestWorkspace.layer({ root });', { template: true })).toEqual([]);
+	const allowed = [
+		'const A = TestWorkspace.layer({ root });',
+		'// fuselage-check:allow multi-boot-test -- separate AI cassettes',
+		'const B = TestWorkspace.layer({ root });'
+	].join('\n');
+	expect(lintTest('tests/a.test.ts', allowed, { template: true })).toEqual([]);
+});

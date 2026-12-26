@@ -82,18 +82,46 @@ const SNAPSHOTS = new Set(['__snapshots__', '__screenshots__']);
 /** A string that quotes code (an expected error, a guest's source) is data: the line is read without it. */
 const QUOTED_CODE = /"[^"\n]*'[^"\n]*"|'[^'\n]*"[^'\n]*'|`[^`\n]*['"][^`\n]*`/g;
 
+const TEST_WORKSPACE_LAYER = /\bTestWorkspace\.layer\s*\(/;
+const ALLOW_MULTI_BOOT = /(?:repository-health|fuselage-check):allow\s+[^\n]*\b(?:check\/)?multi-boot-test\b/;
+
 /** One file's violations, as `path:line message`. */
 export const lintTest = (
 	path: string,
 	text: string,
 	options: { readonly template?: boolean } = {}
-): readonly string[] =>
-	text.split('\n').flatMap((line, index) => {
+): readonly string[] => {
+	const lines = text.split('\n');
+	const found = lines.flatMap((line, index) => {
 		const code = line.replace(QUOTED_CODE, '""');
 		return RULES.filter(
 			(rule) => (rule.template !== true || options.template === true) && rule.pattern.test(code)
 		).map((rule) => `${path}:${index + 1} ${rule.message}`);
 	});
+	if (options.template === true) {
+		const stripped = text.replace(BLOCK_COMMENTS, (match) => match.replace(/[^\n]/g, ' '));
+		const boots: number[] = [];
+		for (const [index, raw] of stripped.split('\n').entries()) {
+			const code = raw.replace(/\/\/.*$/, '').replace(QUOTED_CODE, '""');
+			if (TEST_WORKSPACE_LAYER.test(code)) boots.push(index + 1);
+		}
+		if (boots.length > 1) {
+			const second = boots[1] ?? 1;
+			const fileAllowed = ALLOW_MULTI_BOOT.test(lines[0] ?? '');
+			const lineAllowed = boots.slice(1).every((lineNumber) => {
+				for (let i = lineNumber - 1; i >= Math.max(0, lineNumber - 3); i--) {
+					if (ALLOW_MULTI_BOOT.test(lines[i] ?? '')) return true;
+				}
+				return false;
+			});
+			if (!fileAllowed && !lineAllowed)
+				found.push(
+					`${path}:${second} boots TestWorkspace.layer() more than once (${boots.length} times); share one TestWorkspace per file or allow with // fuselage-check:allow multi-boot-test -- <reason>`
+				);
+		}
+	}
+	return found;
+};
 
 /** Cross-OS and cross-browser CSS/Svelte invariants, as `path:line message`. */
 export const lintCrossBrowser = (path: string, text: string): readonly string[] => {

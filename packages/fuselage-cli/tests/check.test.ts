@@ -9,6 +9,7 @@ import { it } from '@effect/vitest';
 import { checkAdvice, checkRules } from '../src/compiler/check/rules.ts';
 import { sourceRules } from '../src/compiler/check/source.ts';
 import { messageRules } from '../src/compiler/check/messages.ts';
+import { migrationFileRules } from '../src/compiler/migrations.ts';
 import type { Discovered } from '../src/compiler/discover.ts';
 import { parse_cron } from '@norbital-ai/fuselage/tooling';
 import { evaluationCpuMs } from '../src/compiler/check/index.ts';
@@ -1643,7 +1644,7 @@ describe('fuselage check', () => {
 				}
 			}
 		};
-		const found = checkAdvice(m, (_r, n) => n).filter(
+		const found = checkRules(m, { automations: [] }, (_r, n) => n).filter(
 			(f) => f.code === 'schema/flat-optional-custom-field'
 		);
 		expect(found.map((f) => f.path)).toEqual(['bad_direct', 'bad_custom']);
@@ -2122,5 +2123,154 @@ describe('fuselage check', () => {
 				[]
 			).filter((f) => f.code === 'check/untranslated-text')
 		).toEqual([]);
+	});
+
+	it('flags banned layout, margin, viewport, dark:, motion and primitive classes (check/banned-layout-class)', () => {
+		const page = [
+			'<div class="mt-2 space-y-4">A</div>',
+			'<div class="h-screen dark:bg-black">B</div>',
+			'<div class="transition-all ease-in scale-0 break-all">C</div>',
+			'<div class="md:grid-cols-2 sm:flex">D</div>',
+			'<Stack class="flex gap-2">E</Stack>',
+			'<Grid class="grid-cols-3">F</Grid>',
+			'<!-- fuselage-check:allow banned-layout-class -- legacy canvas -->',
+			'<div class="mt-4 h-screen">Allowed</div>',
+			'<div class="overflow-hidden transition-colors ease-in-out scale-95">Clean</div>',
+			'<Stack gap="sm" class="bg-card border">Clean primitive</Stack>'
+		].join('\n');
+		const found = sourceRules(
+			emptyManifest,
+			new Map([['src/app/ops/+home.page.svelte', page]]),
+			[]
+		).filter((f) => f.code === 'check/banned-layout-class');
+		expect(found.map((f) => f.line)).toEqual([1, 2, 2, 3, 4, 5, 6]);
+	});
+
+	it('flags form-structure anti-patterns and Scroll wrapping Board or Scroll (check/form-structure, check/scroll-ownership)', () => {
+		const page = [
+			'<Stack><Label>Name</Label><Input /></Stack>',
+			'<Inline><TimeInput /><TimeInput /></Inline>',
+			'<Inline><FieldControl label="A"><TimeInput /></FieldControl><FieldControl label="B"><TimeInput /></FieldControl></Inline>',
+			'<Form><Grid><Field name="a" /></Grid></Form>',
+			'<Form><Grid minimum="card"><Field name="a" /></Grid></Form>',
+			'<Form><Grid minimum="compact"><Field name="a" /></Grid></Form>',
+			'<Form><Grid tracks={2}><Field name="a" /></Grid></Form>',
+			'<Split><Form><Grid><Field name="a" /></Grid></Form></Split>',
+			'{#if a}<TimeInput />{:else}<TimeInput />{/if}',
+			'<!-- fuselage-check:allow form-structure -- bespoke picker -->',
+			'<Stack><Label>Allowed</Label></Stack>',
+			'<Scroll name="a"><Board {ctx} of="orders" /></Scroll>',
+			'<Scroll name="outer"><Scroll name="inner"><div /></Scroll></Scroll>',
+			'<Scroll name="outer"><Scroll name="strip" axis="x"><div /></Scroll></Scroll>'
+		].join('\n');
+		const findings = sourceRules(
+			emptyManifest,
+			new Map([['src/app/ops/+home.page.svelte', page]]),
+			[]
+		);
+		expect(findings.filter((f) => f.code === 'check/form-structure').map((f) => f.line)).toEqual([
+			1, 2, 3, 4, 5
+		]);
+		expect(findings.filter((f) => f.code === 'check/scroll-ownership').map((f) => f.line)).toEqual([
+			12, 13
+		]);
+	});
+
+	it('flags empty committed migration data steps unless filled or accepted (check/empty-migration-data-step)', () => {
+		const found = migrationFileRules([
+			{
+				name: '0002_schema.sql',
+				sql: [
+					'-- step data:orders.payload (data)',
+					'-- hazard: shape changed',
+					'/* TODO backfill */',
+					'-- step check:orders.payload (validating)',
+					'do $$ begin end $$;',
+					'-- step data:orders.filled (data)',
+					'update "orders" set "filled" = \'{}\'::jsonb where "filled" is null;',
+					'-- step data:orders.noop (data)',
+					'-- accept: data:orders.noop',
+					'-- widening only'
+				].join('\n')
+			}
+		]);
+		expect(found.map((f) => `${f.code} ${f.path}:${f.line}`)).toEqual([
+			'check/empty-migration-data-step migrations/0002_schema.sql:1'
+		]);
+	});
+
+	it('flags sync-unchanged, cron-polling, cron-missing-rest and wasteful ai-infer-mode', () => {
+		const m: EngineManifest = {
+			...emptyManifest,
+			exposures: {
+				orders: {
+					queries: { default: { orders: { fields: 'all' } } },
+					syncs: {
+						erp: { with: 'erp', read: true, policies: ['sync'] },
+						crm: { with: 'crm', read: true, policies: ['sync'] },
+						csv: { with: 'file', read: true }
+					}
+				}
+			},
+			automations: {
+				poll: { description: 'Poll', policies: ['desk'], on: [{ cron: '*/5 * * * *', rest: '24h' }] },
+				sweep: { description: 'Sweep', policies: ['desk'], on: [{ cron: '0 2 * * *' }] },
+				sweep_rest: { description: 'Rest', policies: ['desk'], on: [{ cron: '0 2 * * *', rest: '24h' }] },
+				digest: { description: 'Digest', policies: ['desk'], on: [{ cron: '0 9 * * *' }] },
+				suppressed: { description: 'Suppressed', policies: ['desk'], on: [{ cron: '*/5 * * * *' }] }
+			}
+		};
+		const sources = new Map<string, string>([
+			[
+				'src/data/model/orders/+erp.sync.ts',
+				"import { sync } from '@norbital-ai/fuselage';\nexport default sync('orders', 'erp', { with: 'erp', read: function* (_i, ctx) { return { rows: [] }; } });"
+			],
+			[
+				'src/data/model/orders/+crm.sync.ts',
+				"import { sync } from '@norbital-ai/fuselage';\nimport { pull } from './helper.ts';\nexport default sync('orders', 'crm', { with: 'crm', read: pull });"
+			],
+			[
+				'src/data/model/orders/helper.ts',
+				'export function* pull(input) { if (input.local_unchanged) return { rows: [] }; return { rows: [] }; }'
+			],
+			[
+				'src/data/model/orders/+csv.sync.ts',
+				"import { sync } from '@norbital-ai/fuselage';\nexport default sync('orders', 'csv', { with: 'file', read: function* () { return { rows: [] }; } });"
+			],
+			[
+				'src/automation/+poll.automation.ts',
+				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '*/5 * * * *', rest: '24h' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
+			],
+			[
+				'src/automation/+sweep.automation.ts',
+				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 2 * * *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'hi', output: { kind: 'text' } }); yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'hi', output: { kind: 'text' } }); yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'hi', tools: ['read'] }); yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'hi', files: [] }); } });"
+			],
+			[
+				'src/automation/+sweep_rest.automation.ts',
+				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 2 * * *', rest: '24h' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
+			],
+			[
+				'src/automation/+digest.automation.ts',
+				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 9 * * *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); yield* ctx.send('wa', { to: 'x', text: 'hi' }); } });"
+			],
+			[
+				'src/automation/+suppressed.automation.ts',
+				"// fuselage-check:allow cron-polling cron-missing-rest -- intentional heartbeat\nimport { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '*/5 * * * *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
+			]
+		]);
+		const found = sourceRules(m, sources, []).filter((f) =>
+			[
+				'check/sync-unchanged',
+				'check/cron-polling',
+				'check/cron-missing-rest',
+				'check/ai-infer-mode'
+			].includes(f.code)
+		);
+		expect(found.map((f) => `${f.code} ${f.path}:${f.line}`).toSorted()).toEqual([
+			'check/ai-infer-mode src/automation/+sweep.automation.ts:2',
+			'check/cron-missing-rest src/automation/+sweep.automation.ts:2',
+			'check/cron-polling src/automation/+poll.automation.ts:2',
+			'check/sync-unchanged src/data/model/orders/+erp.sync.ts:2'
+		]);
 	});
 });

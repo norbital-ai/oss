@@ -1,7 +1,7 @@
-// The performance advice (`check/page-read-*`, `minute-clock`, `intl-per-call`, `table-ref-label`, `eager-overlay`, `serial-ai`):
+// Performance rules (`check/page-read-*`, `minute-clock`, `intl-per-call`, `table-ref-label`, `eager-overlay`, `serial-ai`):
 // each rule's tripping source beside the near miss it must leave alone.
 import { describe, expect, it } from 'vitest';
-import { performanceAdvice } from '../src/compiler/check/performance.ts';
+import { performanceRules } from '../src/compiler/check/performance.ts';
 import type { EngineManifest } from '../../fuselage/src/engine/manifest.ts';
 
 const wide = Object.fromEntries(
@@ -48,7 +48,7 @@ const advice = (
 	sources: Record<string, string>,
 	automations: EngineManifest['automations'] = {}
 ) =>
-	performanceAdvice({ ...m, automations }, new Map(Object.entries(sources)))
+	performanceRules({ ...m, automations }, new Map(Object.entries(sources)))
 		.filter((f) => f.code === `check/${rule}`)
 		.map((f) => `${f.path}:${f.line}`);
 const page = (script: readonly string[], markup: readonly string[] = []) =>
@@ -178,7 +178,7 @@ describe('performance advice', () => {
 				'<Table {ctx} of={rows} columns={cols} />'
 			]
 		);
-		const found = performanceAdvice(m, new Map([['src/app/ops/+home.page.svelte', source]])).filter(
+		const found = performanceRules(m, new Map([['src/app/ops/+home.page.svelte', source]])).filter(
 			(f) => f.code === 'check/table-ref-label'
 		);
 		expect(found.map((f) => f.line)).toEqual([2, 2]);

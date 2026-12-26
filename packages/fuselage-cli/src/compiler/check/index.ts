@@ -268,11 +268,11 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 			catch: (cause) => new EvalError({ cause })
 		});
 		errors.push(...messageRules(files, sources, m));
-		const { performanceAdvice } = yield* Effect.tryPromise({
+		const { performanceRules } = yield* Effect.tryPromise({
 			try: () => import('./performance.ts'),
 			catch: (cause) => new EvalError({ cause })
 		});
-		out.advice.push(...performanceAdvice(m, sources));
+		errors.push(...performanceRules(m, sources));
 	}
 	if (errors.length === 0) {
 		const runtime = yield* bundle(root, code, errors, true, bodies.models);

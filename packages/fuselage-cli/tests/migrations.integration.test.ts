@@ -15,6 +15,7 @@ import {
 	MIGRATIONS_TABLE,
 	physical_definitions_of,
 	physical_hash,
+	read_lock,
 	record_applied
 } from '@norbital-ai/store';
 import { scratchPath } from '../../../scripts/lib/scratch.ts';
@@ -726,5 +727,96 @@ select id from entry where given is null or given = '' or family is null or fami
 				})
 			).pipe(Effect.provide(NodeServices.layer)),
 		60_000
+	);
+
+	it.live('refuses unaccepted empty shape data steps atomically, proves accepted or filled ones, and preserves locked history', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const directory = yield* root;
+				const source = join(directory, 'migrations');
+				const before: EngineManifest = {
+					...initial,
+					models: {
+						entry: {
+							description: 'An entry',
+							record_label: 'record.name',
+							fields: {
+								name: { kind: 'text' },
+								payload: {
+									kind: 'json',
+									optional: true,
+									shape: { kind: 'object', fields: { label: { kind: 'text' } } }
+								}
+							}
+						}
+					}
+				};
+				const after: EngineManifest = {
+					...before,
+					models: {
+						entry: {
+							description: 'An entry',
+							record_label: 'record.name',
+							fields: {
+								name: { kind: 'text' },
+								payload: {
+									kind: 'json',
+									optional: true,
+									shape: {
+										kind: 'object',
+										fields: {
+											label: { kind: 'text' },
+											code: { kind: 'text', optional: true }
+										}
+									}
+								}
+							}
+						}
+					}
+				};
+				yield* prepare_migrations(directory, before, { kind: 'generate' });
+				const refused = yield* Effect.flip(prepare_migrations(directory, after, { kind: 'generate' }));
+				expect(refused.message).toContain("data step 'data:entry.payload' has no SQL statements");
+				const second = join(source, '0002_schema.sql');
+				expect(yield* fs.exists(second)).toBe(false);
+
+				yield* prepare_migrations(directory, after, {
+					kind: 'generate',
+					accept: ['data:entry.payload']
+				});
+				expect(yield* fs.exists(second)).toBe(true);
+				yield* prepare_migrations(directory, after, { kind: 'verify' });
+
+				const sql = yield* fs.readFileString(second);
+				const withoutAccept = sql.replace('-- accept: data:entry.payload\n', '');
+				yield* fs.writeFileString(second, withoutAccept);
+				const verifyRefused = yield* Effect.flip(prepare_migrations(directory, after, { kind: 'verify' }));
+				expect(verifyRefused.message).toContain("data step 'data:entry.payload' has no SQL statements");
+
+				const withBackfill = withoutAccept.replace(
+					'-- step data:entry.payload (data)',
+					"-- step data:entry.payload (data)\nupdate entry set payload = payload where payload is not null;"
+				);
+				yield* fs.writeFileString(second, withBackfill);
+				yield* prepare_migrations(directory, after, { kind: 'generate' });
+				yield* prepare_migrations(directory, after, { kind: 'verify' });
+
+				yield* fs.writeFileString(second, withoutAccept);
+				const currentLock = yield* read_lock(yield* fs.readFileString(join(source, 'migrations.lock.json')));
+				const legacyLock = {
+					...currentLock,
+					files: {
+						...currentLock.files,
+						'0002_schema.sql': checksum_of({ name: '0002_schema.sql', sql: withoutAccept })
+					}
+				};
+				yield* fs.writeFileString(
+					join(source, 'migrations.lock.json'),
+					`${JSON.stringify(legacyLock, null, '\t')}\n`
+				);
+				yield* prepare_migrations(directory, after, { kind: 'verify' });
+			})
+		).pipe(Effect.provide(NodeServices.layer))
 	);
 });

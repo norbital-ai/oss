@@ -1,6 +1,6 @@
 # Performance
 
-What a screen and a body may cost. Read before writing a page read, a report, a table, a drawer or a formatter. `fuselage check` notes the statically visible breaches as advice (`check/<rule>` below); keep a considered exception with `fuselage-check:allow <rule> -- <reason>` on the line above.
+What a screen and a body may cost. Read before writing a page read, a report, a table, a drawer or a formatter. `fuselage check` enforces the statically visible rules (`check/<rule>` below); keep a considered exception with `fuselage-check:allow <rule> -- <reason>` on the line above.
 
 ## Reads
 

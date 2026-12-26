@@ -1,9 +1,9 @@
-// The performance advice: code that works and costs more than its screen needs, read from each `src/**` module's syntax
+// Performance checks: code that works and costs more than its screen needs, read from each `src/**` module's syntax
 // like the source checks (`source.ts`). A page read past one screen of rows or every column of a wide query, a read
 // waiting on another read, a table column whose labels arrive in a second read, a drawer, sheet or dialog in the
 // screen's bundle, a projection recomputed by the minute clock, an `Intl` formatter built per call or render and an
 // automation whose model calls wait for each other.
-// Advice, never an error: each names the cheaper shape, and `fuselage-check:allow <rule>` keeps a considered exception.
+// Enforced by `fuselage check`; `fuselage-check:allow <rule> -- <reason>` keeps a considered exception.
 import { posix } from 'node:path';
 import { Result } from 'effect';
 import { parse as parseSvelte, type AST } from 'svelte/compiler';
@@ -692,8 +692,7 @@ function eagerOverlays(sources: ReadonlyMap<string, string>, out: Finding[]): vo
 	}
 }
 
-/** Every performance finding of `sources` (workspace-relative `src/**` path → text): advice, never an error. */
-export function performanceAdvice(
+export function performanceRules(
 	m: EngineManifest,
 	sources: ReadonlyMap<string, string>
 ): Finding[] {
