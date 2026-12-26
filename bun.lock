@@ -171,7 +171,7 @@
     },
     "packages/providers": {
       "name": "@norbital-ai/providers",
-      "version": "0.0.50",
+      "version": "0.0.51",
       "dependencies": {
         "@modelcontextprotocol/client": "2.4.0",
         "@norbital-ai/host-api": "workspace:*",
