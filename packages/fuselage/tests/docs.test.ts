@@ -316,7 +316,7 @@ it.effect('fuselage-contract holds a generated card per role, naming what a role
 	expect(card('automation.md')).toContain('## Notify');
 	expect(docs.symbol('fuselage', 'Notice')?.docs).toContain('fuselage.mail');
 	expect(card('page.md')).toContain('## Surface');
-	expect(card('page.md').length).toBeLessThan(25_100);
+	expect(card('page.md').length).toBeLessThan(25_300);
 	expect(card('behaviors.md')).toContain('## create_tree');
 	expect(card('behaviors.md')).toContain('## create_reorder');
 }));

@@ -88,7 +88,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		icon?: string;
 		/** The state pill's text. */
 		badge?: string;
-		/** Show the pending-approval Change diff summary above the body (default `true`). */
+		/** Show pending-approval Change diff (default `true`). */
 		show_changes?: boolean;
 		/** A UI-only lock reason: the footer shows a lock instead of Edit while the record is not in edit mode. */
 		lock?: string;
