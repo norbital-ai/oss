@@ -108,6 +108,16 @@ function atob(data: string): string;
 function btoa(data: string): string;
 function structuredClone<T>(value: T): T;`;
 
+/** The SDK's own values a page imports, which a script finds declared. */
+const SDK_VALUES = `const Instant: typeof SdkInstant;
+const PlainDate: typeof SdkPlainDate;
+const instance_id: typeof sdk_instance_id;`;
+/** Every value a script finds beside `ctx` and the language, by name: what the reference closes with. */
+export const SCRIPT_VALUES: readonly string[] = [
+	'input',
+	...`${SDK_VALUES}\n${SCRIPT_GLOBAL_MEMBERS}`.split('\n').flatMap((line) => /^(?:const|class|function) (\w+)/.exec(line)?.[1] ?? [])
+];
+
 export const SCRIPT_GLOBALS = SCRIPT_GLOBAL_MEMBERS.split('\n')
 	.map((line) => `declare ${line}`)
 	.join('\n');
@@ -206,7 +216,8 @@ export function buildCodeModeScopeDts(
 			: [
 					`const ctx: ScriptCtx<${JSON.stringify(workspace.authority.actor.kind)}>;`,
 					// (the names a shape is told in, which a page imports)
-					'type Id<M extends string> = SdkId<M>; type Cursor = SdkCursor; type Decimal = SdkDecimal; type FileRef = SdkFileRef; type Instant = SdkInstant; type PlainDate = SdkPlainDate; const Instant: typeof SdkInstant; const PlainDate: typeof SdkPlainDate; const instance_id: typeof sdk_instance_id;',
+					'type Id<M extends string> = SdkId<M>; type Cursor = SdkCursor; type Decimal = SdkDecimal; type FileRef = SdkFileRef; type Instant = SdkInstant; type PlainDate = SdkPlainDate;',
+					SDK_VALUES,
 					// (and those the reference declares, as `ctx` answers them)
 					ANSWER_TYPES
 				]),

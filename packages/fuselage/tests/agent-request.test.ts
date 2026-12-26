@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from '@effect/vitest';
 import type { AiRequest } from '@norbital-ai/host-api';
+import { SCRIPT_VALUES } from '../src/engine/agent/code-mode-scope.ts';
 import { codeModeApi } from '../src/engine/agent/code-mode-sdk.ts';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
 import { requestEvidence, sequenceRanges } from '../src/engine/agent/request.ts';
@@ -35,8 +36,8 @@ it('bounds fixed operations and serialized context across audiences', () => {
 	expect(names.size).toBeLessThanOrEqual(22);
 	// the whole of `ctx`, for a step that holds every member of it
 	for (const [client, limit] of [
-		['writes', 12782],
-		['reads', 11163]
+		['writes', 12985],
+		['reads', 11366]
 	] as const)
 		expect(Buffer.byteLength(codeModeApi({ client, held: () => true })), client).toBeLessThanOrEqual(limit);
 });
@@ -45,6 +46,11 @@ it('gives a script the workspace SDK and nothing beside it', () => {
 	const api = codeModeApi({ client: 'writes', held: () => true });
 	expect(api).toContain('declare const ctx: {');
 	expect(api).not.toMatch(/\btools\b/);
+	// its last line names every other value a script finds, so what is not there is plain
+	expect(api.split('\n').at(-1)).toBe(
+		`// Beside ctx a script has ${SCRIPT_VALUES.join(', ')} and ES2025: nothing else is there.`
+	);
+	expect(SCRIPT_VALUES).toEqual(expect.arrayContaining(['input', 'Instant', 'PlainDate', 'instance_id', 'crypto', 'structuredClone']));
 	for (const { name, caller } of fixedTools('staff', false, { source: true, delegation: true }))
 		if (caller === 'direct') expect(api, name).not.toMatch(new RegExp(`\\b${name}\\(input`));
 });

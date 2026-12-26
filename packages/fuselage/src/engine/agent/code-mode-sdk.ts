@@ -2,6 +2,7 @@
 // is the pages' client and an automation's facilities; what a workspace adds to it (its models, relations, automations) is the catalogue's and
 // `describe_workspace`'s. The checker (`TypingPort.check_script`) holds a script to the client's exact types.
 import { LIMITS } from '../contracts.ts';
+import { SCRIPT_VALUES } from './code-mode-scope.ts';
 import { CLIENT_ANSWERS, CLIENT_MEMBERS, type ToolCall } from './tools.generated.ts';
 
 /** The reads of `ctx`. `Field`, `Relation` and `Model` stand for names the catalogue lists. */
@@ -199,7 +200,8 @@ const clientApi = (writes: boolean, held: Held): string =>
 		...memberLines(held),
 		...(held('request') ? [REQUEST] : []),
 		'  clock(): { today: string; now: string }; actor: { kind, id, email, admin, teams, party }; policies: string[]; // actor.id: the person asking',
-		'};'
+		'};',
+		`// Beside ctx a script has ${SCRIPT_VALUES.join(', ')} and ES2025: nothing else is there.`
 	].join('\n');
 
 /** The reference in the system prompt: `ctx` as this step holds it. */

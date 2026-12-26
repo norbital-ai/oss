@@ -253,13 +253,13 @@ describe('the context projection', () => {
 		]);
 	});
 	it('the system prompt is the kernel, the Code Mode API, brief, envoy, task, source note and identity: no skills, date or conversation state', () => {
-		const s = system({ envoy: 'Norbius', brief: 'Brief.', task: 'Task.', authors: false, api: 'declare const tools: {};' });
+		const s = system({ envoy: 'Norbius', brief: 'Brief.', task: 'Task.', authors: false, api: 'declare const ctx: {};' });
 		// what every conversation shares first (the brief), then the envoy's channel guidance and its task
 		expect(s).toContain('\n\n# Brief\nBrief.\n\nYou are Norbius');
 		expect(s.endsWith('\n\nTask.')).toBe(true);
 		expect(s).not.toMatch(/20\d\d|clock|timezone|# Skills/i);
 		// the Code Mode API rides the shared prefix, before the brief
-		expect(s.indexOf('declare const tools: {};')).toBeLessThan(s.indexOf('# Brief'));
+		expect(s.indexOf('declare const ctx: {};')).toBeLessThan(s.indexOf('# Brief'));
 		// the channel guidance names the envoy, so a message that says the name is readable as addressed to it
 		expect(s).toContain('You are Norbius, answering on a messaging channel.');
 		// and it may not narrate the workspace's own checks

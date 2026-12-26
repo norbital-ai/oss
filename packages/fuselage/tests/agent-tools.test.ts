@@ -2470,16 +2470,16 @@ describe('describe_workspace', () => {
 				const adminPrompt = system({
 					authors: false,
 					authority: adminAuth,
-					api: 'declare const tools: {};'
+					api: 'declare const ctx: {};'
 				});
 				expect(adminPrompt).toContain(
 					'Administrators hold full access across all workspace models and settings regardless of team policies'
 				);
-				expect(adminPrompt).toContain('Every tool of yours, `describe_workspace` too, is a call of its own, never in a script.');
+				expect(adminPrompt).toContain('None of your tools exists inside a script');
 				const staffPrompt = system({
 					authors: false,
 					authority: staffAuth,
-					api: 'declare const tools: {};'
+					api: 'declare const ctx: {};'
 				});
 				expect(staffPrompt).not.toContain('Administrators hold full access');
 			})
