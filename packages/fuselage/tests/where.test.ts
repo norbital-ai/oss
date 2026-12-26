@@ -111,6 +111,10 @@ describe('one invalid row per shape', () => {
 			}
 		],
 		['orders', 'period literal with one end', { span: { overlaps: { from: '2026-09-01' } } }],
+		['orders', 'an end a period of days has not', { span: { start: { gte: '2026-09-01' } } }],
+		['orders', 'an end with no operator', { span: { from: '2026-09-01' } }],
+		['orders', 'an unknown operator on an end', { span: { to: { like: '2026%' } } }],
+		['orders', 'an instant for a day at an end', { span: { from: { gte: '2026-09-01T00:00:00Z' } } }],
 		['orders', 'now on a date', { placed: { eq: { now: '' } } }],
 		['orders', 'today on an instant', { at: { lt: { today: '' } } }],
 		['orders', 'startOf on text', { note: { eq: { startOf: 'month' } } }],

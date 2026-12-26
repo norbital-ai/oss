@@ -1,5 +1,6 @@
 import { Predicate, Schema } from 'effect';
 import type { Json } from 'effect/Schema';
+import { ApprovalFilter } from '../../../protocol/reads.ts';
 import { SystemUiRequest } from '../../../protocol/system-ui.ts';
 import {
 	model_schema,
@@ -96,12 +97,7 @@ export const approvalsTool = defineTool('approvals', {
 	caller: 'client',
 	behavior: { data: true },
 	description: 'The approval requests the person may see.',
-	parameters: Schema.Struct({
-		model: Schema.optionalKey(Schema.String),
-		records: Schema.optionalKey(Schema.Array(Schema.String)),
-		ids: Schema.optionalKey(Schema.Array(Schema.String)),
-		all: Schema.optionalKey(Schema.Boolean)
-	})
+	parameters: ApprovalFilter
 });
 
 export const approvalTool = defineTool('approval', {
@@ -466,7 +462,10 @@ export const taskTool = defineTool('task', {
 });
 
 const inline = {
-	code: Schema.optionalKey(Schema.String),
+	code: Schema.optionalKey(Schema.String).annotate({
+		description:
+			'One expression over ctx alone: return await Promise.all([ctx.query.<model>({ name, where, limit }), …]). Counts, sums and groups by aggregate; no loop, no other tool.'
+	}),
 	input: Schema.optionalKey(ToolJson),
 	files: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))).annotate({
 		description: `Ordered ${FILE_SHAPE}.`

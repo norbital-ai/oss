@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import { CLIENT_CALLS } from './client-calls.ts';
 import { automationSignatures, buildCodeModeScopeDts, callInput } from './code-mode-scope.ts';
 import { warmChecker } from './code-mode-check.ts';
-import { codeModeApi } from './code-mode-sdk.ts';
+import { codeModeApi, partOf, partsOf } from './code-mode-sdk.ts';
 import { bindAct, bindDecide } from './tools/act.ts';
 import { bindRun, bindSync } from './tools/automations.ts';
 import { catalogueIndex } from './tools/catalogue.ts';
@@ -75,7 +75,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		x,
 		add,
 		() => declared,
-		(tool) => table.get(tool) !== undefined
+		(tool) => table.get(tool) !== undefined,
+		(name) => partOf(held, name)
 	);
 	bindWalkthrough(x, add);
 	if (agent && member !== null) bindNotifyMe(x, add, member);
@@ -137,7 +138,8 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 			syncs,
 			member === null ? 'none' : administers
 		),
-		briefing: (keys, changes) => briefing(x, declared, keys, changes),
+		parts: e.guest === undefined ? {} : partsOf(held),
+		briefing: (keys, changes) => briefing(x, declared, keys, changes, (name) => partOf(held, name)),
 		warm: warmChecker(x.typeService, declared.scopeDts),
 		presentation: table.presentation,
 		run: table.run

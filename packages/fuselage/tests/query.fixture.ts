@@ -56,7 +56,11 @@ export const manifest: EngineManifest = {
 		},
 		lines: {
 			...sys,
-			fields: { sku: { kind: 'text' }, amount: { kind: 'decimal', scale: 2 } }
+			fields: {
+				sku: { kind: 'text' },
+				amount: { kind: 'decimal', scale: 2 },
+				slot: { kind: 'period', of: 'instant', optional: true }
+			}
 		},
 		notes: { ...sys, record_label: 'record.body', fields: { body: { kind: 'text' } } }
 	},
@@ -118,7 +122,7 @@ create table orders (id uuid primary key, revision int not null default 1, creat
 	fus_record_label text generated always as (status) stored);
 create table lines (id uuid primary key, revision int not null default 1, created_at timestamptz not null default now(),
 	created_by text, updated_at timestamptz not null default now(), updated_by text,
-	"order" uuid not null references orders, sku text not null, amount numeric not null);
+	"order" uuid not null references orders, sku text not null, amount numeric not null, slot tstzrange);
 create table notes (id uuid primary key, revision int not null default 1, created_at timestamptz not null default now(),
 	created_by text, updated_at timestamptz not null default now(), updated_by text,
 	about__accounts uuid references accounts, about__orders uuid references orders, body text not null,

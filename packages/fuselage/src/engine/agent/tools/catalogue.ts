@@ -192,7 +192,7 @@ function whereLine(m: EngineManifest, model: string, query: string): readonly st
 		// a link is filtered by what its row shows only where the query joins it: each is said, so none is taken for another
 		alone = links.filter(({ field, to }) => to.length === 1 && !joins.some(({ relation }) => relation === field)),
 		forms = [
-			...(period === undefined ? [] : [`${period}: { starts_within | overlaps: ${all.models[model]?.fields[period]?.kind === 'period' && all.models[model].fields[period].of === 'instant' ? '{ start, end }' : '{ from, to }'} }`]),
+			...(period === undefined ? [] : [`${period}: { starts_within | overlaps: ${all.models[model]?.fields[period]?.kind === 'period' && all.models[model].fields[period].of === 'instant' ? '{ start: "2026-01-05T00:00:00Z", end: "2026-01-06T00:00:00Z" }' : '{ from: "2026-01-05", to: "2026-01-05" }'} }`]),
 			...(lists.length === 0 ? [] : [`${lists.join(' | ')}: { has: value }`]),
 			...(several === undefined ? [] : [`${several.field}: { ${several.to[0]}: { eq: id } }`]),
 			...[...Map.groupBy(rows, ({ by }) => by)].map(([by, of]) => `${of.map(({ relation }) => relation).join(' | ')}: ${by}`),
@@ -343,6 +343,7 @@ const modelLine = (
 		limits = never.length === 0 ? '' : never.length > set.length ? ` (${set.length === 0 ? 'no field of its own' : `only ${set.join(', ')}`})` : ` (none sets ${never.join(', ')})`;
 	return [
 		`${model} ${rows.length === 0 ? 'no query' : rows.join('; ')}`,
+		...(rows.length === 0 || (m.models[model]?.search?.text ?? []).length === 0 ? [] : ['$search']),
 		writes === undefined ? 'read-only' : `writes ${writes.map((callable) => callable.slice(model.length + 1)).join(', ')}${limits}`,
 		...currencyText(m, model, readable)
 	].join(' · ');
@@ -410,7 +411,10 @@ export function catalogueIndex(
 				m,
 				a,
 				model,
-				reads.flatMap((read) => (read.model === model ? [`${read.query} = ${rows.get(rowKey(model, read.query)) ?? ''}`] : [])),
+				reads
+					.filter((read) => read.model === model)
+					// (a further query's name beside the fields of the first reads as one of them, and is asked for in `omit`)
+					.map(({ query }, at) => `${at === 0 ? query : `or name: "${query}"`} = ${rows.get(rowKey(model, query)) ?? ''}`),
 				writes.get(model)
 			)
 		]),
@@ -449,7 +453,7 @@ const SECTIONS = [
 	['type:', 'Row types the models below share'],
 	[
 		'model:',
-		"Models (model query = a row of it, exactly: where, order_by and aggregate name its fields alone; every row, joined too, has id and revision, and without Kept only the times it names. Only the listed writes are there: update is ctx.update.<model>"
+		"Models (model, the name of a query = a row of it, exactly: where, order_by and aggregate name its fields alone; every row, joined too, has id and revision, and without Kept only the times it names. $search: found by words, where: { $search: words }; the others by their own text fields. Only the listed writes are there: update is ctx.update.<model>"
 	],
 	['native:', 'Native operations'],
 	['automation:', 'Automations'],

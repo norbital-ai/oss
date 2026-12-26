@@ -105,8 +105,10 @@ type End<K, S extends boolean> = PeriodLit<K> | Dyn<{ kind: K extends { of: 'dat
 type PeriodArg<K, S extends boolean> = K extends { of: 'date' }
 	? { from: End<K, S>; to: End<K, S> | null }
 	: { start: End<K, S>; end: End<K, S> | null };
+/** One end of a period, by the operators its day or instant takes: `{ slot: { start: { gte, lt } } }`; an open end is null. */
+type EndOps<K> = ScalarOps<never, { kind: K extends { of: 'date' } ? 'date' : 'instant' }, true>;
 /** The operators of one column, chosen by its kind. */
-export type Ops<M, K, S extends boolean = false, Grant = false> = K extends { kind: 'text' | 'enum'; many: true }
+export type Ops<M, K, S extends boolean = false, Grant = false> = K extends { kind: 'text' | 'enum' | 'ref'; many: true }
 	? {
 			has?: Literal<K>;
 			eq?: readonly Literal<K>[];
@@ -122,7 +124,7 @@ export type Ops<M, K, S extends boolean = false, Grant = false> = K extends { ki
 					starts_within?: PeriodArg<K, S>;
 					ends_within?: PeriodArg<K, S>;
 					is_null?: boolean;
-				}
+				} & (K extends { of: 'date' } ? { from?: EndOps<K>; to?: EndOps<K> } : { start?: EndOps<K>; end?: EndOps<K> })
 			: K extends { kind: 'point' }
 				? { near?: readonly [Point, number]; within?: Shape; is_null?: boolean }
 				: K extends { kind: 'json' }

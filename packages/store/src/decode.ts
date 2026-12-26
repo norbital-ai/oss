@@ -231,6 +231,25 @@ const shorthand = (f: FieldInfo, ops: unknown): unknown =>
 
 const boolean = (v: unknown, at: string): Effect.Effect<boolean, StoreError> =>
 	typeof v === 'boolean' ? Effect.succeed(v) : invalid(`${at}: takes a boolean`);
+/** A period's ends as its value names them, a day's or an instant's. */
+const ENDS = { date: { from: 'lo', to: 'hi' }, instant: { start: 'lo', end: 'hi' } } as const;
+/** `{ slot: { start: { gte, lt } } }`: one end of a period by the operators a day or an instant takes. */
+const boundOps = Effect.fnUntraced(function* (field: string, of: 'date' | 'instant', end: 'lo' | 'hi', v: unknown, at: string) {
+	const f = field_info(field, { kind: of });
+	const cmp = (op: Cmp, x: unknown, p: string) =>
+		Effect.map(literal(f, x, p), (arg): Pred => ({ t: 'bound', field, of, end, test: { op, arg } }));
+	const tests = yield* Effect.forEach(yield* nonEmpty(v, at, 'takes operators'), ([op, x]) => {
+		const p = `${at}.${op}`;
+		if (op === 'is_null')
+			return Effect.map(boolean(x, p), (is): Pred => ({ t: 'bound', field, of, end, test: { op: 'null', is } }));
+		if (op === 'in')
+			return Effect.flatMap(list(x, p), (items) =>
+				Effect.map(Effect.forEach(items, (item, i) => cmp('eq', item, `${p}[${i}]`)), (any): Pred => ({ t: 'or', of: any }))
+			);
+		return isCmp(op) ? cmp(op, x, p) : invalid(`${p}: unknown operator '${op}'`);
+	});
+	return { t: 'and', of: tests } satisfies Pred;
+});
 const fieldOp = Effect.fnUntraced(function* (
 	info: ModelInfo,
 	f: FieldInfo,
@@ -256,6 +275,9 @@ const fieldOp = Effect.fnUntraced(function* (
 			arg: { _tag: 'Lit', value: yield* Effect.forEach(yield* list(v, at), (item, index) => literal(f, item, `${at}[${index}]`)) }
 		} satisfies Pred;
 	} else if (f.kind === 'period') {
+		const of = f.period_of ?? 'instant',
+			end = new Map<string, 'lo' | 'hi'>(Object.entries(ENDS[of])).get(op);
+		if (end !== undefined) return yield* boundOps(f.name, of, end, v, at);
 		if (op === 'contains')
 			return {
 				t: 'period',

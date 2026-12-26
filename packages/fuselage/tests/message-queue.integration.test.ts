@@ -87,9 +87,7 @@ const panel = () =>
 				if (!verifying)
 					turns.push(
 						r.messages
-							.filter((m) => m.role === 'user' && !text(m.content).startsWith('Now: ')
-								// the conversation's catalogue note, not a posted part
-								&& !text(m.content).startsWith('[Catalogue]'))
+							.filter((m) => m.role === 'user' && !text(m.content).startsWith('Now: '))
 							.map((m) => text(m.content))
 					);
 				const gate = hold.gate;

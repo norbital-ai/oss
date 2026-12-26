@@ -9,7 +9,7 @@ import type { Arg, Pred } from '../ir.ts';
 import { type FieldInfo } from '../catalog.ts';
 import { q } from '../sql.ts';
 import { StoreError } from '../errors.ts';
-import { database_value, period_test } from '../read/values.ts';
+import { database_value, period_end, period_test } from '../read/values.ts';
 
 /** What binds a literal of a statement being built: its `$n`. */
 export type Binder = { p(v: Json): string };
@@ -135,6 +135,12 @@ export const own_pred_sql: (
 				return leaf(`${col(p.field)} @> ${yield* val(p.arg, p.field, type)}`);
 			const range = `${date ? 'daterange' : 'tstzrange'}(${yield* val(p.lo, p.field, type)}, ${yield* val(p.hi, p.field, type)}, '${date ? '[]' : '[)'}')`;
 			return leaf(period_test(p.op, col(p.field), range, date));
+		}
+		case 'bound': {
+			const x = period_end(p.end, col(p.field), p.of);
+			if (p.test.op === 'null') return ddl ? `${x} is ${p.test.is ? '' : 'not '}null` : `(${x} IS ${p.test.is ? '' : 'NOT '}NULL)`;
+			const sql = `${x} ${OPS[p.test.op]} ${literal(database_value(p.test.arg), p.of === 'date' ? 'date' : 'timestamptz')}`;
+			return ddl && p.test.op === 'ne' ? sql : leaf(sql);
 		}
 		case 'json':
 			return leaf(`${col(p.field)} @> ${literal(p.contains, 'jsonb')}`);

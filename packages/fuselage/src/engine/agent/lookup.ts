@@ -1,7 +1,7 @@
 // What a request needs, looked up before its first step. System 1 says in one short call which of the catalogue's models,
-// settings and skills carrying it out takes, and one note then tells of each what the model would otherwise spend its
-// first steps on (`briefing`). Where System 1 does not answer in time the turn goes on without the note, and the model
-// looks things up itself.
+// settings, parts of `ctx` and skills carrying it out takes, and one note then tells of each what the model would
+// otherwise spend its first steps on (`briefing`). Where System 1 does not answer in time the turn goes on without the
+// note, and the model looks things up itself.
 import type { DecisionRequest, DecisionResult } from '@norbital-ai/host-api';
 import { Effect, FiberSet } from 'effect';
 import type { Json } from '../../decl/values.ts';
@@ -10,7 +10,7 @@ import { Ai } from '../ports.ts';
 import { messages, outputText } from './context.ts';
 import { clip, type MessageRow } from './schema.ts';
 import { AUTHORING_SKILLS } from './skills.ts';
-import { MODEL, SETTINGS, SKILL } from './tools/facts.ts';
+import { MODEL, PART, SETTINGS, SKILL } from './tools/facts.ts';
 import type { Catalogue, CatalogueIndex } from './tools/types.ts';
 import { systemRow } from './turn-io.ts';
 import { Turn, type Served } from './turn-state.ts';
@@ -28,6 +28,12 @@ const KINDS = [
 		sure: 0.6,
 		most: 1,
 		ask: (_: string, line: string) => `Will carrying out the request use this operation? ${line}`
+	},
+	{
+		kind: PART,
+		sure: 0.5,
+		most: 4,
+		ask: (_: string, question: string) => question
 	}
 ] as const;
 /** The one question about skills, which is a choice with none among them: asked one by one, each seems to help a little. */
@@ -120,11 +126,15 @@ const HEADING = '[Looked up for this request]';
 export const lookUp = Effect.fn('Agents.lookUp')(function* (
 	{ rows }: Served,
 	shown: readonly MessageRow[],
-	{ index, briefing, warm }: Catalogue
+	{ index: lines, parts, briefing, warm }: Catalogue
 ) {
 	const { agent, state } = yield* Turn;
 	const { ai } = agent.config,
-		{ inputs } = state;
+		{ inputs } = state,
+		index: CatalogueIndex = {
+			...lines,
+			...Object.fromEntries(Object.entries(parts).map(([name, use]) => [`${PART}${name}`, use]))
+		};
 	if (state.mode === 'compact' || inputs === state.lookedUp.inputs) return [];
 	state.lookedUp = { inputs };
 	yield* FiberSet.run(agent.detached, warm.pipe(Effect.ignoreCause({ log: 'Warn' })));

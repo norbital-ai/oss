@@ -22,6 +22,7 @@ import {
 	bound,
 	messages,
 	modelTranscript,
+	openingCatalogue,
 	projection,
 	RESULT_BYTES,
 	state,
@@ -2040,6 +2041,25 @@ describe('secondary prompt cache-busters: prefix stability', () => {
 		const afterTurn2 = modelTranscript([u1, delayedAdmitted, a1, a2], conv);
 		expect(afterTurn2.slice(0, afterAdmit.length)).toEqual(afterAdmit);
 		expect(afterTurn2).toHaveLength(4);
+	});
+
+	it("puts the catalogue a conversation opened with in the system prompt, before what is this conversation's own, and later changes after what was said", () => {
+		const note = (seq: number, text: string) =>
+			msgRow(seq, 'system', text, { meta: { tag: 'note', catalogue: { index: { 'model:orders': 'orders' } } } });
+		const opened = note(1, '[Catalogue]\nModels\n- orders'),
+			asked = msgRow(2, 'user', 'How many orders?', { turn: 't1', delivered_turn: 't1' }),
+			answered = msgRow(3, 'assistant', 'Four.', { turn: 't1' }),
+			changed = note(4, '[Catalogue changed]\nModels\n- lines');
+		const told = [opened, asked, answered, changed];
+		expect(openingCatalogue(told)).toBe(opened);
+		const said = modelTranscript(told, { plan: null }).map(({ content }) => JSON.stringify(content));
+		expect(said).toHaveLength(3);
+		expect(said.join()).not.toContain('[Catalogue]');
+		expect(said.at(-1)).toContain('[Catalogue changed]');
+		// what every conversation of the workspace shares is one prefix, whatever each is for
+		const shared = { brief: 'Brief.', catalogue: opened.text ?? '', authors: false, child: false, api: '' };
+		const [plain, tasked] = [system(shared), system({ ...shared, task: 'Task.' })];
+		expect(tasked.slice(0, tasked.indexOf('Task.')).trimEnd()).toBe(plain.slice(0, plain.indexOf('- orders') + '- orders'.length));
 	});
 
 	it('keeps plan updates and fresh timestamps in the trailing dynamic suffix and freezes note on multi-cut continuations', () => {

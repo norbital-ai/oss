@@ -82,15 +82,15 @@ You work for the main agent, whose message is your task. Read and write what the
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */
 const codeMode = (api: string) => `# Code Mode
-A \`run_js\` script is TypeScript over \`ctx\`, the SDK a page and an automation use. Your tools (\`memory\`, \`history\`, \`describe_workspace\`, …) are not in it: call them beside \`run_js\` in the same step. Write a read at once from the catalogue. For a write the note [Looked up for this request] leaves out, first call \`describe_workspace { names: ['ctx.update.<model>'] }\` with all of them.
-Keep a script to a few lines: the reads the answer needs in one \`Promise.all\`, then \`return\` their answers whole. The request does the work (\`where\`, \`order_by\`, \`aggregate\`, \`limit\`, \`omit\`): write no loop, map, helper or cast, pick no fields by hand. Compute only a figure no request gives, or a change from its read.
+A \`run_js\` script is TypeScript over \`ctx\`, the SDK a page and an automation use. No tool of yours is in it: \`memory\`, \`history\` or \`describe_workspace\` is a call of its own, beside \`run_js\` in the same step. Write a read at once from the catalogue. For a write the note [Looked up for this request] leaves out, first call \`describe_workspace { names: ['ctx.update.<model>'] }\` with all of them.
+A script is one expression, \`return await Promise.all([…])\`: every read the answer could need, wide enough that no second script is, its answers returned as they come. Each item is one call of \`ctx\`, never a placeholder. You read the rows; the script does not. So it has no \`.map\`, loop, helper, cast or object of picked fields: \`omit\` leaves out long fields and wide joins, \`where\` rows, \`limit: 20\` all but a look, and \`aggregate\` counts, sums and groups (\`by: ["status"]\`). When the change is clear, read and change in one script, as below. Compute by hand only a figure no request gives.
 It is checked as the workspace's source is, \`strict\` with \`noUncheckedIndexedAccess\` and \`exactOptionalPropertyTypes\`. One error and nothing runs:
-- Rows, answers and callback parameters are typed already. Never write their type or cast to \`any\`, \`unknown\` or a shape of your own. Only a \`{}\` or \`[]\` that starts empty and your own function's parameters need a type, the SDK's, in scope: \`const late: QueryRow<"orders", "default">[] = []\`, \`const sums: Record<string, number> = {}\`, \`(o: QueryRow<"orders", "default">) => …\`. Answers are read-only: \`[...rows].sort()\`.
-- A joined row holds only the fields its own braces list, fewer than its model's line: for another, read that model by those ids.
-- \`list[i]\`, \`byId[key]\` and \`.find()\` may be undefined, a \`| null\` field null: \`rows[0]?.name ?? ""\`.
-- An id is \`Id<"customers">\`, no \`string\`: test one that may be null, never \`?? ""\`: \`o.owner === null ? "none" : byId.get(o.owner)?.name\`. \`.filter((id) => id !== null)\` drops nulls, never \`: x is string\`.
-- Write dates, instants, select values, names and ids inside the call that takes them. A list or an object of them made before it needs \`as const\`: \`const ids = ["019…", "019…"] as const\`, \`const where = { … } as const\`. Work one out by \`PlainDate.addDays\` or \`Instant.fromEpochMillis\`, never \`toISOString()\`.
-- Leave an unused option out, never undefined or null. Name each model in its own call: \`ctx.query[m]\` does not check.
+- Before a key goes into \`where\`, \`order_by\`, \`aggregate\` or \`omit\`, find it on that model's line: models differ, and one without \`name\` has none. A joined link's fields go inside \`is\`; \`or\` is lower case; an unused option is left out, never undefined or empty.
+- A period is filtered by an end, \`slot: { start: { gte: now } }\`, or whole, \`slot: { overlaps: { start, end } }\`: an InstantPeriod by \`start\` and \`end\`, instants, a DatePeriod by \`from\` and \`to\`, days. An instant or a day alone takes \`gte\` and \`lt\`.
+- Dates, instants, select values, names and ids are written inside the call that takes them; a list or object of them made before it needs \`as const\`. Work one out by \`PlainDate.addDays\` or \`Instant.fromEpochMillis\`, never \`toISOString()\`.
+- An id is \`Id<"customers">\`, no \`string\`. \`list[i]\` and \`.find()\` may be undefined, a \`| null\` field null: test it first.
+- Name each model in its own call: \`ctx.query[m]\` does not check.
+- Where a figure does take code: rows and callback parameters are typed already; what starts empty and your own function's parameters are not: \`const sums: Record<string, number> = {}\`, \`.reduce<Record<string, number>>(…, {})\`, \`const late: QueryRow<"orders", "default">[] = []\`, \`(o: QueryRow<"orders", "default">) => …\`. A joined row holds only the fields its own braces list. Answers are read-only: \`[...rows].sort()\`.
 
 \`\`\`ts
 ${api}
@@ -147,7 +147,7 @@ export function projection(rows: readonly MessageRow[], conv: Planned): MessageR
 }
 
 /** A row's words: a bare prompt, or its content's `text` (an unadmitted inbound row's own text); a tool step has none. */
-const text = (r: MessageRow): string => {
+export const text = (r: MessageRow): string => {
 	if (r.role === 'tool') return '';
 	return typeof r.content === 'string' ? r.content : (r.content?.text ?? r.text ?? '');
 };
@@ -288,10 +288,10 @@ function identity(a: Authority): string {
 		: `# Who you are\nYou act as ${who}. Your policies: ${policies}.`;
 }
 /**
- * The system prompt, static per conversation in one release: kernel, the Code Mode API, brief, envoy guidance and task,
- * the author's source note, identity. What every conversation of the workspace shares comes first, so providers cache
- * the longest prefix; who this conversation acts as comes last. Skills, models and actions change with a merge, so they
- * ride the appended catalogue note instead (`catalogueNote`).
+ * The system prompt, static per conversation in one release: kernel, the Code Mode API, brief, the catalogue the
+ * conversation opened with, envoy guidance and task, the author's source note, identity. What every conversation of the
+ * workspace shares comes first, so providers cache the longest prefix; who this conversation acts as comes last. What a
+ * merge changes in the catalogue since is an appended note (`catalogueNote`).
  */
 export function system(parts: {
 	envoy?: string | undefined;
@@ -304,12 +304,15 @@ export function system(parts: {
 	authority?: Authority | undefined;
 	/** The Code Mode API of the conversation's audience and host (`Catalogue.api`). */
 	api: string;
+	/** The note the conversation opened with (`openingCatalogue`). */
+	catalogue?: string | undefined;
 }): string {
 	return [
 		KERNEL,
 		parts.api === '' ? undefined : codeMode(parts.api),
 		parts.authors ? undefined : 'Source editing is unavailable here. Say so if the task needs it.',
 		parts.brief === undefined ? undefined : `# Brief\n${parts.brief}`,
+		parts.catalogue,
 		parts.envoy === undefined ? undefined : envoy(parts.envoy),
 		parts.task,
 		parts.authors ? SOURCE : undefined,
@@ -407,11 +410,18 @@ const earlierResult = ({ content }: ToolRow): AiMessage => ({
 	role: 'user',
 	content: `[Earlier tool result]\n${outputText(asSent(content))}`
 });
-/** Complete call/result groups and fixed per-message aside notes keep every emitted prefix stable. */
+/** The whole catalogue a conversation, or what follows its checkpoint, opened with: the system prompt holds it. */
+export const openingCatalogue = (shown: readonly MessageRow[]): MessageRow | undefined =>
+	shown.find(({ meta }) => meta?.tag === 'note' && meta.catalogue !== undefined);
+/**
+ * Complete call/result groups and fixed per-message aside notes keep every emitted prefix stable. The opening catalogue
+ * is the system prompt's.
+ */
 export function modelTranscript(rows: readonly MessageRow[], conv: Planned): AiMessage[] {
 	const ordered = monotonicRows(rows);
 	const shown = projection(ordered, conv),
 		ids = new Set(shown.map((row) => row.id)),
+		opening = openingCatalogue(shown),
 		floor = floorOf(shown, conv);
 	const stored = Map.groupBy(
 		ordered.filter((row) => row.role === 'tool'),
@@ -420,7 +430,7 @@ export function modelTranscript(rows: readonly MessageRow[], conv: Planned): AiM
 	const answered = new Set<string>(),
 		out: AiMessage[] = [];
 	for (const row of ordered) {
-		if (answered.has(row.id)) continue;
+		if (answered.has(row.id) || row.id === opening?.id) continue;
 		if (!ids.has(row.id)) {
 			out.push(...hiddenNote(row, floor));
 			continue;

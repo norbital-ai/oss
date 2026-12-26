@@ -77,6 +77,14 @@ export type Pred =
 			readonly lo: Arg;
 			readonly hi: Arg;
 	  }
+	/** One end of a period against a value: its first day or start instant (`lo`), its last day or end instant (`hi`; none where it is open). */
+	| {
+			readonly t: 'bound';
+			readonly field: string;
+			readonly of: 'date' | 'instant';
+			readonly end: 'lo' | 'hi';
+			readonly test: { readonly op: Cmp; readonly arg: Json } | { readonly op: 'null'; readonly is: boolean };
+	  }
 	| {
 			readonly t: 'geo';
 			readonly field: string;

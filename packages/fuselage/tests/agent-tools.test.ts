@@ -384,8 +384,9 @@ const requiredTool = (x: ToolContext, name: string) =>
 		t === undefined ? Effect.die(new Error(`missing tool ${name}`)) : Effect.succeed(t)
 	);
 /** Whether a script of `x` has this group of `ctx`, as its reference declares it. */
+/** Whether the reference has `group` of `ctx`: told whole, or named for `describe_workspace`. */
 const onCtx = (x: ToolContext, group: string) =>
-	Effect.map(catalogue(x), (c) => new RegExp(`^  ${group}(\\(|: \\{)`, 'm').test(c.api));
+	Effect.map(catalogue(x), (c) => new RegExp(`^(  ${group}(\\(|: \\{|;)|ctx\\.${group}(\\(|: \\{))`, 'm').test(c.api));
 /** A tool as the turn that holds `x` calls it. */
 const result = (x: ToolContext, name: string, input: Json) =>
 	Effect.flatMap(catalogue(x), (c) => c.run(name, input, 'call')).pipe(
@@ -647,11 +648,14 @@ describe('native question and browser boundaries', () => {
 		Effect.gen(function* () {
 			const browser = browsing(),
 				drives = (over: Parameters<typeof ctx>[0], engine: Parameters<typeof ctx>[1] = { browser }) =>
-					Effect.map(Effect.flatMap(ctx(over, engine), catalogue), (c) => ({
-						// the whole browser, not the download alone
-						navigates: c.api.includes('    navigate('),
-						sees: c.direct.some(({ name }) => name === 'view_page')
-					}));
+					Effect.gen(function* () {
+						const x = yield* ctx(over, engine);
+						return {
+							// the whole browser, not the download alone
+							navigates: (yield* described(x, 'ctx.browser')).includes('\n  navigate('),
+							sees: (yield* catalogue(x)).direct.some(({ name }) => name === 'view_page')
+						};
+					});
 			const base = yield* ctx();
 			for (const over of [
 				{},
@@ -2478,7 +2482,7 @@ describe('describe_workspace', () => {
 				expect(adminPrompt).toContain(
 					'Administrators hold full access across all workspace models and settings regardless of team policies'
 				);
-				expect(adminPrompt).toContain('are not in it: call them beside');
+				expect(adminPrompt).toContain('No tool of yours is in it');
 				const staffPrompt = system({
 					authors: false, child: false,
 					authority: staffAuth,
@@ -4343,7 +4347,7 @@ describe("a script's files", () => {
 	it.effect('downloads only for a person in the app, or through a browser of the actor', () =>
 		Effect.gen(function* () {
 			const downloads = (...given: Parameters<typeof ctx>) =>
-				Effect.map(Effect.flatMap(ctx(...given), catalogue), (c) => c.api.includes('    download('));
+				Effect.map(Effect.flatMap(ctx(...given), (x) => described(x, 'ctx.browser')), (told) => told.includes('  download('));
 			expect(yield* downloads()).toBe(true);
 			for (const over of [{ inApp: false }, { child: true }, { mode: 'plan' as const }, { audience: 'channel' as const }])
 				expect(yield* downloads(over)).toBe(false);
@@ -5996,8 +6000,8 @@ describe('a sub-agent', () => {
 				// it writes and starts what the person may; decisions and settings stay with its delegating agent
 				const working = yield* ctx({ child: true });
 				const { api } = yield* catalogue(working);
-				for (const call of ['  create: Save<', '  runs: {']) expect(api).toContain(call);
-				for (const call of ['decide(', 'settings: {', 'stop(']) expect(api).not.toContain(call);
+				for (const call of ['  create: Save<', 'ctx.runs: {']) expect(api).toContain(call);
+				for (const call of ['decide(', '  settings;', 'stop(']) expect(api).not.toContain(call);
 				const childHost = yield* names(
 					yield* ctx({
 						child: true,

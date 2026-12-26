@@ -16,7 +16,10 @@ const ok: Where<'orders'>[] = [
 	{ lines: { sum: { of: 'amount', gte: 100 }, max: { of: 'qty', lt: '5' }, count: { gte: 1 } } },
 	{ lines: { none: {} } }
 ];
-const ok2: Where<'sites'>[] = [{ open: { overlaps: { from: '2026-03-01', to: '2026-03-25' } } }];
+const ok2: Where<'sites'>[] = [
+	{ open: { overlaps: { from: '2026-03-01', to: '2026-03-25' } } },
+	{ open: { from: { gte: '2026-03-01', lt: '2026-04-01' }, to: { is_null: true } } } // by its ends
+];
 void ok;
 void ok2;
 // @ts-expect-error P1 a count takes eq…gte only (type and decoder admit the same shapes)
@@ -29,11 +32,17 @@ const p3: Where<'orders'> = { lines: { sum: { of: 'item', gt: 1 } } };
 const p4: Where<'orders'> = { lines: { min: { of: 'qty', gt: { today: '' } } } };
 // @ts-expect-error P5 `startOf` in a static position is not a literal... nor a period end past `to`
 const p5: Where<'sites'> = { open: { overlaps: { from: { startOf: 'month' } } } };
+// @ts-expect-error P6 a period of days ends in `from` and `to`
+const p6: Where<'sites'> = { open: { start: { gte: '2026-03-01' } } };
+// @ts-expect-error P7 an end takes operators, as a day does, no bare value and no moment
+const p7: Where<'sites'> = { open: { from: { startOf: 'month' } } };
 void p1;
 void p2;
 void p3;
 void p4;
 void p5;
+void p6;
+void p7;
 
 // ── OrderBy<C> ──
 is<Eq<Sortable<'sites'>, 'id' | 'name' | 'customer' | 'open' | 'created_at' | 'updated_at'>>(true); // a period sorts by its start; point and unexposed fields do not

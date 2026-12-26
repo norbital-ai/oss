@@ -99,11 +99,17 @@ const ORDERS = Array.from({ length: 40 }, (_, i) => {
 		spot: rnd() < 0.3 ? null : { lat: 3 + rnd(), lng: 101 + rnd() }
 	};
 });
+const SLOT_AT = (i: number) => new Date(Date.UTC(2026, 8, 1 + (i % 9), 16)).toISOString();
 const LINES = Array.from({ length: 60 }, (_, i) => ({
 	id: id(3, i),
 	order: pick(ORDERS).id,
 	sku: pick(['s1', 's2', 's3']),
-	amount: (Math.floor(rnd() * 10000) / 100).toFixed(2)
+	amount: (Math.floor(rnd() * 10000) / 100).toFixed(2),
+	// (none, open, or two hours)
+	slot:
+		i % 5 === 0
+			? null
+			: { start: SLOT_AT(i), end: i % 5 === 1 ? null : new Date(Date.parse(SLOT_AT(i)) + 7_200_000).toISOString() }
 }));
 const NOTES = Array.from({ length: 20 }, (_, i) => ({
 	id: id(4, i),
@@ -177,11 +183,14 @@ const fill = Effect.fnUntraced(function* (fresh: PGlite) {
 			]
 		);
 	for (const l of LINES)
-		yield* query('insert into lines (id, "order", sku, amount) values ($1, $2, $3, $4)', [
+		yield* query(`insert into lines (id, "order", sku, amount, slot)
+			values ($1, $2, $3, $4, case when $5::text is null then null else tstzrange($5::timestamptz, $6::timestamptz, '[)') end)`, [
 			l.id,
 			l.order,
 			l.sku,
-			l.amount
+			l.amount,
+			l.slot?.start ?? null,
+			l.slot?.end ?? null
 		]);
 	for (const n of NOTES)
 		yield* query(
@@ -491,6 +500,26 @@ describe('next query engine (PGlite)', () => {
 								{ [pick(['gte', 'lt'])]: instantBoundary() }
 							]);
 						case 'period':
+							if (f.period_of === 'instant') {
+								const ends = vals.flatMap((slot) => {
+									const { start, end } = Schema.decodeUnknownSync(
+										Schema.Struct({ start: Schema.String, end: Schema.NullOr(Schema.String) })
+									)(slot);
+									return end === null ? [start] : [start, end];
+								});
+								return pick([
+									{
+										[pick(['start', 'end'])]: pick([
+											{ [cmp()]: pick([...ends, instantBoundary()]) },
+											{ gte: pick(ends), lt: instantBoundary() },
+											{ in: ends.filter(() => rnd() < 0.2) },
+											{ is_null: rnd() < 0.5 }
+										])
+									},
+									{ start: { gte: pick(ends) }, end: { lte: pick(ends) } },
+									{ is_null: rnd() < 0.5 }
+								]);
+							}
 							return pick([
 								{
 									contains: pick([
@@ -504,6 +533,14 @@ describe('next query engine (PGlite)', () => {
 										from: pick(['2026-08-31', '2026-09-01']),
 										to: pick([null, '2026-09-12', bindings.today, '2026-10-01'])
 									}
+								},
+								{
+									[pick(['from', 'to'])]: pick([
+										{ [cmp()]: pick(['2026-08-31', '2026-09-01', '2026-09-12', dayBoundary()]) },
+										{ gte: '2026-09-01', lt: pick(['2026-09-12', '2026-10-01']) },
+										{ in: ['2026-09-01', '2026-09-12'] },
+										{ is_null: rnd() < 0.5 }
+									])
 								},
 								{ is_null: rnd() < 0.5 }
 							]);

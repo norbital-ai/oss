@@ -315,8 +315,11 @@ export const sharedConnections = (
 	params: [filter.provider ?? null, filter.instance ?? null, filter.envoy ?? null]
 });
 
+/** A part of `ctx` told on demand, by name (`partOf`). */
+type PartOf = (name: string) => string | undefined;
 /** A member of `ctx` whose call no workspace changes, or that the path names nothing. */
-const noCall = (path: string) =>
+const noCall = (path: string, part: PartOf) =>
+	(path.split('.').length === 2 ? part(path.slice('ctx.'.length)) : undefined) ??
 	memberCall(path) ??
 	`Nothing named ${path} that you can call.${/^ctx\.(?:\w+$|run\.|sync_control\.)/.test(path) ? ' Name ctx.query.<model> or ctx.update.<model>, and an automation or a <model>.<sync> alone.' : ''}`;
 
@@ -324,23 +327,24 @@ const noCall = (path: string) =>
 const inputsOf = Effect.fnUntraced(function* (
 	typing: TypingPort | undefined,
 	declared: Declarations,
-	paths: readonly string[]
+	paths: readonly string[],
+	part: PartOf
 ) {
 	const known = paths.flatMap((path) => {
 		const input = declared.inputOf(path);
 		return input === undefined ? [] : [{ path, ...input }];
 	});
-	if (known.length === 0) return paths.map(noCall);
+	if (known.length === 0) return paths.map((path) => noCall(path, part));
 	if (typing === undefined)
 		return ['This host runs no type checker: write calls from the Code Mode API.'];
 	const types = yield* typeTexts(typing, declared, known.map(({ path, type }) => [path, type] as const)),
 		calls = new Map(
 			known.map(({ path, call }) => {
 				const type = types.get(path);
-				return [path, type === undefined ? noCall(path) : call(type)];
+				return [path, type === undefined ? noCall(path, part) : call(type)];
 			})
 		);
-	return paths.map((path) => calls.get(path) ?? noCall(path));
+	return paths.map((path) => calls.get(path) ?? noCall(path, part));
 });
 
 type DescribeContext = Pick<
@@ -438,7 +442,8 @@ export function bindDescribeWorkspaceTool(
 	add: AddTool,
 	/** The catalogue's declarations, read when a call asks (the catalogue binds its tools first). */
 	declarations: () => Declarations,
-	offers: (tool: string) => boolean = () => false
+	offers: (tool: string) => boolean = () => false,
+	part: PartOf = () => undefined
 ): void {
 	const { authority: a } = x,
 		{ manifest } = x.engine;
@@ -455,7 +460,7 @@ export function bindDescribeWorkspaceTool(
 			...servers.map((name) => mcpReport(offers(mcpTool.name) ? x.mcpTools : [], name)),
 			...(names.some((name) => SYSTEM_NAMES.has(name)) ? [yield* systemReport(x, names, offers)] : [])
 		];
-		const inputs = yield* inputsOf(x.typeService, declared, calls);
+		const inputs = yield* inputsOf(x.typeService, declared, calls, part);
 		if (names.length > 0 && other.length === 0) return ok([...inputs, ...setup].join('\n\n'));
 		const roots =
 			names.length > 0 ? [] : readPaths(manifest, a).filter((path) => !path.includes('.'));

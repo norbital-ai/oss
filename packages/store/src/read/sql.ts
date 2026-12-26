@@ -41,7 +41,7 @@ import {
 } from '../catalog.ts';
 import { argument_list, inline_leaf, UNSORTABLE } from '../decode.ts';
 import { ELEMENT, OUTBOX_STATUS, SYNC_STATUS, type PathTest, type SyncStatus } from '../ir.ts';
-import { comparable, inverted, json_path, period_test } from './values.ts';
+import { comparable, inverted, json_path, period_end, period_test } from './values.ts';
 import { label_expression, label_text_sql } from '../lang/label.ts';
 import { literal as lit, q } from '../sql.ts';
 import { UUID_PATTERN } from '../lang/kind.ts';
@@ -1037,6 +1037,12 @@ export const pred: (
 						: `tstzrange(${b.bind(lo, 'timestamptz')}, ${b.bind(hi, 'timestamptz')}, '[)')`
 				);
 				return period_test(p.op, x, other, date);
+			}
+			case 'bound': {
+				const x = period_end(p.end, yield* col(b, c, a, p.field, lv), p.of);
+				return p.test.op === 'null'
+					? `(${x} IS ${p.test.is ? '' : 'NOT '}NULL)`
+					: `(${x} ${OPS[p.test.op]} ${b.bind(comparable(p.test.arg), p.of === 'date' ? 'date' : 'timestamptz')})`;
 			}
 			case 'geo': {
 				const x = yield* col(b, c, a, p.field, lv);

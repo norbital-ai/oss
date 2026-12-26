@@ -133,13 +133,7 @@ const opening = (name: string, admin: boolean) =>
 			c,
 			member,
 			connect: request?.tools?.find((tool) => tool.name === 'connect')?.description,
-			catalogue: (request?.messages ?? [])
-				.flatMap((message) =>
-					typeof message.content === 'string' && message.content.startsWith('[note]\n[Catalogue]')
-						? [message.content]
-						: []
-				)
-				.join('\n')
+			catalogue: request?.system?.split('\n\n').find((part) => part.startsWith('[Catalogue]')) ?? ''
 		};
 	});
 

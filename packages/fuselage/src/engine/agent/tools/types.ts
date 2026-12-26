@@ -230,6 +230,8 @@ export type Catalogue = {
 	readonly api: string;
 	/** The catalogue note's lines by key (`catalogueNote`): skills, models, automations, file syncs and MCP servers. */
 	readonly index: CatalogueIndex;
+	/** The parts of `ctx` told on demand, by name, with the question whether a request takes each (`partsOf`). */
+	readonly parts: { readonly [name: string]: string };
 	/** What a first script would look up of these lines, for a request that `changes` something or only asks (`briefing`). */
 	readonly briefing: (
 		keys: readonly string[],

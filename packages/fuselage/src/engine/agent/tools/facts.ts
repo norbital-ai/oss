@@ -19,7 +19,8 @@ import type { ReadToolContext, ToolContext } from './types.ts';
 /** The kinds of catalogue key a briefing tells. */
 export const MODEL = 'model:',
 	SKILL = 'skill:',
-	SETTINGS = 'native:settings';
+	SETTINGS = 'native:settings',
+	PART = 'ctx:';
 /** The most fields of a kind told of one model, the most values told of one, and the most characters of its newest row. */
 const FIELDS = 4,
 	VALUES = 12,
@@ -134,7 +135,7 @@ const filled = (row: Json | undefined): string =>
 	isObj(row)
 		? clip(
 				Object.fromEntries(
-					Object.entries(row).filter(([, value]) => value !== null && value !== '')
+					Object.entries(row).filter(([, value]) => value !== null && value !== '' && !(isObj(value) && Object.keys(value).length === 0))
 				),
 				ROW_CHARS
 			)
@@ -244,7 +245,7 @@ const howToRead = (m: EngineManifest, a: Authority, models: readonly string[]): 
 		fields = layered(m).models[first.model]?.fields ?? {},
 		kind = readFields(m, a, first.model).find((field) => ['enum', 'state'].includes(fields[field]?.kind ?? ''));
 	return [
-		`const [${reads.map(({ model }) => model).join(', ')}] = await Promise.all([${reads.map((one) => read(one)).join(', ')}]); ${first.model}.rows, ${first.model}.total. A figure: aggregate: { count: true } beside name, its .count.${kind === undefined ? '' : ` By group: aggregate: { count: true, by: [${JSON.stringify(kind)}] }, its .rows[0]?.key.${kind}.`}`
+		`return await Promise.all([${reads.map((one) => read(one)).join(', ')}]); A figure: aggregate: { count: true } beside name.${kind === undefined ? '' : ` By group: aggregate: { count: true, by: [${JSON.stringify(kind)}] }.`}`
 	];
 };
 
@@ -253,9 +254,10 @@ export const briefing = Effect.fn('AgentTool.briefing')(function* (
 	x: ToolContext,
 	declared: Declarations,
 	keys: readonly string[],
-	changes: boolean
+	changes: boolean,
+	part: (name: string) => string | undefined
 ) {
-	const { [MODEL]: models = [], [SKILL]: named = [] } = Object.groupBy(keys, (key) =>
+	const { [MODEL]: models = [], [SKILL]: named = [], [PART]: parts = [] } = Object.groupBy(keys, (key) =>
 			key.slice(0, key.indexOf(':') + 1)
 		),
 		nameOf = (key: string) => key.slice(key.indexOf(':') + 1),
@@ -276,6 +278,7 @@ export const briefing = Effect.fn('AgentTool.briefing')(function* (
 			...modelDetail(manifest, x.authority, model, changes, shapes)
 		]),
 		...links,
+		...parts.flatMap((key) => part(nameOf(key)) ?? []),
 		...(keys.includes(SETTINGS) ? yield* settingsLines({ db: x.engine.db, signup: manifest.workspace.signup }) : []),
 		...named.map(nameOf).flatMap((name) => {
 			const skill = x.skills[name];

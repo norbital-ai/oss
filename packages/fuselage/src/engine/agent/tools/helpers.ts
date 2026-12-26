@@ -12,6 +12,7 @@ import type { Authority, Bindings, DeleteArm, Outcome, WriteArm } from '../../co
 import { stableId } from '../../conversations/store.ts';
 import type { EngineError } from '../../errors.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
+import { midnight } from '../../query/eval.ts';
 import type { Http } from '../../ports.ts';
 import { MODEL_FILES, type ToolAnswer } from '../ai.ts';
 import type { WorkspaceScope } from '../code-mode-scope.ts';
@@ -481,7 +482,7 @@ export function turnFacts(e: Engine, a: Authority, b: Bindings, tz?: string): st
 	const x = a.actor,
 		wtz = e.manifest.workspace.tz;
 	return (
-		`Now: ${localTime(b.now, wtz)} (${wtz}, ${b.now})${tz === undefined || tz === wtz ? '' : `; theirs ${localTime(b.now, tz)} (${tz})`}.` +
+		`Now: ${localTime(b.now, wtz)} (${wtz}, ${b.now}; the day begins ${midnight(b.today, wtz)})${tz === undefined || tz === wtz ? '' : `; theirs ${localTime(b.now, tz)} (${tz})`}.` +
 		(x.kind === 'envoy'
 			? ` The newest message is from ${x.sender}${x.linked === undefined ? '' : `, linked to ${x.linked.email ?? x.linked.id} (member id ${x.linked.id})`}.`
 			: '')

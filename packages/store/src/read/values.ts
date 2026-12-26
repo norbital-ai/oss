@@ -56,6 +56,9 @@ export const inverted = (f: FieldInfo, lo: unknown, hi: unknown): boolean =>
 		? String(lo) >= String(hi)
 		: Date.parse(String(lo)) > Date.parse(String(hi)));
 
+/** One end of a period column `x`: its first day or start instant, or its last day (the day before the exclusive bound) or end instant; null where it is open. */
+export const period_end = (end: 'lo' | 'hi', x: string, of: 'date' | 'instant'): string =>
+	end === 'lo' ? `lower(${x})` : of === 'date' ? `(upper(${x}) - 1)` : `upper(${x})`;
 /**
  * A period column `x` against a period `span` (SQL range text): `overlaps` and `contained_by` test the whole period;
  * `starts_within` its first day or start instant; `ends_within` its last day (the day before a date range's exclusive

@@ -263,18 +263,20 @@ const cassette = (steps: readonly Step[] = []) => {
 };
 const toolNames = (request: AiRequest | undefined) =>
 	(request?.tools ?? []).map((tool) => tool.name);
-/** Every catalogue note a request carries, oldest first: the conversation's start, then each merge's changes. */
-const catalogueNotes = (request: AiRequest | undefined) =>
-	(request?.messages ?? []).flatMap((message) =>
-		typeof message.content === 'string' && /^\[note\]\n\[Catalogue/.test(message.content) ? [message.content] : []
-	);
-// First-turn overhead, including the generated API, host schemas, skills and authorized MCP index.
-// Keep conversation text and binary attachments out of this measurement.
+/** What a request tells of the catalogue, oldest first: the whole in its system prompt, then a note of each merge's changes. */
+const catalogueNotes = (request: AiRequest | undefined) => [
+	...(request?.system ?? '').split('\n\n').filter((part) => part.startsWith('[Catalogue]')),
+	...(request?.messages ?? []).flatMap((message) =>
+		typeof message.content === 'string' && message.content.startsWith('[note]\n[Catalogue') ? [message.content] : []
+	)
+];
+// First-turn overhead: the generated API, host schemas, skills and authorized MCP index, all in the prefix a provider
+// caches. Conversation text and binary attachments are no part of it.
 const firstTurnBytes = (request: AiRequest) => {
 	const evidence = requestEvidence(request);
-	const notes = catalogueNotes(request);
-	expect(notes).toHaveLength(1);
-	return required(evidence.system).bytes + required(evidence.tools).bytes + Buffer.byteLength(notes.join(''));
+	expect(catalogueNotes(request)).toHaveLength(1);
+	expect(JSON.stringify(request.messages)).not.toContain('[Catalogue]');
+	return required(evidence.system).bytes + required(evidence.tools).bytes;
 };
 const toolResults = (request: AiRequest) =>
 	request.messages
@@ -2730,7 +2732,7 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[0])).not.toContain('run_tool');
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
-						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(22807);
+						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(22843);
 						// the Code Mode API rides the system prompt; the skill tool is direct
 						expect(ai.requests[0]?.system).toContain('declare const ctx: {');
 						expect(toolNames(ai.requests[0])).toContain('skill');
@@ -2741,8 +2743,7 @@ describe('in-app turns', () => {
 						// a skill is procedure, not authority: every actor may load every workspace skill
 						expect(toolNames(ai.requests[1])).toContain('skill');
 						expect(bobCatalogue).toContain('- pricing — ');
-						expect(ai.requests[1]?.system).not.toContain('pricing');
-						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(22727);
+						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(22763);
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
@@ -3886,7 +3887,7 @@ describe('a replayed ingest takes its fewest calls', () => {
 						yield* agent.drain(c);
 						yield* approveHeld(fixture, c, root);
 						expect(ai.requests).toHaveLength(3);
-						// the catalogue note gives each readable model with its fields: no describe step first
+						// the catalogue gives each readable model with its fields: no describe step first
 						const note = catalogueNotes(ai.requests[0]).join('\n');
 						expect(note).toMatch(/- sys_user default = \{/);
 						expect(note).toMatch(/- quotes default = .*title: string/);

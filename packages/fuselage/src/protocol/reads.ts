@@ -110,12 +110,13 @@ export type ReadIR =
 			/** The `next` of the page before. */
 			readonly after?: string | undefined;
 	  };
-/** An approvals read's filter (`approvals.list`): open requests unless `all`, by model, records or request ids. */
+/** An approvals read's filter (`approvals.list`): open requests unless `all`, by model, records or request ids, the newest `limit` (200). */
 export const ApprovalFilter = Schema.Struct({
 	model: Schema.optional(Schema.String),
 	records: Schema.optional(Schema.Array(Schema.String)),
 	ids: Schema.optional(Schema.Array(Schema.String)),
-	all: Schema.optional(Schema.Boolean)
+	all: Schema.optional(Schema.Boolean),
+	limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })))
 });
 export type ApprovalFilter = typeof ApprovalFilter.Type;
 const InstantText = Schema.String.check(Schema.makeFilter((v) => !Number.isNaN(Date.parse(v)) || 'an ISO instant'));

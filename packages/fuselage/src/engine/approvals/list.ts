@@ -145,7 +145,7 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 			filter.ids === undefined ? undefined : filter.ids.filter((id) => UUID_PATTERN.test(id));
 		if (validIds !== undefined && validIds.length === 0) return [];
 		const me = actor_ref(auth.actor);
-		const pageSize = 200;
+		const pageSize = filter.limit ?? 200;
 		const seen: Stored[] = [];
 		let before: string | null = null;
 		// A page counts visible requests. Resume at the exact database timestamp and sequence of

@@ -127,6 +127,8 @@ type ApprovalFilter = {
 	records?: readonly string[];
 	ids?: readonly RequestId[];
 	all?: boolean;
+	/** The newest so many, 1 to 200 (200). */
+	limit?: number;
 };
 
 /** One model's reads on a page: `ctx.query.orders({ name: 'list', where: { … }, limit: 100 })`. */

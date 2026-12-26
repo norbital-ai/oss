@@ -275,6 +275,23 @@ export function evaluate(env: EvalEnv, c: string, p: Pred, row: RowData): boolea
 				return r.hi !== null && o.lo < r.hi && (o.hi === null || r.hi <= o.hi);
 			return o.lo <= r.lo && (o.hi === null || (r.hi !== null && r.hi <= o.hi));
 		}
+		case 'bound': {
+			const f = info(env, c, p.field), r = range(f, field(env, c, row, p.field));
+			const at = r === null ? null : r[p.end];
+			if (p.test.op === 'null') return (at === null) === p.test.is;
+			// (the period of that one day or instant: its last day's exclusive bound beside the row's)
+			const [lo, hi] = p.of === 'date' ? ['from', 'to'] : ['start', 'end'];
+			const o = range(f, { [lo]: p.test.arg, [hi]: p.test.arg })?.[p.end] ?? null;
+			if (at === null || o === null) return p.test.op === 'ne' && at !== o;
+			switch (p.test.op) {
+				case 'eq': return at === o;
+				case 'ne': return at !== o;
+				case 'lt': return at < o;
+				case 'lte': return at <= o;
+				case 'gt': return at > o;
+				case 'gte': return at >= o;
+			}
+		}
 		case 'geo': {
 			const value = field(env, c, row, p.field);
 			if (value === null) return false;

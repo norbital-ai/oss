@@ -1190,6 +1190,8 @@ layer(workspace, { excludeTestServices: true })('approval snapshots and saves', 
 				});
 			const own = yield* approvals.list({ ids }, f.requester, readable);
 			expect(own.map(({ id }) => id).toSorted()).toEqual(ids.toSorted());
+			// the newest so many
+			expect(yield* approvals.list({ ids, limit: 1 }, f.requester, readable)).toEqual(own.slice(0, 1));
 			expect(asked).toEqual([]);
 			const stranger = yield* compile_authority(
 				manifest,

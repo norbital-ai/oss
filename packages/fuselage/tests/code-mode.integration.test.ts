@@ -361,7 +361,10 @@ describe('code-mode static script & result linter', () => {
 		};
 		const spec = await scopeFor(ranged, { files: true }, 'cm-ranged');
 		const lint = (code: string) => lintScript(code, spec);
-		// a period field takes its own operators; a range's bounds are no operators of it, at the root or through a link
+		// a period of days is filtered by its ends, `from` and `to`; those of a period of instants it has not
+		expect((await lint(`return await ctx.query.employments({ name: 'default', where: { effective_range: { from: { lte: '2026-12-08' }, to: { is_null: true } } } });`)).ok).toBe(true);
+		expect((await lint(`return await ctx.query.employments({ name: 'default', where: { effective_range: { start: { lte: '2026-12-08' } } } });`)).ok).toBe(false);
+		// or whole, by its own operators, at the root or through a link
 		expect(
 			(
 				await lint(
@@ -408,6 +411,8 @@ describe('code-mode static script & result linter', () => {
 			[`return await ctx.runs.list({ automation: 'no_such_automation', limit: 1 });`, false],
 			[`const { rows } = await ctx.runs.list({ where: { status: { eq: 'failed' } } }); return rows.map((run) => [run.automation, run.error?.code]);`, true],
 			[`return await ctx.runs.list({ status: 'failed' });`, false],
+			[`return (await ctx.approvals.list({ all: true, limit: 5 })).map((request) => request.status);`, true],
+			[`return await ctx.approvals.list({ limit: '5' });`, false],
 			[`return (await ctx.logs.list({ level: 'error', run: 'r1' })).rows.map((line) => line.attributes);`, true],
 			[`return (await ctx.audit.list({ model: 'payslips' })).rows.map((line) => [line.record, line.actor.label]);`, true],
 			[`return (await ctx.settings.set_retention({ runs_days: 30 })).runs_days;`, true],

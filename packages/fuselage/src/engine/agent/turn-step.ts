@@ -11,10 +11,12 @@ import { ModelIdle, overflow, stalled } from './ai.ts';
 import {
 	envoyName,
 	filesOf,
+	openingCatalogue,
 	projection,
 	senderAsides,
 	state as conversationState,
 	system,
+	text,
 	withStateNote
 } from './context.ts';
 import { route } from './ingest.ts';
@@ -206,12 +208,14 @@ const equip = Effect.fnUntraced(function* (
 			...(yield* tellCatalogue(shown, toolset.index)),
 			...(yield* lookUp(served, shown, toolset))
 		];
+	const told = [...shown, ...added],
+		opening = openingCatalogue(told);
 	const step: Step = {
 		...served,
 		ctx,
 		toolset,
 		rows: [...served.rows, ...added],
-		shown: [...shown, ...added],
+		shown: told,
 		prefix: {
 			model: conv.model,
 			purpose: 'chat',
@@ -222,7 +226,8 @@ const equip = Effect.fnUntraced(function* (
 				authors: ctx.draft !== undefined,
 				child: ctx.child,
 				authority,
-				api: toolset.api
+				api: toolset.api,
+				catalogue: opening && text(opening)
 			}),
 			// one list for the conversation: its audience's direct tools and the host's
 			tools: toolset.direct.map(({ name, description, input }) => ({ name, description, input }))

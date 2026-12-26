@@ -154,7 +154,7 @@ function decidable(cat: Catalog, model: string, p: Pred): boolean {
 	switch (p.t) {
 		case 'and': case 'or': return p.of.every((part) => decidable(cat, model, part));
 		case 'not': return decidable(cat, model, p.of);
-		case 'one': case 'many': case 'count': case 'agg': case 'geo': case 'period':
+		case 'one': case 'many': case 'count': case 'agg': case 'geo': case 'period': case 'bound':
 		case 'path': case 'each': case 'arm': case 'search': case 'similar': case 'sync': return false;
 		case 'const': return true;
 		case 'cmp':
