@@ -22,6 +22,7 @@
 				"!src/system/index.ts",
 				"!src/system/names.ts",
 				"!src/engine/agent/skills.generated.ts",
+				"!src/engine/agent/tools.generated.ts",
 				"!.svelte-kit/**"
 			],
 			// a build writes these generated sources too: a replayed build must restore them, or tests that import them fail
@@ -30,6 +31,7 @@
 				"src/system/index.ts",
 				"src/system/names.ts",
 				"src/engine/agent/skills.generated.ts",
+				"src/engine/agent/tools.generated.ts",
 				".svelte-kit/**"
 			]
 		},
