@@ -8,7 +8,7 @@ import type { Authority } from '../../contracts.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import { isList, isObj } from '../json.ts';
 import { clip } from '../schema.ts';
-import { joinedLinks, modelDetail, said, toldQueries, toldShapes } from './catalogue.ts';
+import { joinedLinks, modelDetail, readFields, said, toldQueries, toldShapes } from './catalogue.ts';
 import { settingsLines, skillText } from './describe.ts';
 import { readQueries } from './helpers.ts';
 import { labelledBy, labelOf } from './labels.ts';
@@ -185,7 +185,7 @@ const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
 		asked.map(({ model, options, days, row }): readonly [string, readonly string[]] => {
 			const total = pageOf(totals, model),
 				count = Number(total['count'] ?? 0);
-			if (count === 0) return [model, ['no rows']];
+			if (count === 0) return [model, ['empty, 0 rows: no need to read it']];
 			return [
 				model,
 				[
@@ -239,10 +239,12 @@ const howToRead = (m: EngineManifest, a: Authority, models: readonly string[]): 
 	const reads = models.flatMap((model) => toldQueries(m, a, model).slice(0, 1).map((query) => ({ model, query }))),
 		[first] = reads;
 	if (first === undefined) return [];
-	const read = ({ model, query }: { readonly model: string; readonly query: string }, rest: string) =>
-		`ctx.query.${model}({ name: ${JSON.stringify(query)}, ${rest} })`;
+	const read = ({ model, query }: { readonly model: string; readonly query: string }) =>
+			`ctx.query.${model}({ name: ${JSON.stringify(query)} })`,
+		fields = layered(m).models[first.model]?.fields ?? {},
+		kind = readFields(m, a, first.model).find((field) => ['enum', 'state'].includes(fields[field]?.kind ?? ''));
 	return [
-		`const [${reads.map(({ model }) => model).join(', ')}] = await Promise.all([${reads.map((one) => read(one, 'where: {…}')).join(', ')}]); ${first.model}.rows. const totals = await ${read(first, 'aggregate: {…}')}; totals.count, with by totals.rows alone.`
+		`const [${reads.map(({ model }) => model).join(', ')}] = await Promise.all([${reads.map((one) => read(one)).join(', ')}]); ${first.model}.rows, ${first.model}.total. A figure: aggregate: { count: true } beside name, its .count.${kind === undefined ? '' : ` By group: aggregate: { count: true, by: [${JSON.stringify(kind)}] }, its .rows[0]?.key.${kind}.`}`
 	];
 };
 

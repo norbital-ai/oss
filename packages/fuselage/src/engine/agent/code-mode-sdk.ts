@@ -7,12 +7,15 @@ import { CLIENT_ANSWERS, CLIENT_MEMBERS, type ToolCall } from './tools.generated
 
 /** The reads of `ctx`. `Field`, `Relation` and `Model` stand for names the catalogue lists. */
 const READS = `/**
- * ctx is the client this workspace's pages and automations have. Say its model orders has a query "default" that joins customer_id:
+ * ctx is the client this workspace's pages and automations have. Say an order's row shows customer_id: { id, name }:
  * const { today, now } = ctx.clock(), from = PlainDate.addDays(today, -7), since = Instant.fromEpochMillis(Date.parse(now) - 3_600_000);
- * const open = await ctx.query.orders({ name: "default", where: { status: { eq: "open" }, created_at: { gte: since }, customer_id: { is: { name: { like: "%Lim%" } } } }, order_by: { created_at: "desc" }, limit: 20 });
- * const first = open.rows[0]?.customer_id?.name, ids = open.rows.flatMap((o) => o.customer_id?.id ?? []);
- * const { count } = await ctx.query.invoices({ name: "default", where: { due_on: { lt: from } }, aggregate: { count: true } }); // no by: no rows
- * const sums = await ctx.query.invoices({ name: "default", where: { customer_id: { in: ids } }, aggregate: { count: true, sum: ["net"], by: ["currency", { month: "due_on" }] } }); // sums.rows[0]?.key.due_on
+ * const where = { created_at: { gte: since }, customer_id: { is: { name: { like: "%Lim%" } } } } as const;
+ * const [open, totals, sums] = await Promise.all([
+ *   ctx.query.orders({ name: "default", order_by: { created_at: "desc" }, limit: 20, where }), // open.rows[0]?.customer_id?.name
+ *   ctx.query.orders({ name: "default", where, aggregate: { count: true } }), // totals.count: without by there are no rows
+ *   ctx.query.invoices({ name: "default", where: { due_on: { lt: from } }, aggregate: { count: true, sum: ["net"], by: ["customer_id.name", { month: "due_on" }] } }) // sums.rows[0]?.key["customer_id.name"], .key.due_on
+ * ]);
+ * return [open, totals, sums];
  */
 /** The name alone decides what a row holds: a read lists no fields and adds no joins. */
 type Read = {
@@ -20,21 +23,22 @@ type Read = {
   omit?: string[]; // fields and joins left out
   where?: Where; // every key must hold
   order_by?: Order | Order[]; // Order = Field | { [Field]: "asc" | "desc" } | { [Link]: { [Field]: "asc" } }
-  limit?: number; // 1 to 10,000, the default
-  after?: Cursor | null; // the last page's next. In a loop: const page = (after: Cursor | null) => ctx.query.orders({ name: "default", after })
+  limit?: number; // 1 to 10,000, the default; a page also ends at 4 MiB: first omit wide joins
+  after?: Cursor | null; // the last page's next. In a loop through a function, else untyped: const page = (after: Cursor | null) => ctx.query.orders({ name: "default", after })
   search?: string | { [Index]: input }; // words rank the rows; an index, or { semantic: text }, only where the model lists one
-  aggregate?: Aggregate; // totals instead of rows: never with omit, order_by or search
+  aggregate?: Aggregate; // totals instead of rows, never with omit, order_by or search
   as_of?: string; // as they were at this ISO instant, of ids its where names
 };
 /** Of the fields the named query's row shows. */
 type Where = {
-  [Field]: { eq | ne | lt | lte | gt | gte: value } // an amount: number or text
-    | { in: values } | { is_null: boolean } // all a file or an object takes: is_null
-    | { like: "%text%" } // ignores case
+  [Field]: { eq | ne | lt | lte | gt | gte: value | { field: Field } } // an amount: number or text
+    | { in: values } | { is_null: boolean } // all a file takes
+    | { like: "%text%" } // a text field, ignores case
     | { has: value } // a list field
-    | { contains: "2026-01-31" } | { overlaps | contained_by | starts_within | ends_within: Period }; // Period = { from, to } of days | { start, end } of instants, both ends given: from now on is { slot: { starts_within: { start: now, end: null } } }
-  [Link]: { eq: Id } | { in: Id[] } | { is_null: boolean } // joined or not; to one of several models: { customers: { eq: Id } }
-    | { is: Where }; // of a row it joins, always inside is
+    | { contains: { [key]: value } } // an object field
+    | { contains: "2026-01-31" } | { overlaps | contained_by | starts_within | ends_within: Period }; // a period field alone. Period = { from, to } of days | { start, end } of instants, both given: from now on { start: now, end: null }
+  [Link]: { eq: Id } | { in: Id[] } | { is_null: boolean }
+    | { is: Where }; // of a link shown with braces, by the fields in them, always inside is
   [Rows]: { some | none | every: Where } | { count: { gte: 1 } };
   and?: Where[]; or?: Where[]; not?: Where; $search?: string; // $search: every word
 };
@@ -46,14 +50,14 @@ type Aggregate = {
 type Id = string & { model };
 /** Decimals, money and sums are text: Number(x) to compute. */
 type Page = { rows: readonly Row[]; next: Cursor | null; total: number }; // total: of all the rows it matches, on the first page
-type Totals = { count: number; sum: { [Field]: string | null }; avg; min; max }; // those asked for
-type Groups = { rows: readonly (Totals & { key })[]; next }; // with by: no overall figure. A "link.field" is key["link.field"]`;
+type Totals = { count: number; sum: { [Field]: string | null }; avg; min; max }; // aggregate: those asked for, no rows
+type Groups = { rows: readonly (Totals & { key })[]; next }; // aggregate with by: no overall figure`;
 
 /** Written values, by the kind the catalogue gives a field. */
 const WRITES = `/** Values are written as rows show them, instants with a zone; a link is its id (to one of several models { model, id }), a file whole as a row or a tool answered it, null clears. */
 type Save<Rows> = { [Model]: (rows: Rows, options?: { key?: string }) => Promise<Receipt> }; // key: to retry one write`;
 /** What a write or a start answers. */
-const RECEIPT = `type Receipt = { kind: "committed"; output; records: { model, id, revision }[] } | // nested rows too: .find((r) => r.model === "orders")?.id
+const RECEIPT = `type Receipt = { kind: "committed"; output; records: { model, id, revision }[] } | // nested rows too
   { kind: "pending_approval"; request_id; records };`;
 
 /** A call of `ctx` longer than this many characters is left to `describe_workspace`: every turn pays for the reference. */
@@ -68,25 +72,25 @@ const MEMBERS: readonly {
 	{
 		group: 'runs',
 		answer: 'Run',
-		about: 'Automation runs, newest first, limit ≤500. An AutomationName is one the catalogue lists.'
+		about: 'Automation runs, newest first, limit ≤500, no total. automation stands beside where.'
 	},
 	{
 		group: 'logs',
 		answer: 'LogLine',
-		about: 'The log, newest first, of that level or worse, limit ≤200. Without admin: of your own connection, or a run you see in full.'
+		about: "The log, newest first, of that level or worse, limit ≤200; its words are in event and attributes. Without admin: your own connection's, or a run's you see in full."
 	},
-	{ group: 'audit', answer: 'AuditLine', about: 'Who did what, newest first, limit ≤200: each write, start, approval and sign-in. What anyone added or changed is one list({ category: "write", since }), of an actor_id or model too, never a read of each model.' },
+	{ group: 'audit', answer: 'AuditLine', about: 'Who did what, newest first, limit ≤200: each write, start, approval and sign-in. All that anyone changed is one list({ category: "write", since }): no line, no change. Rows loaded with the workspace have none; what you did is by the member who asked. What was written is in get(id).payload.' },
 	{
 		group: 'settings',
 		answer: 'Settings',
-		about: 'A set_* takes the keys it changes; the person confirms each.'
+		about: 'get answers { agent, retention, access, signup }. A set_* takes the keys it changes; the person confirms each.'
 	},
 	{ group: 'web', about: 'A public page as text; raw: its markup and links too.' },
 	{
 		group: 'browser',
 		answer: 'BrowserSnapshot',
 		about:
-			"A browser of its own that the person does not see, open until close, with its own sign-ins. text is the page with a [ref] on each control; find and from narrow it."
+			"A browser of its own, unseen by the person, open until close, with its own sign-ins. text is the page with a [ref] on each control; find and from narrow it."
 	},
 	{ group: 'files', about: "Stored files, by the value a file field holds. get ≤4 MiB; put keeps a file as the person's." },
 	{
@@ -104,7 +108,7 @@ const NOTES: { readonly [path: string]: string } = {
 /** Whether the step holds the member of `ctx` at a path (`runs.stop`). */
 type Held = (path: string) => boolean;
 const REQUEST = `  /**
-   * A live request through a connection, one of the integrations that take requests: const [row] = (await ctx.query.sys_integration({ name: "default", where: { name: { eq: "Main" } } })).rows; if (row) await ctx.request(instance_id("integration", row), op);
+   * A live request through a connection, one of the integrations that take requests: ctx.request(instance_id("<its integration>", row), op), row one of ctx.query.sys_integration.
    * op: { method, path (under the connection's address), query?, headers?, body?, output: { kind: "json" } }, or a database's { op: "read", table: { schema, name }, columns, where?, max_rows }. The person confirms each that changes something.
    */
   request(to: InstanceId, op: object): Promise<Json>;`;
@@ -170,12 +174,12 @@ export const codeModeApi = (held: Held): string =>
 		`type Approval = ${CLIENT_ANSWERS.Approval};`,
 		`type Revision = ${CLIENT_ANSWERS.Revision};`,
 		...MEMBERS.flatMap((member) =>
-			member.answer === undefined || !answers(held, member)
+			member.answer === undefined || member.answer === 'Settings' || !answers(held, member)
 				? []
 				: [`type ${member.answer} = ${CLIENT_ANSWERS[member.answer]};`]
 		),
 		'declare const ctx: {',
-		'  query: { [Model]: (read: Read) => Promise<Page | Totals | Groups> };',
+		'  query.<model>(read: Read): Promise<Page>; // with aggregate Totals, with by in it Groups, typed exactly',
 		"  /** A record's revisions, oldest first. */",
 		'  history(model: Model, id: Id, options?: { at: { instant: string } | { revision: number } }): Promise<Revision[]>;',
 		...(held('write')
@@ -206,7 +210,8 @@ export const codeModeApi = (held: Held): string =>
 		'  };',
 		...memberLines(held),
 		...(held('request') ? [REQUEST] : []),
-		'  clock(): { today: string; now: string }; actor: { kind, id, email, admin, teams, party }; policies: string[]; // actor.id: the person asking',
+		'  clock(): { today: PlainDate; now: Instant };',
+		'  actor: { kind, id, email, admin, teams, party }; policies: string[]; // values. actor.id: the person asking',
 		'};',
 		`// Beside ctx a script has ${SCRIPT_VALUES.join(', ')} and ES2025: nothing else is there.`
 	].join('\n');

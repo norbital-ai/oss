@@ -195,14 +195,15 @@ function whereLine(m: EngineManifest, model: string, query: string): readonly st
 			...(period === undefined ? [] : [`${period}: { starts_within | overlaps: ${all.models[model]?.fields[period]?.kind === 'period' && all.models[model].fields[period].of === 'instant' ? '{ start, end }' : '{ from, to }'} }`]),
 			...(lists.length === 0 ? [] : [`${lists.join(' | ')}: { has: value }`]),
 			...(several === undefined ? [] : [`${several.field}: { ${several.to[0]}: { eq: id } }`]),
-			...[...Map.groupBy(rows, ({ by }) => by)].map(([by, of]) => `${of.map(({ relation }) => relation).join(' | ')}: { in: ids } or ${by}`),
-			...(alone.length === 0 ? [] : [`${alone.map(({ field }) => field).join(' | ')}: { in: ids }${rows.length === 0 ? '' : ' alone, not joined'}`]),
+			...[...Map.groupBy(rows, ({ by }) => by)].map(([by, of]) => `${of.map(({ relation }) => relation).join(' | ')}: ${by}`),
 			...(list === undefined ? [] : [`${list.relation}: ${list.by}`])
-		];
-	return forms.length === 0
+		],
+		single = links.filter(({ to }) => to.length === 1),
+		byId = single.length === 0 ? '' : `${forms.length === 0 ? '' : '; '}any link by id { ${single[0]?.field}: { in: ["019…"] } }${alone.length === 0 || rows.length === 0 ? '' : `, by id alone ${alone.map(({ field }) => field).join(', ')}`}`;
+	return forms.length === 0 && byId === ''
 		? []
 		: [
-				`  where of "${query}", by the fields its rows show: { ${forms.join(', ')} }${period === undefined ? '' : `; order_by { ${period}: "asc" }`}`
+				`  where, beside plain fields: ${forms.length === 0 ? '' : `{ ${forms.join(', ')} }`}${byId}${period === undefined ? '' : `; order_by { ${period}: "asc" }`}`
 			];
 }
 
@@ -448,7 +449,7 @@ const SECTIONS = [
 	['type:', 'Row types the models below share'],
 	[
 		'model:',
-		"Models (model query = a row of it, exactly: where, order_by and aggregate name its fields alone, a where names a joined row's inside is: { link: { is: { field } } }; one that lists no id has id and revision too. Only the listed writes are there: update is ctx.update.<model>"
+		"Models (model query = a row of it, exactly: where, order_by and aggregate name its fields alone; every row, joined too, has id and revision, and without Kept only the times it names. Only the listed writes are there: update is ctx.update.<model>"
 	],
 	['native:', 'Native operations'],
 	['automation:', 'Automations'],
@@ -475,8 +476,11 @@ export function catalogueNote(
 		SECTIONS.flatMap(([prefix, title]) => {
 			const lines = keys.filter((key) => key.startsWith(prefix)).map((key) => index[key] ?? '');
 			if (lines.length === 0) return [];
-			const types = prefix === 'model:' ? rowTypesOf(keys.filter((key) => /^(?:model|type):/.test(key)).map((key) => index[key] ?? '')) : '';
-			return [`${title}${prefix === 'model:' ? `${types === '' ? '' : `. ${types}`})` : ''}:`, ...lines.map((line) => `- ${line}`)];
+			const shown = prefix === 'model:' ? keys.filter((key) => /^(?:model|type):/.test(key)).map((key) => index[key] ?? '') : [],
+				types = rowTypesOf(shown),
+				[, link, to] = /(\w+)\??: \{ model: "(\w+)"; id: /.exec(shown.join('\n')) ?? [],
+				several = link === undefined ? '' : `. A link to one of several models: where { ${link}: { ${to}: { eq: id } } }`;
+			return [`${title}${prefix === 'model:' ? `${several}${types === '' ? '' : `. ${types}`})` : ''}:`, ...lines.map((line) => `- ${line}`)];
 		});
 	if (previous === undefined) return ['[Catalogue]', ...sec(Object.keys(index))].join('\n');
 	const changed = Object.keys(index).filter((key) => previous[key] !== index[key]);

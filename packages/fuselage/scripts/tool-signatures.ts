@@ -22,7 +22,7 @@ const PROBE = path('decl/code-mode.probe.ts'),
 	/** An input longer than this is said by its keys: every turn pays for the reference, and `describe_workspace` answers it whole. */
 	LONG = 250,
 	/** The types said by a name: those of `ANSWERS`, and a stored file's. */
-	NAMED = new Map<string, string>([...Object.entries(ANSWERS).map(([name, type]) => [type.split('.').at(-1) ?? type, name] as const), ['FileRef', 'FileRef'], ['CodeModeFileRef', 'FileRef'], ['AuditDetail', 'AuditLine & { payload: Json }']]),
+	NAMED = new Map<string, string>([...Object.entries(ANSWERS).map(([name, type]) => [type.split('.').at(-1) ?? type, name] as const), ['FileRef', 'FileRef'], ['CodeModeFileRef', 'FileRef'], ['FileText', 'FileRef'], ['AuditDetail', 'AuditLine & { payload: Json }']]),
 	AUTOMATION = 'any_automation',
 	probe = `import type { ScriptCtx } from './code-mode.ts';
 import type * as Host from '@norbital-ai/host-api';

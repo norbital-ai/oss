@@ -24,7 +24,7 @@ const ROW_TYPES = {
 	CurrencyCode: '"SGD"',
 	ZoneValue: '"Asia/Singapore"',
 	Point: '{ lat, lng: number }',
-	FileRef: '{ id, name, mime: string; size?: number }',
+	FileRef: '{ id: Id<"sys_file">; name, mime: string; size?: number } (never written out)',
 	Vector: 'number[]'
 } as const;
 /** No shape of a workspace is called by one of these. */

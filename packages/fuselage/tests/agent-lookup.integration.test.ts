@@ -238,7 +238,7 @@ it.live(
 				});
 				expect(work.request?.reasoning_effort).toBe('low');
 				expect(work.notes).toEqual([
-					expect.stringMatching(/orders: What a customer ordered\. no rows[^]*\[Skill analysis\]\n/)
+					expect.stringMatching(/orders: What a customer ordered\. empty, 0 rows[^]*\[Skill analysis\]\n/)
 				]);
 				const build = yield* send('Add a page for late orders.', {
 					yes: [],

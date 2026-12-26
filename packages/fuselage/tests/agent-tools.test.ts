@@ -1141,7 +1141,7 @@ describe('fewer calls for the common paths', () => {
 			expect(yield* grouped("{ max: ['project.code'] }")).toMatch(said);
 			// a filter across the link: its card shows the form, and a field the joined row lacks is named with those it has
 			expect(yield* described(x, 'tasks')).toContain(
-				'where of "default", by the fields its rows show: { project: { in: ids } or { is: { title: { eq: … } } } }'
+				'where, beside plain fields: { project: { is: { title: { eq: … } } } }; any link by id { project: { in: ["019…"] } }'
 			);
 			const crossed = yield* result(x, 'run_js', {
 				code: "return await ctx.query.tasks({ name: 'default', where: { project: { is: { code: { eq: 'a' } } } } });"

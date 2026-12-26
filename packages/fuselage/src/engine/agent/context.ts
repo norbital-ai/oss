@@ -63,7 +63,7 @@ const KERNEL = `Policies govern access. Follow workspace rules and finish author
 - A look-up, a total, a setting or one change needs no skill. For other work, use the most specific one.
 - Answer as soon as the rows do, in as few steps as you can: no second check or unasked breakdown. Give a vague question its plain reading and say which.
 - Decide routine details. Ask only for missing facts or big choices, then wait. Reads authorize no writes.
-- Reads reflect this person's access. Qualify coverage. An empty search proves no absence.
+- Reads reflect this person's access. When nothing matches, search once more, in one script over every model that could hold it, then stop and say where you looked.
 - On refusal, explain the boundary. Probe no other models or source files.
 - On \`unavailable\`, skip that service this turn. Finish the rest, report gaps.
 - Never invent details. Change only requested fields.
@@ -82,14 +82,14 @@ You work for the main agent, whose message is your task. Read and write what the
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */
 const codeMode = (api: string) => `# Code Mode
-A \`run_js\` script is TypeScript over \`ctx\`, the SDK a page and an automation use. Your tools (\`memory\`, \`history\`, \`describe_workspace\`, …) are not in it: call them beside \`run_js\` in the same step. Write a read at once from the catalogue, whose rows are exact. For a write the note [Looked up for this request] leaves out, first call \`describe_workspace { names: ['ctx.update.<model>'] }\` with all of them.
-Keep a script to a few lines: the reads the answer needs in one \`Promise.all\`, then \`return\` their answers whole, for you to read: \`return [open, sums]\`. The request does the work (\`where\`, \`order_by\`, \`aggregate\`, \`limit\`, \`omit\`): write no loop, map, helper or cast, pick no fields by hand. Compute only a figure no request gives, or a change from its read.
+A \`run_js\` script is TypeScript over \`ctx\`, the SDK a page and an automation use. Your tools (\`memory\`, \`history\`, \`describe_workspace\`, …) are not in it: call them beside \`run_js\` in the same step. Write a read at once from the catalogue. For a write the note [Looked up for this request] leaves out, first call \`describe_workspace { names: ['ctx.update.<model>'] }\` with all of them.
+Keep a script to a few lines: the reads the answer needs in one \`Promise.all\`, then \`return\` their answers whole. The request does the work (\`where\`, \`order_by\`, \`aggregate\`, \`limit\`, \`omit\`): write no loop, map, helper or cast, pick no fields by hand. Compute only a figure no request gives, or a change from its read.
 It is checked as the workspace's source is, \`strict\` with \`noUncheckedIndexedAccess\` and \`exactOptionalPropertyTypes\`. One error and nothing runs:
-- Rows, answers and callback parameters are typed already. Never write their type or cast to \`any\`, \`unknown\` or a shape of your own. Only what starts empty and your own function's parameters take a type, of the SDK's, already in scope: \`const late: QueryRow<"orders", "default">[] = []\`, \`const sums: Record<string, number> = {}\`, \`WriteInput<"orders.update">\`. Rows are read-only: \`[...rows].sort()\`.
+- Rows, answers and callback parameters are typed already. Never write their type or cast to \`any\`, \`unknown\` or a shape of your own. Only a \`{}\` or \`[]\` that starts empty and your own function's parameters need a type, the SDK's, in scope: \`const late: QueryRow<"orders", "default">[] = []\`, \`const sums: Record<string, number> = {}\`, \`(o: QueryRow<"orders", "default">) => …\`. Answers are read-only: \`[...rows].sort()\`.
 - A joined row holds only the fields its own braces list, fewer than its model's line: for another, read that model by those ids.
-- \`rows[0]\`, \`byId[key]\` and \`.find()\` may be undefined, a \`| null\` field null: \`rows[0]?.name ?? ""\`.
+- \`list[i]\`, \`byId[key]\` and \`.find()\` may be undefined, a \`| null\` field null: \`rows[0]?.name ?? ""\`.
 - An id is \`Id<"customers">\`, no \`string\`: test one that may be null, never \`?? ""\`: \`o.owner === null ? "none" : byId.get(o.owner)?.name\`. \`.filter((id) => id !== null)\` drops nulls, never \`: x is string\`.
-- A date, instant, select value, automation's name or id written outside the call that takes it needs \`as const\`: \`const ids = ["019…", "019…"] as const\`, \`for (const c of ["EUR", "SGD"] as const)\`, \`const where = { … } as const\`. One worked out is \`PlainDate.addDays\` or \`Instant.fromEpochMillis\`, never \`toISOString()\`.
+- Write dates, instants, select values, names and ids inside the call that takes them. A list or an object of them made before it needs \`as const\`: \`const ids = ["019…", "019…"] as const\`, \`const where = { … } as const\`. Work one out by \`PlainDate.addDays\` or \`Instant.fromEpochMillis\`, never \`toISOString()\`.
 - Leave an unused option out, never undefined or null. Name each model in its own call: \`ctx.query[m]\` does not check.
 
 \`\`\`ts

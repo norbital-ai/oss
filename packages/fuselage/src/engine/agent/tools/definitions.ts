@@ -495,7 +495,7 @@ export const runJsTool = (grant: {
 	behavior: { data: true },
 	description: [
 		...(grant.bundler === 'off' ? [] : ['Choose code or file.']),
-		'Inline TypeScript ≤128 KiB over the ctx of # Code Mode, whose rules strict tsc checks first. No imports, fences, disk or timers. Return a value. No try or .catch: a failed call ends the script and says why.',
+		'TypeScript ≤128 KiB over the ctx of # Code Mode. No imports, fences, disk, timers, try or .catch: a failed call ends it and says why. Return a value.',
 		'Read input.files[0].bytes.',
 		...(grant.files ? ['Attach requested files: return { files: [{ name, text }] } or use base64.'] : []),
 		...(grant.bundler === 'module' && grant.files
