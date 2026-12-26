@@ -33,6 +33,7 @@ import type { HandleKind } from '../decl/runtime/integration.ts';
 import type { ApprovalFilter, ReadIR } from '../protocol/reads.ts';
 import type { RecordPermissions } from '../protocol/record-contracts.ts';
 import { LIMITS } from './contracts.ts';
+import type { FacilityFiles } from './facilities.ts';
 import type {
 	Authority,
 	Bindings,
@@ -968,8 +969,11 @@ export class Telemetry extends Context.Service<Telemetry, TelemetryShape>()('fus
 
 // ── facilities (`engine/facilities.ts`, shared by every host) ──
 export type FacilitiesShape = {
-	/** One facility crossing by its `_tag`, through the host's ports; a failure is the answer, never a failure of this Effect. */
-	readonly dispatch: (call: FacilityCall) => Effect.Effect<CrossAnswer>;
+	/**
+	 * One facility crossing by its `_tag`, through the host's ports; a failure is the answer, never a failure of this Effect.
+	 * What it makes goes to `files` when given, else where its `for` says.
+	 */
+	readonly dispatch: (call: FacilityCall, files?: FacilityFiles) => Effect.Effect<CrossAnswer>;
 	/** A stored file as the parts a model reads: an image or text itself, any other what Convert reads from it. */
 	readonly modelFiles: (fileId: string) => Effect.Effect<readonly ModelFile[], FacilityFailure | Unavailable>;
 };

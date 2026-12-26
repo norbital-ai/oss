@@ -418,7 +418,6 @@ export function workspaceBulletin(
 				return loaded;
 			const tool: HostTool = {
 				name: 'feedback',
-				caller: 'direct',
 				everyone: true,
 				behavior: {},
 				description:

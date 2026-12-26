@@ -90,7 +90,7 @@ export const showVideo = Effect.fn('AgentTool.showVideo')(function* (
 	return ok({
 		attached: `${told(sheet.bytes, seen)}: ${FRAMES} frames in reading order, one every ${(seconds / FRAMES).toFixed(1)} s, each stamped with its time`,
 		lines,
-		note: `Made with tools.ffmpeg({ args: ${JSON.stringify(args)} }); -ss and -t before -i look closer at a part. Its sound as text: ['-i', id, '-vn', 'sound.mp3'], then read_file.`
+		note: `Made with ffmpeg { args: ${JSON.stringify(args)} }; -ss and -t before -i look closer at a part. Its sound as text: ['-i', id, '-vn', 'sound.mp3'], then read_file.`
 	});
 });
 

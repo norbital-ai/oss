@@ -4,19 +4,18 @@ import type { TypingPort } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
 import type { GuestIsolates } from '../ports.ts';
 import type { InferTool } from './ai.ts';
-import { codeModeApi } from './code-mode-sdk.ts';
 import type { InferOutput } from './infer-output.ts';
 
-/** How an inference runs: one shot with no tools, its tools called directly, or called by scripts in `run_js`. */
+/** What `run_js` runs a script with, over the inference's draft. */
+export type DraftScripts = {
+	readonly guest: GuestIsolates['Service'];
+	readonly typeService: TypingPort | undefined;
+	readonly scopeDts: string;
+};
+/** How an inference runs: one shot with no tools, or turns that call them, with `run_js` where there is a draft to work on. */
 export type InferMode =
 	| { readonly _tag: 'SingleInfer' }
-	| { readonly _tag: 'DirectInfer' }
-	| {
-			readonly _tag: 'CodeModeInfer';
-			readonly guest: GuestIsolates['Service'];
-			readonly typeService: TypingPort | undefined;
-			readonly scopeDts: string;
-	  };
+	| { readonly _tag: 'MultiInfer'; readonly scripts: DraftScripts | undefined };
 type Offered = Pick<InferTool, 'name' | 'description' | 'input' | 'behavior'>;
 export const RUN_JS = 'run_js',
 	SUBMIT = 'submit',
@@ -39,10 +38,8 @@ const runJsTool: Offered = {
 	name: RUN_JS,
 	behavior: { data: true },
 	description: [
-		'Run read-only TypeScript to query tools, aggregate or transform `input.draft`.',
-		'Omit code fences. Use an explicit `return` with compact JSON.',
-		'Available tools are read-only and called via `await tools.<name>(input)`. No mutations, no network/HTTP, no timers, no imports.',
-		'The current draft (including `initial` or prior file batches) is available as `input.draft`. Returning a JSON value updates the draft for `submit`.'
+		'Run TypeScript over `input.draft`, the current draft (`initial` or prior file batches): check, total or change it. Omit code fences; no imports, network or timers.',
+		'The JSON value it returns is the new draft, which `submit` sends.'
 	].join('\n'),
 	input: object({ code: { type: 'string' } }, ['code'])
 };
@@ -59,14 +56,15 @@ const instructions = (mode: InferMode, structured: boolean): string => {
 	switch (mode._tag) {
 		case 'SingleInfer':
 			return structured ? 'Return ONLY a JSON value matching the required schema.' : '';
-		case 'CodeModeInfer':
-			return structured
-				? `Use \`${RUN_JS}\` to query read-only tools, compute, or transform \`input.draft\`, then call \`${SUBMIT}\` (with \`{ value }\` or omitting \`value\` to submit the last JSON returned by \`${RUN_JS}\`). Call \`${REFUSE}\` if the request cannot be fulfilled.`
-				: `Use \`${RUN_JS}\` to call read-only tools.`;
-		case 'DirectInfer':
-			return structured
-				? `Use available tools if needed, then call \`${SUBMIT}\` with \`{ value }\` (or return the JSON directly). If the request cannot be fulfilled, call \`${REFUSE}\` with a clear explanation.`
-				: `Use available tools if needed, or call \`${REFUSE}\` if the request cannot be fulfilled.`;
+		case 'MultiInfer': {
+			if (!structured)
+				return `Use available tools if needed, or call \`${REFUSE}\` if the request cannot be fulfilled.`;
+			const draft =
+				mode.scripts === undefined
+					? '(or return the JSON directly)'
+					: `(omit \`value\` to submit the last JSON \`${RUN_JS}\` returned)`;
+			return `Use available tools if needed, then call \`${SUBMIT}\` with \`{ value }\` ${draft}. If the request cannot be fulfilled, call \`${REFUSE}\` with a clear explanation.`;
+		}
 	}
 };
 
@@ -76,14 +74,14 @@ export type InferOffer = {
 	readonly working: readonly Offered[];
 	readonly finishing: readonly Offered[];
 };
-/** `system` is the caller's own; a script's tools are the admitted read-only ones alone, with no HTTP and no files. */
+/** `system` is the caller's own. */
 export function offerOf(
 	mode: InferMode,
 	output: InferOutput,
 	tools: readonly InferTool[],
 	system: string | undefined
 ): InferOffer {
-	const scripted = mode._tag === 'CodeModeInfer',
+	const scripted = mode._tag === 'MultiInfer' && mode.scripts !== undefined,
 		structured = output._tag === 'Structured';
 	const finishing =
 		mode._tag === 'SingleInfer'
@@ -91,10 +89,6 @@ export function offerOf(
 			: structured
 				? [submitTool(output.shape, scripted), refuseTool]
 				: [refuseTool];
-	const api =
-		scripted && tools.length > 0
-			? `\n\n[Code Mode — Read-Only Tools]\n\`\`\`ts\n${codeModeApi(tools, { http: false })}\n\`\`\``
-			: '';
 	const rules =
 		!structured || output.rules.length === 0
 			? ''
@@ -103,10 +97,10 @@ export function offerOf(
 		? `\n\nRequired JSON Schema:\n\`\`\`json\n${JSON.stringify(output.shape)}\n\`\`\`${rules}`
 		: '';
 	return {
-		system: [system ?? '', `${instructions(mode, structured)}${api}${schema}`.trim()]
+		system: [system ?? '', `${instructions(mode, structured)}${schema}`.trim()]
 			.filter((part) => part !== '')
 			.join('\n\n'),
-		working: mode._tag === 'SingleInfer' ? [] : [...(scripted ? [runJsTool] : tools), ...finishing],
+		working: mode._tag === 'SingleInfer' ? [] : [...tools, ...(scripted ? [runJsTool] : []), ...finishing],
 		finishing
 	};
 }

@@ -22,7 +22,8 @@ export { sync } from './decl/runtime/sync.ts';
 export type { SyncChange, SyncWriteAck } from './decl/runtime/sync.ts';
 export { id_of, new_id } from './decl/id.ts';
 export { model } from './decl/model.ts';
-export { instance_id, integration, is_instance } from './decl/runtime/integration.ts';
+export { instance_id, is_instance } from './decl/runtime/instance.ts';
+export { integration } from './decl/runtime/integration.ts';
 
 export type { Actor } from './decl/access/actor.ts';
 export type { ApprovalFlow, ApprovalGate, ApprovalStepInput, Verdict } from './decl/access/policy.ts';
@@ -98,26 +99,9 @@ export type {
 } from './decl/values.ts';
 export type { LayerWhere, OrderBy, Where } from './decl/where.ts';
 export type {
-	CodeModeFfmpegInput,
-	CodeModeFfmpegResult,
-	CodeModeFileRef,
-	CodeModeFileVersion,
-	CodeModeHistoryResult,
-	CodeModeHttpRequest,
-	CodeModeHttpResponse,
 	CodeModeInputFile,
-	CodeModeMemoryHits,
-	CodeModeMemoryLookup,
-	CodeModeMemoryRange,
-	CodeModeMemoryTitle,
-	CodeModeMessageItem,
-	CodeModeMessagesResult,
 	CodeModeQueryShown,
-	CodeModeReadFileAnswer,
-	CodeModeReadFileById,
-	CodeModeReadMessagesInput,
 	CodeModeScriptInput,
-	CodeModeTools,
 	ScriptCtx
 } from './decl/code-mode.ts';
 export type {

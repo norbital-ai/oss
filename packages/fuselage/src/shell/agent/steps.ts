@@ -64,6 +64,18 @@ const datesIn = (a: JsonObject) =>
 		.map((ends) => ends.filter((end) => end !== '').join(' – '))
 		.find((range) => range !== '') ?? '';
 
+/** A request through a connection (`ctx.request`) in short: its method or operation, and the path or table it is for. */
+export const requestOf = (a: JsonObject) => {
+	const op = object_of(a['op']),
+		table = object_of(op['table']),
+		method = text_of(op['method']) || text_of(op['op']);
+	return {
+		method,
+		sends: !['', 'GET', 'values', 'read'].includes(method) && !method.startsWith('cdc_'),
+		target: text_of(op['path']) || [table['schema'], table['name']].map(text_of).filter((part) => part !== '').join('.')
+	};
+};
+
 type View = (a: JsonObject) => StepView;
 const reads =
 	(icon: string, verb: string, target: (a: JsonObject) => string = () => ''): View =>
@@ -71,8 +83,12 @@ const reads =
 const field = (key: string) => (a: JsonObject) => text_of(a[key]);
 /** A command's last argument: the file it writes. */
 const lastArgument = (a: JsonObject) => (Array.isArray(a['args']) ? text_of(a['args'].at(-1)) : '');
-const counted = (key: string, what: string) => (a: JsonObject) =>
-	Array.isArray(a[key]) ? `${a[key].length} ${what}` : '';
+
+/** A call of one of `ctx`'s members: its name in its group, what it was given first, and the options after. */
+const memberOf = (a: JsonObject) => {
+	const [first, options] = Array.isArray(a['args']) ? a['args'] : [];
+	return { member: text_of(a['member']).split('.')[1] ?? '', first, options: object_of(options) };
+};
 
 const VIEWS: { readonly [tool: string]: View } = {
 	query: (a) => ({
@@ -123,11 +139,14 @@ const VIEWS: { readonly [tool: string]: View } = {
 			? reads('lucide:image', 'Viewed an image')
 			: reads('lucide:file-text', 'Read file', field('find')))(a),
 	read_output: reads('lucide:file-output', 'Read the full result'),
-	geocode: reads(
-		'lucide:map-pin',
-		'Looked up a place',
-		(a) => text_of(a['query']) || text_of(a['address'])
-	),
+	geo: reads('lucide:map-pin', 'Looked up a place', (a) => text_of(memberOf(a).first)),
+	web: reads('lucide:globe', 'Read a web page', (a) => text_of(memberOf(a).first)),
+	files: (a) => {
+		const { member, options } = memberOf(a);
+		return member === 'put'
+			? { icon: 'lucide:file-plus', verb: 'Saved a file', target: text_of(options['name']) }
+			: { icon: 'lucide:file-text', verb: 'Read file', target: '' };
+	},
 	workspace_grep: reads('lucide:folder-search', 'Searched the source', patternIn),
 	workspace_glob: reads('lucide:folder-search', 'Found source files', patternIn),
 	workspace_list_dir: reads('lucide:folder-tree', 'Listed the source', field('path')),
@@ -145,7 +164,12 @@ const VIEWS: { readonly [tool: string]: View } = {
 					? reads('lucide:bot', 'Started a subagent', field('description'))
 					: reads('lucide:send', 'Sent a message to a subagent', field('description')))(a),
 	wait: reads('lucide:hourglass', 'Waited for background work'),
-	convert: reads('lucide:file-plus', 'Made a document', field('name')),
+	convert: (a) => {
+		const { member, options } = memberOf(a);
+		return member === 'document'
+			? { icon: 'lucide:file-plus', verb: 'Made a document', target: text_of(options['name']) }
+			: { icon: 'lucide:file-text', verb: 'Read file', target: '' };
+	},
 	ffmpeg: (a) =>
 		(a['save'] === true
 			? reads('lucide:clapperboard', 'Edited media', lastArgument)
@@ -154,17 +178,22 @@ const VIEWS: { readonly [tool: string]: View } = {
 		Array.isArray(a['names']) ? a['names'].map(text_of).join(', ') : ''
 	),
 	walkthrough: reads('lucide:compass', 'Started a walkthrough', field('goal')),
-	browser: (a) => ({
-		icon: 'lucide:globe',
-		verb: typeof a['download'] === 'string' ? 'Downloaded' : 'Used the browser',
-		target:
-			text_of(a['url']) ||
-			text_of(a['download']) ||
-			text_of(object_of(a['workspace'])['path']) ||
-			counted('steps', 'steps')(a) ||
-			text_of(a['find'])
-	}),
-	download: reads('lucide:download', 'Downloaded', field('url')),
+	browser: (a) => {
+		const { member, first } = memberOf(a);
+		return member === 'download'
+			? { icon: 'lucide:download', verb: 'Downloaded', target: text_of(first) }
+			: {
+					icon: 'lucide:globe',
+					verb: 'Used the browser',
+					target: Array.isArray(first) ? `${first.length} steps` : member === 'navigate' ? text_of(first) : ''
+				};
+	},
+	mcp: (a) => ({ icon: 'lucide:plug-zap', verb: humanise(text_of(a['tool'])), target: handle_words(text_of(a['server'])) }),
+	view_page: reads('lucide:app-window', 'Viewed a page', (a) => text_of(object_of(a['workspace'])['path'])),
+	request: (a) => {
+		const { sends, target } = requestOf(a);
+		return { icon: 'lucide:plug', verb: sends ? 'Sent a request' : 'Read from a connection', target };
+	},
 	// one that names no file is read by its trace (`scriptView`)
 	run_js: reads('lucide:code', 'Ran a script', field('file'))
 };

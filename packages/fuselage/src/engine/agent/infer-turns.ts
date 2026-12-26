@@ -10,7 +10,6 @@ import {
 } from '@norbital-ai/host-api';
 import { Clock, Effect, Option, Result, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
-import type { ScriptTraceEntry } from '../../protocol/schema.ts';
 import type { CrossAnswer } from '../contracts.ts';
 import type { Ai, GuestIsolates } from '../ports.ts';
 import {
@@ -18,12 +17,11 @@ import {
 	type ModelFile,
 	modelAnswer,
 	ModelIdle,
-	type ToolAnswer,
 	TRANSIENT_RETRIES
 } from './ai.ts';
 import { bound } from './context.ts';
 import type { InferArgs } from './infer-args.ts';
-import { type InferMode, type InferOffer, REFUSE, RUN_JS, SUBMIT } from './infer-offer.ts';
+import { type DraftScripts, type InferMode, type InferOffer, REFUSE, RUN_JS, SUBMIT } from './infer-offer.ts';
 import type { InferOutput } from './infer-output.ts';
 import { given, isList, isObj } from './json.ts';
 import { runJs } from './run-js.ts';
@@ -57,14 +55,13 @@ export type InferProgress =
 /** Per-tool execution metadata recorded alongside an `infer_facility` transcript row (never sent to the model). */
 export type InferMessageMeta = {
 	readonly ms?: number;
-	readonly trace?: readonly ScriptTraceEntry[];
 };
 export type InferOptions = {
 	/** A stored file as the parts a model reads. */
 	load?: (fileId: string) => Effect.Effect<readonly ModelFile[], PortFailure>;
-	/** Guest isolate runner for `CodeModeInfer` (automation `ctx.ai.sys_2.infer` in `mode: 'multi'` with tools, `initial`, or multiple file batches). */
+	/** What `run_js` runs in, over the draft of an inference that has one (`initial`, or multiple file batches). */
 	guest?: GuestIsolates['Service'];
-	/** Optional unified TypeScript 7 typing port for `CodeModeInfer` scripts. */
+	/** Optional unified TypeScript 7 typing port for those scripts. */
 	typeService?: TypingPort;
 	wallMs?: number;
 	/** Lower reasoning effort for fast structured utility inferences (e.g. `filter.describe`). */
@@ -136,7 +133,6 @@ const decodeSubmission = Schema.decodeUnknownOption(
 const decodeRefusal = Schema.decodeUnknownOption(
 	Schema.Struct({ message: Schema.Trim.check(Schema.isNonEmpty()) })
 );
-const decodeJson = Schema.decodeUnknownOption(Schema.Json);
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
 /** The JSON value a `run_js` call returned, without the `Warnings:` and `Logs:` sections of its text; none for an error. */
@@ -153,7 +149,6 @@ const returned = (result: Json): Json | undefined => {
 /** What one tool call did: its result, and the inference's end when it submitted or refused. */
 type Called = {
 	readonly result: Json;
-	readonly trace?: readonly ScriptTraceEntry[];
 	readonly ends?: CrossAnswer;
 };
 const lent = (tool: InferTool, input: Json) =>
@@ -161,25 +156,10 @@ const lent = (tool: InferTool, input: Json) =>
 		Effect.catch((e) => Effect.succeed<Json>({ error: e.message })),
 		Effect.map((result) => ({ result }))
 	);
-const lentByName = (
-	tools: readonly InferTool[],
-	name: string,
-	input: unknown
-): Effect.Effect<ToolAnswer> => {
-	const tool = tools.find((t) => t.name === name);
-	return tool === undefined
-		? Effect.succeed({
-				result: { error: `Tool '${name}' is not available in ai.infer (read-only tools only).` }
-			})
-		: lent(
-				tool,
-				Option.getOrElse(decodeJson(input ?? {}), () => ({}))
-			);
-};
-/** A script in a fresh isolate over the admitted tools: no HTTP, no files, nothing that waits for a confirmation. */
+/** A script in a fresh isolate over the draft alone: it calls nothing. */
 const script = Effect.fnUntraced(function* (
 	inference: Inference,
-	mode: Extract<InferMode, { _tag: 'CodeModeInfer' }>,
+	scripts: DraftScripts,
 	call: ToolCall
 ): Effect.fn.Return<Called> {
 	const parsed = decodeScript(call.input);
@@ -188,26 +168,21 @@ const script = Effect.fnUntraced(function* (
 	const outcome = yield* runJs({
 		code: parsed.value.code,
 		input: { draft: inference.draft ?? null },
-		guest: mode.guest,
-		http: undefined,
-		tool: (name, input) => lentByName(inference.tools, name, input),
+		guest: scripts.guest,
 		invocation: call.id,
 		keep: undefined,
-		scopeDts: mode.scopeDts,
-		typeService: mode.typeService,
-		allowConfirm: false
+		scopeDts: scripts.scopeDts,
+		typeService: scripts.typeService
 	}).pipe(
 		Effect.catch((e) =>
-			Effect.succeed({ kind: 'done' as const, trace: [], value: { error: e.message } })
+			Effect.succeed({ kind: 'done' as const, value: { error: e.message } })
 		)
 	);
-	const result: Json =
-		outcome.kind === 'confirm'
-			? { error: 'Confirmation-gated actions are forbidden inside ai.infer.' }
-			: outcome.value;
+	// (only a call of `ctx` waits for a person, and this script has none)
+	const result: Json = outcome.kind === 'done' ? outcome.value : { error: `a draft script called ${outcome.inner.name}` };
 	const value = returned(result);
 	if (value !== undefined) inference.draft = value;
-	return { result, ...(outcome.trace.length === 0 ? {} : { trace: outcome.trace }) };
+	return { result };
 });
 const refuse = (call: ToolCall): Called => {
 	const parsed = decodeRefusal(call.input);
@@ -307,11 +282,11 @@ const called = (
 ): Effect.Effect<Called, PortFailure> => {
 	const { inference } = batch,
 		{ mode, output, tools } = inference;
-	if (call.name === RUN_JS && mode._tag === 'CodeModeInfer') return script(inference, mode, call);
+	if (call.name === RUN_JS && mode._tag === 'MultiInfer' && mode.scripts !== undefined)
+		return script(inference, mode.scripts, call);
 	if (call.name === SUBMIT && output._tag === 'Structured') return submit(batch, call);
 	if (call.name === REFUSE) return Effect.succeed(refuse(call));
-	const offered: readonly InferTool[] = working && mode._tag === 'DirectInfer' ? tools : [];
-	const tool = offered.find((t) => t.name === call.name);
+	const tool = working ? tools.find((t) => t.name === call.name) : undefined;
 	return tool === undefined
 		? Effect.succeed({ result: { error: `there is no tool '${call.name}'` } })
 		: lent(tool, call.input);
@@ -350,14 +325,14 @@ const answerCall = (batch: Batch, working: boolean) =>
 		const { id, name } = call,
 			{ clock, inference } = batch,
 			started = clock.currentTimeMillisUnsafe();
-		const { result, trace, ends } = stopped
+		const { result, ends } = stopped
 			? SKIPPED
 			: yield* attempted(batch, call, malformed, working);
 		yield* say(
 			batch,
 			{ role: 'tool', content: { id, name, result: bound(result, 'Narrow the call.') } },
 			inference.offer.working.find((tool) => tool.name === name)?.behavior,
-			given({ ms: Math.max(0, clock.currentTimeMillisUnsafe() - started), trace })
+			{ ms: Math.max(0, clock.currentTimeMillisUnsafe() - started) }
 		);
 		if (!stopped)
 			yield* progress(inference, {

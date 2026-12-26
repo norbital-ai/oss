@@ -20,11 +20,9 @@ export function permissionScopesOf(name: string, input: Json): readonly string[]
 		return [`decide:${input['decision']}`];
 	}
 	if (name === 'sync' && isObj(input)) return [`sync:${String(input['model'])}.${String(input['sync'])}`];
-	if (name === 'http' || (name === 'run_js' && isObj(input) && input['http'] === 'send')) {
-		return ['http:send'];
-	}
 	if (name === 'settings' && isObj(input) && typeof input['op'] === 'string')
 		return [`settings:${input['op']}`];
+	if (name === 'mcp' && isObj(input)) return [`mcp:${String(input['server'])}.${String(input['tool'])}`];
 	return [`tool:${name}`];
 }
 

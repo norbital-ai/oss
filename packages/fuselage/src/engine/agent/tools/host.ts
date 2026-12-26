@@ -1,4 +1,4 @@
-// The tools a host, a browser client and the workspace's MCP servers contribute to a step.
+// The tools a host contributes to a step.
 import { Effect, Predicate, Schema } from 'effect';
 import { type Downloaded, type HostTool, type HostToolContext, Port } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
@@ -7,7 +7,7 @@ import { viaConnection } from './connection.ts';
 import { type Consent, internal } from './consent.ts';
 import { FIXED_NAMES } from './definitions.ts';
 import { conversationFiles, namedFiles, recordFile, storeFile } from './files.ts';
-import { attach, err, type Handling, mcpNames, ok, validatorFor } from './helpers.ts';
+import { attach, err, type Handling, ok, validatorFor } from './helpers.ts';
 import { jobId, JOBS } from './jobs.ts';
 import { type AddTool, CallOrigin, type ToolContext } from './types.ts';
 
@@ -52,48 +52,6 @@ const mayUse = ({ audience, authority: a }: ToolContext, host: HostTool): boolea
 	a.capabilities.tools.includes(host.name) ||
 	(host.source === true && host.read_only === true);
 
-const textOf = (part: Json): string =>
-	isObj(part) && part['type'] === 'text' && typeof part['text'] === 'string' ? part['text'] : '';
-/** What an MCP server said failed inside a successful transport response. */
-const mcpFailure = ({ content = [] }: { readonly [key: string]: Json }): string => {
-	const reasons = isList(content) ? content.map((part) => textOf(part).slice(0, 512).trim()) : [];
-	return (
-		reasons.find((reason) => reason !== '') ??
-		'The MCP tool reported failure. Check its effects before retrying.'
-	);
-};
-
-function bindMcpTool(
-	x: ToolContext,
-	add: AddTool,
-	consent: Consent,
-	name: string,
-	tool: ToolContext['mcpTools'][number]
-): void {
-	const { description, input: schema } = tool;
-	if (x.mode !== 'agent' || !Predicate.isObject(schema)) return;
-	add(
-		{ name, description, input: schema, caller: 'script', behavior: {}, decode: Effect.succeed },
-		function* (asked) {
-			const input = validatorFor(x.validators, schema)(asked);
-			if (typeof input === 'string') return err(input);
-			if (!isObj(input)) return err('tool arguments must be an object');
-			const held = tool.ask
-				? consent.hold(name, input, 'call an MCP tool that asks first')
-				: undefined;
-			if (held) return held;
-			const reply = yield* x.mcp.call(tool, input, x.authority);
-			if ('sign_in' in reply)
-				return err(
-					`${tool.label} takes each person's own sign-in. Give the person this link to sign in, then call it again: ${reply.sign_in}`
-				);
-			const { result } = reply;
-			return isObj(result) && result['isError'] === true ? err(mcpFailure(result)) : ok(result);
-		},
-		{ mcp: true }
-	);
-}
-
 /** What a host call made: the pictures a `view` attached, and the files it kept. */
 type Made = {
 	readonly shown: { name: string; mime: string; bytes: Uint8Array }[];
@@ -101,7 +59,7 @@ type Made = {
 };
 
 /** A call's result with the files it made, named once they are stored. */
-const withFiles = Effect.fnUntraced(function* (x: ToolContext, { shown, kept }: Made, result: Json) {
+export const withFiles = Effect.fnUntraced(function* (x: ToolContext, { shown, kept }: Made, result: Json) {
 	const store = x.engine.files;
 	if (!isObj(result)) return result;
 	const pictures =
@@ -179,7 +137,7 @@ function* callHost(
 }
 
 function bindHostTool(x: ToolContext, add: AddTool, consent: Consent, host: HostTool): void {
-	const { name, description, input: schema, output, caller, behavior, studio } = host;
+	const { name, description, input: schema, behavior, studio } = host;
 	if (!Predicate.isObject(schema) || !mayUse(x, host)) return;
 	if (x.mode !== 'agent' && host.read_only !== true) return;
 	const view = host.view === undefined ? undefined : (input: Json) => host.view?.(input);
@@ -188,9 +146,8 @@ function bindHostTool(x: ToolContext, add: AddTool, consent: Consent, host: Host
 			name,
 			description,
 			input: schema,
-			caller,
+			caller: 'direct',
 			behavior,
-			...given({ output }),
 			decode: Effect.succeed
 		},
 		function* (asked, call_id) {
@@ -209,30 +166,20 @@ export const bindContributedTools = Effect.fn('AgentTool.bindContributed')(funct
 	add: AddTool,
 	consent: Consent
 ) {
-	const mcp = [...mcpNames(x.child ? [] : x.mcpTools)].map(([tool, name]) => ({
-		name,
-		what: `MCP tool '${tool.name}' of ${tool.label}`,
-		bind: () => bindMcpTool(x, add, consent, name, tool)
-	}));
-	const browser = x.authority.preview === undefined ? x.browser_tools : [];
-	const hosted = [...browser, ...hostTools(x)].map((host) => ({
-		name: host.name,
-		what: `host tool '${host.name}'`,
-		bind: () => bindHostTool(x, add, consent, host)
-	}));
-	const contributed = [...mcp, ...hosted],
+	const contributed = hostTools(x),
 		holders = Object.groupBy(contributed, ({ name }) => name);
-	for (const { name, what, bind } of contributed) {
-		const reason = rejectionOf(name, holders[name]?.length ?? 0);
+	for (const host of contributed) {
+		const { name } = host,
+			reason = rejectionOf(name, holders[name]?.length ?? 0);
 		if (reason === undefined) {
-			bind();
+			bindHostTool(x, add, consent, host);
 			continue;
 		}
 		yield* Effect.logWarning(
 			new ToolRejected({
 				tool: name,
 				reason,
-				message: `${what} is not offered as '${name}': ${REJECTED[reason]}`
+				message: `host tool '${name}' is not offered: ${REJECTED[reason]}`
 			})
 		);
 	}

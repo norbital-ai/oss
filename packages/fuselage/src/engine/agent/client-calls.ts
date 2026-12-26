@@ -3,6 +3,7 @@
 import { Schema } from 'effect';
 import { together } from '../../decl/runtime/writer.ts';
 import type { Json } from '../../decl/values.ts';
+import type { FacilityMember } from '../../decl/runtime/facility-members.ts';
 import { SETTINGS_OPS } from '../../protocol/workspace-client.ts';
 import { isObj } from './json.ts';
 import { VALUES } from './tools.generated.ts';
@@ -10,6 +11,25 @@ import { VALUES } from './tools.generated.ts';
 /** `input` throws, in the script's own terms, what its arguments cannot mean. */
 type Entry = { readonly entry: string; readonly input: (args: readonly Json[]) => Json };
 const named = (options: Json | undefined) => (isObj(options) ? options : {});
+/** The facilities a script has of an automation's (`tools/facilities.ts`). */
+export const FACILITIES = [
+	'web.read',
+	'browser.navigate',
+	'browser.snapshot',
+	'browser.act',
+	'browser.evaluate',
+	'browser.download',
+	'browser.close',
+	'files.meta',
+	'files.get',
+	'files.url',
+	'files.image',
+	'files.put',
+	'convert.document',
+	'convert.ingest',
+	'geo.search',
+	'geo.reverse'
+] as const satisfies readonly FacilityMember[];
 /** The writes of one `ctx.create.<model>` or `ctx.transaction`, as `WRITES` sends them. */
 const writeCalls = Schema.decodeUnknownSync(
 	Schema.Array(
@@ -50,17 +70,21 @@ export const CLIENT_CALLS: { readonly [member: string]: Entry } = {
 			{ entry: 'settings', input: ([input]: readonly Json[]) => ({ op, ...(input === undefined ? {} : { input }) }) }
 		])
 	),
-	'geo.search': { entry: 'geocode', input: ([query = null]) => ({ query }) },
-	'geo.reverse': { entry: 'geocode', input: ([point = null]) => ({ reverse: point }) },
-	'convert.document': { entry: 'convert', input: ([source = null, options]) => ({ source, ...named(options) }) }
+	request: { entry: 'request', input: ([to = null, op = null]) => ({ to, op }) },
+	...Object.fromEntries(
+		FACILITIES.map((member) => [
+			member,
+			{ entry: member.slice(0, member.indexOf('.')), input: (args: readonly Json[]) => ({ member, args }) }
+		])
+	)
 };
 const MEMBERS = new Map(Object.entries(CLIENT_CALLS).map(([member, { entry }]) => [entry, member]));
 
-/** How a script calls the table's `name`; a read and a write by the model its input names. */
-export const scriptCall = (name: string, input?: Json): string => {
+/** How a script calls the table's `name`, a read and a write by the model its input names; undefined where `ctx` has no such call. */
+export const scriptCall = (name: string, input?: Json): string | undefined => {
 	const given = isObj(input) ? input : {};
 	if (name === 'settings') return `ctx.settings.${typeof given['op'] === 'string' ? given['op'] : 'get'}`;
-	if (name === 'geocode') return `ctx.geo.${'reverse' in given ? 'reverse' : 'search'}`;
+	if (typeof given['member'] === 'string' && Object.hasOwn(CLIENT_CALLS, given['member'])) return `ctx.${given['member']}`;
 	const member = MEMBERS.get(name);
 	if (member === 'write') {
 		const [callable, ...more] = isObj(given['acts']) ? Object.keys(given['acts']) : [];
@@ -69,7 +93,7 @@ export const scriptCall = (name: string, input?: Json): string => {
 		return `ctx.${verb}.${model}`;
 	}
 	const model = member === 'query' && typeof given['model'] === 'string' ? `.${given['model']}` : '';
-	return member === undefined ? `tools.${name}` : `ctx.${member}${model}`;
+	return member === undefined ? undefined : `ctx.${member}${model}`;
 };
 
 /** What `ctx` holds as values: the client's `clock()`, `actor` and `policies`. */

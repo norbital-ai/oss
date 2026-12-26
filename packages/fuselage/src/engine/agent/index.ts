@@ -20,16 +20,17 @@ import { WorkspaceNotices } from '../notifications/workspace.ts';
 import { makeParking } from '../parking.ts';
 import {
 	Ai,
+	Browser,
 	Bundler,
 	Convert,
 	Files,
-	Geo,
 	GuestIsolates,
 	Http,
 	Images,
 	Drivers,
 	Logs,
-	Transport
+	Transport,
+	WebRead
 } from '../ports.ts';
 import { bindingsAt } from '../query/reader.ts';
 import { Secrets } from '../secrets.ts';
@@ -39,6 +40,7 @@ import {
 	Approvals,
 	Automations,
 	Callables,
+	Facilities,
 	HostIdentity,
 	Links,
 	Live,
@@ -232,6 +234,10 @@ export const AgentsLive = Layer.effectContext(
 				files,
 				images,
 				convert: yield* Convert,
+				facilities: yield* Facilities,
+				web: yield* WebRead,
+				browser: yield* Browser,
+				drivers: yield* Drivers,
 				runEnds: yield* RunEnds,
 				stopRun: (yield* RunHandlers).stop,
 				guest: yield* GuestIsolates,
@@ -247,8 +253,7 @@ export const AgentsLive = Layer.effectContext(
 			),
 			announce: wake.at,
 			attachments: host.attachments ?? file_attachments(db, files, images),
-			media: { files, images },
-			geocoder: host.geocoder ?? (yield* Geo)
+			media: { files, images }
 		});
 		const turnHandlers = yield* TurnHandlers,
 			runHandlers = yield* RunHandlers;

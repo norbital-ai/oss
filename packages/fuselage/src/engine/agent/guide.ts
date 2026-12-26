@@ -16,7 +16,6 @@ import { DEFAULT_MODEL, modelListings } from './models.ts';
 import { AUTHORING_SKILLS } from './skills.ts';
 import { automationSignatures } from './code-mode-scope.ts';
 import { callablesFor, workspaceScope } from './tools/helpers.ts';
-import { given } from './json.ts';
 import { bindDescribeWorkspaceTool, bindSkillTool } from './tools/describe.ts';
 import { bindSourceTools, visibleSource } from './tools/source.ts';
 import type { AddTool, ToolContext } from './tools/types.ts';
@@ -103,12 +102,11 @@ function unwalkable(answer: GuideAnswer, catalogue: readonly TourTarget[]): stri
 /** The tools `register` binds, as an inference calls them: nothing that waits for a confirmation. */
 function readOnlyTools(register: (add: AddTool) => void): readonly InferTool[] {
 	const tools: InferTool[] = [];
-	register(({ name, description, input, output, behavior, decode }, handler) => {
+	register(({ name, description, input, behavior, decode }, handler) => {
 		tools.push({
 			name,
 			description,
 			input,
-			...given({ output }),
 			behavior,
 			call: Effect.fnUntraced(function* (raw: Json): Effect.fn.Return<Json, PortFailure> {
 				const parsed = yield* decode(raw).pipe(

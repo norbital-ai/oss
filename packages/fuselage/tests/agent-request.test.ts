@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from '@effect/vitest';
-import { Schema } from 'effect';
 import type { AiRequest } from '@norbital-ai/host-api';
 import { codeModeApi } from '../src/engine/agent/code-mode-sdk.ts';
 import { fixedTools } from '../src/engine/agent/tools/definitions.ts';
@@ -11,48 +10,43 @@ import { requestEvidence, sequenceRanges } from '../src/engine/agent/request.ts'
 it('bounds fixed operations and serialized context across audiences', () => {
 	const names = new Set<string>();
 	for (const [audience, parent, child] of [
-		['staff', [14786, 15372, 16712, 17298], [9718, 9718, 11644, 11644]],
-		['member', [11280, 11866, 11280, 11866], [9417, 9417, 9417, 9417]],
-		['channel', [11163, 11749, 11163, 11749], [9718, 9718, 9718, 9718]],
-		['system', [9515, 10101, 11441, 12027], [7873, 7873, 9799, 9799]]
+		['staff', [10959, 11545, 12885, 13471], [6438, 6438, 8364, 8364]],
+		['member', [6542, 7128, 6542, 7128], [5516, 5516, 5516, 5516]],
+		['channel', [6497, 7083, 6497, 7083], [5889, 5889, 5889, 5889]],
+		['system', [6207, 6793, 8133, 8719], [5599, 5599, 7525, 7525]]
 	] as const) {
 		for (const nested of [false, true]) {
 			for (const [index, limit] of (nested ? child : parent).entries()) {
 				const source = index >= 2;
 				const delegation = index % 2 === 1;
 				const list = fixedTools(audience, nested, { source, delegation });
-				for (const tool of list) if (tool.caller !== 'client') names.add(tool.name);
 				expect(new Set(list.map((t) => t.name)).size).toBe(list.length);
 				const direct = list
 					.filter((t) => t.caller === 'direct')
 					.map(({ name, description, input }) => ({ name, description, input }));
-				const api = codeModeApi(
-					list.filter((t) => t.caller === 'script'),
-					{ http: false }
-				);
+				for (const { name } of direct) names.add(name);
 				expect(
-					Buffer.byteLength(JSON.stringify(direct) + api),
+					Buffer.byteLength(JSON.stringify(direct)),
 					JSON.stringify({ audience, nested, source, delegation })
 				).toBeLessThanOrEqual(limit);
 			}
 		}
 	}
-	expect(names.size).toBeLessThanOrEqual(29);
+	expect(names.size).toBeLessThanOrEqual(22);
+	// the whole of `ctx`, for a step that holds every member of it
+	for (const [client, limit] of [
+		['writes', 12782],
+		['reads', 11163]
+	] as const)
+		expect(Buffer.byteLength(codeModeApi({ client, held: () => true })), client).toBeLessThanOrEqual(limit);
 });
 
-const Inputs = Schema.Struct({
-	properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
-});
-it('declares every input a script tool takes', () => {
-	const tools = fixedTools('staff', false, { source: true, delegation: true }).filter(
-		(tool) => tool.caller === 'script'
-	);
-	for (const tool of tools) {
-		const declared = codeModeApi([{ ...tool, description: '' }], { http: false }),
-			{ properties = {} } = Schema.decodeUnknownSync(Inputs)(tool.input);
-		for (const name of Object.keys(properties))
-			expect(declared, tool.name).toMatch(new RegExp(`\\b${name}\\??(?::|,| })`));
-	}
+it('gives a script the workspace SDK and nothing beside it', () => {
+	const api = codeModeApi({ client: 'writes', held: () => true });
+	expect(api).toContain('declare const ctx: {');
+	expect(api).not.toMatch(/\btools\b/);
+	for (const { name, caller } of fixedTools('staff', false, { source: true, delegation: true }))
+		if (caller === 'direct') expect(api, name).not.toMatch(new RegExp(`\\b${name}\\(input`));
 });
 
 const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');

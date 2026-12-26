@@ -292,11 +292,17 @@ export const sweeping = (callable: string, input: Json | undefined): boolean => 
 	}
 };
 
-/** Recheck the same actor and host grant at preparation and at settlement. */
-export const scriptHttp = ({ authority: a, engine, inApp, beforeCall }: ToolContext): Http['Service'] | undefined => {
-	const http = engine.http;
-	if (!inApp || !engine.guest || !http || a.actor.kind !== 'member' || a.actor.external ||
-		(!a.admin && !a.capabilities.tools.includes('http'))) return undefined;
+/** Whether the person's scripts reach outside the workspace: staff in the app, whose policies say so. */
+export const reachesWeb = ({ authority: a, inApp }: ToolContext): boolean =>
+	inApp &&
+	a.actor.kind === 'member' &&
+	!a.actor.external &&
+	(a.admin || a.capabilities.tools.includes('http'));
+
+/** What a skill's file fetches with. */
+export const scriptHttp = (x: ToolContext): Http['Service'] | undefined => {
+	const { beforeCall, engine: { http } } = x;
+	if (http === undefined || !reachesWeb(x)) return undefined;
 	return beforeCall === undefined ? http : {
 		fetch: (request, options) => Effect.andThen(beforeCall, () => http.fetch(request, options))
 	};
@@ -549,25 +555,4 @@ export const validatorFor = (validators: Validators, input: { readonly [key: str
 	const valid = validators.get(input) ?? validatorOf(input);
 	validators.set(input, valid);
 	return valid;
-};
-
-/**
- * What each MCP tool is called by, `tools.<server>__<tool>`: a name a script writes after the dot, so what stands between
- * words (`-`, `.`) is `_`. Where that leaves a mark a name cannot hold, more than a provider takes, or one name for two
- * tools, a digest of the pair tells it apart.
- */
-export const mcpNames = <T extends Pick<McpTool, 'server' | 'name'>>(tools: readonly T[]): ReadonlyMap<T, string> => {
-	const plain = ({ server, name }: T) => `${server}__${name}`.replace(/[-.]/g, '_'),
-		alike = Map.groupBy(tools, plain);
-	return new Map(
-		tools.map((tool) => {
-			const name = plain(tool);
-			return [
-				tool,
-				/^[A-Za-z_]\w{0,63}$/.test(name) && alike.get(name)?.length === 1
-					? name
-					: `${name.replace(/\W+/g, '_').replace(/^(?=\d)/, '_').slice(0, 51).replace(/_+$/, '')}_${sha256_hex(`${tool.server}\0${tool.name}`).slice(0, 12)}`
-			];
-		})
-	);
 };

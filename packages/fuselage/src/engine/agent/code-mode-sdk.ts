@@ -1,16 +1,8 @@
 // The Code Mode SDK as the model reads it: one commented TypeScript reference, the same bytes for every workspace. `ctx`
-// is the pages' client; what a workspace adds to it (its models, relations, automations) is the catalogue's and
+// is the pages' client and an automation's facilities; what a workspace adds to it (its models, relations, automations) is the catalogue's and
 // `describe_workspace`'s. The checker (`TypingPort.check_script`) holds a script to the client's exact types.
 import { LIMITS } from '../contracts.ts';
-import {
-	byName,
-	jsonSchemaToTs,
-	optionalInput,
-	safeKeyOf,
-	type DeclaredTool,
-	type WorkspaceScope
-} from './code-mode-scope.ts';
-import { CLIENT_ANSWERS, CLIENT_MEMBERS, TOOL_CALLS, type ToolCall } from './tools.generated.ts';
+import { CLIENT_ANSWERS, CLIENT_MEMBERS, type ToolCall } from './tools.generated.ts';
 
 /** The reads of `ctx`. `Field`, `Relation` and `Model` stand for names the catalogue lists. */
 const READS = `/**
@@ -63,55 +55,69 @@ type Save<Rows> = { [Model]: (rows: Rows, options?: { key?: string }) => Promise
 type Receipt = { kind: "committed"; output; records: { model, id, revision }[] } | // nested rows too: .find((r) => r.model === "orders")?.id
   { kind: "pending_approval"; request_id; records };`;
 
-/** An input longer than this many characters is left to `describe_workspace`: every turn pays for the reference. */
-const LONG_INPUT = 300;
+/** A call of `ctx` longer than this many characters is left to `describe_workspace`: every turn pays for the reference. */
+const LONG_CALL = 500;
 
-/** The members of `ctx` beside records, each by the entry it runs (`CLIENT_CALLS`), with what its types cannot say. */
+/** The members of `ctx` beside records, with what their types cannot say: `about` is for who holds a call that answers `answer`. */
 const MEMBERS: readonly {
-	readonly group: 'runs' | 'logs' | 'audit' | 'settings' | 'geo' | 'convert';
-	readonly entry: string;
+	readonly group: 'runs' | 'logs' | 'audit' | 'settings' | 'web' | 'browser' | 'files' | 'convert' | 'geo';
 	readonly answer?: keyof typeof CLIENT_ANSWERS;
 	readonly about: string;
 }[] = [
 	{
 		group: 'runs',
-		entry: 'runs',
 		answer: 'Run',
 		about: 'Automation runs, newest first, limit ≤500.'
 	},
 	{
 		group: 'logs',
-		entry: 'logs',
 		answer: 'LogLine',
 		about: 'The log, newest first, of that level or worse, limit ≤200. Without admin: of your own connection, or a run you see in full.'
 	},
-	{ group: 'audit', entry: 'audit', answer: 'AuditLine', about: 'Who did what, newest first, limit ≤200: each write, start, approval and sign-in. What anyone added or changed is one list({ category: "write", since }), of an actor_id or model too, never a read of each model.' },
+	{ group: 'audit', answer: 'AuditLine', about: 'Who did what, newest first, limit ≤200: each write, start, approval and sign-in. What anyone added or changed is one list({ category: "write", since }), of an actor_id or model too, never a read of each model.' },
 	{
 		group: 'settings',
-		entry: 'settings',
 		answer: 'Settings',
 		about: 'A set_* takes the keys it changes; the person confirms each.'
 	},
-	{ group: 'geo', entry: 'geocode', about: 'Places; point is what a geolocation field takes.' },
+	{ group: 'web', about: 'A public page as text; raw: its markup and links too.' },
+	{
+		group: 'browser',
+		answer: 'BrowserSnapshot',
+		about:
+			"A browser of its own that the person does not see, open until close, with its own sign-ins. text is the page with a [ref] on each control; find and from narrow it."
+	},
+	{ group: 'files', about: "Stored files, by the value a file field holds. get ≤4 MiB; put keeps a file as the person's." },
 	{
 		group: 'convert',
-		entry: 'convert',
 		about:
-			'Saves a document the person asked for: from markdown (Pandoc: separate blocks, pipe tables, data URI images, no wide tables; raw HTML only in html/epub; pptx: ## per slide), or a stored Office file to pdf.'
-	}
+			'document saves one the person asked for: from markdown (Pandoc: separate blocks, pipe tables, data URI images, no wide tables; raw HTML only in html/epub; pptx: ## per slide), or a stored Office file to pdf. ingest reads a stored one.'
+	},
+	{ group: 'geo', about: 'Places; point is what a geolocation field takes.' }
 ];
+type Member = (typeof MEMBERS)[number];
+/** What one call's types cannot say, by its path. */
+const NOTES: { readonly [path: string]: string } = {
+	'browser.download': "keeps the file at a URL (media, PDF, HTML, CAD, data, ≤100 MiB) as the person's"
+};
+/** Whether the step holds the member of `ctx` at a path (`runs.stop`). */
+type Held = (path: string) => boolean;
+const REQUEST = `  /**
+   * A live request through a connection, one of the integrations that take requests: const [row] = (await ctx.query.sys_integration({ name: "default", where: { name: { eq: "Main" } } })).rows; if (row) await ctx.request(instance_id("integration", row), op);
+   * op: { method, path (under the connection's address), query?, headers?, body?, output: { kind: "json" } }, or a database's { op: "read", table: { schema, name }, columns, where?, max_rows }. The person confirms each that changes something.
+   */
+  request(to: InstanceId, op: object): Promise<Json>;`;
 const parametersOf = ({ parameters }: ToolCall, said: (parameter: ToolCall['parameters'][number]) => string) =>
 	parameters.map((one) => `${one.name}${one.optional ? '?' : ''}: ${said(one)}`).join(', ');
 /** `ctx.logs.list`, `ctx.audit.list`, …: the call as its types have it, or of `ctx.settings` every one; undefined for another path. */
 export const memberCall = (path: string): string | undefined => {
 	const [, group = '', name] = path.split('.'),
 		answer = MEMBERS.find((one) => one.group === group)?.answer,
-		calls = Object.entries(CLIENT_MEMBERS).flatMap(([key, of]) => {
-			const call = of.at(-1);
-			return call !== undefined && (key === `${group}.${name}` || (name === undefined && key.split('.')[0] === group))
-				? [`ctx.${key}(${parametersOf(call, ({ type }) => type)}): ${call.answer}`]
-				: [];
-		});
+		calls = Object.entries(CLIENT_MEMBERS).flatMap(([key, of]) =>
+			key === `${group}.${name}` || (name === undefined && key.split('.')[0] === group)
+				? of.map((call) => `ctx.${key}(${parametersOf(call, ({ type }) => type)}): ${call.answer}`)
+				: []
+		);
 	return calls.length === 0 ? undefined : `${calls.join('\n')}${answer === undefined ? '' : `; ${answer} = ${CLIENT_ANSWERS[answer]}`}`;
 };
 /** `set_agent(change: { … })`: a call of `settings` by its name, for the note of a request that changes one. */
@@ -119,50 +125,52 @@ export const settingCall = (name: string): string => {
 	const call = CLIENT_MEMBERS[`settings.${name}`]?.at(-1);
 	return `ctx.settings.${name}(${call === undefined ? '' : parametersOf(call, ({ type }) => type)})`;
 };
+/** Whether the step holds a call that answers the group's `answer`, whose type the reference then names. */
+const answers = (held: Held, { group, answer }: Member): boolean =>
+	Object.entries(CLIENT_MEMBERS).some(
+		([path, of]) =>
+			path.startsWith(`${group}.`) && held(path) && of.some((call) => answer === undefined || call.answer.includes(answer))
+	);
 /**
- * The lines of `ctx` for the members this step holds, as their types have them; a long input by its keys. `described`: the
- * step can ask for a call's shape, so what changes a setting, seldom called, is named alone.
+ * The lines of `ctx` for the members this step holds, as their types have them; a long input by its keys. A very long
+ * one, and what changes a setting, seldom called, is named alone: `describe_workspace` answers its shape.
  */
-const memberLines = (
-	held: readonly (typeof MEMBERS)[number][],
-	settings: WorkspaceScope['settings'],
-	described: boolean
-): readonly string[] =>
-	held.flatMap(({ group, about }) => {
-		const named: string[] = [],
-			calls = Object.entries(CLIENT_MEMBERS).flatMap(([path, of]) => {
-				const [name, member] = path.split('.'),
-					call = of.at(-1);
-				if (name !== group || call === undefined) return [];
-				if (group === 'settings' && settings === 'own' && member !== 'notifications') return [];
-				if (group === 'settings' && settings !== 'own' && described && member !== undefined && member !== 'get') {
-					named.push(member);
-					return [];
-				}
-				return [`${member ?? ''}(${parametersOf(call, ({ type, keys }) => keys ?? type)}): ${call.answer};`];
+const memberLines = (held: Held): readonly string[] =>
+	MEMBERS.flatMap((of) => {
+		const { group, about } = of,
+			whole = answers(held, of),
+			named: string[] = [];
+		const calls = Object.entries(CLIENT_MEMBERS).flatMap(([path, overloads]) => {
+			const [name, member = ''] = path.split('.');
+			if (name !== group || !held(path)) return [];
+			if (group === 'settings' && whole && member !== 'get') {
+				named.push(member);
+				return [];
+			}
+			return overloads.map((call) => {
+				const line = `${member}(${parametersOf(call, ({ type, keys }) => keys ?? type)}): ${call.answer};`,
+					note = NOTES[path];
+				if (line.length > LONG_CALL)
+					return `${member}(${call.parameters.map((one) => one.name).join(', ')}): Promise<…>; // describe_workspace 'ctx.${path}'`;
+				return note === undefined ? line : `${line} // ${note}`;
 			});
+		});
 		if (named.length > 0) calls.push(`${named.join(' | ')}(input: Input /* describe_workspace 'ctx.settings' */): Promise<object>;`);
-		const [only = ''] = calls;
-		return [
-			...(group === 'settings' && settings === 'own' ? [] : [`  /** ${about} */`]),
-			...(calls.length === 1 && only.startsWith('(') ? [`  ${group}${only}`] : [`  ${group}: {`, ...calls.map((call) => `    ${call}`), '  };'])
-		];
+		if (calls.length === 0) return [];
+		return [...(whole ? [`  /** ${about} */`] : []), `  ${group}: {`, ...calls.map((call) => `    ${call}`), '  };'];
 	});
 
 /** What `ctx` holds for a step that writes, and for one that only reads: beside its records, the members `held`. */
-const clientApi = (
-	writes: boolean,
-	held: readonly (typeof MEMBERS)[number][],
-	settings: WorkspaceScope['settings'],
-	described: boolean
-): string =>
+const clientApi = (writes: boolean, held: Held): string =>
 	[
 		READS,
 		...(writes ? [WRITES] : []),
 		`type Approval = ${CLIENT_ANSWERS.Approval};`,
 		`type Revision = ${CLIENT_ANSWERS.Revision};`,
-		...held.flatMap(({ group, answer }) =>
-			answer === undefined || (group === 'settings' && settings === 'own') ? [] : [`type ${answer} = ${CLIENT_ANSWERS[answer]};`]
+		...MEMBERS.flatMap((member) =>
+			member.answer === undefined || !answers(held, member)
+				? []
+				: [`type ${member.answer} = ${CLIENT_ANSWERS[member.answer]};`]
 		),
 		'declare const ctx: {',
 		'  query: { [Model]: (read: Read) => Promise<Page | Totals | Groups> };',
@@ -188,70 +196,17 @@ const clientApi = (
 			? ['    decide(id: string, decision: { revision: number; decision: "approve" | "reject" | "request_changes" | "withdraw"; reason?: string }): Promise<object>; // the person confirms']
 			: []),
 		'  };',
-		...memberLines(held, settings, described),
+		...memberLines(held),
+		...(held('request') ? [REQUEST] : []),
 		'  clock(): { today: string; now: string }; actor: { kind, id, email, admin, teams, party }; policies: string[]; // actor.id: the person asking',
 		'};'
 	].join('\n');
 
-const HTTP_API = `/** Only when run_js is given http: true (GET, HEAD) or http: "send" (other methods; each asks the person). */
-declare function http(request: { url: string; method?: string; headers?: object; body?: string }): Promise<{ status: number; headers: object; text: string }>;`;
-
-const comment = (text: string): string =>
-	`  /** ${text.trim().replaceAll(/\s*\n\s*/g, '\n   * ')} */\n`;
-
-/** A schema as the reference writes it: `readonly` tells a caller nothing. */
-const written = (schema: Parameters<typeof jsonSchemaToTs>[0]) =>
-	jsonSchemaToTs(schema).replaceAll('readonly ', '');
-
-/** One script tool as declared to the model: its doc and its calls, a native tool's as its types have them. */
-const toolDeclaration =
-	(described: boolean) =>
-	(t: DeclaredTool): string => {
-		const calls: readonly ToolCall[] = TOOL_CALLS[t.name] ?? [
-			{
-				parameters: [{ name: 'input', optional: optionalInput(t.input), type: written(t.input) }],
-				answer: `Promise<${t.output === undefined ? 'Json' : written(t.output)}>`
-			}
-		];
-		const said = calls.map((call) => {
-			const input = parametersOf(call, ({ type }) =>
-				described && type.length > LONG_INPUT ? `Input /* describe_workspace 'tools.${t.name}' */` : type
-			);
-			return `  ${safeKeyOf(t.name)}(${input}): ${call.answer};`;
-		});
-		return `${t.description.trim() === '' ? '' : comment(t.description)}${said.join('\n')}`;
-	};
-
-/**
- * The reference in the system prompt: `ctx` where the script has one, then each tool under its doc. `described` when the
- * turn holds `describe_workspace` too.
- */
-export function codeModeApi(
-	tools: readonly DeclaredTool[],
-	options: {
-		readonly http: boolean;
-		readonly client?: 'reads' | 'writes';
-		/** Whether the step holds an entry that `ctx` runs. */
-		readonly held?: (entry: string) => boolean;
-		readonly described?: boolean;
-		/** What the actor's `settings` changes. */
-		readonly settings?: WorkspaceScope['settings'];
-	}
-): string {
-	return [
-		options.client === undefined
-			? ''
-			: clientApi(
-					options.client === 'writes',
-					MEMBERS.filter(({ entry }) => options.held?.(entry) === true),
-					options.settings ?? 'none',
-					options.described ?? false
-				),
-		'declare const tools: {',
-		...byName(tools).map(toolDeclaration(options.described ?? false)),
-		'};',
-		options.http ? HTTP_API : ''
-	]
-		.filter((part) => part !== '')
-		.join('\n');
-}
+/** The reference in the system prompt: `ctx` as this step holds it. */
+export const codeModeApi = ({
+	client,
+	held
+}: {
+	readonly client: 'reads' | 'writes';
+	readonly held: Held;
+}): string => clientApi(client === 'writes', held);

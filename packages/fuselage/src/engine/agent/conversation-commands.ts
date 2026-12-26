@@ -13,7 +13,7 @@ import type { AgentsShape } from '../services.ts';
 import { Chain } from '../write/sql.ts';
 import { servesModel } from './ai.ts';
 import type { Commit } from './commit.ts';
-import { bound } from './context.ts';
+import { bound, restOf } from './context.ts';
 import { j } from './json.ts';
 import type { AgentStore } from './messages.ts';
 import type { Queue } from './queue.ts';
@@ -40,7 +40,7 @@ export const makeConversationCommands = (deps: ConversationCommandsDeps) => {
 		// a host's notice (a finished job's whole result among them) enters the transcript bounded, the whole kept
 		const text = bound(
 			o.text,
-			`Read it whole with tools.read_output({ call: ${JSON.stringify(o.id)} }) in run_js.`
+			restOf(o.id)
 		);
 		const chain = new Chain();
 		const [row] = yield* store.messageStatement(

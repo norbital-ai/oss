@@ -288,7 +288,7 @@ type Out<O> = O & Checked<InputKind, O, Exact<O, ValidInput<O>>>;
 
 // ── browser: a run-scoped tab, closed when the run's scope ends ──
 /**
- * `ctx.browser` (automations and model effects; the host must provide the facility): the run's own browser tab. Use
+ * `ctx.browser` (automations, model effects and Norbius's scripts; the host must provide the facility): the run's own browser tab. Use
  * `ctx.web.read` for page text that needs no interaction. It has no person's cookies: its profile is
  * `BROWSER_RUN_PROFILE + run.id`, sealed under the tenant's browser key and closed when the run ends.
  * `navigate` opens an http(s) URL; `snapshot`, `act` and `evaluate` read and act on it; `close` closes it now.
@@ -338,7 +338,7 @@ type RequestPayload<N, O> =
 			? 'error: this integration takes no request'
 			: RequestOf<IntegrationOf<N>, O>;
 /**
- * `ctx.request` (automations and model effects; a remote sync or pairing test requests through its own instance): a live
+ * `ctx.request` (automations, model effects and Norbius's scripts; a remote sync or pairing test requests through its own instance): a live
  * request through one `http` or `sqlserver` instance, an HTTP op (its path under the definition's base URL) or a
  * structured database program, with the credential host-side; it fails with a `FacilityFailure`, or `Unavailable`
  * while the instance is unpaired. Decode the provider's answer once. A later write of a row read before the request
@@ -350,7 +350,7 @@ export interface Request {
 		op: RequestPayload<N, O>
 	): Eff<RequestResult<IntegrationOf<N>, O>, Failure>;
 }
-/** `ctx.web` (automations and model effects): reads a public page's text; refuses private, loopback and link-local addresses. */
+/** `ctx.web` (automations, model effects and Norbius's scripts): reads a public page's text; refuses private, loopback and link-local addresses. */
 export type Web = { read: Call<[url: string, options?: { raw?: boolean }], WebPage> };
 
 // ── files: handles by default, bytes only on request ──
@@ -379,7 +379,7 @@ type FileFieldOf<C> = {
 /** Where a stored file belongs: a model's file field, or an automation's run (collected with it). */
 type FileOwner = { [C in ModelName]: `${C}.${FileFieldOf<C>}` }[ModelName] | AutomationName;
 /**
- * `ctx.files` (automations and model effects; file sync bodies get `get`, exports `image` too): stored files by
+ * `ctx.files` (automations, model effects and Norbius's scripts; file sync bodies get `get`, exports `image` too): stored files by
  * reference, bytes only on request. A page uploads with `upload` and links with `file_url`.
  */
 export type Files = {
@@ -423,7 +423,7 @@ export type ConvertOptions = DocumentOptions<DeclaredConvertTarget> & { for: Fil
 /** What a document is made of: Markdown, HTML, or a stored Office file, which its own program prints to PDF. */
 export type DocumentSource = ConvertSource | { readonly file: Pick<FileText, 'id'> };
 /**
- * `ctx.convert` (automations and model effects; optional host capability): only the targets `+workspace.ts` declares
+ * `ctx.convert` (automations, model effects and Norbius's scripts; optional host capability): only the targets `+workspace.ts` declares
  * under `convert.to` type-check, and the host confirms at start that it serves them (a declared target it does not serve
  * is a check warning and fails `Unavailable` when used). The output is stored like `files.put`'s, owned by `for`; a page
  * downloads it with `file_url`. A page previews PDF bytes with `preview_pdf` instead; a notice attachment or a file
@@ -751,7 +751,7 @@ export type Ai<Tools> = {
 		readonly Vector[]
 	>;
 };
-/** `ctx.geo` (automations and model effects): geocoding is optional; an absent provider fails the call with `Unavailable`. */
+/** `ctx.geo` (automations, model effects and Norbius's scripts): geocoding is optional; an absent provider fails the call with `Unavailable`. */
 export type Geo = {
 	search(query: string): Eff<readonly GeoHit[], Failure>;
 	reverse(point: Point): Eff<GeoHit, Failure>;

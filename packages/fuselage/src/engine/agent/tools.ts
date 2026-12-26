@@ -1,11 +1,13 @@
 // The step's catalogue: binds each family of tools to the actor and audience, then types and lists what it bound.
 import { Effect } from 'effect';
+import { CLIENT_CALLS } from './client-calls.ts';
 import { automationSignatures, buildCodeModeScopeDts, callInput } from './code-mode-scope.ts';
 import { warmChecker } from './code-mode-check.ts';
 import { codeModeApi } from './code-mode-sdk.ts';
 import { bindAct, bindDecide } from './tools/act.ts';
 import { bindRun, bindSync } from './tools/automations.ts';
 import { catalogueIndex } from './tools/catalogue.ts';
+import { mcpTool } from './tools/definitions.ts';
 import { bindConnect } from './tools/connect.ts';
 import { consentOf, internal, memberId } from './tools/consent.ts';
 import {
@@ -16,14 +18,14 @@ import {
 	bindWait,
 	bindWalkthrough
 } from './tools/conversation.ts';
-import { geocodeTool } from './tools/definitions.ts';
 import { bindDescribeWorkspaceTool, bindSkillTool } from './tools/describe.ts';
+import { bindFacilities, bindRequest } from './tools/facilities.ts';
 import { briefing } from './tools/facts.ts';
-import { callablesFor, mcpNames, ok, scriptHttp, syncsFor, workspaceScope } from './tools/helpers.ts';
+import { callablesFor, syncsFor, workspaceScope } from './tools/helpers.ts';
 import { bindContributedTools } from './tools/host.ts';
+import { bindMcp, mcpServersOf } from './tools/mcp.ts';
 import { bindLedgers } from './tools/ledgers.ts';
 import { bindMedia } from './tools/media.ts';
-import { bindNewFiles } from './tools/new-files.ts';
 import { bindReadFile } from './tools/read-file.ts';
 import { bindHistory, bindMemory, bindReadMessages } from './tools/recall.ts';
 import { bindApprovals, bindReads } from './tools/records.ts';
@@ -32,7 +34,7 @@ import { bindSettings } from './tools/settings.ts';
 import type { Declarations } from './tools/shapes.ts';
 import { bindSourceTools, visibleSource } from './tools/source.ts';
 import { toolTable } from './tools/table.ts';
-import { APPROVE, type AddTool, type Catalogue, type ToolContext } from './tools/types.ts';
+import { APPROVE, type Catalogue, type ToolContext } from './tools/types.ts';
 
 export { connectionFact } from './tools/connect.ts';
 export { turnFacts } from './tools/helpers.ts';
@@ -48,13 +50,6 @@ export {
 	type Validators
 } from './tools/types.ts';
 
-function bindGeocode({ geocoder }: ToolContext, add: AddTool): void {
-	if (geocoder === undefined) return;
-	add(geocodeTool, function* (asked) {
-		return ok('query' in asked ? yield* geocoder.search(asked.query) : yield* geocoder.reverse(asked.reverse));
-	});
-}
-
 /** The actor may change at a steer, so a step binds every handler under its admitted authority. */
 export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolContext) {
 	const { engine: e, authority: a } = x,
@@ -64,8 +59,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 		automations = a.automations.filter((name) => {
 			const automation = e.manifest.automations[name];
 			return automation !== undefined && automation.agent !== 'never';
-		}),
-		httpGranted = scriptHttp(x) !== undefined;
+		});
 	/** The staff member this turn is with in the app: only they set up their own notices, settings and connections. */
 	const member = x.inApp && !x.child && internal(a) ? memberId(a) : null;
 	const table = toolTable(x),
@@ -97,52 +91,42 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 	bindMemory(x, add);
 	bindReadMessages(x, add);
 	bindReadFile(x, add);
-	bindNewFiles(x, add, consent);
+	const { browses } = bindFacilities(x, add, consent);
+	bindRequest(x, add, consent);
 	bindMedia(x, add);
-	bindGeocode(x, add);
 	bindSourceTools(x, visibleSource(x), add);
 	if (agent) bindTask(x, add);
 	bindScript(x, add, table, consent, () => declared.scopeDts);
 	bindAsk(x, add);
 	bindWait(x, add);
+	bindMcp(x, add, consent);
 	yield* bindContributedTools(x, add, consent);
 
-	const offered = table.tools('workspace'),
-		mcpTools = table.tools('mcp'),
-		scripted = offered.filter((tool) => tool.caller === 'script'),
-		callable = [...offered.filter((tool) => tool.caller !== 'direct'), ...mcpTools],
-		administers = a.admin && e.identity !== undefined ? 'workspace' : 'own',
+	const administers = a.admin && e.identity !== undefined ? 'workspace' : 'own',
 		// (a plan changes nothing: its scripts have the client's reads alone)
 		scope = workspaceScope(e.manifest, a, agent ? acts : new Map(), agent ? automations : [], agent ? syncs : [], table.get('settings') === undefined ? 'none' : administers);
 	declared = {
 		signatures: automationSignatures(e.manifest, scope),
-		scopeDts: buildCodeModeScopeDts({ manifest: e.manifest, authority: a, scope }, callable, {
-			http: httpGranted,
-			files: true
-		}),
-		inputOf: (path) => callInput(path, scope, callable)
+		scopeDts: buildCodeModeScopeDts({ manifest: e.manifest, authority: a, scope }, { files: true }),
+		inputOf: (path) => callInput(path, scope)
+	};
+
+	/** The members of `ctx` this step answers: where a policy gives part of a group, that part alone. */
+	const held = (path: string): boolean => {
+		const entry = CLIENT_CALLS[path]?.entry;
+		if (entry === undefined || table.get(entry) === undefined) return false;
+		if (entry === 'settings' && scope.settings === 'own') return path === 'settings.notifications';
+		return entry !== 'browser' || path === 'browser.download' || browses;
 	};
 
 	return {
-		direct: offered.filter((tool) => tool.caller !== 'script'),
-		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, client: agent ? 'writes' : 'reads', described: true, held: (entry) => table.get(entry) !== undefined, settings: scope.settings }),
-		available: [...offered, ...mcpTools],
+		direct: table.direct(),
+		api: e.guest === undefined ? '' : codeModeApi({ client: agent ? 'writes' : 'reads', held }),
 		index: catalogueIndex(
 			e.manifest,
 			a,
 			x.skills,
-			// the servers whose tools were bound, each with the calls they answer to
-			[...Map.groupBy(mcpNames(x.mcpTools), ([{ server }]) => server)].flatMap(([server, tools]) => {
-				// in one order whatever order the server lists them in: the line reads the same on every turn
-				const calls = tools
-					.map(([, name]) => name)
-					.filter((name) => mcpTools.some((bound) => bound.name === name))
-					.sort();
-				const [first] = tools;
-				return first === undefined || calls.length === 0
-					? []
-					: [{ server, label: first[0].label, tools: calls }];
-			}),
+			table.get(mcpTool.name) === undefined ? [] : mcpServersOf(x.mcpTools),
 			acts,
 			new Map(
 				automations.flatMap((name) => {

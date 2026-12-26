@@ -18,7 +18,6 @@ import type { ReadIR } from '../../protocol/reads.ts';
 import { type Holder } from '../access/authority.ts';
 import type { InferTool } from '../agent/ai.ts';
 import { automationBrowserProfile } from '../agent/browser.ts';
-import { inferArgsOf } from '../agent/infer-args.ts';
 import type { InferMessageMeta } from '../agent/infer-turns.ts';
 import { infer_facility } from '../agent/infer.ts';
 import { SaidContent, StepContent } from '../agent/schema.ts';
@@ -41,7 +40,8 @@ import { SqlReadCapture, TenantDb } from '../db/tenant-db.ts';
 import { CapturedResult, nativeCommit, nativeCommits } from '../db/captured.ts';
 import { readableFiles } from '../decision.ts';
 import { is_transient, type EngineError } from '../errors.ts';
-import { EmbedInputs, ImageOptions, Reference, storeFile, TASK_NEEDS_RUN } from '../facilities.ts';
+import { storeFile, TASK_NEEDS_RUN } from '../facilities.ts';
+import { type CallFacts, factsOf } from '../facility-facts.ts';
 import { makeParking } from '../parking.ts';
 import { instanceRequest } from '../integrations/instances.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -65,25 +65,12 @@ import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSch
 import { iso } from './time.ts';
 type Starter = Holder;
 const EFFECTS = new Set(['act', 'schedule', 'unschedule', 'notify', 'send', 'request', 'progress']);
-/**
- * What a facility call is to a run's gates, decoded once from its arguments with the shapes the dispatcher takes: the
- * stored files it reads (each must be the run's to read), whether it stores a new one (then the run's own),
- * and the host tools an inference names. Arguments of another shape gate nothing; the dispatcher refuses them.
- */
-type CallFacts = {
-	readonly reads: readonly string[];
-	readonly stores: boolean;
-	readonly tools: readonly string[] | undefined;
-};
 /** A `TransientFile` as a crossing carries it: its bytes in the call's `bins`. */
 const TransientAttachment = Schema.Struct({
 	name: Schema.String,
 	mime: Schema.String,
 	bytes: Schema.Struct({ $bin: Schema.Int })
 });
-const decodeIngestOptions = Schema.decodeUnknownOption(
-	Schema.Struct({ for: Schema.optionalKey(Schema.String) })
-);
 const decodeJsonRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json));
 const decodeJsonArray = Schema.decodeUnknownOption(Schema.Array(Schema.Json));
 const decodeTransientAttachment = Schema.decodeUnknownOption(TransientAttachment);
@@ -109,66 +96,6 @@ const decodeProgressInput = Schema.decodeUnknownEffect(
 	})
 );
 const decodeWriteOutcome = Schema.decodeUnknownEffect(WriteOutcome);
-const NO_FACTS: CallFacts = { reads: [], stores: false, tools: undefined };
-// built lazily once on first call: `facilities.ts` reaches this module through `decisions`, so its schemas are not there at load
-const makeFactDecoders = () => ({
-	referenceOf: Schema.decodeUnknownOption(Reference),
-	imageOptionsOf: Schema.decodeUnknownOption(ImageOptions),
-	documentOptionsOf: Schema.decodeUnknownOption(
-		Schema.Struct({ reference: Schema.optionalKey(Reference) })
-	),
-	embedInputsOf: Schema.decodeUnknownOption(EmbedInputs)
-});
-let factDecoders: ReturnType<typeof makeFactDecoders> | undefined;
-function factsOf(call: FacilityCall): CallFacts {
-	factDecoders ??= makeFactDecoders();
-	const [first, options] = call.args,
-		{ referenceOf, imageOptionsOf, documentOptionsOf, embedInputsOf } = factDecoders;
-	const ids = (refs: readonly (string | { readonly id: string })[]) =>
-		refs.flatMap((ref) => (typeof ref === 'string' ? [] : [ref.id]));
-	switch (call._tag) {
-		case 'files.put':
-		case 'browser.download':
-			return { ...NO_FACTS, stores: true };
-		case 'files.image':
-			return {
-				...NO_FACTS,
-				reads: ids(Option.toArray(referenceOf(first))),
-				stores: Option.exists(imageOptionsOf(options ?? {}), (o) => o.jpeg !== undefined)
-			};
-		case 'files.meta':
-		case 'files.get':
-		case 'files.url':
-			return { ...NO_FACTS, reads: ids(Option.toArray(referenceOf(first))) };
-		case 'convert.ingest':
-			return {
-				...NO_FACTS,
-				reads: ids(Option.toArray(referenceOf(first))),
-				stores: Option.exists(decodeIngestOptions(options ?? {}), (o) => o.for !== undefined)
-			};
-		case 'convert.document':
-			return {
-				...NO_FACTS,
-				reads: ids(
-					Option.toArray(documentOptionsOf(options)).flatMap((o) =>
-						o.reference === undefined ? [] : [o.reference]
-					)
-				),
-				stores: true
-			};
-		case 'ai.embed':
-			return {
-				...NO_FACTS,
-				reads: ids(Option.getOrElse(embedInputsOf(first), () => []))
-			};
-		case 'ai.sys_2.infer': {
-			const a = Option.getOrUndefined(inferArgsOf(first ?? {}));
-			return { ...NO_FACTS, reads: ids(a?.files ?? []), tools: a?.tools };
-		}
-		default:
-			return NO_FACTS;
-	}
-}
 /** An inference's messages as its transcript rows hold them: a tool step, or a prompt's or reply's words. */
 const stepOf = Schema.decodeUnknownOption(StepContent),
 	saidOf = Schema.decodeUnknownOption(SaidContent);
@@ -650,7 +577,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								name: tool.name,
 								description: tool.description,
 								input: tool.input,
-								...given({ output: tool.output }),
 								behavior: tool.behavior,
 								call: (input) =>
 									Effect.gen(function* () {
@@ -746,7 +672,6 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 											...(args === undefined ? {} : { args }),
 											...(parent === undefined ? {} : { assistant: parent }),
 											...(meta?.ms === undefined ? {} : { ms: meta.ms }),
-											...(meta?.trace === undefined || meta.trace.length === 0 ? {} : { trace: meta.trace })
 										};
 							const text =
 								typeof words === 'string'

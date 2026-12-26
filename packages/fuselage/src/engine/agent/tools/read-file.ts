@@ -4,19 +4,20 @@ import { Port, REFERENCE } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import { row as systemRow } from '../../system/rows.ts';
-import { isArchive, isUtf8Text, route, TEXT_MIME, TEXT_SNIFF_BYTES, unparsed } from '../ingest.ts';
+import { outputText } from '../context.ts';
+import { grep, isArchive, isUtf8Text, route, TEXT_MIME, TEXT_SNIFF_BYTES, unparsed } from '../ingest.ts';
 import { isObj } from '../json.ts';
 import { internal, memberId } from './consent.ts';
 import { readFileTool, readOutputTool } from './definitions.ts';
 import { canRead, fileId, type SourceFile, sourceFile } from './files.ts';
-import { err, guard, ok } from './helpers.ts';
+import { err, filePage, guard, ok } from './helpers.ts';
 import { type ReadFileInput, readIngest } from './ingest-view.ts';
 import { decodeReport, findIngest, ingestsOf, startIngest } from './ingests.ts';
 import { jobFailed, JOBS } from './jobs.ts';
 import { showVideo } from './media.ts';
 import { showPicture } from './picture.ts';
 import { readReference } from './references.ts';
-import type { AddTool, AttachmentPort, ToolContext } from './types.ts';
+import { type AddTool, type AttachmentPort, LINE_CHARS, type ToolContext } from './types.ts';
 
 const Version = systemRow('sys_file', ['id', 'size', 'sha256', 'created_at']);
 
@@ -68,7 +69,7 @@ const unreadable = Effect.fnUntraced(function* (
 		readsSource =
 			(x.draft ?? x.workspace) !== undefined && (x.audience === 'staff' || x.audience === 'system');
 	const instead = called
-		? ` It is a call: tools.read_output({ call: ${JSON.stringify(id)} }) reads its result whole.`
+		? ` It is a call: read_output { call: ${JSON.stringify(id)} } reads its result.`
 		: !/[\\/]|\.[A-Za-z0-9]{1,5}$/.test(id)
 			? ''
 			: ` read_file reads conversation and record files by id, not workspace source${readsSource ? ': workspace_read { path } reads that' : ''}.`;
@@ -185,10 +186,13 @@ export function bindReadFile(x: ToolContext, add: AddTool): void {
 			return err('Give the exact file name alone.');
 		return yield* versionsOf(x, i.name);
 	});
-	add(readOutputTool, function* ({ call }) {
+	add(readOutputTool, function* ({ call, offset, limit, find }) {
 		const whole = yield* x.output(call);
-		return whole === undefined
-			? err(`No call '${call}' has a result in this conversation.`)
-			: ok(whole);
+		if (whole === undefined) return err(`No call '${call}' has a result in this conversation.`);
+		// (a line past what a page shows of one is carried on to the next, so nothing is out of reach)
+		const text = outputText(whole).replace(new RegExp(`.{${LINE_CHARS}}(?=.)`, 'gu'), '$&\n');
+		if (find === undefined) return ok(filePage(call, text, offset, limit));
+		const { total, hits } = grep(text, find, limit ?? 100, 'text');
+		return ok([`${total} lines hold '${find}'`, ...hits.map((hit) => `${hit.from}: ${hit.text}`)].join('\n'));
 	});
 }

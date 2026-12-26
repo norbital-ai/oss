@@ -29,7 +29,7 @@ const Configuration = Schema.Struct({
 type Configuration = typeof Configuration.Type;
 const Row = Schema.Struct({ id: Schema.String, name: Schema.String, configuration: Schema.Json });
 
-/** A server a caller may use: its row, and the name its tools carry (`tools.<server>__<tool>`). */
+/** A server a caller may use: its row, and the name a call of its tools gives (`mcp { server }`). */
 export type McpServer = {
 	readonly instance: string;
 	readonly server: string;
@@ -45,7 +45,7 @@ export type McpTool = McpServer & {
 	readonly ask: boolean;
 };
 
-/** A row's name as a tool prefix: lower-case words joined by `_`. */
+/** A row's name as a call gives it: lower-case words joined by `_`. */
 const serverName = (name: string): string =>
 	name
 		.toLowerCase()

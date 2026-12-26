@@ -12,7 +12,7 @@ Use the operations offered for this workspace. The current tool schemas define a
 ## Review
 
 - `workspace_preview` builds committed edits on a copy. The smoke check covers up to 12 pages, or 60 with `full: true`. Inspect remaining paths, conditional controls and narrow layouts separately. Exercise preview effects with `workspace_try`. Simulate external links in tests.
-- Inspect `tools.workspace_history` and preview `tools.workspace_logs` inside `run_js`. Use only ledgers offered for the current actor. Reconcile unknown outcomes before retrying.
+- Inspect `workspace_history` and a preview's `workspace_logs`. Use only ledgers offered for the current actor. Reconcile unknown outcomes before retrying.
 - With a clean tree and passing checks on the current head, ask for a merge via `workspace_merge({ commit, summary })`. Explain impact, risk and any uncovered behavior. Only pass destructive step IDs in `accept` after informed consent. A preview is optional for an ordinary merge. A repair agent must show its preview for independent review and cannot merge itself.
 - `workspace_merge({ rebase: true })` replays commits without queuing a merge. Resolve conflicts, repeat verification, and seek review of the updated change. Confirm the live version after approval.
 

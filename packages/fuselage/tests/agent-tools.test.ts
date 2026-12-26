@@ -47,6 +47,7 @@ import {
 import type { Authority } from '../src/engine/contracts.ts';
 import { FuselageError } from '../src/protocol/errors.ts';
 import { sessionScoped } from '../src/protocol/schema.ts';
+import { expandPermissionScope, permissionScopeOf, scopeMatches } from '../src/engine/agent/permission-scope.ts';
 import { conversationFiles, storeFile } from '../src/engine/agent/tools/files.ts';
 import { RESULT_BYTES, system } from '../src/engine/agent/context.ts';
 import { CallOrigin, HIT_CHARS, OVERVIEW_BYTES } from '../src/engine/agent/tools/types.ts';
@@ -78,13 +79,16 @@ import {
 	Ai,
 	Browser,
 	Bundler,
+	Convert,
+	Drivers,
 	Files,
 	GuestIsolates,
 	Http,
 	Images,
-	Logs
+	Logs,
+	WebRead
 } from '../src/engine/ports.ts';
-import { browserTools } from '../src/engine/agent/browser.ts';
+import { FacilitiesLive } from '../src/engine/facilities.ts';
 import { CONTACT, files_of, skill_of, TRIM } from './support/run-file-trees.ts';
 import {
 	automationSignatures,
@@ -100,7 +104,7 @@ import {
 import { describeWorkspace } from '../src/engine/agent/tools/describe.ts';
 import { pixelSize, tree_digest } from '@norbital-ai/host-api';
 import { machine_bundler, typing_port } from '@norbital-ai/host-api/node';
-import { Approvals, Automations, Callables, Live, Reads, Wake } from '../src/engine/services.ts';
+import { Approvals, Automations, Callables, Facilities, Live, Reads, Wake } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import { audit_shape } from '../src/engine/audit.ts';
@@ -234,7 +238,7 @@ const workspace = Effect.runSync(
 );
 /** Each context's kit host runtime log: its rows (oldest first). */
 const kitLogs = new WeakMap<ToolContext, LogRow[]>();
-/** Each context's kit files origin: what `download` fetches. */
+/** Each context's kit files origin: what `ctx.browser.download` fetches. */
 const kitOrigins = new WeakMap<ToolContext, Map<string, Uint8Array>>();
 const ctx = (
 	over: Partial<Omit<ToolContext, 'engine' | 'jobs'>> = {},
@@ -248,6 +252,20 @@ const ctx = (
 			approvals = Context.get(native, Approvals),
 			files = Context.get(native, Files);
 		const tenant = TenantDb.typed({ ...db, ...engine.db });
+		// a script's facilities, over the ports this test gives in place of the kit's
+		const web = engine.web ?? Context.get(native, WebRead),
+			browser = engine.browser ?? Context.get(native, Browser),
+			ports = Layer.mergeAll(
+				Layer.succeed(WebRead, web),
+				Layer.succeed(Browser, browser),
+				Layer.succeed(Convert, engine.convert ?? Context.get(native, Convert))
+			);
+		const facilities = Context.get(
+			yield* Effect.scoped(
+				Layer.build(FacilitiesLive.pipe(Layer.provide(ports), Layer.provide(Layer.succeedContext(native))))
+			),
+			Facilities
+		);
 		const x: ToolContext = {
 			engine: {
 				manifest: m,
@@ -267,6 +285,10 @@ const ctx = (
 				images: engine.images ?? Context.get(native, Images),
 				...(engine.read === undefined ? {} : { read: engine.read }),
 				...(engine.convert === undefined ? {} : { convert: engine.convert }),
+				facilities,
+				web,
+				browser,
+				drivers: engine.drivers ?? Context.get(native, Drivers),
 				guest: engine.guest ?? Context.get(native, GuestIsolates),
 				...(engine.http === undefined ? {} : { http: engine.http }),
 				...(engine.bundler === undefined ? {} : { bundler: engine.bundler }),
@@ -302,7 +324,6 @@ const ctx = (
 			logs: Context.get(native, Logs),
 			mcpTools: [],
 			host_tools: [],
-			browser_tools: [],
 			receipts: [],
 			audience: 'staff',
 			reading: new Set(),
@@ -353,9 +374,9 @@ const logRows = (
 		log.push({ run: null, conversation: null, turn: null, ...row, id: String(log.length + 1) });
 };
 /** The native catalogue exposes fixed model tools and the operations this actor can discover. */
-const names = (x: ToolContext) => Effect.map(catalogue(x), (c) => c.available.map((t) => t.name));
+const names = (x: ToolContext) => Effect.map(catalogue(x), (c) => c.direct.map((t) => t.name));
 const tool = (x: ToolContext, name: string) =>
-	Effect.map(catalogue(x), (c) => c.available.find((tool) => tool.name === name));
+	Effect.map(catalogue(x), (c) => c.direct.find((tool) => tool.name === name));
 const requiredTool = (x: ToolContext, name: string) =>
 	Effect.flatMap(tool(x, name), (t) =>
 		t === undefined ? Effect.die(new Error(`missing tool ${name}`)) : Effect.succeed(t)
@@ -432,6 +453,35 @@ const transforming = (
 			})
 	}
 });
+/** A page as a browser shows it. */
+const page = (url: string) => ({ url, title: null, text: 'Page' });
+/** A host's browser that only says where each call went. */
+const browsing = (calls: Json[] = []): Browser['Service'] => ({
+	navigate: (profile, to) =>
+		Effect.sync(() => {
+			const url = 'url' in to ? to.url : 'about:blank';
+			calls.push({ profile, to: url });
+			return page(url);
+		}),
+	openWorkspace: (profile, target, caller) =>
+		Effect.sync(() => {
+			calls.push({ profile, path: target.path ?? '/', conversation: caller.conversation });
+			return { ...page('https://live.test/app/x'), page: 'ok' };
+		}),
+	snapshot: () => Effect.succeed(page('https://law.example/')),
+	act: (profile, steps) =>
+		Effect.sync(() => {
+			calls.push({ profile, steps: steps.length });
+			return page('https://law.example/');
+		}),
+	evaluate: () => Effect.succeed(null),
+	screenshot: () => Effect.succeed(PNG),
+	download: () => Effect.die('unused download'),
+	close: () => Effect.void,
+	scoped: () => Effect.die('unused scoped')
+});
+/** One call of `ctx` as a script makes it. */
+const called = (x: ToolContext, code: string) => result(x, 'run_js', { code: `return ${code};` });
 /** describe_workspace's whole answer for one name: its summary and its card. */
 const described = (x: ToolContext, name: string) =>
 	Effect.map(
@@ -445,8 +495,7 @@ const declared = (m: EngineManifest, a: Authority) => automationSignatures(m, sc
 const takenBy = (m: EngineManifest, a: Authority, act: string, tenant = 'agent-tools-describe') =>
 	Effect.gen(function* () {
 		const expr = `import('@norbital-ai/fuselage').WriteInput<"${act}">`;
-		const scripted = fixedTools('staff', false, { source: false, delegation: false }).filter((t) => t.caller === 'script');
-		const preamble = buildCodeModeScopeDts({ manifest: m, authority: a, scope: scopeOf(m, a) }, scripted, { http: false, files: true });
+		const preamble = buildCodeModeScopeDts({ manifest: m, authority: a, scope: scopeOf(m, a) }, { files: true });
 		const { answer } = yield* (yield* checker).describe(scriptWorkspace(tenant), {
 			preamble,
 			expressions: [expr]
@@ -592,42 +641,58 @@ describe('native question and browser boundaries', () => {
 				]);
 			})
 	);
-	it.effect(
-		'offers user-tab navigation only to the web root while fleet browsing stays separate',
-		() =>
-			Effect.gen(function* () {
-				const fleet: HostTool = {
-					name: 'browser',
-					caller: 'script',
-					description: 'Fleet browser',
-					input: { type: 'object' },
-					behavior: {},
-					read_only: true,
-					call: async () => ({ ok: true })
-				};
-				const base = yield* ctx({ browser_tools: [fleet] });
-				expect(yield* names(base)).toContain('browser');
-				expect(yield* names(base)).not.toContain('page');
-				expect(
-					yield* names({
-						...base,
-						authority: {
-							...base.authority,
-							preview: { by: 'admin', team: null, impersonate: true }
-						}
-					})
-				).not.toContain('browser');
-				for (const over of [
-					{ inApp: false },
-					{ child: true },
-					{ conv: { ...base.conv, run: 'daily-report' } },
-					{ conv: { ...base.conv, owner: null, envoy: 'desk-envoy', integration: 'desk' } }
-				]) {
-					const available = yield* names(yield* ctx({ browser_tools: [fleet], ...over }));
-					expect(available).not.toContain('page');
-					expect(available).toContain('browser');
-				}
-			})
+	it.effect("a script has a browser of its own where the host gives one and the actor may use it", () =>
+		Effect.gen(function* () {
+			const browser = browsing(),
+				drives = (over: Parameters<typeof ctx>[0], engine: Parameters<typeof ctx>[1] = { browser }) =>
+					Effect.map(Effect.flatMap(ctx(over, engine), catalogue), (c) => ({
+						// the whole browser, not the download alone
+						navigates: c.api.includes('    navigate('),
+						sees: c.direct.some(({ name }) => name === 'view_page')
+					}));
+			const base = yield* ctx();
+			for (const over of [
+				{},
+				{ inApp: false },
+				{ child: true },
+				{ conv: { ...base.conv, run: 'daily-report' } },
+				{ authority: member({ tools: ['browser'] }) }
+			])
+				expect(yield* drives(over)).toEqual({ navigates: true, sees: true });
+			for (const over of [
+				{ mode: 'plan' as const },
+				{ authority: member() },
+				{ authority: { ...base.authority, preview: { by: 'admin', team: null, impersonate: true as const } } }
+			])
+				expect(yield* drives(over)).toEqual({ navigates: false, sees: false });
+			// no browser on this host
+			expect(yield* drives({}, {})).toEqual({ navigates: false, sees: false });
+		})
+	);
+	it.live("ctx.browser drives the person's own tab of this conversation, and view_page brings its picture into view", () =>
+		Effect.gen(function* () {
+			const calls: Json[] = [],
+				x = yield* ctx({}, { browser: browsing(calls) }),
+				profile = 'person:ann\u0000c1';
+			expect(yield* called(x, "(await ctx.browser.navigate('https://law.example/')).url")).toMatchObject({
+				result: 'https://law.example/'
+			});
+			expect(yield* called(x, "(await ctx.browser.act([{ click: 'e1' }, { click: 'e2' }])).text")).toMatchObject({ result: 'Page' });
+			expect(calls).toEqual([
+				{ profile, to: 'https://law.example/' },
+				{ profile, steps: 2 }
+			]);
+			expect(yield* result(x, 'view_page', {})).toMatchObject({ result: { attached: expect.stringContaining('2×1 px'), files: [{ mime: 'image/png' }] } });
+			expect(x.files.map(({ mime }) => mime)).toEqual(['image/png']);
+			// a workspace page is opened as the person, in the same tab
+			expect(yield* result(x, 'view_page', { workspace: { environment: 'live', path: '/app/x' } })).toMatchObject({
+				result: { page: 'ok', url: 'https://live.test/app/x' }
+			});
+			expect(calls.at(-1)).toEqual({ profile, path: '/app/x', conversation: 'c1' });
+			expect(yield* result(x, 'view_page', { workspace: { environment: 'live', path: '//evil.example' } })).toMatchObject({
+				result: { error: expect.stringContaining("Invalid parameters for tool 'view_page'") }
+			});
+		})
 	);
 });
 describe('job waits', () => {
@@ -722,7 +787,7 @@ it.effect('omits the script API and instructions when the host has no guest runt
 		const x = yield* ctx();
 		const c = yield* catalogue({ ...x, engine: { ...x.engine, guest: undefined } });
 		expect(c.direct.map((t) => t.name)).not.toContain('run_js');
-		expect(c.available.some((t) => t.caller === 'script')).toBe(false);
+		expect(c.api).toBe('');
 		expect(system({ api: c.api, authors: false })).not.toContain('# Code Mode');
 	})
 );
@@ -735,15 +800,8 @@ it.effect(
 				for (const mode of ['agent', 'plan'] as const)
 					for (const child of [false, true]) {
 						const c = yield* catalogue(yield* ctx({ audience, child, mode }));
-						const direct = c.direct.map((t) => t.name).sort();
-						expect(direct).toEqual(
-							c.available
-								.filter((t) => t.caller !== 'script')
-								.map((t) => t.name)
-								.sort()
-						);
-						for (const tool of c.available.filter((t) => t.caller === 'script'))
-							expect(c.api).toMatch(new RegExp(`\n {2}${tool.name}\\(input`));
+						for (const tool of c.direct) expect(tool.caller, tool.name).toBe('direct');
+						expect(c.api).toContain('declare const ctx: {');
 						const script = c.direct.find((t) => t.name === 'run_js');
 						expect(script?.input).not.toHaveProperty('properties.file');
 						expect(script?.input).not.toHaveProperty('properties.args');
@@ -795,7 +853,7 @@ describe('job steering lines', () => {
 					const hostLine = lines.find((line) => line.text.startsWith(`[job ${host} done]`));
 					const runLine = lines.find((line) => line.text.startsWith(`[job ${run} done]`));
 					expect(hostLine?.text).toContain(
-						`Read it whole with tools.read_output({ call: "${host}" }) in run_js.`
+						`Read the rest with read_output { call: "${host}" }.`
 					);
 					expect(hostLine?.text.length).toBeLessThan(big.length);
 					expect(hostLine?.meta).toEqual({
@@ -920,9 +978,7 @@ describe('tool schemas', () => {
 				};
 				const tools = [
 					...(yield* catalogue(yield* ctx({ inApp: false, audience: 'channel' }))).direct,
-					...(yield* catalogue(yield* ctx({ inApp: false, audience: 'channel' }))).available,
-					...(yield* catalogue(yield* ctx({ workspace, authority: member() }))).direct,
-					...(yield* catalogue(yield* ctx({ workspace, authority: member() }))).available
+					...(yield* catalogue(yield* ctx({ workspace, authority: member() }))).direct
 				];
 				expect(tools.map((t) => t.name)).toEqual(
 					expect.arrayContaining(['run_js', 'workspace_grep', 'workspace_glob'])
@@ -1798,7 +1854,6 @@ describe('reading the source is every staff member’s; changing it is an admini
 	};
 	const host = (name: string, o: Partial<HostTool> = {}): HostTool => ({
 		name,
-		caller: name.startsWith('workspace_') ? 'direct' : 'script',
 		description: name,
 		behavior: {},
 		input: { type: 'object', properties: {} },
@@ -2420,7 +2475,7 @@ describe('describe_workspace', () => {
 				expect(adminPrompt).toContain(
 					'Administrators hold full access across all workspace models and settings regardless of team policies'
 				);
-				expect(adminPrompt).toContain('Every other tool, `describe_workspace` too, is a call of its own, never in a script.');
+				expect(adminPrompt).toContain('Every tool of yours, `describe_workspace` too, is a call of its own, never in a script.');
 				const staffPrompt = system({
 					authors: false,
 					authority: staffAuth,
@@ -2647,7 +2702,7 @@ it.effect(
 			]);
 			// the Assistant's and retention's current values, and the models a setting may name
 			expect(system).toContain(
-				'assistant now: {"system1":null,"system2":null,"models":[],"system":{"automations":true}}; ctx.settings.set_agent(change: { models?: string[]; '
+				'assistant now: {"system1":null,"system2":null,"models":[],"system":{"automations":true}}; ctx.settings.set_agent(change: { system1?, system2?: null | string; models?: string[]; '
 			);
 			expect(yield* described(x, 'system.models')).toContain(
 				"System 1 models: fast-a\nSystem 2 and members' models: model-a"
@@ -2949,7 +3004,7 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 					result: { error: expect.not.stringContaining('workspace_read') }
 				});
 				expect(yield* result(x, 'read_file', { id: 'call_7' })).toEqual({
-					result: { error: expect.stringContaining('tools.read_output({ call: "call_7" })') }
+					result: { error: expect.stringContaining('read_output { call: "call_7" }') }
 				});
 				// staff with the workspace's source: the answer names the tool that reads it
 				const workspace: WorkspacePort = { files: async () => [], read: async () => null };
@@ -2995,15 +3050,11 @@ describe('read_file parses a file: filed in the outputs, read in windows', () =>
 	it.live('a read answers its lines every time: nothing is withheld as already read', () =>
 		Effect.gen(function* () {
 			const { x, id } = yield* scan();
-			const count = {
-				code: `const r = await tools.read_file({ id: '${id}', offset: 1, limit: 4 }); return r.split('\\n').filter((l) => /^\\d+: /.test(l)).length;`
-			};
-			expect(yield* result(x, 'run_js', count)).toMatchObject({ result: '4' });
 			for (let again = 0; again < 2; again++)
-				expect(yield* result(x, 'read_file', { id: 'o1', offset: 1, limit: 4 })).toMatchObject({
-					result: expect.stringContaining('\n3: Plates: 15\n')
-				});
-			expect(yield* result(x, 'run_js', count)).toMatchObject({ result: '4' });
+				for (const file of [id, 'o1'])
+					expect(yield* result(x, 'read_file', { id: file, offset: 1, limit: 4 })).toMatchObject({
+						result: expect.stringContaining('\n3: Plates: 15\n')
+					});
 		})
 	);
 	it.effect('a large page comes whole and in enlarged parts, which make room for the next one', () =>
@@ -4076,7 +4127,9 @@ describe('wait', () => {
 	);
 });
 describe('convert', () => {
-	it.effect('converts the markdown it is given and stores the file for the person', () =>
+	const saved = (answer: ToolAnswer) =>
+		Schema.decodeUnknownSync(Schema.Struct({ result: Schema.fromJsonString(Schema.Json) }))(answer).result;
+	it.live('converts the markdown it is given and stores the file for the person', () =>
 		Effect.gen(function* () {
 			const asked: string[] = [];
 			const x = yield* ctx(
@@ -4093,14 +4146,12 @@ describe('convert', () => {
 				}
 			);
 			expect(
-				yield* result(x, 'convert', { source: { markdown: '# Hi' }, to: 'pdf', name: 'Report.pdf' })
-			).toMatchObject({
-				result: { name: 'Report.pdf', mime: 'application/pdf', size: 4 }
-			});
+				saved(yield* called(x, "await ctx.convert.document({ markdown: '# Hi' }, { to: 'pdf', name: 'Report.pdf' })"))
+			).toMatchObject({ name: 'Report.pdf', mime: 'application/pdf', size: 4 });
 			expect(asked).toEqual(['pdf:# Hi']);
 		})
 	);
-	it.effect('prints a stored Office file to PDF by its id, and nothing the caller cannot read', () =>
+	it.live('prints a stored Office file to PDF by its id, and nothing the caller cannot read', () =>
 		Effect.gen(function* () {
 			const asked: string[] = [];
 			const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -4113,18 +4164,15 @@ describe('convert', () => {
 					return { files: [{ name: 'Quote.pdf', bytes: new Uint8Array([37, 80, 68, 70, 45]) }], log: '' };
 				})
 			);
-			expect(yield* result(x, 'convert', { source: { file: { id } }, to: 'pdf', name: 'Quote v2.pdf' })).toMatchObject({
-				result: { name: 'Quote v2.pdf', mime: 'application/pdf', size: 5 }
-			});
+			const print = (source: Json, to = 'pdf') =>
+				called(x, `await ctx.convert.document(${JSON.stringify(source)}, { to: '${to}', name: 'Quote v2.pdf' })`);
+			expect(saved(yield* print({ file: { id } }))).toMatchObject({ name: 'Quote v2.pdf', mime: 'application/pdf', size: 5 });
 			expect(asked).toEqual(['[["Quote.docx"],{"to":"pdf"}]']);
-			for (const [input, why] of [
-				[{ source: { file: { id } }, to: 'docx' }, 'converts to pdf'],
-				[{ source: { file: { id }, markdown: '# Hi' }, to: 'pdf' }, 'markdown'],
-				[{ source: { file: { id: randomUUID() } }, to: 'pdf' }, 'No file you can read']
+			for (const [answer, why] of [
+				[yield* print({ file: { id } }, 'docx'), 'pdf'],
+				[yield* print({ file: { id: randomUUID() } }), 'No file you can read']
 			] as const)
-				expect(yield* result(x, 'convert', { name: 'a', ...input })).toMatchObject({
-					result: { error: expect.stringContaining(why) }
-				});
+				expect(answer).toMatchObject({ result: { error: expect.stringContaining(why) } });
 			expect(asked).toHaveLength(1);
 		})
 	);
@@ -4229,43 +4277,45 @@ describe('ffmpeg', () => {
 		})
 	);
 });
-describe('download', () => {
+describe("a script's files", () => {
 	const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
-	it.effect("keeps a media URL as the person's output file, with the host's key and sha256", () =>
+	const Kept = Schema.Struct({
+		result: Schema.fromJsonString(Schema.Struct({ id: Schema.String, name: Schema.String, mime: Schema.String }))
+	});
+	const download = (x: ToolContext, url: string) => called(x, `await ctx.browser.download('${url}')`);
+	/** A context whose conversation is a row, so its files join it. */
+	const conversing = Effect.fnUntraced(function* (over: Parameters<typeof ctx>[0] = {}, engine: Parameters<typeof ctx>[1] = {}) {
+		const x = yield* ctx(over, engine);
+		x.conv = { ...x.conv, id: randomUUID() };
+		yield* x.engine.db.write({ text: "INSERT INTO sys_conversation (id, owner) VALUES ($1, 'ann')", params: [x.conv.id] });
+		return x;
+	});
+	const rowOf = (x: ToolContext, id: string) =>
+		Effect.map(
+			x.engine.db.rows(Schema.Struct({ key: Schema.String, sha256: Schema.String, field: Schema.String }), {
+				text: 'SELECT key, sha256, field FROM sys_file WHERE id = $1',
+				params: [id]
+			}),
+			first
+		);
+	it.live("ctx.browser.download keeps a media URL as the person's output file, with the host's key and sha256", () =>
 		Effect.gen(function* () {
-			const x = yield* ctx({ approved: () => true });
+			const x = yield* conversing({ approved: () => true });
 			kitOrigins.get(x)?.set('https://law.example/seal.png?v=2', png);
-			const answer = yield* result(x, 'download', { url: 'https://law.example/seal.png?v=2' });
-			expect(answer).toMatchObject({
-				result: {
-					saved: 'seal.png',
-					mime: 'image/png',
-					bytes: png.byteLength,
-					file: { name: 'seal.png', mime: 'image/png', size: png.byteLength }
-				}
-			});
-			const file = Schema.decodeUnknownSync(
-				Schema.Struct({ result: Schema.Struct({ file: Schema.Struct({ id: Schema.String }) }) })
-			)(answer).result.file;
-			const row = first(
-				yield* x.engine.db.rows(
-					Schema.Struct({ key: Schema.String, sha256: Schema.String, field: Schema.String }),
-					{ text: 'SELECT key, sha256, field FROM sys_file WHERE id = $1', params: [file.id] }
-				)
-			);
+			const { result: file } = Schema.decodeUnknownSync(Kept)(yield* download(x, 'https://law.example/seal.png?v=2'));
+			expect(file).toMatchObject({ name: 'seal.png', mime: 'image/png' });
+			const row = yield* rowOf(x, file.id);
 			expect(row).toMatchObject({
 				sha256: createHash('sha256').update(png).digest('hex'),
 				field: 'sys_conversation.outputs'
 			});
 			// the row names the blob the host stored: the engine never held the bytes
-			const files = x.engine.files;
-			if (files === undefined) throw new Error('the kit stores files');
-			expect([...(yield* files.get(row.key, 100))]).toEqual([...png]);
+			expect([...(yield* required(x.engine.files).get(row.key, 100))]).toEqual([...png]);
 		})
 	);
-	it.effect("answers the host's refusal as the tool's error, and stores nothing", () =>
+	it.live("a download answers the host's refusal, and stores nothing; without a browser it waits for the person", () =>
 		Effect.gen(function* () {
-			const x = yield* ctx({ approved: () => true }),
+			const x = yield* conversing({ approved: () => true }),
 				stored = () =>
 					x.engine.db.rows(Schema.Struct({ id: Schema.String }), {
 						text: 'SELECT id FROM sys_file',
@@ -4273,36 +4323,59 @@ describe('download', () => {
 					});
 			const before = yield* stored();
 			kitOrigins.get(x)?.set('https://law.example/index.ts', new TextEncoder().encode('export {}'));
-			expect(yield* result(x, 'download', { url: 'https://law.example/index.ts' })).toEqual({
-				result: { error: expect.stringContaining('neither media') }
-			});
-			expect(yield* result(x, 'download', { url: 'https://law.example/gone.png' })).toEqual({
-				result: { error: 'The URL answered 404.' }
-			});
+			for (const [name, why] of [
+				['index.ts', 'neither media'],
+				['gone.png', 'The URL answered 404.']
+			] as const)
+				expect(yield* download(x, `https://law.example/${name}`)).toMatchObject({
+					result: { error: expect.stringContaining(why) }
+				});
 			expect(yield* stored()).toEqual(before);
+			expect(yield* download(yield* conversing(), 'https://law.example/seal.png')).toMatchObject({
+				confirm: true,
+				scope: 'tool:browser'
+			});
 		})
 	);
-	it.effect('is offered only to a person in the app', () =>
+	it.effect('downloads only for a person in the app, or through a browser of the actor', () =>
 		Effect.gen(function* () {
-			expect(yield* names(yield* ctx())).toContain('download');
-			expect(yield* names(yield* ctx({ inApp: false }))).not.toContain('download');
+			const downloads = (...given: Parameters<typeof ctx>) =>
+				Effect.map(Effect.flatMap(ctx(...given), catalogue), (c) => c.api.includes('    download('));
+			expect(yield* downloads()).toBe(true);
+			for (const over of [{ inApp: false }, { child: true }, { mode: 'plan' as const }, { audience: 'channel' as const }])
+				expect(yield* downloads(over)).toBe(false);
+			expect(yield* downloads({ inApp: false }, { browser: browsing() })).toBe(true);
+		})
+	);
+	it.live('ctx.files takes bytes and gives them back, and reads only what the person may', () =>
+		Effect.gen(function* () {
+			const x = yield* conversing();
+			const answer = yield* called(
+				x,
+				"await (async () => { const file = await ctx.files.put(new Uint8Array([7, 8, 9]), { name: 'three.bin', mime: 'text/plain' }); return { ...file, bytes: Array.from(await ctx.files.get(file)), meta: (await ctx.files.meta(file)).bytes }; })()"
+			);
+			const { result: file } = Schema.decodeUnknownSync(
+				Schema.Struct({
+					result: Schema.fromJsonString(
+						Schema.Struct({ id: Schema.String, name: Schema.String, bytes: Schema.Array(Schema.Int), meta: Schema.Int })
+					)
+				})
+			)(answer);
+			expect(file).toMatchObject({ name: 'three.bin', bytes: [7, 8, 9], meta: 3 });
+			expect(yield* rowOf(x, file.id)).toMatchObject({ field: 'sys_conversation.outputs' });
+			const read = `await ctx.files.meta({ id: '${file.id}' })`;
+			for (const other of [
+				{ ...x, authority: member({ id: 'bob' }), conv: { ...x.conv, id: randomUUID(), owner: 'bob' } },
+				{ ...x, authority: member({ external: true, id: 'guest' }), conv: { ...x.conv, id: randomUUID(), owner: 'guest' } }
+			])
+				expect(yield* called(other, read)).toMatchObject({
+					result: { error: expect.stringContaining('No file you can read') }
+				});
+			// a plan keeps nothing
 			expect(
-				yield* names(
-					yield* ctx({
-						authority: {
-							...member({ admin: true }),
-							actor: { kind: 'system', run: 'r1', by: { automation: 'drift' } }
-						}
-					})
-				)
-			).not.toContain('download');
+				yield* called({ ...x, mode: 'plan' }, "await ctx.files.put(new Uint8Array([1]), { name: 'a.txt', mime: 'text/plain' })")
+			).toMatchObject({ result: { error: expect.stringContaining('Plan mode') } });
 		})
-	);
-	it.effect('a turn with a browser downloads through it, with its sign-ins', () =>
-		Effect.gen(function* () {
-			const host_tools = browserTools(yield* Browser);
-			expect(yield* names(yield* ctx({ host_tools }))).not.toContain('download');
-		}).pipe(Effect.provide(Browser.fromAbi(off)))
 	);
 });
 describe('run_js', () => {
@@ -4351,27 +4424,27 @@ describe('run_js', () => {
 	);
 	it.live('checks the whole batch before dispatch and bounds concurrent requests', () =>
 		Effect.gen(function* () {
-			const { asked, http } = origin();
+			const asked: string[] = [];
 			let active = 0,
 				peak = 0;
 			const x = yield* ctx(
 				{},
 				{
-					http: {
-						fetch: (request, options) =>
+					web: {
+						read: (url) =>
 							Effect.gen(function* () {
 								peak = Math.max(peak, ++active);
 								yield* Effect.yieldNow;
 								active--;
-								return yield* http.fetch(request, options);
+								asked.push(url);
+								return { url, title: null, text: 'text' };
 							})
 					}
 				}
 			);
 			const batch = (n: number) =>
 				run(x, {
-					http: true,
-					code: `return (await Promise.all(Array.from({ length: ${n} }, (_, i) => http({ url: 'https://api.test/' + i })))).length`
+					code: `return (await Promise.all(Array.from({ length: ${n} }, (_, i) => ctx.web.read('https://api.test/' + i)))).length`
 				});
 			expect(yield* batch(201)).toMatchObject({
 				result: { limit: 'calls', error: expect.stringContaining('200') }
@@ -4384,20 +4457,18 @@ describe('run_js', () => {
 			expect(peak).toBeGreaterThan(0);
 		})
 	);
-	it.live(
-		'counts HTTP against the same total as tool calls and stops before the extra request',
-		() =>
-			Effect.gen(function* () {
-				const { asked, http } = origin();
-				const x = yield* ctx({}, { http });
-				expect(
-					yield* run(x, {
-						http: true,
-						code: "for(let i=0;i<201;i++) await http({url:'https://api.test/'+i}); return 'unbounded';"
-					})
-				).toMatchObject({ result: { limit: 'calls', error: expect.stringContaining('200') } });
-				expect(asked).toHaveLength(200);
-			})
+	it.live('a call at a time spends the same total, and stops before the extra one', () =>
+		Effect.gen(function* () {
+			let read = 0;
+			const x = yield* ctx(
+				{},
+				{ web: { read: (url) => Effect.sync(() => (read++, { url, title: null, text: '' })) } }
+			);
+			expect(
+				yield* run(x, { code: "for (let i = 0; i < 201; i++) await ctx.web.read('https://api.test/' + i); return 'unbounded';" })
+			).toMatchObject({ result: { limit: 'calls', error: expect.stringContaining('200') } });
+			expect(read).toBe(200);
+		})
 	);
 	it.live('classifies a host refusal and lets the next smaller run succeed', () =>
 		Effect.gen(function* () {
@@ -5005,63 +5076,132 @@ describe('run_js', () => {
 				expect(asked).toEqual([]);
 			})
 	);
-	it.live('calls an API through the engine over http: no redirects, at most 4 MiB', () =>
+	it.live("a skill's file fetches where it is asked and granted: no redirects, at most 4 MiB, a send held for the person", () =>
 		Effect.gen(function* () {
-			const { asked, http } = origin();
-			const x = yield* ctx({}, { http });
-			expect(
-				yield* run(x, {
-					http: true,
-					code:
-						"const r = await http({ url: 'https://api.test/stock', headers: { accept: 'application/json' } });\n" +
-						'const rows = JSON.parse(r.text);\n' +
-						"return { status: r.status, type: r.headers['content-type'], lines: rows.length, value: rows.reduce((a, x) => a + x.qty * x.price, 0) };"
+			const { x, asked } = yield* programs();
+			const skills = {
+				fixture: skill_of({
+					'SKILL.md': '---\ndescription: Fetches\n---\n',
+					'index.js': [
+						'try {',
+						"	const [, , method] = process.argv;",
+						"	const r = await fetch('https://api.test/stock', { method, headers: { accept: 'application/json' }, ...(method === 'POST' ? { body: 'x' } : {}) });",
+						'	console.log(r.status, (await r.json()).length);',
+						'} catch (e) {',
+						'	console.log(e.message);',
+						'	process.exitCode = 1;',
+						'}',
+						'export {};'
+					].join('\n')
 				})
-			).toMatchObject({
-				result: JSON.stringify({
-					status: 200,
-					type: 'application/json',
-					lines: 3,
-					value: rows.reduce((a, r) => a + r.qty * r.price, 0)
-				})
-			});
+			};
+			const fetching = (at: ToolContext, method: string, http?: Json) =>
+				run({ ...at, skills }, { file: 'fixture/index.js', args: [method], ...(http === undefined ? {} : { http }) });
+			expect(yield* fetching(x, 'GET')).toMatchObject({ result: { exitCode: 1 } });
+			expect(asked).toEqual([]);
+			expect(yield* fetching(x, 'GET', true)).toMatchObject({ result: { console: ['200 3'], exitCode: 0 } });
 			expect(asked).toEqual([
 				[
-					{
-						method: 'GET',
-						url: 'https://api.test/stock',
-						headers: [['accept', 'application/json']]
-					},
+					{ method: 'GET', url: 'https://api.test/stock', headers: [['accept', 'application/json']] },
 					{ redirects: 0, max_bytes: 4 * 1024 * 1024 }
 				]
 			]);
+			// `true` only reads; to send, the person confirms the run
+			expect(yield* fetching(x, 'POST', true)).toMatchObject({
+				result: { console: [expect.stringContaining("needs http: 'send'")], exitCode: 1 }
+			});
+			expect(yield* fetching(x, 'POST', 'send')).toEqual({ confirm: true });
+			expect(asked).toHaveLength(1);
+			expect(yield* fetching({ ...x, approved: () => true }, 'POST', 'send')).toMatchObject({ result: { exitCode: 0 } });
+			expect(asked.map(([request]) => request.method)).toEqual(['GET', 'POST']);
+			for (const restricted of [
+				{ ...x, child: true },
+				{ ...x, mode: 'plan' as const }
+			]) {
+				const readOnly = yield* requiredTool(restricted, 'run_js');
+				expect(readOnly.input).toHaveProperty('properties.http.type', 'boolean');
+			}
+			expect(yield* fetching({ ...x, authority: member({ id: 'ann' }) }, 'GET', true)).toMatchObject({
+				result: { error: expect.any(String) }
+			});
+			expect(asked).toHaveLength(2);
 		})
 	);
-	it.live(
-		'a script looks up what the model does, and a tool of the turn alone answers to be called there',
-		() =>
-			Effect.gen(function* () {
-				const draft: WorkspacePort = {
-					files: async () => ['src/example.ts'],
-					read: async (path) => (path === 'src/example.ts' ? 'first\nsecond\n' : null)
-				};
-				const authority = member({ admin: true }),
-					x = yield* ctx({ draft, authority }),
-					checked = yield* ctx({
-						draft,
-						authority,
-						typeService: yield* typingPortFor(manifest, 'agent-tools-direct')
-					});
-				const said = (at: ToolContext, code: string) => Effect.map(run(at, { code }), (answer) => JSON.stringify(answer));
-				for (const at of [x, checked]) {
-					expect(yield* said(at, "return await tools.workspace_read({ path: 'src/example.ts' })")).toContain('second');
-					expect(yield* said(at, "return await tools.describe_workspace({ names: ['tasks'] })")).toContain('rows of \\"default\\"');
-				}
-				expect(yield* said(x, "return await tools.ask({ questions: [] })")).toContain(
-					"A script cannot call 'ask': call it directly as its own tool call."
-				);
-				expect(yield* said(checked, 'return await tools.ask({ questions: [] })')).toContain("Property 'ask' does not exist");
-			})
+	it.live("a script has the SDK and no tool of the model's: none by name, none across the bridge", () =>
+		Effect.gen(function* () {
+			let ran = 0;
+			const host: HostTool = {
+				name: 'lookup',
+				description: 'lookup',
+				behavior: {},
+				input: { type: 'object', properties: {} },
+				read_only: true,
+				call: async () => (ran++, { ok: true })
+			};
+			const authority = member({ admin: true }),
+				x = yield* ctx({ authority, host_tools: [host] }),
+				checked = yield* ctx({
+					authority,
+					host_tools: [host],
+					typeService: yield* typingPortFor(manifest, 'agent-tools-direct')
+				});
+			expect(yield* run(x, { code: 'return typeof tools;' })).toEqual({ result: 'undefined' });
+			for (const member of ['tool', 'lookup', 'describe_workspace', 'http'])
+				expect(
+					yield* run(x, {
+						code: `return await globalThis[Symbol.for('norbital.fuselage.call')]('${member}', ['lookup', {}]).catch((e) => e.message);`
+					}),
+					member
+				).toMatchObject({ result: `a script has no '${member}'` });
+			expect(ran).toBe(0);
+			expect(yield* run(checked, { code: 'return await tools.lookup({});' })).toMatchObject({
+				result: { diagnostics: [{ message: "Cannot find name 'tools'." }] }
+			});
+			// the call it takes instead is the model's own
+			expect((yield* catalogue(x)).direct.map(({ name }) => name)).toContain('lookup');
+			expect(yield* result(x, 'lookup', {})).toEqual({ result: { ok: true } });
+		})
+	);
+	it.live('ctx.request goes through a connection the person may use, and waits for them where it changes something', () =>
+		Effect.gen(function* () {
+			const native = yield* workspace,
+				{ links } = Context.get(native, TestWorkspace).fakes;
+			const x = yield* ctx();
+			const [own, theirs, shared] = [randomUUID(), randomUUID(), randomUUID()];
+			yield* x.engine.db.write({
+				text: "INSERT INTO sys_user (id, email, name, kind) VALUES ('ann', 'ann@example.test', 'Ann', 'staff'), ('bob', 'bob@example.test', 'Bob', 'staff') ON CONFLICT DO NOTHING",
+				params: []
+			});
+			yield* x.engine.db.write({
+				text: "INSERT INTO sys_integration (id, integration, name, owner, active, configuration) VALUES ($1, 'forge', 'Mine', 'ann', true, '{}'), ($2, 'forge', 'Bob', 'bob', true, '{}'), ($3, 'forge', 'Everyone', NULL, true, '{}')",
+				params: [own, theirs, shared]
+			});
+			const sent: Json[] = [];
+			links.answer = (instance, op) =>
+				Effect.sync(() => {
+					sent.push({ instance, op });
+					return { status: 200, headers: {}, body: { ok: true } };
+				});
+			const ask = (at: ToolContext, to: string, method: string) =>
+				called(at, `await ctx.request('${to}', { method: '${method}', path: '/repos/east/calc', output: { kind: 'json' } })`);
+			expect(yield* ask(x, own, 'GET')).toMatchObject({ result: expect.stringContaining('ok') });
+			expect(yield* ask(x, shared, 'GET')).toMatchObject({ result: expect.stringContaining('ok') });
+			expect(sent).toHaveLength(2);
+			// a colleague's own connection is never another's, an administrator's included
+			expect(yield* ask(x, theirs, 'GET')).toMatchObject({ result: { error: expect.any(String) } });
+			expect(yield* ask(x, own, 'POST')).toMatchObject({ confirm: true, scope: 'tool:request' });
+			for (const barred of [{ ...x, child: true }, { ...x, mode: 'plan' as const }])
+				expect(yield* ask(barred, own, 'POST')).toMatchObject({ result: { error: expect.any(String) } });
+			expect(sent).toHaveLength(2);
+			// a workspace connection the integration does not lend is its administrators'
+			const staff = { ...x, authority: member({ tools: ['http'] }) };
+			expect(yield* ask(staff, own, 'GET')).toMatchObject({ result: expect.stringContaining('ok') });
+			expect(yield* ask(staff, shared, 'GET')).toMatchObject({ result: { error: expect.any(String) } });
+			expect(sent).toHaveLength(3);
+			// without a policy for the web, a script has no such call
+			expect(yield* onCtx({ ...x, authority: member() }, 'request')).toBe(false);
+			yield* x.engine.db.write({ text: 'DELETE FROM sys_integration WHERE id IN ($1, $2, $3)', params: [own, theirs, shared] });
+		})
 	);
 	it.live('its input is typed by the value given', () =>
 		Effect.gen(function* () {
@@ -5203,7 +5343,7 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 			]);
 		})
 	);
-	it.live('has no require, process, fetch, delayed timers or http', () =>
+	it.live('has no require, process, fetch, delayed timers, http or tools', () =>
 		Effect.gen(function* () {
 			const x = yield* ctx();
 			expect(
@@ -5212,7 +5352,7 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 						code:
 							'let delayed;\n' +
 							"try { setTimeout(() => {}, 10); delayed = 'ran'; } catch (e) { delayed = e.message; }\n" +
-							'return { require: typeof require, process: typeof process, fetch: typeof fetch, setInterval: typeof setInterval, http: typeof http, delayed };'
+							'return { require: typeof require, process: typeof process, fetch: typeof fetch, setInterval: typeof setInterval, http: typeof http, tools: typeof tools, delayed };'
 					})
 				)
 			).toEqual({
@@ -5221,7 +5361,8 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 					process: 'undefined',
 					fetch: 'undefined',
 					setInterval: 'undefined',
-					http: 'function',
+					http: 'undefined',
+					tools: 'undefined',
 					delayed: expect.stringContaining('no clock')
 				}
 			});
@@ -5246,41 +5387,6 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 			});
 		})
 	);
-	it.live("http: true only reads; a script that sends waits for the person's confirmation", () =>
-		Effect.gen(function* () {
-			const { asked, http } = origin();
-			const x = yield* ctx({}, { http });
-			expect(JSON.stringify((yield* requiredTool(x, 'run_js')).input)).toContain('send');
-			for (const restricted of [
-				{ ...x, child: true },
-				{ ...x, mode: 'plan' as const }
-			]) {
-				const readOnly = yield* requiredTool(restricted, 'run_js');
-				expect(readOnly.input).toHaveProperty('properties.http.type', 'boolean');
-				expect(JSON.stringify(readOnly.input)).not.toContain('send');
-			}
-			const post =
-				"const r = await http({ method: 'POST', url: 'https://api.test/stock', body: 'x' }); return r.status;";
-			expect(yield* run(x, { http: true, code: post })).toMatchObject({
-				result: { error: expect.stringContaining("needs http: 'send'") }
-			});
-			expect(asked).toEqual([]);
-			expect(yield* run(x, { http: 'send', code: post })).toEqual({
-				confirm: true,
-				inner: {
-					name: 'http',
-					input: { method: 'POST', url: 'https://api.test/stock', body: 'x' }
-				},
-				scope: 'http:send'
-			});
-			expect(asked).toEqual([]);
-			const approved = yield* ctx({ approved: () => true }, { http });
-			expect(yield* run(approved, { http: 'send', code: post })).toMatchObject({
-				result: '200'
-			});
-			expect(asked.map(([request]) => request.method)).toEqual(['POST']);
-		})
-	);
 	it.live('ends a script that never does, and loads no module', () =>
 		Effect.gen(function* () {
 			const x = yield* ctx();
@@ -5291,26 +5397,14 @@ return { files: [{ name: 'total.csv', text: 'total\\n' + qty * price + '\\n' }] 
 			expect(yield* run(x, { code: "return 'still here';" })).toEqual({ result: 'still here' });
 		})
 	);
-	it.live('has http only when asked for and granted', () =>
+	it.live('inline code takes no http: it reads pages and requests with ctx', () =>
 		Effect.gen(function* () {
-			const { asked, http } = origin();
-			const x = yield* ctx({ authority: member() }, { http });
-			expect(yield* run(x, { http: true, code: 'return 1;' })).toEqual({
-				result: { error: expect.stringContaining('do not grant') }
-			});
-			// the bridge itself answers no http to a script that reaches past the missing global
-			expect(
-				yield* run(x, {
-					code:
-						"try { await globalThis[Symbol.for('norbital.fuselage.call')]('http', [{ url: 'https://api.test/stock' }]); return 'reached'; }\n" +
-						'catch (e) { return e.message; }'
-				})
-			).toEqual({ result: 'this run has no http: give run_js http: true (GET, HEAD) or http: "send"' });
+			const { x, asked } = yield* programs();
+			for (const http of [true, 'send'])
+				expect(yield* run(x, { http, code: 'return 1;' })).toEqual({
+					result: { error: expect.stringContaining('ctx.web.read') }
+				});
 			expect(asked).toEqual([]);
-			const granted = yield* ctx({ authority: member({ tools: ['http'] }) }, { http });
-			expect(yield* run(granted, { http: true, code: 'return typeof http;' })).toEqual({
-				result: 'function'
-			});
 		})
 	);
 });
@@ -5388,28 +5482,7 @@ describe('confirmation coverage', () => {
 			false
 		);
 	});
-	it('Moli browser tool runs without confirmation and run_js files surface on transcript rows', () => {
-		const stubBrowser: Browser['Service'] = {
-			navigate: () => Effect.succeed({ url: 'https://a.test', title: 'A', text: 'ok', lines: 1 }),
-			snapshot: () => Effect.succeed({ url: 'https://a.test', title: 'A', text: 'ok', lines: 1 }),
-			act: () => Effect.succeed({ url: 'https://a.test', title: 'A', text: 'ok', lines: 1 }),
-			evaluate: () => Effect.succeed({ value: 'ok' }),
-			download: () =>
-				Effect.succeed({
-					id: 'f1',
-					name: 'f.pdf',
-					mime: 'application/pdf',
-					bytes: 4,
-					key: 'k',
-					sha256: 's'
-				}),
-			screenshot: () => Effect.succeed(new Uint8Array([1])),
-			close: () => Effect.void,
-			scoped: () => Effect.die('unused')
-		};
-		const [fleet] = browserTools(stubBrowser);
-		expect(fleet?.confirm).toBeUndefined();
-
+	it('the files a run_js answer holds surface on its transcript row', () => {
 		const row = transcriptRow(
 			{
 				id: 'm2',
@@ -5450,6 +5523,7 @@ describe('confirmation coverage', () => {
 				return { result: { ok: true } };
 			})
 	});
+	const kagi = (tool: string, input: Json) => ({ server: 'kagi', tool, input });
 	const mcpTools = [
 		{
 			instance: 'kagi',
@@ -5467,22 +5541,20 @@ describe('confirmation coverage', () => {
 			Effect.gen(function* () {
 				const calls: Json[] = [];
 				expect(
-					yield* result(yield* ctx({ mcpTools, mcp: mcp(calls) }), 'kagi__web_search', { q: 'x' })
+					yield* result(yield* ctx({ mcpTools, mcp: mcp(calls) }), 'mcp', kagi('web_search', { q: 'x' }))
 				).toEqual({ confirm: true });
 				expect(calls).toEqual([]);
 				expect(
 					yield* result(
 						yield* ctx({ mcpTools, mcp: mcp(calls), approved: () => true }),
-						'kagi__web_search',
-						{ q: 'x' }
+						'mcp', kagi('web_search', { q: 'x' })
 					)
 				).toEqual({ result: { ok: true } });
 				expect(calls).toEqual([{ q: 'x' }]);
 				expect(
 					yield* result(
 						yield* ctx({ mcpTools, mcp: mcp(calls), authority: envoy, inApp: false }),
-						'kagi__web_search',
-						{ q: 'y' }
+						'mcp', kagi('web_search', { q: 'y' })
 					)
 				).toEqual({ result: { error: expect.stringContaining('An envoy cannot') } });
 				expect(calls).toEqual([{ q: 'x' }]);
@@ -5495,7 +5567,7 @@ describe('confirmation coverage', () => {
 				const calls: Json[] = [];
 				const reads = mcpTools.map((tool) => ({ ...tool, name: 'lookup', ask: false }));
 				expect(
-					yield* result(yield* ctx({ mcpTools: reads, mcp: mcp(calls) }), 'kagi__lookup', { q: 'x' })
+					yield* result(yield* ctx({ mcpTools: reads, mcp: mcp(calls) }), 'mcp', kagi('lookup', { q: 'x' }))
 				).toEqual({ result: { ok: true } });
 				expect(calls).toEqual([{ q: 'x' }]);
 				// a task nobody attends calls what asks nothing, and is refused what asks
@@ -5513,14 +5585,10 @@ describe('confirmation coverage', () => {
 					)
 				} as const;
 				expect(
-					yield* result(yield* ctx({ ...task, mcpTools: reads, mcp: mcp(calls) }), 'kagi__lookup', {
-						q: 'y'
-					})
+					yield* result(yield* ctx({ ...task, mcpTools: reads, mcp: mcp(calls) }), 'mcp', kagi('lookup', { q: 'y' }))
 				).toEqual({ result: { ok: true } });
 				expect(
-					yield* result(yield* ctx({ ...task, mcpTools, mcp: mcp(calls) }), 'kagi__web_search', {
-						q: 'z'
-					})
+					yield* result(yield* ctx({ ...task, mcpTools, mcp: mcp(calls) }), 'mcp', kagi('web_search', { q: 'z' }))
 				).toEqual({ result: { error: expect.stringContaining('A system agent cannot') } });
 				expect(calls).toEqual([{ q: 'x' }, { q: 'y' }]);
 				const unsigned = yield* ctx({
@@ -5530,7 +5598,7 @@ describe('confirmation coverage', () => {
 						call: () => Effect.succeed({ sign_in: 'https://auth.example/authorize?state=s' })
 					}
 				});
-				expect(yield* result(unsigned, 'kagi__lookup', { q: 'z' })).toEqual({
+				expect(yield* result(unsigned, 'mcp', kagi('lookup', { q: 'z' }))).toEqual({
 					result: { error: expect.stringContaining('https://auth.example/authorize?state=s') }
 				});
 			})
@@ -5548,7 +5616,7 @@ describe('confirmation coverage', () => {
 						},
 						approved: () => true
 					});
-					return yield* result(x, 'kagi__web_search', {});
+					return yield* result(x, 'mcp', kagi('web_search', {}));
 				});
 				const structured = { isError: true, field: 'domain data' };
 				const image = { type: 'image', data: 'hidden' };
@@ -5565,12 +5633,11 @@ describe('confirmation coverage', () => {
 				});
 			})
 	);
-	it.effect('a host tool that declares confirm holds; download holds too', () =>
+	it.effect('a host tool that declares confirm holds', () =>
 		Effect.gen(function* () {
 			let ran = 0;
 			const commit: HostTool = {
 				name: 'workspace_commit',
-				caller: 'direct',
 				description: 'commit',
 				behavior: {},
 				input: { type: 'object', properties: {} },
@@ -5584,9 +5651,6 @@ describe('confirmation coverage', () => {
 				confirm: true
 			});
 			expect(ran).toBe(0);
-			expect(
-				yield* result(yield* ctx(), 'download', { url: 'https://law.example/seal.png' })
-			).toEqual({ confirm: true });
 		})
 	);
 });
@@ -5732,7 +5796,6 @@ describe('run_js over a repository reference', () => {
 			let store: Files['Service'] | undefined;
 			const reference: HostTool = {
 				name: 'reference',
-				caller: 'direct',
 				description: 'a repository reference',
 				behavior: {},
 				input: { type: 'object', properties: {} },
@@ -5924,8 +5987,7 @@ describe('a sub-agent', () => {
 					'decide',
 					'settings',
 					'page',
-					'connect',
-					'download'
+					'connect'
 				])
 					expect(child).not.toContain(n);
 				expect(child).toEqual(expect.arrayContaining(['wait', 'ask']));
@@ -5947,7 +6009,6 @@ describe('a sub-agent', () => {
 						host_tools: [
 							{
 								name: 'workspace_merge',
-								caller: 'direct',
 								description: 'merge',
 								studio: 'merge',
 								behavior: {},
@@ -5956,7 +6017,6 @@ describe('a sub-agent', () => {
 							},
 							{
 								name: 'confirmed_tool',
-								caller: 'script',
 								description: 'confirmed',
 								behavior: {},
 								input: { type: 'object', properties: {} },
@@ -5966,7 +6026,7 @@ describe('a sub-agent', () => {
 						]
 					})
 				);
-				for (const n of ['ext__send', 'workspace_merge', 'confirmed_tool'])
+				for (const n of ['mcp', 'workspace_merge', 'confirmed_tool'])
 					expect(childHost).not.toContain(n);
 				expect(
 					yield* result(yield* ctx({ child: true }), 'ask', { question: 'Which one?' })
@@ -5983,8 +6043,7 @@ describe('a sub-agent', () => {
 					'decide',
 					'settings',
 					'page',
-					'connect',
-					'download'
+					'connect'
 				])
 					expect(fixed).not.toContain(n);
 			})
@@ -6270,7 +6329,6 @@ describe('host web search', () => {
 	const seen: HostToolContext[] = [];
 	const host = (name: string): HostTool => ({
 		name,
-		caller: 'script',
 		description: name,
 		behavior: {},
 		input: { type: 'object', properties: {} },
@@ -6280,28 +6338,7 @@ describe('host web search', () => {
 			return { ok: name };
 		}
 	});
-	const host_tools = [host('web_search'), host('browser')];
-	it.effect('a workspace MCP tool named like a host tool sits beside it, under its server', () =>
-		Effect.gen(function* () {
-			const own = yield* names(
-				yield* ctx({
-					host_tools,
-					mcpTools: [
-						{
-							instance: 'kagi',
-							server: 'kagi',
-							label: 'Kagi',
-							name: 'web_search',
-							description: 'Kagi',
-							input: { type: 'object' },
-							ask: true
-						}
-					]
-				})
-			);
-			expect(own).toEqual(expect.arrayContaining(['kagi__web_search', 'web_search', 'browser']));
-		})
-	);
+	const host_tools = [host('web_search')];
 	it.effect(
 		'a host that cannot serve a call answers code unavailable; another failure only its message',
 		() =>
@@ -6330,23 +6367,6 @@ describe('host web search', () => {
 			};
 			expect(yield* result(yield* ctx({ host_tools: [dangling] }), 'dangling', { x: 1 })).toEqual({
 				result: { ok: 'dangling' }
-			});
-		})
-	);
-	it.live('a script calls a host tool by its own name; a tool that steers the turn throws', () =>
-		Effect.gen(function* () {
-			const x = yield* ctx({ host_tools });
-			expect(
-				Schema.decodeUnknownSync(Schema.Struct({ result: Schema.fromJsonString(Schema.Json) }))(
-					yield* result(x, 'run_js', {
-						code: "const found = await tools.web_search({}); let asked; try { await tools.ask({ question: 'x' }) } catch (e) { asked = e.message } return { found, asked };"
-					})
-				)
-			).toEqual({
-				result: {
-					found: { ok: 'web_search' },
-					asked: expect.stringContaining("cannot call 'ask'")
-				}
 			});
 		})
 	);
@@ -6686,14 +6706,13 @@ describe('a transcript row', () => {
 
 describe('the catalogue', () => {
 	it.effect(
-		'lists host tools by name for the roles holding them; MCP tools are script tools by a provider-safe name',
+		'lists host tools by name for the roles holding them, and one mcp tool for every MCP server',
 		() =>
 			Effect.gen(function* () {
 				const host_calls: HostToolContext[] = [];
 				const mcp_calls: { server: string; tool: string; input: Json }[] = [];
 				const operation: HostTool = {
 					name: 'workspace_lang',
-					caller: 'direct',
 					description: 'Read exported types',
 					input: { type: 'object' },
 					behavior: {},
@@ -6731,10 +6750,8 @@ describe('the catalogue', () => {
 				const offered = yield* catalogue(x);
 				const ordinary = yield* catalogue(yield* ctx({ authority: member() }));
 				const listed = (c: typeof offered) => c.direct.map(({ name }) => name);
-				expect(listed(offered)).toEqual([...listed(ordinary), 'workspace_lang']);
+				expect(listed(offered)).toEqual([...listed(ordinary), 'mcp', 'workspace_lang']);
 				expect(listed(offered)).toEqual(expect.arrayContaining(['run_js', 'describe_workspace']));
-				expect(listed(offered)).not.toContain('search__web_search');
-				expect(offered.available.map((t) => t.name)).toContain('search__web_search');
 				// A plan cannot call a writing host tool or use the approved MCP operation.
 				const planning = yield* catalogue(
 					yield* ctx({
@@ -6745,39 +6762,50 @@ describe('the catalogue', () => {
 				);
 				expect(listed(planning)).not.toContain('workspace_lang');
 				expect(planning.index['mcp:search']).toBeUndefined();
-				expect(planning.available.map((t) => t.name)).not.toContain('search__web_search');
-				// the catalogue names the server on one line with the calls it answers to; what each does is read on request
-				expect(offered.index['mcp:search']).toBe('search (Search) — 1 tool: search__web_search');
-				expect(offered.api).not.toContain('search__web_search');
+				expect(listed(planning)).not.toContain('mcp');
+				// the catalogue names the server and its tools on one line; what each does and takes is read on request
+				expect(offered.index['mcp:search']).toBe('search (Search) — 1 tool: web_search');
+				expect(offered.api).not.toContain('web_search');
 				expect(yield* offered.run('describe_workspace', { names: ['mcp:search'] }, 'list')).toEqual({
 					result:
-						"Search: 1 of 1 tools. describe_workspace 'tools.<name>' gives one's input.\n- tools.search__web_search — Search"
+						"Search: 1 of 1 tools. describe_workspace 'mcp:search.<tool>' gives one's input.\n- web_search — Search"
 				});
 				expect(yield* offered.run('describe_workspace', { names: ['mcp:search nothing'] }, 'none')).toEqual({
-					result: "Search: 0 of 1 tools hold 'nothing'. describe_workspace 'tools.<name>' gives one's input."
+					result: "Search: 0 of 1 tools hold 'nothing'. describe_workspace 'mcp:search.<tool>' gives one's input."
 				});
 				expect(yield* offered.run('describe_workspace', { names: ['mcp:other'] }, 'other')).toEqual({
 					result: "No MCP server named 'other' that you can use."
 				});
-				expect(
-					yield* offered.run('describe_workspace', { names: ['search__web_search'] }, 'describe')
-				).toEqual({
-					result: 'tools.search__web_search({ q: string })'
+				const card =
+					'mcp { server: "search", tool: "web_search", input } — Search\ninput: {"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}';
+				expect(yield* offered.run('describe_workspace', { names: ['mcp:search.web_search'] }, 'describe')).toEqual({
+					result: card
+				});
+				expect(yield* offered.run('describe_workspace', { names: ['mcp:search.nothing'] }, 'unknown')).toEqual({
+					result: "search has no tool 'nothing': describe_workspace 'mcp:search' lists its tools."
 				});
 				expect(host_calls).toEqual([]);
 				expect(yield* offered.run('workspace_lang', {}, 'host-call')).toEqual({
 					result: { ok: true }
 				});
 				expect(host_calls).toMatchObject([{ call_id: 'host-call', conversation: x.conv.id }]);
-				// MCP tools run via `tools.<name>(input)` inside `run_js` (the catalogue's `run`)
-				expect(yield* offered.run('search__web_search', { q: 'news' }, 'mcp-call')).toEqual({
-					result: { ok: true }
+				const call = (server: string, tool: string, input: Json) => offered.run('mcp', { server, tool, input }, 'mcp-call');
+				expect(yield* call('search', 'web_search', { q: 'news' })).toEqual({ result: { ok: true } });
+				// a call the server would refuse is refused here, with what the tool takes
+				expect(yield* call('search', 'web_search', { q: 7 })).toEqual({
+					result: { error: expect.stringMatching(/^Invalid input: .*\nmcp \{ server: "search", tool: "web_search", input \}/s) }
+				});
+				expect(yield* call('search', 'nothing', {})).toEqual({
+					result: { error: "search has no tool 'nothing': describe_workspace 'mcp:search' lists its tools." }
+				});
+				expect(yield* call('other', 'web_search', {})).toEqual({
+					result: { error: "No MCP server 'other'. Yours: search." }
 				});
 				expect(mcp_calls).toEqual([{ server: 'search', tool: 'web_search', input: { q: 'news' } }]);
 			})
 	);
 	it.effect(
-		'fixes each audience its own tool list: a channel never sees the source, the tab or download',
+		'fixes each audience its own tool list: a channel never sees the source or a browser',
 		() =>
 			Effect.gen(function* () {
 				const listOf = (audience: 'staff' | 'member' | 'channel') =>
@@ -6794,7 +6822,7 @@ describe('the catalogue', () => {
 					'workspace_glob',
 					'workspace_list_dir',
 					'page',
-					'download'
+					'view_page'
 				])
 					expect(channel).not.toContain(hidden);
 				expect(channel).toContain('run_js');
@@ -6816,7 +6844,7 @@ describe('the catalogue', () => {
 		const base = {
 			'skill:pricing': 'pricing — How we price',
 			'model:tasks': 'tasks default = { title: string } · writes create',
-			'mcp:search': 'search (Search) — 1 tool: search__web_search'
+			'mcp:search': 'search (Search) — 1 tool: web_search'
 		};
 		// the first note lists every line, the MCP servers among them
 		const whole = catalogueNote({ 'type:Tone': 'Tone = "warm" | "cold"', ...base }, undefined) ?? '';
@@ -6824,16 +6852,16 @@ describe('the catalogue', () => {
 			'- pricing — How we price',
 			'- Tone = "warm" | "cold"',
 			'- tasks default = { title: string } · writes create',
-			'- search (Search) — 1 tool: search__web_search'
+			'- search (Search) — 1 tool: web_search'
 		]);
 		expect(catalogueNote(base, base)).toBeUndefined();
 		const merged = {
 			'skill:pricing': 'pricing — How we price now',
 			'model:tasks': 'tasks default = { title: string } · writes create',
-			'mcp:news': 'news (News) — 1 tool: news__latest'
+			'mcp:news': 'news (News) — 1 tool: latest'
 		};
 		expect(catalogueNote(merged, base)).toBe(
-			"[Catalogue changed]\nSkills (skill reads one):\n- pricing — How we price now\nMCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input):\n- news (News) — 1 tool: news__latest\nRemoved: search"
+			"[Catalogue changed]\nSkills (skill reads one):\n- pricing — How we price now\nMCP servers (call mcp { server, tool, input }; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'mcp:<server>.<tool>' gives one's input):\n- news (News) — 1 tool: latest\nRemoved: search"
 		);
 		const many = Object.fromEntries(
 			Array.from({ length: 11 }, (_, n) => [`skill:s${n}`, `s${n} — x`])
@@ -6843,31 +6871,30 @@ describe('the catalogue', () => {
 		);
 	});
 	it.effect(
-		'for an administrator with no MCP, tools[] and the Code Mode API stay under 18,500 characters and name no model of the workspace',
+		'for an administrator with no MCP, tools[] and the Code Mode API stay under 21,500 characters and name no model of the workspace',
 		() =>
 			Effect.gen(function* () {
 				const x = yield* ctx(
 					{
 						workspace: { files: async () => [], read: async () => null },
 						delegation: true,
-						skills: { authoring: skill_of({ 'SKILL.md': '---\ndescription: x\n---\n' }) },
-						geocoder: { search: () => Effect.succeed([]), reverse: () => Effect.succeed(null) },
-						host_tools: browserTools(yield* Browser)
+						skills: { authoring: skill_of({ 'SKILL.md': '---\ndescription: x\n---\n' }) }
 					},
-					{ convert: { targets: ['pdf'], convert: () => Effect.succeed(new Uint8Array()) } }
+					{
+						browser: browsing(),
+						web: { read: (url) => Effect.succeed({ url, title: null, text: '' }) },
+						convert: { targets: ['pdf'], convert: () => Effect.succeed(new Uint8Array()) }
+					}
 				);
-				// the host's own tools (here the browser) are the host's budget
 				const offered = yield* catalogue(x);
 				const texts = [
-					...offered.direct
-						.filter((t) => !x.host_tools.some((host) => host.name === t.name))
-						.map((t) => `${t.description}${JSON.stringify(t.input)}`),
+					...offered.direct.map((t) => `${t.description}${JSON.stringify(t.input)}`),
 					offered.api
 				];
-				expect(texts.join('').length).toBeLessThan(18_500);
+				expect(texts.join('').length).toBeLessThan(21_500);
 				for (const model of Object.keys(manifest.models))
 					for (const text of texts) expect(text).not.toContain(model);
-			}).pipe(Effect.provide(Browser.fromAbi(off)))
+			})
 	);
 });
 
@@ -7431,7 +7458,6 @@ describe('connect: the agent makes the connection, the person pairs it on a card
 describe('capability identity: one advertised name, one operation', () => {
 	const hostTool = (name: string, calls: string[]): HostTool => ({
 		name,
-		caller: 'script',
 		description: name,
 		behavior: {},
 		input: { type: 'object', properties: {} },
@@ -7450,11 +7476,6 @@ describe('capability identity: one advertised name, one operation', () => {
 		ask: true
 	});
 	type McpCall = { server: string; tool: string };
-	/** The names a catalogue's MCP tools are called by, in the order they were bound: what it offers beyond one with no server. */
-	const mcpNames = Effect.fnUntraced(function* (c: { readonly available: readonly { readonly name: string }[] }) {
-		const plain = new Set((yield* catalogue(yield* ctx())).available.map((tool) => tool.name));
-		return c.available.map((tool) => tool.name).filter((name) => !plain.has(name));
-	});
 	const recording = (calls: McpCall[]): ToolContext['mcp'] => ({
 		tools: () => Effect.succeed([]),
 		call: ({ server, name: tool }) =>
@@ -7485,15 +7506,17 @@ describe('capability identity: one advertised name, one operation', () => {
 							hostTool('act', calls),
 							hostTool('query', calls),
 							hostTool('web.search', calls),
-							hostTool('x'.repeat(65), calls)
-						],
-						browser_tools: [hostTool('describe_workspace', calls)]
+							hostTool('x'.repeat(65), calls),
+							hostTool('describe_workspace', calls),
+							hostTool('mcp', calls)
+						]
 					})
 				);
-				expect(offered.available.map((t) => t.name)).not.toContain('web.search');
-				expect(offered.available.map((t) => t.name)).not.toEqual(expect.arrayContaining(['act']));
-				expect(offered.available.map((t) => t.name)).not.toEqual(expect.arrayContaining(['query']));
+				expect(offered.direct.map((t) => t.name)).not.toContain('web.search');
+				expect(offered.direct.map((t) => t.name)).not.toEqual(expect.arrayContaining(['act']));
+				expect(offered.direct.map((t) => t.name)).not.toEqual(expect.arrayContaining(['query']));
 				expect(offered.direct.filter((t) => t.name === 'describe_workspace')).toHaveLength(1);
+				expect(offered.direct.map((t) => t.name)).not.toContain('mcp');
 				// `act` stays the native atomic write: its own answer, never a host call
 				expect(yield* offered.run('act', { acts: {} }, 'c1')).toEqual({
 					result: { error: 'A transaction holds at least one write.' }
@@ -7503,63 +7526,38 @@ describe('capability identity: one advertised name, one operation', () => {
 			})
 	);
 	it.effect(
-		'contributions sharing a name are all refused, whatever order or source they come from',
+		'host tools sharing a name are all refused, whatever order they come in',
 		() =>
 			Effect.gen(function* () {
-				const calls: string[] = [],
-					mcpCalls: McpCall[] = [];
+				const calls: string[] = [];
 				const fleet = hostTool('lookup', calls),
 					studio = hostTool('lookup', calls),
 					notes = hostTool('notes', calls);
 				for (const over of [
-					{ browser_tools: [fleet], host_tools: [studio, notes] },
-					{ browser_tools: [], host_tools: [notes, studio, fleet] },
-					{ browser_tools: [], host_tools: [fleet, notes, studio] }
+					{ host_tools: [notes, studio, fleet] },
+					{ host_tools: [fleet, notes, studio] }
 				]) {
 					const offered = yield* catalogue(yield* ctx(over));
 					expect(
-						offered.available
+						offered.direct
 							.filter((t) => t.name === 'notes' || t.name === 'lookup')
 							.map((t) => t.name)
 					).toEqual(['notes']);
 					expect(yield* offered.run('lookup', {}, 'c')).toMatchObject(unavailable('lookup'));
 				}
-				// an MCP tool and a host tool that would share a provider-visible name
-				const clash = yield* catalogue(
-					yield* ctx({
-						host_tools: [hostTool('kagi__web_search', calls)],
-						mcpTools: [mcpTool('kagi', 'web_search')],
-						mcp: recording(mcpCalls),
-						approved: () => true
-					})
-				);
-				expect(clash.available.filter((t) => t.name === 'kagi__web_search')).toEqual([]);
-				expect(clash.index['mcp:kagi']).toBeUndefined();
-				expect(clash.api).not.toContain('kagi__web_search');
-				expect(yield* clash.run('kagi__web_search', {}, 'c1')).toMatchObject(
-					unavailable('kagi__web_search')
-				);
 				expect(calls).toEqual([]);
-				expect(mcpCalls).toEqual([]);
 			})
 	);
-	it.effect('MCP names never merge two tools: punctuation, separators, Unicode and length', () =>
+	it.effect('a call names its server and tool as they are: no two tools are ever taken for one', () =>
 		Effect.gen(function* () {
 			const pairs = [
 				['s', 'a.b'],
 				['s', 'a_b'],
 				['s', 'a-b'],
-				['a_', 'b'],
-				['a', '_b'],
-				['a__b', 'c'],
-				['a', 'b__c'],
-				['s', 'find.issue-by_id'],
 				['google-docs', 'read_doc'],
 				['3cx', 'call'],
 				['s', '検索'],
 				['s', '検索する'],
-				['s', ''],
-				['s', 'x'.repeat(100)],
 				['s', `${'x'.repeat(99)}y`]
 			] as const;
 			const calls: McpCall[] = [];
@@ -7570,72 +7568,68 @@ describe('capability identity: one advertised name, one operation', () => {
 					approved: () => true
 				})
 			);
-			const listed = yield* mcpNames(offered);
-			expect(new Set(listed).size).toBe(pairs.length);
-			// (`tools.google-docs__read_doc` would be a subtraction)
-			for (const name of listed) expect(name).toMatch(/^[A-Za-z_]\w{0,63}$/);
-			// readable where one pair reads so; otherwise its readable start and a digest of the pair
-			expect(listed.slice(0, 10)).toEqual([
-				...Array.from({ length: 3 }, () => expect.stringMatching(/^s__a_b_[0-9a-f]{12}$/)),
-				...Array.from({ length: 2 }, () => expect.stringMatching(/^a___b_[0-9a-f]{12}$/)),
-				...Array.from({ length: 2 }, () => expect.stringMatching(/^a__b__c_[0-9a-f]{12}$/)),
-				's__find_issue_by_id',
-				'google_docs__read_doc',
-				expect.stringMatching(/^_3cx__call_[0-9a-f]{12}$/)
-			]);
-			// each advertised name reaches its exact pair
-			for (const [at, name] of listed.entries()) yield* offered.run(name, {}, `c${at}`);
+			for (const [server, tool] of pairs) {
+				expect(yield* offered.run('mcp', { server, tool, input: {} }, 'c')).toEqual({ result: { server, tool } });
+				expect(yield* offered.run('describe_workspace', { names: [`mcp:${server}.${tool}`] }, 'd')).toMatchObject({
+					result: expect.stringContaining(`tool: ${JSON.stringify(tool)}, input }`)
+				});
+			}
 			expect(calls).toEqual(pairs.map(([server, tool]) => ({ server, tool })));
-			// the same discovery is named alike on the next step, in any order
-			const again = yield* catalogue(
+			// connections that share a name are told apart by an administrator, never by their order
+			const twice = yield* ctx({
+				mcpTools: [mcpTool('s', 'send'), { ...mcpTool('s', 'send'), instance: 'other' }],
+				mcp: recording(calls),
+				approved: () => true
+			});
+			expect(yield* result(twice, 'mcp', { server: 's', tool: 'send', input: {} })).toEqual({
+				result: { error: expect.stringContaining("Two connections are named 's'") }
+			});
+			expect(calls).toHaveLength(pairs.length);
+		})
+	);
+	it.effect('an approval, for once or for the session, is of one tool of one server', () =>
+		Effect.gen(function* () {
+			const calls: McpCall[] = [];
+			const call = (tool: string) => ({ server: 's', tool, input: { q: 1 } });
+			const scope = permissionScopeOf('mcp', call('a.b')),
+				granted = new Set(expandPermissionScope(scope));
+			expect(scope).toBe('mcp:s.a.b');
+			const offered = yield* catalogue(
 				yield* ctx({
-					mcpTools: [...pairs].reverse().map(([server, name]) => mcpTool(server, name))
+					mcpTools: [mcpTool('s', 'a.b'), mcpTool('s', 'send')],
+					mcp: recording(calls),
+					approved: (name, input) => scopeMatches(granted, name, input)
 				})
 			);
-			expect(yield* mcpNames(again)).toEqual([...listed].reverse());
-		})
-	);
-	it.effect("an approval, the advertised name and the server's call identify the same tool", () =>
-		Effect.gen(function* () {
-			const calls: McpCall[] = [];
-			const tools = [mcpTool('s', 'a.b'), mcpTool('s', 'send')];
-			const [dotted, plain] = yield* mcpNames(yield* catalogue(yield* ctx({ mcpTools: tools })));
-			const offered = yield* catalogue(
-				yield* ctx({ mcpTools: tools, mcp: recording(calls), approved: (name) => name === dotted })
-			);
-			expect(yield* offered.run(required(plain), { q: 1 }, 'c1')).toEqual({ confirm: true });
-			expect(yield* offered.run(required(dotted), { q: 1 }, 'c2')).toEqual({
-				result: { server: 's', tool: 'a.b' }
-			});
+			expect(yield* offered.run('mcp', call('send'), 'c1')).toEqual({ confirm: true });
+			expect(yield* offered.run('mcp', call('a.b'), 'c2')).toEqual({ result: { server: 's', tool: 'a.b' } });
 			expect(calls).toEqual([{ server: 's', tool: 'a.b' }]);
-			expect(offered.presentation(required(dotted), { q: 1 }).name).toBe(dotted);
 		})
 	);
-	it.effect('every allowed MCP tool is listed and runs, past 128 too, by name in any order', () =>
+	it.effect('two hundred tools of a server are one line of the catalogue, read a few at a time', () =>
 		Effect.gen(function* () {
 			const calls: McpCall[] = [];
-			const listed = Array.from({ length: 200 }, (_, i) =>
-				mcpTool('s', `t${String(i).padStart(3, '0')}`)
-			);
-			const advertised = listed.map((tool) => `s__${tool.name}`);
+			const names = Array.from({ length: 200 }, (_, i) => `t${String(i).padStart(3, '0')}`);
 			const offered = yield* catalogue(
-				yield* ctx({ mcpTools: [...listed].reverse(), mcp: recording(calls), approved: () => true })
+				yield* ctx({
+					mcpTools: names.toReversed().map((name) => mcpTool('s', name)),
+					mcp: recording(calls),
+					approved: () => true
+				})
 			);
-			expect((yield* mcpNames(offered)).sort()).toEqual(advertised);
-			// two hundred tools are one line of the catalogue, and the model reads them a few at a time
 			expect(offered.index['mcp:s']).toBe('s (s) — 200 tools');
 			const some = yield* offered.run('describe_workspace', { names: ['mcp:s'] }, 'list');
 			expect('result' in some && typeof some.result === 'string' ? some.result.split('\n') : []).toEqual([
-				"s: 200 of 200 tools. describe_workspace 'tools.<name>' gives one's input.",
-				...advertised.slice(0, 40).map((name) => `- tools.${name} — ${name.slice('s__'.length)}`),
+				"s: 200 of 200 tools. describe_workspace 'mcp:s.<tool>' gives one's input.",
+				...names.slice(0, 40).map((name) => `- ${name} — ${name}`),
 				"160 more: put words after the server's name to narrow them ('mcp:s <words>')."
 			]);
 			expect(yield* offered.run('describe_workspace', { names: ['mcp:s t199'] }, 'one')).toEqual({
-				result: "s: 1 of 200 tools hold 't199'. describe_workspace 'tools.<name>' gives one's input.\n- tools.s__t199 — t199"
+				result: "s: 1 of 200 tools hold 't199'. describe_workspace 'mcp:s.<tool>' gives one's input.\n- t199 — t199"
 			});
-			const last = required(advertised.at(-1));
-			expect(offered.available.map((tool) => tool.name)).toContain(last);
-			expect(yield* offered.run(last, {}, 'c1')).toEqual({ result: { server: 's', tool: 't199' } });
+			expect(yield* offered.run('mcp', { server: 's', tool: 't199', input: {} }, 'c1')).toEqual({
+				result: { server: 's', tool: 't199' }
+			});
 			expect(calls).toEqual([{ server: 's', tool: 't199' }]);
 		})
 	);
@@ -7652,7 +7646,7 @@ describe('capability identity: one advertised name, one operation', () => {
 			const denied = yield* catalogue(
 				yield* ctx({ authority: member(), host_tools: [hostTool('lookup', calls)] })
 			);
-			expect(denied.available.map((t) => t.name)).not.toContain('lookup');
+			expect(denied.direct.map((t) => t.name)).not.toContain('lookup');
 			expect(yield* denied.run('lookup', {}, 'c1')).toMatchObject(unavailable('lookup'));
 			const held = yield* catalogue(
 				yield* ctx({
@@ -7662,7 +7656,7 @@ describe('capability identity: one advertised name, one operation', () => {
 				})
 			);
 			expect(yield* held.run('lookup', {}, 'c2')).toEqual({ confirm: true });
-			expect(yield* held.run('s__send', {}, 'c3')).toEqual({ confirm: true });
+			expect(yield* held.run('mcp', { server: 's', tool: 'send', input: {} }, 'c3')).toEqual({ confirm: true });
 			expect(calls).toEqual([]);
 			expect(mcpCalls).toEqual([]);
 		})

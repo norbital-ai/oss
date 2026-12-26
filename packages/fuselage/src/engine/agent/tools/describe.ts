@@ -16,8 +16,9 @@ import { isObj } from '../json.ts';
 import type { ModelListing } from '../models.ts';
 import { modelCard, said, toldShapes } from './catalogue.ts';
 import { internal } from './consent.ts';
-import { connectTool, describeTool, grepSource, skillTool } from './definitions.ts';
-import { before, callablesFor, err, mcpNames, ok, readQueries, readPaths, skillOf } from './helpers.ts';
+import { connectTool, describeTool, grepSource, mcpTool, skillTool } from './definitions.ts';
+import { before, callablesFor, err, ok, readQueries, readPaths, skillOf } from './helpers.ts';
+import { mcpReport } from './mcp.ts';
 import { clientRead } from './read.ts';
 import { shapesOf, typeTexts, type Declarations, type Shapes } from './shapes.ts';
 import { OVERVIEW_BYTES, type AddTool, type Skill, type ToolContext } from './types.ts';
@@ -262,7 +263,7 @@ const sectionItems = (view: MapView, { names, render }: MapSection, used: number
  * The workspace as a map, scoped to the caller: its basics, the apps they open (group ▸ app ▸ pages), the models they
  * read or write (description, queries, writes, links, states, effects, syncs, search, notices) and the automations they
  * start (signature, description, trigger, agent use). `names` answers each named item in full with its declaration: a
- * model (with a row of each query, its search and your writes), an app, an automation, a file sync or an MCP tool.
+ * model (with a row of each query, its search and your writes), an app, an automation or a file sync.
  */
 export function describeWorkspace(
 	m: EngineManifest,
@@ -432,37 +433,6 @@ const rowTotals = Effect.fnUntraced(function* (x: DescribeContext, roots: readon
 	);
 });
 
-/** As many of a server's tools as one answer lists: words after the server's name narrow the rest. */
-const MCP_LISTED = 40;
-/**
- * An MCP server's tools, a line each with what it does (`mcp:<server>`). Words after the name keep the tools that hold
- * them all (`mcp:github pull request`): a server with hundreds of tools is read a few at a time, never whole.
- */
-function mcpReport(x: DescribeContext, asked: string, offers: (tool: string) => boolean): string {
-	const [server = '', ...words] = asked.slice('mcp:'.length).trim().split(/\s+/);
-	const tools = [...mcpNames(x.mcpTools)]
-		.flatMap(([tool, call]) => (tool.server === server && offers(call) ? [{ call, tool }] : []))
-		.sort((a, b) => (a.call < b.call ? -1 : a.call > b.call ? 1 : 0));
-	const [first] = tools;
-	if (first === undefined) return `No MCP server named '${server}' that you can use.`;
-	const wanted = words.map((word) => word.toLowerCase());
-	const matched = tools.filter(({ call, tool }) => {
-		const text = `${call} ${tool.description}`.toLowerCase();
-		return wanted.every((word) => text.includes(word));
-	});
-	const lines = matched
-		.slice(0, MCP_LISTED)
-		.map(({ call, tool }) => `- tools.${call} — ${clipped(before(tool.description, '\n').trim())}`);
-	const more = matched.length - lines.length;
-	return [
-		`${first.tool.label}: ${matched.length} of ${tools.length} tools${wanted.length === 0 ? '' : ` hold '${words.join(' ')}'`}. describe_workspace 'tools.<name>' gives one's input.`,
-		...lines,
-		...(more > 0
-			? [`${more} more: put words after the server's name to narrow them ('mcp:${server} <words>').`]
-			: [])
-	].join('\n');
-}
-
 export function bindDescribeWorkspaceTool(
 	x: DescribeContext,
 	add: AddTool,
@@ -475,14 +445,14 @@ export function bindDescribeWorkspaceTool(
 	add(describeTool, function* ({ names = [] }) {
 		const declared = declarations(),
 			calls = names.filter(
-				(name) => /^(?:tools|ctx)\./.test(name) || declared.inputOf(name) !== undefined
+				(name) => name.startsWith('ctx.') || declared.inputOf(name) !== undefined
 			),
 			servers = names.filter((name) => name.startsWith('mcp:')),
 			other = names.filter(
 				(name) => !SYSTEM_NAMES.has(name) && !calls.includes(name) && !servers.includes(name)
 			);
 		const setup = [
-			...servers.map((name) => mcpReport(x, name, offers)),
+			...servers.map((name) => mcpReport(offers(mcpTool.name) ? x.mcpTools : [], name)),
 			...(names.some((name) => SYSTEM_NAMES.has(name)) ? [yield* systemReport(x, names, offers)] : [])
 		];
 		const inputs = yield* inputsOf(x.typeService, declared, calls);

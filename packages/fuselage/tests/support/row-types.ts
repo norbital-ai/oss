@@ -66,7 +66,7 @@ export const rowsUnlike = Effect.fnUntraced(function* (checker: ScriptChecker, m
 	const answer = yield* Effect.promise(() =>
 		typing_port(checker, () => scriptWorkspace('rows')).check_script({
 			code,
-			scopeDts: buildCodeModeScopeDts({ manifest: m, authority: a, scope }, [], { http: false, files: false })
+			scopeDts: buildCodeModeScopeDts({ manifest: m, authority: a, scope }, { files: false })
 		})
 	);
 	return {

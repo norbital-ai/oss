@@ -5,6 +5,7 @@ import {
 	CONVERT_TARGETS,
 	type ConvertSource,
 	DecisionRequestSchema,
+	type Downloaded,
 	type EmbedInput,
 	FacilityFailure,
 	type IngestOptions,
@@ -338,6 +339,18 @@ export const previewPdf = Effect.fn('previewPdf')(function* (
 	return bytes;
 });
 
+/**
+ * Where a call's new files go: under the field or automation its `for` names (a run's), or, for a person's script, among
+ * their conversation's files.
+ */
+export type FacilityFiles = {
+	readonly store: (
+		bytes: Uint8Array,
+		file: { readonly name: string; readonly mime: string },
+		via: string
+	) => Effect.Effect<Json, PortFailure>;
+	readonly record: (blob: Downloaded) => Effect.Effect<Json, PortFailure>;
+};
 type FacilityPorts = {
 	readonly db: TenantDbShape;
 	readonly manifest: EngineManifest;
@@ -357,9 +370,11 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 		decode(Reference, ref, 'a FileRef names its id').pipe(
 			Effect.flatMap((reference) => stored_file(ports.db, reference.id))
 		);
-	const store = (bytes: Uint8Array, name: string, mime: string, owner: string, via: string) =>
-		storeFile(ports)(bytes, { name, mime, for: owner }, via).pipe(Effect.map(answered));
-	const file = (call: FacilityCall) =>
+	const store = (theirs: FacilityFiles | undefined, bytes: Uint8Array, name: string, mime: string, owner: string, via: string) =>
+		(theirs === undefined ? storeFile(ports)(bytes, { name, mime, for: owner }, via) : theirs.store(bytes, { name, mime }, via)).pipe(
+			Effect.map(answered)
+		);
+	const file = (call: FacilityCall, theirs: FacilityFiles | undefined) =>
 		Effect.gen(function* () {
 			const first = call.args[0],
 				options = call.args[1];
@@ -367,7 +382,7 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 				const bytes = call.bins?.[0];
 				if (bytes === undefined) return yield* Effect.fail(FacilityFailure.invalid('files.put takes bytes'));
 				const meta = yield* decode(PutOptions, options, 'files.put takes { name, mime, for }');
-				return yield* store(bytes, meta.name, meta.mime, meta.for, 'files.put');
+				return yield* store(theirs, bytes, meta.name, meta.mime, meta.for, 'files.put');
 			}
 			const row = yield* rowOf(first);
 			if (call._tag === 'files.meta') return answered(refOf(row));
@@ -396,6 +411,7 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 						sha256: sha256_hex(bytes)
 					});
 				return yield* store(
+					theirs,
 					yield* image_jpeg(bytes, jpeg.max_edge),
 					`${row.name.replace(/\.[^./]*$/, '')}.jpg`,
 					'image/jpeg',
@@ -423,7 +439,7 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 				);
 			return { ok: true, value: { $bin: 0 }, bins: [bytes] } satisfies CrossAnswer;
 		});
-	return (call) =>
+	return (call, theirs) =>
 		Effect.gen(function* () {
 			const [first, given] = call.args;
 			switch (call._tag) {
@@ -473,6 +489,7 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 					);
 					yield* ownerOf(owner, ports, 'browser.download');
 					const kept = yield* ports.browser.download(profile, url);
+					if (theirs !== undefined) return answered(yield* theirs.record(kept));
 					return answered(
 						yield* recordFile(ports, kept, { name: kept.name, mime: kept.mime, for: owner })
 					);
@@ -510,7 +527,7 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 				case 'files.url':
 				case 'files.image':
 				case 'files.put':
-					return yield* file(call);
+					return yield* file(call, theirs);
 				case 'ai.sys_2.infer':
 					return yield* infer(call);
 				case 'ai.sys_2.task':
@@ -576,6 +593,9 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 						first,
 						'convert.document takes { markdown }, { html } or { file }'
 					);
+					// (a person's own document takes any target the host serves; a workspace's code, those it declares)
+					if (theirs !== undefined)
+						return yield* store(theirs, yield* madeDocument(ports)(source, request), request.name, CONVERT_MIME[request.to], request.for, 'convert.document');
 					return answered(yield* convertWith(ports)(source, request));
 				}
 				// it reads as the caller's identity: an automation's or effect's run answers it (`render.ts`)

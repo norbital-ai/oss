@@ -28,9 +28,10 @@ export const size = (v: unknown) => utf8.encode(JSON.stringify(v) ?? '').length;
 /** A result's whole text, as a note quotes it: a string as is, else indented JSON. */
 export const outputText = (v: Json) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 
+/** Where the rest of a cut result is read, by its call, notice or job. */
+export const restOf = (id: string) => `Read the rest with read_output { call: ${JSON.stringify(id)} }.`;
 /** The marker's way to the rest of a stored call's result. */
-export const wholeResult = (call: string) =>
-	`Narrow the call, or read the whole result with tools.read_output({ call: "${call}" }) in run_js.`;
+export const wholeResult = (call: string) => `Narrow the call. ${restOf(call)}`;
 
 /** The start of the character at `at`, looking `step` by `step`: a cut never splits one. */
 const charStart = (bytes: Uint8Array, at: number, step: 1 | -1): number => {
@@ -78,7 +79,7 @@ For UI, read product-ux and references/ui-standard.md first. Use workspace-eval 
 
 /** The Code Mode section: how a script runs, then the API of this audience and host (`codeModeApi`). */
 const codeMode = (api: string) => `# Code Mode
-Use one \`run_js\` TypeScript script per step for the \`ctx\` and \`tools\` calls below, the whole API. Every other tool, \`describe_workspace\` too, is a call of its own, never in a script. Write a read at once from the catalogue, whose rows are exact. For a write the note [Looked up for this request] leaves out, first call \`describe_workspace { names: ['ctx.update.<model>'] }\` with all of them. Read everything the answer needs in one script, a change with its read. Filter, join and total in the request; return only what the answer says: of a long list, its total and the 10 rows that matter.
+Use one \`run_js\` TypeScript script per step for the calls below, the whole API: the SDK a page and an automation use. Every tool of yours, \`describe_workspace\` too, is a call of its own, never in a script. Write a read at once from the catalogue, whose rows are exact. For a write the note [Looked up for this request] leaves out, first call \`describe_workspace { names: ['ctx.update.<model>'] }\` with all of them. Read everything the answer needs in one script, a change with its read. Filter, join and total in the request; return only what the answer says: of a long list, its total and the 10 rows that matter.
 TypeScript checks a script as it does the workspace's source: \`strict\`, \`noUncheckedIndexedAccess\`, \`exactOptionalPropertyTypes\`. One error and nothing runs:
 - \`rows[0]\`, \`byId[key]\` and \`.find()\` may be undefined, a \`| null\` field null: \`rows[0]?.name ?? ""\`; before its id is used, \`if (row === undefined) return "none"\`.
 - An id, date, instant or select value is no \`string\`. Outside the call that takes it, it needs \`as const\`: \`const ids = ["019…", "019…"] as const\`, \`for (const c of ["EUR", "SGD"] as const)\`, \`const where = { … } as const\`. One worked out is \`PlainDate.addDays\` or \`Instant.fromEpochMillis\`, never \`toISOString()\`.

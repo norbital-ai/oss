@@ -181,17 +181,14 @@ const open = (steps: readonly Step[]) =>
 						host_tools: [
 							{
 								name: 'web_search',
-								caller: 'script',
 								read_only: true,
 								behavior: { data: true },
 								description: 'Search the web',
 								input: { type: 'object' },
-								output: { type: 'object', properties: { results: { type: 'array', items: { type: 'object' } } }, required: ['results'] },
 								call: async () => ({ results: [{ url: 'https://law.example/act' }] })
 							},
 							{
 								name: 'needs_confirm',
-								caller: 'script',
 								read_only: true,
 								confirm: () => true,
 								behavior: {},
@@ -204,7 +201,6 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'writable_tool',
-								caller: 'script',
 								read_only: false,
 								behavior: {},
 								description: 'Mutating host tool',
@@ -216,7 +212,6 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'studio_preview',
-								caller: 'script',
 								read_only: true,
 								studio: 'preview',
 								behavior: {},
@@ -229,7 +224,6 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'edit_source',
-								caller: 'script',
 								read_only: true,
 								behavior: { source_edit: true },
 								description: 'Source authoring tool',
@@ -241,7 +235,6 @@ const open = (steps: readonly Step[]) =>
 							},
 							{
 								name: 'ungranted_read',
-								caller: 'script',
 								read_only: true,
 								behavior: {},
 								description: 'Read-only host tool not granted by policy',
@@ -297,15 +290,13 @@ const toolResults = (request: AiRequest) =>
 
 describe('sys_2.infer host tools', () => {
 	it.live(
-		'each host tool step and each run_js or submit is one infer.tool event on the run, with its input',
+		'each host tool step and each submit is one infer.tool event on the run, with its input',
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
-					const script =
-						"const res = await tools.web_search({ query: 'employment act overtime' }); return { matched: false, po: res.results.length === 1 ? '' : 'other' };";
-					const { t, route } = yield* open([
-						use([{ id: 'w1', name: 'run_js', input: { code: script } }]),
-						use([{ id: 's', name: 'submit', input: {} }])
+					const { t, route, ai } = yield* open([
+						use([{ id: 'w1', name: 'web_search', input: { query: 'employment act overtime' } }]),
+						use([{ id: 's', name: 'submit', input: { value: { matched: false, po: '' } } }])
 					]);
 					const id = yield* create(t, route, 'invoices.create', [
 						{
@@ -330,10 +321,11 @@ describe('sys_2.infer host tools', () => {
 						}
 					});
 					expect(rows).toEqual([
-						step('run_js', { code: script }),
 						step('web_search', { query: 'employment act overtime' }),
-						step('submit', {})
+						step('submit', { value: { matched: false, po: '' } })
 					]);
+					// without a draft there is nothing for a script to work on
+					expect(required(ai.requests[0]?.tools).map((tool) => tool.name)).toEqual(['web_search', 'submit', 'refuse']);
 					// the inference's whole transcript is a conversation of its own, labelled, finished, owned by nobody
 					const { rows: transcripts } = yield* t.db.write({
 						text: 'SELECT id, title, owner, status FROM sys_conversation WHERE run IS NOT NULL',

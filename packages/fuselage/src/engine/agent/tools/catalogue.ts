@@ -429,7 +429,7 @@ export function catalogueIndex(
 	return Object.fromEntries(lines);
 }
 
-/** One MCP server as the catalogue names it: the calls its tools answer to. What each does is read when it is asked. */
+/** One MCP server as the catalogue names it, with its tools' names. What each does is read when it is asked. */
 export type McpServerLine = {
 	readonly server: string;
 	readonly label: string;
@@ -455,7 +455,7 @@ const SECTIONS = [
 	['sync:', 'Syncs'],
 	[
 		'mcp:',
-		"MCP servers (call tools.<name>; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'tools.<name>' gives one's input)"
+		"MCP servers (call mcp { server, tool, input }; describe_workspace 'mcp:<server>' lists a server's tools with what each does, 'mcp:<server>.<tool>' gives one's input)"
 	]
 ] as const;
 

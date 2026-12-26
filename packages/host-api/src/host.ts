@@ -640,7 +640,7 @@ export type HostApiV3 = Omit<HostApiV4, 'version' | 'activate' | 'branch'> & {
 	): Promise<ActiveWorkspace>;
 	branch(ports: Omit<BranchPorts, 'scope'>, options: Signal): Promise<WorkspaceBranch>;
 };
-/** HOST_API v2: v3's, from a release that reads no `HostTool.caller`. */
+/** HOST_API v2: v3's, from an earlier release. */
 export type HostApiV2 = Omit<HostApiV3, 'version'> & { readonly version: 2 };
 /** A release as a host drives it: the current contract, whichever version it speaks (an earlier one past its adapter). */
 export type HostApi = Omit<HostApiV6, 'version'> & { readonly version: SupportedHostApiVersion };

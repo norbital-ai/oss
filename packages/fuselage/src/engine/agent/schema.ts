@@ -185,17 +185,9 @@ const MetaSchema = Schema.Union([
 		job: Schema.optionalKey(Schema.String),
 		/** A host note's or a job's whole text when the transcript took it cut (`read_output` by its `notice` or `job`). */
 		full: Schema.optionalKey(Schema.Json),
-		/**
-		 * A catalogue note's state (`catalogueNote`): the index it brought the conversation to, and on the first after a
-		 * checkpoint the MCP tools the conversation's tool list then froze.
-		 */
+		/** A catalogue note's state (`catalogueNote`): the index it brought the conversation to. */
 		catalogue: Schema.optionalKey(
-			Schema.Struct({
-				index: Schema.Record(Schema.String, Schema.String),
-				native: Schema.optionalKey(
-					Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String, input: Schema.Json }))
-				)
-			})
+			Schema.Struct({ index: Schema.Record(Schema.String, Schema.String) })
 		),
 		/** What a look-up note tells (`lookUp`), by catalogue key and `write:<model>`: each is told once. */
 		told: Schema.optionalKey(Schema.Array(Schema.String))

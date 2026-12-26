@@ -1,8 +1,8 @@
 // `ctx.ai.sys_2.infer`: a prompt, optional files and an `output`, continued while it progresses. Its caller chooses `mode`:
 // - `single`: one native request, structured output as the provider's own `json_schema`, no tools and no batches.
-// - `multi`: turns with tools until one submits or refuses. Scripts call the read-only tools (`CodeModeInfer`) when the
-//   host lends a guest and there is a tool, a draft or a second batch to work with, else the model calls them directly
-//   (`DirectInfer`). More files than one request takes are read in batches that carry the draft; the last is checked.
+// - `multi`: turns with tools until one submits or refuses. The model calls the read-only tools it is lent directly, and
+//   works on a draft (`initial`, or an earlier batch's) in `run_js` where the host lends a guest. More files than one
+//   request takes are read in batches that carry the draft; the last is checked.
 import { FacilityFailure, type PortFailure, Unavailable } from '@norbital-ai/host-api';
 import { Clock, Effect, Schema } from 'effect';
 import type { CrossAnswer } from '../contracts.ts';
@@ -67,7 +67,7 @@ const promptOf = (
 	{ args, draft, mode, output }: Inference,
 	{ from, to, count }: { readonly from: number; readonly to: number; readonly count: number }
 ): string => {
-	const scripted = mode._tag === 'CodeModeInfer',
+	const scripted = mode._tag === 'MultiInfer' && mode.scripts !== undefined,
 		written = () => `\`\`\`json\n${JSON.stringify(draft)}\n\`\`\``;
 	const prior =
 		from === 0
@@ -159,18 +159,17 @@ const infer = Effect.fnUntraced(function* (
 	const mode: InferMode =
 		args.mode === 'single'
 			? { _tag: 'SingleInfer' }
-			: options.guest !== undefined && (tools.length > 0 || args.initial !== undefined || batches)
-				? {
-						_tag: 'CodeModeInfer',
-						guest: options.guest,
-						typeService: options.typeService,
-						// only the admitted read-only tools: no HTTP, no files
-						scopeDts: buildCodeModeScopeDts(undefined, tools, {
-							http: false,
-							files: false
-						})
-					}
-				: { _tag: 'DirectInfer' };
+			: {
+					_tag: 'MultiInfer',
+					scripts:
+						options.guest !== undefined && (args.initial !== undefined || batches)
+							? {
+									guest: options.guest,
+									typeService: options.typeService,
+									scopeDts: buildCodeModeScopeDts(undefined, { files: false })
+								}
+							: undefined
+				};
 	const offer = offerOf(mode, output, tools, args.system);
 	const names = offer.working.map(({ name }) => name);
 	const twice = names.find((name, index) => names.indexOf(name) !== index);

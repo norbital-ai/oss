@@ -68,12 +68,12 @@ const say =
 	(content: string): Step =>
 	() =>
 		answer({ content, tool_calls: [], finish: 'stop', usage: { input: 10, output: 5 } });
-const useJs =
+const remember =
 	(input: Json): Step =>
 	() =>
 		answer({
 			content: '',
-			tool_calls: [{ id: randomUUID(), name: 'run_js', input: { code: `return await tools.memory(${JSON.stringify(input)});` } }],
+			tool_calls: [{ id: randomUUID(), name: 'memory', input }],
 			finish: 'tool',
 			usage: { input: 10, output: 5 }
 		});
@@ -503,7 +503,7 @@ layer(workspace, { excludeTestServices: true })("Norbius's memory", (it) => {
 				yield* embed;
 				const agent = Context.get(context, Agents);
 				const today = new Date().toISOString().slice(0, 10);
-				arm([useJs({ search: 'when must that grocer pay?', created: { from: today } }), say('Done.')]);
+				arm([remember({ search: 'when must that grocer pay?', created: { from: today } }), say('Done.')]);
 				const conversation = yield* agent.start({ owner: me.id });
 				yield* agent.post({ conversation, as: { member: me.id }, text: 'When does the grocer pay?' });
 				yield* agent.drain(conversation);

@@ -2,7 +2,6 @@
 import { Context, type Effect, type PubSub } from 'effect';
 import type {
 	AgentPorts,
-	HostTool,
 	TaskEnd,
 	TypingPort,
 	WorkspacePort
@@ -14,11 +13,23 @@ import type { EngineError } from '../errors.ts';
 import type { IdentityHost } from '../identity/session.ts';
 import type { Credentials } from '../integrations/credentials.ts';
 import type { EngineManifest } from '../manifest.ts';
-import type { Ai, Bundler, Convert, Files, Geo, GuestIsolates, Http, Images } from '../ports.ts';
+import type {
+	Ai,
+	Browser,
+	Bundler,
+	Convert,
+	Drivers,
+	Files,
+	GuestIsolates,
+	Http,
+	Images,
+	WebRead
+} from '../ports.ts';
 import type {
 	ApprovalsShape,
 	AutomationsShape,
 	CallablesShape,
+	FacilitiesShape,
 	LiveShape,
 	ReadsShape,
 	RunsShape,
@@ -44,13 +55,19 @@ export type AgentEngine = {
 	approvals: ApprovalsShape;
 	files?: Files['Service'] | undefined;
 	images?: Images['Service'] | undefined;
-	/** The host's converter: the `convert` and `ffmpeg` tools, and its ingest port `read_file`. */
+	/** The host's converter: `ctx.convert`, the `ffmpeg` tool, and `read_file` with its ingest port. */
 	convert?: Convert['Service'] | undefined;
 	/** Run ends as they are written (`RunEnds`): a run the agent started is a job that ends with it. */
 	runEnds?: PubSub.PubSub<readonly string[]> | undefined;
 	/** Stops a run (`ctx.runs.stop`), once the queue is up. */
 	stopRun?: RunsShape['stop'] | undefined;
-	/** Fresh guest isolates for `run_js`, and the outbound HTTP a granted script's `http` makes. */
+	/** What an automation's facilities are answered by, and a script's (`tools/facilities.ts`) with them. */
+	facilities?: FacilitiesShape | undefined;
+	web?: WebRead['Service'] | undefined;
+	browser?: Browser['Service'] | undefined;
+	/** The live links a script's `ctx.request` goes through. */
+	drivers?: Drivers['Service'] | undefined;
+	/** Fresh guest isolates for `run_js`, and the outbound HTTP a granted skill file's `fetch` makes. */
 	guest?: GuestIsolates['Service'] | undefined;
 	http?: Http['Service'] | undefined;
 	/** The host's confined bundler: `run_js` runs a skill's file only where there is one. */
@@ -88,11 +105,8 @@ export type AgentConfig = AgentPorts & {
 	resolve?: (as: As) => Effect.Effect<Authority | null, EngineError>;
 	attachments?: AttachmentPort;
 	media: { files: Files['Service']; images: Images['Service'] };
-	geocoder?: Geo['Service'];
 	/** The published source used when there is no authoring tree; a host reads it from the artifact (`workspace_files`). */
 	workspace?: WorkspacePort;
-	/** The isolated fleet browser, admitted under the actor's tool capabilities independently of web UI authoring. */
-	browser_tools?: readonly HostTool[];
 	/**
 	 * A linked chat shows the assistant typing (`on`) from the turn's first step until its first reply, refreshed every
 	 * TYPING_REFRESH_MS; a turn that ends without one stops it. Absent where nothing is linked (an in-app conversation).

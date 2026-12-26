@@ -1,7 +1,7 @@
 // Code Mode v1 unit & integration tests:
 // - TypeScript + AST static analysis of generated scripts before isolate execution
 // - Post-execution result lint (empty return, non-finite numbers, nested errors; size is the transcript's bound)
-// - Each tool in one place: direct tools in `tools[]`, script tools in the Code Mode API
+// - A script has the workspace SDK (`ctx`) alone: no tool of the agent's is in reach of one
 // - Pause-and-ask permission from inside `run_js` + session-scoped "allow similar" grants
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,7 +33,6 @@ import {
 	scopeMatches
 } from '../src/engine/agent/permission-scope.ts';
 import { sessionScoped } from '../src/protocol/schema.ts';
-import type { AgentTool } from '../src/engine/agent/tools/types.ts';
 import {
 	explainInputBlockCollision,
 	parseInputBlocks
@@ -49,15 +48,13 @@ import { checker, everything, lintScript, scopeFor } from './support/script-lint
 const READ_OPTIONS = ['name', 'where', 'order_by', 'limit', 'after', 'search', 'aggregate', 'as_of', 'omit'];
 /** What one call takes, as `describe_workspace` shows it; undefined for a call this scope does not hold. */
 const inputOf = async (
-	tools: readonly AgentTool[],
 	m: EngineManifest,
 	path: string,
 	tenant = 'code-mode-describe'
 ): Promise<string | undefined> => {
-	const scripted = tools.filter((tool) => tool.caller === 'script'),
-		input = callInput(path, everything(m), scripted);
+	const input = callInput(path, everything(m));
 	if (input === undefined) return undefined;
-	const spec = await scopeFor(tools, m, { http: true, files: true }, tenant),
+	const spec = await scopeFor(m, { files: true }, tenant),
 		service = await Effect.runPromise(checker);
 	const { answer } = await Effect.runPromise(
 		service.describe(scriptWorkspace(tenant), { preamble: spec.scopeDts, expressions: [input.type] })
@@ -68,8 +65,7 @@ const inputOf = async (
 };
 
 describe('code-mode static script & result linter', () => {
-	const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
-	const defaultScope = () => scopeFor(sampleTools, manifest, { http: false, files: true }, 'cm-default');
+	const defaultScope = () => scopeFor(manifest, { files: true }, 'cm-default');
 
 	it('transpiles valid TypeScript code-mode scripts and allows cursor pagination', async () => {
 		const res = await lintScript(
@@ -95,39 +91,6 @@ describe('code-mode static script & result linter', () => {
 		}
 	});
 
-	it("types a host tool's answer by the output it declares, so the script never guesses its shape", () => {
-		const api = codeModeApi(
-			[
-				{
-					name: 'look_up',
-					description: 'Looks a thing up.',
-					input: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
-					output: {
-						type: 'object',
-						properties: { results: { type: 'array', items: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
-						required: ['results']
-					}
-				}
-			], { http: false });
-		expect(api).toMatch(/look_up\(input: \{ q: string \}\): Promise<\{ results: /);
-		expect(api).not.toMatch(/\b(any|unknown)\b/);
-		expect(api).not.toContain('CodeModeRead');
-		expect(api).not.toContain('CodeModeLedger');
-	});
-
-	it('leaves a long host input to describe_workspace where the turn holds it', () => {
-		const steps = Array.from({ length: 30 }, (_, i) => `step_${i}`);
-		const tool = {
-			name: 'browser',
-			description: 'Opens a page.',
-			input: { type: 'object', properties: { steps: { type: 'array', items: { enum: steps } } } }
-		};
-		expect(codeModeApi([tool], { http: false })).toContain('"step_29"');
-		expect(codeModeApi([tool], { http: false, described: true })).toContain(
-			"browser(input?: Input /* describe_workspace 'tools.browser' */): Promise<Json>;"
-		);
-	});
-
 	it("holds a script to the SDK's types, by the rules its workspace's own source is held to", async () => {
 		const spec = await defaultScope();
 		const of = async (code: string) => {
@@ -151,10 +114,11 @@ describe('code-mode static script & result linter', () => {
 			[`return await ctx.query.quotes({ name: 'default', omit: ['titel'] });`, /Did you mean '"title"'\?/],
 			[`return await ctx.create.quotes([{ amount: 1 }]);`, /'title' is missing/],
 			[`return await ctx.create.quote([{ title: 'a' }]);`, /^1 TS2551 Property 'quote' does not exist .*Did you mean 'quotes'\?/],
-			[`return await tools.does_not_exist({});`, /^1 TS2339/],
+			// the agent's own tools are no part of a script: it has the SDK
+			[`return await tools.describe_workspace({});`, /^1 TS2304 Cannot find name 'tools'/],
+			[`return await ctx.describe_workspace({});`, /^1 TS2339 Property 'describe_workspace' does not exist/],
 			[`return await fetch('https://example.com');`, /^1 TS2304/],
 			[`return await ctx.runs.list({ colour: 'red' });`, /'colour' does not exist/],
-			[`return await tools.runs({});`, /^1 TS2339 Property 'runs' does not exist/],
 			// a variable named `input` redeclares the script's own
 			[`const input = JSON.parse('{"a":1}'); return input.a;`, /^1 TS2300 Duplicate identifier 'input'/]
 		] as const) {
@@ -259,40 +223,6 @@ describe('code-mode static script & result linter', () => {
 			);
 		}
 
-		// Each tool lives in one place: a direct tool is never on `tools.*` inside `run_js`, a script tool is never in `tools[]`.
-		const direct = [
-			'workspace_read',
-			'workspace_grep',
-			'workspace_glob',
-			'workspace_list_dir',
-			'workspace_lang',
-			'workspace_write',
-			'workspace_edit',
-			'workspace_patch',
-			'workspace_move',
-			'workspace_diagnose',
-			'workspace_test'
-		];
-		const fakeTools: AgentTool[] = [...direct, 'lookup', 'weigh'].map((name) => ({
-			name,
-			description: `${name} tool`,
-			input: { type: 'object', properties: {} },
-			caller: direct.includes(name) ? 'direct' : 'script',
-			behavior: {}
-		}));
-		const dts = (await scopeFor(fakeTools, manifest)).scopeDts;
-		const api = codeModeApi(fakeTools.filter((tool) => tool.caller === 'script'), { http: false });
-		for (const name of direct) {
-			expect(dts).not.toContain(`readonly ${name}: (`);
-			expect(api).not.toMatch(new RegExp(`\\b${name}\\(input`));
-		}
-		for (const name of ['lookup', 'weigh']) {
-			expect(dts).toContain(`readonly ${name}: (`);
-			expect(api).toMatch(new RegExp(`\\b${name}\\(`));
-			// a script tool's declaration carries its description as its doc
-			expect(api).toContain(`${name} tool`);
-		}
-
 		const dup = parseInputBlocks("// @input: a <<'E'\nx\nE\n// @input: a <<'E'\ny\nE\nreturn inputs.a;");
 		expect(dup.ok).toBe(false);
 
@@ -373,7 +303,7 @@ describe('code-mode static script & result linter', () => {
 		expect(permissionScopeOf('settings', { op: 'set_agent', input: { system2: 'default' } })).toBe('settings:set_agent');
 		for (const scope of [
 			'settings:set_agent',
-			'http:send',
+			'tool:request',
 			'act:sys_user.update',
 			'act:sys_team.update',
 			'act:sys_envoy.create',
@@ -429,7 +359,7 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const spec = await scopeFor(sampleTools, ranged, { http: false, files: true }, 'cm-ranged');
+		const spec = await scopeFor(ranged, { files: true }, 'cm-ranged');
 		const lint = (code: string) => lintScript(code, spec);
 		// a period field takes its own operators; a range's bounds are no operators of it, at the root or through a link
 		expect(
@@ -483,11 +413,20 @@ describe('code-mode static script & result linter', () => {
 			[`return (await ctx.settings.set_retention({ runs_days: 30 })).runs_days;`, true],
 			[`return await ctx.settings.set_retention({ days: 30 });`, false],
 			[`return (await ctx.geo.search('Raffles Place'))[0]?.point.lat;`, true],
+			[`return (await ctx.web.read('https://example.com', { raw: true })).text;`, true],
+			[`return await ctx.web.read({ url: 'https://example.com' });`, false],
+			[`await ctx.browser.navigate('https://example.com'); const page = await ctx.browser.act([{ click: 'e1' }]); await ctx.browser.close(); return page.text;`, true],
+			[`return (await ctx.browser.download('https://example.com/a.pdf')).id;`, true],
+			// what a script makes is the person's own: the owner an automation names is no option here
+			[`return await ctx.browser.download('https://example.com/a.pdf', { for: 'payslips.file' });`, false],
+			[`return (await ctx.files.put(new TextEncoder().encode('a'), { name: 'a.txt', mime: 'text/plain' })).id;`, true],
+			[`return await ctx.files.put('a', { name: 'a.txt', mime: 'text/plain' });`, false],
+			// a request names a connection by its row
 			[
-				`const { files, shown, log } = await tools.ffmpeg({ args: ['-i', '1', 'a.png'], save: true }); return [files[0]?.id, shown, log];`,
-				true
+				`const [row] = (await ctx.query.sys_integration({ name: 'default' })).rows; return row === undefined ? null : await ctx.request(instance_id('desk', row), { method: 'GET', path: '/a', output: { kind: 'json' } });`,
+				false
 			],
-			[`return await tools.ffmpeg({ args: '-i 1 a.png' });`, false]
+			[`return await ctx.request('019ef5bc-9b31-70a5-b2d8-600000000001', { method: 'GET', path: '/a', output: { kind: 'json' } });`, false]
 		] as const)
 			expect((await lint(code)).ok, code).toBe(ok);
 	});
@@ -538,7 +477,7 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const spec = await scopeFor(sampleTools, relManifest, { http: false, files: true }, 'cm-rel');
+		const spec = await scopeFor(relManifest, { files: true }, 'cm-rel');
 
 		// a relation the query does not join is refused before the script runs
 		const badRel = await lintScript(
@@ -600,7 +539,6 @@ describe('code-mode static script & result linter', () => {
 
 		// a receipt lists the nested rows too: the record's own is found by its model, as the client's description has it
 		const nestedSpec = await scopeFor(
-			sampleTools,
 			{
 				...relManifest,
 				exposures: {
@@ -615,7 +553,7 @@ describe('code-mode static script & result linter', () => {
 					}
 				}
 			},
-			{ http: false, files: true },
+			{ files: true },
 			'cm-nested'
 		);
 		const linked = (own: string) =>
@@ -671,7 +609,7 @@ describe('code-mode static script & result linter', () => {
 				}
 			}
 		};
-		const fkSpec = await scopeFor(sampleTools, fkAllManifest, { http: false, files: true }, 'cm-fk');
+		const fkSpec = await scopeFor(fkAllManifest, { files: true }, 'cm-fk');
 		expect(await lintScript(`const changes = await ctx.query.changes({ name: 'default', limit: 10 }); return { n: changes.rows.length, finding: changes.rows[0]?.finding_id?.title };`, fkSpec)).toMatchObject({ ok: true });
 		// order_by names what the store sorts by: of the system columns the id and its times
 		expect(await lintScript(`const r = await ctx.query.changes({ name: 'default', order_by: [{ updated_at: "desc" }, { id: "asc" }], limit: 5 }); return r.rows;`, fkSpec)).toMatchObject({ ok: true });
@@ -860,13 +798,14 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 					const turn1 = yield* agent.drain(conv);
 					expect(turn1.reply).toBeNull(); // paused on confirmation card!
 
-					// request 0 offers only direct tools: each tool lives in one place
+					// request 0 offers the agent's own tools: what a script's `ctx` runs is offered by no name
 					const offeredNames = (seenRequests[0]?.tools ?? []).map((tool) => tool.name);
 					expect(offeredNames.length).toBeGreaterThan(0);
-					const scriptNames = fixedTools('staff', false, { source: true, delegation: true })
-						.filter((tool) => tool.caller === 'script')
+					const ofScripts = fixedTools('staff', false, { source: true, delegation: true })
+						.filter((tool) => tool.caller === 'client')
 						.map((tool) => tool.name);
-					for (const name of offeredNames) expect(scriptNames).not.toContain(name);
+					expect(ofScripts.length).toBeGreaterThan(0);
+					for (const name of offeredNames) expect(ofScripts).not.toContain(name);
 					expect(offeredNames).toContain('run_js');
 					expect(offeredNames).toContain('describe_workspace');
 					expect(offeredNames).not.toContain('read');
@@ -1262,13 +1201,11 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 				}
 			}
 		};
-		const sampleTools = fixedTools('staff', false, { source: true, delegation: false });
 		const richScope = everything(richManifest);
-		const spec = await scopeFor(sampleTools, richManifest, { http: false, files: true }, 'cm-rich');
-		const scripted = sampleTools.filter((tool) => tool.caller === 'script');
+		const spec = await scopeFor(richManifest, { files: true }, 'cm-rich');
 		expect(automationSignatures(richManifest, richScope).get('allocate')).toContain('mode: "fifo" | "pro_rata"');
 		// one call's input is spelled out before a script is written: every name a literal may set, no alias left unopened
-		const takes = (path: string) => inputOf(sampleTools, richManifest, path, 'cm-rich');
+		const takes = (path: string) => inputOf(richManifest, path, 'cm-rich');
 		const shown = {
 			read: await takes('ctx.query.quotes'),
 			create: await takes('ctx.create.quotes'),
@@ -1289,11 +1226,11 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		expect(memberCall('ctx.convert.document')).toMatch(/^ctx\.convert\.document\(source: \{ markdown: string \} .*landscape\?: boolean/);
 		expect(memberCall('ctx.audit.list')).toMatch(/; AuditLine = \{ /);
 		expect(memberCall('ctx.query.quotes')).toBeUndefined();
-		// nothing for what the actor cannot start: a remote sync, an automation kept from agents, a tool or model it does not hold
-		for (const path of ['quotes.erp', 'quotes.push_only', 'ctx.approve.quotes', 'ctx.erase.quotes', 'tools.nope'])
+		// nothing for what the actor cannot start: a remote sync, an automation kept from agents, a verb or model it does not hold
+		for (const path of ['quotes.erp', 'quotes.push_only', 'ctx.approve.quotes', 'ctx.erase.quotes', 'describe_workspace'])
 			expect(await takes(path), path).toBeUndefined();
 		await expect(takes('ctx.query.ghost')).rejects.toThrow('ReadableName');
-		const api = codeModeApi(scripted, { http: false, client: 'writes' });
+		const api = codeModeApi({ client: 'writes', held: () => true });
 		// the canonical filter operators ride the reference (no invented `neq` / `starts_with`), with every option a read takes
 		expect(api).toContain('in');
 		expect(api).toContain('like');

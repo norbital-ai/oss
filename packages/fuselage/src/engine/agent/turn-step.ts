@@ -160,8 +160,8 @@ const stillOurs = ({ agent, id, turn }: Attended) =>
 		)
 	);
 /**
- * The catalogue as of the conversation's start (or its last checkpoint) holds its native MCP tools; a merge since is one
- * appended note of what changed, written when the conversation next runs.
+ * The catalogue as of the conversation's start (or its last checkpoint) is one note; a merge since is one more of what
+ * changed, written when the conversation next runs.
  */
 const tellCatalogue = Effect.fnUntraced(function* (
 	shown: readonly MessageRow[],
@@ -172,8 +172,7 @@ const tellCatalogue = Effect.fnUntraced(function* (
 		.at(-1);
 	const changes = catalogueNote(index, before?.index);
 	if (changes === undefined) return [];
-	const native = before === undefined ? [] : undefined;
-	return [yield* systemRow(changes, { tag: 'note', catalogue: given({ index, native }) })];
+	return [yield* systemRow(changes, { tag: 'note', catalogue: { index } })];
 });
 
 /** The step's tools and the prefix its model calls share; a changed catalogue is told at the transcript's end. */
@@ -224,7 +223,7 @@ const equip = Effect.fnUntraced(function* (
 				authority,
 				api: toolset.api
 			}),
-			// one list for the conversation: its audience's direct tools and the host's (the rest are the Code Mode API's)
+			// one list for the conversation: its audience's direct tools and the host's
 			tools: toolset.direct.map(({ name, description, input }) => ({ name, description, input }))
 		},
 		window: windows?.[conv.model] ?? listed(model)?.context ?? AGENT_LIMITS.window
@@ -338,24 +337,24 @@ const lessons = ({ ctx, toolset }: Step, { guard }: TurnState, manifestHash: str
 const openAttached = Effect.fnUntraced(function* (step: Step) {
 	const { turn, state } = yield* Turn;
 	const { inputs } = state,
-		{ available } = step.toolset,
-		has = (tool: string) => available.some(({ name }) => name === tool);
+		{ direct } = step.toolset,
+		has = (tool: string) => direct.some(({ name }) => name === tool);
 	if (inputs === state.opened) return false;
 	state.opened = inputs;
-	const reads = step.rows
+	const files = step.rows
 		.filter((row) => inputs.includes(row.id))
 		.flatMap(filesOf)
 		.flatMap(({ id, mime = '', name = '' }) => {
 			const how = route(mime, name),
 				opens = how === 'video' ? has('ffmpeg') : how !== 'unsupported';
-			return id !== undefined && opens ? [`tools.read_file({ id: ${JSON.stringify(id)} })`] : [];
+			return id !== undefined && opens ? [id] : [];
 		});
-	if (reads.length === 0 || !has('read_file')) return false;
-	const code =
-			reads.length === 1
-				? `return await ${reads[0]};`
-				: `return await Promise.all([\n\t${reads.join(',\n\t')}\n]);`,
-		calls = [{ id: `attached-${turn}-${state.steps}`, name: 'run_js', input: { code } }];
+	if (files.length === 0 || !has('read_file')) return false;
+	const calls = files.map((id, i) => ({
+		id: `attached-${turn}-${state.steps}-${i}`,
+		name: 'read_file',
+		input: { id }
+	}));
 	state.steps++;
 	yield* executeCalls(step, yield* reply(null, { text: '', toolCalls: calls }, null), calls);
 	return true;

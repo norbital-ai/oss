@@ -538,7 +538,7 @@ describe('Studio outcomes outside the folded steps', () => {
 		expect(
 			failedVerbs([
 				row(1, { role: 'tool', tool: tool('read', '{}') }),
-				failed('browser', '{"download":"https://a.test/x"}', '{"error":"404"}')
+				failed('browser', '{"member":"browser.download","args":["https://a.test/x"]}', '{"error":"404"}')
 			])
 		).toEqual(['Downloaded']);
 		// a failed call that succeeded on retry in the same group stays quiet
@@ -546,7 +546,7 @@ describe('Studio outcomes outside the folded steps', () => {
 			failedVerbs([
 				failed('run', '{"automation":"automation.daily"}', '{"error":"denied"}'),
 				row(2, { role: 'tool', tool: tool('run', '{"automation":"daily"}') }),
-				failed('browser', '{"download":"https://a.test/x"}', '{"error":"404"}')
+				failed('browser', '{"member":"browser.download","args":["https://a.test/x"]}', '{"error":"404"}')
 			])
 		).toEqual(['Downloaded']);
 	});
@@ -820,7 +820,9 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			'Create sales order, Create order line'
 		);
 		expect(scopeWords('run:recalculate_totals')).toBe('Run recalculate totals');
-		expect(scopeWords('http:send')).toBe('Send HTTP requests');
+		expect(scopeWords('tool:request')).toBe('Send a request');
+		// an MCP call asks by the tool it names
+		expect(scopeWords('mcp:google-docs.update_doc')).toBe('update doc');
 		expect(scopeWords('settings:set_agent')).toBe('Change Assistant settings');
 		expect(scopeWords(undefined)).toBe('');
 
@@ -828,12 +830,12 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 			({
 				Create: '创建',
 				'Run {name}': '运行 {name}',
-				'Send HTTP requests': '发送 HTTP 请求',
+				'Send a request': '发送请求',
 				'Change Assistant settings': '更改助手设置'
 			})[key] ?? key;
 		expect(scopeWords('act:activities.create', zh)).toBe('创建 activities');
 		expect(scopeWords('run:recalculate_totals', zh)).toBe('运行 recalculate totals');
-		expect(scopeWords('http:send', zh)).toBe('发送 HTTP 请求');
+		expect(scopeWords('tool:request', zh)).toBe('发送请求');
 		expect(scopeWords('settings:set_agent', zh)).toBe('更改助手设置');
 	});
 });

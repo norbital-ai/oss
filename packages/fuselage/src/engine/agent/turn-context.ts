@@ -369,12 +369,10 @@ export const buildToolContext = Effect.fn('Agents.context')(function* (
 		mcp,
 		logs: agent.logs,
 		mcpTools: state.mcpTools.tools,
-		browser_tools: config.browser_tools ?? [],
 		attachments: config.attachments,
 		ingest: ingest && ingestThrough(ingest),
 		// every inward agent reads the source (models, policies) for exact shapes; a public envoy's or external member's turn does not
 		workspace: external ? undefined : config.workspace,
-		geocoder: config.geocoder,
 		...host,
 		skills: { ...Object.fromEntries(skills), ...host.skills },
 		agents: ['general', ...(yield* activeEnvoys(engine.db)).map((active) => active.id)],

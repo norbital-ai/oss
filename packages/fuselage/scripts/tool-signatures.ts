@@ -1,6 +1,6 @@
 /// <reference types="node" />
-// The native script tools and the workspace's own part of `ctx` as Norbius's reference declares them, read off the types its
-// scripts are checked against (`CodeModeTools`, `ScriptCtx` of `src/decl/code-mode.ts`): `node scripts/tool-signatures.ts`
+// The part of `ctx` no workspace's models change, as Norbius's reference declares it, read off the type its scripts are
+// checked against (`ScriptCtx` of `src/decl/code-mode.ts`): `node scripts/tool-signatures.ts`
 // writes `src/engine/agent/tools.generated.ts`. A type that changes says so in the prompt with the next build; nothing here
 // words a shape by hand.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -12,9 +12,9 @@ const path = (relative: string) => fileURLToPath(new URL(`../src/${relative}`, i
 const OUT = path('engine/agent/tools.generated.ts');
 const PROBE = path('decl/code-mode.probe.ts'),
 	/** The members of `ctx` whose types no workspace's models change, each with the answer whose fields its calls spell again. */
-	MEMBERS: { readonly [member: string]: string | null } = { runs: 'Run', logs: 'LogLine', audit: 'AuditLine', settings: 'Settings', geo: null, convert: null },
+	MEMBERS: { readonly [member: string]: string | null } = { runs: 'Run', logs: 'LogLine', audit: 'AuditLine', settings: 'Settings', web: null, browser: 'BrowserSnapshot', files: null, convert: null, geo: null },
 	/** What `ctx` answers that no workspace's models change, by the name the reference gives it. */
-	ANSWERS = { Approval: 'ApprovalView', Revision: 'Decl.Revision', Run: 'RunView', LogLine: 'Client.LogLine', AuditLine: 'Client.AuditLine', Settings: 'Client.SettingsNow' } as const,
+	ANSWERS = { Approval: 'ApprovalView', Revision: 'Decl.Revision', Run: 'RunView', LogLine: 'Client.LogLine', AuditLine: 'Client.AuditLine', Settings: 'Client.SettingsNow', BrowserSnapshot: 'Host.BrowserSnapshot' } as const,
 	/** What a field may be is said out of so few choices; past them, and for what is inside a field, its name. */
 	FEW = 13,
 	/** What is inside a field is said by its keys, up to so many. */
@@ -24,7 +24,8 @@ const PROBE = path('decl/code-mode.probe.ts'),
 	/** The types said by a name: those of `ANSWERS`, and a stored file's. */
 	NAMED = new Map<string, string>([...Object.entries(ANSWERS).map(([name, type]) => [type.split('.').at(-1) ?? type, name] as const), ['FileRef', 'FileRef'], ['CodeModeFileRef', 'FileRef'], ['AuditDetail', 'AuditLine & { payload: Json }']]),
 	AUTOMATION = 'any_automation',
-	probe = `import type { CodeModeTools, ScriptCtx } from './code-mode.ts';
+	probe = `import type { ScriptCtx } from './code-mode.ts';
+import type * as Host from '@norbital-ai/host-api';
 import type { RunView } from '../engine/runs/rows.ts';
 import type { ApprovalView } from '../protocol/approval-view.ts';
 import type * as Decl from './ctx.ts';
@@ -32,7 +33,6 @@ import type { Json } from './values.ts';
 import type * as Client from './workspace-client.ts';
 // (a workspace's one automation, so that what names an automation is said)
 declare module './names.ts' { interface Names { automations: { ${AUTOMATION}: { spec: { description: ''; input: {}; policies: readonly [] } } } } }
-export type tools = CodeModeTools<string>;
 export type client = Pick<ScriptCtx, ${Object.keys(MEMBERS).map((name) => `'${name}'`).join(' | ')}>;
 ${Object.entries(ANSWERS).map(([name, type]) => `export type ${name} = ${type};`).join('\n')}
 export type json = Json;
@@ -129,7 +129,10 @@ const written = (type: ts.Type, depth = Infinity, top = false): string => {
 		return / [|&] /.test(of.replaceAll(/\{.*\}/g, '')) || / \| \{/.test(of) ? `(${of})[]` : `${of}[]`;
 	}
 	const properties = one.isUnionOrIntersection() || one.flags & ts.TypeFlags.Object ? checker.getPropertiesOfType(one) : [];
-	if (properties.length === 0 || checker.getIndexInfosOfType(one).length > 0) return plain(one).replaceAll('readonly ', '');
+	if (one.symbol?.name === 'Uint8Array') return 'Uint8Array';
+	// (a branded text is itself; beside its own keys, what else a value may hold is not said)
+	const branded = one.isIntersection() && one.types.some((part) => (part.flags & ts.TypeFlags.StringLike) !== 0);
+	if (branded || !properties.some(({ name }) => !name.startsWith('__@'))) return plain(one).replaceAll('readonly ', '');
 	const said = properties.flatMap((property) => {
 		// a brand is no key of a value
 		if (property.name.startsWith('__@')) return [];
@@ -169,7 +172,7 @@ const givenBack = (input: ts.Type, answer: string): string =>
 			return choices.startsWith('"') && choices.length > named.length ? text.replaceAll(choices, named) : text;
 		}, answer);
 
-/** The calls of one tool or member: each parameter by its name, and what it answers. */
+/** The calls of one member: each parameter by its name, and what it answers. */
 const callsOf = (symbol: ts.Symbol) =>
 	checker.getTypeOfSymbol(symbol).getCallSignatures().map((call) => {
 		const answer = awaited(call.getReturnType()),
@@ -213,7 +216,6 @@ const byField = (answer: string | null, text: string): string =>
 					named = `${answer}["${field.name}"]`;
 				return spelled.length > named.length && /^[{"]/.test(spelled) ? said.replaceAll(spelled, named) : said;
 			}, text.replaceAll(`<${written(typeOf(answer), Infinity, true)}>`, `<${answer}>`));
-const tools = Object.fromEntries(checker.getPropertiesOfType(typeOf('tools')).map((tool) => [tool.name, callsOf(tool).map(({ parameters, answer }) => ({ parameters: parameters.map(({ keys: _, ...one }) => one), answer }))]));
 /** `history`, `audit.list`, …: a member called by itself, and those of one that holds others. */
 const client = Object.fromEntries(
 	checker.getPropertiesOfType(typeOf('client')).flatMap((member) => {
@@ -228,42 +230,40 @@ const client = Object.fromEntries(
 			calls.map((call) => ({
 				parameters: call.parameters.map(({ keys, ...one }) => {
 					const type = byField(answer, one.type);
-					return { ...one, type, ...(type.length > LONG ? { keys: byField(answer, keys) } : {}) };
+					return { ...one, type, ...(type.length > LONG && keys.length < type.length ? { keys: byField(answer, keys) } : {}) };
 				}),
 				answer: byField(answer, call.answer)
 			}))
 		]);
 	})
 );
-/** The source's own `Instant` and `PlainDate`, as one line a script starts with: it imports nothing. */
+/** The source's own `Instant`, `PlainDate` and `instance_id`, as one line a script starts with: it imports nothing. */
 const ENTRY = '\0values',
 	bundle = await rolldown({
 		input: ENTRY,
 		plugins: [{
 			name: 'values',
 			resolveId: (id) => (id === ENTRY ? id : undefined),
-			load: (id) => (id === ENTRY ? `export { Instant, PlainDate } from ${JSON.stringify(path('../../store/src/values.ts'))};` : undefined)
+			load: (id) => (id === ENTRY ? `export { Instant, PlainDate } from ${JSON.stringify(path('../../store/src/values.ts'))}; export { instance_id } from ${JSON.stringify(path('decl/runtime/instance.ts'))};` : undefined)
 		}],
 		external: ['effect'],
 		treeshake: { moduleSideEffects: false }
 	});
 const [chunk] = (await bundle.generate({ format: 'iife', name: 'values', minify: true })).output;
 await bundle.close();
-const values = chunk.code.trim().replace(/^var values=/, 'const { Instant, PlainDate } = ');
-if (/[\n]|effect/.test(values) || !values.startsWith('const {')) throw new Error(`Instant and PlainDate are no longer one line of their own: ${values}`);
+const values = chunk.code.trim().replace(/^var values=/, 'const { Instant, PlainDate, instance_id } = ');
+if (/[\n]|effect/.test(values) || !values.startsWith('const {')) throw new Error(`Instant, PlainDate and instance_id are no longer one line of their own: ${values}`);
 const text = `// Generated from src/decl/code-mode.ts by scripts/tool-signatures.ts. Do not edit.
-/** One way to call a tool or a member of \`ctx\`: what it takes and what it answers. */
+/** One way to call a member of \`ctx\`: what it takes and what it answers. */
 export type ToolCall = {
 	readonly parameters: readonly { readonly name: string; readonly optional: boolean; readonly type: string; readonly keys?: string }[];
 	readonly answer: string;
 };
-/** Each native script tool's calls. */
-export const TOOL_CALLS: { readonly [tool: string]: readonly ToolCall[] } = ${JSON.stringify(tools, null, '\t')};
 /** The calls of \`ctx\` that no workspace's models change, by the member's path. */
 export const CLIENT_MEMBERS: { readonly [member: string]: readonly ToolCall[] } = ${JSON.stringify(client, null, '\t')};
 /** What \`ctx\` answers that no workspace's models change. */
 export const CLIENT_ANSWERS = ${JSON.stringify(answers, null, '\t')} as const;
-/** The source's own \`Instant\` and \`PlainDate\`, for a script, which imports nothing. */
+/** The source's own \`Instant\`, \`PlainDate\` and \`instance_id\`, for a script, which imports nothing. */
 export const VALUES = ${JSON.stringify(values)};
 `;
 if (!existsSync(OUT) || readFileSync(OUT, 'utf8') !== text) writeFileSync(OUT, text);

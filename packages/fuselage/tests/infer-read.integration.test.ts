@@ -216,7 +216,7 @@ const toolResults = (request: AiRequest) =>
 
 describe("sys_2.infer tools: ['read']", () => {
 	it.live(
-		"reads over two Code Mode turns as the run's policies (refused root and query, a narrow query), then the spent budget leaves only submit and refuse",
+		"reads over two turns as the run's policies (refused root and query, a narrow query), then the spent budget leaves only submit and refuse",
 		() =>
 			Effect.scoped(
 				Effect.gen(function* () {
@@ -224,22 +224,20 @@ describe("sys_2.infer tools: ['read']", () => {
 						use([
 							{
 								id: 'r1',
-								name: 'run_js',
-								input: {
-									code: "return await tools.read({ model: 'purchase_orders', read: { name: 'matching', where: { supplier: { eq: 'Acme' } } } });"
-								}
+								name: 'read',
+								input: { model: 'purchase_orders', read: { name: 'matching', where: { supplier: { eq: 'Acme' } } } }
 							}
 						]),
 						use([
 							{
 								id: 'r2',
-								name: 'run_js',
-								input: { code: "return await tools.read({ model: 'ledgers', read: { name: 'default' } });" }
+								name: 'read',
+								input: { model: 'ledgers', read: { name: 'default' } }
 							},
 							{
 								id: 'r3',
-								name: 'run_js',
-								input: { code: "return await tools.read({ model: 'purchase_orders', read: { name: 'default' } });" }
+								name: 'read',
+								input: { model: 'purchase_orders', read: { name: 'default' } }
 							}
 						]),
 						use([
@@ -266,17 +264,12 @@ describe("sys_2.infer tools: ['read']", () => {
 					expect(yield* note(t, route, id)).toBe(JSON.stringify({ matched: true, po: 'PO-1' }));
 					expect(ai.requests).toHaveLength(3);
 					const offered = required(required(ai.requests[0]).tools);
-					// CodeModeInfer offers `run_js` plus finishing tools (`submit`, `refuse`); `tools.read` is inside `run_js`
-					expect(offered.map((tool) => tool.name)).toEqual(['run_js', 'submit', 'refuse']);
-					// Static Code Mode instructions, the read-only tools' API and compact JSON Schema sit in `system` for prompt-cache reuse.
-					expect(required(ai.requests[0]).system).toContain('  read(input');
-					expect(required(ai.requests[0]).system).not.toContain('CodeModeLedger');
+					// the tools it is lent and the two that end it, each a call of its own
+					expect(offered.map((tool) => tool.name)).toEqual(['read', 'submit', 'refuse']);
 					// one page of the matcher's `matching` output: the Acme order only, no margin
 					const [pageRaw] = toolResults(required(ai.requests[1]));
 					const rows = Schema.decodeUnknownSync(
-						Schema.fromJsonString(
-							Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })
-						)
+						Schema.Struct({ rows: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })
 					)(pageRaw).rows;
 					expect(rows.map((row) => row['number'])).toEqual(['PO-1']);
 					expect(rows[0]).not.toHaveProperty('margin');

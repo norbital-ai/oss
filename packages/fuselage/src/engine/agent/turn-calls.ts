@@ -24,7 +24,13 @@ const PARALLEL_READS: ReadonlySet<string> = new Set([
 	'workspace_lang',
 	'skill',
 	'describe_workspace',
-	'history'
+	'history',
+	'read_file',
+	'read_messages',
+	'read_output',
+	'web_search',
+	'workspace_history',
+	'workspace_logs'
 ]);
 /** Lock-free working-tree edits that may run concurrently when every call in a batch targets a distinct path. */
 const PARALLEL_EDITS: ReadonlySet<string> = new Set(['workspace_write', 'workspace_edit']);
@@ -89,13 +95,11 @@ const prepare = Effect.fn('Agents.prepareCall')(function* (
 	const key = callKey(call.name, call.input),
 		repeats = state.guard.refuses(key, call.name, args, behavior.pure === true),
 		offered = toolset.direct.some((tool) => tool.name === call.name),
-		scripted = toolset.available.some(
-			(tool) => tool.name === call.name && tool.caller === 'script'
-		),
 		inScript = scriptCall(call.name, call.input);
-	const missing = scripted || inScript.startsWith('ctx.')
-		? `'${call.name}' runs inside run_js: await ${inScript}(…).`
-		: `No tool '${call.name}'.`;
+	const missing =
+		inScript === undefined
+			? `No tool '${call.name}'.`
+			: `'${call.name}' runs inside run_js: await ${inScript}(…).`;
 	const refusal = !offered
 		? { error: missing }
 		: (invalidCall(call) ?? (repeats === undefined ? undefined : { error: repeats }));

@@ -23,12 +23,10 @@ import {
 	type FileRef,
 	type MessageRow
 } from './schema.ts';
-import { executeFrozenHttp } from './script-http.ts';
 import { catalogue, connectionFact } from './tools.ts';
-import { FIXED_NAMES } from './tools/definitions.ts';
-import { scriptHttp } from './tools/helpers.ts';
+import { mcpTool } from './tools/definitions.ts';
 import type { Jobs } from './tools/jobs.ts';
-import { CallOrigin, type ToolContext } from './tools/types.ts';
+import { CallOrigin } from './tools/types.ts';
 import { sharedConnections } from './tools/describe.ts';
 import {
 	buildToolContext,
@@ -193,19 +191,6 @@ const traceTo = Effect.fnUntraced(function* (
 		ms = (yield* Clock.currentTimeMillis) - from;
 	return [...before, crossing(before, target, { ms, ...came })];
 });
-/** The HTTP request a script paused at, sent exactly as the card displayed it. */
-const sendSaved = Effect.fnUntraced(function* (
-	ctx: ToolContext,
-	answering: Answering,
-	input: Json
-): Effect.fn.Return<Outcome> {
-	const http = ctx.child ? undefined : scriptHttp(ctx);
-	if (http === undefined) return { whole: STALE };
-	const from = yield* Clock.currentTimeMillis;
-	const sent = yield* executeFrozenHttp(http, input);
-	const said = sent.ok ? { answer: sent.value } : { error: sent.error };
-	return { whole: { ...said, rest: REST_NOT_RUN }, trace: yield* traceTo(answering, from, sent) };
-});
 /** Consent can follow only a successful call under this exact member, preview and grants. */
 const consentAfter = (
 	{ card, session, state, target }: Answering,
@@ -229,9 +214,8 @@ const runSaved = Effect.fnUntraced(function* (
 	const authority = yield* agent.resolve(right === 'administrator' ? { member } : as);
 	if (authority === null || !stillHolds(authority, card)) return { whole: STALE };
 	const conv = yield* agent.store.conversation(conversation);
-	// Reserved names cannot collide with contributed tools. Dynamic names still need
-	// fresh discovery, schema checks and collision detection at the point of use.
-	if (FIXED_NAMES.has(card.target.name) || inner?.name === 'http')
+	// (an MCP server's tools are read afresh for a call of one)
+	if (card.target.name !== mcpTool.name)
 		state.mcpTools = { for: authority.key, tools: [] };
 	const { mcp, work } = yield* openTools(agent, conversation, state);
 	const add: Jobs['add'] = (label, effect, o) => work.add(label, effect, { ...o, detach: true });
@@ -253,7 +237,6 @@ const runSaved = Effect.fnUntraced(function* (
 		approved: (name, input) => granted.delete(canonical([name, input]))
 	});
 	yield* claim(answering);
-	if (inner?.name === 'http') return yield* sendSaved(ctx, answering, inner.input);
 	const from = yield* Clock.currentTimeMillis;
 	const made = [...(row.content.made ?? [])];
 	const executed = yield* toolset

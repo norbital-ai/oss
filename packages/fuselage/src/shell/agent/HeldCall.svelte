@@ -1,13 +1,14 @@
-<!-- What a held call would do, in the form its kind reads best: rows of an act, notes, an HTTP request, else its input. -->
+<!-- What a held call would do, in the form its kind reads best: rows of an act, notes, a request through a connection, else its input. -->
 <script lang="ts">
-	import { Badge, Icon, StructuredData, type UiContext } from '@norbital-ai/ui';
+	import { Badge, Icon, record_labels, StructuredData, type UiContext } from '@norbital-ai/ui';
 	import type { HeldCall } from '../../protocol/schema.ts';
 	import type { ActCard } from './act-card.svelte.ts';
 	import ActInput from './ActInput.svelte';
 	import Chevron from './Chevron.svelte';
 	import { memoryNotes, scopeWords } from './confirm.ts';
-	import { is_object } from './json.ts';
+	import { object_of, text_of } from './json.ts';
 	import ResultView from './ResultView.svelte';
+	import { requestOf } from './steps.ts';
 
 	let {
 		ctx,
@@ -23,7 +24,18 @@
 		busy: boolean;
 		t: (key: string) => string;
 	} = $props();
-	const request = $derived(call.name === 'http' && is_object(call.input) ? call.input : null);
+	/** What the request's one line says, or nobody need read. */
+	const SHOWN: ReadonlySet<string> = new Set(['method', 'path', 'op', 'table', 'output']);
+	const request = $derived(call.name === 'request' ? object_of(call.input) : null);
+	const labels = $derived.by(() => {
+		const { fuselage, kinds } = ctx.ui;
+		return fuselage === undefined
+			? null
+			: record_labels(
+					() => fuselage,
+					() => kinds.catalog
+				);
+	});
 </script>
 
 {#if call.name === 'act'}
@@ -49,13 +61,17 @@
 		{/each}
 	</ul>
 {:else if request !== null}
-	{@const url = String(request['url'] ?? '')}
-	<div class="space-y-1.5 px-3 py-2 text-xs" data-confirm-http>
+	{@const { method, target } = requestOf(request)}
+	{@const op = object_of(request['op'])}
+	<div class="space-y-1.5 px-3 py-2 text-xs" data-confirm-request>
+		{#if labels !== null}
+			<p class="font-medium text-foreground wrap-anywhere">{labels('sys_integration', text_of(request['to']))}</p>
+		{/if}
 		<div class="flex min-w-0 items-center gap-2 font-mono">
-			<Badge variant="outline" class="shrink-0">{String(request['method'] ?? 'POST')}</Badge>
-			<span class="min-w-0 truncate text-foreground" title={url}>{url}</span>
+			<Badge variant="outline" class="shrink-0">{method}</Badge>
+			<span class="min-w-0 truncate text-foreground" title={target}>{target}</span>
 		</div>
-		{#if request['body'] !== undefined || request['headers'] !== undefined}
+		{#if Object.keys(op).some((part) => !SHOWN.has(part))}
 			<details class="text-xs text-muted-foreground">
 				<summary
 					class="flex cursor-pointer list-none items-center gap-1.5 py-0.5 hover:text-foreground [&::-webkit-details-marker]:hidden"
@@ -64,7 +80,7 @@
 					<span>{t('Request details')}</span>
 				</summary>
 				<div class="mt-1 max-h-48 min-w-0 overflow-auto">
-					<StructuredData {ctx} value={call.input} name={t('HTTP Request')} frame={false} />
+					<StructuredData {ctx} value={op} name={t('Request')} frame={false} />
 				</div>
 			</details>
 		{/if}

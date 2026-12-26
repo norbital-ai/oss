@@ -44,8 +44,7 @@ const RESULT: { readonly [tool: string]: (result: Fields, input: Json) => string
 		const errors = typeof failing === 'number' ? failing : 0;
 		return `${errors} ${plural(errors, 'error')}`;
 	},
-	workspace_test: ({ state, total }) => counted(state, total, 'tests'),
-	read_file: ({ attached, name }) => (typeof attached === 'string' ? 'viewed image' : textIn(name))
+	workspace_test: ({ state, total }) => counted(state, total, 'tests')
 };
 /** What a tool that only looks something up was asked for. */
 const ASKED: { readonly [tool: string]: (input: Fields) => string | undefined } = {

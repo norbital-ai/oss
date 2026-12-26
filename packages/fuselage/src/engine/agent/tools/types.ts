@@ -18,7 +18,7 @@ import { SETTINGS_OPS } from '../../../protocol/workspace-client.ts';
 import type { Authority, Bindings } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
 import type { SkillSpec } from '../../manifest.ts';
-import type { Geo, LogsShape } from '../../ports.ts';
+import type { LogsShape } from '../../ports.ts';
 import { NamedReadSchema } from '../../../protocol/read-request.ts';
 import type { ToolAnswer } from '../ai.ts';
 import type { NotifyChannel, NotifySubscription } from '../completion-notice.ts';
@@ -81,6 +81,11 @@ export const CallOrigin = Context.Reference<
 	{ readonly turn: string; readonly message: string; readonly made: FileRef[] } | undefined
 >('fuselage/CallOrigin', { defaultValue: () => undefined });
 
+/** The bytes beside the call a script makes, as its JSON names them (`{ $bin }`): those `given` with it, and those it `answered`. */
+export const CallBytes = Context.Reference<
+	{ readonly given: readonly Uint8Array[]; readonly answered: Uint8Array[] } | undefined
+>('fuselage/CallBytes', { defaultValue: () => undefined });
+
 /** A file in the turn's view, after the `call` that opened it; `name` tells the model what the picture shows. */
 export type OpenedFile = {
 	mime: string;
@@ -120,14 +125,12 @@ export type ToolContext = {
 	logs: LogsShape;
 	mcpTools: readonly McpTool[];
 	host_tools: readonly HostTool[];
-	browser_tools: readonly HostTool[];
 	attachments?: AttachmentPort | undefined;
 	workspace?: WorkspacePort | undefined;
 	/** The author's current working source; absent when this person authors nothing here. */
 	draft?: WorkspacePort | undefined;
 	/** The host's search over the caller's working tree; nothing back, the engine scans it itself. */
 	search?: ((request: SearchRequest) => Promise<SearchAnswer | undefined>) | undefined;
-	geocoder?: Geo['Service'] | undefined;
 	skills: { readonly [name: string]: Skill };
 	agents: readonly string[];
 	receipts: Receipt[];
@@ -198,15 +201,13 @@ export type ToolContext = {
 	};
 };
 
-/** One catalogue tool as the loop treats it: where the agent calls it (`HostTool.caller`), its Studio role and its behavior. */
+/** One catalogue tool as the loop treats it: who calls it, its Studio role and its behavior. */
 export type AgentTool = {
 	readonly name: string;
 	readonly description: string;
 	readonly input: Json;
-	/** Its answer's JSON Schema (`HostTool.output`), when it declares one. */
-	readonly output?: Json;
-	/** `any`: a look-up the model calls itself, or a script does on its way. `client`: what a member of a script's `ctx` runs. */
-	readonly caller: HostTool['caller'] | 'any' | 'client';
+	/** `direct`: the model's own call. `client`: what a member of a script's `ctx` runs, offered to the model by no other name. */
+	readonly caller: 'direct' | 'client';
 	readonly studio?: StudioRole;
 	readonly behavior: ToolBehavior;
 };
@@ -215,19 +216,15 @@ export type AgentTool = {
 export type ToolMeta = Pick<AgentTool, 'studio'> & {
 	/** A host tool's `view` (`HostTool.view`): its own code, so its answer is decoded. */
 	readonly view?: (input: Json) => unknown;
-	/** An MCP server's tool: named in the catalogue note, never in the Code Mode API. */
-	readonly mcp?: true;
 };
 
 /** This step's offered tools and their decoded calls, run as the current actor. */
 export type Catalogue = {
-	/** The model's own tool calls (`tools[]`): the audience's direct tools and the host's. */
+	/** The model's own tool calls (`tools[]`): the audience's direct tools and the host's. A script calls none of them. */
 	readonly direct: readonly AgentTool[];
-	/** The Code Mode API of this audience and host, for the system prompt: `ctx`, and each script tool's declaration and doc. */
+	/** The Code Mode API of this audience and host, for the system prompt: `ctx`, all a script calls. */
 	readonly api: string;
-	/** What this step may call, directly or in a script. */
-	readonly available: readonly AgentTool[];
-	/** The catalogue note's lines by key (`catalogueNote`): skills, models, automations, file syncs and MCP tools. */
+	/** The catalogue note's lines by key (`catalogueNote`): skills, models, automations, file syncs and MCP servers. */
 	readonly index: CatalogueIndex;
 	/** What a first script would look up of these lines, for a request that `changes` something or only asks (`briefing`). */
 	readonly briefing: (
@@ -256,7 +253,7 @@ export type ToolPolicy = {
 
 export type ToolDefinition<A> = Pick<
 	AgentTool,
-	'name' | 'description' | 'input' | 'output' | 'caller' | 'behavior'
+	'name' | 'description' | 'input' | 'caller' | 'behavior'
 > &
 	ToolPolicy & {
 		readonly decode: (

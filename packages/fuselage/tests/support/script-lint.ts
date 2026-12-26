@@ -2,7 +2,6 @@
 import { Effect } from 'effect';
 import { compile_authority } from '../../src/engine/access/authority.ts';
 import { buildCodeModeScopeDts, type WorkspaceScope } from '../../src/engine/agent/code-mode-scope.ts';
-import type { AgentTool } from '../../src/engine/agent/tools/types.ts';
 import type { EngineActor } from '../../src/engine/contracts.ts';
 import { layered, type EngineManifest } from '../../src/engine/manifest.ts';
 import { scriptChecker, scriptWorkspace } from './script-checker.ts';
@@ -32,11 +31,10 @@ type ScopeSpec = { readonly scopeDts: string; readonly tenant: string };
 
 const ADMIN = '00000000-0000-4000-8000-000000000001',
 	actor: EngineActor = { kind: 'member', id: ADMIN, email: null, phone: null, external: false, teams: [], team_path: [], admin: true, party: null };
-/** The scope an administrator's scripts are checked in; without a manifest, one that holds the tools alone. */
+/** The scope an administrator's scripts are checked in; without a manifest, one that knows no model. */
 export const scopeFor = async (
-	tools: readonly AgentTool[],
 	m?: EngineManifest,
-	options: { readonly http: boolean; readonly files: boolean } = { http: false, files: true },
+	options: { readonly files: boolean } = { files: true },
 	tenant = 'code-mode-test'
 ): Promise<ScopeSpec> => {
 	const workspace =
@@ -48,7 +46,7 @@ export const scopeFor = async (
 					authority: await Effect.runPromise(compile_authority(m, { actor, policies: [], admin: true }, ADMIN))
 				};
 	return {
-		scopeDts: buildCodeModeScopeDts(workspace, tools.filter(({ caller }) => caller === 'script' || caller === 'any'), options),
+		scopeDts: buildCodeModeScopeDts(workspace, options),
 		tenant
 	};
 };

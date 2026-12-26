@@ -237,8 +237,8 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 						tool_calls: [
 							{
 								id: 'tc-1',
-								name: 'run_js',
-								input: { code: 'return await tools.read_messages({ integration: "wa_smart", limit: 5 });' }
+								name: 'read_messages',
+								input: { integration: 'wa_smart', limit: 5 }
 							}
 						],
 						finish: 'tool',
@@ -249,8 +249,8 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 						tool_calls: [
 							{
 								id: 'tc-2',
-								name: 'run_js',
-								input: { code: `return await tools.read_file(${JSON.stringify({ id: fileIdFromReq(req) })});` }
+								name: 'read_file',
+								input: { id: fileIdFromReq(req) }
 							}
 						],
 						finish: 'tool',

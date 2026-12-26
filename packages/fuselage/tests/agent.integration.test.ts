@@ -50,7 +50,7 @@ import { requestEvidence } from '../src/engine/agent/request.ts';
 import type { MessageRow } from '../src/engine/agent/schema.ts';
 import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
-import { Ai, Bundler, Convert, Files, RunUnits } from '../src/engine/ports.ts';
+import { Ai, Bundler, Convert, Files, RunUnits, WebRead } from '../src/engine/ports.ts';
 import type { AiEvent, TaskEnd } from '@norbital-ai/host-api';
 import { open_ai_chat } from '../../providers/src/openai/index.ts';
 import { machine_bundler, web_search_tool } from '@norbital-ai/host-api/node';
@@ -210,8 +210,6 @@ const use =
 			finish: 'tool',
 			usage: { input: used, output: 5 }
 		});
-const useJs = (name: string, input: Json, id?: string, used?: number): Step =>
-	use('run_js', { code: `return await tools.${name}(${JSON.stringify(input)});` }, id, used);
 /** A script that makes one call of its client. */
 const useCtx = (member: string, args: readonly Json[], id?: string, used?: number): Step =>
 	use('run_js', { code: `return await ctx.${member}(${args.map((arg) => JSON.stringify(arg)).join(', ')});` }, id, used);
@@ -324,10 +322,6 @@ const httpFixture = Effect.gen(function* () {
 	const sends: string[] = [];
 	const accepted = yield* Deferred.make<void>(), finish = yield* Deferred.make<void>();
 	const server = createServer(async (request, response) => {
-		if (request.method === 'GET' && request.url === '/latest') {
-			response.writeHead(302, { location: '/terms' }).end();
-			return;
-		}
 		if (request.method === 'GET' && request.url === '/terms') {
 			response
 				.writeHead(200, { 'content-type': 'application/json' })
@@ -364,6 +358,33 @@ const httpFixture = Effect.gen(function* () {
 	if (address === null || typeof address === 'string')
 		return yield* Effect.fail(new KitInvalid({ message: 'the HTTP fixture has no TCP address' }));
 	return { url: `http://127.0.0.1:${address.port}/`, sends, accepted, finish };
+});
+
+const forge = '0199a000-0000-7000-8000-0000000000f1';
+/** A request of a script through the code host's connection, which `linked` answers. */
+const forgeRequest = (method: 'GET' | 'POST', path: string, body?: string) =>
+	`await ctx.request(instance_id('forge', (await ctx.query.sys_integration({ name: 'default', where: { id: { eq: '${forge}' } } })).rows[0]!), { method: '${method}', path: '${path}', ${body === undefined ? '' : `body: '${body}', `}output: { kind: 'text' } })`;
+const ForgeOp = Schema.Struct({ method: Schema.String, path: Schema.String, body: Schema.optionalKey(Schema.String) });
+/** The code host connected for the test's scope, its live link the HTTP fixture in every one of `workspaces`. */
+const linked = Effect.fnUntraced(function* (
+	hq: { readonly url: string },
+	...workspaces: readonly [TestWorkspace['Service'], ...(readonly TestWorkspace['Service'][])]
+) {
+	const [{ db }] = workspaces;
+	yield* Effect.acquireRelease(
+		db.write({ text: "INSERT INTO sys_integration (id, name, integration) VALUES ($1, 'Code host', 'forge')", params: [forge] }),
+		() => db.write({ text: 'DELETE FROM sys_integration WHERE id = $1', params: [forge] }).pipe(Effect.orDie)
+	);
+	for (const { fakes } of workspaces)
+		fakes.links.answer = (_instance, op) =>
+			Effect.tryPromise({
+				try: async () => {
+					const { method, path, body } = Schema.decodeUnknownSync(ForgeOp)(op),
+						answered = await fetch(new URL(path, hq.url), { method, ...(body === undefined ? {} : { body }) });
+					return { status: answered.status, body: await answered.text() };
+				},
+				catch: Port.failure('link')
+			});
 });
 
 /** What the fake ingest port answers for every document, once `ingestGate` opens. */
@@ -548,8 +569,6 @@ const hostAi = cassette();
 const hostAnswers = new Map<string, (input: Json) => Json>();
 const scripted = (name: string, behavior: ToolBehavior = {}): HostTool => ({
 	name,
-	// as Colony declares them: Studio's workflow and edit tools are direct, the rest are script tools
-	caller: name.startsWith('workspace_') ? 'direct' : 'script',
 	description: `Fixture ${name}`,
 	behavior,
 	input: { type: 'object', additionalProperties: true },
@@ -558,7 +577,6 @@ const scripted = (name: string, behavior: ToolBehavior = {}): HostTool => ({
 });
 const plans: HostTool = {
 	name: 'plans',
-	caller: 'script',
 	description: 'Reads a plan.',
 	input: { type: 'object' },
 	behavior: { data: true },
@@ -568,7 +586,6 @@ const plans: HostTool = {
 const stamped: Json[] = [];
 const stamp: HostTool = {
 	name: 'stamp',
-	caller: 'script',
 	description: 'Stamps a message.',
 	input: { type: 'object' },
 	behavior: {},
@@ -666,7 +683,7 @@ describe('in-app turns', () => {
 						);
 						versions.push({ id: required(saved(result).files[0]).id, factor });
 					}
-					const list = useJs('read_file', { name });
+					const list = use('read_file', { name });
 					expect(yield* turn(owner, list)).toMatchObject({
 						versions: expect.arrayContaining(
 							versions.map(({ id }) => expect.objectContaining({ id }))
@@ -682,16 +699,16 @@ describe('in-app turns', () => {
 			)
 	);
 	for (const stage of ['pending', 'received'] as const)
-		it.live(`Stop retires unclaimed approvals and preserves accepted HTTP receipts (${stage})`, () =>
+		it.live(`Stop retires unclaimed approvals and preserves the receipt of an accepted request (${stage})`, () =>
 			Effect.scoped(Effect.gen(function* () {
-				const { agent, user, authority, hq, ai } = yield* setup([]);
+				const { agent, user, authority, hq, ai, t } = yield* setup([]);
+				yield* linked(hq, t);
 				const ann = yield* user('stop-' + stage, { admin: true });
 				const actor = yield* authority(ann);
 				const c = yield* agent.start({ owner: ann });
-				const url = new URL(stage === 'received' ? '/paused' : '/accept', hq.url).href;
 				const payload = randomUUID();
-				const code = `await http({ method: 'POST', url: '${url}', body: '${payload}' });`;
-				ai.arm([use('run_js', { http: 'send', code }), say('Resumed.')]);
+				const code = `return ${forgeRequest('POST', stage === 'received' ? '/paused' : '/accept', payload)};`;
+				ai.arm([use('run_js', { code }), say('Resumed.')]);
 				const before = hq.sends.length;
 				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Submit once' });
 				yield* agent.drain(c);
@@ -709,7 +726,7 @@ describe('in-app turns', () => {
 				expect((yield* agent.transcript(c)).find((row) => row.id === held.id)).toMatchObject({
 					state: null,
 					content: { result: stage === 'received'
-						? { answer: { status: 201, text: 'received' } }
+						? { answer: 'received' }
 						: { declined: true, reason: expect.stringMatching(/stopped/i) } }
 				});
 				expect((yield* agent.conversation(c)).status).toBe('stopped');
@@ -720,7 +737,7 @@ describe('in-app turns', () => {
 		);
 	it.live('Stop during approval preparation wins before the outbound call is claimed', () =>
 		Effect.scoped(Effect.gen(function* () {
-			const { context, agent, user, authority, hq } = yield* setup([]);
+			const { context, agent, user, authority, hq, t } = yield* setup([]);
 			const ann = yield* user('stop-preparing', { admin: true });
 			const c = yield* agent.start({ owner: ann });
 			const actor = yield* authority(ann);
@@ -741,14 +758,14 @@ describe('in-app turns', () => {
 					return Effect.void;
 				}))
 			});
-			const url = new URL('/accept', hq.url).href, payload = randomUUID();
-			const ai = cassette([use('run_js', {
-				http: 'send', code: `await http({ method: 'POST', url: '${url}', body: '${payload}' });`
-			})]);
-			const other = Context.get(yield* Layer.build(TestWorkspace.layer({
+			const payload = randomUUID();
+			const ai = cassette([use('run_js', { code: `${forgeRequest('POST', '/accept', payload)};` })]);
+			const second = yield* Layer.build(TestWorkspace.layer({
 				manifest, guest: yield* guest, ports: ai.layer, now: new Date().toISOString(),
 				db: Layer.succeed(TenantDb, db)
-			})), Agents);
+			}));
+			const other = Context.get(second, Agents);
+			yield* linked(hq, t, Context.get(second, TestWorkspace));
 			yield* other.post({ conversation: c, as: { member: ann }, text: 'Submit once' });
 			yield* other.drain(c);
 			const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
@@ -772,18 +789,18 @@ describe('in-app turns', () => {
 			const provider = yield* httpFixture;
 			const ann = yield* user('stop-script', { admin: true });
 			const c = yield* agent.start({ owner: ann });
-			const url = new URL('/paused', provider.url).href, title = randomUUID();
+			const title = randomUUID();
 			const ai = cassette([use('run_js', {
-				http: true,
-				code: `await http({ method: 'GET', url: '${url}' });
+				code: `${forgeRequest('GET', '/paused')};
 					await ctx.create.quotes([{ title: '${title}' }]);
-					await http({ method: 'GET', url: '${new URL('/accept', provider.url).href}' });
+					${forgeRequest('GET', '/accept')};
 					return { files: [{ name: '${title}.txt', text: 'after stop' }] };`
 			})]);
 			const other = yield* Layer.build(TestWorkspace.layer({
 				manifest, guest: yield* guest, ports: ai.layer, now: new Date().toISOString(),
 				db: Layer.succeed(TenantDb, Context.get(context, TenantDb))
 			}));
+			yield* linked(provider, t, Context.get(other, TestWorkspace));
 			yield* agent.post({ conversation: c, as: { member: ann }, text: 'Read a reference then make a quote' });
 			const turn = yield* Effect.forkChild(Context.get(other, Agents).drain(c));
 			yield* Deferred.await(provider.accepted);
@@ -1012,16 +1029,17 @@ describe('in-app turns', () => {
 			}))
 		);
 	for (const scenario of ['accept', 'revoked', 'lost'] as const)
-		it.live(`checks the current grant before a frozen HTTP send and settles once (${scenario})`, () =>
+		it.live(`checks the current grant before a held request goes out and settles once (${scenario})`, () =>
 			Effect.scoped(Effect.gen(function* () {
 				const { agent, user, authority, t, hq, ai } = yield* setup([]);
+				yield* linked(hq, t);
 				const ann = yield* user('sender', { admin: true });
 				const c = yield* agent.start({ owner: ann });
-				const url = new URL(scenario === 'lost' ? '/lost' : '/accept', hq.url).href;
+				const path = scenario === 'lost' ? '/lost' : '/accept';
 				const payload = randomUUID();
-				const code = `await http({ method: 'POST', url: '${url}', body: '${payload}' });
-					await http({ method: 'POST', url: '${url}', body: 'never' });`;
-				ai.arm([use('run_js', { http: 'send', code }), say('Done reviewing.')]);
+				const code = `${forgeRequest('POST', path, payload)};
+					${forgeRequest('POST', path, 'never')};`;
+				ai.arm([use('run_js', { code }), say('Done reviewing.')]);
 				const before = hq.sends.length;
 				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Submit once' });
 				yield* agent.drain(c);
@@ -1036,7 +1054,7 @@ describe('in-app turns', () => {
 				expect(yield* agent.confirm(held.id, true, actor).pipe(Effect.flip)).toMatchObject({ _tag: 'AgentRefusal' });
 				expect(hq.sends.slice(before)).toEqual(scenario === 'revoked' ? [] : [payload]);
 				const report = toolResults(required(ai.requests.at(-1))).at(-1);
-				if (scenario === 'accept') expect(report).toMatchObject({ answer: { status: 201, text: 'received' } });
+				if (scenario === 'accept') expect(report).toMatchObject({ answer: 'received' });
 				if (scenario === 'revoked') expect(report).toMatchObject({ error: expect.stringContaining('access') });
 				if (scenario === 'lost') expect(report).toMatchObject({ error: expect.stringMatching(/unknown.*check/i) });
 			}))
@@ -1158,14 +1176,13 @@ describe('in-app turns', () => {
 			expect((yield* get(null)).status).toBe(401);
 		}))
 	);
-	it.live('a frozen HTTP send with a lost local receipt survives two restarts without resubmitting', () =>
+	it.live('a sent request with a lost local receipt survives two restarts without resubmitting', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const fixture = yield* setup([]);
-			const { hq, user, authority, context } = fixture;
+			const { hq, user, authority, context, t } = fixture;
 			const ann = yield* user('recovery-admin', { admin: true });
 			const inner = Context.get(context, TenantDb);
 			const payload = randomUUID(), before = hq.sends.length;
-			const url = new URL('/accept', hq.url).href;
 			const outage = DbError.make('08006', 'Lost the local receipt.');
 			const broken = TenantDb.typed({
 				...inner,
@@ -1176,11 +1193,10 @@ describe('in-app turns', () => {
 					manifest, guest: yield* guest, ports: ai.layer, now: new Date().toISOString(),
 					db: Layer.succeed(TenantDb, db)
 				}));
-				return Context.get(workspace, Agents);
+				return { t: Context.get(workspace, TestWorkspace), agents: Context.get(workspace, Agents) };
 			});
-			const old = yield* boot(broken, cassette([use('run_js', {
-				http: 'send', code: `await http({ method: 'POST', url: '${url}', body: '${payload}' });`
-			})]));
+			const { agents: old, t: first } = yield* boot(broken, cassette([use('run_js', { code: `${forgeRequest('POST', '/accept', payload)};` })]));
+			yield* linked(hq, t, first);
 			const c = yield* old.start({ owner: ann });
 			yield* old.post({ conversation: c, as: { member: ann }, text: 'Submit once' });
 			yield* old.drain(c);
@@ -1191,7 +1207,7 @@ describe('in-app turns', () => {
 			expect((yield* fixture.agent.transcript(c)).find((row) => row.id === held.id)?.state).toBe('approved');
 			const ai = cassette([say('Check the destination first.')]);
 			for (let generation = 0; generation < 2; generation++) {
-				const next = yield* boot(inner, ai);
+				const { agents: next } = yield* boot(inner, ai);
 				const card = (yield* next.transcript(c)).find((row) => row.id === held.id);
 				expect(card).toMatchObject({ state: null, content: { result: { error: FIXED.unreported } } });
 				if (generation === 0)
@@ -1895,7 +1911,6 @@ describe('in-app turns', () => {
 						host_tools: [
 							{
 								name: 'request_publish',
-								caller: 'direct',
 								description: 'Fixture publish request',
 		behavior: {},
 								input: { type: 'object', properties: {}, additionalProperties: false },
@@ -1957,7 +1972,6 @@ describe('in-app turns', () => {
 						host_tools: [
 							{
 								name: 'workspace_slow',
-								caller: 'direct',
 								description: 'Slow background job',
 								behavior: {},
 								input: { type: 'object', properties: {}, additionalProperties: false },
@@ -1979,7 +1993,6 @@ describe('in-app turns', () => {
 							},
 							{
 								name: 'request_publish',
-								caller: 'direct',
 								description: 'Fixture Studio approval request',
 								behavior: {},
 								input: { type: 'object', properties: {}, additionalProperties: false },
@@ -2038,13 +2051,13 @@ describe('in-app turns', () => {
 					let editCalls = 0;
 					const { agent, user } = yield* setupHost(
 						[
-							useJs('fixture_edit', { path: 'a.ts' }),
-							useJs('fixture_read', { path: 'a.ts' }),
-							useJs('fixture_edit', { path: 'a.ts' }),
-							useJs('fixture_read', { path: 'a.ts' }),
-							useJs('fixture_edit', { path: 'a.ts' }),
-							useJs('fixture_read', { path: 'a.ts' }),
-							useJs('fixture_edit', { path: 'a.ts' }),
+							use('fixture_edit', { path: 'a.ts' }),
+							use('fixture_read', { path: 'a.ts' }),
+							use('fixture_edit', { path: 'a.ts' }),
+							use('fixture_read', { path: 'a.ts' }),
+							use('fixture_edit', { path: 'a.ts' }),
+							use('fixture_read', { path: 'a.ts' }),
+							use('fixture_edit', { path: 'a.ts' }),
 							say('Stopped retrying the same edit.')
 						],
 						{
@@ -2062,7 +2075,7 @@ describe('in-app turns', () => {
 					const skipped = (yield* agent.transcript(c)).find(
 						(row) =>
 							row.role === 'tool' &&
-							row.content.name === 'run_js' &&
+							row.content.name === 'fixture_edit' &&
 							JSON.stringify(row.content.result).includes('already failed several times')
 					);
 					expect(skipped).toBeDefined();
@@ -2106,7 +2119,6 @@ describe('in-app turns', () => {
 					host_tools: [
 						{
 							name: 'workspace_test',
-							caller: 'direct',
 							description: 'Fixture tests',
 		behavior: {},
 							input: { type: 'object', properties: {}, additionalProperties: false },
@@ -2197,8 +2209,8 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user } = yield* setupHost([
-					useJs('fixture_read', { path: 'a' }),
-					useJs('fixture_read', { path: 'b' }),
+					use('fixture_read', { path: 'a' }),
+					use('fixture_read', { path: 'b' }),
 					say('Done.')
 				]);
 				const ann = yield* user('steps', { admin: true });
@@ -2651,7 +2663,7 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[0])).not.toContain('run_tool');
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
-						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(20206);
+						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(22545);
 						// the Code Mode API rides the system prompt; the skill tool is direct
 						expect(ai.requests[0]?.system).toContain('declare const ctx: {');
 						expect(toolNames(ai.requests[0])).toContain('skill');
@@ -2663,7 +2675,7 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[1])).toContain('skill');
 						expect(bobCatalogue).toContain('- pricing — ');
 						expect(ai.requests[1]?.system).not.toContain('pricing');
-						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(20127);
+						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(22465);
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
@@ -2676,7 +2688,7 @@ describe('in-app turns', () => {
 				Effect.gen(function* () {
 					const fixture = yield* setup(
 						[
-							useJs('history', { query: 'x' }, 'd1', 95),
+							use('history', { query: 'x' }, 'd1', 95),
 							say('| Section | Summary |\n|---|---|\n| Goal | g |'),
 							say('Done.')
 						],
@@ -2713,9 +2725,9 @@ describe('in-app turns', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const fixture = yield* setup([
-						useJs('history', { query: 'x' }, 'd1', 10),
-						useJs('history', { query: 'y' }, 'd2', 20),
-						useJs('history', { query: 'z' }, 'd3', 30),
+						use('history', { query: 'x' }, 'd1', 10),
+						use('history', { query: 'y' }, 'd2', 20),
+						use('history', { query: 'z' }, 'd3', 30),
 						say('Done.')
 					]);
 					return yield* Effect.gen(function* () {
@@ -2749,7 +2761,7 @@ describe('in-app turns', () => {
 			Effect.gen(function* () {
 				const fixture = yield* setup(
 					[
-						useJs('history', { query: 'x' }, 'd1', 200_000),
+						use('history', { query: 'x' }, 'd1', 200_000),
 						say('| Section | Summary |\n|---|---|\n| Goal | g |'),
 						say('Done.')
 					],
@@ -2805,7 +2817,6 @@ describe('in-app turns', () => {
 			'revoke',
 			'readonly',
 			'stale',
-			'redirect',
 			'restart',
 			'delivery',
 			'lost',
@@ -2832,21 +2843,13 @@ describe('in-app turns', () => {
 			results: Schema.Array(Schema.Struct({ url: Schema.String }))
 		});
 		const ReadQuotesResult = Schema.Struct({ rows: Schema.Array(QuoteRow) });
-		const FetchResult = Schema.Struct({
-			status: Schema.Number,
-			body: Schema.String
-		});
-		const TermsPayload = Schema.fromJsonString(
-			Schema.Struct({ unit: Schema.Number, revision: Schema.String })
-		);
+		const TermsPayload = Schema.Struct({ unit: Schema.Number, revision: Schema.String });
 		const ErrorResult = Schema.Struct({ error: Schema.String });
 		const ExportResult = Schema.Struct({
 			files: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))
 		});
-		const DeliveryAnswer = Schema.Struct({
-			answer: Schema.Struct({ status: Schema.Number, text: Schema.String })
-		});
-		const DeliveryInput = Schema.Struct({ url: Schema.String });
+		const DeliveryAnswer = Schema.Struct({ answer: Schema.String });
+		const DeliveryInput = Schema.Struct({ to: Schema.String, op: Schema.Struct({ path: Schema.String }) });
 		const fingerprint = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 		for (const scenario of COMPOSE_SCENARIOS)
@@ -2856,7 +2859,7 @@ describe('in-app turns', () => {
 						const { t, user, authority, context, hq } = yield* setup([]);
 						const store = Context.get(context, Files);
 						const ai = cassette();
-						const searchUrl = new URL(scenario === 'redirect' ? '/latest' : '/terms', hq.url).href;
+						const searchUrl = new URL('/terms', hq.url).href;
 						let searchRequests = 0;
 						const searchClient = HttpClient.make((request) =>
 							Effect.sync(() => {
@@ -2881,28 +2884,34 @@ describe('in-app turns', () => {
 								...manifest.policies,
 								reader: {
 									...required(manifest.policies.reader),
-									capabilities: { tools: ['web_search', 'http'] }
+									capabilities: { tools: ['web_search'] }
 								}
 							}
 						};
 						const compiledGuest = yield* guest;
+						const pages = Layer.succeed(WebRead, {
+							read: (url) =>
+								Effect.tryPromise({
+									try: async () => ({ url, title: null, text: await (await fetch(url)).text() }),
+									catch: Port.failure('web')
+								})
+						});
 						const activate = Effect.gen(function* () {
-							return Context.get(
-								yield* Layer.build(
+							const built = yield* Layer.build(
 									TestWorkspace.layer({
 										manifest: composeManifest,
 										guest: compiledGuest,
-										ports: Layer.merge(ai.layer, Layer.succeed(Files, store)),
+										ports: Layer.mergeAll(ai.layer, Layer.succeed(Files, store), pages),
 										now: new Date().toISOString(),
 										db: Layer.succeed(TenantDb, Context.get(context, TenantDb)),
 										host: { agent: { host_tools: [searchTool] } }
 									})
-								),
-								Agents
-							);
+								);
+							return { t: Context.get(built, TestWorkspace), agents: Context.get(built, Agents) };
 						});
-						const primary = yield* activate;
-						const secondary = yield* activate;
+						const { agents: primary, t: one } = yield* activate;
+						const { agents: secondary, t: two } = yield* activate;
+						yield* linked(hq, t, one, two);
 						const ann = yield* user(`compose-pub-${scenario}`, { admin: true });
 						const actor = yield* authority(ann);
 						const reader = yield* user(`compose-obs-${scenario}`, { team: 'reader' });
@@ -2933,15 +2942,14 @@ describe('in-app turns', () => {
 
 						const read = () =>
 							useRead('quotes', { where: { id: { in: [...ids] } } });
-						const lookup = useJs('web_search', { query: 'lot terms' });
+						const lookup = use('web_search', { query: 'lot terms' });
 						const fetchTerms: Step = (request) => {
 							const source = required(
 								Schema.decodeUnknownSync(SearchResult)(latestTool(request)).results[0]
 							);
 							expect(source.url).toBe(searchUrl);
 							return use('run_js', {
-								http: true,
-								code: 'const q = await http({ url: input.url }); return { status: q.status, body: q.text };',
+								code: 'return (await ctx.web.read(input.url)).text;',
 								input: { url: source.url }
 							})(request);
 						};
@@ -2949,9 +2957,7 @@ describe('in-app turns', () => {
 							const rows = Schema.decodeUnknownSync(ReadQuotesResult)(
 								jsonResult(toolResults(request).at(-3))
 							).rows;
-							const fetched = Schema.decodeUnknownSync(FetchResult)(latestTool(request));
-							expect(fetched.status).toBe(200);
-							const rate = Schema.decodeUnknownSync(TermsPayload)(fetched.body);
+							const rate = Schema.decodeUnknownSync(TermsPayload)(latestTool(request));
 							expect(rate.revision).toBe('r5');
 							return useWrites({
 									'quotes.update': rows.map((row) => ({
@@ -2986,7 +2992,7 @@ describe('in-app turns', () => {
 							read(),
 							lookup,
 							fetchTerms,
-							...(scenario === 'redirect' ? [] : [writeQuotes]),
+							writeQuotes,
 							...(successful ? [read(), exportCsv] : []),
 							say('End')
 						]);
@@ -3000,14 +3006,13 @@ describe('in-app turns', () => {
 						expect(yield* inspect(c)).toEqual([]);
 						expect(searchRequests).toBe(1);
 						const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
-						if (scenario === 'readonly' || scenario === 'redirect') {
+						if (scenario === 'readonly') {
 							const denied = Schema.decodeUnknownSync(ErrorResult)(
 								latestTool(required(ai.requests.at(-1)))
 							);
 							expect(hq.sends).toHaveLength(priorSends);
 							expect(held).toBeUndefined();
-							if (scenario === 'readonly') expect(denied.error.length).toBeGreaterThan(0);
-							else expect(denied.error).toMatch(/redirect/i);
+							expect(denied.error.length).toBeGreaterThan(0);
 							return;
 						}
 						const pending = required(held);
@@ -3116,13 +3121,9 @@ describe('in-app turns', () => {
 						}
 						if (scenario === 'lost' || scenario === 'delivery') {
 							const initial = hq.sends.length;
-							const deliveryUrl = new URL(scenario === 'lost' ? '/lost' : '/accept', searchUrl).href;
+							const path = scenario === 'lost' ? '/lost' : '/accept';
 							ai.arm([
-								use('run_js', {
-									http: 'send',
-									code: "return await http({ url: input.url, method: 'POST', body: input.text });",
-									input: { url: deliveryUrl, text }
-								}),
+								use('run_js', { code: `return ${forgeRequest('POST', path, 'PAYLOAD').replace("'PAYLOAD'", 'input.text')};`, input: { text } }),
 								say('End')
 							]);
 							yield* agent.post({ conversation: c, as: { member }, text: 'Send the CSV.' });
@@ -3131,9 +3132,9 @@ describe('in-app turns', () => {
 							expect(hq.sends).toHaveLength(initial);
 							expect(
 								delivery.meta?.tag === 'confirm' && delivery.meta.inner !== undefined
-									? Schema.decodeUnknownSync(DeliveryInput)(delivery.meta.inner.input).url
+									? Schema.decodeUnknownSync(DeliveryInput)(delivery.meta.inner.input)
 									: undefined
-							).toBe(deliveryUrl);
+							).toEqual({ to: forge, op: { path } });
 							yield* agent.confirm(delivery.id, true, actor);
 							expect(
 								yield* agent.confirm(delivery.id, true, actor).pipe(Effect.flip)
@@ -3146,9 +3147,7 @@ describe('in-app turns', () => {
 							if (scenario === 'lost')
 								expect(Schema.decodeUnknownSync(ErrorResult)(report).error).toMatch(/unknown.*check/i);
 							else
-								expect(Schema.decodeUnknownSync(DeliveryAnswer)(report)).toMatchObject({
-									answer: { status: 201, text: 'received' }
-								});
+								expect(Schema.decodeUnknownSync(DeliveryAnswer)(report)).toEqual({ answer: 'received' });
 							expect(ai.requests).toHaveLength(2);
 							expect(yield* state()).toEqual(after);
 						}
@@ -3168,7 +3167,7 @@ describe('envoy conversations', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
-					useJs('read_messages', {}, 'delivery-evidence'),
+					use('read_messages', {}, 'delivery-evidence'),
 					say('I checked the delivery evidence.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -3240,18 +3239,16 @@ describe('envoy conversations', () => {
 					);
 					if (tool?.role !== 'tool') throw new KitInvalid({ message: 'Missing delivery evidence tool result' });
 					const result = yield* Schema.decodeUnknownEffect(
-						Schema.fromJsonString(
-							Schema.Struct({
-								messages: Schema.Array(
-									Schema.Struct({
-										text: Schema.NullOr(Schema.String),
-										status: Schema.NullOr(Schema.String),
-										created: Schema.NullOr(Schema.String),
-										sent: Schema.NullOr(Schema.String)
-									})
-								)
-							})
-						)
+						Schema.Struct({
+							messages: Schema.Array(
+								Schema.Struct({
+									text: Schema.NullOr(Schema.String),
+									status: Schema.NullOr(Schema.String),
+									created: Schema.NullOr(Schema.String),
+									sent: Schema.NullOr(Schema.String)
+								})
+							)
+						})
 					)(tool.content.result);
 					for (const sample of samples) {
 						const projected = result.messages.find((row) => row.text === sample.text);
@@ -3988,9 +3985,9 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 						ai.arm([
 							say('Reading the tender; I file its lines when it is read.'),
 							// the wake-up turn, opened by the job's message
-							useJs('read_file', { id: 'o1', offset: 5, limit: 2 }),
+							use('read_file', { id: 'o1', offset: 5, limit: 2 }),
 							useWrites({ 'quotes.create': [{ title: 'Lot 7 at 12.50' }] }),
-							useJs('read_file', { id: 'o1', image: 1 }),
+							use('read_file', { id: 'o1', image: 1 }),
 							useRead('quotes', { where: { title: { eq: 'Lot 7 at 12.50' } } }),
 							say('Filed Lot 7 at 12.50 and read it back against the table.')
 						]);
@@ -4076,21 +4073,21 @@ describe('a replayed ingest: job, steering message, windows, act, read-back', ()
 	);
 });
 describe('the host tool catalogue', () => {
-	it.live('declares a script host tool in the Code Mode API, called via run_js', () =>
+	it.live('offers a host tool as a call of its own, and to no script', () =>
 		Effect.scoped(Effect.gen(function* () {
-			const { agent, user, ai, context } = yield* setupHost([useJs('plans', {}), say('Done.')]);
+			const { agent, user, ai, context } = yield* setupHost([use('plans', {}), say('Done.')]);
 			return yield* Effect.gen(function* () {
 				const root = yield* user('root', { admin: true });
 				const c = yield* agent.start({ owner: root });
 				yield* agent.post({ conversation: c, as: { member: root }, text: 'A plan?' });
 				yield* agent.drain(c);
 				const [request, called] = ai.requests;
-				if (request === undefined || called === undefined) throw new Error('The native host script needs two model steps.');
-				expect(firstTurnBytes(request)).toBeLessThanOrEqual(26049);
-				expect(toolNames(request)).not.toContain('plans');
+				if (request === undefined || called === undefined) throw new Error('A host tool needs two model steps.');
+				expect(firstTurnBytes(request)).toBeLessThanOrEqual(27523);
+				expect(toolNames(request)).toContain('plans');
 				expect(called.tools).toEqual(request.tools);
-				expect(request.system).toContain('  /** Reads a plan. */\n  plans(input');
-				expect(toolResults(called)).toContainEqual(JSON.stringify({ plan: 'Current plan' }));
+				expect(request.system).not.toContain('plans');
+				expect(toolResults(called)).toContainEqual({ plan: 'Current plan' });
 				expect(ai.requests).toHaveLength(2);
 			}).pipe(Effect.provide(context));
 		}))
@@ -4105,7 +4102,7 @@ describe('the host tool catalogue', () => {
 			]);
 			const { agent, user, authority, context } = yield* build(ai, {
 				host_tools: [{
-					...stamp, caller: 'direct',
+					...stamp,
 					call: async (input) => {
 						made.push(input);
 						return { approved: true };
@@ -4127,7 +4124,7 @@ describe('the host tool catalogue', () => {
 	it.live('a confirmed host call executes directly on approval without model echo and keeps its view', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, authority, ai, context } = yield* setupHost([
-				useJs('stamp', { message: 'Add notes' }),
+				use('stamp', { message: 'Add notes' }),
 				say('Done.')
 			]);
 			return yield* Effect.gen(function* () {
@@ -4142,17 +4139,13 @@ describe('the host tool catalogue', () => {
 				// direct execution: host tool ran once with stored args and model got real result on request #2
 				expect(stamped).toEqual([{ message: 'Add notes' }]);
 				expect(ai.requests).toHaveLength(2);
-				// only the paused call ran: the answer says nothing after it in the script did
-				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({
-					answer: { ok: true, stamped: true },
-					rest: expect.stringContaining('nothing after it in the script did')
-				});
+				expect(toolResults(required(ai.requests[1])).at(-1)).toEqual({ ok: true, stamped: true });
 				const settled = (yield* agent.transcript(c)).find((row) => row.id === held.id);
 				expect(settled?.state).toBeNull();
 				// the panel reads the settled card's step line from its stored view, as it reads a call's that needed no card
 				expect(settled?.content).toMatchObject({
 					view: { icon: 'lucide:stamp', verb: 'Stamped', target: 'Add notes', doing: 'Stamping…' },
-					result: { answer: { ok: true, stamped: true } }
+					result: { ok: true, stamped: true }
 				});
 			}).pipe(Effect.provide(context));
 		}))
@@ -4160,7 +4153,7 @@ describe('the host tool catalogue', () => {
 	it.live('declining a held host call does not execute it and resumes with declined result', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, authority, ai, context } = yield* setupHost([
-				useJs('stamp', { message: 'Skip me' }),
+				use('stamp', { message: 'Skip me' }),
 				say('Understood.')
 			]);
 			return yield* Effect.gen(function* () {
@@ -4183,7 +4176,7 @@ describe('the host tool catalogue', () => {
 	it.live('a non-direct host tool called directly is told to run inside run_js', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, ai, context } = yield* setupHost([
-				use('plans', {}),
+				use('query', { model: 'quotes' }),
 				say('Done.')
 			]);
 			return yield* Effect.gen(function* () {
@@ -4192,7 +4185,7 @@ describe('the host tool catalogue', () => {
 				yield* agent.post({ conversation: c, as: { member: root }, text: 'A plan?' });
 				yield* agent.drain(c);
 				expect(toolResults(required(ai.requests[1]))).toContainEqual({
-					error: "'plans' runs inside run_js: await tools.plans(…)."
+					error: "'query' runs inside run_js: await ctx.query.quotes(…)."
 				});
 			}).pipe(Effect.provide(context));
 		}))
@@ -4270,7 +4263,7 @@ describe('a tool answer that stops short says so in itself', () => {
 			})
 		)
 	);
-	it.live('nothing is cut inside run_js, and read_output gives a script the whole of a result, cut or not', () =>
+	it.live('nothing is cut inside run_js, and read_output gives every line of a cut result', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fixture = yield* setup([
@@ -4284,12 +4277,8 @@ describe('a tool answer that stops short says so in itself', () => {
 						'whole-read'
 					),
 					useRead('quotes', { where: { title: { like: 'Long %' } } }, 'long-read'),
-					use(
-						'run_js',
-						{ code: "const whole = await tools.read_output({ call: 'long-read' }); return whole.length;" },
-						'read-whole'
-					),
-					useJs('read_output', { call: 'whole-read' }, 'not-cut'),
+					use('read_output', { call: 'long-read' }, 'first-page'),
+					use('read_output', { call: 'long-read', find: 'revision' }, 'found'),
 					say('One.')
 				]);
 				return yield* Effect.gen(function* () {
@@ -4301,9 +4290,11 @@ describe('a tool answer that stops short says so in itself', () => {
 					yield* approveHeld(fixture, c, root);
 					const results = toolResults(required(ai.requests[5]));
 					expect(results.at(-4)).toBe(String(RESULT_BYTES + 1_005));
-					expect(JSON.stringify(results.at(-3))).toContain("tools.read_output({ call: \\\"long-read\\\" })");
-					expect(Number(results.at(-2))).toBeGreaterThan(RESULT_BYTES);
-					expect(results.at(-1)).toBe(String(RESULT_BYTES + 1_005));
+					expect(JSON.stringify(results.at(-3))).toContain('read_output { call: \\\"long-read\\\" }');
+					// a line longer than a page shows of one goes on in the next, so the pages hold all of it
+					expect(String(results.at(-2)).match(/x/g)?.length).toBeGreaterThan(RESULT_BYTES * 0.8);
+					expect(results.at(-2)).not.toContain('line truncated');
+					expect(results.at(-1)).toMatch(/^\d+ lines hold 'revision'\n\d+: /);
 				}).pipe(Effect.provide(fixture.context));
 			})
 		)
@@ -4416,8 +4407,8 @@ describe('metering', () => {
 							tool_calls: [
 								{
 									id: 'd1',
-									name: 'run_js',
-									input: { code: "return await tools.history({ query: 'x' });" }
+									name: 'history',
+									input: { query: 'x' }
 								}
 							],
 							finish: 'tool',
@@ -4597,7 +4588,7 @@ describe('a conversation keeps its prefix, its steps and its verifier bounded', 
 		Effect.scoped(Effect.gen(function* () {
 			const steps = 160;
 			const { agent, user, ai, context } = yield* setupHost([
-				...Array.from({ length: steps }, (_, n) => useJs('fixture_read', { n })),
+				...Array.from({ length: steps }, (_, n) => use('fixture_read', { n })),
 				say('All read.')
 			]);
 			return yield* Effect.gen(function* () {
@@ -4680,13 +4671,12 @@ describe('nothing started in the background ends silently', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const ai = cassette();
-					ai.arm([useJs('slow_check', {}), say('Checking.')]);
+					ai.arm([use('slow_check', {}), say('Checking.')]);
 					const { t, agent, user, context } = yield* build(ai, {
 						host_inline_ms: 10,
 						host_tools: [
 							{
 					name: 'slow_check',
-					caller: 'script',
 					description: 'Never ends',
 					behavior: {},
 					input: { type: 'object', properties: {}, additionalProperties: false },
@@ -4741,7 +4731,7 @@ describe('nothing started in the background ends silently', () => {
 				const long = { conversation: c, text: `[job h2 done] studio_build: ${'x'.repeat(RESULT_BYTES)}`, id: 'h2' };
 				expect(yield* agent.notify(long)).toBe(true);
 				const kept = (yield* agent.transcript(c)).find((r) => r.meta?.tag === 'note' && r.meta.notice === 'h2');
-				expect(kept?.text).toContain('Read it whole with tools.read_output({ call: "h2" }) in run_js.');
+				expect(kept?.text).toContain('Read the rest with read_output { call: "h2" }.');
 				expect(kept?.meta).toMatchObject({ full: long.text });
 			}).pipe(Effect.provide(fixture.context));
 		}))
@@ -4750,7 +4740,7 @@ describe('nothing started in the background ends silently', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user } = yield* setup([
-					useJs('history', { query: 'pallet-ledger' }),
+					use('history', { query: 'pallet-ledger' }),
 					say('Found it.')
 				]);
 				const ann = yield* user('history-clip', { admin: true });
@@ -4866,7 +4856,6 @@ describe('system agent tasks', () => {
 					(authority.actor.kind === 'system' ? ['task_report'] : ['send_feedback', 'by_policy']).map(
 						(name): HostTool => ({
 							name,
-							caller: 'script',
 							description: `Fixture ${name}`,
 							input: { type: 'object', properties: {} },
 							behavior: {},
@@ -4915,8 +4904,8 @@ describe('system agent tasks', () => {
 				const [first, second] = taskAi.requests;
 				for (const waits of ['update_plan', 'run', 'ask', 'decide', 'settings', 'sync'])
 					expect(toolNames(first)).not.toContain(waits);
-				// it holds what its host offered it, though no policy names the tool: the host's script tool is in its Code Mode API
-				expect(first?.system).toContain('task_report(input');
+				// it holds what its host offered it, though no policy names the tool
+				expect(toolNames(first)).toContain('task_report');
 				// `run` is not in its list: the call answers that there is no such tool
 				expect(JSON.stringify(toolResults(required(second))[0])).toMatch(/run/);
 				// a write its policies grant goes through as the system
@@ -4936,9 +4925,9 @@ describe('system agent tasks', () => {
 				const chat = yield* agent.start({ owner: bob });
 				yield* agent.post({ conversation: chat, as: { member: bob }, text: 'Hi' });
 				yield* agent.drain(chat);
-				const bobSystem = taskAi.requests[0]?.system ?? '';
-				expect(bobSystem).toContain('send_feedback(input');
-				expect(bobSystem).not.toContain('by_policy');
+				const offered = toolNames(taskAi.requests[0]);
+				expect(offered).toContain('send_feedback');
+				expect(offered).not.toContain('by_policy');
 			})
 		)
 	);
@@ -5235,14 +5224,14 @@ describe("Norbius's memory", () => {
 				yield* call(me, 'sys_memory.save', { scope: 'workspace', title: 'Backorder', text: '缺货订单：等库存到货再发。' });
 				yield* call(me, 'sys_memory.save', { scope: 'workspace', title: 'Net 30', text: 'Paid within 30 days.' });
 				const look = (search: string) =>
-					Effect.map(chat(id, [useJs('memory', { search }), say('Done.')]), () =>
+					Effect.map(chat(id, [use('memory', { search }), say('Done.')]), () =>
 						jsonResult(required(toolResults(required(ai.requests.at(-1))).at(-1)))
 					);
 				expect(yield* look('backorder rule')).toMatchObject({ notes: [{ title: 'Backorder', scope: 'workspace' }] });
 				expect(yield* look('缺货')).toMatchObject({ notes: [{ title: 'Backorder' }] });
 				expect(yield* look('consignment')).toEqual({ notes: [], titles: ['Net 30', 'Backorder'] });
 				// asked for nothing in particular, the newest
-				yield* chat(id, [useJs('memory', {}), say('Done.')]);
+				yield* chat(id, [use('memory', {}), say('Done.')]);
 				expect(jsonResult(required(toolResults(required(ai.requests.at(-1))).at(-1)))).toMatchObject({
 					notes: [{ title: 'Net 30' }, { title: 'Backorder' }]
 				});
@@ -5258,7 +5247,7 @@ describe("Norbius's memory", () => {
 					me = yield* authority(id);
 				const note = { scope: 'personal', title: 'Reply style', text: 'Short bullets.' };
 				const held = Effect.fnUntraced(function* (input: Json) {
-					const conversation = yield* chat(id, [useJs('memory', input), say('Done.')]);
+					const conversation = yield* chat(id, [use('memory', input), say('Done.')]);
 					return (yield* agent.transcript(conversation)).find((row) => row.state === 'confirm');
 				});
 				const declined = required(yield* held({ save: [note] }));
@@ -5293,7 +5282,7 @@ describe("Norbius's memory", () => {
 					yield* Effect.flip(call(me, 'sys_memory.save', { scope: 'personal', title: 'One more', text: 'x' }))
 				).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('at most 200') });
 				yield* chat(id, [say('Hello.')]);
-				expect(told(ai.requests[0])).toMatch(/19\d more: tools\.memory/);
+				expect(told(ai.requests[0])).toMatch(/19\d more: memory \{ search \}/);
 			})
 		)
 	);

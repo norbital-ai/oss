@@ -118,10 +118,6 @@ const SEARCH_INPUT_JSON_SCHEMA: Json = Schema.decodeUnknownSync(Schema.Json)(
 	Schema.toJsonSchemaDocument(SearchInput, { onExcessProperty: 'error' }).schema
 );
 
-const SEARCH_OUTPUT_JSON_SCHEMA: Json = Schema.decodeUnknownSync(Schema.Json)(
-	Schema.toJsonSchemaDocument(SearchOutput).schema
-);
-
 const decodeSearchInputOption = Schema.decodeUnknownOption(SearchInput);
 const decodeErrorBody = Schema.decodeUnknownEffect(DeepSeekErrorBody);
 const decodeResults = Schema.decodeUnknownEffect(DeepSeekResults);
@@ -347,8 +343,6 @@ export const web_search_tool = (options: WebSearchToolOptions): HostTool => {
 		description:
 			"Search the web. Answers the results: each one's title, url, site, date and excerpt.",
 		input: SEARCH_INPUT_JSON_SCHEMA,
-		output: SEARCH_OUTPUT_JSON_SCHEMA,
-		caller: 'script',
 		read_only: true,
 		behavior: { data: true },
 		view: (raw) => ({

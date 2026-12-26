@@ -2,7 +2,7 @@ import { Deferred, Effect, FiberSet, Option } from 'effect';
 import type { PortFailure, StudioRole, ToolBehavior } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import type { EngineError } from '../../errors.ts';
-import { bound } from '../context.ts';
+import { bound, restOf } from '../context.ts';
 import { given, isObj } from '../json.ts';
 import type { Meta } from '../schema.ts';
 
@@ -84,7 +84,7 @@ const takeLines = ({ lines }: Turn): readonly JobLine[] => {
 const boundedLine = (id: string, whole: string, more: string | undefined): JobLine => {
 	const text = bound(
 		whole,
-		more ?? `Read it whole with tools.read_output({ call: ${JSON.stringify(id)} }) in run_js.`
+		more ?? restOf(id)
 	);
 	const keeps = more === undefined && text !== whole;
 	return { text, meta: keeps ? { tag: 'note', job: id, full: whole } : { tag: 'note' } };

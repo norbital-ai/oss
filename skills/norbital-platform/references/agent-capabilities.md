@@ -1,6 +1,6 @@
 # Agent capabilities
 
-The live catalogue defines which operations this actor can use. A skill describes a procedure and grants no access. Direct tools accept arguments in chat. Use script tools through the bounded TypeScript environment. Use the current declarations for input types, limits and results. Tool availability can change with the host, role and conversation.
+The live catalogue defines which operations this actor can use. A skill describes a procedure and grants no access. Tools are called directly; `run_js` scripts call the workspace SDK (`ctx`) alone. Use the current declarations for input types, limits and results. Tool availability can change with the host, role and conversation.
 
 ## Authority
 

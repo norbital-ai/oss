@@ -31,7 +31,6 @@ export const ToolBehavior = Schema.Struct({
 	progress_check: Schema.optionalKey(Schema.Literal(true)),
 	diagnostics: Schema.optionalKey(Schema.Literal(true)),
 	data: Schema.optionalKey(Schema.Literal(true)),
-	downloads: Schema.optionalKey(Schema.Literal(true)),
 	source_edit: Schema.optionalKey(Schema.Literal(true))
 });
 export type ToolBehavior = typeof ToolBehavior.Type;
@@ -89,7 +88,8 @@ export type HostToolContext = {
 	): Promise<(HttpResponse & { readonly instance: string; readonly epoch: string | null }) | undefined>;
 };
 /**
- * A host capability (`capabilities.tools`): offered to staff members in the app only; `read_only` ones also while planning.
+ * A host capability (`capabilities.tools`): a call of the agent's own, never one a script makes (a script has the
+ * workspace SDK alone). Offered to staff members in the app only; `read_only` ones also while planning.
  * An administrator holds every one, another member those their policies grant, and every staff member a read-only
  * `source` tool (it reads the workspace's own source, never a secret or a host file).
  */
@@ -101,14 +101,6 @@ export type HostTool = {
 	name: string;
 	description: string;
 	input: Json;
-	/**
-	 * Where the agent calls it, the one place it lives: `direct`, a tool call of the model's own turn (a step of its own,
-	 * or an answer for the model to read: source, types, instructions), or `script`, a `tools.*` method inside `run_js`
-	 * (data to batch, filter and join).
-	 */
-	readonly caller: 'direct' | 'script';
-	/** Its answer's JSON Schema: a script tool's call is typed by it in the Code Mode API, so its shape is never guessed. */
-	readonly output?: Json;
 	/** Declared once here; the release does not infer behavior from the operation's name. */
 	readonly behavior: ToolBehavior;
 	/** How a call reads in the panel; without it the panel names the tool and its `query`, `url`, `name`, `id` or `text`. */

@@ -58,6 +58,10 @@ const sharedParts = (m: EngineManifest): ReadonlyMap<string, string> => {
 			'custom_fields',
 			record(Object.entries(m.custom_fields).map(([name, spec]) => [name, `{ spec: ${literal(spec, `${INDENT}\t`)} }`]))
 		],
+		[
+			'integrations',
+			record(own(m.integrations, SYSTEM.integrations).map(([name, spec]) => [name, `{ spec: ${literal(spec, `${INDENT}\t`)} }`]))
+		],
 		['policies', record(Object.keys(m.policies).map((name) => [name, '{}']))],
 		['workspace', literal(m.workspace, INDENT)]
 	]);

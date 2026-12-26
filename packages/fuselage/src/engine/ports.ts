@@ -246,6 +246,8 @@ export class Render extends Context.Service<
 export class WebRead extends Context.Service<
 	WebRead,
 	{
+		/** The host reads no pages: each call fails as unavailable. */
+		readonly off?: true;
 		readonly read: (
 			url: string,
 			options?: { readonly raw?: boolean }
@@ -254,7 +256,7 @@ export class WebRead extends Context.Service<
 >()('fuselage/WebRead') {
 	static fromAbi(port: WebReadPort | Off): Layer.Layer<WebRead> {
 		return is_off(port)
-			? Layer.succeed(WebRead, { read: () => turnedOff('web') })
+			? Layer.succeed(WebRead, { off: true, read: () => turnedOff('web') })
 			: Layer.succeed(WebRead, {
 					read: (url, options) => Port.attempt('web', (signal) => port.read(url, signal, options))
 				});
@@ -276,6 +278,8 @@ type BrowserSession = {
 export class Browser extends Context.Service<
 	Browser,
 	{
+		/** The host has no browser: each call fails as unavailable. */
+		readonly off?: true;
 		readonly navigate: (
 			profile: string,
 			to: BrowserTarget,
@@ -308,6 +312,7 @@ export class Browser extends Context.Service<
 		if (is_off(port)) {
 			const none = () => turnedOff('browser');
 			return Layer.succeed(Browser, {
+				off: true,
 				navigate: none,
 				snapshot: none,
 				act: none,

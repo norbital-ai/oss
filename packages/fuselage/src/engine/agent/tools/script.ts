@@ -1,8 +1,7 @@
-// `run_js`: inline TypeScript over the step's tools, a private module of the person's, or a file of a skill or reference.
+// `run_js`: inline TypeScript over the workspace SDK (`ctx`), a private module of the person's, or a file of a skill or reference.
 import { Effect } from 'effect';
 import { FacilityFailure, Port, tree_digest } from '@norbital-ai/host-api';
-import type { ToolAnswer } from '../ai.ts';
-import { type ClientFacts, scriptCall } from '../client-calls.ts';
+import type { ClientFacts } from '../client-calls.ts';
 import { SCRIPT_GLOBALS } from '../code-mode-scope.ts';
 import { isObj } from '../json.ts';
 import { RUN_JS, runFile, runJs } from '../run-js.ts';
@@ -57,9 +56,6 @@ const programOf = (
 	const slash = file.indexOf('/');
 	return { _tag: 'Tree', name: file.slice(0, Math.max(slash, 0)), entry: file.slice(slash + 1) };
 };
-
-/** What a run may send: nothing, GET and HEAD, each other request on its own card (`ask`), or anything (`send`). */
-type Grant = 'none' | 'read' | 'ask' | 'send';
 
 /** A skill's or a reference's whole tree, which its file `entry` runs from. */
 const treeOf = Effect.fnUntraced(function* (x: ToolContext, name: string, entry: string) {
@@ -123,28 +119,13 @@ export function bindScript(
 			? undefined
 			: (file: { name: string; mime: string; bytes: Uint8Array }) =>
 					Effect.andThen(x.beforeCall ?? Effect.void, () => storeFile(x, store, file));
-	const isDirect = (name: string) => table.get(name)?.caller === 'direct';
-	/** A script's calls of the step's other tools, each under an id of its own. */
+	/** What a script's calls of `ctx` run, each under an id of its own. */
 	const caller = (call: string) => {
 		let used = 0;
-		const client = (name: string, input: unknown) =>
+		return (name: string, input: unknown) =>
 			table.get(name) === undefined
 				? Effect.succeed(err('it is not yours to call here.'))
 				: table.run(name, input, `${call}:${++used}`);
-		const tool = (name: string, input: unknown): Effect.Effect<ToolAnswer> => {
-			if (table.get(name) === undefined)
-				return Effect.succeed(
-					err(`A script cannot call '${name}': it calls your other tools by name.`)
-				);
-			if (table.get(name)?.caller === 'client')
-				return Effect.succeed(err(`A script has no tool '${name}': call ${scriptCall(name)}.`));
-			if (isDirect(name))
-				return Effect.succeed(
-					err(`A script cannot call '${name}': call it directly as its own tool call.`)
-				);
-			return table.run(name, input, `${call}:${++used}`);
-		};
-		return { client: { ...facts, call: client }, tool };
 	};
 	const { actor, policies } = x.authority,
 		{ now, today } = x.bindings,
@@ -154,33 +135,23 @@ export function bindScript(
 		const program = programOf(i, runs);
 		if (typeof program === 'string') return err(program);
 		if (i.http) {
+			if (program._tag === 'Inline')
+				return err('http is for a file that calls fetch: code reads pages with ctx.web.read and sends through a connection with ctx.request.');
 			if (program._tag === 'Module') return err('Private scripts run without HTTP.');
 			if (http === undefined)
 				return err('Your policies do not grant scripts HTTP: run it without http.');
 		}
-		let grant: Grant = i.http ? 'read' : 'none';
 		if (i.http === 'send') {
 			if (!agent) return err('Plan mode is read-only: run without http: "send".');
 			if (x.child)
 				return err(
 					'Subagents cannot run approval-gated HTTP sends; return what you found to the main agent.'
 				);
-			if (program._tag === 'Inline') {
-				// Intercept non-read HTTP sends per-request at the host bridge so the
-				// confirmation card displays the concrete resolved URL, method, headers, and body.
-				grant = x.approved('http', {}) ? 'send' : 'ask';
-			} else {
-				const held = consent.hold(definition.name, i, 'run a script that sends HTTP');
-				if (held !== undefined) return held;
-				grant = 'send';
-			}
+			const held = consent.hold(definition.name, i, 'run a script that sends HTTP');
+			if (held !== undefined) return held;
 		}
 		const granted =
-			http === undefined || grant === 'none'
-				? undefined
-				: grant === 'read'
-					? readsOnly(http)
-					: http;
+			http === undefined || !i.http ? undefined : i.http === 'send' ? http : readsOnly(http);
 
 		const named = yield* conversationFiles(
 			x,
@@ -204,14 +175,12 @@ export function bindScript(
 				code: program.code,
 				input,
 				guest,
-				http: granted,
-				...caller(invocation),
+				client: { ...facts, call: caller(invocation) },
 				files: inputs,
 				invocation,
 				keep,
 				scopeDts: scopeDts(),
-				typeService: x.typeService,
-				httpSendNeedsConfirm: grant === 'ask'
+				typeService: x.typeService
 			});
 			const traced = outcome.trace.length === 0 ? {} : { trace: outcome.trace };
 			if (outcome.kind === 'done') return { result: outcome.value, ...traced };

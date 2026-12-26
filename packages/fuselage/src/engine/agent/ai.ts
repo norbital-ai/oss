@@ -250,8 +250,6 @@ export type InferTool = {
 	name: string;
 	description: string;
 	input: Json;
-	/** Its answer's JSON Schema, when it declares one. */
-	output?: Json;
 	behavior: ToolBehavior;
 	call(input: Json): Effect.Effect<Json, PortFailure>;
 };

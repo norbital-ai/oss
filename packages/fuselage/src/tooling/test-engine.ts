@@ -92,7 +92,6 @@ import { compile_authority, type Holder } from '../engine/access/authority.ts';
 import { RateWindows } from '../engine/access/rate.ts';
 import { boot_triggers, triggers_of } from '../engine/runs/queue.ts';
 import { reconcileTimers } from '../engine/runs/timers.ts';
-import { with_browser } from '../engine/agent/browser.ts';
 import { SmartThrottle } from '../engine/agent/throttle.ts';
 import { pack_asset_loader, type Artifact } from '../engine/artifact/read.ts';
 import { audit_shape } from '../engine/audit.ts';
@@ -1398,14 +1397,11 @@ export const test_engine = <P extends TestPorts = never>(
 				Layer.succeed(HostIdentity, identityHost),
 				node,
 				Layer.succeed(EnvoyConfig, envoyConfig ?? {}),
-				Layer.effect(
-					AgentHost,
-					with_browser({
-						typeService: defaultTypeService,
-						...agentConfig,
-						nativeFeedback: shellConfig.feedback === undefined && shellConfig.live === undefined
-					})
-				).pipe(Layer.provide(hostPorts)),
+				Layer.succeed(AgentHost, {
+					typeService: defaultTypeService,
+					...agentConfig,
+					nativeFeedback: shellConfig.feedback === undefined && shellConfig.live === undefined
+				}),
 				hostPorts,
 				Layer.succeed(TenantDb, db),
 				Layer.succeed(Clock.Clock, clock),

@@ -176,7 +176,7 @@ describe('tool results are bounded once, where the transcript takes them', () =>
 		expect(shown.startsWith('HEAD')).toBe(true);
 		expect(shown.endsWith('TAIL')).toBe(true);
 		expect(shown).toContain(`bytes left out. ${wholeResult('c-1')}`);
-		expect(shown).toContain('tools.read_output({ call: "c-1" })');
+		expect(shown).toContain('read_output { call: "c-1" }');
 		// a JSON result past it becomes the head and tail of its JSON text
 		const json = bound({ rows: Array.from({ length: 2_000 }, (_, i) => ({ id: String(i), note: 'z'.repeat(40) })), next: 'n' }, 'Narrow the call.');
 		expect(typeof json).toBe('string');
@@ -533,7 +533,7 @@ describe('the AI port under the 20 s idle wall', () => {
 		fields: { n: { kind: 'int' }, note: { kind: 'text', optional: true } }
 	};
 	const FINISHING_TOOLS = ['submit', 'refuse'];
-	const CODE_MODE_TOOLS = ['run_js', 'submit', 'refuse'];
+	const DRAFT_TOOLS = ['run_js', 'submit', 'refuse'];
 	const guestLayer = GuestIsolates.fromAbi(guests);
 	const leave = {
 		kind: 'object',
@@ -779,7 +779,7 @@ describe('the AI port under the 20 s idle wall', () => {
 					value: { n: 3, note: 'keep' }
 				});
 				expect(initial).toEqual({ n: 2, note: 'keep' });
-				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(CODE_MODE_TOOLS);
+				expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(DRAFT_TOOLS);
 				expect(required(requests[1]).messages.at(-1)).toMatchObject({
 					role: 'tool',
 					content: { id: 'r1', result: expect.stringContaining('"note":"keep"') }
@@ -792,7 +792,7 @@ describe('the AI port under the 20 s idle wall', () => {
 			}).pipe(Effect.provide(guestLayer))
 	);
 
-	it.effect("sys_2.infer: workspace 'read' works in CodeModeInfer (tools.read + input.draft) and DirectInfer", () =>
+	it.effect("sys_2.infer: workspace 'read' is a call of the model's own, beside run_js where there is a draft", () =>
 		Effect.gen(function* () {
 			const guest = yield* GuestIsolates;
 			const seen: Json[] = [];
@@ -808,13 +808,8 @@ describe('the AI port under the 20 s idle wall', () => {
 					})
 			};
 			const { p, requests } = port([
-				tool(
-					'run_js',
-					{
-						code: "const res = await tools.read({ model: 'purchase_orders' }); return { n: input.draft.n + res.rows.length, note: input.draft.note };"
-					},
-					'r1'
-				),
+				tool('read', { model: 'purchase_orders' }, 'q1'),
+				tool('run_js', { code: 'return { n: input.draft.n + 1, note: input.draft.note };' }, 'r1'),
 				tool('submit', {}, 's1')
 			]);
 			expect(
@@ -822,14 +817,14 @@ describe('the AI port under the 20 s idle wall', () => {
 					multi({ prompt: 'q', initial: { n: 2, note: 'keep' }, output, tools: ['read'] }),
 					[records]
 				)
-			).toEqual({ ok: true, value: { n: 2, note: 'keep' } });
+			).toEqual({ ok: true, value: { n: 3, note: 'keep' } });
 			expect(seen).toEqual([{ model: 'purchase_orders' }]);
-			expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(CODE_MODE_TOOLS);
-			expect(required(requests[1]).messages.at(-1)).toMatchObject({
+			expect(required(required(requests[0]).tools).map((t) => t.name)).toEqual(['read', ...DRAFT_TOOLS]);
+			expect(required(requests[2]).messages.at(-1)).toMatchObject({
 				content: { id: 'r1', result: expect.stringContaining('"note":"keep"') }
 			});
 
-			// DirectInfer (no guest) exposes `read` directly alongside `submit` and `refuse`
+			// without a guest there is no script to run
 			const direct = port([
 				tool('read', { model: 'invoices' }, 'r1'),
 				tool('submit', { value: { n: 5 } }, 's1')
@@ -1317,7 +1312,7 @@ describe('the AI port under the 20 s idle wall', () => {
 	);
 
 	it.effect(
-		'sys_2.infer with tools: DirectInfer calls them beside submit/refuse, and CodeModeInfer calls them inside run_js',
+		'sys_2.infer with tools: the model calls them beside submit and refuse, with or without a guest',
 		() =>
 			Effect.gen(function* () {
 				const guest = yield* GuestIsolates;
@@ -1333,7 +1328,6 @@ describe('the AI port under the 20 s idle wall', () => {
 							return { text: 'rate is 3' };
 						})
 				};
-				// DirectInfer (no guest)
 				const { p, requests } = port([
 					tool('browse', { url: 'https://x' }),
 					tool('submit', { value: { n: 3 } }, 's1')
@@ -1350,20 +1344,14 @@ describe('the AI port under the 20 s idle wall', () => {
 					role: 'tool',
 					content: { id: 'browse', name: 'browse', result: { text: 'rate is 3' } }
 				});
-				// CodeModeInfer (with guest)
-				const codeMode = port([
-					tool(
-						'run_js',
-						{
-							code: "const page = await tools.browse({ url: 'https://y' }); return { n: Number(page.text.split(' ').at(-1)) };"
-						},
-						'r1'
-					),
-					tool('submit', {}, 's1')
+				// a guest without a draft changes nothing: there is nothing for a script to work on
+				const guested = port([
+					tool('browse', { url: 'https://y' }),
+					tool('submit', { value: { n: 3 } }, 's1')
 				]);
-				const recordedMeta: Array<{ name: string; ms?: number; traceTools?: readonly string[] }> = [];
+				const recordedMeta: Array<{ name: string; ms?: number }> = [];
 				expect(
-					yield* infer_facility(codeMode.p, {
+					yield* infer_facility(guested.p, {
 						guest,
 						onMessage: (message, _idx, _behavior, meta) =>
 							Effect.sync(() => {
@@ -1378,23 +1366,18 @@ describe('the AI port under the 20 s idle wall', () => {
 								) {
 									recordedMeta.push({
 										name: content.name,
-										...(meta?.ms === undefined ? {} : { ms: meta.ms }),
-										...(meta?.trace === undefined
-											? {}
-											: { traceTools: meta.trace.map((t) => t.tool) })
+										...(meta?.ms === undefined ? {} : { ms: meta.ms })
 									});
 								}
 							})
 					})(multi({ prompt: 'q', output, tools: ['browse'] }), [browse])
 				).toEqual({ ok: true, value: { n: 3 } });
 				expect(seen).toEqual([{ url: 'https://x' }, { url: 'https://y' }]);
-				expect(required(required(codeMode.requests[0]).tools).map((t) => t.name)).toEqual(
-					CODE_MODE_TOOLS
-				);
-				expect(recordedMeta[0]).toMatchObject({
-					name: 'run_js',
-					traceTools: ['browse']
-				});
+				expect(required(required(guested.requests[0]).tools).map((t) => t.name)).toEqual([
+					'browse',
+					...FINISHING_TOOLS
+				]);
+				expect(recordedMeta[0]?.name).toBe('browse');
 				expect(typeof recordedMeta[0]?.ms).toBe('number');
 			}).pipe(Effect.provide(guestLayer))
 	);
@@ -1493,7 +1476,8 @@ describe('the AI port under the 20 s idle wall', () => {
 					inspect(),
 					inspect(),
 					inspect(),
-					tool('run_js', { code: "await tools.browse({ url: 'https://a' }); return { n: 3 };" }, 'b1'),
+					tool('browse', { url: 'https://a' }, 'b1'),
+					tool('run_js', { code: 'return { n: 3 };' }, 'r3'),
 					tool('submit', {}, 's1')
 				]);
 				expect(
@@ -1594,12 +1578,12 @@ describe('the AI port under the 20 s idle wall', () => {
 				const held = browsing();
 				const two = port([
 					tool('run_js', { code: 'return { n: 3 };' }, 'r1'),
-					tool('run_js', { code: "await tools.browse({ url: 'https://a' }); return input.draft;" }, 'r2'),
+					tool('browse', { url: 'https://a' }, 'b1'),
 					done('')
 				]);
 				expect(
 					yield* infer_facility(two.p, { guest })(
-						multi({ prompt: 'q', output, tools: ['browse'], steps: 2 }),
+						multi({ prompt: 'q', output, initial: {}, tools: ['browse'], steps: 2 }),
 						[held.browse]
 					)
 				).toEqual({ ok: true, value: { n: 3 } });

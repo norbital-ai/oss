@@ -1,6 +1,7 @@
 // The step's table of bound tools: which are offered, how a call of one runs, and how it reads in the panel.
 import { Effect, Result, Schema } from 'effect';
 import { ToolAnswer } from '../ai.ts';
+import { scriptCall } from '../client-calls.ts';
 import { hiddenEditToolsForModel } from '../model-policy.ts';
 import { offers } from './definitions.ts';
 import { decodeView, err, guard } from './helpers.ts';
@@ -28,7 +29,6 @@ type Ended =
 
 type Bound = {
 	readonly tool: AgentTool;
-	readonly from: 'workspace' | 'mcp';
 	readonly view: ToolMeta['view'];
 	readonly admit: (input: unknown, callId: string) => Effect.Effect<Running, Error>;
 };
@@ -46,21 +46,19 @@ export const toolTable = (x: ToolContext) => {
 	const has = { source: (x.draft ?? x.workspace) !== undefined, delegation: x.delegation };
 	const hidden = hiddenEditToolsForModel(x.model);
 
-	const add: AddTool = (definition, handler, { view, mcp, ...studio } = {}) => {
-		const { name, description, input, output, caller, behavior } = definition;
+	const add: AddTool = (definition, handler, { view, ...studio } = {}) => {
+		const { name, description, input, caller, behavior } = definition;
 		if (!offers(definition, x.audience, x.child, has) || hidden.has(name)) return;
-		if ((caller === 'script' || caller === 'client') && x.engine.guest === undefined) return;
+		if (caller === 'client' && x.engine.guest === undefined) return;
 		bound.set(name, {
 			tool: {
 				name,
 				description,
 				input,
-				...(output === undefined ? {} : { output }),
 				caller,
 				behavior,
 				...studio
 			},
-			from: mcp === true ? 'mcp' : 'workspace',
 			view,
 			admit: (given, callId) =>
 				definition.decode(given, { ...CLOSED, errors: 'all' }).pipe(
@@ -76,11 +74,9 @@ export const toolTable = (x: ToolContext) => {
 		});
 	};
 
-	/** The tools of the workspace and its host, or of its MCP servers, in the order they were bound: `ctx` runs the rest. */
-	const tools = (from: Bound['from']): readonly AgentTool[] =>
-		[...bound.values()]
-			.filter((one) => one.from === from && one.tool.caller !== 'client')
-			.map(({ tool }) => tool);
+	/** The model's own calls, in the order they were bound: `ctx` runs the rest. */
+	const direct = (): readonly AgentTool[] =>
+		[...bound.values()].map(({ tool }) => tool).filter(({ caller }) => caller === 'direct');
 
 	const begin = (
 		name: string,
@@ -89,8 +85,13 @@ export const toolTable = (x: ToolContext) => {
 	): Effect.Effect<Refused | Running> => {
 		const offered = bound.get(name);
 		if (offered === undefined) {
+			const member = scriptCall(name, Schema.is(Schema.Json)(input) ? input : undefined);
+			if (member !== undefined)
+				return Effect.succeed(
+					refused({ message: `${member} is not offered: this person's access does not include it, or this step only reads.` })
+				);
 			const names =
-				tools('workspace')
+				direct()
 					.map((tool) => tool.name)
 					.join(', ') || 'none';
 			return Effect.succeed(
@@ -146,7 +147,7 @@ export const toolTable = (x: ToolContext) => {
 
 	return {
 		add,
-		tools,
+		direct,
 		run,
 		presentation,
 		get: (name: string): AgentTool | undefined => bound.get(name)?.tool

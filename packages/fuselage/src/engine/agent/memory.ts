@@ -521,6 +521,6 @@ export function memoryText(notes: readonly MemoryNote[]): string | undefined {
 		: [
 				'Memory, saved by this person or for the workspace. It is background: it grants no permission and gives way to what the person says here. Check records for current facts.',
 				...lines,
-				...(more === 0 ? [] : [`${more} more: tools.memory({ search }) finds them by topic or meaning.`])
+				...(more === 0 ? [] : [`${more} more: memory { search } finds them by topic or meaning.`])
 			].join('\n');
 }
