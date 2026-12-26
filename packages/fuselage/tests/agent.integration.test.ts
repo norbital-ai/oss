@@ -2699,6 +2699,11 @@ describe('in-app turns', () => {
 					}).pipe(Effect.provide(fixture.context));
 					yield* said(c, 'The quote is made.');
 					expect(yield* quotes(t, title)).toEqual([{ title, created_by: ann }]);
+					// its durable run finds nothing left to do: no turn ran, so no second report says that it failed
+					expect((yield* agent.drain(child)).ran).toBe(false);
+					expect(
+						(yield* agent.transcript(c)).flatMap(({ text, meta }) => (meta?.tag === 'report' ? [/state="(\w+)"/.exec(text ?? '')?.[1]] : []))
+					).toEqual(['confirm', 'completed']);
 					expect((yield* agent.transcript(child)).find((r) => r.role === 'tool')?.content.trace).toMatchObject([
 						{ tool: 'act', ok: true, summary: 'committed (1 quotes)' }
 					]);

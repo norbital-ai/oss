@@ -132,8 +132,7 @@ const close = (exit: Exit.Exit<unknown, unknown>, startedAt: number) =>
 		// a reply or a call the turn left unfinished (a stop, a crash) is finished as interrupted before the turn reads idle
 		if (state.phase._tag === 'Writing') yield* state.phase.streamer.end(true);
 		yield* store.unfinished(id, turn);
-		// a turn that took no step and left no reply (nothing to hear, `/compact`) did nothing to sum up
-		if (state.steps > 0 || state.reply !== null) yield* summary(stopped, startedAt);
+		if (state.worked) yield* summary(stopped, startedAt);
 		if (Exit.isSuccess(exit)) yield* store.idle(id, turn, false);
 	}).pipe(Effect.tapCause(Effect.logWarning));
 
@@ -181,7 +180,7 @@ const attend = Effect.fn('Agents.attend')(function* (
 			onWrite: options.onWrite
 		})
 	);
-	return { ran: true, reply: state.reply };
+	return { ran: state.worked, reply: state.reply };
 });
 
 export const makeTurnRunner = (agent: TurnRuntime) =>

@@ -125,6 +125,11 @@ export class TurnState {
 		this.files = [...(from.files ?? [])];
 	}
 
+	/** False for a turn that found nothing to hear, or only shortened its transcript: it has no end to sum up or report. */
+	get worked(): boolean {
+		return this.steps > 0 || this.reply !== null;
+	}
+
 	get phase(): TurnPhase {
 		return this.#phase;
 	}
