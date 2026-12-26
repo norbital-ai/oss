@@ -412,7 +412,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	);
 	gate(c, x.key, x.digest, x.issuedAt, {
 		store: `jsonb_build_object('mode', ${restoreContext(m, x, c)}, 'actor', ${byText}, 'at', ${now})`,
-		...(anonymised.length === 0 ? {} : { anonymise: anonymised.join(' || ') }),
+		...(anonymised.length === 0 ? {} : { anonymise: `(${anonymised.join(' || ')})` }),
 		...(part === undefined ? {} : { part: first ? ('first' as const) : ('later' as const) })
 	});
 	// built only when used: an unused parameter has no type PostgreSQL can determine

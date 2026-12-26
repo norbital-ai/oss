@@ -195,6 +195,61 @@ describe('a large delete, erasure or restore', () => {
 			})
 		)
 	);
+	it.live('one transaction anonymises locked rows of several models', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const closed = { closed: { where: { state: { eq: 'closed' } } } } as const;
+				const personal = (description: string) => ({
+					description,
+					record_label: 'record.name',
+					fields: { name: { kind: 'text' }, state: { kind: 'enum', values: ['open', 'closed'], default: 'open' } },
+					locks: closed
+				}) as const;
+				const named = (model: 'guests' | 'visits') => ({
+					queries: { default: { [model]: { fields: 'all' } } },
+					create: { columns: { [model]: ['name', 'state'] } },
+					update: { columns: { [model]: ['name', 'state'] } },
+					erase: { fields: ['name'] }
+				}) as const;
+				const context = yield* Layer.build(
+					TestWorkspace.layer({
+						manifest: {
+							...base,
+							models: { guests: personal('A guest'), visits: personal('A visit') },
+							relationships: {},
+							exposures: { guests: named('guests'), visits: named('visits') }
+						},
+						now: NOW
+					})
+				);
+				const t = Context.get(context, TestWorkspace);
+				const admin = yield* t.as(t.admin);
+				yield* admin.wire_act(
+					untyped({
+						'guests.create': [{ name: 'Ada', state: 'closed' }],
+						'visits.create': [{ name: 'Ada', state: 'closed' }]
+					})
+				);
+				const held = (model: 'guests' | 'visits') =>
+					t.db.rows(Schema.Struct({ id: Schema.String, revision: Schema.Number }), {
+						text: `SELECT id::text, revision FROM ${model}`,
+						params: []
+					});
+				yield* admin.wire_act(
+					untyped({
+						'guests.erase': { target: yield* held('guests'), set: { name: 'Erased' } },
+						'visits.erase': { target: yield* held('visits'), set: { name: 'Erased' } }
+					})
+				);
+				expect(
+					yield* t.db.value(Schema.Array(Schema.String), {
+						text: `SELECT jsonb_agg(name) FROM (SELECT name FROM guests UNION ALL SELECT name FROM visits) erased`,
+						params: []
+					})
+				).toEqual(['Erased', 'Erased']);
+			})
+		)
+	);
 	it.live('an erasure removes or anonymises across bounded statements of one transaction', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
