@@ -20,6 +20,8 @@ import { acts_of } from '../decl/runtime/writer.ts';
 import type { Fuselage } from './fuselage.ts';
 import type { WireRead } from '../protocol/wire.ts';
 import type { Query } from './page-fuselage.ts';
+import { RunsReadAnswer } from '../shell/api-types.ts';
+import type { Runs } from '../decl/workspace-client.ts';
 
 type ModelKey = Parameters<ViewFuselage['model_query']>[0];
 type Pages = Effect.Success<ReturnType<ViewFuselage['query']>>;
@@ -36,9 +38,11 @@ type SourcePages<S> = Readonly<
 >;
 type Host = Omit<
 	ViewFuselage,
-	'query' | 'model_query' | 'source_query' | 'project_record' | 'aggregate' | 'history' | 'act' | 'acts_of'
+	'query' | 'model_query' | 'source_query' | 'project_record' | 'aggregate' | 'history' | 'act' | 'acts_of' | 'runs'
 > &
-	Pick<Fuselage, 'native_query' | 'native_act'>;
+	Pick<Fuselage, 'native_query' | 'native_act'> &
+	// (a member's client in a browser; a visitor's and a server's have neither)
+	Partial<Pick<Fuselage, 'observe'>> & { readonly runs?: Runs };
 
 const Values = Schema.Record(Schema.String, Schema.Json);
 const Row = Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [Values]);
@@ -66,6 +70,7 @@ export function view_client(
 	read_catalog: ReadCatalog,
 	catalog: Readonly<Record<string, ModelExposure>>
 ): ViewFuselage {
+	const { observe } = client;
 	/** A model view's row: the wire codec of the fields its query `name` promises, the same codecs every read answer uses. */
 	const model_wire = (model: ModelKey, mode: 'list' | 'record', name = 'default') => {
 		const level = query_levels(read_catalog, model, name)?.[model];
@@ -324,7 +329,11 @@ export function view_client(
 		t: client.t,
 		...(client.delete_verdict === undefined ? {} : { delete_verdict: client.delete_verdict }),
 		...(client.restore === undefined ? {} : { restore: client.restore }),
-		...(client.runs === undefined ? {} : { runs: client.runs }),
+		...(client.runs === undefined || observe === undefined
+			? {}
+			: {
+					runs: { list: (read) => observe({ read: { m: 'runs', a: [read] } }, RunsReadAnswer) }
+				}),
 		...(client.describe === undefined ? {} : { describe: client.describe }),
 		...(client.options === undefined ? {} : { options: client.options })
 	};

@@ -233,7 +233,7 @@ const signupOpen = (
 		  }
 		| undefined
 ) => h.signup !== undefined && h.signup.via.includes(a.kind) && config?.value !== 'closed';
-const SIGNUP_CONFIG = {
+export const SIGNUP_CONFIG = {
 	text: `SELECT value FROM sys_config WHERE key = '${SIGNUP_KEY}'`,
 	params: []
 };

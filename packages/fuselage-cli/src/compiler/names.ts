@@ -4,6 +4,7 @@
 // dropped); a model is printed as its three parts (`split_model`). No part reads a source file, so a body typed from the
 // index is never circular; the path-derived parts (pages, groups, skills) are unions of names.
 import { Effect, FileSystem, Path, Predicate } from 'effect';
+import { COMPILER_OPTIONS } from '@norbital-ai/host-api';
 import type { Discovered } from './discover.ts';
 import { layer_models, literal, split_model, SYSTEM } from '@norbital-ai/fuselage/tooling';
 import { type Manifest, spec } from './load.ts';
@@ -219,17 +220,10 @@ export const writeNames = Effect.fn('fuselage.writeNames')(function* (root: stri
 const TSCONFIG = `${JSON.stringify(
 	{
 		compilerOptions: {
-			target: 'ES2024',
-			module: 'ESNext',
-			moduleResolution: 'bundler',
-			strict: true,
-			exactOptionalPropertyTypes: true,
-			noUncheckedIndexedAccess: true,
+			...COMPILER_OPTIONS,
 			verbatimModuleSyntax: true,
 			allowImportingTsExtensions: true,
-			resolveJsonModule: true,
-			skipLibCheck: true,
-			noEmit: true
+			resolveJsonModule: true
 		},
 		include: [
 			'../src/**/*.ts',

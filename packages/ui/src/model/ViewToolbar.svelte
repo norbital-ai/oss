@@ -730,7 +730,8 @@
 	const importRun = live(() =>
 		imported === null || model === undefined || fuselage.runs === undefined
 			? null
-			: fuselage.runs(`${model}.sync.${imported.sync}`, {
+			: fuselage.runs.list({
+					automation: `${model}.sync.${imported.sync}`,
 					where: { id: { eq: imported.id } },
 					limit: 1
 				})

@@ -93,12 +93,31 @@ it.live('a script reads what a page of the same person reads', () =>
 			expect(yield* script(clerk, `return (await ctx.query.products({ name: 'default' })).rows.map((row) => row.name);`)).toMatch(/"result":"\["Bowl"\]"/);
 			// a page at a time, by the client's own cursor
 			expect(
-				yield* script(admin, `let after; const seen = []; do { const orders = await ctx.query.orders({ name: 'default', limit: 1, ...(after && { after }) }); seen.push(...orders.rows); after = orders.next; } while (after); return seen.length;`)
+				yield* script(admin, `const page = (after: Cursor | null) => ctx.query.orders({ name: 'default', limit: 1, ...(after === null ? {} : { after }) }); let after: Cursor | null = null, seen = 0; do { const { rows, next } = await page(after); seen += rows.length; after = next; } while (after !== null); return seen;`)
 			).toContain('"result":"2"');
 			expect(yield* script(admin, `return { day: ctx.clock().today, who: ctx.actor?.id };`)).toContain(admin);
-			// a call is a promise, and a ledger's filter left undefined is none
-			expect(yield* script(admin, `const none: string | undefined = undefined; return (await tools.runs({ automation: 'none_such', after: none }).catch(() => ({ rows: ['refused'] }))).rows.length;`)).toContain('"result":"0"');
-			expect(yield* script(admin, `const orders = await ctx.query.orders({ name: 'default' }); return (await ctx.history('orders', orders.rows[0].id)).length;`)).toContain('"result":"1"');
+			// (the source's own day and instant, worked out)
+			expect(
+				yield* script(
+					admin,
+					`const { today, now } = ctx.clock(), week = PlainDate.addDays(today, -7), since = Instant.fromEpochMillis(Date.parse(now) - 3_600_000);
+const { count } = await ctx.query.orders({ name: "default", where: { created_at: { gte: since } }, aggregate: { count: true } });
+return [week, PlainDate.diffDays(today, week), since, typeof count];`
+				)
+			).toMatch(/"result":"\["\d{4}-\d\d-\d\d",7,"[^"]+Z","number"\]"/);
+			// (values of a script's own, as the reference teaches them)
+			expect(
+				yield* script(
+					admin,
+					`const named = ["019ad82b-9048-7000-8bf6-7db75a758811"] as const, where = { id: { in: named }, title: { like: "%first%" } } as const;
+let seen = (await ctx.query.orders({ name: "default", where })).total;
+for (const title of ["First", "Second"] as const) seen += (await ctx.query.orders({ name: "default", where: { title: { eq: title } } })).total;
+return { seen };`
+				)
+			).toContain('"result":"{"seen":2}"');
+			// the runs a page lists, by the same filter
+			expect(yield* script(admin, `return (await ctx.runs.list({ where: { id: { eq: 'none_such' } } })).rows.length;`)).toContain('"result":"0"');
+			expect(yield* script(admin, `const orders = await ctx.query.orders({ name: 'default' }); const [first] = orders.rows; return first === undefined ? 0 : (await ctx.history('orders', first.id)).length;`)).toContain('"result":"1"');
 		})
 	)
 );

@@ -4,7 +4,7 @@
 // layers. `decode_read_request` refuses anything but that JSON (an unknown option, a sixth level, `query`/`as_of`/`after`
 // below a root, a function); `plan_read_request` checks the paths against the declarations and groups them by root,
 // implied parents filled in.
-import { Predicate, Result, Schema } from 'effect';
+import { Option, Predicate, Result, Schema, SchemaGetter } from 'effect';
 import type { Json } from '../decl/values.ts';
 import { LAYER_MAX_DEPTH, type ExposureSpec } from '../decl/model.ts';
 
@@ -27,6 +27,13 @@ const searched = (search: unknown): string | undefined =>
 	typeof search === 'string' && new TextEncoder().encode(search).length > SEARCH_MAX_BYTES
 		? `search takes at most ${SEARCH_MAX_BYTES} bytes of text`
 		: undefined;
+/** A page goes on from the `next` of the one before; null, what a last page answers, asks for the first. */
+export const After = Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)).pipe(
+	Schema.decodeTo(Schema.optionalKey(Schema.NonEmptyString), {
+		decode: SchemaGetter.transformOptional(Option.filter(Predicate.isNotNull)),
+		encode: SchemaGetter.passthrough()
+	})
+);
 /** One layer's value; `query`, `as_of` and `after` belong to a root only. `{}` reads every exposed field with the defaults. */
 export const LayerRequestSchema = Schema.Struct({
 	/** The root's named query (`default` when absent): its fixed fields and layers. */
@@ -37,7 +44,7 @@ export const LayerRequestSchema = Schema.Struct({
 	limit: Schema.optionalKey(
 		Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: READ_LIMIT }))
 	),
-	after: Schema.optionalKey(Schema.String),
+	after: After,
 	/** Text over `search.text`; on a root also `{ <index>: input }` or `{ semantic }`. */
 	search: Schema.optionalKey(Schema.Union([Schema.String, Schema.JsonObject])),
 	aggregate: Schema.optionalKey(Aggregate),

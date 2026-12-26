@@ -1,8 +1,8 @@
-// What the type checker says of a workspace's records before a script is written: a row of a query and what a write takes,
-// spelled out by the types that script is then checked against. Nothing here words a shape, so none differs from the check.
+// What the type checker says a write takes before a script is written, spelled out by the types that script is then checked
+// against. Nothing here words a shape, so none differs from the check.
 import { Port, type PortFailure, type TypingPort } from '@norbital-ai/host-api';
 import { Effect } from 'effect';
-import { rowType, type CallInput } from '../code-mode-scope.ts';
+import type { CallInput } from '../code-mode-scope.ts';
 
 /** What the catalogue declares beside models: each automation's call on one line, and the type of one call's input. */
 export type Declarations = {
@@ -31,16 +31,14 @@ export const typeTexts = Effect.fnUntraced(function* (
 	);
 });
 
-/** A model with the queries and writes to spell out. */
+/** A model with the writes to spell out. */
 export type Shown = {
 	readonly model: string;
-	readonly queries: readonly string[];
 	readonly writes: readonly string[];
 };
-/** Rows by `<model>.<query>` and writes, as a script calls them, by `ctx.<verb>.<model>`. */
+/** Writes, as a script calls them, by `ctx.<verb>.<model>`. */
 export type Shapes = ReadonlyMap<string, string>;
-export const rowKey = (model: string, query: string) => `${model}.${query}`,
-	writeKey = (model: string, verb: string) => `ctx.${verb}.${model}`;
+export const writeKey = (model: string, verb: string) => `ctx.${verb}.${model}`;
 
 /** The shapes of `shown`; none on a host without a type checker, or where it fails (the answer stands without them). */
 export const shapesOf = Effect.fnUntraced(function* (
@@ -56,12 +54,7 @@ export const shapesOf = Effect.fnUntraced(function* (
 			return input === undefined ? [] : [{ path, ...input }];
 		})
 	);
-	const texts = yield* typeTexts(typing, declared, [
-		...shown.flatMap(({ model, queries }) =>
-			queries.map((query) => [rowKey(model, query), rowType(model, query)] as const)
-		),
-		...calls.map(({ path, type }) => [path, type] as const)
-	]).pipe(
+	const texts = yield* typeTexts(typing, declared, calls.map(({ path, type }) => [path, type] as const)).pipe(
 		Effect.tapError(Effect.logWarning),
 		Effect.orElseSucceed((): Shapes => new Map())
 	);

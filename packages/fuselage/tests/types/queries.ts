@@ -4,12 +4,12 @@ import type { Id, Instant, QueryAnswer, QueryRow } from '../../src/index.ts';
 import type { Decimal } from '@norbital-ai/store';
 import type { Eff, WriteTarget } from '../../src/decl/ctx.ts';
 import './registry.ts';
-import type { CallerQuery, WorkspaceQuery } from '../../src/decl/ctx.ts';
+import type { CallerQuery, WorkspaceQuery, Writer } from '../../src/decl/ctx.ts';
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 
-declare const ctx: CallerQuery;
+declare const ctx: CallerQuery & Writer;
 declare const then: Instant;
 type Success<X> = X extends Eff<infer A, infer _E> ? A : never;
 type State = '$sync' | '$approval' | '$label';
@@ -90,6 +90,32 @@ is<Eq<WriteTarget<'orders'>['revision'], number>>();
 is<Eq<WriteTarget<'sys_user'>['id'], Id<'sys_user'>>>();
 is<Eq<WriteTarget<'sys_user'>['revision'], number | undefined>>();
 is<Eq<WriteTarget<'orders'> extends WriteTarget<'customers'> ? true : false, false>>();
+
+// ── a value written out: an id, a day or an instant is taken as text wherever a call takes one ──
+const written = '019ef5bc-9b31-70a5-b2d8-600000000015';
+export const written_out = [
+	ctx.query.orders({ name: 'default', where: { id: { eq: written }, customer: { in: [written] }, created_at: { gte: '2026-01-31T00:00:00Z' } } }),
+	ctx.query.orders({ name: 'default', where: { id: { eq: written } }, as_of: '2026-01-31T00:00:00Z' }),
+	ctx.history('orders', written),
+	ctx.create.orders([{ id: written, customer: written, due: '2026-01-31' }]),
+	ctx.update.orders([{ target: { id: written, revision: 3 }, set: { due: '2026-01-31' } }]),
+	ctx.delete.orders([{ target: { id: written, revision: 3 } }]),
+	// a team, a file or a user has any text for its id
+	ctx.query.sys_team({ name: 'default', where: { id: { in: ['sales'] } } })
+];
+declare const customer: Id<'customers'>, text: string;
+// @ts-expect-error a model's id is none of another's
+ctx.history('orders', customer);
+// @ts-expect-error nor in a `where`
+ctx.query.orders({ name: 'default', where: { id: { eq: customer } } });
+// @ts-expect-error nor as a write's target
+ctx.delete.orders([{ target: { id: customer, revision: 3 } }]);
+// @ts-expect-error nor a team's, though that is any text
+ctx.query.sys_team({ name: 'default', where: { id: { eq: customer } } });
+// @ts-expect-error text a program made is no id: `id_of` decodes it
+ctx.query.orders({ name: 'default', where: { id: { eq: text } } });
+// @ts-expect-error a word is no id
+ctx.query.orders({ name: 'default', where: { id: { eq: 'PO-1' } } });
 
 // ── valid calls ──
 export const reads = [

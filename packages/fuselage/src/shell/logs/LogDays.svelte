@@ -5,7 +5,7 @@ The days a log is read for, from one to another with both, in the workspace's zo
 <script lang="ts">
 	import { Schema } from 'effect';
 	import { TimeRangeInput, type UiContext } from '@norbital-ai/ui';
-	import type { LogQuery } from '@norbital-ai/host-api';
+	import type { LogsRead } from '../../decl/workspace-client.ts';
 
 	let {
 		ctx,
@@ -14,7 +14,7 @@ The days a log is read for, from one to another with both, in the workspace's zo
 	}: {
 		ctx: UiContext;
 		/** From the first instant of one day to the last of the other; empty for every day. */
-		days: Pick<LogQuery, 'since' | 'until'>;
+		days: Pick<LogsRead, 'since' | 'until'>;
 		t: (key: string) => string;
 	} = $props();
 

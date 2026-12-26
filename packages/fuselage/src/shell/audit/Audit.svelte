@@ -28,9 +28,9 @@ sits under the table there. -->
 		AUDIT_ACTOR_KINDS,
 		AUDIT_CATEGORIES,
 		AUDIT_STATUSES,
-		type AuditQuery,
-		type AuditSummary
+		type AuditQuery
 	} from '@norbital-ai/host-api';
+	import type { AuditLine } from '../../decl/workspace-client.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import AutoRefresh from '../AutoRefresh.svelte';
 	import DetailSheet from '../DetailSheet.svelte';
@@ -46,7 +46,7 @@ sits under the table there. -->
 		t
 	}: {
 		ctx: UiContext;
-		api: Pick<ShellApi, 'audit' | 'audit_detail' | 'settings'>;
+		api: Pick<ShellApi, 'audit' | 'settings'>;
 		admin: boolean;
 		locale: string;
 		catalog: Readonly<Record<string, ModelExposure>>;
@@ -83,7 +83,7 @@ sits under the table there. -->
 	let limit = $state<(typeof SIZES)[number]>(SIZES.find((v) => String(v) === saved('limit')) ?? 50);
 	let anchor = $state(Date.now());
 	let filtersOpen = $state(false);
-	let selected = $state<AuditSummary | null>(null);
+	let selected = $state<AuditLine | null>(null);
 	let copyState = $state<'idle' | 'copied' | { readonly error: string }>('idle');
 	const words = new Debounced(
 		() => ({
@@ -149,7 +149,7 @@ sits under the table there. -->
 		const query = untrack(() => request.query);
 		return !admin || customError !== null
 			? null
-			: api.audit(query).pipe(Effect.map((page) => ({ key, page })));
+			: api.audit.list(query).pipe(Effect.map((page) => ({ key, page })));
 	});
 	/** The workspace's people, so an actor reads as a person rather than a uuid (the sheet keeps the id). */
 	const directory = observe_once(() => (admin ? api.settings() : null));
@@ -160,7 +160,7 @@ sits under the table there. -->
 		const id = selected?.id;
 		return !admin || id === undefined
 			? null
-			: api.audit_detail(id).pipe(Effect.map((record) => ({ id, record })));
+			: api.audit.get(id).pipe(Effect.map((record) => ({ id, record })));
 	});
 	const detail = $derived(opened.current?.id === selected?.id ? opened.current?.record : undefined);
 	const names = $derived(
@@ -171,7 +171,7 @@ sits under the table there. -->
 			])
 		)
 	);
-	const nameOf = (actor: AuditSummary['actor']) =>
+	const nameOf = (actor: AuditLine['actor']) =>
 		(actor.kind === 'member' ? names.get(actor.id ?? '') : undefined) ||
 		actor.label ||
 		actorName(actor.kind);
@@ -189,22 +189,22 @@ sits under the table there. -->
 			run.trim()
 		].filter((value) => value !== undefined && value !== '').length
 	);
-	const statusName = (value: AuditSummary['status']) =>
+	const statusName = (value: AuditLine['status']) =>
 		t(
 			value === 'pending_approval'
 				? 'Pending approval'
 				: value.charAt(0).toUpperCase() + value.slice(1)
 		);
-	const actorName = (value: AuditSummary['actor']['kind']) =>
+	const actorName = (value: AuditLine['actor']['kind']) =>
 		t(value === 'api_key' ? 'API key' : value.charAt(0).toUpperCase() + value.slice(1));
 	const when = (value: string) => date_time(value, locale);
 	/** A model's (or automation's) catalog label, else its handle in words. */
 	const named = (handle: string) => label({ t }, handle);
 	/** A row event's record model; an operation's own events (prepared, settled) name the model or automation their action
 	 * leads with (`orders.update`, `fuselage.notify.finish`). */
-	const whatOf = (e: Pick<AuditSummary, 'subject' | 'action'>) =>
-		e.subject !== null
-			? named(e.subject.model)
+	const whatOf = (e: Pick<AuditLine, 'model' | 'action'>) =>
+		e.model !== null
+			? named(e.model)
 			: [
 					...new Set(
 						e.action
@@ -712,7 +712,7 @@ sits under the table there. -->
 					>
 					<div class="mt-2 flex flex-col gap-2">
 						<dl class="grid grid-cols-1 gap-1 text-xs sm:grid-cols-2">
-							{#each [{ label: t('Event ID'), value: selected.id }, { label: t('Operation ID'), value: selected.operation_id }, { label: t('Invocation ID'), value: selected.invocation }, { label: t('Transaction ID'), value: selected.transaction }, { label: t('Run ID'), value: selected.run }, { label: t('Approval ID'), value: selected.approval }, { label: t('Record ID'), value: selected.subject?.id }, { label: t('Revision'), value: selected.subject?.revision }, { label: t('Payload bytes'), value: selected.payload_bytes }] as entry (entry.label)}
+							{#each [{ label: t('Event ID'), value: selected.id }, { label: t('Operation ID'), value: selected.operation_id }, { label: t('Invocation ID'), value: selected.invocation }, { label: t('Transaction ID'), value: selected.transaction }, { label: t('Run ID'), value: selected.run }, { label: t('Approval ID'), value: selected.approval }, { label: t('Record ID'), value: selected.record }, { label: t('Revision'), value: selected.revision }, { label: t('Payload bytes'), value: selected.payload_bytes }] as entry (entry.label)}
 								{#if entry.value !== undefined && entry.value !== null}
 									<div class="flex min-w-0 gap-2">
 										<dt class="shrink-0 text-meta">{entry.label}</dt>

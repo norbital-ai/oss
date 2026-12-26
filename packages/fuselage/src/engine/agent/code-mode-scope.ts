@@ -152,7 +152,7 @@ export function automationSignatures(
 }
 
 const SCRIPT_GLOBAL_MEMBERS = `const console: { log(...a: readonly (string | number | boolean | null | object | undefined)[]): void; warn(...a: readonly (string | number | boolean | null | object | undefined)[]): void; error(...a: readonly (string | number | boolean | null | object | undefined)[]): void; info(...a: readonly (string | number | boolean | null | object | undefined)[]): void };
-const crypto: { randomUUID(): string };
+const crypto: { randomUUID(): \`\${string}-\${string}-\${string}-\${string}-\${string}\` };
 class TextEncoder { encode(input?: string): Uint8Array; }
 class TextDecoder { constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean }); decode(input?: ArrayBufferView | ArrayBuffer, options?: { stream?: boolean }): string; }
 class Buffer extends Uint8Array { static from(value: string, encoding?: string): Buffer; static from(value: ArrayBuffer | ArrayBufferView | readonly number[]): Buffer; static alloc(size: number, fill?: number | string, encoding?: string): Buffer; static allocUnsafe(size: number): Buffer; static concat(list: readonly Uint8Array[], totalLength?: number): Buffer; static isBuffer(value: object | string | number | boolean | null | undefined): value is Buffer; toString(encoding?: string, start?: number, end?: number): string; }
@@ -182,21 +182,7 @@ export type WorkspaceScope = {
 };
 
 /** The tools `NativeCodeModeTools` types; any other is typed by its JSON Schemas. */
-const NATIVE_SCRIPT_TOOLS = new Set([
-	'runs',
-	'logs',
-	'audit',
-	'settings',
-	'read_file',
-	'read_output',
-	'convert',
-	'ffmpeg',
-	'download',
-	'history',
-	'memory',
-	'read_messages',
-	'geocode'
-]);
+const NATIVE_SCRIPT_TOOLS = new Set(['read_file', 'read_output', 'ffmpeg', 'download', 'history', 'memory', 'read_messages']);
 
 const members = (entries: readonly string[]): string =>
 	entries.length === 0 ? '{}' : `{\n${entries.join('\n')}\n}`;
@@ -250,6 +236,18 @@ export function callInput(
 export const rowType = (model: string, query: string): string =>
 	`Omit<${SDK}.QueryRow<${JSON.stringify(model)}, ${JSON.stringify(query)}>, \`$\${string}\`>`;
 
+/** The types the reference names of what `ctx` answers, for a script to name too. */
+const ANSWER_TYPES = Object.entries({
+	Receipt: "ReturnType<typeof ctx.transaction>",
+	Run: 'ReturnType<typeof ctx.runs.stop>',
+	LogLine: "ReturnType<typeof ctx.logs.list>>['rows'][number]",
+	AuditLine: "ReturnType<typeof ctx.audit.list>>['rows'][number]",
+	Approval: 'ReturnType<typeof ctx.approvals.list>>[number]',
+	Revision: 'ReturnType<typeof ctx.history>>[number]'
+})
+	.map(([name, of]) => `type ${name} = Awaited<${of}${of.includes('>>') ? '' : '>'};`)
+	.join(' ');
+
 /** The workspace a script has a client of, as one actor reaches it. */
 export type ScriptWorkspace = {
 	readonly manifest: EngineManifest;
@@ -270,20 +268,23 @@ export function buildCodeModeScopeDts(
 			workspace === undefined ? [] : sorted.filter((t) => NATIVE_SCRIPT_TOOLS.has(t.name)),
 		extra = sorted.filter((t) => !native.includes(t));
 	return [
-		"import type { CodeModeHttpRequest, CodeModeHttpResponse, CodeModeScriptInput, CodeModeTools as SdkTools, Id as SdkId, Instant as SdkInstant, Json, PlainDate as SdkPlainDate, ScriptCtx } from '@norbital-ai/fuselage';",
+		"import type { CodeModeHttpRequest, CodeModeHttpResponse, CodeModeScriptInput, CodeModeTools as SdkTools, Cursor as SdkCursor, Decimal as SdkDecimal, FileRef as SdkFileRef, Id as SdkId, Instant as SdkInstant, Json as SdkJson, PlainDate as SdkPlainDate, ScriptCtx } from '@norbital-ai/fuselage';",
 		'export {};',
 		...(workspace === undefined
 			? []
 			: [scriptNames(workspace.manifest, workspace.authority, workspace.scope)]),
 		'declare global {',
+		'type Json = SdkJson;',
 		`type CodeModeExtraTools = ${members(extra.map(declared))};`,
 		...(workspace === undefined
 			? ['type CodeModeTools = CodeModeExtraTools;']
 			: [
-					`type CodeModeTools = SdkTools<${JSON.stringify(workspace.scope.settings)}, ${literals(native.map((t) => t.name))}, CodeModeExtraTools>;`,
+					`type CodeModeTools = SdkTools<${literals(native.map((t) => t.name))}, CodeModeExtraTools>;`,
 					`const ctx: ScriptCtx<${JSON.stringify(workspace.authority.actor.kind)}>;`,
 					// (the names a shape is told in, which a page imports)
-					'type Id<M extends string> = SdkId<M>; type Instant = SdkInstant; type PlainDate = SdkPlainDate;'
+					'type Id<M extends string> = SdkId<M>; type Cursor = SdkCursor; type Decimal = SdkDecimal; type FileRef = SdkFileRef; type Instant = SdkInstant; type PlainDate = SdkPlainDate; const Instant: typeof SdkInstant; const PlainDate: typeof SdkPlainDate;',
+					// (and those the reference declares, as `ctx` answers them)
+					ANSWER_TYPES
 				]),
 		'const tools: CodeModeTools;',
 		'function tool<K extends keyof CodeModeTools>(name: K, input?: Json): Promise<Json>;',

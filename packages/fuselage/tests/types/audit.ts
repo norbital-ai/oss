@@ -1,4 +1,3 @@
-import type { Effect } from 'effect';
 import type {
 	AuditEvent,
 	AuditPage,
@@ -8,6 +7,7 @@ import type {
 	AuditRecord,
 	AuditSummary
 } from '@norbital-ai/host-api';
+import type { WorkspaceClient } from '../../src/decl/workspace-client.ts';
 import type { ShellApi } from '../../src/shell/api-types.ts';
 import { automation } from '../../src/index.ts';
 import * as rt from './fixture/runtime.ts';
@@ -16,8 +16,7 @@ import './registry.ts';
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 
-is<Eq<Effect.Success<ReturnType<ShellApi['audit']>>, AuditPage>>();
-is<Eq<Effect.Success<ReturnType<ShellApi['audit_detail']>>, AuditRecord | null>>();
+is<Eq<ShellApi['audit'], WorkspaceClient['audit']>>();
 is<Eq<Awaited<ReturnType<AuditPort['query']>>, AuditPage>>();
 is<Eq<Awaited<ReturnType<AuditPort['detail']>>, AuditRecord | null>>();
 is<Eq<Awaited<ReturnType<AuditPort['pending']>>, AuditPendingPage>>();

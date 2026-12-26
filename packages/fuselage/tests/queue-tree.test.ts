@@ -18,6 +18,7 @@ const run = (
 	trigger: null,
 	status: 'succeeded',
 	alive_at: over.due_at,
+	finished_at: null,
 	progress: null,
 	error: null,
 	attempt_count: 1,

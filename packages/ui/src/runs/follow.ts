@@ -23,7 +23,7 @@ const on_screen = ({ id }: RunRow) =>
 
 /** The run's row once it has ended, from its live read. */
 const ended = (fuselage: ViewFuselage, automation: string, id: string) =>
-	(fuselage.runs?.(automation, { where: { id: { eq: id } }, limit: 1 }) ?? Stream.empty).pipe(
+	(fuselage.runs?.list({ automation, where: { id: { eq: id } }, limit: 1 }) ?? Stream.empty).pipe(
 		Stream.flatMap((page) => Stream.fromIterable(page.rows)),
 		Stream.filter(({ status }) => status !== 'queued' && status !== 'running'),
 		Stream.runHead

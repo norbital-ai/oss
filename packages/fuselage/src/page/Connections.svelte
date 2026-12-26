@@ -286,7 +286,7 @@
 				conversation={offer?.conversation === true}
 				providers={offer?.providers ?? []}
 				client={ctx.integration(account.id)}
-				activity={{ log: ctx.integration_log, sync: can_edit ? { health: syncHealth } : undefined }}
+				activity={{ log: ctx.logs.list, sync: can_edit ? { health: syncHealth } : undefined }}
 				ui={ctx.integration_ui(kind)}
 				{can_edit}
 				teams={teamOptions}

@@ -2,9 +2,9 @@
 // event and attributes), so the same one reads in each viewer's language; an event the shell does not know keeps its
 // own words, and a workspace's `console` line is what it printed.
 import { label } from '@norbital-ai/ui';
-import type { LogRow } from '@norbital-ai/host-api';
 import { Predicate } from 'effect';
 import type { Json } from '../../decl/values.ts';
+import type { LogLine } from '../../decl/workspace-client.ts';
 import { automation_name, phrase, words } from './phrase.ts';
 
 type T = (key: string) => string;
@@ -41,8 +41,8 @@ const TECHNICAL = new Set([
 	'prune.no_progress'
 ]);
 
-export function say(row: LogRow, { t, when }: { readonly t: T; readonly when: (at: string) => string }): Said {
-	const a = Predicate.isObject(row.attributes) ? row.attributes : {};
+export function say(row: LogLine, { t, when }: { readonly t: T; readonly when: (at: string) => string }): Said {
+	const a = row.attributes;
 	const text = (name: string): string => {
 		const value: Json | undefined = a[name];
 		return Predicate.isString(value) ? value : typeof value === 'number' ? String(value) : '';
@@ -55,10 +55,10 @@ export function say(row: LogRow, { t, when }: { readonly t: T; readonly when: (a
 		fill(count === 1 ? one : many, { ...values, count });
 
 	const person = text('person_name'),
-		automation = text('automation'),
-		kind = Object.entries(ICONS).find(([by]) => by === a['by']);
+		automation = row.automation ?? '',
+		kind = Object.entries(ICONS).find(([by]) => by === row.by);
 	const maker = (): string => {
-		switch (a['by']) {
+		switch (row.by) {
 			case 'person':
 				return person || t('Someone');
 			case 'visitor':
@@ -223,7 +223,7 @@ export function say(row: LogRow, { t, when }: { readonly t: T; readonly when: (a
 		icon: kind?.[1] ?? ICONS.workspace,
 		text: what,
 		detail,
-		tone: row.severity === 'info' ? (good ? 'good' : 'plain') : row.severity,
+		tone: row.level === 'info' ? (good ? 'good' : 'plain') : row.level,
 		technical: TECHNICAL.has(row.event),
 		record: text('record') === '' || text('model') === '' ? null : { model: text('model'), id: text('record') }
 	};

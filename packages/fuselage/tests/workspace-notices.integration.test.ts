@@ -521,9 +521,10 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				sms_available: true
 			});
 			expect((yield* admin.boot()).notifications?.alerts).toBe(true);
-			expect(yield* admin.set_notification_preferences({ alerts: false })).toMatchObject({
-				kind: 'committed',
-				output: { channel: 'email', approvals: true, alerts: false }
+			expect(yield* admin.workspace_settings.notifications({ alerts: false })).toEqual({
+				channel: 'email',
+				approvals: true,
+				alerts: false
 			});
 			expect((yield* admin.boot()).notifications?.alerts).toBe(false);
 			const t = yield* TestWorkspace,

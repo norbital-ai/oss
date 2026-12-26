@@ -62,6 +62,10 @@ export type RelationshipSpec = typeof RelationshipData.Type;
 type SystemModels = SystemNames['models'];
 /** A built-in layer model: a system model's, or one of the engine's private models. */
 export type SystemModelName = keyof SystemModels & string;
+/** The built-in models whose ids are any text (a team a seed names, a stored file), where every other model's is a uuid. */
+export type TextKeyed = {
+	[M in SystemModelName]: SystemModels[M] extends { table: { primary: 'text' } } ? M : never;
+}[SystemModelName];
 /** The system models. */
 export type SystemName = keyof SystemNames['exposures'] & string;
 

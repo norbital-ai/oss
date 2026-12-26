@@ -16,6 +16,8 @@ export declare const brand: unique symbol;
 
 /** A row id, branded by its model so an id of one model never passes for another's. */
 export type Id<C extends string> = string & { readonly [brand]: C };
+/** An id written out, of a built-in record whose ids are any text (`TextKeyed`): any but another model's `Id`. */
+export type TextId = string & { readonly [brand]?: never };
 /** A typed reference to one record: its model and id. */
 export type RecordRef<C extends string = string> = {
 	[K in C]: { readonly model: K; readonly id: Id<K> };
@@ -32,6 +34,13 @@ export type Vector = readonly number[];
 export type FileRef = {
 	readonly [brand]: 'FileRef';
 	readonly id: Id<'sys_file'>;
+	readonly name: string;
+	readonly mime: string;
+	readonly size?: number;
+};
+/** A `FileRef` written out, as a row or a tool answered it. */
+export type FileText = {
+	readonly id: Id<'sys_file'> | TextId;
 	readonly name: string;
 	readonly mime: string;
 	readonly size?: number;

@@ -33,13 +33,6 @@
 			total: Schema.Number
 		})
 	});
-	const decodeNotificationPreferencesOutput = Schema.decodeUnknownOption(
-		Schema.Struct({
-			channel: Schema.Literals(['email', 'sms']),
-			approvals: Schema.Boolean,
-			alerts: Schema.Boolean
-		})
-	);
 </script>
 
 <script lang="ts">
@@ -383,22 +376,15 @@
 		if (notificationPrefs === null || savingNotificationPrefs) return;
 		savingNotificationPrefs = true;
 		fork(
-			api.set_notification_preferences(change).pipe(
-				Effect.tap((outcome) =>
+			api.workspace_settings.notifications(change).pipe(
+				Effect.tap(({ alerts, ...now }) =>
 					Effect.sync(() => {
-						if (outcome.kind === 'committed') {
-							const out = decodeNotificationPreferencesOutput(outcome.output);
-							if (Option.isSome(out) && notificationPrefs !== null) {
-								notificationPrefs = {
-									...notificationPrefs,
-									channel: out.value.channel,
-									approvals: out.value.approvals,
-									...(notificationPrefs.alerts === undefined ? {} : { alerts: out.value.alerts })
-								};
-							}
-						} else if (outcome.kind === 'refused') {
-							toast.error(t(outcome.message));
-						}
+						if (notificationPrefs !== null)
+							notificationPrefs = {
+								...notificationPrefs,
+								...now,
+								...(notificationPrefs.alerts === undefined ? {} : { alerts })
+							};
 					})
 				),
 				Effect.ensuring(

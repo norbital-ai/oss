@@ -430,7 +430,7 @@ it.live(
 				rows.set(id, { id, automation: 'jobs.sync.sheet', ...row });
 				for (const notify of subs) notify();
 			};
-			const runs: NonNullable<ViewFuselage['runs']> = (_automation, { where }) => {
+			const list: NonNullable<ViewFuselage['runs']>['list'] = ({ where }) => {
 				const id = Schema.decodeUnknownSync(Schema.String)(jsonRecord(jsonRecord(where).id).eq);
 				const page = (): Page<RunRow> => {
 					const row = rows.get(id);
@@ -459,7 +459,7 @@ it.live(
 					syncs: { sheet: { kind: 'file', import: true } }
 				}
 			};
-			const { fuselage, synced } = yield* browser(() => fakeFuselage({ runs, catalog }));
+			const { fuselage, synced } = yield* browser(() => fakeFuselage({ runs: { list }, catalog }));
 			const target = yield* browser(() =>
 				show({
 					fuselage,
@@ -523,7 +523,7 @@ it.live(
 it.live('an import whose findings refuse says nothing was imported and lists them', () =>
 	Effect.gen(function* () {
 		const rows = new Map<string, RunRow>();
-		const runs: NonNullable<ViewFuselage['runs']> = (_automation, { where }) => {
+		const list: NonNullable<ViewFuselage['runs']>['list'] = ({ where }) => {
 			const id = Schema.decodeUnknownSync(Schema.String)(jsonRecord(jsonRecord(where).id).eq);
 			const row = rows.get(id);
 			return Stream.make({ rows: row === undefined ? [] : [row], next: null }).pipe(
@@ -547,7 +547,7 @@ it.live('an import whose findings refuse says nothing was imported and lists the
 				syncs: { sheet: { kind: 'file', import: true } }
 			}
 		};
-		const { fuselage } = yield* browser(() => fakeFuselage({ runs, catalog }));
+		const { fuselage } = yield* browser(() => fakeFuselage({ runs: { list }, catalog }));
 		const target = yield* browser(() =>
 			show({
 				fuselage,
@@ -613,7 +613,7 @@ it.live("two file syncs of one model are told apart by each one's catalogue labe
 /** One import of `jobs.sync.sheet` that already ended with `result`: the toolbar after its file was picked. */
 const imported = (result: RunRow['result'], t?: ViewFuselage['t']) =>
 	Effect.gen(function* () {
-		const runs: NonNullable<ViewFuselage['runs']> = () =>
+		const list: NonNullable<ViewFuselage['runs']>['list'] = () =>
 			Stream.make({
 				rows: [{ id: 'run-1', automation: 'jobs.sync.sheet', status: 'succeeded' as const, result }],
 				next: null
@@ -627,7 +627,7 @@ const imported = (result: RunRow['result'], t?: ViewFuselage['t']) =>
 			}
 		};
 		const { fuselage } = yield* browser(() =>
-			fakeFuselage({ runs, catalog, ...(t === undefined ? {} : { t }) })
+			fakeFuselage({ runs: { list }, catalog, ...(t === undefined ? {} : { t }) })
 		);
 		const target = yield* browser(() =>
 			show({
@@ -774,7 +774,7 @@ it.live(
 		Effect.gen(function* () {
 			const rows = new Map<string, RunRow>(),
 				subs = new Set<() => void>();
-			const runs: NonNullable<ViewFuselage['runs']> = (_automation, { where }) => {
+			const list: NonNullable<ViewFuselage['runs']>['list'] = ({ where }) => {
 				const id = Schema.decodeUnknownSync(Schema.String)(jsonRecord(jsonRecord(where).id).eq);
 				return Stream.callback<Page<RunRow>>((queue) =>
 					Effect.gen(function* () {
@@ -794,7 +794,7 @@ it.live(
 			) {
 				clicks.push(this.download);
 			});
-			const { fuselage, synced } = yield* browser(() => fakeFuselage({ runs }));
+			const { fuselage, synced } = yield* browser(() => fakeFuselage({ runs: { list } }));
 			const target = yield* browser(() =>
 				show({
 					fuselage,

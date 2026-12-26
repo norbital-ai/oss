@@ -76,7 +76,7 @@ export type ConnectionContext = UiContext &
 		| 'integration_offers'
 		| 'integration_ui'
 		| 'integration_sync_health'
-		| 'integration_log'
+		| 'logs'
 		| 'personal_connections'
 	>;
 /** What a definition's `+settings.svelte` is given: the connection's configuration, edited in place of the generated fields. */

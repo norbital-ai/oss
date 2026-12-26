@@ -38,7 +38,7 @@ The live status of one automation run: queued, running with its progress, or its
 	const live = watch(() =>
 		runs === undefined || given !== null
 			? null
-			: runs(automation, { where: { id: { eq: id } }, limit: 1 })
+			: runs.list({ automation, where: { id: { eq: id } }, limit: 1 })
 	);
 	const state = $derived(given !== null ? { kind: 'ready' as const, value: given } : live.state);
 	const row = $derived(state.kind === 'ready' ? state.value.rows[0] : undefined);

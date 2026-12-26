@@ -20,7 +20,7 @@ import { Ai } from '../src/engine/ports.ts';
 import { Agents } from '../src/engine/services.ts';
 import { importPlan } from '../src/engine/write/import.ts';
 import { automationSignatures, callInput } from '../src/engine/agent/code-mode-scope.ts';
-import { codeModeApi } from '../src/engine/agent/code-mode-sdk.ts';
+import { codeModeApi, memberCall } from '../src/engine/agent/code-mode-sdk.ts';
 import {
 	formatCodeModeFailure,
 	formatCodeModeSuccess,
@@ -75,14 +75,14 @@ describe('code-mode static script & result linter', () => {
 		const res = await lintScript(
 			`
 			interface Summary { count: number; names: string[]; }
-			let after: string | undefined = undefined;
+			const quotes = (after: Cursor | null) => ctx.query.quotes({ name: 'default', limit: 10, ...(after === null ? {} : { after }) });
+			let after: Cursor | null = null;
 			const names: string[] = [];
-			while (true) {
-				const page = await ctx.query.quotes({ name: 'default', limit: 10, ...(after ? { after } : {}) });
+			do {
+				const page = await quotes(after);
 				for (const row of page.rows) names.push(String(row.title));
-				if (!page.next) break;
 				after = page.next;
-			}
+			} while (after !== null);
 			const out: Summary = { count: names.length, names };
 			return out;
 			`,
@@ -128,7 +128,7 @@ describe('code-mode static script & result linter', () => {
 		);
 	});
 
-	it("holds a script to the SDK's types, and leaves what it wrote no type for", async () => {
+	it("holds a script to the SDK's types, by the rules its workspace's own source is held to", async () => {
 		const spec = await defaultScope();
 		const of = async (code: string) => {
 			const answer = await lintScript(code, spec);
@@ -137,12 +137,14 @@ describe('code-mode static script & result linter', () => {
 		for (const code of [
 			`const top = [['a', 14.5], ['b', 12]] as const; return top.map(([n, v]) => ({ n, share: v / 26.5 }));`,
 			`const by: Record<string, number> = {}; const all = []; for (const q of (await ctx.query.quotes({ name: 'default' })).rows) { by[q.title ?? ''] = (by[q.title ?? ''] ?? 0) + 1; all.push(q); } return { by, all };`,
-			`const first = (rows) => rows[0]; return first([1, 2]);`,
+			`const first = (rows: number[]) => rows[0]; return first([1, 2]);`,
 			`const quotes = await ctx.query.quotes({ name: 'default', aggregate: { count: true, max: ['title'], by: ['title'] } }); return quotes.rows.map((row) => [row.key.title, row.count + 1, row.max.title]);`
 		])
 			expect(await of(code), code).toEqual([]);
 		for (const [code, said] of [
 			[`const r = await ctx.query.quotes({ name: 'default' });\nreturn r.rows.map((q) => q.title * 2);`, /^2 TS2362/],
+			[`const first = (rows) => rows[0]; return first([1, 2]);`, /^1 TS7006/],
+			[`return (await ctx.query.quotes({ name: 'default' })).rows[0].title;`, /^1 TS2532/],
 			[`return await ctx.query.quotes({ name: 'default', limit: 'ten' });`, /^1 TS2322 Type 'string' is not assignable to type 'number'/],
 			[`return await ctx.query.pending({ name: 'default' });`, /^1 TS2339 Property 'pending' does not exist/],
 			[`return await ctx.query.quotes({ name: 'chosen' });`, /Type '"chosen"' is not assignable to type '"default"'/],
@@ -151,7 +153,8 @@ describe('code-mode static script & result linter', () => {
 			[`return await ctx.create.quote([{ title: 'a' }]);`, /^1 TS2551 Property 'quote' does not exist .*Did you mean 'quotes'\?/],
 			[`return await tools.does_not_exist({});`, /^1 TS2339/],
 			[`return await fetch('https://example.com');`, /^1 TS2304/],
-			[`return await tools.runs({ colour: 'red' });`, /'colour' does not exist/],
+			[`return await ctx.runs.list({ colour: 'red' });`, /'colour' does not exist/],
+			[`return await tools.runs({});`, /^1 TS2339 Property 'runs' does not exist/],
 			// a variable named `input` redeclares the script's own
 			[`const input = JSON.parse('{"a":1}'); return input.a;`, /^1 TS2300 Duplicate identifier 'input'/]
 		] as const) {
@@ -241,7 +244,7 @@ describe('code-mode static script & result linter', () => {
 				'Line with ${interpolation}',
 				'C:\\work\\file',
 				'END',
-				'await tools.convert({ to: "pdf", name: "report.pdf", markdown: inputs.report });'
+				'await ctx.convert.document({ markdown: inputs.report }, { to: "pdf", name: "report.pdf" });'
 			].join('\n')
 		);
 		expect(parsed.ok).toBe(true);
@@ -252,7 +255,7 @@ describe('code-mode static script & result linter', () => {
 			// Block lines are replaced with empty lines so line 6 stays line 6
 			expect(parsed.code.split('\n')).toHaveLength(6);
 			expect(parsed.code.split('\n')[5]).toBe(
-				'await tools.convert({ to: "pdf", name: "report.pdf", markdown: inputs.report });'
+				'await ctx.convert.document({ markdown: inputs.report }, { to: "pdf", name: "report.pdf" });'
 			);
 		}
 
@@ -438,7 +441,7 @@ describe('code-mode static script & result linter', () => {
 		).toBe(true);
 		// a link still filters by id
 		expect(
-			(await lint(`return await ctx.query.payslips({ name: 'default', where: { employment_id: { in: ['a', 'b'] } } });`)).ok
+			(await lint(`return await ctx.query.payslips({ name: 'default', where: { employment_id: { in: ['019ef5bc-9b31-70a5-b2d8-600000000001', '019ef5bc-9b31-70a5-b2d8-600000000002'] } } });`)).ok
 		).toBe(true);
 		// an aggregate root answers its measures (sums as decimal text), grouped by `by` its buckets
 		expect(
@@ -462,17 +465,24 @@ describe('code-mode static script & result linter', () => {
 		expect(
 			(
 				await lint(
-					`const made = await tools.convert({ to: 'pdf', name: 'a.pdf', markdown: '# A' }); return made.files[0]?.id;`
+					`const made = await ctx.convert.document({ markdown: '# A' }, { to: 'pdf', name: 'a.pdf' }); return made.id;`
 				)
 			).ok
 		).toBe(true);
-		// a stored file prints to pdf alone; what ffmpeg wrote is typed as `convert`'s files are
 		for (const [code, ok] of [
-			[`return (await tools.convert({ to: 'pdf', name: 'a.pdf', id: '1' })).files;`, true],
-			[`return (await tools.convert({ to: 'docx', name: 'a.docx', id: '1' })).files;`, false],
+			[`return await ctx.convert.document({ file: { id: '1' } }, { to: 'pdf', name: 'a.pdf' });`, true],
 			// a paper size is a PDF's
-			[`return (await tools.convert({ to: 'pdf', name: 'a', markdown: 'a', page: 'A4' })).files;`, true],
-			[`return (await tools.convert({ to: 'docx', name: 'a', markdown: 'a', page: 'A4' })).files;`, false],
+			[`return await ctx.convert.document({ markdown: 'a' }, { to: 'pdf', name: 'a', page: 'A4' });`, true],
+			[`return await ctx.convert.document({ markdown: 'a' }, { to: 'docx', name: 'a', page: 'A4' });`, false],
+			// the workspace's own members, as a page has them
+			[`return await ctx.runs.list({ automation: 'no_such_automation', limit: 1 });`, false],
+			[`const { rows } = await ctx.runs.list({ where: { status: { eq: 'failed' } } }); return rows.map((run) => [run.automation, run.error?.code]);`, true],
+			[`return await ctx.runs.list({ status: 'failed' });`, false],
+			[`return (await ctx.logs.list({ level: 'error', run: 'r1' })).rows.map((line) => line.attributes);`, true],
+			[`return (await ctx.audit.list({ model: 'payslips' })).rows.map((line) => [line.record, line.actor.label]);`, true],
+			[`return (await ctx.settings.set_retention({ runs_days: 30 })).runs_days;`, true],
+			[`return await ctx.settings.set_retention({ days: 30 });`, false],
+			[`return (await ctx.geo.search('Raffles Place'))[0]?.point.lat;`, true],
 			[
 				`const { files, shown, log } = await tools.ffmpeg({ args: ['-i', '1', 'a.png'], save: true }); return [files[0]?.id, shown, log];`,
 				true
@@ -567,7 +577,7 @@ describe('code-mode static script & result linter', () => {
 				spec
 			)
 		).toMatchObject({ ok: true });
-		// a value that may be empty is looked up in a list, a set and a map; one of another kind is not
+		// a value is looked up in a list, a set and a map of its own kind, once it is known to be there
 		const lookedUp = (sought: string) =>
 			lintScript(
 				`const { rows } = await ctx.query.projects({ name: 'default' });
@@ -576,12 +586,12 @@ describe('code-mode static script & result linter', () => {
 				return [ids.includes(${sought}), known.has(${sought}), titles.get(${sought})];`,
 				spec
 			);
-		expect(await lookedUp('one?.id ?? null')).toMatchObject({ ok: true });
-		expect(await lookedUp('one')).toMatchObject({ ok: false });
+		expect(await lookedUp('one!.id')).toMatchObject({ ok: true });
+		expect(await lookedUp('one?.id ?? null')).toMatchObject({ ok: false });
 		// a vector is computed with as any list of numbers
 		expect(
 			await lintScript(
-				`const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * (b[i] ?? 0), 0);
+				`const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, x, i) => sum + x * (b[i] ?? 0), 0);
 				const { rows } = await ctx.query.companies({ name: 'default' });
 				return rows.map((row) => (row.look === null ? null : dot(row.look, row.look)));`,
 				spec
@@ -785,6 +795,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 									code: `
 										const found = await ctx.query.quotes({ name: 'default', limit: 1 });
 										const row = found.rows[0];
+										if (row === undefined) return null;
 										const del = await ctx.delete.quotes([{ target: { id: row.id, revision: row.revision } }]);
 										return { deleted: del.kind };
 									`
@@ -1261,9 +1272,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		const shown = {
 			read: await takes('ctx.query.quotes'),
 			create: await takes('ctx.create.quotes'),
-			sync: await takes('quotes.sheet'),
-			runs: await takes('tools.runs'),
-			document: await takes('tools.convert')
+			sync: await takes('quotes.sheet')
 		};
 		for (const [path, text = ''] of Object.entries(shown)) {
 			expect(text, path).toMatch(/^\(?\{ /);
@@ -1276,7 +1285,10 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		expect(shown.create).toMatch(/status\?: "draft"[;,} ]/);
 		expect(shown.create).not.toContain('"sent"');
 		expect(shown.sync).toContain('mode: "import"; file: ');
-		expect(shown.document).toContain('landscape?: boolean');
+		// a member no workspace changes is told as its types have it
+		expect(memberCall('ctx.convert.document')).toMatch(/^ctx\.convert\.document\(source: \{ markdown: string \} .*landscape\?: boolean/);
+		expect(memberCall('ctx.audit.list')).toMatch(/; AuditLine = \{ /);
+		expect(memberCall('ctx.query.quotes')).toBeUndefined();
 		// nothing for what the actor cannot start: a remote sync, an automation kept from agents, a tool or model it does not hold
 		for (const path of ['quotes.erp', 'quotes.push_only', 'ctx.approve.quotes', 'ctx.erase.quotes', 'tools.nope'])
 			expect(await takes(path), path).toBeUndefined();
@@ -1290,14 +1302,14 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		for (const option of READ_OPTIONS) expect(api, option).toMatch(new RegExp(`\\b${option}\\??:`));
 
 		// Valid automation calls (required input, input_file, no-input automation)
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['id-1'], mode: 'fifo', amount: '125.50' });`, spec)).toMatchObject({ ok: true });
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'fifo', amount: '125.50' });`, spec)).toMatchObject({ ok: true });
 		expect(await lintScript(`return await ctx.run('allocate', { quotes: [], mode: 'fifo', amount: '1', note: 'x' });`, spec)).toMatchObject({ ok: true });
 		expect(await lintScript(`return await ctx.run('refresh', {});`, spec)).toMatchObject({ ok: true });
 
 		// Invalid automation calls caught statically before execution
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['id-1'], mode: 'fifo', amount: '10', bogus: true });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['id-1'], mode: 'wrong_enum', amount: '10' });`, spec)).toMatchObject({ ok: false });
-		expect(await lintScript(`return await ctx.run('allocate', { quotes: [{ id: 'id-1' }], mode: 'fifo', amount: '10' });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'fifo', amount: '10', bogus: true });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: ['019ef5bc-9b31-70a5-b2d8-600000000001'], mode: 'wrong_enum', amount: '10' });`, spec)).toMatchObject({ ok: false });
+		expect(await lintScript(`return await ctx.run('allocate', { quotes: [{ id: '019ef5bc-9b31-70a5-b2d8-600000000001' }], mode: 'fifo', amount: '10' });`, spec)).toMatchObject({ ok: false });
 		expect(await lintScript(`return await ctx.run('allocate', {});`, spec)).toMatchObject({ ok: false });
 		expect(await lintScript(`return await ctx.run('refresh', { extra: 1 });`, spec)).toMatchObject({ ok: false });
 		expect(await lintScript(`return await ctx.run('hidden_internal', {});`, spec)).toMatchObject({ ok: false });
@@ -1371,7 +1383,7 @@ describe('code-mode v1 agent loop: minimal tools, pause-for-permission, session 
 		// what a write answers names its own rows, in the type names a shape is told in
 		expect(
 			await lintScript(
-				`const made = await ctx.create.quotes([${JSON.stringify(validRow)}]); const [row] = made.records; const id: Id<'quotes'> = row.id; return await ctx.update.quotes([{ target: { id, revision: row.revision }, set: { title: 'U' } }]);`,
+				`const made = await ctx.create.quotes([${JSON.stringify(validRow)}]); const [row] = made.records; if (row === undefined) return null; const id: Id<'quotes'> = row.id; return await ctx.update.quotes([{ target: { id, revision: row.revision }, set: { title: 'U' } }]);`,
 				spec
 			)
 		).toMatchObject({ ok: true });

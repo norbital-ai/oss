@@ -6,7 +6,7 @@ import { mount_edge } from '@norbital-ai/ui/effect';
 import { mount, unmount } from 'svelte';
 import { page } from 'vitest/browser';
 import ShellView from './support/shell-view.svelte';
-import type { AuditSummary } from '@norbital-ai/host-api';
+import type { AuditLine } from '../src/decl/workspace-client.ts';
 import type { Json } from '../src/decl/values.ts';
 import { shell_api, shell_fuselage } from '../src/shell/runtime.ts';
 import './support/shell.css';
@@ -102,6 +102,7 @@ it('the queue names an automation, its state and its cause in words', async () =
 				status: 'succeeded',
 				due_at: '2026-11-13T00:00:00Z',
 				alive_at: '2026-11-13T00:00:01Z',
+				finished_at: '2026-11-13T00:00:02Z',
 				progress: null,
 				detail: 'brief',
 				error: null,
@@ -119,7 +120,7 @@ it('the queue names an automation, its state and its cause in words', async () =
 });
 
 it('an audited write is named after its writes, in the catalog’s words', async () => {
-	const event = (id: string, more: Partial<AuditSummary>): AuditSummary => ({
+	const event = (id: string, more: Partial<AuditLine>): AuditLine => ({
 		id,
 		operation_id: 'op-1',
 		at: '2026-11-13T00:00:00Z',
@@ -127,7 +128,9 @@ it('an audited write is named after its writes, in the catalog’s words', async
 		action: 'orders.update',
 		status: 'committed',
 		actor: { kind: 'member', id: 'u1', label: 'Ada' },
-		subject: null,
+		model: null,
+		record: null,
+		revision: null,
 		invocation: null,
 		transaction: null,
 		run: null,
@@ -141,15 +144,18 @@ it('an audited write is named after its writes, in the catalog’s words', async
 		{},
 		{
 			settings: () => Effect.never,
-			audit: () =>
-				Effect.succeed({
-					rows: [
-						event('e1', {}),
-						event('e2', { subject: { model: 'orders', id: 'o1', revision: 2 } }),
-						event('e3', { action: 'orders.update, lines.create' })
-					],
-					next: null
-				})
+			audit: {
+				list: () =>
+					Effect.succeed({
+						rows: [
+							event('e1', {}),
+							event('e2', { model: 'orders', record: 'o1', revision: 2 }),
+							event('e3', { action: 'orders.update, lines.create' })
+						],
+						next: null
+					}),
+				get: () => Effect.never
+			}
 		}
 	);
 	await expect.element(page.getByText('Updated Sales orders', { exact: true }).first()).toBeVisible();

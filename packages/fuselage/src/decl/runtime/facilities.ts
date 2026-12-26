@@ -15,7 +15,7 @@ import type {
 	Unavailable as UnavailableFailure,
 	WebPage
 } from '@norbital-ai/host-api';
-import type { Checked, Exact, InputKind, ValidInput, ValueOf } from '../fields.ts';
+import type { Checked, Exact, Given, InputKind, ValidInput, ValueOf } from '../fields.ts';
 import type {
 	AutomationName,
 	ModelName,
@@ -31,6 +31,7 @@ import type {
 	brand,
 	CheckGrain,
 	FileRef,
+	FileText,
 	Grain,
 	Id,
 	Instant,
@@ -174,7 +175,7 @@ export type ScheduleOptions<G extends string = Grain, T extends string = TimeOfD
 export interface Schedule {
 	<const A extends string, const G extends string = Grain, const T extends string = TimeOfDay>(
 		automation: Is<A, JobName>,
-		input: StartInput<A>,
+		input: Given<StartInput<A>>,
 		options?: ScheduleOptions<G, T>
 	): Eff<void>;
 }
@@ -280,7 +281,7 @@ export type Notify = (notice: Notice | readonly Notice[]) => Eff<{ readonly mess
 // ── facility errors ──
 /** What a facility call fails with. */
 type Failure = FacilityFailure | UnavailableFailure;
-type Call<A extends unknown[], R> = {
+export type Call<A extends unknown[], R> = {
 	(...args: A): Eff<R, Failure>;
 };
 type Out<O> = O & Checked<InputKind, O, Exact<O, ValidInput<O>>>;
@@ -398,9 +399,9 @@ export type Files = {
  */
 type ConvertTargets = {
 	pdf: PreviewPdfOptions;
-	docx: { reference?: FileRef };
-	pptx: { reference?: FileRef };
-	odt: { reference?: FileRef };
+	docx: { reference?: FileRef | FileText };
+	pptx: { reference?: FileRef | FileText };
+	odt: { reference?: FileRef | FileText };
 	epub: {};
 	html: {};
 };
@@ -413,10 +414,14 @@ export type ConvertTarget = keyof ConvertTargets;
 export type TransientFile = { readonly name: string; readonly mime: string; readonly bytes: Uint8Array };
 /** `ctx.convert.record`'s options: a PDF (declared under `convert.to`), named `name` (default `<model>-<id>.pdf`). */
 export type RecordRenderOptions = { to: Extract<DeclaredConvertTarget, 'pdf'>; name?: string };
+/** A target, its file name and options. */
+export type DocumentOptions<Target extends ConvertTarget = ConvertTarget> = {
+	[T in Target]: { to: T; name: string } & ConvertTargets[T];
+}[Target];
 /** A declared target, its file name and options, and the owner of the stored output. */
-export type ConvertOptions = {
-	[T in DeclaredConvertTarget]: { to: T; name: string; for: FileOwner } & ConvertTargets[T];
-}[DeclaredConvertTarget];
+export type ConvertOptions = DocumentOptions<DeclaredConvertTarget> & { for: FileOwner };
+/** What a document is made of: Markdown, HTML, or a stored Office file, which its own program prints to PDF. */
+export type DocumentSource = ConvertSource | { readonly file: Pick<FileText, 'id'> };
 /**
  * `ctx.convert` (automations and model effects; optional host capability): only the targets `+workspace.ts` declares
  * under `convert.to` type-check, and the host confirms at start that it serves them (a declared target it does not serve
@@ -427,7 +432,7 @@ export type ConvertOptions = {
  * const quote = yield* ctx.convert.document({ html }, { to: 'pdf', name: 'Quote.pdf', for: 'make_quote' });
  */
 export type Convert = {
-	document: Call<[source: ConvertSource, options: ConvertOptions], FileRef>;
+	document: Call<[source: DocumentSource, options: ConvertOptions], FileRef>;
 	/**
 	 * Prints a record as the shell shows it (its `+representation.svelte`, else the generated view, with print CSS), read
 	 * as this run's identity (the automation's policies, an effect's writer) in the workspace's locale and zone, by the

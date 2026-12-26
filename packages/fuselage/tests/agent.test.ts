@@ -88,7 +88,7 @@ describe('guidance follows the tools actually available', () => {
 	it('a channel conversation gets its own guidance and the native-question rule', () => {
 		const prompt = system({ envoy: 'Desk', authors: false, api: '' });
 		expect(prompt).toContain('You are Desk, answering on a messaging channel.');
-		expect(prompt).toContain('do not repeat its question, choices or summary');
+		expect(prompt).toContain('Never repeat what a card shows.');
 	});
 });
 

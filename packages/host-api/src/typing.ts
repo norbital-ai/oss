@@ -1,6 +1,21 @@
 // The typing port: the host's TypeScript 7 checks Norbius's scripts and private modules before they run, and says what a
 // type of the workspace's is.
 
+/**
+ * How TypeScript checks a workspace: the `.norbital/tsconfig.json` its source extends, and every script of Norbius's. One
+ * set, so that a call is right in a script exactly where it is right on a page or in an automation.
+ */
+export const COMPILER_OPTIONS = {
+	target: 'ES2024',
+	module: 'ESNext',
+	moduleResolution: 'bundler',
+	strict: true,
+	exactOptionalPropertyTypes: true,
+	noUncheckedIndexedAccess: true,
+	skipLibCheck: true,
+	noEmit: true
+} as const;
+
 /** One static diagnostic produced by checking a Code Mode script or private module graph. */
 export type ScriptDiagnostic = {
 	readonly code: string;

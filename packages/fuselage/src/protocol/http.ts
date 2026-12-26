@@ -66,7 +66,7 @@ import { delete_verdict, transformBridge } from '../engine/write/act.ts';
 import { record_capabilities } from '../engine/capabilities/record.ts';
 import { restorePreview, restoreRecord } from '../engine/write/restore.ts';
 import { subscribe } from '../engine/runs/push.ts';
-import { visible_run_names } from '../engine/runs/rows.ts';
+import { lowerRuns } from '../engine/runs/rows.ts';
 
 import { filter_describe } from '../engine/filter-describe/index.ts';
 import type { RateCharge } from '../engine/write/commit.ts';
@@ -84,7 +84,7 @@ import {
 	Guest
 } from '../engine/services.ts';
 import { NamedReadSchema } from './read-request.ts';
-import { ApprovalFilter, RunsWhere, type ReadIR, type RequestRoot } from './reads.ts';
+import { ApprovalFilter, type ReadIR, type RequestRoot } from './reads.ts';
 import {
 	ActBody,
 	Describe,
@@ -765,43 +765,7 @@ const lower = Effect.fn('protocol.lower_read')(function* (
 		).pipe(Effect.mapError((error) => invalid(`approvals.list: ${error.message}`)));
 		return { kind: 'approvals', model: 'fus_approvals', filter };
 	}
-	if (read.m === 'runs') {
-		const o = read.a[0];
-		const options = Schema.is(JsonObject)(o) ? o : {};
-		const automation =
-			typeof options['automation'] === 'string' ? options['automation'] : undefined;
-		const id = typeof options['id'] === 'string' ? options['id'] : undefined;
-		const match =
-			options['where'] === undefined
-				? undefined
-				: yield* Schema.decodeUnknownEffect(RunsWhere, { onExcessProperty: 'error' })(
-						options['where']
-					).pipe(
-						Effect.mapError((error) =>
-							invalid(`runs: where takes { id | status | input: { eq } }: ${error.message}`)
-						)
-					);
-		// every run is staff's; a holder of an automation (external included) reads its runs; one run by id (or a
-		// `where` on its id) is answered as `run_view` lets the caller read it
-		if (
-			authority.actor.kind !== 'member' ||
-			(authority.actor.external &&
-				id === undefined &&
-				match?.id === undefined &&
-				(automation === undefined || !visible_run_names(authority).includes(automation)))
-		)
-			return yield* Effect.fail(forbidden('No runs for this member.'));
-		const limit = typeof options['limit'] === 'number' ? options['limit'] : 100;
-		return {
-			kind: 'runs',
-			model: 'sys_run',
-			limit,
-			automation,
-			id,
-			...(options['brief'] === true ? { brief: true } : {}),
-			...(match === undefined ? {} : { match })
-		};
-	}
+	if (read.m === 'runs') return yield* lowerRuns(authority, read.a[0] ?? {});
 	return yield* lower_read(m, read.m, read.a);
 });
 

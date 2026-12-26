@@ -8,7 +8,7 @@ import { attached, type Body, type GeneratorBody } from '../body.ts';
 import type { BodyReturn, Clock, Eff, LocalizedMessage, NoticeMsg, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
 import type { ReadFailed } from '../errors/read.ts';
 import type { ConvertSource, FacilityFailure, Unavailable } from '@norbital-ai/host-api';
-import type { Checked, Exact, InputFields, InputOf, ValidInputs } from '../fields.ts';
+import type { Checked, Exact, Given, InputFields, InputOf, ValidInputs } from '../fields.ts';
 import type {
 	ExposureSpecOf,
 	ColumnValue,
@@ -39,7 +39,7 @@ type SyncsOf<M> = ExposureSpecOf<M> extends { syncs: infer S } ? S : {};
 type SyncData<M, S> = S extends keyof SyncsOf<M> ? SyncsOf<M>[S] : {};
 /** A native file transfer: import an upload, download a template, or export the caller's view. */
 export type FileSyncInput<M, S> = (
-	| { readonly mode: 'import'; readonly file: Id<'sys_file'> }
+	| { readonly mode: 'import'; readonly file: Given<Id<'sys_file'>> }
 	| {
 		readonly mode: 'template' | 'export';
 		readonly to?: DeclaredConvertTarget | 'xlsx' | 'csv' | 'tsv' | 'json' | 'txt';
@@ -55,8 +55,7 @@ export type FileSyncInput<M, S> = (
  */
 export type SyncControlInput<M, S> = SyncData<M, S> extends { with: 'file' }
 	? FileSyncInput<M, S>
-	: { readonly instance?: Id<'sys_integration'>; readonly partition?: string };
-
+	: { readonly instance?: Given<Id<'sys_integration'>>; readonly partition?: string };
 
 // ── rows ──
 type SyncValues<M> = { readonly [P in WritableField<M>]?: ColumnValue<M, P> };

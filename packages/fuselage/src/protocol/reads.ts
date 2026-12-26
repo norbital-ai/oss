@@ -27,10 +27,11 @@ import {
 	type SelectIR
 } from '@norbital-ai/store';
 import { FuselageError, from_store } from './errors.ts';
-import { RunState } from './shell-schemas.ts';
+import { RunCause, RunState } from './shell-schemas.ts';
 import type { Json } from '../decl/values.ts';
 import type { ExposureSpec } from '../decl/model.ts';
 import {
+	After,
 	decode_read_request,
 	named_layers,
 	plan_read_request,
@@ -103,9 +104,11 @@ export type ReadIR =
 			readonly automation?: string | undefined;
 			readonly id?: string | undefined;
 			/** Without each run's input, result and attempts: a list's columns. */
-			readonly brief?: true | undefined;
+			readonly brief?: boolean | undefined;
 			/** The wire's `where`: only the runs it matches count toward `limit`. */
 			readonly match?: RunsWhere | undefined;
+			/** The `next` of the page before. */
+			readonly after?: string | undefined;
 	  };
 /** An approvals read's filter (`approvals.list`): open requests unless `all`, by model, records or request ids. */
 export const ApprovalFilter = Schema.Struct({
@@ -115,16 +118,30 @@ export const ApprovalFilter = Schema.Struct({
 	all: Schema.optional(Schema.Boolean)
 });
 export type ApprovalFilter = typeof ApprovalFilter.Type;
+const InstantText = Schema.String.check(Schema.makeFilter((v) => !Number.isNaN(Date.parse(v)) || 'an ISO instant'));
 /**
- * A runs read's `where` (`ctx.runs(automation, { where })`): equality on a run's `id`, its `status` or its whole `input`,
- * every condition holding. An `input` condition matches only a run whose input the caller may read.
+ * A runs read's `where` (`ctx.runs.list({ where })`): equality on a run's `id`, `status`, `cause` or whole `input`,
+ * and when it was due, every condition holding. An `input` condition matches only a run whose input the caller may read.
  */
 export const RunsWhere = Schema.Struct({
 	id: Schema.optionalKey(Schema.Struct({ eq: Schema.String })),
 	status: Schema.optionalKey(Schema.Struct({ eq: RunState })),
+	cause: Schema.optionalKey(Schema.Struct({ eq: RunCause })),
+	due_at: Schema.optionalKey(
+		Schema.Struct({ gte: Schema.optionalKey(InstantText), lt: Schema.optionalKey(InstantText) })
+	),
 	input: Schema.optionalKey(Schema.Struct({ eq: Schema.Json }))
 });
 export type RunsWhere = typeof RunsWhere.Type;
+/** What a runs read takes: `ctx.runs.list`'s own (`automation`, `where`, `limit`, `after`), and the shell's one run by `id` and `brief` view. */
+export const RunsRead = Schema.Struct({
+	automation: Schema.optionalKey(Schema.String),
+	where: Schema.optionalKey(RunsWhere),
+	limit: Schema.optionalKey(Schema.Int),
+	after: After,
+	id: Schema.optionalKey(Schema.String),
+	brief: Schema.optionalKey(Schema.Boolean)
+});
 
 /**
  * One root of a read request: its read (a page, an aggregate or a search), or with `as_of` the history fold of each

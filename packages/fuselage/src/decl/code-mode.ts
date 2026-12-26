@@ -1,115 +1,32 @@
-// What a `run_js` script of Norbius's has: `ctx`, the client a page has (`ScriptCtx`), and beside it the tools a page has no
-// use for (`CodeModeTools`): settings, stored files, conversation and memory, and the workspace's own ledgers.
-import type { AuditEvent, AuditQuery, ConvertTarget, GeoHit, LogMaker, PaperSize } from '@norbital-ai/host-api';
+// What a `run_js` script of Norbius's has: `ctx`, the client a page has (`ScriptCtx`), and beside it the assistant's own tools,
+// which no page or automation has a use for (`CodeModeTools`): stored files read, pictures, conversation and memory.
 import type { PageFuselage } from '../page/page-fuselage.ts';
 import type { Actor } from './access/actor.ts';
 import type { QueryRead, Writer } from './ctx.ts';
 import type { QueryName, ReadableName } from './names.ts';
-import type { FileRef, Id, Json, Point } from './values.ts';
+import type { Call, DocumentOptions, DocumentSource, Geo } from './runtime/facilities.ts';
+import type { Given } from './fields.ts';
+import type { FileRef, Id, Json } from './values.ts';
+import type { WorkspaceClient } from './workspace-client.ts';
 
 /**
- * `ctx` in a script: the page's own client (`PageFuselage`), less what only a mounted page or a browser's session has. It
- * writes as an automation does (`Writer`: no write goes on in the background), and its `actor` is of the `Kind` it runs as.
+ * `ctx` in a script: the page's own client (`PageFuselage`, `WorkspaceClient`), less what only a mounted page or a browser's
+ * session has, and an automation's `geo` and `convert.document`. It writes as an automation does (`Writer`: no write goes on
+ * in the background), and its `actor` is of the `Kind` it runs as.
  */
 export type ScriptCtx<Kind extends Actor['kind'] = Actor['kind']> = Pick<
 	PageFuselage,
 	'query' | 'history' | 'run' | 'sync_control' | 'approvals' | 'clock' | 'policies'
 > &
-	Writer & { readonly actor: Extract<Actor, { readonly kind: Kind }> };
-
-// ── ledgers (`tools.runs`, `tools.logs`, `tools.audit`) ──
-
-type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped';
-/** What every ledger takes beside its own filters: ISO instants, the size of a page and the `next` the last one answered. */
-type LedgerPage = {
-	readonly since?: string | undefined;
-	readonly until?: string | undefined;
-	readonly limit?: number | undefined;
-	readonly after?: string | undefined;
-};
-
-/** What `tools.runs` is asked. */
-export type RunsLedgerRequest = LedgerPage & {
-	readonly id?: string | undefined;
-	/** Its name, or the start of several with a `*` after it (`close_*`). */
-	readonly automation?: string | undefined;
-	readonly status?: RunStatus | undefined;
-	readonly cause?: string | undefined;
-};
-
-/** One run. */
-export type RunLedgerRow = {
-	readonly id: string;
-	readonly automation: string;
-	readonly status: RunStatus;
-	readonly cause: string;
-	readonly due: string;
-	readonly alive_at: string | null;
-	readonly finished: string | null;
-	readonly attempt_count: number;
-	readonly error: Json | null;
-	readonly progress: Json;
-	/** These four of the one run asked for by `id`. */
-	readonly input?: Json;
-	readonly result?: Json;
-	readonly attempts?: readonly Json[];
-	readonly logs?: string | readonly Json[];
-};
-
-/** What `tools.logs` is asked. */
-export type LogsLedgerRequest = LedgerPage & {
-	/** This severity or worse. */
-	readonly level?: 'info' | 'warn' | 'error' | undefined;
-	/** Words of the line. */
-	readonly text?: string | undefined;
-	/** Who or what made the line. */
-	readonly by?: LogMaker | undefined;
-	/** The person behind it: who acted, whom the assistant served, who started the run, whose own account it is (a `sys_user` id). */
-	readonly person?: string | undefined;
-	readonly automation?: string | undefined;
-	/** A `sys_envoy` id. */
-	readonly envoy?: string | undefined;
-	/** One connection's lines, by its `sys_integration` id or its name: what it read, sent and failed at, and who changed it. */
-	readonly connection?: string | undefined;
-	readonly run?: string | undefined;
-	readonly conversation?: string | undefined;
-};
-
-/** One line of the log. */
-export type LogLedgerRow = {
-	readonly id: string;
-	readonly at: string;
-	readonly level: 'info' | 'warn' | 'error';
-	readonly event: string;
-	/** Who or what made the line, and the person, automation, envoy and connection behind it, as they are asked for. */
-	readonly by: LogMaker | null;
-	readonly person: string | null;
-	readonly automation: string | null;
-	readonly envoy: string | null;
-	readonly connection: string | null;
-	readonly run: string | null;
-	readonly conversation: string | null;
-	readonly invocation: string | null;
-	readonly attributes: { readonly [key: string]: Json };
-};
-
-/** What `tools.audit` is asked: `model` and `record` are what an event was done to. */
-export type AuditLedgerRequest = LedgerPage &
-	Pick<AuditQuery, 'text' | 'category' | 'action' | 'status' | 'model' | 'record' | 'run' | 'actor_id'> & {
-		readonly id?: string;
+	WorkspaceClient &
+	Writer & {
+		readonly actor: Extract<Actor, { readonly kind: Kind }>;
+		readonly geo: Geo;
+		readonly convert: {
+			/** The document is the person's own file, so it takes no `for`. */
+			document: Call<[source: DocumentSource, options: DocumentOptions], FileRef>;
+		};
 	};
-
-/** One audited event: `model` and `record` are what it was done to. */
-export type AuditLedgerRow = Pick<
-	AuditEvent,
-	'id' | 'operation_id' | 'at' | 'category' | 'action' | 'status' | 'actor' | 'run' | 'approval' | 'transaction' | 'invocation'
-> & {
-	readonly model: string | null;
-	readonly record: string | null;
-	readonly revision: number | null;
-	/** Of the one event asked for by `id`. */
-	readonly payload?: Json;
-};
 
 // ── the parts of what a call takes ──
 
@@ -141,81 +58,7 @@ type Summed<C, N> = QueryRead<C, N> extends { readonly aggregate?: infer A }
 
 // ── native tools ──
 
-/** Input for personal notification preferences via `tools.settings`. */
-export type CodeModeNotificationSettingsOp = {
-	readonly op: 'notifications';
-	readonly input: {
-		readonly channel?: 'email' | 'sms';
-		readonly approvals?: boolean;
-		readonly alerts?: boolean;
-	};
-};
-
-/** Input for administrator workspace settings via `tools.settings`. */
-export type CodeModeAdminSettingsOp =
-	| {
-			readonly op: 'inviteMany';
-			readonly input: {
-				readonly invitations: readonly {
-					readonly email?: string;
-					readonly phone?: string;
-					readonly team?: Id<'sys_team'> | null;
-					readonly external?: boolean;
-				}[];
-			};
-	  }
-	| {
-			readonly op: 'revokeInvitation' | 'resendInvitation';
-			readonly input: { readonly id: string };
-	  }
-	| {
-			readonly op: 'setSignup';
-			readonly input: { readonly open: boolean };
-	  }
-	| {
-			readonly op: 'set_agent';
-			readonly input: {
-				readonly system1?: string;
-				readonly system2?: string;
-				readonly strong?: string;
-				readonly models?: readonly string[];
-				readonly system?: { readonly automations?: boolean };
-			};
-	  }
-	| {
-			readonly op: 'set_retention';
-			readonly input: {
-				readonly every_days?: number;
-				readonly hour?: number;
-				readonly notifications_days?: number;
-				readonly runs_days?: number;
-			};
-	  }
-	| {
-			readonly op: 'set_access';
-			readonly input: {
-				readonly invitation_days?: number;
-				readonly session_days?: number;
-			};
-	  };
-
-/** Input for `tools.settings`, narrowed to the actor's settings scope (`'own'` or `'workspace'`). */
-export type CodeModeSettingsInput<Level extends 'none' | 'own' | 'workspace'> = Level extends 'workspace'
-	? CodeModeNotificationSettingsOp | CodeModeAdminSettingsOp
-	: Level extends 'own'
-		? CodeModeNotificationSettingsOp
-		: never;
-
-/** Result of `tools.settings`. */
-export type CodeModeSettingsResult =
-	| { readonly channel: 'email' | 'sms'; readonly approvals: boolean; readonly alerts: boolean }
-	| {
-			readonly kind: 'committed';
-			readonly records?: readonly { readonly model: 'sys_invitation'; readonly id: string }[];
-			readonly output: Json;
-	  };
-
-/** Stored file metadata returned by `tools.convert`, `tools.ffmpeg` and `tools.download`. */
+/** Stored file metadata returned by `tools.ffmpeg` and `tools.download`. */
 export type CodeModeFileRef = {
 	readonly id: Id<'sys_file'>;
 	readonly name: string;
@@ -233,7 +76,7 @@ export type CodeModeFileVersion = {
 
 /** Input for reading a stored file, archive entry, PDF/image or reference by id via `tools.read_file`. */
 export type CodeModeReadFileById = {
-	readonly id: Id<'sys_file'>;
+	readonly id: Given<Id<'sys_file'>>;
 	readonly path?: string;
 	readonly offset?: number;
 	readonly limit?: number;
@@ -268,30 +111,6 @@ export type CodeModeReadFileAnswer =
 				readonly sample?: readonly Json[];
 			}[];
 			readonly entries?: readonly string[];
-	  };
-
-/** Input for `tools.convert`: markdown to any target, or a stored Office file to PDF. `page` and `landscape` are a PDF's. */
-export type CodeModeConvertInput =
-	| {
-			readonly name: string;
-			readonly markdown: string;
-			readonly id?: never;
-			readonly to: 'pdf';
-			readonly page?: PaperSize;
-			readonly landscape?: boolean;
-	  }
-	| {
-			readonly name: string;
-			readonly markdown: string;
-			readonly id?: never;
-			readonly to: Exclude<ConvertTarget, 'pdf'>;
-	  }
-	| {
-			readonly id: Id<'sys_file'>;
-			readonly markdown?: never;
-			readonly to: 'pdf';
-			/** Default the file's own name, as a PDF. */
-			readonly name?: string;
 	  };
 
 /** Input for `tools.ffmpeg`: its command line's arguments, a file's id after each `-i`. */
@@ -383,18 +202,6 @@ export type CodeModeMessagesResult = {
 	readonly messages: readonly CodeModeMessageItem[];
 };
 
-/** Input for `tools.geocode`. */
-export type CodeModeGeocodeInput =
-	| { readonly query: string; readonly reverse?: never }
-	| { readonly reverse: { readonly lat: number; readonly lng: number }; readonly query?: never };
-
-/** Result entry of `tools.geocode`. */
-export type CodeModeGeocodeHit = {
-	readonly label: GeoHit['label'];
-	readonly address?: GeoHit['address'];
-	readonly location: Point;
-};
-
 // ── http & script `input` ──
 
 /** HTTP request shape for `http(...)` inside a `run_js` script when HTTP access is granted. */
@@ -421,32 +228,19 @@ export type CodeModeInputFile = {
 	readonly bytes: Uint8Array;
 };
 
-/** What a `run_js` script's `input` holds beside the value it was given, whose own type its check adds. */
+/** What a `run_js` script's `input` holds beside the value it was given, whose own type its check adds: the files the call names, one or more. */
 export type CodeModeScriptInput<HasFiles extends boolean = true> = HasFiles extends true
-	? { readonly files: readonly CodeModeInputFile[] }
+	? { readonly files: readonly [CodeModeInputFile, ...CodeModeInputFile[]] }
 	: {};
 
 // ── `tools` ──
 
-type NativeCodeModeTools<Settings extends 'none' | 'own' | 'workspace'> = {
-	readonly runs: (
-		input?: RunsLedgerRequest
-	) => Promise<{ readonly rows: readonly RunLedgerRow[]; readonly total: number; readonly next: string | null }>;
-	readonly logs: (
-		input?: LogsLedgerRequest
-	) => Promise<{ readonly rows: readonly LogLedgerRow[]; readonly next: string | null }>;
-	readonly audit: (
-		input?: AuditLedgerRequest
-	) => Promise<{ readonly rows: readonly AuditLedgerRow[]; readonly next: string | null }>;
-	readonly settings: (input: CodeModeSettingsInput<Settings>) => Promise<CodeModeSettingsResult>;
+type NativeCodeModeTools = {
 	readonly read_file: {
 		(input: { readonly name: string }): Promise<{ readonly versions: readonly CodeModeFileVersion[] }>;
 		(input: CodeModeReadFileById): Promise<CodeModeReadFileAnswer>;
 	};
 	readonly read_output: (input: { readonly call: string }) => Promise<string>;
-	readonly convert: (
-		input: CodeModeConvertInput
-	) => Promise<{ readonly files: readonly CodeModeFileRef[] }>;
 	readonly ffmpeg: (input: CodeModeFfmpegInput) => Promise<CodeModeFfmpegResult>;
 	readonly download: (input: { readonly url: string }) => Promise<{
 		readonly saved: string;
@@ -467,12 +261,10 @@ type NativeCodeModeTools<Settings extends 'none' | 'own' | 'workspace'> = {
 		(input: { readonly forget: readonly CodeModeMemoryTitle[] }): Promise<{ readonly forgotten: number }>;
 	};
 	readonly read_messages: (input?: CodeModeReadMessagesInput) => Promise<CodeModeMessagesResult>;
-	readonly geocode: (input: CodeModeGeocodeInput) => Promise<readonly CodeModeGeocodeHit[]>;
 };
 
 /** `tools` in a script: those of the native tools this step holds (`Held`), and what a host or an MCP server adds. */
 export type CodeModeTools<
-	Settings extends 'none' | 'own' | 'workspace',
 	Held extends string,
 	Extra extends { readonly [name: string]: (...args: never[]) => Promise<Json> } = {}
-> = Pick<NativeCodeModeTools<Settings>, Held & keyof NativeCodeModeTools<Settings>> & Extra;
+> = Pick<NativeCodeModeTools, Held & keyof NativeCodeModeTools> & Extra;

@@ -630,7 +630,20 @@ function rows(
 	}
 	const identicalAtSameIndex = previous !== undefined && index === i && same(previous, row);
 	if (plan.bounded) {
-		if (index >= plan.limit) return { value: answer, ops, bytes };
+		/** The page as it stands where rows follow its last one, its `next` from there. */
+		const followed = (): Patched | undefined => {
+			const end = items.at(-1);
+			if (plan.cursor === undefined || end === undefined) return { value: answer, ops, bytes };
+			const next = plan.cursor(end);
+			if (next === undefined) return undefined;
+			if (next !== value['next']) {
+				bytes += size(next) - size(value['next'] ?? null);
+				answer = { ...answer, next };
+				ops.push({ op: 'meta', path, key: 'next', value: next });
+			}
+			return { value: answer, ops, bytes };
+		};
+		if (index >= plan.limit) return followed();
 		insert(index, identicalAtSameIndex ? previous : row);
 		if (!identicalAtSameIndex) ops.push({ op: 'upsert', path, index, row });
 		const overflow = items.length > plan.limit ? items.at(-1) : undefined;
@@ -640,7 +653,7 @@ function rows(
 			remove(overflow, items.length - 1);
 			ops.push({ op: 'remove', path, id: removed });
 		}
-		return { value: answer, ops, bytes };
+		return overflow === undefined && !more ? { value: answer, ops, bytes } : followed();
 	}
 	if (more) {
 		if (index === items.length) return i < 0 ? { value: answer, ops, bytes } : undefined;

@@ -23,10 +23,8 @@ import * as HttpServerRequest from 'effect/http/HttpServerRequest';
 import * as HttpServerResponse from 'effect/http/HttpServerResponse';
 import * as Headers from 'effect/http/Headers';
 import {
-	AuditQuery,
 	type Challenge,
 	is_off,
-	type LogQuery,
 	type Off,
 	type ShellPorts,
 	SkillInstall,
@@ -122,7 +120,7 @@ import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
 import { runList, visible_run_names } from '../engine/runs/rows.ts';
 import { outputFiles } from '../engine/runs/output-files.ts';
-import { settings, SettingsOp, applySettings } from './settings/data.ts';
+import { settings, settingsNow, settingsOp, applySettings } from './settings/data.ts';
 import { catalog_of } from '../engine/access/pred.ts';
 import { bindingsAt } from '../engine/query/reader.ts';
 import { request as read_request, type ReadIR } from '../protocol/reads.ts';
@@ -165,7 +163,8 @@ import {
 	type TourPlanStep,
 	type TourPlanStreamEvent
 } from './tour.ts';
-import { MadeBy, readLog, runLog } from '../engine/log.ts';
+import { logPage, runLog } from '../engine/log.ts';
+import { auditLine, AuditRead, LogsRead } from '../protocol/workspace-client.ts';
 import { alertsState, saveAlertSettings } from '../engine/notifications/workspace.ts';
 import { WorkspaceAlerts } from '../protocol/shell-schemas.ts';
 import { Audit } from '../engine/audit.ts';
@@ -1908,12 +1907,10 @@ WHERE u.id = $1`,
 				const id = url.searchParams.get('id');
 				if (id === null)
 					return json({
-						value: yield* runList(
-							h.db,
-							auth,
-							Number(url.searchParams.get('limit') ?? 100) || 100,
-							one
-						)
+						value: (yield* runList(h.db, auth, {
+							limit: Number(url.searchParams.get('limit') ?? 100) || 100,
+							automation: one
+						})).rows
 					});
 				const run = yield* runs.view(auth, id).pipe(Effect.map(Option.getOrNull));
 				return run === null
@@ -2001,8 +1998,9 @@ WHERE u.id = $1`,
 			case 'POST /audit/query': {
 				if (!auth.admin || auth.actor.kind !== 'member')
 					return refused('forbidden', 'Only administrators may read the audit trail.', 403);
-				const query = yield* requestBody(request, AuditQuery);
-				return json({ value: yield* audit.query(query) });
+				const query = yield* requestBody(request, AuditRead);
+				const { rows, next } = yield* audit.query(query);
+				return json({ value: { rows: rows.map(auditLine), next } });
 			}
 			case 'GET /audit/detail': {
 				if (!auth.admin || auth.actor.kind !== 'member')
@@ -2010,7 +2008,8 @@ WHERE u.id = $1`,
 				const id = url.searchParams.get('id');
 				if (id === null || id.length === 0)
 					return yield* Effect.fail(invalid('An audit detail requires an event id.'));
-				return json({ value: yield* audit.detail(id) });
+				const event = yield* audit.detail(id);
+				return json({ value: event === null ? null : auditLine(event) });
 			}
 			case 'GET /alerts': {
 				if (!auth.admin || auth.actor.kind !== 'member')
@@ -2035,12 +2034,15 @@ WHERE u.id = $1`,
 			}
 			case 'GET /settings':
 				return json({ value: yield* settings(h, m, auth, secrets) });
+			case 'GET /settings/now':
+				yield* requireAdmin(auth);
+				return json({ value: yield* settingsNow(h) });
 			case 'POST /settings':
 				if (!auth.admin)
 					return yield* Effect.fail(
 						FuselageError.make('forbidden', 'admission', 'Only administrators manage settings.')
 					);
-				const op = yield* requestBody(request, SettingsOp);
+				const op = yield* settingsOp(h.db, yield* requestBody(request, Body));
 				return json({
 					value: yield* audited(
 						h.db,
@@ -2170,58 +2172,8 @@ WHERE u.id = $1`,
 					.pipe(madeBy(originOf(auth.actor)));
 				return json({ value: null });
 			}
-			case 'GET /logs': {
-				const p = url.searchParams,
-					level = p.get('level'),
-					conversation = p.get('conversation'),
-					text = p.get('q'),
-					before = p.get('before'),
-					after = p.get('after'),
-					run = p.get('run'),
-					min = p.get('min'),
-					connection = p.get('connection'),
-					since = p.get('since'),
-					until = p.get('until');
-				if (before !== null && after !== null)
-					return yield* Effect.fail(
-						FuselageError.make('invalid_input', 'decode', 'before and after cannot be combined')
-					);
-				const bad = [since, until].find(
-					(v) => v !== null && v !== '' && Number.isNaN(Date.parse(v))
-				);
-				if (bad !== undefined)
-					return yield* Effect.fail(
-						FuselageError.make('invalid_input', 'decode', `'${bad}' is not an instant`)
-					);
-				// a member reads the log of their own account alone; every other line is an administrator's
-				const own =
-					connection !== null &&
-					auth.actor.kind === 'member' &&
-					(yield* db.value(Schema.Boolean, {
-						text: 'SELECT EXISTS (SELECT 1 FROM sys_integration WHERE id = $1 AND owner = $2)',
-						params: [connection, auth.actor.id]
-					}));
-				if (!own) yield* requireAdmin(auth);
-				const cursor = before !== null ? { before } : after !== null ? { after } : {};
-				const made = yield* Schema.decodeUnknownEffect(MadeBy)(Object.fromEntries(p)).pipe(
-					Effect.mapError(() => FuselageError.make('invalid_input', 'decode', 'unknown log maker'))
-				);
-				const query: LogQuery = {
-					...cursor,
-					...(run === null ? {} : { run }),
-					...made,
-					...(since === null ? {} : { since }),
-					...(until === null ? {} : { until }),
-					...(level === 'info' || level === 'warn' || level === 'error'
-						? { level }
-						: min === 'warn' || min === 'error'
-							? { min }
-							: {}),
-					...(text === null ? {} : { text }),
-					...(conversation === null ? {} : { conversation })
-				};
-				return json({ value: yield* readLog({ logs, db }, query) });
-			}
+			case 'POST /logs/query':
+				return json({ value: yield* logPage({ logs, db }, auth, yield* requestBody(request, LogsRead)) });
 			case 'GET /studio':
 			case 'POST /studio': {
 				if (!s.studio || c.studio === undefined)

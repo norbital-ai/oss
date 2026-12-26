@@ -506,6 +506,9 @@ export type RunHandlersShape = {
 	readonly idempotent: (name: string) => boolean;
 	readonly resting: RunRestOf;
 	readonly retry: (name: string) => Effect.Effect<Option.Option<RetrySpec>>;
+	/** The queue's own `stop`, named once at layer build, and stopping a run by it (`ctx.runs.stop`). */
+	readonly stops: (stop: RunsShape['stop']) => Effect.Effect<void>;
+	readonly stop: RunsShape['stop'];
 };
 /** The bottom service that breaks the runs ↔ areas cycle. */
 export class RunHandlers extends Context.Service<RunHandlers, RunHandlersShape>()(

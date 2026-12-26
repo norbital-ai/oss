@@ -8,12 +8,12 @@ import type { Authority } from '../../contracts.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import { isList, isObj } from '../json.ts';
 import { clip } from '../schema.ts';
-import { joinedLinks, modelDetail, said, toldShapes } from './catalogue.ts';
-import { settingsNow, skillText } from './describe.ts';
+import { joinedLinks, modelDetail, said, toldQueries, toldShapes } from './catalogue.ts';
+import { settingsLines, skillText } from './describe.ts';
 import { readQueries } from './helpers.ts';
 import { labelledBy, labelOf } from './labels.ts';
 import { clientRead } from './read.ts';
-import { shapesOf, type Declarations, type Shown } from './shapes.ts';
+import { shapesOf, type Declarations } from './shapes.ts';
 import type { ReadToolContext, ToolContext } from './types.ts';
 
 /** The kinds of catalogue key a briefing tells. */
@@ -235,14 +235,14 @@ const aboutModel = (m: EngineManifest, model: string): string => {
 };
 
 /** How one request reads these models, in their own names: the nearest pattern is the one a script copies. */
-const howToRead = (shown: readonly Shown[]): readonly string[] => {
-	const reads = shown.flatMap(({ model, queries: [query] }) => (query === undefined ? [] : [{ model, query }])),
+const howToRead = (m: EngineManifest, a: Authority, models: readonly string[]): readonly string[] => {
+	const reads = models.flatMap((model) => toldQueries(m, a, model).slice(0, 1).map((query) => ({ model, query }))),
 		[first] = reads;
 	if (first === undefined) return [];
 	const read = ({ model, query }: { readonly model: string; readonly query: string }, rest: string) =>
 		`ctx.query.${model}({ name: ${JSON.stringify(query)}, ${rest} })`;
 	return [
-		`const [${reads.map(({ model }) => model).join(', ')}] = await Promise.all([${reads.map((one) => read(one, 'where: {…}')).join(', ')}]); ${first.model}.rows. const totals = await ${read(first, 'aggregate: {…}')}; totals.count. An aggregate takes no omit or order_by; with by it answers totals.rows alone, each { key: { <by> }, count, sum: { <field> } }, for the script to sort and add up.`
+		`const [${reads.map(({ model }) => model).join(', ')}] = await Promise.all([${reads.map((one) => read(one, 'where: {…}')).join(', ')}]); ${first.model}.rows. const totals = await ${read(first, 'aggregate: {…}')}; totals.count, with by totals.rows alone.`
 	];
 };
 
@@ -259,23 +259,22 @@ export const briefing = Effect.fn('AgentTool.briefing')(function* (
 		nameOf = (key: string) => key.slice(key.indexOf(':') + 1),
 		asked = models.map(nameOf),
 		{ manifest } = x.engine,
-		shown = toldShapes(manifest, x.authority, asked, changes),
 		[facts, links, shapes] = yield* Effect.all(
 			[
 				rowFacts(x, asked),
 				changes ? linkRows(x, asked) : Effect.succeed([]),
-				shapesOf(x.typeService, declared, shown)
+				shapesOf(x.typeService, declared, changes ? toldShapes(manifest, x.authority, asked) : [])
 			],
 			{ concurrency: 'unbounded' }
 		);
 	return [
-		...howToRead(shown),
+		...howToRead(manifest, x.authority, asked),
 		...asked.flatMap((model) => [
 			`${model}: ${aboutModel(manifest, model)}${(facts.get(model) ?? ['not yours to read']).join('\n  ')}`,
 			...modelDetail(manifest, x.authority, model, changes, shapes)
 		]),
 		...links,
-		...(keys.includes(SETTINGS) ? yield* settingsNow(x.engine.db) : []),
+		...(keys.includes(SETTINGS) ? yield* settingsLines({ db: x.engine.db, signup: manifest.workspace.signup }) : []),
 		...named.map(nameOf).flatMap((name) => {
 			const skill = x.skills[name];
 			return skill === undefined ? [] : [`\n[Skill ${name}]`, skillText(skill)];

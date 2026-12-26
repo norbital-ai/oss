@@ -245,30 +245,34 @@ it.live("the log is filtered by connection and person, names both, and shows a m
 			const admin = yield* t.session(t.admin.actor.kind === 'member' ? t.admin.actor.id : ''),
 				member = yield* t.session(ana.id);
 			const Body = Schema.Struct({
-				value: Schema.Array(Schema.Struct({ attributes: Schema.Record(Schema.String, Schema.Json) }))
+				value: Schema.Struct({ rows: Schema.Array(Schema.Struct({ attributes: Schema.Record(Schema.String, Schema.Json) })) })
 			});
-			const read = (cookie: string, query: string) =>
+			const read = (cookie: string, query: Json) =>
 				Effect.gen(function* () {
 					const response = yield* t.handle(
-						new Request(`http://localhost/__fuselage/shell/logs?${query}`, { headers: { cookie } })
+						new Request('http://localhost/__fuselage/shell/logs/query', {
+							method: 'POST',
+							headers: { cookie, 'content-type': 'application/json' },
+							body: JSON.stringify(query)
+						})
 					);
 					if (response.status !== 200) return response.status;
 					const body = yield* Effect.promise(() => response.json());
-					return (yield* Schema.decodeUnknownEffect(Body)(body)).value.map(({ attributes }) => [
+					return (yield* Schema.decodeUnknownEffect(Body)(body)).value.rows.map(({ attributes }) => [
 						attributes['connection_name'],
 						attributes['person_name'] ?? null
 					]);
 				});
-			expect(yield* read(admin, 'by=connection')).toEqual([
+			expect(yield* read(admin, { by: 'connection' })).toEqual([
 				['Head office CRM', null],
 				['Renamed diary', 'Ana']
 			]);
-			expect(yield* read(admin, 'connection=anas')).toEqual([['Renamed diary', 'Ana']]);
-			expect(yield* read(admin, 'person=ana&connection=shared')).toEqual([]);
-			expect(yield* read(admin, 'by=nobody')).toBe(400);
-			expect(yield* read(member, 'connection=anas')).toEqual([['Renamed diary', 'Ana']]);
-			expect(yield* read(member, 'connection=shared')).toBe(403);
-			expect(yield* read(member, 'person=ana')).toBe(403);
+			expect(yield* read(admin, { connection: 'anas' })).toEqual([['Renamed diary', 'Ana']]);
+			expect(yield* read(admin, { person: 'ana', connection: 'shared' })).toEqual([]);
+			expect(yield* read(admin, { by: 'nobody' })).toBe(400);
+			expect(yield* read(member, { connection: 'anas' })).toEqual([['Renamed diary', 'Ana']]);
+			expect(yield* read(member, { connection: 'shared' })).toBe(403);
+			expect(yield* read(member, { person: 'ana' })).toBe(403);
 		})
 	)
 );

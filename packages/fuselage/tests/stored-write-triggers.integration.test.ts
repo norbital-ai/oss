@@ -167,7 +167,7 @@ layer(workspace)('write triggers an earlier release stored', (it) => {
 					})
 				).toEqual(carried[0]?.trigger.changes);
 				expect(
-					(yield* runList(t.db, admin, 10, 'heard')).map((run) => [run.id, run.status, run.trigger])
+					(yield* runList(t.db, admin, { limit: 10, automation: 'heard' })).rows.map((run) => [run.id, run.status, run.trigger])
 				).toEqual([
 					[QUEUED, 'succeeded', carried[0]?.trigger],
 					[ENDED, 'succeeded', carried[1]?.trigger],

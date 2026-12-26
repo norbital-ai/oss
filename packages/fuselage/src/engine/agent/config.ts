@@ -21,6 +21,7 @@ import type {
 	CallablesShape,
 	LiveShape,
 	ReadsShape,
+	RunsShape,
 	TurnResult
 } from '../services.ts';
 import type { As, MessageRow, Receipt } from './schema.ts';
@@ -47,6 +48,8 @@ export type AgentEngine = {
 	convert?: Convert['Service'] | undefined;
 	/** Run ends as they are written (`RunEnds`): a run the agent started is a job that ends with it. */
 	runEnds?: PubSub.PubSub<readonly string[]> | undefined;
+	/** Stops a run (`ctx.runs.stop`), once the queue is up. */
+	stopRun?: RunsShape['stop'] | undefined;
 	/** Fresh guest isolates for `run_js`, and the outbound HTTP a granted script's `http` makes. */
 	guest?: GuestIsolates['Service'] | undefined;
 	http?: Http['Service'] | undefined;

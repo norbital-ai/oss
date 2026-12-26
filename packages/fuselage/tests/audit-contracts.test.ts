@@ -15,6 +15,7 @@ import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import { audit_shape } from '../src/engine/audit.ts';
 import { memory_audit } from '../../fuselage-cli/src/test/audit.ts';
 import { auditActor } from '../src/engine/audit-operation.ts';
+import { auditLine } from '../src/protocol/workspace-client.ts';
 
 const event: AuditEvent = {
 	id: 'act-1/accounts/account-1/2/committed',
@@ -133,7 +134,7 @@ it.effect('the shell forwards server filters and fetches a full payload only for
 	Effect.gen(function* () {
 		const queries: AuditQuery[] = [];
 		const details: string[] = [];
-		const summary = Schema.decodeUnknownSync(AuditSummary)(record);
+		const { payload: _payload, ...line } = auditLine(record);
 		const api = shell_api(
 			async (input, init) => {
 				const url = new URL(String(input), 'https://workspace.example');
@@ -142,13 +143,13 @@ it.effect('the shell forwards server filters and fetches a full payload only for
 					if (init?.body == null) throw new Error('audit query requires a JSON body');
 					const body = await new Response(init.body).text();
 					queries.push(Schema.decodeUnknownSync(Schema.fromJsonString(AuditQuery))(body));
-					return Response.json({ value: { rows: [summary], next: null } });
+					return Response.json({ value: { rows: [line], next: null } });
 				}
 				if (url.pathname.endsWith('/audit/detail')) {
 					const id = url.searchParams.get('id');
 					if (id === null) throw new Error('audit detail requires an event id');
 					details.push(id);
-					return Response.json({ value: record });
+					return Response.json({ value: auditLine(record) });
 				}
 				throw new Error(`unexpected audit request ${url.pathname}`);
 			},
@@ -164,12 +165,12 @@ it.effect('the shell forwards server filters and fetches a full payload only for
 			order: 'newest',
 			limit: 2
 		};
-		const page = yield* api.audit(query);
+		const page = yield* api.audit.list(query);
 		expect(queries).toEqual([query]);
 		expect(details).toEqual([]);
-		expect(page.rows).toEqual([summary]);
+		expect(page.rows).toEqual([line]);
 		expect(Object.hasOwn(page.rows[0] ?? {}, 'payload')).toBe(false);
-		expect((yield* api.audit_detail(event.id))?.payload).toEqual(event.payload);
+		expect((yield* api.audit.get(event.id))?.payload).toEqual(event.payload);
 		expect(details).toEqual([event.id]);
 	})
 );
@@ -184,14 +185,14 @@ it.effect('audit unavailability and malformed pages remain errors, not empty his
 				),
 			{ base: 'https://workspace.example' }
 		);
-		expect((yield* Effect.flip(unavailable.audit({}))).code).toBe('unavailable');
+		expect((yield* Effect.flip(unavailable.audit.list())).code).toBe('unavailable');
 		const malformed = shell_api(async () => Response.json({ value: [] }), {
 			base: 'https://workspace.example'
 		});
-		expect((yield* Effect.flip(malformed.audit({}))).code).toBe('protocol');
+		expect((yield* Effect.flip(malformed.audit.list())).code).toBe('protocol');
 		const absent = shell_api(async () => Response.json({ value: null }), {
 			base: 'https://workspace.example'
 		});
-		expect(yield* absent.audit_detail('missing')).toBeNull();
+		expect(yield* absent.audit.get('missing')).toBeNull();
 	})
 );

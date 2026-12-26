@@ -336,7 +336,7 @@ envoys and their channels. -->
 		offers.current?.find((item) => item.integration === integration);
 	const page = $derived(page_context(fuselage, ctx.ui));
 	const activity = (def: Definition | undefined): ActivitySource => ({
-		log: api.logs,
+		log: api.logs.list,
 		sync:
 			def?.syncs === true
 				? {

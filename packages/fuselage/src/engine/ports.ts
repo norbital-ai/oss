@@ -92,7 +92,7 @@ import {
 	type WebPage,
 	type WebReadPort
 } from '@norbital-ai/host-api';
-import { Origin, stamped, type LogLine } from './log.ts';
+import { Origin, stamped, type WrittenLine } from './log.ts';
 import { LIMITS } from './contracts.ts';
 import type { ConvertTarget } from '../decl/runtime/facilities.ts';
 import type { Json, Point } from '../decl/values.ts';
@@ -391,7 +391,7 @@ export class Geo extends Context.Service<
 }
 /** The runtime log, held by the host: `write` never waits or fails, and stamps each line with who made it (`Origin`). */
 export type LogsShape = {
-	readonly write: (line: LogLine) => Effect.Effect<void>;
+	readonly write: (line: WrittenLine) => Effect.Effect<void>;
 	readonly query: (query: LogQuery) => Effect.Effect<readonly LogRow[], PortFailure>;
 };
 export class Logs extends Context.Service<Logs, LogsShape>()('fuselage/Logs') {

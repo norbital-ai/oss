@@ -6,7 +6,7 @@ connection's and a run's.
 -->
 <script lang="ts">
 	import { Button, format, Icon, open_record, StructuredData, type UiContext } from '@norbital-ai/ui';
-	import type { LogRow } from '@norbital-ai/host-api';
+	import type { LogLine } from '../../decl/workspace-client.ts';
 	import { ICONS, say, type Said } from './say.ts';
 
 	let {
@@ -20,7 +20,7 @@ connection's and a run's.
 	}: {
 		ctx: UiContext;
 		/** In the order they are shown. */
-		rows: readonly LogRow[];
+		rows: readonly LogLine[];
 		/** Also the lines for whoever works on the workspace (model calls, decisions). */
 		technical?: boolean;
 		/** A column of who made each line; off where one maker made them all, and only a line of another names them. */
@@ -36,7 +36,7 @@ connection's and a run's.
 		new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 	);
 	const day = $derived(new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' }));
-	type Line = { readonly row: LogRow; readonly said: Said };
+	type Line = { readonly row: LogLine; readonly said: Said };
 	const days = $derived.by(() => {
 		const out: { readonly day: string; readonly lines: Line[] }[] = [];
 		for (const row of rows) {
@@ -50,6 +50,9 @@ connection's and a run's.
 		return out;
 	});
 	let open = $state<string | null>(null);
+	/** The line as `ctx.logs.list` answers it, less what it leaves empty. */
+	const everything = ({ id: _id, attributes, ...line }: LogLine) =>
+		Object.fromEntries(Object.entries({ ...line, ...attributes }).filter(([, value]) => value !== null));
 	const OWN = ICONS.connection;
 	const TONE = { plain: 'bg-border', good: 'bg-success', warn: 'bg-warning', error: 'bg-destructive' } as const;
 </script>
@@ -112,7 +115,7 @@ connection's and a run's.
 								<div class="mt-2 max-h-72 overflow-auto">
 									<StructuredData
 										{ctx}
-										value={{ event: row.event, at: row.at, run: row.run, conversation: row.conversation, ...(typeof row.attributes === 'object' ? row.attributes : {}) }}
+										value={everything(row)}
 										name={row.event}
 									/>
 								</div>

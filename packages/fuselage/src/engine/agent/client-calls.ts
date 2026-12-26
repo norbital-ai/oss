@@ -3,7 +3,9 @@
 import { Schema } from 'effect';
 import { together } from '../../decl/runtime/writer.ts';
 import type { Json } from '../../decl/values.ts';
+import { SETTINGS_OPS } from '../../protocol/workspace-client.ts';
 import { isObj } from './json.ts';
+import { VALUES } from './tools.generated.ts';
 
 /** `input` throws, in the script's own terms, what its arguments cannot mean. */
 type Entry = { readonly entry: string; readonly input: (args: readonly Json[]) => Json };
@@ -36,20 +38,37 @@ export const CLIENT_CALLS: { readonly [member: string]: Entry } = {
 		input: ([id = null, decision]) => ({ request_id: id, ...named(decision) })
 	},
 	'approvals.get': { entry: 'approval', input: ([id = null]) => ({ id }) },
-	'approvals.list': { entry: 'approvals', input: ([filter]) => named(filter) }
+	'approvals.list': { entry: 'approvals', input: ([filter]) => named(filter) },
+	'runs.list': { entry: 'runs', input: ([read]) => named(read) },
+	'runs.stop': { entry: 'stop_run', input: ([id = null]) => ({ id }) },
+	'logs.list': { entry: 'logs', input: ([read]) => named(read) },
+	'audit.list': { entry: 'audit', input: ([read]) => named(read) },
+	'audit.get': { entry: 'audit_event', input: ([id = null]) => ({ id }) },
+	...Object.fromEntries(
+		SETTINGS_OPS.map((op) => [
+			`settings.${op}`,
+			{ entry: 'settings', input: ([input]: readonly Json[]) => ({ op, ...(input === undefined ? {} : { input }) }) }
+		])
+	),
+	'geo.search': { entry: 'geocode', input: ([query = null]) => ({ query }) },
+	'geo.reverse': { entry: 'geocode', input: ([point = null]) => ({ reverse: point }) },
+	'convert.document': { entry: 'convert', input: ([source = null, options]) => ({ source, ...named(options) }) }
 };
 const MEMBERS = new Map(Object.entries(CLIENT_CALLS).map(([member, { entry }]) => [entry, member]));
 
 /** How a script calls the table's `name`; a read and a write by the model its input names. */
 export const scriptCall = (name: string, input?: Json): string => {
+	const given = isObj(input) ? input : {};
+	if (name === 'settings') return `ctx.settings.${typeof given['op'] === 'string' ? given['op'] : 'get'}`;
+	if (name === 'geocode') return `ctx.geo.${'reverse' in given ? 'reverse' : 'search'}`;
 	const member = MEMBERS.get(name);
 	if (member === 'write') {
-		const [callable, ...more] = isObj(input) && isObj(input['acts']) ? Object.keys(input['acts']) : [];
+		const [callable, ...more] = isObj(given['acts']) ? Object.keys(given['acts']) : [];
 		if (more.length > 0) return 'ctx.transaction';
 		const [model, verb] = callable?.split('.') ?? ['<model>', 'create'];
 		return `ctx.${verb}.${model}`;
 	}
-	const model = member === 'query' && isObj(input) && typeof input['model'] === 'string' ? `.${input['model']}` : '';
+	const model = member === 'query' && typeof given['model'] === 'string' ? `.${given['model']}` : '';
 	return member === undefined ? `tools.${name}` : `ctx.${member}${model}`;
 };
 
@@ -60,7 +79,7 @@ export type ClientFacts = {
 	readonly policies: readonly string[];
 };
 /** The members that read: as a page's (`read_wire`), one refuses an `undefined`, which JSON would drop from what it asks. */
-const READS = ['query', 'history', 'approvals.list', 'approvals.get'];
+const READS = ['query', 'history', 'approvals.list', 'approvals.get', 'runs.list'];
 /** One call per model: `ctx.query.<model>(read)`, `ctx.create.<model>(rows)`. */
 const BY_MODEL =
 	"const by_model = (call) => new Proxy({}, { get: (_none, model) => typeof model !== 'string' || model === 'then' || model === 'toJSON' ? undefined : (...args) => call(model, ...args) });";
@@ -79,9 +98,17 @@ const PLAIN =
 	"const plain = (value) => value !== undefined && (value === null || typeof value !== 'object' || Object.values(value).every(plain));";
 /** `ctx` as the script's own first line declares it. */
 export const clientHead = ({ clock, actor, policies }: ClientFacts): string => {
-	const members = (of: readonly (readonly [string, string])[]) =>
-		of.map(([name, member]) => `${name}: (...args) => client('${member}', args)`).join(', ');
-	const all = Object.keys(CLIENT_CALLS),
-		below = 'approvals.';
-	return `${PLAIN} const client = async (member, args) => { if (${JSON.stringify(READS)}.includes(member) && !plain(args)) throw new Error('A read takes plain JSON values: one of these is undefined.'); return globalThis[Symbol.for('norbital.fuselage.call')](member, args).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); }; ${BY_MODEL} ${WRITES} const ctx = { query: by_model((model, ...args) => client('query', [model, ...args])), create: write('create'), update: write('update'), delete: write('delete'), import: write('import'), erase: write('erase'), transaction, ${members(all.filter((name) => name !== 'query' && name !== 'write' && !name.includes('.')).map((name) => [name, name]))}, approvals: { ${members(all.filter((name) => name.startsWith(below)).map((name) => [name.slice(below.length), name]))} }, clock: () => (${JSON.stringify(clock)}), actor: ${JSON.stringify(actor)}, policies: ${JSON.stringify(policies)} }; `;
+	const call = (member: string) => `(...args) => client('${member}', args)`,
+		groups = new Map<string, string[]>(),
+		plain: string[] = [];
+	for (const member of Object.keys(CLIENT_CALLS)) {
+		const [group = member, name] = member.split('.');
+		if (name !== undefined) groups.set(group, [...(groups.get(group) ?? []), `${name}: ${call(member)}`]);
+		else if (member !== 'query' && member !== 'write') plain.push(member);
+	}
+	const members = [
+		...plain.map((name) => `${name}: ${call(name)}`),
+		...[...groups].map(([name, of]) => `${name}: { ${of.join(', ')} }`)
+	].join(', ');
+	return `${VALUES} ${PLAIN} const client = async (member, args) => { if (${JSON.stringify(READS)}.includes(member) && !plain(args)) throw new Error('A read takes plain JSON values: one of these is undefined.'); return globalThis[Symbol.for('norbital.fuselage.call')](member, args).catch((e) => { throw Object.assign(new Error(e.message), { kind: e.kind }); }); }; ${BY_MODEL} ${WRITES} const ctx = { query: by_model((model, ...args) => client('query', [model, ...args])), create: write('create'), update: write('update'), delete: write('delete'), import: write('import'), erase: write('erase'), transaction, ${members}, clock: () => (${JSON.stringify(clock)}), actor: ${JSON.stringify(actor)}, policies: ${JSON.stringify(policies)} }; `;
 };

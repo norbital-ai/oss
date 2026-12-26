@@ -37,7 +37,7 @@ The latest runs of one automation matching `where`, newest first, each with its 
 	const live = watch(() =>
 		runs === undefined
 			? null
-			: runs(automation, { ...(where === undefined ? {} : { where }), limit })
+			: runs.list({ automation, ...(where === undefined ? {} : { where }), limit })
 	);
 	const group = getContext<((automation: string, rows: number) => void) | undefined>(RUNS_GROUP);
 	on_change(

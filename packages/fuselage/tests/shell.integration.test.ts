@@ -680,19 +680,19 @@ layer(workspace)('shell routes', (it) => {
 							turn: null,
 							attributes: { n: i }
 						});
-					const ns = (q: string) =>
-						call(admin, 'GET', `/__fuselage/shell/logs${q}`).pipe(
+					const ns = (q: Json) =>
+						call(admin, 'POST', '/__fuselage/shell/logs/query', q).pipe(
 							Effect.flatMap((reply) =>
 								Schema.decodeUnknownEffect(
-									Schema.Array(Schema.Struct({ attributes: Schema.Struct({ n: Schema.Number }) }))
+									Schema.Struct({ rows: Schema.Array(Schema.Struct({ attributes: Schema.Struct({ n: Schema.Number }) })) })
 								)(reply.body?.value)
 							),
-							Effect.map((rows) => rows.map((r) => r.attributes.n))
+							Effect.map(({ rows }) => rows.map((r) => r.attributes.n))
 						);
-					expect(yield* ns('')).toEqual([1, 0]);
-					expect(yield* ns('?level=error')).toEqual([1]);
-					expect((yield* call(admin, 'GET', '/__fuselage/shell/logs?since=soon')).status).toBe(400);
-					expect((yield* call(rep, 'GET', '/__fuselage/shell/logs')).status).toBe(403);
+					expect(yield* ns({})).toEqual([1, 0]);
+					expect(yield* ns({ level: 'error' })).toEqual([1]);
+					expect((yield* call(admin, 'POST', '/__fuselage/shell/logs/query', { since: 'soon' })).status).toBe(400);
+					expect((yield* call(rep, 'POST', '/__fuselage/shell/logs/query', {})).status).toBe(403);
 				})
 		);
 

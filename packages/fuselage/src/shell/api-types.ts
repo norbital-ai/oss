@@ -13,11 +13,6 @@ import {
 	AiModelSchema,
 	HostSurface,
 	InstalledSkill,
-	type AuditPage,
-	type AuditQuery,
-	type AuditRecord,
-	type LogQuery,
-	type LogRow,
 	type SentFeedback,
 	type SkillInstall,
 	type SkillReview,
@@ -30,6 +25,8 @@ import {
 import type { ActOutcome } from '../engine/contracts.ts';
 import type { InboxRequest } from '../engine/approvals/inbox.ts';
 import type { RunView } from '../engine/runs/rows.ts';
+import type { LogLine, NoticeChoice, SettingsNow, WorkspaceClient } from '../decl/workspace-client.ts';
+import { LogLineAnswer } from '../protocol/workspace-client.ts';
 import {
 	AccessSettings,
 	AgentSettings,
@@ -122,7 +119,7 @@ type Call<A> = Effect.Effect<A, ShellError>;
 export type RunDetail = RunView & {
 	readonly files?: readonly FileRef[];
 	/** The run's latest log lines, oldest first, or why the store could not answer; only for a reader of its input. */
-	readonly logs?: string | readonly LogRow[];
+	readonly logs?: string | readonly LogLine[];
 	readonly log_access?: string;
 };
 /** One agent act: its outcome (a refusal included), or the route's refusal. */
@@ -425,6 +422,23 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 	retention: Retention,
 	access: AccessSettings
 });
+export const AgentChoiceAnswer: Schema.Decoder<SettingsNow['agent']> = Schema.Struct({
+	system1: Schema.NullOr(Schema.String),
+	system2: Schema.NullOr(Schema.String),
+	models: Schema.Array(Schema.String),
+	system: Schema.Struct({ automations: Schema.Boolean })
+});
+export const SettingsNowAnswer: Schema.Decoder<SettingsNow> = Schema.Struct({
+	agent: AgentChoiceAnswer,
+	retention: Retention,
+	access: AccessSettings,
+	signup: Schema.NullOr(Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean }))
+});
+export const NoticeChoiceAnswer: Schema.Decoder<NoticeChoice> = Schema.Struct({
+	channel: Schema.Literals(['email', 'sms']),
+	approvals: Schema.Boolean,
+	alerts: Schema.Boolean
+});
 export const SignInMethodsAnswer: Schema.Decoder<SignInMethods> = Schema.Struct({
 	email: Schema.Boolean,
 	phone: Schema.Boolean,
@@ -441,6 +455,7 @@ const RunViewBaseFields = {
 	status: RunState,
 	due_at: Schema.String,
 	alive_at: Schema.NullOr(Schema.String),
+	finished_at: Schema.NullOr(Schema.String),
 	progress: Schema.Json,
 	attempt_count: Schema.Number
 };
@@ -467,18 +482,7 @@ export const RunViewAnswer: Schema.Decoder<RunView> = Schema.Union([
 	Schema.Struct(RunViewBriefFields),
 	Schema.Struct(RunViewSummaryFields)
 ]);
-export const LogRowAnswer: Schema.Decoder<LogRow> = Schema.Struct({
-	id: Schema.String,
-	at: Schema.String,
-	severity: Schema.Literals(['info', 'warn', 'error']),
-	event: Schema.String,
-	invocation: Schema.String,
-	run: Schema.NullOr(Schema.String),
-	conversation: Schema.NullOr(Schema.String),
-	turn: Schema.NullOr(Schema.String),
-	attributes: Schema.Json
-});
-export const RunLogAnswer = Schema.Union([Schema.String, Schema.Array(LogRowAnswer)]);
+export const RunLogAnswer = Schema.Union([Schema.String, Schema.Array(LogLineAnswer)]);
 const RunDetailExtras = {
 	logs: Schema.optionalKey(RunLogAnswer),
 	log_access: Schema.optionalKey(Schema.String),
@@ -542,7 +546,7 @@ export const TranscriptReadAnswer = Schema.Struct({
 });
 export const RunsReadAnswer = Schema.Struct({
 	rows: Schema.Array(RunViewAnswer),
-	next: Schema.Null
+	next: Schema.NullOr(Schema.String)
 });
 export const InboxRequestAnswer: Schema.Decoder<InboxRequest> = Schema.Struct({
 	revision: Schema.Int,
@@ -602,11 +606,6 @@ export type ShellApi = {
 	confirm_email_change(token: string): Call<EmailChangeConfirmed>;
 	mark_notices_read(ids: readonly string[]): Call<ActOutcome>;
 	mark_all_notices_read(): Call<ActOutcome>;
-	set_notification_preferences(input: {
-		readonly channel?: 'email' | 'sms';
-		readonly approvals?: boolean;
-		readonly alerts?: boolean;
-	}): Call<ActOutcome>;
 	runs(o?: { automation?: string; limit?: number }): Call<readonly RunView[]>;
 	run(id: string): Call<RunDetail>;
 	run_log(id: string, access: string, after?: string): Call<typeof RunLogAnswer.Type>;
@@ -650,11 +649,10 @@ export type ShellApi = {
 		instance: string,
 		id: string | readonly string[]
 	): Call<typeof SyncRetireAnswer.Type>;
-	logs(query: LogQuery): Call<readonly LogRow[]>;
-	/** Administrator-only server filtering over the host's separate audit store. */
-	audit(query: AuditQuery): Call<AuditPage>;
-	/** Full payload is fetched only when an administrator opens an event. */
-	audit_detail(id: string): Call<AuditRecord | null>;
+	/** The log, the audit trail and the settings as a page's `ctx` has them. */
+	logs: WorkspaceClient['logs'];
+	audit: WorkspaceClient['audit'];
+	workspace_settings: WorkspaceClient['settings'];
 	studio(): Call<StudioView>;
 	studio_run(op: StudioOp): Call<StudioView>;
 	/** Host-provided workspace metrics, telemetry and activity (`GET /__fuselage/shell/studio/inspect`). */

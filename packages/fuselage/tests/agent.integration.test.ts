@@ -659,7 +659,7 @@ describe('in-app turns', () => {
 					);
 					const versions = [];
 					for (const factor of [2, 5]) {
-						const files = [{ name, text: 'export default input => input.n * ' + factor }];
+						const files = [{ name, text: 'export default (input: { n: number }) => input.n * ' + factor }];
 						const result = yield* turn(
 							owner,
 							use('run_js', { code: 'return ' + JSON.stringify({ files }) })
@@ -805,8 +805,8 @@ describe('in-app turns', () => {
 			const c = yield* agent.start({ owner: ann });
 			const ai = cassette([
 				use('run_js', {
-					code: `const made = await tools.convert({ name: 'Offer', markdown: '# Offer', to: 'docx' });
-						return { offer: made.files[0]?.id, words: 1 };`
+					code: `const made = await ctx.convert.document({ markdown: '# Offer' }, { name: 'Offer', to: 'docx' });
+						return { offer: made.id, words: 1 };`
 				}),
 				say('Here it is.')
 			]);
@@ -1207,10 +1207,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user, authority, t } = yield* setup([
-					useJs('settings', {
-						op: 'inviteMany',
-						input: { invitations: [{ email: 'invited-by-norbius@example.test', team: 'rep' }] }
-					}),
+					useCtx('settings.inviteMany', [{ invitations: [{ email: 'invited-by-norbius@example.test', team: 'rep' }] }]),
 					say('Invitation created.')
 				]);
 				const ann = yield* user('invite-admin', { admin: true });
@@ -1320,7 +1317,7 @@ describe('in-app turns', () => {
 						: target === 'set_retention'
 							? { runs_days: 120 }
 							: { invitation_days: 30, session_days: 14 };
-				const step = useJs('settings', { op: target, input: change });
+				const step = useCtx(`settings.${target}`, [change]);
 				ai.arm([step, say('Review again.'), step, say('Done.')]);
 				const c = yield* agent.start({ owner: ann });
 				const card = Effect.gen(function* () {
@@ -1390,7 +1387,7 @@ describe('in-app turns', () => {
 					return yield* inner.transaction(batch);
 				})
 			});
-			const step = useJs('settings', { op: 'set_agent', input: { system2: 'default' } });
+			const step = useCtx('settings.set_agent', [{ system2: 'default' }]);
 			const ai = cassette([step, say('Review again.'), step, say('Need new evidence.')]);
 			const workspace = yield* Layer.build(TestWorkspace.layer({
 				manifest, guest: yield* guest, ports: ai.layer, now: new Date().toISOString(),
@@ -1421,15 +1418,14 @@ describe('in-app turns', () => {
 			Effect.gen(function* () {
 				const { agent, user, authority, t } = yield* setup([
 					use('run_js', {
-						code: 'return await tools.settings(JSON.parse(input.call));',
-						input: { call: JSON.stringify({ op: 'set_agent', input: { monthly: 1000 } }) }
+						code: 'return await ctx.settings.set_agent(JSON.parse(input.change));',
+						input: { change: JSON.stringify({ monthly: 1000 }) }
 					}),
-					useJs('settings', { op: 'set_agent', input: { system2: 'no-such-model' } }),
-					useJs('settings', { op: 'set_agent', input: { system2: 'default', system: { automations: false } } }),
+					useCtx('settings.set_agent', [{ system2: 'no-such-model' }]),
+					useCtx('settings.set_agent', [{ system2: 'default', system: { automations: false } }]),
 					say('Set.'),
 					use('run_js', {
-						code: 'return await tools.settings(JSON.parse(input.call));',
-						input: { call: JSON.stringify({ op: 'set_retention', input: { runs_days: 30 } }) }
+						code: 'return await ctx.settings.set_retention({ runs_days: 30 });'
 					}),
 					say('Refused.')
 				]);
@@ -1464,7 +1460,7 @@ describe('in-app turns', () => {
 				yield* agent.post({ conversation: mine, as: { member: bob }, text: 'Keep runs a month' });
 				yield* agent.drain(mine);
 				expect(toolResults(required(sharedAi.requests.at(-1))).at(-1)).toMatchObject({
-					error: expect.stringContaining('Only a workspace administrator changes workspace settings.')
+					error: expect.stringContaining('Only a workspace administrator reads or changes workspace settings.')
 				});
 				expect((yield* agent.transcript(mine)).some((row) => row.state === 'confirm')).toBe(false);
 			})
@@ -1474,7 +1470,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user } = yield* setup(
-					[useJs('settings', { op: 'set_agent', input: { system2: 'default' } }), say('Later.')],
+					[useCtx('settings.set_agent', [{ system2: 'default' }]), say('Later.')],
 					Effect.fail(Port.failure('ai')(new Error('provider timed out')))
 				);
 				const ann = yield* user('assistant-outage', { admin: true });
@@ -2175,11 +2171,11 @@ describe('in-app turns', () => {
 				const batch = (length: number) => ({
 					code: `return (await Promise.all(Array.from({length:${length}}, () => ctx.query.quotes({ name: 'default',limit:1})))).length;`
 				});
-				const oversized = batch(RUN_JS.batch + 1);
+				const oversized = batch(RUN_JS.toolCalls + 1);
 				const { agent, user, ai } = yield* setup([
 					use('run_js', oversized, 'too-wide'),
 					use('run_js', oversized, 'same'),
-					use('run_js', batch(RUN_JS.batch), 'small'),
+					use('run_js', batch(2 * RUN_JS.batch + 1), 'small'),
 					say('Done.')
 				]);
 				const ann = yield* user('limited', { admin: true });
@@ -2189,7 +2185,8 @@ describe('in-app turns', () => {
 				const results = toolResults(required(ai.requests[3]));
 				expect(results[0]).toMatchObject({ limit: 'calls' });
 				expect(results[1]).toMatchObject({ error: expect.stringContaining('Not run') });
-				expect(results[2]).toBe(String(RUN_JS.batch));
+				// (past what is answered at a time, its calls take turns)
+				expect(results[2]).toBe(String(2 * RUN_JS.batch + 1));
 				const instructions = required(ai.requests[0]).system;
 				expect(instructions).toContain(HOST_LIMITS.guestCpuMs / 1000 + ' s CPU');
 				expect(instructions).toContain(HOST_LIMITS.guestMemoryMiB + ' MiB');
@@ -2368,7 +2365,7 @@ describe('in-app turns', () => {
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { agent, user } = yield* setup([
-					useJs('settings', { op: 'inviteMany', input: { invitations: [] } }),
+					useCtx('settings.inviteMany', [{ invitations: [] }]),
 					say('Nothing to do.')
 				]);
 				const ann = yield* user('empty-act', { admin: true });
@@ -2414,7 +2411,7 @@ describe('in-app turns', () => {
 					id: randomUUID(),
 					name: 'run_js',
 					input: {
-						code: `return await tools.settings(${JSON.stringify({ op: 'inviteMany', input: { invitations: [{ email, team: 'rep' }] } })});`
+						code: `return await ctx.settings.inviteMany(${JSON.stringify({ invitations: [{ email, team: 'rep' }] })});`
 					}
 				});
 				const both: Step = () =>
@@ -3827,8 +3824,8 @@ describe('a replayed ingest takes its fewest calls', () => {
 						expect(ai.requests).toHaveLength(3);
 						// the catalogue note gives each readable model with its fields: no describe step first
 						const note = catalogueNotes(ai.requests[0]).join('\n');
-						expect(note).toMatch(/- sys_user\(/);
-						expect(note).toMatch(/- quotes\(.*title: text/);
+						expect(note).toMatch(/- sys_user default = \{/);
+						expect(note).toMatch(/- quotes default = .*title: string/);
 						expect(jsonResult(toolResults(required(ai.requests[1]))[0])).toMatchObject({
 							people: [{ id: ivo, name: 'Ivo', team: 'rep' }],
 							quotes: []
@@ -4282,7 +4279,7 @@ describe('a tool answer that stops short says so in itself', () => {
 					use(
 						'run_js',
 						{
-							code: "const page = await ctx.query.quotes({ name: 'default', where: { title: { like: 'Long %' } } }); return page.rows[0].title.length;"
+							code: "const page = await ctx.query.quotes({ name: 'default', where: { title: { like: 'Long %' } } }); return page.rows[0]?.title.length;"
 						},
 						'whole-read'
 					),

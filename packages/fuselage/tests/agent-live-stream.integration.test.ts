@@ -198,8 +198,8 @@ layer(TestWorkspace.layer({ manifest, ports }))('agent streaming', (it) => {
 			Effect.gen(function* () {
 				const { t, agent, c, member, connect, catalogue } = yield* opening('Ada', true);
 				expect(connect).toBe(connectTool.description);
-				expect(catalogue).toContain('inviteMany');
-				expect(catalogue).toMatch(/^- sys_team\(.*\) queries default \{ every field but created_by and updated_at and updated_by \} writes create\b/m);
+				expect(catalogue).toContain('Workspace settings: ctx.settings');
+				expect(catalogue).toMatch(/^- sys_team default = \{ .*created_at: Instant.*\} · writes create\b/m);
 				const teams = t.db.rows(Schema.Struct({ name: Schema.String }), {
 					text: 'SELECT name FROM sys_team WHERE name = $1',
 					params: ['Support']
@@ -242,9 +242,9 @@ layer(TestWorkspace.layer({ manifest, ports }))('agent streaming', (it) => {
 			Effect.gen(function* () {
 				const { t, agent, c, member, connect, catalogue } = yield* opening('Max', false);
 				expect(connect).toBe(pairTool.description);
-				expect(catalogue).not.toContain('inviteMany');
+				expect(catalogue).not.toContain('Workspace settings');
 				expect(catalogue).not.toContain('sys_workspace.update');
-				expect(catalogue).toMatch(/^- sys_team\(.*\) queries default \{ every field but created_by and updated_at and updated_by \} read-only$/m);
+				expect(catalogue).toMatch(/^- sys_team default = \{ .*created_at: Instant.*\} · read-only$/m);
 				script.answers = [
 					{
 						content: '',

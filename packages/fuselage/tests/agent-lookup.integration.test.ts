@@ -209,18 +209,16 @@ it.live(
 					expect(note).toContain(line);
 				// a label that says no more than its name is left out, and a question tells no writes
 				expect(note).not.toContain('placed_on "Placed"');
-				expect(note).toContain('rows of "default": {');
-				// the one row told says nothing the shape does not: a joined link is a row there, no bare id
+				// what a row holds is the catalogue's to say, once; here one stands, its joined link no bare id
+				expect(note).not.toContain('rows of');
 				expect(note).toMatch(/newest: \{"id":/);
 				expect(note).not.toContain(product);
-				// a shape says `string` of an amount as of a name
-				expect(note).toContain('amounts, text like "12.50" and never a number: left');
 				expect(note).not.toContain('ctx.create');
 				// told once; a change tells what the writes take as well
 				expect((yield* send('And which are closed?', look)).notes).toEqual([]);
 				const change = yield* send('Close A-1.', { ...look, yes: ['model:orders', 'changes'] });
 				expect(change.notes).toEqual([
-					expect.stringMatching(/ctx\.create\.orders\(\(?\{ code, .*\bspare\?: null \| Id\b/)
+					expect.stringMatching(/ctx\.create\.orders\(\(?\{ code, .*\bspare\?: null \| Id<"products">/)
 				]);
 				// and the rows its links may point to, by label and id
 				expect(change.notes[0]).toContain(`nothing to look up:\n  products: Resin ${product}`);

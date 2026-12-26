@@ -7,6 +7,7 @@
 import type { Effect } from 'effect';
 import type { FileUrlOptions } from '@norbital-ai/store/kind';
 import type { Actor } from '../decl/access/actor.ts';
+import type { Given } from '../decl/fields.ts';
 import type { AutomationName, PolicyName } from '../decl/names.ts';
 import type { AutomationSpecOf } from '../decl/runtime/names.ts';
 import type { StartOutput } from '../decl/runtime/facilities.ts';
@@ -107,7 +108,7 @@ type PageRun<A extends string = string> = Effect.Effect<
 	readonly automation: A;
 };
 /** A page operation with its own typed failure channel, executed by the mounted UI runtime through `run`, `fork` or `attach`. */
-type PageCall<A, E> = Effect.Effect<A, E>;
+export type PageCall<A, E> = Effect.Effect<A, E>;
 /** The page's clock: today in the workspace zone and the instant. */
 type PageClock = { readonly today: PlainDate; readonly now: Instant };
 
@@ -177,7 +178,7 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 	/** A record's revisions, oldest first, up to an instant, a revision or just before an approval request. */
 	history<C extends string>(
 		model: Is<C, ReadableName>,
-		id: NoInfer<Id<C>>,
+		id: NoInfer<Given<Id<C>>>,
 		options?: HistoryOptions<C>
 	): Query<readonly Revision[]>;
 	/**
@@ -188,7 +189,7 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 	/** Whether deleting these records would commit, be held for approval or be refused, in one read. */
 	delete_verdict<C extends string>(
 		model: Is<C, ReadableName>,
-		ids: readonly NoInfer<Id<C>>[]
+		ids: readonly NoInfer<Given<Id<C>>>[]
 	): PageCall<'allow' | 'approve' | 'refuse', TransportFailed | ProtocolFailed>;
 	/**
 	 * Starts an automation as the viewer (their policy's `capabilities.automations`). A `call` is the page RPC, the one
@@ -199,9 +200,9 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 	 * its body wrote before that stands. A public page's visitor makes only the calls its public policies name, each
 	 * counted against its `act` limit; any other start is refused `forbidden`.
 	 */
-	run<const A extends string, const Batch extends readonly StartInput<NoInfer<A>>[] = readonly StartInput<A>[]>(
+	run<const A extends string, const Batch extends readonly Given<StartInput<NoInfer<A>>>[] = readonly Given<StartInput<A>>[]>(
 		automation: Is<A, AutomationName>,
-		input: NoInfer<StartInput<A>> | (AutomationSpecOf<A> extends { mode: 'call' }
+		input: NoInfer<Given<StartInput<A>>> | (AutomationSpecOf<A> extends { mode: 'call' }
 			? never
 			: Batch & (Batch extends readonly [] ? never : unknown))
 	): AutomationSpecOf<A> extends { mode: 'call' }

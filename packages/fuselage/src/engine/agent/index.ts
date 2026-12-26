@@ -233,6 +233,7 @@ export const AgentsLive = Layer.effectContext(
 				images,
 				convert: yield* Convert,
 				runEnds: yield* RunEnds,
+				stopRun: (yield* RunHandlers).stop,
 				guest: yield* GuestIsolates,
 				http: yield* Http,
 				credentials: yield* credentials(db, secrets),

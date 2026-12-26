@@ -16,6 +16,7 @@ import {
 } from '@typescript/native/unstable/async';
 import type { SourceFile } from '@typescript/native/unstable/ast';
 import { Duration, Effect, Predicate, Schema } from 'effect';
+import { COMPILER_OPTIONS } from '../../typing.ts';
 import { startCompiler, TypingError, type CompilerFiles } from './process.ts';
 import { componentOf, redirectOf, redirectText, shadow, shims, type Shadow } from './svelte.ts';
 
@@ -40,16 +41,7 @@ export const NAMES = '.norbital/names.ts';
 const EMPTY = 'export {};\n';
 const DIAGNOSTICS = 500;
 
-const DEFAULT_TSCONFIG = JSON.stringify({
-	compilerOptions: {
-		target: 'ES2024',
-		module: 'ESNext',
-		moduleResolution: 'bundler',
-		strict: true,
-		skipLibCheck: true,
-		noEmit: true
-	}
-});
+const DEFAULT_TSCONFIG = JSON.stringify({ compilerOptions: COMPILER_OPTIONS });
 
 // ── a workspace held in a process: its virtual root ──
 

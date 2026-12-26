@@ -228,50 +228,73 @@ export const storeFile =
 			);
 		});
 
-/** `convert.document`'s options as a guest sends them (a guest never names `by`). */
-const DocumentRequest = Schema.Struct({
+/** A file as a call names it: its whole `FileRef`, of which the id counts. */
+const Held = Schema.StructWithRest(Reference, [Schema.Record(Schema.String, Schema.Json)]);
+/** A document's target, name and options (`ctx.convert.document`), less whose file it is. */
+export const DocumentRequest = Schema.Struct({
 	to: Schema.Literals(CONVERT_TARGETS),
 	name: Schema.String,
-	for: Schema.String,
 	page: Schema.optionalKey(Schema.Literals(PAPER_SIZES)),
 	landscape: Schema.optionalKey(Schema.Boolean),
-	reference: Schema.optionalKey(Reference)
+	reference: Schema.optionalKey(Held)
 });
-const Source = Schema.Union([
+const OwnedRequest = Schema.Struct({ ...DocumentRequest.fields, for: Schema.String });
+/** Markdown, HTML, or a stored Office file printed as its own program lays it out. */
+export const DocumentSource = Schema.Union([
 	Schema.Struct({ markdown: Schema.String }),
 	Schema.Struct({ html: Schema.String }),
-	Schema.Struct({ layout_html: Schema.String })
+	Schema.Struct({ layout_html: Schema.String }),
+	Schema.Struct({ file: Held })
 ]);
-/** A conversion: a declared target, its file name and options, the owner `for` and, for a member's own file, `by`. */
-export type DocumentRequest = typeof DocumentRequest.Type & { readonly by?: string | undefined };
+type DocumentSource = typeof DocumentSource.Type;
+/** A conversion: a target, its file name and options, the owner `for` and, for a member's own file, `by`. */
+export type OwnedDocument = typeof OwnedRequest.Type & { readonly by?: string | undefined };
+/** The document `source` makes, by the host's converter; whoever asks may read the files it names. */
+export const madeDocument = (ports: Pick<FacilityPorts, 'db' | 'files' | 'convert'>) =>
+	Effect.fnUntraced(function* (source: DocumentSource, request: typeof DocumentRequest.Type) {
+		const refuse = (message: string) => Effect.fail(FacilityFailure.invalid(message)),
+			{ convert } = ports;
+		if ('layout_html' in source && request.to !== 'pdf')
+			return yield* refuse('Layout HTML can only be converted to PDF');
+		if (request.to !== 'pdf' && (request.page !== undefined || request.landscape !== undefined))
+			return yield* refuse("page and landscape are a pdf's options");
+		if (request.reference !== undefined && !['docx', 'pptx', 'odt'].includes(request.to))
+			return yield* refuse(`${request.to} takes no reference document`);
+		if ('file' in source) {
+			if (request.to !== 'pdf')
+				return yield* refuse('A stored file converts to pdf. For another format read it, and give its content as markdown.');
+			if (request.page !== undefined || request.landscape !== undefined)
+				return yield* refuse('A stored file prints on its own paper: leave out page and landscape.');
+			if (convert.transform === undefined)
+				return yield* Port.unavailable('convert', 'the host converts no stored files');
+			const { name, mime, sha256, key } = yield* stored_file(ports.db, source.file.id),
+				{ files } = yield* convert.transform([{ name, mime, sha256, key }], { to: 'pdf' }),
+				[pdf] = files;
+			return pdf === undefined ? yield* refuse(`${name} printed to nothing.`) : pdf.bytes;
+		}
+		if (!convert.targets.includes(request.to))
+			return yield* Port.unavailable('convert', `the host provides no ${request.to} converter`);
+		const reference =
+			request.reference === undefined
+				? undefined
+				: yield* stored_bytes(ports, yield* stored_file(ports.db, request.reference.id));
+		return yield* convert.convert(source, request.to, {
+			...(reference === undefined ? {} : { reference }),
+			...(request.page === undefined ? {} : { page: request.page }),
+			...(request.landscape === undefined ? {} : { landscape: request.landscape })
+		});
+	});
 /** One conversion through the host's converter, stored like `files.put`: the target must be declared and served. */
 const convertWith =
 	(ports: Pick<FacilityPorts, 'db' | 'manifest' | 'files' | 'convert'>) =>
-	(source: ConvertSource, request: DocumentRequest): Effect.Effect<StoredFile, PortFailure> =>
+	(source: DocumentSource, request: OwnedDocument): Effect.Effect<StoredFile, PortFailure> =>
 		Effect.gen(function* () {
 			if (!ports.manifest.workspace.convert?.to.includes(request.to))
 				return yield* Effect.fail(
 					FacilityFailure.invalid(`'${request.to}' is not declared in workspace.convert.to`)
 				);
-			if ('layout_html' in source && request.to !== 'pdf')
-				return yield* Effect.fail(FacilityFailure.invalid('Layout HTML can only be converted to PDF'));
-			if (request.to !== 'pdf' && (request.page !== undefined || request.landscape !== undefined))
-				return yield* Effect.fail(FacilityFailure.invalid("page and landscape are a pdf's options"));
-			if (request.reference !== undefined && !['docx', 'pptx', 'odt'].includes(request.to))
-				return yield* Effect.fail(FacilityFailure.invalid(`${request.to} takes no reference document`));
-			if (!ports.convert.targets.includes(request.to))
-				return yield* Port.unavailable('convert', `the host provides no ${request.to} converter`);
-			const reference =
-				request.reference === undefined
-					? undefined
-					: yield* stored_bytes(ports, yield* stored_file(ports.db, request.reference.id));
-			const bytes = yield* ports.convert.convert(source, request.to, {
-				...(reference === undefined ? {} : { reference }),
-				...(request.page === undefined ? {} : { page: request.page }),
-				...(request.landscape === undefined ? {} : { landscape: request.landscape })
-			});
 			return yield* storeFile(ports)(
-				bytes,
+				yield* madeDocument(ports)(source, request),
 				{ name: request.name, mime: CONVERT_MIME[request.to], for: request.for, by: request.by },
 				'convert.document'
 			);
@@ -282,8 +305,8 @@ const convertWith =
  * document export all convert here.
  */
 export const convertDocument = Effect.fn('convertDocument')(function* (
-	source: ConvertSource,
-	request: DocumentRequest
+	source: DocumentSource,
+	request: OwnedDocument
 ) {
 	const ports = {
 		db: yield* TenantDb,
@@ -544,14 +567,14 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 				}
 				case 'convert.document': {
 					const request = yield* decode(
-						DocumentRequest,
+						OwnedRequest,
 						given,
 						'convert.document takes { to, name, for, page?: A4, A3 or Letter, landscape?, reference? }'
 					);
 					const source = yield* decode(
-						Source,
+						DocumentSource,
 						first,
-						'convert.document takes { markdown } or { html }'
+						'convert.document takes { markdown }, { html } or { file }'
 					);
 					return answered(yield* convertWith(ports)(source, request));
 				}

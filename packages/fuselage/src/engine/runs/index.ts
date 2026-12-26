@@ -26,7 +26,8 @@ import {
 	Wake,
 	type RetrySpec,
 	type RunHandler,
-	type RunRest
+	type RunRest,
+	type RunsShape
 } from '../services.ts';
 
 import { canonical, sha256_hex } from '@norbital-ai/store';
@@ -69,7 +70,10 @@ export const RunHandlersLive = Layer.sync(RunHandlers, () => {
 		retries = new Map<string, RetrySpec>();
 	const rests = new Map<string, RunRest>();
 	const idempotent = new Set<string>();
+	let stop: RunsShape['stop'] = () => Effect.succeedNone;
 	return {
+		stops: (by: RunsShape['stop']) => Effect.sync(() => { stop = by; }),
+		stop: (authority, id) => Effect.suspend(() => stop(authority, id)),
 		register: (
 			next: {
 				readonly [name: string]: RunHandler;
@@ -155,6 +159,7 @@ export const RunsLive = Layer.effect(
 		const announce = (yield* Wake).at;
 		const ended = yield* makeRunsEnded;
 		const { boot, claim, next, view, stop } = yield* makeRunStore(parking, capacities, halts, stopping, ended);
+		yield* registry.stops(stop);
 		const { prune, daily } = yield* makePruner();
 
 		const { execute, leased } = yield* makeRunExecutor(parking, halts, stopping, prune, ended);

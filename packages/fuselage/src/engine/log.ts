@@ -5,12 +5,14 @@
 import { Context, Effect, Predicate, Schema } from 'effect';
 import { LOG_INDEX, LOG_MAKERS, type LogEvent, type LogLevel, type LogMaker, type LogQuery, type LogRow } from '@norbital-ai/host-api';
 import type { Json } from '../decl/values.ts';
+import type { LogLine, LogsRead } from '../decl/workspace-client.ts';
 import { FuselageError } from '../protocol/errors.ts';
 import { actor_id } from './access/actor.ts';
 import type { Holder } from './access/authority.ts';
 import { LIMITS, type Authority, type EngineActor, type RunTrigger } from './contracts.ts';
 import type { TenantDbShape } from './db/tenant-db.ts';
 import type { LogsShape } from './ports.ts';
+import { runList } from './runs/rows.ts';
 
 /** Who or what the lines written now are made by, and the work they belong to. */
 export type Origin = {
@@ -121,13 +123,13 @@ export const madeByCaller =
 		);
 
 /** A line as its writer gives it; the rest is the origin's and the clock's. */
-export type LogLine = {
+export type WrittenLine = {
 	readonly event: string;
 	readonly severity?: LogLevel;
 	readonly attributes?: { readonly [key: string]: Json };
 };
 /** The event the host is handed: the writer's values under the origin's stamp. */
-export const stamped = (line: LogLine, origin: Origin, at: string, invocation: string): LogEvent => ({
+export const stamped = (line: WrittenLine, origin: Origin, at: string, invocation: string): LogEvent => ({
 	at,
 	severity: line.severity ?? 'info',
 	event: line.event,
@@ -153,14 +155,6 @@ export const stamped = (line: LogLine, origin: Origin, at: string, invocation: s
 	}
 });
 
-/** A query's filters over who made a line, as a page or a tool asks them. */
-export const MadeBy = Schema.Struct({
-	by: Schema.optionalKey(Schema.Literals(LOG_MAKERS)),
-	person: Schema.optionalKey(Schema.String),
-	automation: Schema.optionalKey(Schema.String),
-	envoy: Schema.optionalKey(Schema.String),
-	connection: Schema.optionalKey(Schema.String)
-});
 const attribute = (row: LogRow, name: string): string | undefined => {
 	const value = Predicate.isObject(row.attributes) ? row.attributes[name] : undefined;
 	return Predicate.isString(value) ? value : undefined;
@@ -190,14 +184,33 @@ const named = Effect.fnUntraced(function* (db: Pick<TenantDbShape, 'rows'>, rows
 			: row;
 	});
 });
+/** A stored line with who and what it is of beside it, as it is asked for. */
+const line = (row: LogRow): LogLine => {
+	const { by, person: _p, automation: _a, envoy: _e, connection: _c, ...attributes } = Predicate.isObject(row.attributes)
+		? row.attributes
+		: {};
+	return {
+		id: row.id,
+		at: row.at,
+		level: row.severity,
+		event: row.event,
+		by: LOG_MAKERS.find((maker) => maker === by) ?? null,
+		person: attribute(row, 'person') ?? null,
+		automation: attribute(row, 'automation') ?? null,
+		envoy: attribute(row, 'envoy') ?? null,
+		connection: attribute(row, 'connection') ?? null,
+		run: row.run,
+		conversation: row.conversation,
+		invocation: row.invocation,
+		attributes
+	};
+};
+type LogStore = { readonly logs: Pick<LogsShape, 'query'>; readonly db: Pick<TenantDbShape, 'rows'> };
 /**
- * A page of the log from the host's store, newest first, with the names its lines hold by id; the caller has checked the
- * reader may see it. A line the query did not ask for is never shown, whatever the store answers.
+ * Lines of the host's store, newest first, with the names they hold by id; the caller has checked the reader may see them.
+ * A line the query did not ask for is never shown, whatever the store answers.
  */
-export const readLog = Effect.fn('Logs.read')(function* (
-	{ logs, db }: { readonly logs: Pick<LogsShape, 'query'>; readonly db: Pick<TenantDbShape, 'rows'> },
-	query: LogQuery
-) {
+const readLog = Effect.fn('Logs.read')(function* ({ logs, db }: LogStore, query: LogQuery) {
 	const rows = yield* logs
 		.query(query)
 		.pipe(
@@ -209,15 +222,61 @@ export const readLog = Effect.fn('Logs.read')(function* (
 				)
 			)
 		);
-	return yield* named(
+	const shown = yield* named(
 		db,
 		rows.filter((row) =>
 			LOG_INDEX.every((name) => query[name] === undefined || query[name] === attribute(row, name))
 		)
 	);
+	return shown.map(line);
+});
+/**
+ * `ctx.logs.list`: a page of the log as `authority` may read it, an administrator every line, a member those of their own
+ * connection or of a run they see in full. A connection is named by its id or its name.
+ */
+export const logPage = Effect.fn('Logs.page')(function* (
+	from: LogStore,
+	authority: Authority,
+	{ level, after, limit = 50, connection: asked, ...read }: LogsRead
+) {
+	const { actor, admin } = authority;
+	const inspected =
+		admin || read.run === undefined
+			? admin
+			: (yield* runList(from.db, authority, { id: read.run, limit: 1 })).rows[0]?.detail === 'full';
+	const connections =
+		asked === undefined
+			? []
+			: yield* from.db.rows(Schema.Struct({ id: Schema.String, owner: Schema.NullOr(Schema.String) }), {
+					text: `SELECT id::text AS id, owner::text AS owner FROM sys_integration
+						WHERE (id::text = $1 OR lower(name) = lower($1) OR integration = $1) AND ($2 OR owner::text = $3) ORDER BY id LIMIT 21`,
+					params: [asked, admin, actor_id(actor)]
+				});
+	if (actor.kind !== 'member' || (!inspected && connections.length === 0))
+		return yield* FuselageError.make(
+			'forbidden',
+			'admission',
+			'Only an administrator reads the log; anyone else that of their own connection, or of a run they see in full.'
+		);
+	if (connections.length > 1)
+		return yield* FuselageError.make(
+			'invalid_input',
+			'decode',
+			`${connections.length} connections are called '${asked}'. Give one's id: ${connections.map(({ id }) => id).join(', ')}`
+		);
+	// a line outlives its connection, whose id still finds it
+	const connection = connections[0]?.id ?? asked;
+	const rows = yield* readLog(from, {
+		...read,
+		...(connection === undefined ? {} : { connection }),
+		...(level === undefined ? {} : { min: level }),
+		...(after === undefined || after === null ? {} : { before: after }),
+		limit
+	});
+	return { rows, next: rows.length === limit ? (rows.at(-1)?.id ?? null) : null };
 });
 /** A run's latest lines, oldest first; a store that cannot answer says so in place of the lines, never as an empty log. */
-export const runLog = (from: Parameters<typeof readLog>[0], run: string, after?: string) =>
+export const runLog = (from: LogStore, run: string, after?: string) =>
 	readLog(
 		from,
 		after === undefined

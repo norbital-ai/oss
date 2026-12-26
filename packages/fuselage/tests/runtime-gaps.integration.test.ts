@@ -285,8 +285,8 @@ layer(workspace, { excludeTestServices: true })('runtime gaps', (it) => {
 					value: {
 						id,
 						logs: [
-							{ severity: 'info', event: 'console', attributes: { line: 'half way' } },
-							{ severity: 'info', event: 'run.finished' }
+							{ level: 'info', event: 'console', attributes: { line: 'half way' } },
+							{ level: 'info', event: 'run.finished' }
 						]
 					}
 				});

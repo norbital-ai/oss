@@ -52,7 +52,7 @@ export const RUN_JS = {
 	sourceFiles: 32,
 	/** A bundle, a cold bundler included. */
 	bundleMs: 60_000,
-	/** Bound guest requests before dispatch. Sixteen maximum HTTP responses already hold 64 MiB. */
+	/** The calls answered at a time; a longer list takes turns. Sixteen maximum HTTP responses already hold 64 MiB. */
 	batch: 16,
 	toolCalls: 200
 } as const;
@@ -272,17 +272,7 @@ const ended = (final: GuestFinal, failures: Failures): Outcome => {
 		? { ok: true, answer: answer.value }
 		: { ok: false, error: 'the answer is not JSON' };
 };
-/** Why a batch of calls does not run, with `left` of the script's calls to go. */
-const overLimit = (calls: number, left: number): Outcome | undefined => {
-	if (calls === 0)
-		return { ok: false, error: 'the script awaits something that never settles (only ctx, tools and http answer)' };
-	if (calls > RUN_JS.batch)
-		return limited('calls', `At most ${RUN_JS.batch} calls per batch. This batch did not run`);
-	if (calls > left)
-		return limited('calls', `At most ${RUN_JS.toolCalls} host calls per script. This batch did not run`);
-	return undefined;
-};
-/** The guest loop: answers each batch of calls until the body settles. */
+/** The guest loop: answers the body's calls, `RUN_JS.batch` at a time, until it settles. */
 const drive = Effect.fnUntraced(function* (
 	{ failures, input, invocation, log, paused, serve }: Execution,
 	session: GuestSession
@@ -295,28 +285,32 @@ const drive = Effect.fnUntraced(function* (
 		invocation
 	});
 	let left: number = RUN_JS.toolCalls;
+	const waiting: { readonly call: GuestTurn['taken'][1][number]; readonly bins: readonly Uint8Array[] }[] = [];
 	for (;;) {
 		print(log, turn);
-		const [final, calls, bins, ranTimer] = turn.taken;
+		const [final, asked, bins, ranTimer] = turn.taken;
 		if (ranTimer) {
 			turn = yield* session.take;
 			continue;
 		}
+		waiting.push(...asked.map((call, i) => ({ call, bins: bins[i] ?? [] })));
 		if (final !== null)
-			return final[0] === 'ok' && calls.length > 0
-				? { ok: false, error: `The script ended before ${calls.length === 1 ? 'a call' : `${calls.length} calls`} it did not await, which never ran.` }
+			return final[0] === 'ok' && waiting.length > 0
+				? { ok: false, error: `The script ended before ${waiting.length === 1 ? 'a call' : `${waiting.length} calls`} it did not await, which never ran.` }
 				: ended(final, failures);
-		const refused = overLimit(calls.length, left);
-		if (refused !== undefined) return refused;
-		left -= calls.length;
+		if (waiting.length === 0)
+			return { ok: false, error: 'the script awaits something that never settles (only ctx, tools and http answer)' };
+		if (asked.length > left) return limited('calls', `At most ${RUN_JS.toolCalls} host calls per script. The rest did not run`);
+		left -= asked.length;
+		const served = waiting.splice(0, RUN_JS.batch);
 		const answers = yield* Effect.forEach(
-			calls,
-			([member, args], i) => serve(member, args, bins[i] ?? []),
+			served,
+			({ call: [member, args], bins }) => serve(member, args, bins),
 			{ concurrency: 4 }
 		);
 		if (paused?.() === true) return { ok: false, error: '__confirm_pause__' };
 		turn = yield* session.give({
-			ids: calls.map((call) => call[3]),
+			ids: served.map(({ call }) => call[3]),
 			texts: answers.map(({ text }) => text),
 			bins: answers.map((answer) => answer.bins)
 		});

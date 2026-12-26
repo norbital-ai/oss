@@ -1,5 +1,5 @@
 // Field kinds and input kinds: one literal language for stored fields and every typed input.
-import type { ModelName, CustomFieldName, CustomShape, NamesPart, Row } from './names.ts';
+import type { ModelName, CustomFieldName, CustomShape, NamesPart, Row, TextKeyed } from './names.ts';
 import type { ModelWhere } from './where.ts';
 import type {
 	DatePrecision,
@@ -12,6 +12,7 @@ import type {
 	Decimal,
 	DatePeriod,
 	FileRef,
+	FileText,
 	Id,
 	Instant,
 	InstantPeriod,
@@ -20,6 +21,7 @@ import type {
 	PlainDate,
 	PlainTime,
 	Point,
+	TextId,
 	Vector,
 	Zone,
 	ZoneValue
@@ -292,17 +294,44 @@ export type Simplify<T> = { [K in keyof T]: T[K] } & {};
 
 // ── literals a declaration may write for a kind (defaults, Where values): no runtime value is needed ──
 export type DateLiteral = `${number}-${number}-${number}`;
+type InstantLiteral = `${DateLiteral}T${string}`;
+type TimeLiteral = `${number}:${number}`;
+/** A record's id written out: a uuid, in any place that takes an id. Text a program made is none; `id_of` decodes that. */
+export type IdLiteral = `${string}-${string}-${string}-${string}-${string}`;
+/**
+ * What a call may be given for a `T`: each branded value in it also written out, as a `where` takes it (`due_on:
+ * '2026-01-31'`, `target: { id: '019…', revision: 3 }`). An id of another model, or any other text, is still refused.
+ */
+export type Given<T> = Json extends T
+	? T
+	: T extends string
+		? T extends PlainDate
+			? T | DateLiteral
+			: T extends Instant
+				? T | InstantLiteral
+				: T extends PlainTime
+					? T | TimeLiteral
+					: T extends Id<infer M>
+						? T | ([M] extends [TextKeyed] ? TextId : IdLiteral)
+						: T
+		: T extends FileRef
+			? T | FileText
+			: T extends object
+				? { readonly [K in keyof T]: Given<T[K]> }
+				: T;
 export type Literal<K> = K extends { kind: 'decimal' | 'money' | 'sum' }
 	? Decimal | number | `${number}`
 	: K extends { kind: 'date' }
 		? PlainDate | DateLiteral
 		: K extends { kind: 'instant' }
-			? Instant | `${DateLiteral}T${string}`
+			? Instant | InstantLiteral
 			: K extends { kind: 'time' }
-				? PlainTime | `${number}:${number}`
+				? PlainTime | TimeLiteral
 				: K extends { kind: 'text'; format: 'zone' }
 					? Zone
-					: Base<K>;
+					: K extends { kind: 'ref' }
+						? Given<Base<K>>
+						: Base<K>;
 /** A clock default's shift: one span, whole days or weeks of `today`, also minutes or hours of `now`. */
 type Shift<U extends string> = '' | ` ${'+' | '-'} ${U}(${number})`;
 type DefaultOf<K> = K extends { kind: 'date' }

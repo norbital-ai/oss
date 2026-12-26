@@ -9,12 +9,13 @@ visible: new lines join at the top, older pages at the foot. It fills its parent
 	import { attach, fork, observe_once } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
 	import { Scroll } from '@norbital-ai/ui/layout';
-	import type { LogQuery, LogRow } from '@norbital-ai/host-api';
+	import type { LogLine, LogsRead } from '../../decl/workspace-client.ts';
 	import { visible } from '../../page/stream.ts';
 	import LogLines from './LogLines.svelte';
 	import { say } from './say.ts';
 
 	const PAGE = 100;
+	type LogsPage = { readonly rows: readonly LogLine[]; readonly next: string | null };
 	let {
 		ctx,
 		read,
@@ -28,9 +29,9 @@ visible: new lines join at the top, older pages at the foot. It fills its parent
 		t
 	}: {
 		ctx: UiContext;
-		read: (query: LogQuery) => Effect.Effect<readonly LogRow[], { readonly message: string }>;
+		read: (query: LogsRead) => Effect.Effect<LogsPage, { readonly message: string }>;
 		/** Whose lines, and which. */
-		query: Pick<LogQuery, 'text' | 'by' | 'person' | 'automation' | 'envoy' | 'connection' | 'run' | 'conversation' | 'since' | 'until'>;
+		query: Omit<LogsRead, 'level' | 'limit' | 'after'>;
 		/** The warnings and errors alone. */
 		problems?: boolean;
 		/** Also the lines for whoever works on the workspace (model calls, decisions). */
@@ -45,13 +46,15 @@ visible: new lines join at the top, older pages at the foot. It fills its parent
 	} = $props();
 
 	const key = $derived(JSON.stringify([query, problems]));
-	type Held = { readonly key: string; readonly rows: readonly LogRow[]; readonly more: boolean };
+	type Held = LogsPage & { readonly key: string };
 	let held = $state.raw<Held | null>(null);
-	let older = $state.raw<{ readonly key: string; readonly before: string } | null>(null);
-	const pageOf = (asked: string, cursor: { before?: string }) =>
-		read({ ...query, ...cursor, ...(problems ? { min: 'warn' as const } : {}), limit: PAGE }).pipe(Effect.map((rows) => ({ asked, rows })));
+	let older = $state.raw<{ readonly key: string; readonly after: string } | null>(null);
+	const pageOf = (asked: string, cursor: { after?: string }) =>
+		read({ ...query, ...cursor, ...(problems ? { level: 'warn' as const } : {}), limit: PAGE }).pipe(
+			Effect.map((page) => ({ asked, ...page }))
+		);
 	const newest = observe_once(() => pageOf(key, {}));
-	const rest = observe_once(() => (older?.key === key ? pageOf(key, { before: older.before }) : null));
+	const rest = observe_once(() => (older?.key === key ? pageOf(key, { after: older.after }) : null));
 	watch(
 		() => newest.current,
 		(page) => {
@@ -59,7 +62,7 @@ visible: new lines join at the top, older pages at the foot. It fills its parent
 			const known = held?.key === page.asked ? held : null;
 			const ids = new Set(known?.rows.map((row) => row.id));
 			const fresh = page.rows.filter((row) => !ids.has(row.id));
-			if (known === null) held = { key: page.asked, rows: page.rows, more: page.rows.length === PAGE };
+			if (known === null) held = { key: page.asked, rows: page.rows, next: page.next };
 			else if (fresh.length > 0) held = { ...known, rows: [...fresh, ...known.rows] };
 		}
 	);
@@ -71,7 +74,7 @@ visible: new lines join at the top, older pages at the foot. It fills its parent
 			held = {
 				...held,
 				rows: [...held.rows, ...page.rows.filter((row) => !ids.has(row.id))],
-				more: page.rows.length === PAGE
+				next: page.next
 			};
 		}
 	);
@@ -102,14 +105,14 @@ visible: new lines join at the top, older pages at the foot. It fills its parent
 	{:else}
 		<Scroll name="log-feed" size="fill" layout="stack" gap="none">
 			<LogLines {ctx} rows={shown.rows} {technical} {who} {on_run} {locale} {t} />
-			{#if shown.more}
+			{#if shown.next !== null}
+				{@const after = shown.next}
 				<div class="py-2">
 					<Button
 						variant="ghost"
 						disabled={rest.loading}
 						onclick={() => {
-							const last = shown.rows.at(-1);
-							if (last !== undefined) older = { key, before: last.id };
+							older = { key, after };
 						}}>{t('Older')}</Button
 					>
 				</div>

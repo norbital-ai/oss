@@ -25,13 +25,15 @@ import {
 	EmailChange,
 	EmailChangeConfirmed,
 	Invitation,
-	LogRowAnswer,
 	OlderPage,
 	RunDetailAnswer,
 	RunLogAnswer,
 	RunsReadAnswer,
 	RunViewAnswer,
 	SettingsAnswer,
+	SettingsNowAnswer,
+	AgentChoiceAnswer,
+	NoticeChoiceAnswer,
 	ShellBootAnswer,
 	ShellMetaAnswer,
 	ShellError,
@@ -45,14 +47,26 @@ import {
 	WorkspaceSkills,
 	type ShellApi
 } from './api-types.ts';
-import { MemoryList, MemoryOwners, MemoryUpkeep, type SaveMemory } from '../protocol/shell-schemas.ts';
+import {
+	AccessSettings,
+	MemoryList,
+	MemoryOwners,
+	MemoryUpkeep,
+	Retention,
+	type SaveMemory
+} from '../protocol/shell-schemas.ts';
+import {
+	AuditDetailAnswer,
+	AuditLinesAnswer,
+	InvitationAnswer,
+	InvitedAnswer,
+	LogsAnswer
+} from '../protocol/workspace-client.ts';
 import { browserTransport } from '../protocol/client.ts';
 import { take_boot } from '../page/preboot.ts';
 import { ProtocolFailed, TransportFailed } from '../decl/errors/browser.ts';
 import { ActReply, WireError } from '../protocol/schema.ts';
 import {
-	AuditPage,
-	AuditRecord,
 	SentFeedback,
 	SkillReview,
 	StudioInspection,
@@ -164,6 +178,9 @@ export function shell_api(
 	/** A route that answers nothing the caller reads. */
 	const done = (method: 'POST', path: string, body?: Json) =>
 		call(Schema.Unknown, method, path, body).pipe(Effect.asVoid);
+	/** An operation of the workspace's settings, with what is now set. */
+	const setting = <A>(schema: Schema.Decoder<A>, op: string, input: Json) =>
+		call(schema, 'POST', `${SHELL}/settings`, { op, input });
 	const q = (k: string, v: string) => `?${new URLSearchParams({ [k]: v })}`;
 	const act = (callable: string, input: Json): Effect.Effect<ActOutcome, ShellError> =>
 		Effect.gen(function* () {
@@ -302,11 +319,6 @@ export function shell_api(
 		mark_notices_read: (ids: readonly string[]) =>
 			act('sys_notification.mark_read', { ids: [...ids] }),
 		mark_all_notices_read: () => act('sys_notification.mark_read', { all: true }),
-		set_notification_preferences: (input: {
-			readonly channel?: 'email' | 'sms';
-			readonly approvals?: boolean;
-			readonly alerts?: boolean;
-		}) => act('sys_notification.set_preferences', input),
 		runs: (o: { automation?: string; limit?: number } = {}) =>
 			call(
 				Schema.Array(RunViewAnswer),
@@ -378,19 +390,41 @@ export function shell_api(
 			),
 		retire_instance_sync: (instance: string, id: string | readonly string[]) =>
 			call(SyncRetireAnswer, 'POST', `${SHELL}/instance-sync-retire`, { instance, id }),
-		logs: ({ text, ...x }: import('@norbital-ai/host-api').LogQuery) =>
-			call(
-				Schema.Array(LogRowAnswer),
-				'GET',
-				`${SHELL}/logs?${new URLSearchParams(
-					Object.entries({ ...x, q: text }).flatMap(([name, value]) =>
-						value === undefined || value === '' ? [] : [[name, String(value)]]
+		logs: { list: (read = {}) => call(LogsAnswer, 'POST', `${SHELL}/logs/query`, read) },
+		audit: {
+			list: (query = {}) => call(AuditLinesAnswer, 'POST', `${SHELL}/audit/query`, query),
+			get: (id) => call(AuditDetailAnswer, 'GET', `${SHELL}/audit/detail${q('id', id)}`)
+		},
+		workspace_settings: {
+			get: () => call(SettingsNowAnswer, 'GET', `${SHELL}/settings/now`),
+			set_agent: (change) => setting(AgentChoiceAnswer, 'set_agent', change),
+			set_retention: (change) => setting(Retention, 'set_retention', change),
+			set_access: (change) => setting(AccessSettings, 'set_access', change),
+			setSignup: (change) => setting(Schema.Struct({ open: Schema.Boolean }), 'setSignup', change),
+			inviteMany: (input) => setting(InvitedAnswer, 'inviteMany', input),
+			revokeInvitation: (input) => setting(InvitationAnswer, 'revokeInvitation', input),
+			resendInvitation: (input) => setting(InvitationAnswer, 'resendInvitation', input),
+			notifications: (change) =>
+				act('sys_notification.set_preferences', change).pipe(
+					Effect.filterOrFail(
+						(outcome) => outcome.kind === 'committed',
+						(outcome) =>
+							outcome.kind === 'refused'
+								? new ShellError({ code: outcome.code, message: outcome.message, status: 200 })
+								: undefined
+					),
+					Effect.flatMap(({ output }) => Schema.decodeUnknownEffect(NoticeChoiceAnswer)(output)),
+					Effect.mapError((error) =>
+						error instanceof ShellError
+							? error
+							: new ShellError({
+									code: 'protocol',
+									message: 'The server returned an unexpected response. Reload the page and try again.',
+									status: 200
+								})
 					)
-				)}`
-			),
-		audit: (query) => call(AuditPage, 'POST', `${SHELL}/audit/query`, query),
-		audit_detail: (id) =>
-			call(Schema.NullOr(AuditRecord), 'GET', `${SHELL}/audit/detail${q('id', id)}`),
+				)
+		},
 		studio: () => call(StudioView, 'GET', `${SHELL}/studio`),
 		studio_run: (op: import('@norbital-ai/host-api').StudioOp) =>
 			call(StudioView, 'POST', `${SHELL}/studio`, { op }),
@@ -756,8 +790,10 @@ export function shell_fuselage(
 			integration_ui: (name: string) => options.integration_uis?.[name],
 			/** An instance's sync health (last read, lag, pending and stopped writes), for whoever may manage it. */
 			integration_sync_health: (instance: string) => api.instance_sync_health(instance),
-			/** A connection's log: its owner's own account, or any connection for an administrator. */
-			integration_log: api.logs,
+			/** The workspace's log, audit trail and settings (`WorkspaceClient`). */
+			logs: api.logs,
+			audit: api.audit,
+			settings: api.workspace_settings,
 			/** Personal integration definitions this caller may connect in `/connections` or `<Connections scope="personal" />`. */
 			personal_connections: boot.personal_connections ?? [],
 			/** The path of an app page, optionally opening a record: `fuselage.href(app, page?, record?)`. */
@@ -767,26 +803,11 @@ export function shell_fuselage(
 			tz: boot.workspace.tz,
 			catalog: boot.catalog,
 			automations: boot.automations,
-			runs: Object.assign(
-				// the live `runs` read: a `sys_run` change re-answers it, as the caller may see it; the host applies `where`
-				(automation: string, options: { where?: Json; limit: number }) =>
-					client.observe(
-						{
-							read: {
-								m: 'runs',
-								a: [
-									{
-										automation,
-										limit: options.limit,
-										...(options.where === undefined ? {} : { where: options.where })
-									}
-								]
-							}
-						},
-						RunsReadAnswer
-					),
-				{ stop: (id: string) => api.stop_run(id) }
-			),
+			// the live `runs` read: a `sys_run` change re-answers it, as the caller may see it; the host applies `where`
+			runs: {
+				list: (read: Json = {}) => client.native_query({ m: 'runs', a: [read] }, RunsReadAnswer),
+				stop: (id: string) => api.stop_run(id)
+			},
 			/** The agent panel: `open` it (optionally with a request), and the model classes the host offers. */
 			agent: {
 				open: (request: AgentRequest = {}) => {

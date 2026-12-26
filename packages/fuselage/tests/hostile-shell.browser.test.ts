@@ -7,7 +7,8 @@ import { mount_edge } from '@norbital-ai/ui/effect';
 import { createRawSnippet, mount, tick, unmount, type Component } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { page, userEvent } from 'vitest/browser';
-import type { AuditSummary, InstanceStatus, StudioView } from '@norbital-ai/host-api';
+import type { AuditLine } from '../src/decl/workspace-client.ts';
+import type { InstanceStatus, StudioView } from '@norbital-ai/host-api';
 import IntegrationCard from '../src/page/IntegrationCard.svelte';
 import { integration_client } from '../src/page/integrations.ts';
 import Setup from '../src/shell/integration/Setup.svelte';
@@ -894,7 +895,7 @@ for (const width of WIDTHS)
 			});
 
 // ── the audit trail ──
-const audited = (id: string, value: string, more: Partial<AuditSummary> = {}): AuditSummary => ({
+const audited = (id: string, value: string, more: Partial<AuditLine> = {}): AuditLine => ({
 	id,
 	operation_id: value,
 	at: '2026-11-13T00:00:00Z',
@@ -902,7 +903,9 @@ const audited = (id: string, value: string, more: Partial<AuditSummary> = {}): A
 	action: 'orders.update',
 	status: 'committed',
 	actor: { kind: 'member', id: 'u1', label: value },
-	subject: { model: 'orders', id: value, revision: 2 },
+	model: 'orders',
+	record: value,
+	revision: 2,
 	invocation: null,
 	transaction: null,
 	run: null,
@@ -951,7 +954,7 @@ for (const width of WIDTHS)
 			);
 			const rows = [
 				audited('e1', value),
-				audited('e2', value, { action: value, subject: null }),
+				audited('e2', value, { action: value, model: null, record: null, revision: null }),
 				audited('e3', value, { action: 'orders.update, lines.create', actor: { kind: 'system', id: value, label: null } })
 			];
 			const target = document.createElement('div');
@@ -964,9 +967,11 @@ for (const width of WIDTHS)
 					api: {
 						...native,
 						settings: () => Effect.never,
-						audit: () => Effect.succeed({ rows, next: null }),
-						audit_detail: () =>
-							Effect.succeed({ ...required(rows[0]), payload: { [value]: value, before: { name: value }, after: { name: `${value}!` } } })
+						audit: {
+							list: () => Effect.succeed({ rows, next: null }),
+							get: () =>
+								Effect.succeed({ ...required(rows[0]), payload: { [value]: value, before: { name: value }, after: { name: `${value}!` } } })
+						}
 					},
 					fuselage,
 					t: (key: string) => (key.startsWith('models.orders') ? value : key),

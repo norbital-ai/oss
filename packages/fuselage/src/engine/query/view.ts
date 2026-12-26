@@ -19,7 +19,7 @@ import { conversationRow, ConversationListRow, CONVERSATIONS, listed } from '../
 import { isStaff, Message } from '../agent/schema.ts';
 import { transcriptRow } from '../agent/transcript-row.ts';
 import { INBOX_LIMIT, noticeProjector, StoredNotice } from '../notifications/rows.ts';
-import { RunImageRow, listedImage } from '../runs/rows.ts';
+import { RunImageRow, listedImage, runsCursor } from '../runs/rows.ts';
 
 export type ViewRow = { readonly [field: string]: Json };
 export const same = (a: Json | undefined, b: Json | undefined): boolean =>
@@ -111,6 +111,8 @@ export type ReadView = Common & Rows & {
 	readonly arrivals?: (row: RowData) => ViewRow | undefined;
 	/** A cursor page holds only the rows after its cursor: whether a stored image sorts after it (`undefined`: re-read). */
 	readonly after?: (image: RowData) => boolean | undefined;
+	/** A bounded page's `next` where rows follow its last one. */
+	readonly cursor?: (last: ViewRow) => string | undefined;
 };
 type OpaqueView = Common & { readonly kind: 'opaque' };
 type HistoryView = Common & {
@@ -341,11 +343,12 @@ export class ViewCompiler {
 								];
 							}
 						};
-			case 'runs': return { ...page({ model: read.model,
+			case 'runs': return read.after !== undefined || read.match?.due_at !== undefined ? opaque() : { ...page({ model: read.model,
 				matches: (row) => {
 					const { match } = read, listed = authority.actor.kind === 'member' &&
 						(read.id === undefined || row['id'] === read.id) && (read.automation === undefined || row['automation'] === read.automation) &&
-						(match?.id === undefined || row['id'] === match.id.eq) && (match?.status === undefined || row['state'] === match.status.eq);
+						(match?.id === undefined || row['id'] === match.id.eq) && (match?.status === undefined || row['state'] === match.status.eq) &&
+						(match?.cause === undefined || row['cause'] === match.cause.eq);
 					// an image holds no input (`runPiece`): a run an input condition may match is read again (`fetch`)
 					return listed && match?.input !== undefined ? undefined : listed;
 				},
@@ -355,7 +358,7 @@ export class ViewCompiler {
 					const shown = listedImage(authority, row.value, read.brief === true);
 					return shown == null ? shown : Option.getOrUndefined(rowOf(shown));
 				}, fetch: (id) => ({ read: { ...read, id, limit: 1 }, row: first })
-			}, Math.min(Math.max(1, read.limit), 500), 'due_at'), related: (capture, value) => {
+			}, Math.min(Math.max(1, read.limit), 500), 'due_at'), cursor: runsCursor, related: (capture, value) => {
 				if (capture.model !== 'sys_user') return 'all';
 				const page = rowsOf(value);
 				if (Option.isNone(page)) return 'all';

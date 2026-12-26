@@ -1,6 +1,6 @@
 import { Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
-import type { LogRow } from '@norbital-ai/host-api';
+import type { LogLine } from '../../decl/workspace-client.ts';
 import type { AgentRow } from '../../protocol/wire.ts';
 
 /** One `decision.made` event's attributes as the decision matrix reads them (`decisionEvent`); a missing answer is a dash. */
@@ -56,7 +56,7 @@ export const answer_of = (a: DecisionAnswer | undefined): string => {
 			return String(a.noul);
 	}
 };
-export type Decided = { event: LogRow; d: DecisionAttributes };
+export type Decided = { event: LogLine; d: DecisionAttributes };
 
 /**
  * The transcript's messages as a decision sees them: a decision is logged when messages arrive, before they are consumed,

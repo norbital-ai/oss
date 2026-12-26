@@ -6,16 +6,15 @@ import { EFFECT_VERBS } from '../../../decl/model.ts';
 import { scope_of } from '../../../decl/runtime/integration.ts';
 import { SYSTEM_UI, envoyPolicyHint, workspaceChoice } from '../../../protocol/system-ui.ts';
 import { can_open } from '../../../shell/nav.ts';
+import { settingsNow } from '../../../shell/settings/data.ts';
 import type { Authority } from '../../contracts.ts';
-import { accessSettings } from '../../identity/settings.ts';
 import { integrationChoices } from '../../integrations/instances.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
-import { retentionState } from '../../runs/retention.ts';
 import { size } from '../context.ts';
+import { memberCall, settingCall } from '../code-mode-sdk.ts';
 import { isObj } from '../json.ts';
-import { agentSettings } from '../settings.ts';
 import type { ModelListing } from '../models.ts';
-import { fieldKinds, modelCard, queryGives, readFields, said, toldQueries, toldShapes } from './catalogue.ts';
+import { modelCard, said, toldShapes } from './catalogue.ts';
 import { internal } from './consent.ts';
 import { connectTool, describeTool, grepSource, skillTool } from './definitions.ts';
 import { before, callablesFor, err, mcpNames, ok, readQueries, readPaths, skillOf } from './helpers.ts';
@@ -151,28 +150,17 @@ const modelItem = ({ m, a, t, acts, roots, totals, named }: MapView, name: strin
 		spec = all.models[name],
 		ex = all.exposures[name];
 	if (spec === undefined) return name;
-	const queries = roots.has(name) ? (named ? readQueries(m, a, name) : toldQueries(m, a, name)) : [],
-		fields = readFields(m, a, name),
+	const queries = roots.has(name) ? readQueries(m, a, name) : [],
 		writes = acts.filter((c) => c.startsWith(`${name}.`)).map((c) => c.slice(name.length + 1)),
 		effects = EFFECT_VERBS.filter((verb) => ex?.[verb]?.effect === true),
 		total = totals.get(name);
-	const overview =
-		named || queries.length === 0
-			? []
-			: [
-					...line(
-						'fields',
-						Object.entries(fieldKinds(m, name, fields)).map((pair) => pair.join(' '))
-					),
-					...line('search', Object.keys(spec.search?.indexes ?? {}))
-				];
 	return [
 		`${name} "${before(t(spec.description), '\n').trim()}"${total === undefined ? '' : ` · ${total} ${total === 1 ? 'row' : 'rows'}`}`,
 		...(queries.length === 0
 			? ['  write-only']
-			: line('queries', named ? queries : queries.map((query) => queryGives(m, name, query, fields)))),
+			: line('queries', queries)),
 		...(writes.length === 0 ? ['  read-only'] : line('writes', writes)),
-		...overview,
+		...(named ? [] : line('search', Object.keys(spec.search?.indexes ?? {}))),
 		...line('effects and notices on', effects),
 		...line(
 			'syncs',
@@ -326,7 +314,9 @@ export const sharedConnections = (
 	params: [filter.provider ?? null, filter.instance ?? null, filter.envoy ?? null]
 });
 
+/** A member of `ctx` whose call no workspace changes, or that the path names nothing. */
 const noCall = (path: string) =>
+	memberCall(path) ??
 	`Nothing named ${path} that you can call.${/^ctx\.(?:\w+$|run\.|sync_control\.)/.test(path) ? ' Name ctx.query.<model> or ctx.update.<model>, and an automation or a <model>.<sync> alone.' : ''}`;
 
 /** What each named call takes, as the checker holds it: the shape an editor shows on hover, before any script is written. */
@@ -379,17 +369,15 @@ const offeredModels = (x: DescribeContext) =>
 		`System 2 and members' models: ${modelIds(models)}`
 	]);
 
-/** The workspace's settings as they stand, under the operation that changes each. */
-export const settingsNow = Effect.fnUntraced(function* (db: DescribeContext['engine']['db']) {
-	const { system1, system2, models, system } = yield* agentSettings(db),
-		access = yield* accessSettings(db),
-		{ settings: retention } = yield* retentionState(db);
-	return [
-		`assistant now (set_agent): ${JSON.stringify({ system1, system2, models, system: { automations: system.automations } })}`,
-		`access now, in days (set_access): ${JSON.stringify(access)}`,
-		`retention cleanup now, workspace time (set_retention): ${JSON.stringify(retention)}`
-	];
-});
+/** The workspace's settings as they stand, each under the call that changes it, and the calls for invitations. */
+export const settingsLines = (host: Parameters<typeof settingsNow>[0]) =>
+	Effect.map(settingsNow(host), ({ agent, access, retention, signup }) => [
+		`assistant now: ${JSON.stringify(agent)}; ${settingCall('set_agent')}`,
+		`access now, in days: ${JSON.stringify(access)}; ${settingCall('set_access')}`,
+		`retention cleanup now, workspace time: ${JSON.stringify(retention)}; ${settingCall('set_retention')}`,
+		...(signup === null ? [] : [`sign-up now: ${JSON.stringify(signup)}; ${settingCall('setSignup')}`]),
+		...['notifications', 'inviteMany', 'revokeInvitation', 'resendInvitation'].map(settingCall)
+	]);
 
 /** `system` and `system.models`: the setup as it stands, and the forms that change it. */
 const systemReport = Effect.fnUntraced(function* (
@@ -419,7 +407,7 @@ const systemReport = Effect.fnUntraced(function* (
 		`connections: ${JSON.stringify(connected?.rows ?? [])}`,
 		`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
 		`envoy channels: ${JSON.stringify(channels?.rows ?? [])}`,
-		...(yield* settingsNow(db)),
+		...(yield* settingsLines({ db, signup: manifest.workspace.signup })),
 		...(models.length ? models : ["Describe 'system.models' for available model IDs."]),
 		`secrets: ${Object.keys(manifest.workspace.secrets ?? {}).join(', ') || 'none'}`
 	].join('\n');
@@ -502,7 +490,7 @@ export function bindDescribeWorkspaceTool(
 		const roots =
 			names.length > 0 ? [] : readPaths(manifest, a).filter((path) => !path.includes('.'));
 		const totals = yield* rowTotals(x, roots),
-			shapes = yield* shapesOf(x.typeService, declared, toldShapes(manifest, a, other, true));
+			shapes = yield* shapesOf(x.typeService, declared, toldShapes(manifest, a, other));
 		const described = describeWorkspace(manifest, a, declared.signatures, other, totals, shapes);
 		return ok([described, ...inputs, ...setup].join('\n\n'));
 	});

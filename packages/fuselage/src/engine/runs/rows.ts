@@ -10,7 +10,8 @@ import { capturePiece } from '../db/captured.ts';
 import { storedInstant } from '@norbital-ai/host-api';
 
 import type { Chain } from '../write/sql.ts';
-import type { RunsWhere } from '../../protocol/reads.ts';
+import { FuselageError } from '../../protocol/errors.ts';
+import { RunsRead, type ReadIR } from '../../protocol/reads.ts';
 import { RunAttempt, RunError } from './attempt.ts';
 
 /** A queued or running run still owns work; only its eventual settlement completes a watcher. */
@@ -25,7 +26,7 @@ export const runPending = (state: string): boolean =>
  */
 export const runPiece = (c: Chain, name: string, statement: string, options: { readonly returning?: string } = {}): string =>
 	capturePiece(c, name, 'sys_run', statement, { ...options, image: (alias) =>
-		`(to_jsonb(${alias}) - 'input') || jsonb_build_object('due_at', ${alias}.due_at::text, 'alive_at', ${alias}.started_at::text,
+		`(to_jsonb(${alias}) - 'input') || jsonb_build_object('due_at', ${alias}.due_at::text, 'alive_at', ${alias}.started_at::text, 'finished_at', ${alias}.finished_at::text,
 		'trigger_name', (SELECT coalesce(u.name, u.email) FROM sys_user u
 		WHERE u.id::text = coalesce(${alias}.trigger->'actor'->>'id', ${alias}.trigger->'actor'->>'member')))`
 	});
@@ -64,6 +65,7 @@ export const RunImageRow = Schema.Struct({
 	due_at: Schema.String,
 	/** `started_at`, the running attempt's lease stamp: its claim, then each renewal. */
 	alive_at: Schema.NullOr(Schema.String),
+	finished_at: Schema.NullOr(Schema.String),
 	progress: Schema.Json,
 	output: Schema.Json,
 	error: Schema.NullOr(RunError),
@@ -127,9 +129,12 @@ type RunViewBase = {
 	readonly due_at: string;
 	/** While it runs: when its host last renewed its hold on it (every 10 minutes); null once it ends. Never its start. */
 	readonly alive_at: string | null;
+	readonly finished_at: string | null;
 	readonly progress: Json;
 	readonly attempt_count: number;
 };
+/** What only a full view holds, so that a reader may ask any run for it. */
+type Unshown = { readonly input?: never; readonly result?: never; readonly attempts?: never };
 export type RunView =
 	| (RunViewBase & {
 			readonly detail: 'full';
@@ -141,12 +146,12 @@ export type RunView =
 	| (RunViewBase & {
 			readonly detail: 'brief';
 			readonly error: RunViewRow['error'];
-	  })
+	  } & Unshown)
 	| (RunViewBase & {
 			readonly detail: 'summary';
-			readonly error: { readonly code: string } | null;
-	  });
-export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS alive_at, progress, output, error, attempts, results, input, actor, starter, trigger,
+			readonly error: { readonly code: string; readonly message?: never } | null;
+	  } & Unshown);
+export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS alive_at, finished_at::text AS finished_at, progress, output, error, attempts, results, input, actor, starter, trigger,
 	(SELECT coalesce(u.name, u.email) FROM sys_user u WHERE u.id::text = coalesce(trigger->'actor'->>'id', trigger->'actor'->>'member')) AS trigger_name`;
 const triggerView = (row: RunImageRow): RunTriggerView | null =>
 	row.trigger?.kind === 'person'
@@ -165,6 +170,7 @@ const viewBase = (row: RunImageRow): RunViewBase => ({
 	status: row.state,
 	due_at: storedInstant(row.due_at),
 	alive_at: row.state === 'running' && row.alive_at !== null ? storedInstant(row.alive_at) : null,
+	finished_at: row.finished_at === null ? null : storedInstant(row.finished_at),
 	progress: (() => {
 		const p = row.progress;
 		if (typeof p !== 'object' || p === null || Array.isArray(p) || !Object.hasOwn(p, '$scan'))
@@ -197,6 +203,11 @@ export function run_view(authority: Authority, row: RunViewRow, brief = false): 
 				attempts: row.results
 			};
 }
+type RunsIR = Extract<ReadIR, { readonly kind: 'runs' }>;
+/** A page's `next`: where its last run stands, newest first. */
+export const runsCursor = ({ due_at, id }: { readonly [key: string]: unknown }): string | undefined =>
+	typeof due_at === 'string' && typeof id === 'string' ? JSON.stringify([due_at, id]) : undefined;
+const decodeAfter = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])));
 /** The list's admission matches its SQL head before applying per-row result visibility. */
 const listable = (authority: Authority, row: RunImageRow): boolean =>
 	authority.actor.kind === 'member' &&
@@ -213,24 +224,64 @@ export function listedImage(authority: Authority, row: RunImageRow, brief: boole
 	const view = shortView(authority, row, brief);
 	return view === 'full' ? undefined : view;
 }
+/** A runs read as `authority` may ask it, from a page or a script (`ctx.runs.list`) or the shell. */
+export const lowerRuns = Effect.fn('Runs.lower')(function* (
+	authority: Authority,
+	asked: Json
+): Effect.fn.Return<RunsIR, FuselageError> {
+	const { where: match, limit = 100, automation, id, ...read } = yield* Schema.decodeUnknownEffect(RunsRead, {
+		onExcessProperty: 'error'
+	})(asked).pipe(
+		Effect.mapError((error) =>
+			FuselageError.make(
+				'invalid',
+				'decode',
+				`runs.list takes { automation?, where?, limit?, after? }, where { id | status | cause | input: { eq } } or { due_at: { gte, lt } }: ${error.message}`
+			)
+		)
+	);
+	// every run is staff's; a holder of an automation (external included) reads its runs; one run by id (or a
+	// `where` on its id) is answered as `run_view` lets the caller read it
+	if (
+		authority.actor.kind !== 'member' ||
+		(authority.actor.external &&
+			id === undefined &&
+			match?.id === undefined &&
+			(automation === undefined || !visible_run_names(authority).includes(automation)))
+	)
+		return yield* FuselageError.make('forbidden', 'admission', 'No runs for this member.');
+	return {
+		kind: 'runs',
+		model: 'sys_run',
+		limit,
+		...read,
+		...(automation === undefined ? {} : { automation }),
+		...(id === undefined ? {} : { id }),
+		...(match === undefined ? {} : { match })
+	};
+});
 /**
- * The runs list (the `runs` read: the command center's Automations, `fuselage.runs`): an administrator sees every run; a
+ * The runs list (the `runs` read: `ctx.runs.list`, the command center's Automations): an administrator sees every run; a
  * member (staff or external) the runs of automations they hold and the runs they caused, each as their run grants let them read
  * it (status, progress and the error code only for a run they merely caused). `automation` narrows the list to one
  * automation; `id` to one run; `match` to the runs it matches, before `limit` counts them (`by_automation_due` walks one
- * automation's runs newest first and stops at the `limit`th match).
+ * automation's runs newest first and stops at the `limit`th match); `after` goes on from the page whose `next` it is.
  */
 export const runList = Effect.fn('Runs.list')(function* (
-	db: TenantDbShape,
+	db: Pick<TenantDbShape, 'rows'>,
 	auth: Authority,
-	limit: number = 100,
-	automation?: string,
-	id?: string,
-	brief: boolean = false,
-	match?: RunsWhere
+	read: Partial<RunsIR>
 ) {
-	const a = auth.actor;
-	if (a.kind !== 'member') return [];
+	const a = auth.actor,
+		{ match, limit: asked = 100 } = read;
+	if (a.kind !== 'member') return { rows: [], next: null };
+	const after =
+		read.after === undefined
+			? null
+			: yield* decodeAfter(read.after).pipe(
+					Effect.mapError(() => FuselageError.make('invalid', 'decode', 'runs.list: after is the next a page answered.'))
+				);
+	const limit = Math.min(Math.max(1, asked), 500);
 	// an input condition holds only where `canInspectRun` shows the input: the same test over the row's columns
 	const rows = yield* db.rows(RunViewRow, {
 		text: `SELECT ${RUN_VIEW_COLUMNS} FROM sys_run
@@ -239,18 +290,29 @@ export const runList = Effect.fn('Runs.list')(function* (
 		AND ($8::jsonb IS NULL OR (input = $8::jsonb AND (
 			($1 OR automation IN (SELECT jsonb_array_elements_text($3::jsonb)) OR starter->'actor' = $9::jsonb) AND (cause <> 'effect' OR $1)
 			OR (cause = 'start' AND actor = $2))))
-		ORDER BY sys_run.due_at DESC, id COLLATE "C" DESC LIMIT ${Math.min(Math.max(1, limit), 500)}`,
+		AND ($10::text IS NULL OR cause = $10) AND ($11::timestamptz IS NULL OR due_at >= $11::timestamptz) AND ($12::timestamptz IS NULL OR due_at < $12::timestamptz)
+		AND ($13::timestamptz IS NULL OR (due_at, id COLLATE "C") < ($13::timestamptz, $14::text COLLATE "C"))
+		ORDER BY sys_run.due_at DESC, id COLLATE "C" DESC LIMIT ${limit + 1}`,
 		params: [
 			auth.admin,
 			actor_ref(a),
 			JSON.stringify(visible_run_names(auth)),
-			automation ?? null,
-			id ?? null,
+			read.automation ?? null,
+			read.id ?? null,
 			match?.id?.eq ?? null,
 			match?.status?.eq ?? null,
 			match?.input === undefined ? null : JSON.stringify(match.input.eq),
-			JSON.stringify(a)
+			JSON.stringify(a),
+			match?.cause?.eq ?? null,
+			match?.due_at?.gte ?? null,
+			match?.due_at?.lt ?? null,
+			after?.[0] ?? null,
+			after?.[1] ?? null
 		]
 	});
-	return rows.flatMap((row) => listedRun(auth, row, brief) ?? []);
+	const last = rows.length > limit ? rows[limit - 1] : undefined;
+	return {
+		rows: rows.slice(0, limit).flatMap((row) => listedRun(auth, row, read.brief === true) ?? []),
+		next: last === undefined ? null : (runsCursor({ ...last, due_at: storedInstant(last.due_at) }) ?? null)
+	};
 });

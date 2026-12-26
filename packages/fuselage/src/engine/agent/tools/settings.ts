@@ -1,55 +1,39 @@
-// `settings`: the person's own notices, and the Settings page's operations, each on an administrator's card.
+// `ctx.settings`: the person's own notices, and the Settings page's operations, each on an administrator's card.
 import { Effect, Schema } from 'effect';
 import { DbError, FacilityFailure } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import { FuselageError } from '../../../protocol/errors.ts';
 import { SetNotificationPreferences } from '../../../protocol/schema.ts';
 import type { AgentSettings } from '../../../protocol/shell-schemas.ts';
-import { applyWorkspaceSettings, WorkspaceSettingsOp } from '../../../shell/settings/data.ts';
+import {
+	applyWorkspaceSettings,
+	settingsNow,
+	workspaceSettingsOp,
+	type WorkspaceSettingsOp
+} from '../../../shell/settings/data.ts';
 import { Audit } from '../../audit.ts';
 import { audited, auditContext } from '../../audit-operation.ts';
 import { type IdentityHost, SIGNUP_KEY } from '../../identity/session.ts';
-import { ACCESS_KEY, accessSettings } from '../../identity/settings.ts';
-import { RETENTION_KEY, retentionState } from '../../runs/retention.ts';
-import type { AgentEngine as Engine } from '../index.ts';
+import { ACCESS_KEY } from '../../identity/settings.ts';
+import { RETENTION_KEY } from '../../runs/retention.ts';
 import { isObj } from '../json.ts';
-import { AGENT_KEY, agentSettings } from '../settings.ts';
+import { AGENT_KEY } from '../settings.ts';
 import { internal, memberId, throughAgent } from './consent.ts';
 import { settingsTool } from './definitions.ts';
 import { err, ok } from './helpers.ts';
-import { CLOSED, type AddTool, type SettingsInput, type ToolContext } from './types.ts';
+import { CLOSED, type AddTool, type ToolContext } from './types.ts';
 
 const invalid = (message: string) => FuselageError.make('invalid_input', 'decode', message);
 
-/** The whole input of `op`: one that takes only the keys it changes keeps the rest as stored. */
-const wholeInput = Effect.fnUntraced(function* (
-	db: Engine['db'],
-	{ op, input }: typeof SettingsInput.Type
-) {
-	if (!isObj(input)) return input;
-	switch (op) {
-		case 'set_agent': {
-			const system = isObj(input['system']) ? input['system'] : {};
-			if (
-				['monthly', 'member', 'policies'].some((key) => Object.hasOwn(input, key)) ||
-				['monthly', 'task'].some((key) => Object.hasOwn(system, key))
-			)
-				return yield* invalid(
-					'Spending limits are set by an administrator in Settings → Organization → Assistant, never here.'
-				);
-			const stored = yield* agentSettings(db);
-			return { ...stored, ...input, system: { ...stored.system, ...system } };
-		}
-		case 'set_retention': {
-			const { settings } = yield* retentionState(db);
-			return { ...settings, ...input };
-		}
-		case 'set_access':
-			return { ...(yield* accessSettings(db)), ...input };
-		default:
-			return input;
-	}
-});
+/** Whether a change of the assistant's settings names one of its spending limits. */
+const limitsSpending = (input: Json): boolean => {
+	const holds = (value: Json | undefined, keys: readonly string[]) =>
+		isObj(value) && keys.some((key) => Object.hasOwn(value, key));
+	return (
+		holds(input, ['monthly', 'member', 'policies']) ||
+		holds(isObj(input) ? input['system'] : undefined, ['monthly', 'task'])
+	);
+};
 
 /** Refuses a model `given` names that the host does not list, as the Settings page offers them: System 1's from its deciders. */
 const checkModels = Effect.fnUntraced(function* (
@@ -181,45 +165,44 @@ const commit = Effect.fn('AgentTool.commitSettings')(function* (
 			)
 		)
 	).pipe(Effect.provideService(Audit, identity.audit ?? (yield* Audit)));
-	// a change that answers nothing says what it set, so that nobody reads it back
-	if (output === null || !('ids' in output))
-		return ok({ kind: 'committed', output: output ?? { set: change.input } });
-	const records = output.ids.map((id) => ({ model: 'sys_invitation', id }));
-	x.receipts.push({ outcome: 'committed', callable: 'sys_invitation.create', records });
-	return ok({ kind: 'committed', records, output });
+	if (output !== null && 'ids' in output)
+		x.receipts.push({
+			outcome: 'committed',
+			callable: 'sys_invitation.create',
+			records: output.ids.map((id) => ({ model: 'sys_invitation', id }))
+		});
+	return ok(output);
 });
 
 export function bindSettings(x: ToolContext, add: AddTool): void {
 	const { db, identity } = x.engine,
 		{ authority: a } = x;
-	add(settingsTool, function* (i) {
-		if (i.op === 'notifications') {
+	add(settingsTool, function* ({ op, input = {} }) {
+		if (op === 'notifications') {
 			const member = memberId(a);
 			if (member === null)
 				return err('Personal notification settings apply to a signed-in member.');
 			const preferences = yield* Schema.decodeUnknownEffect(
 				SetNotificationPreferences,
 				CLOSED
-			)(i.input).pipe(Effect.mapError((error) => invalid(error.message)));
+			)(input).pipe(Effect.mapError((error) => invalid(error.message)));
 			return ok(yield* x.preferences(member, preferences));
 		}
 		if (!a.admin || identity === undefined)
-			return err('Only a workspace administrator changes workspace settings.');
-		const change = yield* Schema.decodeUnknownEffect(
-			WorkspaceSettingsOp,
-			CLOSED
-		)({
-			op: i.op,
-			input: yield* wholeInput(db, i)
-		}).pipe(Effect.mapError((error) => invalid(error.message)));
-		if (change.op === 'set_agent') yield* checkModels(x, i.input, change.input);
+			return err('Only a workspace administrator reads or changes workspace settings.');
+		if (op === 'get') return ok(yield* settingsNow(identity));
+		if (op === 'set_agent' && limitsSpending(input))
+			return err('Spending limits are set by an administrator in Settings → Organization → Assistant, never here.');
+		const asked = { op, input },
+			change = yield* workspaceSettingsOp(db, asked);
+		if (change.op === 'set_agent') yield* checkModels(x, input, change.input);
 		const target = targetOf(change);
-		if (x.approved('settings', i)) return yield* commit(x, identity, change, target);
-		if (target === undefined) return { confirm: true, input: i };
+		if (x.approved(settingsTool.name, asked)) return yield* commit(x, identity, change, target);
+		if (target === undefined) return { confirm: true, input: asked };
 		const revision = yield* db.value(Schema.String, {
 			text: `SELECT coalesce((${target.version}), '${UNWRITTEN}')`,
 			params: [target.id]
 		});
-		return { confirm: true, input: i, revision };
+		return { confirm: true, input: asked, revision };
 	});
 }

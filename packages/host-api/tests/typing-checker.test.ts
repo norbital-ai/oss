@@ -107,25 +107,28 @@ describe('the script checker', () => {
 			})
 	);
 
-	it.live('answers what TypeScript says of a script, by the script\'s own lines, and asks no type of what starts empty in a list or a name', () =>
+	it.live('holds a script to the strict rules its workspace\'s source is held to, by the script\'s own lines', () =>
 		Effect.gen(function* () {
 			const at = yield* shipped('one');
 			const port = typing_port(yield* makeScriptChecker(), () => workspace('a', at));
 			const check = (code: string, inputType?: string) =>
 				Effect.promise(() => port.check_script({ ...script(code), ...(inputType === undefined ? {} : { inputType }) }));
+			const orders = '(await ctx.query.orders({ name: "default" })).rows';
 			for (const code of [
-				'const rows = []; for (const o of (await ctx.query.orders({ name: "default" })).rows) rows.push(o.total); return rows;',
-				'let last = null; for (const o of (await ctx.query.orders({ name: "default" })).rows) last = o.total; return last;',
-				'const by = {}; for (const o of (await ctx.query.orders({ name: "default" })).rows) by[o.customer] = o.total; return by;',
-				'const names = (rows) => rows.map((o) => o.customer); return names((await ctx.query.orders({ name: "default" })).rows);',
-				'try { await ctx.query.orders({ name: "default" }); } catch (e) { return e.message; }'
+				`const rows = []; for (const o of ${orders}) rows.push(o.total); return rows;`,
+				`let last = null; for (const o of ${orders}) last = o.total; return last;`,
+				`const by: Record<string, number> = {}; for (const o of ${orders}) by[o.customer] = o.total; return by;`,
+				`return ${orders}[0]?.customer ?? "";`
 			])
 				expect(yield* check(code), code).toMatchObject({ ok: true });
 			for (const [code, said] of [
 				['\nawait ctx.create.orders([{ customer: "Acme", total: "ten" }]);', { code: 'TS2322', line: 2 }],
 				['const row = { customer: "Acme" };\nawait ctx.create.orders([row]);', { code: 'TS2741', line: 2 }],
-				['const r = await ctx.query.orders({ name: "default" }); return r.rows[0].worth;', { code: 'TS2339', line: 1 }],
-				['const out = {}; out.rows = 1; return out;', { code: 'TS2339', line: 1 }]
+				[`return ${orders}[0]?.worth;`, { code: 'TS2339', line: 1 }],
+				[`return ${orders}[0].customer;`, { code: 'TS2532', line: 1 }],
+				['const names = (rows) => rows.length; return names([]);', { code: 'TS7006', line: 1 }],
+				[`const by = {}; for (const o of ${orders}) by[o.customer] = o.total; return by;`, { code: 'TS7053', line: 1 }],
+				['try { await ctx.query.orders({ name: "default" }); } catch (e) { return e.message; }', { code: 'TS18046', line: 1 }]
 			] as const)
 				expect(yield* check(code), code).toMatchObject({ ok: false, diagnostics: [{ severity: 'error', ...said }] });
 			// what it was given is held to its own type

@@ -2,22 +2,27 @@
 // A log line as the shell says it: who made it and what happened, in words, with the line's own message as the detail.
 import { expect, it } from '@effect/vitest';
 import type { Json } from '../src/decl/values.ts';
+import type { LogLine } from '../src/decl/workspace-client.ts';
 import { say } from '../src/shell/logs/say.ts';
 
 const COPY: { readonly [key: string]: string } = {
 	'models.orders.label': 'Orders',
 	'automations.tidy.label': 'Tidy up'
 };
-const said = (event: string, attributes: { readonly [name: string]: Json }, severity: 'info' | 'warn' | 'error' = 'info') =>
+const said = (
+	event: string,
+	{ by = null, person = null, automation = null, connection = null, ...attributes }: Partial<LogLine> & { readonly [name: string]: Json },
+	level: LogLine['level'] = 'info'
+) =>
 	say(
-		{ id: '1', at: '2026-12-19T08:00:00.000Z', severity, event, invocation: 'i', run: null, conversation: null, turn: null, attributes },
+		{ id: '1', at: '2026-12-19T08:00:00.000Z', level, event, by, person, automation, envoy: null, connection, invocation: 'i', run: null, conversation: null, attributes },
 		{ t: (key) => COPY[key] ?? key, when: (at) => at.slice(11, 16) }
 	);
 const line = (...given: Parameters<typeof said>) => {
 	const { who, text, detail } = said(...given);
 	return [who, text, detail];
 };
-const KIS = { by: 'connection', connection: 'c1', connection_name: 'Accounts', model: 'orders' };
+const KIS = { by: 'connection', connection: 'c1', connection_name: 'Accounts', model: 'orders' } as const;
 
 it('names a person, an automation with its starter, Norbius for whom it works, and a personal connection with its owner', () => {
 	expect(said('act.settled', { by: 'person', person: 'u1', person_name: 'Ana', callable: 'orders.create' })).toMatchObject({
@@ -39,13 +44,13 @@ it('names a person, an automation with its starter, Norbius for whom it works, a
 });
 
 it('tells what was refused from what broke on our side', () => {
-	const act = { by: 'person', person_name: 'Ana', callable: 'orders.update' };
+	const act = { by: 'person', person_name: 'Ana', callable: 'orders.update' } as const;
 	expect(line('act.refused', { ...act, code: 'forbidden' }, 'warn')).toEqual(['Ana', 'Refused: Updated Orders', 'forbidden']);
 	expect(line('act.refused', { ...act, code: 'internal' }, 'warn')).toEqual(['Ana', 'Failed: Updated Orders', 'The request failed.']);
 });
 
 it('tells a call, a read and a page that failed, in their own words', () => {
-	const failed = { by: 'person', person_name: 'Ana', message: 'TypeError: no rows' };
+	const failed = { by: 'person', person_name: 'Ana', message: 'TypeError: no rows' } as const;
 	expect(line('call.failed', { ...failed, automation: 'tidy' }, 'error')).toEqual(['Ana', 'Failed: Tidy up', 'TypeError: no rows']);
 	expect(line('read.failed', { ...failed, model: 'orders' }, 'error')).toEqual(['Ana', 'Failed reading Orders', 'TypeError: no rows']);
 	expect(line('page.failed', { ...failed, route: '/app/orders/list' }, 'error')).toEqual([

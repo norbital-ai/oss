@@ -1726,12 +1726,7 @@ export const ReadsLive = Layer.effect(
 					runs: (read, who) =>
 						read.kind !== 'runs' || who.as !== 'caller'
 							? Effect.fail(FuselageError.make('invalid', 'decode', 'Expected a caller runs read.'))
-							: runList(over, who.authority, read.limit, read.automation, read.id, read.brief, read.match).pipe(
-									Effect.map((rows) => ({
-										rows,
-										next: null
-									}))
-								)
+							: runList(over, who.authority, read)
 				},
 				index: (model, name, bindings) => {
 					const index = manifest.models[model]?.search?.indexes?.[name];

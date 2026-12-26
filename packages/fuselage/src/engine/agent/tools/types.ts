@@ -14,6 +14,7 @@ import {
 import type { Json } from '../../../decl/values.ts';
 import type { AgentQuestion, SetNotificationPreferences } from '../../../protocol/schema.ts';
 import { MemoryScope, MemoryText } from '../../../protocol/shell-schemas.ts';
+import { SETTINGS_OPS } from '../../../protocol/workspace-client.ts';
 import type { Authority, Bindings } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
 import type { SkillSpec } from '../../manifest.ts';
@@ -307,17 +308,8 @@ export const RunInput = Schema.Struct({ automation: Schema.String, input: ToolJs
  * Member updates are `ctx.update.sys_user`.
  */
 export const SettingsInput = Schema.Struct({
-	op: Schema.Literals([
-		'notifications',
-		'inviteMany',
-		'revokeInvitation',
-		'resendInvitation',
-		'setSignup',
-		'set_agent',
-		'set_retention',
-		'set_access'
-	]),
-	input: ToolJson
+	op: Schema.Literals(SETTINGS_OPS),
+	input: Schema.optionalKey(ToolJson)
 });
 
 /** Norbius's memory: keep notes (one under an existing title replaces it), drop them by title, or look them up (the newest, asked for nothing). */

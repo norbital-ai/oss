@@ -331,8 +331,10 @@ export type ViewFuselage = {
 	run(automation: string, input: Value | readonly Value[]): AutomationHandle;
 	/** Native manual refresh/file transfer; these are never authored automation starts. */
 	sync_control(model: string, sync: string, input: Value): RunHandle;
-	/** `runs(automation, { where?, limit })`, filtered by the host before `limit` counts; absent until the client serves it (views then say so). */
-	runs?(automation: string, options: { where?: RunsWhere; limit: number }): Live<Page<RunRow>>;
+	/** The run ledger, filtered by the host before `limit` counts; absent until the client serves it (views then say so). */
+	runs?: {
+		list(read: { automation: string; where?: RunsWhere; limit: number }): Live<Page<RunRow>>;
+	};
 	file_url(ref: Pick<FileRef, 'id'>, options?: FileUrlOptions): string;
 	/** `filter.describe`: present only when the host binds `decisions` or `ai`; rejects when no filter could be built. */
 	describe?:

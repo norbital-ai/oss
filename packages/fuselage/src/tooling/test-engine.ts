@@ -83,6 +83,7 @@ import type {
 	Row,
 	RowState
 } from '../decl/names.ts';
+import type { Given } from '../decl/fields.ts';
 import type { StartInput, StartOutput } from '../decl/runtime/facilities.ts';
 import type { AutomationSpecOf } from '../decl/runtime/names.ts';
 import type { SyncControlInput } from '../decl/runtime/sync.ts';
@@ -258,7 +259,7 @@ interface Caller extends Writer {
 	 */
 	run<const A extends string, O = KitRunAnswer<A>>(
 		automation: string extends A ? string : Is<A, AutomationName>,
-		input: NoInfer<string extends A ? Json : StartInput<A>>,
+		input: NoInfer<string extends A ? Json : Given<StartInput<A>>>,
 		output?: Schema.Decoder<O>,
 		options?: NoInfer<AutomationSpecOf<A> extends { mode: 'call' } ? never : { id?: string }>
 	): Effect.Effect<O, ActFailure | Schema.SchemaError>;
@@ -1774,7 +1775,7 @@ export const test_engine = <P extends TestPorts = never>(
 					wire_act,
 					run: <const A extends string, O = KitRunAnswer<A>>(
 						name: string extends A ? string : Is<A, AutomationName>,
-						input: NoInfer<string extends A ? Json : StartInput<A>>,
+						input: NoInfer<string extends A ? Json : Given<StartInput<A>>>,
 						output?: Schema.Decoder<O>,
 						opts?: { id?: string }
 					) =>

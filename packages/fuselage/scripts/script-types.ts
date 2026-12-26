@@ -5,9 +5,8 @@
 // to `build/script-types.d.ts`. Each file reached is one ambient `declare module` holding only those statements, so a
 // name means there what it means in its own file. The host's script checker reads this one file and no package
 // (`makeScriptChecker` in `@norbital-ai/host-api/node`); a release without it is checked on the full declarations.
-// Three things are said otherwise, as a script has them: what a page runs as an Effect a script awaits; an id, a day, a
-// time or a cursor is the text it is, still none of another model's; and a list a call answers is the script's to change.
-// One is said that TypeScript's own library leaves out: `filter(Boolean)` keeps no empty value.
+// They are the declarations pages and automations are written against, word for word. One line is added, since it is how a
+// script runs: what a page yields as an Effect, a script awaits.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,32 +42,7 @@ const roots = () => {
 	];
 };
 
-/** A brand's key, which only the page's own values carry: `readonly [brand]: 'PlainDate'`. */
-const BRANDS = /(readonly \[(?:brand|cursor|definition)\]):/g;
-/** What a page's client answers with, by its type argument. */
-const ANSWERS: ReadonlySet<string> = new Set(['Query', 'PageCall']);
-/** `readonly X[]` where a call answers it: the whole answer, the rows of a page (what has a `next`), or a vector to compute with. */
-const answered = ({ parent }: ts.TypeOperatorNode, file: ts.SourceFile): boolean =>
-	ts.isTypeReferenceNode(parent)
-		? ANSWERS.has(parent.typeName.getText(file))
-		: ts.isTypeAliasDeclaration(parent)
-			? parent.name.text === 'Vector'
-			: ts.isPropertySignature(parent) &&
-				ts.isTypeLiteralNode(parent.parent) &&
-				parent.parent.members.some((member) => member.name?.getText(file) === 'next');
 const AWAITED = `declare module "effect/dist/Effect" { interface Effect<out A, out E, out R> extends Promise<A> {} }`;
-/** What the standard library refuses of harmless code: the empty values a `Boolean` filter takes out, and one looked up in a list, set or map (it holds none). */
-const KEPT = [
-	...['Array', 'ReadonlyArray'].map(
-		(list) =>
-			`interface ${list}<T> { filter<S extends T>(keeps: BooleanConstructor): Exclude<S, null | undefined | false | 0 | "">[]; includes(sought: T | null | undefined): boolean }`
-	),
-	...['Set', 'ReadonlySet'].map((set) => `interface ${set}<T> { has(sought: T | null | undefined): boolean }`),
-	...['Map', 'ReadonlyMap'].map(
-		(map) =>
-			`interface ${map}<K, V> { has(sought: K | null | undefined): boolean; get(sought: K | null | undefined): V | undefined }`
-	)
-].join('\n');
 
 /** One reached file: the statements it keeps, the names those import, and what it exports beside its own modifiers. */
 type Unit = {
@@ -214,8 +188,6 @@ export const scriptTypes = (): string => {
 					end: node.argument.end,
 					text: from(importTyped(node))
 				});
-			if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword && answered(node, file))
-				edits.push({ at: node.getStart(file), end: node.type.getStart(file), text: '' });
 			ts.forEachChild(node, walk);
 		};
 		walk(statement);
@@ -225,7 +197,7 @@ export const scriptTypes = (): string => {
 			out += file.text.slice(at, edit.at) + edit.text;
 			at = edit.end;
 		}
-		return (out + file.text.slice(at, statement.end)).replace(BRANDS, '$1?:');
+		return out + file.text.slice(at, statement.end);
 	};
 	// in the program's order: the compiler prints a type's parts in the order of their files
 	const blocks = program
@@ -268,7 +240,6 @@ export const scriptTypes = (): string => {
 		'}',
 		...blocks.flatMap(({ id, lines }) => [`declare module ${JSON.stringify(id)} {`, ...lines, '}']),
 		AWAITED,
-		KEPT,
 		''
 	].join('\n');
 };

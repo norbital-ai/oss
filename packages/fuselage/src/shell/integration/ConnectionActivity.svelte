@@ -4,13 +4,14 @@
 -->
 <script lang="ts" module>
 	import type { Effect as Work } from 'effect';
-	import type { LogQuery, LogRow } from '@norbital-ai/host-api';
+	import type { LogsRead } from '../../decl/workspace-client.ts';
 	import type { SyncDeadLetter, SyncHealth } from '../../engine/sync/health-schema.ts';
+	import type { ShellApi } from '../api-types.ts';
 
 	type Call<A> = Work.Effect<A, { readonly message: string }>;
 	/** Where a connection's activity is read, and who may settle what stopped. */
 	export type ActivitySource = {
-		readonly log: (query: LogQuery) => Call<readonly LogRow[]>;
+		readonly log: ShellApi['logs']['list'];
 		/** Its reads and writes, where the definition syncs. */
 		readonly sync?:
 			| {
@@ -51,7 +52,7 @@
 	} = $props();
 
 	let shown = $state<'all' | 'problems'>('all');
-	let days = $state.raw<Pick<LogQuery, 'since' | 'until'>>({});
+	let days = $state.raw<Pick<LogsRead, 'since' | 'until'>>({});
 	const health = observe_once(() => source.sync?.health(instance) ?? null);
 	const stopped = observe_once(() => source.sync?.stopped?.list(instance) ?? null);
 	const refresh = Effect.suspend(() => Effect.andThen(health.refetch(), stopped.refetch()));

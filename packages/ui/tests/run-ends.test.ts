@@ -41,7 +41,7 @@ const page = Effect.gen(function* () {
 	const { fuselage } = yield* browser(() =>
 		viewFixture({
 			uuid: () => `run-${++minted}`,
-			runs: (automation, { where }) =>
+			runs: { list: ({ automation, where }) =>
 				SubscriptionRef.changes(ledger).pipe(
 					Stream.map((rows) => ({
 						rows: rows.filter(
@@ -50,7 +50,7 @@ const page = Effect.gen(function* () {
 						),
 						next: null
 					}))
-				)
+				) }
 		})
 	);
 	close = mount_edge(ManagedRuntime.make(Layer.empty));

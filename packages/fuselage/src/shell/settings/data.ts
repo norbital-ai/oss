@@ -1,6 +1,6 @@
 // Administrator settings reads and decoded identity/secret operations.
 import { sql } from '../../engine/db/sql.ts';
-import { Effect, Schema } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import type { EngineError } from '../../engine/errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { SecretsShape } from '../../engine/secrets.ts';
@@ -20,18 +20,22 @@ import { SYSTEM } from '../../system/index.ts';
 import { conversational } from '../../engine/integrations/instances.ts';
 import { teamGraph } from '../../engine/identity/graph.ts';
 import * as members from '../../engine/identity/members.ts';
-import { requireAdmin, SIGNUP_KEY, type IdentityHost } from '../../engine/identity/session.ts';
+import { requireAdmin, SIGNUP_CONFIG, SIGNUP_KEY, type IdentityHost } from '../../engine/identity/session.ts';
 import {
 	ACCESS_CONFIG,
 	ACCESS_DEFAULTS,
 	AccessSettings,
+	accessSettings,
 	saveAccessSettings
 } from '../../engine/identity/settings.ts';
-import { AgentSettings, saveAgentSettings } from '../../engine/agent/settings.ts';
+import { AgentSettings, agentSettings, saveAgentSettings } from '../../engine/agent/settings.ts';
+import { isObj } from '../../engine/agent/json.ts';
+import type { AgentChoice, SettingsNow } from '../../decl/workspace-client.ts';
 import {
 	Retention,
 	RETENTION_DEFAULTS,
 	RETENTION_KEY,
+	retentionState,
 	saveRetention
 } from '../../engine/runs/retention.ts';
 import { InvitationRow, KeyRow, Member } from '../api-types.ts';
@@ -409,6 +413,57 @@ export const SettingsOp = Schema.Union([
 	})
 ]);
 export type SettingsOp = typeof SettingsOp.Type;
+
+type Given = { readonly [key: string]: Json };
+/** What a `set_*` names of the stored settings it changes: the keys it leaves out stay as they are. */
+const kept = Effect.fnUntraced(function* (db: Pick<IdentityHost['db'], 'one'>, op: Json | undefined, input: Given) {
+	switch (op) {
+		case 'set_agent': {
+			const stored = yield* agentSettings(db);
+			return { ...stored, ...input, system: { ...stored.system, ...(isObj(input['system']) ? input['system'] : {}) } };
+		}
+		case 'set_retention':
+			return { ...(yield* retentionState(db)).settings, ...input };
+		case 'set_access':
+			return { ...(yield* accessSettings(db)), ...input };
+		default:
+			return input;
+	}
+});
+/** The operation `body` asks for, whole. */
+const whole = <A>(schema: Schema.Decoder<A>) =>
+	Effect.fnUntraced(function* (db: Pick<IdentityHost['db'], 'one'>, { op, input }: Given) {
+		return yield* Schema.decodeUnknownEffect(schema, { onExcessProperty: 'error' })({
+			op,
+			input: isObj(input) ? yield* kept(db, op, input) : input
+		}).pipe(Effect.mapError((error) => FuselageError.make('invalid', 'decode', error.message)));
+	});
+export const settingsOp = whole(SettingsOp);
+export const workspaceSettingsOp = whole(WorkspaceSettingsOp);
+
+/** What of the assistant's settings `ctx.settings` shows and sets. */
+export const agentChoice = ({ system1, system2, models, system }: AgentSettings): AgentChoice => ({
+	system1,
+	system2,
+	models,
+	system: { automations: system.automations }
+});
+/** `ctx.settings.get`: the settings as they stand, in the shape each `set_*` takes. */
+export const settingsNow = Effect.fn('shell.settings_now')(function* (
+	h: Pick<IdentityHost, 'signup'> & { readonly db: Pick<IdentityHost['db'], 'one'> }
+) {
+	const agent = yield* agentSettings(h.db),
+		{ settings: retention } = yield* retentionState(h.db),
+		access = yield* accessSettings(h.db),
+		kept = yield* h.db.one(Schema.Struct({ value: Schema.String }), SIGNUP_CONFIG);
+	const now: SettingsNow = {
+		agent: agentChoice(agent),
+		retention,
+		access,
+		signup: h.signup === undefined ? null : { via: h.signup.via, open: Option.getOrUndefined(kept)?.value !== 'closed' }
+	};
+	return now;
+});
 /** Settings dispatch uses the decoded union; identity owns authorization and database errors. */
 export const applySettings = Effect.fn('shell.settings_op')(function* (
 	h: IdentityHost,
@@ -436,7 +491,7 @@ export const applySettings = Effect.fn('shell.settings_op')(function* (
 			return yield* applyWorkspaceSettings(h, m, auth, op);
 	}
 });
-/** An administrator's settings operation but a secret's, from the Settings page or their Norbius. */
+/** An administrator's settings operation but a secret's, from the Settings page or `ctx.settings`; it answers what is now set. */
 export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(function* (
 	h: IdentityHost,
 	m: EngineManifest,
@@ -446,15 +501,18 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 	yield* requireAdmin(auth);
 	switch (op.op) {
 		case 'setSignup':
-			return yield* members.setSignup(h, auth, op.input.open);
+			yield* members.setSignup(h, auth, op.input.open);
+			return op.input;
 		case 'invite':
 			return yield* members.invite(h, auth, op.input);
 		case 'inviteMany':
 			return yield* members.inviteMany(h, auth, op.input.invitations);
 		case 'revokeInvitation':
-			return yield* members.revokeInvitation(h, auth, op.input.id);
+			yield* members.revokeInvitation(h, auth, op.input.id);
+			return op.input;
 		case 'resendInvitation':
-			return yield* members.resendInvitation(h, auth, op.input.id);
+			yield* members.resendInvitation(h, auth, op.input.id);
+			return op.input;
 		case 'endSessions':
 			return yield* members.endSessions(h, auth, op.input.id);
 		case 'issueKey':
@@ -474,11 +532,13 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 					)
 				);
 			yield* saveAgentSettings(h.db, op.input);
-			return null;
+			return agentChoice(op.input);
 		}
 		case 'set_retention':
-			return yield* saveRetention(h.db, op.input).pipe(Effect.as(null));
+			yield* saveRetention(h.db, op.input);
+			return op.input;
 		case 'set_access':
-			return yield* saveAccessSettings(h.db, op.input).pipe(Effect.as(null));
+			yield* saveAccessSettings(h.db, op.input);
+			return op.input;
 	}
 });

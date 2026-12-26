@@ -7,7 +7,7 @@ import type { Actor } from './access/actor.ts';
 import type { ApprovalFlow, Verdict } from './access/policy.ts';
 import type { ActConflict, ActRefused, ReadFailed, Refusal } from './errors.ts';
 import type { ActUnknown } from './errors/act.ts';
-import type { Checked, Exact, InputOf, Simplify } from './fields.ts';
+import type { Checked, Exact, Given, InputOf, Simplify } from './fields.ts';
 import type {
 	AuthoredModelName,
 	AutomationName,
@@ -116,7 +116,7 @@ export type ListRow<C> = Simplify<
 export type IndexSearch<C> =
 	| { [I in IndexName<C>]: { readonly [P in I]: InputOf<IndexInput<C, I>> } }[IndexName<C>]
 	| (HasSemantic<C> extends true
-			? { readonly semantic: string | { readonly record: Id<C & string> } }
+			? { readonly semantic: string | { readonly record: Given<Id<C & string>> } }
 			: never);
 // ── aggregates ──
 type Unit = 'day' | 'week' | 'month' | 'quarter' | 'year';
@@ -217,7 +217,7 @@ type Asked<Row, A> = Row & {
 type Extreme<V> = V extends DatePeriod ? PlainDate : V extends InstantPeriod ? Instant : V;
 /** Where a record's `history` ends: an instant, a revision, or just before an approval request. */
 export type HistoryOptions<C = string> = {
-	at?: { instant: Instant } | { revision: number } | { before: RequestId };
+	at?: { instant: Given<Instant> } | { revision: number } | { before: RequestId };
 	/** The query whose fields each revision shows (`default` when absent); the caller must hold it. */
 	name?: QueryName<C>;
 };
@@ -247,8 +247,8 @@ export type QueryRead<C, N = 'default'> = {
 	order_by?: OrderBy<C, N>;
 	/** 1 to 10,000. Without it, every row, refused past 10,000 (`too_large`). */
 	limit?: number;
-	/** The previous page's `next`. */
-	after?: Cursor;
+	/** The previous page's `next`; null asks for the first. */
+	after?: Cursor | null;
 	/** Words, or a named index. Best match first; with `order_by`, only the rows matching every word. */
 	search?: string | IndexSearch<C>;
 	/** What this read does without: a field, a joined relation, or a field of one (`'lines'`, `'lines.notes'`). The answer has none of it. */
@@ -269,7 +269,7 @@ export type QueryRead<C, N = 'default'> = {
 	 * approval, a held row as it stood before its request (none, if the request created it), as a page or an aggregate.
 	 * It keeps its `$approval`: only its request changes it.
 	 */
-	as_of?: Instant | 'write' | 'approved';
+	as_of?: Given<Instant> | 'write' | 'approved';
 };
 /** The general shape a read literal is inferred against (the constraint, not the check); JSON only, so a function is never a `where`. */
 export type ReadBase<C> = {
@@ -278,11 +278,11 @@ export type ReadBase<C> = {
 	readonly where?: { readonly [key: string]: unknown };
 	readonly order_by?: unknown;
 	readonly limit?: number;
-	readonly after?: Cursor;
+	readonly after?: Cursor | null;
 	readonly search?: unknown;
 	readonly omit?: readonly string[];
 	readonly aggregate?: object;
-	readonly as_of?: Instant | 'write' | 'approved';
+	readonly as_of?: Given<Instant> | 'write' | 'approved';
 };
 /** Totals answer no rows: what a read asking for them leaves out. */
 type TotalsOnly<R> = R extends { readonly aggregate: object }
@@ -412,7 +412,7 @@ export interface CallerQuery extends BatchedQuery {
 	 */
 	history<C extends string>(
 		model: Is<C, ReadableName>,
-		id: NoInfer<Id<C>>,
+		id: NoInfer<Given<Id<C>>>,
 		options?: HistoryOptions<C>
 	): Eff<readonly Revision[], ReadFailed>;
 }
@@ -555,19 +555,19 @@ export type Callable = {
  */
 export type WriteInput<N> = N extends `${infer C}.${infer V}`
 	? V extends 'create'
-		? readonly (CreateInput<C> & { readonly id?: Id<C> })[]
+		? readonly (Given<CreateInput<C>> & { readonly id?: Given<Id<C>> })[]
 		: V extends 'import'
 			? ImportInput<C>
 			: V extends 'update'
-				? readonly { target: WriteTarget<C>; set: UpdateInput<C> }[]
+				? readonly { target: Given<WriteTarget<C>>; set: Given<UpdateInput<C>> }[]
 				: V extends 'delete'
-					? readonly { target: WriteTarget<C> }[]
+					? readonly { target: Given<WriteTarget<C>> }[]
 					: V extends 'erase'
 						? [EraseField<C>] extends [never]
 							? never
 							: {
-									readonly target: WriteTarget<C> | readonly WriteTarget<C>[];
-									readonly set?: { readonly [F in EraseField<C>]?: WriteColumnValue<C, F> };
+									readonly target: Given<WriteTarget<C>> | readonly Given<WriteTarget<C>>[];
+									readonly set?: { readonly [F in EraseField<C>]?: Given<WriteColumnValue<C, F>> };
 								}
 						: never
 	: never;
@@ -576,7 +576,7 @@ export type WriteInput<N> = N extends `${infer C}.${infer V}`
  * its own CPU budget, all inside the import's one transaction: any refusal rolls back the whole file.
  */
 export type ImportInput<C> = {
-	readonly rows: readonly CreateInput<C>[];
+	readonly rows: readonly Given<CreateInput<C>>[];
 	/** `refuse` refuses a row already on file. */
 	readonly on_conflict: 'update' | 'keep' | 'refuse';
 	/** A row not on file: `create` (the default) or `skip`, which only updates rows already on file. */
@@ -805,10 +805,10 @@ export type Change<Before, Set, After> = {
  */
 export type CarriedWrites = {
 	readonly [N in AuthoredModelName]?: {
-		readonly create?: readonly CreateSet<N>[];
+		readonly create?: readonly Given<CreateSet<N>>[];
 		readonly update?: readonly {
-			readonly target: WriteTarget<N>;
-			readonly set: UpdateSet<N>;
+			readonly target: Given<WriteTarget<N>>;
+			readonly set: Given<UpdateSet<N>>;
 		}[];
 	};
 };

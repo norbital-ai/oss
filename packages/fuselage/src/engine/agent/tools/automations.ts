@@ -73,7 +73,7 @@ const scheduledSummary = (rows: readonly (typeof ScheduledRow.Type)[]): Json => 
 				}),
 		...(next === undefined
 			? {}
-			: { next_due: next.due, follow: 'tools.runs({ automation })' })
+			: { next_due: next.due, follow: 'ctx.runs.list({ automation })' })
 	};
 };
 
@@ -170,7 +170,7 @@ export const runJob = Effect.fn('AgentTool.runJob')(function* (
 		alias: run,
 		...(jobs.has(run) ? {} : { id: run }),
 		done: (id, result) => `[job ${id} done] ${label} ${of} → ${endOf(result)}`,
-		more: `Read the run whole with tools.runs({ id: ${JSON.stringify(run)} }) in run_js.`
+		more: `Read the run whole with ctx.runs.list({ where: { id: { eq: ${JSON.stringify(run)} } } }) in run_js.`
 	});
 	return { job, note: ENDS };
 });

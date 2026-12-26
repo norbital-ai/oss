@@ -108,7 +108,7 @@ const summaryOf = (
 		...(Array.isArray(summary)
 			? {
 					sheets: summary,
-					note: `its rows: ${run}; input.files[0].bytes hold JSON { sheets: [{ name, columns, rows }] }${source === undefined ? '' : `; the sheet itself as a PDF: tools.convert({ id: '${source}', to: 'pdf' })`}${pictures}`
+					note: `its rows: ${run}; input.files[0].bytes hold JSON { sheets: [{ name, columns, rows }] }${source === undefined ? '' : `; the sheet itself as a PDF: ctx.convert.document({ file: { id: '${source}' } }, { to: 'pdf', name: 'sheet.pdf' })`}${pictures}`
 				}
 			: { data: summary, note: `its data: ${run}${pictures}` })
 	});

@@ -6,7 +6,8 @@ automation), by the days it was written, by what went wrong, or by its words. --
 	import { Debounced } from '@norbital-ai/ui/behaviors';
 	import { Cluster } from '@norbital-ai/ui/layout';
 	import { observe_once } from '@norbital-ai/ui/effect';
-	import type { LogMaker, LogQuery } from '@norbital-ai/host-api';
+	import type { LogMaker } from '@norbital-ai/host-api';
+	import type { LogsRead } from '../../decl/workspace-client.ts';
 	import type { ShellApi } from '../api-types.ts';
 	import LogDays from './LogDays.svelte';
 	import LogFeed from './LogFeed.svelte';
@@ -44,7 +45,7 @@ automation), by the days it was written, by what went wrong, or by its words. --
 	let shown = $state<'all' | 'problems'>('all');
 	let technical = $state(false);
 	let text = $state('');
-	let days = $state.raw<Pick<LogQuery, 'since' | 'until'>>({});
+	let days = $state.raw<Pick<LogsRead, 'since' | 'until'>>({});
 	const words = new Debounced(() => text.trim(), 300);
 	onDestroy(words.cancel);
 
@@ -145,7 +146,7 @@ automation), by the days it was written, by what went wrong, or by its words. --
 	</Cluster>
 	<LogFeed
 		{ctx}
-		read={api.logs}
+		read={api.logs.list}
 		{query}
 		problems={shown === 'problems'}
 		{technical}

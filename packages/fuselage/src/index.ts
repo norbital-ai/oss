@@ -98,15 +98,10 @@ export type {
 } from './decl/values.ts';
 export type { LayerWhere, OrderBy, Where } from './decl/where.ts';
 export type {
-	AuditLedgerRequest,
-	CodeModeAdminSettingsOp,
-	CodeModeConvertInput,
 	CodeModeFfmpegInput,
 	CodeModeFfmpegResult,
 	CodeModeFileRef,
 	CodeModeFileVersion,
-	CodeModeGeocodeHit,
-	CodeModeGeocodeInput,
 	CodeModeHistoryResult,
 	CodeModeHttpRequest,
 	CodeModeHttpResponse,
@@ -117,21 +112,31 @@ export type {
 	CodeModeMemoryTitle,
 	CodeModeMessageItem,
 	CodeModeMessagesResult,
-	CodeModeNotificationSettingsOp,
 	CodeModeQueryShown,
 	CodeModeReadFileAnswer,
 	CodeModeReadFileById,
 	CodeModeReadMessagesInput,
 	CodeModeScriptInput,
-	CodeModeSettingsInput,
-	CodeModeSettingsResult,
 	CodeModeTools,
-	LogLedgerRow,
-	LogsLedgerRequest,
-	RunLedgerRow,
-	RunsLedgerRequest,
 	ScriptCtx
 } from './decl/code-mode.ts';
+export type {
+	AgentChoice,
+	AuditDetail,
+	AuditLine,
+	AuditRead,
+	Invitee,
+	LogLine,
+	LogsRead,
+	NoticeChoice,
+	Run,
+	Runs,
+	RunsRead,
+	RunsWhere,
+	Settings,
+	SettingsNow,
+	WorkspaceClient
+} from './decl/workspace-client.ts';
 export type { AutomationCtx, EffectCtx } from './decl/runtime/automation.ts';
 export type {
 	CronTrigger,
@@ -140,6 +145,8 @@ export type {
 	NoticeAttachment,
 	NoticeLink,
 	Notify,
+	DocumentOptions,
+	DocumentSource,
 	Recipient,
 	Request,
 	Schedule,

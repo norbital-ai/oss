@@ -8,7 +8,9 @@ import {
 	type Type
 } from '@typescript/native/unstable/async';
 
-const LIMIT = { depth: 3, shape: 60, literals: 100 } as const;
+const LIMIT = { depth: 3, shape: 60, literals: 100, id: 60 } as const;
+/** A type whose value may be written out: an id, of the models it may be of, a day, an instant or a time of day. */
+const WRITTEN = /^(?:(?:Instance)?Id\b|(?:PlainDate|Instant|PlainTime)$)/;
 /** A member no literal sets: `never`, `undefined`, or an `error:` text. */
 const UNSET = /^$|^never$|^undefined$|^"error: /;
 /** An object of one required key, as `structureOf` writes it: the key, and what it holds. */
@@ -39,6 +41,8 @@ export const structureOf = async (c: Project['checker'], root: Type): Promise<st
 	const union = (said: readonly string[]): string => {
 		const arms = new Set(said.filter((arm) => arm !== 'undefined' && arm !== 'never'));
 		if (arms.has('true') && arms.delete('false')) (arms.delete('true'), arms.add('boolean'));
+		// an id written out is an id, a day a day: the pattern its text has says nothing more
+		if ([...arms].some((arm) => WRITTEN.test(arm))) for (const arm of arms) if (arm.startsWith('`')) arms.delete(arm);
 		// arms of one key each (`{ a: X } | { b: X }`) are one arm of either key
 		const keyed = Map.groupBy(arms, (arm) => ONE_KEY.exec(arm)?.[2]),
 			literals = [...arms].filter((arm) => arm.startsWith('"'));
@@ -66,7 +70,11 @@ export const structureOf = async (c: Project['checker'], root: Type): Promise<st
 		const inner = (item: Type) => open(item, above, [...within, type.id]);
 		const alias = (await type.getAliasSymbol())?.name;
 		if (type.isUnionType() && alias === 'Json') return 'Json';
-		if (alias === 'Id' || alias === 'InstanceId') return 'Id';
+		if (alias === 'Id' || alias === 'InstanceId') {
+			// (an id of any of many models is an id)
+			const id = await text(type);
+			return id.length > LIMIT.id ? alias : id;
+		}
 		if (type.isUnionType()) return union(await Promise.all((await type.getTypes()).map(inner)));
 		if (type.isTypeReference() && ((await c.isArrayType(type)) || (await c.isTupleType(type)))) {
 			const of = await Promise.all((await c.getTypeArguments(type)).map(inner));

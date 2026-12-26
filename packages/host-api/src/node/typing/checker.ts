@@ -8,12 +8,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Duration, Effect, Exit, Option, Queue } from 'effect';
 import { transformSync } from 'rolldown/experimental';
-import type {
-	DescribedType,
-	ScriptCheckInput,
-	ScriptCheckResult,
-	ScriptDiagnostic,
-	TypeDescribeInput
+import {
+	COMPILER_OPTIONS,
+	type DescribedType,
+	type ScriptCheckInput,
+	type ScriptCheckResult,
+	type ScriptDiagnostic,
+	type TypeDescribeInput
 } from '../../typing.ts';
 import { startCompiler, TypingError, type Compiler } from './process.ts';
 import { aliases, language, type Language } from './view.ts';
@@ -82,15 +83,7 @@ const SCOPE = '.norbital/code-mode-scope.d.ts';
 const SCRIPT = '.norbital/code-mode-script.ts';
 const PRIVATE = '.norbital/private/';
 
-const COMMON = {
-	target: 'ES2024',
-	module: 'ESNext',
-	moduleResolution: 'bundler',
-	skipLibCheck: true,
-	noEmit: true,
-	lib: ['ES2024'],
-	types: []
-};
+const COMMON = { ...COMPILER_OPTIONS, lib: ['ES2025'], types: [] };
 /** One check's project beside the workspace's types, and what is asked of it. */
 type Question<A> = {
 	readonly files: readonly (readonly [string, string])[];
@@ -392,7 +385,7 @@ const modulesQuestion = (
 		...modules.map(([name, text]) => [`${PRIVATE}${name}`, text] as const)
 	],
 	entries: [SCOPE, ...modules.map(([name]) => `${PRIVATE}${name}`)],
-	options: { strict: false, allowImportingTsExtensions: true, noUncheckedSideEffectImports: true },
+	options: { allowImportingTsExtensions: true, noUncheckedSideEffectImports: true },
 	tooMuch: TOO_MUCH,
 	answer: async (s, root) => {
 		for (const [name] of modules) {
@@ -418,7 +411,7 @@ const modulesQuestion = (
 const typesQuestion = (input: TypeDescribeInput): Question<readonly DescribedType[]> => ({
 	files: [[PROBE, aliases(input.preamble, input.expressions)]],
 	entries: namesIn(input.preamble) === NAMES ? [NAMES, PROBE] : [PROBE],
-	options: { strict: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true },
+	options: {},
 	tooMuch: input.expressions.map((): DescribedType => ({
 		ok: false,
 		error:
@@ -446,11 +439,6 @@ const typesQuestion = (input: TypeDescribeInput): Question<readonly DescribedTyp
 
 /** The function a script is checked as the body of. */
 const SCRIPT_BODY = '__codeModeMain';
-/**
- * The compiler's codes for a value whose type nobody wrote. `strict` without them would be `noImplicitAny: false`, under
- * which a list that starts empty holds nothing for good.
- */
-const NO_TYPE_WRITTEN: ReadonlySet<number> = new Set([7005, 7006, 7019, 7022, 7023, 7024, 7031, 7034, 7053]);
 /** Past this a message is the compiler spelling a type out. */
 const MESSAGE_CHARS = 3000;
 
@@ -470,11 +458,11 @@ const scriptQuestion = (input: ScriptCheckInput): Question<ScriptCheckResult> =>
 			[SCRIPT, wrapped]
 		],
 		entries: [...(namesIn(input.scopeDts) === NAMES ? [NAMES] : []), FILE_TYPES, SCOPE, SCRIPT],
-		options: { strict: true, exactOptionalPropertyTypes: true, useUnknownInCatchVariables: false, noErrorTruncation: true },
+		options: { noErrorTruncation: true },
 		tooMuch: TOO_MUCH,
 		answer: async (s, root) => {
 			const found = (await s.diagnostics([`${root}/${SCRIPT}`])).filter(
-				({ category, code }) => category === 'error' && !NO_TYPE_WRITTEN.has(code)
+				({ category }) => category === 'error'
 			);
 			if (found.length === 0) return { ok: true, js: bodyOf(wrapped), warnings: [] };
 			const lines = input.code.split('\n').length;

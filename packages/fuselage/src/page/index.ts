@@ -1,9 +1,7 @@
 // Page types and standalone helpers. The shell hands each component its own context.
 import type { ViewNames } from '../decl/ctx.ts';
-import type { AutomationName, Is } from '../decl/names.ts';
 import type { Id } from '../decl/values.ts';
-import type { StartInput } from '../decl/runtime/facilities.ts';
-import type { RunState } from '../protocol/shell-schemas.ts';
+import type { WorkspaceClient } from '../decl/workspace-client.ts';
 import type { PageFuselage } from './page-fuselage.ts';
 import type { ShellFuselage } from '../shell/runtime.ts';
 import type { PublicClient } from '../shell/public/client.ts';
@@ -27,12 +25,13 @@ export type IntegrationViewProps = { ctx: PageContext; connection: Id<'sys_integ
 /**
  * A page's `ctx`: the typed page operations (`PageFuselage`), the page's locale and zone, the viewer's `catalog` (the models
  * and queries it may read and write), the `device` it runs on, `href` to app pages, the workspace `org`, the agent panel,
- * integration instance controls and the run ledger (`runs`). Its `ui` is what every `@norbital-ai/ui` view takes, so a
+ * integration instance controls, and the workspace's runs, log, audit trail and settings (`WorkspaceClient`). Its `ui` is what every `@norbital-ai/ui` view takes, so a
  * page passes `ctx` whole (`<Table {ctx} of="projects">`). Nothing else of the shell client is the page's.
  */
 export interface PageContext
 	extends PageFuselage,
 		UiContext,
+		WorkspaceClient,
 		Pick<
 			ShellFuselage,
 			| 'locale'
@@ -46,26 +45,8 @@ export interface PageContext
 			| 'integration_offers'
 			| 'integration_ui'
 			| 'integration_sync_health'
-			| 'integration_log'
 			| 'personal_connections'
-		> {
-	/**
-	 * The run ledger, live: the newest `limit` runs of `automation` the viewer may see that `where` matches, newest first.
-	 * The host filters before it counts, and an `input` condition matches only a run whose input the viewer may read.
-	 * `stop(id)` stops one.
-	 */
-	runs: (<const A extends string>(
-		automation: Is<A, AutomationName>,
-		options: NoInfer<{ readonly where?: RunsWhere<A>; readonly limit: number }>
-	) => ReturnType<ShellFuselage['runs']>) &
-		Pick<ShellFuselage['runs'], 'stop'>;
-}
-/** `ctx.runs`' `where`: equality on a run's `id`, its `status` or the whole input automation `A` declares. */
-type RunsWhere<A> = {
-	readonly id?: { readonly eq: string };
-	readonly status?: { readonly eq: RunState };
-	readonly input?: { readonly eq: StartInput<A> };
-};
+		> {}
 /**
  * A public page's `ctx`: `PageContext`'s counterpart for apps whose audience is not members, over the public client.
  *

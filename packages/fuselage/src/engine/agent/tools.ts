@@ -50,12 +50,8 @@ export {
 
 function bindGeocode({ geocoder }: ToolContext, add: AddTool): void {
 	if (geocoder === undefined) return;
-	add(geocodeTool, function* ({ query, reverse }) {
-		const hits =
-			reverse === undefined
-				? yield* geocoder.search(query ?? '')
-				: [yield* geocoder.reverse(reverse)].filter((hit) => hit !== null);
-		return ok(hits.slice(0, 8).map(({ label, address, point }) => ({ label, address, location: point })));
+	add(geocodeTool, function* (asked) {
+		return ok('query' in asked ? yield* geocoder.search(asked.query) : yield* geocoder.reverse(asked.reverse));
 	});
 }
 
@@ -129,7 +125,7 @@ export const catalogue = Effect.fn('AgentTool.catalogue')(function* (x: ToolCont
 
 	return {
 		direct: offered.filter((tool) => tool.caller !== 'script'),
-		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, client: agent ? 'writes' : 'reads', described: true, settings: scope.settings }),
+		api: e.guest === undefined ? '' : codeModeApi(scripted, { http: httpGranted, client: agent ? 'writes' : 'reads', described: true, held: (entry) => table.get(entry) !== undefined, settings: scope.settings }),
 		available: [...offered, ...mcpTools],
 		index: catalogueIndex(
 			e.manifest,
