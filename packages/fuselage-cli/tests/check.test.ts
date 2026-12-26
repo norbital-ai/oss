@@ -1641,13 +1641,38 @@ describe('fuselage check', () => {
 							arms: { a: { x: { kind: 'text' } }, b: { y: { kind: 'int' } } }
 						}
 					}
+				},
+				allowed_address: {
+					description: 'Allowed optional address beside enum',
+					fields: {
+						status: { kind: 'enum', values: ['active', 'inactive'] },
+						address: { kind: 'object', fields: sixOptional }
+					}
 				}
 			}
 		};
-		const found = checkRules(m, { automations: [] }, (_r, n) => n).filter(
-			(f) => f.code === 'schema/flat-optional-custom-field'
-		);
-		expect(found.map((f) => f.path)).toEqual(['bad_direct', 'bad_custom']);
+		const found = sourceRules(
+			m,
+			new Map([
+				[
+					'src/data/model/bad_direct/+model.ts',
+					"export default model('bad_direct', { fields: { kind: { kind: 'enum', values: ['a', 'b'] }, details: { kind: 'object', fields: {} } } });"
+				],
+				[
+					'src/data/model/bad_custom/+model.ts',
+					"export default model('bad_custom', { fields: { log_kind: { kind: 'enum', values: ['fuel', 'service'] }, payload: { kind: 'custom', of: 'flat_bag' } } });"
+				],
+				[
+					'src/data/model/allowed_address/+model.ts',
+					"// fuselage-check:allow flat-optional-custom-field -- optional postal address\nexport default model('allowed_address', { fields: { status: { kind: 'enum', values: ['active', 'inactive'] }, address: { kind: 'object', fields: {} } } });"
+				]
+			]),
+			[]
+		).filter((f) => f.code === 'schema/flat-optional-custom-field');
+		expect(found.map((f) => f.path)).toEqual([
+			'src/data/model/bad_direct/+model.ts',
+			'src/data/model/bad_custom/+model.ts'
+		]);
 		expect(found[0]?.message).toContain("kind: 'union'");
 		expect(found[1]?.message).toContain("by: 'log_kind'");
 	});
@@ -2133,17 +2158,19 @@ describe('fuselage check', () => {
 			'<div class="md:grid-cols-2 sm:flex">D</div>',
 			'<Stack class="flex gap-2">E</Stack>',
 			'<Grid class="grid-cols-3">F</Grid>',
+			'<Bound class="w-[20rem] flex">G</Bound>',
 			'<!-- fuselage-check:allow banned-layout-class -- legacy canvas -->',
 			'<div class="mt-4 h-screen">Allowed</div>',
 			'<div class="overflow-hidden transition-colors ease-in-out scale-95">Clean</div>',
-			'<Stack gap="sm" class="bg-card border">Clean primitive</Stack>'
+			'<Stack gap="sm" class="bg-card border">Clean primitive</Stack>',
+			'<Frame ratio="square" class="shrink-0 overflow-hidden absolute">Clean frame</Frame>'
 		].join('\n');
 		const found = sourceRules(
 			emptyManifest,
 			new Map([['src/app/ops/+home.page.svelte', page]]),
 			[]
 		).filter((f) => f.code === 'check/banned-layout-class');
-		expect(found.map((f) => f.line)).toEqual([1, 2, 2, 3, 4, 5, 6]);
+		expect(found.map((f) => f.line)).toEqual([1, 2, 2, 3, 4, 5, 6, 7]);
 	});
 
 	it('flags form-structure anti-patterns and Scroll wrapping Board or Scroll (check/form-structure, check/scroll-ownership)', () => {
@@ -2152,16 +2179,19 @@ describe('fuselage check', () => {
 			'<Inline><TimeInput /><TimeInput /></Inline>',
 			'<Inline><FieldControl label="A"><TimeInput /></FieldControl><FieldControl label="B"><TimeInput /></FieldControl></Inline>',
 			'<Form><Grid><Field name="a" /></Grid></Form>',
-			'<Form><Grid minimum="card"><Field name="a" /></Grid></Form>',
+			'<Form><Grid minimum="card"><Surface><FieldControl label="A"><Input /></FieldControl></Surface></Grid></Form>',
 			'<Form><Grid minimum="compact"><Field name="a" /></Grid></Form>',
 			'<Form><Grid tracks={2}><Field name="a" /></Grid></Form>',
 			'<Split><Form><Grid><Field name="a" /></Grid></Form></Split>',
-			'{#if a}<TimeInput />{:else}<TimeInput />{/if}',
+			'<Stack><Label>Options</Label><Checkbox /><Checkbox /></Stack>',
+			'<Stack><TimeInput /><TimeInput /></Stack>',
+			'{#if a}<Inline><TimeInput /></Inline>{:else}<Inline><TimeInput /></Inline>{/if}',
 			'<!-- fuselage-check:allow form-structure -- bespoke picker -->',
-			'<Stack><Label>Allowed</Label></Stack>',
+			'<Stack><Label>Allowed</Label><Input /></Stack>',
 			'<Scroll name="a"><Board {ctx} of="orders" /></Scroll>',
 			'<Scroll name="outer"><Scroll name="inner"><div /></Scroll></Scroll>',
-			'<Scroll name="outer"><Scroll name="strip" axis="x"><div /></Scroll></Scroll>'
+			'<Scroll name="outer"><Scroll name="strip" axis="x"><div /></Scroll></Scroll>',
+			'<Scroll name="outer"><Popover.Content><Scroll name="menu"><div /></Scroll></Popover.Content></Scroll>'
 		].join('\n');
 		const findings = sourceRules(
 			emptyManifest,
@@ -2169,28 +2199,33 @@ describe('fuselage check', () => {
 			[]
 		);
 		expect(findings.filter((f) => f.code === 'check/form-structure').map((f) => f.line)).toEqual([
-			1, 2, 3, 4, 5
+			1, 2, 3, 4
 		]);
 		expect(findings.filter((f) => f.code === 'check/scroll-ownership').map((f) => f.line)).toEqual([
-			12, 13
+			14, 15
 		]);
 	});
 
-	it('flags empty committed migration data steps unless filled or accepted (check/empty-migration-data-step)', () => {
+	it('flags empty newly generated migration data steps while preserving legacy history and comment edge cases (check/empty-migration-data-step)', () => {
 		const found = migrationFileRules([
 			{
 				name: '0002_schema.sql',
 				sql: [
 					'-- step data:orders.payload (data)',
-					'-- hazard: shape changed',
+					'-- action-required: write an idempotent UPDATE transform over orders here',
 					'/* TODO backfill */',
 					'-- step check:orders.payload (validating)',
 					'do $$ begin end $$;',
-					'-- step data:orders.filled (data)',
+					'-- step data:orders.comment_trap (data)',
+					'-- action-required: write an idempotent UPDATE transform over orders here',
+					'-- note /* not a block comment start',
 					'update "orders" set "filled" = \'{}\'::jsonb where "filled" is null;',
+					'-- closing */ marker',
 					'-- step data:orders.noop (data)',
+					'-- action-required: write an idempotent UPDATE transform over orders here',
 					'-- accept: data:orders.noop',
-					'-- widening only'
+					'-- step data:orders.legacy (data)',
+					'-- Transform them here (an UPDATE over orders)'
 				].join('\n')
 			}
 		]);
@@ -2199,23 +2234,41 @@ describe('fuselage check', () => {
 		]);
 	});
 
-	it('flags sync-unchanged, cron-polling, cron-missing-rest and wasteful ai-infer-mode', () => {
+	it('flags sync-unchanged, cron-polling, cron-missing-rest and wasteful ai-infer-mode with zero false positives on non-cursor, DB-free, windowed, dynamic-zone, annual or notify jobs', () => {
 		const m: EngineManifest = {
 			...emptyManifest,
+			integrations: {
+				erp: { description: 'ERP', driver: 'http' },
+				crm: { description: 'CRM', driver: 'http' },
+				rates: { description: 'Rates', driver: 'http' },
+				cal: { description: 'Calendar', driver: 'calendar' },
+				mail: { description: 'Mail', driver: 'email' }
+			},
 			exposures: {
 				orders: {
 					queries: { default: { orders: { fields: 'all' } } },
 					syncs: {
 						erp: { with: 'erp', read: true, policies: ['sync'] },
 						crm: { with: 'crm', read: true, policies: ['sync'] },
+						rates: { with: 'rates', read: true, policies: ['sync'] },
+						cal: { with: 'cal', read: true, policies: ['sync'] },
+						mail: { with: 'mail', read: true, policies: ['sync'] },
 						csv: { with: 'file', read: true }
 					}
 				}
 			},
 			automations: {
 				poll: { description: 'Poll', policies: ['desk'], on: [{ cron: '*/5 * * * *', rest: '24h' }] },
+				windowed: { description: 'Windowed', policies: ['desk'], on: [{ cron: '*/10 9 * * 1', rest: '24h' }] },
 				sweep: { description: 'Sweep', policies: ['desk'], on: [{ cron: '0 2 * * *' }] },
 				sweep_rest: { description: 'Rest', policies: ['desk'], on: [{ cron: '0 2 * * *', rest: '24h' }] },
+				annual: { description: 'Annual', policies: ['desk'], on: [{ cron: '0 0 1 1 *' }] },
+				dynamic_zone: {
+					description: 'Zone',
+					policies: ['desk'],
+					on: [{ cron: '0 2 * * *', zone: { model: 'sites', field: 'tz' } }]
+				},
+				notify_alert: { description: 'Alert', policies: ['desk'], on: [{ cron: '0 8 * * *' }] },
 				digest: { description: 'Digest', policies: ['desk'], on: [{ cron: '0 9 * * *' }] },
 				suppressed: { description: 'Suppressed', policies: ['desk'], on: [{ cron: '*/5 * * * *' }] }
 			}
@@ -2223,15 +2276,28 @@ describe('fuselage check', () => {
 		const sources = new Map<string, string>([
 			[
 				'src/data/model/orders/+erp.sync.ts',
-				"import { sync } from '@norbital-ai/fuselage';\nexport default sync('orders', 'erp', { with: 'erp', read: function* (_i, ctx) { return { rows: [] }; } });"
+				"import { sync } from '@norbital-ai/fuselage';\nexport default sync('orders', 'erp', { with: 'erp', read: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); return { rows: [] }; } });"
 			],
 			[
 				'src/data/model/orders/+crm.sync.ts',
-				"import { sync } from '@norbital-ai/fuselage';\nimport { pull } from './helper.ts';\nexport default sync('orders', 'crm', { with: 'crm', read: pull });"
+				"import { sync } from '@norbital-ai/fuselage';\nimport { pull } from './barrel.ts';\nexport default sync('orders', 'crm', { with: 'crm', read: pull });"
 			],
+			['src/data/model/orders/barrel.ts', "export { pull } from './helper.ts';"],
 			[
 				'src/data/model/orders/helper.ts',
-				'export function* pull(input) { if (input.local_unchanged) return { rows: [] }; return { rows: [] }; }'
+				"export function* pull(input, ctx) { if (input.local_unchanged) return { rows: [] }; yield* ctx.query.orders({ name: 'default' }); return { rows: [] }; }"
+			],
+			[
+				'src/data/model/orders/+rates.sync.ts',
+				"import { sync } from '@norbital-ai/fuselage';\nexport default sync('orders', 'rates', { with: 'rates', read: function* () { return { rows: [] }; } });"
+			],
+			[
+				'src/data/model/orders/+cal.sync.ts',
+				"import { sync } from '@norbital-ai/fuselage';\nexport default sync('orders', 'cal', { with: 'cal', read: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); return { rows: [] }; } });"
+			],
+			[
+				'src/data/model/orders/+mail.sync.ts',
+				"import { sync } from '@norbital-ai/fuselage';\nexport default sync('orders', 'mail', { with: 'mail', read: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); return { rows: [] }; } });"
 			],
 			[
 				'src/data/model/orders/+csv.sync.ts',
@@ -2242,6 +2308,10 @@ describe('fuselage check', () => {
 				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '*/5 * * * *', rest: '24h' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
 			],
 			[
+				'src/automation/+windowed.automation.ts',
+				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '*/10 9 * * 1', rest: '24h' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
+			],
+			[
 				'src/automation/+sweep.automation.ts',
 				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 2 * * *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'hi', output: { kind: 'text' } }); yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'hi', output: { kind: 'text' } }); yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'hi', tools: ['read'] }); yield* ctx.ai.sys_2.infer({ mode: 'multi', prompt: 'hi', files: [] }); } });"
 			],
@@ -2250,12 +2320,24 @@ describe('fuselage check', () => {
 				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 2 * * *', rest: '24h' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
 			],
 			[
+				'src/automation/+annual.automation.ts',
+				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 0 1 1 *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
+			],
+			[
+				'src/automation/+dynamic_zone.automation.ts',
+				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 2 * * *', zone: { model: 'sites', field: 'tz' } }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
+			],
+			[
+				'src/automation/+notify_alert.automation.ts',
+				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 8 * * *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); yield* ctx.notify({ title: 'alert', to: [] }); } });"
+			],
+			[
 				'src/automation/+digest.automation.ts',
 				"import { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '0 9 * * *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); yield* ctx.send('wa', { to: 'x', text: 'hi' }); } });"
 			],
 			[
 				'src/automation/+suppressed.automation.ts',
-				"// fuselage-check:allow cron-polling cron-missing-rest -- intentional heartbeat\nimport { automation } from '@norbital-ai/fuselage';\nexport default automation({ on: [{ cron: '*/5 * * * *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
+				"// Comment mentioning automation (foo) does not shift declaration line\nimport { automation } from '@norbital-ai/fuselage';\n// fuselage-check:allow cron-polling cron-missing-rest -- intentional heartbeat\nexport default automation({ on: [{ cron: '*/5 * * * *' }], policies: ['desk'], run: function* (_i, ctx) { yield* ctx.query.orders({ name: 'default' }); } });"
 			]
 		]);
 		const found = sourceRules(m, sources, []).filter((f) =>

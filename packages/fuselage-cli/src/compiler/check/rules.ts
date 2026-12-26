@@ -246,31 +246,6 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 				`${f}: text field compared against closed literal(s) (${listed}); declare it { kind: 'enum', values: [${listed}] }`
 			);
 		}
-		const enumSiblings = Object.entries(spec.fields)
-			.filter(([, field]) => field.kind === 'enum')
-			.map(([fieldName]) => fieldName);
-		if (enumSiblings.length > 0) {
-			for (const [f, k] of Object.entries(spec.fields)) {
-				const resolved = k.kind === 'custom' ? m.custom_fields[k.of]?.shape : k;
-				const objectShape =
-					resolved?.kind === 'object'
-						? resolved
-						: resolved?.kind === 'json' && resolved.shape?.kind === 'object'
-							? resolved.shape
-							: undefined;
-				if (objectShape === undefined) continue;
-				const inner = Object.values(objectShape.fields);
-				if (inner.length >= 6 && inner.every((sub) => sub.optional === true)) {
-					const by = enumSiblings[0] ?? 'kind';
-					at(
-						'schema/flat-optional-custom-field',
-						'model',
-						model,
-						`${f}: object field has ${inner.length} all-optional inner fields beside sibling enum '${by}'; declare a discriminated { kind: 'union', by: '${by}', arms: { ... } } shape`
-					);
-				}
-			}
-		}
 		for (const [f, k] of Object.entries(spec.fields)) {
 			const range = (message: string) => at('model/range', 'model', model, `${f}: ${message}`);
 			// an arc's `{ model, id }` is stored as `{ collection, id }` only in its own columns: inside an inline value

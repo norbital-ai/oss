@@ -35,8 +35,59 @@ import type { EngineManifest } from '@norbital-ai/fuselage/engine';
 import type { SchemaSlice } from '@norbital-ai/fuselage/tooling';
 import type { Finding } from './check/rules.ts';
 
-const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
-const LINE_COMMENT = /--[^\n]*/g;
+const stripSqlComments = (sql: string): string => {
+	let out = '';
+	let i = 0;
+	while (i < sql.length) {
+		const ch = sql[i] ?? '';
+		const next = sql[i + 1] ?? '';
+		if (ch === '-' && next === '-') {
+			const nl = sql.indexOf('\n', i + 2);
+			if (nl < 0) break;
+			out += '\n';
+			i = nl + 1;
+			continue;
+		}
+		if (ch === '/' && next === '*') {
+			i += 2;
+			let depth = 1;
+			while (i < sql.length && depth > 0) {
+				if (sql[i] === '/' && sql[i + 1] === '*') {
+					depth++;
+					i += 2;
+				} else if (sql[i] === '*' && sql[i + 1] === '/') {
+					depth--;
+					i += 2;
+				} else {
+					i++;
+				}
+			}
+			out += ' ';
+			continue;
+		}
+		if (ch === "'") {
+			out += ch;
+			i++;
+			while (i < sql.length) {
+				const c = sql[i] ?? '';
+				out += c;
+				i++;
+				if (c === "'") {
+					if (sql[i] === "'") {
+						out += "'";
+						i++;
+						continue;
+					}
+					break;
+				}
+			}
+			continue;
+		}
+		out += ch;
+		i++;
+	}
+	return out;
+};
 
 export function migrationFileRules(files: readonly MigrationFile[]): Finding[] {
 	const out: Finding[] = [];
@@ -48,17 +99,14 @@ export function migrationFileRules(files: readonly MigrationFile[]): Finding[] {
 					readonly klass: string;
 					readonly line: number;
 					accepted: boolean;
+					actionRequired: boolean;
 					readonly body: string[];
 			  }
 			| undefined;
 		const flush = () => {
-			if (current === undefined || current.klass !== 'data' || current.accepted) return;
-			const executableSql = current.body
-				.join('\n')
-				.replace(BLOCK_COMMENT, '')
-				.replace(LINE_COMMENT, '')
-				.trim();
-			if (executableSql === '')
+			if (current === undefined || current.klass !== 'data' || !current.actionRequired || current.accepted)
+				return;
+			if (stripSqlComments(current.body.join('\n')).trim() === '')
 				out.push({
 					code: 'check/empty-migration-data-step',
 					path,
@@ -75,11 +123,16 @@ export function migrationFileRules(files: readonly MigrationFile[]): Finding[] {
 					klass: step[2] ?? '',
 					line: index + 1,
 					accepted: false,
+					actionRequired: false,
 					body: []
 				};
 				continue;
 			}
 			if (current === undefined) continue;
+			if (/^-- action-required:/.test(raw)) {
+				current.actionRequired = true;
+				continue;
+			}
 			const accept = /^-- accept: (\S+)\s*$/.exec(raw);
 			if (accept !== null && accept[1] === current.id) {
 				current.accepted = true;
@@ -360,18 +413,10 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 		};
 		// a Studio build runs on a copy of live's data, and its merge approval accepts these steps: a generated file a failed
 		// build would discard could never carry its accept lines otherwise
-		let accepted =
+		const accepted =
 			mode.accept === true || process.env['FUSELAGE_ACCEPT_DESTRUCTIVE'] === '1'
 				? upgraded.sql.replace(/^-- step (\S+) \(destructive\)\s*$/gm, '$&\n-- accept: $1')
 				: upgraded.sql;
-		if (mode.accept === true) {
-			accepted = accepted.replace(/^-- step (\S+) \(data\)\s*$/gm, '$&\n-- accept: $1');
-		} else if (Array.isArray(mode.accept) && mode.accept.length > 0) {
-			const acceptedIds = new Set(mode.accept);
-			accepted = accepted.replace(/^-- step (\S+) \(data\)\s*$/gm, (line, id: string) =>
-				acceptedIds.has(id) ? `${line}\n-- accept: ${id}` : line
-			);
-		}
 		const file = path.join(directory, upgraded.name);
 		if (yield* fs.exists(file))
 			return yield* FuselageError.make(
@@ -390,16 +435,8 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 			'migrations/snapshot.json is missing; run fuselage build'
 		);
 	const snapshot = snapshotText;
-	const unlocked = files.filter((file) => oldLock?.files[file.name] !== checksum_of(file));
-	const emptyDataSteps = migrationFileRules(unlocked);
 	let heldPhysical: PhysicalDefinitions | undefined;
 	if (mode.kind === 'verify') {
-		if (emptyDataSteps.length > 0)
-			return yield* FuselageError.make(
-				'migration_invalid',
-				'admission',
-				emptyDataSteps.map((finding) => finding.message).join('\n')
-			);
 		if (oldLock === undefined || oldLock.physical === undefined || physicalText === undefined)
 			return yield* FuselageError.make(
 				'migration_changed',
@@ -437,12 +474,6 @@ export const prepare_migrations = Effect.fn('Fuselage.prepare_migrations')(funct
 	)
 		return;
 	yield* Effect.forEach(files, check_file).pipe(Effect.mapError(from_store));
-	if (emptyDataSteps.length > 0)
-		return yield* FuselageError.make(
-			'migration_invalid',
-			'admission',
-			emptyDataSteps.map((finding) => finding.message).join('\n')
-		);
 	const proof = yield* Effect.scoped(
 		Effect.gen(function* () {
 			// resume from the longest replayed prefix of this history; every shorter prefix's definitions are remembered

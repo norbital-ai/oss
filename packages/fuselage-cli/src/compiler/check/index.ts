@@ -30,7 +30,7 @@ import { FUSELAGE, EXT } from '../fuselage.ts';
 import { load, manifestErrors } from '../load.ts';
 import { namesIndex, writeNames, writeTypeSetup } from '../names.ts';
 import { seedPack } from '../seed.ts';
-import { prepare_migrations, type MigrationMode } from '../migrations.ts';
+import { migrationFileRules, prepare_migrations, type MigrationMode } from '../migrations.ts';
 import { sourceRules } from './source.ts';
 import { workspaceEntry } from '../artifact/client-boundary.ts';
 
@@ -273,6 +273,16 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 			catch: (cause) => new EvalError({ cause })
 		});
 		errors.push(...performanceRules(m, sources));
+		const migrationsDir = join(root, 'migrations');
+		if (yield* fs.exists(migrationsDir)) {
+			const sqlFiles = (yield* fs.readDirectory(migrationsDir))
+				.filter((name) => name.endsWith('.sql'))
+				.toSorted();
+			const committed = yield* Effect.forEach(sqlFiles, (name) =>
+				fs.readFileString(join(migrationsDir, name)).pipe(Effect.map((sql) => ({ name, sql })))
+			);
+			errors.push(...migrationFileRules(committed));
+		}
 	}
 	if (errors.length === 0) {
 		const runtime = yield* bundle(root, code, errors, true, bodies.models);

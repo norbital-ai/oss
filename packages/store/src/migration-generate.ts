@@ -53,7 +53,7 @@ function shapeSteps(before: SchemaSpec | null, after: SchemaSpec): string[] {
 				[
 					`-- step ${marker(`data:${t}.${f}`)} (data)`,
 					`-- hazard: the shape of ${marker(`${t}.${f}`)} changed; rows written under the old shape may not decode under the new one.`,
-					`-- Transform them here (an UPDATE over ${marker(t)}); the check below counts the rows the new shape still refuses.`,
+					`-- action-required: write an idempotent UPDATE transform over ${marker(t)} here, or replace with '-- accept: ${marker(`data:${t}.${f}`)}' if no backfill is needed; the check below counts rows the new shape refuses.`,
 					`-- step ${marker(`check:${t}.${f}`)} (validating)`,
 					validation(`the shape of ${t}.${f}`, bad)
 				].join('\n')

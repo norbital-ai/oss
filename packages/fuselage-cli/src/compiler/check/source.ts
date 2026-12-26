@@ -7,7 +7,7 @@ import { Result } from 'effect';
 import { parse as parseSvelte, type AST } from 'svelte/compiler';
 import { parseSync, Visitor, type ESTree } from 'vite';
 import type { EngineManifest } from '@norbital-ai/fuselage/engine';
-import { framework_keys, SYSTEM } from '@norbital-ai/fuselage/tooling';
+import { driver_of, framework_keys, SYSTEM } from '@norbital-ai/fuselage/tooling';
 import type { Discovered } from '../discover.ts';
 import type { Finding } from './rules.ts';
 import {
@@ -38,7 +38,8 @@ const CATALOG_PATH = /\/\+([^/]+\.)?messages\.ts$/;
 
 const ITERATORS = new Set(['map', 'flatMap', 'forEach', 'filter', 'reduce', 'some', 'every']);
 const EXTERNAL_IO = /^ctx\.(?:request|send|web\.\w+|ai\.(?:sys_1|sys_2|embed)(?:\.\w+)?|browser\.\w+|geo\.\w+)$/;
-const EXTERNAL_WALL_IO = /^ctx\.(?:request|send|web\.\w+|browser\.\w+)$/;
+const EXTERNAL_WALL_IO = /^ctx\.(?:request|send|notify|web\.\w+|browser\.\w+)$/;
+const LOCAL_QUERY_IO = /^ctx\.query(?:\.\w+|\[.+\])$/;
 const LOCAL_DATA_IO = /^(?:ctx\.(?:query|create|update|delete|import|erase)(?:\.\w+|\[.+\])|ctx\.transaction)$/;
 const LAYOUT_PRIMITIVES = new Set([
 	'Stack',
@@ -47,7 +48,6 @@ const LAYOUT_PRIMITIVES = new Set([
 	'Center',
 	'Cover',
 	'Bound',
-	'Frame',
 	'Grid',
 	'Columns',
 	'Column',
@@ -55,13 +55,26 @@ const LAYOUT_PRIMITIVES = new Set([
 	'Scroll',
 	'Imposter'
 ]);
+const TIME_PAIR_CONTAINERS = new Set(['Inline', 'Cluster', 'Grid']);
+const FORM_CONTROLS = new Set([
+	'Input',
+	'Textarea',
+	'Combobox',
+	'Select',
+	'TimeInput',
+	'TimeRangeInput',
+	'DateInput',
+	'Picker',
+	'Editor',
+	'Bound'
+]);
 const FORM_FIELDS = new Set(['Field', 'FieldControl']);
 const MARGIN_OR_SPACE_BAD = /(?:^|[\s:'"`])(-?(?:mt|mb|ml|mr|my|mx|ms|me|space-x|space-y)-(?:\d+(?:\.\d+)?|px|auto|\[[^\s'"`]+\]))(?=$|[\s'"`])/;
 const VIEWPORT_UNIT_BAD = /(?:^|[\s:'"`])((?:min-|max-)?(?:h|w)-screen|(?:min-|max-)?(?:h|w)-\[[^\s'"`\]]*\d+(?:\.\d+)?v[hw][^\s'"`\]]*\])(?=$|[\s'"`])/;
 const DARK_PREFIX_BAD = /(?:^|[\s'"`])(dark:[^\s'"`]+)/;
 const MOTION_OR_WRAP_BAD = /(?:^|[\s:'"`])(transition-all|ease-in|scale-0|break-all)(?=$|[\s'"`])/;
-const RESPONSIVE_LAYOUT_BAD = /(?:^|[\s'"`])((?:sm|md|lg|xl|2xl):(?:flex|inline-flex|flex-(?:row|col|wrap|nowrap|1|auto|initial|none)|grid|inline-grid|grid-cols-[^\s'"`]+|col-span-[^\s'"`]+|row-span-[^\s'"`]+|gap-[^\s'"`]+|p[xytrblse]?-[^\s'"`]+|w-[^\s'"`]+|min-w-[^\s'"`]+|max-w-[^\s'"`]+|h-[^\s'"`]+|min-h-[^\s'"`]+|max-h-[^\s'"`]+))(?=$|[\s'"`])/;
-const PRIMITIVE_LAYOUT_BAD = /(?:^|[\s:'"`])(flex|inline-flex|flex-col|flex-row|flex-1|grow|shrink-0|grid|inline-grid|grid-cols-[^\s'"`]+|gap-(?:[xy]-)?[^\s'"`]+|items-[^\s'"`]+|justify-[^\s'"`]+|self-[^\s'"`]+|place-[^\s'"`]+|divide-[^\s'"`]+|overflow-[^\s'"`]+|h-full|h-dvh|absolute|fixed|sticky|(?:h|w)-\[[^\s'"`]+\])(?=$|[\s'"`])/;
+const RESPONSIVE_LAYOUT_BAD = /(?:^|[\s'"`])((?:sm|md|lg|xl|2xl):(?:flex|inline-flex|flex-(?:row|col|wrap|nowrap|1|auto|initial|none)|grid|inline-grid|grid-cols-[^\s'"`]+|col-span-[^\s'"`]+|row-span-[^\s'"`]+|gap-[^\s'"`]+|p[xytrblse]?-[^\s'"`]+|w-[^\s'"`]+|min-w-[^\s'"`]+|max-w-[^\s'"`]+|h-[^\s'"`]+|min-h-[^\s'"`]+|max-h-[^\s'"`]+))(?=$|[\s'"`])/g;
+const PRIMITIVE_LAYOUT_BAD = /(?:^|[\s:'"`])(flex|inline-flex|flex-col|flex-row|flex-1|grow|grid|inline-grid|grid-cols-[^\s'"`]+|gap-(?:[xy]-)?[^\s'"`]+|items-[^\s'"`]+|justify-[^\s'"`]+|self-[^\s'"`]+|place-[^\s'"`]+|divide-[^\s'"`]+|h-full|h-dvh|(?:h|w)-\[[^\s'"`]+\])(?=$|[\s'"`])/g;
 const SCRIPT = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
 const CHART_TAG = /<Chart\b([^>]*?)\/?>/g;
 const CHART_MEASURE = /^(?:count|(?:sum|avg|min|max)\.\w+)$/;
@@ -77,6 +90,11 @@ const REGION_BOUNDARIES = new Set([
 	'Tooltip',
 	'Sheet.Content',
 	'Dialog.Content',
+	'Drawer.Content',
+	'AlertDialog.Content',
+	'Popover.Root',
+	'Popover.Content',
+	'Tooltip.Content',
 	'Tabs.Content'
 ]);
 const SELF_SIZED_CONTROLS = new Set(['Input', 'Combobox', 'TimeInput', 'Bound']);
@@ -390,40 +408,30 @@ const branchTimeInputs = (nodes: readonly FragmentNode[]): AST.Component[] => {
 	return found;
 };
 
-const hasDescendantComponent = (
+const directChildComponentsIn = (
 	nodes: readonly FragmentNode[],
-	names: ReadonlySet<string>
-): boolean => {
+	names: ReadonlySet<string>,
+	out: AST.Component[] = []
+): AST.Component[] => {
 	for (const node of nodes) {
 		if (node.type === 'SnippetBlock') continue;
-		if (node.type === 'Component') {
-			if (names.has(node.name)) return true;
-			if (!REGION_BOUNDARIES.has(node.name) && hasDescendantComponent(node.fragment.nodes, names))
-				return true;
-		} else if (node.type === 'RegularElement' || node.type === 'SvelteElement' || node.type === 'KeyBlock') {
-			if (hasDescendantComponent(node.fragment.nodes, names)) return true;
+		if (node.type === 'Component' && names.has(node.name)) {
+			out.push(node);
 		} else if (node.type === 'IfBlock') {
-			if (
-				hasDescendantComponent(node.consequent.nodes, names) ||
-				(node.alternate !== null && hasDescendantComponent(node.alternate.nodes, names))
-			)
-				return true;
+			directChildComponentsIn(node.consequent.nodes, names, out);
+			if (node.alternate !== null) directChildComponentsIn(node.alternate.nodes, names, out);
+		} else if (node.type === 'KeyBlock') {
+			directChildComponentsIn(node.fragment.nodes, names, out);
 		} else if (node.type === 'EachBlock') {
-			if (
-				hasDescendantComponent(node.body.nodes, names) ||
-				(node.fallback !== undefined && hasDescendantComponent(node.fallback.nodes, names))
-			)
-				return true;
+			directChildComponentsIn(node.body.nodes, names, out);
+			if (node.fallback !== undefined) directChildComponentsIn(node.fallback.nodes, names, out);
 		} else if (node.type === 'AwaitBlock') {
-			if (
-				(node.pending !== null && hasDescendantComponent(node.pending.nodes, names)) ||
-				(node.then !== null && hasDescendantComponent(node.then.nodes, names)) ||
-				(node.catch !== null && hasDescendantComponent(node.catch.nodes, names))
-			)
-				return true;
+			if (node.pending !== null) directChildComponentsIn(node.pending.nodes, names, out);
+			if (node.then !== null) directChildComponentsIn(node.then.nodes, names, out);
+			if (node.catch !== null) directChildComponentsIn(node.catch.nodes, names, out);
 		}
 	}
-	return false;
+	return out;
 };
 
 type WalkCtx = {
@@ -1279,33 +1287,41 @@ function checkSvelteMarkup(
 							elementLine
 						);
 					const isSelfSized = node.type === 'Component' && SELF_SIZED_CONTROLS.has(node.name);
-					const responsive = RESPONSIVE_LAYOUT_BAD.exec(c.value);
-					if (responsive !== null && !(isSelfSized && SELF_SIZED_CLASS.test(responsive[1] ?? '')))
+					for (const responsive of c.value.matchAll(RESPONSIVE_LAYOUT_BAD)) {
+						const token = responsive[1] ?? '';
+						if (isSelfSized && SELF_SIZED_CLASS.test(token)) continue;
 						emit(
 							'banned-layout-class',
 							c.start,
-							`avoid viewport breakpoint layout class '${responsive[1]}'; use container-driven layout primitives (<Grid minimum>, <Split>, <Cluster>, <Bound inset>)`,
+							`avoid viewport breakpoint layout class '${token}'; use container-driven layout primitives (<Grid minimum>, <Split>, <Cluster>, <Bound inset>)`,
 							elementLine
 						);
+						break;
+					}
 					if (node.type === 'Component' && LAYOUT_PRIMITIVES.has(node.name)) {
-						const prim = PRIMITIVE_LAYOUT_BAD.exec(c.value);
-						if (prim !== null && !(isSelfSized && SELF_SIZED_CLASS.test(prim[1] ?? '')))
+						for (const prim of c.value.matchAll(PRIMITIVE_LAYOUT_BAD)) {
+							const token = prim[1] ?? '';
+							if (isSelfSized && SELF_SIZED_CLASS.test(token)) continue;
 							emit(
 								'banned-layout-class',
 								c.start,
-								`avoid raw layout class '${prim[1]}' on <${node.name}>; pass layout props instead`,
+								`avoid raw layout class '${token}' on <${node.name}>; pass layout props instead`,
 								elementLine
 							);
+							break;
+						}
 					}
 				}
-				const pairedTimes = branchTimeInputs(node.fragment.nodes);
-				if (pairedTimes.length >= 2 && pairedTimes[1] !== undefined)
-					emit(
-						'form-structure',
-						pairedTimes[1].start,
-						'use <TimeRangeInput> instead of paired <TimeInput> controls',
-						elementLine
-					);
+				if (node.type === 'Component' && TIME_PAIR_CONTAINERS.has(node.name)) {
+					const pairedTimes = branchTimeInputs(node.fragment.nodes);
+					if (pairedTimes.length >= 2 && pairedTimes[1] !== undefined)
+						emit(
+							'form-structure',
+							pairedTimes[1].start,
+							'use <TimeRangeInput> instead of paired <TimeInput> controls',
+							elementLine
+						);
+				}
 				if (node.type === 'RegularElement') {
 					if (node.name === 'select')
 						emit('raw-select', node.start, 'use <Combobox> or <Select> instead of raw <select>');
@@ -1317,21 +1333,21 @@ function checkSvelteMarkup(
 						);
 				} else if (node.type === 'Component') {
 					if (node.name === 'Stack') {
-						for (const label of directChildComponents(node.fragment.nodes, 'Label'))
+						const labels = directChildComponents(node.fragment.nodes, 'Label');
+						const controls = directChildComponentsIn(node.fragment.nodes, FORM_CONTROLS);
+						if (labels.length === 1 && controls.length === 1 && labels[0] !== undefined)
 							emit(
 								'form-structure',
-								label.start,
+								labels[0].start,
 								'use <FieldControl label={...}> instead of <Stack><Label>',
 								elementLine
 							);
 					}
 					if (node.name === 'Grid' && ctx.inForm && !ctx.inSplit) {
-						const minAttr = findAttr(node, 'minimum');
-						const staticMin = staticAttr(node, 'minimum');
 						if (
 							findAttr(node, 'tracks') === undefined &&
-							(minAttr === undefined || (staticMin !== undefined && staticMin !== 'compact')) &&
-							hasDescendantComponent(node.fragment.nodes, FORM_FIELDS)
+							findAttr(node, 'minimum') === undefined &&
+							directChildComponentsIn(node.fragment.nodes, FORM_FIELDS).length > 0
 						)
 							emit(
 								'form-structure',
@@ -2005,6 +2021,7 @@ export function sourceRules(
 		}
 	}
 	checkSyncAndCronHygiene(m, sources, out);
+	checkFlatOptionalCustomFields(m, sources, files, out);
 	if (messageRefs !== undefined && m.messages !== undefined) {
 		const catalogPath =
 			files.find((f) => f.role === 'messages')?.path ??
@@ -2069,25 +2086,34 @@ const reachableModules = (
 					seen.add(target);
 					queue.push(target);
 				}
+			} else if (
+				(stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportAllDeclaration') &&
+				stmt.exportKind !== 'type' &&
+				stmt.source !== null &&
+				stmt.source !== undefined
+			) {
+				const target = resolveRelativeTs(sources, current, stmt.source.value);
+				if (target !== undefined && !seen.has(target)) {
+					seen.add(target);
+					queue.push(target);
+				}
 			}
 		}
 	}
 	return out;
 };
 
-const isPollingCron = (cron: string): boolean => {
-	const minuteField = cron.trim().split(/\s+/)[0];
-	if (minuteField === undefined || minuteField === '') return false;
-	const minutes = new Set<number>();
-	for (const part of minuteField.split(',')) {
+const expandCronField = (field: string, min: number, max: number): Set<number> => {
+	const values = new Set<number>();
+	for (const part of field.split(',')) {
 		const [rawRange = '', rawStep] = part.split('/');
 		const step = rawStep === undefined ? 1 : Number(rawStep);
 		if (!Number.isInteger(step) || step < 1) continue;
 		let start: number;
 		let end: number;
 		if (rawRange === '*') {
-			start = 0;
-			end = 59;
+			start = min;
+			end = max;
 		} else if (rawRange.includes('-')) {
 			const [a, b] = rawRange.split('-').map(Number);
 			if (a === undefined || b === undefined || !Number.isInteger(a) || !Number.isInteger(b)) continue;
@@ -2097,16 +2123,48 @@ const isPollingCron = (cron: string): boolean => {
 			const single = Number(rawRange);
 			if (!Number.isInteger(single)) continue;
 			start = single;
-			end = rawStep === undefined ? single : 59;
+			end = rawStep === undefined ? single : max;
 		}
-		for (let m = Math.max(0, start); m <= Math.min(59, end); m += step) minutes.add(m);
+		for (let v = Math.max(min, start); v <= Math.min(max, end); v += step) values.add(v);
 	}
-	return minutes.size >= 4;
+	return values;
 };
 
-const declarationLine = (text: string, callee: string): number => {
-	const match = new RegExp(`\\b${callee}\\s*\\(`).exec(text);
-	return match === null ? 1 : text.slice(0, match.index).split('\n').length;
+const isPollingCron = (cron: string): boolean => {
+	const fields = cron.trim().split(/\s+/);
+	const [minuteField = '', hourField = '', dayField = '', monthField = ''] = fields;
+	if (fields.length < 5 || dayField !== '*' || monthField !== '*') return false;
+	const minutes = expandCronField(minuteField, 0, 59);
+	const hours = expandCronField(hourField, 0, 23);
+	return minutes.size >= 4 && hours.size >= 4;
+};
+
+const isDailyOrFasterCron = (cron: string): boolean => {
+	const fields = cron.trim().split(/\s+/);
+	return fields.length >= 5 && fields[2] === '*' && fields[3] === '*';
+};
+
+const declarationLine = (program: ESTree.Program, text: string, callee: string): number => {
+	const lineOf = (at: number) => text.slice(0, at).split('\n').length;
+	for (const stmt of program.body) {
+		if (stmt.type === 'ExportDefaultDeclaration') {
+			const decl = stmt.declaration;
+			if (
+				decl.type === 'CallExpression' &&
+				decl.callee.type === 'Identifier' &&
+				decl.callee.name === callee
+			)
+				return lineOf(stmt.start);
+		}
+	}
+	let found: number | undefined;
+	new Visitor({
+		CallExpression: (n) => {
+			if (found === undefined && n.callee.type === 'Identifier' && n.callee.name === callee)
+				found = lineOf(n.start);
+		}
+	}).visit(program);
+	return found ?? 1;
 };
 
 function checkSyncAndCronHygiene(
@@ -2124,26 +2182,37 @@ function checkSyncAndCronHygiene(
 				model !== undefined && syncName !== undefined
 					? m.exposures[model]?.syncs?.[syncName]
 					: undefined;
-			if (spec !== undefined && spec.with !== 'file' && spec.read === true) {
+			const def =
+				spec !== undefined && spec.with !== 'file'
+					? (m.integrations[spec.with] ?? SYSTEM.integrations[spec.with])
+					: undefined;
+			if (spec !== undefined && spec.with !== 'file' && spec.read === true && def !== undefined && driver_of(def).read === 'cursor') {
+				const mods = reachableModules(sources, path);
 				let checksUnchanged = false;
-				for (const mod of reachableModules(sources, path)) {
+				let queriesLocalDb = false;
+				for (const mod of mods) {
+					const source = (n: Span) => mod.code.slice(n.start, n.end);
 					new Visitor({
 						Identifier: (n) => {
 							if (n.name === 'local_unchanged') checksUnchanged = true;
 						},
 						Literal: (n) => {
 							if (n.value === 'local_unchanged') checksUnchanged = true;
+						},
+						CallExpression: (n) => {
+							const callee = source(n.callee).replace(/\s+/g, '');
+							if (LOCAL_QUERY_IO.test(callee)) queriesLocalDb = true;
 						}
 					}).visit(mod.program);
-					if (checksUnchanged) break;
 				}
-				const line = declarationLine(text, 'sync');
-				if (!checksUnchanged && !isSuppressed(lines, 'sync-unchanged', line, 1))
+				const entryProgram = mods[0]?.program;
+				const line = entryProgram === undefined ? 1 : declarationLine(entryProgram, text, 'sync');
+				if (queriesLocalDb && !checksUnchanged && !isSuppressed(lines, 'sync-unchanged', line, 1))
 					out.push({
 						code: 'check/sync-unchanged',
 						path,
 						line,
-						message: `${path}:${line}: remote read sync '${model}.${syncName}' never checks local_unchanged; skip workspace reads when local_unchanged is true and upstream is quiet`
+						message: `${path}:${line}: remote read sync '${model}.${syncName}' queries local records without checking local_unchanged; skip workspace reads when local_unchanged is true and upstream is quiet`
 					});
 			}
 			continue;
@@ -2158,7 +2227,9 @@ function checkSyncAndCronHygiene(
 				'cron' in on
 		);
 		if (crons.length === 0) continue;
-		const line = declarationLine(text, 'automation');
+		const mods = reachableModules(sources, path);
+		const entryProgram = mods[0]?.program;
+		const line = entryProgram === undefined ? 1 : declarationLine(entryProgram, text, 'automation');
 		for (const trigger of crons) {
 			if (isPollingCron(trigger.cron) && !isSuppressed(lines, 'cron-polling', line, 1))
 				out.push({
@@ -2168,10 +2239,17 @@ function checkSyncAndCronHygiene(
 					message: `${path}:${line}: cron '${trigger.cron}' wakes every <=15m; use a declarative time trigger, filtered write trigger, ctx.schedule, or +<sync>.sync.ts instead`
 				});
 		}
-		if (crons.some((trigger) => trigger.rest === undefined)) {
+		if (
+			crons.some(
+				(trigger) =>
+					trigger.rest === undefined &&
+					typeof trigger.zone !== 'object' &&
+					isDailyOrFasterCron(trigger.cron)
+			)
+		) {
 			let usesLocalData = false;
 			let usesExternalWallIo = false;
-			for (const mod of reachableModules(sources, path)) {
+			for (const mod of mods) {
 				const source = (n: Span) => mod.code.slice(n.start, n.end);
 				new Visitor({
 					CallExpression: (n) => {
@@ -2188,6 +2266,69 @@ function checkSyncAndCronHygiene(
 					line,
 					message: `${path}:${line}: workspace-data cron '${name}' omits rest; declare rest (e.g. rest: '24h') so idle tenants stay asleep`
 				});
+		}
+	}
+}
+
+const fieldPropertyLine = (path: string, text: string, fieldName: string): number | undefined => {
+	const { program, errors } = parseSync(`${path}.ts`, text);
+	if (errors.length > 0) return undefined;
+	let found: number | undefined;
+	new Visitor({
+		Property: (n) => {
+			if (found !== undefined) return;
+			if (propName(n.key, n.computed) === fieldName) found = text.slice(0, n.start).split('\n').length;
+		}
+	}).visit(program);
+	return found;
+};
+
+function checkFlatOptionalCustomFields(
+	m: EngineManifest,
+	sources: ReadonlyMap<string, string>,
+	files: readonly Discovered[],
+	out: Finding[]
+): void {
+	const modelPathOf = (model: string) =>
+		files.find((f) => f.role === 'model' && f.name === model)?.path ??
+		[...sources.keys()].find((p) => p.endsWith(`/${model}/+model.ts`)) ??
+		`src/data/model/${model}/+model.ts`;
+	for (const [model, spec] of Object.entries(m.models)) {
+		const enumSiblings = Object.entries(spec.fields)
+			.filter(([, field]) => field.kind === 'enum')
+			.map(([fieldName]) => fieldName);
+		if (enumSiblings.length === 0) continue;
+		const path = modelPathOf(model);
+		const text = sources.get(path);
+		const lines = text === undefined ? [] : text.split('\n');
+		for (const [f, k] of Object.entries(spec.fields)) {
+			const resolved = k.kind === 'custom' ? m.custom_fields[k.of]?.shape : k;
+			const objectShape =
+				resolved?.kind === 'object'
+					? resolved
+					: resolved?.kind === 'json' && resolved.shape?.kind === 'object'
+						? resolved.shape
+						: undefined;
+			if (objectShape === undefined) continue;
+			const inner = Object.values(objectShape.fields);
+			if (inner.length < 6 || !inner.every((sub) => sub.optional === true)) continue;
+			const line = text === undefined ? undefined : fieldPropertyLine(path, text, f);
+			if (
+				lines.length > 0 &&
+				(isSuppressed(lines, 'flat-optional-custom-field', line, 1) ||
+					isSuppressed(lines, 'schema/flat-optional-custom-field', line, 1))
+			)
+				continue;
+			const by = enumSiblings[0] ?? 'kind';
+			out.push({
+				code: 'schema/flat-optional-custom-field',
+				path,
+				...(line === undefined ? {} : { line }),
+				message:
+					line === undefined
+						? `${path}: ${f}: object field has ${inner.length} all-optional inner fields beside sibling enum '${by}'; declare a discriminated { kind: 'union', by: '${by}', arms: { ... } } shape`
+						: `${path}:${line}: ${f}: object field has ${inner.length} all-optional inner fields beside sibling enum '${by}'; declare a discriminated { kind: 'union', by: '${by}', arms: { ... } } shape`
+			});
 		}
 	}
 }
