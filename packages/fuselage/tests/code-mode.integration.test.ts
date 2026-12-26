@@ -567,6 +567,17 @@ describe('code-mode static script & result linter', () => {
 				spec
 			)
 		).toMatchObject({ ok: true });
+		// a value that may be empty is looked up in a list, a set and a map; one of another kind is not
+		const lookedUp = (sought: string) =>
+			lintScript(
+				`const { rows } = await ctx.query.projects({ name: 'default' });
+				const ids = rows.map((row) => row.id), known = new Set(ids), titles = new Map(rows.map((row) => [row.id, row.title]));
+				const one = rows.find((row) => row.title === 'a');
+				return [ids.includes(${sought}), known.has(${sought}), titles.get(${sought})];`,
+				spec
+			);
+		expect(await lookedUp('one?.id ?? null')).toMatchObject({ ok: true });
+		expect(await lookedUp('one')).toMatchObject({ ok: false });
 		// a vector is computed with as any list of numbers
 		expect(
 			await lintScript(
@@ -576,6 +587,46 @@ describe('code-mode static script & result linter', () => {
 				spec
 			)
 		).toMatchObject({ ok: true });
+
+		// a receipt lists the nested rows too: the record's own is found by its model, as the client's description has it
+		const nestedSpec = await scopeFor(
+			sampleTools,
+			{
+				...relManifest,
+				exposures: {
+					...relManifest.exposures,
+					companies: {
+						queries: { default: { companies: { fields: 'all' } } },
+						create: { columns: { companies: ['name', 'stage'], 'companies.projects': ['title', 'status'] } }
+					},
+					projects: {
+						queries: { default: { projects: { fields: ['title', 'status'] } } },
+						create: { columns: { projects: ['title', 'status', 'company'] } }
+					}
+				}
+			},
+			{ http: false, files: true },
+			'cm-nested'
+		);
+		const linked = (own: string) =>
+			lintScript(
+				`const made = await ctx.create.companies([{ name: 'A', stage: 'lead', projects: [{ title: 'B', status: 'C' }] }]);
+				const company = ${own};
+				if (company === undefined) return null;
+				return ctx.create.projects([{ title: 'D', status: 'E', company }]);`,
+				nestedSpec
+			);
+		expect(await linked("made.records.find((r) => r.model === 'companies')?.id")).toMatchObject({ ok: true });
+		expect(await linked('made.records[0]?.id')).toMatchObject({ ok: false });
+		// one read over several models' names is no call: each is written out
+		expect(
+			await lintScript(
+				`const out = [];
+				for (const model of ['companies', 'projects'] as const) out.push((await ctx.query[model]({ name: 'default' })).total);
+				return out;`,
+				spec
+			)
+		).toMatchObject({ ok: false });
 
 		// a link the query joins holds the linked row in place of its id
 		const fkAllManifest: EngineManifest = {

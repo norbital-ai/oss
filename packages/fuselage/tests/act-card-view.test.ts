@@ -59,7 +59,10 @@ async function show(
 			read.m === 'view'
 				? {
 						jobs: {
-							rows: [{ id: 'j1', revision: 3, title: 'Paint', crew: 'B' }],
+							// a label's read takes the label alone
+							rows: JSON.stringify(read.a).includes('"fields":["title"]')
+								? [{ id: 'j1', title: 'Paint' }]
+								: [{ id: 'j1', revision: 3, title: 'Paint', crew: 'B' }],
 							next: null,
 							total: 1
 						}
@@ -193,6 +196,16 @@ it('starts several forms closed and approves an unopened one as it was written',
 	expect(row('jobs.create').querySelector('[data-act-edited]')).not.toBeNull();
 	await press('Approve');
 	expect(answers.at(-1)?.approval?.edits).toEqual({ 'jobs.create': [{ title: 'Paint twice' }] });
+});
+
+it('names the records a write deletes, closed as it stands', async () => {
+	const { row } = await show({
+		'jobs.delete': ['j1', 'j2', 'j3', 'j4'].map((id) => ({ target: { id, revision: 3 } })),
+		'notes.create': [{ body: 'Bring ladders' }]
+	});
+	expect(row('jobs.delete').querySelector('[data-act-named]')?.textContent).toBe('Paint, Paint, Paint +1');
+	expect(row('jobs.delete').querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
+	expect(row('notes.create').querySelector('[data-act-named]')).toBeNull();
 });
 
 it('keeps several rows, a delete and a system record out of a form', async () => {

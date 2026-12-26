@@ -15,7 +15,7 @@ import { CLIENT_ANSWERS, SETTINGS_CALLS, TOOL_CALLS } from './tools.generated.ts
 /** The reads of `ctx`. `Field`, `Relation` and `Model` stand for names the catalogue lists. */
 const READS = `/**
  * ctx is the client this workspace's pages and automations have. "orders" stands for a model, "default" for one of its queries:
- * const open = await ctx.query.orders({ name: "default", where: { status: { eq: "open" }, created_at: { gte: from, lt: to }, customer_id: { is: { name: { like: "%Lim%" } } } }, order_by: { created_at: "desc" }, limit: 20, omit: ["notes"] });
+ * const open = await ctx.query.orders({ name: "default", where: { status: { eq: "open" }, created_at: { gte: from, lt: to }, customer_id: { is: { name: { like: "%Lim%" } } } }, order_by: { created_at: "desc" }, limit: 20 });
  * open is { rows, next, total }. If "default" joins customer_id: open.rows[0]?.customer_id?.name; if not, customer_id is the linked id.
  * Totals: const sums = await ctx.query.orders({ name: "default", where: { … }, aggregate: { count: true, sum: ["net"], by: ["status", "currency"] } });
  * sums is { rows: [{ key: { status, currency }, count, sum: { net } }], next }, no overall figure; without by, { count, sum: { net } }, no rows.
@@ -24,16 +24,16 @@ const READS = `/**
 /** What a read of a model takes. The name alone decides what a row holds: a read lists no fields and adds no joins. */
 type Read = {
   name: Query; // one the catalogue lists
-  omit?: string[]; // what this read does without: a field, a join, or "<join>.<its field>". Leave out what is long and unused
+  omit?: string[]; // fields and joins left out, rarely needed
   where?: Where; // every key must hold
   order_by?: Order | Order[]; // Order = Field | { [Field]: "asc" | "desc" } | { [link]: { [Field]: "asc" } }
   limit?: number; // 1 to 10,000, the default
   after?: string; // the previous page's next; on the first page left out, not undefined
   search?: string | { [Index]: input } | { semantic: string }; // words rank the rows
   aggregate?: Aggregate; // totals instead of rows: never with omit, order_by or search. A page has its total already
-  as_of?: string; // rows as of this ISO instant
+  as_of?: string; // as of this ISO instant
 };
-/** Of the fields and joins the named query has; created_at, created_by, updated_at and updated_by too, where the model keeps them. */
+/** Of the fields and joins the named query has; created_at, created_by, updated_at and updated_by too, but those the catalogue leaves out. */
 type Where = {
   [Field]: { eq | ne | lt | lte | gt | gte: value } // an amount: number or text
     | { in: value[] } | { is_null: boolean }
@@ -55,7 +55,8 @@ type Totals = { count: number; sum: { [Field]: string | null }; avg; min; max };
 /** Written values, by the kind the catalogue gives a field. */
 const WRITES = `/** Values, exactly: date "2026-01-31", instant ISO with zone, decimal and money text "12.50", int and number a number, link the id (to one of several models { model, id }), file its { id, name, mime, size } as a tool answered it, period { from, to } ({ start, end } of instants), point { lat, lng }, null to clear. */
 type Save<Rows> = { [Model]: (rows: Rows, options?: { key?: string }) => Promise<Receipt> }; // key: to retry one write
-type Receipt = { kind: "committed"; output; records: { model, id, revision }[] } | { kind: "pending_approval"; request_id; records };`;
+type Receipt = { kind: "committed"; output; records: { model, id, revision }[] } | // nested rows too: .find((r) => r.model === "orders")?.id
+  { kind: "pending_approval"; request_id; records };`;
 
 /** What `ctx` holds for a step that writes, and for one that only reads. */
 const clientApi = (writes: boolean): string =>
@@ -65,10 +66,10 @@ const clientApi = (writes: boolean): string =>
 		`type Approval = ${CLIENT_ANSWERS.Approval};`,
 		`type Revision = ${CLIENT_ANSWERS.Revision};`,
 		'declare const ctx: {',
-		'  /** Records by a named query, or with aggregate their totals. */',
+		'  /** Records by a named query, or their totals. No ctx.query[m]: name the model. */',
 		'  query: { [Model]: (read: Read) => Promise<Page | Totals> };',
 		"  /** A record's revisions, oldest first: who, when, what changed. */",
-		'  history(model: string, id: string, options?: { at: { instant: string } | { revision: number } }): Promise<Revision[]>;',
+		'  history(model: Model, id: string, options?: { at: { instant: string } | { revision: number } }): Promise<Revision[]>;',
 		...(writes
 			? [
 					`  /** Each saves its list, all or none. ≤${LIMITS.act.rows.toLocaleString('en-US')} rows, ≤${LIMITS.act.inputBytes / 1_048_576} MiB, one approval. */`,

@@ -8,6 +8,7 @@
 		Badge,
 		CodeEditor,
 		Icon,
+		record_labels,
 		record_proposal,
 		RecordProposal,
 		StructuredData,
@@ -46,6 +47,26 @@
 				: record_proposal(ctx.ui.kinds.catalog, callable, value)
 		}))
 	);
+	const labels = $derived.by(() => {
+		const { fuselage, kinds } = ctx.ui;
+		return fuselage === undefined
+			? null
+			: record_labels(
+					() => fuselage,
+					() => kinds.catalog
+				);
+	});
+	/** The records a write changes or deletes by their own words, or the one it makes by its name. */
+	const named = (callable: string, value: Json): string => {
+		const model = callable.slice(0, callable.lastIndexOf('.')),
+			rows = objects_of(value),
+			ids = rows.flatMap((row) => text_of(object_of(row['target'])['id']) || []);
+		if (labels !== null && ctx.ui.kinds.catalog?.[model] !== undefined && ids.length > 0) {
+			const shown = ids.slice(0, 3).map((id) => labels(model, id));
+			return [shown.join(', '), ...(ids.length > 3 ? [`+${ids.length - 3}`] : [])].join(' ');
+		}
+		return callable.endsWith('.create') && rows.length === 1 ? text_of(rows[0]?.['name']) : '';
+	};
 	// a card that proposes one record is that record's form
 	untrack(() => {
 		const [only, ...more] = acts.filter(({ proposal }) => proposal !== null);
@@ -65,10 +86,7 @@
 	{#each acts as { callable, value, proposal } (callable)}
 		{@const rows = Array.isArray(value) ? value : object_of(value)['rows']}
 		{@const count = Array.isArray(rows) ? rows.length : null}
-		{@const name =
-			callable.endsWith('.create') && Array.isArray(value) && count === 1
-				? text_of(object_of(value[0])['name'])
-				: ''}
+		{@const name = named(callable, value)}
 		{@const open = card.opened.has(callable)}
 		{@const form = proposal === null ? undefined : card.form(callable)}
 		{@const edited = form?.edited === true}
@@ -82,7 +100,7 @@
 				<Icon name="lucide:square-pen" class="size-3.5 shrink-0 text-brand-text" />
 				<span class="min-w-0 flex-1 font-medium text-foreground">
 					{callableWords(callable, t)}
-					{#if name}<bdi class="block truncate font-normal text-muted-foreground">{name}</bdi>{/if}
+					{#if name}<bdi class="block truncate font-normal text-muted-foreground" data-act-named>{name}</bdi>{/if}
 				</span>
 				{#if edited}<Badge variant="info" data-act-edited>{t('Edited')}</Badge>{/if}
 				{#if count !== null}<span

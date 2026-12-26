@@ -57,9 +57,18 @@ const answered = ({ parent }: ts.TypeOperatorNode, file: ts.SourceFile): boolean
 				ts.isTypeLiteralNode(parent.parent) &&
 				parent.parent.members.some((member) => member.name?.getText(file) === 'next');
 const AWAITED = `declare module "effect/dist/Effect" { interface Effect<out A, out E, out R> extends Promise<A> {} }`;
-const KEPT = ['Array', 'ReadonlyArray']
-	.map((list) => `interface ${list}<T> { filter<S extends T>(keeps: BooleanConstructor): Exclude<S, null | undefined | false | 0 | "">[] }`)
-	.join('\n');
+/** What the standard library refuses of harmless code: the empty values a `Boolean` filter takes out, and one looked up in a list, set or map (it holds none). */
+const KEPT = [
+	...['Array', 'ReadonlyArray'].map(
+		(list) =>
+			`interface ${list}<T> { filter<S extends T>(keeps: BooleanConstructor): Exclude<S, null | undefined | false | 0 | "">[]; includes(sought: T | null | undefined): boolean }`
+	),
+	...['Set', 'ReadonlySet'].map((set) => `interface ${set}<T> { has(sought: T | null | undefined): boolean }`),
+	...['Map', 'ReadonlyMap'].map(
+		(map) =>
+			`interface ${map}<K, V> { has(sought: K | null | undefined): boolean; get(sought: K | null | undefined): V | undefined }`
+	)
+].join('\n');
 
 /** One reached file: the statements it keeps, the names those import, and what it exports beside its own modifiers. */
 type Unit = {
