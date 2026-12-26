@@ -1,6 +1,6 @@
 // What a request stores: its flow with the engine's signer and read-plan bookkeeping, and its held rows' checkpoints.
 import { Schema } from 'effect';
-import { canonical } from '@norbital-ai/store';
+import { canonical, type Catalog } from '@norbital-ai/store';
 import {
 	ApprovalSnapshot,
 	type ApprovalGate,
@@ -9,6 +9,9 @@ import {
 	type RouteGate,
 	type RouteStep
 } from '../../protocol/approval-flow.ts';
+import type { Json } from '../../decl/values.ts';
+import type { RowData } from '../contracts.ts';
+import { storedField } from '../db/stored.ts';
 import { StoredReadGuards } from './read-guards.ts';
 
 const PriorStepSigners = Schema.Struct({
@@ -37,7 +40,8 @@ export function stepGates(step: RouteStep): readonly RouteGate[] {
 /** Total signatures required across all steps and gates of `flow`. */
 export const totalSignatures = (flow: ApprovalRoute): number =>
 	flow.steps.reduce(
-		(sum, step) => sum + stepGates(step).reduce((signatures, gate) => signatures + gate.required, 0),
+		(sum, step) =>
+			sum + stepGates(step).reduce((signatures, gate) => signatures + gate.required, 0),
 		0
 	);
 
@@ -68,6 +72,19 @@ export const Checkpoint = Schema.Struct({
 	before: Schema.NullOr(Schema.Number),
 	/** The act wrote it without naming it (a callback's `with`, a nested child): its verdict was not asked about it. */
 	unnamed: Schema.optionalKey(Schema.Literal(true)),
+	/** Set when an inbound remote sync advanced `o` while this request stayed open. */
+	rebased: Schema.optionalKey(Schema.Literal(true)),
 	o: Schema.optionalKey(Schema.NullOr(Schema.Json))
 }).pipe(Schema.encodeKeys({ model: 'collection' }));
 export type Checkpoint = typeof Checkpoint.Type;
+
+/** Converts a rebased checkpoint's stored Postgres JSONB image (`o`) into logical wire fields. */
+export const rebasedRow = (cat: Catalog, model: string, o: RowData): RowData => {
+	const out: Record<string, Json> = {};
+	for (const [name, field] of cat.models.get(model)?.fields ?? []) {
+		if (field.computed || name.includes('.')) continue;
+		const value = storedField(field, o);
+		if (value !== undefined) out[name] = value;
+	}
+	return out;
+};

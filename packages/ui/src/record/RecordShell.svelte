@@ -88,6 +88,8 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		icon?: string;
 		/** The state pill's text. */
 		badge?: string;
+		/** Show the pending-approval Change diff summary above the body (default `true`). */
+		show_changes?: boolean;
 		/** A UI-only lock reason: the footer shows a lock instead of Edit while the record is not in edit mode. */
 		lock?: string;
 		/** One sentence behind the pill. */
@@ -228,6 +230,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		subtitle,
 		icon,
 		badge,
+		show_changes = true,
 		lock,
 		hint,
 		actions,
@@ -700,16 +703,28 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		const held = shownPast === null ? (openRequest?.records ?? []) : [];
 		if (held.some((r) => r.model === of && r.id === id && r.op === 'create')) return [];
 		const owned = new Set(
-			Object.values(kinds.catalog?.[of]?.children ?? {}).flatMap((child) => (child.owned ? [child.model] : []))
+			Object.values(kinds.catalog?.[of]?.children ?? {}).flatMap((child) =>
+				child.owned ? [child.model] : []
+			)
 		);
 		return held.filter((r) => {
-			const shows = (r.changes ?? []).some((c) => kinds.catalog?.[r.model]?.fields[c.field]?.hidden !== true);
-			return r.model === of ? r.id === id && shows : owned.has(r.model) && (r.op !== 'update' || shows);
+			const shows = (r.changes ?? []).some(
+				(c) => kinds.catalog?.[r.model]?.fields[c.field]?.hidden !== true
+			);
+			return r.model === of
+				? r.id === id && shows
+				: owned.has(r.model) && (r.op !== 'update' || shows);
 		});
 	});
 	const requestedLines = $derived(requestedChanges.filter((r) => r.model !== of));
-	const heldLine = held_lines(() => ctx, () => requestedLines);
-	const changedRef = changed_refs(() => ctx, () => requestedChanges);
+	const heldLine = held_lines(
+		() => ctx,
+		() => requestedLines
+	);
+	const changedRef = changed_refs(
+		() => ctx,
+		() => requestedChanges
+	);
 	// a valid past revision projects into the representation; an invalid one renders only its captured data
 	const row = $derived(live);
 	const shown = $derived(shownPast ?? row);
@@ -792,7 +807,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		head,
 		foot,
 		get eyebrow() {
-			return headerSnippet === undefined && eyebrow && (heading || naming) ? singular(fuselage, of) : null;
+			return headerSnippet === undefined && eyebrow && (heading || naming)
+				? singular(fuselage, of)
+				: null;
 		},
 		get name() {
 			return sheetName;
@@ -1244,14 +1261,14 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				? naming
 					? ''
 					: row !== null && typeof row['$label'] === 'string' && row['$label'].trim() !== ''
-					? row['$label']
-					: exposure?.record_label !== undefined && row !== null
-						? recordText(exposure, { ...row, ...related?.current })
-						: shownAs(exposure?.label ?? []) ||
-							row?.id ||
-							// a removed record its request never named reads as its model, never as its id
-							(goneRequest === null ? id : (goneRequest.label ?? singular(fuselage, of))) ||
-							''
+						? row['$label']
+						: exposure?.record_label !== undefined && row !== null
+							? recordText(exposure, { ...row, ...related?.current })
+							: shownAs(exposure?.label ?? []) ||
+								row?.id ||
+								// a removed record its request never named reads as its model, never as its id
+								(goneRequest === null ? id : (goneRequest.label ?? singular(fuselage, of))) ||
+								''
 				: '')
 	);
 	const subline = $derived(
@@ -1312,12 +1329,16 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				}
 			}
 		]);
-		register_shortcut_scope('record', () => msg(fuselage, 'record.tab.record'), () => [
-			...(creates !== false && controller !== null && !controller.spec.readonly
-				? [{ keys: 'mod+s', label: msg(fuselage, 'record.save') }]
-				: []),
-			...(aroundSheet !== undefined ? [{ keys: 'Escape', label: formText('close') }] : [])
-		]);
+		register_shortcut_scope(
+			'record',
+			() => msg(fuselage, 'record.tab.record'),
+			() => [
+				...(creates !== false && controller !== null && !controller.spec.readonly
+					? [{ keys: 'mod+s', label: msg(fuselage, 'record.save') }]
+					: []),
+				...(aroundSheet !== undefined ? [{ keys: 'Escape', label: formText('close') }] : [])
+			]
+		);
 	}
 
 	const tabItems = $derived<TabItem[]>([
@@ -1391,9 +1412,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 								{titled}
 							</h2>{/if}
 						{#if badge || icon}<Badge variant="outline" class="max-w-1/2" title={hint}>
-								{#if icon}<Icon {icon} class="size-3 shrink-0" />{/if}<span class="truncate"
-									>{badge ?? ''}</span
-								>
+								{#if icon}<Icon {icon} class="size-3 shrink-0" />{/if}<span class="truncate">
+									{badge ?? ''}
+								</span>
 							</Badge>{/if}
 						{#if openState !== null}
 							{@const changes = openState === 'ChangesRequested'}
@@ -1524,7 +1545,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		</span>
 	{/if}
 	{@render footer_actions?.()}
-	{#if draft !== null && matches && !autoEdit && (inEdit || mode === 'create')}<Problems {ctx} form={draft} />{/if}
+	{#if draft !== null && matches && !autoEdit && (inEdit || mode === 'create')}<Problems
+			{ctx}
+			form={draft}
+		/>{/if}
 	{#if lockedHere}
 		<Tooltip text={lockReason}>
 			{#snippet trigger({ props })}
@@ -1561,7 +1585,11 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				{/snippet}
 			</Tooltip>
 		{:else}
-			<Button variant="outline" class="min-w-[4.25rem] justify-center" onclick={() => draft?.edit()}>
+			<Button
+				variant="outline"
+				class="min-w-[4.25rem] justify-center"
+				onclick={() => draft?.edit()}
+			>
 				{msg(fuselage, 'record.edit')}
 			</Button>
 		{/if}
@@ -1582,7 +1610,13 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		</Tooltip>
 	{:else if footer_actions !== undefined && mode !== 'create' && exposure?.update !== undefined && (live === null || draft === null || draft.capabilities_state.status === 'loading')}
 		<!-- whether it may be edited is still being read: Edit's place is kept, so the page's own actions beside it do not move -->
-		<Button variant="outline" class="invisible min-w-[4.25rem] justify-center" disabled aria-hidden="true" tabindex={-1}>
+		<Button
+			variant="outline"
+			class="invisible min-w-[4.25rem] justify-center"
+			disabled
+			aria-hidden="true"
+			tabindex={-1}
+		>
 			{msg(fuselage, 'record.edit')}
 		</Button>
 	{:else if inEdit && draft !== null}
@@ -1639,7 +1673,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			onclick={() => create.run()}
 			data-record-save
 		>
-			{#if create.pending}<Icon icon="lucide:loader-circle" class="size-3.5 animate-spin" />{/if}{create.label}
+			{#if create.pending}<Icon
+					icon="lucide:loader-circle"
+					class="size-3.5 animate-spin"
+				/>{/if}{create.label}
 		</Button>
 	{:else if creating && draft !== null}
 		{@const idleCreate = draft.resubmitting
@@ -1669,7 +1706,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				{#if draft.pending}<Icon
 						icon="lucide:loader-circle"
 						class="size-3.5 animate-spin"
-					/>{/if}<SteadyLabel text={draft.pending ? pendingCreate : idleCreate} other={draft.pending ? idleCreate : pendingCreate} />
+					/>{/if}<SteadyLabel
+					text={draft.pending ? pendingCreate : idleCreate}
+					other={draft.pending ? idleCreate : pendingCreate}
+				/>
 			</Button>
 		</div>
 	{/if}
@@ -1736,18 +1776,19 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [overflow-wrap:break-word]"
 		data-record-body
 	>
-		{#if requestedChanges.length > 0}<div
+		{#if show_changes && requestedChanges.length > 0}<div
 				class="border-tone-warning-border bg-tone-warning-bg mb-4 flex max-h-60 flex-none flex-col gap-1 overflow-y-auto rounded-control border px-3 py-2"
 				data-requested-change
 			>
 				<p class="text-label">{msg(fuselage, 'approval.change')}</p>
-				{#each requestedChanges as r (`${r.model}/${r.id}`)}{@const line = heldLine(r)}<div
-						class="flex min-w-0 flex-col gap-1"
-						data-requested-row={r.model}
-					>
+				{#each requestedChanges as r (`${r.model}/${r.id}`)}{@const line = heldLine(r)}
+					<div class="flex min-w-0 flex-col gap-1" data-requested-row={r.model}>
 						{#if r.model !== of}<p class="text-xs font-medium">
-								{(line === undefined ? '' : recordText(kinds.catalog?.[r.model], line)) || label(fuselage, r.model)}
-								{#if r.op !== 'update'}<span class="text-muted-foreground font-normal">{opText(fuselage, r.op)}</span>{/if}
+								{(line === undefined ? '' : recordText(kinds.catalog?.[r.model], line)) ||
+									label(fuselage, r.model)}
+								{#if r.op !== 'update'}<span class="text-muted-foreground font-normal">
+										{opText(fuselage, r.op)}
+									</span>{/if}
 							</p>{/if}
 						<ChangedFields
 							{ctx}
@@ -1779,7 +1820,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			data-action={goneDecision?.move}
 		>
 			<p class="font-medium">{by === null ? status : `${status} · ${by}`}</p>
-			{#if goneDecision?.reason}<p class="text-caption whitespace-pre-wrap wrap-anywhere" data-reason>
+			{#if goneDecision?.reason}<p
+					class="text-caption whitespace-pre-wrap wrap-anywhere"
+					data-reason
+				>
 					“{goneDecision.reason}”
 				</p>{/if}
 		</div>
@@ -2086,7 +2130,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 {#if framed}
 	<article
-		class={['sheet-bleed flex h-full min-h-0 min-w-0 flex-col gap-1.5 overflow-hidden md:gap-3', !sheetCreate && '@container']}
+		class={[
+			'sheet-bleed flex h-full min-h-0 min-w-0 flex-col gap-1.5 overflow-hidden md:gap-3',
+			!sheetCreate && '@container'
+		]}
 		data-view="record"
 		use:contentMotion
 		data-model={of}
@@ -2115,7 +2162,10 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		<!-- Disable historical record actions while keeping approval decisions in the footer independent. -->
 		<fieldset
 			disabled={viewing !== null || shownPast !== null}
-			class={['m-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto border-0 p-0', sheetCreate && '@container']}
+			class={[
+				'm-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto border-0 p-0',
+				sheetCreate && '@container'
+			]}
 			data-record-main
 		>
 			{#if permissionError}<Alert variant="destructive" role="alert">{permissionError}</Alert>{/if}
@@ -2127,23 +2177,18 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			{:else}{@render content()}{/if}
 		</fieldset>
 		{#if !proposing}<footer
-			class="sheet-bleed flex min-h-11 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
-			data-record-foot
-		>
-			<fieldset disabled={viewing !== null || shownPast !== null} class="contents">
-				{#if goneRequest === null && (mode === 'create' || live !== null)}{@render (
-						decoration?.foot ?? foot
-					)()}{/if}
-			</fieldset>
-			{#if goneRequest === null && live !== null && openRequest !== null}
-				<ApprovalControls
-					{ctx}
-					request={openRequest}
-					inline
-					on_outcome={decided}
-				/>
-			{/if}
-		</footer>{/if}
+				class="sheet-bleed flex min-h-11 shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-1 md:min-h-12 md:pt-3"
+				data-record-foot
+			>
+				<fieldset disabled={viewing !== null || shownPast !== null} class="contents">
+					{#if goneRequest === null && (mode === 'create' || live !== null)}{@render (
+							decoration?.foot ?? foot
+						)()}{/if}
+				</fieldset>
+				{#if goneRequest === null && live !== null && openRequest !== null}
+					<ApprovalControls {ctx} request={openRequest} inline on_outcome={decided} />
+				{/if}
+			</footer>{/if}
 	</article>
 {:else}
 	<!-- A nested shell supplies body/tabs and contributes chrome, without another native frame or footer. -->

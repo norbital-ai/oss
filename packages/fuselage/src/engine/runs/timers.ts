@@ -47,7 +47,12 @@ export type ZoneHop = {
 
 export type CompiledZone =
 	| { readonly kind: 'static'; readonly zone: string }
-	| { readonly kind: 'path'; readonly hops: readonly ZoneHop[]; readonly field: string; readonly col: string };
+	| {
+			readonly kind: 'path';
+			readonly hops: readonly ZoneHop[];
+			readonly field: string;
+			readonly col: string;
+	  };
 
 export type CompiledTimeTrigger = {
 	readonly automation: string;
@@ -225,7 +230,12 @@ function zoneFmt(zone: string): Intl.DateTimeFormat {
 	}
 	return f;
 }
-function parseCronPart(part: string, min: number, max: number, wrap7: boolean): Set<number> | undefined {
+function parseCronPart(
+	part: string,
+	min: number,
+	max: number,
+	wrap7: boolean
+): Set<number> | undefined {
 	const out = new Set<number>();
 	for (const seg of part.split(',')) {
 		const [rangeStr, stepStr] = seg.split('/');
@@ -243,7 +253,13 @@ function parseCronPart(part: string, min: number, max: number, wrap7: boolean): 
 				hi = Number(rangeStr.slice(dash + 1));
 			}
 		}
-		if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < min || hi > (wrap7 ? 7 : max) || lo > hi)
+		if (
+			!Number.isInteger(lo) ||
+			!Number.isInteger(hi) ||
+			lo < min ||
+			hi > (wrap7 ? 7 : max) ||
+			lo > hi
+		)
 			return undefined;
 		for (let v = lo; v <= hi; v += step) out.add(wrap7 && v === 7 ? 0 : v);
 	}
@@ -266,7 +282,13 @@ function searchCronSlot(fields: string, zone: string, afterMs: number): string |
 	const parts = fields.trim().split(/\s+/);
 	if (parts.length !== 5 || !is_zone(zone)) return null;
 	const [pMin, pHr, pDom, pMon, pDow] = parts;
-	if (pMin === undefined || pHr === undefined || pDom === undefined || pMon === undefined || pDow === undefined)
+	if (
+		pMin === undefined ||
+		pHr === undefined ||
+		pDom === undefined ||
+		pMon === undefined ||
+		pDow === undefined
+	)
 		return null;
 	const mins = parseCronPart(pMin, 0, 59, false);
 	const hrs = parseCronPart(pHr, 0, 23, false);
@@ -350,9 +372,11 @@ export const boot_timers = Effect.fn('Runs.bootTimers')(function* (manifest: Eng
 				if (fieldInfo === undefined)
 					return yield* bad(`on.zone names '${zone.model}.${zone.field}', which is no field`);
 				const parsed = parse_cron(trigger.cron);
-				if (Result.isFailure(parsed)) return yield* bad(`on.cron '${trigger.cron}': ${parsed.failure.message}`);
+				if (Result.isFailure(parsed))
+					return yield* bad(`on.cron '${trigger.cron}': ${parsed.failure.message}`);
 				const rest = trigger.rest === undefined ? undefined : duration(trigger.rest);
-				if (rest !== undefined && Result.isFailure(rest)) return yield* bad(`on.rest: ${rest.failure.message}`);
+				if (rest !== undefined && Result.isFailure(rest))
+					return yield* bad(`on.rest: ${rest.failure.message}`);
 				const expanded = cronFields(trigger.cron);
 				const hash = sha256_hex(
 					canonical({
@@ -378,24 +402,37 @@ export const boot_timers = Effect.fn('Runs.bootTimers')(function* (manifest: Eng
 			if (!('at' in trigger)) continue;
 			const resolved = resolveAtField(m, trigger.model, trigger.at);
 			if (resolved === undefined)
-				return yield* bad(`on.at '${trigger.model}.${trigger.at}' is no date, instant or bound of a period`);
+				return yield* bad(
+					`on.at '${trigger.model}.${trigger.at}' is no date, instant or bound of a period`
+				);
 			const dateMode = isDateKind(resolved.atKind);
 			const offsets: CompiledOffset[] = [];
-			for (const raw of trigger.offset === undefined ? ['0'] : typeof trigger.offset === 'string' ? [trigger.offset] : trigger.offset) {
-				const parsed = raw === '0' ? { raw, pgInterval: dateMode ? '0 days' : '0 seconds' } : parseOffset(raw, dateMode);
-				if (parsed === undefined) return yield* bad(`on.offset '${raw}' is not one of a ${dateMode ? 'date' : 'instant'}`);
+			for (const raw of trigger.offset === undefined
+				? ['0']
+				: typeof trigger.offset === 'string'
+					? [trigger.offset]
+					: trigger.offset) {
+				const parsed =
+					raw === '0'
+						? { raw, pgInterval: dateMode ? '0 days' : '0 seconds' }
+						: parseOffset(raw, dateMode);
+				if (parsed === undefined)
+					return yield* bad(`on.offset '${raw}' is not one of a ${dateMode ? 'date' : 'instant'}`);
 				offsets.push(parsed);
 			}
 			const every = trigger.every === undefined ? undefined : parsePeriod(trigger.every);
 			if (trigger.every !== undefined && every === undefined)
 				return yield* bad(`on.every '${trigger.every}' is not a period`);
 			const grainSeconds = trigger.grain === undefined ? 0 : parseGrainSeconds(trigger.grain);
-			if (grainSeconds === undefined) return yield* bad(`on.grain '${trigger.grain}' is not a grain`);
+			if (grainSeconds === undefined)
+				return yield* bad(`on.grain '${trigger.grain}' is not a grain`);
 			const zone: CompiledZone | undefined = dateMode
 				? resolveZoneSpec(m, trigger.model, trigger.zone)
 				: { kind: 'static', zone: 'UTC' };
 			if (zone === undefined)
-				return yield* bad(`on.zone '${trigger.zone}' is neither a time zone nor a path to a field that holds one`);
+				return yield* bad(
+					`on.zone '${trigger.zone}' is neither a time zone nor a path to a field that holds one`
+				);
 			const where =
 				trigger.where === undefined
 					? undefined
@@ -448,7 +485,9 @@ export const boot_timers = Effect.fn('Runs.bootTimers')(function* (manifest: Eng
 /** What a manifest that declares no trigger holds of them without a boot; one that declares any must have booted. */
 export const untriggered = <A>(m: EngineManifest, none: A): A => {
 	if (Object.values(m.automations).some((spec) => spec.mode !== 'call' && spec.on !== undefined))
-		throw new Error('This manifest declares triggers and has not booted: `boot_triggers` compiles them.');
+		throw new Error(
+			'This manifest declares triggers and has not booted: `boot_triggers` compiles them.'
+		);
 	return none;
 };
 /** A booted manifest's time triggers and dynamic-zone crons (`boot_timers`). */
@@ -536,19 +575,21 @@ function everyStartK(every: CompiledPeriod, anchorExpr: string, nowExpr: string)
 type TimerChainState = {
 	readonly upserted: string[];
 	readonly dropped: string[];
+	seq: number;
 };
 const chainTimers = new WeakMap<Chain, TimerChainState>();
 function timerState(c: Chain): TimerChainState {
 	let s = chainTimers.get(c);
 	if (s === undefined) {
-		s = { upserted: [], dropped: [] };
+		s = { upserted: [], dropped: [], seq: 0 };
 		chainTimers.set(c, s);
 	}
 	return s;
 }
 
 /** CTE names inserted/updated into `fus_timer` by this chain (each returns `kind, automation, trigger, row_id, rung, due_at`). */
-export const timerUpsertedCtes = (c: Chain): readonly string[] => chainTimers.get(c)?.upserted ?? [];
+export const timerUpsertedCtes = (c: Chain): readonly string[] =>
+	chainTimers.get(c)?.upserted ?? [];
 /** CTE names deleted from `fus_timer` by this chain (each returns `kind, automation, trigger, row_id, rung, due_at`). */
 export const timerDroppedCtes = (c: Chain): readonly string[] => chainTimers.get(c)?.dropped ?? [];
 
@@ -589,16 +630,21 @@ export function settledTimerDueSql(c: Chain, runNextDueExpr: string): string {
 	const disarmed = dropped.map((n) => `EXISTS (SELECT 1 FROM ${n})`).join(' OR ');
 	const upUnion = upserted.map((n) => `SELECT ${TIMER_COLS},due_at FROM ${n}`).join(' UNION ALL ');
 	// the earliest timer this statement left alone: the due index walked from its start, past at most the timers it touched
-	const touched = [...dropped, ...upserted].map((n) => `SELECT (${TIMER_COLS}) FROM ${n}`).join(' UNION ALL ');
+	const touched = [...dropped, ...upserted]
+		.map((n) => `SELECT (${TIMER_COLS}) FROM ${n}`)
+		.join(' UNION ALL ');
 	const untouchedTimers = `(SELECT t.due_at FROM fus_timer t WHERE (${T_COLS}) <> ALL (ARRAY(${touched})) ORDER BY t.due_at LIMIT 1)`;
-	const upMin = upserted.length === 0 ? 'NULL::timestamptz' : `(SELECT min(due_at) FROM (${upUnion}) u)`;
+	const upMin =
+		upserted.length === 0 ? 'NULL::timestamptz' : `(SELECT min(due_at) FROM (${upUnion}) u)`;
 	return `CASE WHEN (${disarmed}) THEN least((SELECT min(due_at) FROM sys_run WHERE state='queued'),${untouchedTimers},${upMin},${runNextDueExpr}) ELSE NULL::timestamptz END`;
 }
 
 /** Boolean SQL expression: true when this chain deleted at least one row from `fus_timer`. */
 export function timerDisarmedSql(c: Chain): string {
 	const dropped = timerDroppedCtes(c);
-	return dropped.length === 0 ? 'false' : `(${dropped.map((n) => `EXISTS (SELECT 1 FROM ${n})`).join(' OR ')})`;
+	return dropped.length === 0
+		? 'false'
+		: `(${dropped.map((n) => `EXISTS (SELECT 1 FROM ${n})`).join(' OR ')})`;
 }
 
 // ── Shared SQL builder for arming one set of changed rows ──
@@ -645,13 +691,17 @@ function emitArmPieces(
 	// work even if the same wall time comes back. Unrelated writes never enter changedCte.
 	// each changed row's epoch and timers by their key (a join may hash the whole table), none read when no row changed
 	const gone = `SELECT c.id FROM ${changedCte} c WHERE c.op='delete' OR c.n_match IS NOT TRUE OR c.n_due IS NULL`;
-	c.cte(`${prefix}_expire`,
-		`DELETE FROM fus_timer_epoch e WHERE e.trigger=${hashParam}::text AND e.row_id=ANY(ARRAY(${gone})) AND EXISTS (${gone}) AND ${when}`);
-	c.cte(`${prefix}_epoch`,
+	c.cte(
+		`${prefix}_expire`,
+		`DELETE FROM fus_timer_epoch e WHERE e.trigger=${hashParam}::text AND e.row_id=ANY(ARRAY(${gone})) AND EXISTS (${gone}) AND ${when}`
+	);
+	c.cte(
+		`${prefix}_epoch`,
 		`INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
 		SELECT ${hashParam}::text,c.id,pg_current_xact_id()::text::bigint FROM ${changedCte} c
 		WHERE c.op<>'delete' AND c.n_match AND c.n_due IS NOT NULL AND ${when}
-		ON CONFLICT (trigger,row_id) DO UPDATE SET epoch=excluded.epoch`);
+		ON CONFLICT (trigger,row_id) DO UPDATE SET epoch=excluded.epoch`
+	);
 
 	const dropped = c.cte(
 		`${prefix}_drop`,
@@ -686,12 +736,12 @@ export function armTimers(
 	const nowExpr = `${c.shared('now', nowIso)}::timestamptz`;
 	const wsTz = () => c.shared('ws_tz', m.workspace.tz);
 	const touched = options.touchedModels;
-	let seq = 0;
+	const state = timerState(c);
 
 	for (const tr of compiled.time) {
 		// 1. Direct write to `tr.model`
 		if (touched === undefined || touched.has(tr.model)) {
-			const prefix = `tm_${seq++}`;
+			const prefix = `tm_${state.seq++}`;
 			const oDue = atExpr(tr, 'o_rec');
 			const nDue = atExpr(tr, 'n_rec');
 			const oMatch = `(x.op <> 'create' AND (${whereSql(tr, 'o_rec', c)}))`;
@@ -716,7 +766,7 @@ export function armTimers(
 			const leafHop = h1 ?? h0;
 			if (h0 !== undefined && leafHop !== undefined) {
 				if (touched === undefined || touched.has(leafHop.table)) {
-					const prefix = `tmz_${seq++}`;
+					const prefix = `tmz_${state.seq++}`;
 					// each changed parent's rows by its key (`OFFSET 0` keeps each a lookup): a join may hash the whole model
 					const joinChain =
 						h1 === undefined
@@ -734,7 +784,7 @@ export function armTimers(
 				}
 
 				if (h1 !== undefined && (touched === undefined || touched.has(h0.table))) {
-					const prefix = `tmr_${seq++}`;
+					const prefix = `tmr_${state.seq++}`;
 					const rDue = atExpr(tr, 'r');
 					const rMatch = whereSql(tr, 'r', c);
 					const fkP = c.p(h1.fkCol);
@@ -750,10 +800,9 @@ export function armTimers(
 
 	// 3. Dynamic-zone crons (`zone: { model, field }`): arm newly written zones, retire zones with no remaining rows
 	const nowMs = Date.parse(nowIso);
-	const state = timerState(c);
 	for (const dc of compiled.dynamicCrons) {
 		if (touched !== undefined && !touched.has(dc.model)) continue;
-		const prefix = `dc_${seq++}`;
+		const prefix = `dc_${state.seq++}`;
 		const autoParam = c.p(dc.automation);
 		const hashParam = c.p(dc.hash);
 		const colP = c.p(dc.column);
@@ -792,7 +841,11 @@ const DueGroup = Schema.Struct({
 	zone: Schema.NullOr(Schema.String)
 });
 
-export type TimerGuard = { readonly id: string; readonly attempt: number; readonly records: readonly string[] };
+export type TimerGuard = {
+	readonly id: string;
+	readonly attempt: number;
+	readonly records: readonly string[];
+};
 
 /** The private epoch map stays on the stored trigger. The guest only sees the still-live record IDs. */
 const currentOccurrences = (run: string, attempt: string) =>
@@ -801,9 +854,12 @@ const currentOccurrences = (run: string, attempt: string) =>
 	WHERE s.id=${run} AND s.state='running' AND s.attempts=${attempt}`;
 
 export const liveTimerRecords = (db: TenantDbShape, id: string, attempt: number) =>
-	db.rows(Schema.Struct({ row_id: Schema.String }), {
-		text: `${currentOccurrences('$1', '$2')} ORDER BY e.row_id`, params: [id, attempt]
-	}).pipe(Effect.map((rows) => rows.map((row) => row.row_id)));
+	db
+		.rows(Schema.Struct({ row_id: Schema.String }), {
+			text: `${currentOccurrences('$1', '$2')} ORDER BY e.row_id`,
+			params: [id, attempt]
+		})
+		.pipe(Effect.map((rows) => rows.map((row) => row.row_id)));
 
 /** Share-lock exactly the generations a side effect relies on until its statement commits. */
 export function timerCurrent(c: Chain, guard: TimerGuard): string {
@@ -846,13 +902,18 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 
 	const c = new Chain();
 	// Only take rows whose group was compiled above. Lock and consume the same tuple in one statement.
-	const take = c.cte('due_page', `SELECT t.ctid FROM fus_timer t
+	const take = c.cte(
+		'due_page',
+		`SELECT t.ctid FROM fus_timer t
 		WHERE t.due_at<=${c.p(nowIso)}::timestamptz AND EXISTS (
 			SELECT 1 FROM jsonb_to_recordset(${c.p(candidates)}::jsonb) g(kind text,automation text,trigger text,zone text)
 			WHERE t.kind=g.kind AND t.automation=g.automation AND t.trigger=g.trigger AND (t.kind='time' OR t.row_id=g.zone))
-		ORDER BY t.due_at LIMIT ${LIMITS.triggerRecords} FOR UPDATE OF t SKIP LOCKED`);
-	const deletedCte = c.cte('due_deleted',
-		`DELETE FROM fus_timer t USING ${take} k WHERE t.ctid=k.ctid RETURNING ${T_ALL}`);
+		ORDER BY t.due_at LIMIT ${LIMITS.triggerRecords} FOR UPDATE OF t SKIP LOCKED`
+	);
+	const deletedCte = c.cte(
+		'due_deleted',
+		`DELETE FROM fus_timer t USING ${take} k WHERE t.ctid=k.ctid RETURNING ${T_ALL}`
+	);
 
 	// Group candidate time timers by trigger to build atomic verify+queue+rearm SQL over `due_deleted`
 	const timeTriggersSeen = new Map<string, CompiledTimeTrigger>();
@@ -955,7 +1016,11 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 				);
 
 	// The subsequent queue claim already reads the exact next timer, including re-arms.
-	const result = yield* nativeCommit(db.write, publish, c, DispatchResult,
+	const result = yield* nativeCommit(
+		db.write,
+		publish,
+		c,
+		DispatchResult,
 		`(SELECT count(*)::int FROM ${deletedCte}) AS taken,
 		${insertedRunCte === undefined ? '0' : `(SELECT count(*)::int FROM ${insertedRunCte})`} AS dispatched`
 	);
@@ -996,7 +1061,8 @@ function recoverPending(tr: CompiledTimeTrigger, tz: string): Sql {
 			FROM valid v LEFT JOIN added a USING(row_id)
 			LEFT JOIN fus_timer_epoch e ON e.trigger=${source} AND e.row_id=v.row_id GROUP BY v.id
 		) UPDATE sys_run s SET trigger=s.trigger || jsonb_build_object('_source',${source}::text,'_epochs',r.epochs)
-		FROM recovered r WHERE s.id=r.id`, params: c.params
+		FROM recovered r WHERE s.id=r.id`,
+		params: c.params
 	};
 }
 
@@ -1018,12 +1084,19 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 	const activeCronKeys = compiled.dynamicCrons.map((d) => `${d.automation}:${d.hash}`);
 
 	// every dynamic-zone cron's distinct non-null zones, in one read
-	const held = compiled.dynamicCrons.length === 0 ? [] : yield* db.read(compiled.dynamicCrons.map((dc) => ({
-		text: `SELECT DISTINCT ${q(dc.column)}::text AS zone FROM ${q(dc.model)} WHERE ${q(dc.column)} IS NOT NULL`,
-		params: []
-	})));
+	const held =
+		compiled.dynamicCrons.length === 0
+			? []
+			: yield* db.read(
+					compiled.dynamicCrons.map((dc) => ({
+						text: `SELECT DISTINCT ${q(dc.column)}::text AS zone FROM ${q(dc.model)} WHERE ${q(dc.column)} IS NOT NULL`,
+						params: []
+					}))
+				);
 	const zones = yield* Effect.forEach(held, (answer) =>
-		Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ zone: Schema.String })))(answer.rows).pipe(
+		Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ zone: Schema.String })))(
+			answer.rows
+		).pipe(
 			Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
 		)
 	);
@@ -1046,7 +1119,11 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 		) DELETE FROM fus_timer
 			WHERE (kind = 'time' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($1::jsonb))))
 			   OR (kind = 'cron' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($2::jsonb))))`,
-		params: [JSON.stringify(activeTimeKeys), JSON.stringify(activeCronKeys), JSON.stringify(compiled.time.map((tr) => tr.hash))]
+		params: [
+			JSON.stringify(activeTimeKeys),
+			JSON.stringify(activeCronKeys),
+			JSON.stringify(compiled.time.map((tr) => tr.hash))
+		]
 	};
 	const arms: Sql[] = [];
 
@@ -1095,7 +1172,8 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 		arms.push({
 			text: `INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
 				SELECT DISTINCT trigger,row_id,pg_current_xact_id()::text::bigint FROM fus_timer WHERE kind='time'
-				ON CONFLICT (trigger,row_id) DO NOTHING`, params: []
+				ON CONFLICT (trigger,row_id) DO NOTHING`,
+			params: []
 		});
 		for (const tr of compiled.time) arms.push(recoverPending(tr, m.workspace.tz));
 	}

@@ -5,6 +5,7 @@ import {
 	canonical,
 	compile_gets,
 	database_value,
+	literal,
 	null_row_sql,
 	q,
 	type Catalog,
@@ -22,6 +23,8 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { read_composed, read_engine, ReadDeps, readTargets } from '../query/engine.ts';
+import { with_ctes } from '../query/approved.ts';
+import { open_sql } from '../approvals/sql.ts';
 import { composable, printed, readOptions, scopeOf } from '../query/reader.ts';
 import type { Bridge } from '../services.ts';
 import type { Item } from './flatten.ts';
@@ -47,8 +50,7 @@ export function writableBy(
 	writable: ReadonlyMap<string, boolean>
 ): boolean {
 	return (
-		auth.admin ||
-		(typeof row['id'] === 'string' && writable.get(k(verb, k(c, row['id']))) === true)
+		auth.admin || (typeof row['id'] === 'string' && writable.get(k(verb, k(c, row['id']))) === true)
 	);
 }
 
@@ -104,10 +106,14 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 					verb === undefined
 						? scopeOf(authority, 'any')
 						: {
-								rows: (path) => (path === table ? writePredicates(authority, table, verb) : undefined)
+								rows: (path) =>
+									path === table ? writePredicates(authority, table, verb) : undefined
 							}
 			}
-		).pipe(Effect.map((statement) => composable(printed(statement))), Effect.mapError(from_store));
+		).pipe(
+			Effect.map((statement) => composable(printed(statement))),
+			Effect.mapError(from_store)
+		);
 	});
 	const recorded = fingerprinting(db);
 	const [res, seen] = yield* Effect.all(
@@ -152,6 +158,48 @@ export const readRows = Effect.fn('Fuselage.readRows')(function* (
 	return rows;
 });
 
+const syncBaseCte = (cat: Catalog, model: string, source: string): string => {
+	const held = `fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
+		WHERE ${open_sql('a.state')} AND r ->> 'collection' = ${literal(model)} AND jsonb_typeof(r -> 'o') = 'object'`;
+	return `${q(source)} AS NOT MATERIALIZED (SELECT original.* FROM ${q(model)} original
+		WHERE original.id::text NOT IN (SELECT r ->> 'id' FROM ${held})
+		UNION ALL SELECT before.* FROM (SELECT r -> 'o' AS o FROM ${held}) image CROSS JOIN LATERAL jsonb_populate_record(
+			${null_row_sql(model, cat.models.get(model)?.fields.keys() ?? [])}, image.o) before)`;
+};
+
+/**
+ * Approved checkpoint bases (`r -> 'o'`) for open approvals holding any of `ids` of `model`, decoded as stored rows.
+ * Used by inbound remote sync so diffs, transforms and rules compare against the committed base rather than unapproved proposals.
+ */
+export const readHeldBases = Effect.fn('Fuselage.readHeldBases')(function* (
+	db: TenantDb,
+	cat: Catalog,
+	model: string,
+	ids: readonly string[]
+): Effect.fn.Return<Map<string, RowData>, EngineError> {
+	const named = ids.filter(
+		(id) => cat.models.get(model)?.fields.get('id')?.pg !== 'uuid' || UUID_PATTERN.test(id)
+	);
+	if (named.length === 0) return new Map();
+	const table = cat.exposures.get(model)?.model.name ?? model;
+	const [res] = yield* read_composed(db, [
+		{
+			text: `SELECT ${storedRowSql(cat, model, 'bo')} AS j
+		FROM fus_approvals a
+		CROSS JOIN LATERAL jsonb_array_elements(a.records) r
+		CROSS JOIN LATERAL jsonb_populate_record(${null_row_sql(table, cat.models.get(model)?.fields.keys() ?? [])}, r -> 'o') bo
+		WHERE ${open_sql('a.state')}
+			AND r ->> 'collection' = $1
+			AND r ->> 'id' = ANY(ARRAY(SELECT jsonb_array_elements_text($2::jsonb)))
+			AND jsonb_typeof(r -> 'o') = 'object'`,
+			params: [model, JSON.stringify([...new Set(named)])]
+		}
+	]);
+	const out = new Map<string, RowData>();
+	for (const row of yield* storedRows(cat, model, res)) out.set(k(model, row.id), row);
+	return out;
+});
+
 export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 	db: TenantDb,
 	cat: Catalog,
@@ -159,7 +207,8 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 	ids: readonly (string | null)[],
 	b: Bindings,
 	select: SelectIR = { fields: null, relations: {} },
-	writeScope?: { readonly authority: Authority; readonly verb: 'update' | 'delete' }
+	writeScope?: { readonly authority: Authority; readonly verb: 'update' | 'delete' },
+	asOfApproved: boolean = false
 ) {
 	const want = ids.filter((id) => id !== null);
 	if (want.length === 0) return ids.map(() => null);
@@ -168,16 +217,21 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 			? undefined
 			: writePredicates(writeScope.authority, c, writeScope.verb);
 	if (preds !== undefined && preds.length === 0) return ids.map(() => null);
+	const baseSource = '__fuselage_sync_base';
+	const compiled = yield* compile_gets(
+		cat,
+		c,
+		want,
+		select,
+		readOptions({ as: 'workspace' }, b, asOfApproved ? { sources: new Map([[c, baseSource]]) } : {})
+	).pipe(Effect.mapError(from_store));
+	const mainRead = asOfApproved
+		? printed(with_ctes(compiled, [syncBaseCte(cat, c, baseSource)]))
+		: composable(printed(compiled));
 	// a write reads every stored layer it may touch, whatever its caller's queries show: the caller's write scope
 	// picks the rows alone
 	const [res, within] = yield* read_composed(db, [
-		composable(
-			printed(
-				yield* compile_gets(cat, c, want, select, readOptions({ as: 'workspace' }, b)).pipe(
-					Effect.mapError(from_store)
-				)
-			)
-		),
+		mainRead,
 		...(writeScope === undefined || preds === undefined
 			? []
 			: [
@@ -198,7 +252,11 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 				])
 	]);
 	if (res === undefined)
-		return yield* FuselageError.make('internal', 'decode', 'A stored tree read returned no result.');
+		return yield* FuselageError.make(
+			'internal',
+			'decode',
+			'A stored tree read returned no result.'
+		);
 	const rows = yield* Schema.decodeUnknownEffect(
 		Schema.Array(
 			Schema.Struct({
@@ -209,7 +267,9 @@ export const wireRows = Effect.fn('Fuselage.wireRows')(function* (
 				)
 			})
 		)
-	)(res.rows).pipe(Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message)));
+	)(res.rows).pipe(
+		Effect.mapError((error) => FuselageError.make('internal', 'decode', error.message))
+	);
 	const byId = new Map<string, RowData>();
 	for (const { j } of rows) if (j !== null) byId.set(j.id, j);
 	// the rows the caller's write scope keeps, of those read
@@ -241,7 +301,9 @@ export const storedTrees = (
 			Effect.try({
 				try: () => rows.map((row) => writeTree(cat, model, row)),
 				catch: (error) =>
-					error instanceof FuselageError ? error : FuselageError.make('internal', 'decode', String(error))
+					error instanceof FuselageError
+						? error
+						: FuselageError.make('internal', 'decode', String(error))
 			})
 		)
 	);
@@ -326,7 +388,9 @@ export const dry_run = Effect.fn('Fuselage.dry_run')(function* (
 		.pipe(
 			Effect.flatMap((rows) =>
 				Schema.decodeUnknownEffect(CommitAnswer)(rows[statements.length - 1]?.rows[0]).pipe(
-					Effect.mapError((error) => FuselageError.make('bad_answer', 'commit', error.message, error)),
+					Effect.mapError((error) =>
+						FuselageError.make('bad_answer', 'commit', error.message, error)
+					),
 					Effect.map((answer) => answer.outcome ?? LOST_OUTCOME)
 				)
 			),
@@ -359,16 +423,14 @@ export function transformBridge(
 			Effect.gen(function* () {
 				type ReadCall = Extract<Parameters<Bridge['cross']>[0][number], { _tag: 'read' }>;
 				const groups = new Map<string, { reads: { index: number; read: ReadCall['read'] }[] }>();
-				const answers = calls.map(
-					(call): CrossAnswer => ({
-						ok: false,
-						error: {
-							kind: 'fuselage',
-							code: 'unsupported',
-							message: `a write callback cannot ${call._tag}`
-						}
-					})
-				);
+				const answers = calls.map((call): CrossAnswer => ({
+					ok: false,
+					error: {
+						kind: 'fuselage',
+						code: 'unsupported',
+						message: `a write callback cannot ${call._tag}`
+					}
+				}));
 				for (const [index, call] of calls.entries()) {
 					if (call._tag !== 'read') continue;
 					for (const table of readTargets(reader.catalog, call.read)) tables.add(table);

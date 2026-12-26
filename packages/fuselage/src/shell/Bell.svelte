@@ -15,12 +15,12 @@
 	import { Imposter, Inline, Scroll, Stack } from '@norbital-ai/ui/layout';
 	import { notice_target } from '../protocol/wire.ts';
 	import {
-		groupNotices,
-		hasNoticeUrl,
-		noticeAge,
-		noticeSegments,
-		type NoticeGroup
-	} from './notices.ts';
+		noticePlainText,
+		parseNoticeBlocks,
+		parseNoticeInline,
+		stripInlineMarkup
+	} from '../protocol/notice-format.ts';
+	import { groupNotices, hasNoticeUrl, noticeAge, type NoticeGroup } from './notices.ts';
 	import type { LocalizedMessagePayload, NoticeRow } from '../protocol/schema.ts';
 	import { INBOX_READ, InboxReadAnswer, type ShellApi } from './api-types.ts';
 	import { fill_message } from './i18n.ts';
@@ -87,9 +87,7 @@
 		return { ...row, title, body, link };
 	};
 	const allGroups = $derived(groupNotices(($notices?.rows ?? []).map(localizeRow)));
-	const groups = $derived(
-		allGroups.filter((group) => shown === 'all' || group.source === shown)
-	);
+	const groups = $derived(allGroups.filter((group) => shown === 'all' || group.source === shown));
 	const countOf = (source: NoticeGroup['source']) => {
 		const rows = $notices?.rows ?? [];
 		const count = rows.filter(
@@ -100,10 +98,12 @@
 	let expanded_groups = $state<ReadonlySet<string>>(new Set());
 	let read_on_open = $state<ReadonlySet<string> | null>(null);
 	const snapshotRead = (): ReadonlySet<string> | null =>
-		$notices === undefined ? null : new Set($notices.rows.filter((row) => row.read).map((row) => row.id));
+		$notices === undefined
+			? null
+			: new Set($notices.rows.filter((row) => row.read).map((row) => row.id));
 	// Reading a line changes its styling now; it moves into read history on tab switch or next open.
-	const archived = (group: NoticeGroup) => group.unread.length === 0 &&
-		group.rows.every((row) => read_on_open?.has(row.id) ?? row.read);
+	const archived = (group: NoticeGroup) =>
+		group.unread.length === 0 && group.rows.every((row) => read_on_open?.has(row.id) ?? row.read);
 	const current = $derived(groups.filter((group) => !archived(group)));
 	const history = $derived(groups.filter(archived));
 	const visible = $derived(status === 'unread' ? current : history);
@@ -127,10 +127,13 @@
 		read_on_open = snapshotRead();
 		if (scrollEl !== null) scrollEl.scrollTop = 0;
 	}
-	watch(() => [open, $notices] as const, ([shown, answer]) => {
-		if (shown && read_on_open === null && answer !== undefined)
-			read_on_open = new Set(answer.rows.filter((row) => row.read).map((row) => row.id));
-	});
+	watch(
+		() => [open, $notices] as const,
+		([shown, answer]) => {
+			if (shown && read_on_open === null && answer !== undefined)
+				read_on_open = new Set(answer.rows.filter((row) => row.read).map((row) => row.id));
+		}
+	);
 	const sounds = getContext<Sounds | undefined>(SOUNDS);
 	const arrivals = noticeArrivals();
 	watch(
@@ -209,7 +212,12 @@
 		}
 		open = false;
 	}
-	function openGroup(rowKey: string, group: NoticeGroup, newest: NoticeRow, expandable: boolean): void {
+	function openGroup(
+		rowKey: string,
+		group: NoticeGroup,
+		newest: NoticeRow,
+		expandable: boolean
+	): void {
 		mark_read(group.unread);
 		const target = notice_target(newest.link);
 		if (target === null) {
@@ -300,16 +308,85 @@
 	);
 </script>
 
-{#snippet linkedText(text: string, group: NoticeGroup)}
-	{#each noticeSegments(text) as seg, index (index)}
+{#snippet inlineMarkup(text: string, group: NoticeGroup)}
+	{#each parseNoticeInline(text) as seg, index (index)}
 		{#if seg.kind === 'link'}<a
 				href={seg.href}
 				target="_blank"
 				rel="noopener noreferrer"
 				class="break-all text-primary underline underline-offset-2 hover:opacity-80"
-				onclick={(event) => followInlineUrl(event, seg.href, group)}>{seg.text}</a
-			>{:else}{seg.text}{/if}
+				onclick={(event) => followInlineUrl(event, seg.href, group)}
+			>
+				{seg.text}
+			</a>{:else if seg.kind === 'badge'}<span
+				class="mx-0.5 inline-block rounded-full border border-border bg-muted px-1.5 py-0 align-middle text-[10px] leading-4 font-medium text-foreground"
+			>
+				{seg.text}
+			</span>{:else if seg.kind === 'strong'}<strong class="font-semibold text-foreground">
+				{seg.text}
+			</strong>{:else}{seg.text}{/if}
 	{/each}
+{/snippet}
+
+{#snippet formattedBody(text: string, group: NoticeGroup)}
+	<div class="space-y-1.5 text-foreground/90">
+		{#each parseNoticeBlocks(text) as block, index (index)}
+			{#if block.kind === 'heading'}
+				<p class="pt-1 text-tiny font-semibold text-foreground">
+					{@render inlineMarkup(block.text, group)}
+				</p>
+			{:else if block.kind === 'table'}
+				<div class="overflow-x-auto rounded border border-border/70">
+					<table class="w-full border-collapse text-left text-[11px] leading-4">
+						<thead>
+							<tr class="border-b border-border/70 bg-muted/60">
+								{#each block.headers as header, col (col)}
+									<th
+										class={cn(
+											'px-2 py-1 font-medium text-muted-foreground',
+											block.alignments[col] === 'right' && 'text-right',
+											block.alignments[col] === 'center' && 'text-center'
+										)}
+									>
+										{@render inlineMarkup(header, group)}
+									</th>
+								{/each}
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-border/50">
+							{#each block.rows as row, rowIndex (rowIndex)}
+								<tr>
+									{#each row as cell, col (col)}
+										<td
+											class={cn(
+												'px-2 py-1 align-top break-words',
+												block.alignments[col] === 'right' &&
+													'text-right tabular-nums whitespace-nowrap',
+												block.alignments[col] === 'center' && 'text-center'
+											)}
+										>
+											{@render inlineMarkup(cell, group)}
+										</td>
+									{/each}
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{:else if block.kind === 'list'}
+				<ul class="list-disc space-y-0.5 pl-4">
+					{#each block.items as item, itemIndex (itemIndex)}
+						<li class="break-words">{@render inlineMarkup(item, group)}</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="whitespace-pre-wrap break-words">
+					{#each block.lines as line, lineIndex (lineIndex)}{#if lineIndex > 0}<br
+							/>{/if}{@render inlineMarkup(line, group)}{/each}
+				</p>
+			{/if}
+		{/each}
+	</div>
 {/snippet}
 
 {#snippet section(groups: readonly NoticeGroup[], prefix: string)}
@@ -325,12 +402,14 @@
 					group.rows.length > 1
 						? t('{count} updates').replace('{count}', String(group.rows.length))
 						: null}
-				{@const detail = [updates, newest.body].filter(Boolean).join(' · ')}
+				{@const plainTitle = stripInlineMarkup(newest.title)}
+				{@const plainBody = newest.body ? noticePlainText(newest.body) : null}
+				{@const detail = [updates, plainBody].filter(Boolean).join(' · ')}
 				{@const isExpanded = expanded_groups.has(rowKey)}
 				{@const expandable =
 					detail.length > 90 ||
-					detail.includes('\n') ||
-					newest.title.length > 50 ||
+					(newest.body?.includes('\n') ?? false) ||
+					plainTitle.length > 50 ||
 					group.rows.length > 1 ||
 					hasNoticeUrl(detail)}
 				<li class="min-h-11" data-notice-expanded={isExpanded ? 'true' : undefined}>
@@ -354,49 +433,54 @@
 								aria-hidden="true"
 							></span>
 							<span
-								title={newest.title}
+								title={plainTitle}
 								class={cn(
 									'min-w-0 flex-1 text-xs font-medium break-words',
 									!isExpanded && 'line-clamp-2',
 									fresh ? 'text-foreground' : 'text-muted-foreground'
-								)}>{newest.title}</span
+								)}
 							>
+								{@render inlineMarkup(newest.title, group)}
+							</span>
 							<Badge
 								variant={group.source === 'workspace' ? 'info' : 'outline'}
 								class="shrink-0 px-1.5 py-0 text-tiny"
-								>{group.source === 'workspace' ? t('System') : t('Business')}</Badge
 							>
-							<time class="shrink-0 text-tiny text-muted-foreground tabular-nums" datetime={newest.at}
-								>{noticeAge(newest.at, now, t)}</time
+								{group.source === 'workspace' ? t('System') : t('Business')}
+							</Badge>
+							<time
+								class="shrink-0 text-tiny text-muted-foreground tabular-nums"
+								datetime={newest.at}
 							>
+								{noticeAge(newest.at, now, t)}
+							</time>
 						</Inline>
 						{#if !isExpanded && detail !== ''}<span
 								title={detail}
 								class="mt-0.5 line-clamp-3 pl-2.5 text-tiny break-words text-muted-foreground"
-								>{detail}</span
-							>{/if}
+							>
+								{detail}
+							</span>{/if}
 					</button>
 					{#if isExpanded}
 						<div class="space-y-2 px-3 pb-2 pl-5.5 text-tiny" data-notice-detail>
 							{#if newest.body}
-								<p class="whitespace-pre-wrap break-words text-foreground/90">
-									{@render linkedText(newest.body, group)}
-								</p>
+								{@render formattedBody(newest.body, group)}
 							{/if}
 							{#if group.rows.length > 1}
 								<ul class="space-y-1.5 border-t border-border/60 pt-2">
 									{#each group.rows.slice(1) as older (older.id)}
 										<li class="space-y-0.5 text-muted-foreground">
 											<div class="flex items-baseline justify-between gap-2">
-												<span class="font-medium text-foreground/80 break-words">{older.title}</span>
-												<time class="shrink-0 tabular-nums" datetime={older.at}
-													>{noticeAge(older.at, now, t)}</time
-												>
+												<span class="font-medium text-foreground/80 break-words">
+													{@render inlineMarkup(older.title, group)}
+												</span>
+												<time class="shrink-0 tabular-nums" datetime={older.at}>
+													{noticeAge(older.at, now, t)}
+												</time>
 											</div>
 											{#if older.body}
-												<p class="whitespace-pre-wrap break-words">
-													{@render linkedText(older.body, group)}
-												</p>
+												{@render formattedBody(older.body, group)}
 											{/if}
 										</li>
 									{/each}
@@ -522,8 +606,9 @@
 			<p class="shrink-0 text-xs font-medium max-md:basis-full pointer-coarse:basis-full">
 				{t('Notifications')}<span
 					class="ml-1 inline-block min-w-[2ch] font-normal text-muted-foreground tabular-nums"
-					>{unread > 0 ? unread : ''}</span
 				>
+					{unread > 0 ? unread : ''}
+				</span>
 			</p>
 			<SegmentedControl
 				label={t('Show notifications')}
@@ -568,24 +653,52 @@
 			>
 				{notices.error?.message ?? actionError}
 			</p>{/if}
-		<Scroll
-			bind:ref={scrollEl}
-			size="fill"
-			name={t('Notifications')}
-			fade={false}
-		>
+		<Scroll bind:ref={scrollEl} size="fill" name={t('Notifications')} fade={false}>
 			{#if $notices === undefined && notices.error === undefined}
-				<div role="status" aria-busy="true" class="grid h-full min-h-40 place-items-center px-3 py-8 text-tiny text-muted-foreground">
-					<span class="inline-flex items-center gap-2"><Spinner class="size-3.5" />{t('Loading…')}</span>
+				<div
+					role="status"
+					aria-busy="true"
+					class="grid h-full min-h-40 place-items-center px-3 py-8 text-tiny text-muted-foreground"
+				>
+					<span class="inline-flex items-center gap-2">
+						<Spinner class="size-3.5" />{t('Loading…')}
+					</span>
 				</div>
 			{:else if $notices !== undefined}
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-				<div role="group" aria-keyshortcuts="j k u" class="flex min-h-full flex-col" onkeydown={onListKey}>
+				<div
+					role="group"
+					aria-keyshortcuts="j k u"
+					class="flex min-h-full flex-col"
+					onkeydown={onListKey}
+				>
 					{#if visible.length === 0}
-						<Stack align="center" justify="center" gap="xs" class="min-h-40 flex-1 px-4 py-8 text-center" data-notice-empty>
+						<Stack
+							align="center"
+							justify="center"
+							gap="xs"
+							class="min-h-40 flex-1 px-4 py-8 text-center"
+							data-notice-empty
+						>
 							<Icon name="lucide:inbox" class="mb-1 size-6 text-muted-foreground" />
-							<p class="text-sm font-medium">{status === 'read' ? t('No read notifications') : shown !== 'all' ? t('Nothing new here') : unread > 0 ? t('No recent unread notifications') : read_count > 0 ? t('You’re all caught up') : t('No notifications yet')}</p>
-							<p class="max-w-64 text-xs text-muted-foreground">{status === 'read' ? t('Notifications you read will appear here.') : shown === 'all' && unread > 0 ? t('Older notifications are still included in your unread count.') : t('New notifications will appear here.')}</p>
+							<p class="text-sm font-medium">
+								{status === 'read'
+									? t('No read notifications')
+									: shown !== 'all'
+										? t('Nothing new here')
+										: unread > 0
+											? t('No recent unread notifications')
+											: read_count > 0
+												? t('You’re all caught up')
+												: t('No notifications yet')}
+							</p>
+							<p class="max-w-64 text-xs text-muted-foreground">
+								{status === 'read'
+									? t('Notifications you read will appear here.')
+									: shown === 'all' && unread > 0
+										? t('Older notifications are still included in your unread count.')
+										: t('New notifications will appear here.')}
+							</p>
 						</Stack>
 					{:else}
 						{@render section(visible, status)}

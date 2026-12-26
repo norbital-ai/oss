@@ -63,8 +63,24 @@ import { readsAny, viewQuery } from '../access/authority.ts';
 import * as ir from '../../protocol/reads.ts';
 import { constraintIndex } from '../schema/plan.ts';
 import { coalescing } from '../query/engine.ts';
-import { dry_run, stage, transformBridge, type Staging, type Verb, type WriteEngine } from '../write/act.ts';
-import { checked, compileCommit, executeCommit, compile_outcome_record, CommitAnswer, committed, type Commit, type RateCharge } from '../write/commit.ts';
+import {
+	dry_run,
+	stage,
+	transformBridge,
+	type Staging,
+	type Verb,
+	type WriteEngine
+} from '../write/act.ts';
+import {
+	checked,
+	compileCommit,
+	executeCommit,
+	compile_outcome_record,
+	CommitAnswer,
+	committed,
+	type Commit,
+	type RateCharge
+} from '../write/commit.ts';
 import { settleCommit } from '../write/result.ts';
 import { canonical, DEFAULT_QUERY, sha256_hex } from '@norbital-ai/store';
 import { Chain, decided, KEY_REUSE, storedOutcome } from '../write/sql.ts';
@@ -104,7 +120,8 @@ const refused = (code: Refused['code'], message: string, field?: string): Refuse
 });
 const HOUR = 3_600_000;
 /** A batch named after its writes, each distinct model and verb once: `orders.update, parties.create`. */
-const acted = (acts: ActsRequest['acts']) => [...new Set(acts.map((act) => `${act.model}.${act.verb}`))].join(', ');
+const acted = (acts: ActsRequest['acts']) =>
+	[...new Set(acts.map((act) => `${act.model}.${act.verb}`))].join(', ');
 const problems = (d: Decoded) => d.problems.map((p) => `${p.path}: ${p.message}`).join('; ');
 /** The `Holder` a started run records (`sys_run.starter`): a sync's authority, who may read an automation run's result. */
 const starterOf = (a: Authority): Json => holderOf(a);
@@ -200,9 +217,18 @@ export const commitActs = (
 					? {}
 					: {
 							guest: {
-								invoke: (invocation, bridge) => (rec.guest = true, guest.invoke(invocation, bridge)),
-								invokeEach: (invocation, parts, bridge) => (rec.guest = true, guest.invokeEach(invocation, parts, bridge)),
-								invokeProgram: (program, invocation, bridge) => (rec.guest = true, guest.invokeProgram(program, invocation, bridge))
+								invoke: (invocation, bridge) => (
+									(rec.guest = true),
+									guest.invoke(invocation, bridge)
+								),
+								invokeEach: (invocation, parts, bridge) => (
+									(rec.guest = true),
+									guest.invokeEach(invocation, parts, bridge)
+								),
+								invokeProgram: (program, invocation, bridge) => (
+									(rec.guest = true),
+									guest.invokeProgram(program, invocation, bridge)
+								)
 							}
 						})
 			},
@@ -314,16 +340,25 @@ export const commitActs = (
 				if ('outcome' in p) return p.guest ? yield* record(p.outcome) : none(p.outcome);
 				// a record moved since its writer observed it conflicts when any act here sets a moved field or its
 				// callbacks read the record's table (whichever fields: a read names no field for certain)
-				const stale = rec.commits.flatMap((x) => x.moved ?? []).find(({ model, id, fields }) =>
-					rec.commits.some((x) =>
-						x.reads?.includes(model) === true ||
-						x.commit.writes.some((w) =>
-							w.model === model && w.id === id && (w.op !== 'update' || fields.some((field) => field in w.set))
+				const stale = rec.commits
+					.flatMap((x) => x.moved ?? [])
+					.find(({ model, id, fields }) =>
+						rec.commits.some(
+							(x) =>
+								x.reads?.includes(model) === true ||
+								x.commit.writes.some(
+									(w) =>
+										w.model === model &&
+										w.id === id &&
+										(w.op !== 'update' || fields.some((field) => field in w.set))
+								)
 						)
-					)
-				);
+					);
 				if (stale !== undefined) {
-					const conflict: Outcome = { kind: 'conflict', records: [{ model: stale.model, id: stale.id }] };
+					const conflict: Outcome = {
+						kind: 'conflict',
+						records: [{ model: stale.model, id: stale.id }]
+					};
 					return rec.guest ? yield* record(conflict) : none(conflict);
 				}
 				const writes = rec.commits.flatMap((plan) =>
@@ -367,22 +402,23 @@ export const commitActs = (
 					(approval !== undefined && resubmits.length > 0)
 				)
 					return yield* record(refused('approval_split', 'Save each approval request separately.'));
-				const mode = approval ?? resubmits[0];
+				const syncMode = rec.commits.find((planned) => planned.commit.mode?.kind === 'sync')?.commit
+					.mode;
+				const mode = approval ?? resubmits[0] ?? syncMode;
 				const guardedTables =
 					r.readGuards !== undefined &&
 					(r.readGuards.fingerprints.length > 0 || r.readGuards.inconsistent === true)
 						? r.readGuards.tables
 						: [];
 				const tables = [
-					...new Set([
-						...rec.commits.flatMap((x) => x.lock?.tables ?? []),
-						...guardedTables
-					])
+					...new Set([...rec.commits.flatMap((x) => x.lock?.tables ?? []), ...guardedTables])
 				].sort();
 				const erasures = rec.commits.flatMap((plan) => plan.commit.erasures ?? []);
 				// an erase is never held: no request's statement carries one
 				if (mode !== undefined && erasures.length > 0)
-					return yield* record(refused('approval_split', 'An erase is never held for approval; submit it separately.'));
+					return yield* record(
+						refused('approval_split', 'An erase is never held for approval; submit it separately.')
+					);
 
 				const unchanged = rec.commits.flatMap((x) => x.commit.unchanged ?? []);
 				const pieces = rec.commits.flatMap((x) => x.commit.pieces ?? []);
@@ -403,7 +439,9 @@ export const commitActs = (
 					// every field a recorded act plans reaches the one statement, so a verb answers alike whoever calls it
 					...(writes.length === 0 && unchanged.length > 0 ? { unchanged } : {}),
 					...(restored.length === 0 ? {} : { restored }),
-					...(pieces.length === 0 ? {} : { pieces: (c, rows) => pieces.forEach((piece) => piece(c, rows)) }),
+					...(pieces.length === 0
+						? {}
+						: { pieces: (c, rows) => pieces.forEach((piece) => piece(c, rows)) }),
 					...(mode === undefined ? {} : { mode })
 				};
 				const advisory = [...new Set(rec.commits.flatMap((x) => x.lock?.advisory ?? []))].sort();
@@ -418,23 +456,24 @@ export const commitActs = (
 							? { advisory }
 							: undefined;
 				if (p.preview === true)
-					return none(yield* dry_run(e.db, [...checked(commit), yield* compileCommit(m, cat, commit)], lock, yield* constraintIndex(m)));
-				const result = yield* Effect.result(
-					executeCommit(
-						e.db,
-						m,
-						cat,
-						commit,
-						lock
-					)
-				);
+					return none(
+						yield* dry_run(
+							e.db,
+							[...checked(commit), yield* compileCommit(m, cat, commit)],
+							lock,
+							yield* constraintIndex(m)
+						)
+					);
+				const result = yield* Effect.result(executeCommit(e.db, m, cat, commit, lock));
 				if (Result.isFailure(result)) {
 					const decision = decided(result.failure, yield* constraintIndex(m));
 					const settle = decision.record
 						? record(decision.outcome)
 						: Effect.succeed(none(decision.outcome));
 					// a keep upsert that lost a race to create its row replays and finds it kept
-					const lost = decision.outcome.kind === 'refused' && decision.outcome.code === 'unique' &&
+					const lost =
+						decision.outcome.kind === 'refused' &&
+						decision.outcome.code === 'unique' &&
 						rec.commits.some((x) => x.commit.kept === true);
 					if (decision.replay || lost) return yield* replay(settle);
 					return yield* settle;
@@ -445,11 +484,21 @@ export const commitActs = (
 					for (const line of connectionChanges(answer?.captured ?? []))
 						yield* log.emit('info', 'connection.changed', line);
 					// a sync page is its connection's line (`connection.read`), and a change to a connection the one above
-					if (!(by.kind === 'system' && 'sync' in by.by) && writes.some(({ model }) => model !== 'sys_integration'))
-						yield* log.emit('info', 'act.settled', { callable: r.wrote ?? callable, writes: writes.length });
+					if (
+						!(by.kind === 'system' && 'sync' in by.by) &&
+						writes.some(({ model }) => model !== 'sys_integration')
+					)
+						yield* log.emit('info', 'act.settled', {
+							callable: r.wrote ?? callable,
+							writes: writes.length
+						});
 				}
 				const emailChanges = rec.commits.flatMap((x) => x.emailChanges ?? []);
-				if (answer?.outcome?.kind === 'committed' && emailChanges.length > 0 && e.identity !== undefined) {
+				if (
+					answer?.outcome?.kind === 'committed' &&
+					emailChanges.length > 0 &&
+					e.identity !== undefined
+				) {
 					const identity = e.identity;
 					yield* Effect.forEach(
 						emailChanges,
@@ -465,9 +514,12 @@ export const commitActs = (
 		);
 	});
 
-	const input = r.outputs === undefined ? acts_json(r.acts) : { acts: acts_json(r.acts), outputs: r.outputs };
+	const input =
+		r.outputs === undefined ? acts_json(r.acts) : { acts: acts_json(r.acts), outputs: r.outputs };
 	if (r.acts.length !== 1 && (r.restored !== undefined || r.sync !== undefined))
-		return Effect.fail(FuselageError.make('invalid', 'decode', 'A restore or sync page is one act.'));
+		return Effect.fail(
+			FuselageError.make('invalid', 'decode', 'A restore or sync page is one act.')
+		);
 	return atomic(
 		{ ...r, input, wrote: acted(r.acts) },
 		r.name,
@@ -476,17 +528,30 @@ export const commitActs = (
 			const roots = r.acts.reduce((count, act) => {
 				if (EffectArray.isArray(act.input)) return count + act.input.length;
 				if (!Predicate.isObject(act.input)) return count;
-				const rows = act.verb === 'import' ? act.input['rows'] : act.verb === 'erase' ? act.input['target'] : undefined;
+				const rows =
+					act.verb === 'import'
+						? act.input['rows']
+						: act.verb === 'erase'
+							? act.input['target']
+							: undefined;
 				return count + (EffectArray.isArray(rows) ? rows.length : rows === undefined ? 0 : 1);
 			}, 0);
 			if (roots > LIMITS.act.rows || utf8Bytes(JSON.stringify(input)) > LIMITS.act.inputBytes)
-				return { outcome: refused('overflow', 'The batch exceeds its native input budget.'), guest: false };
-			const previews = r.acts.filter((act) => act.verb === 'import' &&
-				Predicate.isObject(act.input) && act.input['dry_run'] === true);
+				return {
+					outcome: refused('overflow', 'The batch exceeds its native input budget.'),
+					guest: false
+				};
+			const previews = r.acts.filter(
+				(act) =>
+					act.verb === 'import' && Predicate.isObject(act.input) && act.input['dry_run'] === true
+			);
 			const preview = previews.length > 0 && previews.length === r.acts.length;
 			if (previews.length > 0 && !preview)
 				return {
-					outcome: refused('invalid_input', 'A dry-run import is previewed in a batch of dry runs only.'),
+					outcome: refused(
+						'invalid_input',
+						'A dry-run import is previewed in a batch of dry runs only.'
+					),
 					guest: false
 				};
 			const invalid = r.acts.findIndex((act) =>
@@ -502,8 +567,14 @@ export const commitActs = (
 					guest: false
 				};
 			// a writer-minted id is the only way a later act names a row an earlier one creates
-			const ordered = r.acts.length > 1 && r.acts.some((act) => act.verb === 'create' &&
-				EffectArray.isArray(act.input) && act.input.some((row) => Predicate.isObject(row) && typeof row['id'] === 'string'));
+			const ordered =
+				r.acts.length > 1 &&
+				r.acts.some(
+					(act) =>
+						act.verb === 'create' &&
+						EffectArray.isArray(act.input) &&
+						act.input.some((row) => Predicate.isObject(row) && typeof row['id'] === 'string')
+				);
 			const concurrency = ordered ? 1 : 'unbounded';
 			const db = yield* coalescing(e.db, ordered ? undefined : r.acts.length);
 			const plans: (Recorder['commits'][number] | undefined)[] = r.acts.map(() => undefined);
@@ -538,27 +609,29 @@ export const commitActs = (
 				(one) => {
 					if ('kind' in one) return Effect.succeed(one);
 					const at = planning.indexOf(one);
-					return one
-						.plan(current.filter((_, index) => index !== at))
-						.pipe(
-							Effect.tap((outcome) =>
-								Effect.sync(() => {
-									if (!ordered || outcome.kind !== 'committed') return;
-									const after = one.plannedRows?.();
-									if (after !== undefined) current[at] = after;
-								})
-							),
-							Effect.ensuring(db.done)
-						);
+					return one.plan(current.filter((_, index) => index !== at)).pipe(
+						Effect.tap((outcome) =>
+							Effect.sync(() => {
+								if (!ordered || outcome.kind !== 'committed') return;
+								const after = one.plannedRows?.();
+								if (after !== undefined) current[at] = after;
+							})
+						),
+						Effect.ensuring(db.done)
+					);
 				},
 				{ concurrency }
 			);
 			const bad = outcomes.find((o) => o.kind !== 'committed');
 			if (bad !== undefined) return { outcome: bad, guest: rec.guest && !preview };
 			for (const p of plans) if (p !== undefined) rec.commits.push(p);
-			const outputs = outcomes.map((outcome) => outcome.kind === 'committed' ? outcome.output : null);
-			const output = r.outputs === undefined ? outputs
-				: Object.fromEntries(r.outputs.map((name, index) => [name, outputs[index] ?? null]));
+			const outputs = outcomes.map((outcome) =>
+				outcome.kind === 'committed' ? outcome.output : null
+			);
+			const output =
+				r.outputs === undefined
+					? outputs
+					: Object.fromEntries(r.outputs.map((name, index) => [name, outputs[index] ?? null]));
 			return { output, ...(preview ? { preview: true as const } : {}) };
 		})
 	);
@@ -614,7 +687,8 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 			if (!decoded.ok) return refused('invalid_input', problems(decoded), decoded.problems[0].path);
 			const refs = decoded.refs;
 			const unread = refs.find((ref) => aim(ref.model) === undefined);
-			if (unread !== undefined) return refused('not_found', `No readable ${unread.model} has this id.`, unread.field);
+			if (unread !== undefined)
+				return refused('not_found', `No readable ${unread.model} has this id.`, unread.field);
 			if (refs.length > 0) {
 				// an id input names a record in that scope, the one its write grants reach
 				const found = yield* e.read(
@@ -628,7 +702,8 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 								select: { id: true },
 								limit: 1
 							}),
-							(read) => (read.kind === 'read' ? { ...read, query: aim(ref.model) ?? DEFAULT_QUERY } : read)
+							(read) =>
+								read.kind === 'read' ? { ...read, query: aim(ref.model) ?? DEFAULT_QUERY } : read
 						)
 					),
 					{ as: 'caller', authority: r.authority },
@@ -653,7 +728,11 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 					(decoded.files ?? []).map((file) => ({ ...file, owner: r.automation }))
 				);
 				if (unwritable !== undefined)
-					return refused('not_found', 'No file of yours, or that you can read, has this id.', unwritable.field);
+					return refused(
+						'not_found',
+						'No file of yours, or that you can read, has this id.',
+						unwritable.field
+					);
 			}
 			inputs.push(decoded.value);
 		}
@@ -673,7 +752,9 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		const due = yield* Effect.try({
 			try: () => scheduledAt(r.bindings.now),
 			catch: (error) =>
-				error instanceof FuselageError ? error : FuselageError.make('invalid_input', 'decode', String(error))
+				error instanceof FuselageError
+					? error
+					: FuselageError.make('invalid_input', 'decode', String(error))
 		});
 		// the starter: a sync runs as them; an automation run records them as its trigger and runs as the system
 		const starter = starterOf(r.authority),
@@ -701,17 +782,19 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		);
 		// each run is new, or the same run already queued (a retried start): any other id clash is a key reuse; each id
 		// looks its run up by key (`OFFSET 0` keeps it a lookup), never by a join that may hash the whole run table
-		const result = yield* nativeCommit(e.db.write, config.live.publish, chain,
+		const result = yield* nativeCommit(
+			e.db.write,
+			config.live.publish,
+			chain,
 			Schema.Struct({
 				...CapturedResult.fields,
 				created: Schema.Number,
 				same: Schema.Number,
 				next_due: Schema.NullOr(Schema.String)
 			}),
-				`(SELECT count(*)::int FROM ${inserted}) AS created, (SELECT count(*)::int FROM jsonb_to_recordset(${chain.p(r.runs.map((run) => ({ id: run.id, input: run.input })))}::jsonb) x(id text, input jsonb) CROSS JOIN LATERAL (SELECT 1 FROM sys_run s WHERE s.id = x.id AND s.automation = ${chain.p(r.automation)} AND s.actor = ${chain.p(actor)} AND s.input = x.input OFFSET 0) s) AS same, ${next_due(chain)} AS next_due`
+			`(SELECT count(*)::int FROM ${inserted}) AS created, (SELECT count(*)::int FROM jsonb_to_recordset(${chain.p(r.runs.map((run) => ({ id: run.id, input: run.input })))}::jsonb) x(id text, input jsonb) CROSS JOIN LATERAL (SELECT 1 FROM sys_run s WHERE s.id = x.id AND s.automation = ${chain.p(r.automation)} AND s.actor = ${chain.p(actor)} AND s.input = x.input OFFSET 0) s) AS same, ${next_due(chain)} AS next_due`
 		);
-		if (result.next_due !== null)
-			yield* config.wake.at(result.next_due);
+		if (result.next_due !== null) yield* config.wake.at(result.next_due);
 		return result.created + result.same === r.runs.length
 			? {
 					kind: 'committed',
@@ -745,79 +828,106 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		if (entry.with === 'file') {
 			if (!fileSyncAdmits(r.authority, r.model, r.input))
 				return refused('forbidden', `You may not transfer '${r.model}'.`);
-			const decoded = yield* Effect.result(Schema.decodeUnknownEffect(FileSyncInput, { onExcessProperty: 'error' })(r.input));
+			const decoded = yield* Effect.result(
+				Schema.decodeUnknownEffect(FileSyncInput, { onExcessProperty: 'error' })(r.input)
+			);
 			if (Result.isFailure(decoded)) return refused('invalid_input', decoded.failure.message);
 			input = decoded.success;
 		} else {
-			if (entry.read !== true || !readsAny(r.authority, r.model) ||
-				(!r.authority.admin && !r.authority.capabilities.syncs.includes(`${r.model}.${r.sync}`)))
+			if (
+				entry.read !== true ||
+				!readsAny(r.authority, r.model) ||
+				(!r.authority.admin && !r.authority.capabilities.syncs.includes(`${r.model}.${r.sync}`))
+			)
 				return refused('forbidden', `You may not refresh '${r.model}.${r.sync}'.`);
 			const decoded = decodeInput(
-				{ instance: { kind: 'text', optional: true }, partition: { kind: 'text', optional: true } }, r.input
+				{ instance: { kind: 'text', optional: true }, partition: { kind: 'text', optional: true } },
+				r.input
 			);
-			if (!decoded.ok)
-				return refused('invalid_input', problems(decoded), decoded.problems[0].path);
+			if (!decoded.ok) return refused('invalid_input', problems(decoded), decoded.problems[0].path);
 			input = decoded.value;
 		}
 		return yield* queue({
-			automation, runs: [{ id: r.id, input }], authority: r.authority, bindings: r.bindings,
+			automation,
+			runs: [{ id: r.id, input }],
+			authority: r.authority,
+			bindings: r.bindings,
 			...(r.agent === undefined ? {} : { agent: r.agent })
 		});
 	});
 
 	return {
 		admitAutomation,
-		sync_control: (request: SyncControlRequest) => audited(
-			e.db,
-			{
-				category: 'automation', action: `${request.model}.${request.sync}.sync_control`,
-				...auditContext(request.authority, { model: request.model, sync: request.sync, id: request.id, input: request.input })
-			},
-			sync_control(request)
-		),
-		acts: (request: ActsRequest) =>
-			Effect.scoped(Effect.gen(function* () {
-				const log = config.telemetry.open(request.invocationId, request.authority);
-				// whether the batch sent a statement that may carry its audit receipt: a refusal decided before any
-				// statement settles its audit operation without reading the tenant
-				let issued = false;
-				const tracked = TenantDb.typed({
-					...e.db,
-					write: (statement, lock) => Effect.suspend(() => {
-						issued = true;
-						return e.db.write(statement, lock);
-					}),
-					transaction: (batch) => Effect.suspend(() => {
-						issued = true;
-						return e.db.transaction(batch);
-					})
-				});
-				return yield* audited(
+		sync_control: (request: SyncControlRequest) =>
+			audited(
 				e.db,
 				{
-					category: 'write',
-					action: acted(request.acts),
-					invocation: request.invocationId,
-					...auditContext(request.authority, acts_json(request.acts)),
-					outcomeKey: sha256_hex(
-						`${canonical({ actor: request.authority.actor.kind === 'member' ? request.authority.actor.id : request.authority.actor, callable: request.name })}\u0000${request.key}`
-					),
-					digest: sha256_hex(canonical({ callable: request.name, input: request.outputs === undefined ? request.acts : { acts: request.acts, outputs: request.outputs } }))
+					category: 'automation',
+					action: `${request.model}.${request.sync}.sync_control`,
+					...auditContext(request.authority, {
+						model: request.model,
+						sync: request.sync,
+						id: request.id,
+						input: request.input
+					})
 				},
-				commitActs(
-					{
-						...e,
-						db: tracked,
-						v: config.live.v,
-						publish,
-						...(config.identity === undefined ? {} : { identity: config.identity })
-					},
-					request,
-					log
-				),
-				() => issued
-			);
-			})),
+				sync_control(request)
+			),
+		acts: (request: ActsRequest) =>
+			Effect.scoped(
+				Effect.gen(function* () {
+					const log = config.telemetry.open(request.invocationId, request.authority);
+					// whether the batch sent a statement that may carry its audit receipt: a refusal decided before any
+					// statement settles its audit operation without reading the tenant
+					let issued = false;
+					const tracked = TenantDb.typed({
+						...e.db,
+						write: (statement, lock) =>
+							Effect.suspend(() => {
+								issued = true;
+								return e.db.write(statement, lock);
+							}),
+						transaction: (batch) =>
+							Effect.suspend(() => {
+								issued = true;
+								return e.db.transaction(batch);
+							})
+					});
+					return yield* audited(
+						e.db,
+						{
+							category: 'write',
+							action: acted(request.acts),
+							invocation: request.invocationId,
+							...auditContext(request.authority, acts_json(request.acts)),
+							outcomeKey: sha256_hex(
+								`${canonical({ actor: request.authority.actor.kind === 'member' ? request.authority.actor.id : request.authority.actor, callable: request.name })}\u0000${request.key}`
+							),
+							digest: sha256_hex(
+								canonical({
+									callable: request.name,
+									input:
+										request.outputs === undefined
+											? request.acts
+											: { acts: request.acts, outputs: request.outputs }
+								})
+							)
+						},
+						commitActs(
+							{
+								...e,
+								db: tracked,
+								v: config.live.v,
+								publish,
+								...(config.identity === undefined ? {} : { identity: config.identity })
+							},
+							request,
+							log
+						),
+						() => issued
+					);
+				})
+			),
 		start: (request: StartRequest) =>
 			audited(
 				e.db,
@@ -837,7 +947,8 @@ function makeCallables(config: CallablesConfig): CallablesShape {
  * The surfaces a visitor request may reach: `read`/`get` of granted reads, generated `create`, and a call of a
  * `mode: 'call'` automation its public policies name (an authority holds no other for a visitor).
  */
-type Surface = { read: string } | { act: string; verb: string } | { run: string } | { other: string };
+type Surface =
+	{ read: string } | { act: string; verb: string } | { run: string } | { other: string };
 export function admit_visitor(auth: Authority, s: Surface): Refused | null {
 	if (auth.actor.kind !== 'visitor') return null;
 	const ok =
@@ -885,7 +996,8 @@ export const CallablesLive = Layer.effect(
 		});
 		return Callables.of({
 			admitAutomation: callables.admitAutomation,
-			sync_control: (request) => callables.sync_control(request).pipe(Effect.provideService(Audit, audit)),
+			sync_control: (request) =>
+				callables.sync_control(request).pipe(Effect.provideService(Audit, audit)),
 			acts: (request) => callables.acts(request).pipe(Effect.provideService(Audit, audit)),
 			start: (request) => callables.start(request).pipe(Effect.provideService(Audit, audit))
 		});

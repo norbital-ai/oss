@@ -6,6 +6,12 @@ import { Activation, Manifest, type RunHandler } from '../services.ts';
 import { type FacilityFailure, Port } from '@norbital-ai/host-api';
 import { FuselageError } from '../../protocol/errors.ts';
 import { NoticeI18n, NoticeLink } from '../../protocol/schema.ts';
+import {
+	noticePlainText,
+	parseNoticeBlocks,
+	parseNoticeInline,
+	stripInlineMarkup
+} from '../../protocol/notice-format.ts';
 import { notice_url } from '../../protocol/wire.ts';
 import { renderNoticeForLocale } from '../notifications/i18n.ts';
 import { retryOnly } from './queue.ts';
@@ -44,7 +50,67 @@ const escapeHtml = (value: string) =>
 
 const cleanLine = (value: string) => value.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
 
-const renderNoticeMail = (
+const renderInlineHtml = (value: string): string =>
+	parseNoticeInline(value)
+		.map((part) => {
+			switch (part.kind) {
+				case 'badge':
+					return `<span style="display:inline-block;padding:1px 7px;margin:0 4px 2px 0;background:#f4f4f5;border:1px solid #d4d4d8;border-radius:9999px;font-size:12px;font-weight:500;line-height:18px;color:#27272a;vertical-align:middle">${escapeHtml(part.text)}</span>`;
+				case 'strong':
+					return `<strong style="font-weight:600;color:#18181b">${escapeHtml(part.text)}</strong>`;
+				case 'link': {
+					const href = escapeHtml(part.href);
+					return `<a href="${href}" style="color:#18181b;text-decoration:underline">${escapeHtml(part.text)}</a>`;
+				}
+				case 'text':
+					return escapeHtml(part.text);
+			}
+		})
+		.join('');
+
+const renderBodyHtml = (body: string): { readonly html: string; readonly hasTable: boolean } => {
+	const blocks = parseNoticeBlocks(body);
+	let hasTable = false;
+	const html = blocks
+		.map((block, index) => {
+			const top = index === 0 ? '0' : '12px';
+			switch (block.kind) {
+				case 'heading':
+					return `<p style="margin:${index === 0 ? '0' : '16px'} 0 6px;font-size:13px;font-weight:600;line-height:18px;color:#18181b">${renderInlineHtml(block.text)}</p>`;
+				case 'paragraph':
+					return `<p style="margin:${top} 0 8px;font-size:14px;line-height:21px;color:#3f3f46">${block.lines.map(renderInlineHtml).join('<br>')}</p>`;
+				case 'list':
+					return `<ul style="margin:${top} 0 10px;padding:0 0 0 18px;font-size:14px;line-height:21px;color:#3f3f46">${block.items
+						.map((item) => `<li style="margin:0 0 4px">${renderInlineHtml(item)}</li>`)
+						.join('')}</ul>`;
+				case 'table': {
+					hasTable = true;
+					const head = block.headers
+						.map((header, col) => {
+							const align = block.alignments[col] ?? 'left';
+							return `<th align="${align}" style="padding:7px 9px;background:#f4f4f5;border-top:1px solid #e4e4e7;border-bottom:1px solid #e4e4e7;font-size:12px;font-weight:600;line-height:16px;color:#52525b;text-align:${align};white-space:nowrap">${renderInlineHtml(header)}</th>`;
+						})
+						.join('');
+					const rows = block.rows
+						.map(
+							(row) =>
+								`<tr>${row
+									.map((cell, col) => {
+										const align = block.alignments[col] ?? 'left';
+										return `<td align="${align}" style="padding:8px 9px;border-bottom:1px solid #f4f4f5;font-size:13px;line-height:19px;color:#27272a;text-align:${align};vertical-align:top${align === 'right' ? ';font-variant-numeric:tabular-nums;white-space:nowrap' : ''}">${renderInlineHtml(cell)}</td>`;
+									})
+									.join('')}</tr>`
+						)
+						.join('');
+					return `<table role="table" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;margin:${top} 0 12px"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+				}
+			}
+		})
+		.join('');
+	return { html, hasTable };
+};
+
+export const renderNoticeMail = (
 	workspace: string,
 	title: string,
 	body: string | null,
@@ -55,24 +121,31 @@ const renderNoticeMail = (
 	const isZh = locale?.toLowerCase().startsWith('zh') === true;
 	const fallbackCta = isZh ? '在工作区中打开' : 'Open in workspace';
 	const brand = cleanLine(workspace) || 'Norbital';
-	const heading = cleanLine(title);
+	const rawHeading = cleanLine(title);
+	const plainHeading = cleanLine(stripInlineMarkup(rawHeading));
 	const cta = ctaLabel ? cleanLine(ctaLabel) || fallbackCta : fallbackCta;
-	const subject = `[${brand}] ${heading}`;
-	const text = [heading, ...(body ? [body] : []), ...(body?.includes(link) ? [] : [`${cta}: ${link}`])].join('\n\n');
+	const subject = `[${brand}] ${plainHeading}`;
+	const plainBody = body ? noticePlainText(body) : null;
+	const text = [
+		plainHeading,
+		...(plainBody ? [plainBody] : []),
+		...(body?.includes(link) ? [] : [`${cta}: ${link}`])
+	].join('\n\n');
 	const escapedBrand = escapeHtml(brand);
-	const escapedTitle = escapeHtml(heading);
-	const escapedBody = body ? escapeHtml(body).replaceAll('\n', '<br>') : null;
+	const renderedTitle = renderInlineHtml(rawHeading);
+	const renderedBody = body ? renderBodyHtml(body) : null;
+	const maxWidth = renderedBody?.hasTable ? 640 : 520;
 	const escapedLink = escapeHtml(link);
 	const escapedCta = escapeHtml(cta);
 	const html = `<!DOCTYPE html>
 <html lang="${isZh ? 'zh' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapedTitle}</title></head>
+<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeHtml(plainHeading)}</title></head>
 <body style="margin:0;padding:0;background:#f4f4f5;color:#18181b">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f5"><tr><td align="center" style="padding:32px 16px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;background:#ffffff;border:1px solid #e4e4e7;border-radius:8px">
-<tr><td style="padding:28px 32px 0;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;font-weight:700;color:#18181b">${escapedBrand}</td></tr>
-<tr><td style="padding:20px 32px 8px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:17px;font-weight:600;line-height:24px;color:#18181b">${escapedTitle}</td></tr>
-${escapedBody === null ? '' : `<tr><td style="padding:4px 32px 16px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;line-height:22px;color:#3f3f46">${escapedBody}</td></tr>`}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:${maxWidth}px;background:#ffffff;border:1px solid #e4e4e7;border-radius:8px">
+<tr><td style="padding:28px 32px 0;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;font-weight:700;color:#18181b">${escapedBrand}</td></tr>
+<tr><td style="padding:18px 32px 8px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:17px;font-weight:600;line-height:24px;color:#18181b">${renderedTitle}</td></tr>
+${renderedBody === null ? '' : `<tr><td style="padding:4px 32px 16px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;line-height:21px;color:#3f3f46">${renderedBody.html}</td></tr>`}
 <tr><td style="padding:12px 32px 28px"><a href="${escapedLink}" style="display:inline-block;padding:10px 18px;background:#18181b;color:#ffffff;text-decoration:none;border-radius:6px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;font-weight:500">${escapedCta}</a></td></tr>
 </table></td></tr></table></body></html>`;
 	return { subject, text, html };

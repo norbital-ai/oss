@@ -56,11 +56,7 @@ const validateCustom = Effect.fn('Fuselage.validateCustom')(function* (
 		if (w.op === 'delete') continue;
 		for (const [f, v] of Object.entries(w.op === 'create' ? w.values : w.set)) {
 			const spec = m.models[w.model]?.fields[f];
-			if (
-				spec?.kind !== 'custom' ||
-				v === null ||
-				m.custom_fields[spec.of]?.check !== true
-			)
+			if (spec?.kind !== 'custom' || v === null || m.custom_fields[spec.of]?.check !== true)
 				continue;
 			const values = byKind.get(spec.of) ?? [];
 			byKind.set(spec.of, values);
@@ -94,11 +90,17 @@ const validateCustom = Effect.fn('Fuselage.validateCustom')(function* (
 			g = outcomes[index];
 		if (first === undefined) continue;
 		if (g === undefined)
-			return yield* FuselageError.make('bad_answer', 'guest', `${of}: validation answered nothing.`);
+			return yield* FuselageError.make(
+				'bad_answer',
+				'guest',
+				`${of}: validation answered nothing.`
+			);
 		if (g.kind === 'failed') return yield* guestFailure(g.error);
 		if (g.kind === 'refused') return refused('invalid_input', g.message, first.path);
 		const out = yield* decodeValidationOutput(g.output).pipe(
-			Effect.mapError((error) => FuselageError.make('bad_answer', 'guest', `${of}: ${error.message}`, error))
+			Effect.mapError((error) =>
+				FuselageError.make('bad_answer', 'guest', `${of}: ${error.message}`, error)
+			)
 		);
 		if (out.length !== values.length)
 			return yield* FuselageError.make(
@@ -110,7 +112,11 @@ const validateCustom = Effect.fn('Fuselage.validateCustom')(function* (
 			if (message === null) continue;
 			const value = values[at];
 			if (value === undefined)
-				return yield* FuselageError.make('bad_answer', 'guest', `${of}: validation named no input value.`);
+				return yield* FuselageError.make(
+					'bad_answer',
+					'guest',
+					`${of}: validation named no input value.`
+				);
 			return refused('invalid_input', message, value.path);
 		}
 	}
@@ -145,11 +151,19 @@ export const pureVectors = Effect.fn('Fuselage.pureVectors')(function* (
 	for (const [index, { model, name, dim, rows }] of parts.entries()) {
 		const g = outcomes[index];
 		if (g === undefined)
-			return yield* FuselageError.make('bad_answer', 'guest', `Index ${model}.${name} answered nothing.`);
+			return yield* FuselageError.make(
+				'bad_answer',
+				'guest',
+				`Index ${model}.${name} answered nothing.`
+			);
 		if (g.kind === 'failed') return { failed: g.error };
 		if (g.kind === 'refused')
 			return {
-				failed: FuselageError.make('internal', 'guest', 'A pure search vector cannot refuse a write.')
+				failed: FuselageError.make(
+					'internal',
+					'guest',
+					'A pure search vector cannot refuse a write.'
+				)
 			};
 		const answered = yield* decodeVectorOutput(g.output).pipe(
 			Effect.mapError((error) => FuselageError.make('bad_answer', 'guest', error.message, error))
@@ -239,9 +253,12 @@ export const materializeChanges = Effect.fn('Fuselage.materializeChanges')(funct
 			}
 			if (c.revision !== null && c.revision !== Number(row['revision']))
 				return stop({ kind: 'conflict', records: [{ model: c.model, id: c.id }] });
-			const stamps = stateStamps(m, c.model, c.set, row, b.now);
-			const set = storedChanges(cat, c.model, row, { ...c.set, ...stamps });
-			const rule = Object.keys(set).length === 0 ? null : appRules(m, c.model, row, set);
+			// Inbound sync diffs and rules compare against the held approval's committed base `o` (when present)
+			// so convergent remote edits still advance `o` and unchanged remote re-polls remain no-ops.
+			const basis = context.heldBases?.get(k(c.model, c.id)) ?? row;
+			const stamps = stateStamps(m, c.model, c.set, basis, b.now);
+			const set = storedChanges(cat, c.model, basis, { ...c.set, ...stamps });
+			const rule = Object.keys(set).length === 0 ? null : appRules(m, c.model, basis, set);
 			if (rule !== null)
 				return stop(refused('invalid_input', rule.message, [...c.path, rule.field]));
 			const per = Object.values(m.models[c.model]?.fields ?? {}).flatMap((field) =>
@@ -256,7 +273,7 @@ export const materializeChanges = Effect.fn('Fuselage.materializeChanges')(funct
 						set,
 						revision: Number(row['revision']),
 						...(per.some((p) => Object.hasOwn(set, p))
-							? { stored: Object.fromEntries(per.map((p) => [p, row[p] ?? null])) }
+							? { stored: Object.fromEntries(per.map((p) => [p, basis[p] ?? null])) }
 							: {})
 					},
 					item: it
@@ -318,7 +335,11 @@ export const indexChanges = Effect.fn('Fuselage.indexChanges')(function* (
 				column = index_column(name),
 				vector = vectors[position];
 			if (vector === undefined)
-				return yield* FuselageError.make('bad_answer', 'guest', `Index ${model}.${name} omitted a row.`);
+				return yield* FuselageError.make(
+					'bad_answer',
+					'guest',
+					`Index ${model}.${name} omitted a row.`
+				);
 			if (write.op === 'create')
 				entry.write = { ...write, values: { ...write.values, [column]: vector } };
 			else if (write.op === 'update')

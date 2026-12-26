@@ -1,6 +1,13 @@
 // Write admission and policy verdict evaluation: column-level grants, guest verdicts, probes, and submitted-change inputs.
 import { Effect, Predicate, Schema } from 'effect';
-import { argument_list, canonical, grant_sql, type Catalog, type Pred, type SelectIR } from '@norbital-ai/store';
+import {
+	argument_list,
+	canonical,
+	grant_sql,
+	type Catalog,
+	type Pred,
+	type SelectIR
+} from '@norbital-ai/store';
 import { MessageValues, message_text } from '../../decl/errors/refusal.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
@@ -11,7 +18,7 @@ import { evaluate, type EvalEnv } from '../query/eval.ts';
 import { resolverOf } from '../query/reader.ts';
 import { ApprovalRoute } from '../../protocol/approval-flow.ts';
 import { compareFlows, stepGates } from '../approvals/snapshot.ts';
-import { holders, type Holder } from '../approvals/lock.ts';
+import { approvable, holders, type Holder } from '../approvals/lock.ts';
 import { teamGraph, teamPolicies } from '../identity/graph.ts';
 import {
 	LIMITS,
@@ -122,7 +129,8 @@ export function admit(
 		}
 		const arms = auth.models[root]?.[verb] ?? [];
 		const first = arms[0];
-		if (first === undefined) return forbidden(list[0], `You may not ${verb} ${root}: ${held(auth)}.`);
+		if (first === undefined)
+			return forbidden(list[0], `You may not ${verb} ${root}: ${held(auth)}.`);
 		const covers = (arm: WriteArm, need: Need) =>
 			need.field === undefined
 				? Object.hasOwn(arm.columns, need.path)
@@ -148,7 +156,11 @@ export function admit(
 				!actor.external &&
 				items.every((item) => {
 					const c = item.change;
-					if (item.parent !== undefined || c.model !== 'sys_integration' || actionOf(c, pre) !== 'create')
+					if (
+						item.parent !== undefined ||
+						c.model !== 'sys_integration' ||
+						actionOf(c, pre) !== 'create'
+					)
 						return true;
 					const values = c.op === 'create' || c.op === 'upsert' ? c.values : {};
 					return (
@@ -186,7 +198,17 @@ const VerdictSchema = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal('approve'), flow: ApprovalRoute })
 ]);
 
-const SQL_PREDS = new Set(['path', 'each', 'arm', 'search', 'similar', 'one', 'many', 'count', 'agg']);
+const SQL_PREDS = new Set([
+	'path',
+	'each',
+	'arm',
+	'search',
+	'similar',
+	'one',
+	'many',
+	'count',
+	'agg'
+]);
 const needsSql = (p: Pred): boolean =>
 	p.t === 'and' || p.t === 'or'
 		? p.of.some(needsSql)
@@ -196,10 +218,16 @@ const needsSql = (p: Pred): boolean =>
 				? !argument_list(p.args) && p.args._tag === 'Member'
 				: SQL_PREDS.has(p.t);
 
-const evalMem = (env: EvalEnv, model: string, rows: readonly RowData[], predAt: (i: number) => Pred) =>
+const evalMem = (
+	env: EvalEnv,
+	model: string,
+	rows: readonly RowData[],
+	predAt: (i: number) => Pred
+) =>
 	Effect.try({
 		try: () => rows.map((row, i) => evaluate(env, model, predAt(i), row)),
-		catch: (e) => (e instanceof FuselageError ? e : FuselageError.make('invalid', 'decode', String(e)))
+		catch: (e) =>
+			e instanceof FuselageError ? e : FuselageError.make('invalid', 'decode', String(e))
 	});
 
 const predTables = (
@@ -283,9 +311,7 @@ const evalWriteWhere = Effect.fnUntraced(function* (
 			);
 		}
 		if (p.t === 'not') {
-			return resolveOne(p.of).pipe(
-				Effect.map((xs) => xs.map((of): Pred => ({ t: 'not', of })))
-			);
+			return resolveOne(p.of).pipe(Effect.map((xs) => xs.map((of): Pred => ({ t: 'not', of }))));
 		}
 		if (p.t === 'one') {
 			const fkIds = rows.map((row) => {
@@ -301,7 +327,9 @@ const evalWriteWhere = Effect.fnUntraced(function* (
 				fkIds.filter((id): id is string => id !== null),
 				p.pred
 			).pipe(
-				Effect.map((m) => fkIds.map((id): Pred => ({ t: 'const', value: id !== null && m.has(id) })))
+				Effect.map((m) =>
+					fkIds.map((id): Pred => ({ t: 'const', value: id !== null && m.has(id) }))
+				)
 			);
 		}
 		if (needsSql(p)) {
@@ -364,10 +392,22 @@ export const judgeEach = Effect.fn('Fuselage.judgeEach')(function* (
 			for (const entry of input) {
 				const target = record(entry) ? entry[verb === 'create' ? 'after' : 'before'] : null;
 				if (!record(target))
-					return yield* FuselageError.make('internal', 'decode', `${model}.${verb}: missing row for policy where.`);
+					return yield* FuselageError.make(
+						'internal',
+						'decode',
+						`${model}.${verb}: missing row for policy where.`
+					);
 				rows.push(target);
 			}
-		batches.push({ input, rows, arms: [], flows: [], verdict: undefined, refusal: undefined, fault: undefined });
+		batches.push({
+			input,
+			rows,
+			arms: [],
+			flows: [],
+			verdict: undefined,
+			refusal: undefined,
+			fault: undefined
+		});
 	}
 	const cat = filtered ? catalog_of(e.manifest) : undefined;
 	for (const arm of arms) {
@@ -410,7 +450,11 @@ export const judgeEach = Effect.fn('Fuselage.judgeEach')(function* (
 	const parts = batches
 		.filter((batch) => batch.verdict === undefined)
 		.flatMap((batch) =>
-			batch.arms.map((arm) => ({ batch, target: `${arm.policy}.${model}.${verb}`, input: batch.input }))
+			batch.arms.map((arm) => ({
+				batch,
+				target: `${arm.policy}.${model}.${verb}`,
+				input: batch.input
+			}))
 		);
 	if (parts.length > 0) {
 		const port = yield* guest_port(e.guest);
@@ -439,7 +483,11 @@ export const judgeEach = Effect.fn('Fuselage.judgeEach')(function* (
 		for (const [index, { batch, target }] of parts.entries()) {
 			const g = outcomes[index];
 			if (g === undefined)
-				return yield* FuselageError.make('bad_answer', 'guest', `${target}: the guest answered no verdict.`);
+				return yield* FuselageError.make(
+					'bad_answer',
+					'guest',
+					`${target}: the guest answered no verdict.`
+				);
 			// Order-independent fault absorption: record any guest failure and finish checking all arms.
 			if (g.kind === 'failed') {
 				batch.fault ??= { kind: 'refuse', outcome: yield* guestFailure(g.error) };
@@ -501,7 +549,8 @@ export const judgeEach = Effect.fn('Fuselage.judgeEach')(function* (
 		const flow =
 			held === undefined
 				? ordered[0]
-				: (ordered.find((candidate) => gated(candidate).every((policy) => held.has(policy))) ?? ordered[0]);
+				: (ordered.find((candidate) => gated(candidate).every((policy) => held.has(policy))) ??
+					ordered[0]);
 		return flow !== undefined ? { kind: 'approve', flow } : (refusal ?? ungranted());
 	});
 	return { guest: parts.length > 0, verdicts };
@@ -519,7 +568,18 @@ export const judge = Effect.fnUntraced(function* (
 	input: readonly Json[],
 	reads?: { readonly tables: Set<string>; readonly fingerprints: Fingerprint[] }
 ): Effect.fn.Return<{ guest: boolean; verdict: Judgement }, EngineError> {
-	const { guest, verdicts } = yield* judgeEach(e, db, auth, b, seed, model, verb, arms, [input], reads);
+	const { guest, verdicts } = yield* judgeEach(
+		e,
+		db,
+		auth,
+		b,
+		seed,
+		model,
+		verb,
+		arms,
+		[input],
+		reads
+	);
 	return { guest, verdict: verdicts[0] ?? ungranted() };
 });
 
@@ -647,10 +707,23 @@ export const changeInputs = Effect.fn('Fuselage.changeInputs')(function* (
 			const select = treeSelect(cat, [...paths], first.path, first.item.change.model);
 			const remember = (table: string, tree: SelectIR): void => {
 				reads.readTables.add(table);
-				for (const relation of Object.values(tree.relations)) remember(relation.target, relation.select);
+				for (const relation of Object.values(tree.relations))
+					remember(relation.target, relation.select);
 			};
 			remember(first.item.change.model, select);
-			const rows = yield* wireRows(recorded.db, cat, first.item.change.model, ids, r.bindings, select);
+			const asOfApproved =
+				r.mode.sync !== undefined && approvable(m, cat).has(first.item.change.model);
+			if (asOfApproved) reads.readTables.add('fus_approvals');
+			const rows = yield* wireRows(
+				recorded.db,
+				cat,
+				first.item.change.model,
+				ids,
+				r.bindings,
+				select,
+				undefined,
+				asOfApproved
+			);
 			for (const [index, entry] of group.entries()) {
 				const before = rows[index] ?? null;
 				if (ids[index] !== null && before === null) return { input: [], missing: entry.item };
@@ -686,7 +759,8 @@ export const changeInputs = Effect.fn('Fuselage.changeInputs')(function* (
 		if (action === 'create') {
 			const missing = withDefaults(m, cat, c.model, after, r.authority.actor, r.bindings);
 			if (missing instanceof FuselageError) throw missing;
-		} else Object.assign(after, stateStamps(m, c.model, values, before ?? undefined, r.bindings.now));
+		} else
+			Object.assign(after, stateStamps(m, c.model, values, before ?? undefined, r.bindings.now));
 		for (const [rel, edge] of cat.models.get(c.model)?.many ?? []) {
 			const childPath = `${path}.${rel}`;
 			if (!paths.has(childPath) && ![...paths].some((name) => name.startsWith(`${childPath}.`)))
@@ -697,10 +771,15 @@ export const changeInputs = Effect.fn('Fuselage.changeInputs')(function* (
 				throw FuselageError.make('internal', 'decode', `The stored tree is missing ${childPath}.`);
 			for (const row of jsonArray(previous) ? previous : []) {
 				if (!Predicate.isObject(row) || typeof row['id'] !== 'string')
-					throw FuselageError.make('internal', 'decode', `The stored tree has an invalid ${childPath} row.`);
+					throw FuselageError.make(
+						'internal',
+						'decode',
+						`The stored tree has an invalid ${childPath} row.`
+					);
 				children.set(row['id'], row);
 			}
-			for (const entry of childrenByParent.get(canonical([c.model, named(c), rel, childPath])) ?? []) {
+			for (const entry of childrenByParent.get(canonical([c.model, named(c), rel, childPath])) ??
+				[]) {
 				const child = entry.item,
 					parent = child.parent;
 				if (
@@ -741,7 +820,9 @@ export const changeInputs = Effect.fn('Fuselage.changeInputs')(function* (
 			}))
 		}),
 		catch: (error) =>
-			error instanceof FuselageError ? error : FuselageError.make('internal', 'decode', String(error))
+			error instanceof FuselageError
+				? error
+				: FuselageError.make('internal', 'decode', String(error))
 	});
 });
 
@@ -764,7 +845,18 @@ export const judgeVerb = Effect.fnUntraced(function* (
 	EngineError
 > {
 	const reads = { tables, fingerprints };
-	const { guest, verdict } = yield* judge(e, own, r.authority, r.bindings, seed, model, verb, arms, input, reads);
+	const { guest, verdict } = yield* judge(
+		e,
+		own,
+		r.authority,
+		r.bindings,
+		seed,
+		model,
+		verb,
+		arms,
+		input,
+		reads
+	);
 	if (verdict.kind === 'allow') return { guest, flow };
 	if (verdict.kind === 'refuse') {
 		const o = verdict.outcome;
@@ -907,7 +999,9 @@ export const delete_verdict = Effect.fn('Fuselage.deleteVerdict')(function* (
 ) {
 	const m = Object.hasOwn(SYSTEM.exposures, model) ? layered(e.manifest) : e.manifest;
 	if (m.exposures[model]?.delete === undefined || ids.length === 0) return 'refuse' as const;
-	const [verdict] = yield* opened({ ...e, manifest: m }, authority, bindings, model, 'delete', [ids]);
+	const [verdict] = yield* opened({ ...e, manifest: m }, authority, bindings, model, 'delete', [
+		ids
+	]);
 	return verdict ?? ('refuse' as const);
 });
 
@@ -925,6 +1019,8 @@ export const mayUpdate = Effect.fn('Fuselage.mayUpdate')(function* (
 	const m = Object.hasOwn(SYSTEM.exposures, model) ? layered(e.manifest) : e.manifest;
 	const pre = yield* readRows(e.db, catalog_of(m), [[model, id]]);
 	if (!pre.has(k(model, id))) return null;
-	const [verdict] = yield* opened({ ...e, manifest: m }, authority, bindings, model, 'update', [[id]]);
+	const [verdict] = yield* opened({ ...e, manifest: m }, authority, bindings, model, 'update', [
+		[id]
+	]);
 	return verdict === 'allow';
 });

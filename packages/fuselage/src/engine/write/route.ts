@@ -6,7 +6,7 @@ import type { ApprovalRoute } from '../../protocol/approval-flow.ts';
 import type { DeleteArm, Outcome, WriteArm } from '../contracts.ts';
 import type { EngineError } from '../errors.ts';
 import { judgeVerb } from './admit.ts';
-import type { CommitApproval, CommitResubmit } from './commit.ts';
+import type { CommitApproval, CommitResubmit, CommitSync } from './commit.ts';
 import {
 	APPROVED,
 	carried,
@@ -37,7 +37,10 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 		{ writes, unchanged } = draft;
 	let guest = prepared.guest;
 	const stop = (outcome: Outcome): StoppedPlan => ({ guest, outcome });
-	let mode: CommitApproval | CommitResubmit | undefined;
+	// Inbound remote sync writes straight through without opening or blocking on local approvals;
+	// commit rebases any open approvals holding the synced records atomically.
+	if (r.mode.sync !== undefined) return { guest, mode: { kind: 'sync' } };
+	let mode: CommitApproval | CommitResubmit | CommitSync | undefined;
 	const records = (model: string): HeldRecord[] =>
 		writes
 			.filter(({ write }) => write.model === model)
@@ -71,7 +74,14 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 					}
 				});
 		}
-	const held = yield* context.held(holdRefs(m, cat, pre, checked.map(({ write }) => write)));
+	const held = yield* context.held(
+		holdRefs(
+			m,
+			cat,
+			pre,
+			checked.map(({ write }) => write)
+		)
+	);
 	const idle = yield* context.held(unchanged.map(({ model, id }) => [model, id] as const));
 	if (held.length > 0 || idle.length > 0)
 		writes.splice(
@@ -128,7 +138,17 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 		);
 		let asked: ApprovalRoute | undefined;
 		for (const verb of ['create', 'update', 'delete'] as const) {
-			const reviewed = yield* reviewChanges(m, cat, own, b, request, rows, verb, writes, prepared).pipe(
+			const reviewed = yield* reviewChanges(
+				m,
+				cat,
+				own,
+				b,
+				request,
+				rows,
+				verb,
+				writes,
+				prepared
+			).pipe(
 				Effect.map(Option.some),
 				Effect.catchIf(
 					(error) => error instanceof FuselageError && error.code === 'conflict',
@@ -171,9 +191,7 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 				model: write.model,
 				id: write.id,
 				fields:
-					write.op === 'delete'
-						? []
-						: Object.keys(write.op === 'create' ? write.values : write.set)
+					write.op === 'delete' ? [] : Object.keys(write.op === 'create' ? write.values : write.set)
 			}))
 		});
 		if ('kind' in resubmitted) return stop(resubmitted);
@@ -192,7 +210,8 @@ export const routeChanges = Effect.fn('Fuselage.routeChanges')(function* (
 		const under = new Set(writes.map(({ item }) => item.change.path[0])),
 			written = new Set(writes.map(({ item }) => item));
 		const roots = prepared.items.filter(
-			({ change, parent }) => parent === undefined && change.model === r.model && under.has(change.path[0])
+			({ change, parent }) =>
+				parent === undefined && change.model === r.model && under.has(change.path[0])
 		);
 		const root = roots[0]?.change;
 		const judged = new Set(

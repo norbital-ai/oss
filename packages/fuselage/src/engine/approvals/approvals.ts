@@ -5,7 +5,7 @@ import { actor_id, actor_ref } from '../access/actor.ts';
 // entry, the readable `approval_request` face, that row's write triggers and on rejection the rollback of every held
 // record to its checkpoint. The requester's save in ChangesRequested resubmits inside that write (`resubmit`).
 import { constraintIndex } from '../schema/plan.ts';
-import { Clock, Effect, Layer, Option, Result, Schema } from 'effect';
+import { Clock, Effect, Layer, Option, Predicate, Result, Schema } from 'effect';
 import { audited, auditContext } from '../audit-operation.ts';
 import { Audit } from '../audit.ts';
 
@@ -41,7 +41,7 @@ import type { EngineError } from '../errors.ts';
 import type { NoticeInsert } from '../notifications/notify.ts';
 import { noticePiece, ownRecipient } from '../notifications/queue.ts';
 import { catalog_of } from '../access/pred.ts';
-import { canonical, literal, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
+import { canonical, literal, null_row_sql, q, RECORD_LABEL_COLUMN } from '@norbital-ai/store';
 import { label_expression, label_text_sql } from '@norbital-ai/store/label';
 import type { NoticeI18n } from '../../protocol/schema.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
@@ -69,11 +69,33 @@ import {
 	type RolledBack,
 	type Skipped
 } from '../../protocol/approval-view.ts';
-import { checked, compileCommit, committed, runCommit, type Commit, type CommitAnswer, type Write } from '../write/commit.ts';
+import {
+	checked,
+	compileCommit,
+	committed,
+	runCommit,
+	type Commit,
+	type CommitAnswer,
+	type Write
+} from '../write/commit.ts';
 import { readTargets } from '../query/engine.ts';
 import { treeSelect } from '../write/shared.ts';
-import { Chain, GATED, minter, decided, fingerprinting, fingerprintAsserts, type Fingerprint } from '../write/sql.ts';
-import { queue_writes, settleApprovalEffects, triggers_of, writerOf, type Writer } from '../runs/queue.ts';
+import {
+	Chain,
+	GATED,
+	minter,
+	decided,
+	fingerprinting,
+	fingerprintAsserts,
+	type Fingerprint
+} from '../write/sql.ts';
+import {
+	queue_writes,
+	settleApprovalEffects,
+	triggers_of,
+	writerOf,
+	type Writer
+} from '../runs/queue.ts';
 import { compileTimers } from '../runs/timers.ts';
 import { is_zone } from '../../decl/zones.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
@@ -97,13 +119,7 @@ import { Checkpoint, stepGates, StoredSnapshot } from './snapshot.ts';
 import { readGuardBaseline, still_reads } from './read-guards.ts';
 import { checkpoint } from './lock.ts';
 import { approvalList, LogEntry, STORED, StoredRow, toStored, type Stored } from './list.ts';
-import {
-	moveOf,
-	OPEN,
-	transition,
-	type ApprovalDecision,
-	type Step
-} from './machine.ts';
+import { moveOf, OPEN, transition, type ApprovalDecision, type Step } from './machine.ts';
 import { modelRemoved, rollbackPlan } from './rollback.ts';
 import { Authorities } from '../identity/actor.ts';
 
@@ -180,7 +196,10 @@ const resolveRoute = (
 		const teams = policies.flatMap(([id, held]) => (held.includes(policy) ? [id] : [])).sort();
 		if (teams.length > 0) return { ...rest, teams, users: [] };
 		return no_approver === undefined
-			? refused('refused', `No team holds the '${policy}' policy required to approve step '${step}'.`)
+			? refused(
+					'refused',
+					`No team holds the '${policy}' policy required to approve step '${step}'.`
+				)
 			: {
 					kind: 'refused',
 					code: 'refused',
@@ -330,21 +349,33 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 	};
 	const list = approvalList(m, db);
 	/** The rows of its model a request holds: more than one names it by its verb and their count. */
-	const heldRows = (a: Pick<Stored, 'model' | 'records'>) => a.records.filter((r) => r.model === a.model).length;
+	const heldRows = (a: Pick<Stored, 'model' | 'records'>) =>
+		a.records.filter((r) => r.model === a.model).length;
 	const load = Effect.fn('Approvals.load')(function* (id: string) {
 		if (!UUID_PATTERN.test(id)) return null;
 		const rows = yield* db.rows(StoredRow, { text: `${STORED} WHERE id = $1::uuid`, params: [id] });
 		return rows[0] === undefined ? null : toStored(rows[0]);
 	});
 	/** One statement's rows over `reader`, decoded: a coalescing reader's concurrent statements cross as one. */
-	const rowsOver = <A>(reader: Pick<TenantDbShape, 'read'>, schema: Schema.Decoder<A>, statement: Sql) =>
+	const rowsOver = <A>(
+		reader: Pick<TenantDbShape, 'read'>,
+		schema: Schema.Decoder<A>,
+		statement: Sql
+	) =>
 		Effect.flatMap(reader.read([statement]), ([rows]) =>
 			rows === undefined
-				? Effect.fail(FuselageError.make('internal', 'decode', 'The database did not answer an approval read.'))
+				? Effect.fail(
+						FuselageError.make(
+							'internal',
+							'decode',
+							'The database did not answer an approval read.'
+						)
+					)
 				: decodeRows(schema, rows)
 		);
 	/** A piece that writes a request's row answers both images, for `heard`. */
-	const images = (before: string, after: string) => `${after}.id, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`;
+	const images = (before: string, after: string) =>
+		`${after}.id, to_jsonb(${before}) AS o, to_jsonb(${after}) AS n`;
 	/**
 	 * A request's row written by `piece` is an `approval_request` write to its listeners, queued by the statement that
 	 * wrote it: the engine writes the row itself, outside the act path that queues a model's write triggers. A signature
@@ -395,7 +426,10 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 		// the model as the workspace's views name it (ui `label`, `singular`): its catalogue caption, else its name humanized
 		const caption =
 			m.messages?.[`models.${params.model}.label`] ??
-			params.model.replace(/[_.]+/g, ' ').trim().replace(/^\w/, (first) => first.toUpperCase());
+			params.model
+				.replace(/[_.]+/g, ' ')
+				.trim()
+				.replace(/^\w/, (first) => first.toUpperCase());
 		const bulk =
 			params.rows > 1
 				? `${params.verb.charAt(0).toUpperCase()}${params.verb.slice(1)} · ${params.rows} ${caption}`
@@ -426,7 +460,8 @@ function makeApprovals(m: EngineManifest, db: TenantDbShape, options: ApprovalsO
 			m.messages?.[`models.${params.model}.singular`] !== undefined
 				? `models.${params.model}.singular`
 				: undefined;
-		const translateStep = m.messages?.[params.stepName] !== undefined || params.stepName === 'Approval';
+		const translateStep =
+			m.messages?.[params.stepName] !== undefined || params.stepName === 'Approval';
 		const title = `${c.p('Approval needed · ')}::text || ${display}`;
 		const body =
 			bulk !== undefined
@@ -517,7 +552,10 @@ ON CONFLICT (once) DO NOTHING`
 	 * rollback only initializes missing replicas with the restored values they could not read while held.
 	 */
 	const releasedSyncRows = (
-		c: Chain, a: Pick<Stored, 'records'>, actor: EngineActor, now: string,
+		c: Chain,
+		a: Pick<Stored, 'records'>,
+		actor: EngineActor,
+		now: string,
 		options: Parameters<typeof syncOutboxPiece>[6] = {}
 	) => {
 		const held = a.records.filter((record) => cat.exposures.has(record.model));
@@ -528,23 +566,29 @@ ON CONFLICT (once) DO NOTHING`
 				.map((model) => {
 					const records = held
 						.filter((record) => record.model === model)
-						.map(({ id, before }) => ({ id, before }));
+						.map(({ id, before, o, rebased }) => ({
+							id,
+							before,
+							o: rebased === true && Predicate.isObject(o) && !Array.isArray(o) ? o : null
+						}));
 					const col = c.p(model),
 						key = keyType(model),
 						// history keeps only uuid-keyed records (`fus_history.record`): another key has none; each held record is
 						// looked up by its key (`OFFSET 0` keeps the lookup), never by a join that may hash the whole table
 						history = key === 'uuid' ? 'r.id::uuid' : 'NULL::uuid',
-						// the record as the request found it; null where no history holds one (the request created it)
-						past = `(SELECT jsonb_object_agg(p.key,p.value)
+						// the record as the request found it, or its sync-rebased image when inbound sync moved the base up
+						rebasedPast = `(SELECT ${storedRowSql(cat, model, 'bo')} FROM jsonb_populate_record(${null_row_sql(table(model), cat.models.get(model)?.fields.keys() ?? [])}, r.o) bo)`,
+						historyPast = `(SELECT jsonb_object_agg(p.key,p.value)
 				 FROM (SELECT DISTINCT ON(e.key) e.key,e.value FROM fus_history h CROSS JOIN LATERAL jsonb_each(h.changes) e
-				 WHERE h.collection = ${col} AND h.record = ${history} AND h.revision <= r.before ORDER BY e.key,h.revision DESC) p)`;
+				 WHERE h.collection = ${col} AND h.record = ${history} AND h.revision <= r.before ORDER BY e.key,h.revision DESC) p)`,
+						past = `CASE WHEN r.o IS NOT NULL THEN ${rebasedPast} ELSE ${historyPast} END`;
 					return `SELECT ${col}::text AS c, r.id, coalesce(t.revision,
 				(SELECT max(h.revision) FROM fus_history h WHERE h.collection = ${col} AND h.record = ${history}), r.before + 1) AS revision,
 				CASE WHEN t.id IS NULL THEN 'delete' WHEN r.before IS NULL THEN 'create' ELSE 'update' END::text AS op,
 				'direct'::text AS cause,
 				CASE WHEN t.id IS NULL THEN coalesce(${past}, '{}'::jsonb) ELSE ${storedRowSql(cat, model, 't')} || ${past} END AS o,
 				CASE WHEN t.id IS NULL THEN NULL::jsonb ELSE ${storedRowSql(cat, model, 't')} END AS n
-			FROM jsonb_to_recordset(${c.p(records)}::jsonb) AS r(id text, before int)
+			FROM jsonb_to_recordset(${c.p(records)}::jsonb) AS r(id text, before int, o jsonb)
 			LEFT JOIN LATERAL (SELECT * FROM ${q(table(model))} t WHERE t.id = r.id::${key} OFFSET 0) t ON true
 			WHERE (t.id IS NOT NULL OR r.before IS NOT NULL)
 			AND r.id NOT IN (SELECT id FROM allp WHERE c = ${col})`;
@@ -598,7 +642,12 @@ ON CONFLICT (once) DO NOTHING`
 			// `plan`); what any other verb deletes (an import's `prune`) it writes at once, and holds as it does every write
 			const deletes =
 				act.verb === 'delete'
-					? act.records.map((r) => ({ collection: act.model, id: r.id, op: 'delete', before: Number(r.values['revision']) }))
+					? act.records.map((r) => ({
+							collection: act.model,
+							id: r.id,
+							op: 'delete',
+							before: Number(r.values['revision'])
+						}))
 					: [];
 			return {
 				request_id,
@@ -627,7 +676,8 @@ ON CONFLICT (once) DO NOTHING`
 				CROSS JOIN LATERAL (SELECT t.revision FROM ${q(table(act.model))} t WHERE t.id = r.id::${key} OFFSET 0) t
 				WHERE NOT EXISTS (SELECT 1 FROM allp WHERE c = ${col} AND id = r.id AND cause IN ('direct', 'cascade'))
 			UNION ALL SELECT ${checkpoint('x')} FROM (SELECT DISTINCT ON (c, id) * FROM allp WHERE cause IN ('direct', 'cascade')) x) s)`;
-					capturePiece(c,
+					capturePiece(
+						c,
 						'ap_state',
 						'fus_approvals',
 						`INSERT INTO fus_approvals (id, state, step, collection, record, action, requestor, requestor_user, route, records, log, at)
@@ -637,7 +687,8 @@ ON CONFLICT (once) DO NOTHING`
 	WHERE ${GATED}${held === null ? '' : ` AND NOT EXISTS (SELECT 1 FROM ${held})`} ON CONFLICT (id) DO NOTHING`,
 						{ returning: 'id,records,log' }
 					);
-					capturePiece(c,
+					capturePiece(
+						c,
 						'ap_request',
 						'approval_request',
 						`INSERT INTO approval_request (id, model, record, action, requester, status, step, steps, step_names, approver_teams,
@@ -731,7 +782,8 @@ ON CONFLICT (once) DO NOTHING`
 				request: a.id,
 				pending: true,
 				pieces: (c: Chain, held: string | null) => {
-					capturePiece(c,
+					capturePiece(
+						c,
 						'ap_resubmit',
 						'fus_approvals',
 						`UPDATE fus_approvals a SET state = ${c.p(next.status)}, step = ${c.p(next.step)}::int, route = ${c.p(route)}::jsonb,
@@ -744,7 +796,8 @@ ON CONFLICT (once) DO NOTHING`
 						'conflict',
 						JSON.stringify({ model: 'approval_request', ids: [a.id] })
 					);
-					capturePiece(c,
+					capturePiece(
+						c,
 						'ap_resubmit_face',
 						'approval_request',
 						`UPDATE approval_request SET status = ${c.p(next.status)}, step = ${c.p(next.step)}::int, steps = ${c.p(shown.steps)}::int,
@@ -779,7 +832,8 @@ ON CONFLICT (once) DO NOTHING`
 		preview?: Authority['preview'],
 		admin: boolean = false
 	) {
-		if (preview === undefined) return yield* sourceAuthorities.member(db, options.publication, actor.id, !admin);
+		if (preview === undefined)
+			return yield* sourceAuthorities.member(db, options.publication, actor.id, !admin);
 		const real = yield* sourceAuthorities.member(db, options.publication, preview.by);
 		if (real === null || !real.admin || real.actor.kind !== 'member') return null;
 		if (preview.team !== null && actor.id !== preview.by) return null;
@@ -799,7 +853,8 @@ ON CONFLICT (once) DO NOTHING`
 		x: DecideInput
 	): Effect.fn.Return<Decision, EngineError> {
 		const actor = x.authority.actor;
-		if (actor.kind !== 'member') return refused('forbidden', 'Only a member may decide an approval.');
+		if (actor.kind !== 'member')
+			return refused('forbidden', 'Only a member may decide an approval.');
 		const a = yield* load(x.request_id);
 		if (a === null) return refused('not_found', 'No approval request has this id.');
 		const auth = yield* currentMember(actor, x.authority.preview, x.authority.admin);
@@ -839,13 +894,23 @@ ON CONFLICT (once) DO NOTHING`
 			const stepObj = a.route.steps[a.step];
 			const gateIndex = firstEligibleGate(a, auth);
 			if (stepObj === undefined || gateIndex < 0)
-				return refused('forbidden', 'You are not eligible to approve any remaining gate on this step.');
+				return refused(
+					'forbidden',
+					'You are not eligible to approve any remaining gate on this step.'
+				);
 			const signers = gateSigners(a).map((gs) => [...gs]);
 			const targetGate = signers[gateIndex];
 			if (targetGate === undefined)
-				return refused('forbidden', 'You are not eligible to approve any remaining gate on this step.');
+				return refused(
+					'forbidden',
+					'You are not eligible to approve any remaining gate on this step.'
+				);
 			targetGate.push(memberId);
-			const { __fuselageGateSigners: _dropGate, __fuselagePriorSigners: oldPrior, ...routeRest } = a.route;
+			const {
+				__fuselageGateSigners: _dropGate,
+				__fuselagePriorSigners: oldPrior,
+				...routeRest
+			} = a.route;
 			if (!stepSatisfied(stepObj, signers)) {
 				next = { status: 'Pending', step: a.step };
 				nextRoute = {
@@ -880,7 +945,9 @@ ON CONFLICT (once) DO NOTHING`
 						skipped: Array.of<Skipped>(),
 						observations: []
 					};
-		const lost = plan.skipped.find(({ field, reason }) => field === '*' && reason !== 'modelRemoved');
+		const lost = plan.skipped.find(
+			({ field, reason }) => field === '*' && reason !== 'modelRemoved'
+		);
 		if (lost !== undefined)
 			return refused(
 				'invalid_input',
@@ -894,7 +961,9 @@ ON CONFLICT (once) DO NOTHING`
 		// the held records of each dynamic-zone cron's model, whose live zones arm their crons (`armTimers`) once it stands
 		const zoned = stands
 			? compileTimers(m).dynamicCrons.flatMap((dc) => {
-					const ids = a.records.filter((r) => r.model === dc.model && r.op !== 'delete').map((r) => r.id);
+					const ids = a.records
+						.filter((r) => r.model === dc.model && r.op !== 'delete')
+						.map((r) => r.id);
 					return ids.length === 0 ? [] : [{ dc, ids }];
 				})
 			: [];
@@ -904,16 +973,25 @@ ON CONFLICT (once) DO NOTHING`
 		const [approved, live, zones] = yield* Effect.all(
 			[
 				// what the approved write carries `on_approved` commits in this statement, or the decision does not stand
-				stands && options.approved !== undefined ? options.approved(a, auth, b, reads) : Effect.succeed([]),
+				stands && options.approved !== undefined
+					? options.approved(a, auth, b, reads)
+					: Effect.succeed([]),
 				stands && deletes.length > 0
-					? readRows(own, cat, deletes.map((r) => [r.model, r.id] as const))
+					? readRows(
+							own,
+							cat,
+							deletes.map((r) => [r.model, r.id] as const)
+						)
 					: Effect.succeed(new Map<string, RowData>()),
 				zoned.length === 0
 					? Effect.succeed([])
 					: rowsOver(own, Schema.Struct({ key: Schema.String, zone: Schema.String }), {
 							text: zoned
 								.map(
-									({ dc }, index) => `SELECT DISTINCT ${literal(`${dc.model}.${dc.column}`)}::text AS key, ${q(dc.column)}::text AS zone
+									(
+										{ dc },
+										index
+									) => `SELECT DISTINCT ${literal(`${dc.model}.${dc.column}`)}::text AS key, ${q(dc.column)}::text AS zone
 	FROM ${q(table(dc.model))} WHERE id = ANY(ARRAY(SELECT x::${keyType(dc.model)} FROM jsonb_array_elements_text($${index + 1}::jsonb) x))
 	AND ${q(dc.column)} IS NOT NULL`
 								)
@@ -926,7 +1004,9 @@ ON CONFLICT (once) DO NOTHING`
 		if ('kind' in approved) return approved;
 		const deletions: Write[] = deletes.flatMap((r) => {
 			const row = live.get(k(r.model, r.id));
-			return row === undefined ? [] : [{ model: r.model, id: r.id, op: 'delete' as const, revision: Number(row['revision']) }];
+			return row === undefined
+				? []
+				: [{ model: r.model, id: r.id, op: 'delete' as const, revision: Number(row['revision']) }];
 		});
 		const carried = approved.map((planned) => planned.commit);
 		const fingerprints = [
@@ -952,23 +1032,25 @@ ON CONFLICT (once) DO NOTHING`
 		const notice: NoticeInsert[] =
 			told === undefined || a.user === null || by === a.requester
 				? []
-				: [{
-						id: `${refreshKey}:requester`,
-						to: [{ user: a.user }],
-						via: [],
-						email: true,
-						title: label === undefined ? told : `${told} · ${label}`,
-						body: reason === '' ? null : reason,
-						link: { model: a.model, id: a.record },
-						i18n: {
-							title:
-								label === undefined
-									? { key: told }
-									: { key: `${told} · {item}`, values: { item: label } }
-						},
-						once: `${refreshKey}:requester`,
-						attachments: []
-					}];
+				: [
+						{
+							id: `${refreshKey}:requester`,
+							to: [{ user: a.user }],
+							via: [],
+							email: true,
+							title: label === undefined ? told : `${told} · ${label}`,
+							body: reason === '' ? null : reason,
+							link: { model: a.model, id: a.record },
+							i18n: {
+								title:
+									label === undefined
+										? { key: told }
+										: { key: `${told} · {item}`, values: { item: label } }
+							},
+							once: `${refreshKey}:requester`,
+							attachments: []
+						}
+					];
 		const armed = zones.filter(({ zone }) => is_zone(zone));
 		const approvedWrittenZones =
 			armed.length === 0
@@ -1003,7 +1085,10 @@ ON CONFLICT (once) DO NOTHING`
 					// Even a callback returning no writes may have allowed this decision based on a read.
 					fingerprintAsserts(c, reads.fingerprints);
 					// every record the rollback read still as it read it (null: still absent), one check per model
-					for (const [model, seen] of Map.groupBy(plan.observations, (observation) => observation.model)) {
+					for (const [model, seen] of Map.groupBy(
+						plan.observations,
+						(observation) => observation.model
+					)) {
 						const moved = `SELECT o.id FROM jsonb_to_recordset(${c.p(seen.map(({ id, revision }) => ({ id, revision })))}::jsonb) AS o(id text, revision int)
 	LEFT JOIN LATERAL (SELECT t.revision FROM ${q(table(model))} t WHERE t.id = o.id::${keyType(model)} OFFSET 0) t ON true WHERE t.revision IS DISTINCT FROM o.revision`;
 						c.assertWith(
@@ -1026,7 +1111,8 @@ ON CONFLICT (once) DO NOTHING`
 				}
 			},
 			pieces: (c) => {
-				capturePiece(c,
+				capturePiece(
+					c,
 					'up',
 					'fus_approvals',
 					`UPDATE fus_approvals SET state = ${c.p(next.status)}, step = ${c.p(next.step)}::int, log = log || jsonb_build_array(${c.p(entry)}::jsonb),
@@ -1037,7 +1123,8 @@ ON CONFLICT (once) DO NOTHING`
 	} WHERE id IN (SELECT id FROM ap_authorize)`,
 					{ returning: (_, after) => `${after}.id, ${after}.state` }
 				);
-				capturePiece(c,
+				capturePiece(
+					c,
 					'pr',
 					'approval_request',
 					`UPDATE approval_request SET status = ${c.p(next.status)}, step = ${c.p(next.step)}::int,
@@ -1052,7 +1139,16 @@ ON CONFLICT (once) DO NOTHING`
 						preserve_local: true,
 						missing_only: true
 					});
-				if (!open) settleApprovalEffects(m, c, a.id, stands, now, writerOf(auth).depth, approvedWrittenZones);
+				if (!open)
+					settleApprovalEffects(
+						m,
+						c,
+						a.id,
+						stands,
+						now,
+						writerOf(auth).depth,
+						approvedWrittenZones
+					);
 				if (stepAdvanced)
 					notifySubscribedApprovers(c, 'ap_next_notify', 'EXISTS (SELECT 1 FROM up)', {
 						stepName: a.route.steps[next.step]?.name ?? 'Approval',
@@ -1120,7 +1216,10 @@ ON CONFLICT (once) DO NOTHING`
 		}
 		const answer = result.success[0];
 		if (answer?.approval_decided !== 1) return conflict(a.id);
-		yield* options.committed?.({ ...answer, captured: storedCaptures(cat, answer.captured) }) ?? Effect.void;
+		yield* (
+			options.committed?.({ ...answer, captured: storedCaptures(cat, answer.captured) }) ??
+			Effect.void
+		);
 		return { kind: 'decided', request_id: a.id, status: next.status, skipped };
 	});
 
@@ -1165,7 +1264,7 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 			a.records.filter((record) => record.model === a.model),
 			(record) => record.op
 		)
-	].flatMap(([verb, records]) => hasCallback(m, a.model, verb) ? [{ verb, records }] : []);
+	].flatMap(([verb, records]) => (hasCallback(m, a.model, verb) ? [{ verb, records }] : []));
 	const ask = Effect.fn('Approvals.askAgain')(function* (
 		verb: 'create' | 'update' | 'delete',
 		records: readonly Checkpoint[]
@@ -1173,13 +1272,26 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 		const ids = records.map((record) => record.id);
 		const paths = verb === 'delete' ? [] : Object.keys(m.exposures[a.model]?.[verb]?.columns ?? {});
 		const select = treeSelect(cat, paths, a.model, a.model);
-		for (const table of readTargets(cat, { kind: 'get', model: a.model, id: '', select })) reads.tables.add(table);
+		for (const table of readTargets(cat, { kind: 'get', model: a.model, id: '', select }))
+			reads.tables.add(table);
 		const heldRows = fingerprinting(db);
 		// a held delete's rows still stand: the decision deletes them, asking with each as it now is
-		const rows = verb === 'delete'
-			? (yield* wireRows(heldRows.db, cat, a.model, ids, b)).flatMap((row) => row === null ? [] : [{ before: row, set: {}, after: null }])
-			: (yield* storedTrees(heldRows.db, m, cat, a.model, ids, b, paths)).flatMap((row) =>
-					row === null ? [] : [{ before: verb === 'create' ? null : row, set: verb === 'create' ? row : {}, after: row }]);
+		const rows =
+			verb === 'delete'
+				? (yield* wireRows(heldRows.db, cat, a.model, ids, b)).flatMap((row) =>
+						row === null ? [] : [{ before: row, set: {}, after: null }]
+					)
+				: (yield* storedTrees(heldRows.db, m, cat, a.model, ids, b, paths)).flatMap((row) =>
+						row === null
+							? []
+							: [
+									{
+										before: verb === 'create' ? null : row,
+										set: verb === 'create' ? row : {},
+										after: row
+									}
+								]
+					);
 		reads.fingerprints.push(...heldRows.fingerprints());
 		// A held write can be much larger than a single callback read. Use the same
 		// per-invocation budget as preparation. No carried writes run until every chunk agrees.
@@ -1210,10 +1322,23 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 			const g = yield* guest.invoke(invocation, {
 				...bridge,
 				cross: (calls) =>
-					bridge.cross(calls.map((call) =>
-						call._tag === 'read' && call.read.kind === 'request'
-							? { ...call, read: { ...call.read, roots: call.read.roots.map((root) => { if (!('read' in root)) return root; const { prospective: _, ...plain } = root; return plain; }) } }
-							: call))
+					bridge.cross(
+						calls.map((call) =>
+							call._tag === 'read' && call.read.kind === 'request'
+								? {
+										...call,
+										read: {
+											...call.read,
+											roots: call.read.roots.map((root) => {
+												if (!('read' in root)) return root;
+												const { prospective: _, ...plain } = root;
+												return plain;
+											})
+										}
+									}
+								: call
+						)
+					)
 			});
 			for (const table of bridge.tables()) reads.tables.add(table);
 			reads.fingerprints.push(...bridge.fingerprints());
@@ -1232,18 +1357,17 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 					: refused('internal', 'The approved write could not be asked again.');
 			}
 			const answer = answerOf(verb, g.output, input.length, m, a.model);
-			if (typeof answer === 'string') return yield* FuselageError.make('transform_shape', 'guest', answer);
+			if (typeof answer === 'string')
+				return yield* FuselageError.make('transform_shape', 'guest', answer);
 			// a held delete committed nothing when asked: what it carries `with` commits now, with the delete
 			if (verb === 'delete') writes.push(...answer.with);
 			writes.push(...answer.on_approved);
 		}
 		return writes;
 	});
-	const asked = yield* Effect.forEach(
-		held,
-		({ verb, records }) => ask(verb, records),
-		{ concurrency: 'unbounded' }
-	);
+	const asked = yield* Effect.forEach(held, ({ verb, records }) => ask(verb, records), {
+		concurrency: 'unbounded'
+	});
 	const carried: CarriedWrite[] = [];
 	for (const answer of asked) {
 		if ('kind' in answer) return answer;
@@ -1259,7 +1383,10 @@ const approvedWrites = Effect.fn('Approvals.approvedWrites')(function* (
 		groups,
 		(group, index) => {
 			const first = group[0];
-			if (first === undefined) return Effect.fail(FuselageError.make('corrupt', 'admission', 'The approved write group has no rows.')).pipe(Effect.ensuring(shared.done));
+			if (first === undefined)
+				return Effect.fail(
+					FuselageError.make('corrupt', 'admission', 'The approved write group has no rows.')
+				).pipe(Effect.ensuring(shared.done));
 			return act(engine, {
 				model: first.model,
 				verb: first.op,
@@ -1299,7 +1426,8 @@ export const approval_hook = (
 	db: TenantDbShape,
 	publication: Live['Service']['publish'],
 	sms: boolean
-): ApprovalHook => makeApprovals(manifest, db, { publication, sms, bindings: (at) => bindingOf(manifest, at) }).hook;
+): ApprovalHook =>
+	makeApprovals(manifest, db, { publication, sms, bindings: (at) => bindingOf(manifest, at) }).hook;
 export const ApprovalsLive = Layer.effect(
 	Approvals,
 	Effect.gen(function* () {

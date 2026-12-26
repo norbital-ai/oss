@@ -4,12 +4,13 @@
 import type { Json } from '../../decl/values.ts';
 import { UUID_PATTERN } from '@norbital-ai/store/kind';
 import type { ApprovalSnapshot } from '../../protocol/approval-flow.ts';
-import { FuselageError } from '../../protocol/errors.ts';
+import { FuselageError, from_store } from '../../protocol/errors.ts';
 import type { DbBatch, Lock, Sql } from '@norbital-ai/host-api';
 import type { TenantDbShape } from '../db/tenant-db.ts';
-import { captureRows } from '../db/captured.ts';
+import { capturePiece, captureRows } from '../db/captured.ts';
 import { storedCaptures, storedImageSql } from '../db/stored.ts';
 import { readGuardBaseline } from '../approvals/read-guards.ts';
+import { open_sql } from '../approvals/sql.ts';
 import { Effect, Schema } from 'effect';
 import type { TeamPolicies } from '../identity/graph.ts';
 import type { NoticeInsert } from '../notifications/notify.ts';
@@ -21,9 +22,30 @@ import { relations, type EngineManifest } from '../manifest.ts';
 import { Live, Wake, Links } from '../services.ts';
 import { toOwnSql } from '../access/pred.ts';
 import type { Where } from '@norbital-ai/store/kind';
-import { q, cells, null_row_sql, EMBEDDING_COLUMN, RECORD_LABEL_COLUMN, SEARCH_COLUMN, type Catalog } from '@norbital-ai/store';
-import { enqueue, next_due, PARTS, PARTS_TABLE, queue_effects, type Writer } from '../runs/queue.ts';
-import { compileTimers, settledTimerDueSql, timerDisarmedSql, timerCurrent } from '../runs/timers.ts';
+import {
+	q,
+	cells,
+	null_row_sql,
+	schema_objects,
+	EMBEDDING_COLUMN,
+	RECORD_LABEL_COLUMN,
+	SEARCH_COLUMN,
+	type Catalog
+} from '@norbital-ai/store';
+import {
+	enqueue,
+	next_due,
+	PARTS,
+	PARTS_TABLE,
+	queue_effects,
+	type Writer
+} from '../runs/queue.ts';
+import {
+	compileTimers,
+	settledTimerDueSql,
+	timerDisarmedSql,
+	timerCurrent
+} from '../runs/timers.ts';
 import { is_zone } from '../../decl/zones.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
 import { purgeProposals } from '../approvals/erase.ts';
@@ -38,7 +60,8 @@ import {
 	type Fingerprint,
 	type ReadGuards
 } from './sql.ts';
-import { lockPieces } from '../approvals/lock.ts';
+import { approvable, lockPieces } from '../approvals/lock.ts';
+import { schema_slice } from '../schema/plan.ts';
 import { AuditMutation, auditReceipt, type AuditedRow } from '../audit-context.ts';
 import { literal } from '@norbital-ai/store';
 import { actor_id, actor_ref } from '../access/actor.ts';
@@ -76,8 +99,12 @@ export type CommitResubmit = {
 	readonly pending: boolean;
 	readonly pieces: (c: Chain, held: string | null) => void;
 };
+export type CommitSync = {
+	readonly kind: 'sync';
+};
 export type CommitMode =
 	| { readonly kind: 'ordinary' }
+	| CommitSync
 	| CommitApproval
 	| CommitResubmit
 	| {
@@ -147,7 +174,11 @@ type Piece = { name: string; table: string; op: Write['op']; cascade: boolean };
  * One statement of a commit split by `parts`: the first (`index` 0) opens the gate, the last answers for the whole
  * `act` and queues its effects and events over every statement's rows.
  */
-export type Part = { readonly index: number; readonly last: boolean; readonly act: readonly Write[] };
+export type Part = {
+	readonly index: number;
+	readonly last: boolean;
+	readonly act: readonly Write[];
+};
 /** What one statement of a large act holds at most: each statement runs in bounded memory. */
 const PART = { rows: 1_000, bytes: 1_048_576 };
 /**
@@ -181,18 +212,27 @@ export function chunked<T>(items: readonly T[]): T[][] {
  * checkpoint and lock outcome are one row and one answer over every row of the act.
  */
 export function parts(m: EngineManifest, cat: Catalog, x: Commit): readonly Commit[] | undefined {
-	if (x.writes.length <= PART.rows && utf8Bytes(JSON.stringify(x.writes)) <= PART.bytes) return undefined;
+	if (x.writes.length <= PART.rows && utf8Bytes(JSON.stringify(x.writes)) <= PART.bytes)
+		return undefined;
 	if (
-		(x.mode !== undefined && x.mode.kind !== 'ordinary') ||
+		(x.mode !== undefined && x.mode.kind !== 'ordinary' && x.mode.kind !== 'sync') ||
 		(x.notices?.length ?? 0) > 0
 	)
 		return undefined;
 	const written = new Set(x.writes.map((w) => w.model));
-	const deletes = new Map(x.writes.flatMap((w) => (w.op === 'delete' ? [[w.model, w] as const] : [])));
-	if ([...deletes].some(([table, w]) => affectedTables(m, cat, [w]).some((t) => t !== table && written.has(t))))
+	const deletes = new Map(
+		x.writes.flatMap((w) => (w.op === 'delete' ? [[w.model, w] as const] : []))
+	);
+	if (
+		[...deletes].some(([table, w]) =>
+			affectedTables(m, cat, [w]).some((t) => t !== table && written.has(t))
+		)
+	)
 		return undefined;
 	const edges = relations(m).all.flatMap((r) =>
-		written.has(r.from) ? r.targets.filter((to) => written.has(to)).map((to) => ({ from: r.from, to })) : []
+		written.has(r.from)
+			? r.targets.filter((to) => written.has(to)).map((to) => ({ from: r.from, to }))
+			: []
 	);
 	// a table's rows may name each other: only one statement checks them together
 	if (edges.some((edge) => edge.from === edge.to)) return undefined;
@@ -206,20 +246,31 @@ export function parts(m: EngineManifest, cat: Catalog, x: Commit): readonly Comm
 				moved = true;
 			}
 	}
-	const rank = (w: Write) => (w.op === 'delete' ? 2 * written.size + 1 - (depth.get(w.model) ?? 0) : (depth.get(w.model) ?? 0));
+	const rank = (w: Write) =>
+		w.op === 'delete'
+			? 2 * written.size + 1 - (depth.get(w.model) ?? 0)
+			: (depth.get(w.model) ?? 0);
 	const chunks = chunked([...x.writes].sort((a, b) => rank(a) - rank(b)));
 	if (chunks.length < 2) return undefined;
 	return chunks.map((writes) => {
 		const own = new Set(writes.map((w) => `${w.model}/${w.id}`));
 		const mine = (spec: Erasure) =>
-			spec.mode === 'remove' ? spec : { ...spec, ids: spec.ids.filter((id) => own.has(`${spec.model}/${id}`)) };
+			spec.mode === 'remove'
+				? spec
+				: { ...spec, ids: spec.ids.filter((id) => own.has(`${spec.model}/${id}`)) };
 		return {
 			...x,
 			writes,
 			...(x.erasures === undefined
 				? {}
-				: { erasures: x.erasures.map(mine).filter((spec) => spec.mode === 'remove' || spec.ids.length > 0) }),
-			...(x.restored === undefined ? {} : { restored: x.restored.filter((r) => own.has(`${r.model}/${r.id}`)) })
+				: {
+						erasures: x.erasures
+							.map(mine)
+							.filter((spec) => spec.mode === 'remove' || spec.ids.length > 0)
+					}),
+			...(x.restored === undefined
+				? {}
+				: { restored: x.restored.filter((r) => own.has(`${r.model}/${r.id}`)) })
 		};
 	});
 }
@@ -228,17 +279,25 @@ export function parts(m: EngineManifest, cat: Catalog, x: Commit): readonly Comm
  * One RETURNING shape for every row piece: its model, id, revision, op, cause, both images and, in an act that erases
  * (`erased` given), its erasure flag: a statement without an erasure carries no column for one.
  */
-const RETURNING = (table: string, op: 'create' | 'update' | 'delete', cause: string, erased?: string) =>
+const RETURNING = (
+	table: string,
+	op: 'create' | 'update' | 'delete',
+	cause: string,
+	erased?: string
+) =>
 	`RETURNING ${literal(table)}::text AS c, ${op === 'delete' ? 'old' : 'new'}.id::text AS id, ${op === 'delete' ? 'old.revision + 1' : 'new.revision'}::int AS revision,
 	'${op}'::text AS op, ${cause}::text AS cause,${erased === undefined ? '' : ` ${erased} AS erased,`}
 	${op === 'create' ? 'NULL::jsonb' : 'to_jsonb(old)'} AS o, ${op === 'delete' ? 'NULL::jsonb' : 'to_jsonb(new)'} AS n`;
 const union = (pieces: readonly Piece[], erasing: boolean) =>
 	pieces
-		.map((p) => `SELECT c, id, revision, op, cause,${erasing ? ' erased,' : ''} o, n FROM ${p.name}`)
+		.map(
+			(p) => `SELECT c, id, revision, op, cause,${erasing ? ' erased,' : ''} o, n FROM ${p.name}`
+		)
 		.join(' UNION ALL ');
 
-type Rollup = { field: string; child: string; fk: string; where: Where | undefined } &
-	({ kind: 'count' } | { kind: 'sum'; childField: string });
+type Rollup = { field: string; child: string; fk: string; where: Where | undefined } & (
+	{ kind: 'count' } | { kind: 'sum'; childField: string }
+);
 /** Roll-up fields of `model`: `{ kind: 'sum', of: 'lines.amount' }` / `{ kind: 'count', of: 'lines' }` with their `where`. */
 export function rollups(m: EngineManifest, cat: Catalog, model: string): readonly Rollup[] {
 	return Object.entries(m.models[model]?.fields ?? {}).flatMap<Rollup>(([field, k]) => {
@@ -246,11 +305,19 @@ export function rollups(m: EngineManifest, cat: Catalog, model: string): readonl
 		const [relName, childField] = k.of.split('.');
 		const rel = relName === undefined ? undefined : cat.models.get(model)?.many.get(relName);
 		if (rel === undefined)
-			throw FuselageError.make('invalid_spec', 'decode', `The roll-up '${model}.${field}' has no declared child path.`);
+			throw FuselageError.make(
+				'invalid_spec',
+				'decode',
+				`The roll-up '${model}.${field}' has no declared child path.`
+			);
 		const shared = { field, child: rel.child, fk: rel.column, where: k.where };
 		if (k.kind === 'count') return [{ ...shared, kind: 'count' }];
 		if (childField === undefined)
-			throw FuselageError.make('invalid_spec', 'decode', `The roll-up '${model}.${field}' has no child field.`);
+			throw FuselageError.make(
+				'invalid_spec',
+				'decode',
+				`The roll-up '${model}.${field}' has no child field.`
+			);
 		return [{ ...shared, kind: 'sum', childField }];
 	});
 }
@@ -266,7 +333,10 @@ const rollupDelta = Effect.fnUntraced(function* (
 	source: string,
 	erasing: boolean
 ) {
-	const where = rollup.where === undefined ? 'true' : yield* toOwnSql(m, rollup.child, rollup.where, 's.row', c);
+	const where =
+		rollup.where === undefined
+			? 'true'
+			: yield* toOwnSql(m, rollup.child, rollup.where, 's.row', c);
 	const side = (image: 'o' | 'n', sign: string) =>
 		`SELECT (s.row).${q(rollup.fk)} AS pid, ${sign}${rollup.kind === 'count' ? '1' : `coalesce((s.row).${q(rollup.childField)}, 0)`} AS d${erasing ? ', s.erased' : ''}
 		FROM (SELECT jsonb_populate_record(${null_row_sql(rollup.child, cat.models.get(rollup.child)?.fields.keys() ?? [])}, x.${image}) AS row${erasing ? ', x.erased' : ''}
@@ -275,13 +345,20 @@ const rollupDelta = Effect.fnUntraced(function* (
 	return `${side('o', '-')} UNION ALL ${side('n', '')}`;
 });
 /** A parent's derived roll-up write; in an act that erases, erased when every source row that moved it was. */
-const derivedRollup = (table: string, folds: readonly Fold[], stamps: readonly string[], exclude: string, erasing: boolean): string => {
+const derivedRollup = (
+	table: string,
+	folds: readonly Fold[],
+	stamps: readonly string[],
+	exclude: string,
+	erasing: boolean
+): string => {
 	const sources = `(${folds.map((fold) => `SELECT pid, erased FROM ${fold.rd}`).join(' UNION ALL ')})`;
 	const erased = `EXISTS (SELECT 1 FROM ${sources} source WHERE source.pid = new.id AND source.erased)
 		AND NOT EXISTS (SELECT 1 FROM ${sources} source WHERE source.pid = new.id AND NOT source.erased)`;
 	return `UPDATE ${q(table)} t SET ${[
 		...folds.map((fold) => `${q(fold.field)} = ${rollupValue(fold, `t.${q(fold.field)}`, 't.id')}`),
-		'revision = t.revision + 1', ...stamps
+		'revision = t.revision + 1',
+		...stamps
 	].join(', ')}
 	WHERE t.id IN (${folds.map((fold) => `SELECT pid FROM ${fold.rd} GROUP BY pid HAVING sum(d) <> 0`).join(' UNION ')})${exclude} AND ${GATED}
 	${RETURNING(table, 'update', "'derived'", erasing ? erased : undefined)}`;
@@ -329,37 +406,67 @@ function seqMeta(m: EngineManifest, writes: readonly Write[], today: string) {
 		for (const [field, k] of Object.entries(m.models[w.model]?.fields ?? {})) {
 			if (k.kind !== 'seq') continue;
 			const per = k.per ?? [];
-			if (w.op === 'update' && (Object.hasOwn(w.set, field) || !per.some((p) => Object.hasOwn(w.set, p)))) continue;
+			if (
+				w.op === 'update' &&
+				(Object.hasOwn(w.set, field) || !per.some((p) => Object.hasOwn(w.set, p)))
+			)
+				continue;
 			const values = per.map((p) =>
-				w.op === 'create' ? (w.values[p] ?? null) : Object.hasOwn(w.set, p) ? (w.set[p] ?? null) : (w.stored?.[p] ?? null)
+				w.op === 'create'
+					? (w.values[p] ?? null)
+					: Object.hasOwn(w.set, p)
+						? (w.set[p] ?? null)
+						: (w.stored?.[p] ?? null)
 			);
 			if (values.includes(null)) {
 				rows.set(w, { ...rows.get(w), [field]: null });
 				continue;
 			}
-			const { pre, width, post } = seqParts(k.pattern, { yyyy: today.slice(0, 4), mm: today.slice(5, 7) });
+			const { pre, width, post } = seqParts(k.pattern, {
+				yyyy: today.slice(0, 4),
+				mm: today.slice(5, 7)
+			});
 			const key = JSON.stringify([w.model, field, seqScope(pre, post, values)]);
 			const base = Math.max((k.start?.[String(values[0])] ?? 1) - 1, 0);
-			const counter = counters.get(key) ?? { i: counters.size, c: 0, base, pre, width, post, text: k.pattern !== undefined };
+			const counter = counters.get(key) ?? {
+				i: counters.size,
+				c: 0,
+				base,
+				pre,
+				width,
+				post,
+				text: k.pattern !== undefined
+			};
 			counters.set(key, counter);
 			placed.push({ w, field, key, index: counter.c++ });
 		}
 	}
 	for (const { w, field, key, index } of placed) {
 		const counter = counters.get(key);
-		if (counter === undefined) throw FuselageError.make('corrupt', 'derive', 'The sequence plan has no counter.');
+		if (counter === undefined)
+			throw FuselageError.make('corrupt', 'derive', 'The sequence plan has no counter.');
 		rows.set(w, { ...rows.get(w), [field]: [counter.i, counter.c - 1 - index] });
 	}
 	return { counters, rows };
 }
 
 /** A row piece's group in the act's one data parameter: its model, op, erasure and column shape. */
-type Group = { table: string; op: Write['op']; erased: boolean; carried: boolean; first: Write; columns: readonly string[]; g: number };
+type Group = {
+	table: string;
+	op: Write['op'];
+	erased: boolean;
+	carried: boolean;
+	first: Write;
+	columns: readonly string[];
+	g: number;
+};
 /** The edge an FK column of `child` draws to `parent`, as its physical column and type. */
 const edgeColumn = (cat: Catalog, child: string, fk: string, parent: string) => {
 	const targets = cat.models.get(child)?.one.get(fk)?.targets ?? [parent];
 	const column = targets.length > 1 ? `${fk}__${parent}` : fk;
-	const pg = [...(cat.models.get(child)?.fields.values() ?? [])].find((f) => f.column === column)?.pg ?? 'text';
+	const pg =
+		[...(cat.models.get(child)?.fields.values() ?? [])].find((f) => f.column === column)?.pg ??
+		'text';
 	return { column, pg };
 };
 
@@ -378,14 +485,82 @@ function restoreContext(m: EngineManifest, x: Commit, c: Chain): string {
 	};
 	const needsRestore = (name: string) => {
 		const model = m.models[name];
-		return model === undefined || locked(name) ||
+		return (
+			model === undefined ||
+			locked(name) ||
 			Object.values(model.fields).some((field) => field.kind === 'state') ||
-			relations(m).from.get(name)?.some((edge) => edge.targets.some(locked)) === true;
+			relations(m)
+				.from.get(name)
+				?.some((edge) => edge.targets.some(locked)) === true
+		);
 	};
 	const models = new Set(restored.map((row) => row.model));
-	if (!x.writes.some((write) => write.op === 'create') && ![...models].some(needsRestore)) return "'write'";
+	if (!x.writes.some((write) => write.op === 'create') && ![...models].some(needsRestore))
+		return "'write'";
 	const keys = restored.map((row) => `${row.model}/${row.id}`);
 	return `'restore', 'rows', ${c.p(keys)}::jsonb`;
+}
+
+/** Builds a `jsonb_build_object` expression for arbitrary key/value SQL pairs (chunked at Postgres's 100-arg limit). */
+function jsonObjectSql(entries: readonly (readonly [string, string])[]): string {
+	if (entries.length === 0) return `'{}'::jsonb`;
+	return Array.from({ length: Math.ceil(entries.length / 50) }, (_, index) => {
+		const slice = entries.slice(index * 50, index * 50 + 50);
+		return `jsonb_build_object(${slice.flatMap(([k, v]) => [literal(k), v]).join(', ')})`;
+	}).join(' || ');
+}
+
+const computedSqlCache = new WeakMap<
+	EngineManifest,
+	ReadonlyMap<string, readonly (readonly [string, string])[]>
+>();
+
+/** Compiled generated-column SQL expressions per model, reused to refresh computed fields inside rebased approval images. */
+const computedExpressions = Effect.fnUntraced(function* (m: EngineManifest) {
+	const cached = computedSqlCache.get(m);
+	if (cached !== undefined) return cached;
+	const hasAny = Object.values(m.models).some(
+		(model) => Object.keys(model.computed ?? {}).length > 0
+	);
+	if (!hasAny) {
+		const empty = new Map<string, readonly (readonly [string, string])[]>();
+		computedSqlCache.set(m, empty);
+		return empty;
+	}
+	const objects = yield* schema_objects(schema_slice(m)).pipe(Effect.mapError(from_store));
+	const byModel = new Map<string, (readonly [string, string])[]>();
+	const MARKER = ' generated always as (';
+	const SUFFIX = ') stored';
+	for (const obj of objects) {
+		if (!obj.id.startsWith('column:')) continue;
+		const rest = obj.id.slice('column:'.length);
+		const dot = rest.indexOf('.');
+		if (dot < 0) continue;
+		const model = rest.slice(0, dot),
+			col = rest.slice(dot + 1);
+		if (m.models[model]?.computed?.[col] === undefined) continue;
+		const ddl = obj.create[0] ?? '';
+		const at = ddl.indexOf(MARKER);
+		if (at < 0 || !ddl.endsWith(SUFFIX)) continue;
+		const expr = ddl.slice(at + MARKER.length, ddl.length - SUFFIX.length);
+		const list = byModel.get(model) ?? [];
+		list.push([col, expr]);
+		byModel.set(model, list);
+	}
+	computedSqlCache.set(m, byModel);
+	return byModel;
+});
+
+function recomputeJsonSql(
+	cat: Catalog,
+	table: string,
+	cols: readonly (readonly [string, string])[],
+	mergedExpr: string
+): string {
+	if (cols.length === 0) return mergedExpr;
+	const nullRow = null_row_sql(table, cat.models.get(table)?.fields.keys() ?? []);
+	return `(SELECT to_jsonb(_r) || ${jsonObjectSql(cols.map(([col, expr]) => [col, `to_jsonb(${expr})`]))}
+	FROM (SELECT (jsonb_populate_record(${nullRow}, ${mergedExpr})).*) _r)`;
 }
 
 export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
@@ -407,7 +582,9 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	const byText = by === null ? 'NULL::text' : `${c.shared('by', by)}::text`;
 	const anonymised = erasures.flatMap((spec) =>
 		spec.mode === 'anonymise'
-			? [`(SELECT jsonb_object_agg(${literal(spec.model)} || '/' || id, ${c.p(spec.purge)}::jsonb) FROM jsonb_array_elements_text(${c.p(spec.ids)}::jsonb) id)`]
+			? [
+					`(SELECT jsonb_object_agg(${literal(spec.model)} || '/' || id, ${c.p(spec.purge)}::jsonb) FROM jsonb_array_elements_text(${c.p(spec.ids)}::jsonb) id)`
+				]
 			: []
 	);
 	gate(c, x.key, x.digest, x.issuedAt, {
@@ -416,7 +593,8 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		...(part === undefined ? {} : { part: first ? ('first' as const) : ('later' as const) })
 	});
 	// built only when used: an unused parameter has no type PostgreSQL can determine
-	const operation = () => audit === undefined ? 'NULL::text' : `${c.shared('operation', audit.event.operation_id)}::text`;
+	const operation = () =>
+		audit === undefined ? 'NULL::text' : `${c.shared('operation', audit.event.operation_id)}::text`;
 	// the act-wide pieces are the first statement's; a later one carries rows and what they queue
 	if (first) {
 		rate(c, x.rate);
@@ -425,10 +603,16 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		if (x.writer.timer) c.assert(timerCurrent(c, x.writer.timer), 'fingerprint');
 	}
 	if (audit !== undefined && first) {
-		c.cte('__fuselage_audit_receipt', auditReceipt(audit, (role, value) => c.shared(role, value)));
+		c.cte(
+			'__fuselage_audit_receipt',
+			auditReceipt(audit, (role, value) => c.shared(role, value))
+		);
 		if ((audit.acknowledge?.length ?? 0) > 0 && erasures.length === 0)
-			c.cte('acknowledged', `UPDATE fus_audit_receipt SET acknowledged_at=clock_timestamp()
-	WHERE operation IN (SELECT jsonb_array_elements_text(${c.p(audit.acknowledge ?? [])}::jsonb)) AND acknowledged_at IS NULL AND expired_at IS NULL`);
+			c.cte(
+				'acknowledged',
+				`UPDATE fus_audit_receipt SET acknowledged_at=clock_timestamp()
+	WHERE operation IN (SELECT jsonb_array_elements_text(${c.p(audit.acknowledge ?? [])}::jsonb)) AND acknowledged_at IS NULL AND expired_at IS NULL`
+			);
 	}
 	/** The engine columns a model declares, stamped from the act's one `now` and actor (a system table may declare few). */
 	const stamps = (table: string, op: 'create' | 'update', given: readonly string[] = []) => {
@@ -446,26 +630,76 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	const data = x.writes.map((w) => {
 		const fields = cat.models.get(w.model)?.fields;
 		if (fields === undefined)
-			throw FuselageError.make('invalid_spec', 'decode', `The write names an unknown model '${w.model}'.`);
+			throw FuselageError.make(
+				'invalid_spec',
+				'decode',
+				`The write names an unknown model '${w.model}'.`
+			);
 		const values =
 			w.op === 'delete'
 				? {}
-				: Object.fromEntries(Object.entries(w.op === 'create' ? w.values : w.set).flatMap(([k, v]) => cells(k, v, fields.get(k))));
+				: Object.fromEntries(
+						Object.entries(w.op === 'create' ? w.values : w.set).flatMap(([k, v]) =>
+							cells(k, v, fields.get(k))
+						)
+					);
 		const row: Record<string, Json> = {
 			...values,
 			id: w.id,
-			...(w.op === 'create' ? (w.revision === undefined ? {} : { revision: w.revision }) : { revision: w.revision })
+			...(w.op === 'create'
+				? w.revision === undefined
+					? {}
+					: { revision: w.revision }
+				: { revision: w.revision })
 		};
 		const erased = erasing && (w.erased ?? true);
 		const carried = w.carried === true;
 		const counters = seq.rows.get(w);
 		const drawn = Object.entries(counters ?? {}).map(([f, at]) => `${at === null ? '-' : '+'}${f}`);
-		const key = [w.model, w.op, erased, carried, ...Object.keys(row).sort(), ...drawn.sort()].join('\0');
-		const group = groups.get(key) ?? { table: w.model, op: w.op, erased, carried, first: w, columns: Object.keys(row), g: groups.size };
+		const key = [w.model, w.op, erased, carried, ...Object.keys(row).sort(), ...drawn.sort()].join(
+			'\0'
+		);
+		const group = groups.get(key) ?? {
+			table: w.model,
+			op: w.op,
+			erased,
+			carried,
+			first: w,
+			columns: Object.keys(row),
+			g: groups.size
+		};
 		groups.set(key, group);
 		return { ...row, $g: group.g, ...(counters === undefined ? {} : { $seq: counters }) };
 	});
-	c.cte('input', `SELECT e.j, e.ord, (e.j->>'$g')::int AS g FROM jsonb_array_elements(${c.p(data)}::jsonb) WITH ORDINALITY AS e(j, ord)`);
+	c.cte(
+		'input',
+		`SELECT e.j, e.ord, (e.j->>'$g')::int AS g FROM jsonb_array_elements(${c.p(data)}::jsonb) WITH ORDINALITY AS e(j, ord)`
+	);
+	const approvables = mode.kind === 'sync' ? approvable(m, cat) : new Set<string>();
+	const syncRebase =
+		mode.kind === 'sync' &&
+		affectedTables(m, cat, x.writes).some((table) => approvables.has(table));
+	const computedByModel = syncRebase
+		? yield* computedExpressions(m)
+		: new Map<string, readonly (readonly [string, string])[]>();
+	if (syncRebase) {
+		const directGroups = [...groups.values()].filter((g) => approvables.has(g.table));
+		c.cte(
+			'sync_ap_lock',
+			directGroups.length === 0
+				? `SELECT NULL::uuid AS id, '[]'::jsonb AS records WHERE false`
+				: `SELECT a.id, a.records
+	FROM fus_approvals a
+	WHERE ${open_sql('a.state')}
+		AND EXISTS (
+			SELECT 1 FROM jsonb_array_elements(a.records) elem
+			JOIN input e ON elem ->> 'collection' = CASE e.g ${directGroups.map((g) => `WHEN ${g.g} THEN ${literal(g.table)}`).join(' ')} END
+				AND elem ->> 'id' = e.j ->> 'id'
+		)
+	ORDER BY a.id FOR UPDATE OF a`
+		);
+	}
+	const syncBaseUpdates: { readonly table: string; readonly sql: string }[] = [];
 	if (seq.counters.size > 0) {
 		c.cte(
 			'seqs',
@@ -483,7 +717,8 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		);
 		c.cte('seqv', 'SELECT v.*, s.n FROM seq s JOIN seqs v ON v.k = s.key');
 	}
-	const inGroup = (group: Group) => `input e, jsonb_populate_record(${null_row_sql(group.table, cat.models.get(group.table)?.fields.keys() ?? [])}, e.j) r WHERE e.g = ${group.g}`;
+	const inGroup = (group: Group) =>
+		`input e, jsonb_populate_record(${null_row_sql(group.table, cat.models.get(group.table)?.fields.keys() ?? [])}, e.j) r WHERE e.g = ${group.g}`;
 	const missing = (group: Group, piece: string) =>
 		`(SELECT jsonb_build_object('model', ${literal(group.table)}, 'ids', jsonb_agg(e.j->>'id'))::text FROM input e
 	WHERE e.g = ${group.g} AND e.j->>'id' NOT IN (SELECT id FROM ${piece}))`;
@@ -515,7 +750,8 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		if (deleteOrder.includes(table) || seen.has(table)) return;
 		seen.add(table);
 		for (const relation of relations(m).all)
-			if (relation.targets.includes(table) && deleteTables.has(relation.from)) visitDelete(relation.from, seen);
+			if (relation.targets.includes(table) && deleteTables.has(relation.from))
+				visitDelete(relation.from, seen);
 		deleteOrder.push(table);
 	};
 	for (const table of deleteTables) visitDelete(table, new Set());
@@ -541,14 +777,20 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 		order.push(t);
 	};
 	// every model, so a parent the act does not write still takes its derived roll-up write
-	for (const t of new Set([...groups.values()].map((group) => group.table).concat(Object.keys(m.models)))) visit(t, new Set());
+	for (const t of new Set(
+		[...groups.values()].map((group) => group.table).concat(Object.keys(m.models))
+	))
+		visit(t, new Set());
 	for (const table of order) {
 		// roll-up deltas from every piece on the child so far (cascades included), new minus old, each side under its `where`
 		const folds: Fold[] = [];
 		for (const r of rollups(m, cat, table)) {
 			const src = on(r.child);
 			if (src.length > 0)
-				folds.push({ field: r.field, rd: c.cte(`rd${n++}`, yield* rollupDelta(m, cat, c, r, union(src, erasing), erasing)) });
+				folds.push({
+					field: r.field,
+					rd: c.cte(`rd${n++}`, yield* rollupDelta(m, cat, c, r, union(src, erasing), erasing))
+				});
 		}
 		const fields = cat.models.get(table)?.fields;
 		if (fields === undefined) continue;
@@ -557,17 +799,33 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 			Object.entries(seq.rows.get(group.first) ?? {}).map(([f, at]): readonly [string, string] => {
 				const field = fields.get(f);
 				if (field === undefined)
-					throw FuselageError.make('invalid_spec', 'decode', `The sequence names an unknown field '${table}.${f}'.`);
+					throw FuselageError.make(
+						'invalid_spec',
+						'decode',
+						`The sequence names an unknown field '${table}.${f}'.`
+					);
 				const j = `(e.j->'$seq'->${literal(f)})`;
-				return [f, at === null ? 'NULL' : `(SELECT CASE WHEN s.text THEN s.pre || lpad((s.n - (${j}->>1)::int)::text, greatest(s.width, length((s.n - (${j}->>1)::int)::text)), '0') || s.post
-		ELSE (s.n - (${j}->>1)::int)::text END FROM seqv s WHERE s.i = (${j}->>0)::int)::${field.pg}`];
+				return [
+					f,
+					at === null
+						? 'NULL'
+						: `(SELECT CASE WHEN s.text THEN s.pre || lpad((s.n - (${j}->>1)::int)::text, greatest(s.width, length((s.n - (${j}->>1)::int)::text)), '0') || s.post
+		ELSE (s.n - (${j}->>1)::int)::text END FROM seqv s WHERE s.i = (${j}->>0)::int)::${field.pg}`
+				];
 			});
 		for (const group of byOp('create').filter((group) => group.table === table)) {
 			const cols = group.columns;
 			const seqs = seqSets(group);
 			const system = stamps(table, 'create', cols);
-			const revision = fields.has('revision') && !cols.includes('revision') ? [['revision', '1'] as const] : [];
-			const all = [...cols, ...system.map(([k]) => k), ...revision.map(([k]) => k), ...seqs.map(([k]) => k), ...folds.map((f) => f.field)];
+			const revision =
+				fields.has('revision') && !cols.includes('revision') ? [['revision', '1'] as const] : [];
+			const all = [
+				...cols,
+				...system.map(([k]) => k),
+				...revision.map(([k]) => k),
+				...seqs.map(([k]) => k),
+				...folds.map((f) => f.field)
+			];
 			add(
 				table,
 				'create',
@@ -577,17 +835,68 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 			);
 		}
 		for (const group of byOp('update').filter((group) => group.table === table)) {
-			const sets = group.columns
-				.filter((k) => k !== 'id' && k !== 'revision')
-				.map((k) => `${q(k)} = r.${q(k)}`)
-				.concat(seqSets(group).map(([k, v]) => `${q(k)} = ${v}`));
-			add(
-				table,
-				'update',
-				`UPDATE ${q(table)} t SET ${[...sets, ...stamps(table, 'update', group.columns).map(([k, v]) => `${q(k)} = ${v}`), ...folds.map((f) => `${q(f.field)} = ${rollupValue(f, `t.${q(f.field)}`, 't.id')}`), 'revision = t.revision + 1'].join(', ')}
+			const drawnSeqs = seqSets(group);
+			const updateStamps = stamps(table, 'update', group.columns);
+			if (syncRebase && approvables.has(table)) {
+				const nullRow = null_row_sql(table, fields.keys());
+				const colDiff = (col: string) => {
+					const pg = [...fields.values()].find((f) => f.column === col)?.pg;
+					return pg === 'point' || pg === 'json'
+						? `t.${q(col)}::text IS DISTINCT FROM (ap.o_row).${q(col)}::text`
+						: `t.${q(col)} IS DISTINCT FROM (ap.o_row).${q(col)}`;
+				};
+				const mergeSet = (col: string, incoming: string) =>
+					`${q(col)} = CASE WHEN ap.has_obj IS TRUE AND ${colDiff(col)} THEN t.${q(col)} WHEN ap.has_o IS TRUE AND ap.has_obj IS NOT TRUE AND t.${q(col)} IS NOT NULL THEN t.${q(col)} ELSE ${incoming} END`;
+				const sets = group.columns
+					.filter((k) => k !== 'id' && k !== 'revision')
+					.map((k) => mergeSet(k, `r.${q(k)}`))
+					.concat(drawnSeqs.map(([k, v]) => mergeSet(k, v)));
+				const pieceName = add(
+					table,
+					'update',
+					`UPDATE ${q(table)} t SET ${[...sets, ...updateStamps.map(([k, v]) => `${q(k)} = ${v}`), ...folds.map((f) => `${q(f.field)} = ${rollupValue(f, `t.${q(f.field)}`, 't.id')}`), 'revision = t.revision + 1'].join(', ')}
+	FROM input e
+	CROSS JOIN LATERAL jsonb_populate_record(${nullRow}, e.j) r
+	LEFT JOIN LATERAL (
+		SELECT (elem ? 'o') AS has_o,
+			(jsonb_typeof(elem -> 'o') = 'object') AS has_obj,
+			(jsonb_populate_record(${nullRow}, CASE WHEN jsonb_typeof(elem -> 'o') = 'object' THEN elem -> 'o' END)) AS o_row
+		FROM sync_ap_lock a
+		CROSS JOIN LATERAL jsonb_array_elements(a.records) elem
+		WHERE elem ->> 'collection' = ${literal(table)} AND elem ->> 'id' = r.id::text
+		LIMIT 1
+	) ap ON true
+	WHERE e.g = ${group.g} AND t.id = r.id AND t.revision = r.revision AND ${GATED} ${RETURNING(table, 'update', cause(group), erasing ? String(group.erased) : undefined)}`,
+					group
+				);
+				const patchEntries: (readonly [string, string])[] = [
+					...group.columns
+						.filter((k) => k !== 'id' && k !== 'revision')
+						.map((k) => [k, `to_jsonb(r.${q(k)})`] as const),
+					...drawnSeqs.map(([k, v]) => [k, `to_jsonb(${v})`] as const),
+					...updateStamps.map(([k, v]) => [k, `to_jsonb(${v})`] as const)
+				];
+				syncBaseUpdates.push({
+					table,
+					sql: `SELECT ${literal(table)}::text AS c, r.id::text AS id, p.revision, p.o AS old_live, ${jsonObjectSql(patchEntries)} AS patch
+	FROM input e
+	CROSS JOIN LATERAL jsonb_populate_record(${nullRow}, e.j) r
+	JOIN ${pieceName} p ON p.id = r.id::text
+	WHERE e.g = ${group.g}`
+				});
+			} else {
+				const sets = group.columns
+					.filter((k) => k !== 'id' && k !== 'revision')
+					.map((k) => `${q(k)} = r.${q(k)}`)
+					.concat(drawnSeqs.map(([k, v]) => `${q(k)} = ${v}`));
+				add(
+					table,
+					'update',
+					`UPDATE ${q(table)} t SET ${[...sets, ...updateStamps.map(([k, v]) => `${q(k)} = ${v}`), ...folds.map((f) => `${q(f.field)} = ${rollupValue(f, `t.${q(f.field)}`, 't.id')}`), 'revision = t.revision + 1'].join(', ')}
 	FROM ${inGroup(group)} AND t.id = r.id AND t.revision = r.revision AND ${GATED} ${RETURNING(table, 'update', cause(group), erasing ? String(group.erased) : undefined)}`,
-				group
-			);
+					group
+				);
+			}
 		}
 		// rows the act did not write whose roll-ups moved: one derived write each, never twice in one statement
 		if (folds.length > 0)
@@ -597,18 +906,28 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 				derivedRollup(
 					table,
 					folds,
-					stamps(table, 'update').filter(([k]) => k === 'updated_at').map(([k, v]) => `${q(k)} = ${v}`),
-					on(table).map((p) => ` AND t.id::text NOT IN (SELECT id FROM ${p.name})`).join(''),
+					stamps(table, 'update')
+						.filter(([k]) => k === 'updated_at')
+						.map(([k, v]) => `${q(k)} = ${v}`),
+					on(table)
+						.map((p) => ` AND t.id::text NOT IN (SELECT id FROM ${p.name})`)
+						.join(''),
 					erasing
 				)
 			);
 	}
 
 	const hasWrites = pieces.length > 0;
-	c.cte('allp', hasWrites ? union(pieces, erasing) : `SELECT NULL::text AS c, NULL::text AS id, NULL::int AS revision, NULL::text AS op, NULL::text AS cause,${erasing ? ' false AS erased,' : ''} NULL::jsonb AS o, NULL::jsonb AS n WHERE false`);
-	// the approval lock (lock.ts); a decision's own rollback is the request's, and a new request holds no row yet
+	c.cte(
+		'allp',
+		hasWrites
+			? union(pieces, erasing)
+			: `SELECT NULL::text AS c, NULL::text AS id, NULL::int AS revision, NULL::text AS op, NULL::text AS cause,${erasing ? ' false AS erased,' : ''} NULL::jsonb AS o, NULL::jsonb AS n WHERE false`
+	);
+	// the approval lock (lock.ts); a decision's own rollback is the request's, and inbound remote sync rebases open
+	// approvals in place rather than blocking on them
 	const hit =
-		mode.kind !== 'rollback' && hasWrites
+		mode.kind !== 'rollback' && mode.kind !== 'sync' && hasWrites
 			? lockPieces(
 					m,
 					cat,
@@ -621,6 +940,73 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 					x.previewBy
 				)
 			: null;
+	if (syncRebase && hasWrites) {
+		c.cte(
+			'sync_base_patch',
+			syncBaseUpdates.length > 0
+				? syncBaseUpdates.map((u) => u.sql).join(' UNION ALL ')
+				: `SELECT NULL::text AS c, NULL::text AS id, NULL::int AS revision, NULL::jsonb AS old_live, NULL::jsonb AS patch WHERE false`
+		);
+		c.cte(
+			'sync_ap_targets',
+			`SELECT a.id, a.records
+	FROM fus_approvals a
+	WHERE ${open_sql('a.state')}
+		AND EXISTS (
+			SELECT 1 FROM jsonb_array_elements(a.records) elem
+			JOIN allp p ON elem ->> 'collection' = p.c AND elem ->> 'id' = p.id
+		)
+	ORDER BY a.id FOR UPDATE OF a`
+		);
+		const computedTables = [...new Set(syncBaseUpdates.map((u) => u.table))].filter(
+			(table) => (computedByModel.get(table)?.length ?? 0) > 0
+		);
+		const recomputeO = (mergedExpr: string) =>
+			computedTables.length === 0
+				? mergedExpr
+				: `CASE u.c ${computedTables
+						.map(
+							(table) =>
+								`WHEN ${literal(table)} THEN ${recomputeJsonSql(cat, table, computedByModel.get(table) ?? [], mergedExpr)}`
+						)
+						.join(' ')} ELSE ${mergedExpr} END`;
+		capturePiece(
+			c,
+			'sync_ap_rebase',
+			'fus_approvals',
+			`UPDATE fus_approvals a
+	SET records = (
+		SELECT coalesce(jsonb_agg(
+			CASE
+				WHEN d.id IS NOT NULL THEN elem || '{"before": null, "o": null, "rebased": true}'::jsonb
+				WHEN u.id IS NOT NULL THEN
+					CASE
+						WHEN NOT (elem ? 'o') THEN elem || jsonb_build_object('before', u.revision)
+						WHEN jsonb_typeof(elem -> 'o') = 'object' THEN elem || jsonb_build_object('o', ${recomputeO(`(elem -> 'o') || u.patch`)}, 'rebased', true)
+						ELSE elem || jsonb_build_object('op', 'update', 'before', 0, 'o', ${recomputeO(`coalesce(u.old_live, '{}'::jsonb) || u.patch`)}, 'rebased', true)
+					END
+				WHEN cr.id IS NOT NULL AND elem ->> 'op' = 'delete' THEN elem || jsonb_build_object('before', cr.revision, 'o', cr.n, 'rebased', true)
+				WHEN dr.id IS NOT NULL AND NOT (elem ? 'o') THEN elem || jsonb_build_object('before', dr.revision)
+				ELSE elem
+			END
+			ORDER BY ord
+		), '[]'::jsonb)
+		FROM jsonb_array_elements(a.records) WITH ORDINALITY AS e(elem, ord)
+		LEFT JOIN LATERAL (SELECT p.id FROM allp p WHERE p.op = 'delete' AND p.c = elem ->> 'collection' AND p.id = elem ->> 'id' LIMIT 1) d ON true
+		LEFT JOIN LATERAL (SELECT u.c, u.id, u.revision, u.old_live, u.patch FROM sync_base_patch u WHERE u.c = elem ->> 'collection' AND u.id = elem ->> 'id' LIMIT 1) u ON true
+		LEFT JOIN LATERAL (SELECT p.id, p.revision, p.n FROM allp p WHERE p.op = 'create' AND p.c = elem ->> 'collection' AND p.id = elem ->> 'id' LIMIT 1) cr ON true
+		LEFT JOIN LATERAL (SELECT p.id, p.revision FROM allp p WHERE p.op = 'update' AND p.cause = 'derived' AND p.c = elem ->> 'collection' AND p.id = elem ->> 'id' LIMIT 1) dr ON true
+	)
+	FROM sync_ap_targets tgt
+	WHERE a.id = tgt.id AND ${GATED}`
+		);
+		capturePiece(
+			c,
+			'sync_ap_notify',
+			'approval_request',
+			`UPDATE approval_request SET revision = revision + 1 WHERE id IN (SELECT id FROM sync_ap_rebase) AND ${GATED}`
+		);
+	}
 	if (mode.kind === 'approvalDecision' && hit !== null)
 		c.assertWith(
 			`NOT EXISTS (SELECT 1 FROM ${hit})`,
@@ -662,9 +1048,13 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	c.cte('effectp', erasing ? 'SELECT * FROM allp WHERE NOT erased' : 'SELECT * FROM allp');
 	// carried rows are storage only: no model effect, write event or wake (they still reach live readers and syncs)
 	const carried = x.writes.filter((write) => write.carried === true);
-	const own = carried.length === 0
-		? 'effectp'
-		: c.cte('ownp', `SELECT * FROM effectp x WHERE NOT (${c.p(Object.fromEntries(carried.map((write) => [`${write.model}/${write.id}`, true])))}::jsonb ? (x.c || '/' || x.id))`);
+	const own =
+		carried.length === 0
+			? 'effectp'
+			: c.cte(
+					'ownp',
+					`SELECT * FROM effectp x WHERE NOT (${c.p(Object.fromEntries(carried.map((write) => [`${write.model}/${write.id}`, true])))}::jsonb ? (x.c || '/' || x.id))`
+				);
 	if (mode.kind !== 'rollback' && (mode.kind !== 'approvalDecision' || mode.stands)) {
 		const requests = [
 			...(hit === null ? [] : [`SELECT id,records FROM ${hit}`]),
@@ -711,44 +1101,79 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	// a sync write is irreversible: a record an approval request holds queues only once it is approved (approvals.ts),
 	// generic rollback skips this hook; the sync rollback owner explicitly queues its peers' recovery images
 	// (a write on a held record queues what that request does not hold; a routed write that opened its own, nothing)
-	if (mode.kind !== 'approvalDecision' && mode.kind !== 'rollback' && (mode.kind !== 'approval' || hit !== null))
+	if (
+		mode.kind !== 'approvalDecision' &&
+		mode.kind !== 'rollback' &&
+		(mode.kind !== 'approval' || hit !== null)
+	)
 		syncOutboxPiece(
 			m,
 			c,
 			x.now,
 			new Set(pieces.map((piece) => piece.table)),
 			x.actor,
-			hit === null
-				? 'effectp'
-				: c.cte(
+			hit !== null
+				? c.cte(
 						'effect_free',
 						`SELECT * FROM effectp x WHERE NOT EXISTS (SELECT 1 FROM ${hit} h CROSS JOIN LATERAL jsonb_array_elements(h.records) r
 	WHERE r ->> 'collection' = x.c AND r ->> 'id' = x.id)${mode.kind !== 'approval' ? '' : ` AND EXISTS (SELECT 1 FROM ${hit})`}`
 					)
+				: syncRebase && hasWrites
+					? c.cte(
+							'effect_free',
+							`SELECT * FROM effectp x WHERE NOT EXISTS (SELECT 1 FROM sync_ap_targets h CROSS JOIN LATERAL jsonb_array_elements(h.records) r
+	WHERE r ->> 'collection' = x.c AND r ->> 'id' = x.id)`
+						)
+					: 'effectp'
 		);
 	if (first && x.runs.length > 0) enqueue(c, x.runs, { when: GATED, conflict: 'replace' });
-	if ((x.notices?.length ?? 0) > 0) noticeInsert(c, 'notices', x.notices ?? [], x.now, GATED, x.teams, m.workspace.signup?.policies, m.workspace);
-	if (last) x.pieces?.(c, part === undefined ? 'allp' : c.cte('actp', `SELECT c, id, revision FROM allp UNION ALL SELECT c, id, revision FROM ${PARTS}`));
+	if ((x.notices?.length ?? 0) > 0)
+		noticeInsert(
+			c,
+			'notices',
+			x.notices ?? [],
+			x.now,
+			GATED,
+			x.teams,
+			m.workspace.signup?.policies,
+			m.workspace
+		);
+	if (last)
+		x.pieces?.(
+			c,
+			part === undefined
+				? 'allp'
+				: c.cte(
+						'actp',
+						`SELECT c, id, revision FROM allp UNION ALL SELECT c, id, revision FROM ${PARTS}`
+					)
+		);
 
 	// in the act's own order (the input's; `records[0]` is what was written), anything else after by model and id; a
 	// split act's last statement reads the earlier statements' rows back, at the revision a later roll-up left them
 	const outcome = () => {
-		const records = part === undefined
-			? `(SELECT coalesce(jsonb_agg(jsonb_build_object('model', x.c, 'id', x.id, 'revision', x.revision) ORDER BY i.ord NULLS LAST, x.c, x.id), '[]'::jsonb)
+		const records =
+			part === undefined
+				? `(SELECT coalesce(jsonb_agg(jsonb_build_object('model', x.c, 'id', x.id, 'revision', x.revision) ORDER BY i.ord NULLS LAST, x.c, x.id), '[]'::jsonb)
 		FROM allp x LEFT JOIN input i ON i.j->>'id' = x.id WHERE ${erasing ? "x.cause IN ('direct', 'erased')" : "x.cause = 'direct'"})`
-			: `(SELECT coalesce(jsonb_agg(jsonb_build_object('model', w.c, 'id', w.id, 'revision', coalesce(a.revision, w.deleted, CASE w.c ${[...new Set(part.act.map((w) => w.model))]
-					.map((table) => `WHEN ${literal(table)} THEN (SELECT t.revision FROM ${q(table)} t WHERE t.id = w.id::${cat.models.get(table)?.fields.get('id')?.pg ?? 'text'})`)
-					.join(' ')} END)) ORDER BY w.ord), '[]'::jsonb)
+				: `(SELECT coalesce(jsonb_agg(jsonb_build_object('model', w.c, 'id', w.id, 'revision', coalesce(a.revision, w.deleted, CASE w.c ${[
+						...new Set(part.act.map((w) => w.model))
+					]
+						.map(
+							(table) =>
+								`WHEN ${literal(table)} THEN (SELECT t.revision FROM ${q(table)} t WHERE t.id = w.id::${cat.models.get(table)?.fields.get('id')?.pg ?? 'text'})`
+						)
+						.join(' ')} END)) ORDER BY w.ord), '[]'::jsonb)
 		FROM (SELECT e.j->>0 AS c, e.j->>1 AS id, (e.j->>2)::int AS deleted, e.ord
 		FROM jsonb_array_elements(${c.p(part.act.map((w) => [w.model, w.id, w.op === 'delete' ? w.revision + 1 : null]))}::jsonb) WITH ORDINALITY AS e(j, ord)) w
 		LEFT JOIN (SELECT c, id, max(revision) AS revision FROM allp GROUP BY c, id) a ON a.c = w.c AND a.id = w.id)`;
 		const commitOutcome = () =>
 			`jsonb_build_object('kind', 'committed', 'output', ${c.p(JSON.stringify(x.output))}::jsonb, 'records', ${records}${x.unchanged === undefined ? '' : `, 'unchanged', ${c.p(JSON.stringify(x.unchanged))}::jsonb`})`;
 		return mode.kind === 'resubmit' && mode.pending
-				? `jsonb_build_object('kind', 'pending_approval', 'request_id', ${c.p(mode.request)}::text, 'records', ${records})`
-				: mode.kind !== 'approval'
-					? commitOutcome()
-					: `CASE WHEN ${hit === null ? 'false' : `EXISTS (SELECT 1 FROM ${hit})`} THEN ${commitOutcome()}
+			? `jsonb_build_object('kind', 'pending_approval', 'request_id', ${c.p(mode.request)}::text, 'records', ${records})`
+			: mode.kind !== 'approval'
+				? commitOutcome()
+				: `CASE WHEN ${hit === null ? 'false' : `EXISTS (SELECT 1 FROM ${hit})`} THEN ${commitOutcome()}
 		ELSE jsonb_build_object('kind', 'pending_approval', 'request_id', ${c.p(mode.request_id)}::text, 'records', ${records}) END`;
 	};
 	const result = last ? answer(c, x.key, x.digest, outcome()) : 'NULL::jsonb AS outcome';
@@ -763,14 +1188,17 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 	(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM allp WHERE c = 'sys_integration'
 	AND (o IS NULL OR n IS NULL OR (o->'configuration', o->'active', o->'integration', o->'import_start')
 	IS DISTINCT FROM (n->'configuration', n->'active', n->'integration', n->'import_start'))) AS changed_instances, ${x.readGuards === undefined ? 'false' : GATED} AS read_guards_applied${mode.kind === 'approvalDecision' ? ', (SELECT count(*) FROM up)::int AS approval_decided' : ''}${
-			audit === undefined
-				? ''
-				: `, json_build_object('at', ${now}::text, 'committed_at', ${c.shared('audit_at', audit.event.at)}::timestamptz::text, 'records', ${historied.length === 0 ? "'[]'::json" : `(SELECT coalesce(json_agg(json_build_object('model', x.c, 'id', x.id, 'revision', x.revision, 'op', x.op, 'cause', x.cause)
-	ORDER BY x.c, x.id, x.revision), '[]'::json) FROM history_source x)`}) AS audited`
-		}`
+		audit === undefined
+			? ''
+			: `, json_build_object('at', ${now}::text, 'committed_at', ${c.shared('audit_at', audit.event.at)}::timestamptz::text, 'records', ${
+					historied.length === 0
+						? "'[]'::json"
+						: `(SELECT coalesce(json_agg(json_build_object('model', x.c, 'id', x.id, 'revision', x.revision, 'op', x.op, 'cause', x.cause)
+	ORDER BY x.c, x.id, x.revision), '[]'::json) FROM history_source x)`
+				}) AS audited`
+	}`
 	);
 });
-
 
 /**
  * The referential actions a statement's deletes imply, as pieces of the same statement: each `cascade` child deleted
@@ -787,12 +1215,23 @@ function cascades(
 	name: () => string,
 	erasing: boolean
 ): void {
-	type Edge = { child: string; parent: string; column: string; pg: string; action: 'cascade' | 'set_null' };
+	type Edge = {
+		child: string;
+		parent: string;
+		column: string;
+		pg: string;
+		action: 'cascade' | 'set_null';
+	};
 	const edges: Edge[] = relations(m).all.flatMap((rel) => {
 		const action = rel.spec.on_delete ?? (rel.spec.owned === true ? 'cascade' : 'restrict');
 		// a system table's own referential actions stay its foreign keys': it keeps no workspace history
 		if (action === 'restrict' || m.models[rel.from]?.table !== undefined) return [];
-		return rel.targets.map((parent) => ({ child: rel.from, parent, action, ...edgeColumn(cat, rel.from, rel.fk, parent) }));
+		return rel.targets.map((parent) => ({
+			child: rel.from,
+			parent,
+			action,
+			...edgeColumn(cat, rel.from, rel.fk, parent)
+		}));
 	});
 	const owned = edges.filter((edge) => edge.action === 'cascade');
 	// the tables the deletes reach, each after every other table that cascades into it
@@ -803,9 +1242,14 @@ function cascades(
 	const visit = (table: string, path: ReadonlySet<string>) => {
 		if (order.includes(table)) return;
 		if (path.has(table))
-			throw FuselageError.make('invalid_spec', 'decode', `The owned relationships through '${table}' form a cycle a delete cannot follow.`);
+			throw FuselageError.make(
+				'invalid_spec',
+				'decode',
+				`The owned relationships through '${table}' form a cycle a delete cannot follow.`
+			);
 		for (const edge of owned)
-			if (edge.child === table && edge.parent !== table && reach.has(edge.parent)) visit(edge.parent, new Set([...path, table]));
+			if (edge.child === table && edge.parent !== table && reach.has(edge.parent))
+				visit(edge.parent, new Set([...path, table]));
 		order.push(table);
 	};
 	for (const table of reach) visit(table, new Set());
@@ -813,7 +1257,10 @@ function cascades(
 	const removed = (table: string) => pieces.filter((p) => p.table === table && p.op === 'delete');
 	// in an act that erases, a row a referential action reaches from an erased one is erased too
 	const flag = erasing ? ', erased' : '';
-	const deletes = (table: string) => removed(table).map((p) => `SELECT id${flag} FROM ${p.name}`).join(' UNION ALL ');
+	const deletes = (table: string) =>
+		removed(table)
+			.map((p) => `SELECT id${flag} FROM ${p.name}`)
+			.join(' UNION ALL ');
 	const referencing = (edge: Edge) =>
 		`SELECT t.id::text AS id${erasing ? ', p.erased' : ''} FROM ${q(edge.child)} t JOIN (${deletes(edge.parent)}) p ON t.${q(edge.column)} = p.id::${edge.pg}`;
 	/** The targets keyed by `table`'s own id, less the rows its earlier pieces already delete. */
@@ -822,17 +1269,26 @@ function cascades(
 		return c.cte(
 			name(),
 			`SELECT t.id::${id} AS id${erasing ? ', bool_or(t.erased) AS erased' : ''} FROM (${from}) t
-	WHERE ${removed(table).map((p) => `t.id NOT IN (SELECT id FROM ${p.name})`).join(' AND ') || 'true'} GROUP BY t.id`
+	WHERE ${
+		removed(table)
+			.map((p) => `t.id NOT IN (SELECT id FROM ${p.name})`)
+			.join(' AND ') || 'true'
+	} GROUP BY t.id`
 		);
 	};
 	const piece = (table: string, op: 'delete' | 'update', target: string, sql: string) => {
 		const id = c.cte(name(), sql);
 		pieces.push({ name: id, table, op, cascade: true });
-		c.assertWith(`(SELECT count(*) FROM ${id}) = (SELECT count(*) FROM ${target})`, 'conflict',
-			`(SELECT jsonb_build_object('model', ${literal(table)}, 'ids', jsonb_agg(x.id::text))::text FROM ${target} x WHERE x.id::text NOT IN (SELECT id FROM ${id}))`);
+		c.assertWith(
+			`(SELECT count(*) FROM ${id}) = (SELECT count(*) FROM ${target})`,
+			'conflict',
+			`(SELECT jsonb_build_object('model', ${literal(table)}, 'ids', jsonb_agg(x.id::text))::text FROM ${target} x WHERE x.id::text NOT IN (SELECT id FROM ${id}))`
+		);
 	};
 	for (const table of order) {
-		const into = owned.filter((edge) => edge.child === table && removed(edge.parent).length > 0 && edge.parent !== table);
+		const into = owned.filter(
+			(edge) => edge.child === table && removed(edge.parent).length > 0 && edge.parent !== table
+		);
 		const tree = owned.filter((edge) => edge.child === table && edge.parent === table);
 		if (into.length === 0 && (tree.length === 0 || removed(table).length === 0)) continue;
 		const base = [...into, ...tree].map(referencing).join(' UNION ALL ');
@@ -841,23 +1297,42 @@ function cascades(
 			tree.length === 0
 				? base
 				: `WITH RECURSIVE reached(id${flag}) AS (${base} UNION ${tree
-						.map((edge) => `SELECT t.id::text${erasing ? ', r.erased' : ''} FROM ${q(table)} t JOIN reached r ON t.${q(edge.column)} = r.id::${edge.pg}`)
+						.map(
+							(edge) =>
+								`SELECT t.id::text${erasing ? ', r.erased' : ''} FROM ${q(table)} t JOIN reached r ON t.${q(edge.column)} = r.id::${edge.pg}`
+						)
 						.join(' UNION ')}) SELECT * FROM reached`
 		);
-		piece(table, 'delete', target,
-			`DELETE FROM ${q(table)} t USING ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'delete', "'cascade'", erasing ? 'x.erased' : undefined)}`);
+		piece(
+			table,
+			'delete',
+			target,
+			`DELETE FROM ${q(table)} t USING ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'delete', "'cascade'", erasing ? 'x.erased' : undefined)}`
+		);
 	}
-	for (const table of new Set(edges.filter((edge) => edge.action === 'set_null').map((edge) => edge.child))) {
-		const unlinked = edges.filter((edge) => edge.child === table && edge.action === 'set_null' && removed(edge.parent).length > 0);
+	for (const table of new Set(
+		edges.filter((edge) => edge.action === 'set_null').map((edge) => edge.child)
+	)) {
+		const unlinked = edges.filter(
+			(edge) =>
+				edge.child === table && edge.action === 'set_null' && removed(edge.parent).length > 0
+		);
 		if (unlinked.length === 0) continue;
 		const target = targets(table, unlinked.map(referencing).join(' UNION ALL '));
-		piece(table, 'update', target,
+		piece(
+			table,
+			'update',
+			target,
 			`UPDATE ${q(table)} t SET ${[
-				...unlinked.map((edge) => `${q(edge.column)} = CASE WHEN t.${q(edge.column)}::text IN (SELECT id FROM (${deletes(edge.parent)}) p) THEN NULL ELSE t.${q(edge.column)} END`),
+				...unlinked.map(
+					(edge) =>
+						`${q(edge.column)} = CASE WHEN t.${q(edge.column)}::text IN (SELECT id FROM (${deletes(edge.parent)}) p) THEN NULL ELSE t.${q(edge.column)} END`
+				),
 				...stamps(table, 'update').map(([k, v]) => `${q(k)} = ${v}`),
 				'revision = t.revision + 1'
 			].join(', ')}
-	FROM ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'update', "'cascade'", erasing ? 'x.erased' : undefined)}`);
+	FROM ${target} x WHERE t.id = x.id AND ${GATED} ${RETURNING(table, 'update', "'cascade'", erasing ? 'x.erased' : undefined)}`
+		);
 	}
 }
 
@@ -916,7 +1391,11 @@ export function compile_outcome_record(
 }
 
 /** Columns history never keeps: the generated search document, the platform embedding and the record label. */
-const UNHISTORIED_COLUMNS: readonly string[] = [SEARCH_COLUMN, EMBEDDING_COLUMN, RECORD_LABEL_COLUMN];
+const UNHISTORIED_COLUMNS: readonly string[] = [
+	SEARCH_COLUMN,
+	EMBEDDING_COLUMN,
+	RECORD_LABEL_COLUMN
+];
 const UNHISTORIED = `ARRAY[${UNHISTORIED_COLUMNS.map(literal).join(', ')}]`;
 /** A numeric cell's text as PostgreSQL writes it. */
 const DECIMAL = /^-?\d+(\.\d+)?$/;
@@ -931,7 +1410,9 @@ const historyImages = (cat: Catalog) => {
 		if (known !== undefined) return known;
 		const found = new Set(
 			[...(cat.models.get(model)?.fields.values() ?? [])].flatMap((field) =>
-				(field.pg === 'numeric' || field.pg === 'int8') && field.computed !== true ? [field.column] : []
+				(field.pg === 'numeric' || field.pg === 'int8') && field.computed !== true
+					? [field.column]
+					: []
 			)
 		);
 		exact.set(model, found);
@@ -944,7 +1425,14 @@ const historyImages = (cat: Catalog) => {
 					Object.entries(image).flatMap(([column, value]): (readonly [string, Json])[] =>
 						UNHISTORIED_COLUMNS.includes(column)
 							? []
-							: [[column, columns(model).has(column) && typeof value === 'string' && DECIMAL.test(value) ? Number(value) : value]]
+							: [
+									[
+										column,
+										columns(model).has(column) && typeof value === 'string' && DECIMAL.test(value)
+											? Number(value)
+											: value
+									]
+								]
 					)
 				);
 };
@@ -1025,7 +1513,10 @@ export function history_piece(
 	} = {}
 ): void {
 	const restored = options.restored ?? [];
-	const keyed = options.uuid === true ? `${source} x` : `(SELECT * FROM ${source} x WHERE x.id::text ~* '${UUID_PATTERN.source}') x`;
+	const keyed =
+		options.uuid === true
+			? `${source} x`
+			: `(SELECT * FROM ${source} x WHERE x.id::text ~* '${UUID_PATTERN.source}') x`;
 	const versions = c.cte(
 		`${source}_versions`,
 		`SELECT current.model, current.schema::text AS schema FROM fus_history_current current
@@ -1042,7 +1533,8 @@ export function history_piece(
 		restored.length === 0
 			? null
 			: c.p(Object.fromEntries(restored.map((r) => [`${r.model}/${r.id}`, r.revision])));
-	const mark = marks === null ? 'false' : `(x.cause = 'direct' AND ${marks}::jsonb ? (x.c || '/' || x.id))`;
+	const mark =
+		marks === null ? 'false' : `(x.cause = 'direct' AND ${marks}::jsonb ? (x.c || '/' || x.id))`;
 	const from = marks === null ? 'NULL::int' : `(${marks}::jsonb ->> (x.c || '/' || x.id))::int`;
 	// an update keeps a full image when no revision of its record has the current schema version: a version never
 	// comes back once replaced (`fus_history_register`), so the latest revision alone tells, whatever the record's count
@@ -1072,7 +1564,9 @@ export const runCommit = Effect.fn('Fuselage.runCommit')(function* (
 	actor: EngineActor,
 	erase: boolean,
 	/** A split commit's earlier statements (`parts`), sent before `compile`'s in the same transaction. */
-	earlier: (audit: AuditMutation | undefined) => Effect.Effect<readonly Sql[], FuselageError> = () => Effect.succeed([])
+	earlier: (
+		audit: AuditMutation | undefined
+	) => Effect.Effect<readonly Sql[], FuselageError> = () => Effect.succeed([])
 ) {
 	const audit = yield* AuditMutation;
 	const before = yield* earlier(audit);
@@ -1098,7 +1592,9 @@ export const runCommit = Effect.fn('Fuselage.runCommit')(function* (
 						captured: parts.flatMap((part) => part?.captured ?? []),
 						next_due:
 							parts
-								.flatMap((part) => (part === undefined || part.next_due === null ? [] : [part.next_due]))
+								.flatMap((part) =>
+									part === undefined || part.next_due === null ? [] : [part.next_due]
+								)
 								.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null,
 						...(parts.some((part) => part?.timer_disarmed === true)
 							? { timer_disarmed: true, settled_due: last.settled_due ?? null }
@@ -1106,20 +1602,35 @@ export const runCommit = Effect.fn('Fuselage.runCommit')(function* (
 						changed_instances: [...new Set(parts.flatMap((part) => part?.changed_instances ?? []))],
 						...(last.audited === undefined
 							? {}
-							: { audited: { ...last.audited, records: parts.flatMap((part) => part?.audited?.records ?? []) } })
+							: {
+									audited: {
+										...last.audited,
+										records: parts.flatMap((part) => part?.audited?.records ?? [])
+									}
+								})
 					}
 				];
 	const answer = answers[0];
 	if (audit !== undefined && answer?.audited !== undefined) {
 		// the statement sends each row's images once, captured: an audited row takes its own, by model, id and revision
-		const images = new Map(answer.captured.map((row) => [`${row.model}\u0000${row.id}\u0000${row.revision}`, row]));
+		const images = new Map(
+			answer.captured.map((row) => [`${row.model}\u0000${row.id}\u0000${row.revision}`, row])
+		);
 		const historied = historyImages(cat);
 		const records: AuditedRow[] = [];
 		for (const row of answer.audited.records) {
 			const image = images.get(`${row.model}\u0000${row.id}\u0000${row.revision}`);
 			if (image === undefined)
-				return yield* FuselageError.make('bug', 'commit', `The commit captured no image of ${row.model} ${row.id} at revision ${row.revision}.`);
-			records.push({ ...row, old: historied(row.model, image.old), new: historied(row.model, image.new) });
+				return yield* FuselageError.make(
+					'bug',
+					'commit',
+					`The commit captured no image of ${row.model} ${row.id} at revision ${row.revision}.`
+				);
+			records.push({
+				...row,
+				old: historied(row.model, image.old),
+				new: historied(row.model, image.new)
+			});
 		}
 		audit.committed.value = {
 			outcome: answer.outcome,
@@ -1151,12 +1662,7 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 	// locks, revision CAS, and PostgreSQL's implicit ROW EXCLUSIVE (which conflicts with any concurrent
 	// reader's SHARE ROW EXCLUSIVE). Because plain writers do not unconditionally acquire per-record
 	// advisory locks, fingerprinted tables keep SHARE ROW EXCLUSIVE for phantom and point-read safety.
-	const tables = [
-		...new Set([
-			...(lock?.tables ?? []),
-			...(guarded ? guards.tables : [])
-		])
-	].sort();
+	const tables = [...new Set([...(lock?.tables ?? []), ...(guarded ? guards.tables : [])])].sort();
 	const locked: Lock | undefined =
 		tables.length > 0
 			? {
@@ -1169,11 +1675,14 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 				: undefined;
 	const split = parts(manifest, catalog, commit) ?? [commit];
 	const part = (index: number): Part | undefined =>
-		split.length === 1 ? undefined : { index, last: index === split.length - 1, act: commit.writes };
+		split.length === 1
+			? undefined
+			: { index, last: index === split.length - 1, act: commit.writes };
 	const answers = yield* runCommit(
 		db,
 		catalog,
-		(audit) => compileCommit(manifest, catalog, split.at(-1) ?? commit, audit, part(split.length - 1)),
+		(audit) =>
+			compileCommit(manifest, catalog, split.at(-1) ?? commit, audit, part(split.length - 1)),
 		(statement) => ({
 			statements: [
 				statement,
@@ -1190,18 +1699,29 @@ export const executeCommit = Effect.fn('Fuselage.executeCommit')(function* (
 			split.length === 1
 				? Effect.succeed(checked(commit))
 				: Effect.map(
-						Effect.forEach(split.slice(0, -1), (x, index) => compileCommit(manifest, catalog, x, audit, part(index))),
+						Effect.forEach(split.slice(0, -1), (x, index) =>
+							compileCommit(manifest, catalog, x, audit, part(index))
+						),
 						(parts) => [...checked(commit), { text: PARTS_TABLE, params: [] }, ...parts]
 					)
 	);
-	return answers.map((answer) => ({ ...answer, captured: storedCaptures(catalog, answer.captured) }));
+	return answers.map((answer) => ({
+		...answer,
+		captured: storedCaptures(catalog, answer.captured)
+	}));
 });
 
 /** SQL owns what was queued and which links changed; publish only after its successful commit. */
 export const committed: (
-	answer: Pick<CommitAnswer, 'captured' | 'next_due' | 'changed_instances' | 'timer_disarmed' | 'settled_due'>
+	answer: Pick<
+		CommitAnswer,
+		'captured' | 'next_due' | 'changed_instances' | 'timer_disarmed' | 'settled_due'
+	>
 ) => Effect.Effect<number, never, Live | Wake | Links> = Effect.fn('Fuselage.committed')(function* (
-	answer: Pick<CommitAnswer, 'captured' | 'next_due' | 'changed_instances' | 'timer_disarmed' | 'settled_due'>
+	answer: Pick<
+		CommitAnswer,
+		'captured' | 'next_due' | 'changed_instances' | 'timer_disarmed' | 'settled_due'
+	>
 ) {
 	const live = yield* Live;
 	if (answer.timer_disarmed === true) yield* (yield* Wake).settle(answer.settled_due ?? null);

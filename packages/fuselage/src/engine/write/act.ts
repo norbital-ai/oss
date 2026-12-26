@@ -22,13 +22,14 @@ import { layered } from '../manifest.ts';
 import { coalescing, memo_reads } from '../query/engine.ts';
 import { writerOf } from '../runs/queue.ts';
 import type { ActRequest, PlannedCommit } from '../services.ts';
+import { approvable } from '../approvals/lock.ts';
 import { admit, heldBy } from './admit.ts';
 import { erase } from './erase.ts';
 import { Flattener, layerSel, modelKey, type Item, type Sel } from './flatten.ts';
 import { importPlan, importRefs, type ImportPlan } from './import.ts';
 import { prepareChanges } from './prepare.ts';
 import { routeChanges } from './route.ts';
-import { readableBy, readRows, resolveUpserts, writableBy } from './rows.ts';
+import { readableBy, readHeldBases, readRows, resolveUpserts, writableBy } from './rows.ts';
 import {
 	actionOf,
 	carried,
@@ -208,9 +209,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 				e.db,
 				cat,
 				inputs.flatMap((x) =>
-					Predicate.isObject(x) && typeof x['id'] === 'string'
-						? [[r.model, x['id']] as const]
-						: []
+					Predicate.isObject(x) && typeof x['id'] === 'string' ? [[r.model, x['id']] as const] : []
 				)
 			)
 		: new Map<string, RowData>();
@@ -238,14 +237,18 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 					path: [...path, 'id'],
 					message: 'a created row names a uuid it minted (new_id)'
 				});
-		} else if (r.verb === 'create')
-			f.create(r.model, sel, x, path);
+		} else if (r.verb === 'create') f.create(r.model, sel, x, path);
 		else if (imp !== undefined)
 			f.create(r.model, sel, x, path, undefined, {
 				on: key0,
 				on_conflict: imp.on_conflict === 'update' ? 'update' : 'keep'
 			});
-		else if (byId && r.on_conflict !== undefined && Predicate.isReadonlyObject(x) && !Array.isArray(x)) {
+		else if (
+			byId &&
+			r.on_conflict !== undefined &&
+			Predicate.isReadonlyObject(x) &&
+			!Array.isArray(x)
+		) {
 			const { id, ...row } = x;
 			if (typeof id !== 'string') {
 				const at = f.items.length;
@@ -310,14 +313,22 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		if (!auth.admin)
 			return refused('forbidden', 'Only an administrator can change teams.', team.change.path);
 		// ponytail: the remembered graph; a cycle closed from two activations at once passes, and every walk of the graph ends on one
-		const parents = new Map(Object.entries((yield* teamGraph(e.db)).teams).map(([id, t]) => [id, t.parent]));
+		const parents = new Map(
+			Object.entries((yield* teamGraph(e.db)).teams).map(([id, t]) => [id, t.parent])
+		);
 		for (const { change: c } of teams) {
-			const parent = c.op === 'delete' ? undefined : (c.op === 'update' ? c.set : c.values)['parent'];
+			const parent =
+				c.op === 'delete' ? undefined : (c.op === 'update' ? c.set : c.values)['parent'];
 			if (typeof parent === 'string' || parent === null) parents.set(named(c), parent);
 		}
-		const looped = teams.find(({ change: c }) => c.op !== 'delete' && cyclic((id) => parents.get(id), named(c)));
+		const looped = teams.find(
+			({ change: c }) => c.op !== 'delete' && cyclic((id) => parents.get(id), named(c))
+		);
 		if (looped !== undefined)
-			return refused('invalid_input', 'A team cannot sit under itself.', [...looped.change.path, 'parent']);
+			return refused('invalid_input', 'A team cannot sit under itself.', [
+				...looped.change.path,
+				'parent'
+			]);
 	}
 	const owned = syncOwnership(m, r, f.items);
 	if (owned !== null) return owned;
@@ -403,9 +414,10 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 				const { fk } = child.parent;
 				child.parent.id = id;
 				if (child.change.op !== 'delete')
-					child.change = child.change.op === 'update'
-						? { ...child.change, set: { ...child.change.set, [fk]: id } }
-						: { ...child.change, values: { ...child.change.values, [fk]: id } };
+					child.change =
+						child.change.op === 'update'
+							? { ...child.change, set: { ...child.change.set, [fk]: id } }
+							: { ...child.change, values: { ...child.change.values, [fk]: id } };
 			}
 		}
 	}
@@ -432,8 +444,7 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		const verb =
 			c.op === 'delete' ? 'delete' : actionOf(c, pre) === 'update' ? 'update' : undefined;
 		if (verb !== undefined) {
-			if (row === undefined || (!nested && !readable(c.model, row)))
-				return missing_record(c.path);
+			if (row === undefined || (!nested && !readable(c.model, row))) return missing_record(c.path);
 			if (
 				!nested &&
 				(auth.models[c.model]?.[verb].length ?? 0) > 0 &&
@@ -445,7 +456,10 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 					? refused('forbidden', 'You may not change this record.', c.path)
 					: { ...refused('refused', message_text(m.messages, key), c.path), key };
 			}
-			if (it.belongs === 'parent' && (it.parent === undefined || row[it.parent.fk] !== it.parent.id))
+			if (
+				it.belongs === 'parent' &&
+				(it.parent === undefined || row[it.parent.fk] !== it.parent.id)
+			)
 				return refused('not_found', 'The record does not belong here.', c.path);
 		}
 		for (const ref of it.refs) {
@@ -475,16 +489,15 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 	if (
 		(!auth.admin || auth.agent !== undefined) &&
 		sync === undefined &&
-		(auth.actor.kind === 'member' ||
-			auth.actor.kind === 'visitor' ||
-			auth.actor.kind === 'api_key')
+		(auth.actor.kind === 'member' || auth.actor.kind === 'visitor' || auth.actor.kind === 'api_key')
 	) {
 		const fileIds = (v: Json | undefined) =>
 			(jsonArray(v) ? v : [v]).flatMap((x) =>
 				Predicate.isObject(x) && typeof x['id'] === 'string' ? [x['id']] : []
 			);
 		// every file the act newly names, judged together
-		const newFiles: { readonly id: string; readonly owner: string; readonly path: InputPath }[] = [];
+		const newFiles: { readonly id: string; readonly owner: string; readonly path: InputPath }[] =
+			[];
 		for (const it of f.items) {
 			const c = it.change;
 			if (c.op === 'delete') continue;
@@ -494,7 +507,8 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 				if (fieldSpec.kind !== 'file' || values[name] === undefined) continue;
 				const kept = new Set(fileIds(row?.[name]));
 				for (const id of fileIds(values[name]))
-					if (!kept.has(id)) newFiles.push({ id, owner: `${c.model}.${name}`, path: [...c.path, name] });
+					if (!kept.has(id))
+						newFiles.push({ id, owner: `${c.model}.${name}`, path: [...c.path, name] });
 			}
 		}
 		if (newFiles.length > 0) {
@@ -507,7 +521,11 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 				newFiles
 			);
 			if (unwritable !== undefined)
-				return refused('not_found', 'No file of yours, or that you can read, has this id.', unwritable.path);
+				return refused(
+					'not_found',
+					'No file of yours, or that you can read, has this id.',
+					unwritable.path
+				);
 		}
 	}
 	const moved: { item: Item; c: string; id: string; seen: number; now: number; update: boolean }[] =
@@ -564,6 +582,16 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 			if (fields.length > 0) movedFields.push({ model: c, id, fields });
 		}
 	}
+	const heldBases =
+		sync !== undefined && approvable(m, cat).has(r.model)
+			? yield* readHeldBases(
+					own,
+					cat,
+					r.model,
+					f.items.flatMap((i) => (i.change.op === 'update' ? [i.change.id] : []))
+				)
+			: undefined;
+	if (heldBases !== undefined && heldBases.size > 0) scopeTables.add('fus_approvals');
 	const staged = yield* plan(
 		e,
 		r,
@@ -576,7 +604,8 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 		visibility,
 		admitted,
 		scope.fingerprints,
-		scopeTables
+		scopeTables,
+		heldBases
 	);
 	if ('outcome' in staged) return staged.outcome;
 	return {
@@ -604,7 +633,9 @@ const pipeline = Effect.fn('Fuselage.pipeline')(function* (
 						kind: 'committed' as const,
 						output: planned.commit.output,
 						records,
-						...(planned.commit.unchanged === undefined ? {} : { unchanged: planned.commit.unchanged })
+						...(planned.commit.unchanged === undefined
+							? {}
+							: { unchanged: planned.commit.unchanged })
 					}
 				: { kind: 'pending_approval' as const, request_id: request, records };
 		})
@@ -623,7 +654,8 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 	visibility: Map<string, boolean> = new Map<string, boolean>(),
 	admitted?: Admitted,
 	seen: readonly Fingerprint[] = [],
-	seenTables: ReadonlySet<string> = new Set()
+	seenTables: ReadonlySet<string> = new Set(),
+	heldBases?: ReadonlyMap<string, RowData>
 ): Effect.fn.Return<StoppedPlan | Staging<Planned>, EngineError> {
 	const context: PlanInput = {
 		e,
@@ -635,7 +667,8 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 		own,
 		visibility,
 		admitted,
-		held: heldBy(own, r.authority.actor, r.authority.preview?.by)
+		held: heldBy(own, r.authority.actor, r.authority.preview?.by),
+		...(heldBases === undefined ? {} : { heldBases })
 	};
 	const staged = yield* prepareChanges(context);
 	if ('outcome' in staged) return staged;
@@ -663,10 +696,14 @@ const plan = Effect.fn('Fuselage.plan')(function* (
 		const stop = (outcome: Outcome): StoppedPlan => ({ guest, outcome });
 		const embed = embedWrites(
 			m,
-			writes.map(({ write, item }) => (carried(r, item) ? { ...write, carried: true as const } : write))
+			writes.map(({ write, item }) =>
+				carried(r, item) ? { ...write, carried: true as const } : write
+			)
 		);
 		const plain = embed.writes;
-		const queued = embed.stale ? [embedQueued(minter(`${r.invocationId}:embed`, b.now)(), b.now)] : [];
+		const queued = embed.stale
+			? [embedQueued(minter(`${r.invocationId}:embed`, b.now)(), b.now)]
+			: [];
 		if (utf8Bytes(JSON.stringify(plain)) > LIMITS.changeSetBytes)
 			return stop(refused('overflow', 'The change is too large for one act.'));
 		// Lock only tables participating in callback/verdict/visibility read fingerprints; write-only tables rely on

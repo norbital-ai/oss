@@ -29,12 +29,13 @@ import type {
 	PlannedCommit,
 	ReadsShape
 } from '../services.ts';
-import type { CommitApproval, CommitResubmit, Write } from './commit.ts';
+import type { CommitApproval, CommitResubmit, CommitSync, Write } from './commit.ts';
 import type { Item } from './flatten.ts';
 import type { ImportPlan } from './import.ts';
 import type { Fingerprint } from './sql.ts';
 
-export const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
+export const jsonArray = (value: Json | undefined): value is readonly Json[] =>
+	Array.isArray(value);
 
 /** The generated verbs: `import` and `erase` included. */
 export type Verb = 'create' | 'update' | 'delete' | 'upsert' | 'import' | 'erase';
@@ -135,7 +136,10 @@ export type ReadVisibility = {
 	tables?: Set<string>;
 };
 /** One key's rows as an `as_of: 'write'` root overlays them: its changes, and the stored rows its updates start from. */
-export type ActRows = { readonly items: readonly Item[]; readonly pre: ReadonlyMap<string, RowData> };
+export type ActRows = {
+	readonly items: readonly Item[];
+	readonly pre: ReadonlyMap<string, RowData>;
+};
 /**
  * A key of an act staged: judged and its roots resolved, before any of its callbacks runs. `rows` is what the act's
  * other keys read of it `as_of: 'write'`; `plan` plans the rest, its callbacks reading `siblings` (the other keys'
@@ -190,6 +194,8 @@ export type PlanInput = {
 	held: (
 		refs: readonly (readonly [string, string])[]
 	) => Effect.Effect<readonly Holder[], EngineError>;
+	/** Approved checkpoint bases (`r -> 'o'`) for inbound sync updates touching held records. */
+	heldBases?: ReadonlyMap<string, RowData>;
 };
 export type PreparedPlan = {
 	guest: boolean;
@@ -211,7 +217,7 @@ export type DraftPlan = {
 };
 export type RoutedPlan = {
 	guest: boolean;
-	mode?: CommitApproval | CommitResubmit;
+	mode?: CommitApproval | CommitResubmit | CommitSync;
 };
 
 type RefusalCode = Extract<Outcome, { kind: 'refused' }>['code'];
@@ -388,7 +394,11 @@ export const guessed = (items: readonly Item[], pre: ReadonlyMap<string, RowData
 			: { model: c.model, id: named(c), op: 'update', set: {}, revision: 0 }
 	);
 
-export function syncOwnership(m: EngineManifest, r: ActRequest, items: readonly Item[]): Outcome | null {
+export function syncOwnership(
+	m: EngineManifest,
+	r: ActRequest,
+	items: readonly Item[]
+): Outcome | null {
 	const { sync } = r.mode;
 	for (const { change: c } of items) {
 		const written =
@@ -414,10 +424,11 @@ export function syncOwnership(m: EngineManifest, r: ActRequest, items: readonly 
 			return refused('forbidden', `${c.model} is written by its sync ${owned.sync}.`, c.path);
 		const field = written.find((field) => !owned.local.includes(field));
 		if (field !== undefined)
-			return refused('forbidden', `'${field}' of ${c.model} is written by its sync ${owned.sync}.`, [
-				...c.path,
-				field
-			]);
+			return refused(
+				'forbidden',
+				`'${field}' of ${c.model} is written by its sync ${owned.sync}.`,
+				[...c.path, field]
+			);
 	}
 	return null;
 }
@@ -534,7 +545,12 @@ export const answerOf = (
 				if (Object.keys(rest).length > 0 || !Array.isArray(create) || !Array.isArray(update))
 					return `${key}.${model} holds create and update lists`;
 				create.forEach((row, index) =>
-					groups[key].push({ model, op: 'create', index, row: writeFields(m, model, row, 'create') })
+					groups[key].push({
+						model,
+						op: 'create',
+						index,
+						row: writeFields(m, model, row, 'create')
+					})
 				);
 				for (const [index, change] of update.entries()) {
 					const at = `${key}.${model}.update[${index}]`;
