@@ -3,7 +3,7 @@
 One titled section of a form or record body: a heading row (title, an optional ⓘ hint, a mark, actions) over its content.
 A titled section collapses from its heading; the body is hidden, never unmounted, so every field in it still saves.
 Closed, the heading shows `summary` so nothing important is out of sight. The viewer's open state is remembered per
-model and section; a section holding a field with an error opens itself.
+model and section; a section holding a field with an error, or one an open request changed, opens itself.
 A section groups at least two controls, or one large control (a structure, a list of objects, a map, code, long text
 or a custom datatype's editor: a field that spans its row): content that is a single other field folds the section away, and that field joins the flow
 under its own label. A large field alone keeps the section, and does not repeat the section's title as its own heading.
@@ -18,6 +18,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	import { getContext, setContext, type Snippet } from 'svelte';
 	import type { FormState } from './form-state.svelte.js';
 	import type { Row } from '../model/types.js';
+	import { SvelteSet } from 'svelte/reactivity';
 
 	/** The props of `Section`. */
 	export type SectionProps = {
@@ -128,9 +129,9 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		}
 		return content.children.length === 1;
 	}
-	/** A `Field` names itself to its section, so an error on it opens the section. */
+	/** A `Field` names itself to its section, so an error on it, or a change asked of it, opens the section. */
 	export const claimSectionField = (name: string) =>
-		getContext<Set<string> | undefined>(SECTION)?.add(name);
+		getContext<SvelteSet<string> | undefined>(SECTION)?.add(name);
 </script>
 
 <script lang="ts">
@@ -144,6 +145,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	import { cn, ui_text, use_controls } from '../primitives/utils.js';
 	import { use_model_key } from '../model/context.js';
 	import { use_form } from './form-state.svelte.js';
+	import { use_held_changes } from '../approval/changed.svelte.js';
 	import ProblemMark from './problem-mark.svelte';
 
 	let {
@@ -169,7 +171,7 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 	const editing = $derived(
 		form !== undefined && !controls.readonly && (form.mode === 'edit' || form.mode === 'create')
 	);
-	const fields = setContext(SECTION, new Set<string>());
+	const fields = setContext(SECTION, new SvelteSet<string>());
 	// a lone small field: no heading, no rule, never collapsed (measured from the rendered content, before it paints)
 	let content = $state<HTMLElement | null>(null),
 		lone = $state(false);
@@ -218,7 +220,14 @@ its content or 16rem, whichever is less). Nothing scrolls sideways.
 		form !== undefined &&
 			[...form.errors.keys()].some((k) => fields.has(k) || fields.has(k.split('.')[0] ?? k))
 	);
-	const shown = $derived(!canCollapse || persistedOpen.current || invalid);
+	const held = use_held_changes();
+	const asked = $derived.by(() => {
+		const target = form?.spec.target;
+		if (form === undefined || target?.of !== 'model' || target.id === undefined) return false;
+		const { model, id } = target;
+		return [...fields].some((name) => held?.was(model, id, name, form.row) !== undefined);
+	});
+	const shown = $derived(!canCollapse || persistedOpen.current || invalid || asked);
 	let body = $state<HTMLElement | null>(null);
 	// the natural height an open `fill` section shrinks no further than (with the default floor)
 	let headingHeight = $state(0),

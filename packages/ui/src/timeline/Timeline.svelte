@@ -289,7 +289,7 @@ always-visible content below.
 					</div>
 					{#if showItem}
 						<!-- Align body directly with the entry header (size-5 node + gap-2.5 = 1.875rem). -->
-						<div transition:disclosure_slide class="mt-2 min-w-0 ps-[1.875rem]" data-timeline-body>
+						<div transition:disclosure_slide class="mt-2 min-w-0 ps-[1.875rem] empty:hidden" data-timeline-body>
 							{@render item(e)}
 						</div>
 					{/if}

@@ -84,6 +84,28 @@ describe('the editor’s questions', () => {
 		})
 	);
 
+	it.live('has no answer for a word that names nothing, and says a value’s type where it has no name', () =>
+		Effect.gen(function* () {
+			const one = yield* open({
+				'src/loose.ts': 'export const loose: any = JSON.parse("1");\n'
+			});
+			const use = (line: number, column: number) => one.hover({ path: 'src/use.ts', line, column });
+			// `import`, `from`, `export` and `const` are the language's own words
+			for (const [line, column] of [
+				[1, 1],
+				[1, 18],
+				[2, 1],
+				[2, 8]
+			] as const)
+				expect(yield* use(line, column)).toBeNull();
+			expect(yield* use(2, 26)).toMatchObject({ type: '1' });
+			expect(yield* one.hover({ path: 'src/loose.ts', line: 1, column: 14 })).toMatchObject({
+				name: 'loose',
+				type: 'any'
+			});
+		})
+	);
+
 	it.live('answers unsaved text as typed, until it is taken back', () =>
 		Effect.gen(function* () {
 			const one = yield* open();

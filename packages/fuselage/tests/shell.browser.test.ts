@@ -448,11 +448,14 @@ it('renders Gmail-style saved accounts on sign-in, supports 1-tap code send and 
 	}
 });
 
-it('a hosted workspace that also takes mobile numbers shows one way in at a time', async () => {
+it('an email sign-in is the host’s, and only a mobile number is asked for here', async () => {
+	const handed: string[] = [];
 	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
 	const target = document.createElement('div');
 	document.body.replaceChildren(target);
 	const { default: SignIn } = await import('../src/shell/auth/SignIn.svelte');
+	const before = location.href;
+	history.replaceState(null, '', '?by=phone&prompt=select_account');
 	const view = mount(SignIn, {
 		target,
 		props: {
@@ -465,68 +468,22 @@ it('a hosted workspace that also takes mobile numbers shows one way in at a time
 			next: '/',
 			workspace: 'Acme',
 			sso: '/__colony/switch?to=acme',
-			apex: '/__colony/workspace-select?workspace=acme&reason=select',
-			dark: true,
+			on_sso: (href: string) => handed.push(href),
 			locale: 'zh-CN'
 		}
 	});
 	try {
-		// the host draws whose account it is, in a frame shown once it says it is drawn; the row holds its place before
-		const row = target.querySelector('iframe');
-		expect(row?.src).toBe(
-			`${location.origin}/__colony/workspace-select?workspace=acme&reason=select&embed=1&theme=dark&lang=zh&view=account`
-		);
-		const height = row?.offsetHeight;
-		expect([row?.classList.contains('opacity-0'), height]).toEqual([true, 36]);
-		const say = (origin: string) =>
-			window.dispatchEvent(new MessageEvent('message', { origin, data: 'norbital:account:drawn' }));
-		say('https://elsewhere.example');
-		await tick();
-		expect(row?.classList.contains('opacity-0')).toBe(true);
-		say(location.origin);
-		await expect.poll(() => row?.classList.contains('opacity-100')).toBe(true);
-		expect(row?.offsetHeight).toBe(height);
-		// email is the host's sign-in: its own page, so the shell's router leaves the link alone
-		const email = page.getByRole('link', { name: 'Continue with email' });
-		await expect.element(email).toHaveAttribute('href', '/__colony/switch?to=acme');
-		await expect.element(email).toHaveAttribute('data-sveltekit-reload');
-		await expect.element(page.getByLabelText('Email address')).not.toBeInTheDocument();
-		await expect.element(page.getByLabelText('Mobile number')).not.toBeInTheDocument();
-		await page.getByRole('button', { name: 'Use a mobile number instead' }).click();
 		await expect.element(page.getByLabelText('Mobile number')).toBeInTheDocument();
-		await expect.element(email).not.toBeInTheDocument();
+		expect(handed).toEqual([]);
 		await page.getByRole('button', { name: 'Use email instead' }).click();
-		await expect.element(email).toBeInTheDocument();
-		await expect.element(page.getByLabelText('Mobile number')).not.toBeInTheDocument();
+		await expect
+			.poll(() => handed)
+			.toEqual([`${location.origin}/__colony/switch?to=acme&lang=zh&prompt=select_account&phone=1`]);
+		await expect.element(page.getByLabelText('Email address')).not.toBeInTheDocument();
 	} finally {
 		await unmount(view);
 		target.remove();
 		await dispose();
-	}
-});
-
-it('hands email-only workspace sign-in off to host SSO when configured', async () => {
-	const handed: string[] = [];
-	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
-	const target = document.createElement('div');
-	document.body.replaceChildren(target);
-	const { default: SignIn } = await import('../src/shell/auth/SignIn.svelte');
-	const view = mount(SignIn, {
-		target,
-		props: {
-			api,
-			t: (key: string) => key,
-			next: '/',
-			workspace: 'Acme',
-			sso: '/__colony/switch?to=acme',
-			on_sso: (href: string) => handed.push(href)
-		}
-	});
-	try {
-		await expect.poll(() => handed).toEqual(['/__colony/switch?to=acme']);
-	} finally {
-		await unmount(view);
-		target.remove();
-		await dispose();
+		history.replaceState(null, '', before);
 	}
 });

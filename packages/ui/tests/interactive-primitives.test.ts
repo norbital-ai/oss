@@ -8,7 +8,7 @@ import type { KindsHost } from '../src/kinds/context.ts';
 import { mount_edge } from '../src/effect/index.ts';
 import { element } from './elements.ts';
 import { bare_ctx } from './bare-ctx.ts';
-import { browser, required, viewFixture } from './view-fixture.ts';
+import { browser, required, textOf, viewFixture } from './view-fixture.ts';
 
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
@@ -141,6 +141,9 @@ it.live('Table: inline_edit enforces grants.moves, red validation, staged fill, 
 		r0Days.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dtGood, bubbles: true, cancelable: true }));
 		yield* browser(settle);
 		assert.equal(target.querySelectorAll('td[data-cell-error]').length, 0);
+		// the unsaved cell keeps the saved value, struck through, above what it will hold
+		assert.equal(textOf(element<HTMLElement>(r0Days, '[data-before]')).trim(), '5');
+		assert.equal(textOf(element<HTMLElement>(r0Days, '[data-after]')).trim(), '12');
 
 		// Save commits atomic update
 		element<HTMLButtonElement>(target, '[data-dirty-save]').click();

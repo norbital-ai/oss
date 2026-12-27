@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import type { Json } from '@norbital-ai/store';
 import type { PermissionScope, RecordCapabilities, RecordParentContext } from '../src/record/types.ts';
 import type { KindsHost, ChildInput } from '../src/kinds/context.ts';
+import type { ApprovalView } from '../src/client/contract.ts';
 import { it } from '@effect/vitest';
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./view-harness.svelte');
@@ -58,7 +59,10 @@ const catalog = {
 		delete: true
 	}
 } satisfies NonNullable<KindsHost['catalog']>;
-async function fixture(cat: NonNullable<KindsHost['catalog']> = catalog) {
+async function fixture(
+	cat: NonNullable<KindsHost['catalog']> = catalog,
+	requests: readonly ApprovalView[] = []
+) {
 	const acts: SentAct[] = [],
 		reads: { c: string; options: ReadOptions }[] = [];
 	const capabilities = (model: string, id: string): RecordCapabilities => ({
@@ -81,6 +85,7 @@ async function fixture(cat: NonNullable<KindsHost['catalog']> = catalog) {
 		catalog: cat,
 		get: (_c, id) => ({ id, revision: 3, title: 'Job' }),
 		history: () => [],
+		approval: () => requests,
 		read: (c, options) => {
 			reads.push({ c, options });
 			const row = {
@@ -434,6 +439,115 @@ it.live(
 				target.remove();
 			}
 		})
+);
+
+it.live('a row taken out stays in place, struck through, until the parent saves, and can be kept after all', () =>
+	Effect.gen(function* () {
+		const { fuselage, acts } = yield* browser(fixture);
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: { fuselage, catalog, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
+		});
+		const removed = () => target.querySelector<HTMLElement>('[data-child-grid] tbody tr[data-row-change=removed]');
+		try {
+			yield* browser(() => settle());
+			required(button(target, 'Edit')).click();
+			yield* browser(() => settle());
+			assert.equal(removed(), null);
+			required(button(target, 'Delete row')).click();
+			yield* browser(() => settle());
+			const row = required(removed());
+			assert.equal(textOf(element<HTMLElement>(row, '[data-row-change-badge]')).trim(), 'Removed');
+			assert.match(textOf(element<HTMLElement>(row, '[data-field=amount]')), /1/);
+			assert.equal(row.querySelector('input'), null, 'a row going away is not edited');
+			element<HTMLButtonElement>(row, 'button[aria-label=Undo]').click();
+			yield* browser(() => settle());
+			assert.equal(removed(), null);
+			assert.ok(target.querySelector('[data-child-grid] [data-field=amount] input'));
+			assert.equal(acts.length, 0);
+		} finally {
+			yield* browser(() => unmount(app));
+			target.remove();
+		}
+	})
+);
+
+it.live('lines an open request changed, added and took out show it in the list, the removed one as it was', () =>
+	Effect.gen(function* () {
+		// a line linked to its record, not owned by it: the list is the record's all the same
+		const linked = { ...catalog, jobs: { ...catalog.jobs, children: { lines: { ...input, owned: undefined } } } };
+		const request = {
+			revision: 1,
+			id: 'held',
+			model: 'jobs',
+			record: 'j1',
+			action: 'update',
+			label: null,
+			at: '2026-09-01T00:00:00Z',
+			status: 'ChangesRequested',
+			step: 0,
+			steps: [{ name: 'Review', teams: ['reviewers'], users: [], required: 1 }],
+			superseded_by: [],
+			team_names: {},
+			user_names: {},
+			requester: { ref: 'u1', name: 'Ada' },
+			log: [],
+			records: [
+				{ model: 'lines', id: 'l1', op: 'update', changes: [{ field: 'amount', before: 4, after: 1 }] },
+				{ model: 'lines', id: 'l2', op: 'create' },
+				{
+					model: 'lines',
+					id: 'l3',
+					op: 'delete',
+					changes: [
+						{ field: 'amount', before: 9, after: null },
+						{ field: 'job', before: 'j1', after: null }
+					]
+				}
+			],
+			moves: [],
+			mine: true,
+			participant: true,
+			stalled: false
+		} as const;
+		const { fuselage, script } = yield* browser(() => fixture(linked, [request]));
+		script.read = () => ({
+			rows: [
+				{ id: 'l1', revision: 8, amount: 1, job: 'j1' },
+				{ id: 'l2', revision: 1, amount: 2, job: 'j1' }
+			],
+			next: null
+		});
+		const target = document.body.appendChild(document.createElement('div'));
+		const app = mount(Harness, {
+			target,
+			props: { fuselage, catalog: linked, part: 'record', view: RecordShell, props: { of: 'jobs', id: 'j1' } }
+		});
+		const told = () =>
+			[...target.querySelectorAll<HTMLElement>('[data-child-grid] tbody tr')].map((row) => [
+				row.dataset['rowChange'],
+				textOf(row).replaceAll(/\s+/g, ' ').trim()
+			]);
+		try {
+			yield* browser(() => settle());
+			assert.deepEqual(told(), [
+				[undefined, 'Amount 4 1'],
+				['added', 'New Amount 2'],
+				['removed', 'Removed Amount 9']
+			]);
+			assert.equal(target.querySelector('[data-untold]'), null, 'the list tells every change');
+			// a line already taken out is neither edited nor taken out again
+			required(button(target, 'Edit')).click();
+			yield* browser(() => settle());
+			const removed = element<HTMLElement>(target, '[data-child-grid] tr[data-row-change=removed]');
+			assert.deepEqual([...removed.querySelectorAll('input, [role=status], button:not([aria-label=Copy])')].map((el) => el.outerHTML), []);
+			assert.ok(target.querySelector('[data-child-grid] tbody input'));
+		} finally {
+			yield* browser(() => unmount(app));
+			target.remove();
+		}
+	})
 );
 
 it.live('link and unlink send explicit IDs and both original snapshots', () =>

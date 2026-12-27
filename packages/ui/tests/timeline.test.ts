@@ -11,7 +11,8 @@ const at = (more: Partial<Checkpoint>): Checkpoint => ({
 	revision: 2,
 	at: '2026-11-13T11:49:00Z',
 	actor: null,
-	fields: ['title'],
+	changes: [{ field: 'title', before: 'Old', after: 'New' }],
+	values: { title: 'New' },
 	restored_from: null,
 	approval: null,
 	valid: true,
@@ -39,7 +40,7 @@ it('every action has its own icon, and a revision names what it did', () => {
 	const states = new Set(['status']);
 	assert.equal(revisionAction(at({ revision: 1 }), states), 'create');
 	assert.equal(revisionAction(at({}), states), 'update');
-	assert.equal(revisionAction(at({ fields: ['title', 'status'] }), states), 'move');
+	assert.equal(revisionAction(at({ changes: [{ field: 'status', before: 'open', after: 'done' }] }), states), 'move');
 	assert.equal(revisionAction(at({ cause: 'erased' }), states), 'delete');
 	assert.equal(revisionAction(at({ restored_from: 1 }), states), 'restore');
 	assert.equal(

@@ -29,12 +29,16 @@ export function historicalValue(kind: Kind | undefined, value: Json): { kind: Ki
 		? { kind, value: decoded.success }
 		: { kind: { kind: 'json' }, value };
 }
-/** One revision on the record header's timeline: when, by whom (`kind:id` split) and which visible fields it changed. */
+/** One field a revision wrote: from the value an earlier revision left, unless none that is still kept tells it. */
+export type FieldChange = { readonly field: string; readonly before?: Json; readonly after: Json };
+/** One revision on the record header's timeline: when, by whom (`kind:id` split) and what it changed. */
 export type Checkpoint = {
 	revision: number;
 	at: string | null;
 	actor: { kind: string; id: string } | null;
-	fields: readonly string[];
+	changes: readonly FieldChange[];
+	/** The record as this revision left it, of the fields a kept revision tells. */
+	values: { readonly [field: string]: Json };
 	/** Why the revision was written, when not by a direct write (a cascade, derivation, seed, erasure or restore). */
 	cause?: Exclude<HistoryEntry['cause'], 'direct'>;
 	/** A per-record restore's source revision; `null` for any other write. */
@@ -46,8 +50,18 @@ export type Checkpoint = {
 };
 /** `fuselage.history`'s answer as checkpoints, oldest first; bookkeeping fields are not changes. Revision 1 is the create. */
 export function checkpoints(history: readonly HistoryEntry[]): Checkpoint[] {
-	return history
-		.map((entry): Checkpoint => ({
+	const values = new Map<string, Json>();
+	const ordered = [...history].sort((a, b) => a.revision - b.revision);
+	// a record whose oldest revisions were cleared away starts from values nobody can tell any more
+	const whole = ordered[0]?.revision === 1;
+	return ordered.map((entry): Checkpoint => {
+		const changes = Object.entries(entry.changed).flatMap(([field, after]): FieldChange[] => {
+			if (BOOKKEEPING.has(field)) return [];
+			const before = values.get(field) ?? (whole || values.has(field) ? null : undefined);
+			values.set(field, after);
+			return [{ field, ...(before === undefined ? {} : { before }), after }];
+		});
+		return {
 			revision: entry.revision,
 			at: entry.at,
 			actor: entry.actor,
@@ -55,11 +69,10 @@ export function checkpoints(history: readonly HistoryEntry[]): Checkpoint[] {
 			restored_from: entry.restored_from,
 			approval: entry.approval,
 			valid: entry.valid,
-			fields: Object.entries(entry.changed)
-				.filter(([field]) => !BOOKKEEPING.has(field))
-				.map(([field]) => field)
-		}))
-		.sort((a, b) => a.revision - b.revision);
+			changes,
+			values: Object.fromEntries(values)
+		};
+	});
 }
 /** Why a restore (a record's, or a rejected approval's rollback) left a field as it is, in words. */
 export function skipText(fuselage: Pick<ViewFuselage, 't'>, reason: string): string {

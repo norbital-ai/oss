@@ -191,15 +191,11 @@ export function logical(u: string | URL): URL | null {
 	return x;
 }
 
-/**
- * The host's workspace picker (`apex`) as a frame in the shell, and the origin its messages come from. `account`: only the
- * account an email sign-in would use, one row, drawn by the host: this page cannot read whose it is.
- */
+/** The host's workspace picker (`apex`) as a frame in the shell, and the origin its messages come from. */
 export function picker_frame(
 	apex: string | null | undefined,
 	theme: string,
-	language: string,
-	view?: 'account'
+	language: string
 ): { readonly src: string; readonly origin: string } | null {
 	if (apex == null) return null;
 	const url = URL.parse(apex, typeof location === 'undefined' ? 'http://localhost' : location.href);
@@ -207,7 +203,6 @@ export function picker_frame(
 	url.searchParams.set('embed', '1');
 	url.searchParams.set('theme', theme);
 	url.searchParams.set('lang', /^zh\b/i.test(language) ? 'zh' : 'en');
-	if (view !== undefined) url.searchParams.set('view', view);
 	return { src: url.toString(), origin: url.origin };
 }
 

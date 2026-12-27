@@ -28,6 +28,7 @@
 		dense = false,
 		wide = false,
 		auto_track,
+		was,
 		class: className,
 		children,
 		...rest
@@ -57,6 +58,8 @@
 			readonly label: string;
 			readonly toggle: () => void;
 		};
+		/** The value this one is about to replace: struck through beside the label, where it moves nothing. */
+		was?: Snippet | undefined;
 		/** The control. */
 		children: Snippet;
 	} = $props();
@@ -85,7 +88,7 @@
 	const showTracking = $derived(showAutoTrack && auto_track?.tracking === true);
 	const showHint = $derived(Boolean(description) && !dense);
 	const showHeader = $derived(
-		!titled && ((!dense && !redundantLabel) || showDirty || showAutoTrack || showHint)
+		!titled && ((!dense && (!redundantLabel || was !== undefined)) || showDirty || showAutoTrack || showHint)
 	);
 	/** An editor that labels its own fields: its unsaved mark takes no row, so the first change does not push it down. */
 	const floating = $derived(dense || (label.trim() === '' && !showAutoTrack && !showHint));
@@ -111,6 +114,9 @@
 			aria-label={t('unsaved')}
 			data-field-dirty-mark
 		></span>{/if}
+	{#if was && !dense}<del class="text-destructive min-w-0 truncate text-xs" aria-label={t('previousValue')}
+			>{@render was()}</del
+		>{/if}
 	{#if showAutoTrack && auto_track}
 		<Tooltip
 			text={auto_track.tooltip}
@@ -214,6 +220,9 @@
 		</svelte:element>
 	{/if}
 	{#if dense}
+		{#if was}<del class="text-destructive block truncate text-tiny leading-3" aria-label={t('previousValue')}
+				>{@render was()}</del
+			>{/if}
 		<div class="flex min-h-8 min-w-0 items-center [&>*]:min-w-0 [&>*:not([role=checkbox]):not([role=switch]):not([role=radiogroup][data-segmented-control])]:flex-1">
 			{@render children()}
 		</div>

@@ -189,10 +189,12 @@ export function language(project: Project) {
 	const target = async (symbol: TsSymbol) =>
 		symbol.flags & SymbolFlags.Alias ? c.getAliasedSymbol(symbol) : symbol;
 	const hover = async (file: string, offset: number, flags?: number): Promise<LangHover | null> => {
-		const [symbol, type] = await Promise.all([
+		const [symbol, found] = await Promise.all([
 			c.getSymbolAtPosition(file, offset),
 			c.getTypeAtPosition(file, offset)
 		]);
+		// where nothing has a type (a keyword, a name that does not resolve) the compiler has a placeholder it prints as `any`
+		const type = found?.isErrorType() ? undefined : found;
 		if (symbol === undefined && type === undefined) return null;
 		const of = symbol === undefined ? undefined : await target(symbol);
 		const decl = of?.declarations[0];

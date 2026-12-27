@@ -40,7 +40,11 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		address?: string;
 		/** The id on the rendered element, for label association. */
 		id?: string;
+		/** The value this one replaced, shown struck through beside it (inside it, in a structure), in its own row's context. */
+		was?: Former | undefined;
 	};
+	/** A value as it was, with the row it was in (its currency). */
+	export type Former = { readonly value: Value; readonly row: { readonly [field: string]: Value } };
 </script>
 
 <script lang="ts">
@@ -59,6 +63,7 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	import { KINDS } from './registry.js';
 	import { code_height } from './classes.js';
 	import Self from './show.svelte';
+	import Changed from './changed.svelte';
 	import StateBadge from './state-badge.svelte';
 	import StructuredData from './structured-data.svelte';
 	import { is_json_schema_document } from './json-schema.js';
@@ -75,7 +80,8 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 		dense = false,
 		relation,
 		address,
-		id
+		id,
+		was
 	}: ShowProps = $props();
 	const ENUM_DOT = {
 		neutral: 'bg-muted-foreground/60',
@@ -90,9 +96,9 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	const kind = $derived(shownKind(declared));
 	const field = $derived(field_entry(kind, host));
 	// blank text is no value: every empty field reads the same "—", unless a custom renderer shows it
-	const v = $derived(
-		typeof value === 'string' && value.trim() === '' && !field?.entry.renderer ? null : (value ?? null)
-	);
+	const held = (value: Value | undefined): Value =>
+		typeof value === 'string' && value.trim() === '' && !field?.entry.renderer ? null : (value ?? null);
+	const v = $derived(held(value));
 	const text = $derived(
 		format(kind, value, {
 			locale: host.locale,
@@ -110,6 +116,14 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 					: undefined
 	);
 	const object = $derived(value_object(v) ? v : null);
+	/** A structure tells its own change, field by field. */
+	const structured = $derived(
+		field?.entry.renderer === undefined &&
+			relation === undefined &&
+			kind.kind !== 'ref' &&
+			kind.kind !== 'enum' &&
+			(kind.many === true || ['json', 'custom', 'object', 'record', 'union'].includes(kind.kind))
+	);
 	const numeric = $derived(KINDS[kind.kind].numeric);
 </script>
 
@@ -129,7 +143,28 @@ rendered, objects, lists and JSON as `StructuredData`, custom kinds through thei
 	{/if}
 {/snippet}
 
-{#if v === null || (readonly && Arr.isArray<Value>(v) && v.length === 0)}
+{#snippet one(value: Value, from: { readonly [field: string]: Value }, id?: string)}
+	<Self {ctx} kind={declared} {value} {name} row={from} class={className} {readonly} {dense} {relation} {address} {id} />
+{/snippet}
+{#snippet former()}{#if was}{@render one(was.value, was.row)}{/if}{/snippet}
+{#snippet current()}{@render one(v, row, id)}{/snippet}
+
+{#if was && structured}
+	<div {id} class={cn('min-w-0', className)}>
+		<StructuredData
+			{ctx}
+			kind={shape ?? (kind.kind === 'json' || kind.kind === 'custom' ? undefined : kind)}
+			value={v ?? undefined}
+			before={held(was.value) ?? undefined}
+			mode="diff"
+			{name}
+			{row}
+			before_row={was.row}
+		/>
+	</div>
+{:else if was}
+	<Changed {dense} was={held(was.value) === null ? undefined : former} now={v === null ? undefined : current} />
+{:else if v === null || (readonly && Arr.isArray<Value>(v) && v.length === 0)}
 	<span {id} class={cn(dense ? 'text-content-tertiary' : 'text-muted-foreground', className)}>{t('none')}</span>
 {:else if readonly && (relation !== undefined || kind.kind === 'ref')}
 	{@const arc = arcOf(v)}

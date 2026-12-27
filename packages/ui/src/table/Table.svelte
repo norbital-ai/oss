@@ -125,6 +125,8 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		embedded?: S extends readonly Values[] ? boolean : never;
 		/** Semantic row treatment, shared by the grid and narrow layout. */
 		row_class?: (row: R) => string | undefined;
+		/** A row being put in or taken out, marked where it stands. */
+		row_change?: (row: R) => RowChange | undefined;
 		/** An overlay at the row's right edge, sticky while scrolling; revealed on hover or keyboard focus. */
 		row_trailing?: Snippet<[R]>;
 		/** Detail band per row. */
@@ -252,7 +254,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import { and, compact } from '../filter/scope.js';
 	import { filesOf, like, valueAt } from '../cell/value.js';
 	import { humanize, label, lowerLead, msg, catalogText } from '../text/messages.js';
-	import { label_read, label_wave, labelled, listRequest, refOf, unref } from '../relations/select.js';
+	import { label_read, label_wave, labelled, listRequest, refOf, unref, type Ref } from '../relations/select.js';
 	import { page_of, READ_LIMIT, request_json } from '../read/request.js';
 	import {
 		rangeText,
@@ -270,7 +272,10 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import Value from '../cell/Value.svelte';
 	import Overflow from '../cell/Overflow.svelte';
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
-	import { approvalOf, approvalText } from '../approval/row.js';
+	import { approvalOf, approvalText, changeText, type RowChange } from '../approval/row.js';
+	import { use_held_changes } from '../approval/changed.svelte.js';
+	import Changed from '../kinds/changed.svelte';
+	import type { Former } from '../kinds/show.svelte';
 	import Badge from '../primitives/badge/badge.svelte';
 
 	let {
@@ -289,6 +294,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		controlled: rawControlled,
 		embedded: rawEmbedded,
 		row_class,
+		row_change,
 		row_trailing,
 		row_detail,
 		has_row_detail,
@@ -406,6 +412,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		if (
 			!kinds.catalog?.[model] ||
 			row_class ||
+			row_change ||
 			row_trailing ||
 			actions.length ||
 			on_open ||
@@ -1638,6 +1645,39 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	function committedValue(row: ReadRow, field: string): KindValue {
 		return valueAt(presented?.get(row) ?? row, field) ?? null;
 	}
+	const asked = use_held_changes();
+	/** What a cell held before a change still open: this person's own unsaved edit, else the one a request asks for. */
+	function formerAt(row: ReadRow, field: string): (Former & { ref: Ref | undefined }) | undefined {
+		if (!recordRow(row)) return undefined;
+		if (isCellDirty(row, field)) {
+			const value = committedValue(row, field);
+			return value === null ? undefined : { value, row, ref: refOf(row, field) };
+		}
+		const former = kind === 'model' ? asked?.was(model, row.id, field, row) : undefined;
+		return former === undefined
+			? undefined
+			: { ...former, ref: asked?.ref(model, field, former.value) };
+	}
+	function changeOf(row: RowIn<S>): RowChange | undefined {
+		if (approvalOf(row)?.pending_delete === true) return 'removed';
+		const own = row_change?.(row);
+		if (own !== undefined || kind !== 'model' || !recordRow(row)) return own;
+		const op = asked?.op(model, row.id);
+		return op === 'create' ? 'added' : op === 'delete' ? 'removed' : undefined;
+	}
+	/** Counts a row this table marks as told; a local table's cells count their own. */
+	const marks = (row: RowIn<S>, change: RowChange | undefined) =>
+		change !== undefined && kind === 'model' && recordRow(row) ? asked?.draws(model, row.id) : undefined;
+	const CHANGE_CARD: Readonly<Record<RowChange, string>> = {
+		added: 'bg-[color-mix(in_oklab,var(--color-success)_8%,var(--color-card))]',
+		removed:
+			'bg-[color-mix(in_oklab,var(--color-destructive)_8%,var(--color-card))] text-muted-foreground line-through'
+	};
+	const CHANGE_ROW: Readonly<Record<RowChange, string>> = {
+		added: '[--row-bg:color-mix(in_oklab,var(--color-success)_8%,var(--color-card))]!',
+		removed:
+			'[--row-bg:color-mix(in_oklab,var(--color-destructive)_8%,var(--color-card))]! [&>td]:text-muted-foreground [&>td]:line-through [&>td_*]:[text-decoration-line:inherit]'
+	};
 	const hasAnyEditableColumn = $derived(
 		inlineEditEnabled &&
 			exposed?.grants?.update !== 'denied' &&
@@ -2970,6 +3010,45 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 {/snippet}
 
 {#snippet cell(row: ReadRow, col: DrawnColumn)}
+	{@const former = formerAt(row, col.field)}
+	{#if former === undefined}{@render written(row, col)}
+	{:else}
+		{#snippet was()}<Value
+				{ctx}
+				value={former.value}
+				kind={kindOf(col.field)}
+				row={former.row}
+				ref={former.ref}
+				name={col.field}
+				dense
+				link={false}
+			/>{/snippet}
+		{#snippet now()}{@render written(row, col)}{/snippet}
+		<span
+			class="block min-w-0"
+			{@attach recordRow(row) && !isCellDirty(row, col.field) ? asked?.draws(model, row.id, col.field) : undefined}
+			><Changed dense was={former.value === null ? undefined : was} {now} /></span
+		>
+	{/if}
+{/snippet}
+
+<!-- a row put in or taken out says so before its first value -->
+{#snippet leading(row: ReadRow, col: DrawnColumn, change: RowChange | undefined)}
+	{#if change === undefined}{@render cell(row, col)}
+	{:else}<!-- the row's strike passes over the badge and marks the value alone -->
+		<span class="inline-flex w-full min-w-0 items-center gap-1.5 align-middle no-underline!"
+			>{@render changeBadge(row, change)} <span class={['min-w-0 flex-1', change === 'removed' && 'line-through!', col.cell === undefined && 'truncate']}>{@render cell(row, col)}</span></span
+		>{/if}
+{/snippet}
+{#snippet changeBadge(row: ReadRow, change: RowChange)}
+	<Badge variant={change === 'added' ? 'success' : 'destructive'} class="shrink-0" data-row-change-badge={change}
+		>{approvalOf(row)?.pending_delete === true
+			? msg(text, 'table.pendingDelete')
+			: changeText(text, change)}</Badge
+	>
+{/snippet}
+
+{#snippet written(row: ReadRow, col: DrawnColumn)}
 	{@const original = col.cell ? undefined : originalText(row, col.field)}
 	{#if original === undefined}{@render drawn(row, col)}
 	{:else}<Translated {original}>{@render drawn(row, col)}</Translated>{/if}
@@ -3871,6 +3950,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 									{@const reorderAttrs = canReorderRows && recordRow(row) ? rowReorder.item_attrs(row.id) : null}
 									<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 									{@const held = approvalOf(row)}
+									{@const change = changeOf(row)}
 									{@const isSelected = recordRow(row) && selected.has(row.id)}
 									{@const hasOpenDetail = isDetailOpen(row, i)}
 									{@const isRowLocked =
@@ -3899,9 +3979,9 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 												(held.status === 'Pending'
 													? '[&>td:last-child]:shadow-[inset_-3px_0_0_var(--color-warning)]'
 													: '[&>td:last-child]:shadow-[inset_-3px_0_0_var(--color-primary)]'),
-											held?.pending_delete === true &&
-												'[&>td]:text-muted-foreground [&>td]:line-through'
+											change !== undefined && CHANGE_ROW[change]
 										]}
+										data-row-change={change}
 										draggable={reorderAttrs?.draggable}
 										data-dragging={reorderAttrs?.['data-dragging']}
 										data-drop-target={reorderAttrs?.['data-drop-target']}
@@ -3909,6 +3989,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 										data-selected={isSelected || undefined}
 										data-approval={held?.status}
 										data-pending-delete={held?.pending_delete}
+										{@attach marks(row, change)}
 										title={held === null ? undefined : approvalText(text, held)}
 										{@attach win.measure(winKey(displayIndex))}
 										{@attach row_trailing ? swipe.row(key) : undefined}
@@ -4548,14 +4629,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																			<Glyph name="grip" class="size-3" />
 																		</button>
 																	{/if}
-																	{#if held?.pending_delete === true}<Badge
-																			variant="destructive"
-																			class="mr-1.5 align-middle"
-																			data-pending-delete-badge
-																		>
-																			{msg(text, 'table.pendingDelete')}
-																		</Badge>{/if}
-																	{@render cell(row, col)}
+																	{@render leading(row, col, change)}
 																</div>
 															</div>
 														{:else}
@@ -4587,14 +4661,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																	<Glyph name="grip" class="size-3" />
 																</button>
 															{/if}
-															{#if ci === 0 && held?.pending_delete === true}<Badge
-																	variant="destructive"
-																	class="mr-1.5 align-middle"
-																	data-pending-delete-badge
-																>
-																	{msg(text, 'table.pendingDelete')}
-																</Badge>{/if}
-															{@render cell(row, col)}
+															{@render leading(row, col, ci === 0 ? change : undefined)}
 														</div>
 														{/if}
 													{/if}
@@ -4798,14 +4865,18 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 							{@const [lead, ...rest] = cardCols}
 							{@const fields = mobileCardFields(row, rest)}
 							{@const isSelected = recordRow(row) && selected.has(row.id)}
+							{@const change = changeOf(row)}
 							<li
 								class={[
 									'relative flex min-w-0 items-center gap-2 px-3 py-2.5 transition-colors select-none',
 									isSelected
 										? 'bg-[color-mix(in_oklab,var(--color-brand)_9%,var(--color-card))] shadow-[inset_2.5px_0_0_var(--color-brand)]'
 										: 'hover:bg-muted/40',
-									row_class?.(row)
+									row_class?.(row),
+									change !== undefined && CHANGE_CARD[change]
 								]}
+								data-row-change={change}
+								{@attach marks(row, change)}
 								data-selected={isSelected || undefined}
 								{@attach cardHold(row)}
 								{@attach row_trailing ? swipe.row(key) : undefined}
@@ -4859,7 +4930,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 									on_press={(e) => rowPress(e, row)}
 									on_open={() => open(row)}
 								>
-									{#snippet title()}{@const written = recordText(exposed, row)}{@const titled = recordText(exposed, shownRow(row))}{#if (exposed?.record_label !== undefined || typeof row['$label'] === 'string' || exposed?.label.length === 0) && lead?.cell === undefined && written}<span
+									{#snippet title()}{#if change !== undefined}{@render changeBadge(row, change)}{' '}{/if}{@const written = recordText(exposed, row)}{@const titled = recordText(exposed, shownRow(row))}{#if (exposed?.record_label !== undefined || typeof row['$label'] === 'string' || exposed?.label.length === 0) && lead?.cell === undefined && written}<span
 												data-record-label
 											>
 												{#if titled === written}{written}{:else}<Translated

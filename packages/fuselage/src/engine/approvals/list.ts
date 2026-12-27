@@ -79,6 +79,7 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 	};
 	const Changed = Schema.Struct({
 		request: Schema.String,
+		op: Schema.Literals(['update', 'delete']),
 		model: Schema.String,
 		id: Schema.String,
 		column: Schema.String,
@@ -86,46 +87,49 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 		after: Schema.Json
 	});
 	/**
-	 * What each held update changed, keyed by request and row: every own field whose checkpoint value (what rejection
-	 * restores) differs from the row as it stands, of the fields the viewer reads. One read for every request.
+	 * What each held update changed and what each row taken out with one held, keyed by request and row: every field whose
+	 * checkpoint value (what rejection restores) differs from the row as it stands, of the fields the viewer reads. What
+	 * the model computes is left out of an update, since the fields behind it say it. One read for every request.
 	 */
 	const heldChanges = Effect.fn('Approvals.heldChanges')(function* (requests: readonly Stored[], auth: Authority) {
 		const out = new Map<string, { field: string; before: Json; after: Json }[]>();
-		const held = (a: Stored) => a.records.filter((r) => r.op === 'update' && cat.models.has(r.model));
-		const updating = requests.filter((a) => held(a).length > 0);
+		const held = (a: Stored) => a.records.filter((r) => r.op !== 'create' && cat.models.has(r.model));
+		const changing = requests.filter((a) => held(a).length > 0);
 		const own = new Map(
-			[...new Set(updating.flatMap((a) => held(a).map((r) => r.model)))].map((model) => [
+			[...new Set(changing.flatMap((a) => held(a).map((r) => r.model)))].map((model) => [
 				model,
 				[...(cat.models.get(model)?.fields.values() ?? [])].filter(
-					(f) => !SYSTEM_COLUMN_SET.has(f.name) && f.computed !== true && f.derived !== true
+					(f) => !SYSTEM_COLUMN_SET.has(f.name)
 				)
 			] as const)
 		);
 		if (own.size === 0) return out;
-		const params: string[] = [JSON.stringify(updating.map((a) => a.id))];
+		const params: string[] = [JSON.stringify(changing.map((a) => a.id))];
 		const arms = [...own].map(([model, fields]) => {
 			params.push(JSON.stringify(fields.map((f) => f.column)), JSON.stringify(fields.filter((f) => f.pg === 'numeric').map((f) => f.column)));
 			const columns = `$${params.length - 1}::jsonb`,
 				texts = `$${params.length}::jsonb`;
 			// a decimal crosses as text, as a read gives it
-			return `SELECT a.id::text AS request, ${literal(model)}::text AS model, r ->> 'id' AS id, e.key AS column,
+			return `SELECT a.id::text AS request, r ->> 'op' AS op, ${literal(model)}::text AS model, r ->> 'id' AS id, e.key AS column,
 		CASE WHEN ${texts} ? e.key THEN to_jsonb(e.value #>> '{}') ELSE e.value END AS before,
 		CASE WHEN ${texts} ? e.key THEN to_jsonb(now.value #>> '{}') ELSE now.value END AS after
 	FROM fus_approvals a CROSS JOIN LATERAL jsonb_array_elements(a.records) r
-	JOIN ${q(table(model))} t ON t.id = (r ->> 'id')::${keyType(model)}
+	LEFT JOIN ${q(table(model))} t ON t.id = (r ->> 'id')::${keyType(model)} AND r ->> 'op' = 'update'
 	CROSS JOIN LATERAL jsonb_each(r -> 'o') e
-	CROSS JOIN LATERAL (SELECT to_jsonb(t) -> e.key AS value) now
+	CROSS JOIN LATERAL (SELECT coalesce(to_jsonb(t) -> e.key, 'null') AS value) now
 	WHERE a.id = ANY(ARRAY(SELECT x::uuid FROM jsonb_array_elements_text($1::jsonb) x))
-		AND r ->> 'collection' = ${literal(model)} AND r ->> 'op' = 'update' AND jsonb_typeof(r -> 'o') = 'object'
+		AND r ->> 'collection' = ${literal(model)} AND (r ->> 'op' = 'delete' OR t.id IS NOT NULL) AND jsonb_typeof(r -> 'o') = 'object'
 		AND ${columns} ? e.key AND e.value IS DISTINCT FROM now.value`;
 		});
 		const rows = yield* db.rows(Changed, { text: arms.join('\nUNION ALL\n'), params });
-		const byId = new Map(updating.map((a) => [a.id, a]));
+		const byId = new Map(changing.map((a) => [a.id, a]));
 		const reads = new Map<string, 'all' | ReadonlySet<string>>();
 		for (const row of rows) {
 			const a = byId.get(row.request);
-			const field = own.get(row.model)?.find((f) => f.column === row.column)?.name;
-			if (a === undefined || field === undefined) continue;
+			const info = own.get(row.model)?.find((f) => f.column === row.column);
+			if (a === undefined || info === undefined) continue;
+			if (row.op === 'update' && (info.computed === true || info.derived === true)) continue;
+			const field = info.name;
 			const scope = k(a.id, row.model);
 			const readable = reads.get(scope) ?? readFields(auth, row.model, participant(a, auth));
 			reads.set(scope, readable);
@@ -261,9 +265,10 @@ export function approvalList(m: EngineManifest, db: TenantDbShape) {
 			),
 			requester: who(a.requester),
 			log: a.log.map(({ by, ...entry }) => ({ ...entry, by: who(by) })),
-			records: a.records.map(({ model, id, op }) =>
-				op === 'update' ? { model, id, op, changes: changes.get(k(a.id, k(model, id))) ?? [] } : { model, id, op }
-			),
+			records: a.records.map(({ model, id, op }) => {
+				const changed = changes.get(k(a.id, k(model, id))) ?? (op === 'update' ? [] : undefined);
+				return { model, id, op, ...(changed === undefined ? {} : { changes: changed }) };
+			}),
 			moves: decisionsFor(a.status, rolesOf(a, auth)),
 			mine: isExactRequester(a, auth),
 			participant: participant(a, auth),

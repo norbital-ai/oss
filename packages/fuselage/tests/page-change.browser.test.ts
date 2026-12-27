@@ -10,7 +10,8 @@ import { LiveBody } from '../src/protocol/schema.ts';
 import { PATHS, type Frame } from '../src/protocol/wire.ts';
 import { mount_shell, type ShellMountConfig } from '../src/shell/mount.ts';
 import { SHELL, type ShellBoot } from '../src/shell/nav.ts';
-import ClientPage, { clients } from './support/client-page.svelte';
+import ClientPage from './support/client-page.svelte';
+import { clients } from './support/client-page.ts';
 import Dissolving from './support/dissolve-harness.svelte';
 import NamedPage from './support/named-page.svelte';
 import TabsHarness from './support/tabs-harness.svelte';
@@ -346,10 +347,12 @@ it('another language is shown without loading the app again: the same page, its 
 		}
 	});
 	await expect.element(page.getByRole('button', { name: 'Open account menu' })).toBeVisible();
+	expect(document.documentElement.lang).toBe('en');
 	await expect.poll(() => personalViews.length).toBeGreaterThan(0);
 	language = 'zh';
 	source?.push({ t: 'answer', view: personalViews.at(-1) ?? '', v: 2, value: personal(language) });
 	await expect.element(page.getByRole('button', { name: '打开账号菜单' })).toBeVisible();
+	expect(document.documentElement.lang).toBe('zh');
 	await expect.poll(showing).toEqual({ orders: 1 });
 	expect(location.pathname).toBe(`${BASE}/app/sales/orders`);
 	expect(document.querySelectorAll('[data-layout="app-media-header"]')).toHaveLength(1);

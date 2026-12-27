@@ -2,8 +2,8 @@
 @component
 A record's approval requests: a scope selector when there are several, the chosen request's timeline (one
 node for the request, one per step; each node a button whose popover holds that step's back-and-forth), the rows it
-holds when it holds more than one of its model (each as the model's list shows it, what the request did to it, and a
-changed row's fields from what rejection restores to what they are now), its history
+holds when it holds more than one of its model (each as the model's list shows it, a new or removed row marked as such
+and a changed value beside the one rejection restores), its history
 as the shared compact timeline (the last entry says where it stands and why), and, for whoever
 may decide now, a two-step form: pick Approve, Reject, Request changes or (the requester) Withdraw, then give the
 reason and confirm.
@@ -30,14 +30,11 @@ reason and confirm.
 	import { fuselage_of } from '../client/context.js';
 	import { label, msg, catalogText } from '../text/messages.js';
 	import { skipText } from '../record/history.js';
-	import { approvalStatus, heldRows, moveText, opText } from './row.js';
+	import { approvalStatus, heldRows, moveText } from './row.js';
 	import Timeline from '../timeline/Timeline.svelte';
 	import type { TimelineEntry } from '../timeline/timeline.js';
 	import Table from '../table/Table.svelte';
-	import Badge from '../primitives/badge/badge.svelte';
-	import type { Values } from '../model/types.js';
-	import ChangedFields from './ChangedFields.svelte';
-	import { changed_refs } from './changed.svelte.js';
+	import { HeldChanges, provide_held_changes } from './changed.svelte.js';
 
 	let { ctx, requests, on_outcome }: ApprovalPanelProps = $props();
 	const fuselage = $derived(fuselage_of(ctx));
@@ -181,19 +178,13 @@ reason and confirm.
 	});
 
 	// the rows a request holds, when it holds more than one of its model: one table per model, its own first
-	type Held = ApprovalView['records'][number];
 	const catalog = $derived(kinds.catalog);
 	const held = $derived(current !== null && heldRows(current).length > 1 ? current.records : []);
 	const heldModels = $derived(
 		current === null || held.length === 0 ? [] : [...new Set([current.model, ...held.map((r) => r.model)])]
 	);
-	const heldById = $derived(new Map(held.map((r) => [r.id, r])));
-	const OP_TONE: Readonly<Record<Held['op'], string>> = {
-		create: 'border-brand/20 bg-brand-muted text-brand-text',
-		update: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text',
-		delete: 'border-destructive/30 text-destructive'
-	};
-	const refOf = changed_refs(() => ctx, () => held);
+	const changes = provide_held_changes(new HeldChanges(() => ctx, () => held));
+	/** A model's columns: what names a row, then what the request changed, then the rest. */
 	const heldColumns = (model: string) => {
 		const exposed = catalog?.[model];
 		const writeOnly = new Set(exposed?.write_only ?? []);
@@ -204,25 +195,18 @@ reason and confirm.
 		const fields = Object.keys(exposed?.fields ?? {}).filter(
 			(field) => field !== 'id' && !writeOnly.has(field) && exposed?.fields[field]?.hidden !== true
 		);
-		return [
-			{ field: 'id', label: msg(fuselage, 'approval.change'), cell: heldChange },
-			...new Set([...relations, ...fields])
+		const shown = new Set([...relations, ...fields]);
+		const leading = [
+			...(exposed?.label ?? []),
+			...changes.rows.flatMap((r) => (r.model === model ? (r.changes ?? []).map((c) => c.field) : []))
 		];
+		return [...new Set([...leading.filter((field) => shown.has(field)), ...shown])];
 	};
 
 	// the node whose popover is open: hover, keyboard focus or a tap opens it, Escape or leaving it closes it
 	let shown = $state<string | null>(null);
 	let pointing = false;
 </script>
-
-<!-- what the request does to one row; a changed row's fields from what rejection restores to what they are now -->
-{#snippet heldChange({ value, row }: { value: unknown; row: Values })}
-	{@const r = typeof value === 'string' ? heldById.get(value) : undefined}
-	{#if r !== undefined}<div class="flex min-w-0 flex-col items-start gap-1" data-held-op={r.op}>
-			<Badge variant="outline" class={OP_TONE[r.op]}>{opText(fuselage, r.op)}</Badge>
-			<ChangedFields {ctx} model={r.model} changes={r.changes ?? []} {refOf} {row} />
-		</div>{/if}
-{/snippet}
 
 {#if current !== null}
 	{@const v = current}

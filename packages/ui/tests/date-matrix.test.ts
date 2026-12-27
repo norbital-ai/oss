@@ -162,6 +162,36 @@ it.live('DateMatrix speaks the viewer’s language: edits, locks, toasts and sho
 	})
 );
 
+it.live('DateMatrix keeps what an edited cell held, struck through, beside what it will hold', () =>
+	Effect.gen(function* () {
+		const target = yield* show({
+			rows,
+			columns,
+			numeric: true,
+			value: (row, column) => (row === 'r1' && column === 'd2' ? '100' : ''),
+			on_save: () => Effect.void
+		});
+		const values = (cell: HTMLElement) => [
+			cell.querySelector('[data-before]')?.textContent?.trim(),
+			cell.querySelector('[data-after]')?.textContent?.trim()
+		];
+		const cell = cellAt(target, 0, 1);
+		expect(values(cell)).toEqual([undefined, undefined]);
+		yield* select(cell);
+		yield* paste(cell, '250\t7');
+		expect(values(cell)).toEqual(['100', '250']);
+		// a cell that held nothing has nothing to strike through
+		expect(values(cellAt(target, 0, 2))).toEqual([undefined, '7']);
+		// the phone's list tells the picked day's beside its input
+		const day = [...target.querySelectorAll<HTMLButtonElement>('[data-matrix-mobile] button')].find(
+			(button) => button.textContent?.trim() === '2'
+		);
+		day?.click();
+		yield* browser(settle);
+		expect(target.querySelector('[data-matrix-mobile] [data-before]')?.textContent).toBe('100');
+	})
+);
+
 it.live('DateMatrix says in the viewer’s language why a cell is locked or read-only', () =>
 	Effect.gen(function* () {
 		const held = yield* show(

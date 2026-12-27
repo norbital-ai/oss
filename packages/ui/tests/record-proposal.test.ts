@@ -12,7 +12,7 @@ import type { KindsHost } from '../src/kinds/context.ts';
 import type { RecordCapabilities } from '../src/record/types.ts';
 import type { SentAct } from './act-envelope.ts';
 import { element } from './elements.ts';
-import { browser, required, viewFixture } from './view-fixture.ts';
+import { browser, required, textOf, viewFixture } from './view-fixture.ts';
 const { flushSync, mount, tick, unmount } = await import('svelte');
 const { default: Harness } = await import('./record-proposal-harness.svelte');
 
@@ -195,6 +195,9 @@ it.live('a proposed update stands on the stored record', () =>
 			'Paint twice'
 		);
 		assert.equal(element<HTMLInputElement>(target, '[data-field=crew] input').value, 'B');
+		// the field says what it would replace; one the proposal leaves alone says nothing
+		assert.equal(textOf(element<HTMLElement>(target, '[data-field=title] del')).trim(), 'Paint');
+		assert.equal(target.querySelector('[data-field=crew] del'), null);
 		assert.equal(form.edited, false);
 		assert.deepEqual(yield* form.propose(), {
 			target: { id: 'j1', revision: 3 },
@@ -275,6 +278,14 @@ it.live('proposed child rows stand in their grid, and only a change of theirs is
 				.map((input) => input.value)
 				.toSorted(),
 			['10', '30']
+		);
+		const change = (kind: 'added' | 'removed') =>
+			[...target.querySelectorAll<HTMLElement>(`[data-child-grid] tbody tr[data-row-change=${kind}]`)];
+		assert.equal(change('added').length, 1);
+		assert.deepEqual(change('removed').map((row) => textOf(element<HTMLElement>(row, '[data-field=amount] [data-readonly]')).trim()), ['2']);
+		assert.deepEqual(
+			[...target.querySelectorAll<HTMLElement>('[data-child-grid] [data-field=amount] del')].map((was) => textOf(was).trim()),
+			['1']
 		);
 		assert.equal(form.edited, false);
 		assert.deepEqual(yield* form.propose(), { target: { id: 'j1', revision: 3 }, set });

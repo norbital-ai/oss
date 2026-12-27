@@ -365,7 +365,12 @@ async function throughQueries(answer: (query: string | undefined) => Value | Res
 const pickHistory = async (revision: number) => {
 	element<HTMLElement>(
 		document,
-		`[data-record-timeline] [data-history-revision="${revision}"] [data-pick]`
+		`[data-record-timeline] [data-history-revision="${revision}"] [data-toggle]`
+	).click();
+	await settle();
+	element<HTMLElement>(
+		document,
+		`[data-record-timeline] [data-history-revision="${revision}"] [data-show-version]`
 	).click();
 	await settle();
 };
@@ -751,7 +756,7 @@ it.live('native history merges scoped related records and keeps its scrubber', (
 		const [firstEvent, secondEvent] = events.querySelectorAll<HTMLElement>('[data-history-model]');
 		assert.equal(required(firstEvent).dataset.historyModel, 'jobs');
 		assert.equal(required(secondEvent).dataset.historyModel, 'activities');
-		assert.ok(element<HTMLElement>(document, '[data-record-timeline] [data-pick]'));
+		assert.ok(element<HTMLElement>(document, '[data-record-timeline] [data-toggle]'));
 	})
 );
 
@@ -1218,6 +1223,26 @@ it.live("Edit's place is kept beside a page's own action until whether it may be
 	})
 );
 
+it.live('while a request waits to be decided the footer holds its decision alone', () =>
+	browser(async () => {
+		const buttons = async (request: Parameters<typeof approvalView>[0]) => {
+			const target = await showFooter(await fake(LIVE, [request]), { representation: 'decorated' });
+			await represented(target);
+			return [...nativeFooter(target).querySelectorAll('button')].map((b) => textOf(b).trim() || b.getAttribute('aria-label'));
+		};
+		const moves = [
+			{ decision: 'approve', reason: 'optional' },
+			{ decision: 'reject', reason: 'required' }
+		] as const;
+		assert.deepEqual(await buttons({ id: 'mine', moves }), ['Approve', 'Reject']);
+		// one who decides nothing is told the record is held
+		assert.equal((await buttons({ id: 'theirs' })).length, 1);
+		// asked for changes, whoever raised it edits and saves; the page's own actions wait for the decision still
+		assert.deepEqual(await buttons({ id: 'back', status: 'ChangesRequested', mine: true }), ['Edit']);
+		assert.deepEqual(await buttons({ id: 'done', status: 'Approved', moves: [] }), ['Native action', 'Edit']);
+	})
+);
+
 it.live('raw and decorated registered representations share one native frame and footer across tabs', () =>
 	browser(async () => {
 		for (const representation of ['raw', 'decorated'] as const) {
@@ -1245,39 +1270,47 @@ it.live('raw and decorated registered representations share one native frame and
 	})
 );
 
-it.live('registered historical content and footer actions are readonly while approval decisions stay enabled', () =>
+// the DOM fixture does not apply a disabled fieldset to its controls; a browser disables (and stops clicks on) them
+const disabled = (button: HTMLButtonElement) => button.matches(':disabled') || button.closest('fieldset[disabled]') !== null;
+const past = async (target: HTMLElement) => {
+	element<HTMLButtonElement>(target, 'header [data-timeline-trigger]').click();
+	await settle();
+	await pickHistory(2);
+	await represented(target);
+	assert.match(textOf(element<HTMLElement>(target, '[data-field=title]')), /Paint v2/);
+	assert.equal(edit(target), undefined);
+	assert.equal(target.querySelector('[data-record-toggle]'), null);
+};
+it.live('registered historical content and footer actions are readonly', () =>
 	browser(async () => {
 		let actions = 0;
-		const fixture = await fake(LIVE, [{ id: 'footer-approval', moves: [{ decision: 'approve', reason: 'optional' }] }]);
-		const target = await showFooter(fixture, { on_native_action: () => actions++ });
+		const target = await showFooter(await fake(LIVE), { on_native_action: () => actions++ });
 		await represented(target);
-		element<HTMLButtonElement>(target, '[data-native-action]').click();
+		const action = () => element<HTMLButtonElement>(nativeFooter(target), '[data-native-action]');
+		action().click();
 		assert.equal(actions, 1);
-		element<HTMLButtonElement>(target, 'header [data-timeline-trigger]').click();
-		await settle();
-		await pickHistory(2);
-		await represented(target);
-		nativeFooter(target);
-		assert.match(textOf(element<HTMLElement>(target, '[data-field=title]')), /Paint v2/);
-		assert.equal(edit(target), undefined);
-		// the DOM fixture does not apply a disabled fieldset to its controls; a browser disables (and stops clicks on) them
-		const disabled = (button: HTMLButtonElement) => button.matches(':disabled') || button.closest('fieldset[disabled]') !== null;
-		const action = element<HTMLButtonElement>(target, '[data-native-action]');
-		assert.equal(disabled(action), true);
-
-		assert.equal(target.querySelector('[data-record-toggle]'), null);
-		const approve = element<HTMLButtonElement>(nativeFooter(target), 'button[data-decision=approve]');
-		assert.equal(disabled(approve), false);
-		approve.click();
-		await settle();
-		assert.ok(target.querySelector('form[data-decision=approve]'), 'approval decision can advance while viewing history');
+		await past(target);
+		assert.equal(disabled(action()), true);
 		element<HTMLButtonElement>(target, '[data-record-back]').click();
 		await settle();
 		await represented(target);
-		const current = element<HTMLButtonElement>(nativeFooter(target), '[data-native-action]');
-		assert.equal(disabled(current), false);
-		current.click();
+		assert.equal(disabled(action()), false);
+		action().click();
 		assert.equal(actions, 2);
+	})
+);
+it.live('an approval decision stays enabled while a past version is shown', () =>
+	browser(async () => {
+		const held = await showFooter(
+			await fake(LIVE, [{ id: 'footer-approval', moves: [{ decision: 'approve', reason: 'optional' }] }])
+		);
+		await represented(held);
+		await past(held);
+		const approve = element<HTMLButtonElement>(nativeFooter(held), 'button[data-decision=approve]');
+		assert.equal(disabled(approve), false);
+		approve.click();
+		await settle();
+		assert.ok(held.querySelector('form[data-decision=approve]'), 'approval decision can advance while viewing history');
 	})
 );
 
@@ -1457,7 +1490,7 @@ it.live('the approval badge says "Changes requested" in words and follows the li
 		assert.equal(withdrawn.target.querySelector('[data-view=approval-badge]'), null);
 	})
 );
-it.live('a held change shows what it was and what it is asked to become; a decided one no longer does', () =>
+it.live('a held change shows in its own field what it was and what it is asked to become; a decided one no longer does', () =>
 	browser(async () => {
 		const records: ApprovalView['records'] = [
 			{
@@ -1476,15 +1509,69 @@ it.live('a held change shows what it was and what it is asked to become; a decid
 		};
 		const held = await show(LIVE, { jobs }, undefined, undefined, [{ id: 'held', records }]);
 		// a field no screen shows is not told as a change either
-		assert.equal(held.target.querySelectorAll('[data-changed=fingerprint]').length, 0);
-		const change = element<HTMLElement>(held.target, '[data-requested-change] [data-changed=crew]');
-		assert.equal(textOf(element<HTMLElement>(change, '[data-before]')).trim(), 'A');
-		assert.equal(textOf(element<HTMLElement>(change, '[data-after]')).trim(), 'B');
+		const crew = element<HTMLElement>(held.target, '[data-field=crew]');
+		assert.equal(textOf(element<HTMLElement>(crew, '[data-before]')).trim(), 'A');
+		assert.equal(textOf(element<HTMLElement>(crew, '[data-after]')).trim(), 'B');
+		assert.equal(held.target.querySelectorAll('[data-before]').length, 1, 'an unchanged field is plain');
+		// the badge opens History on the request, whose step holds the same change field by field
+		element<HTMLButtonElement>(held.target, 'button[data-view=approval-badge]').click();
+		await settle();
+		const raw = element<HTMLElement>(document, '[data-record-timeline] [data-request-changes]');
+		assert.deepEqual(
+			[...raw.querySelectorAll<HTMLElement>('[data-changed]')].map((row) => row.dataset['changed']),
+			['crew']
+		);
+		assert.equal(textOf(element<HTMLElement>(raw, '[data-before]')).trim(), 'A');
+		element<HTMLButtonElement>(document, '[data-timeline-trigger]').click();
+		await settle();
 		const decided = await show(LIVE, catalog, undefined, undefined, [{ id: 'decided', status: 'Approved', records }]);
-		assert.equal(decided.target.querySelector('[data-requested-change]'), null);
+		assert.equal(decided.target.querySelector('[data-before]'), null);
 	})
 );
-it.live('a held change also shows what it asks of the lines the record owns, each under its own name', () =>
+it.live('a closed section opens when an open request changed one of its fields', () =>
+	browser(async () => {
+		const jobs = {
+			...catalog.jobs,
+			fields: { ...catalog.jobs.fields, note: { kind: 'text', optional: true }, site: { kind: 'text', optional: true } }
+		} as const;
+		const opened = async (field: string) => {
+			const { fuselage } = await fake(
+				LIVE,
+				[
+					{
+						id: 'held',
+						records: [{ model: 'jobs', id: 'j1', op: 'update', changes: [{ field, before: 'A', after: 'B' }] }]
+					}
+				],
+				{ jobs }
+			);
+			const target = document.body.appendChild(document.createElement('div'));
+			const app = mount(Harness, {
+				target,
+				props: {
+					fuselage,
+					catalog: { jobs },
+					part: 'record',
+					view: RecordShell,
+					props: {
+						of: 'jobs',
+						id: 'j1',
+						sections: [{ name: 'more', title: 'More', fields: ['note', 'site'], default_open: false }]
+					}
+				}
+			});
+			mounted.push(async () => {
+				await unmount(app);
+				target.remove();
+			});
+			await settle();
+			return element<HTMLElement>(target, '[data-section=more]').dataset['open'];
+		};
+		assert.equal(await opened('note'), 'true');
+		assert.equal(await opened('title'), 'false');
+	})
+);
+it.live('History tells a held change to the lines of the record, each under its own name', () =>
 	browser(async () => {
 		const parts = {
 			record_label: 'record.title',
@@ -1524,25 +1611,32 @@ it.live('a held change also shows what it asks of the lines the record owns, eac
 				}))
 			).target;
 		const target = await asked([
+			change('jobs', 'j1', 'crew'),
 			change('parts', 'p1', 'quantity'),
 			{ model: 'parts', id: 'p2', op: 'create' },
-			// what no screen shows, and what the record does not own, is not told
+			// what no screen shows is not told
 			change('parts', 'p3', 'fingerprint'),
 			change('visits', 'v1', 'quantity')
 		]);
-		const box = element<HTMLElement>(target, '[data-requested-change]');
-		assert.deepEqual(
-			[...box.querySelectorAll<HTMLElement>('[data-requested-row]')].map((row) =>
-				textOf(row).replaceAll(/\s+/g, ' ').trim()
-			),
-			['Roller Quantity 1 5', 'Tray New']
-		);
+		// this view shows its crew and lists no lines, so the badge says how many changes it leaves out
+		await vi.waitFor(() => assert.equal(textOf(element<HTMLElement>(target, '[data-untold]')).trim(), '+3'));
+		const requested = async (shown: HTMLElement) => {
+			element<HTMLButtonElement>(shown, 'button[data-view=approval-badge]').click();
+			await settle();
+			const rows = [
+				...document.querySelectorAll<HTMLElement>('[data-record-timeline] [data-request-row]')
+			].map((row) => textOf(row).replaceAll(/\s+/g, ' ').trim());
+			element<HTMLButtonElement>(shown, '[data-timeline-trigger]').click();
+			await settle();
+			return rows;
+		};
+		assert.deepEqual(await requested(target), ['Crew 15', 'Roller Quantity 15', 'New Tray', 'Visits Quantity 15']);
 		// a request that makes the record is the record itself: its lines are not told a second time
 		const made = await asked([
 			{ model: 'jobs', id: 'j1', op: 'create' },
 			{ model: 'parts', id: 'p2', op: 'create' }
 		]);
-		assert.equal(made.querySelector('[data-requested-change]'), null);
+		assert.deepEqual(await requested(made), []);
 	})
 );
 it.live('blank text reads as the one empty "—"', () =>
@@ -1697,7 +1791,7 @@ it.live('record history weaves current and future approval steps above the curre
 	})
 );
 
-it.live('under approval: viewer without approval access sees only the footer seal; approver sees readonly body and footer controls; ungranted record shows no access', () =>
+it.live('under approval: viewer without approval access sees only the footer seal; approver sees readonly body and the decision alone; ungranted record shows no access', () =>
 	browser(async () => {
 		const lockedCaps = async (): Promise<RecordCapabilities> => ({
 			...nativeCapabilities,
@@ -1754,7 +1848,7 @@ it.live('under approval: viewer without approval access sees only the footer sea
 			}]
 		);
 		const foot = nativeFooter(approver.target);
-		assert.ok(foot.querySelector('[data-record-lock]'), 'seal stays in footer beside approval actions');
+		assert.equal(foot.querySelector('[data-record-lock]'), null, 'the decision is all the footer holds');
 		assert.deepEqual(
 			[...foot.querySelectorAll<HTMLButtonElement>('[data-view=approval-controls] button')].map((b) => b.dataset['decision']),
 			['approve', 'reject', 'request_changes']

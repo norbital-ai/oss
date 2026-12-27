@@ -81,8 +81,9 @@ export const ApprovalViewSchema = Schema.Struct({
 	requester: Who,
 	log: Schema.Array(Schema.Struct({ ...ApprovalLogFields, by: Who })),
 	/**
-	 * The rows the request holds and what it did to each; an update says which fields it changed, from the request's
-	 * checkpoint (what rejection restores) to the row as it stands, of the fields the viewer reads.
+	 * The rows the request holds and what it did to each. An update says which fields it changed, from the request's
+	 * checkpoint (what rejection restores) to the row as it stands, and a row already taken out with it what each field
+	 * held; both of the fields the viewer reads.
 	 */
 	records: Schema.Array(
 		Schema.Struct({

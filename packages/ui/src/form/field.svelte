@@ -2,6 +2,7 @@
 @component
 One field of the enclosing `Form` by name: its label, help, the kind's editor (or an `editor` snippet) and its error.
 Readonly, it is a label over the value as copyable text (or a `view` snippet): no field chrome, and no `editor` snippet.
+A value an open request changed, or a proposal would, stands beside the one it replaces, struck through.
 @example
 <Field {ctx} name="email" />
 -->
@@ -66,7 +67,11 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import Editor from '../kinds/editor.svelte';
 	import FieldControl from './field-control.svelte';
-	import Show from '../kinds/show.svelte';
+	import Show, { type Former } from '../kinds/show.svelte';
+	import Changed from '../kinds/changed.svelte';
+	import CellValue from '../cell/Value.svelte';
+	import { equal_json } from '@norbital-ai/store/kind';
+	import { use_held_changes } from '../approval/changed.svelte.js';
 	import {
 		use_form,
 		use_record_controller,
@@ -156,6 +161,37 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 			? undefined
 			: translation(form.row['$i18n'], name, fuselage.locale)
 	);
+	const held = use_held_changes();
+	/** The stored record this form shows; none for a new one, or a past version of it. */
+	const stored = $derived(
+		form?.spec.target.of === 'model' && form.spec.target.mode === 'update' && recordScope?.historical !== true
+			? form.spec.target
+			: undefined
+	);
+	const asked = $derived(
+		form === undefined || stored?.id === undefined
+			? undefined
+			: held?.was(stored.model, stored.id, name, form.row)
+	);
+	/** The value this one replaces: what a request changed it from, or what a proposal would. */
+	const was = $derived.by((): Former | undefined => {
+		if (form === undefined || stored === undefined) return undefined;
+		const former =
+			asked ??
+			(form.purpose.kind === 'proposal'
+				? { value: form.base[name] ?? null, row: { ...form.row, ...form.base } }
+				: undefined);
+		return former === undefined || equal_json(former.value, form.get(name)) ? undefined : former;
+	});
+	const told = $derived.by(() => {
+		const op = stored?.id === undefined ? undefined : held?.op(stored.model, stored.id);
+		return op === undefined ? undefined : op !== 'update' ? 'row' : asked === undefined ? undefined : 'field';
+	});
+	const drawn = $derived(
+		told === undefined || stored?.id === undefined
+			? undefined
+			: held?.draws(stored.model, stored.id, told === 'field' ? name : undefined)
+	);
 	const derivedControl = $derived.by(() => {
 		if (form === undefined || deriveState === undefined || deriveState.status === 'inactive')
 			return undefined;
@@ -187,6 +223,16 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		</p>
 	{/if}
 {/snippet}
+
+{#snippet authored(kind: Kind, value: Value, valueId: string)}{@render view?.({ value, kind, name, id: valueId })}{/snippet}
+{#snippet former()}
+	{#if was && field}
+		{#if view}{@render authored(field.kind, was.value, `${id}-${name}-was`)}
+		{:else if field.relation}<Show {ctx} readonly dense kind={field.kind} value={was.value} {name} row={was.row} relation={field.relation} />
+		{:else}<CellValue {ctx} value={was.value} kind={field.kind} row={was.row} {name} dense link={false} />{/if}
+	{/if}
+{/snippet}
+{#snippet current()}{#if form && field}{@render authored(field.kind, form.get(name), `${id}-${name}`)}{/if}{/snippet}
 
 {#if form === undefined}
 	<p class="text-xs text-destructive">Field "{name}" is outside a Form.</p>
@@ -224,9 +270,11 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		readonly
 		dirty={false}
 		data-field={name}
+		{@attach drawn}
 	>
-		{#if view}
-			{@render view({ value: form.get(name), kind: field.kind, name, id: `${id}-${name}` })}
+		{#if view && was}
+			<Changed {dense} was={was.value === null ? undefined : former} now={form.get(name) === null ? undefined : current} />
+		{:else if view}{@render current()}
 		{:else if field.kind.kind === 'text' && field.kind.format === 'markdown'}
 			<div class="min-h-24">
 				<Show {ctx}
@@ -237,17 +285,20 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 					row={form.row}
 					relation={field.relation}
 					{address}
+					{was}
 				/>
 			</div>
 		{:else}
 			<Show {ctx}
 				readonly
+				dense={dense === true && was !== undefined}
 				kind={field.kind}
 				value={form.get(name)}
 				{name}
 				row={form.row}
 				relation={field.relation}
 				{address}
+				{was}
 			/>
 		{/if}
 		{@render beside()}
@@ -273,7 +324,9 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		required={mandatory}
 		dirty={form.field_dirty(name)}
 		auto_track={derivedControl}
+		was={was === undefined || was.value === null ? undefined : former}
 		data-field={name}
+		{@attach drawn}
 	>
 		{#if editor}
 			{@render editor({

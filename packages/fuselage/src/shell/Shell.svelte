@@ -220,6 +220,8 @@
 	const locale = printing
 		? config.manifest.workspace.locale
 		: chosenLocale(config.manifest.workspace.locale);
+	// what a screen reader speaks and a browser offers to translate goes by the page's own language
+	document.documentElement.lang = locale;
 	const framework = framework_text(locale);
 	// svelte-ignore state_referenced_locally
 	const workspace_messages = workspace_text(config.messages, config.locales, locale);
@@ -1062,7 +1064,7 @@
 			toast.error(t(r.failure.message));
 			return;
 		}
-		location.assign(based(workspace?.sso !== undefined ? '/sign-in?signed_out=1' : '/sign-in'));
+		location.assign(based('/sign-in?prompt=select_account'));
 	});
 	const endPreview = Effect.fn('Shell.endPreview')(function* () {
 		const r = yield* Effect.result(api.preview(null));
@@ -1728,8 +1730,6 @@
 					workspace={workspace?.name ?? config.workspace_name}
 					handle={workspace?.handle}
 					sso={device.pinned ? undefined : workspace?.sso}
-					apex={workspace?.apex}
-					{dark}
 					{locale}
 					booted={bootState.status !== 'booting'}
 					on_ready={() => (signInReady = true)}

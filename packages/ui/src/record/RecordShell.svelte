@@ -88,8 +88,6 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		icon?: string;
 		/** The state pill's text. */
 		badge?: string;
-		/** Show pending-approval Change diff (default `true`). */
-		show_changes?: boolean;
 		/** A UI-only lock reason: the footer shows a lock instead of Edit while the record is not in edit mode. */
 		lock?: string;
 		/** One sentence behind the pill. */
@@ -104,7 +102,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		 * draft is then never sent.
 		 */
 		create?: RecordCreate | false;
-		/** Beside Edit / Save in the footer (lifecycle actions: promote, transfer, terminate). */
+		/** Beside Edit / Save in the footer (promote, transfer, terminate); away while a request holds the record. */
 		footer_actions?: Snippet;
 		/**
 		 * A short line at the start of the footer, opposite Edit / Save (a status, what saving does). While a draft has
@@ -179,14 +177,14 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { humanize } from '../text/messages.js';
 	import { actOutcome, notify } from '../actions/outcome.js';
 	import ApprovalControls from '../approval/ApprovalControls.svelte';
-	import ChangedFields from '../approval/ChangedFields.svelte';
-	import { changed_refs, held_lines } from '../approval/changed.svelte.js';
-	import { approvalOf, approvalStatus, lockText, moveText, opText } from '../approval/row.js';
+	import { HeldChanges, provide_held_changes, use_held_changes } from '../approval/changed.svelte.js';
+	import { approvalOf, approvalStatus, lockText, moveText } from '../approval/row.js';
 	import { matchesLock } from './lock.js';
 	import EmptyState from '../primitives/empty-state/EmptyState.svelte';
 	import Glyph from '../primitives/icon/Glyph.svelte';
 	import { ui_text } from '../primitives/utils.js';
 	import {
+		Debounced,
 		create_shortcuts,
 		register_shortcut_scope,
 		watch as changes
@@ -208,7 +206,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	import { record_reading, type RecordReading } from './reading.svelte.js';
 	import { by_id, first_of, request_json } from '../read/request.js';
 	import { RUNS_GROUP } from '../runs/RunsFor.svelte';
-	import RecordTimeline from './RecordTimeline.svelte';
+	import RecordTimeline, { type HistoryView } from './RecordTimeline.svelte';
 	import RunsFor from '../runs/RunsFor.svelte';
 
 	let {
@@ -230,7 +228,6 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		subtitle,
 		icon,
 		badge,
-		show_changes = true,
 		lock,
 		hint,
 		actions,
@@ -684,7 +681,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	const goneRevision = $derived(
 		[...(goneHistory.current ?? [])]
 			.reverse()
-			.find((c) => c.restored_from !== 0 && (c.fields.length > 0 || c.revision === 1))?.revision ??
+			.find((c) => c.restored_from !== 0 && (c.changes.length > 0 || c.revision === 1))?.revision ??
 			null
 	);
 	const goneSnapshot = observe_once(() => {
@@ -697,34 +694,31 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 			: null
 	);
 	const shownPast = $derived(owner ? (past ?? goneProjection) : (scrub?.past ?? null));
-	// what the open request changed on this record and the lines it owns: the body shows them as they now stand, so the
-	// change leads it; a request that makes the record is the record itself
+	// what the open request changed on this record and its lines, told by the fields and lines themselves; a
+	// request that makes the record is the record itself, and a past revision is shown as it was
 	const requestedChanges = $derived.by(() => {
 		const held = shownPast === null ? (openRequest?.records ?? []) : [];
 		if (held.some((r) => r.model === of && r.id === id && r.op === 'create')) return [];
-		const owned = new Set(
-			Object.values(kinds.catalog?.[of]?.children ?? {}).flatMap((child) =>
-				child.owned ? [child.model] : []
+		const lines = new Set(Object.values(kinds.catalog?.[of]?.children ?? {}).map((child) => child.model));
+		return held.filter((r) => (r.model === of ? r.id === id && r.op === 'update' : lines.has(r.model)));
+	});
+	let historyView = $state<HistoryView>('closed');
+	const aroundChanges = untrack(() => sameRecord) ? use_held_changes() : undefined;
+	const requested =
+		aroundChanges ??
+		provide_held_changes(
+			new HeldChanges(
+				() => ctx,
+				() => requestedChanges,
+				owner ? () => (historyView = 'request') : undefined
 			)
 		);
-		return held.filter((r) => {
-			const shows = (r.changes ?? []).some(
-				(c) => kinds.catalog?.[r.model]?.fields[c.field]?.hidden !== true
-			);
-			return r.model === of
-				? r.id === id && shows
-				: owned.has(r.model) && (r.op !== 'update' || shows);
-		});
-	});
-	const requestedLines = $derived(requestedChanges.filter((r) => r.model !== of));
-	const heldLine = held_lines(
-		() => ctx,
-		() => requestedLines
-	);
-	const changedRef = changed_refs(
-		() => ctx,
-		() => requestedChanges
-	);
+	// a field draws its change as it mounts, so what is left once the view stands is what it does not show; a request over
+	// several of these records may hold another's lines, which are not this view's to tell
+	const untold = new Debounced(() => {
+		const alone = openRequest?.records.every((r) => r.model !== of || r.id === id) === true;
+		return requested.undrawn((r) => alone || r.model === of);
+	}, 150);
 	// a valid past revision projects into the representation; an invalid one renders only its captured data
 	const row = $derived(live);
 	const shown = $derived(shownPast ?? row);
@@ -1365,32 +1359,53 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 
 <svelte:window onbeforeunload={beforeUnload} />
 
+<!-- where the record's open request stands; it opens History on everything the request changed -->
+{#snippet requestBadge()}
+	{#if openState !== null}
+		{@const deleting = openState === 'Pending' && held?.pending_delete === true}
+		{@const stands =
+			openState === 'ChangesRequested'
+				? msg(fuselage, 'approval.status.ChangesRequested')
+				: deleting
+					? msg(fuselage, 'table.pendingDelete')
+					: msg(fuselage, 'record.pending')}
+		{@const hint =
+			untold.current > 0
+				? msg(fuselage, 'record.pendingMore', { n: untold.current })
+				: requested.open !== undefined && requested.rows.length > 0
+					? msg(fuselage, 'record.pendingShow')
+					: deleting || openState === 'ChangesRequested'
+						? stands
+						: lockReason}
+		<Tooltip text={hint}>
+			{#snippet trigger({ props })}
+				<button
+					{...props}
+					{...requested.open === undefined ? {} : { onclick: requested.open }}
+					type="button"
+					class="focus-visible:ring-ring/40 inline-flex shrink-0 rounded-badge outline-none focus-visible:ring-2 pointer-coarse:min-h-9 pointer-coarse:items-center"
+					aria-label={hint === stands ? stands : `${stands}. ${hint}`}
+					data-view="approval-badge"
+				>
+					<Badge
+						variant={deleting ? 'destructive' : 'outline'}
+						class={deleting
+							? undefined
+							: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text'}
+						>{stands}{#if untold.current > 0}<span class="tabular-nums" data-untold>+{untold.current}</span>{/if}</Badge
+					>
+				</button>
+			{/snippet}
+		</Tooltip>
+	{/if}
+{/snippet}
+
 {#snippet head()}
 	{#if headerSnippet !== undefined}
 		<div class="flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden" data-record-head>
 			<div class="mr-auto flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 				{@render headerSnippet()}
-				{#if openState !== null}
-					{@const changes = openState === 'ChangesRequested'}
-					{@const full = changes ? msg(fuselage, 'approval.status.ChangesRequested') : lockReason}
-					<Tooltip text={full}>
-						{#snippet trigger({ props })}
-							<Badge
-								{...props}
-								variant="outline"
-								class="shrink-0 whitespace-nowrap border-tone-warning-border bg-tone-warning-bg text-tone-warning-text hover:bg-warning/15"
-								tabindex={0}
-								role="status"
-								aria-label={full}
-								data-view="approval-badge"
-							>
-								{changes
-									? msg(fuselage, 'approval.status.ChangesRequested')
-									: msg(fuselage, 'record.pending')}
-							</Badge>
-						{/snippet}
-					</Tooltip>
-				{/if}
+				{@render requestBadge()}
 				{#if trailing}{@render trailing()}{/if}
 			</div>
 			{#if actions}{@render actions()}{/if}
@@ -1408,7 +1423,12 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 						{#if naming}<div
 								class="bg-muted h-5 w-40 animate-pulse rounded motion-reduce:animate-none"
 								data-read="loading"
-							></div>{:else}<h2 class="min-w-0 truncate text-sm leading-5 font-semibold">
+							></div>{:else}<h2
+								class={[
+									'min-w-0 truncate text-sm leading-5 font-semibold',
+									held?.pending_delete === true && shownPast === null && 'text-muted-foreground line-through'
+								]}
+							>
 								{titled}
 							</h2>{/if}
 						{#if badge || icon}<Badge variant="outline" class="max-w-1/2" title={hint}>
@@ -1416,29 +1436,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 									{badge ?? ''}
 								</span>
 							</Badge>{/if}
-						{#if openState !== null}
-							{@const changes = openState === 'ChangesRequested'}
-							{@const full = changes
-								? msg(fuselage, 'approval.status.ChangesRequested')
-								: lockReason}
-							<Tooltip text={full}>
-								{#snippet trigger({ props })}
-									<Badge
-										{...props}
-										variant="outline"
-										class="shrink-0 whitespace-nowrap border-tone-warning-border bg-tone-warning-bg text-tone-warning-text hover:bg-warning/15"
-										tabindex={0}
-										role="status"
-										aria-label={full}
-										data-view="approval-badge"
-									>
-										{changes
-											? msg(fuselage, 'approval.status.ChangesRequested')
-											: msg(fuselage, 'record.pending')}
-									</Badge>
-								{/snippet}
-							</Tooltip>
-						{/if}
+						{@render requestBadge()}
 						{#if trailing}{@render trailing()}{/if}
 					</div>
 					{#if subline}<p class="text-muted-foreground truncate text-sm">{subline}</p>{/if}
@@ -1498,7 +1496,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		matches &&
 		target?.mode === 'update'}
 	{@const blocked = lock !== undefined || modelLocked || under_approval}
-	{@const canEdit = current && draft?.mode === 'view' && !blocked && draft.can_submit}
+	<!-- a request waiting to be decided is the record's one matter: the footer holds its decision and nothing else -->
+	{@const deciding = openState === 'Pending'}
+	{@const canEdit = current && draft?.mode === 'view' && !blocked && !deciding && draft.can_submit}
 	{@const inEdit = current && draft?.mode === 'edit'}
 	{@const autoEdit =
 		inEdit &&
@@ -1523,7 +1523,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		!inEdit &&
 		!canEdit &&
 		!creating &&
-		(blocked || openState !== null)}
+		(openState === null ? blocked : openRequest?.moves.length === 0)}
 	{#if autoEdit && footer === undefined}
 		<div class="mr-auto flex min-w-0 items-center">
 			{@render autoSaveIndicator(
@@ -1544,7 +1544,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				)}{/if}
 		</span>
 	{/if}
-	{@render footer_actions?.()}
+	{#if openState === null}{@render footer_actions?.()}{/if}
 	{#if draft !== null && matches && !autoEdit && (inEdit || mode === 'create')}<Problems
 			{ctx}
 			form={draft}
@@ -1593,7 +1593,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				{msg(fuselage, 'record.edit')}
 			</Button>
 		{/if}
-	{:else if shownPast === null && viewing === null && live !== null && !inEdit && !creating && !lockedHere && exposure?.grants?.update === 'denied'}
+	{:else if shownPast === null && viewing === null && live !== null && !inEdit && !creating && !deciding && exposure?.grants?.update === 'denied'}
 		<Tooltip text={msg(fuselage, 'view.grantDeniedEdit')}>
 			{#snippet trigger({ props })}
 				<span {...props} class="inline-flex">
@@ -1608,7 +1608,7 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 				</span>
 			{/snippet}
 		</Tooltip>
-	{:else if footer_actions !== undefined && mode !== 'create' && exposure?.update !== undefined && (live === null || draft === null || draft.capabilities_state.status === 'loading')}
+	{:else if footer_actions !== undefined && openState === null && mode !== 'create' && exposure?.update !== undefined && (live === null || draft === null || draft.capabilities_state.status === 'loading')}
 		<!-- whether it may be edited is still being read: Edit's place is kept, so the page's own actions beside it do not move -->
 		<Button
 			variant="outline"
@@ -1776,29 +1776,6 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 		class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [overflow-wrap:break-word]"
 		data-record-body
 	>
-		{#if show_changes && requestedChanges.length > 0}<div
-				class="border-tone-warning-border bg-tone-warning-bg mb-4 flex max-h-60 flex-none flex-col gap-1 overflow-y-auto rounded-control border px-3 py-2"
-				data-requested-change
-			>
-				<p class="text-label">{msg(fuselage, 'approval.change')}</p>
-				{#each requestedChanges as r (`${r.model}/${r.id}`)}{@const line = heldLine(r)}
-					<div class="flex min-w-0 flex-col gap-1" data-requested-row={r.model}>
-						{#if r.model !== of}<p class="text-xs font-medium">
-								{(line === undefined ? '' : recordText(kinds.catalog?.[r.model], line)) ||
-									label(fuselage, r.model)}
-								{#if r.op !== 'update'}<span class="text-muted-foreground font-normal">
-										{opText(fuselage, r.op)}
-									</span>{/if}
-							</p>{/if}
-						<ChangedFields
-							{ctx}
-							model={r.model}
-							changes={r.changes ?? []}
-							refOf={changedRef}
-							row={r.model === of ? (row ?? undefined) : line}
-						/>
-					</div>{/each}
-			</div>{/if}
 		<!-- Keep a non-null view available to authored cleanup during teardown. -->
 		{#if children && view}
 			{#each view === null ? [] : [view] as readyView}
@@ -1835,6 +1812,9 @@ A record's frame: heading, state pill, actions, tabs, history and runs around it
 	{#if (live !== null && latest >= 1) || goneRequest !== null}
 		<div class="flex items-center gap-0.5" data-record-tools>
 			<RecordTimeline
+				bind:shown={historyView}
+				held={requested}
+				row={live ?? {}}
 				{ctx}
 				{of}
 				{latest}

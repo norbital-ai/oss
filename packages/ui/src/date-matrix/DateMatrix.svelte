@@ -85,6 +85,7 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 	import SteadyLabel from '../primitives/steady-label/steady-label.svelte';
 	import { ui_text } from '../primitives/utils.js';
 	import { fill } from '../text/messages.js';
+	import Changed from '../kinds/changed.svelte';
 	import { toast } from '../toast/toast.svelte.js';
 
 	let {
@@ -724,6 +725,11 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 											numeric ? 'text-right font-mono tabular-nums' : 'text-center'
 										]}
 									/>
+								{:else if dirty}
+									{@const former = value(row.id, col.id)}
+									{#snippet was()}{former}{/snippet}
+									{#snippet now()}{val}{/snippet}
+									<Changed dense was={former === '' ? undefined : was} now={val === '' ? undefined : now} />
 								{:else}
 									<span class="truncate">{val || '—'}</span>
 								{/if}
@@ -797,6 +803,12 @@ Like every view it fills a bounded parent, and its grid scrolls inside its card,
 									{val || '—'}
 								</span>
 							{:else}
+								{@const former = isDirtyAt(r, safeIndex) ? value(row.id, activeCol.id) : ''}
+								{#if former !== ''}<del
+										class="text-destructive ml-auto shrink-0 text-xs tabular-nums"
+										data-before
+										aria-label={t('previousValue')}>{former}</del
+									>{/if}
 								<input
 									type="text"
 									aria-label={`${row.label} · ${activeCol.id}`}

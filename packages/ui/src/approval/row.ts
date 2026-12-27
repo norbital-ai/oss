@@ -104,14 +104,11 @@ export function requestTitle(
 	const verb = catalogText(fuselage, `approval.verb.${action}`, VERB_WORDS[action] ?? humanize(action));
 	return msg(fuselage, 'approval.bulk', { verb, n: rows, rows: label(fuselage, model) });
 }
-const OP_WORDS: Readonly<Record<ApprovalView['records'][number]['op'], string>> = {
-	create: 'New',
-	update: 'Changed',
-	delete: 'Removed'
-};
-/** What a request does to one held row, in a word ("New", "Changed", "Removed"). */
-export const opText = (fuselage: Pick<ViewFuselage, 't'>, op: ApprovalView['records'][number]['op']): string =>
-	catalogText(fuselage, `approval.op.${op}`, OP_WORDS[op]);
+/** What is about to happen to a row a list draws: it is put in, or taken out. */
+export type RowChange = 'added' | 'removed';
+/** That in a word: "New", "Removed". */
+export const changeText = (fuselage: Pick<ViewFuselage, 't'>, change: RowChange): string =>
+	msg(fuselage, change === 'added' ? 'row.added' : 'row.removed');
 
 /** Where a request stands in a record's history: "Waiting for approval" while pending, else its status in words. */
 export const historyStatus = (fuselage: Pick<ViewFuselage, 't'>, status: ApprovalView['status']): string =>

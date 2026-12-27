@@ -67,5 +67,5 @@ export function revisionAction(c: Checkpoint, states: ReadonlySet<string>): Revi
 	if (c.cause === 'erased') return 'delete';
 	if (c.restored_from !== null) return c.approval === null ? 'restore' : 'rollback';
 	if (c.revision === 1) return 'create';
-	return c.fields.some((field) => states.has(field)) ? 'move' : 'update';
+	return c.changes.some(({ field }) => states.has(field)) ? 'move' : 'update';
 }

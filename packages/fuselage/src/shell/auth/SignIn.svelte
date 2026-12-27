@@ -1,8 +1,8 @@
 <!--
 	Sign-in: a six-digit code, emailed or texted (a page runs the same two steps on-page through `fuselage.session`), on ui's
 	`AccessCard`: which workspace, then Gmail-style saved accounts / address step, then the code step with an account pill.
-	When hosted with platform SSO (`sso`), email-only sign-in hands off to the platform origin so one proven identity carries
-	across every workspace.
+	Where the host signs people in (`sso`), an email sign-in happens on its page, which this one goes straight on to: one
+	proven identity for every workspace.
 -->
 <script lang="ts">
 	import { observe_once, fork } from '@norbital-ai/ui/effect';
@@ -23,7 +23,7 @@
 		type UiContext
 	} from '@norbital-ai/ui';
 	import { AccessCard } from '@norbital-ai/ui/brand';
-	import { based, picker_frame } from '../nav.ts';
+	import { based } from '../nav.ts';
 	import type { ShellApi } from '../api-types.ts';
 
 	const RECENT_KEY = 'fuselage.signin.recent';
@@ -87,8 +87,6 @@
 		handle,
 		sso,
 		on_sso,
-		apex,
-		dark = false,
 		locale = 'en',
 		booted = true,
 		on_ready
@@ -99,12 +97,9 @@
 		address?: string;
 		workspace?: string | undefined;
 		handle?: string | undefined;
-		/** Optional host SSO entry URL: email-only workspaces hand sign-in to the platform origin. */
+		/** Where the host signs people in by email. */
 		sso?: string | undefined;
 		on_sso?: (href: string) => void;
-		/** The host's workspace picker, which also draws the account an email sign-in would use (`picker_frame`). */
-		apex?: string | undefined;
-		dark?: boolean;
 		locale?: string;
 		/** Whether the workspace has answered: before that its name and `sso` are not known. */
 		booted?: boolean;
@@ -116,9 +111,15 @@
 	// Until the methods are read, and if the read fails, sign-in is by email.
 	const byEmail = $derived(methods.current?.email ?? true);
 	const byPhone = $derived(methods.current?.phone ?? false);
+	const asked = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 	// svelte-ignore state_referenced_locally
 	let mode = $state<'email' | 'phone' | null>(
-		given === '' ? null : given.includes('@') ? 'email' : 'phone'
+		// `by=phone`: the host's sign-in leads back here for a mobile number
+		(given !== '' && !given.includes('@')) || asked.get('by') === 'phone'
+			? 'phone'
+			: given === ''
+				? null
+				: 'email'
 	);
 	// svelte-ignore state_referenced_locally
 	let email = $state(given.includes('@') ? given : '');
@@ -130,9 +131,6 @@
 	// svelte-ignore state_referenced_locally
 	let enteringAddress = $state(given !== '');
 	let pillOpen = $state(false);
-
-	const signedOut =
-		typeof location !== 'undefined' && new URLSearchParams(location.search).get('signed_out') === '1';
 
 	type RequestStatus =
 		| { readonly kind: 'idle' }
@@ -191,53 +189,32 @@
 		savedAccounts = readRecent();
 	});
 
-	const safeSso = $derived.by(() => {
-		if (sso === undefined) return undefined;
-		const parsed = URL.parse(
-			sso,
-			typeof location === 'undefined' ? 'http://localhost' : location.href
-		);
-		return parsed !== null && (parsed.protocol === 'https:' || parsed.protocol === 'http:')
-			? sso
-			: undefined;
-	});
-
 	/**
-	 * Email sign-in is the host's: one proven identity for every workspace, so the card shows its one button and no
-	 * address field. A workspace that signs people up by email keeps its own form, which also creates the account.
+	 * The host's sign-in as this page goes on to it, in this page's language. `prompt=select_account` (a person who has just
+	 * signed out) asks which account instead of going on as the one signed in there; `phone=1` offers the way back to a
+	 * mobile number; `next` is the page to open once signed in. None where the workspace signs people up by email: its own form also creates the account.
 	 */
-	const platformView = $derived(
-		safeSso !== undefined &&
-			byEmail &&
-			current === 'email' &&
-			!(methods.current?.signup.includes('email') ?? false)
-	);
-	const accountFrame = $derived(
-		platformView ? picker_frame(apex, dark ? 'dark' : 'light', locale, 'account') : null
-	);
-	/** The frame that said it is drawn: one that is not the host's row (an error page) never shows. */
-	let drawn = $state<string | null>(null);
+	const hostSignIn = $derived.by(() => {
+		if (sso === undefined || !byEmail || methods.current?.signup.includes('email')) return null;
+		const url = URL.parse(sso, typeof location === 'undefined' ? 'http://localhost' : location.href);
+		if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return null;
+		url.searchParams.set('lang', /^zh\b/i.test(locale) ? 'zh' : 'en');
+		if (asked.get('prompt') === 'select_account') url.searchParams.set('prompt', 'select_account');
+		if (byPhone) url.searchParams.set('phone', '1');
+		if (next !== '/') url.searchParams.set('next', next);
+		return url.toString();
+	});
 	const showAccountChooser = $derived(
-		!sent && !enteringAddress && matchingSaved.length > 0 && !methods.loading && !platformView
+		!sent && !enteringAddress && matchingSaved.length > 0 && !methods.loading
 	);
 
 	const known = $derived(booted && !methods.loading);
-	// On a Colony-hosted email-only workspace, hand sign-in to the platform origin so one proven identity carries
-	// across every workspace (and auto-signs in if the platform session is already active). After an explicit sign-out,
-	// stay on the card so the person is never bounced back into the workspace they just left.
 	$effect(() => {
 		if (!known || flow.step === 'redirecting') return;
-		if (
-			safeSso === undefined ||
-			signedOut ||
-			!byEmail ||
-			byPhone ||
-			(methods.current?.signup.length ?? 0) > 0
-		)
-			return on_ready?.();
+		if (hostSignIn === null || current === 'phone') return on_ready?.();
 		flow = { step: 'redirecting' };
-		if (on_sso !== undefined) on_sso(safeSso);
-		else location.replace(safeSso);
+		if (on_sso !== undefined) on_sso(hostSignIn);
+		else location.replace(hostSignIn);
 	});
 
 	/** The fieldset was disabled during submission. Keep focus elsewhere if the person has moved on. */
@@ -350,17 +327,6 @@
 	</Frame>
 {/snippet}
 
-<svelte:window
-	onmessage={(event) => {
-		if (
-			accountFrame !== null &&
-			event.origin === accountFrame.origin &&
-			event.data === 'norbital:account:drawn'
-		)
-			drawn = accountFrame.src;
-	}}
-/>
-
 {#if flow.step === 'redirecting'}
 	<AccessCard
 		eyebrow={handle || workspace ? t('Signing in to') : undefined}
@@ -386,264 +352,238 @@
 		description={flow.step === 'code' ? t('Sent to {email}').replace('{email}', flow.target) : undefined}
 	>
 		<Stack gap="sm">
-			{#if platformView}
-				{#if accountFrame !== null}
-					<iframe
-						src={accountFrame.src}
-						title={t('The account you will sign in with')}
-						class={cn(
-							'block h-9 w-full border-0 bg-transparent transition-opacity duration-150',
-							drawn === accountFrame.src ? 'opacity-100' : 'invisible opacity-0'
-						)}
-					></iframe>
-				{/if}
-				<!-- the host's own page: a full load, which the shell's router leaves alone -->
-				<Button href={safeSso} data-sveltekit-reload class="access-action w-full">
-					{t('Continue with email')}
-				</Button>
-				{#if byPhone}
-					<button
-						type="button"
-						class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
-						onclick={() => (mode = 'phone')}
-					>
-						{t('Use a mobile number instead')}
-					</button>
-				{/if}
-			{:else}
-				<form onsubmit={submit} bind:this={form} aria-busy={methods.loading || busy}>
-					<fieldset class="min-w-0" disabled={methods.loading || busy}>
-						<Stack gap="sm">
-							{#if flow.step === 'code'}
-								{@const activeTarget = flow.target}
-								{@const otherSaved = matchingSaved.filter(
-									(entry) => entry.toLowerCase() !== activeTarget.toLowerCase()
-								)}
-								<div class="flex">
-									<Popover.Root bind:open={pillOpen}>
-										<Popover.Trigger>
-											{#snippet child({ props })}
-												<button
-													{...props}
-													type="button"
-													aria-label={`${activeTarget}: ${t('Switch account')}`}
-													class="inline-flex max-w-full min-h-9 items-center gap-2 rounded-full border border-border bg-card py-1 pr-2.5 pl-1.5 text-xs font-medium text-foreground transition-colors outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
-												>
-													{@render accountAvatar(activeTarget, 'size-6')}
-													<span class="min-w-0 truncate">{activeTarget}</span>
-													<Icon
-														name="lucide:chevron-down"
-														class={cn(
-															'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
-															pillOpen && 'rotate-180'
-														)}
-													/>
-												</button>
-											{/snippet}
-										</Popover.Trigger>
-										<Popover.Content side="bottom" align="start" side_offset={6} class="w-64 p-1">
-											<Stack gap="xs">
-												<div class="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-xs">
-													{@render accountAvatar(activeTarget, 'size-6')}
-													<span class="min-w-0 flex-1 truncate font-medium">{activeTarget}</span>
-													<Icon name="lucide:check" class="size-3.5 shrink-0 text-muted-foreground" />
-												</div>
-												{#if otherSaved.length > 0}
-													<div class="-mx-1 h-px bg-border"></div>
-													{#each otherSaved as entry (entry)}
-														<button
-															type="button"
-															onclick={() => pickSaved(entry)}
-															class="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
-														>
-															{@render accountAvatar(entry, 'size-6')}
-															<span class="min-w-0 flex-1 truncate font-medium">{entry}</span>
-														</button>
-													{/each}
-												{/if}
+			<form onsubmit={submit} bind:this={form} aria-busy={methods.loading || busy}>
+				<fieldset class="min-w-0" disabled={methods.loading || busy}>
+					<Stack gap="sm">
+						{#if flow.step === 'code'}
+							{@const activeTarget = flow.target}
+							{@const otherSaved = matchingSaved.filter(
+								(entry) => entry.toLowerCase() !== activeTarget.toLowerCase()
+							)}
+							<div class="flex">
+								<Popover.Root bind:open={pillOpen}>
+									<Popover.Trigger>
+										{#snippet child({ props })}
+											<button
+												{...props}
+												type="button"
+												aria-label={`${activeTarget}: ${t('Switch account')}`}
+												class="inline-flex max-w-full min-h-9 items-center gap-2 rounded-full border border-border bg-card py-1 pr-2.5 pl-1.5 text-xs font-medium text-foreground transition-colors outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+											>
+												{@render accountAvatar(activeTarget, 'size-6')}
+												<span class="min-w-0 truncate">{activeTarget}</span>
+												<Icon
+													name="lucide:chevron-down"
+													class={cn(
+														'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+														pillOpen && 'rotate-180'
+													)}
+												/>
+											</button>
+										{/snippet}
+									</Popover.Trigger>
+									<Popover.Content side="bottom" align="start" side_offset={6} class="w-64 p-1">
+										<Stack gap="xs">
+											<div class="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-xs">
+												{@render accountAvatar(activeTarget, 'size-6')}
+												<span class="min-w-0 flex-1 truncate font-medium">{activeTarget}</span>
+												<Icon name="lucide:check" class="size-3.5 shrink-0 text-muted-foreground" />
+											</div>
+											{#if otherSaved.length > 0}
 												<div class="-mx-1 h-px bg-border"></div>
-												<button
-													type="button"
-													onclick={changeAddress}
-													class="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
-												>
-													<Icon name="lucide:user-plus" class="size-3.5 shrink-0 text-muted-foreground" />
-													<span class="min-w-0 flex-1 truncate">{t('Use another account')}</span>
-												</button>
-											</Stack>
-										</Popover.Content>
-									</Popover.Root>
-								</div>
-								<Stack gap="xs">
-									<Label for="fuselage-code">{t('Six-digit code')}</Label>
-									<!-- the sixth digit submits, on completion -->
-									<PinInput
-										input_id="fuselage-code"
-										aria-describedby={error ? 'sign-in-error' : undefined}
-										bind:value={code}
-										aria-invalid={error !== null}
-										on_complete={() => form?.requestSubmit()}
-									/>
-								</Stack>
-							{:else if showAccountChooser}
-								<div
-									class="overflow-hidden rounded-lg border border-border bg-card divide-y divide-border"
-									role="region"
-									aria-label={t('Choose an account')}
-								>
-									{#each matchingSaved as entry, index (entry)}
-										<div class="group/acct flex min-h-12 items-center gap-1 pr-2 transition-colors hover:bg-accent/60">
+												{#each otherSaved as entry (entry)}
+													<button
+														type="button"
+														onclick={() => pickSaved(entry)}
+														class="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+													>
+														{@render accountAvatar(entry, 'size-6')}
+														<span class="min-w-0 flex-1 truncate font-medium">{entry}</span>
+													</button>
+												{/each}
+											{/if}
+											<div class="-mx-1 h-px bg-border"></div>
 											<button
 												type="button"
-												onclick={() => pickSaved(entry)}
-												class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+												onclick={changeAddress}
+												class="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
 											>
-												{@render accountAvatar(entry, 'size-8 text-xs')}
-												<span class="min-w-0 flex-1">
-													<span class="block truncate text-sm font-medium text-foreground">{entry}</span>
-													{#if index === 0}
-														<span class="block text-xs text-muted-foreground">{t('Last used')}</span>
-													{/if}
-												</span>
+												<Icon name="lucide:user-plus" class="size-3.5 shrink-0 text-muted-foreground" />
+												<span class="min-w-0 flex-1 truncate">{t('Use another account')}</span>
 											</button>
-											<button
-												type="button"
-												aria-label={t('Remove {account}').replace('{account}', entry)}
-												onclick={() => {
-													savedAccounts = removeRecent(entry);
-												}}
-												class="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring group-hover/acct:opacity-100 pointer-coarse:size-9 pointer-coarse:opacity-70"
-											>
-												<Icon name="lucide:x" class="size-3.5" />
-											</button>
-										</div>
-									{/each}
-									<button
-										type="button"
-										onclick={() => {
-											enteringAddress = true;
-											focusField();
-										}}
-										class="flex min-h-11 w-full items-center gap-3 px-3 py-2.5 text-left text-sm font-medium text-foreground transition-colors outline-hidden hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-									>
-										<Frame
-											ratio="square"
-											class="size-8 shrink-0 rounded-full border border-border bg-muted/60 text-muted-foreground"
+										</Stack>
+									</Popover.Content>
+								</Popover.Root>
+							</div>
+							<Stack gap="xs">
+								<Label for="fuselage-code">{t('Six-digit code')}</Label>
+								<!-- the sixth digit submits, on completion -->
+								<PinInput
+									input_id="fuselage-code"
+									aria-describedby={error ? 'sign-in-error' : undefined}
+									bind:value={code}
+									aria-invalid={error !== null}
+									on_complete={() => form?.requestSubmit()}
+								/>
+							</Stack>
+						{:else if showAccountChooser}
+							<div
+								class="overflow-hidden rounded-lg border border-border bg-card divide-y divide-border"
+								role="region"
+								aria-label={t('Choose an account')}
+							>
+								{#each matchingSaved as entry, index (entry)}
+									<div class="group/acct flex min-h-12 items-center gap-1 pr-2 transition-colors hover:bg-accent/60">
+										<button
+											type="button"
+											onclick={() => pickSaved(entry)}
+											class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 										>
-											<Icon name="lucide:user-plus" class="size-4" />
-										</Frame>
-										<span class="min-w-0 flex-1 truncate">{t('Use another account')}</span>
-									</button>
-								</div>
-							{:else if current === 'phone'}
-								<Stack gap="xs">
-									<Label for="fuselage-phone">{t('Mobile number')}</Label>
-									{#key methods.current?.locale ?? navigator.language}
-										<PhoneInput
-											ctx={phoneCtx}
-											id="fuselage-phone"
-											invalid={error !== null}
-											value={phone}
-											on_change={(v) => {
-												mode = 'phone';
-												phone = typeof v === 'string' ? v : null;
+											{@render accountAvatar(entry, 'size-8 text-xs')}
+											<span class="min-w-0 flex-1">
+												<span class="block truncate text-sm font-medium text-foreground">{entry}</span>
+												{#if index === 0}
+													<span class="block text-xs text-muted-foreground">{t('Last used')}</span>
+												{/if}
+											</span>
+										</button>
+										<button
+											type="button"
+											aria-label={t('Remove {account}').replace('{account}', entry)}
+											onclick={() => {
+												savedAccounts = removeRecent(entry);
 											}}
-										/>
-									{/key}
-								</Stack>
-							{:else}
-								<Stack gap="xs">
-									<Label for="fuselage-email">{t('Email address')}</Label>
-									<Input
-										id="fuselage-email"
-										name="email"
-										aria-invalid={error !== null}
-										aria-describedby={error ? 'sign-in-error' : undefined}
-										type="email"
-										autocomplete="email"
-										required
-										placeholder="you@company.com"
-										bind:value={email}
-										oninput={() => (mode = 'email')}
-									/>
-								</Stack>
-							{/if}
-							<p id="sign-in-error" class="access-error text-sm text-destructive" role="alert">{error ?? ''}</p>
-							{#if !showAccountChooser}
-								<Grid
-									tracks={!sent && current === 'phone' && methods.current?.whatsapp
-										? 'repeat(2, minmax(0, 1fr))'
-										: 'minmax(0, 1fr)'}
-									gap="sm"
+											class="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring group-hover/acct:opacity-100 pointer-coarse:size-9 pointer-coarse:opacity-70"
+										>
+											<Icon name="lucide:x" class="size-3.5" />
+										</button>
+									</div>
+								{/each}
+								<button
+									type="button"
+									onclick={() => {
+										enteringAddress = true;
+										focusField();
+									}}
+									class="flex min-h-11 w-full items-center gap-3 px-3 py-2.5 text-left text-sm font-medium text-foreground transition-colors outline-hidden hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 								>
+									<Frame
+										ratio="square"
+										class="size-8 shrink-0 rounded-full border border-border bg-muted/60 text-muted-foreground"
+									>
+										<Icon name="lucide:user-plus" class="size-4" />
+									</Frame>
+									<span class="min-w-0 flex-1 truncate">{t('Use another account')}</span>
+								</button>
+							</div>
+						{:else if current === 'phone'}
+							<Stack gap="xs">
+								<Label for="fuselage-phone">{t('Mobile number')}</Label>
+								{#key methods.current?.locale ?? navigator.language}
+									<PhoneInput
+										ctx={phoneCtx}
+										id="fuselage-phone"
+										invalid={error !== null}
+										value={phone}
+										on_change={(v) => {
+											mode = 'phone';
+											phone = typeof v === 'string' ? v : null;
+										}}
+									/>
+								{/key}
+							</Stack>
+						{:else}
+							<Stack gap="xs">
+								<Label for="fuselage-email">{t('Email address')}</Label>
+								<Input
+									id="fuselage-email"
+									name="email"
+									aria-invalid={error !== null}
+									aria-describedby={error ? 'sign-in-error' : undefined}
+									type="email"
+									autocomplete="email"
+									required
+									placeholder="you@company.com"
+									bind:value={email}
+									oninput={() => (mode = 'email')}
+								/>
+							</Stack>
+						{/if}
+						<p id="sign-in-error" class="access-error text-sm text-destructive" role="alert">{error ?? ''}</p>
+						{#if !showAccountChooser}
+							<Grid
+								tracks={!sent && current === 'phone' && methods.current?.whatsapp
+									? 'repeat(2, minmax(0, 1fr))'
+									: 'minmax(0, 1fr)'}
+								gap="sm"
+							>
+								<Button
+									type="submit"
+									class="access-action w-full"
+									disabled={methods.loading ||
+										busy ||
+										(sent ? code.length !== 6 : current === 'phone' ? phone === null : email === '')}
+									onclick={() => (via = 'sms')}
+								>
+									<span class="access-progress" aria-hidden="true">
+										{#if methods.loading || (busy && (sent || current !== 'phone' || via === 'sms'))}
+											<Spinner class="h-4 w-4" />
+										{/if}
+									</span>
+									<span>
+										{sent
+											? t('Verify and continue')
+											: current === 'phone'
+												? t('Text me')
+												: t('Send sign-in code')}
+									</span>
+								</Button>
+								{#if !sent && current === 'phone' && methods.current?.whatsapp}
 									<Button
 										type="submit"
+										variant="outline"
 										class="access-action w-full"
-										disabled={methods.loading ||
-											busy ||
-											(sent ? code.length !== 6 : current === 'phone' ? phone === null : email === '')}
-										onclick={() => (via = 'sms')}
+										disabled={methods.loading || busy || phone === null}
+										onclick={() => (via = 'whatsapp')}
 									>
 										<span class="access-progress" aria-hidden="true">
-											{#if methods.loading || (busy && (sent || current !== 'phone' || via === 'sms'))}
-												<Spinner class="h-4 w-4" />
-											{/if}
+											{#if busy && via === 'whatsapp'}<Spinner class="h-4 w-4" />{/if}
 										</span>
-										<span>
-											{sent
-												? t('Verify and continue')
-												: current === 'phone'
-													? t('Text me')
-													: t('Send sign-in code')}
-										</span>
+										<span>{t('WhatsApp me')}</span>
 									</Button>
-									{#if !sent && current === 'phone' && methods.current?.whatsapp}
-										<Button
-											type="submit"
-											variant="outline"
-											class="access-action w-full"
-											disabled={methods.loading || busy || phone === null}
-											onclick={() => (via = 'whatsapp')}
-										>
-											<span class="access-progress" aria-hidden="true">
-												{#if busy && via === 'whatsapp'}<Spinner class="h-4 w-4" />{/if}
-											</span>
-											<span>{t('WhatsApp me')}</span>
-										</Button>
-									{/if}
-								</Grid>
-								{#if !sent && enteringAddress && matchingSaved.length > 0}
-									<button
-										type="button"
-										disabled={busy}
-										class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
-										onclick={() => {
-											enteringAddress = false;
-										}}
-									>
-										{t('Back to saved accounts')}
-									</button>
 								{/if}
-							{/if}
-							{#if !sent && byEmail && byPhone}
+							</Grid>
+							{#if !sent && enteringAddress && matchingSaved.length > 0}
 								<button
 									type="button"
 									disabled={busy}
-									class="text-sm underline underline-offset-4 text-muted-foreground hover:text-foreground"
+									class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
 									onclick={() => {
-										mode = current === 'phone' ? 'email' : 'phone';
 										enteringAddress = false;
-										flow = { step: 'address', status: { kind: 'idle' } };
-										code = '';
 									}}
 								>
-									{current === 'phone' ? t('Use email instead') : t('Use a mobile number instead')}
+									{t('Back to saved accounts')}
 								</button>
 							{/if}
-						</Stack>
-					</fieldset>
-				</form>
-			{/if}
+						{/if}
+						{#if !sent && byEmail && byPhone}
+							<button
+								type="button"
+								disabled={busy}
+								class="text-sm underline underline-offset-4 text-muted-foreground hover:text-foreground"
+								onclick={() => {
+									mode = current === 'phone' ? 'email' : 'phone';
+									enteringAddress = false;
+									flow = { step: 'address', status: { kind: 'idle' } };
+									code = '';
+								}}
+							>
+								{current === 'phone' ? t('Use email instead') : t('Use a mobile number instead')}
+							</button>
+						{/if}
+					</Stack>
+				</fieldset>
+			</form>
 		</Stack>
 		{#snippet hint()}
 			{#if sent}
@@ -656,8 +596,6 @@
 				>
 					{current === 'phone' ? t('Change number') : t('Change email')}
 				</button>
-			{:else if platformView}
-				{t('Sign in with your Norbital account to open this workspace.')}
 			{:else if current === 'phone'}
 				{joins
 					? t(

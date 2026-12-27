@@ -326,7 +326,8 @@ it.live(
 					revision: 1,
 					at: '2026-09-01T00:00:00.000Z',
 					actor: { kind: 'member', id: 'u1' },
-					fields: ['title'],
+					changes: [{ field: 'title', before: null, after: 'Paint' }],
+					values: { title: 'Paint' },
 					restored_from: null,
 					approval: null,
 					valid: true
@@ -335,7 +336,8 @@ it.live(
 					revision: 2,
 					at: '2026-09-02T00:00:00.000Z',
 					actor: { kind: 'system', id: 'run1' },
-					fields: ['status'],
+					changes: [{ field: 'status', before: null, after: 'done' }],
+					values: { title: 'Paint', status: 'done' },
 					cause: 'restored',
 					restored_from: 1,
 					approval: { request: 'r1', status: 'Rejected' },
@@ -345,12 +347,16 @@ it.live(
 					revision: 3,
 					at: null,
 					actor: null,
-					fields: [],
+					changes: [],
+					values: { title: 'Paint', status: 'done' },
 					restored_from: null,
 					approval: null,
 					valid: true
 				}
 			]);
+			// with its first revisions cleared away, a record cannot tell what a field held before the oldest one kept
+			const kept = history.filter(({ revision }) => revision > 1);
+			assert.deepEqual(checkpoints(kept)[0]?.changes, [{ field: 'status', after: 'done' }]);
 			assert.deepEqual(checkpoints([]), []);
 		})
 );

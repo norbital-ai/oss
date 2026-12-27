@@ -581,25 +581,28 @@ const heldPanel = (requests: readonly ApprovalView[]) =>
 		return { target, fuselage };
 	});
 
-it.live('a request holding many rows lists each with what it does, a change as before → after, and is decided whole', () =>
+it.live('a request holding many rows lists each, a changed cell with both its values, and is decided whole', () =>
 	Effect.gen(function* () {
 		const { target, fuselage } = yield* heldPanel([bulk]);
 		assert.equal(requestTitle(fuselage, bulk.model, bulk.action, heldRows(bulk).length), 'Import · 3 Shifts');
 		const rows = element<HTMLElement>(target, '[data-view=approval-rows]');
 		assert.equal(rows.querySelectorAll('tbody tr').length, 3);
+		// each cell the request changed holds both values; a row it adds is marked as new where it stands
 		assert.deepEqual(
-			[...rows.querySelectorAll<HTMLElement>('[data-held-op]')].map((cell) => [cell.dataset['heldOp'], textOf(element(cell, 'span')).trim()]),
-			[
-				['update', 'Changed'],
-				['update', 'Changed'],
-				['create', 'New']
-			]
+			[...rows.querySelectorAll<HTMLElement>('tbody tr')].map((row) =>
+				[...row.querySelectorAll<HTMLElement>('[data-column-cell]')].flatMap((cell) => {
+					const was = cell.querySelector<HTMLElement>('[data-before]');
+					return was === null
+						? []
+						: [[cell.dataset['columnCell'], textOf(was).trim(), textOf(element(cell, '[data-after]')).trim()]];
+				})
+			),
+			[[['shift_definition_id', 'MORN', 'REST']], [['hours', '8', '10']], []]
 		);
-		const shift = element<HTMLElement>(rows, '[data-changed=shift_definition_id]');
-		assert.equal(textOf(element(shift, '[data-before]')).trim(), 'MORN');
-		assert.equal(textOf(element(shift, '[data-after]')).trim(), 'REST');
-		const hours = element<HTMLElement>(rows, '[data-changed=hours]');
-		assert.deepEqual([textOf(element(hours, '[data-before]')).trim(), textOf(element(hours, '[data-after]')).trim()], ['8', '10']);
+		assert.deepEqual(
+			[...rows.querySelectorAll<HTMLElement>('[data-row-change-badge]')].map((mark) => textOf(mark).trim()),
+			['New']
+		);
 		assert.equal(
 			textOf(element(target, '[data-view=approval-applies-all]')).trim(),
 			'Approving applies all 3 Shifts; rejecting rolls all 3 back.'

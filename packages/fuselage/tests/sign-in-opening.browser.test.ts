@@ -10,6 +10,7 @@ import { SHELL } from '../src/shell/nav.ts';
 import './support/shell.css';
 
 const BASE = '/sign-in-opening';
+const SSO = '/__colony/switch?to=acme';
 const refusal = (sso: string): Json => ({
 	error: {
 		code: 'unauthenticated',
@@ -85,37 +86,51 @@ const opening = (path: string) => {
 	return { boot, ways };
 };
 
-it.each([
-	['/sign-in?signed_out=1', 'the workspace'],
-	['/sign-in?signed_out=1', 'its ways to sign in'],
-	['/inbox', 'the workspace']
-])('%s shows one card, the one that stays, when %s answers first', async (path, first) => {
-	const { boot, ways } = opening(path);
-	const answers = [() => boot.resolve(refusal('#sso')), () => ways.resolve(methods(true))];
-	if (first !== 'the workspace') answers.reverse();
-	const cards: ReturnType<typeof seen>[] = [];
-	for (const answer of [() => {}, ...answers]) {
-		expect(seen()).toBeNull();
-		answer();
-		for (let turn = 0; turn < 12; turn++) {
-			await frame();
-			cards.push(seen());
+it.each(['the workspace', 'its ways to sign in'])(
+	'a mobile number is asked for on one card, the one that stays, when %s answers first',
+	async (first) => {
+		const { boot, ways } = opening('/sign-in?by=phone');
+		const answers = [() => boot.resolve(refusal(SSO)), () => ways.resolve(methods(true))];
+		if (first !== 'the workspace') answers.reverse();
+		const cards: ReturnType<typeof seen>[] = [];
+		for (const answer of [() => {}, ...answers]) {
+			expect(seen()).toBeNull();
+			answer();
+			for (let turn = 0; turn < 12; turn++) {
+				await frame();
+				cards.push(seen());
+			}
 		}
+		await expect.poll(cover).toBeNull();
+		const last = seen();
+		expect(last).toMatchObject({ name: 'acme', action: 'Text me', field: true });
+		const shown = cards.filter((card) => card !== null);
+		expect(shown.length).toBeGreaterThan(0);
+		for (const card of shown) expect(card).toEqual(last);
 	}
-	await expect.poll(cover).toBeNull();
-	const last = seen();
-	expect(last).toMatchObject({ name: 'acme', action: 'Continue with email', field: false });
-	const shown = cards.filter((card) => card !== null);
-	expect(shown.length).toBeGreaterThan(0);
-	for (const card of shown) expect(card).toEqual(last);
-});
+);
 
-it('a workspace that signs in by its host alone is left from under the cover', async () => {
-	const { boot, ways } = opening('/sign-in');
-	ways.resolve(methods(false));
-	for (let turn = 0; turn < 6; turn++) await frame();
-	boot.resolve(refusal('#sso'));
-	await expect.poll(() => location.hash).toBe('#sso');
-	for (let turn = 0; turn < 12; turn++) await frame();
-	expect(seen()).toBeNull();
+it.each([
+	['a page of the workspace', '/inbox?view=mine', false, 'lang=en&next=%2Finbox%3Fview%3Dmine'],
+	['one that takes mobile numbers too', '/sign-in', true, 'lang=en&phone=1'],
+	['a sign-out', '/sign-in?prompt=select_account', false, 'lang=en&prompt=select_account']
+])('%s goes to the host’s sign-in from under the cover', async (_from, path, phone, asked) => {
+	const left: string[] = [];
+	const leave = (event: Event & { readonly destination?: { readonly url: string } }) => {
+		if (!event.destination?.url.includes(SSO)) return;
+		left.push(event.destination.url);
+		event.preventDefault();
+	};
+	navigation.addEventListener('navigate', leave);
+	try {
+		const { boot, ways } = opening(path);
+		ways.resolve(methods(phone));
+		for (let turn = 0; turn < 6; turn++) await frame();
+		boot.resolve(refusal(SSO));
+		await expect.poll(() => left).toEqual([`${location.origin}${SSO}&${asked}`]);
+		for (let turn = 0; turn < 12; turn++) await frame();
+		expect(seen()).toBeNull();
+	} finally {
+		navigation.removeEventListener('navigate', leave);
+	}
 });

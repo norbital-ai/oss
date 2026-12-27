@@ -207,7 +207,8 @@ export type ApprovalView = {
 	}[];
 	/**
 	 * The records the provisional change holds: committed already, rolled back on rejection or withdrawal. An update
-	 * says which fields it changed, from the request's checkpoint (what rejection restores) to the row as it stands.
+	 * says which fields it changed, from the request's checkpoint (what rejection restores) to the row as it stands; a
+	 * row already taken out with it, what each field held.
 	 */
 	records: readonly {
 		model: string;

@@ -2,7 +2,7 @@
 // as it stood before its request, with the children it had; a held create is absent; a held delete is still there.
 import { randomUUID } from 'node:crypto';
 import { expect, layer } from '@effect/vitest';
-import { Deferred, Effect, Layer, Schema, Stream } from 'effect';
+import { Deferred, Effect, Layer, Option, Schema, Stream } from 'effect';
 import type { Json } from '../src/decl/values.ts';
 import type { Authority, EngineActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
@@ -194,7 +194,31 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 					requester
 				)
 			);
-			held(yield* act('leaves', 'delete', [{ target: yield* idOf('leaves', 'name', 'gone') }], requester));
+			// whoever decides reads what the child taken out held; the one still to be deleted is there to read
+			const readable = (refs: readonly unknown[]) => Effect.succeed(refs.map(() => true));
+			const records = (id: string) =>
+				approvals.view(id, manager, readable).pipe(Effect.map((view) => Option.getOrThrow(view).records));
+			const added = yield* idOf('steps', 'label', 'annual c');
+			const edited = yield* records(edit);
+			expect(edited).toHaveLength(3);
+			expect(edited).toEqual(
+				expect.arrayContaining([
+					{ model: 'leaves', id: annual, op: 'update', changes: [{ field: 'days', before: 2, after: 0 }] },
+					{ model: 'steps', id: added, op: 'create' },
+					{
+						model: 'steps',
+						id: dropped,
+						op: 'delete',
+						changes: expect.arrayContaining([
+							{ field: 'label', before: 'annual a', after: null },
+							{ field: 'leaf', before: annual, after: null }
+						])
+					}
+				])
+			);
+			const gone = yield* idOf('leaves', 'name', 'gone');
+			const deleting = held(yield* act('leaves', 'delete', [{ target: gone }], requester));
+			expect(yield* records(deleting)).toEqual([{ model: 'leaves', id: gone, op: 'delete' }]);
 			const fresh = held(yield* act('leaves', 'create', [{ name: 'new', days: 9 }], requester));
 			const asApproved = 'annual:2:annual a+annual b held | gone:3:gone a+gone b held | plain:1:plain a+plain b';
 			expect(yield* seen(1)).toBe(asApproved);

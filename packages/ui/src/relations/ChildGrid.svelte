@@ -59,13 +59,15 @@ A related-record grid with explicit child operations, original revisions and par
 	import { type Outcome } from '../client/contract.js';
 	import { actOutcome } from '../actions/outcome.js';
 	import { and } from '../filter/scope.js';
-	import { msg, catalogText, label } from '../text/messages.js';
+	import { msg, label } from '../text/messages.js';
 	import { by_id, first_of, page_of, request_json } from '../read/request.js';
 	import { mapped, queryState } from '../read/state.js';
 	import ReadGate from '../read/ReadGate.svelte';
 	import Table from '../table/Table.svelte';
 	import ChildCell from './ChildCell.svelte';
 	import { randomId } from '../utilities/url.js';
+	import { use_held_changes } from '../approval/changed.svelte.js';
+	import type { RowChange } from '../approval/row.js';
 	const scope = use_record_controller(),
 		owner = scope?.current;
 	let {
@@ -182,7 +184,14 @@ A related-record grid with explicit child operations, original revisions and par
 			: mapped(judged ?? fuselage.query(request), (answer) => page_of(answer, model))
 	);
 	const loaded = $derived(queryState(reads));
-	const rows = $derived(loaded.kind === 'ready' ? loaded.value.rows : []);
+	const held = use_held_changes();
+	/** The rows an open request has already taken out of this list: they stay in it, struck through, until it is decided. */
+	const gone = $derived(
+		loaded.kind !== 'ready' || identity === undefined
+			? []
+			: (held?.gone(model) ?? []).filter((row) => row[identity.parent] === id)
+	);
+	const rows = $derived(loaded.kind === 'ready' ? [...loaded.value.rows, ...gone] : []);
 	type Draft = {
 		form: FormState;
 		row: Row;
@@ -544,14 +553,23 @@ A related-record grid with explicit child operations, original revisions and par
 			})
 		);
 	}
+	// a row taken out with its parent's save stays in place until then, struck through; one saved on its own is gone
 	const displayed = $derived<readonly Row[]>([
 		...rows
-			.filter((row) => drafts.get(row.id)?.removed === undefined)
+			.filter((row) => save === 'parent' || drafts.get(row.id)?.removed === undefined)
 			.map((row) => (drafts.has(row.id) ? { ...drafts.get(row.id)?.form.row, id: row.id } : row)),
 		...[...drafts].flatMap(([key, entry]) =>
 			entry.created ? [{ ...entry.form.values, id: key }] : []
 		)
 	]);
+	/** What a row's place in the list is about to be: this draft's own doing, a proposal's, or an open request's. */
+	function changeOf(row: Row): RowChange | undefined {
+		const entry = drafts.get(row.id);
+		if (entry?.removed !== undefined) return 'removed';
+		if (entry?.created === true) return entry.form.purpose.kind === 'proposal' ? 'added' : undefined;
+		const op = held?.op(model, row.id);
+		return op === 'create' ? 'added' : op === 'delete' ? 'removed' : undefined;
+	}
 	function add(): Draft | null {
 		if (identity === undefined) return null;
 		const key = `draft:${randomId()}`,
@@ -668,6 +686,12 @@ A related-record grid with explicit child operations, original revisions and par
 					: msg(fuselage, 'child.pasted', { n: applied, extra })
 			);
 		}
+	}
+	/** Keeps a row its parent's save would have taken out. */
+	function keep(key: string) {
+		const entry = drafts.get(key);
+		if (entry !== undefined && owner?.pending !== true)
+			drafts.set(key, { form: entry.form, row: entry.row, created: entry.created });
 	}
 	function remove(key: string, action: 'delete' | 'unlink') {
 		const entry = drafts.get(key);
@@ -826,12 +850,14 @@ A related-record grid with explicit child operations, original revisions and par
 
 {#snippet cell({ field: name, row }: { field: string; row: Row })}
 	{@const entry = drafts.get(row.id)}
+	{@const removed = changeOf(row) === 'removed'}
 	{#if entry !== undefined}<ChildCell {ctx}
 			form={entry.form}
 			{name}
-			readonly={!editing}
+			readonly={!editing || removed}
 			disabled={save === 'parent' && owner?.pending === true}
 			pending_permissions={!entry.created &&
+				!removed &&
 				judged !== undefined &&
 				entry.form.capabilities === undefined}
 		/>{/if}
@@ -841,7 +867,7 @@ A related-record grid with explicit child operations, original revisions and par
 	{@const entry = drafts.get(key)}
 	{#if entry !== undefined}
 		<div class="flex flex-wrap gap-1">
-			{#if editing}
+			{#if editing && changeOf(row) !== 'removed'}
 				{#if entry.created || (canDeleteRow(row) && strategy.delete && permits(entry.form.capabilities?.delete))}<Button
 						variant="ghost"
 						disabled={entry.form.pending || owner?.pending === true}
@@ -870,7 +896,18 @@ A related-record grid with explicit child operations, original revisions and par
 					: canDeleteRow(row) && strategy.delete && permits(entry.form.capabilities?.delete)
 						? 'delete'
 						: null}
-	{#if editing && entry !== undefined && action !== null}
+	{#if editing && entry?.removed !== undefined}
+		<Button
+			variant="ghost"
+			size="icon"
+			aria-label={uiText('undo')}
+			title={uiText('undo')}
+			disabled={owner?.pending === true}
+			onclick={() => keep(row.id)}
+		>
+			<Icon icon="lucide:undo-2" class="size-3.5" aria-hidden="true" />
+		</Button>
+	{:else if editing && entry !== undefined && action !== null && changeOf(row) !== 'removed'}
 		<Button
 			variant="ghost"
 			size="icon"
@@ -901,6 +938,7 @@ A related-record grid with explicit child operations, original revisions and par
 			embedded
 			toolbar={false}
 			row_trailing={editing && save === 'parent' ? removeControl : undefined}
+			row_change={changeOf}
 			columns={[
 				...(columns ?? fields).map((column) =>
 					typeof column === 'string'
@@ -1019,15 +1057,6 @@ A related-record grid with explicit child operations, original revisions and par
 					{msg(fuselage, 'child.linkPending', {
 						record: linkedLabels.get(operation.id) ?? msg(fuselage, 'child.record')
 					})}
-				</p>{/if}{/each}
-		{#each [...drafts] as [key, entry]}{#if entry.removed}<p class="text-meta" role="status">
-					{catalogText(
-						fuselage,
-						entry.removed === 'delete' ? 'child.deletePending' : 'child.unlinkPending',
-						entry.removed === 'delete'
-							? 'A row will be deleted when the parent saves.'
-							: 'A row will be unlinked when the parent saves.'
-					)}
 				</p>{/if}{/each}
 	{/if}
 	{#if notice}<p

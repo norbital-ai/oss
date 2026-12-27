@@ -162,6 +162,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { watch } from '../behaviors/index.js';
 	import Self from './structured-data.svelte';
+	import Changed from './changed.svelte';
 	import Editor from './lazy-editor.svelte';
 	import Show from './show.svelte';
 	import CodeEditor from '../editors/code-editor.svelte';
@@ -619,9 +620,9 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		return !pair || currentMode !== 'diff'
 			? undefined
 			: pair.before === undefined
-				? 'structured-row-added'
+				? 'added'
 				: pair.value === undefined
-					? 'structured-row-removed'
+					? 'removed'
 					: undefined;
 	};
 	const bounds = $derived({
@@ -1290,7 +1291,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 					layout="grid"
 					toolbar={false}
 					key={`structured:${name || controlId}`}
-					row_class={rowChange}
+					row_change={rowChange}
 					row_trailing={locked ? undefined : trailing}
 				/>
 			{:else}<p class="structured-empty text-xs text-muted-foreground">
@@ -1301,6 +1302,8 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 	</div>
 {/snippet}
 
+{#snippet earlier()}{@render shown(before, true)}{/snippet}
+{#snippet current()}{@render shown(value)}{/snippet}
 {#snippet shown(held: Value | undefined, previous = false)}
 	{@const schema = structuredSchema(rawSchema, document, held)}
 	{@const entries = dataEntries(held)}
@@ -1580,11 +1583,7 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 			{#if layout === 'object'}{@render fieldsBody()}{:else}{@render listBody()}{/if}
 		{/if}
 	{:else if currentMode === 'diff' && changed}
-		<span class="structured-diff"
-			>{#if before !== undefined}<del aria-label={t('previousValue')}>{@render shown(before, true)}</del
-				>{/if}{#if value !== undefined}<ins aria-label={t('newValue')}>{@render shown(value)}</ins
-				>{/if}</span
-		>
+		<Changed was={before === undefined ? undefined : earlier} now={value === undefined ? undefined : current} />
 	{:else if locked || currentMode === 'diff'}{@render shown(value)}
 	{:else if variants.length >= 2 && activeVariant < 0}
 		<div class="w-full min-w-0" data-structured-variant>
@@ -1944,57 +1943,6 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		align-items: center;
 		line-height: 0;
 	}
-	.structured-diff {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		margin-inline: -4px;
-	}
-	.structured-diff > del,
-	.structured-diff > ins {
-		display: inline-flex;
-		align-items: center;
-		min-width: 0;
-		max-width: 100%;
-		padding: 1px 4px;
-		border-radius: 3px;
-	}
-	.structured-diff > del {
-		color: var(--color-destructive);
-		background: color-mix(in oklab, var(--color-destructive) 8%, transparent);
-		text-decoration: line-through;
-	}
-	.structured-diff > ins {
-		color: var(--color-success);
-		background: color-mix(in oklab, var(--color-success) 8%, transparent);
-		text-decoration: none;
-	}
-	.structured-diff :global([data-enum-value]) {
-		color: inherit;
-		background: transparent;
-	}
-	.structured-diff :global([data-readonly]) {
-		color: inherit;
-	}
-	.structured-diff :global([data-readonly] button:not([data-copy-value])) {
-		display: none;
-	}
-	.structured-diff > del :global(span) {
-		text-decoration: inherit;
-	}
-	.structured-diff > del :global([role='checkbox']) {
-		position: relative;
-	}
-	.structured-diff > del :global([role='checkbox']):after {
-		content: '';
-		position: absolute;
-		left: -2px;
-		right: -2px;
-		top: 50%;
-		border-top: 1px solid var(--color-destructive);
-		transform: rotate(-35deg);
-	}
 	.structured-remove-field {
 		position: absolute;
 		right: 0;
@@ -2012,12 +1960,6 @@ leaf values retain the workspace's native kinds, custom renderers and inherited 
 		.structured-field:focus-within .structured-remove-field {
 			opacity: 1;
 		}
-	}
-	.structured-data :global(.structured-row-added > td) {
-		background: color-mix(in oklab, var(--color-success) 8%, var(--color-card));
-	}
-	.structured-data :global(.structured-row-removed > td) {
-		background: color-mix(in oklab, var(--color-destructive) 8%, var(--color-card));
 	}
 	.structured-data :global(.structured-schema-section > td) {
 		background: var(--color-muted);
