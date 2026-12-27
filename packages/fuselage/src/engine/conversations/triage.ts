@@ -27,6 +27,7 @@ import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { envoyName } from '../agent/context.ts';
 import { FileRef } from '../agent/schema.ts';
+import { classifier_verdicts, type ClassifierConfig } from '../../decl/message-import.ts';
 import { keyedSerial } from '../agent/throttle.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
@@ -41,8 +42,6 @@ import {
 	classifierGuidance,
 	decodeListeningScope,
 	resolveEnvoyBinding,
-	wordsVerdict,
-	type ClassifierConfig,
 	type EnvoyBindingCandidate
 } from '../integrations/scope.ts';
 import type { EngineManifest } from '../manifest.ts';
@@ -193,27 +192,16 @@ const SettledCommit = Schema.Struct({
 	due: Schema.NullOr(Schema.String)
 });
 
-/**
- * What the channel's words settle of `rows`, oldest first: `in` got through on a word, `out` stays in the history. Words
- * that let in, with no guidance to judge the rest, keep out all but them and what follows them (`going`: a message got
- * through here lately).
- */
+/** What the channel's words settle of `rows`, oldest first: `letIn` got through on a word, `out` stays in the history. */
 const settledByWords = (
 	config: ClassifierConfig | null,
 	rows: readonly (typeof UnsettledRow.Type)[],
 	going: boolean
 ) => {
-	const only = (config?.let_in ?? []).length > 0 && config?.guidance === undefined,
-		letIn = new Set<string>(),
-		out: string[] = [];
-	let open = going;
-	for (const r of rows) {
-		const verdict = wordsVerdict(config, `${r.subject ?? ''}\n${r.text}`);
-		if (verdict === 'in') letIn.add(r.id);
-		else if (verdict === 'out' || (only && !open)) out.push(r.id);
-		open ||= verdict === 'in';
-	}
-	return { letIn, out };
+	const texts = rows.map((r) => `${r.subject ?? ''}\n${r.text}`),
+		verdicts = classifier_verdicts(config, texts, { going }),
+		settled = (verdict: 'in' | 'out') => rows.filter((_, i) => verdicts[i] === verdict).map((r) => r.id);
+	return { letIn: new Set(settled('in')), out: settled('out') };
 };
 
 type TriageConfig = {

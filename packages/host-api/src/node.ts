@@ -87,8 +87,6 @@ export { cron_clock } from './node/cron-clock.ts';
 export { node_guests, type NodeGuestsOptions } from './node/guests.ts';
 export { HOST_FILE, host_file_of, host_module, load_host } from './node/host-file.ts';
 
-export { publicWeb, type PublicPage, type WebReader } from './node/web.ts';
-export { extractDocumentText } from './node/documents.ts';
 export {
 	multipart_complete_xml,
 	parse_upload_id,

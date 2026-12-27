@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Effect, Schema, Semaphore } from 'effect';
-import { FacilityFailure, Port } from '../index.ts';
-import { runWorker, upstreamFailure } from './worker.ts';
+import { FacilityFailure, Port } from '@norbital-ai/host-api';
+import { runWorker, upstreamFailure } from '@norbital-ai/host-api/node/worker';
 
 const DOCUMENT_WORKERS = Semaphore.makeUnsafe(4);
 const DOCUMENT_WALL_MS = 10_000;

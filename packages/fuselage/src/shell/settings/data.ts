@@ -14,7 +14,8 @@ import {
 	scope_of,
 	type IntegrationScope
 } from '../../decl/runtime/integration.ts';
-import { ClassifierConfig, ListeningScope } from '../../engine/integrations/scope.ts';
+import { ClassifierConfigSchema, type ClassifierConfig } from '../../decl/message-import.ts';
+import { ListeningScope } from '../../engine/integrations/scope.ts';
 import type { Fields } from '@norbital-ai/store/kind';
 import { SYSTEM } from '../../system/index.ts';
 import { conversational } from '../../engine/integrations/instances.ts';
@@ -58,7 +59,7 @@ const InstanceRow = Schema.Struct({
 	owner: nullableText,
 	active: Schema.Boolean,
 	listen: Schema.NullOr(ListeningScope),
-	classifier: Schema.NullOr(ClassifierConfig),
+	classifier: Schema.NullOr(ClassifierConfigSchema),
 	status: Schema.Json,
 	configuration: Schema.Json,
 	revision: Schema.Number

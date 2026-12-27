@@ -132,6 +132,7 @@ export type {
 	Notify,
 	DocumentOptions,
 	DocumentSource,
+	IngestSheet,
 	Recipient,
 	Request,
 	Schedule,
@@ -161,11 +162,12 @@ export type { DatabaseRequest, DatabaseResult } from '@norbital-ai/host-api';
 export type { CustomFieldView, RecordView } from './shell/runtime.ts'; // a representation's and a custom field's view props
 
 export {
+	classifier_of,
+	classifier_verdicts,
 	files_of,
 	handle_key,
 	message_import_allows,
 	message_import_where,
-	parse_classifier,
 	parse_import_start,
 	type ClassifierConfig,
 	type FilesOfOptions,

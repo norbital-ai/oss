@@ -1,6 +1,6 @@
 // What server code may cause beyond its own write: runs, notices, and the automation-only I/O
 // facilities. Each answers an Effect; a facility fails with `FacilityFailure` or `Unavailable` (`../errors.ts`).
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
 import type { Eff, NoticeMsg } from '../ctx.ts';
 import type { OutputOf } from '../body.ts';
@@ -442,8 +442,8 @@ export type Convert = {
 	record: Call<[model: ModelName, id: string, options: RecordRenderOptions], TransientFile>;
 	/**
 	 * Reads a stored file (optional host capability: Norbital Convert): a document as sanitised HTML, one block element per
-	 * line, and its index (audio also its diarised `transcript`); a spreadsheet, CSV or JSON as `data`; an archive as the
-	 * list of its files, one by `entry`. A format with no
+	 * line, and its index (audio also its diarised `transcript`); a spreadsheet or CSV as its `sheets`; a JSON file as
+	 * `json`; an archive as the list of its files, one by `entry`. A format with no
 	 * parser fails `unsupported`; a host without the ingest port, `Unavailable`. It reads through the same host port as the
 	 * agent's `read_file`, never OCR, and shares its cache: the same bytes are parsed once.
 	 */
@@ -472,10 +472,40 @@ export const IngestIndexSchema = Schema.Struct({
 	),
 	tables: Schema.Number,
 	images: Schema.Array(Schema.String),
-	/** The PDF pages read for their text that hold none, as ranges. */
-	no_text: Schema.optionalKey(Schema.String)
+	/** The PDF pages read for their text that hold none. */
+	no_text: Schema.Array(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])))
 });
 export type IngestIndex = typeof IngestIndexSchema.Type;
+export const IngestSheetSchema = Schema.Struct({
+	name: Schema.String,
+	hidden: Schema.optionalKey(Schema.Boolean),
+	columns: Schema.Array(Schema.String),
+	rows: Schema.Array(
+		Schema.Array(Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null]))
+	),
+	formulas: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ cell: Schema.String, formula: Schema.String }))
+	),
+	merges: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				row: Schema.Number,
+				col: Schema.Number,
+				rows: Schema.Number,
+				cols: Schema.Number
+			})
+		)
+	),
+	images: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ name: Schema.String, row: Schema.Number, col: Schema.Number }))
+	)
+});
+/**
+ * One sheet of a spreadsheet, or a CSV as one sheet. `columns` are the first row's names when it is distinct text (it
+ * then leaves `rows`), else `A`, `B`, …. A date is its ISO text, an empty cell `null`, a formula its last value, with the
+ * expression in `formulas` by its cell (`C7`). `merges` and `images` count rows and columns from 0, as `rows` does.
+ */
+export type IngestSheet = typeof IngestSheetSchema.Type;
 /** One stretch of speech: its speaker (`S1`, `S2`, … across the whole file), start and end in seconds, and the words. */
 export type TranscriptSegment = {
 	readonly speaker: string;
@@ -491,8 +521,7 @@ export type Transcript = {
 };
 /**
  * `ctx.convert.ingest`'s answer; `images` only when `for` stored them. A `document` is HTML with its index (audio adds
- * its `transcript`); `data` (a spreadsheet, CSV, JSON) is `{ sheets: [{ name, columns, rows, hidden?, merges?, images? }] }`, or a
- * JSON file's own value.
+ * its `transcript`), a spreadsheet or CSV its `sheets`, and a JSON file its own value.
  */
 export type Ingest =
 	| {
@@ -502,7 +531,12 @@ export type Ingest =
 			readonly images?: readonly FileRef[];
 			readonly transcript?: Transcript;
 	  }
-	| { readonly kind: 'data'; readonly json: Json; readonly images?: readonly FileRef[] };
+	| {
+			readonly kind: 'sheets';
+			readonly sheets: readonly IngestSheet[];
+			readonly images?: readonly FileRef[];
+	  }
+	| { readonly kind: 'json'; readonly json: Json; readonly images?: readonly FileRef[] };
 
 // ── ai, geo ──
 /**

@@ -38,7 +38,7 @@ import { messaging } from './mail.ts';
 import { nominatim, openAi, openAiEmbed, s3Files } from './ports.ts';
 import { apns, push } from '@norbital-ai/providers';
 import { webSearch } from './search.ts';
-import { publicWeb } from '@norbital-ai/host-api/node';
+import { publicWeb } from '@norbital-ai/providers/web';
 import { chromium_render } from './render.ts';
 
 /** Per-facility provider configurations: each arm carries only the fields that facility requires. */

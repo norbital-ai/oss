@@ -26,7 +26,7 @@ import { size_bytes } from './callables/upload.ts';
 import { sha256_hex } from '@norbital-ai/store';
 import { MODEL_FILES, type ModelFile } from './agent/ai.ts';
 import { infer_facility } from './agent/infer.ts';
-import { indexOf, route, transcriptOf } from './agent/ingest.ts';
+import { indexOf, route, sheetsOf, transcriptOf } from './agent/ingest.ts';
 import { attachmentMime } from '../protocol/attachments.ts';
 import { PATHS } from '../protocol/wire.ts';
 
@@ -655,7 +655,13 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 									)
 								);
 					const stored = images === undefined ? {} : { images };
-					if (got.kind === 'data') return answered({ kind: 'data', json: got.json, ...stored });
+					if (got.kind === 'data')
+						return answered(
+							Option.match(sheetsOf(got.json), {
+								onNone: () => ({ kind: 'json', json: got.json, ...stored }),
+								onSome: ({ sheets }) => ({ kind: 'sheets', sheets, ...stored })
+							})
+						);
 					const transcript = transcriptOf(got.html);
 					return answered({
 						kind: 'document',

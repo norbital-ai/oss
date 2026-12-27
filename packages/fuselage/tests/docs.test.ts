@@ -169,6 +169,8 @@ it.effect('the declaration functions are documented, and spec parameters list th
 	expect(fns).toEqual([
 		'app',
 		'automation',
+		'classifier_of',
+		'classifier_verdicts',
 		'compile',
 		'context',
 		'custom_field',
@@ -189,7 +191,6 @@ it.effect('the declaration functions are documented, and spec parameters list th
 		'model',
 		'msg',
 		'new_id',
-		'parse_classifier',
 		'parse_import_start',
 		'policy',
 		'secrets',

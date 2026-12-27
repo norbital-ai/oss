@@ -253,6 +253,7 @@ test('a picker searches on the server, patterned seq labels included, and sorts 
 		search: 'acme'
 	});
 	assert.deepEqual(k.picker_read(indexed, ['name'], { limit: 20 }, '').order_by, { name: 'asc' });
+	assert.equal(k.picker_read(indexed, ['name'], { limit: 20, as_of: 'approved' }, 'acme').as_of, 'approved');
 });
 
 test('precision: a year, month or week snaps to its first day (weeks from Monday); a period end to its last', async () => {

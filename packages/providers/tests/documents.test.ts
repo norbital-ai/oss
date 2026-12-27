@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { extractDocumentText } from '../src/node/documents.ts';
-import { WorkerCpu } from '../src/node/worker.ts';
+import { WorkerCpu } from '@norbital-ai/host-api/node';
+import { extractDocumentText } from '../src/web/index.ts';
 
 /** A one-page PDF whose content stream is `content`; offsets are computed so the xref is exact. */
 const pdf = (content: string) => {

@@ -1,5 +1,6 @@
 // Platform-native listening scope for conversation connections (ingest capture filter) and envoy channel bindings (routing).
 import { Option, Predicate, Schema } from 'effect';
+import { ClassifierConfigSchema, type ClassifierConfig } from '../../decl/message-import.ts';
 import type { HandleKind } from '../../decl/runtime/integration.ts';
 import type { Json } from '../../decl/values.ts';
 
@@ -306,41 +307,12 @@ export const scopeNeedsDirectory = (scope: ListeningScope | null | undefined): b
 
 // ── what gets through a channel (`sys_integration.classifier`) ──
 
-export const ClassifierConfig = Schema.Struct({
-	/** Whether captured messages flow through automatic buffering, classification and processing (`true` by default; `false` stores history only). */
-	enabled: Schema.Boolean,
-	/** What gets through, in the administrator's words: System 1 judges by it each message the words below leave open. */
-	guidance: Schema.optionalKey(Schema.String),
-	/** Words and phrases that let a message through. Without `guidance`, only they and what follows them get through. */
-	let_in: Schema.optionalKey(Schema.Array(Schema.String)),
-	/** Words and phrases that keep a message out, `let_in` or not. */
-	keep_out: Schema.optionalKey(Schema.Array(Schema.String))
-});
-export type ClassifierConfig = typeof ClassifierConfig.Type;
-
-/** Whether `text` holds `word` in any case: as a whole word in a script with capitals, anywhere in one without (Chinese, Thai). */
-const holds = (text: string, word: string): boolean => {
-	const spaced = '[\\p{Lu}\\p{Ll}\\p{N}]',
-		edge = new RegExp(spaced, 'u'),
-		body = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-	return new RegExp(
-		`${edge.test([...word].at(0) ?? '') ? `(?<!${spaced})` : ''}${body}${edge.test([...word].at(-1) ?? '') ? `(?!${spaced})` : ''}`,
-		'iu'
-	).test(text);
-};
-
-/** What a channel's words say of a message: let `in`, kept `out`, or left `open` to its guidance. */
-export const wordsVerdict = (config: ClassifierConfig | null, text: string): 'in' | 'out' | 'open' => {
-	const any = (words: readonly string[] | undefined) => (words ?? []).some((word) => holds(text, word));
-	return any(config?.keep_out) ? 'out' : any(config?.let_in) ? 'in' : 'open';
-};
-
 export const decodeClassifierConfig = (
 	value: unknown
 ): Option.Option<ClassifierConfig | null> =>
 	value === null || value === undefined
 		? Option.some(null)
-		: Schema.decodeUnknownOption(ClassifierConfig)(value);
+		: Schema.decodeUnknownOption(ClassifierConfigSchema)(value);
 
 export const classifierConfigOf = (value: unknown): ClassifierConfig | null =>
 	Option.getOrElse(decodeClassifierConfig(value), () => null);
@@ -366,7 +338,7 @@ export const decodeClassifierConfigStrict = (
 	value: unknown
 ): { value: ClassifierConfig | null } | { problem: string } => {
 	if (value === null || value === undefined) return { value: null };
-	const decoded = Schema.decodeUnknownOption(ClassifierConfig)(value, { onExcessProperty: 'error' });
+	const decoded = Schema.decodeUnknownOption(ClassifierConfigSchema)(value, { onExcessProperty: 'error' });
 	if (Option.isNone(decoded))
 		return {
 			problem: 'Choose a valid auto-processing configuration ({ enabled: boolean, guidance?: string, let_in?: string[], keep_out?: string[] }).'

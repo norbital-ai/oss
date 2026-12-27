@@ -672,7 +672,12 @@ export function likeWhere(
 export function picker_read(
 	target: { readonly search?: readonly string[]; readonly fields: Fields } | undefined,
 	labels: readonly string[],
-	o: { where?: Json | undefined; order_by?: Json | undefined; limit: number },
+	o: {
+		where?: Json | undefined;
+		order_by?: Json | undefined;
+		limit: number;
+		as_of?: 'approved' | undefined;
+	},
 	q: string
 ): { readonly [k: string]: Json } {
 	const text = q.trim(),
@@ -692,6 +697,7 @@ export function picker_read(
 		limit: o.limit,
 		...(all.length === 0 ? {} : { where: all.length === 1 ? (all[0] ?? {}) : { and: all } }),
 		...(order_by === undefined ? {} : { order_by }),
-		...(indexed && text !== '' ? { search: text } : {})
+		...(indexed && text !== '' ? { search: text } : {}),
+		...(o.as_of === undefined ? {} : { as_of: o.as_of })
 	};
 }

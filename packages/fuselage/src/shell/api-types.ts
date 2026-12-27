@@ -5,7 +5,8 @@
 import { Schema, type Effect } from 'effect';
 import type { FileRef } from '@norbital-ai/store/kind';
 import { IntegrationScope, type Attachment } from '../decl/runtime/integration.ts';
-import { ClassifierConfig, ListeningScope } from '../engine/integrations/scope.ts';
+import { ClassifierConfigSchema } from '../decl/message-import.ts';
+import { ListeningScope } from '../engine/integrations/scope.ts';
 import { SyncDeadLetter, SyncHealth } from '../engine/sync/health-schema.ts';
 import type { Json } from '../decl/values.ts';
 import {
@@ -382,7 +383,7 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 				owner: NullableString,
 				active: Schema.Boolean,
 				listen: Schema.NullOr(ListeningScope),
-				classifier: Schema.NullOr(ClassifierConfig),
+				classifier: Schema.NullOr(ClassifierConfigSchema),
 				status: Schema.Json,
 				configuration: Schema.Json,
 				revision: Schema.Number,

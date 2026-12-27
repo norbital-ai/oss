@@ -17,6 +17,8 @@ Entries:
 - `@norbital-ai/providers/simulator` — `simulatedProviders()` and `startSimulator()` for running WhatsApp, Telegram and simulated-chat providers against the local channel simulator
 - `@norbital-ai/providers/openrouter` — OpenRouter chat and embeddings
 - `@norbital-ai/providers/openai` — OpenAI-compatible streamed chat, independent of the workspace engine
+- `@norbital-ai/providers/web` — public web pages, and the text of a PDF, Word, Excel or text file, each parsed in a
+  worker of its own
 - `@norbital-ai/providers/errors` — shared provider failures
 
 Each integration instance pairs with its own account and seals its credentials on the host; the

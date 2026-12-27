@@ -1,17 +1,17 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Option, Result, Schema } from 'effect';
 import {
+	classifier_of,
 	files_of,
 	handle_key,
 	id_of,
 	message_import_allows,
 	message_import_where,
-	parse_classifier,
 	parse_import_start,
 	sha256_hex,
 	type MessageImportCtx
 } from '../src/index.ts';
-import { ClassifierConfigSchema, ImportStartSchema } from '../src/decl/message-import.ts';
+import { ImportStartSchema } from '../src/decl/message-import.ts';
 import { Refusal } from '../src/decl/errors/refusal.ts';
 import { Verdict } from '../src/decl/access/policy.ts';
 import { resolveImportStart } from '../src/engine/integrations/import-start.ts';
@@ -185,20 +185,16 @@ describe('ImportStartSchema & message import helpers', () => {
 	);
 });
 
-describe('ClassifierConfigSchema & parse_classifier', () => {
-	it('distinguishes absent null/undefined from valid configs and rejects unexpected types as None', () => {
-		expect(parse_classifier(null)).toEqual(Option.some(null));
-		expect(parse_classifier(undefined)).toEqual(Option.some(null));
-		expect(parse_classifier({ enabled: false })).toEqual(Option.some({ enabled: false }));
-		expect(parse_classifier({ enabled: true, guidance: 'Ignore receipts' })).toEqual(
-			Option.some({ enabled: true, guidance: 'Ignore receipts' })
-		);
-		expect(Option.isNone(parse_classifier({ enabled: 'yes' }))).toBe(true);
-		expect(Option.isNone(parse_classifier(42))).toBe(true);
-		expect(Option.isNone(parse_classifier('off'))).toBe(true);
-		expect(Option.isNone(parse_classifier({}))).toBe(true);
-		expect(Schema.is(ClassifierConfigSchema)({ enabled: true })).toBe(true);
-	});
+describe('classifier_of', () => {
+	it.effect('reads a stored setting with its words; one that is absent or cannot be read is on', () =>
+		Effect.gen(function* () {
+			const stored = { enabled: true, guidance: 'Orders', let_in: ['quote'], keep_out: ['sale'] };
+			expect(yield* classifier_of(stored)).toEqual(stored);
+			expect(yield* classifier_of({ enabled: false })).toEqual({ enabled: false });
+			for (const value of [null, undefined, 42, 'off', {}, { enabled: 'yes' }])
+				expect(yield* classifier_of(value)).toEqual({ enabled: true });
+		})
+	);
 });
 
 describe('handle_key & files_of', () => {

@@ -33,6 +33,10 @@
 		"./openai": {
 			"types": "./build/openai/index.d.ts",
 			"default": "./build/openai/index.js"
+		},
+		"./web": {
+			"types": "./build/web/index.d.ts",
+			"default": "./build/web/index.js"
 		}
 	},
 	"files": [
@@ -45,13 +49,17 @@
 		"prepack": "bun run turbo run build --filter=@norbital-ai/providers"
 	},
 	"dependencies": {
+		"@effect/platform-node": "catalog:",
 		"@modelcontextprotocol/client": "2.4.0",
 		"@norbital-ai/host-api": "workspace:*",
 		"@norbital-ai/store": "workspace:*",
 		"effect": "catalog:",
+		"exceljs": "4.4.0",
 		"imapflow": "2.12.2",
+		"mammoth": "1.13.0",
 		"mssql": "12.8.3",
 		"nodemailer": "10.6.1",
+		"pdfjs-dist": "6.5.438",
 		"postal-mime": "4.2.1",
 		"web-push": "^4.0.0"
 	},
@@ -59,7 +67,6 @@
 		"@whiskeysockets/baileys": "7.0.0-rc14"
 	},
 	"devDependencies": {
-		"@effect/platform-node": "catalog:",
 		"@effect/vitest": "catalog:",
 		"@getdial/sdk": "0.46.1",
 		"@googleapis/chat": "51.4.1",

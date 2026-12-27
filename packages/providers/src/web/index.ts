@@ -1,7 +1,8 @@
 import { Effect } from 'effect';
-import { FacilityFailure, type PortFailure, type WebPage } from '../index.ts';
-import { read_public_page } from './net.ts';
+import { FacilityFailure, type PortFailure, type WebPage } from '@norbital-ai/host-api';
+import { read_public_page } from '@norbital-ai/host-api/node/net';
 import { extractDocumentText } from './documents.ts';
+export { extractDocumentText };
 /** A fetched public web page or document with its final URL, extracted text body, content type, SHA-256 digest and optional page count. */
 export type PublicPage = {
 	readonly url: string;

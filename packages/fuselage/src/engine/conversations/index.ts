@@ -41,8 +41,8 @@ import { LIMITS } from '../contracts.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { AgentEngine } from '../agent/index.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
+import { ClassifierConfigSchema, type ClassifierConfig } from '../../decl/message-import.ts';
 import {
-	ClassifierConfig,
 	classifierEnabled,
 	emailRecipientsOf,
 	ListeningScope,
@@ -189,7 +189,7 @@ export function conversations(cfg: ConversationsConfig) {
 		const classifier =
 			row.classifier === null
 				? null
-				: yield* Schema.decodeUnknownEffect(ClassifierConfig)(row.classifier).pipe(
+				: yield* Schema.decodeUnknownEffect(ClassifierConfigSchema)(row.classifier).pipe(
 						Effect.mapError((error) =>
 							FuselageError.make(
 								'corrupt',

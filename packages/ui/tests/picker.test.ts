@@ -207,3 +207,53 @@ test('a read-only team shows the selected label without a copy action or a searc
 		target.remove();
 	}
 });
+
+test('a picker of approved rows still names a chosen row that waits for approval', async () => {
+	const target = document.body.appendChild(document.createElement('div'));
+	const asked: unknown[] = [];
+	const app = mount(Harness, {
+		target,
+		props: {
+			query: ({ companies }) => {
+				const as_of =
+					typeof companies === 'object' && companies !== null && 'as_of' in companies
+						? companies.as_of
+						: undefined;
+				asked.push(as_of);
+				return Effect.succeed({
+					companies: {
+						rows:
+							as_of === 'approved'
+								? [{ id: 'c1', name: 'Approved Co' }]
+								: [{ id: 'c2', name: 'Waiting Co' }],
+						next: null
+					}
+				});
+			},
+			catalog: {
+				companies: { label: ['name'], record_label: 'record.name', fields: { name: { kind: 'text' } } }
+			},
+			part: 'picker',
+			view: Picker,
+			props: { of: 'companies', value: 'c2', as_of: 'approved', on_change: () => {} }
+		}
+	});
+	try {
+		await vi.waitFor(() => {
+			flushSync();
+			assert.match(target.textContent ?? '', /Waiting Co/);
+		});
+		element(target, '[role=combobox]').click();
+		await tick();
+		await vi.waitFor(() => {
+			flushSync();
+			const offered = element(document, '[role=listbox]').textContent ?? '';
+			assert.match(offered, /Approved Co/);
+			assert.doesNotMatch(offered, /Waiting Co/);
+		});
+		assert.deepEqual(new Set(asked), new Set(['approved', undefined]));
+	} finally {
+		await unmount(app);
+		target.remove();
+	}
+});

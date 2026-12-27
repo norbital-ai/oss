@@ -4,6 +4,7 @@ import { Ai } from '../src/engine/ports.ts';
 import { Agents, Conversations } from '../src/engine/services.ts';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { id_of } from '../src/decl/id.ts';
+import { classifier_verdicts, type ClassifierConfig } from '../src/decl/message-import.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { teams_sql } from './support/teams.ts';
@@ -16,7 +17,6 @@ import {
 	matchesListeningScope,
 	normalizeClassifierConfig,
 	normalizeListeningScope,
-	wordsVerdict,
 	type ListeningScope
 } from '../src/engine/integrations/scope.ts';
 import { Port, type AiRequest, type AiResponse, type DecisionRequest } from '@norbital-ai/host-api';
@@ -187,11 +187,21 @@ describe('channel auto-processing config helpers', () => {
 
 	it('matches whole words and phrases in any case, and characters written without spaces', () => {
 		const words = { enabled: true, let_in: ['purchase order', '报价'], keep_out: ['sale'] };
-		expect(wordsVerdict(words, 'Our Purchase  Order is attached')).toBe('in');
-		expect(wordsVerdict(words, '请报价四十把椅子')).toBe('in');
-		expect(wordsVerdict(words, 'Big SALE on every purchase order')).toBe('out');
-		expect(wordsVerdict(words, 'Who is in sales?')).toBe('open');
-		expect(wordsVerdict(null, 'Big sale')).toBe('open');
+		const said = (config: ClassifierConfig | null, ...texts: string[]) =>
+			classifier_verdicts(config, texts, { going: true });
+		expect(
+			said(words, 'Our Purchase  Order is attached', '请报价四十把椅子', 'Big SALE on every purchase order')
+		).toEqual(['in', 'in', 'out']);
+		expect(said(words, 'Who is in sales?')).toEqual(['open']);
+		expect(said(null, 'Big sale')).toEqual(['open']);
+	});
+
+	it('lets in what follows a let-in message when only words decide, and leaves it to the guidance when there is any', () => {
+		const words = { enabled: true, let_in: ['quote'], keep_out: ['sale'] },
+			texts = ['Morning', 'Send a quote', 'For 40 chairs', 'Big sale', 'By Friday'];
+		expect(classifier_verdicts(words, texts, { going: false })).toEqual(['out', 'in', 'open', 'out', 'open']);
+		expect(classifier_verdicts(words, ['Morning'], { going: true })).toEqual(['open']);
+		expect(classifier_verdicts({ ...words, guidance: 'Orders' }, ['Morning'], { going: false })).toEqual(['open']);
 	});
 
 	it('leaves out a sender named as an exception, whoever else is let in', () => {

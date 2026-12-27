@@ -34,6 +34,8 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		where?: WhereOf<C> & Json;
 		/** Row order; defaults to the label. */
 		order_by?: OrderByOf<C> & Json;
+		/** `'approved'` offers the rows without what still waits for approval; the chosen row is shown either way. */
+		as_of?: 'approved';
 		/** Rows shown per search (default 20); never caps what is searched. */
 		limit?: number;
 		/** The id on the control, for `<label for>`; an enclosing `FieldControl` supplies one. */
@@ -73,6 +75,7 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 		label,
 		where,
 		order_by,
+		as_of,
 		limit = 20,
 		id = claimFieldControl(),
 		readonly,
@@ -166,9 +169,9 @@ Picks one row of a model by searching it through the viewer's own read grant; th
 						? label_read(
 								host.catalog,
 								of,
-								picker_read(target, readFields, { where: filter, order_by, limit }, q)
+								picker_read(target, readFields, { where: filter, order_by, limit, as_of }, q)
 							)
-						: { [of]: picker_read(target, readFields, { where: filter, order_by, limit }, q) },
+						: { [of]: picker_read(target, readFields, { where: filter, order_by, limit, as_of }, q) },
 					host.catalog
 				)
 			);

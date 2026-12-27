@@ -25,6 +25,7 @@ const manifest: EngineManifest = {
 		leaves: {
 			description: 'Leaves',
 			record_label: 'record.name',
+			search: { text: ['name'] },
 			fields: { name: { kind: 'text' }, days: { kind: 'int' } }
 		},
 		steps: {
@@ -202,6 +203,11 @@ layer(workspace, { excludeTestServices: true })("as_of 'approved'", (it) => {
 				const name: string = 'snapshot';
 				return reviewer.run(name, { min }, Schema.String);
 			};
+			// a picker searches it as typed: what waits is found by what was approved, and a held create is not offered
+			const found = (search: string) =>
+				reviewer.wire_query({ leaves: { as_of: 'approved', search, fields: ['name', 'days'], limit: 5 } });
+			expect(yield* found('annual')).toMatchObject({ leaves: { rows: [{ name: 'annual', days: 2 }] } });
+			expect(yield* found('new')).toMatchObject({ leaves: { rows: [] } });
 			// a server automation reads the exact same approved snapshot under its declared policies
 			expect(yield* runSnapshot(1)).toBe(asApproved);
 

@@ -5,11 +5,8 @@
 <script lang="ts">
 	import { Textarea } from '@norbital-ai/ui';
 	import { Stack } from '@norbital-ai/ui/layout';
-	import {
-		classifierEnabled,
-		normalizeClassifierConfig,
-		type ClassifierConfig
-	} from '../../engine/integrations/scope.ts';
+	import type { ClassifierConfig } from '../../decl/message-import.ts';
+	import { classifierEnabled, normalizeClassifierConfig } from '../../engine/integrations/scope.ts';
 	import EntryList from './EntryList.svelte';
 
 	let {

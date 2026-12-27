@@ -194,7 +194,8 @@ layer(
 							{ title: 'S2 00:00:01', level: 7, from: 2, to: 2 }
 						],
 						tables: 0,
-						images: ['image-1.png']
+						images: ['image-1.png'],
+						no_text: []
 					},
 					transcript: {
 						duration_ms: 3000,
@@ -235,18 +236,29 @@ layer(
 						ingest: () => Effect.succeed({ unsupported: 'no parser for CAD drawings' })
 					})).output
 				).toEqual({ kind: 'unsupported', message: 'no parser for CAD drawings' });
-				const json = { sheets: [{ name: 'Rates', columns: ['Item'], rows: [['Labour']] }] };
-				expect(
-					(yield* run((file) => ({ file, options: {} }), {
-						ingest: () =>
-							Effect.succeed({
-								kind: 'data',
-								json,
-								images: [],
-								meta: { stats: { pages: null, bytes: 5, cpuMs: 0, wallMs: 1 } }
-							})
-					})).output
-				).toEqual({ kind: 'data', json });
+				const answered = (json: Json) =>
+					Effect.map(
+						run((file) => ({ file, options: {} }), {
+							ingest: () =>
+								Effect.succeed({
+									kind: 'data',
+									json,
+									images: [],
+									meta: { stats: { pages: null, bytes: 5, cpuMs: 0, wallMs: 1 } }
+								})
+						}),
+						({ output }) => output
+					);
+				const sheets = [
+					{
+						name: 'Rates',
+						columns: ['A', 'B'],
+						rows: [['Labour', null], ['Fitter', 12.5]],
+						merges: [{ row: 0, col: 0, rows: 1, cols: 2 }]
+					}
+				];
+				expect(yield* answered({ sheets })).toEqual({ kind: 'sheets', sheets });
+				expect(yield* answered({ rates: [1, 2] })).toEqual({ kind: 'json', json: { rates: [1, 2] } });
 				seen.length = 0;
 				expect(
 					(yield* run((file) => ({ file, options: { speakers: 'two' } }), {

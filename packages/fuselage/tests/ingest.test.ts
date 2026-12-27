@@ -121,7 +121,7 @@ describe('windows', () => {
 			'</section>',
 			...scan(4)
 		].join('\n');
-		expect(indexOf(pdf).no_text).toBe('1–2, 4');
+		expect(indexOf(pdf).no_text).toEqual([1, 2, 4]);
 		expect(summary(indexOf(pdf), undefined)).toContain('no text on pages 1–2, 4');
 		expect(grep(pdf, 'bond', 30).hits[0]?.page).toBe(3);
 		expect(grep(pdf, 'bond|no text', 30).total).toBe(4);
@@ -167,7 +167,8 @@ describe('what the HTML holds', () => {
 				{ title: 'Slide 2', level: 7, from: 9, to: 11 }
 			],
 			tables: 2,
-			images: ['image-1.png', 'image-2.png']
+			images: ['image-1.png', 'image-2.png'],
+			no_text: []
 		});
 		const pdf = indexOf(
 			[
@@ -265,7 +266,8 @@ describe('local ingests and the steering message', () => {
 				{ title: '1.4.1 Rates', level: 3, from: 1410, to: 1500 }
 			],
 			tables: 9,
-			images: Array.from({ length: 63 }, (_, n) => `image-${n + 1}.png`)
+			images: Array.from({ length: 63 }, (_, n) => `image-${n + 1}.png`),
+			no_text: []
 		};
 		expect(summary(index, undefined)).toBe('180 pages · 14,200 lines · 63 images · 9 tables');
 		expect(outlineMap(index)).toBe('L1–212 Cover · L213–1,880 1 Scope (1.4 Pricing L1,402–1,690)');

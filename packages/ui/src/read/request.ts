@@ -14,6 +14,7 @@ export type Layer = {
 	readonly after?: string | undefined;
 	readonly query?: string | undefined;
 	readonly search?: Json | undefined;
+	readonly as_of?: 'approved' | undefined;
 };
 /** A read request as views build it: root and layer paths to their layers. */
 export type Request = { readonly [path: string]: Layer };

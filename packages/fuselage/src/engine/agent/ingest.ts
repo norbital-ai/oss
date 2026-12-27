@@ -7,7 +7,9 @@ import { Deferred, Effect, Option, Schema } from 'effect';
 import type { Json } from '../../decl/values.ts';
 import {
 	IngestIndexSchema,
+	IngestSheetSchema,
 	type IngestIndex,
+	type IngestSheet,
 	type Transcript
 } from '../../decl/runtime/facilities.ts';
 import { type Ingested, uuidv7 } from '@norbital-ai/host-api';
@@ -165,9 +167,7 @@ export function indexOf(html: string): IngestIndex {
 		outline,
 		tables: html.match(/<table\b/g)?.length ?? 0,
 		images: [...new Set(imageNames(html))],
-		...(textless.length === 0
-			? {}
-			: { no_text: pageRanges(textless.map(({ value }) => Number(value))) })
+		no_text: textless.map(({ value }) => Number(value))
 	};
 }
 /** An audio ingest's transcript from its speaker sections (none: not a recording); its length is the last segment's end. */
@@ -482,21 +482,13 @@ export const summary = (index: IngestIndex, transcript: Transcript | undefined):
 		`${n(index.lines)} lines`,
 		...counted(index.images.length, 'images'),
 		...counted(index.tables, 'tables'),
-		...(index.no_text === undefined ? [] : [`no text on pages ${index.no_text}`])
+		...(index.no_text.length === 0 ? [] : [`no text on pages ${pageRanges(index.no_text)}`])
 	].join(' · ');
-const Sheet = Schema.Struct({
-	name: Schema.String,
-	hidden: Schema.optionalKey(Schema.Boolean),
-	formulas: Schema.optionalKey(Schema.Array(Schema.Struct({ cell: Schema.String, formula: Schema.String }))),
-	columns: Schema.Array(Schema.String),
-	rows: Schema.Array(Schema.Array(Schema.Json)),
-	images: Schema.optionalKey(
-		Schema.Array(Schema.Struct({ name: Schema.String, row: Schema.Number, col: Schema.Number }))
-	)
-});
-type Sheet = typeof Sheet.Type;
-const sheets = Schema.decodeUnknownOption(Schema.Struct({ sheets: Schema.Array(Sheet) }));
-const sheetSummary = ({ name, hidden, columns, rows, formulas = [], images = [] }: Sheet) => ({
+/** A data ingest's sheets; none for a JSON file. */
+export const sheetsOf = Schema.decodeUnknownOption(
+	Schema.Struct({ sheets: Schema.Array(IngestSheetSchema) })
+);
+const sheetSummary = ({ name, hidden, columns, rows, formulas = [], images = [] }: IngestSheet) => ({
 	name,
 	...(hidden ? { hidden: true } : {}),
 	columns,
@@ -516,18 +508,18 @@ const sheetSummary = ({ name, hidden, columns, rows, formulas = [], images = [] 
  * not the data) and image anchors; other JSON, its start.
  */
 export function dataSummary(json: Json): Json {
-	const data = sheets(json);
+	const data = sheetsOf(json);
 	if (Option.isSome(data)) return data.value.sheets.map(sheetSummary);
 	const text = JSON.stringify(json);
 	return { json: text.length > 2000 ? `${text.slice(0, 2000)}…` : text, bytes: text.length };
 }
-const sheetLine = ({ name, hidden, rows, formulas = [] }: Sheet) => {
+const sheetLine = ({ name, hidden, rows, formulas = [] }: IngestSheet) => {
 	const computed = formulas.length === 0 ? '' : `, ${plural(formulas.length, 'formula')}`;
 	return `${name} (${hidden ? 'hidden, ' : ''}${plural(rows.length, 'row')}${computed})`;
 };
 /** A data ingest in one line: its sheets with their row counts, or a JSON value's size. */
 export function dataLine(json: Json): string {
-	const data = sheets(json);
+	const data = sheetsOf(json);
 	return Option.isNone(data)
 		? `a JSON value (${n(JSON.stringify(json).length)} bytes)`
 		: data.value.sheets.map(sheetLine).join(' · ');

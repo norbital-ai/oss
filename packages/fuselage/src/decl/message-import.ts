@@ -16,15 +16,16 @@ export { ImportStartSchema };
 /** A decoded `sys_integration.import_start` boundary. */
 export type ImportStart = typeof ImportStartSchema.Type;
 
-/**
- * Decoded schema for `sys_integration.classifier` matching the protocol classifier configuration:
- * `{ enabled: boolean, guidance?: string }`.
- */
+/** What gets through a channel connection (`sys_integration.classifier`), for its envoys and automations alike. */
 export const ClassifierConfigSchema = Schema.Struct({
-	/** Whether captured messages flow through automatic buffering, classification, and processing. */
+	/** Whether captured messages flow through automatic buffering, classification and processing (`true` by default; `false` stores history only). */
 	enabled: Schema.Boolean,
-	/** Optional guidance steering what to keep or ignore during classification. */
-	guidance: Schema.optionalKey(Schema.String)
+	/** What gets through, in the administrator's words: System 1 judges by it each message the words below leave open. */
+	guidance: Schema.optionalKey(Schema.String),
+	/** Words and phrases that let a message through. Without `guidance`, only they and what follows them get through. */
+	let_in: Schema.optionalKey(Schema.Array(Schema.String)),
+	/** Words and phrases that keep a message out, `let_in` or not. */
+	keep_out: Schema.optionalKey(Schema.Array(Schema.String))
 });
 /** A decoded `sys_integration.classifier` configuration. */
 export type ClassifierConfig = typeof ClassifierConfigSchema.Type;
@@ -41,15 +42,52 @@ export const parse_import_start = (
 	Schema.decodeUnknownResult(NullableImportStart)(value ?? null);
 
 /**
- * Decodes a raw `sys_integration.classifier` JSON value into an `Option`:
- * - `Option.some(null)` when absent (`null` or `undefined`);
- * - `Option.some(config)` when a valid `ClassifierConfig`;
- * - `Option.none()` when the value has an unexpected type or shape (never silently coerced to `null`).
+ * A connection's `sys_integration.classifier` as its configuration: on, with nothing kept out, when it holds none. One
+ * that cannot be read is on as well, with a warning in the log.
  */
-export const parse_classifier = (value: unknown): Option.Option<ClassifierConfig | null> =>
-	value === null || value === undefined
-		? Option.some(null)
-		: Schema.decodeUnknownOption(ClassifierConfigSchema)(value);
+export const classifier_of = Effect.fnUntraced(function* (
+	value: unknown
+): Effect.fn.Return<ClassifierConfig> {
+	const decoded = Schema.decodeUnknownOption(Schema.NullishOr(ClassifierConfigSchema))(value);
+	if (Option.isNone(decoded))
+		yield* Effect.logWarning('A connection’s auto-processing setting cannot be read; it stays on', value);
+	return Option.getOrUndefined(decoded) ?? { enabled: true };
+});
+
+/** Whether `text` holds `word` in any case: as a whole word in a script with capitals, anywhere in one without (Chinese, Thai). */
+const holds = (text: string, word: string): boolean => {
+	const spaced = '[\\p{Lu}\\p{Ll}\\p{N}]',
+		edge = new RegExp(spaced, 'u'),
+		body = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+	return new RegExp(
+		`${edge.test([...word].at(0) ?? '') ? `(?<!${spaced})` : ''}${body}${edge.test([...word].at(-1) ?? '') ? `(?!${spaced})` : ''}`,
+		'iu'
+	).test(text);
+};
+
+/**
+ * What a connection's words say of one conversation's messages, oldest first, each its subject and text: let `in`, kept
+ * `out`, or left `open` to System 1. Words that let in, with no guidance to judge the rest, keep out all but them and what
+ * follows them; `going`: a message of this conversation got through shortly before. Fuselage has already asked this of a
+ * message whose `addressed` is true, and let it in.
+ */
+export const classifier_verdicts = (
+	config: ClassifierConfig | null,
+	texts: readonly string[],
+	{ going }: { readonly going: boolean }
+): readonly ('in' | 'out' | 'open')[] => {
+	const { let_in = [], keep_out = [], guidance } = config ?? {},
+		only = let_in.length > 0 && guidance === undefined;
+	let through = going;
+	return texts.map((text) => {
+		if (keep_out.some((word) => holds(text, word))) return 'out';
+		if (let_in.some((word) => holds(text, word))) {
+			through = true;
+			return 'in';
+		}
+		return only && !through ? 'out' : 'open';
+	});
+};
 
 /** Minimal account slice (`sys_integration`) checked by `message_import_allows` and `message_import_where`. */
 export type MessageImportAccount = {
