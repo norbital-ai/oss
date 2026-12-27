@@ -308,7 +308,11 @@ const viaHostApi = async (
 	if (founder._tag !== 'Founded') throw new Error('The fixture founder was not created.');
 	const workspace = await HOST_API.activate(portsOf(facilities, release, hostPorts, calls, scope), { signal });
 	// Preview handoffs use the activated host's identity, outside the shell's sign-in handler.
-	expect((await workspace.identity.mint(founder.user, { signal }))?.user).toBe(founder.user);
+	const minted = await workspace.identity.mint(founder.user, { signal });
+	expect(minted?.user).toBe(founder.user);
+	// an administrator may use the browser: their host lets them sign in to sites by hand
+	const signedIn = new Request(PUBLIC_URL, { headers: { cookie: `__Secure-fuselage-session=${minted?.token}` } });
+	expect(await workspace.identity.authority(signedIn, { signal })).toMatchObject({ admin: true, browser: true });
 	return {
 		calls,
 		sent,

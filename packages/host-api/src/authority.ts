@@ -44,6 +44,8 @@ export const Authority = Schema.Struct({
 	})),
 	/** Set when the caller is the agent acting for its member; a host holds live-changing work from it. */
 	agent: Schema.optionalKey(AgentMark),
+	/** Set for a member who may use the browser tool: the host lets them sign in to sites for the agent (`ShellPorts.browser_sign_ins`). */
+	browser: Schema.optionalKey(Schema.Literal(true)),
 	/** Set on a render grant's requests (a record printed by the host's browser): the run's reads, no visit of its own. */
 	render: Schema.optionalKey(Schema.Literal(true)),
 	/** Per model, the read queries the caller holds (`default`, a named one); each query's grant is the release's. */

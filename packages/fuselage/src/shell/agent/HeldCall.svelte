@@ -1,4 +1,4 @@
-<!-- What a held call would do, in the form its kind reads best: rows of an act, notes, a request through a connection, else its input. -->
+<!-- What a held call would do, in the form its kind reads best: rows of an act, notes, a request through a connection, a change of a signed-in site, else its input. -->
 <script lang="ts">
 	import { Badge, Icon, record_labels, StructuredData, type UiContext } from '@norbital-ai/ui';
 	import type { HeldCall } from '../../protocol/schema.ts';
@@ -7,8 +7,9 @@
 	import Chevron from './Chevron.svelte';
 	import { memoryNotes, scopeWords } from './confirm.ts';
 	import { object_of, text_of } from './json.ts';
+	import type { Json } from '../../decl/values.ts';
 	import ResultView from './ResultView.svelte';
-	import { requestOf } from './steps.ts';
+	import { requestOf, siteChange } from './steps.ts';
 
 	let {
 		ctx,
@@ -27,6 +28,7 @@
 	/** What the request's one line says, or nobody need read. */
 	const SHOWN: ReadonlySet<string> = new Set(['method', 'path', 'op', 'table', 'output']);
 	const request = $derived(call.name === 'request' ? object_of(call.input) : null);
+	const change = $derived(call.name === 'signed_in' ? siteChange(object_of(call.input)) : null);
 	const labels = $derived.by(() => {
 		const { fuselage, kinds } = ctx.ui;
 		return fuselage === undefined
@@ -37,6 +39,20 @@
 				);
 	});
 </script>
+
+{#snippet more(title: string, value: Json)}
+	<details class="text-xs text-muted-foreground">
+		<summary
+			class="flex cursor-pointer list-none items-center gap-1.5 py-0.5 hover:text-foreground [&::-webkit-details-marker]:hidden"
+		>
+			<Chevron />
+			<span>{title}</span>
+		</summary>
+		<div class="mt-1 max-h-48 min-w-0 overflow-auto">
+			<StructuredData {ctx} {value} name={title} frame={false} />
+		</div>
+	</details>
+{/snippet}
 
 {#if call.name === 'act'}
 	<ActInput {ctx} input={call.input} {card} {busy} {t} />
@@ -72,18 +88,17 @@
 			<span class="min-w-0 truncate text-foreground" title={target}>{target}</span>
 		</div>
 		{#if Object.keys(op).some((part) => !SHOWN.has(part))}
-			<details class="text-xs text-muted-foreground">
-				<summary
-					class="flex cursor-pointer list-none items-center gap-1.5 py-0.5 hover:text-foreground [&::-webkit-details-marker]:hidden"
-				>
-					<Chevron />
-					<span>{t('Request details')}</span>
-				</summary>
-				<div class="mt-1 max-h-48 min-w-0 overflow-auto">
-					<StructuredData {ctx} value={op} name={t('Request')} frame={false} />
-				</div>
-			</details>
+			{@render more(t('Request details'), op)}
 		{/if}
+	</div>
+{:else if change !== null}
+	<div class="space-y-1.5 px-3 py-2 text-xs" data-confirm-site>
+		<div class="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+			<Icon name="lucide:globe" class="size-3.5 shrink-0" />
+			<span class="min-w-0 font-mono wrap-anywhere">{change.site}</span>
+		</div>
+		<p class="font-medium text-foreground wrap-anywhere">{change.what}</p>
+		{@render more(t('Steps'), change.steps)}
 	</div>
 {:else}
 	<div class="grid gap-1.5 px-3 py-2 text-xs">

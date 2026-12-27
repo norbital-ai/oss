@@ -4,7 +4,7 @@ import type { PageFuselage } from '../page/page-fuselage.ts';
 import type { Actor } from './access/actor.ts';
 import type { QueryRead, Writer } from './ctx.ts';
 import type { QueryName, ReadableName } from './names.ts';
-import type { IngestOptions } from '@norbital-ai/host-api';
+import type { BrowserSnapshot, BrowserStep, IngestOptions } from '@norbital-ai/host-api';
 import type { Browser, Call, DocumentOptions, DocumentSource, Files, Geo, Ingest, Request, Web } from './runtime/facilities.ts';
 import type { FileRef, Id } from './values.ts';
 import type { WorkspaceClient } from './workspace-client.ts';
@@ -25,6 +25,12 @@ export type ScriptCtx<Kind extends Actor['kind'] = Actor['kind']> = Pick<
 		readonly web: Web;
 		readonly geo: Geo;
 		readonly browser: Omit<Browser, 'download'> & { download: Call<[url: string], FileRef> };
+		/** The browser the person signed in to sites with by hand: it reads the sites they allowed; the person confirms each change there. */
+		readonly signed_in: Pick<Browser, 'navigate' | 'snapshot' | 'close'> & {
+			sites: Call<[], readonly string[]>;
+			act: Call<[steps: readonly BrowserStep[], change?: { readonly site: string; readonly what: string }], BrowserSnapshot>;
+			download: Call<[url: string], FileRef>;
+		};
 		readonly files: Omit<Files, 'put'> & {
 			put: Call<[bytes: Uint8Array, options: { name: string; mime: string }], FileRef>;
 		};

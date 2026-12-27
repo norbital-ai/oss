@@ -1038,6 +1038,8 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	Tests: '测试',
 	'Tests failed': '测试失败',
 	'Used the browser': '使用了浏览器',
+	'Read a site as you': '以您的身份读取了网站',
+	'Changed a site as you': '以您的身份更改了网站',
 	'Looked up the workspace': '查询了工作区',
 	'Deleted source': '删除了源代码',
 	'Read a web page': '阅读了网页',
@@ -1290,6 +1292,9 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'My connections': '我的连接',
 	'Your own accounts: you connect them, and they sync for you alone. They never send messages on your behalf.':
 		'您自己的账号：由您连接，只为您同步，绝不会代您发送消息。',
+	'Sites Norbius can read as you': 'Norbius 可以您的身份读取的网站',
+	'Sign in to a site by hand and allow it. Norbius asks you before it changes anything there.':
+		'您亲自登录网站并允许使用。Norbius 更改任何内容前都会先征得您的同意。',
 	'No personal connections are configured for your role.': '您的角色未配置个人连接。',
 	'Workspace connections': '工作区连接',
 	Channels: '渠道',

@@ -832,6 +832,7 @@ describe('code-mode linear trace rail, loop collapsing, scope labels, and hostil
 		// an MCP call asks by the tool it names
 		expect(scopeWords('mcp:google-docs.update_doc')).toBe('update doc');
 		expect(scopeWords('settings:set_agent')).toBe('Change Assistant settings');
+		expect(scopeWords('browser:my_portal.test')).toBe('Change my_portal.test');
 		expect(scopeWords(undefined)).toBe('');
 
 		const zh = (key: string) =>

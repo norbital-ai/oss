@@ -30,6 +30,15 @@ export const FACILITIES = [
 	'geo.search',
 	'geo.reverse'
 ] as const satisfies readonly FacilityMember[];
+/** The browser a person signed in to sites with by hand: a script's alone, no automation has it. */
+export const SIGNED_IN = [
+	'signed_in.sites',
+	'signed_in.navigate',
+	'signed_in.snapshot',
+	'signed_in.act',
+	'signed_in.download',
+	'signed_in.close'
+] as const;
 /** The writes of one `ctx.create.<model>` or `ctx.transaction`, as `WRITES` sends them. */
 const writeCalls = Schema.decodeUnknownSync(
 	Schema.Array(
@@ -72,7 +81,7 @@ export const CLIENT_CALLS: { readonly [member: string]: Entry } = {
 	),
 	request: { entry: 'request', input: ([to = null, op = null]) => ({ to, op }) },
 	...Object.fromEntries(
-		FACILITIES.map((member) => [
+		[...FACILITIES, ...SIGNED_IN].map((member) => [
 			member,
 			{ entry: member.slice(0, member.indexOf('.')), input: (args: readonly Json[]) => ({ member, args }) }
 		])

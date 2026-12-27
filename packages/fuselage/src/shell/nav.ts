@@ -277,6 +277,8 @@ export type ShellBoot = {
 	envoys: { readonly [envoy: string]: string };
 	/** Personal integration definitions this member may connect in `/connections` (empty when the workspace declares none). */
 	personal_connections?: readonly string[];
+	/** The host's page where this member signs in to sites by hand for Norbius (`ShellPorts.browser_sign_ins`); absent for one without the browser. */
+	browser_sign_ins?: string;
 	/** The VAPID public key to subscribe this device to notices with, or `null` when the host sends no push. */
 	push: string | null;
 	/** The staff member's transactional notification preferences and available contact destinations. */

@@ -8,7 +8,7 @@ import {
 } from '@norbital-ai/host-api';
 import { LIMITS } from '../../contracts.ts';
 import { AuditRead, LogsRead } from '../../../protocol/workspace-client.ts';
-import { FACILITIES } from '../client-calls.ts';
+import { FACILITIES, SIGNED_IN } from '../client-calls.ts';
 import { FILE_SHAPE, RUN_JS } from '../run-js.ts';
 import { MODULE_NAMES } from '../skills.generated.ts';
 import { JOBS } from './jobs.ts';
@@ -248,6 +248,14 @@ export const filesTool = facility('files', 'Reads and keeps files.');
 export const convertTool = facility('convert', 'Makes documents, and reads them.', { audiences: PEOPLE });
 export const geoTool = facility('geo', 'Finds places.', { audiences: PEOPLE });
 
+export const signedInTool = defineTool('signed_in', {
+	caller: 'client',
+	policy: { audiences: ['staff'] },
+	behavior: { data: true },
+	description: 'Reads the sites the person signed in to, and changes them with their yes.',
+	parameters: Schema.Struct({ member: Schema.Literals(SIGNED_IN), args: Schema.Array(ToolJson) })
+});
+
 export const requestTool = defineTool('request', {
 	caller: 'client',
 	policy: { audiences: ['staff'] },
@@ -261,7 +269,7 @@ export const viewPageTool = defineTool('view_page', {
 	policy: { audiences: ['staff', 'system'] },
 	behavior: { data: true },
 	description:
-		"See a page as a picture, with a workspace page's text: a page of the workspace, live or in a preview, or without workspace the one ctx.browser has open. ctx.browser acts on it next.",
+		"See a page as a picture, with a workspace page's text: a page of the workspace, live or in a preview, or without workspace the one ctx.browser has open. ctx.browser acts on it next. signed_in: the one ctx.signed_in has open.",
 	parameters: Schema.Struct({
 		workspace: Schema.optionalKey(
 			Schema.Struct({
@@ -271,7 +279,8 @@ export const viewPageTool = defineTool('view_page', {
 				),
 				device: Schema.optionalKey(Schema.Literals(['desktop', 'tablet', 'phone']))
 			})
-		)
+		),
+		signed_in: Schema.optionalKey(Schema.Boolean)
 	})
 });
 
@@ -606,6 +615,7 @@ const allTools = (manage: boolean) => [
 	filesTool,
 	convertTool,
 	geoTool,
+	signedInTool,
 	requestTool,
 	viewPageTool,
 	ffmpegTool,

@@ -71,7 +71,7 @@ const LONG_CALL = 500;
 
 /** The members of `ctx` beside records, with what their types cannot say: `about` is for who holds a call that answers `answer`. */
 const MEMBERS: readonly {
-	readonly group: 'runs' | 'logs' | 'audit' | 'settings' | 'web' | 'browser' | 'files' | 'convert' | 'geo';
+	readonly group: 'runs' | 'logs' | 'audit' | 'settings' | 'web' | 'browser' | 'signed_in' | 'files' | 'convert' | 'geo';
 	readonly answer?: keyof typeof CLIENT_ANSWERS;
 	readonly about: string;
 }[] = [
@@ -97,6 +97,12 @@ const MEMBERS: readonly {
 		answer: 'BrowserSnapshot',
 		about:
 			"A browser of its own, unseen by the person, open until close, with its own sign-ins. text is the page with a [ref] on each control; find and from narrow it."
+	},
+	{
+		group: 'signed_in',
+		answer: 'BrowserSnapshot',
+		about:
+			"The sites the person signed in to by hand and allowed, sites(), read as them; no other address opens, and it runs no script. The person confirms every act that is more than hover, scroll and wait: act([{ click: \"e5\" }], { site, what: \"Confirm order 1042\" }), one change to a call, what in their words; press takes { ref, key }. A sign-in page, or a page not shown: ask them to sign in again under My connections."
 	},
 	{ group: 'files', about: "Stored files, by the value a file field holds. get ≤4 MiB; put keeps a file as the person's." },
 	{
@@ -193,6 +199,10 @@ const PARTS: { readonly [name: string]: { readonly use: string; readonly ask?: s
 	browser: {
 		use: 'a browser of its own, and downloads',
 		ask: 'Does the request need a public web page to be used or downloaded from, not only read?'
+	},
+	signed_in: {
+		use: 'the outside sites the person signed in to, read as them',
+		ask: 'Does the request need an outside site, portal or web account where the person has a sign-in of their own?'
 	},
 	files: {
 		use: 'stored files: their bytes, pictures, saving one',

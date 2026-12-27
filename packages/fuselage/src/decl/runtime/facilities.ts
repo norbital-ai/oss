@@ -286,11 +286,11 @@ export type Call<A extends unknown[], R> = {
 };
 type Out<O> = O & Checked<InputKind, O, Exact<O, ValidInput<O>>>;
 
-// ── browser: a run-scoped tab, closed when the run's scope ends ──
+// ── browser: a run's own tab, closed when the run's scope ends ──
 /**
  * `ctx.browser` (automations, model effects and Norbius's scripts; the host must provide the facility): the run's own browser tab. Use
- * `ctx.web.read` for page text that needs no interaction. It has no person's cookies: its profile is
- * `BROWSER_RUN_PROFILE + run.id`, sealed under the tenant's browser key and closed when the run ends.
+ * `ctx.web.read` for page text that needs no interaction. It has no person's cookies: each automation has a browser of its own
+ * (`BROWSER_RUN_PROFILE`), whose sign-ins are kept, sealed, from one run to the next; a run's tab closes when the run ends.
  * `navigate` opens an http(s) URL; `snapshot`, `act` and `evaluate` read and act on it; `close` closes it now.
  * `download` keeps the media file at a URL (an image, audio, video, a PDF, or a CAD model or drawing, at most 100 MiB,
  * judged by its bytes) as a stored file owned by `for`: it streams into the store, so no bytes reach the run, and it

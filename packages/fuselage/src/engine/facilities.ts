@@ -468,7 +468,12 @@ function facility_dispatch(ports: FacilityPorts): Facilities['Service']['dispatc
 				case 'browser.act': {
 					const profile = yield* decode(Schema.String, first, 'browser.act takes a profile');
 					const steps = yield* decode(BrowserSteps, given, 'browser.act takes steps');
-					return answered(yield* ports.browser.act(profile, steps));
+					const { site } = yield* decode(
+						Schema.Struct({ site: Schema.optionalKey(Schema.String) }),
+						call.args[2] ?? {},
+						'browser.act takes { site? }'
+					);
+					return answered(yield* ports.browser.act(profile, steps, site));
 				}
 				case 'browser.evaluate': {
 					const profile = yield* decode(Schema.String, first, 'browser.evaluate takes a profile');

@@ -22,6 +22,10 @@ export function permissionScopesOf(name: string, input: Json): readonly string[]
 	if (name === 'sync' && isObj(input)) return [`sync:${String(input['model'])}.${String(input['sync'])}`];
 	if (name === 'settings' && isObj(input) && typeof input['op'] === 'string')
 		return [`settings:${input['op']}`];
+	if (name === 'signed_in' && isObj(input)) {
+		const [, change] = Array.isArray(input['args']) ? input['args'] : [];
+		if (isObj(change) && typeof change['site'] === 'string') return [`browser:${change['site']}`];
+	}
 	if (name === 'mcp' && isObj(input)) return [`mcp:${String(input['server'])}.${String(input['tool'])}`];
 	return [`tool:${name}`];
 }

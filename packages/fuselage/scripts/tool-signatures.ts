@@ -12,7 +12,7 @@ const path = (relative: string) => fileURLToPath(new URL(`../src/${relative}`, i
 const OUT = path('engine/agent/tools.generated.ts');
 const PROBE = path('decl/code-mode.probe.ts'),
 	/** The members of `ctx` whose types no workspace's models change, each with the answer whose fields its calls spell again. */
-	MEMBERS: { readonly [member: string]: string | null } = { runs: 'Run', logs: 'LogLine', audit: 'AuditLine', settings: 'Settings', web: null, browser: 'BrowserSnapshot', files: null, convert: null, geo: null },
+	MEMBERS: { readonly [member: string]: string | null } = { runs: 'Run', logs: 'LogLine', audit: 'AuditLine', settings: 'Settings', web: null, browser: 'BrowserSnapshot', signed_in: 'BrowserSnapshot', files: null, convert: null, geo: null },
 	/** What `ctx` answers that no workspace's models change, by the name the reference gives it. */
 	ANSWERS = { Approval: 'ApprovalView', Revision: 'Decl.Revision', Run: 'RunView', LogLine: 'Client.LogLine', AuditLine: 'Client.AuditLine', Settings: 'Client.SettingsNow', BrowserSnapshot: 'Host.BrowserSnapshot' } as const,
 	/** What a field may be is said out of so few choices; past them, and for what is inside a field, its name. */

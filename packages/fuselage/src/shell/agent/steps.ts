@@ -90,6 +90,20 @@ const memberOf = (a: JsonObject) => {
 	return { member: text_of(a['member']).split('.')[1] ?? '', first, options: object_of(options) };
 };
 
+/** A change of a site the person signed in to (`ctx.signed_in.act`): where, what in Norbius's words, and its steps, a file by its name. */
+export const siteChange = (a: JsonObject) => {
+	const { first, options } = memberOf(a);
+	return {
+		site: text_of(options['site']),
+		what: text_of(options['what']),
+		steps: objects_of(first).map((step) =>
+			step['upload'] === undefined
+				? step
+				: { upload: objects_of(object_of(step['upload'])['files']).map(field('name')) }
+		)
+	};
+};
+
 const VIEWS: { readonly [tool: string]: View } = {
 	query: (a) => ({
 		icon: 'lucide:database',
@@ -187,6 +201,12 @@ const VIEWS: { readonly [tool: string]: View } = {
 					verb: 'Used the browser',
 					target: Array.isArray(first) ? `${first.length} steps` : member === 'navigate' ? text_of(first) : ''
 				};
+	},
+	signed_in: (a) => {
+		const { site, what } = siteChange(a);
+		return what === ''
+			? { icon: 'lucide:globe', verb: 'Read a site as you', target: text_of(memberOf(a).first) }
+			: { icon: 'lucide:globe', verb: 'Changed a site as you', target: `${site}: ${what}` };
 	},
 	mcp: (a) => ({ icon: 'lucide:plug-zap', verb: humanise(text_of(a['tool'])), target: handle_words(text_of(a['server'])) }),
 	view_page: reads('lucide:app-window', 'Viewed a page', (a) => text_of(object_of(a['workspace'])['path'])),
