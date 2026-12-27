@@ -301,11 +301,14 @@ export class Browser extends Context.Service<
 		) => Effect.Effect<BrowserSnapshot, PortFailure>;
 		readonly act: (
 			profile: string,
-			steps: readonly BrowserStep[]
+			steps: readonly BrowserStep[],
+			site?: string
 		) => Effect.Effect<BrowserSnapshot, PortFailure>;
 		readonly evaluate: (profile: string, expression: string) => Effect.Effect<Json, PortFailure>;
 		readonly screenshot: (profile: string) => Effect.Effect<Uint8Array, PortFailure>;
 		readonly download: (profile: string, url: string) => Effect.Effect<Downloaded, PortFailure>;
+		/** The sites a person signed in to by hand and lets the agent use; absent when the host has no such browser. */
+		readonly signIns?: (person: string) => Effect.Effect<readonly string[], PortFailure>;
 	}
 >()('fuselage/Browser') {
 	static fromAbi(port: BrowserPort | Off): Layer.Layer<Browser> {
@@ -335,6 +338,7 @@ export class Browser extends Context.Service<
 			});
 		}
 		const openWorkspace = port.open_workspace?.bind(port),
+			signIns = port.sign_ins?.bind(port),
 			close = port.close.bind(port),
 			snapshot = (read: (signal: AbortSignal) => PromiseLike<unknown>) =>
 				Port.fromPromise(read, BrowserSnapshotSchema, 'browser'),
@@ -343,8 +347,8 @@ export class Browser extends Context.Service<
 					snapshot((signal) => port.navigate(profile, to, find, signal)),
 				snapshot: (profile: string, options: { readonly find?: string; readonly from?: number }) =>
 					snapshot((signal) => port.snapshot(profile, options, signal)),
-				act: (profile: string, steps: readonly BrowserStep[]) =>
-					snapshot((signal) => port.act(profile, steps, signal)),
+				act: (profile: string, steps: readonly BrowserStep[], site?: string) =>
+					snapshot((signal) => port.act(profile, steps, signal, site)),
 				evaluate: lift('browser', port.evaluate.bind(port)),
 				screenshot: lift('browser', port.screenshot.bind(port)),
 				download: lift('browser', port.download.bind(port)),
@@ -359,6 +363,12 @@ export class Browser extends Context.Service<
 				: {
 						openWorkspace: (profile: string, target: BrowserWorkspaceTarget, caller: BrowserCaller) =>
 							snapshot((signal) => openWorkspace(profile, target, caller, signal))
+					}),
+			...(signIns === undefined
+				? {}
+				: {
+						signIns: (person: string) =>
+							Port.fromPromise((signal) => signIns(person, signal), Schema.Array(Schema.String), 'browser')
 					}),
 			scoped: (profile) => {
 				const session: BrowserSession = {

@@ -590,6 +590,8 @@
 
 	// A preview contains application modules only, without workspace or account controls.
 	const previewEnv = $derived(boot?.workspace.live !== undefined);
+	/** Whether this member has anything in My connections: an account of their own to connect, or the browser they sign in to sites with. */
+	const connects = $derived((boot?.personal_connections?.length ?? 0) > 0 || boot?.browser_sign_ins !== undefined);
 	const current = $derived(
 		preview_route(route(config.manifest, url, boot?.host_surfaces), previewEnv)
 	);
@@ -1479,11 +1481,11 @@
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
-	{:else if current.kind === 'connections' && (boot?.personal_connections?.length ?? 0) > 0 && fuselage}
+	{:else if current.kind === 'connections' && connects && fuselage}
 		{#await import('./integration/PersonalConnections.svelte')}
 			{@render openingFeature()}
 		{:then { default: PersonalConnections }}
-			<PersonalConnections ctx={pageContext()} {t} />
+			<PersonalConnections ctx={pageContext()} browser={boot?.browser_sign_ins} {t} />
 		{:catch error}
 			{@render failedFeature(error)}
 		{/await}
@@ -1777,7 +1779,7 @@
 					on_theme={chooseTheme}
 					{chimes}
 					{awaiting}
-					{...(boot?.personal_connections?.length ?? 0) > 0 &&
+					{...connects &&
 					!previewEnv &&
 					boot?.actor?.kind === 'member' &&
 					!boot.actor.external

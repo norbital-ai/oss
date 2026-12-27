@@ -301,6 +301,7 @@ export const ShellBootAnswer: Schema.Decoder<ShellBoot> = Schema.Struct({
 	),
 	envoys: Schema.Record(Schema.String, Schema.String),
 	personal_connections: Schema.optionalKey(Strings),
+	browser_sign_ins: Optional,
 	push: NullableString,
 	notifications: Schema.optionalKey(
 		Schema.Struct({

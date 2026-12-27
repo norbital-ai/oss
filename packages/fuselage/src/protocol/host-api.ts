@@ -37,6 +37,7 @@ import type { Json } from '../decl/values.ts';
 import { RateWindows } from '../engine/access/rate.ts';
 import { triggers_of } from '../engine/runs/queue.ts';
 import { branchNextDue } from '../engine/runs/timers.ts';
+import { signsIn } from '../engine/agent/browser.ts';
 import { captureIdentity, restoreIdentity } from '../engine/identity/maintenance.ts';
 import {
 	founder_bootstrap,
@@ -302,7 +303,10 @@ const laneKey = ({ release, scope }: Pick<HostPorts, 'release' | 'scope'>) => JS
 const hostAuthority = (authority: EngineAuthority | null) =>
 	authority === null
 		? Effect.succeed(null)
-		: Schema.decodeUnknownEffect(Authority)(authority).pipe(
+		: Schema.decodeUnknownEffect(Authority)({
+				...authority,
+				...(signsIn(authority) ? { browser: true } : {})
+			}).pipe(
 				Effect.mapError((cause) => FuselageError.make('internal', 'decode', cause.message))
 			);
 const activation = (ports: HostPorts, artifact: Artifact) =>

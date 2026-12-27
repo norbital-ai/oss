@@ -105,6 +105,11 @@ export type ShellPorts = {
 	 */
 	readonly billing?: string;
 	/**
+	 * Where a person signs in to sites by hand and chooses those the agent may read as them (`BrowserPort.sign_ins`); "My
+	 * connections" links there for who may use the browser. A host without one sets none.
+	 */
+	readonly browser_sign_ins?: string;
+	/**
 	 * The shell's Feedback dialog: `send` takes what a person wrote, `sent` answers what that person sent before and
 	 * what became of each. Without a host override Fuselage stores feedback in the workspace Bulletin.
 	 */

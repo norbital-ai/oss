@@ -66,6 +66,9 @@ export function scopeWords(
 			return t('{decision} approval').replace('{decision}', t(humanise(name)));
 		case 'settings:':
 			return t(SETTINGS_WORDS[name] ?? 'Change {name}').replace('{name}', words);
+		// a site is an address, not a handle: its letters stay
+		case 'browser:':
+			return t('Change {name}').replace('{name}', name);
 		case 'tool:':
 			return words;
 		case 'mcp:':

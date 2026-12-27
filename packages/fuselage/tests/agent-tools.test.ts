@@ -459,8 +459,9 @@ const transforming = (
 });
 /** A page as a browser shows it. */
 const page = (url: string) => ({ url, title: null, text: 'Page' });
-/** A host's browser that only says where each call went. */
-const browsing = (calls: Json[] = []): Browser['Service'] => ({
+/** A host's browser that only says where each call went; with `sites`, one the person signed in to those with by hand. */
+const browsing = (calls: Json[] = [], sites?: readonly string[]): Browser['Service'] => ({
+	...(sites === undefined ? {} : { signIns: () => Effect.succeed(sites) }),
 	navigate: (profile, to) =>
 		Effect.sync(() => {
 			const url = 'url' in to ? to.url : 'about:blank';
@@ -473,9 +474,9 @@ const browsing = (calls: Json[] = []): Browser['Service'] => ({
 			return { ...page('https://live.test/app/x'), page: 'ok' };
 		}),
 	snapshot: () => Effect.succeed(page('https://law.example/')),
-	act: (profile, steps) =>
+	act: (profile, steps, site) =>
 		Effect.sync(() => {
-			calls.push({ profile, steps: steps.length });
+			calls.push({ profile, steps: steps.length, ...(site === undefined ? {} : { site }) });
 			return page('https://law.example/');
 		}),
 	evaluate: () => Effect.succeed(null),
@@ -698,6 +699,77 @@ describe('native question and browser boundaries', () => {
 			expect(calls.at(-1)).toEqual({ profile, path: '/app/x', conversation: 'c1' });
 			expect(yield* result(x, 'view_page', { workspace: { environment: 'live', path: '//evil.example' } })).toMatchObject({
 				result: { error: expect.stringContaining("Invalid parameters for tool 'view_page'") }
+			});
+		})
+	);
+	it.effect('the browser a person signed in to is theirs alone, in the app, where the host has one', () =>
+		Effect.gen(function* () {
+			const offered = (over: Parameters<typeof ctx>[0], browser = browsing([], ['portal.test'])) =>
+				Effect.map(
+					Effect.flatMap(ctx(over, { browser }), (x) => described(x, 'ctx.signed_in')),
+					(told) => told.includes('\n  act(')
+				);
+			const { authority } = yield* ctx();
+			for (const over of [{}, { authority: member({ tools: ['browser'] }) }]) expect(yield* offered(over)).toBe(true);
+			for (const over of [
+				{ authority: member() },
+				{ authority: member({ tools: ['browser'], external: true }) },
+				{ authority: { ...authority, preview: { by: 'admin', team: null } } },
+				{ authority: { ...authority, agent: { conversation: 'c1' } } },
+				{
+					authority: { ...authority, actor: { kind: 'system' as const, run: 'r', by: { automation: 'nightly' } } },
+					audience: 'system' as const
+				},
+				{
+					authority: { ...authority, actor: { kind: 'envoy' as const, envoy: 'desk', instance: 'wa', sender: '+65', member: null } },
+					audience: 'channel' as const
+				},
+				{ inApp: false },
+				{ mode: 'plan' as const }
+			])
+				expect(yield* offered(over)).toBe(false);
+			// an older host names no sites
+			expect(yield* offered({}, browsing())).toBe(false);
+		})
+	);
+	it.live('a signed-in site is read without a card; a change there waits for the person, who may allow that site alone', () =>
+		Effect.gen(function* () {
+			const calls: Json[] = [],
+				browser = browsing(calls, ['portal.test', 'bank.test']),
+				profile = 'signed_in:ann\u0000c1',
+				x = yield* ctx({}, { browser }),
+				confirms = (site: string) => `await ctx.signed_in.act([{ click: 'e5' }], { site: '${site}', what: 'Confirm order 1042' })`;
+			expect(yield* called(x, '(await ctx.signed_in.sites()).join()')).toMatchObject({ result: 'portal.test,bank.test' });
+			yield* called(x, "await ctx.signed_in.navigate('https://portal.test/orders')");
+			yield* called(x, "await ctx.signed_in.act([{ hover: 'e1' }])");
+			const read = [
+				{ profile, to: 'https://portal.test/orders' },
+				{ profile, steps: 1 }
+			];
+			expect(calls).toEqual(read);
+			for (const [code, why] of [
+				["await ctx.signed_in.act([{ click: 'e5' }])", 'take { site, what }'],
+				["await ctx.signed_in.act([{ press: 'Enter' }], { site: 'portal.test', what: 'Send' })", 'names its control'],
+				[confirms('mail.test'), 'mail.test is no site the person allowed']
+			] as const)
+				expect(yield* called(x, code)).toMatchObject({ result: { error: expect.stringContaining(why) } });
+			expect(yield* called(yield* ctx({ child: true }, { browser }), confirms('portal.test'))).toMatchObject({
+				result: { error: expect.stringContaining('Subagents change nothing') }
+			});
+			expect(yield* called(x, confirms('portal.test'))).toMatchObject({
+				confirm: true,
+				inner: { name: 'signed_in' },
+				scope: 'browser:portal.test'
+			});
+			expect(calls).toEqual(read);
+			const granted = new Set(expandPermissionScope('browser:portal.test')),
+				allowed = yield* ctx({ approved: (name, input) => scopeMatches(granted, name, input) }, { browser });
+			yield* called(allowed, confirms('portal.test'));
+			expect(calls).toEqual([...read, { profile, steps: 1, site: 'portal.test' }]);
+			expect(yield* called(allowed, confirms('bank.test'))).toMatchObject({ confirm: true, scope: 'browser:bank.test' });
+			expect(yield* result(x, 'view_page', { signed_in: true })).toMatchObject({ result: { files: [{ mime: 'image/png' }] } });
+			expect(yield* result(x, 'view_page', { signed_in: true, workspace: { environment: 'live' } })).toMatchObject({
+				result: { error: expect.stringContaining('opens no page of the workspace') }
 			});
 		})
 	);

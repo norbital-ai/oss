@@ -1,7 +1,14 @@
-// `ctx.web`, `ctx.browser`, `ctx.files`, `ctx.convert`, `ctx.geo` and `ctx.request` of a script: an automation's own calls,
+// `ctx.web`, `ctx.browser`, `ctx.signed_in`, `ctx.files`, `ctx.convert`, `ctx.geo` and `ctx.request` of a script: an automation's own calls,
 // answered by the dispatcher its runs use, over the files the person may read. What one makes joins their conversation's files.
-import { Effect } from 'effect';
-import { FacilityFailure, Port, type PortFailure } from '@norbital-ai/host-api';
+import { Effect, Option, Schema } from 'effect';
+import {
+	BrowserStepSchema,
+	changes_page,
+	FacilityFailure,
+	Port,
+	type PortFailure,
+	signed_in_browser_profile
+} from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import { type CrossAnswer, facility_wall_ms } from '../../contracts.ts';
 import type { EngineError } from '../../errors.ts';
@@ -10,16 +17,17 @@ import { factsOf } from '../../facility-facts.ts';
 import { instanceRequest, instancesOf, requestKind } from '../../integrations/instances.ts';
 import { layered } from '../../manifest.ts';
 import type { FacilityCall } from '../../services.ts';
-import { browserProfile } from '../browser.ts';
+import { browserProfile, signsIn } from '../browser.ts';
 import { isObj } from '../json.ts';
 import { type Consent, memberId } from './consent.ts';
-import { browserTool, convertTool, filesTool, geoTool, requestTool, viewPageTool, webTool } from './definitions.ts';
+import { browserTool, convertTool, filesTool, geoTool, requestTool, signedInTool, viewPageTool, webTool } from './definitions.ts';
 import { canRead, recordFile, storeFile } from './files.ts';
 import { attach, err, type Handling, ok, reachesWeb, told } from './helpers.ts';
 import { withFiles } from './host.ts';
 import { type AddTool, CallBytes, type ToolContext } from './types.ts';
 
 const PLANNING = 'Plan mode changes nothing: put it in the plan.';
+const BROWSER_WALL = facility_wall_ms('browser.navigate') ?? 0;
 
 /** A crossing's answer as the tool's, its bytes beside the call's. */
 const answerOf = Effect.fnUntraced(function* (answer: CrossAnswer): Handling {
@@ -49,6 +57,14 @@ const profileOf = ({ audience, authority: a, conv, engine, mode }: ToolContext):
 	(audience === 'system' || a.admin || a.capabilities.tools.includes('browser'))
 		? browserProfile(a.actor, conv.id)
 		: undefined;
+
+const stepsOf = Schema.decodeUnknownOption(Schema.Array(BrowserStepSchema));
+const Said = Schema.String.check(Schema.isPattern(/\S/));
+/** What the card of a change on a signed-in site says: where, and what in the person's words. */
+const changeOf = Schema.decodeUnknownOption(Schema.Struct({ site: Said, what: Said }));
+
+const notAllowed = (site: string, sites: readonly string[]) =>
+	`${site} is no site the person allowed: ${sites.join(', ') || 'none is'}. They sign in and allow one in My connections.`;
 
 /** `browses`: the person's scripts have the whole of `ctx.browser`, not its `download` alone. */
 export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): { readonly browses: boolean } {
@@ -94,20 +110,64 @@ export function bindFacilities(x: ToolContext, add: AddTool, consent: Consent): 
 			return cross({ _tag: member, args: member === 'convert.document' ? [first, owned(options)] : args });
 		});
 	if (geo?.off !== true) add(geoTool, ({ member, args }) => cross({ _tag: member, args }));
-	if (profile !== undefined) bindViewPage(x, add, profile);
+	const person = memberId(x.authority),
+		signIns = x.engine.browser?.signIns,
+		// a person in the app, as themselves: a card can reach them, and nobody else holds their sign-ins
+		signedIn =
+			signIns !== undefined && person !== null && x.mode === 'agent' && x.audience === 'staff' && consent.attendance === 'person' && signsIn(x.authority)
+				? { profile: signed_in_browser_profile(person, x.conv.id), sites: signIns(person).pipe(Port.call('browser', BROWSER_WALL)) }
+				: undefined;
+	if (signedIn !== undefined)
+		add(signedInTool, function* ({ member, args }) {
+			const [first = null, options = null] = args;
+			switch (member) {
+				case 'signed_in.sites':
+					return ok(yield* signedIn.sites);
+				case 'signed_in.navigate':
+					return yield* cross({ _tag: 'browser.navigate', args: [signedIn.profile, ...args] });
+				case 'signed_in.snapshot':
+					return yield* cross({ _tag: 'browser.snapshot', args: [signedIn.profile, ...args] });
+				case 'signed_in.download':
+					return yield* cross({ _tag: 'browser.download', args: [signedIn.profile, first, owned()] });
+				case 'signed_in.close':
+					return yield* cross({ _tag: 'browser.close', args: [signedIn.profile] });
+				case 'signed_in.act': {
+					const steps = Option.getOrUndefined(stepsOf(first));
+					if (steps === undefined) return err('signed_in.act takes steps');
+					if (!steps.some(changes_page))
+						return yield* cross({ _tag: 'browser.act', args: [signedIn.profile, first] });
+					if (x.child) return err('Subagents change nothing on a site: return what you found to the main agent.');
+					if (steps.some((step) => 'press' in step && typeof step.press === 'string'))
+						return err('A press here names its control: { press: { ref, key } }.');
+					const change = Option.getOrUndefined(changeOf(options));
+					if (change === undefined)
+						return err('Steps that change a site take { site, what }: the site they are for, and what they do there, in words the person reads on the card.');
+					const { site } = change,
+						sites = yield* signedIn.sites;
+					if (!sites.includes(site)) return err(notAllowed(site, sites));
+					return (
+						consent.hold(signedInTool.name, { member, args }, 'change something on a site') ??
+						(yield* cross({ _tag: 'browser.act', args: [signedIn.profile, first, { site }] }))
+					);
+				}
+			}
+		});
+	if (profile !== undefined) bindViewPage(x, add, profile, signedIn?.profile);
 	return { browses: profile !== undefined };
 }
 
 /** The page the person's browser shows, brought into view: a picture cannot reach a script's caller by its value. */
-function bindViewPage(x: ToolContext, add: AddTool, profile: string): void {
+function bindViewPage(x: ToolContext, add: AddTool, own: string, signedIn: string | undefined): void {
 	const { browser } = x.engine,
 		{ authority: a, conv } = x;
 	if (browser === undefined) return;
-	const { openWorkspace } = browser,
-		wall = facility_wall_ms('browser.navigate') ?? 0;
+	const { openWorkspace } = browser;
 	add(
 		viewPageTool,
-		function* ({ workspace }) {
+		function* ({ workspace, signed_in = false }) {
+			const profile = signed_in ? signedIn : own;
+			if (profile === undefined) return err('There is no ctx.signed_in here.');
+			if (signed_in && workspace !== undefined) return err('ctx.signed_in opens no page of the workspace: leave signed_in out.');
 			if (workspace !== undefined && openWorkspace === undefined) return err('This host cannot open workspace pages.');
 			if (a.actor.kind === 'envoy') return err('An envoy opens no page.');
 			const page =
@@ -117,8 +177,8 @@ function bindViewPage(x: ToolContext, add: AddTool, profile: string): void {
 							actor: a.actor,
 							conversation: conv.id,
 							...(a.agent === undefined ? {} : { agent: a.agent })
-						}).pipe(Port.call('browser', wall));
-			const picture = { mime: 'image/png', bytes: yield* browser.screenshot(profile).pipe(Port.call('browser', wall)) },
+						}).pipe(Port.call('browser', BROWSER_WALL));
+			const picture = { mime: 'image/png', bytes: yield* browser.screenshot(profile).pipe(Port.call('browser', BROWSER_WALL)) },
 				attached = told(picture.bytes, attach(x.files, picture));
 			return ok(yield* withFiles(x, { shown: [{ name: 'page.png', ...picture }], kept: [] }, { ...page, attached }));
 		},

@@ -33,8 +33,8 @@ export type DownloadOptions = {
 	allow_loopback?: boolean;
 	max_bytes?: number;
 	idle_ms?: number;
-	/** The `cookie` header a request to this URL carries: asked per redirect hop, so each host gets only its own. */
-	cookie?: (url: URL) => string;
+	/** The `cookie` header a request to this URL carries: asked per redirect hop, so each host gets only its own. `null` refuses the hop. */
+	cookie?: (url: URL) => string | null;
 };
 /** A part is sent once it reaches this size (S3's smallest part but the last). */
 const DOWNLOAD_PART_BYTES = 5 * 1024 * 1024;
@@ -133,10 +133,13 @@ export const download_media = <U>(
 						return yield* Effect.fail(
 							FacilityFailure.invalid(`The URL redirected more than ${DOWNLOAD.redirects} times.`)
 						);
+					const cookie = options.cookie === undefined ? '' : options.cookie(target);
+					if (cookie === null)
+						return yield* Effect.fail(FacilityFailure.invalid(`The URL led to ${target.host}, which this download may not reach.`));
 					const response = yield* open(
 						target,
 						yield* addressesOf(target, options.allow_loopback ?? false),
-						options.cookie?.(target) ?? ''
+						cookie
 					).pipe(Effect.timeoutOrElse(stalled));
 					const status = response.statusCode ?? 0,
 						location = response.headers.location;

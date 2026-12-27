@@ -124,8 +124,8 @@ describe('fromAbi', () => {
 					expect(this).toBe(port);
 					return snapshot(profile);
 				},
-				async act(profile) {
-					return snapshot(profile);
+				async act(_profile, _steps, _signal, site = 'none') {
+					return snapshot(site);
 				},
 				async evaluate() {
 					return null;
@@ -135,6 +135,10 @@ describe('fromAbi', () => {
 				},
 				async download() {
 					return { ...blob, name: 'file.txt' };
+				},
+				async sign_ins(person) {
+					expect(this).toBe(port);
+					return [`${person}.example`];
 				},
 				async open_workspace(profile) {
 					expect(this).toBe(port);
@@ -165,6 +169,8 @@ describe('fromAbi', () => {
 						}
 					) ?? Effect.die('openWorkspace missing')
 				).toEqual(snapshot('reader'));
+				expect(yield* browser.act('reader', [{ click: 'e1' }], 'portal')).toEqual(snapshot('portal'));
+				expect(yield* browser.signIns?.('ann') ?? Effect.die('signIns missing')).toEqual(['ann.example']);
 				const session = yield* browser.scoped('scoped');
 				expect(yield* session.snapshot({})).toEqual(snapshot('scoped'));
 				yield* browser.close?.('reader') ?? Effect.die('close missing');

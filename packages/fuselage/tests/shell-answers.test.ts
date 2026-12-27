@@ -29,6 +29,7 @@ const boot = {
 		{ key: 'improvements', label: 'Improvements', icon: 'concept:agents', segment: 'improvements', badge: 2 }
 	],
 	personal_connections: ['personal_email'],
+	browser_sign_ins: '/__colony/browser',
 	notifications: {
 		channel: 'email',
 		approvals: true,

@@ -163,6 +163,7 @@ import {
 	type TourPlanStep,
 	type TourPlanStreamEvent
 } from './tour.ts';
+import { signsIn } from '../engine/agent/browser.ts';
 import { logPage, runLog } from '../engine/log.ts';
 import { auditLine, AuditRead, LogsRead } from '../protocol/workspace-client.ts';
 import { alertsState, saveAlertSettings } from '../engine/notifications/workspace.ts';
@@ -1114,6 +1115,7 @@ WHERE u.id = $1`,
 			...(c.ai === false ? { ai_unconfigured: true as const } : {}),
 			...(notice === null ? {} : { notice }),
 			...(c.client === undefined ? {} : { client: c.client }),
+			...(c.browser_sign_ins === undefined || !signsIn(auth) ? {} : { browser_sign_ins: c.browser_sign_ins }),
 			...(studio_bundle === null ? {} : { studio_bundle }),
 			...(host_surfaces.length === 0 ? {} : { host_surfaces }),
 			envoys: Object.fromEntries(runtimeEnvoys.map(({ id, name }) => [id, name]))
