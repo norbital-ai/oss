@@ -7,7 +7,7 @@
 <script lang="ts">
 	import { watch } from '@norbital-ai/ui/behaviors';
 	import { equal_json } from '@norbital-ai/store/kind';
-	import { fork, observe } from '@norbital-ai/ui/effect';
+	import { fork, observe, observe_once } from '@norbital-ai/ui/effect';
 	import { Effect, Stream } from 'effect';
 	import {
 		automation_outcome,
@@ -16,31 +16,38 @@
 		Badge,
 		Button,
 		Combobox,
+		confirm_action,
 		Dialog,
 		EmptyState,
 		Form,
 		Icon,
 		Input,
+		Sheet,
 		Show,
 		Table,
 		TableSkeleton,
 		Tabs,
+		toast,
 		viewState,
 		type Catalog,
 		type Offer,
 		type UiContext
 	} from '@norbital-ai/ui';
 	import { LogViewer } from '@norbital-ai/ui/logs';
-	import { Cluster } from '@norbital-ai/ui/layout';
+	import { Cluster, Inline, Stack } from '@norbital-ai/ui/layout';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { LIMITS } from '../../engine/contracts.ts';
 	import type { RunView } from '../../engine/runs/rows.ts';
+	import type {
+		QueueAutomationItem,
+		QueueAutomationTrigger
+	} from '../../protocol/shell-schemas.ts';
 	import type { Act } from '../Acts.svelte';
 	import Acts from '../Acts.svelte';
 	import DetailSheet from '../DetailSheet.svelte';
 	import type { ShellFuselage } from '../runtime.ts';
 	import { ConversationsReadAnswer, RunsReadAnswer, type ShellApi } from '../api-types.ts';
-	import { date_time, humanise_word } from '../i18n.ts';
+	import { date_time, humanise_word, time_ago } from '../i18n.ts';
 	import { automation_name } from '../logs/phrase.ts';
 	import {
 		applyPivotFilter,
@@ -72,6 +79,7 @@
 		on_tab,
 		on_run,
 		on_automation,
+		on_navigate = undefined,
 		on_conversation = null
 	}: {
 		ctx: UiContext;
@@ -90,9 +98,19 @@
 		on_tab?: (tab: 'runs' | 'automations') => void;
 		on_run: (id: string | null) => void;
 		on_automation?: (name: string | null) => void;
+		on_navigate?: ((href: string) => void) | undefined;
 		/** Opens a session or inference transcript in Norbius; `null` without Norbius. */
 		on_conversation?: ((id: string) => void) | null;
 	} = $props();
+
+	const automationsRead = observe_once(() => api.queue_automations());
+	const jobAutomations = $derived<readonly QueueAutomationItem[]>(
+		automationsRead.current?.automations ?? []
+	);
+	const disabledCount = $derived(automationsRead.current?.disabled_count ?? 0);
+	const jobByName = (name: string): QueueAutomationItem | undefined =>
+		jobAutomations.find((item) => item.name === name);
+	let togglingAutomation = $state<string | null>(null);
 
 	const runs = observe(() =>
 		fuselage.observe({ read: { m: 'runs', a: [{ limit: 500, brief: true }] } }, RunsReadAnswer)
@@ -368,6 +386,7 @@
 		mutationError ??
 			runs.error?.message ??
 			conversations.error?.message ??
+			automationsRead.error?.message ??
 			detail.error?.message ??
 			null
 	);
@@ -396,18 +415,95 @@
 	});
 	let chosen = $state<string | null>(null);
 	/** The automation whose native input form is open (one that needs a required input). */
-	let entering = $state<string | null>(null);
-	function closeAutomation(): void {
+	let entering = $state<{ readonly name: string; readonly allow_disabled: boolean } | null>(null);
+	function closeAutomationDialog(): void {
 		entering = null;
-		on_automation?.(null);
 	}
-	watch(
-		() => automation,
-		(name) => {
-			if (name !== null && startable.some((item) => item.name === name)) entering = name;
-			else if (name === null) entering = null;
-		}
+	const openedJobAutomation = $derived(
+		automation === null ? null : (jobByName(automation) ?? null)
 	);
+	/** Form context wrapper forwarding `allow_disabled: true` when an admin confirmed running an off job. */
+	const enteringCtx = $derived.by((): UiContext => {
+		if (entering === null || !entering.allow_disabled || ctx.ui.fuselage === undefined) return ctx;
+		const baseFuselage = ctx.ui.fuselage;
+		return {
+			...ctx,
+			ui: {
+				...ctx.ui,
+				fuselage: {
+					...baseFuselage,
+					run: (name, input) => fuselage.run(name, input, { allow_disabled: true })
+				}
+			}
+		};
+	});
+
+	const formatTrigger = (trigger: QueueAutomationTrigger): string => {
+		if (trigger.kind === 'cron') {
+			const zone =
+				typeof trigger.zone === 'string'
+					? trigger.zone
+					: `${trigger.zone.model}.${trigger.zone.field}`;
+			return `${t('Cron')} · ${trigger.cron} (${zone})`;
+		}
+		if (trigger.kind === 'time') {
+			const offset =
+				trigger.offset === undefined
+					? ''
+					: Array.isArray(trigger.offset)
+						? ` (${trigger.offset.join(', ')})`
+						: ` (${trigger.offset})`;
+			return `${t('Time')} · ${trigger.model}.${trigger.at}${offset}`;
+		}
+		const verbs = trigger.verbs.join(', ');
+		return `${t('Write')} · ${trigger.model}${verbs ? ` (${verbs})` : ''}`;
+	};
+
+	const toggleAutomation = Effect.fn('Runs.toggleAutomation')(function* (
+		item: QueueAutomationItem,
+		nextEnabled: boolean
+	) {
+		if (!item.can_toggle || togglingAutomation !== null) return;
+		mutationError = null;
+		if (!nextEnabled && item.waiting_count > 0) {
+			const confirmed = yield* confirm_action({
+				title: t('Turn off {name}?').replace('{name}', automationName(item.name)),
+				body:
+					item.waiting_count === 1
+						? t('Cron and triggers will stop, and 1 waiting run will be stopped.')
+						: t('Cron and triggers will stop, and {count} waiting runs will be stopped.').replace(
+								'{count}',
+								String(item.waiting_count)
+							),
+				confirm_label: t('Turn off'),
+				cancel_label: t('Cancel'),
+				destructive: true
+			});
+			if (!confirmed) return;
+		}
+		togglingAutomation = item.name;
+		const res = yield* Effect.result(api.set_automation_enabled(item.name, nextEnabled)).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					togglingAutomation = null;
+				})
+			)
+		);
+		if (res._tag === 'Failure') {
+			mutationError = res.failure.message;
+			return;
+		}
+		yield* automationsRead.refetch();
+		toast.success(
+			nextEnabled
+				? t('{name} turned on.').replace('{name}', automationName(item.name))
+				: res.success.stopped > 0
+					? t('{name} turned off ({count} waiting stopped).')
+							.replace('{name}', automationName(item.name))
+							.replace('{count}', String(res.success.stopped))
+					: t('{name} turned off.').replace('{name}', automationName(item.name))
+		);
+	});
 
 	// Local filter state for the run detail sheet's <LogViewer>.
 	const runLogCatalog: Catalog = {
@@ -457,22 +553,60 @@
 			: []
 	);
 	const automationRows = $derived(
-		startable.map((item) => ({
+		jobAutomations.map((item) => ({
 			id: item.name,
 			name: automationName(item.name),
 			handle: item.name,
-			description: item.description ? t(item.description) : ''
+			triggers:
+				item.triggers.length === 0
+					? t('Manual')
+					: item.triggers.map(formatTrigger).join(' · '),
+			last_run: item.last_run,
+			enabled: item.enabled,
+			can_toggle: item.can_toggle,
+			can_run: item.can_run,
+			item
 		}))
 	);
-	const runNow = Effect.fn('Runs.runNow')(function* (automation: string) {
+	type AutomationRow = (typeof automationRows)[number];
+	const runNow = Effect.fn('Runs.runNow')(function* (automationNameKey: string) {
 		mutationError = null;
-		if (startable.find((a) => a.name === automation)?.needs_input === true) {
-			entering = automation;
+		const job = jobByName(automationNameKey);
+		const isDisabled = job !== undefined && !job.enabled;
+		if (isDisabled) {
+			if (!admin) {
+				mutationError = t('This automation is turned off.');
+				return;
+			}
+			const confirmed = yield* confirm_action({
+				title: t('This automation is off — run once anyway?'),
+				body: t(
+					'{name} is currently turned off. Running it once now does not turn its schedule or triggers back on.'
+				).replace('{name}', automationName(automationNameKey)),
+				confirm_label: t('Run once'),
+				cancel_label: t('Cancel')
+			});
+			if (!confirmed) return;
+		}
+		const needsInput =
+			job?.needs_input ??
+			startable.find((a) => a.name === automationNameKey)?.needs_input === true;
+		if (needsInput) {
+			entering = { name: automationNameKey, allow_disabled: isDisabled };
 			return;
 		}
-		const o = yield* Effect.result(automation_outcome(fuselage.run(automation, {})));
+		const o = yield* Effect.result(
+			automation_outcome(
+				fuselage.run(
+					automationNameKey,
+					{},
+					isDisabled ? { allow_disabled: true } : undefined
+				)
+			)
+		);
 		if (o._tag === 'Failure') mutationError = o.failure.message;
 		else if (o.success.kind === 'refused') mutationError = o.success.message;
+		else yield* automationsRead.refetch();
 	});
 	const acts = (r: Pick<RunView, 'id' | 'status'>): Act[] => [
 		...(stoppable(r.status) ? [{ label: t('Stop'), run: () => fork(stop(r.id)) }] : []),
@@ -709,52 +843,191 @@
 </div>
 {/snippet}
 
-{#snippet automationsBody()}
-	<Table
-		{ctx}
-		of={automationRows}
-		key="queue_automations"
-		on_open={(row) => {
-			if (on_automation !== undefined) on_automation(row.handle);
-			else fork(runNow(row.handle));
-		}}
-		toolbar={{
-			title: t('Automations'),
-			description: t('Declared workspace automations you may start on demand.')
-		}}
-		columns={[
-			{ field: 'name', label: t('Automation') },
-			{ field: 'handle', label: t('Handle') },
-			{ field: 'description', label: t('Description') }
-		]}
-	>
-		{#snippet empty()}
-			<EmptyState
-				variant="inset"
-				icon="play"
-				title={t('No startable automations')}
-				hint={t('Automations declared for manual start appear here.')}
-			/>
-		{/snippet}
-	</Table>
+{#snippet automationNameCell({ row }: { row: AutomationRow; value: unknown })}
+	<div class="min-w-0">
+		<div class="truncate font-medium text-foreground">{row.name}</div>
+		{#if row.item.description}
+			<div class="truncate text-meta">{t(row.item.description)}</div>
+		{/if}
+	</div>
 {/snippet}
 
-{#if on_tab !== undefined}
-	<Tabs
-		level={2}
-		value={tab}
-		on_value_change={(next) => {
-			if (next === 'runs' || next === 'automations') on_tab(next);
-		}}
-		class="min-h-0 flex-1"
-		tabs={[
-			{ name: 'runs', title: t('Runs'), icon: 'lucide:play', body: runsBody },
-			{ name: 'automations', title: t('Automations'), icon: 'concept:automations', body: automationsBody }
-		]}
-	/>
-{:else}
-	{@render runsBody()}
-{/if}
+{#snippet automationLastRunCell({ row }: { row: AutomationRow; value: unknown })}
+	{#if row.last_run === null}
+		<span class="text-muted-foreground">—</span>
+	{:else}
+		{@const last = row.last_run}
+		<button
+			type="button"
+			onclick={(event) => {
+				event.stopPropagation();
+				on_run(last.id);
+			}}
+			class="inline-flex items-center gap-1.5 text-xs underline-offset-4 hover:underline"
+		>
+			<span
+				class={last.status === 'failed'
+					? 'font-medium text-destructive'
+					: last.status === 'succeeded'
+						? 'font-medium text-tone-success-text'
+						: 'text-muted-foreground'}
+			>
+				{words(last.status)}
+			</span>
+			<span class="text-muted-foreground tabular-nums">
+				· {time_ago(last.finished_at ?? last.due_at, fuselage.locale)}
+			</span>
+		</button>
+	{/if}
+{/snippet}
+
+{#snippet automationStatusCell({ row }: { row: AutomationRow; value: unknown })}
+	{#if row.can_toggle}
+		<button
+			type="button"
+			role="switch"
+			aria-checked={row.enabled}
+			aria-label={t('Toggle {name}').replace('{name}', row.name)}
+			disabled={togglingAutomation === row.handle}
+			data-automation-toggle={row.handle}
+			onclick={(event) => {
+				event.stopPropagation();
+				fork(toggleAutomation(row.item, !row.enabled));
+			}}
+			class="inline-flex items-center gap-2 rounded-md text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+		>
+			<span
+				class={[
+					'relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors',
+					row.enabled ? 'bg-primary' : 'bg-muted-foreground/30'
+				]}
+			>
+				<span
+					class={[
+						'inline-block size-3 rounded-full bg-background transition-transform',
+						row.enabled ? 'translate-x-4' : 'translate-x-0.5'
+					]}
+				></span>
+			</span>
+			<span class={row.enabled ? 'text-foreground' : 'text-muted-foreground'}>
+				{row.enabled ? t('On') : t('Off')}
+			</span>
+		</button>
+	{:else}
+		<Badge variant="outline" class={row.enabled ? '' : 'text-muted-foreground'}>
+			{row.enabled ? t('On') : t('Off')}
+		</Badge>
+	{/if}
+{/snippet}
+
+{#snippet automationActionsCell({ row }: { row: AutomationRow; value: unknown })}
+	{#if row.can_run}
+		<Button
+			variant="outline"
+			class="h-7 px-2.5 text-xs"
+			data-automation-run={row.handle}
+			onclick={(event: MouseEvent) => {
+				event.stopPropagation();
+				fork(runNow(row.handle));
+			}}
+		>
+			{t('Run now')}
+		</Button>
+	{/if}
+{/snippet}
+
+{#snippet automationsBody()}
+	<div class="flex flex-col gap-3" data-queue-automations>
+		{#if error !== null}
+			<p
+				role="alert"
+				class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+			>
+				{error}
+			</p>
+		{/if}
+		{#if automationsRead.loading && automationsRead.current === undefined}
+			<div role="status" aria-busy="true" aria-label={t('Loading…')}>
+				<TableSkeleton />
+			</div>
+		{:else}
+			<Table
+				{ctx}
+				of={automationRows}
+				key="queue_automations"
+				on_open={(row) => {
+					if (on_automation !== undefined) on_automation(row.handle);
+				}}
+				toolbar={{
+					title: t('Automations'),
+					description: t(
+						'Job automations declared in workspace source. Administrators can turn scheduled and event-triggered jobs off without a release.'
+					)
+				}}
+				columns={[
+					{ field: 'name', label: t('Automation'), cell: automationNameCell },
+					{ field: 'triggers', label: t('Triggers') },
+					{ field: 'last_run', label: t('Last run'), cell: automationLastRunCell },
+					{ field: 'enabled', label: t('Status'), cell: automationStatusCell },
+					{ field: 'id', label: t('Actions'), hide: 'narrow', cell: automationActionsCell }
+				]}
+			>
+				{#snippet empty()}
+					<EmptyState
+						variant="inset"
+						icon="play"
+						title={t('No job automations')}
+						hint={t('Scheduled, event-triggered, and manual job automations appear here.')}
+					/>
+				{/snippet}
+			</Table>
+		{/if}
+	</div>
+{/snippet}
+
+<div class="flex min-h-0 flex-1 flex-col gap-2">
+	{#if disabledCount > 0}
+		<div class="flex justify-end" data-queue-disabled-pill>
+			<button
+				type="button"
+				onclick={() => on_tab?.('automations')}
+				class="inline-flex items-center gap-1.5 rounded-full border border-tone-warning-border bg-tone-warning-bg px-2.5 py-1 text-xs font-medium text-tone-warning-text tabular-nums transition-colors hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+			>
+				<Icon name="lucide:triangle-alert" class="size-3.5 shrink-0" />
+				<span>
+					{disabledCount === 1
+						? t('1 automation turned off')
+						: t('{n} automations turned off').replace('{n}', String(disabledCount))}
+				</span>
+			</button>
+		</div>
+	{/if}
+
+	{#if on_tab !== undefined}
+		<Tabs
+			level={2}
+			value={tab}
+			on_value_change={(next) => {
+				if (next === 'runs' || next === 'automations') on_tab(next);
+			}}
+			class="min-h-0 flex-1"
+			tabs={[
+				{ name: 'runs', title: t('Runs'), icon: 'lucide:play', body: runsBody },
+				{
+					name: 'automations',
+					title:
+						jobAutomations.length > 0
+							? `${t('Automations')} (${jobAutomations.length})`
+							: t('Automations'),
+					icon: 'concept:automations',
+					body: automationsBody
+				}
+			]}
+		/>
+	{:else}
+		{@render runsBody()}
+	{/if}
+</div>
 
 {#if run !== null && one !== null}
 	{@const w = warnings(one)}
@@ -893,21 +1166,175 @@
 	</DetailSheet>
 {/if}
 
+<!-- Automation detail sheet (`/workspace/command-center/queue/automations/<name>`) -->
+<Sheet
+	open={openedJobAutomation !== null}
+	title={openedJobAutomation === null ? t('Automation') : automationName(openedJobAutomation.name)}
+	memory="queue-automation"
+	on_open_change={(next) => {
+		if (!next && openedJobAutomation !== null) on_automation?.(null);
+	}}
+>
+	{#if openedJobAutomation !== null}
+		{@const item = openedJobAutomation}
+		<Stack gap="lg" class="pb-6 text-sm" data-automation-detail={item.name}>
+			<div class="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
+				<div class="min-w-0 flex-1">
+					<code class="font-mono text-xs text-muted-foreground">{item.name}</code>
+					{#if item.description}
+						<p class="mt-1 text-meta">{t(item.description)}</p>
+					{/if}
+				</div>
+				<Inline gap="sm" align="center" class="shrink-0">
+					{#if item.can_toggle}
+						<button
+							type="button"
+							role="switch"
+							aria-checked={item.enabled}
+							aria-label={t('Toggle {name}').replace('{name}', automationName(item.name))}
+							disabled={togglingAutomation === item.name}
+							data-automation-detail-toggle
+							onclick={() => fork(toggleAutomation(item, !item.enabled))}
+							class="inline-flex items-center gap-2 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+						>
+							<span
+								class={[
+									'relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors',
+									item.enabled ? 'bg-primary' : 'bg-muted-foreground/30'
+								]}
+							>
+								<span
+									class={[
+										'inline-block size-3 rounded-full bg-background transition-transform',
+										item.enabled ? 'translate-x-4' : 'translate-x-0.5'
+									]}
+								></span>
+							</span>
+							<span>{item.enabled ? t('On') : t('Off')}</span>
+						</button>
+					{:else}
+						<Badge variant="outline">{item.enabled ? t('On') : t('Off')}</Badge>
+					{/if}
+					{#if item.can_run}
+						<Button onclick={() => fork(runNow(item.name))} data-automation-detail-run>
+							{t('Run now')}
+						</Button>
+					{/if}
+				</Inline>
+			</div>
+
+			{#if !item.enabled}
+				<div
+					role="status"
+					class="flex items-start gap-2 rounded-md border border-tone-warning-border bg-tone-warning-bg px-3 py-2 text-xs text-tone-warning-text"
+				>
+					<Icon name="lucide:pause-circle" class="mt-0.5 size-4 shrink-0" />
+					<span>
+						{t('This automation is turned off. Scheduled runs, timers, and record triggers will not pick it up.')}
+					</span>
+				</div>
+			{/if}
+
+			<Stack gap="xs">
+				<h3 class="text-overline">{t('Triggers')}</h3>
+				{#if item.triggers.length === 0}
+					<p class="text-meta">{t('Manual start only.')}</p>
+				{:else}
+					<ul class="space-y-1.5 text-xs text-foreground">
+						{#each item.triggers as trigger, idx (`${trigger.kind}-${idx}`)}
+							<li class="rounded-md border border-border bg-card px-3 py-2 font-mono">
+								{formatTrigger(trigger)}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</Stack>
+
+			<Stack gap="xs">
+				<h3 class="text-overline">{t('Queue state')}</h3>
+				<Inline gap="md" class="text-xs tabular-nums">
+					<span>
+						<span class="text-muted-foreground">{t('Waiting')}:</span>
+						<strong class="font-medium text-foreground">{item.waiting_count}</strong>
+					</span>
+					<span>
+						<span class="text-muted-foreground">{t('Running')}:</span>
+						<strong class="font-medium text-foreground">{item.running_count}</strong>
+					</span>
+				</Inline>
+			</Stack>
+
+			<Stack gap="xs">
+				<h3 class="text-overline">{t('Policies')}</h3>
+				{#if item.policies.length === 0}
+					<p class="text-meta">—</p>
+				{:else}
+					<div class="flex flex-wrap gap-1.5">
+						{#each item.policies as policy (policy)}
+							{#if admin && on_navigate !== undefined}
+								<button
+									type="button"
+									data-policy-chip={policy}
+									onclick={() =>
+										on_navigate(`/workspace/organization/policies/${encodeURIComponent(policy)}`)}
+									class="inline-flex items-center gap-1 rounded-badge border border-border bg-muted/50 px-2 py-0.5 font-mono text-micro text-foreground transition-colors hover:border-border-active hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+								>
+									<span>{policy}</span>
+									<Icon name="lucide:arrow-up-right" class="size-3 text-muted-foreground" />
+								</button>
+							{:else}
+								<Badge variant="outline" class="font-mono text-micro">{policy}</Badge>
+							{/if}
+						{/each}
+					</div>
+				{/if}
+			</Stack>
+
+			{#if item.last_run !== null}
+				{@const last = item.last_run}
+				<Stack gap="xs">
+					<h3 class="text-overline">{t('Last run')}</h3>
+					<button
+						type="button"
+						onclick={() => on_run(last.id)}
+						class="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:bg-surface-hover"
+					>
+						<span class="font-medium text-foreground">
+							{words(last.status)} · {causeWord(last.cause)}
+						</span>
+						<span class="text-muted-foreground tabular-nums">
+							{when(last.finished_at ?? last.due_at)}
+						</span>
+					</button>
+				</Stack>
+			{/if}
+		</Stack>
+	{/if}
+</Sheet>
+
 {#if entering !== null}
 	<Dialog.Root
 		open
 		on_open_change={(next) => {
-			if (!next) closeAutomation();
+			if (!next) closeAutomationDialog();
 		}}
 	>
 		<Dialog.Content class="max-w-xl" data-run-automation-form>
 			<Dialog.Header>
-				<Dialog.Title>{t('Run')} {automationName(entering)}</Dialog.Title>
-				<Dialog.Description
-					>{t('Fill in this automation’s input before it runs.')}</Dialog.Description
-				>
+				<Dialog.Title>{t('Run')} {automationName(entering.name)}</Dialog.Title>
+				<Dialog.Description>
+					{t('Fill in this automation’s input before it runs.')}
+				</Dialog.Description>
 			</Dialog.Header>
-			<Form {ctx} of={{ automation: entering }} submit={t('Run')} on_outcome={closeAutomation} />
+			<Form
+				ctx={enteringCtx}
+				of={{ automation: entering.name }}
+				submit={t('Run')}
+				on_outcome={() => {
+					closeAutomationDialog();
+					fork(automationsRead.refetch());
+				}}
+			/>
 		</Dialog.Content>
 	</Dialog.Root>
 {/if}

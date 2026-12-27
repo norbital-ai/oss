@@ -33,6 +33,7 @@ const cmpVal = (a: Value, b: Value): number =>
 				? a - b
 				: String(a).localeCompare(String(b)));
 
+/** Evaluates whether a local in-memory row satisfies a filter tree node against an optional clock. */
 export function matches(
 	row: { readonly [f: string]: Value },
 	n: Node,
@@ -240,6 +241,7 @@ export type LocalFilterField = {
 	optional?: boolean;
 };
 
+/** Extracts filterable field descriptors for a `$local` client-side model exposure. */
 export function localFilterFields(
 	model: string,
 	x: ModelExposure | undefined

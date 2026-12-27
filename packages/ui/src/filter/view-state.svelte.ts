@@ -54,8 +54,10 @@ function writeViewUrl(
 	return out;
 }
 
+/** Reactive filter, sort, and grouping controller returned by `viewState()`. */
 export type ViewState = ReturnType<typeof viewState>;
 
+/** Creates reactive filter, sort, and grouping state synchronized optionally with URL query parameters. */
 export function viewState(
 	ctx: () => UiContext,
 	o: {

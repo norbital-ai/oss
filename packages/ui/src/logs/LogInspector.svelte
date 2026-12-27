@@ -1,3 +1,7 @@
+<!--
+@component
+Structured inspection pane for a single `LogViewerEntry`, displaying its badge, UTC timestamp, pivotable metadata fields, and copyable JSON payload.
+-->
 <script lang="ts">
 	import type { UiContext } from '../client/contract.js';
 	import { create_clipboard } from '../behaviors/index.js';
@@ -23,13 +27,21 @@
 		on_pivot,
 		on_close
 	}: {
+		/** UI context supplying locale and formatting settings. */
 		ctx: UiContext;
+		/** Selected log entry to inspect. */
 		entry: LogViewerEntry;
+		/** Render inline below the row instead of as a docked side pane. */
 		inline?: boolean;
+		/** Whether a previous log entry exists for keyboard/button stepping. */
 		can_prev?: boolean;
+		/** Whether a next log entry exists for keyboard/button stepping. */
 		can_next?: boolean;
+		/** Step selection backward (`-1`) or forward (`1`). */
 		on_step?: (delta: -1 | 1) => void;
+		/** Pivot the parent viewer's filter bar to a clicked metadata key/value. */
 		on_pivot?: (pivot: LogPivot) => void;
+		/** Close the inspector pane. */
 		on_close: () => void;
 	} = $props();
 

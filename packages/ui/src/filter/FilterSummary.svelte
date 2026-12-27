@@ -1,10 +1,20 @@
+<!--
+@component
+Renders a filter row's human-readable words on a single truncated line, styling field, operator, value, and join tokens apart with the full text as a tooltip.
+-->
 <script lang="ts">
-	// A filter row's words on one line (a chip, the author's scope): field, operator and value styled apart, truncated,
-	// the whole sentence in the tooltip.
 	import { cn } from '../primitives/utils.js';
 	import { partsText, spaced, type Part } from './text.js';
 
-	let { parts, class: className }: { parts: readonly Part[]; class?: string } = $props();
+	let {
+		parts,
+		class: className
+	}: {
+		/** Ordered phrase tokens describing the active filter condition. */
+		parts: readonly Part[];
+		/** Optional extra CSS classes applied to the outer span. */
+		class?: string;
+	} = $props();
 	const ROLE = {
 		field: 'text-foreground font-medium',
 		op: 'text-muted-foreground',

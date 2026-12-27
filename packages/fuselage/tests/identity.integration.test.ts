@@ -294,11 +294,13 @@ layer(IdentityFixtureLive)((it) => {
 			'founder.bootstrap creates the first admin and is idempotent per address; a second founder is refused',
 			() =>
 				Effect.gen(function* () {
-					const { h, as } = yield* IdentityFixture;
+					const { h, as, one } = yield* IdentityFixture;
 					const a = yield* founder_bootstrap(h, 'Boss@Acme.example');
 					const b = yield* founder_bootstrap(h, 'boss@acme.example');
 					expect(a.user).toBe(b.user);
 					founder = a.user;
+					// founder_bootstrap creates the founder row only and does not insert a discarded sys_session
+					expect(yield* one('SELECT count(*)::int AS n FROM sys_session')).toEqual([{ n: 0 }]);
 					expect(yield* Effect.flip(founder_bootstrap(h, 'other@acme.example'))).toMatchObject({
 						_tag: 'IdentityRefusal',
 						code: 'forbidden'
@@ -325,8 +327,6 @@ layer(IdentityFixtureLive)((it) => {
 							actor: { kind: 'system', id: 'host' },
 							payload: { outcome: { kind: 'committed', output: { user: a.user, count: 1 } } }
 						});
-					for (const secret of [a.token, b.token, sha256(a.token), sha256(b.token)])
-						expect(JSON.stringify(records)).not.toContain(secret);
 				})
 		);
 

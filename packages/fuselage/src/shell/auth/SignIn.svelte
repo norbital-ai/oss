@@ -313,6 +313,7 @@
 </script>
 
 {#snippet accountAvatar(value: string, size: string)}
+	{@const isPhone = !value.includes('@')}
 	<Frame
 		ratio="square"
 		aria-hidden="true"
@@ -322,8 +323,14 @@
 			as="span"
 			justify="center"
 			class="size-full rounded-full"
-			style="background-color: {hue(value)}">{initials(value.split('@')[0] ?? value, 1) || '?'}</Inline
+			style="background-color: {hue(value)}"
 		>
+			{#if isPhone}
+				<Icon name="lucide:phone" class="size-3.5" />
+			{:else}
+				{initials(value.split('@')[0] ?? value, 1) || '?'}
+			{/if}
+		</Inline>
 	</Frame>
 {/snippet}
 

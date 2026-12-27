@@ -43,6 +43,7 @@
 		settings,
 		selected = null,
 		on_select,
+		on_inspect_policy,
 		t,
 		reload
 	}: {
@@ -51,6 +52,7 @@
 		settings: Settings;
 		selected?: string | null;
 		on_select?: (id: string | null) => void;
+		on_inspect_policy?: ((policy: string) => void) | undefined;
 		t: (key: string) => string;
 		reload: () => Effect.Effect<void>;
 	} = $props();
@@ -219,7 +221,8 @@
 					selected: selectedId === team.id,
 					t: translate,
 					onEdit: openEdit,
-					onAddChild: (parentId: string) => openCreate(parentId)
+					onAddChild: (parentId: string) => openCreate(parentId),
+					onInspectPolicy: on_inspect_policy
 				}
 			}));
 			edges = teams.flatMap((team): Edge[] =>
@@ -332,20 +335,39 @@
 	</Field>
 	<Field {ctx} name="policies" label={t('Policies')}>
 		{#snippet editor(field)}
-			<Combobox
-				id={field.id}
-				multiple
-				aria-label={t('Policies')}
-				placeholder={t('Choose policies')}
-				options={settings.policies.map((policy) => ({ value: policy, label: policy }))}
-				value={Array.isArray(field.value)
-					? field.value.filter(
-							(value): value is string => typeof value === 'string' && settings.policies.includes(value)
-						)
-					: []}
-				on_change={field.on_change}
-				disabled={field.disabled}
-			/>
+			{@const chosenPolicies = Array.isArray(field.value)
+				? field.value.filter(
+						(value): value is string =>
+							typeof value === 'string' && settings.policies.includes(value)
+					)
+				: []}
+			<div class="flex flex-col gap-2">
+				<Combobox
+					id={field.id}
+					multiple
+					aria-label={t('Policies')}
+					placeholder={t('Choose policies')}
+					options={settings.policies.map((policy) => ({ value: policy, label: policy }))}
+					value={chosenPolicies}
+					on_change={field.on_change}
+					disabled={field.disabled}
+				/>
+				{#if on_inspect_policy !== undefined && chosenPolicies.length > 0}
+					<div class="flex flex-wrap gap-1.5">
+						{#each chosenPolicies as policy (policy)}
+							<button
+								type="button"
+								data-policy-chip={policy}
+								onclick={() => on_inspect_policy(policy)}
+								class="inline-flex items-center gap-1 rounded-badge border border-border bg-muted/50 px-2 py-0.5 font-mono text-micro text-foreground transition-colors hover:border-border-active hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+							>
+								<span>{policy}</span>
+								<Icon name="lucide:arrow-up-right" class="size-3 text-muted-foreground" />
+							</button>
+						{/each}
+					</div>
+				{/if}
+			</div>
 		{/snippet}
 	</Field>
 {/snippet}

@@ -57,11 +57,17 @@ arrives the popover shows its frame; a failed load is an error inside it, retrie
 		trigger_attrs,
 		trigger_attach
 	}: {
+		/** UI context supplying translations, locale, timezone, and optional Fuselage read client. */
 		ctx: UiContext;
+		/** Reactive filter and sort state created by `viewState()`. */
 		view: ViewState;
+		/** Exposed model catalog used to resolve field kinds and relations. */
 		catalog: { readonly [model: string]: ModelExposure };
+		/** Name of the root model (or `$local` virtual model) being filtered. */
 		model: string;
+		/** Optional fixed author-declared filter displayed as read-only scope. */
 		author?: Json;
+		/** Field names eligible for sorting inside the popover. */
 		sortable: readonly string[];
 		/** Columns eligible for section grouping inside the popover. */
 		groupable?: readonly { readonly field: string; readonly label: string }[];

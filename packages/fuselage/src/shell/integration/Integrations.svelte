@@ -67,6 +67,7 @@
 		item = undefined,
 		base_path = undefined,
 		on_navigate = undefined,
+		on_inspect_policy = undefined,
 		configuration = null
 	}: {
 		ctx: UiContext;
@@ -87,6 +88,7 @@
 			| undefined;
 		base_path?: string | undefined;
 		on_navigate?: ((href: string, replace?: boolean) => void) | undefined;
+		on_inspect_policy?: ((policy: string) => void) | undefined;
 		configuration?: SystemUiIntent | null;
 	} = $props();
 
@@ -460,16 +462,16 @@
 		if (state === 'connected')
 			return {
 				label: t('Connected'),
-				cls: 'border-tone-success-border bg-tone-success-bg text-tone-success-fg'
+				cls: 'border-tone-success-border bg-tone-success-bg text-tone-success-text'
 			};
 		if (state === 'error')
 			return {
 				label: t('Needs attention'),
-				cls: 'border-tone-danger-border bg-tone-danger-bg text-tone-danger-fg'
+				cls: 'border-tone-destructive-border bg-tone-destructive-bg text-tone-destructive-text'
 			};
 		return {
 			label: t('Not paired'),
-			cls: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-fg'
+			cls: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text'
 		};
 	};
 
@@ -488,6 +490,7 @@
 				address: addressOf(inst.configuration),
 				envoys: envoys.join(', ') || '—',
 				policies: policiesOf(inst.configuration).join(', ') || t('Admins only'),
+				policy_list: policiesOf(inst.configuration),
 				plugin: pluginOf(inst.configuration) || '—'
 			};
 		})
@@ -503,6 +506,29 @@
 {/snippet}
 {#snippet monoCell({ value }: { row: object; value: unknown })}
 	<code class="font-mono text-xs">{String(value ?? '')}</code>
+{/snippet}
+{#snippet mcpPoliciesCell({ row }: { row: ConnectionRow; value: unknown })}
+	{#if row.policy_list.length === 0}
+		<span class="text-muted-foreground">{t('Admins only')}</span>
+	{:else if on_inspect_policy !== undefined}
+		<div class="flex flex-wrap gap-1">
+			{#each row.policy_list as policy (policy)}
+				<button
+					type="button"
+					data-policy-chip={policy}
+					onclick={(event) => {
+						event.stopPropagation();
+						on_inspect_policy(policy);
+					}}
+					class="inline-flex items-center rounded-badge border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-micro text-foreground transition-colors hover:border-border-active hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+				>
+					{policy}
+				</button>
+			{/each}
+		</div>
+	{:else}
+		{row.policies}
+	{/if}
 {/snippet}
 
 {#if tab !== null}
@@ -526,7 +552,7 @@
 						{ field: 'name', label: t('Name') },
 						{ field: 'address', label: t('Server address'), cell: monoCell },
 						{ field: 'state', label: t('Status'), cell: statusCell },
-						{ field: 'policies', label: t('Allowed policies') },
+						{ field: 'policies', label: t('Allowed policies'), cell: mcpPoliciesCell },
 						{ field: 'plugin', label: t('Plugin') },
 						{ field: 'active', label: t('Active') }
 					]
@@ -630,6 +656,7 @@
 						teams={settings.teams}
 						members={memberChoices}
 						policies={settings.policies}
+						{on_inspect_policy}
 						panel={openPanel}
 						on_panel={(segment) => goInstance(inst.id, segment)}
 						on_saved={() => fork(reload())}
@@ -790,6 +817,7 @@
 													scope="workspace"
 													show_tools={false}
 													policies={settings.policies}
+													{on_inspect_policy}
 													{field}
 													{t}
 												/>
@@ -834,6 +862,7 @@
 			? { id: item.id, ...(envoyPanel === undefined ? {} : { panel: envoyPanel }) }
 			: undefined}
 		{on_navigate}
+		{on_inspect_policy}
 		{configuration}
 		{reload}
 	/>

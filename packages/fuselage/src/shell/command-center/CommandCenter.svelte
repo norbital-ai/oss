@@ -195,6 +195,7 @@
 							? '/workspace/command-center/queue/automations'
 							: `/workspace/command-center/queue/automations/${encodeURIComponent(name)}`
 					)}
+				on_navigate={(href) => on_navigate(href)}
 				{on_conversation}
 			/>
 		{:else if active === 'people'}

@@ -484,17 +484,24 @@
 	{/key}
 {/snippet}
 {#snippet invitationsTab()}
-	{#if s?.signup}
-		<Cluster gap="sm" justify="end">
-			<label class="flex items-center gap-2 text-sm">
-				<Checkbox
-					checked={s.signup.open}
-					on_checked_change={(v) => fork(op('setSignup', { open: v === true }))}
-				/>
-				{t('Newcomers may sign up')}
-			</label>
-		</Cluster>
-	{/if}
+	<Cluster gap="sm" justify="end" class="mb-2">
+		<button
+			type="button"
+			onclick={() => on_navigate?.('/workspace/organization/access')}
+			data-people-signup-link
+			class="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+		>
+			<Icon name="lucide:shield-check" class="size-3.5 shrink-0" />
+			<span>
+				{#if s?.signup}
+					{s.signup.open ? t('Self sign-up: Open') : t('Self sign-up: Closed')}
+				{:else}
+					{t('Invite-only')}
+				{/if}
+			</span>
+			<Icon name="lucide:arrow-right" class="size-3 shrink-0" />
+		</button>
+	</Cluster>
 	<Table
 		{ctx}
 		of={invitations}

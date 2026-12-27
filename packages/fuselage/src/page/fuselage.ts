@@ -1647,7 +1647,11 @@ export const create_fuselage = (config: FuselageConfig) =>
 				);
 			},
 			// many inputs are one request queueing one run each (a bulk action), not one request per record
-			run(automation: string, input: Json | readonly Json[]) {
+			run(
+				automation: string,
+				input: Json | readonly Json[],
+				options?: { readonly allow_disabled?: boolean }
+			) {
 				const declared_call = Object.hasOwn(config.operation_outputs.automations, automation)
 					? config.operation_outputs.automations[automation]
 					: undefined;
@@ -1675,7 +1679,19 @@ export const create_fuselage = (config: FuselageConfig) =>
 				const id = ids[0];
 				if (id === undefined) throw new RangeError('An automation batch needs at least one input.');
 				return Object.assign(
-					admit({ callable: 'run', input: { automation, runs } }, id, automation, ids),
+					admit(
+						{
+							callable: 'run',
+							input: {
+								automation,
+								runs,
+								...(options?.allow_disabled === true ? { allow_disabled: true } : {})
+							}
+						},
+						id,
+						automation,
+						ids
+					),
 					{ mode: 'job' as const, id, ids, automation }
 				);
 			},

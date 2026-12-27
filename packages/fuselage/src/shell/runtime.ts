@@ -45,6 +45,8 @@ import {
 	VerifiedAnswer,
 	WorkspaceAlerts,
 	WorkspaceAlertsState,
+	WorkspaceRenameCheck,
+	WorkspaceRenameResult,
 	card_answer,
 	type ShellApi
 } from './api-types.ts';
@@ -146,7 +148,14 @@ export function shell_api(
 		return Option.isNone(refused) || (status >= 500 && refused.value.error.code === 'internal')
 			? requestFailure(status, Option.getOrUndefined(refused)?.error.workspace)
 			: refused.value.error.code === 'rate_limited'
-				? new ShellError({ code: 'rate_limited', message: RATE_LIMITED, status })
+				? new ShellError({
+						code: 'rate_limited',
+						message: RATE_LIMITED,
+						status,
+						...(refused.value.error.workspace === undefined
+							? {}
+							: { workspace: refused.value.error.workspace })
+					})
 				: new ShellError({ ...refused.value.error, status });
 	};
 	/** A route's `{ value }` (`null` on a 204), decoded once by its answer's Schema. */
@@ -365,6 +374,17 @@ export function shell_api(
 		organization: (logo: string | null) =>
 			call(Schema.Struct({ logo: Schema.NullOr(Schema.String) }), 'POST', `${SHELL}/organization`, {
 				logo
+			}),
+		rename_workspace_check: (url: string, handle: string) =>
+			call(
+				WorkspaceRenameCheck,
+				'GET',
+				`${url.replace(/\/+$/, '')}/check?${new URLSearchParams({ handle })}`
+			),
+		rename_workspace: (url: string, handle: string, expected?: string) =>
+			call(WorkspaceRenameResult, 'POST', url, {
+				handle,
+				...(expected === undefined ? {} : { expected })
 			}),
 		skills: (scope = 'workspace') =>
 			call(ScopedSkillsAnswer, 'GET', `${SHELL}/skills?scope=${encodeURIComponent(scope)}`),

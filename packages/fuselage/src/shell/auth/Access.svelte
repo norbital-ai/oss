@@ -1,6 +1,6 @@
 <!--
 	The access surfaces (sign-in, invitation): ui's `AccessFrame` — the one access look a host's workspace
-	picker shares — around one card, with "Change workspace" below it. The workspace is the one the boot names,
+	picker shares — around one card, with "Choose a workspace" below it. The workspace is the one the boot names,
 	even to a signed-out caller.
 -->
 <script lang="ts">
@@ -9,7 +9,7 @@
 	import { LOCALES, languageLabel } from '../i18n.ts';
 
 	/**
-	 * `apex`: the host's workspace picker, linked below the card as "Change workspace". `recovery`: on a failure, the
+	 * `apex`: the host's workspace picker, linked below the card as "Choose a workspace". `recovery`: on a failure, the
 	 * host's recovery, linked there instead as "Open workspace recovery".
 	 */
 	let {
@@ -64,7 +64,7 @@
 				>
 			{:else if apex}
 				<a href={apex} class="underline underline-offset-4 hover:text-foreground"
-					>{t('Change workspace')}</a
+					>{t('Choose a workspace')}</a
 				>
 			{/if}
 		</p>

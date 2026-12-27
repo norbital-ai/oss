@@ -171,16 +171,16 @@ the signed-in staff member's personal connections strictly split into 3 tabs:
 		if (state === 'connected')
 			return {
 				label: t('Connected'),
-				cls: 'border-tone-success-border bg-tone-success-bg text-tone-success-fg'
+				cls: 'border-tone-success-border bg-tone-success-bg text-tone-success-text'
 			};
 		if (state === 'error')
 			return {
 				label: t('Needs attention'),
-				cls: 'border-tone-danger-border bg-tone-danger-bg text-tone-danger-fg'
+				cls: 'border-tone-destructive-border bg-tone-destructive-bg text-tone-destructive-text'
 			};
 		return {
 			label: t('Not paired'),
-			cls: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-fg'
+			cls: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text'
 		};
 	};
 

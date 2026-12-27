@@ -8,6 +8,7 @@ and optionally its tools (when rendered standalone outside the dedicated Tools t
 		Button,
 		Combobox,
 		FieldControl,
+		Icon,
 		Input,
 		SegmentedControl,
 		Spinner,
@@ -26,6 +27,7 @@ and optionally its tools (when rendered standalone outside the dedicated Tools t
 		scope = 'workspace',
 		show_tools = true,
 		policies = [],
+		on_inspect_policy = undefined,
 		field,
 		t
 	}: {
@@ -38,6 +40,7 @@ and optionally its tools (when rendered standalone outside the dedicated Tools t
 		/** Renders the inline tool list (false when a dedicated Tools tab owns tool inspection). */
 		show_tools?: boolean;
 		policies?: readonly string[];
+		on_inspect_policy?: ((policy: string) => void) | undefined;
 		field: Pick<FieldEditor, 'id' | 'value' | 'disabled' | 'on_change'>;
 		t: (key: string) => string;
 	} = $props();
@@ -117,16 +120,33 @@ and optionally its tools (when rendered standalone outside the dedicated Tools t
 				)}
 				wide
 			>
-				<Combobox
-					id={`${field.id}-policies`}
-					multiple
-					aria-label={t('Allowed policies')}
-					placeholder={t('Choose policies')}
-					options={policies.map((policy) => ({ value: policy, label: policy }))}
-					value={allowed}
-					disabled={field.disabled}
-					on_change={(next) => set('policies', Array.isArray(next) ? next : [])}
-				/>
+				<div class="flex flex-col gap-2">
+					<Combobox
+						id={`${field.id}-policies`}
+						multiple
+						aria-label={t('Allowed policies')}
+						placeholder={t('Choose policies')}
+						options={policies.map((policy) => ({ value: policy, label: policy }))}
+						value={allowed}
+						disabled={field.disabled}
+						on_change={(next) => set('policies', Array.isArray(next) ? next : [])}
+					/>
+					{#if on_inspect_policy !== undefined && allowed.length > 0}
+						<div class="flex flex-wrap gap-1.5">
+							{#each allowed as policy (policy)}
+								<button
+									type="button"
+									data-policy-chip={policy}
+									onclick={() => on_inspect_policy(policy)}
+									class="inline-flex items-center gap-1 rounded-badge border border-border bg-muted/50 px-2 py-0.5 font-mono text-micro text-foreground transition-colors hover:border-border-active hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+								>
+									<span>{policy}</span>
+									<Icon name="lucide:arrow-up-right" class="size-3 text-muted-foreground" />
+								</button>
+							{/each}
+						</div>
+					{/if}
+				</div>
 			</FieldControl>
 		{/if}
 	</Grid>

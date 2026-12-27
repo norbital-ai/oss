@@ -320,15 +320,21 @@
 					PersonalReadAnswer
 				)
 	);
+	/** Reactive branding override updated by Organization → General without a full page reload. */
+	let logoOverride = $state<{ readonly value: string | null } | null>(null);
 	const personal = $derived(personalRead?.current?.sys_user.rows[0]);
-	const workspace = $derived(
-		bootState.status === 'ready'
-			? {
-					...bootState.boot.workspace,
-					name: personalRead?.current?.sys_workspace.rows[0]?.name ?? bootState.boot.workspace.name
-				}
-			: bootState.guest
-	);
+	const workspace = $derived.by(() => {
+		if (bootState.status !== 'ready') return bootState.guest;
+		const baseWorkspace = bootState.boot.workspace;
+		const nextName = personalRead?.current?.sys_workspace.rows[0]?.name ?? baseWorkspace.name;
+		if (logoOverride === null) return { ...baseWorkspace, name: nextName };
+		const { logo: _omitted, ...withoutLogo } = baseWorkspace;
+		return {
+			...withoutLogo,
+			name: nextName,
+			...(logoOverride.value === null ? {} : { logo: logoOverride.value })
+		};
+	});
 	const languages = $derived(workspace?.languages ?? config.manifest.workspace.languages);
 	const viewerBoot = $derived(
 		boot === null
@@ -917,6 +923,7 @@
 				return void location.replace(`${live.replace(/\/$/, '')}/workspace/foundry`);
 			running ??= result.success.client;
 			refreshed = null;
+			logoOverride = null;
 			bootState = { status: 'ready', boot: result.success, fuselage: client, app, kiosk };
 			environment =
 				result.success.surfaces.inbox && !embeddedCommandCenter
@@ -1126,6 +1133,17 @@
 		if (r._tag === 'Failure') {
 			toast.error(t(r.failure.message));
 			return;
+		}
+		const apex = boot?.workspace.apex;
+		const handle = boot?.workspace.handle;
+		if (apex !== undefined) {
+			const parsed = URL.parse(apex, location.href);
+			if (parsed !== null && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+				const out = new URL('/__colony/auth', parsed.origin);
+				if (handle !== undefined && handle !== '') out.searchParams.set('signed_out_ws', handle);
+				location.assign(out.toString());
+				return;
+			}
 		}
 		location.assign(based('/sign-in?prompt=select_account'));
 	});
@@ -1647,7 +1665,12 @@
 				{t}
 				route={current.route}
 				on_navigate={navigate}
-				workspace={boot.workspace}
+				workspace={workspace ?? boot.workspace}
+				manifest_workspace={config.manifest.workspace}
+				has_foundry={boot.surfaces.studio}
+				on_logo_change={(logo) => {
+					logoOverride = { value: logo };
+				}}
 				read_catalog={boot.read_catalog}
 				integration_uis={config.integration_uis}
 			/>

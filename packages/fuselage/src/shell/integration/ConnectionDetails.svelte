@@ -44,6 +44,7 @@
 		teams,
 		members,
 		policies = [],
+		on_inspect_policy = undefined,
 		panel = undefined,
 		on_panel = undefined,
 		source,
@@ -80,6 +81,7 @@
 		}[];
 		/** The workspace's policies, for a connection whose use is granted by policy (a workspace MCP server). */
 		policies?: readonly string[];
+		on_inspect_policy?: ((policy: string) => void) | undefined;
 		/** Active panel parsed from the canonical URL, if URL-controlled. */
 		panel?: IntegrationPanel | ChannelPanel | McpPanel | undefined;
 		/** Navigates to a panel segment (`activity`, `settings`, `account`, `messages`, `tools`, `tools/<name>`, `view/<name>`). */
@@ -186,6 +188,7 @@
 			{scope}
 			show_tools={false}
 			{policies}
+			{on_inspect_policy}
 			{field}
 			{t}
 		/>

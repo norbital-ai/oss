@@ -328,7 +328,7 @@ describe('finder', () => {
 						kind: 'automation' as const,
 						name: 'manufacturing_pipeline',
 						description: 'Prepare production',
-						href: '/command-center/automations?automation=manufacturing_pipeline'
+						href: '/workspace/command-center/queue/automations/manufacturing_pipeline'
 					}
 				];
 				const catalog = {
@@ -358,7 +358,7 @@ describe('finder', () => {
 					{ nav, entries }
 				);
 				expect(matches[0]?.insert).toBe(
-					'[@manufacturing pipeline](/command-center/automations?automation=manufacturing_pipeline) '
+					'[@manufacturing pipeline](/workspace/command-center/queue/automations/manufacturing_pipeline) '
 				);
 				const pages = yield* recordMentions(catalog, read, 'quotes', (key) => key, {
 					nav,

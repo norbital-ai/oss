@@ -189,6 +189,29 @@ export const EmailChange = Schema.Struct({
 export type EmailChange = typeof EmailChange.Type;
 export const EmailChangeConfirmed = Schema.Struct({ email: Schema.String });
 export type EmailChangeConfirmed = typeof EmailChangeConfirmed.Type;
+/** Availability check result from the host's workspace rename endpoint (`GET ${renameUrl}/check?handle=...`). */
+export const WorkspaceRenameCheck = Schema.Union([
+	Schema.Struct({
+		available: Schema.Literal(true),
+		current: Schema.String,
+		handle: Schema.String,
+		url: Schema.String
+	}),
+	Schema.Struct({
+		available: Schema.Literal(false),
+		reason: Schema.Literals(['invalid', 'unchanged', 'taken']),
+		current: Schema.String,
+		handle: Schema.optionalKey(Schema.String)
+	})
+]);
+export type WorkspaceRenameCheck = typeof WorkspaceRenameCheck.Type;
+/** Result from the host's workspace rename endpoint (`POST ${renameUrl}`). */
+export const WorkspaceRenameResult = Schema.Struct({
+	handle: Schema.String,
+	url: Schema.String,
+	redirect: Schema.String
+});
+export type WorkspaceRenameResult = typeof WorkspaceRenameResult.Type;
 export { WorkspaceAlerts, WorkspaceAlertsState };
 export { InstanceMessage };
 /** Durable sync progress and outbox counts for one integration instance. */
@@ -682,6 +705,14 @@ export type ShellApi = {
 	integration_offers(): ReturnType<typeof integration_offers>;
 	/** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL), an administrator's. */
 	organization(logo: string | null): Call<{ readonly logo: string | null }>;
+	/** Live handle availability check against the host's workspace rename endpoint. */
+	rename_workspace_check(url: string, handle: string): Call<WorkspaceRenameCheck>;
+	/** Executes the host-layer workspace handle rename and returns the SSO redirect URL on the new origin. */
+	rename_workspace(
+		url: string,
+		handle: string,
+		expected?: string
+	): Call<WorkspaceRenameResult>;
 	/** Three-tier skills (`system | external | custom`) for `workspace` or `personal` scope (`ShellPorts.skills`). */
 	skills(scope?: SkillScope): Call<ScopedSkillsAnswer>;
 	/** Bounded UTF-8 content of a single file inside any skill tier. */

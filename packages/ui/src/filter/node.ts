@@ -33,6 +33,7 @@ export const OpSchema = Schema.Literals([
 
 export const CmpSchema = Schema.Literals(['eq', 'ne', 'lt', 'lte', 'gt', 'gte']);
 
+/** A filter comparison or predicate operator supported by the view filter bar. */
 export type Op = typeof OpSchema.Type;
 
 export type Cmp = typeof CmpSchema.Type;
@@ -50,6 +51,7 @@ export type RawArg =
 	| { var: string }
 	| { field: string };
 
+/** Tagged runtime representation of a filter condition's argument value. */
 export type Arg =
 	| { readonly _tag: 'lit'; readonly lit: Value }
 	| { readonly _tag: 'list'; readonly list: readonly Value[] }
@@ -108,6 +110,7 @@ export type ManyNode = ManyScopeNode | ManyCountNode | ManyAggNode;
 export const isManyScope = (n: ManyNode): n is ManyScopeNode =>
 	n.q === 'some' || n.q === 'none' || n.q === 'every';
 
+/** A single node in a view filter tree: field condition, boolean group, or many-relation quantifier. */
 export type Node =
 	/** `path`: own field, or one-relation steps then a field (`account.owner.name`, two hops; an arm is `ref:arm`); a path
 	 * that ends on a relation is a condition on the related record. */

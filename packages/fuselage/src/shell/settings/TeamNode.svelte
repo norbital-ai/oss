@@ -8,6 +8,7 @@
 		readonly t: (key: string) => string;
 		readonly onEdit: (id: string) => void;
 		readonly onAddChild: (parentId: string) => void;
+		readonly onInspectPolicy?: ((policy: string) => void) | undefined;
 	};
 </script>
 
@@ -65,24 +66,46 @@
 		</button>
 	</div>
 
-	<button
-		type="button"
-		class="nodrag nopan flex min-h-5 cursor-pointer flex-wrap items-center gap-1 text-left focus-visible:outline-none"
-		onclick={() => data.onEdit(team.id)}
-	>
+	<div class="nodrag nopan flex min-h-5 flex-wrap items-center gap-1 text-left">
 		{#if visiblePolicies.length === 0}
-			<span class="text-meta">{data.t('No policies')}</span>
+			<button
+				type="button"
+				class="cursor-pointer text-left text-meta focus-visible:outline-none"
+				onclick={() => data.onEdit(team.id)}
+			>
+				{data.t('No policies')}
+			</button>
 		{:else}
 			{#each visiblePolicies as policy (policy)}
-				<Badge variant="outline" class="max-w-full truncate text-micro font-normal"
-					>{policy}</Badge
-				>
+				{#if data.onInspectPolicy !== undefined}
+					<button
+						type="button"
+						data-policy-chip={policy}
+						onclick={(event) => {
+							event.stopPropagation();
+							data.onInspectPolicy?.(policy);
+						}}
+						class="max-w-full truncate rounded-badge border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-micro text-foreground transition-colors hover:border-border-active hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+					>
+						{policy}
+					</button>
+				{:else}
+					<Badge variant="outline" class="max-w-full truncate text-micro font-normal"
+						>{policy}</Badge
+					>
+				{/if}
 			{/each}
 			{#if overflowPolicies > 0}
-				<span class="text-micro text-muted-foreground tabular-nums">+{overflowPolicies}</span>
+				<button
+					type="button"
+					class="cursor-pointer text-micro text-muted-foreground tabular-nums hover:text-foreground"
+					onclick={() => data.onEdit(team.id)}
+				>
+					+{overflowPolicies}
+				</button>
 			{/if}
 		{/if}
-	</button>
+	</div>
 </div>
 
 <Handle

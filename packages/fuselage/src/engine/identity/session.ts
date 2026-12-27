@@ -968,10 +968,26 @@ export const defaultName = (a: Address): string =>
 				.map((w) => w.charAt(0).toUpperCase() + w.slice(1))
 				.join(' ') || a.value;
 /**
- * `founder.bootstrap { address, name? }`: host only; creates the first admin and a session for the proven
- * address (an email or a mobile number); idempotent per address (a second call mints a session for the same member);
- * refused once another admin exists. A seeded active staff member keeps their identity when adopted as founder.
+ * `founder.bootstrap { address, name? }`: host only; creates the first admin for the proven
+ * address (an email or a mobile number); idempotent per address; refused once another admin exists.
+ * A seeded active staff member keeps their identity when adopted as founder. Never mints a discarded
+ * `sys_session` row (the browser signs in via Colony SSO handoff or code verification).
  */
+const FounderOutcome = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal('committed'),
+		output: Schema.Struct({
+			user: Schema.String,
+			count: Schema.Literal(1)
+		})
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('refused'),
+		code: Schema.Literal('forbidden'),
+		message: Schema.String
+	})
+]);
+const FounderResult = Schema.Struct({ ...CapturedResult.fields, outcome: FounderOutcome });
 export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(function* (
 	h: IdentityHost,
 	typed: string,
@@ -980,20 +996,15 @@ export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(functio
 	const a = parse_address(typed);
 	if (a === null) return yield* Effect.fail(refuse('check', ADDRESS_HINT));
 	const now = yield* h.now,
-		token = randomToken(),
 		s = new IdentityStatement(),
 		id = yield* h.crypto.uuidV7(),
-		sessionId = yield* h.crypto.uuidV7(),
-		sessionMs = (yield* accessSettings(h.db)).session_days * DAY;
+		op = yield* h.crypto.uuidV7();
 	const payload = {
 		address: { kind: a.kind, value: a.value },
 		name: name ?? defaultName(a),
-		sessionId,
-		via: 'host',
-		createdAt: now.toISOString(),
-		expiresAt: new Date(now.getTime() + sessionMs).toISOString()
+		createdAt: now.toISOString()
 	};
-	const outcomeKey = sha256(`identity:founder.bootstrap:${sessionId}`),
+	const outcomeKey = sha256(`identity:founder.bootstrap:${op}`),
 		digest = sha256(canonical(payload));
 	gate(s, outcomeKey, digest, now.toISOString());
 	return yield* Effect.gen(function* () {
@@ -1006,15 +1017,17 @@ export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(functio
 		WHERE sys_user.kind = 'staff' AND sys_user.active AND NOT EXISTS (SELECT 1 FROM sys_user WHERE admin)`);
 		identityHistory(s, 'sys_user', 'ins', now, 'host', h.writes, 0);
 		s.cte('u', 'SELECT id FROM existing UNION ALL SELECT id FROM ins');
-		capturePiece(s, 'sess', 'sys_session', `INSERT INTO sys_session ${SESSION_COLUMNS} SELECT v.id, u.id, v.h, v.via, v.c, v.e, v.r
-		FROM u, (VALUES (${sessionValues(s, now, 'host', sha256(token), sessionId, sessionMs)})) v(id, h, via, c, e, r)
-		WHERE ${GATED}`, { returning: 'id,"user",expires_at' });
-		const result = sessionOutcome(
+		const result = answer(
 			s,
 			outcomeKey,
 			digest,
-			'forbidden',
-			'This workspace already has an administrator.'
+			`CASE WHEN EXISTS (SELECT 1 FROM u) THEN jsonb_build_object('kind','committed','output',
+				(SELECT jsonb_build_object('user',id,'count',1) FROM u LIMIT 1),
+				'records','[]'::jsonb) ELSE ${s.p({
+					kind: 'refused',
+					code: 'forbidden',
+					message: 'This workspace already has an administrator.'
+				})}::jsonb END`
 		);
 		const out = yield* auditedIdentity(
 			h,
@@ -1026,16 +1039,12 @@ export const founder_bootstrap = Effect.fn('Fuselage.founder_bootstrap')(functio
 				outcomeKey,
 				digest
 			},
-			SessionResult,
+			FounderResult,
 			result,
 			{ advisory: ['sys_user.admins'] }
 		);
 		if (out.kind === 'refused') return yield* Effect.fail(refuse(out.code, out.message));
-		return {
-			token,
-			user: out.output.user,
-			expiresAt: new Date(out.output.expiresAt).toISOString()
-		};
+		return { user: out.output.user };
 	}).pipe(
 		Effect.catch((err) =>
 			Effect.gen(function* () {

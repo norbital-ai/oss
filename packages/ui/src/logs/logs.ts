@@ -155,6 +155,7 @@ const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', '
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 
+/** Formatted calendar date, clock time, UTC ISO string, and tooltip title for a log timestamp. */
 export type FormattedLogTime = {
 	readonly date: string;
 	readonly time: string;

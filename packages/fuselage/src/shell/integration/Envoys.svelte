@@ -69,6 +69,7 @@
 		locale,
 		item = undefined,
 		on_navigate,
+		on_inspect_policy,
 		reload,
 		configuration = null
 	}: {
@@ -80,6 +81,7 @@
 		locale: string;
 		item?: { readonly id: string; readonly panel?: EnvoyPanel } | undefined;
 		on_navigate?: ((href: string, replace?: boolean) => void) | undefined;
+		on_inspect_policy?: ((policy: string) => void) | undefined;
 		reload: () => Effect.Effect<void>;
 		configuration?: SystemUiIntent | null;
 	} = $props();
@@ -189,11 +191,11 @@
 	};
 	const statusClass = (tone: EnvoyConnectionTone): string =>
 		tone === 'good'
-			? 'border-tone-success-border bg-tone-success-bg text-tone-success-fg'
+			? 'border-tone-success-border bg-tone-success-bg text-tone-success-text'
 			: tone === 'warn'
-				? 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-fg'
+				? 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text'
 				: tone === 'error'
-					? 'border-tone-danger-border bg-tone-danger-bg text-tone-danger-fg'
+					? 'border-tone-destructive-border bg-tone-destructive-bg text-tone-destructive-text'
 					: 'border-border bg-muted/40 text-muted-foreground';
 
 	// ── URL / Sheet state ──
@@ -629,6 +631,7 @@
 				audience: t(envoy.audience === 'public' ? 'Public' : 'Private'),
 				channels: channelNames || '—',
 				policies: envoy.policies.join(', '),
+				policy_list: envoy.policies,
 				active: envoy.active
 			};
 		})
@@ -704,6 +707,30 @@
 	</span>
 {/snippet}
 
+{#snippet envoyPoliciesCell({ row }: { row: EnvoyRow; value: unknown })}
+	{#if row.policy_list.length === 0}
+		<span class="text-muted-foreground">—</span>
+	{:else if on_inspect_policy !== undefined}
+		<div class="flex flex-wrap gap-1">
+			{#each row.policy_list as policy (policy)}
+				<button
+					type="button"
+					data-policy-chip={policy}
+					onclick={(event) => {
+						event.stopPropagation();
+						on_inspect_policy(policy);
+					}}
+					class="inline-flex items-center rounded-badge border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-micro text-foreground transition-colors hover:border-border-active hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+				>
+					{policy}
+				</button>
+			{/each}
+		</div>
+	{:else}
+		{row.policies}
+	{/if}
+{/snippet}
+
 {#snippet sessionWhen({ value }: { row: object; value: unknown })}
 	<time class="tabular-nums">{typeof value === 'string' ? date_time(value, locale) : '—'}</time>
 {/snippet}
@@ -732,7 +759,7 @@
 				{ field: 'status_label', label: t('Connection status'), cell: statusCell },
 				{ field: 'audience', label: t('Audience') },
 				{ field: 'channels', label: t('Channels') },
-				{ field: 'policies', label: t('Policies') },
+				{ field: 'policies', label: t('Policies'), cell: envoyPoliciesCell },
 				{ field: 'active', label: t('Active') }
 			]}
 		>
@@ -782,6 +809,7 @@
 					of="sys_envoy"
 					mode="create"
 					create_id={newEnvoyId}
+					values={{ triage: settings.has_system1 }}
 					writes={() => [
 						fuselage.create.sys_envoy_channel([
 							{ envoy: newEnvoyId, integration: createChannelId }
@@ -800,7 +828,13 @@
 					}}
 				>
 					<Stack gap="md">
-						<EnvoyFields {ctx} policies={settings.policies} {t} />
+						<EnvoyFields
+							{ctx}
+							policies={settings.policies}
+							has_system1={settings.has_system1}
+							{on_inspect_policy}
+							{t}
+						/>
 					</Stack>
 				</Form>
 			{:else}
@@ -903,7 +937,14 @@
 						}}
 					>
 						{#snippet children()}
-							<EnvoyFields {ctx} policies={settings.policies} {t} active />
+							<EnvoyFields
+								{ctx}
+								policies={settings.policies}
+								has_system1={settings.has_system1}
+								{on_inspect_policy}
+								{t}
+								active
+							/>
 						{/snippet}
 						{#snippet actions()}
 							<Button

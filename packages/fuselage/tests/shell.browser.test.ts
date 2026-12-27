@@ -173,7 +173,7 @@ it('links the host recovery below the card in place of changing workspace', asyn
 			.element(page.getByRole('link', { name: 'Open workspace recovery' }))
 			.toHaveAttribute('href', '/acme/recovery');
 		await expect
-			.element(page.getByRole('link', { name: 'Change workspace' }))
+			.element(page.getByRole('link', { name: 'Choose a workspace' }))
 			.not.toBeInTheDocument();
 	} finally {
 		await unmount(view);
@@ -467,7 +467,7 @@ it('an email sign-in is the host’s, and only a mobile number is asked for here
 			t: (key: string) => key,
 			next: '/',
 			workspace: 'Acme',
-			sso: '/__colony/switch?to=acme',
+			sso: 'https://colony.example/__colony/auth?from=acme',
 			on_sso: (href: string) => handed.push(href),
 			locale: 'zh-CN'
 		}
@@ -478,12 +478,81 @@ it('an email sign-in is the host’s, and only a mobile number is asked for here
 		await page.getByRole('button', { name: 'Use email instead' }).click();
 		await expect
 			.poll(() => handed)
-			.toEqual([`${location.origin}/__colony/switch?to=acme&lang=zh&prompt=select_account&phone=1`]);
+			.toEqual(['https://colony.example/__colony/auth?from=acme&lang=zh&prompt=select_account&phone=1']);
 		await expect.element(page.getByLabelText('Email address')).not.toBeInTheDocument();
 	} finally {
 		await unmount(view);
 		target.remove();
 		await dispose();
 		history.replaceState(null, '', before);
+	}
+});
+
+it('RFC 0004: saved phone account renders a phone icon instead of "+" as its avatar initial', async () => {
+	localStorage.clear();
+	localStorage.setItem('fuselage.signin.recent', JSON.stringify(['+6591234567']));
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const view = mount(AccessCard, {
+		target,
+		props: {
+			api: {
+				...api,
+				methods: () =>
+					Effect.succeed({ email: false, phone: true, whatsapp: false, signup: [], locale: 'en' })
+			}
+		}
+	});
+	try {
+		await expect.element(page.getByRole('heading', { name: 'Choose an account' })).toBeVisible();
+		const btn = page.getByRole('button', { name: /^\+6591234567/ });
+		await expect.element(btn).toBeVisible();
+		// Avatar tile must NOT render "+" text for E.164 phone numbers
+		const avatarSpan = target.querySelector('button span.rounded-full');
+		expect(avatarSpan?.textContent?.trim()).toBe('');
+	} finally {
+		await unmount(view);
+		target.remove();
+		await dispose();
+		localStorage.clear();
+	}
+});
+
+it('RFC 0004: sidebar workspace switcher is a top-level platform link with zero embedded iframes', async () => {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const target = document.createElement('div');
+	document.body.replaceChildren(target);
+	const { default: Nav } = await import('../src/shell/Nav.svelte');
+	const switcherHref = 'https://colony.example/__colony/auth?view=workspaces&from=acme';
+	const view = mount(Nav, {
+		target,
+		props: {
+			model: {
+				workspace: {
+					handle: 'acme',
+					name: 'Acme',
+					logo: null,
+					switch: switcherHref
+				},
+				sections: [],
+				utilities: [],
+				user: { name: 'Ada', email: 'ada@acme.test', role: 'Admin' }
+			},
+			t: (key: string) => key,
+			on_navigate: () => undefined,
+			on_sign_out: () => undefined,
+			on_toggle: () => undefined
+		}
+	});
+	try {
+		const switcher = page.getByTestId('workspace-switcher');
+		await expect.element(switcher).toBeVisible();
+		await expect.element(switcher).toHaveAttribute('href', switcherHref);
+		expect(target.querySelectorAll('iframe')).toHaveLength(0);
+	} finally {
+		await unmount(view);
+		target.remove();
+		await dispose();
 	}
 });

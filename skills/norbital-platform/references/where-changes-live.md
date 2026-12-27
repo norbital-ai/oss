@@ -20,15 +20,15 @@ Inspect the declaration and configuration model before deciding whether a change
 | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | Teams, their hierarchy and the policies each holds                                                                                | `sys_team` rows an administrator edits                              |
 | Member identities, affiliation, admin flag, supplemental grants                                                                   | guarded `sys_user.update`, invitations & declared membership models |
-| Connected accounts, MCP servers among them (pairing, credentials, config, listen, classifier, pause)                              | `sys_integration` rows                                              |
-| Envoys (name, audience, policies, DM/triage/task) & channel bindings (`scope`, `group_messages`)                                  | `sys_envoy` & `sys_envoy_channel` rows                              |
-| Chat models, AI budgets, the system agents automations start (on/off, spend limits), invitation expiry, session length, retention | Settings → Organization (`sys_config`)                              |
-| Auto-fix (on/off, triggers, read policies, spend limits)                                                                          | the Bulletin's header, on Colony                                    |
-| Business catalogues, rates, formulas, extraction schemas, templates                                                               | validated runtime configuration models                              |
-| Secret values                                                                                                                     | Settings (sealed store)                                             |
-| Personal settings & workspace display name                                                                                        | `sys_user` (`personal`) & `sys_workspace` — see `records` skill     |
-| Skills and plugins installed for all staff                                                                                        | Settings → Connections → Skills, or `workspace_skills`             |
-| Personal skills                                                                                                                   | `personal_skill` tool (private, never in releases)                  |
+| Connected accounts, workspace MCP servers (`mcp`) & personal MCP servers (`personal_mcp`)                                         | `sys_integration` rows (`/workspace/connection/*`, `/personal/connection/*`)                                          |
+| Envoys (name, audience, policies, DM/triage/task) & channel bindings (`scope`, `group_messages`; requires connected channel)      | `sys_envoy` & `sys_envoy_channel` rows (`/workspace/connection/envoys`)                                               |
+| Chat models, AI budgets, burst batching (`triage`), personal MCP toggle (`personal_mcp`), system agents, access, retention        | Organization (`/workspace/organization/*`, `sys_config`)                                                              |
+| Job automations on/off (pause/resume scheduled and event-triggered jobs without a release)                                        | Command center → Queue → Automations (`/workspace/command-center/queue/automations`)                                  |
+| Auto-fix (on/off, triggers, read policies, spend limits)                                                                          | the Bulletin's header (`/workspace/improvements`), on Colony                                                          |
+| Business catalogues, rates, formulas, extraction schemas, templates                                                               | validated runtime configuration models                                                                                |
+| Secret values                                                                                                                     | Secrets (`/workspace/secrets`, sealed store)                                                                          |
+| Personal settings & workspace display name / logo / handle rename                                                                 | `sys_user` (`/personal/settings/*`) & `sys_workspace` (`/workspace/organization/general`)                             |
+| Skills and plugins (System / External / Custom) for staff or personal sessions                                                    | Connections → Skills (`/workspace/connection/skills`, `/personal/connection/skills`), `workspace_skills`, `personal_skill` |
 
 Each administrator screen, its defaults and its effect: `references/workspace-administration.md`.
 

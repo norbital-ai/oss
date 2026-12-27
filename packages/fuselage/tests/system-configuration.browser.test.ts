@@ -215,14 +215,20 @@ it.each(['secret', 'key', 'integration'] as const)(
 				api,
 				fuselage,
 				t: (x: string) => x,
-				tab: kind === 'secret' ? 'secrets' : 'integrations',
+				route:
+					kind === 'secret'
+						? { kind: 'secrets' }
+						: kind === 'key'
+							? { kind: 'connection', sub: { kind: 'api_keys' } }
+							: { kind: 'connection', sub: { kind: 'integrations' } },
 				workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
 				configuration
 			}
 		});
 		try {
 			if (kind === 'integration') {
-				// the connection card opens a form provider's setup on Connect, without pairing
+				// the connection opens in its representation sheet; clicking Connect opens the form provider's setup without pairing
+				await page.getByRole('tab', { name: 'Account', exact: true }).click();
 				await page.getByRole('button', { name: 'Connect', exact: true }).click();
 				await expect.element(page.getByLabelText('API key')).toBeVisible();
 				expect(document.querySelectorAll('[role=dialog] [role=dialog]')).toHaveLength(0);
@@ -466,6 +472,21 @@ it('organization settings are one tab per concern, each saving only its own', as
 	const api = {
 		...nativeApi,
 		settings: () => Effect.succeed(settings),
+		retention_preview: () =>
+			Effect.succeed({
+				last_pass_day: '2026-04-01',
+				runs: {
+					total_finished: 40,
+					older_than: { '30': 12, '90': 10, '180': 4, '365': 1 },
+					outbox_older_than: { '30': 5, '90': 2, '180': 0, '365': 0 },
+					channel_notices_older_than: { '30': 2, '90': 0, '180': 0, '365': 0 }
+				},
+				notifications: {
+					total_read: 50,
+					total_unread: 3,
+					older_than: { '7': 20, '30': 10, '90': 4, '180': 1 }
+				}
+			}),
 		settings_op: (name: string, input: Readonly<Record<string, Json>>) =>
 			Effect.sync(() => {
 				writes.push({ name, input });
@@ -479,7 +500,7 @@ it('organization settings are one tab per concern, each saving only its own', as
 		props: {
 			api,
 			fuselage,
-			tab: 'organization',
+			route: { kind: 'organization', sub: { kind: 'general' } },
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC', billing: '/billing' },
 			t: (x: string) => x
 		}
@@ -488,8 +509,7 @@ it('organization settings are one tab per concern, each saving only its own', as
 	// every organization tab in the strip, none under More
 	await page.viewport(1200, 900);
 	try {
-		await expect.element(page.getByRole('tab', { name: 'Workspace' })).toHaveAttribute('aria-selected', 'true');
-		expect(page.getByRole('button', { name: 'Save', exact: true }).elements()).toHaveLength(0);
+		await expect.element(page.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true');
 		// the host's billing page renders inline inside the Billing tab
 		await page.getByRole('tab', { name: 'Billing' }).click();
 		const billing = target.querySelector('iframe[title="Billing"]');
@@ -498,24 +518,26 @@ it('organization settings are one tab per concern, each saving only its own', as
 		await page.getByRole('tab', { name: 'Teams' }).click();
 		await expect.element(page.getByText('Sales desk', { exact: true }).first()).toBeVisible();
 		await expect.element(page.getByText('quoting', { exact: true }).first()).toBeVisible();
+		// the Retention tab uses preset pills and saves directly when lengthening
 		await page.getByRole('tab', { name: 'Data retention' }).click();
-		await page.getByLabelText('Keep finished runs (days)').fill('60');
-		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await page.getByRole('button', { name: '180 days', exact: true }).first().click();
+		await page.getByRole('button', { name: 'Save retention policy', exact: true }).click();
 		await expect.poll(() => writes).toEqual([
-			{ name: 'set_retention', input: { notifications_days: 30, runs_days: 60 } }
+			{ name: 'set_retention', input: { notifications_days: 30, runs_days: 180 } }
 		]);
+		// the Access tab uses preset pills for session duration & invitation expiry
 		await page.getByRole('tab', { name: 'Access' }).click();
-		await page.getByLabelText('Invitation expiry (days)').fill('30');
-		await page.getByLabelText('Session duration (days)').fill('14');
+		await page.getByRole('button', { name: '14 days', exact: true }).first().click();
+		await page.getByRole('button', { name: '30 days', exact: true }).nth(1).click();
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect.poll(() => writes).toEqual([
-			{ name: 'set_retention', input: { notifications_days: 30, runs_days: 60 } },
+			{ name: 'set_retention', input: { notifications_days: 30, runs_days: 180 } },
 			{ name: 'set_access', input: { invitation_days: 30, session_days: 14 } }
 		]);
 		// narrow phone width keeps the Access controls reachable and submittable
 		await page.viewport(390, 844);
-		await expect.element(page.getByLabelText('Invitation expiry (days)')).toBeVisible();
-		await expect.element(page.getByLabelText('Session duration (days)')).toBeVisible();
+		await expect.element(page.getByText('Session duration', { exact: true })).toBeVisible();
+		await expect.element(page.getByText('Invitation expiry', { exact: true })).toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
 	} finally {
 		await page.viewport(previous.width, previous.height);
@@ -661,7 +683,10 @@ it.each([
 			api,
 			fuselage,
 			read_catalog,
-			tab: kind === 'team' ? 'organization' : 'integrations',
+			route:
+				kind === 'team'
+					? { kind: 'organization', sub: { kind: 'teams' } }
+					: { kind: 'connection', sub: { kind: 'envoys' } },
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
 			t: (x: string) => x
 		}
@@ -670,8 +695,7 @@ it.each([
 	await page.viewport(1200, 900);
 	try {
 		await page.getByRole('tab', { name: kind === 'team' ? 'Teams' : 'Envoys', exact: true }).click();
-		if (kind === 'team') await page.getByText('Front desk', { exact: true }).click();
-		else await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await page.getByText('Front desk', { exact: true }).first().click();
 		await page.getByRole('combobox', { name: /^Policies/ }).click();
 		await page.getByRole('option', { name: 'billing' }).click();
 		await userEvent.keyboard('{Escape}');
@@ -734,6 +758,21 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 	const api = {
 		...nativeApi,
 		settings: () => Effect.succeed(settings),
+		alerts: () =>
+			Effect.succeed({
+				settings: {
+					automation_failed: true,
+					integration_failed: true,
+					ai_spend_threshold_pct: 80
+				},
+				ai_monthly_cap: null,
+				ai_monthly_spent: 0
+			}),
+		save_alerts: (next: {
+			readonly automation_failed: boolean;
+			readonly integration_failed: boolean;
+			readonly ai_spend_threshold_pct: number | null;
+		}) => Effect.succeed(next),
 		agent: {
 			...nativeApi.agent,
 			models: () =>
@@ -752,7 +791,9 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 							models: [],
 							system1: null,
 							system2: null,
-							system: { automations: true, monthly: 5, task: null }
+							system: { automations: true, monthly: 5, task: null },
+							triage: true,
+							personal_mcp: true
 						},
 						spent: 0,
 						translation_spent: 0.42,
@@ -773,19 +814,22 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 		props: {
 			api,
 			fuselage,
-			tab: 'organization',
+			route: { kind: 'organization', sub: { kind: 'assistant' } },
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC', billing: '/billing', feedback: true },
 			t: (x: string) => x
 		}
 	});
 	try {
-		await page.getByRole('tab', { name: 'Assistant' }).click();
-		await expect.element(page.getByText('System agents')).toBeInTheDocument();
+		await expect.element(page.getByText('System agents & capabilities')).toBeInTheDocument();
 		await expect
 			.element(page.getByText(/one an automation starts cannot do what needs a person's confirmation\./))
 			.toBeInTheDocument();
 		// what the administrator set is shown, and a change is saved with the other limits in one write
 		await expect.element(page.getByLabelText('Monthly limit for system agents (USD)')).toHaveValue(5);
+		await page
+			.getByRole('radiogroup', { name: /Limit for one piece of work/ })
+			.getByRole('radio', { name: 'Monthly cap' })
+			.click();
 		await page.getByLabelText('Limit for one piece of work (USD)').fill('0.5');
 		const translation = page.getByLabelText('Monthly limit for translating records (USD)');
 		await expect.element(translation).toHaveValue(5);
@@ -804,7 +848,9 @@ it('the Assistant tab sets what system agents may read and spend, and saves it w
 					models: [],
 					system1: null,
 					system2: null,
-					system: { automations: false, monthly: 5, task: 0.5 }
+					system: { automations: false, monthly: 5, task: 0.5 },
+					triage: true,
+					personal_mcp: true
 				}
 			}
 		]);
@@ -861,7 +907,7 @@ it('an invitation request opens the native invitation dialog without sending an 
 			api,
 			fuselage,
 			people: true,
-			tab: 'organization',
+			route: { kind: 'organization', sub: { kind: 'general' } },
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
 			t: (x: string) => x,
 			configuration: { key: 'invite', request: { capability: 'member.invite' } }
@@ -994,7 +1040,7 @@ it("the members table names each member's team by its label, and a member is sig
 			fuselage,
 			people: true,
 			read_catalog,
-			tab: 'organization',
+			route: { kind: 'organization', sub: { kind: 'general' } },
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
 			t: (x: string) => x,
 			configuration: { key: 'members', request: { capability: 'member.manage', record: 'nobody' } }
@@ -1092,7 +1138,7 @@ it('deleting a connection is guarded by the revision the settings read', async (
 			api,
 			fuselage,
 			t: (x: string) => x,
-			tab: 'integrations',
+			route: { kind: 'connection', sub: { kind: 'integrations' } },
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
 			configuration: { key: 'delete', request: { capability: 'integration.manage', record: 'erp' } }
 		}
@@ -1163,21 +1209,15 @@ it("a connection opens in its own row, with its definition's own tab beside the 
 			api,
 			fuselage,
 			t: (x: string) => x,
-			tab: 'integrations',
+			route: { kind: 'connection', sub: { kind: 'integrations' } },
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' },
 			configuration: { key: 'tab', request: { capability: 'integration.manage', record: 'erp' } },
 			integration_uis: { erp: { views: { commercial: async () => ({ default: ConfigurationTab }) } } }
 		}
 	});
 	try {
-		// it opens inside its own row, over nothing: the list it belongs to stays
-		await expect
-			.poll(() =>
-				target
-					.querySelector('[data-workspace-connections] [data-connector] [data-connector-panel]')
-					?.getAttribute('data-connector-panel')
-			)
-			.toBe('details');
+		// it opens inside a Sheet over the Table list, with its definition's own tab beside the standard ones
+		await expect.element(page.getByRole('dialog')).toBeVisible();
 		await page.getByRole('tab', { name: 'integrations.erp.views.commercial', exact: true }).click();
 		await expect.element(page.getByText('Tab reads of erp', { exact: true })).toBeVisible();
 	} finally {
@@ -1188,7 +1228,7 @@ it("a connection opens in its own row, with its definition's own tab beside the 
 	}
 });
 
-it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('opens the right channel picker via %s', async (entry) => {
+it.each(['manual', 'envoy.create', 'no-policy'] as const)('opens the right channel picker via %s', async (entry) => {
 	const runtime = ManagedRuntime.make(Layer.empty),
 		dispose = mount_edge(runtime);
 	const scope = Effect.runSync(Scope.make());
@@ -1329,7 +1369,9 @@ it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('ope
 						integration: 'whatsapp',
 						owner: null,
 						listen: null,
+						classifier: null,
 						active: true,
+						state: 'connected' as const,
 						status: { state: 'connected', account: '+6590001111' },
 						configuration: {},
 						revision: 1,
@@ -1349,7 +1391,9 @@ it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('ope
 						integration: 'discord',
 						owner: null,
 						listen: null,
+						classifier: null,
 						active: true,
+						state: 'connected' as const,
 						status: { state: 'connected', account: 'analyst#0001' },
 						configuration: {},
 						revision: 1,
@@ -1409,10 +1453,13 @@ it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('ope
 			api,
 			fuselage,
 			t: (x: string) => x,
-			tab: 'integrations',
+			route: {
+				kind: 'connection',
+				sub: { kind: entry === 'manual' ? 'channels' : 'envoys' }
+			},
 			configuration: entry === 'manual' ? null : {
 				key: entry,
-				request: entry === 'channel.create' ? { capability: entry, record: 'envoy-1' } : { capability: 'envoy.create' }
+				request: { capability: 'envoy.create' }
 			},
 			workspace: { name: 'Fixture', locale: 'en', tz: 'UTC' }
 		}
@@ -1420,41 +1467,30 @@ it.each(['manual', 'envoy.create', 'channel.create', 'no-policy'] as const)('ope
 	try {
 		if (entry === 'no-policy') {
 			await expect.element(page.getByText(/Define a workspace policy/)).toBeVisible();
-			await expect.element(page.getByRole('button', { name: 'New envoy', exact: true })).toBeDisabled();
 			expect(document.querySelector('[data-envoy-create]')).toBeNull();
 			return;
 		}
-		if (entry === 'channel.create') {
-			await expect.element(page.getByText('Site Desk · Install channel', { exact: true })).toBeVisible();
-			await expect.element(page.getByRole('radiogroup')).toBeVisible();
-			return;
-		}
 		if (entry === 'envoy.create') {
-			await expect.element(page.getByText('Choose a channel', { exact: true })).toBeVisible();
+			await expect.element(page.getByText('Connected channel', { exact: true })).toBeVisible();
 			await expect.element(page.getByRole('radio', { name: /Main WhatsApp/ })).toBeVisible();
 			return;
 		}
-		await page.getByRole('tab', { name: 'Channels', exact: true }).click();
 		await expect.element(page.getByRole('heading', { name: 'Channels', exact: true })).toBeVisible();
 		await expect.element(page.getByText('Main WhatsApp', { exact: true })).toBeVisible();
-		// Undeclared built-ins and envoy-only channels must NOT appear under Channels
+		// Undeclared built-ins must NOT appear under Available to connect
 		await expect.element(page.getByText('Undeclared Discord')).not.toBeInTheDocument();
-		await expect.element(page.getByText('Analyst Discord')).not.toBeInTheDocument();
 
 		await page.getByRole('tab', { name: 'Envoys', exact: true }).click();
 		await expect.element(page.getByText('Site Desk', { exact: true })).toBeVisible();
 		await expect.element(page.getByText('Analyst', { exact: true })).toBeVisible();
-		await expect.element(page.getByText('Not yet installed', { exact: true })).toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
-		await page.getByRole('button', { name: 'New envoy', exact: true }).click();
-		await expect.element(page.getByText('Choose a channel', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'New', exact: true }).click();
+		await expect.element(page.getByText('Connected channel', { exact: true })).toBeVisible();
 		// Opening New envoy must NOT eagerly show red policy lint before touch or submit
 		await expect
 			.element(page.getByText('An envoy with no policy answers nobody.'))
 			.not.toBeInTheDocument();
-		await expect.element(page.getByRole('radiogroup')).toBeVisible();
+		await expect.element(page.getByRole('radiogroup').first()).toBeVisible();
 		await expect.element(page.getByRole('radio', { name: /Main WhatsApp/ })).toBeVisible();
-		await expect.element(page.getByRole('radio', { name: /WhatsApp/ }).first()).toBeVisible();
 	} finally {
 		await unmount(view);
 		await runtime.runPromise(Scope.close(scope, Exit.void));

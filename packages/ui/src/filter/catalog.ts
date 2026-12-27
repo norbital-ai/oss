@@ -9,6 +9,7 @@ import {
 	type CatalogTable
 } from '@norbital-ai/store/catalog';
 
+/** Exposed models keyed by model name, used to validate and describe filters and sorts. */
 export type Catalog = { readonly [model: string]: ModelExposure };
 
 const viewCatalogCache = new WeakMap<Catalog, StoreCatalog>();
