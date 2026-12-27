@@ -9,6 +9,7 @@ import type { makeParking } from '../parking.ts';
 import { Deadlines, Live, Manifest, RunEnds } from '../services.ts';
 import { Chain } from '../write/sql.ts';
 import { PRUNE } from './prune.ts';
+import { DISABLED_ERROR, isDisabledSql } from './disabled.ts';
 import { DRAIN_KEY_PREFIX, next_due } from './queue.ts';
 import { canInspectRun, RowSchema, RunViewRow, RUN_VIEW_COLUMNS, run_view, runPiece } from './rows.ts';
 import { iso } from './time.ts';
@@ -31,18 +32,21 @@ const BootCheck = Schema.Struct({
 });
 /** The environment this database last served (`<tenant>/<environment>`): another one's copy holds that one's work in flight. */
 const SCOPE_KEY = 'runs.scope';
-/** SQL: the runs a statement's `lost` piece failed (`FailedRun`). */
+/** SQL: the runs a statement's `lost` piece failed (`FailedRun`) or settled to `'stopped'` because disabled. */
 const LOST = `(SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'automation', automation, 'message', error->>'message')), '[]'::jsonb) FROM lost WHERE state = 'failed')`;
+const LOST_STOPPED = `(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM lost WHERE state = 'stopped')`;
 const BootResult = Schema.Struct({
 	...CapturedResult.fields,
 	next: Schema.NullOr(Schema.String),
 	failed: Schema.Array(FailedRun),
+	stopped: Schema.Array(Schema.String),
 	released: Schema.Array(Schema.String)
 });
 const ClaimResult = Schema.Struct({
 	...CapturedResult.fields,
 	runs: Schema.Array(RowSchema),
 	failed: Schema.Array(FailedRun),
+	stopped: Schema.Array(Schema.String),
 	next: Schema.NullOr(Schema.String),
 	more: Schema.Boolean
 });
@@ -66,11 +70,12 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 	 */
 	const lost = (c: Chain, at: string, where: string) => {
 		const closed = `error->>'code' = 'interrupted'`,
+			disabled = isDisabledSql('automation'),
 			fails = `(cause = 'handoff' OR (leases >= 3 AND ${closed} IS NOT TRUE))`;
 		return runPiece(
 			c,
 			'lost',
-			`UPDATE sys_run SET leases = leases + CASE WHEN ${closed} THEN 0 ELSE 1 END, due_at = ${at}::timestamptz, state = CASE WHEN ${fails} THEN 'failed' ELSE 'queued' END, finished_at = CASE WHEN ${fails} THEN ${at}::timestamptz END, error = CASE WHEN cause = 'handoff' THEN '{"code":"lost_lease","message":"The host was lost before the request answered."}'::jsonb WHEN ${closed} THEN NULL WHEN leases < 3 THEN error ELSE '{"code":"lost_lease","message":"The run lost its lease 3 times."}'::jsonb END WHERE state = 'running' AND (${where})`,
+			`UPDATE sys_run SET leases = leases + CASE WHEN ${closed} OR ${disabled} THEN 0 ELSE 1 END, due_at = ${at}::timestamptz, key = CASE WHEN ${disabled} THEN NULL ELSE key END, state = CASE WHEN ${disabled} THEN 'stopped' WHEN ${fails} THEN 'failed' ELSE 'queued' END, finished_at = CASE WHEN ${disabled} OR ${fails} THEN ${at}::timestamptz END, error = CASE WHEN ${disabled} THEN ${c.p(DISABLED_ERROR)}::jsonb WHEN cause = 'handoff' THEN '{"code":"lost_lease","message":"The host was lost before the request answered."}'::jsonb WHEN ${closed} THEN NULL WHEN leases < 3 THEN error ELSE '{"code":"lost_lease","message":"The run lost its lease 3 times."}'::jsonb END WHERE state = 'running' AND (${where})`,
 			{ returning: 'id, automation, state, due_at, error' }
 		);
 	};
@@ -153,9 +158,11 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			BootResult,
 			`least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer), (SELECT min(due_at) FROM lost WHERE state = 'queued'), (SELECT min(due_at) FROM ${resumed}), ${next_due(c)})::text AS next,
 					${LOST} AS failed,
+					${LOST_STOPPED} AS stopped,
 					(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM released) AS released`
 		);
 		yield* ended(result.failed);
+		if (result.stopped.length > 0) yield* PubSub.publish(ends, result.stopped);
 		yield* deadlines.settle(result.next);
 		return result.released;
 	});
@@ -222,6 +229,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 			ClaimResult,
 			`(SELECT coalesce(jsonb_agg((to_jsonb(x) - '__fuselage_capture') || jsonb_build_object('due_at', x.due_at::text) ORDER BY ${visitors('x')}, x.due_at, x.id), '[]'::jsonb) FROM claimed x) AS runs,
 				${LOST} AS failed,
+				${LOST_STOPPED} AS stopped,
 				EXISTS (SELECT 1 FROM admitted WHERE before >= ${CLAIM_BYTES}) AS more,
 				least(
 					(SELECT min(q.due_at) FROM sys_run q LEFT JOIN post_busy b ON b.automation = q.automation
@@ -238,6 +246,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 				)::text AS next`
 			);
 			yield* ended(result.failed);
+			if (result.stopped.length > 0) yield* PubSub.publish(ends, result.stopped);
 			const answer: { readonly runs: readonly (typeof RowSchema.Type)[]; readonly next: string | null | undefined; readonly more: boolean } = {
 				runs: result.runs,
 				next: result.next,

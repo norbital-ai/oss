@@ -32,6 +32,7 @@ import { Chain } from '../write/sql.ts';
 import type { RunAttempt, RunError } from './attempt.ts';
 import { authored, type makeRunsEnded } from './ended.ts';
 import { effectImages, EffectInput } from './input.ts';
+import { DISABLED_ERROR, isDisabledSql } from './disabled.ts';
 import { QUEUED, type Ledger } from './ledger.ts';
 import { PRUNE, type makePruner } from './prune.ts';
 import { effectOf } from './queue.ts';
@@ -134,21 +135,35 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 	/** Per-key rapid-wake timestamps for the spin-loop breaker (`LIMITS.wakeSpin`). */
 	const wakeSpins = new Map<string, number[]>();
 	let pruneSpinsAt = 0;
-	/** A close cut these runs: the next generation runs them again, with no loss counted. A fired slot with no row yet gets one. */
+	/** A close cut these runs: the next generation runs them again, with no loss counted (or settles them to `'stopped'` if disabled). A fired slot with no row yet gets one. */
 	const interrupted = Effect.fn('Runs.interrupted')(function* (
 		rows: readonly Row[],
 		message: string,
 		ledger: Ledger = QUEUED
 	) {
 		if (!ledger.written()) yield* ledger.record;
+		const at = iso(yield* Clock.currentTimeMillis);
 		const c = new Chain();
+		const disabled = isDisabledSql('s.automation');
 		runPiece(
 			c,
 			'interrupted',
-			`UPDATE sys_run s SET error = ${c.p({ code: 'interrupted', message })}::jsonb
-				WHERE s.state = 'running' AND ${attemptOf(c, rows)}`
+			`UPDATE sys_run s SET
+				state = CASE WHEN ${disabled} THEN 'stopped' ELSE s.state END,
+				key = CASE WHEN ${disabled} THEN NULL ELSE s.key END,
+				finished_at = CASE WHEN ${disabled} THEN ${c.p(at)}::timestamptz ELSE s.finished_at END,
+				error = CASE WHEN ${disabled} THEN ${c.p(DISABLED_ERROR)}::jsonb ELSE ${c.p({ code: 'interrupted', message })}::jsonb END
+				WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+			{ returning: 's.id, s.state' }
 		);
-		yield* nativeCommit(db.write, live.publish, c, CapturedResult);
+		const answer = yield* nativeCommit(
+			db.write,
+			live.publish,
+			c,
+			Schema.Struct({ ...CapturedResult.fields, stopped: Schema.Array(Schema.String) }),
+			`(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM interrupted WHERE state = 'stopped') AS stopped`
+		);
+		if (answer.stopped.length > 0) yield* PubSub.publish(ends, answer.stopped);
 	});
 	/**
 	 * `work` with the lease of each of `rows` renewed while it runs (a claimed batch waiting its turn included); a renewal
@@ -227,10 +242,33 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 						...(error === null ? {} : { error })
 					};
 		const c = new Chain();
-		// only this attempt settles its row: a stopped run, or one its lease handed to a later attempt, stays as it is
-		runPiece(c,
+		// only this attempt settles its row: a stopped run, or one its lease handed to a later attempt, stays as it is;
+		// a retry whose automation was turned off while running settles directly to `'stopped'` instead of re-queueing.
+		const disabledRetry = retry ? isDisabledSql('s.automation') : null;
+		const stateExpr =
+			disabledRetry === null
+				? c.p(state)
+				: `CASE WHEN ${disabledRetry} THEN 'stopped' ELSE 'queued' END`;
+		const errorExpr =
+			disabledRetry === null
+				? `${c.p(error)}::jsonb`
+				: `CASE WHEN ${disabledRetry} THEN ${c.p(DISABLED_ERROR)}::jsonb ELSE ${c.p(error)}::jsonb END`;
+		const finishedExpr =
+			disabledRetry === null
+				? state === 'queued'
+					? 'NULL'
+					: `${c.p(iso(at))}::timestamptz`
+				: `CASE WHEN ${disabledRetry} THEN ${c.p(iso(at))}::timestamptz ELSE NULL END`;
+		const keyExpr =
+			disabledRetry === null ? 's.key' : `CASE WHEN ${disabledRetry} THEN NULL ELSE s.key END`;
+		const dueExpr =
+			disabledRetry === null
+				? `coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at)`
+				: `CASE WHEN ${disabledRetry} THEN s.due_at ELSE coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at) END`;
+		runPiece(
+			c,
 			'done',
-			`UPDATE sys_run s SET state = ${c.p(state)}, output = ${c.p(outcome.kind === 'ok' ? JSON.stringify(outcome.output) : null)}::jsonb, error = ${c.p(error)}::jsonb, finished_at = ${state === 'queued' ? 'NULL' : `${c.p(iso(at))}::timestamptz`}, due_at = coalesce(${c.p(due === null ? null : iso(due))}::timestamptz, s.due_at), results = s.results || jsonb_build_array(${c.p(result)}::jsonb) WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+			`UPDATE sys_run s SET state = ${stateExpr}, key = ${keyExpr}, output = ${c.p(outcome.kind === 'ok' ? JSON.stringify(outcome.output) : null)}::jsonb, error = ${errorExpr}, finished_at = ${finishedExpr}, due_at = ${dueExpr}, results = s.results || jsonb_build_array(${c.p(result)}::jsonb) WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
 			{ returning: 's.id, s.state, s.due_at' }
 		);
 		let spinClamped = false;
@@ -305,34 +343,58 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 		if (settled === 'conflict') return settled;
 		if (settled === undefined) return null;
 		const committed = settled.captured.map((row) => row.id);
+		const endedIds = settled.captured
+			.filter((row) => row.new?.['state'] !== 'queued')
+			.map((row) => row.id);
 		if (settled.next_queued !== undefined) {
 			if (settled.next_queued === null || schedules?.some((s) => s.kind === 'cancel')) yield* deadlines.settle(settled.next_queued);
 			else yield* deadlines.announce(settled.next_queued);
 		}
-		if (state !== 'queued')
+		if (endedIds.length > 0)
 			yield* PubSub.publish(
 				ends,
-				committed
+				endedIds
 			);
 		// a run stopped while it ran, or handed to a later attempt, did not end here
 		if (committed.includes(head.id)) yield* ended.settled(head, outcome, { due, ms: at - now });
 		if (spinClamped && committed.includes(head.id)) yield* ended.paced(head);
-		return settled.next_queued == null ? due : Date.parse(settled.next_queued);
+		const stoppedByDisable =
+			retry &&
+			settled.captured.length > 0 &&
+			settled.captured.every((row) => row.new?.['state'] === 'stopped');
+		return settled.next_queued == null ? (stoppedByDisable ? null : due) : Date.parse(settled.next_queued);
 	});
 	/**
 	 * A long 2-arg `ctx.query.<model>(read, onBatch)` yielded a durable continuation slice: requeue immediately with
-	 * `progress -> '$scan'` preserved and attempts reset so the next slice starts with a fresh crossing/CPU budget.
+	 * `progress -> '$scan'` preserved and attempts reset so the next slice starts with a fresh crossing/CPU budget
+	 * (or settle directly to `'stopped'` if the automation was turned off while running).
 	 */
 	const requeueContinuation = Effect.fn('Runs.requeueContinuation')(function* (rows: readonly Row[]) {
 		const at = yield* Clock.currentTimeMillis;
 		const c = new Chain();
+		const disabled = isDisabledSql('s.automation');
+		const atIso = c.p(iso(at));
 		runPiece(
 			c,
 			'continued',
-			`UPDATE sys_run s SET state = 'queued', attempts = 0, started_at = NULL, due_at = ${c.p(iso(at))}::timestamptz WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
-			{ returning: 's.id' }
+			`UPDATE sys_run s SET
+				state = CASE WHEN ${disabled} THEN 'stopped' ELSE 'queued' END,
+				key = CASE WHEN ${disabled} THEN NULL ELSE s.key END,
+				attempts = CASE WHEN ${disabled} THEN s.attempts ELSE 0 END,
+				started_at = CASE WHEN ${disabled} THEN s.started_at ELSE NULL END,
+				finished_at = CASE WHEN ${disabled} THEN ${atIso}::timestamptz ELSE NULL END,
+				error = CASE WHEN ${disabled} THEN ${c.p(DISABLED_ERROR)}::jsonb ELSE s.error END,
+				due_at = CASE WHEN ${disabled} THEN s.due_at ELSE ${atIso}::timestamptz END
+			WHERE s.state = 'running' AND ${attemptOf(c, rows)}`,
+			{ returning: 's.id, s.state' }
 		);
-		const answer = yield* nativeCommit(db.write, live.publish, c, CapturedResult).pipe(
+		const answer = yield* nativeCommit(
+			db.write,
+			live.publish,
+			c,
+			Schema.Struct({ ...CapturedResult.fields, stopped: Schema.Array(Schema.String) }),
+			`(SELECT coalesce(jsonb_agg(id), '[]'::jsonb) FROM continued WHERE state = 'stopped') AS stopped`
+		).pipe(
 			Effect.retry({ schedule: Schedule.exponential('1 second'), times: 4, while: is_transient }),
 			Effect.catch((cause) =>
 				Effect.logError('A continued scan run did not requeue; its lease will reclaim it.', {
@@ -341,7 +403,12 @@ export const makeRunExecutor = Effect.fn('Runs.executor')(function* (
 				}).pipe(Effect.as(undefined))
 			)
 		);
-		return answer === undefined ? null : at;
+		if (answer === undefined) return null;
+		if (answer.stopped.length > 0) {
+			yield* PubSub.publish(ends, answer.stopped);
+			return null;
+		}
+		return at;
 	});
 	const execute = Effect.fn('Runs.execute')(function* (rows: readonly Row[], ledger: Ledger = QUEUED) {
 			const first = rows[0];

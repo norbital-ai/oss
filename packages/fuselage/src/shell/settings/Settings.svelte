@@ -1030,8 +1030,6 @@
 					const f = new FormData(e.currentTarget);
 					fork(
 						op('set_retention', {
-							every_days: Number(f.get('every_days')),
-							hour: Number(f.get('hour')),
 							notifications_days: Number(f.get('notifications_days')),
 							runs_days: Number(f.get('runs_days'))
 						})
@@ -1043,7 +1041,7 @@
 						{t('A built-in daily cleanup, run while the workspace is in use: it removes read notifications and finished runs past these ages. Unread notifications are kept.')}
 					</p>
 					<div class="grid gap-3 sm:grid-cols-2" data-retention-settings>
-						{#each [['every_days', 'Run every (days)', 1, undefined], ['hour', 'From hour (workspace time)', 0, 23], ['notifications_days', 'Keep read notifications (days)', 1, undefined], ['runs_days', 'Keep finished runs (days)', 1, undefined]] as const as [name, label, min, max] (name)}
+						{#each [['notifications_days', 'Keep read notifications (days)', 7, 365], ['runs_days', 'Keep finished runs (days)', 7, 365]] as const as [name, label, min, max] (name)}
 							<label class="flex flex-col gap-1 text-sm"
 								><span class="text-muted-foreground">{t(label)}</span>
 								<Input class="h-8" type="number" step="1" {name} {min} {max} value={s.retention[name]} /></label

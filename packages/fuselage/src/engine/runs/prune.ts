@@ -17,7 +17,7 @@ import { enqueue } from './queue.ts';
 import { runPiece } from './rows.ts';
 import { queueTranslations } from './translation.ts';
 import { iso } from './time.ts';
-import { RETENTION_PASS_KEY, retentionState, type Retention } from './retention.ts';
+import { RETENTION_HOUR, RETENTION_PASS_KEY, retentionState, type Retention } from './retention.ts';
 
 /**
  * The built-in retention pass: a platform job in every workspace, never an authored automation, so no app, automation
@@ -34,11 +34,13 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 		.filter((r) => !except.includes(r.from) && r.targets.includes(model))
 		.map((r) => ` AND NOT EXISTS (SELECT 1 FROM ${q(r.from)} r WHERE r.${q(r.targets.length > 1 ? `${r.fk}__${model}` : r.fk)} = ${q(model)}.id)`)
 		.join('');
-	/** The workspace-zone date of `now` with its day starting at `hour`: a pass belongs to the quiet hour's day. */
-	const dayOf = (now: number, hour: number) =>
-		DateTime.formatIsoDate(DateTime.makeZonedUnsafe(now - hour * 3_600_000, { timeZone: m.workspace.tz }));
-	/** The day this generation last checked whether a pass was due, at the hour it read. */
-	let checked: { day: string; hour: number } | undefined;
+	/** The workspace-zone date of `now` with its day starting at `03:00`: a pass belongs to that quiet boundary's day. */
+	const dayOf = (now: number) =>
+		DateTime.formatIsoDate(
+			DateTime.makeZonedUnsafe(now - RETENTION_HOUR * 3_600_000, { timeZone: m.workspace.tz })
+		);
+	/** The day this generation last checked whether a pass was due. */
+	let checked: string | undefined;
 	const prune = Effect.fn('Runs.prune')(function* (
 		now: number,
 		retention?: Retention
@@ -49,7 +51,7 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 		const kept = cleanup.cte('retained_backfills', retainedBackfills(m, cleanup));
 		const runs = `$1::timestamptz - make_interval(days => ${cleanup.p(r.runs_days)}::int)`,
 			read = `$1::timestamptz - make_interval(days => ${cleanup.p(r.notifications_days)}::int)`;
-		cleanup.cte('retention_pass', `INSERT INTO sys_config (key, value) VALUES ('${RETENTION_PASS_KEY}', ${cleanup.p(dayOf(now, r.hour))})
+		cleanup.cte('retention_pass', `INSERT INTO sys_config (key, value) VALUES ('${RETENTION_PASS_KEY}', ${cleanup.p(dayOf(now))})
 			ON CONFLICT (key) DO UPDATE SET value = excluded.value RETURNING key`);
 		const aged = {
 			sys_run: `state IN ('succeeded', 'failed', 'stopped', 'skipped') AND finished_at < ${runs}
@@ -119,18 +121,18 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 		return { deleted: deleted + pruned.deleted, continued: now };
 	});
 	/**
-	 * The first tick of a workspace-zone day (from the configured hour) reads the settings and prunes when `every_days`
-	 * passed since the last pass; `undefined` when none is due, or it made no progress. Ticks run only while the
-	 * database is awake for other work, so retention never wakes it.
+	 * The first tick of each workspace-zone day (from the fixed 03:00 quiet boundary) reads retention settings and runs
+	 * the daily cleanup pass; `undefined` when today's pass already ran or made no progress. Ticks run only while the
+	 * database is awake for other work, so retention never wakes it, and system hygiene is never delayed.
 	 */
 	const daily = Effect.fn('Runs.daily')(function* (
 		now: number
 	): Effect.fn.Return<{ deleted: number; continued?: number } | undefined, EngineError> {
-		if (checked !== undefined && dayOf(now, checked.hour) === checked.day) return undefined;
+		const today = dayOf(now);
+		if (checked === today) return undefined;
 		const { settings, pass } = yield* retentionState(db);
-		const today = dayOf(now, settings.hour);
-		checked = { day: today, hour: settings.hour };
-		if (pass !== null && Date.parse(today) - Date.parse(pass) < settings.every_days * DAY) return undefined;
+		checked = today;
+		if (pass !== null && Date.parse(today) - Date.parse(pass) < DAY) return undefined;
 		return yield* prune(now, settings).pipe(
 			Effect.catchTag('FuselageError', (error): Effect.Effect<undefined, EngineError> =>
 				error.code !== 'no_progress'

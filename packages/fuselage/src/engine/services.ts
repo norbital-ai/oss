@@ -257,6 +257,8 @@ export type StartRequest = {
 	readonly bindings: Bindings;
 	/** Norbius started it in this conversation for `authority`'s member (recorded on the run's trigger). */
 	readonly agent?: { readonly conversation: string };
+	/** Explicit administrator override to run a turned-off `mode: 'job'` automation once. */
+	readonly allow_disabled?: boolean | undefined;
 };
 /** Native manual sync control, separate from authored automation starts and schedules. */
 export type SyncControlRequest = Omit<StartRequest, 'automation' | 'runs'> & {
@@ -287,6 +289,7 @@ export type CallablesShape = {
 	readonly admitAutomation: (
 		request: Omit<AutomationRequest, 'input'> & {
 			readonly inputs: readonly Json[];
+			readonly allow_disabled?: boolean | undefined;
 		}
 	) => Effect.Effect<readonly Json[] | Extract<Outcome, { kind: 'refused' }>, EngineError>;
 };

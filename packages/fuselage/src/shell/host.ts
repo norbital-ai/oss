@@ -40,11 +40,13 @@ import {
 	Activation,
 	AgentHost,
 	Agents,
+	Deadlines,
 	Guest,
 	Live,
 	Manifest,
 	Identity,
 	HostIdentity,
+	RunEnds,
 	Runs,
 	type Authenticated
 } from '../engine/services.ts';
@@ -60,7 +62,7 @@ import { skillOf } from '../engine/agent/tools/helpers.ts';
 import { decodeOne } from '../engine/db/rows.ts';
 import { Secrets } from '../engine/secrets.ts';
 import { madeBy, originOf } from '../engine/log.ts';
-import { Logs, Transport } from '../engine/ports.ts';
+import { Ai, Logs, Transport } from '../engine/ports.ts';
 import { isDeliverableEmail } from '../engine/runs/mail.ts';
 import { isDeliverablePhone } from '../engine/runs/sms.ts';
 import { RenderGrants } from '../engine/render.ts';
@@ -122,10 +124,12 @@ import {
 import { inbox } from './inbox/data.ts';
 import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
-import { runList, visible_run_names } from '../engine/runs/rows.ts';
+import { queueAutomations, runList, visible_run_names } from '../engine/runs/rows.ts';
+import { setAutomationEnabled } from '../engine/runs/automation-control.ts';
 import { outputFiles } from '../engine/runs/output-files.ts';
 import { languagesOf } from '../engine/runs/translation.ts';
 import { settings, settingsNow, settingsOp, applySettings } from './settings/data.ts';
+import { retentionPreview } from './settings/retention-preview.ts';
 import { catalog_of } from '../engine/access/pred.ts';
 import { bindingsAt } from '../engine/query/reader.ts';
 import { request as read_request, type ReadIR } from '../protocol/reads.ts';
@@ -289,6 +293,10 @@ const SyncRetire = Schema.Struct({
 	])
 });
 const RunId = Schema.Struct({ id: Schema.String });
+const ToggleAutomationBody = Schema.Struct({
+	automation: Schema.NonEmptyString,
+	enabled: Schema.Boolean
+});
 /** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL). */
 const Branding = Schema.Struct({
 	logo: Schema.optionalKey(Schema.NullOr(Schema.String))
@@ -517,7 +525,11 @@ const makeShell = Effect.gen(function* () {
 		rateLimits = yield* RateLimits,
 		logs = yield* Logs,
 		audit = yield* Audit,
-		grants = yield* RenderGrants;
+		grants = yield* RenderGrants,
+		ai = Option.getOrUndefined(yield* Effect.serviceOption(Ai)),
+		ends = Option.getOrUndefined(yield* Effect.serviceOption(RunEnds)),
+		deadlines = Option.getOrUndefined(yield* Effect.serviceOption(Deadlines));
+	const hasSystem1 = ai !== undefined && Ai.hasSystem1(ai);
 	const readNotice = syncNoticeReader(m.messages);
 	const reads = yield* Reads;
 	/** What a request leaves behind without waiting for it. */
@@ -1561,6 +1573,8 @@ WHERE u.id = $1`,
 		if (
 			c.live !== undefined &&
 			(path === `${SHELL}/settings` ||
+				path === `${SHELL}/settings/retention-preview` ||
+				path === `${SHELL}/runs/automations/enabled` ||
 				path === `${SHELL}/organization` ||
 				path === `${SHELL}/skills` ||
 				path === `${SHELL}/skills/file` ||
@@ -2017,6 +2031,30 @@ WHERE u.id = $1`,
 					? refused('not_found', 'Not found or no access.', 404)
 					: json({ value: run });
 			}
+			case 'GET /runs/automations': {
+				if (!s.runs && visible_run_names(auth).length === 0)
+					return refused('forbidden', 'No runs for this member.', 403);
+				return json({ value: yield* queueAutomations(h.db, m, auth) });
+			}
+			case 'POST /runs/automations/enabled': {
+				yield* requireAdmin(auth);
+				const body = yield* requestBody(request, ToggleAutomationBody);
+				return json({
+					value: yield* audited(
+						h.db,
+						{
+							category: 'identity',
+							action: 'set_automation_enabled',
+							...auditContext(auth, body)
+						},
+						setAutomationEnabled(
+							{ manifest: m, db: h.db, publish: live.publish, ends, deadlines },
+							body.automation,
+							body.enabled
+						)
+					).pipe(Effect.provideService(Audit, audit))
+				});
+			}
 			case 'GET /instance-messages': {
 				const p = url.searchParams;
 				return json({
@@ -2088,10 +2126,13 @@ WHERE u.id = $1`,
 				});
 			}
 			case 'GET /settings':
-				return json({ value: yield* settings(h, m, auth, secrets) });
+				return json({ value: yield* settings(h, m, auth, secrets, hasSystem1) });
+			case 'GET /settings/retention-preview':
+				yield* requireAdmin(auth);
+				return json({ value: yield* retentionPreview(h.db, m, yield* h.now) });
 			case 'GET /settings/now':
 				yield* requireAdmin(auth);
-				return json({ value: yield* settingsNow(h) });
+				return json({ value: yield* settingsNow(h, m) });
 			case 'POST /settings':
 				if (!auth.admin)
 					return yield* Effect.fail(
@@ -2111,7 +2152,12 @@ WHERE u.id = $1`,
 									: op
 							)
 						},
-						applySettings(h, m, auth, op, secrets)
+						applySettings(h, m, auth, op, secrets, {
+							currentSessionToken: x.token,
+							publish: live.publish,
+							ends,
+							deadlines
+						})
 					).pipe(Effect.provideService(Audit, audit))
 				});
 			case 'POST /organization': {
@@ -2128,7 +2174,9 @@ WHERE u.id = $1`,
 				const organization = c.organization,
 					branding = { logo: b.logo ?? null };
 				yield* hostCall(() => organization.write(auth, branding));
-				return json({ value: null });
+				const logo =
+					branding.logo === null ? null : (c.workspace().icons?.[0]?.src ?? branding.logo);
+				return json({ value: { logo } });
 			}
 			case 'GET /skills/file': {
 				const rawScope = url.searchParams.get('scope') ?? 'workspace';

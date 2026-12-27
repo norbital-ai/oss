@@ -73,8 +73,10 @@ const settings: Settings = {
 		}
 	],
 	signup: null,
-	retention: { every_days: 1, hour: 3, notifications_days: 30, runs_days: 90 },
-	access: { invitation_days: 7, session_days: 7 }
+	retention: { notifications_days: 30, runs_days: 90 },
+	access: { invitation_days: 7, session_days: 7 },
+	policy_catalogue: [],
+	has_system1: false
 };
 const nativeApi = shell_api(async () => Response.json({ value: [] }));
 
@@ -500,14 +502,14 @@ it('organization settings are one tab per concern, each saving only its own', as
 		await page.getByLabelText('Keep finished runs (days)').fill('60');
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect.poll(() => writes).toEqual([
-			{ name: 'set_retention', input: { every_days: 1, hour: 3, notifications_days: 30, runs_days: 60 } }
+			{ name: 'set_retention', input: { notifications_days: 30, runs_days: 60 } }
 		]);
 		await page.getByRole('tab', { name: 'Access' }).click();
 		await page.getByLabelText('Invitation expiry (days)').fill('30');
 		await page.getByLabelText('Session duration (days)').fill('14');
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect.poll(() => writes).toEqual([
-			{ name: 'set_retention', input: { every_days: 1, hour: 3, notifications_days: 30, runs_days: 60 } },
+			{ name: 'set_retention', input: { notifications_days: 30, runs_days: 60 } },
 			{ name: 'set_access', input: { invitation_days: 30, session_days: 14 } }
 		]);
 		// narrow phone width keeps the Access controls reachable and submittable

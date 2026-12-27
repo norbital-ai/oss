@@ -538,7 +538,8 @@ export const dispatch_act = Effect.fn('protocol.dispatchAct')(function* (
 							automation: decoded.input.automation,
 							runs,
 							authority,
-							bindings: b
+							bindings: b,
+							...(decoded.input.allow_disabled === true ? { allow_disabled: true } : {})
 						})
 					: {
 							kind: 'refused',

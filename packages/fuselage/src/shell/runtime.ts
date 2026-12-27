@@ -53,7 +53,10 @@ import {
 	MemoryList,
 	MemoryOwners,
 	MemoryUpkeep,
+	QueueAutomationsAnswer,
 	Retention,
+	RetentionPreview,
+	SetAutomationEnabledResult,
 	type SaveMemory
 } from '../protocol/shell-schemas.ts';
 import {
@@ -342,7 +345,14 @@ export function shell_api(
 				`${SHELL}/runs/log?${new URLSearchParams({ id, access, ...(after === undefined ? {} : { after }) })}`
 			),
 		stop_run: (id: string) => call(RunViewAnswer, 'POST', `${SHELL}/runs/stop`, { id }),
+		queue_automations: () => call(QueueAutomationsAnswer, 'GET', `${SHELL}/runs/automations`),
+		set_automation_enabled: (automation: string, enabled: boolean) =>
+			call(SetAutomationEnabledResult, 'POST', `${SHELL}/runs/automations/enabled`, {
+				automation,
+				enabled
+			}),
 		settings: () => call(SettingsAnswer, 'GET', `${SHELL}/settings`),
+		retention_preview: () => call(RetentionPreview, 'GET', `${SHELL}/settings/retention-preview`),
 		settings_op: (op: string, input: Json) =>
 			call(Schema.Json, 'POST', `${SHELL}/settings`, { op, input }),
 		alerts: () => call(WorkspaceAlertsState, 'GET', `${SHELL}/alerts`),
@@ -352,7 +362,10 @@ export function shell_api(
 		integration_offers: () =>
 			integration_offers({ base: based(`${FUSELAGE}/integrations/`), fetch: f }),
 		/** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL), an administrator's. */
-		organization: (logo: string | null) => done('POST', `${SHELL}/organization`, { logo }),
+		organization: (logo: string | null) =>
+			call(Schema.Struct({ logo: Schema.NullOr(Schema.String) }), 'POST', `${SHELL}/organization`, {
+				logo
+			}),
 		skills: (scope = 'workspace') =>
 			call(ScopedSkillsAnswer, 'GET', `${SHELL}/skills?scope=${encodeURIComponent(scope)}`),
 		skill_file: ({ scope, tier, name, path }) =>
@@ -419,6 +432,8 @@ export function shell_api(
 			set_retention: (change) => setting(Retention, 'set_retention', change),
 			set_access: (change) => setting(AccessSettings, 'set_access', change),
 			setSignup: (change) => setting(Schema.Struct({ open: Schema.Boolean }), 'setSignup', change),
+			set_automation_enabled: (input) =>
+				setting(SetAutomationEnabledResult, 'set_automation_enabled', input),
 			inviteMany: (input) => setting(InvitedAnswer, 'inviteMany', input),
 			revokeInvitation: (input) => setting(InvitationAnswer, 'revokeInvitation', input),
 			resendInvitation: (input) => setting(InvitationAnswer, 'resendInvitation', input),

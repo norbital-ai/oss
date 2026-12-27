@@ -89,7 +89,7 @@ const MEMBERS: readonly {
 	{
 		group: 'settings',
 		answer: 'Settings',
-		about: 'get answers { agent, retention, access, signup }. A set_* takes the keys it changes; the person confirms each.'
+		about: 'get answers { agent, retention, access, signup, disabled_automations }. A set_* takes the keys it changes; the person confirms each.'
 	},
 	{ group: 'web', about: 'A public page as text; raw: its markup and links too.' },
 	{

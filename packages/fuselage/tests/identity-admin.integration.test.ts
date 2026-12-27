@@ -374,9 +374,10 @@ layer(AdministrationFixtureLive)('identity administration', (it) => {
 					expect(yield* accessSettings(db)).toEqual({ invitation_days: 7, session_days: 7 });
 					expect((yield* settings(h, m, auth)).access).toEqual({ invitation_days: 7, session_days: 7 });
 
-					// out-of-range and non-integer inputs fail schema decode
+					// out-of-range and non-integer inputs fail schema decode (invitation_days capped at 90)
 					for (const bad of [
 						{ invitation_days: 0, session_days: 7 },
+						{ invitation_days: 91, session_days: 7 },
 						{ invitation_days: 366, session_days: 7 },
 						{ invitation_days: 7, session_days: 0 },
 						{ invitation_days: 7, session_days: 366 },

@@ -59,6 +59,7 @@ export const SETTINGS_OPS = [
 	'set_retention',
 	'set_access',
 	'setSignup',
+	'set_automation_enabled',
 	'inviteMany',
 	'revokeInvitation',
 	'resendInvitation',

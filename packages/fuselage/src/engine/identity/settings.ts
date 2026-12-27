@@ -3,8 +3,8 @@
 import { Effect, Option, Schema } from 'effect';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 
-import { AccessSettings, ACCESS_DEFAULTS } from '../../protocol/shell-schemas.ts';
-export { AccessSettings, ACCESS_DEFAULTS };
+import { AccessSettings, ACCESS_DEFAULTS, StoredAccessSettings } from '../../protocol/shell-schemas.ts';
+export { AccessSettings, ACCESS_DEFAULTS, StoredAccessSettings };
 export const ACCESS_KEY = 'access';
 export const ACCESS_CONFIG = {
 	text: `SELECT coalesce((SELECT value FROM sys_config WHERE key = '${ACCESS_KEY}'), '{}') AS value`,
@@ -13,7 +13,7 @@ export const ACCESS_CONFIG = {
 
 export const accessSettings = (db: Pick<TenantDbShape, 'one'>) =>
 	db
-		.one(Schema.Struct({ value: Schema.fromJsonString(AccessSettings) }), ACCESS_CONFIG)
+		.one(Schema.Struct({ value: Schema.fromJsonString(StoredAccessSettings) }), ACCESS_CONFIG)
 		.pipe(Effect.map(Option.match({ onNone: () => ACCESS_DEFAULTS, onSome: ({ value }) => value })));
 
 export const saveAccessSettings = (db: TenantDbShape, s: AccessSettings) =>
