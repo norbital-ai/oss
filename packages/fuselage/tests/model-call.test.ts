@@ -284,6 +284,7 @@ describe('monthly spend caps and accounting across infer_facility, sys_1, and em
 		Effect.gen(function* () {
 			const harness = makeSpendHarness({
 				monthly: 1.0,
+				translation: null,
 				member: null,
 				policies: {},
 				models: [],
@@ -320,6 +321,7 @@ describe('monthly spend caps and accounting across infer_facility, sys_1, and em
 		Effect.gen(function* () {
 			const harness = makeSpendHarness({
 				monthly: 10,
+				translation: null,
 				member: 0.5,
 				policies: {},
 				models: [],

@@ -372,6 +372,7 @@
 	let assistant = $state<{
 			monthly: string;
 			member: string;
+			translation: string;
 			policies: { [policy: string]: string };
 			models: string[];
 			system1: string | null;
@@ -388,7 +389,8 @@
 			default: ''
 		}),
 		policyNames = $state<readonly string[]>([]),
-		spentNow = $state(0);
+		spentNow = $state(0),
+		translationSpent = $state<number | null>(null);
 	const loadAssistant = Effect.fn('Settings.assistant')(function* () {
 		const r = yield* Effect.result(api.agent.models());
 		if (r._tag === 'Failure') {
@@ -400,10 +402,12 @@
 		catalog = admin.catalog;
 		deciders = admin.deciders;
 		spentNow = admin.spent;
+		translationSpent = admin.translation_spent;
 		policyNames = admin.policies;
 		assistant = {
 			monthly: admin.settings.monthly?.toString() ?? '',
 			member: admin.settings.member?.toString() ?? '',
+			translation: admin.settings.translation?.toString() ?? '',
 			policies: Object.fromEntries(
 				admin.policies.map((p) => [p, admin.settings.policies[p]?.toString() ?? ''])
 			),
@@ -441,6 +445,7 @@
 		yield* op('set_agent', {
 			monthly: limit(a.monthly),
 			member: limit(a.member),
+			translation: limit(a.translation),
 			policies: Object.fromEntries(
 				Object.entries(a.policies).flatMap(([p, v]) => {
 					const cap = limit(v);
@@ -708,6 +713,27 @@
 											data-assistant-member
 										/>
 									</label>
+									{#if translationSpent !== null}
+										<label class="flex flex-col gap-1 text-sm">
+											<span class="flex flex-wrap justify-between gap-x-2 text-muted-foreground">
+												{t('Monthly limit for translating records (USD)')}
+												<span class="tabular-nums" data-translation-spent
+													>{t('Spent this month')}: {usd(translationSpent)}</span
+												>
+											</span>
+											<Input
+												class="h-8"
+												type="number"
+												min="0"
+												step="0.01"
+												placeholder={t('No limit')}
+												value={a.translation}
+												oninput={(e: Event & { currentTarget: HTMLInputElement }) =>
+													(a.translation = e.currentTarget.value)}
+												data-assistant-translation
+											/>
+										</label>
+									{/if}
 								</div>
 								{#if policyNames.length > 0}
 									<details

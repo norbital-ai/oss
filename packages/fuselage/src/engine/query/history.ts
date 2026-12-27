@@ -13,7 +13,7 @@ import type { TenantDbShape as TenantDb } from '../db/tenant-db.ts';
 import { catalog_of } from '../access/pred.ts';
 import { historyArms, viewQuery } from '../access/authority.ts';
 import { or } from '../access/pred.ts';
-import { catalog_for, exposure_of, exposed_field, q, DEFAULT_QUERY, SYSTEM_COLUMNS, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
+import { catalog_for, exposure_of, exposed_field, I18N_COLUMN, q, DEFAULT_QUERY, SYSTEM_COLUMNS, SYSTEM_COLUMN_SET } from '@norbital-ai/store';
 import { grant_sql, canonical } from '@norbital-ai/store';
 import { resolverOf } from './reader.ts';
 import { open_sql } from '../approvals/sql.ts';
@@ -56,13 +56,14 @@ const HistoryRows = Schema.Array(
 /**
  * Model `$1`'s history rows of the records `$2` lists (`{ n, id, instant?, revision?, request? }`: the record's place in
  * the read and its cut; a request's cut is the record's checkpoint in that approval request, 0 when the request created
- * it), each revision as it changed them, sanitised of anonymised fields, without removed revisions, in place and
+ * it), each revision as it changed them, sanitised of anonymised fields and of translations (raw SQL alone puts them
+ * there), without removed revisions, in place and
  * revision order.
  */
 const HISTORY = `WITH target AS (SELECT t.n, t.id, t.instant, CASE WHEN t.request IS NULL THEN t.revision ELSE coalesce((SELECT (r->>'before')::int
 				FROM fus_approvals x CROSS JOIN LATERAL jsonb_array_elements(x.records) r WHERE x.id=t.request AND r->>'collection'=$1 AND r->>'id'=t.id LIMIT 1), 0) END AS revision
 			FROM jsonb_to_recordset($2::jsonb) AS t(n int, id text, instant timestamptz, revision int, request uuid)),
-		visible AS (SELECT source.*,target.n,target.instant AS cut_at,target.revision AS cut,source.changes-ARRAY(
+		visible AS (SELECT source.*,target.n,target.instant AS cut_at,target.revision AS cut,source.changes-'${I18N_COLUMN}'-ARRAY(
 				SELECT DISTINCT unnest(fus_history_purge_fields(source.meta->>'schema',p.collection,p.purge)) FROM fus_audit_erase p WHERE p.mode='anonymise'
 				AND fus_history_matches(source.collection,source.meta,p.collection) AND p.record=source.record AND source.revision<p.revision) AS sanitised
 			FROM fus_history source JOIN target ON target.id::uuid=source.record LEFT JOIN fus_history_schema definition ON definition.id::text=source.meta->>'schema'

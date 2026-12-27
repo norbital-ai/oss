@@ -57,8 +57,9 @@ import {
 import { isStaff } from '../engine/agent/schema.ts';
 import { transcriptRow } from '../engine/agent/transcript-row.ts';
 import { mcpServers } from '../engine/agent/mcp.ts';
-import { agentSettings, allowedModel, spent } from '../engine/agent/settings.ts';
+import { agentSettings, allowedModel, spent, translationSpent } from '../engine/agent/settings.ts';
 import { previewPdf } from '../engine/facilities.ts';
+import { translatedModels } from '../engine/runs/translation.ts';
 import { lower_read, readableBy, viewRows } from '../engine/query/engine.ts';
 import { grantedArms, queriesOf, readsAny } from '../engine/access/authority.ts';
 import { client_contract } from '../engine/access/operation-outputs.ts';
@@ -861,7 +862,7 @@ export const FuselageRoutes = {
 			if (body.reads.some((read) => !wireReadAdmitted(authority, read)))
 				return yield* Effect.fail(forbidden('Visitors may not do this.'));
 			const batch = yield* Effect.forEach(body.reads, (read) => lower(authority, read));
-			const values = yield* (yield* Reads).run(batch, { as: 'caller', authority }, yield* bindings);
+			const values = yield* (yield* Reads).run(batch, { as: 'caller', authority, i18n: true }, yield* bindings);
 			if (values.length !== batch.length)
 				return yield* Effect.fail(
 					FuselageError.make(
@@ -1127,6 +1128,8 @@ export const FuselageRoutes = {
 									deciders: catalog.deciders,
 									settings,
 									spent: yield* spent(db, null),
+									translation_spent:
+										translatedModels(m).size === 0 ? null : yield* translationSpent(db),
 									// the policies a member can hold: those a team names (automation and kiosk policies hold no member)
 									policies: [
 										...new Set(Object.values((yield* teamGraph(db)).teams).flatMap((team) => team.policies))

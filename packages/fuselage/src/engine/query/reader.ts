@@ -92,6 +92,7 @@ export function readOptions(
 	return {
 		...(authority === null ? {} : { scope: scopeOf(authority) }),
 		...(options.approvals === undefined ? {} : { root: heldColumns(options.approvals) }),
+		...(reader.as === 'caller' && reader.i18n === true ? { i18n: true } : {}),
 		resolve: resolverOf(bindings, authority),
 		tz: bindings.tz,
 		sources: options.sources,

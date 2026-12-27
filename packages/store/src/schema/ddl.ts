@@ -10,13 +10,14 @@ import * as ReadonlyArray from 'effect/Array';
 import { sha256, to_hex, canonical } from '../hash.ts';
 import type { Json } from '../values.ts';
 import type { Catalog } from '../catalog.ts';
-import { catalog_of, field_info, index_column, RECORD_LABEL_COLUMN } from '../catalog.ts';
+import { catalog_of, field_info, I18N_COLUMN, index_column, RECORD_LABEL_COLUMN } from '../catalog.ts';
 import { where } from '../decode.ts';
 import { own_pred_sql } from '../write/predicate.ts';
 import { json_path } from '../read/values.ts';
 import { StoreError } from '../errors.ts';
 import { clock_default } from '../lang/vars.ts';
 import { LABEL_FOLLOW, maintained, ROW_RULES, STATEMENT_RULES } from './rules.ts';
+import { I18N_TEXT, i18n_trigger, untranslated } from './i18n.ts';
 import { JSON_VALID } from './json.ts';
 import { search_functions } from './search.ts';
 import { SchemaSpec as SchemaSpecSchema, type SchemaSpec, type Expr, type FieldSpec, type RefSpec, type TableSpec } from './spec.ts';
@@ -1066,6 +1067,54 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 				}
 			}
 		}
+		const translated = Object.entries(t.spec.fields).flatMap(([name, k]) =>
+			'translate' in k ? [name] : []
+		);
+		if (translated.length > 0) {
+			// platform-managed: a host fills it after commit; the database removes a field's translations with its text
+			const I18N = q(I18N_COLUMN);
+			push({
+				id: `column:${t.model}.${I18N_COLUMN}`,
+				rank: 'column',
+				table: t.model,
+				deps: [I18N_COLUMN],
+				derived: true,
+				create: [`alter table ${T} add column ${I18N} jsonb`],
+				drop: `alter table ${T} drop column if exists ${I18N} cascade`
+			});
+			const clear = q(cname(t.model, 'i18n', t.model));
+			push({
+				id: `function:${t.model}.${I18N_COLUMN}`,
+				rank: 'function',
+				table: t.model,
+				deps: [I18N_COLUMN, ...translated],
+				create: [i18n_trigger(clear, translated)],
+				drop: `drop function if exists ${clear}() cascade`
+			});
+			push({
+				id: `trigger:${t.model}.store_i18n`,
+				rank: 'index',
+				table: t.model,
+				deps: [I18N_COLUMN, ...translated],
+				create: [
+					`create trigger store_i18n before update of ${translated.map(q).join(', ')} on ${T} for each row execute function ${clear}()`
+				],
+				drop: `drop trigger if exists store_i18n on ${T}`
+			});
+			index('ix', `(${keyNames.map(q).join(', ')}) where ${untranslated(translated)}`, [
+				I18N_COLUMN,
+				...keyNames,
+				...translated
+			]);
+			push({
+				id: 'function:store_i18n_text',
+				rank: 'function',
+				table: '',
+				deps: [],
+				create: [I18N_TEXT],
+				drop: 'drop function if exists store_i18n_text(jsonb, text)'
+			});
+		}
 		const search: TableSpec['search'] =
 			t.spec.search ?? (identifier === undefined ? undefined : { text: [] });
 		if (search !== undefined || t.spec.record_label !== undefined)
@@ -1099,6 +1148,12 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 			if (identifier !== undefined) {
 				doc.unshift(identifier.follows.length === 0 ? identifier.call : q(RECORD_LABEL_COLUMN));
 				deps.push(...(identifier.follows.length === 0 ? identifier.deps : [RECORD_LABEL_COLUMN]));
+			}
+			// a translated text is found in every language it is kept in
+			const spoken = own.filter((f) => translated.includes(f));
+			if (spoken.length > 0) {
+				doc.push(...spoken.map((f) => `store_i18n_text(${q(I18N_COLUMN)}, ${lit(f)})`));
+				deps.push(I18N_COLUMN);
 			}
 			push({
 				id: `column:${t.model}.${SEARCH}`,

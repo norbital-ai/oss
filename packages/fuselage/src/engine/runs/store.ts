@@ -14,6 +14,7 @@ import { canInspectRun, RowSchema, RunViewRow, RUN_VIEW_COLUMNS, run_view, runPi
 import { iso } from './time.ts';
 import { RUN_LEASE_MS } from './executor.ts';
 import { FailedRun, type makeRunsEnded } from './ended.ts';
+import { queueTranslations, translationDue } from './translation.ts';
 import { enqueueBackfills, missingBackfills, SYNC_BACKFILL } from '../sync/backfill.ts';
 
 /** How many queued runs of one platform automation with no capacity of its own a claim takes at once; they run one after another. */
@@ -87,7 +88,8 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		const checkSelect = `(EXISTS (SELECT 1 FROM sys_run WHERE state = 'running')
 				OR EXISTS (SELECT 1 FROM sys_conversation c WHERE c.status = 'running' AND c.run IS NOT NULL)
 				OR ${interrupted(checkAt)}
-				OR ${missingBackfill}) AS dirty,
+				OR ${missingBackfill}
+				OR ${translationDue(m, check)}) AS dirty,
 				least((SELECT min(due_at) FROM sys_run WHERE state = 'queued'), (SELECT min(due_at) FROM fus_timer))::text AS next,
 				(SELECT value FROM sys_config WHERE key = '${SCOPE_KEY}') AS scope`;
 			const checked = yield* db.one(BootCheck, { text: `SELECT ${checkSelect}`, params: check.params });
@@ -143,6 +145,7 @@ export const makeRunStore = Effect.fn('Runs.store')(function* (
 		);
 		const resumed = resumeInterrupted(c, nowIso);
 		enqueueBackfills(m, c, nowIso);
+		queueTranslations(m, c, nowIso);
 		const result = yield* nativeCommit(
 			db.write,
 			live.publish,

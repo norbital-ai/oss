@@ -1,6 +1,6 @@
 // Declaration descriptors use catalogue text. Standalone UI kinds retain their own presentation options.
 import { Schema } from 'effect';
-import { KindSchema, OutputKindSchema, type OutputKind } from '@norbital-ai/store/kind';
+import { FieldSpec, KindSchema, OutputKindSchema, type OutputKind } from '@norbital-ai/store/kind';
 
 const catalogue_text = (kind: OutputKind): boolean => {
 	if (kind.label !== undefined || kind.help !== undefined) return false;
@@ -22,4 +22,6 @@ const catalogue_text = (kind: OutputKind): boolean => {
 const text_from_catalogue = Schema.makeFilter((kind: OutputKind) =>
 	catalogue_text(kind) ? undefined : 'Declaration field label and help text belong in the message catalogue.');
 export const FieldData = KindSchema.check(text_from_catalogue);
+/** A model's own field, which may be kept in every language (`translate`). */
+export const ModelFieldData = FieldSpec.check(text_from_catalogue);
 export const OutputData = OutputKindSchema.check(text_from_catalogue);

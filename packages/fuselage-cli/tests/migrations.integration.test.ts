@@ -121,6 +121,42 @@ describe('committed workspace migrations', () => {
 			})
 		).pipe(Effect.provide(NodeServices.layer))
 	);
+	it.live('marking a text adds what keeps its translations to that model alone, and the database clears them with the text', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const directory = yield* root;
+				const plain = { description: 'A place', record_label: 'record.name', fields: { name: { kind: 'text' } } } as const;
+				const before: EngineManifest = { ...initial, models: { ...initial.models, place: plain } };
+				const marked: EngineManifest = {
+					...before,
+					workspace: { ...before.workspace, languages: ['en', 'zh'] },
+					models: { ...before.models, entry: { ...plain, fields: { name: { kind: 'text', translate: true } } } }
+				};
+				yield* prepare_migrations(directory, before, { kind: 'generate' });
+				yield* prepare_migrations(directory, marked, { kind: 'generate' });
+				yield* prepare_migrations(directory, marked, { kind: 'generate' });
+				const bundle = yield* read_migrations(join(directory, 'migrations'));
+				expect(bundle.files).toHaveLength(2);
+				expect(bundle.files[0]?.sql).not.toContain('i18n');
+				expect(bundle.files[1]?.sql).toContain('add column "fus_i18n" jsonb');
+				expect(bundle.files[1]?.sql).not.toContain('"place"');
+				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open(marked, bundle)));
+				const kept = db.value(Schema.NullOr(Schema.String), {
+					text: 'select fus_i18n::text from entry where id=$1',
+					params: [ID]
+				});
+				yield* db.write({ text: "insert into entry(id,name) values($1,'Pump')", params: [ID] });
+				yield* db.write({
+					text: `update entry set fus_i18n='{"name":{"of":"en","zh":"水泵"}}' where id=$1`,
+					params: [ID]
+				});
+				yield* db.write({ text: "update entry set name='Pump' where id=$1", params: [ID] });
+				expect(yield* kept).toContain('水泵');
+				yield* db.write({ text: "update entry set name='Valve' where id=$1", params: [ID] });
+				expect(yield* kept).toBe('{}');
+			})
+		).pipe(Effect.provide(NodeServices.layer))
+	);
 	it.live('test checkpoints retain committed backfills through transitions and resets', () =>
 		Effect.scoped(
 			Effect.gen(function* () {

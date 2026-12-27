@@ -12,7 +12,7 @@ const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 declare const ctx: CallerQuery & Writer;
 declare const then: Instant;
 type Success<X> = X extends Eff<infer A, infer _E> ? A : never;
-type State = '$sync' | '$approval' | '$label';
+type State = '$sync' | '$approval' | '$label' | '$i18n';
 
 // ── a row: the fields the query declares, each joined relation under its name, `id` and `revision` ──
 type Order = QueryRow<'orders', 'logistics'>;

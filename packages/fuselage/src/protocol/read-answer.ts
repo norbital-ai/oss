@@ -1,9 +1,9 @@
 import { Result, Schema } from 'effect';
-import { input_schema, KindSchema, type Kind, type Value } from '@norbital-ai/store/kind';
+import { FieldSpec, input_schema, type Value } from '@norbital-ai/store/kind';
 import type { Json } from '@norbital-ai/store';
 import { ReadFailed } from '../decl/errors.ts';
 import { decode_read_request, named_layers, type LayerRequestJson, type ReadLayersJson } from './read-request.ts';
-import { RowLabelField, RowStateFields } from './record-contracts.ts';
+import { RowLevelFields, RowStateFields } from './record-contracts.ts';
 import { kind_value } from './output-contract.ts';
 
 /**
@@ -12,7 +12,7 @@ import { kind_value } from './output-contract.ts';
  */
 export const ReadCatalog = Schema.Struct({
 	models: Schema.Record(Schema.String, Schema.Struct({
-		fields: Schema.Record(Schema.String, KindSchema),
+		fields: Schema.Record(Schema.String, FieldSpec),
 		/** Its columns every reader may name: `id`, and `revision` and the times and writers where it has them. */
 		always: Schema.Array(Schema.String),
 		/** Those a list leaves out unless asked: json, custom and file values. */
@@ -33,7 +33,7 @@ type Field = Codec | Schema.optionalKey<Codec>;
 type Level = {
 	readonly model: string;
 	readonly many: boolean;
-	readonly fields: { readonly [field: string]: Kind };
+	readonly fields: { readonly [field: string]: FieldSpec };
 	readonly shown: readonly string[];
 	readonly list_fields: readonly string[];
 };
@@ -109,7 +109,7 @@ const levels_of = (catalog: ReadCatalog, model: string, query: string): Levels =
 		? `No read schema is available for '${model}'.`
 		: `No granted read schema is available for '${model}.${query}'.`);
 /** A field an aggregate names: the layer's own, or one through declared `one` relations (`rel.field`, `rel.rel.field`), which no row may have. */
-const aggregated = (level: Level, through: (relation: string) => Level | undefined, name: string): Kind | undefined => {
+const aggregated = (level: Level, through: (relation: string) => Level | undefined, name: string): FieldSpec | undefined => {
 	const at = name.indexOf('.');
 	if (at < 0) return own(level.fields, name);
 	const relation = name.slice(0, at), period = own(level.fields, relation);
@@ -221,7 +221,7 @@ function answers_of(catalog: ReadCatalog, layers: ReadLayersJson): ReadonlyMap<s
 					? aggregate(target, child_node.aggregate, false, (relation) => own(query, `${child}.${relation}`))
 					: target.many ? Schema.Array(row(child)) : Schema.NullOr(row(child)));
 			}
-			for (const [name, field] of Object.entries(path === root ? RowStateFields : RowLabelField)) fields.set(name, field);
+			for (const [name, field] of Object.entries(path === root ? RowStateFields : RowLevelFields)) fields.set(name, field);
 			if (distance) fields.set('$distance', Schema.Finite);
 			return Schema.Struct(Object.fromEntries(fields));
 		};

@@ -2,7 +2,7 @@
 import { Effect, Option, Predicate, Schema } from 'effect';
 
 import { equal_json } from '@norbital-ai/store/kind';
-import { argument_list, catalog_for, decode_cursor_payload, exposure_of, default_fields, type Catalog, type Pred, type SelectIR, type SyncStatus } from '@norbital-ai/store';
+import { argument_list, catalog_for, decode_cursor_payload, exposure_of, default_fields, I18N_COLUMN, type Catalog, type Pred, type SelectIR, type SyncStatus } from '@norbital-ai/store';
 import type { ReadIR } from '../../protocol/reads.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import type { Json } from '../../decl/values.ts';
@@ -448,6 +448,7 @@ export class ViewCompiler {
 				const link = cat.models.get(model)?.label_link;
 				if (link !== undefined) reads.add(link.model).add(link.record);
 				const beside = [...Object.keys(read.select.relations), '$label', '$sync', '$approval'];
+				const spoken = projected.model.translated.filter((name) => fields.includes(name));
 				const project: Rows['project'] = (raw, _bindings, retained, changed) => {
 					if (read.kind === 'read' && read.search !== undefined) return undefined;
 					const carried = related || retained?.['$approval'] !== undefined;
@@ -466,6 +467,12 @@ export class ViewCompiler {
 						const value = storedField(field, row);
 						if (value === undefined) return undefined;
 						out[name] = value;
+					}
+					if (spoken.length > 0) {
+						const kept = row[I18N_COLUMN];
+						if (kept === undefined) return undefined;
+						out['$i18n'] = !Predicate.isObject(kept) ? {} : jsonbOrder(Object.fromEntries(
+							spoken.flatMap((name) => kept[name] === undefined ? [] : [[name, kept[name]]])));
 					}
 					if (carried && retained !== undefined)
 						for (const key of beside) {

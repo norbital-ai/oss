@@ -116,7 +116,7 @@
 	import {
 		chosenLocale,
 		framework_text,
-		setLocale,
+		storeLocale,
 		ui_text_with_overrides,
 		workspace_text
 	} from './i18n.ts';
@@ -167,7 +167,14 @@
 	import { page_views, route_pattern } from './page-views.ts';
 	import { readPreference } from './preferences.ts';
 
-	let { config }: { config: ShellMountConfig } = $props();
+	let {
+		config,
+		redraw
+	}: {
+		config: ShellMountConfig;
+		/** Draws the shell again in the language the viewer now has chosen. */
+		redraw: Effect.Effect<void>;
+	} = $props();
 
 	let billingPaused = $state(false);
 	// svelte-ignore state_referenced_locally
@@ -241,16 +248,17 @@
 		}
 		fork(savePreferences({ appearance: x }), (error) => toast.error(t(error.message)));
 	};
-	// a language saving to the member's record reloads once it is saved: its painted row must not reload the page first
+	const changeLocale = (value: string) => storeLocale(value).pipe(Effect.andThen(redraw));
+	// a language saving to the member's record shows once it is saved: its painted row must not redraw the page first
 	let savingLocale = false;
 	const chooseLocale = (value: string) => {
-		if (boot?.actor?.kind !== 'member' || fuselage === null) return fork(setLocale(value));
+		if (boot?.actor?.kind !== 'member' || fuselage === null) return fork(changeLocale(value));
 		const picked = decodePersonalPreferences({ locale: value });
 		if (Option.isNone(picked)) return;
 		savingLocale = true;
 		fork(
 			savePreferences(picked.value).pipe(
-				Effect.andThen(setLocale(value)),
+				Effect.andThen(changeLocale(value)),
 				Effect.ensuring(
 					Effect.sync(() => {
 						savingLocale = false;
@@ -346,7 +354,7 @@
 			theme = preferences.appearance ?? 'system';
 			fork(storeTheme(theme));
 			const language = preferences.locale ?? config.manifest.workspace.locale;
-			if (!savingLocale && language !== locale) fork(setLocale(language));
+			if (!savingLocale && language !== locale) fork(changeLocale(language));
 			chimes = preferences.sounds ?? true;
 			if (chimeStore !== null) chimeStore.current = chimes;
 		}

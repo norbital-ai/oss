@@ -553,10 +553,18 @@ type ColumnValues<M, P extends PropertyKey, Rels = OneRels<M>> = {
  * @see WriteInput
  */
 export type Row<C, O = 'default'> = RowOf<C, O> & RowState<C>;
+/** Each translated field's texts by language, and the language it was written in: `{ title: { of: 'zh', en: '…' } }`. */
+export type RowTranslations = { readonly [field: string]: { readonly [language: string]: string } };
 /** What a read, the caller's or the workspace's, attaches to each root row of model `C` beside its fields, whatever it selects. */
 export type RowState<C = unknown> = {
 	/** An authorized relation-dependent record_label or live reference's target label; derived at read time, never copied to a field. */
 	readonly $label?: string | null;
+	/**
+	 * The kept translations of the `translate` fields it reads, on a page's rows alone; a field is absent until its own is made.
+	 * `ctx.text` picks the reader's; read it directly only to show another language.
+	 * @example job.$i18n?.['title']?.['zh']
+	 */
+	readonly $i18n?: RowTranslations;
 	readonly $sync?: { readonly [sync: string]: SyncState };
 	readonly $approval?: RowApproval;
 } & (C extends 'approval_request'

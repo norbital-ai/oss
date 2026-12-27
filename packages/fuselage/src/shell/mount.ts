@@ -8,6 +8,7 @@ import type { IntegrationUi } from './integration/setup.ts';
 import { await_device, resolve_device, type DeviceApi } from '../page/device.ts';
 import { chosenLocale, load_framework_zh } from './i18n.ts';
 import type { ShellManifest } from './nav.ts';
+import { unguarded } from './release-adoption.ts';
 import type { AgentRequest, ShellFuselage, ShellPageContext } from './runtime.ts';
 import Shell from './Shell.svelte';
 import { Effect, Layer, ManagedRuntime, Result, Schema } from 'effect';
@@ -86,6 +87,11 @@ export const initialize_shell_assets = (entry: string): Promise<void> =>
 		})
 	);
 
+type LocaleTexts = { readonly [locale: string]: { readonly [key: string]: string } };
+type LocaleLoaders = Readonly<
+	Record<string, () => Promise<{ readonly default: { readonly [key: string]: string } }>>
+>;
+
 /** Browser shell configuration, including optional Device supplied by its host. */
 export type ShellMountConfig = {
 	manifest: ShellManifest;
@@ -103,7 +109,9 @@ export type ShellMountConfig = {
 	sessions?: { readonly [app: string]: Component<{ ctx: ShellPageContext }> };
 	messages?: { readonly [key: string]: string };
 	/** Each locale's `+<locale>.messages.ts`, selected by the viewer's choice over `messages`. */
-	locales?: { readonly [locale: string]: { readonly [key: string]: string } };
+	locales?: LocaleTexts;
+	/** Loads the texts of a locale the viewer picks later (`load_active_locale`). */
+	locale_loaders?: LocaleLoaders;
 	agent?: Component<{ fuselage: ShellFuselage; request: AgentRequest; on_close: () => void }>;
 	/** Each model's `+representation.svelte`, loaded on first use; every `RecordShell` (sheet or page) reads it. */
 	representations?: { readonly [model: string]: RepresentationLoader };
@@ -121,8 +129,8 @@ export type ShellMountConfig = {
 /** Resolves only the active viewer locale catalog so unused locale chunks never enter the initial JS download. */
 export async function load_active_locale(
 	workspaceLocale: string,
-	loaders: Readonly<Record<string, () => Promise<{ readonly default: { readonly [key: string]: string } }>>>
-): Promise<{ readonly [locale: string]: { readonly [key: string]: string } }> {
+	loaders: LocaleLoaders
+): Promise<LocaleTexts> {
 	const printing = typeof location !== 'undefined' && new URL(location.href).searchParams.has('print');
 	const tag = (printing ? workspaceLocale : chosenLocale(workspaceLocale)).toLowerCase();
 	const primary = tag.split('-')[0] ?? tag;
@@ -137,16 +145,51 @@ export async function load_active_locale(
 
 /** Mounts the workspace browser shell with optional Device supplied by its embedding host. */
 export function mount_shell(target: HTMLElement, config: ShellMountConfig): () => Promise<void> {
-	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
-	const view = mount(Shell, { target, props: { config } });
+	const ended = new AbortController();
+	// the words are read once, where they appear: a chosen language is shown by drawing the shell again with its texts
+	const redraw = Effect.gen(function* () {
+		const locales = yield* Effect.tryPromise(() =>
+			load_active_locale(config.manifest.workspace.locale, config.locale_loaders ?? {})
+		);
+		// a page that would hold a reload is asked by one, in the browser's own words
+		if (!(yield* unguarded)) return location.reload();
+		const closing = close;
+		void closing().finally(() => {
+			// a second choice may have waited for the same end: one shell is drawn
+			if (close === closing && !ended.signal.aborted)
+				close = show(target, { ...config, locales }, redraw);
+		});
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.logWarning('The language’s texts did not load; the page reloads', error).pipe(
+				Effect.andThen(Effect.sync(() => location.reload()))
+			)
+		)
+	);
+	let close = show(target, config, redraw);
 	return () => {
+		ended.abort();
+		return close();
+	};
+}
+/** One drawing of the shell; closing it twice waits for the same end. */
+function show(
+	target: HTMLElement,
+	config: ShellMountConfig,
+	redraw: Effect.Effect<void>
+): () => Promise<void> {
+	const dispose = mount_edge(ManagedRuntime.make(Layer.empty));
+	const view = mount(Shell, { target, props: { config, redraw } });
+	let closed: Promise<void> | undefined;
+	return () => {
+		if (closed !== undefined) return closed;
 		const started = Result.try(() => unmount(view));
 		const finished = Result.isFailure(started)
 			? Promise.resolve(Result.fail(started.failure))
 			: started.success.then(Result.succeed, (error: unknown) => Result.fail(error));
-		return finished.then(async (unmounted) => {
+		return (closed = finished.then(async (unmounted) => {
 			await dispose();
 			Result.getOrThrow(unmounted);
-		});
+		}));
 	};
 }

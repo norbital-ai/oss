@@ -18,6 +18,7 @@ import {
 	RECORD_LABEL_COLUMN,
 	SEARCH_COLUMN,
 	EMBEDDING_COLUMN,
+	I18N_COLUMN,
 	index_column,
 	type Catalog
 } from '@norbital-ai/store';
@@ -103,6 +104,7 @@ export function prospectiveBridge(
 					RECORD_LABEL_COLUMN,
 					SEARCH_COLUMN,
 					EMBEDDING_COLUMN,
+					I18N_COLUMN,
 					...Object.keys(cat.models.get(model)?.indexes ?? {}).map(index_column)
 				]);
 				if ([...fields].some((field) => generated.has(field)))

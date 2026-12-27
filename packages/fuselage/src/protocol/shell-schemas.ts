@@ -39,15 +39,21 @@ const Usd = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0));
  * and 1 USD each.
  */
 export const SYSTEM_AGENTS = { automations: true, monthly: 10, task: 1 };
+/** What translating records may cost a month (USD), inside the workspace's own cap, until an administrator says otherwise. */
+export const TRANSLATION_USD = 5;
 const ModelPick = Schema.NullOr(Schema.String).pipe(
 	Schema.withDecodingDefaultKey(Effect.succeed(null))
 );
 /**
- * Monthly caps in USD, allowed models, model class overrides (`system1`, `system2`, `strong`), and system-agent caps.
+ * Monthly caps in USD (`translation`: of keeping records in each language), allowed models, model class overrides
+ * (`system1`, `system2`, `strong`), and system-agent caps.
  */
 export const AgentSettings = Schema.Struct({
 	monthly: Schema.NullOr(Usd),
 	member: Schema.NullOr(Usd),
+	translation: Schema.NullOr(Usd).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(TRANSLATION_USD))
+	),
 	policies: Schema.Record(Schema.String, Usd).pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed({}))
 	),

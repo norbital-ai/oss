@@ -1,6 +1,6 @@
 import { Predicate, Schema } from 'effect';
 import type { Json } from '@norbital-ai/store';
-import { KindSchema as FieldSpec } from '@norbital-ai/store/kind';
+import { FieldSpec } from '@norbital-ai/store/kind';
 import { ApprovalStatus, RowApprovalSchema } from './approval-view.ts';
 import type {
 	PermissionScope,
@@ -20,11 +20,14 @@ export type {
 	RestoreSkip
 } from '@norbital-ai/ui';
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
-/** A row's resolved label: the engine answers it on every read level, related rows included. */
-export const RowLabelField = { $label: Schema.optionalKey(Schema.NullOr(Schema.String)) };
+/** A row's resolved label and its kept translations: the engine answers them on every read level, related rows included. */
+export const RowLevelFields = {
+	$label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	$i18n: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)))
+};
 /** Native root-row state shared by query answers and declared row outputs. */
 export const RowStateFields = {
-	...RowLabelField,
+	...RowLevelFields,
 	$sync: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
 		status: Schema.Literals(['pending', 'ok', 'failed']), message: Schema.optionalKey(Schema.String)
 	}))),

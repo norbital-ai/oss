@@ -1,6 +1,7 @@
 import { Result, Schema } from 'effect';
 import { ReadFailed } from '../decl/errors.ts';
 import type { Json } from '@norbital-ai/store';
+import { translation } from '@norbital-ai/ui/i18n';
 import { query_answer, read_wire, type ReadCatalog } from '../protocol/read-answer.ts';
 import { HistoryRevisionSchema } from '../protocol/record-contracts.ts';
 import { by_model } from '../decl/runtime/by-model.ts';
@@ -37,6 +38,12 @@ export const page_reads = (catalog: ReadCatalog | undefined, source: ReadSource)
 			source('history', [model, id, options], memo(() => Schema.Array(HistoryRevisionSchema)))
 	};
 };
+
+/** `ctx.text` for a reader of `locale`. */
+export const row_text =
+	(locale: string): PageFuselage['text'] =>
+	(row, field) =>
+		translation(row.$i18n, field, locale) ?? row[field];
 
 /** Reads cross only through their request-linked or native answer decoder, including initial and patched images. */
 export function readValue<A>(schema: () => Schema.Decoder<A>, value: unknown): Result.Result<A, ReadFailed> {

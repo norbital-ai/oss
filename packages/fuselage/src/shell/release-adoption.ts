@@ -38,7 +38,7 @@ export const module_loaded = (running: string | undefined, key: string): void =>
 };
 
 /** No page guard vetoes leaving: the `beforeunload` a reload would raise, raised without leaving. */
-const unguarded = Effect.sync(() => {
+export const unguarded = Effect.sync(() => {
 	const leaving = new Event('beforeunload', { cancelable: true });
 	window.dispatchEvent(leaving);
 	return !leaving.defaultPrevented;

@@ -7,6 +7,7 @@ import { SYSTEM } from '../../system/index.ts';
 import { Effect, FileSystem, Schema, Stream } from 'effect';
 import { literal } from '@norbital-ai/store';
 import { enqueue } from '../runs/queue.ts';
+import { queueTranslations } from '../runs/translation.ts';
 import { reconcileTimers } from '../runs/timers.ts';
 import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import { Chain } from './sql.ts';
@@ -353,9 +354,10 @@ export const packLoader = Effect.fn('Fuselage.packLoader')(function* (
 				depth: 0
 			}))
 		];
-		if (runs.length === 0) return Effect.void;
 		const chain = new Chain();
-		enqueue(chain, runs);
+		if (runs.length > 0) enqueue(chain, runs);
+		queueTranslations(m, chain, now);
+		if (chain.captures.length === 0) return Effect.void;
 		return nativeCommit(db.write, 'bootstrap', chain, CapturedResult).pipe(Effect.asVoid);
 	});
 	let phase: 'identify' | 'restore' | 'loaded' | 'hadRows' = 'identify';

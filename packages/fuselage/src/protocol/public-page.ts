@@ -1,5 +1,5 @@
 import { Effect, Schema } from 'effect';
-import { KindSchema } from '@norbital-ai/store/kind';
+import { FieldSpec } from '@norbital-ai/store/kind';
 import type { WireRead } from './wire.ts';
 import type { ShellBoot } from '../shell/nav.ts';
 import { ReadCatalog } from './read-answer.ts';
@@ -20,7 +20,7 @@ const ModelGrantsSchema = Schema.Struct({
 	)
 });
 const predicate = Schema.Record(Schema.String, Schema.Json);
-const kind = KindSchema;
+const kind = FieldSpec;
 const fields = () => Schema.Record(Schema.String, kind);
 /** Metadata codecs are shared by browser-catalog emission and public hydration. */
 export const FieldsSchema = fields();

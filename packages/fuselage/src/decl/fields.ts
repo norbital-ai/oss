@@ -142,13 +142,26 @@ type WithCardinality<A> = A extends { kind: ScalarOnlyKind }
 	? FieldCommon & ScalarCardinality & A
 	: FieldCommon & Cardinality & A;
 
+/**
+ * A plain text kept in every language of the workspace. It is written and edited in the author's words; Fuselage
+ * translates it in the background, `Table`, `Board` and `Form` show the reader's language, `ctx.text(row, 'title')`
+ * answers it on a page, and a model's `search.text` finds it in either. Adding it takes one migration.
+ * @example title: { kind: 'text', translate: true }
+ */
+type TranslatedText = FieldCommon &
+	ScalarCardinality & { kind: 'text'; translate: true; max?: number; format?: never; images?: never };
+/** Every other text says so: a formatted or many-valued one is refused where `translate` is set. */
+type Untranslated<A> = A extends { kind: 'text' } ? A & { translate?: never } : A;
+
 // Each arm flattened once into a plain object: a literal's contextual type is picked from this union by `kind`, and
 // discriminating a union of intersections resolved every arm's intersection per literal.
 type Flat<T> = T extends unknown ? { [K in keyof T]: T[K] } : never;
 /**
  * A stored field's kind literal in a model (`{ kind: 'text' }`, `{ kind: 'money' }`, `{ kind: 'state', … }`, …) with its options.
  */
-export type FieldKind = Flat<WithCardinality<StoredArm | Extract<InputArm, { kind: 'ref' }>>>;
+export type FieldKind =
+	| Flat<WithCardinality<Untranslated<StoredArm | Extract<InputArm, { kind: 'ref' }>>>>
+	| Flat<TranslatedText>;
 /**
  * An input field's kind: every stored kind plus the input-only `number`, `id`, `union` and `record`.
  */
@@ -482,7 +495,10 @@ type IdWhere<C> = C extends string ? ModelWhere<C> : never;
 export type ValidField<T, F> = T extends
 	| { kind: 'state' | 'money' | DerivedKind | 'json' | 'number' | 'ref' | 'object' | 'union' | 'record' }
 	| { kind: 'text'; images: string }
-	? T extends { kind: 'state'; states: infer S }
+	| { translate: true }
+	? T extends { translate: true }
+		? { kind: 'text'; translate: true; max?: number } & Common<string>
+	: T extends { kind: 'state'; states: infer S }
 		? {
 				kind: 'state';
 				initial: keyof S & string;

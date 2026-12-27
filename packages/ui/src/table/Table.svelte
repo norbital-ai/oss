@@ -181,6 +181,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 <script lang="ts" generics="S extends TableSource">
 	import { format_value as show } from '../kinds/kind.js';
 	import { recordText } from '../kinds/record-text.js';
+	import { in_language } from '../i18n.js';
 	import { async_action, fork, observe_once } from '../effect/index.js';
 	import { getAllContexts, onDestroy, untrack } from 'svelte';
 	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
@@ -265,6 +266,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	import ViewToolbar, { selectionEnabled } from '../model/ViewToolbar.svelte';
 	import BulkActions from '../model/BulkActions.svelte';
 	import ReadGate from '../read/ReadGate.svelte';
+	import Translated from '../cell/Translated.svelte';
 	import Value from '../cell/Value.svelte';
 	import Overflow from '../cell/Overflow.svelte';
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
@@ -318,6 +320,20 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	const kinds = $derived(ctx.ui.kinds);
 
 	type ReadRow = RowIn<S> & Partial<ColumnsIn<S>>;
+	type DrawnColumn =
+		| AutomaticColumn
+		| {
+				field: keyof ColumnsIn<S> & string;
+				cell?: Snippet<
+					[
+						{
+							row: RowIn<S>;
+							value: ColumnsIn<S>[keyof ColumnsIn<S> & string] | undefined;
+							field: keyof ColumnsIn<S> & string;
+						}
+					]
+				>;
+		  };
 	// Keep the actual input's type alongside the tagged presentation; deriving only its name loses S.
 	const input = $derived<S>(of);
 	const tableSource = $derived(tableInput<ReadRow>(of));
@@ -2473,8 +2489,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	const structured = (value: unknown): boolean =>
 		Array.isArray(value) ? value.some(structured) : typeof value === 'object' && value !== null;
 	/** A cell's whole text for its tooltip; none for a structured value, whose cell is a preview of it and not its JSON. */
-	const fullText = (row: ReadRow, f: string) => {
-		const displayed = presentRow(row);
+	const fullText = (row: ReadRow, f: string, displayed = presentRow(row)) => {
 		const value = valueAt(displayed, f);
 		if (identifierColumn(f, row)) return recordText(exposed, displayed) || show(value, client?.locale);
 		return (
@@ -2510,6 +2525,19 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 			}
 		}
 		return nextRefs === null ? { ...base, ...patch } : { ...base, ...patch, $refs: nextRefs };
+	};
+	/** The row as a cell shows it: its translated fields in the reader's language. Editing, copying and filling use the original. */
+	const shownRow = (row: ReadRow): Values =>
+		in_language(
+			presentRow(row),
+			client?.locale ?? kinds.locale,
+			recordRow(row) ? stagedEdits.get(row.id) : undefined
+		);
+	/** What a cell in the reader's language says in its own; none when it shows the original. */
+	const originalText = (row: ReadRow, f: string): string | undefined => {
+		if (row['$i18n'] === undefined) return undefined;
+		const original = fullText(row, f);
+		return original === fullText(row, f, shownRow(row)) ? undefined : original;
 	};
 	const columnValue = <F extends keyof ColumnsIn<S> & string>(row: ReadRow, field: F) => row[field];
 
@@ -2941,24 +2969,14 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 	{/if}
 {/snippet}
 
-{#snippet cell(
-	row: ReadRow,
-	col:
-		| AutomaticColumn
-		| {
-				field: keyof ColumnsIn<S> & string;
-				cell?: Snippet<
-					[
-						{
-							row: RowIn<S>;
-							value: ColumnsIn<S>[keyof ColumnsIn<S> & string] | undefined;
-							field: keyof ColumnsIn<S> & string;
-						}
-					]
-				>;
-		  }
-)}
-	{@const displayed = presentRow(row)}
+{#snippet cell(row: ReadRow, col: DrawnColumn)}
+	{@const original = col.cell ? undefined : originalText(row, col.field)}
+	{#if original === undefined}{@render drawn(row, col)}
+	{:else}<Translated {original}>{@render drawn(row, col)}</Translated>{/if}
+{/snippet}
+
+{#snippet drawn(row: ReadRow, col: DrawnColumn)}
+	{@const displayed = shownRow(row)}
 	{#if col.cell}<!-- a cell that draws nothing says so, as a value that is missing does --><span
 			class="empty:before:text-muted-foreground contents empty:before:content-['—']"
 			data-cell-drawn>{@render col.cell({
@@ -2972,7 +2990,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 		>
 			<span data-record-label>{recordText(exposed, displayed)}</span>
 		</Overflow>
-	{:else if plainText(row, col.field)}<Overflow text={fullText(row, col.field)} expand="never">
+	{:else if plainText(row, col.field)}<Overflow text={fullText(row, col.field, displayed)} expand="never">
 			<Value
 				{ctx}
 				value={valueAt(displayed, col.field)}
@@ -4509,7 +4527,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																		!cols.locked && w === undefined && 'max-w-80'
 																	]}
 																	onmouseenter={(e) => {
-																		if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field));
+																		if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field, shownRow(row)));
 																	}}
 																>
 																	{#if canReorderRows && recordRow(row) && !isRowReorderDisabled(row.id)}
@@ -4548,7 +4566,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 																!cols.locked && w === undefined && 'max-w-80'
 															]}
 															onmouseenter={(e) => {
-																if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field));
+																if (!col.cell) syncOverflowTitle(e.currentTarget, fullText(row, col.field, shownRow(row)));
 															}}
 														>
 															{#if ci === 0 && canReorderRows && recordRow(row) && !isRowReorderDisabled(row.id) && !isSlot}
@@ -4596,7 +4614,7 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 															<button
 																type="button"
 																data-row-open
-																aria-label={`${msg(text, 'table.open')} ${fullText(row, col.field)}`}
+																aria-label={`${msg(text, 'table.open')} ${fullText(row, col.field, shownRow(row))}`}
 																class="border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 inline-flex h-5 cursor-pointer items-center gap-1 rounded border px-1.5 text-micro font-medium"
 																onclick={(e) => {
 																	e.stopPropagation();
@@ -4841,10 +4859,13 @@ A paged, searchable, filterable grid of a model's records or a local array, with
 									on_press={(e) => rowPress(e, row)}
 									on_open={() => open(row)}
 								>
-									{#snippet title()}{#if (exposed?.record_label !== undefined || typeof row['$label'] === 'string' || exposed?.label.length === 0) && lead?.cell === undefined && recordText(exposed, row)}<span
+									{#snippet title()}{@const written = recordText(exposed, row)}{@const titled = recordText(exposed, shownRow(row))}{#if (exposed?.record_label !== undefined || typeof row['$label'] === 'string' || exposed?.label.length === 0) && lead?.cell === undefined && written}<span
 												data-record-label
 											>
-												{recordText(exposed, row)}
+												{#if titled === written}{written}{:else}<Translated
+														original={written}
+														class="line-clamp-2">{titled}</Translated
+													>{/if}
 											</span>{:else if lead !== undefined}{@render cell(row, lead)}{/if}{/snippet}
 									{#snippet value(field)}{@const c = fields.find(
 											(x) => x.field === field

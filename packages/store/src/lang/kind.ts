@@ -334,6 +334,25 @@ export const KindSchema: Schema.Codec<Kind> = /* @__PURE__ */ (() => {
 	return Schema.Union(ARMS);
 })();
 
+/** A plain text a model keeps in every language of its workspace, beside the text itself (`fus_i18n`). */
+type TranslatedText = CommonBase &
+	ScalarCardinality & {
+		readonly kind: 'text';
+		readonly translate: true;
+		readonly max?: number;
+		readonly format?: never;
+		readonly images?: never;
+	};
+/** A model's own field: any kind, or a text kept in every language. */
+export type FieldSpec = Kind | TranslatedText;
+export const FieldSpec: Schema.Codec<FieldSpec> = /* @__PURE__ */ Schema.Union([
+	KindSchema,
+	scalar_descriptor_arm('text', {
+		translate: Schema.Literal(true),
+		max: Schema.optionalKey(Schema.Number)
+	})
+]);
+
 /** Named kinds: an object's, an input's or a custom field's fields. */
 export type Fields = { readonly [name: string]: Kind };
 /** The name of a kind. */

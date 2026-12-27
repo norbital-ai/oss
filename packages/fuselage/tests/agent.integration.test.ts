@@ -5037,6 +5037,7 @@ describe('system agent tasks', () => {
 				const { agent, t } = yield* armed([say('Nothing to do.')]);
 				const settings = {
 					monthly: null,
+					translation: null,
 					member: null,
 					policies: {},
 					models: [],

@@ -26,6 +26,7 @@ import type {
 import type { Catalog, ExposureInfo, FieldInfo } from '../catalog.ts';
 import {
 	EMBEDDING_COLUMN,
+	I18N_COLUMN,
 	SEARCH_COLUMN,
 	RECORD_LABEL_COLUMN,
 	SEMANTIC,
@@ -234,6 +235,8 @@ export type CompileOptions = {
 	readonly tz?: string | undefined;
 	/** A model read from another relation (a prospective write's staged rows); names are quoted identifiers. */
 	readonly sources?: ReadonlyMap<string, string> | undefined;
+	/** Each row of a model with `translate` fields carries `$i18n`: the kept translations of those it reads. */
+	readonly i18n?: true | undefined;
 	/** The byte budget of an `all` read; a page's is `STORE_LIMITS.pageBytes`. */
 	readonly allBytes?: number | undefined;
 	/** Optional template collector for caching compiled SQL shapes across parameters and actors. */
@@ -306,6 +309,9 @@ export class Build {
 	/** Reads rows a write has yet to commit. */
 	get staged(): boolean {
 		return this.options.sources !== undefined;
+	}
+	get i18n(): boolean {
+		return this.options.i18n === true;
 	}
 	from(model: string): string {
 		this.touch(model);
@@ -868,6 +874,9 @@ const searchDoc = Effect.fnUntraced(function* (b: Build, c: ExposureInfo, a: str
 			`coalesce(${c.model.fields.get(f)?.pg.endsWith('[]') === true ? `fus_search_join((${value})::text[])` : `(${value})::text`}, '')`
 		);
 	}
+	const spoken = readable.filter((f) => c.model.translated.includes(f));
+	if (spoken.length > 0) b.touch(c.model.name, I18N_COLUMN);
+	for (const f of spoken) parts.push(`coalesce(store_i18n_text(${a}.${q(I18N_COLUMN)}, ${lit(f)}), '')`);
 	const doc: Doc = {
 		index,
 		doc: parts.length === 0 ? "''::tsvector" : `fus_search_document(${parts.join(" || ' ' || ")})`
@@ -1300,7 +1309,7 @@ const rowsOf = (b: Build, c: ExposureInfo, s: SelectIR, a: string, from: string,
 		: b.cte(`SELECT ${[...columns.map((column) => `${a}.${q(column)}`), ...carry].join(', ')} FROM ${from}`);
 };
 /**
- * The members of one level's row: the key, the fields, its label, and each selected relation as its rows read for the
+ * The members of one level's row: the key, the fields, its label, its translations, and each selected relation as its rows read for the
  * whole level at once (`arm`). `rows` names the level's rows as a set (`rowsOf`) when it has layers.
  */
 export const items: (
@@ -1349,6 +1358,12 @@ export const items: (
 		const label = yield* recordLabel(b, c, a, lv, undefined, undefined, rows);
 		const fallback = key.length === 1 ? `${keyAt(b, c, a)}::text` : 'NULL::text';
 		out.push(['$label', `coalesce(to_json(coalesce(${label ?? 'NULL::text'}, ${fallback}))::text, 'null')`]);
+	}
+	const spoken = b.i18n ? c.model.translated.filter((f) => fields.includes(f)) : [];
+	if (spoken.length > 0) {
+		b.touch(c.model.name, I18N_COLUMN);
+		const kept = spoken.map((f) => `${lit(f)}, ${a}.${q(I18N_COLUMN)} -> ${lit(f)}`);
+		out.push(['$i18n', `jsonb_strip_nulls(jsonb_build_object(${kept.join(', ')}))::text`]);
 	}
 	return out;
 });

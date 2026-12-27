@@ -172,7 +172,7 @@ export const public_pages = (artifact: Artifact) =>
 								if (!readAdmitted(caller.authority, call.read))
 									return Effect.succeed(denied('Visitors may not do this.'));
 								return reads
-									.run([call.read], { as: 'caller', authority: caller.authority }, bound)
+									.run([call.read], { as: 'caller', authority: caller.authority, i18n: true }, bound)
 									.pipe(
 										Effect.flatMap((answers) =>
 											answers.length === 1 && answers[0] !== undefined

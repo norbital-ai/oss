@@ -102,6 +102,7 @@ is<
 			| '$sync'
 			| '$approval'
 			| '$label'
+			| '$i18n'
 		>,
 		'name' | 'tier'
 	>
@@ -126,6 +127,7 @@ is<
 		| '$sync'
 		| '$approval'
 		| '$label'
+		| '$i18n'
 	>
 >();
 is<
@@ -284,6 +286,33 @@ model('data_case', {
 	record_label: 'record.a',
 	// @ts-expect-error M9 an input-only kind on a model
 	fields: { a: { kind: 'number' } }
+});
+// a text kept in every language is a plain one
+model('data_case', {
+	description: 'x',
+	record_label: 'record.a',
+	fields: { a: { kind: 'text', translate: true, max: 80, optional: true } }
+});
+model('data_case', {
+	description: 'x',
+	record_label: 'record.a',
+	// @ts-expect-error M11 a formatted text is not translated
+	fields: { a: { kind: 'text', format: 'markdown', translate: true } }
+});
+model('data_case', {
+	description: 'x',
+	record_label: 'record.a',
+	// @ts-expect-error M12 nor a list of texts
+	fields: { a: { kind: 'text', many: true, translate: true } }
+});
+model('data_case', {
+	description: 'x',
+	record_label: 'record.a',
+	fields: {
+		a: { kind: 'text' },
+		// @ts-expect-error M13 nor a computed one
+		b: { kind: 'text', computed: 'record.a', translate: true }
+	}
 });
 model('data_case', {
 	description: 'x',

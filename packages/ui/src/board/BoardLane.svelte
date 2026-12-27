@@ -44,9 +44,11 @@
 	import ApprovalAccent from '../approval/ApprovalAccent.svelte';
 	import { approvalOf, approvalText } from '../approval/row.js';
 	import { watch as watchSource } from '../behaviors/index.js';
+	import Translated from '../cell/Translated.svelte';
 	import Value from '../cell/Value.svelte';
 	import { fuselage_of } from '../client/context.js';
 	import { recordText } from '../kinds/record-text.js';
+	import { in_language } from '../i18n.js';
 	import { Button } from '../primitives/button/index.js';
 	import Alert from '../primitives/alert/alert.svelte';
 	import Checkbox from '../primitives/checkbox/checkbox.svelte';
@@ -382,7 +384,7 @@
 </script>
 
 {#snippet cardItem(row: CardRow, attachMeasure: boolean)}
-	{@const displayed = presented?.get(row.id) ?? row}
+	{@const displayed = in_language(presented?.get(row.id) ?? row, fuselage.locale)}
 	{@const isSelected = selected?.has(row.id) ?? false}
 	{@const showCheck = selectable && (!showMoves || Boolean(selected?.size))}
 	<!-- not a <button>: a card snippet's own buttons and links must receive their clicks; the card opens on the rest -->
@@ -481,13 +483,11 @@
 		{/if}
 		{#if typeof card === 'function'}{@render card({ row })}
 		{:else}
-			{#each fields as f, i (f)}<span
-					class={i === 0
-						? 'line-clamp-2 text-[13px] leading-snug font-medium'
-						: 'text-muted-foreground truncate text-xs'}
-					>{#if i === 0 && (kinds.catalog?.[of]?.record_label !== undefined || typeof row['$label'] === 'string' || kinds.catalog?.[of]?.label.length === 0) && recordText(kinds.catalog?.[of], row)}<span
-							data-record-label>{recordText(kinds.catalog?.[of], row)}</span
-						>{:else}<Value
+			{#each fields as f, i (f)}
+				{@const labelled = i === 0 && (kinds.catalog?.[of]?.record_label !== undefined || typeof row['$label'] === 'string' || kinds.catalog?.[of]?.label.length === 0) && recordText(kinds.catalog?.[of], row) !== ''}
+				{@const written = labelled ? recordText(kinds.catalog?.[of], row) : row[f]}
+				{@const shown = labelled ? recordText(kinds.catalog?.[of], displayed) : displayed[f]}
+				{#snippet text()}{#if labelled}<span data-record-label>{shown}</span>{:else}<Value
 							{ctx}
 							value={displayed[f]}
 							kind={kinds.catalog?.[of]?.fields[f]}
@@ -496,7 +496,15 @@
 							name={f}
 							dense
 							link={false}
-						/>{/if}</span
+						/>{/if}{/snippet}
+				<span
+					class={i === 0
+						? 'line-clamp-2 text-[13px] leading-snug font-medium'
+						: 'text-muted-foreground truncate text-xs'}
+					>{#if row['$i18n'] !== undefined && typeof written === 'string' && written !== shown}<Translated
+							original={written}
+							class={i === 0 ? 'line-clamp-2' : 'truncate'}>{@render text()}</Translated
+						>{:else}{@render text()}{/if}</span
 				>{/each}
 		{/if}
 	</div>

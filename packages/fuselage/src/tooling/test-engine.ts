@@ -184,7 +184,7 @@ import { PublicPages, public_pages } from '../protocol/pages.ts';
 import { by_model } from '../decl/runtime/by-model.ts';
 import { decode_read_request, plan_read_request, type ReadLayersJson, type ReadPlan } from '../protocol/read-request.ts';
 import { declared_layers } from '../protocol/reads.ts';
-import { RowStateFields } from '../protocol/record-contracts.ts';
+import { RowLevelFields, RowStateFields } from '../protocol/record-contracts.ts';
 import { ActReply, NoticeLink, QReply, WireError } from '../protocol/schema.ts';
 import { HEADERS, PATHS, refusal_of_status } from '../protocol/wire.ts';
 import { cookie_names } from '../shell/nav.ts';
@@ -698,7 +698,7 @@ const nativeAnswers = (manifest: EngineManifest) => {
 						$distance: Schema.optionalKey(Schema.Number),
 						...RowStateFields
 					}
-				: { id: identity(model), ...columns, $label: RowStateFields.$label }
+				: { id: identity(model), ...columns, ...RowLevelFields }
 		);
 	};
 	/** Each root a read answers: a page of its rows, or its aggregate (a page of buckets with `by`). */
