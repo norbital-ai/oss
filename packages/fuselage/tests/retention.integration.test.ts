@@ -4,11 +4,12 @@ import { describe, expect, it } from '@effect/vitest';
 import { Context, Effect, Layer, Schema } from 'effect';
 import { TestWorkspace, type Kit } from '../../fuselage-cli/src/test/index.ts';
 import { makePruner, PRUNE } from '../src/engine/runs/prune.ts';
+import { retentionState } from '../src/engine/runs/retention.ts';
+import { Retention, StoredRetention } from '../src/protocol/shell-schemas.ts';
 import { startable_automations } from '../src/shell/nav.ts';
 import { manifest } from './catalogue-fixture.ts';
 
 const NOW = '2026-09-25T10:00:00.000Z';
-const DAY = 86_400_000;
 const workspace = Effect.gen(function* () {
 	const context = yield* Layer.build(TestWorkspace.layer({ manifest, now: NOW }));
 	return { t: Context.get(context, TestWorkspace), pruner: yield* makePruner().pipe(Effect.provide(context)) };
@@ -101,36 +102,71 @@ describe('built-in retention', () => {
 		)
 	);
 
-	it.live('the configured retention replaces the defaults', () =>
+	it.live('the configured retention replaces the defaults and legacy out-of-range rows clamp on read', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, pruner } = yield* workspace;
-				yield* write(t, `INSERT INTO sys_config (key, value) VALUES ('retention', '{"notifications_days":5,"runs_days":10}')`);
+				// Strict Retention rejects out-of-range values and removed keys on write.
+				for (const bad of [
+					{ notifications_days: 6, runs_days: 90 },
+					{ notifications_days: 366, runs_days: 90 },
+					{ notifications_days: 30, runs_days: 6 },
+					{ notifications_days: 30, runs_days: 366 },
+					{ notifications_days: 30, runs_days: 90, every_days: 7 },
+					{ notifications_days: 30, runs_days: 90, hour: 2 }
+				]) {
+					expect(
+						yield* Effect.isFailure(
+							Schema.decodeUnknownEffect(Retention, { onExcessProperty: 'error' })(bad)
+						)
+					).toBe(true);
+				}
+				// Legacy persisted rows with <7, >365, or removed keys decode cleanly by clamping into [7, 365] and stripping removed keys.
+				expect(
+					Schema.decodeUnknownSync(StoredRetention)({
+						notifications_days: 3,
+						runs_days: 500,
+						every_days: 7,
+						hour: 2
+					})
+				).toEqual({ notifications_days: 7, runs_days: 365 });
+
+				yield* write(t, `INSERT INTO sys_config (key, value) VALUES ('retention', '{"notifications_days":5,"runs_days":10,"every_days":7,"hour":2}')`);
+				// notifications_days: 5 clamps to 7 on read; read_week_ago (7d 10h old) goes, read_6d_ago (6d old) stays.
+				expect((yield* retentionState(t.db)).settings).toEqual({
+					notifications_days: 7,
+					runs_days: 10
+				});
 				yield* write(t, notices([
 					['read_week_ago', '2026-09-01T00:00:00Z', '2026-09-18T00:00:00Z'],
-					['read_yesterday', '2026-09-01T00:00:00Z', '2026-09-24T00:00:00Z']
+					['read_six_days_ago', '2026-09-01T00:00:00Z', '2026-09-19T12:00:00Z']
 				]));
 				yield* write(t, `INSERT INTO sys_run (id, automation, input, due_at, cause, depth, state, finished_at) VALUES
 					('three_weeks', 'x', '{}', '2026-09-04', 'cron', 0, 'succeeded', '2026-09-04'),
 					('last_week', 'x', '{}', '2026-09-20', 'cron', 0, 'succeeded', '2026-09-20')`);
 				yield* pruner.prune(Date.parse(NOW));
-				expect(yield* ids(t, 'SELECT id FROM sys_notification')).toEqual(['read_yesterday']);
+				expect(yield* ids(t, 'SELECT id FROM sys_notification')).toEqual(['read_six_days_ago']);
 				expect(yield* ids(t, `SELECT id FROM sys_run WHERE automation = 'x'`)).toEqual(['last_week']);
 			})
 		)
 	);
 
-	it.live('the daily pass waits the configured interval since the last pass', () =>
+	it.live('the daily pass runs once per workspace-zone day from 03:00 regardless of legacy cadence keys', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const { t, pruner } = yield* workspace;
-				yield* write(t, `INSERT INTO sys_config (key, value) VALUES ('retention', '{"every_days":7}'), ('retention.pass', '2026-09-25')`);
+				// Even if an old DB row still carries removed cadence keys, daily hygiene is never delayed.
+				yield* write(t, `INSERT INTO sys_config (key, value) VALUES ('retention', '{"every_days":7,"hour":23}'), ('retention.pass', '2026-09-25')`);
 				yield* write(t, notices([['old_read', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z']]));
-				expect(yield* pruner.daily(Date.parse(NOW) + 6 * DAY)).toBeUndefined();
+				// Same workspace day after 03:00 does not re-run.
+				expect(yield* pruner.daily(Date.parse('2026-09-25T23:00:00.000Z'))).toBeUndefined();
+				// Next workspace day before 03:00 waits for the 03:00 quiet boundary.
+				expect(yield* pruner.daily(Date.parse('2026-09-26T02:59:59.000Z'))).toBeUndefined();
 				expect(yield* ids(t, 'SELECT id FROM sys_notification')).toEqual(['old_read']);
-				expect(yield* pruner.daily(Date.parse(NOW) + 7 * DAY)).toBeDefined();
+				// At 03:00 on the next workspace day, the daily pass runs and records the pass day.
+				expect(yield* pruner.daily(Date.parse('2026-09-26T03:00:00.000Z'))).toBeDefined();
 				expect(yield* ids(t, 'SELECT id FROM sys_notification')).toEqual([]);
-				expect(yield* ids(t, `SELECT value AS id FROM sys_config WHERE key = 'retention.pass'`)).toEqual(['2026-10-02']);
+				expect(yield* ids(t, `SELECT value AS id FROM sys_config WHERE key = 'retention.pass'`)).toEqual(['2026-09-26']);
 			})
 		)
 	);

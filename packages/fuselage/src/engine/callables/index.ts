@@ -37,6 +37,7 @@ import {
 	acts_json
 } from '../services.ts';
 import { enqueue, holderOf, next_due, writerOf } from '../runs/queue.ts';
+import { disabledAutomations } from '../runs/disabled.ts';
 import { due_at as roundedDueAt } from '../runs/time.ts';
 import { approval_hook } from '../approvals/approvals.ts';
 import { FileSyncInput, fileSyncAdmits } from '../sync/file.ts';
@@ -671,13 +672,29 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 	}
 
 	const admitAutomation = Effect.fn('Callables.admitAutomation')(function* (
-		r: Omit<AutomationRequest, 'input'> & { readonly inputs: readonly Json[] }
+		r: Omit<AutomationRequest, 'input'> & {
+			readonly inputs: readonly Json[];
+			readonly allow_disabled?: boolean | undefined;
+		}
 	): Effect.fn.Return<readonly Json[] | Refused, import('../errors.ts').EngineError> {
 		if (!(yield* mayStart(r.automation, r))) return refused('rate_limited', RATE_LIMITED);
 		const no = startable(r.automation, r.authority);
 		if (no !== null) return no;
 		const spec = m.automations[r.automation];
 		if (spec === undefined) return refused('not_found', `'${r.automation}' is not an automation.`);
+		if (spec.mode !== 'call' && (yield* disabledAutomations(e.db)).includes(r.automation)) {
+			const mayOverride =
+				r.allow_disabled === true &&
+				r.authority.admin &&
+				r.authority.actor.kind === 'member';
+			if (!mayOverride)
+				return refused(
+					'forbidden',
+					r.authority.admin && r.authority.actor.kind === 'member'
+						? 'This automation is turned off. Confirm to run it once anyway.'
+						: 'This automation is turned off.'
+				);
+		}
 		// the scope a run may aim at, as a write grant's: the `default` query when the starter holds it, else its own
 		// named query (a narrower audience's); a wider query never widens a starter that holds `default`
 		const aim = (model: string) => viewQuery(m, r.authority, model);

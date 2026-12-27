@@ -3,7 +3,7 @@
 // strong run, kept in `sys_config` under `agent` so they change without a source release. All AI calls (chat,
 // infer_facility, sys_1 decisions, embed) enforce and account against the monthly caps; model classes (`fast`, `default`,
 // `strong`) route distinctly instead of flattening to one model.
-import { Context, Effect, Layer, Option, Schema, Stream } from 'effect';
+import { Context, Effect, Exit, Layer, Option, Schema, Stream } from 'effect';
 import { FacilityFailure } from '@norbital-ai/host-api';
 import { AgentSettings, SYSTEM_AGENTS, TRANSLATION_USD } from '../../protocol/shell-schemas.ts';
 import { sql } from '../db/sql.ts';
@@ -38,6 +38,37 @@ export const agentSettings = (db: Pick<TenantDbShape, 'one'>) =>
 			sql(`SELECT value FROM sys_config WHERE key = '${AGENT_KEY}'`)
 		)
 		.pipe(Effect.map(Option.match({ onNone: () => NONE, onSome: ({ value }) => value })));
+
+const AGENT_SETTINGS_CACHE_MS = 5_000;
+type HeldAgentSettings = { readonly settings: AgentSettings; readonly stamp: number };
+const rememberedAgentSettings = new WeakMap<
+	TenantDbShape,
+	readonly [
+		read: Effect.Effect<HeldAgentSettings, EngineError>,
+		forget: Effect.Effect<void>
+	]
+>();
+const readStampedAgentSettings = (db: TenantDbShape) =>
+	Effect.suspend(() => {
+		const stamp = db.configWrites();
+		return Effect.map(agentSettings(db), (settings): HeldAgentSettings => ({ settings, stamp }));
+	});
+/** Cached `agentSettings(db)` refreshed immediately on any local `sys_config` write (`db.configWrites()`) and within 5 s across processes. */
+export const cachedAgentSettings = Effect.fn('Agents.cachedSettings')(function* (
+	db: TenantDbShape
+) {
+	const memo =
+		rememberedAgentSettings.get(db) ??
+		(yield* Effect.cachedInvalidateWithTTL(readStampedAgentSettings(db), (exit) =>
+			Exit.isSuccess(exit) ? AGENT_SETTINGS_CACHE_MS : 0
+		));
+	rememberedAgentSettings.set(db, memo);
+	const [read, forget] = memo;
+	const held = yield* read;
+	if (held.stamp === db.configWrites()) return held.settings;
+	yield* forget;
+	return (yield* read).settings;
+});
 
 export const saveAgentSettings = (db: TenantDbShape, s: AgentSettings) =>
 	db.write(

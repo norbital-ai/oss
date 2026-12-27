@@ -47,7 +47,7 @@ import {
 import {
 	ACCESS_CONFIG,
 	ACCESS_KEY,
-	AccessSettings,
+	StoredAccessSettings,
 	accessSettings
 } from './settings.ts';
 /**
@@ -627,7 +627,7 @@ export const verify_code = Effect.fn('Fuselage.verify_code')(function* (
 			capturePiece(s, 'anonymous_sessions', 'sys_session', `DELETE FROM sys_session WHERE "user" IN (SELECT id FROM born) AND via = ${s.p(ANONYMOUS)}`);
 	};
 	const access = yield* identityRow(
-		Schema.Struct({ value: Schema.fromJsonString(AccessSettings) }),
+		Schema.Struct({ value: Schema.fromJsonString(StoredAccessSettings) }),
 		accessRows.rows[0]
 	);
 	const sessionMs = access.value.session_days * DAY;
@@ -828,7 +828,7 @@ const lookup = Effect.fn('Fuselage.lookup')(function* (
 				refreshed_at: Schema.String,
 				expires_at: Schema.String,
 				last_seen: Schema.NullOr(Schema.String),
-				access: Schema.fromJsonString(AccessSettings)
+				access: Schema.fromJsonString(StoredAccessSettings)
 			})
 		),
 		rows.rows[0]

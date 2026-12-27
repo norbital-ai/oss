@@ -38,7 +38,15 @@ const HolderSchema = Schema.Struct({
 	platform: Schema.optionalKey(Schema.Boolean),
 	teamTree: Schema.optionalKey(Schema.Array(Schema.String))
 });
-import { RunCause, RunState } from '../../protocol/shell-schemas.ts';
+import {
+	RunCause,
+	RunState,
+	type QueueAutomationItem,
+	type QueueAutomationsAnswer,
+	type QueueAutomationTrigger
+} from '../../protocol/shell-schemas.ts';
+import type { EngineManifest } from '../manifest.ts';
+import { AUTOMATIONS_DISABLED_KEY, DisabledAutomationsSchema } from './disabled.ts';
 export { RunCause, RunState };
 export const RowSchema = Schema.Struct({
 	id: Schema.String,
@@ -325,5 +333,141 @@ export const runList = Effect.fn('Runs.list')(function* (
 	return {
 		rows: rows.slice(0, limit).flatMap((row) => listedRun(auth, row, read.brief === true) ?? []),
 		next: last === undefined ? null : (runsCursor({ ...last, due_at: storedInstant(last.due_at) }) ?? null)
+	};
+});
+
+const AutomationCountsRow = Schema.Struct({
+	automation: Schema.String,
+	waiting: Schema.Int,
+	running: Schema.Int
+});
+const AutomationLastRunRow = Schema.Struct({
+	automation: Schema.String,
+	id: Schema.String,
+	state: RunState,
+	cause: RunCause,
+	due_at: Schema.String,
+	finished_at: Schema.NullOr(Schema.String),
+	error_code: Schema.NullOr(Schema.String)
+});
+
+/**
+ * Declared `mode: 'job'` automations for Command Center -> Queue -> Automations: triggers,
+ * waiting/running counts, last run, enabled/disabled state, and admin toggleability.
+ * Filtered by `visible_run_names(authority)` for non-admin staff so Queue reads never 403.
+ */
+export const queueAutomations = Effect.fn('Runs.queueAutomations')(function* (
+	db: Pick<TenantDbShape, 'read'>,
+	m: EngineManifest,
+	auth: Authority
+): Effect.fn.Return<QueueAutomationsAnswer, import('../errors.ts').EngineError> {
+	if (auth.actor.kind !== 'member') return { automations: [], disabled_count: 0 };
+	const visible = auth.admin ? null : new Set(visible_run_names(auth));
+	const jobs = Object.entries(m.automations)
+		.filter(([name, spec]) => spec.mode !== 'call' && (visible === null || visible.has(name)))
+		.sort(([a], [b]) => a.localeCompare(b));
+	if (jobs.length === 0) return { automations: [], disabled_count: 0 };
+	const names = jobs.map(([name]) => name);
+	const [disabledRes, countsRes, lastRes] = yield* db.read([
+		{
+			text: `SELECT coalesce((SELECT value FROM sys_config WHERE key = '${AUTOMATIONS_DISABLED_KEY}'), '[]') AS value`,
+			params: []
+		},
+		{
+			text: `SELECT automation,
+				count(*) FILTER (WHERE state = 'queued')::int AS waiting,
+				count(*) FILTER (WHERE state = 'running')::int AS running
+			FROM sys_run
+			WHERE state IN ('queued', 'running')
+				AND automation = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
+			GROUP BY automation`,
+			params: [JSON.stringify(names)]
+		},
+		{
+			text: `SELECT DISTINCT ON (automation)
+				automation, id, state, cause, due_at::text AS due_at, finished_at::text AS finished_at, error->>'code' AS error_code
+			FROM sys_run
+			WHERE automation = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
+			ORDER BY automation, due_at DESC, id COLLATE "C" DESC`,
+			params: [JSON.stringify(names)]
+		}
+	]);
+	const decodeList = <A>(schema: Schema.Decoder<A>, rows: unknown) =>
+		Schema.decodeUnknownEffect(Schema.Array(schema))(rows).pipe(
+			Effect.mapError((error) => FuselageError.make('corrupt', 'decode', error.message, error))
+		);
+	const disabledRows = yield* decodeList(
+		Schema.Struct({ value: Schema.fromJsonString(DisabledAutomationsSchema) }),
+		disabledRes?.rows ?? []
+	);
+	const disabled = new Set(disabledRows[0]?.value ?? []);
+	const counts = new Map(
+		(yield* decodeList(AutomationCountsRow, countsRes?.rows ?? [])).map((row) => [
+			row.automation,
+			row
+		])
+	);
+	const latest = new Map(
+		(yield* decodeList(AutomationLastRunRow, lastRes?.rows ?? [])).map((row) => [
+			row.automation,
+			row
+		])
+	);
+	const automations: QueueAutomationItem[] = jobs.map(([name, spec]) => {
+		const count = counts.get(name);
+		const last = latest.get(name);
+		const triggers: QueueAutomationTrigger[] = (spec.on ?? []).map((trigger) => {
+			if ('cron' in trigger)
+				return {
+					kind: 'cron',
+					cron: trigger.cron,
+					zone: trigger.zone ?? m.workspace.tz,
+					...(trigger.rest === undefined ? {} : { rest: trigger.rest })
+				};
+			if ('at' in trigger)
+				return {
+					kind: 'time',
+					model: trigger.model,
+					at: trigger.at,
+					...(trigger.offset === undefined ? {} : { offset: trigger.offset }),
+					...(trigger.every === undefined ? {} : { every: trigger.every }),
+					...(trigger.time === undefined ? {} : { time: trigger.time }),
+					...(trigger.zone === undefined ? {} : { zone: trigger.zone })
+				};
+			return {
+				kind: 'write',
+				model: trigger.model,
+				verbs: trigger.verbs ?? ['create', 'update', 'delete'],
+				...(trigger.changed === undefined ? {} : { changed: trigger.changed }),
+				...(trigger.enters === true ? { enters: true } : {})
+			};
+		});
+		return {
+			name,
+			description: spec.description,
+			policies: [...spec.policies],
+			enabled: !disabled.has(name),
+			can_toggle: auth.admin,
+			can_run: auth.admin || auth.automations.includes(name),
+			needs_input: Object.values(spec.input ?? {}).some((field) => field.optional !== true),
+			triggers,
+			waiting_count: count?.waiting ?? 0,
+			running_count: count?.running ?? 0,
+			last_run:
+				last === undefined
+					? null
+					: {
+							id: last.id,
+							status: last.state,
+							cause: last.cause,
+							due_at: storedInstant(last.due_at),
+							finished_at: last.finished_at === null ? null : storedInstant(last.finished_at),
+							error_code: last.error_code
+						}
+		};
+	});
+	return {
+		automations,
+		disabled_count: automations.filter((item) => !item.enabled).length
 	};
 });

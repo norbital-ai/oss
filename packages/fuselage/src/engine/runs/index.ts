@@ -36,6 +36,7 @@ import { makeRunExecutor } from './executor.ts';
 import { makeRunsEnded } from './ended.ts';
 import { makeRunStore } from './store.ts';
 import { cronLedger } from './ledger.ts';
+import { disabledAutomations } from './disabled.ts';
 import { triggers_of } from './queue.ts';
 import { dispatchTimers } from './timers.ts';
 import { iso } from './time.ts';
@@ -55,7 +56,11 @@ import { TURN_RUN } from '../agent/turns.ts';
 /** How soon a parked generation's wake asks again. */
 const PARKED_WAKE_MS = 5_000,
 	/** How often an awake database's queue is checked for a wake lost after its commit. */
-	RECHECK_MS = 5 * 60_000;
+	RECHECK_MS = 5 * 60_000,
+	/** TTL for the in-memory disabled job-automation set (also invalidated immediately on `db.configWrites()`). */
+	DISABLED_CACHE_TTL_MS = 5_000,
+	/** Rest window returned by `Runs.fire` for a disabled cron so Colony's timetable never hot-spins. */
+	DISABLED_REST_MS = 24 * 3_600_000;
 export const WakeLive = Layer.effect(
 	Wake,
 	Effect.gen(function* () {
@@ -126,6 +131,23 @@ export const RunsLive = Layer.effect(
 		const locks = new Map<string, Semaphore.Semaphore>();
 		/** Each resting cron's end, as this generation learned it. */
 		const restEnds = new Map<string, number>();
+		/** Cached disabled job automation names: refreshed unconditionally on `db.configWrites()` or after 5 s TTL. */
+		let disabledCache:
+			| { readonly set: ReadonlySet<string>; readonly writes: number; readonly at: number }
+			| undefined;
+		const isDisabled = Effect.fn('Runs.isDisabled')(function* (automation: string, now: number) {
+			const writes = db.configWrites();
+			if (
+				disabledCache === undefined ||
+				disabledCache.writes !== writes ||
+				now - disabledCache.at >= DISABLED_CACHE_TTL_MS ||
+				now < disabledCache.at
+			) {
+				const list = yield* db.quietly(disabledAutomations(db));
+				disabledCache = { set: new Set(list), writes: db.configWrites(), at: now };
+			}
+			return disabledCache.set.has(automation);
+		});
 		/**
 		 * The slots this generation fired of idempotent handlers, which claim no row before they run: a repeat of one is
 		 * still never entered again, without asking the database. Recent ones are enough: a repeat follows its slot.
@@ -301,10 +323,12 @@ export const RunsLive = Layer.effect(
 			const until = yield* registry.resting(id, now);
 			if (until !== undefined) return { ran: false, until: iso(until) };
 			// a cron that rests depends on the data alone: while nothing touched the database, its last read still stands
-			const rest = triggers_of(m).rests.get(id),
-				rested = restEnds.get(id);
+			const rested = restEnds.get(id);
 			if (rested !== undefined && rested > now && !(yield* db.awake))
 				return { ran: false, until: iso(rested) };
+			const rest = triggers_of(m).rests.get(id);
+			if (m.automations[id] !== undefined && (yield* isDisabled(id, now)))
+				return { ran: false, until: iso(now + Math.max(rest ?? 0, DISABLED_REST_MS)) };
 			const runId = sha256_hex(canonical(['cron', id, iso(at)])).slice(0, 32);
 			if (registry.idempotent(id)) {
 				if (fired.has(runId)) return { ran: false };

@@ -815,8 +815,16 @@ export type LocalFilterField = typeof LocalFilterField.Type;
 const StartRun = Schema.Struct({ input: Schema.optionalKey(Schema.Json), id: Schema.String });
 /** One run (`id`, `input`) or many (`runs`, a bulk start in one request: one run per record). */
 const Run = Schema.Union([
-	Schema.Struct({ automation: Schema.String, ...StartRun.fields }),
-	Schema.Struct({ automation: Schema.String, runs: Schema.NonEmptyArray(StartRun) }),
+	Schema.Struct({
+		automation: Schema.String,
+		...StartRun.fields,
+		allow_disabled: Schema.optionalKey(Schema.Boolean)
+	}),
+	Schema.Struct({
+		automation: Schema.String,
+		runs: Schema.NonEmptyArray(StartRun),
+		allow_disabled: Schema.optionalKey(Schema.Boolean)
+	}),
 	Schema.Struct({ automation: Schema.String, input: Schema.optionalKey(Schema.Json) })
 ]);
 export const Decide = Schema.Struct({

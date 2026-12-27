@@ -15,6 +15,7 @@ import { Audit } from '../../audit.ts';
 import { audited, auditContext } from '../../audit-operation.ts';
 import { type IdentityHost, SIGNUP_KEY } from '../../identity/session.ts';
 import { ACCESS_KEY } from '../../identity/settings.ts';
+import { AUTOMATIONS_DISABLED_KEY } from '../../runs/disabled.ts';
 import { RETENTION_KEY } from '../../runs/retention.ts';
 import { isObj } from '../json.ts';
 import { AGENT_KEY } from '../settings.ts';
@@ -80,6 +81,8 @@ const targetOf = (change: WorkspaceSettingsOp) => {
 			return config(ACCESS_KEY);
 		case 'setSignup':
 			return config(SIGNUP_KEY);
+		case 'set_automation_enabled':
+			return config(AUTOMATIONS_DISABLED_KEY);
 		case 'revokeInvitation':
 		case 'resendInvitation':
 			return {
@@ -98,14 +101,17 @@ const UNWRITTEN = '-';
 const STALE =
 	'The target changed while approval was pending. Review the current settings and request a new confirmation.';
 
-/** `identity` whose writes commit only while `target` is at the reviewed revision. */
+/** `identity` whose first guarded write commits only while `target` is at the reviewed revision. */
 const guarded = (identity: IdentityHost, target: Target, revision: string) => {
 	const { db } = identity;
+	let verified = false;
 	return {
 		...identity,
 		db: {
 			...db,
 			write: (statement, given) => {
+				if (verified) return db.write(statement, given);
+				verified = true;
 				// The reviewed row is locked until the audited write commits. Only a missing config row needs a table lock.
 				const lock =
 					revision === UNWRITTEN
@@ -155,7 +161,11 @@ const commit = Effect.fn('AgentTool.commitSettings')(function* (
 	const output = yield* audited(
 		identity.db,
 		{ category: 'identity', action: change.op, ...auditContext(authority, change) },
-		applyWorkspaceSettings(through, x.engine.manifest, authority, change).pipe(
+		applyWorkspaceSettings(through, x.engine.manifest, authority, change, {
+			rawDb: identity.db,
+			publish: x.engine.live.publish,
+			ends: x.engine.runEnds
+		}).pipe(
 			Effect.mapError((error) =>
 				error instanceof DbError &&
 				error.sqlstate === 'BA001' &&
@@ -190,12 +200,21 @@ export function bindSettings(x: ToolContext, add: AddTool): void {
 		}
 		if (!a.admin || identity === undefined)
 			return err('Only a workspace administrator reads or changes workspace settings.');
-		if (op === 'get') return ok(yield* settingsNow(identity));
+		if (op === 'get') return ok(yield* settingsNow(identity, x.engine.manifest));
 		if (op === 'set_agent' && limitsSpending(input))
 			return err('Spending limits are set by an administrator in Settings → Organization → Assistant, never here.');
 		const asked = { op, input },
 			change = yield* workspaceSettingsOp(db, asked);
 		if (change.op === 'set_agent') yield* checkModels(x, input, change.input);
+		if (change.op === 'set_automation_enabled') {
+			const spec = Object.hasOwn(x.engine.manifest.automations, change.input.automation)
+				? x.engine.manifest.automations[change.input.automation]
+				: undefined;
+			if (spec === undefined)
+				return err(`'${change.input.automation}' is not a declared automation.`);
+			if (spec.mode === 'call')
+				return err(`Call-mode automation '${change.input.automation}' cannot be turned off.`);
+		}
 		const target = targetOf(change);
 		if (x.approved(settingsTool.name, asked)) return yield* commit(x, identity, change, target);
 		if (target === undefined) return { confirm: true, input: asked };

@@ -489,11 +489,16 @@ const Sleeping = Layer.unwrap(
 	)
 );
 layer(Sleeping, { excludeTestServices: true })('a sleeping database', (it) => {
-	it.effect('a cold start and a slot that reads nothing make no trip to it', () =>
+	it.effect('a cold start makes no trip; an authored slot checks disabled state quietly once and a warm-cache slot makes no trip', () =>
 		Effect.gen(function* () {
 			const { t, fire } = yield* setup;
 			expect(t.count).toMatchObject({ reads: 0, writes: 0 });
+			const writesBefore = t.db.writes();
 			expect(yield* fire('nothing', SLOT)).toEqual({ ran: false });
+			expect(t.db.writes()).toBe(writesBefore);
+			// Warm disabled-automations cache: a subsequent slot that reads nothing makes zero DB trips.
+			t.count.reset();
+			expect(yield* fire('nothing', NEXT)).toEqual({ ran: false });
 			expect(t.count).toMatchObject({ reads: 0, writes: 0 });
 		})
 	);

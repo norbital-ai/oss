@@ -489,6 +489,39 @@ export const endSessions = Effect.fn('Fuselage.endSessions')(function* (
 	if (!found) return yield* Effect.fail(refuse('not_found', 'No such member.'));
 	return null;
 });
+/**
+ * Signs every non-anonymous workspace member out of every browser and app at once, stopping their push notices.
+ * When `keepToken` is supplied (the calling administrator's current session), that session remains signed in.
+ */
+export const endAllSessions = Effect.fn('Fuselage.endAllSessions')(function* (
+	h: IdentityHost,
+	auth: Authority,
+	keepToken?: string | null
+) {
+	yield* requireAdmin(auth);
+	const s = new IdentityStatement(auth.actor);
+	const keepHash = keepToken == null || keepToken === '' ? null : sha256(keepToken);
+	const kept = keepHash === null ? '' : ` AND token_hash <> ${s.p(keepHash)}`;
+	capturePiece(
+		s,
+		'sessions',
+		'sys_session',
+		`DELETE FROM sys_session WHERE via <> 'anonymous'${kept}`
+	);
+	s.cte(
+		'push',
+		keepHash === null
+			? `DELETE FROM fus_push_subscriptions`
+			: `DELETE FROM fus_push_subscriptions WHERE "user" NOT IN (SELECT "user" FROM sys_session WHERE token_hash = ${s.p(keepHash)})`
+	);
+	const { ended } = yield* write(
+		h,
+		s,
+		Schema.Struct({ ...CapturedResult.fields, ended: Schema.Int }),
+		`(SELECT count(*)::int FROM sessions) AS ended`
+	);
+	return { ended };
+});
 // ── verified email change: stored in `sys_config` under `email_change:<userId>`, confirmed via emailed link ──
 export const EMAIL_CHANGE_PREFIX = 'email_change:';
 export const PendingEmailChangeSchema = Schema.Struct({

@@ -1,5 +1,5 @@
 // `describe_workspace` and `skill`: the workspace as a map, one name's card, and the skills this caller may read.
-import { Effect } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import { SKILL_FILE, type TypingPort } from '@norbital-ai/host-api';
 import type { Json } from '../../../decl/values.ts';
 import { EFFECT_VERBS } from '../../../decl/model.ts';
@@ -7,6 +7,10 @@ import { scope_of } from '../../../decl/runtime/integration.ts';
 import { SYSTEM_UI, envoyPolicyHint, workspaceChoice } from '../../../protocol/system-ui.ts';
 import { can_open } from '../../../shell/nav.ts';
 import { settingsNow } from '../../../shell/settings/data.ts';
+import {
+	PLATFORM_SECURITY_LIMITS,
+	policyCatalogue
+} from '../../../shell/settings/policy-catalogue.ts';
 import type { Authority } from '../../contracts.ts';
 import { integrationChoices } from '../../integrations/instances.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
@@ -375,14 +379,21 @@ const offeredModels = (x: DescribeContext) =>
 	]);
 
 /** The workspace's settings as they stand, each under the call that changes it, and the calls for invitations. */
-export const settingsLines = (host: Parameters<typeof settingsNow>[0]) =>
-	Effect.map(settingsNow(host), ({ agent, access, retention, signup }) => [
-		`assistant now: ${JSON.stringify(agent)}; ${settingCall('set_agent')}`,
-		`access now, in days: ${JSON.stringify(access)}; ${settingCall('set_access')}`,
-		`retention cleanup now, workspace time: ${JSON.stringify(retention)}; ${settingCall('set_retention')}`,
-		...(signup === null ? [] : [`sign-up now: ${JSON.stringify(signup)}; ${settingCall('setSignup')}`]),
-		...['notifications', 'inviteMany', 'revokeInvitation', 'resendInvitation'].map(settingCall)
-	]);
+export const settingsLines = (
+	host: Parameters<typeof settingsNow>[0],
+	manifest?: Parameters<typeof settingsNow>[1]
+) =>
+	Effect.map(
+		settingsNow(host, manifest),
+		({ agent, access, retention, signup, disabled_automations }) => [
+			`assistant now: ${JSON.stringify(agent)}; ${settingCall('set_agent')}`,
+			`access now, in days: ${JSON.stringify(access)}; ${settingCall('set_access')}`,
+			`retention cleanup now, workspace time: ${JSON.stringify(retention)}; ${settingCall('set_retention')}`,
+			`disabled automations now: ${JSON.stringify(disabled_automations)}; ${settingCall('set_automation_enabled')}`,
+			...(signup === null ? [] : [`sign-up now: ${JSON.stringify(signup)}; ${settingCall('setSignup')}`]),
+			...['notifications', 'inviteMany', 'revokeInvitation', 'resendInvitation'].map(settingCall)
+		]
+	);
 
 /** `system` and `system.models`: the setup as it stands, and the forms that change it. */
 const systemReport = Effect.fnUntraced(function* (
@@ -394,7 +405,7 @@ const systemReport = Effect.fnUntraced(function* (
 	const models = names.includes('system.models') ? yield* offeredModels(x) : [];
 	if (!names.includes('system')) return models.join('\n');
 	const { db, manifest } = x.engine;
-	const [connected, envoys, channels] = yield* db.read([
+	const [connected, envoys, channels, teams, mcpInstances] = yield* db.read([
 		sharedConnections(),
 		{
 			text: 'SELECT id, name, audience, task, policies, group_messages, delegation, triage, triage_scope, dm, active, revision FROM sys_envoy ORDER BY name',
@@ -403,16 +414,50 @@ const systemReport = Effect.fnUntraced(function* (
 		{
 			text: 'SELECT id, envoy, integration, scope, group_messages, active, revision FROM sys_envoy_channel ORDER BY envoy, integration',
 			params: []
+		},
+		{
+			text: 'SELECT id::text AS id, name, policies FROM sys_team ORDER BY name, id',
+			params: []
+		},
+		{
+			text: "SELECT id::text AS id, name, integration, owner, configuration FROM sys_integration WHERE integration = 'mcp' AND owner IS NULL ORDER BY name, id",
+			params: []
 		}
 	]);
 	const has = { envoys: !!envoys?.rows.length, connections: !!connected?.rows.length };
+	const asStrings = (value: unknown): readonly string[] =>
+		Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+	const policyLimits = policyCatalogue(manifest, {
+		teams: (teams?.rows ?? []).map((row) => ({
+			id: String(row['id'] ?? ''),
+			name: String(row['name'] ?? ''),
+			policies: asStrings(row['policies'])
+		})),
+		envoys: (envoys?.rows ?? []).map((row) => ({
+			id: String(row['id'] ?? ''),
+			name: String(row['name'] ?? ''),
+			policies: asStrings(row['policies'])
+		})),
+		instances: (mcpInstances?.rows ?? []).map((row) => ({
+			id: String(row['id'] ?? ''),
+			name: String(row['name'] ?? ''),
+			integration: String(row['integration'] ?? 'mcp'),
+			owner: typeof row['owner'] === 'string' ? row['owner'] : null,
+			configuration: Option.getOrElse(Schema.decodeUnknownOption(Schema.Json)(row['configuration']), () => ({}))
+		}))
+	}).map((policy) => ({
+		policy: policy.name,
+		has_custom_limits: policy.has_custom_limits,
+		limits: policy.limits
+	}));
 	return [
 		'# System',
 		...(offers(connectTool.name) ? forms(manifest, has, offers(grepSource.name)) : []),
 		`connections: ${JSON.stringify(connected?.rows ?? [])}`,
 		`envoys: ${JSON.stringify(envoys?.rows ?? [])}`,
 		`envoy channels: ${JSON.stringify(channels?.rows ?? [])}`,
-		...(yield* settingsLines({ db, signup: manifest.workspace.signup })),
+		...(yield* settingsLines({ db, signup: manifest.workspace.signup }, manifest)),
+		`policy rate limits: ${JSON.stringify({ policies: policyLimits, platform: PLATFORM_SECURITY_LIMITS })}`,
 		...(models.length ? models : ["Describe 'system.models' for available model IDs."]),
 		`secrets: ${Object.keys(manifest.workspace.secrets ?? {}).join(', ') || 'none'}`
 	].join('\n');

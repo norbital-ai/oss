@@ -4,6 +4,7 @@ import type { QueuedRun } from '../contracts.ts';
 import type { ScheduleIntent, StagedSchedule } from '../services.ts';
 import type { RawDb } from '@norbital-ai/host-api';
 import { fingerprintAsserts, type Chain, type ReadGuards } from '../write/sql.ts';
+import { isDisabledSql } from './disabled.ts';
 import { enqueue, next_due } from './queue.ts';
 import { runPiece } from './rows.ts';
 import { iso, schedule_due_at } from './time.ts';
@@ -96,9 +97,10 @@ export function scheduleChanges(
 			AND s.id || ':' || s.xmin::text=${observed}::jsonb->>s.key AND s.state='queued' AND s.attempts=0 AND ${when}`,
 			{ returning: 's.id' }));
 	}
-	if (rows.length) changed.push(enqueue(c, rows, { when, conflict: 'schedule_replace', versions }));
-	if (keep.length) changed.push(enqueue(c, keep, { when, conflict: 'keep' }));
-	if (earliest.length) changed.push(enqueue(c, earliest, { when, conflict: 'schedule_earliest', alternate }));
+	const enabledWhen = `(${when}) AND NOT ${isDisabledSql("r.j->>'automation'")}`;
+	if (rows.length) changed.push(enqueue(c, rows, { when: enabledWhen, conflict: 'schedule_replace', versions }));
+	if (keep.length) changed.push(enqueue(c, keep, { when: enabledWhen, conflict: 'keep' }));
+	if (earliest.length) changed.push(enqueue(c, earliest, { when: enabledWhen, conflict: 'schedule_earliest', alternate }));
 	// An updating CTE sees the old snapshot. Exclude its old deadlines and add back its RETURNING rows.
 	const except = changed.length ? ` AND id NOT IN (${changed.map((name) => `SELECT id FROM ${name}`).join(' UNION ALL ')})` : '';
 	return `least((SELECT min(due_at) FROM sys_run WHERE state='queued'${except}), (SELECT min(due_at) FROM fus_timer), ${next_due(c)})`;

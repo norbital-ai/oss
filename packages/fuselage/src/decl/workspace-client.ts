@@ -98,18 +98,22 @@ export type AuditDetail = AuditLine & Pick<AuditRecord, 'payload'>;
 
 /** The workspace's settings as they stand. */
 export type SettingsNow = {
-	/** The models Norbius uses and members may choose, and whether automations may start agents of their own. */
+	/** The models Norbius uses and members may choose, triaging/MCP flags, and whether automations may start agents of their own. */
 	readonly agent: AgentChoice;
 	readonly retention: Retention;
 	readonly access: AccessSettings;
 	/** Self sign-up: the means the workspace declares and whether it is open; `null` when it declares none. */
 	readonly signup: { readonly via: readonly ('email' | 'phone')[]; readonly open: boolean } | null;
+	/** Job automations currently turned off by an administrator. */
+	readonly disabled_automations: readonly string[];
 };
 /** What of the assistant's settings is set here; its spending limits are the Settings page's alone. */
 export type AgentChoice = {
 	readonly system1: string | null;
 	readonly system2: string | null;
 	readonly models: readonly string[];
+	readonly triage: boolean;
+	readonly personal_mcp: boolean;
 	readonly system: { readonly automations: boolean };
 };
 /** Someone to invite: by email, mobile number or both. */
@@ -135,6 +139,11 @@ export interface Settings {
 	set_retention(change: Partial<Retention>): Call<Retention>;
 	set_access(change: Partial<AccessSettings>): Call<AccessSettings>;
 	setSignup(change: { readonly open: boolean }): Call<{ readonly open: boolean }>;
+	/** Turns a declared `mode: 'job'` automation on or off; turning it off stops waiting queued runs and deletes armed timers. */
+	set_automation_enabled(input: {
+		readonly automation: string;
+		readonly enabled: boolean;
+	}): Call<{ readonly automation: string; readonly enabled: boolean; readonly stopped: number }>;
 	/** Sends 1 to 1,000 invitations together; `failed` holds those whose message could not be sent, for `resendInvitation`. */
 	inviteMany(input: { readonly invitations: readonly Invitee[] }): Call<{
 		readonly ids: readonly Id<'sys_invitation'>[];

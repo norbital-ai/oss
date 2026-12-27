@@ -20,6 +20,7 @@ import { CapturedResult, nativeCommit } from '../db/captured.ts';
 import type { Live } from '../services.ts';
 import { GATED, Chain } from '../write/sql.ts';
 import { cronFields, parse_cron } from './cron.ts';
+import { isDisabledSql } from './disabled.ts';
 import { duration, iso } from './time.ts';
 import { runPiece } from './rows.ts';
 
@@ -709,7 +710,7 @@ function emitArmPieces(
 	);
 	const upserted = c.cte(
 		`${prefix}_up`,
-		`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${hashParam}::text,a.id,a.rung,a.step,a.instant,a.due_at FROM ${armedCte} a WHERE ${when} ON CONFLICT (${TIMER_COLS}) DO UPDATE SET step=excluded.step,instant=excluded.instant,due_at=excluded.due_at RETURNING ${TIMER_COLS},due_at`
+		`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${hashParam}::text,a.id,a.rung,a.step,a.instant,a.due_at FROM ${armedCte} a WHERE ${when} AND NOT ${isDisabledSql(`${autoParam}::text`)} ON CONFLICT (${TIMER_COLS}) DO UPDATE SET step=excluded.step,instant=excluded.instant,due_at=excluded.due_at RETURNING ${TIMER_COLS},due_at`
 	);
 	state.dropped.push(dropped);
 	state.upserted.push(upserted);
@@ -819,7 +820,7 @@ export function armTimers(
 		if (entries.length > 0) {
 			const up = c.cte(
 				`${prefix}_up`,
-				`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'cron',${autoParam}::text,${hashParam}::text,v.zone,0,NULL,v.next::timestamptz,v.next::timestamptz FROM jsonb_to_recordset(${c.p(entries)}::jsonb) AS v(zone text,next text) WHERE ${when} ON CONFLICT (${TIMER_COLS}) DO NOTHING RETURNING ${TIMER_COLS},due_at`
+				`INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'cron',${autoParam}::text,${hashParam}::text,v.zone,0,NULL,v.next::timestamptz,v.next::timestamptz FROM jsonb_to_recordset(${c.p(entries)}::jsonb) AS v(zone text,next text) WHERE ${when} AND NOT ${isDisabledSql(`${autoParam}::text`)} ON CONFLICT (${TIMER_COLS}) DO NOTHING RETURNING ${TIMER_COLS},due_at`
 			);
 			state.upserted.push(up);
 		}
@@ -936,7 +937,7 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 		const offsetMap = tr.offsets.map((o, i) => ({ rung: i + 1, raw: o.raw, pg: o.pgInterval }));
 		const matchedCte = c.cte(
 			`${pfx}_matched`,
-			`SELECT d.row_id,d.rung,d.step,d.instant,d.due_at,e.epoch FROM ${deletedCte} d JOIN fus_timer_epoch e ON e.trigger=d.trigger AND e.row_id=d.row_id JOIN ${q(tr.model)} r ON r.id=d.row_id::${tr.key} WHERE d.kind='time' AND d.automation=${autoParam}::text AND d.trigger=${hashParam}::text AND (${liveWhere}) AND ${atExpr(tr, 'r')} IS NOT NULL`
+			`SELECT d.row_id,d.rung,d.step,d.instant,d.due_at,e.epoch FROM ${deletedCte} d JOIN fus_timer_epoch e ON e.trigger=d.trigger AND e.row_id=d.row_id JOIN ${q(tr.model)} r ON r.id=d.row_id::${tr.key} WHERE d.kind='time' AND d.automation=${autoParam}::text AND d.trigger=${hashParam}::text AND NOT ${isDisabledSql('d.automation')} AND (${liveWhere}) AND ${atExpr(tr, 'r')} IS NOT NULL`
 		);
 		const groupedCte = c.cte(
 			`${pfx}_runs`,
@@ -990,7 +991,7 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 			const pfx = `dc_d_${tIdx++}`;
 			const matchedCron = c.cte(
 				`${pfx}_matched`,
-				`SELECT d.automation,d.trigger,d.row_id AS zone,d.instant,p.next FROM ${deletedCte} d JOIN jsonb_to_recordset(${c.p(plans.map((p) => ({ automation: p.automation, trigger: p.trigger, zone: p.zone, next: p.next })))}::jsonb) AS p(automation text,trigger text,zone text,next text) ON p.automation=d.automation AND p.trigger=d.trigger AND p.zone=d.row_id WHERE d.kind='cron' AND EXISTS (SELECT 1 FROM ${q(first.model)} r WHERE r.${q(first.column)}=d.row_id)`
+				`SELECT d.automation,d.trigger,d.row_id AS zone,d.instant,p.next FROM ${deletedCte} d JOIN jsonb_to_recordset(${c.p(plans.map((p) => ({ automation: p.automation, trigger: p.trigger, zone: p.zone, next: p.next })))}::jsonb) AS p(automation text,trigger text,zone text,next text) ON p.automation=d.automation AND p.trigger=d.trigger AND p.zone=d.row_id WHERE d.kind='cron' AND NOT ${isDisabledSql('d.automation')} AND EXISTS (SELECT 1 FROM ${q(first.model)} r WHERE r.${q(first.column)}=d.row_id)`
 			);
 			queuedCtes.push(
 				c.cte(
@@ -1064,12 +1065,13 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 		)
 	);
 
-	// Retire removed trigger hashes. A single statement for workspaces with no timers to arm.
+	// Retire removed trigger hashes and any timers belonging to disabled automations. A single statement for workspaces with no timers to arm.
 	const drop: Sql = {
 		text: `WITH expired AS (
 			DELETE FROM fus_timer_epoch WHERE trigger NOT IN (SELECT jsonb_array_elements_text($3::jsonb))
 		) DELETE FROM fus_timer
-			WHERE (kind = 'time' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($1::jsonb))))
+			WHERE ${isDisabledSql('automation')}
+			   OR (kind = 'time' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($1::jsonb))))
 			   OR (kind = 'cron' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($2::jsonb))))`,
 		params: [
 			JSON.stringify(activeTimeKeys),
@@ -1088,15 +1090,16 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 		const liveWhere = whereSql(tr, 'r', c);
 		const rDue = atExpr(tr, 'r');
 		const rZone = zoneLookupExpr(tr, 'r', c);
+		const autoParam = c.p(tr.automation);
 		if (tr.every !== undefined) {
 			arms.push({
-				text: `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${c.p(tr.automation)}::text,${c.p(tr.hash)}::text,r.id::text,g.rung,occ.k,occ.instant,occ.instant FROM ${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g ${everyLateral(tr, tr.every, `(${rDue}+g.step)`, rZone, nowExpr, wsTz)} WHERE (${liveWhere}) AND ${rDue} IS NOT NULL ON CONFLICT (${TIMER_COLS}) DO NOTHING`,
+				text: `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${c.p(tr.hash)}::text,r.id::text,g.rung,occ.k,occ.instant,occ.instant FROM ${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g ${everyLateral(tr, tr.every, `(${rDue}+g.step)`, rZone, nowExpr, wsTz)} WHERE (${liveWhere}) AND ${rDue} IS NOT NULL AND NOT ${isDisabledSql(`${autoParam}::text`)} ON CONFLICT (${TIMER_COLS}) DO NOTHING`,
 				params: c.params
 			});
 		} else {
 			const inst = instantExpr(tr, rDue, 'g.step', rZone, wsTz);
 			arms.push({
-				text: `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${c.p(tr.automation)}::text,${c.p(tr.hash)}::text,r.id::text,g.rung,NULL,i.at,i.at FROM ${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g CROSS JOIN LATERAL (SELECT ${inst} AS at) i WHERE (${liveWhere}) AND ${rDue} IS NOT NULL AND i.at>=${nowExpr} ON CONFLICT (${TIMER_COLS}) DO NOTHING`,
+				text: `INSERT INTO fus_timer (${TIMER_ALL}) SELECT 'time',${autoParam}::text,${c.p(tr.hash)}::text,r.id::text,g.rung,NULL,i.at,i.at FROM ${q(tr.model)} r CROSS JOIN (${rungsSource(rungsParam)}) g CROSS JOIN LATERAL (SELECT ${inst} AS at) i WHERE (${liveWhere}) AND ${rDue} IS NOT NULL AND i.at>=${nowExpr} AND NOT ${isDisabledSql(`${autoParam}::text`)} ON CONFLICT (${TIMER_COLS}) DO NOTHING`,
 				params: c.params
 			});
 		}
@@ -1114,6 +1117,7 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 				text: `INSERT INTO fus_timer (kind, automation, trigger, row_id, rung, step, instant, due_at)
 					SELECT 'cron', $1::text, $2::text, v.zone, 0, NULL, v.next::timestamptz, v.next::timestamptz
 					FROM jsonb_to_recordset($3::jsonb) AS v(zone text, next text)
+					WHERE NOT ${isDisabledSql('$1::text')}
 					ON CONFLICT (kind, automation, trigger, row_id, rung) DO NOTHING`,
 				params: [dc.automation, dc.hash, JSON.stringify(entries)]
 			});

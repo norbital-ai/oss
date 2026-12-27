@@ -1,6 +1,6 @@
 // Browser-safe protocol Schemas shared between the shell client (`shell/api-types.ts`) and the server engine.
 // Keep this module strictly free of `../engine/*` and `@norbital-ai/store` root imports so server SQL never enters `shell-*.js`.
-import { Effect, Schema } from 'effect';
+import { Effect, Schema, SchemaTransformation } from 'effect';
 
 // ── Workspace alerts ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -57,6 +57,8 @@ export const AgentSettings = Schema.Struct({
 	system1: ModelPick,
 	system2: ModelPick,
 	strong: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	triage: Schema.optionalKey(Schema.Boolean),
+	personal_mcp: Schema.optionalKey(Schema.Boolean),
 	system: Schema.Struct({
 		automations: Schema.Boolean,
 		monthly: Schema.NullOr(Usd),
@@ -67,33 +69,183 @@ export type AgentSettings = typeof AgentSettings.Type;
 
 // ── Retention settings ───────────────────────────────────────────────────────────────────────────────────────
 
-const Days = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const days = (n: number) => Days.pipe(Schema.withDecodingDefaultKey(Effect.succeed(n)));
+const clampInt = (n: number, min: number, max: number): number =>
+	Math.min(max, Math.max(min, Math.trunc(n)));
+
+const RetentionDays = Schema.Int.check(
+	Schema.isGreaterThanOrEqualTo(7),
+	Schema.isLessThanOrEqualTo(365)
+);
+const retentionDays = (n: number) =>
+	RetentionDays.pipe(Schema.withDecodingDefaultKey(Effect.succeed(n)));
 export const Retention = Schema.Struct({
-	every_days: days(1),
-	hour: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(23)).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed(3))
-	),
-	notifications_days: days(30),
-	runs_days: days(90)
+	notifications_days: retentionDays(30),
+	runs_days: retentionDays(90)
 });
 export type Retention = typeof Retention.Type;
 export const RETENTION_DEFAULTS: Retention = Schema.decodeUnknownSync(Retention)({});
 
+const StoredRetentionRaw = Schema.StructWithRest(
+	Schema.Struct({
+		notifications_days: Schema.optionalKey(Schema.Int),
+		runs_days: Schema.optionalKey(Schema.Int)
+	}),
+	[Schema.Record(Schema.String, Schema.Unknown)]
+);
+const StoredRetentionTarget = Schema.Struct({
+	notifications_days: RetentionDays,
+	runs_days: RetentionDays
+});
+/** Lenient read decoder for persisted `sys_config 'retention'` rows: strips removed keys and clamps legacy `<7` or `>365` values into `[7, 365]`. */
+export const StoredRetention = StoredRetentionRaw.pipe(
+	Schema.decodeTo(
+		StoredRetentionTarget,
+		SchemaTransformation.transform({
+			decode: (raw) => ({
+				notifications_days:
+					raw.notifications_days === undefined ? 30 : clampInt(raw.notifications_days, 7, 365),
+				runs_days: raw.runs_days === undefined ? 90 : clampInt(raw.runs_days, 7, 365)
+			}),
+			encode: (value) => value
+		})
+	)
+);
+
+export const RetentionPreview = Schema.Struct({
+	last_pass_day: Schema.NullOr(Schema.String),
+	runs: Schema.Struct({
+		total_finished: Schema.Int,
+		older_than: Schema.Record(Schema.String, Schema.Int),
+		outbox_older_than: Schema.Record(Schema.String, Schema.Int),
+		channel_notices_older_than: Schema.Record(Schema.String, Schema.Int)
+	}),
+	notifications: Schema.Struct({
+		total_read: Schema.Int,
+		total_unread: Schema.Int,
+		older_than: Schema.Record(Schema.String, Schema.Int)
+	})
+});
+export type RetentionPreview = typeof RetentionPreview.Type;
+
 // ── Access settings ──────────────────────────────────────────────────────────────────────────────────────────
 
-const AccessDays = Schema.Int.check(
+const InvitationDays = Schema.Int.check(
+	Schema.isGreaterThanOrEqualTo(1),
+	Schema.isLessThanOrEqualTo(90)
+);
+const SessionDays = Schema.Int.check(
 	Schema.isGreaterThanOrEqualTo(1),
 	Schema.isLessThanOrEqualTo(365)
 );
-const accessDays = (n: number) =>
-	AccessDays.pipe(Schema.withDecodingDefaultKey(Effect.succeed(n)));
 export const AccessSettings = Schema.Struct({
-	invitation_days: accessDays(7),
-	session_days: accessDays(7)
+	invitation_days: InvitationDays.pipe(Schema.withDecodingDefaultKey(Effect.succeed(7))),
+	session_days: SessionDays.pipe(Schema.withDecodingDefaultKey(Effect.succeed(7)))
 });
 export type AccessSettings = typeof AccessSettings.Type;
 export const ACCESS_DEFAULTS: AccessSettings = Schema.decodeUnknownSync(AccessSettings)({});
+
+const StoredAccessRaw = Schema.StructWithRest(
+	Schema.Struct({
+		invitation_days: Schema.optionalKey(Schema.Int),
+		session_days: Schema.optionalKey(Schema.Int)
+	}),
+	[Schema.Record(Schema.String, Schema.Unknown)]
+);
+const StoredAccessTarget = Schema.Struct({
+	invitation_days: InvitationDays,
+	session_days: SessionDays
+});
+/** Lenient read decoder for persisted `sys_config 'access'` rows: strips excess keys and clamps legacy `invitation_days > 90` to `90`. */
+export const StoredAccessSettings = StoredAccessRaw.pipe(
+	Schema.decodeTo(
+		StoredAccessTarget,
+		SchemaTransformation.transform({
+			decode: (raw) => ({
+				invitation_days:
+					raw.invitation_days === undefined ? 7 : clampInt(raw.invitation_days, 1, 90),
+				session_days:
+					raw.session_days === undefined ? 7 : clampInt(raw.session_days, 1, 365)
+			}),
+			encode: (value) => value
+		})
+	)
+);
+
+// ── Policy inspector catalogue ───────────────────────────────────────────────────────────────────────────────
+
+export const PolicyLimitView = Schema.Struct({
+	key: Schema.String,
+	rate: Schema.String,
+	per: Schema.Literals(['actor', 'ip', 'sender', 'subject', 'envoy']),
+	source: Schema.Literals(['workspace', 'default', 'platform'])
+});
+export type PolicyLimitView = typeof PolicyLimitView.Type;
+
+export const PolicyGrantView = Schema.Struct({
+	model: Schema.String,
+	queries: Schema.Array(
+		Schema.Struct({
+			name: Schema.String,
+			scoped: Schema.Boolean,
+			scopes: Schema.Record(Schema.String, Schema.JsonObject),
+			history: Schema.Boolean
+		})
+	),
+	create: Schema.NullOr(
+		Schema.Struct({
+			restricted_fields: Schema.Boolean,
+			conditional: Schema.Boolean,
+			verdict: Schema.Boolean
+		})
+	),
+	update: Schema.NullOr(
+		Schema.Struct({
+			restricted_fields: Schema.Boolean,
+			conditional: Schema.Boolean,
+			verdict: Schema.Boolean,
+			moves: Schema.NullOr(
+				Schema.Record(
+					Schema.String,
+					Schema.Union([Schema.Literal('all'), Schema.Array(Schema.String)])
+				)
+			)
+		})
+	),
+	delete: Schema.NullOr(
+		Schema.Struct({
+			conditional: Schema.Boolean,
+			verdict: Schema.Boolean
+		})
+	),
+	erase: Schema.Boolean
+});
+export type PolicyGrantView = typeof PolicyGrantView.Type;
+
+export const PolicySummary = Schema.Struct({
+	name: Schema.String,
+	description: Schema.String,
+	grants: Schema.Array(PolicyGrantView),
+	capabilities: Schema.Struct({
+		apps: Schema.Array(Schema.String),
+		automations: Schema.Array(Schema.String),
+		syncs: Schema.Array(Schema.String),
+		tools: Schema.Array(Schema.String),
+		personal_connections: Schema.Array(Schema.String)
+	}),
+	limits: Schema.Array(PolicyLimitView),
+	has_custom_limits: Schema.Boolean,
+	used_by: Schema.Struct({
+		teams: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+		envoys: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+		automations: Schema.Array(Schema.String),
+		public_apps: Schema.Array(Schema.String),
+		public_kiosks: Schema.Array(Schema.String),
+		member_kiosks: Schema.Array(Schema.String),
+		mcp_servers: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+		signup: Schema.Boolean
+	})
+});
+export type PolicySummary = typeof PolicySummary.Type;
 
 // ── Run cause & state ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -123,6 +275,75 @@ export const RunState = Schema.Literals([
 	'skipped'
 ]);
 export type RunState = typeof RunState.Type;
+
+// ── Queue job automations ────────────────────────────────────────────────────────────────────────────────────
+
+export const QueueAutomationTrigger = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal('cron'),
+		cron: Schema.String,
+		zone: Schema.Union([
+			Schema.String,
+			Schema.Struct({ model: Schema.String, field: Schema.String })
+		]),
+		rest: Schema.optionalKey(Schema.String)
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('time'),
+		model: Schema.String,
+		at: Schema.String,
+		offset: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+		every: Schema.optionalKey(Schema.String),
+		time: Schema.optionalKey(Schema.String),
+		zone: Schema.optionalKey(Schema.String)
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('write'),
+		model: Schema.String,
+		verbs: Schema.Array(Schema.String),
+		changed: Schema.optionalKey(Schema.Array(Schema.String)),
+		enters: Schema.optionalKey(Schema.Boolean)
+	})
+]);
+export type QueueAutomationTrigger = typeof QueueAutomationTrigger.Type;
+
+export const QueueAutomationLastRun = Schema.Struct({
+	id: Schema.String,
+	status: RunState,
+	cause: RunCause,
+	due_at: Schema.String,
+	finished_at: Schema.NullOr(Schema.String),
+	error_code: Schema.NullOr(Schema.String)
+});
+export type QueueAutomationLastRun = typeof QueueAutomationLastRun.Type;
+
+export const QueueAutomationItem = Schema.Struct({
+	name: Schema.String,
+	description: Schema.String,
+	policies: Schema.Array(Schema.String),
+	enabled: Schema.Boolean,
+	can_toggle: Schema.Boolean,
+	can_run: Schema.Boolean,
+	needs_input: Schema.Boolean,
+	triggers: Schema.Array(QueueAutomationTrigger),
+	waiting_count: Schema.Int,
+	running_count: Schema.Int,
+	last_run: Schema.NullOr(QueueAutomationLastRun)
+});
+export type QueueAutomationItem = typeof QueueAutomationItem.Type;
+
+export const QueueAutomationsAnswer = Schema.Struct({
+	automations: Schema.Array(QueueAutomationItem),
+	disabled_count: Schema.Int
+});
+export type QueueAutomationsAnswer = typeof QueueAutomationsAnswer.Type;
+
+export const SetAutomationEnabledResult = Schema.Struct({
+	automation: Schema.String,
+	enabled: Schema.Boolean,
+	stopped: Schema.Int
+});
+export type SetAutomationEnabledResult = typeof SetAutomationEnabledResult.Type;
 
 // ── Norbius's memory (`engine/agent/memory.ts`) ──────────────────────────────────────────────────────────────
 

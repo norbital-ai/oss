@@ -29,6 +29,7 @@ import { Chain } from '../write/sql.ts';
 import { inserted, makeCommit } from './commit.ts';
 import { answered, opened } from './conversation.ts';
 import { personMessage } from './queue.ts';
+import { cachedAgentSettings } from './settings.ts';
 import { TurnHandlers } from './turns.ts';
 
 /** The durable run's name for in-app burst holds. */
@@ -96,8 +97,13 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 		wake = yield* Wake;
 	const commit = makeCommit({ db, publish: live.publish, announce: wake.at });
 	const clock = Clock.currentTimeMillis.pipe(Effect.map((now) => new Date(now).toISOString()));
-	/** The in-app agent is throttled when the host binds System 1, unless `agent: { triage: false }`. */
-	const throttled = Ai.hasSystem1(ai) && manifest.workspace.agent?.triage !== false;
+	/** The in-app agent is throttled when the host binds System 1 and live `AgentSettings.triage` (defaulting to `manifest.workspace.agent?.triage !== false`) is enabled. */
+	const hasSystem1 = Ai.hasSystem1(ai);
+	const defaultTriage = manifest.workspace.agent?.triage !== false;
+	const inApp = (): Effect.Effect<boolean, EngineError> =>
+		!hasSystem1
+			? Effect.succeed(false)
+			: cachedAgentSettings(db).pipe(Effect.map((s) => s.triage ?? defaultTriage));
 	const decisions = yield* FiberSet.make<void, never>(),
 		started = yield* FiberSet.make<void, never>();
 	const { serial } = yield* keyedSerial();
@@ -170,7 +176,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 		const { run } = row;
 		if (run !== null && run.held && run.due - Date.parse(now) > 25)
 			return { _tag: 'Held' } satisfies Burst;
-		if (!throttled) return { _tag: 'Complete', why: { throttled: false } } satisfies Burst;
+		if (!(yield* inApp())) return { _tag: 'Complete', why: { throttled: false } } satisfies Burst;
 		// a running turn hears it at its next step; the panel's composer sends files and words in one message
 		if (ran || run?.held === true || row.status === 'running' || row.files)
 			return { _tag: 'Complete', why: { bound: true } } satisfies Burst;
@@ -284,7 +290,7 @@ export const smartThrottle = Effect.fn('SmartThrottle.make')(function* () {
 	});
 
 	return {
-		inApp: (): boolean => throttled,
+		inApp,
 		post,
 		release,
 		decided: FiberSet.awaitEmpty(decisions),

@@ -36,9 +36,13 @@ import {
 	MemoryList,
 	MemoryOwners,
 	MemoryUpkeep,
+	PolicySummary,
+	QueueAutomationsAnswer,
 	Retention,
+	RetentionPreview,
 	RunCause,
 	RunState,
+	SetAutomationEnabledResult,
 	WorkspaceAlerts,
 	WorkspaceAlertsState,
 	type SaveMemory
@@ -338,6 +342,8 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 	invitations: Schema.Array(InvitationRow),
 	keys: Schema.Array(KeyRow),
 	policies: Schema.mutable(Strings),
+	policy_catalogue: Schema.mutable(Schema.Array(PolicySummary)),
+	has_system1: Schema.Boolean,
 	secrets: Schema.mutable(
 		Schema.Array(
 			Schema.Struct({
@@ -429,13 +435,16 @@ export const AgentChoiceAnswer: Schema.Decoder<SettingsNow['agent']> = Schema.St
 	system1: Schema.NullOr(Schema.String),
 	system2: Schema.NullOr(Schema.String),
 	models: Schema.Array(Schema.String),
+	triage: Schema.Boolean,
+	personal_mcp: Schema.Boolean,
 	system: Schema.Struct({ automations: Schema.Boolean })
 });
 export const SettingsNowAnswer: Schema.Decoder<SettingsNow> = Schema.Struct({
 	agent: AgentChoiceAnswer,
 	retention: Retention,
 	access: AccessSettings,
-	signup: Schema.NullOr(Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean }))
+	signup: Schema.NullOr(Schema.Struct({ via: Schema.Array(Schema.Literals(['email', 'phone'])), open: Schema.Boolean })),
+	disabled_automations: Schema.Array(Schema.String)
 });
 export const NoticeChoiceAnswer: Schema.Decoder<NoticeChoice> = Schema.Struct({
 	channel: Schema.Literals(['email', 'sms']),
@@ -614,7 +623,13 @@ export type ShellApi = {
 	run(id: string): Call<RunDetail>;
 	run_log(id: string, access: string, after?: string): Call<typeof RunLogAnswer.Type>;
 	stop_run(id: string): Call<RunView>;
+	queue_automations(): Call<QueueAutomationsAnswer>;
+	set_automation_enabled(
+		automation: string,
+		enabled: boolean
+	): Call<SetAutomationEnabledResult>;
 	settings(): Call<Settings>;
+	retention_preview(): Call<RetentionPreview>;
 	settings_op(op: string, input: Json): Call<Json>;
 	/** Which failures administrators hear of, and the month's AI spend (admin only). */
 	alerts(): Call<WorkspaceAlertsState>;
@@ -624,7 +639,7 @@ export type ShellApi = {
 	/** Every definition with the providers this host offers for it: the envoys' channels. */
 	integration_offers(): ReturnType<typeof integration_offers>;
 	/** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL), an administrator's. */
-	organization(logo: string | null): Call<void>;
+	organization(logo: string | null): Call<{ readonly logo: string | null }>;
 	/** The workspace's skills and what an administrator does with them (`ShellPorts.skills`). */
 	skills(): Call<typeof WorkspaceSkills.Type>;
 	review_skills(source: SkillSource): Call<SkillReview>;

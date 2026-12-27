@@ -105,7 +105,7 @@ import {
 import { describeWorkspace } from '../src/engine/agent/tools/describe.ts';
 import { pixelSize, tree_digest } from '@norbital-ai/host-api';
 import { machine_bundler, typing_port } from '@norbital-ai/host-api/node';
-import { Approvals, Automations, Callables, Facilities, Live, Reads, Wake } from '../src/engine/services.ts';
+import { Approvals, Automations, Callables, Facilities, HostIdentity, Live, Reads, Wake } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/effect.ts';
 import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
 import { audit_shape } from '../src/engine/audit.ts';
@@ -294,6 +294,7 @@ const ctx = (
 				...(engine.http === undefined ? {} : { http: engine.http }),
 				...(engine.bundler === undefined ? {} : { bundler: engine.bundler }),
 				...(engine.audit === undefined ? {} : { audit: engine.audit }),
+				...(engine.identity === undefined ? {} : { identity: engine.identity }),
 				...(engine.credentials === undefined ? {} : { credentials: engine.credentials }),
 				...(engine.stopRun === undefined ? {} : { stopRun: engine.stopRun }),
 				...(engine.runEnds === undefined ? {} : { runEnds: engine.runEnds })
@@ -2808,19 +2809,138 @@ it.effect(
 			]);
 			// the Assistant's and retention's current values, and the models a setting may name
 			expect(system).toContain(
-				'assistant now: {"system1":null,"system2":null,"models":[],"system":{"automations":true}}; ctx.settings.set_agent(change: { system1?, system2?: null | string; models?: string[]; '
+				'assistant now: {"system1":null,"system2":null,"models":[],"triage":false,"personal_mcp":false,"system":{"automations":true}}; ctx.settings.set_agent(change: { system1?, system2?: null | string; models?: string[]; '
 			);
 			expect(yield* described(x, 'system.models')).toContain(
 				"System 1 models: fast-a\nSystem 2 and members' models: model-a"
 			);
 			expect(system).toContain('access now, in days: {"invitation_days":7,"session_days":7}; ctx.settings.set_access(');
 			expect(system).toContain(
-				'retention cleanup now, workspace time: {"every_days":1,"hour":3,"notifications_days":30,"runs_days":90}; ctx.settings.set_retention('
+				'retention cleanup now, workspace time: {"notifications_days":30,"runs_days":90}; ctx.settings.set_retention('
 			);
+			expect(system).toContain(
+				'disabled automations now: []; ctx.settings.set_automation_enabled('
+			);
+			expect(system).toContain('policy rate limits:');
 			const ordinary = yield* ctx({ authority: member() });
 			expect(yield* result(ordinary, 'describe_workspace', { names: ['system'] })).toEqual({
 				result: 'system: nothing you may set up.'
 			});
+		}).pipe(Effect.scoped)
+);
+it.effect(
+	'settings tool set_automation_enabled pre-validates non-job automations, confirms with revision, catches stale revisions, and reconciles timers on re-enable',
+	() =>
+		Effect.gen(function* () {
+			const m: EngineManifest = {
+				...manifest,
+				models: {
+					...manifest.models,
+					tasks: {
+						description: 'Task',
+						record_label: 'record.title',
+						fields: {
+							title: { kind: 'text' },
+							due_at: { kind: 'instant', optional: true }
+						}
+					}
+				},
+				automations: {
+					...manifest.automations,
+					nightly: {
+						description: 'Nightly job',
+						on: [{ cron: '0 2 * * *' }],
+						policies: ['rep']
+					},
+					rpc: {
+						description: 'Call-mode RPC',
+						mode: 'call',
+						policies: ['rep']
+					}
+				}
+			};
+			const identity = Context.get(yield* workspace, HostIdentity);
+			const base = yield* ctx({}, { manifest: m, identity });
+			yield* Effect.addFinalizer(() =>
+				base.engine.db
+					.write({
+						text: "DELETE FROM sys_config WHERE key = 'automations.disabled'",
+						params: []
+					})
+					.pipe(Effect.ignore)
+			);
+			// Pre-validation rejects unknown and mode:'call' BEFORE asking confirmation.
+			expect(
+				yield* result(base, 'settings', {
+					op: 'set_automation_enabled',
+					input: { automation: 'missing', enabled: false }
+				})
+			).toEqual({ result: { error: "'missing' is not a declared automation." } });
+			expect(
+				yield* result(base, 'settings', {
+					op: 'set_automation_enabled',
+					input: { automation: 'rpc', enabled: false }
+				})
+			).toEqual({ result: { error: "Call-mode automation 'rpc' cannot be turned off." } });
+
+			// Unapproved call returns confirmation card with target revision.
+			const card = yield* result(base, 'settings', {
+				op: 'set_automation_enabled',
+				input: { automation: 'nightly', enabled: false }
+			});
+			expect(card).toMatchObject({
+				confirm: true,
+				input: { op: 'set_automation_enabled', input: { automation: 'nightly', enabled: false } },
+				revision: expect.any(String)
+			});
+			const rev = 'revision' in card && typeof card.revision === 'string' ? card.revision : '';
+
+			// Confirmed turn-off succeeds and records nightly in automations.disabled.
+			const approvedOff = yield* ctx(
+				{ approved: () => true, reviewedRevision: rev },
+				{ manifest: m, identity }
+			);
+			expect(
+				yield* result(approvedOff, 'settings', {
+					op: 'set_automation_enabled',
+					input: { automation: 'nightly', enabled: false }
+				})
+			).toEqual({ result: { automation: 'nightly', enabled: false, stopped: 0 } });
+
+			// Re-using the old revision is rejected as stale.
+			const staleOn = yield* ctx(
+				{ approved: () => true, reviewedRevision: rev },
+				{ manifest: m, identity }
+			);
+			expect(
+				yield* result(staleOn, 'settings', {
+					op: 'set_automation_enabled',
+					input: { automation: 'nightly', enabled: true }
+				})
+			).toEqual({
+				result: {
+					error:
+						'The target changed while approval was pending. Review the current settings and request a new confirmation.'
+				}
+			});
+
+			// Fresh confirmation card for turn-on succeeds (including reconcileTimers) without false stale_settings.
+			const onCard = yield* result(base, 'settings', {
+				op: 'set_automation_enabled',
+				input: { automation: 'nightly', enabled: true }
+			});
+			const onRev =
+				'revision' in onCard && typeof onCard.revision === 'string' ? onCard.revision : '';
+			const approvedOn = yield* ctx(
+				{ approved: () => true, reviewedRevision: onRev },
+				{ manifest: m, identity }
+			);
+			expect(
+				yield* result(approvedOn, 'settings', {
+					op: 'set_automation_enabled',
+					input: { automation: 'nightly', enabled: true }
+				})
+			).toEqual({ result: { automation: 'nightly', enabled: true, stopped: 0 } });
 		}).pipe(Effect.scoped)
 );
 it.effect('reads the host model catalogue only when requested and authorized', () =>

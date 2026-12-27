@@ -18,6 +18,7 @@ import type { TenantDbShape } from '../db/tenant-db.ts';
 
 import { duration } from './time.ts';
 import { cronFields, parse_cron } from './cron.ts';
+import { isDisabledSql } from './disabled.ts';
 import { armTimers, badTrigger, boot_timers, compileTimers, timerUpsertedCtes, untriggered } from './timers.ts';
 
 /** SQL appended to a trigger: its mark when `visitor` (SQL) holds, that someone not signed in caused the run. */
@@ -481,12 +482,13 @@ export function queue_writes(
 	const causedBy = `${by === undefined ? '' : ` || jsonb_build_object('by', ${c.p(by)}::jsonb)`} || ${visitorMark(visitor)}`;
 	const plain = writes.filter((w) => w.batch === undefined);
 	const batched = writes.filter((w) => w.batch !== undefined);
-	const plainSelects = plain.map(
-		(w) => `SELECT ${c.p(w.automation)}::text AS automation,'{}'::jsonb AS input,${now} AS due_at,
+	const plainSelects = plain.map((w) => {
+		const autoParam = c.p(w.automation);
+		return `SELECT ${autoParam}::text AS automation,'{}'::jsonb AS input,${now} AS due_at,
 	'write'::text AS cause,${c.p(depth)}::int AS depth,
 	jsonb_build_object('kind','system','cause','write','changes',jsonb_agg(${written(c, [w])} ORDER BY x.id))${causedBy} AS trigger
-	FROM ${source} x WHERE ${writeTriggerPredicate(w, c)} GROUP BY x.c,x.op`
-	);
+	FROM ${source} x WHERE ${writeTriggerPredicate(w, c)} AND NOT ${isDisabledSql(`${autoParam}::text`)} GROUP BY x.c,x.op`;
+	});
 	const byAutomation = new Map<string, WriteTrigger[]>();
 	for (const w of batched) {
 		const list = byAutomation.get(w.automation) ?? [];
@@ -498,10 +500,11 @@ export function queue_writes(
 		const windowMs = rules[0]?.batch ?? 0;
 		const dueExpr =
 			windowMs > 0 ? `(${now} + interval '${windowMs} milliseconds')` : now;
-		return `SELECT ${c.p(automation)}::text AS automation,'{}'::jsonb AS input,${dueExpr} AS due_at,
+		const autoParam = c.p(automation);
+		return `SELECT ${autoParam}::text AS automation,'{}'::jsonb AS input,${dueExpr} AS due_at,
 	${c.p(writeKey(automation))}::text AS key,'write'::text AS cause,${c.p(depth)}::int AS depth,
 	${windowTrigger(`jsonb_agg(${written(c, rules)})`)}${causedBy} AS trigger
-	FROM ${source} x WHERE (${predicates}) HAVING count(*) > 0`;
+	FROM ${source} x WHERE (${predicates}) AND NOT ${isDisabledSql(`${autoParam}::text`)} HAVING count(*) > 0`;
 	});
 	if (depth > LIMITS.writeDepth) {
 		// Only batched listeners project a key. The depth guard needs only their existence.

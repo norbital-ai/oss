@@ -733,12 +733,14 @@ layer(workspace)('shell routes', (it) => {
 			() =>
 				Effect.gen(function* () {
 					const logo = 'data:image/png;base64,iVBORw0KGgo=';
-					expect((yield* call(admin, 'POST', '/__fuselage/shell/organization', { logo })).status).toBe(
-						200
-					);
-					expect(
-						(yield* call(admin, 'POST', '/__fuselage/shell/organization', { logo: null })).status
-					).toBe(200);
+					const setRes = yield* call(admin, 'POST', '/__fuselage/shell/organization', { logo });
+					expect(setRes.status).toBe(200);
+					expect(setRes.body?.value).toEqual({ logo });
+					const clearRes = yield* call(admin, 'POST', '/__fuselage/shell/organization', {
+						logo: null
+					});
+					expect(clearRes.status).toBe(200);
+					expect(clearRes.body?.value).toEqual({ logo: null });
 					expect(branded).toEqual([{ logo }, { logo: null }]);
 					expect(
 						(yield* call(admin, 'POST', '/__fuselage/shell/organization', { logo: 7 })).status

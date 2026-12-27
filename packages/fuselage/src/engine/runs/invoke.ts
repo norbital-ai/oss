@@ -61,6 +61,7 @@ import { mayUpdate } from '../write/act.ts';
 import { Chain, makeReadGuards, noticeInsert } from '../write/sql.ts';
 import { chunked } from '../write/commit.ts';
 import { effectOf, next_due } from './queue.ts';
+import { disabledAutomations } from './disabled.ts';
 import { given } from '../agent/json.ts';
 import { effectImages, loadInputRows } from './input.ts';
 import { parseGrainSeconds, timerCurrent } from './timers.ts';
@@ -819,6 +820,14 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 								const target = m.automations[call.automation];
 								if (target === undefined || target.mode === 'call')
 									return cross_failure('invalid_input', `no automation '${call.automation}'`);
+								if ((yield* disabledAutomations(db)).includes(call.automation)) {
+									yield* logs.write({
+										severity: 'warn',
+										event: 'automation.disabled',
+										attributes: { target: call.automation }
+									});
+									return { ok: true, value: null };
+								}
 								// code schedules without a start grant: `automations` admits manual starts only
 								const when = call.at;
 								let at: number;

@@ -1,11 +1,13 @@
 // Administrator settings reads and decoded identity/secret operations.
 import { sql } from '../../engine/db/sql.ts';
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Option, type PubSub, Schema } from 'effect';
 import type { EngineError } from '../../engine/errors.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import type { SecretsShape } from '../../engine/secrets.ts';
 import type { EngineManifest } from '../../engine/manifest.ts';
 import type { Authority } from '../../engine/contracts.ts';
+import type { DeadlinesShape, Live } from '../../engine/services.ts';
+import type { TenantDbShape } from '../../engine/db/tenant-db.ts';
 import { ConnectionStatus } from '../../decl/runtime/connection.ts';
 import type { Json } from '../../decl/values.ts';
 import {
@@ -27,20 +29,26 @@ import {
 	ACCESS_CONFIG,
 	ACCESS_DEFAULTS,
 	AccessSettings,
+	StoredAccessSettings,
 	accessSettings,
 	saveAccessSettings
 } from '../../engine/identity/settings.ts';
 import { AgentSettings, agentSettings, saveAgentSettings } from '../../engine/agent/settings.ts';
 import { isObj } from '../../engine/agent/json.ts';
 import type { AgentChoice, SettingsNow } from '../../decl/workspace-client.ts';
+import type { PolicySummary } from '../../protocol/shell-schemas.ts';
 import {
 	Retention,
 	RETENTION_DEFAULTS,
 	RETENTION_KEY,
+	StoredRetention,
 	retentionState,
 	saveRetention
 } from '../../engine/runs/retention.ts';
+import { disabledAutomations } from '../../engine/runs/disabled.ts';
+import { setAutomationEnabled } from '../../engine/runs/automation-control.ts';
 import { InvitationRow, KeyRow, Member } from '../api-types.ts';
+import { policyCatalogue } from './policy-catalogue.ts';
 
 const nullableText = Schema.NullOr(Schema.String);
 const DeliveryRow = Schema.Struct({
@@ -97,6 +105,10 @@ export type Settings = {
 	invitations: readonly InvitationRow[];
 	keys: readonly KeyRow[];
 	policies: string[];
+	/** Read-only projection of every declared policy's grants, capabilities, usage, and resolved rate limits. */
+	policy_catalogue: PolicySummary[];
+	/** Whether this host binds a System 1 model for fast decisions and triaging. */
+	has_system1: boolean;
 	secrets: { name: string; label: string; set: boolean | null }[];
 	/** Runtime envoys, each deployable on conversation instances. */
 	envoys: {
@@ -160,7 +172,7 @@ export type Settings = {
 	}[];
 	/** The workspace's self sign-up: the means it declares and whether an administrator left it open; `null` when it declares none. */
 	signup: { via: readonly ('email' | 'phone')[]; open: boolean } | null;
-	/** The built-in retention pass's settings: how often it runs, from which hour, and how long read notices and finished runs stay. */
+	/** The built-in daily retention pass's windows for read notices and finished runs. */
 	retention: Retention;
 	/** Invitation expiry and sliding session duration, in days. */
 	access: AccessSettings;
@@ -185,7 +197,8 @@ export const settings = Effect.fn('shell.settings')(function* (
 	h: IdentityHost,
 	m: EngineManifest,
 	auth: Authority,
-	secrets?: SecretsShape
+	secrets?: SecretsShape,
+	hasSystem1: boolean = false
 ) {
 	const now = yield* h.now;
 	yield* requireAdmin(auth);
@@ -282,34 +295,47 @@ export const settings = Effect.fn('shell.settings')(function* (
 	}
 	const graph = yield* teamGraph(h.db);
 	const rawMembers = yield* decode(Member, users?.rows ?? []);
+	const teamRows = Object.entries(graph.teams)
+		.map(([id, team]) => ({ id, ...team }))
+		.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+	const envoyRows = runtimeEnvoys.map((e) => ({
+		id: e.id,
+		name: e.name,
+		audience: e.audience,
+		task: e.task,
+		policies: e.policies,
+		group_messages: e.group_messages,
+		delegation: e.delegation,
+		triage: e.triage,
+		dm: e.dm,
+		active: e.active
+	}));
+	const instanceRows = (yield* decode(InstanceRow, instances?.rows ?? [])).map((i) => ({
+		...i,
+		configuration: i.configuration ?? {},
+		delivery: delivery.get(i.id) ?? idle
+	}));
 	return {
 		members: rawMembers.map((member) => {
 			const pending = pendingEmails.get(member.id);
 			return pending === undefined ? member : { ...member, pending_email: pending };
 		}),
-		teams: Object.entries(graph.teams)
-			.map(([id, team]) => ({ id, ...team }))
-			.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+		teams: teamRows,
 		invitations: yield* decode(InvitationRow, invitations?.rows ?? []),
 		keys: yield* decode(KeyRow, keys?.rows ?? []),
 		policies: Object.keys(m.policies),
+		policy_catalogue: policyCatalogue(m, {
+			teams: teamRows,
+			envoys: envoyRows,
+			instances: instanceRows
+		}),
+		has_system1: hasSystem1,
 		secrets: Object.entries(m.workspace.secrets ?? {}).map(([name, d]) => ({
 			name,
 			label: d.label,
 			set: status === null ? null : status[name] === true
 		})),
-		envoys: runtimeEnvoys.map((e) => ({
-			id: e.id,
-			name: e.name,
-			audience: e.audience,
-			task: e.task,
-			policies: e.policies,
-			group_messages: e.group_messages,
-			delegation: e.delegation,
-			triage: e.triage,
-			dm: e.dm,
-			active: e.active
-		})),
+		envoys: envoyRows,
 		envoy_channels: runtimeChannels.map((c) => ({
 			id: c.id,
 			envoy: c.envoy,
@@ -319,11 +345,7 @@ export const settings = Effect.fn('shell.settings')(function* (
 			active: c.active,
 			revision: c.revision
 		})),
-		instances: (yield* decode(InstanceRow, instances?.rows ?? [])).map((i) => ({
-			...i,
-			configuration: i.configuration ?? {},
-			delivery: delivery.get(i.id) ?? idle
-		})),
+		instances: instanceRows,
 		// a workspace definition never takes a built-in's name (discover/reserved-name), so the spread loses none
 		integrations: Object.entries({ ...SYSTEM.integrations, ...m.integrations })
 			.sort(([a], [b]) => a.localeCompare(b))
@@ -359,12 +381,12 @@ export const settings = Effect.fn('shell.settings')(function* (
 				: { via: h.signup.via, open: signup?.rows[0]?.value !== 'closed' },
 		retention:
 			(yield* decode(
-				Schema.Struct({ value: Schema.fromJsonString(Retention) }),
+				Schema.Struct({ value: Schema.fromJsonString(StoredRetention) }),
 				retention?.rows ?? []
 			))[0]?.value ?? RETENTION_DEFAULTS,
 		access:
 			(yield* decode(
-				Schema.Struct({ value: Schema.fromJsonString(AccessSettings) }),
+				Schema.Struct({ value: Schema.fromJsonString(StoredAccessSettings) }),
 				access?.rows ?? []
 			))[0]?.value ?? ACCESS_DEFAULTS
 	};
@@ -400,11 +422,24 @@ export const WorkspaceSettingsOp = Schema.Union([
 	}),
 	Schema.Struct({ op: Schema.Literal('set_agent'), input: AgentSettings }),
 	Schema.Struct({ op: Schema.Literal('set_retention'), input: Retention }),
-	Schema.Struct({ op: Schema.Literal('set_access'), input: AccessSettings })
+	Schema.Struct({ op: Schema.Literal('set_access'), input: AccessSettings }),
+	Schema.Struct({
+		op: Schema.Literal('set_automation_enabled'),
+		input: Schema.Struct({
+			automation: Schema.NonEmptyString,
+			enabled: Schema.Boolean
+		})
+	})
 ]);
 export type WorkspaceSettingsOp = typeof WorkspaceSettingsOp.Type;
 export const SettingsOp = Schema.Union([
 	...WorkspaceSettingsOp.members,
+	Schema.Struct({
+		op: Schema.Literal('endAllSessions'),
+		input: Schema.Struct({
+			keep_current: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))
+		})
+	}),
 	Schema.Struct({
 		op: Schema.Literal('setSecret'),
 		input: Schema.Struct({ name: Schema.NonEmptyString, value: Schema.NonEmptyString })
@@ -444,35 +479,54 @@ export const settingsOp = whole(SettingsOp);
 export const workspaceSettingsOp = whole(WorkspaceSettingsOp);
 
 /** What of the assistant's settings `ctx.settings` shows and sets. */
-export const agentChoice = ({ system1, system2, models, system }: AgentSettings): AgentChoice => ({
+export const agentChoice = (
+	{ system1, system2, models, triage, personal_mcp, system }: AgentSettings,
+	manifest?: Pick<EngineManifest, 'workspace'>
+): AgentChoice => ({
 	system1,
 	system2,
 	models,
+	triage: triage ?? manifest?.workspace.agent?.triage !== false,
+	personal_mcp: personal_mcp ?? false,
 	system: { automations: system.automations }
 });
 /** `ctx.settings.get`: the settings as they stand, in the shape each `set_*` takes. */
 export const settingsNow = Effect.fn('shell.settings_now')(function* (
-	h: Pick<IdentityHost, 'signup'> & { readonly db: Pick<IdentityHost['db'], 'one'> }
+	h: Pick<IdentityHost, 'signup'> & { readonly db: Pick<IdentityHost['db'], 'one'> },
+	manifest?: Pick<EngineManifest, 'workspace'>
 ) {
 	const agent = yield* agentSettings(h.db),
 		{ settings: retention } = yield* retentionState(h.db),
 		access = yield* accessSettings(h.db),
-		kept = yield* h.db.one(Schema.Struct({ value: Schema.String }), SIGNUP_CONFIG);
+		kept = yield* h.db.one(Schema.Struct({ value: Schema.String }), SIGNUP_CONFIG),
+		disabled_automations = yield* disabledAutomations(h.db);
 	const now: SettingsNow = {
-		agent: agentChoice(agent),
+		agent: agentChoice(agent, manifest),
 		retention,
 		access,
-		signup: h.signup === undefined ? null : { via: h.signup.via, open: Option.getOrUndefined(kept)?.value !== 'closed' }
+		signup:
+			h.signup === undefined
+				? null
+				: { via: h.signup.via, open: Option.getOrUndefined(kept)?.value !== 'closed' },
+		disabled_automations
 	};
 	return now;
 });
+export type SettingsApplyContext = {
+	readonly currentSessionToken?: string | null | undefined;
+	readonly rawDb?: TenantDbShape | undefined;
+	readonly publish?: Live['Service']['publish'] | undefined;
+	readonly ends?: PubSub.PubSub<readonly string[]> | undefined;
+	readonly deadlines?: DeadlinesShape | undefined;
+};
 /** Settings dispatch uses the decoded union; identity owns authorization and database errors. */
 export const applySettings = Effect.fn('shell.settings_op')(function* (
 	h: IdentityHost,
 	m: EngineManifest,
 	auth: Authority,
 	op: SettingsOp,
-	secrets: SecretsShape
+	secrets: SecretsShape,
+	context: SettingsApplyContext = {}
 ) {
 	const secret = (name: string, effect: Effect.Effect<void, EngineError>) =>
 		Effect.gen(function* () {
@@ -485,12 +539,18 @@ export const applySettings = Effect.fn('shell.settings_op')(function* (
 			return null;
 		});
 	switch (op.op) {
+		case 'endAllSessions':
+			return yield* members.endAllSessions(
+				h,
+				auth,
+				op.input.keep_current ? (context.currentSessionToken ?? null) : null
+			);
 		case 'setSecret':
 			return yield* secret(op.input.name, secrets.set('workspace', op.input.name, op.input.value));
 		case 'clearSecret':
 			return yield* secret(op.input.name, secrets.clear('workspace', op.input.name));
 		default:
-			return yield* applyWorkspaceSettings(h, m, auth, op);
+			return yield* applyWorkspaceSettings(h, m, auth, op, context);
 	}
 });
 /** An administrator's settings operation but a secret's, from the Settings page or `ctx.settings`; it answers what is now set. */
@@ -498,7 +558,8 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 	h: IdentityHost,
 	m: EngineManifest,
 	auth: Authority,
-	op: WorkspaceSettingsOp
+	op: WorkspaceSettingsOp,
+	context: SettingsApplyContext = {}
 ) {
 	yield* requireAdmin(auth);
 	switch (op.op) {
@@ -534,7 +595,7 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 					)
 				);
 			yield* saveAgentSettings(h.db, op.input);
-			return agentChoice(op.input);
+			return agentChoice(op.input, m);
 		}
 		case 'set_retention':
 			yield* saveRetention(h.db, op.input);
@@ -542,5 +603,18 @@ export const applyWorkspaceSettings = Effect.fn('shell.workspace_settings_op')(f
 		case 'set_access':
 			yield* saveAccessSettings(h.db, op.input);
 			return op.input;
+		case 'set_automation_enabled':
+			return yield* setAutomationEnabled(
+				{
+					manifest: m,
+					db: h.db,
+					rawDb: context.rawDb,
+					publish: context.publish ?? h.publication,
+					ends: context.ends,
+					deadlines: context.deadlines
+				},
+				op.input.automation,
+				op.input.enabled
+			);
 	}
 });

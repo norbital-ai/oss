@@ -196,11 +196,11 @@ export const agentCallables = Effect.gen(function* () {
 		}
 		// a message that arrives while the turn runs steers: queued at once, claimed at its next step, never held
 		const held =
-			throttle.inApp() &&
 			!running &&
 			input.now !== true &&
 			question === undefined &&
-			mode !== 'compact';
+			mode !== 'compact' &&
+			(yield* throttle.inApp());
 		if (held) return yield* throttle.post({ ...message, mode: mode ?? 'agent' });
 		yield* turns.release(conversation);
 		const { id } = yield* agents.post(message);
