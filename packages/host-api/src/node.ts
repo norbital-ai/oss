@@ -70,10 +70,6 @@ export { typing_port } from './node/typing/port.ts';
 export { diagnosticText, lang_tool } from './node/typing/lang-tool.ts';
 export { typeErrors, type Base, type ScriptWorkspace } from './node/typing/questions.ts';
 export {
-	host_api_v2,
-	host_api_v3,
-	host_api_v4,
-	host_api_v5,
 	host_api_v6,
 	host_api_version
 } from './node/host-api.ts';

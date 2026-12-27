@@ -18,8 +18,7 @@ import {
 	Layer,
 	Option,
 	Result,
-	Schema,
-	Struct
+	Schema
 } from 'effect';
 import {
 	HttpIncomingMessage,
@@ -33,10 +32,6 @@ import {
 	ArtifactHeader,
 	client_page,
 	type HostApi,
-	type HostApiV2,
-	type HostApiV3,
-	type HostApiV4,
-	type HostApiV5,
 	OAUTH_CALLBACK,
 	HOST_LIMITS,
 	HostApiFailure,
@@ -57,10 +52,6 @@ import {
 	folderScripts,
 	folderSources,
 	installed,
-	host_api_v2,
-	host_api_v3,
-	host_api_v4,
-	host_api_v5,
 	host_api_v6,
 	host_api_version,
 	host_file_of,
@@ -106,37 +97,8 @@ export class ServerError extends Schema.TaggedError<ServerError>()('ServerError'
 }) {}
 const refuse = (message: string) => new ServerError({ code: 'invalid_spec', message });
 
-/** A release before v4 checks its agent's scripts with its own linter, which its host hands back, and takes no `scope` or `typing`. */
-const before_v4 = (api: HostApiV2 | HostApiV3): HostApi => {
-	const linter = api.codeModeLinter === undefined ? {} : { codeModeLinter: api.codeModeLinter };
-	return {
-		...api,
-		activate: (ports, options) =>
-			api.activate(
-				{ ...Struct.omit(ports, ['typing']), ...MCP_OFF, agent: { ...ports.agent, ...linter } },
-				options
-			),
-		branch: (ports, options) => api.branch(Struct.omit(ports, ['scope']), options)
-	};
-};
-/** A release before v6 takes an MCP port for servers its source declares; none did, so it is handed `off`. */
-const MCP_OFF = { mcp: off };
-/** A v4 release takes no `typing` port. */
-const adapt_v4 = (api: HostApiV4): HostApi => ({
-	...api,
-	activate: (ports, options) =>
-		api.activate({ ...Struct.omit(ports, ['typing']), ...MCP_OFF }, options)
-});
-const adapt_v5 = (api: HostApiV5): HostApi => ({
-	...api,
-	activate: (ports, options) => api.activate({ ...ports, ...MCP_OFF }, options)
-});
 /** Exhaustive compile-time-checked protocol dispatch across all supported HOST_API major versions. */
 const HOST_PROTOCOLS = {
-	2: { version: 2, decode: host_api_v2, adapt: before_v4 },
-	3: { version: 3, decode: host_api_v3, adapt: before_v4 },
-	4: { version: 4, decode: host_api_v4, adapt: adapt_v4 },
-	5: { version: 5, decode: host_api_v5, adapt: adapt_v5 },
 	6: { version: 6, decode: host_api_v6, adapt: (api) => api }
 } as const satisfies HostProtocolRegistry;
 
@@ -150,18 +112,8 @@ const dispatchProtocol = (raw: unknown, supported: string): HostApi => {
 		throw refuse(
 			`The release speaks HOST_API ${version}; this server serves HOST_API ${supported}`
 		);
-	switch (version) {
-		case 2:
-			return HOST_PROTOCOLS[2].adapt(HOST_PROTOCOLS[2].decode(raw));
-		case 3:
-			return HOST_PROTOCOLS[3].adapt(HOST_PROTOCOLS[3].decode(raw));
-		case 4:
-			return HOST_PROTOCOLS[4].adapt(HOST_PROTOCOLS[4].decode(raw));
-		case 5:
-			return HOST_PROTOCOLS[5].adapt(HOST_PROTOCOLS[5].decode(raw));
-		case 6:
-			return HOST_PROTOCOLS[6].adapt(HOST_PROTOCOLS[6].decode(raw));
-	}
+	const protocol = HOST_PROTOCOLS[version];
+	return protocol.adapt(protocol.decode(raw));
 };
 
 /** One HOST_API call; a rejection is the release's encoded `HostApiFailure`, anything else an internal failure. */

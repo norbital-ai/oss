@@ -1,6 +1,6 @@
 // fuselage-server serves a built release through HOST_API: a fixture workspace's kit release checkpoint on the oss
 // checkout's own (`build/host-api.js`), and on modules that speak each version a host still serves.
-import { existsSync, symlinkSync } from 'node:fs';
+import { symlinkSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
@@ -138,56 +138,6 @@ const workspaceOn = (dir: string, name: string, source: string) =>
 		yield* hostEnv(workspace);
 		return workspace;
 	});
-/**
- * This Fuselage's HOST_API as a release before v4 speaks it: it starts only where its host hands its linter back, and
- * sends its branch no `scope`.
- */
-const before_v4 = (version: 2 | 3) => `
-import { HOST_API as current } from ${JSON.stringify(pathToFileURL(`${FUSELAGE}/build/host-api.js`).href)};
-const codeModeLinter = () => ({ ok: true, js: '', warnings: [] });
-const expect = (ok, message) => ok ? undefined : Promise.reject({ _tag: 'HostDefect', message });
-export const HOST_API = {
-	...current,
-	version: ${version},
-	guest_execution: 'source',
-	codeModeLinter,
-	activate: (ports, options) =>
-		expect(!('typing' in ports), 'a typing port came to pre-v5') ??
-		expect(ports.agent.codeModeLinter === codeModeLinter, 'no linter came back') ??
-		expect(ports.mcp?._tag === 'Off', 'no MCP port came to pre-v6') ??
-		expect((typeof ports.bundler.bundle === 'function') === ${process.platform === 'darwin' ? existsSync('/usr/bin/sandbox-exec') : process.platform === 'linux' && existsSync('/usr/bin/bwrap')}, 'unexpected file-run capability') ??
-		current.activate({ ...ports, typing: { _tag: 'Off' } }, options),
-	branch: (ports, options) =>
-		expect(!('scope' in ports), 'a scope came') ?? current.branch({ ...ports, scope: 'start' }, options)
-};
-`;
-const as_v4 = () => `
-import { HOST_API as current } from ${JSON.stringify(pathToFileURL(`${FUSELAGE}/build/host-api.js`).href)};
-const expect = (ok, message) => ok ? undefined : Promise.reject({ _tag: 'HostDefect', message });
-export const HOST_API = {
-	...current,
-	version: 4,
-	activate: (ports, options) =>
-		expect(!('typing' in ports), 'a typing port came to v4') ??
-		expect(ports.mcp?._tag === 'Off', 'no MCP port came to v4') ??
-		current.activate({ ...ports, typing: { _tag: 'Off' } }, options),
-	branch: (ports, options) =>
-		expect('scope' in ports, 'no scope came to v4') ?? current.branch(ports, options)
-};
-`;
-const as_v5 = () => `
-import { HOST_API as current } from ${JSON.stringify(pathToFileURL(`${FUSELAGE}/build/host-api.js`).href)};
-const expect = (ok, message) => ok ? undefined : Promise.reject({ _tag: 'HostDefect', message });
-export const HOST_API = {
-	...current,
-	version: 5,
-	activate: (ports, options) =>
-		expect('typing' in ports, 'no typing port came to v5') ??
-		expect(ports.mcp?._tag === 'Off', 'no MCP port came to v5') ??
-		current.activate(ports, options)
-};
-`;
-
 describe('a release served through its runtime', () => {
 	it.live("passes the host-api conformance kit over this host's PGlite databases and keys", () =>
 		Effect.gen(function* () {
@@ -237,7 +187,7 @@ describe('a release served through its runtime', () => {
 	);
 
 	it.live(
-		'opens a release of every HOST_API it serves, migrates and answers the shell manifest',
+		'opens a release, migrates and answers the shell manifest, again after an interruption',
 		() =>
 			Effect.gen(function* () {
 				const path = yield* Path.Path;
@@ -290,12 +240,6 @@ describe('a release served through its runtime', () => {
 				);
 				yield* Fiber.interrupt(serving);
 				expect(yield* name(workspace, EXAMPLE)).toBe('Release fixture');
-				for (const version of [2, 3] as const)
-					expect(
-						yield* name(yield* workspaceOn(dir, `speaks-${version}`, before_v4(version)))
-					).toBe('Release fixture');
-				expect(yield* name(yield* workspaceOn(dir, 'speaks-4', as_v4()))).toBe('Release fixture');
-				expect(yield* name(yield* workspaceOn(dir, 'speaks-5', as_v5()))).toBe('Release fixture');
 			}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 	);
 
@@ -303,7 +247,7 @@ describe('a release served through its runtime', () => {
 		Effect.gen(function* () {
 			const path = yield* Path.Path;
 			const { dir, built } = yield* fixture;
-			for (const version of [0, 1, HOST_API_VERSION + 1]) {
+			for (const version of [0, 5, HOST_API_VERSION + 1]) {
 				const workspace = yield* workspaceOn(
 					dir,
 					`speaks-${version}`,
