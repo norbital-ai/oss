@@ -120,6 +120,7 @@ import { syncNoticeReader } from '../engine/notifications/rows.ts';
 import { instance_messages } from './integration/messages.ts';
 import { runList, visible_run_names } from '../engine/runs/rows.ts';
 import { outputFiles } from '../engine/runs/output-files.ts';
+import { languagesOf } from '../engine/runs/translation.ts';
 import { settings, settingsNow, settingsOp, applySettings } from './settings/data.ts';
 import { catalog_of } from '../engine/access/pred.ts';
 import { bindingsAt } from '../engine/query/reader.ts';
@@ -920,7 +921,7 @@ const makeShell = Effect.gen(function* () {
 			name: workspace.name,
 			handle: workspace.handle,
 			locale: m.workspace.locale,
-			languages: m.workspace.languages ?? ['en'],
+			languages: languagesOf(m),
 			tz: m.workspace.tz,
 			...(logo === undefined ? {} : { logo }),
 			...(env === null ? {} : { environment: env }),

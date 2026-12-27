@@ -91,8 +91,8 @@ export {
 } from './read/sql.ts';
 export { database_value, cells, comparable } from './read/values.ts';
 export { type Binder, type OwnPredOptions, own_pred_sql } from './write/predicate.ts';
+export { FieldSpec } from './lang/kind.ts';
 export {
-	FieldSpec,
 	COMPUTED_KINDS,
 	type ComputedKind,
 	type Expr,

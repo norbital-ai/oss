@@ -7,7 +7,7 @@ const I18N = q(I18N_COLUMN);
 
 /** The rows with a text no translation is kept for: the condition of their partial index, and of every look for work. */
 export const untranslated = (fields: readonly string[]): string =>
-	`(${fields.map((f) => `(btrim(${q(f)}) <> '' and not coalesce(${I18N} ? ${literal(f)}, false))`).join(' or ')})`;
+	`(${fields.map((f) => `(${q(f)} ~ '\\S' and not coalesce(${I18N} ? ${literal(f)}, false))`).join(' or ')})`;
 
 /** The body of the trigger that removes a field's translations when its text changes. */
 export const i18n_trigger = (name: string, fields: readonly string[]): string =>

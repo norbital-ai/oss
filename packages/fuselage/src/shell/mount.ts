@@ -145,7 +145,7 @@ export async function load_active_locale(
 
 /** Mounts the workspace browser shell with optional Device supplied by its embedding host. */
 export function mount_shell(target: HTMLElement, config: ShellMountConfig): () => Promise<void> {
-	const ended = new AbortController();
+	let ended = false;
 	// the words are read once, where they appear: a chosen language is shown by drawing the shell again with its texts
 	const redraw = Effect.gen(function* () {
 		const locales = yield* Effect.tryPromise(() =>
@@ -156,7 +156,7 @@ export function mount_shell(target: HTMLElement, config: ShellMountConfig): () =
 		const closing = close;
 		void closing().finally(() => {
 			// a second choice may have waited for the same end: one shell is drawn
-			if (close === closing && !ended.signal.aborted)
+			if (close === closing && !ended)
 				close = show(target, { ...config, locales }, redraw);
 		});
 	}).pipe(
@@ -168,7 +168,7 @@ export function mount_shell(target: HTMLElement, config: ShellMountConfig): () =
 	);
 	let close = show(target, config, redraw);
 	return () => {
-		ended.abort();
+		ended = true;
 		return close();
 	};
 }

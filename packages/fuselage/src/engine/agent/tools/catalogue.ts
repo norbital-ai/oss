@@ -7,6 +7,7 @@ import { admitMove, exposed, narrowerThan, writable_columns } from '../../access
 import { catalog_of } from '../../access/pred.ts';
 import type { Authority } from '../../contracts.ts';
 import { layered, layers, type EngineManifest } from '../../manifest.ts';
+import { languagesOf } from '../../runs/translation.ts';
 import {
 	before,
 	callablesFor,
@@ -378,7 +379,7 @@ const noticesText = (admin: boolean): string =>
 	` Their notices: ctx.settings.notifications${admin ? ' (alerts: a failed automation or sync, the AI limit)' : ''}.`;
 const personalLine = (m: EngineManifest, admin: boolean, notices: string): Line => [
 	'native:personal',
-	`Personal settings: read ctx.query.sys_user({ name: "personal", where: { id: { eq: ctx.actor.id } } }), then ctx.update.sys_user with its id and revision to change name, time_zone (null follows the workspace's) or preferences, merging the existing ones; locale is one of ${(m.workspace.languages ?? ['en']).join(', ')}.${admin ? '' : ' Email and mobile number change only on the account page, which verifies them.'}${notices}`
+	`Personal settings: read ctx.query.sys_user({ name: "personal", where: { id: { eq: ctx.actor.id } } }), then ctx.update.sys_user with its id and revision to change name, time_zone (null follows the workspace's) or preferences, merging the existing ones; locale is one of ${languagesOf(m).join(', ')}.${admin ? '' : ' Email and mobile number change only on the account page, which verifies them.'}${notices}`
 ];
 
 /**

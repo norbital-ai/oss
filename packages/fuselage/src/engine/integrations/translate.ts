@@ -3,6 +3,7 @@
 // revision and history, and one that waits for approval is translated too. A text changed since it was read is left to
 // the run its own write queued; the others of its row are kept.
 import { Clock, Effect, Option, Schema, Stream } from 'effect';
+import type { FacilityFailure } from '@norbital-ai/host-api';
 import { I18N_COLUMN, literal, q, untranslated } from '@norbital-ai/store';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -13,7 +14,8 @@ import {
 	agentSettings,
 	overLimit,
 	recordTranslation,
-	translationSpent
+	translationSpent,
+	upstream
 } from '../agent/settings.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { sql } from '../db/sql.ts';
@@ -35,6 +37,17 @@ const RUN_CALLS = 5;
 /** Rows one statement empties when a model's marks or the languages changed. */
 const CLEAR_ROWS = 500;
 const MODEL = 'fast';
+
+const facility = Effect.mapError((failure: FacilityFailure) =>
+	FuselageError.make(failure.kind, 'facility', failure.message)
+);
+/** A run that paid for no usable answer would do so again: its texts wait for the next write or the retention pass. */
+const stuck = (calls: number) =>
+	FuselageError.make(
+		'no_progress',
+		'facility',
+		`${TRANSLATE}: ${calls} calls translated nothing; the run stops`
+	);
 
 const BRIEF = `You translate short texts from a company's records for colleagues who read another language. Each text has a number "n". Answer once for each:
 - "of": the language most of it is written in, by its code, or "other" when it is none of the languages listed.
@@ -107,7 +120,7 @@ export const translateRun = Effect.gen(function* () {
 					Stream.tap((event) => {
 						const cost = event._tag === 'Response' ? (event.response.usage.cost ?? 0) : 0;
 						return cost > 0
-							? recordTranslation(db, cost).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore)
+							? recordTranslation(db, cost).pipe(Effect.tapCause(Effect.logWarning), upstream)
 							: Effect.void;
 					})
 				)
@@ -252,12 +265,10 @@ export const translateRun = Effect.gen(function* () {
 					output: { json_schema: answerShape(languages) }
 				}
 			]
-		}).pipe(
-			Effect.mapError((failure) => FuselageError.make(failure.kind, 'facility', failure.message))
-		);
+		}).pipe(facility);
 		const kept = new Map<string, Record<string, Kept>>();
 		if (!answer.ok) {
-			// no usable answer: these texts wait for the next run, the ones after them do not
+			// no usable answer: these texts wait for the next run
 			if (answer.error.kind === 'invalid') return kept;
 			return yield* answer.error.kind === 'unavailable'
 				? FuselageError.make('unavailable', 'facility', answer.error.reason)
@@ -316,9 +327,7 @@ export const translateRun = Effect.gen(function* () {
 			if (models.size === 0) return { translated: 0 };
 			yield* clearOutdated;
 			if (
-				!(yield* servesModel(ai, MODEL).pipe(
-					Effect.mapError((failure) => FuselageError.make(failure.kind, 'facility', failure.message))
-				))
+				!(yield* servesModel(ai, MODEL).pipe(facility))
 			)
 				return { translated: 0, waits: 'the host has no model for this work' };
 			let calls = 0,
@@ -332,6 +341,7 @@ export const translateRun = Effect.gen(function* () {
 					if (!(yield* affordable))
 						return { translated: rows, waits: 'the monthly limit is reached' };
 					if (calls === RUN_CALLS) {
+						if (answered === 0) return yield* stuck(calls);
 						const at = iso(yield* Clock.currentTimeMillis),
 							c = new Chain();
 						enqueueDrain(c, TRANSLATE, c.p(at));
@@ -345,14 +355,7 @@ export const translateRun = Effect.gen(function* () {
 					answered += kept.size;
 					if (kept.size > 0) rows += yield* store(model, fields, waiting, kept);
 				}
-			// a run that paid for no usable answer would do so again: its texts wait for the next write or the nightly pass
-			return calls > 0 && answered === 0
-				? yield* FuselageError.make(
-						'no_progress',
-						'facility',
-						`${TRANSLATE}: ${calls} calls translated nothing; the run stops`
-					)
-				: { translated: rows };
+			return calls > 0 && answered === 0 ? yield* stuck(calls) : { translated: rows };
 		});
 	return run;
 });

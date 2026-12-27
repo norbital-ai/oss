@@ -1057,12 +1057,12 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 					'ownp',
 					`SELECT * FROM effectp x WHERE NOT (${c.p(Object.fromEntries(carried.map((write) => [`${write.model}/${write.id}`, true])))}::jsonb ? (x.c || '/' || x.id))`
 				);
+	const written = new Set(pieces.map((piece) => piece.table));
 	if (mode.kind !== 'rollback' && (mode.kind !== 'approvalDecision' || mode.stands)) {
 		const requests = [
 			...(hit === null ? [] : [`SELECT id,records FROM ${hit}`]),
 			...(mode.kind === 'approval' ? ['SELECT id,records FROM ap_state'] : [])
 		];
-		const touchedModels = part === undefined ? new Set(pieces.map((p) => p.table)) : undefined;
 		const allWrites = part?.act ?? x.writes;
 		const dynamicCrons = compileTimers(m).dynamicCrons;
 		let writtenZones: Map<string, Set<string>> | undefined;
@@ -1095,7 +1095,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 			requests.length === 0 ? null : c.cte('effect_requests', requests.join(' UNION ALL ')),
 			part === undefined ? undefined : { index: part.index, last: part.last },
 			{
-				...(touchedModels === undefined ? {} : { touchedModels }),
+				...(part === undefined ? { touchedModels: written } : {}),
 				...(writtenZones === undefined ? {} : { writtenZones })
 			}
 		);
@@ -1112,7 +1112,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 			m,
 			c,
 			x.now,
-			new Set(pieces.map((piece) => piece.table)),
+			written,
 			x.actor,
 			hit !== null
 				? c.cte(
@@ -1129,7 +1129,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 					: 'effectp'
 		);
 	if (first && x.runs.length > 0) enqueue(c, x.runs, { when: GATED, conflict: 'replace' });
-	queueWrittenTexts(m, c, x.now, new Set(pieces.map((piece) => piece.table)));
+	queueWrittenTexts(m, c, x.now, written);
 	if ((x.notices?.length ?? 0) > 0)
 		noticeInsert(
 			c,

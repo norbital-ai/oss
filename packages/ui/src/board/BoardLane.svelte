@@ -484,10 +484,10 @@
 		{#if typeof card === 'function'}{@render card({ row })}
 		{:else}
 			{#each fields as f, i (f)}
-				{@const labelled = i === 0 && (kinds.catalog?.[of]?.record_label !== undefined || typeof row['$label'] === 'string' || kinds.catalog?.[of]?.label.length === 0) && recordText(kinds.catalog?.[of], row) !== ''}
-				{@const written = labelled ? recordText(kinds.catalog?.[of], row) : row[f]}
-				{@const shown = labelled ? recordText(kinds.catalog?.[of], displayed) : displayed[f]}
-				{#snippet text()}{#if labelled}<span data-record-label>{shown}</span>{:else}<Value
+				{@const title = i === 0 && (kinds.catalog?.[of]?.record_label !== undefined || typeof row['$label'] === 'string' || kinds.catalog?.[of]?.label.length === 0) ? recordText(kinds.catalog?.[of], row) : ''}
+				{@const written = title === '' ? row[f] : title}
+				{@const shown = title !== '' ? recordText(kinds.catalog?.[of], displayed) : displayed[f]}
+				{#snippet text()}{#if title !== ''}<span data-record-label>{shown}</span>{:else}<Value
 							{ctx}
 							value={displayed[f]}
 							kind={kinds.catalog?.[of]?.fields[f]}

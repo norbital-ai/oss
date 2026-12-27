@@ -6,7 +6,6 @@ import { Predicate, Schema } from 'effect';
 import * as ReadonlyArray from 'effect/Array';
 import { FieldSpec, type Kind } from '../lang/kind.ts';
 
-export { FieldSpec };
 const Bool = Schema.optionalKey(Schema.Literal(true));
 const Num = Schema.optionalKey(Schema.Number);
 const Str = Schema.optionalKey(Schema.String);

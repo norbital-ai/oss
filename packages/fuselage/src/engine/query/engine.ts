@@ -72,7 +72,7 @@ import {
 import { catalog_of } from '../access/pred.ts';
 import { grantedArms, queriesOf, recordQueries } from '../access/authority.ts';
 import { actor_ref } from '../access/actor.ts';
-import { composable, isComposable, isPrinted, printed, readOptions, resolverOf } from './reader.ts';
+import { composable, isComposable, isPrinted, printed, readOptions, reads_i18n, resolverOf } from './reader.ts';
 const jsonArray = (value: Json | undefined): value is readonly Json[] => Array.isArray(value);
 /** A `search.indexes` entry's bodies, run in the guest: `probe` picks the vector, `rerank` re-measures a page. */
 export type IndexBodies = {
@@ -611,8 +611,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 		}
 		const targets = readTargets(cat, ir, authority ?? undefined);
 		const scopeSig = scopeSignature(cat, ir.model, query, targets, reader);
-		const i18n = reader.as === 'caller' && reader.i18n === true ? '1' : '0';
-		const key = `${scopeSig}\u0000${ir.model}\u0000${query}\u0000${bindings.tz}\u0000${approvals.has(ir.model) ? '1' : '0'}\u0000${sourcesKey}\u0000${allBytes}\u0000${i18n}\u0000${canonical(shapeObj)}`;
+		const key = `${scopeSig}\u0000${ir.model}\u0000${query}\u0000${bindings.tz}\u0000${approvals.has(ir.model) ? '1' : '0'}\u0000${sourcesKey}\u0000${allBytes}\u0000${reads_i18n(reader) ? '1' : '0'}\u0000${canonical(shapeObj)}`;
 		const memo = compiled.get(key);
 		if (
 			memo !== undefined &&
@@ -687,8 +686,7 @@ export function read_engine(config: ReadEngineConfig): ReadEngine & {
 			authority ?? undefined
 		);
 		const scopeSig = scopeSignature(cat, model, query, targets, reader);
-		const i18n = reader.as === 'caller' && reader.i18n === true ? '1' : '0';
-		const key = `${scopeSig}\u0000${model}\u0000${query}\u0000${bindings.tz}\u0000${approvals.has(model) ? '1' : '0'}\u0000${sourcesKey}\u0000${i18n}\u0000${canonical(selShape)}`;
+		const key = `${scopeSig}\u0000${model}\u0000${query}\u0000${bindings.tz}\u0000${approvals.has(model) ? '1' : '0'}\u0000${sourcesKey}\u0000${reads_i18n(reader) ? '1' : '0'}\u0000${canonical(selShape)}`;
 		const memo = ctx.cacheable ? compiledGets.get(key) : undefined;
 		if (memo !== undefined) {
 			return rebind_params(memo.specs, { getsIds: ids, irValues: ctx.irValues, resolve }).pipe(

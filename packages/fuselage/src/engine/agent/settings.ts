@@ -187,7 +187,7 @@ export const resolveModelClass = (
 };
 
 /** The settings and the ledger fail as the host's AI does. */
-const upstream = Effect.mapError(
+export const upstream = Effect.mapError(
 	(error: EngineError) => new FacilityFailure({ kind: 'upstream', message: error.message })
 );
 

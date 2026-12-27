@@ -78,6 +78,9 @@ export const resolverOf =
 			catch: (e) =>
 				StoreError.of('invalid', 'decode', e instanceof FuselageError ? e.message : String(e))
 		});
+/** Whether a read's rows carry their translations: a page's do, a print holds what was written. */
+export const reads_i18n = (reader: Reader): boolean =>
+	reader.as === 'caller' && reader.i18n === true && reader.authority.render !== true;
 /** The compile options of one read by `reader` at `bindings`. */
 export function readOptions(
 	reader: Reader,
@@ -92,7 +95,7 @@ export function readOptions(
 	return {
 		...(authority === null ? {} : { scope: scopeOf(authority) }),
 		...(options.approvals === undefined ? {} : { root: heldColumns(options.approvals) }),
-		...(reader.as === 'caller' && reader.i18n === true ? { i18n: true } : {}),
+		...(reads_i18n(reader) ? { i18n: true } : {}),
 		resolve: resolverOf(bindings, authority),
 		tz: bindings.tz,
 		sources: options.sources,

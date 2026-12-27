@@ -20,7 +20,8 @@ import { LABEL_FOLLOW, maintained, ROW_RULES, STATEMENT_RULES } from './rules.ts
 import { I18N_TEXT, i18n_trigger, untranslated } from './i18n.ts';
 import { JSON_VALID } from './json.ts';
 import { search_functions } from './search.ts';
-import { SchemaSpec as SchemaSpecSchema, type SchemaSpec, type Expr, type FieldSpec, type RefSpec, type TableSpec } from './spec.ts';
+import type { FieldSpec } from '../lang/kind.ts';
+import { SchemaSpec as SchemaSpecSchema, type SchemaSpec, type Expr, type RefSpec, type TableSpec } from './spec.ts';
 import { label_expression, label_text_sql } from '../lang/label.ts';
 import { q, literal as lit } from '../sql.ts';
 import { wire } from '../read/sql.ts';

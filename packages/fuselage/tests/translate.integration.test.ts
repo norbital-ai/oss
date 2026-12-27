@@ -95,6 +95,9 @@ const COST = 0.01;
 /** The texts of each call, and what happens to the workspace while the model writes. */
 const calls: string[][] = [];
 let meanwhile: Effect.Effect<unknown> = Effect.void;
+let reply = (texts: readonly { readonly n: number; readonly text: string }[]): Json => ({
+	texts: texts.map(({ n, text }) => ({ n, ...translate(text) }))
+});
 const ports = Layer.succeed(Ai, {
 	ask: respond_system_1,
 	maxChoices: undefined,
@@ -113,7 +116,7 @@ const ports = Layer.succeed(Ai, {
 				return {
 					_tag: 'Response' as const,
 					response: {
-						content: JSON.stringify({ texts: texts.map(({ n, text }) => ({ n, ...translate(text) })) }),
+						content: JSON.stringify(reply(texts)),
 						tool_calls: [],
 						finish: 'stop' as const,
 						usage: { input: 1, output: 1, cost: COST }
@@ -356,6 +359,10 @@ layer(workspace, { excludeTestServices: true })('translate', (it) => {
 				const held = yield* update(id, { title: 'Gate hinge broken' }, requester);
 				if (held.kind !== 'pending_approval') throw new Error(JSON.stringify(held));
 				yield* run;
+				// a print holds what was written
+				expect(yield* page({}, { ...manager, render: true })).toEqual([
+					expect.not.objectContaining({ $i18n: expect.anything() })
+				]);
 				// both wordings, each with its own translation
 				expect(yield* page({}, manager)).toMatchObject([
 					{ title: 'Gate hinge broken', $i18n: { title: { zh: '大门铰链断裂' } } }
@@ -429,5 +436,31 @@ layer(workspace, { excludeTestServices: true })('translate', (it) => {
 				expect(yield* kept(first)).toMatchObject({ summary: { zh: '已换新锁' } });
 				expect(yield* kept(second)).toEqual({ title: { of: 'en', zh: '大门铰链断裂' } });
 			})
+	);
+
+	it.effect('a model that answers nothing usable is asked about five texts, not again and again', () =>
+		Effect.gen(function* () {
+			const { sql, create, run, queued } = yield* setup;
+			const usable = reply;
+			yield* Effect.addFinalizer(() => Effect.sync(() => (reply = usable)));
+			reply = () => ({ texts: 'none' });
+			// a call takes one text of this length
+			for (let n = 0; n < 6; n++) yield* create({ title: `${n} ${'Water pump '.repeat(1_200)}` });
+			yield* sql('DELETE FROM sys_run');
+			expect(yield* Effect.flip(run)).toMatchObject({ code: 'no_progress' });
+			// each text with the repairs its answer is asked for
+			expect(new Set(calls.flat()).size).toBe(5);
+			expect(yield* queued).toBe(0);
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('a text of blanks alone is never asked about', () =>
+		Effect.gen(function* () {
+			const { create, run } = yield* setup;
+			yield* create({ title: 'ACME-7', summary: '\n\t ' });
+			yield* run;
+			expect(yield* run).toEqual({ translated: 0 });
+			expect(calls).toEqual([['ACME-7']]);
+		})
 	);
 });

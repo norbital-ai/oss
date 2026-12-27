@@ -20,8 +20,7 @@ const ModelGrantsSchema = Schema.Struct({
 	)
 });
 const predicate = Schema.Record(Schema.String, Schema.Json);
-const kind = FieldSpec;
-const fields = () => Schema.Record(Schema.String, kind);
+const fields = () => Schema.Record(Schema.String, FieldSpec);
 /** Metadata codecs are shared by browser-catalog emission and public hydration. */
 export const FieldsSchema = fields();
 const SyncExposureSchema = Schema.Union([

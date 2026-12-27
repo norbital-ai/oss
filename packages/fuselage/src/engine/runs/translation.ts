@@ -1,6 +1,6 @@
 // The texts a workspace keeps in each of its languages (`translate: true`), and what queues the run that writes them
 // (`fuselage.translate`, integrations/translate.ts): a commit that changes one, a load of seed rows, a release that marks
-// other fields or speaks other languages, and the nightly pass, which goes on with what a month's limit left.
+// other fields or speaks other languages, and the retention pass, which goes on with what a month's limit left.
 import { literal, q, untranslated } from '@norbital-ai/store';
 import { catalog_of } from '../access/pred.ts';
 import type { EngineManifest } from '../manifest.ts';
