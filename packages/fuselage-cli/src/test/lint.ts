@@ -6,6 +6,7 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import { Effect, FileSystem } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
 import { join, relative } from 'node:path';
+import { lintAssertions } from './assertions.ts';
 
 type Rule = { readonly pattern: RegExp; readonly message: string; readonly template?: true };
 const RULES: readonly Rule[] = [
@@ -220,13 +221,11 @@ export const lintTree = (
 ) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
-		// the assertion rule loads TypeScript's parser: only a run that asks for it pays for it
-		const typed = options.assertions === true ? yield* Effect.promise(() => import('./assertions.ts')) : undefined;
 		const { files, snapshots } = yield* tree(root);
 		const found = snapshots.map((shown) => `${shown} a committed snapshot or screenshot directory`);
 		for (const shown of files) {
 			const test = SOURCE.test(shown) && TEST.test(shown),
-				assert = typed !== undefined && asserted(shown),
+				assert = options.assertions === true && asserted(shown),
 				crossBrowser =
 					options.assertions === true &&
 					options.template !== true &&
@@ -237,7 +236,7 @@ export const lintTree = (
 			if (test) found.push(...lintTest(shown, text, options));
 			if (assert)
 				found.push(
-					...typed.lintAssertions(shown, text).map(({ line, message }) => `${shown}:${line} ${message}`)
+					...lintAssertions(shown, text).map(({ line, message }) => `${shown}:${line} ${message}`)
 				);
 			if (crossBrowser) found.push(...lintCrossBrowser(shown, text));
 		}

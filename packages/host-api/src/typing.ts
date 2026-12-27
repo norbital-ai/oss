@@ -1,5 +1,6 @@
-// The typing port: the host's TypeScript 7 checks Norbius's scripts and private modules before they run, and says what a
+// The typing port: the host's type service checks Norbius's scripts and private modules before they run, and says what a
 // type of the workspace's is.
+import { Schema } from 'effect';
 
 /**
  * How TypeScript checks a workspace: the `.norbital/tsconfig.json` its source extends, and every script of Norbius's. One
@@ -20,49 +21,56 @@ export const COMPILER_OPTIONS = {
 export const NAMES_INDEX = '.norbital/names.ts';
 
 /** One static diagnostic produced by checking a Code Mode script or private module graph. */
-export type ScriptDiagnostic = {
-	readonly code: string;
-	readonly severity: 'error' | 'warning';
-	readonly line: number;
-	readonly column: number;
-	readonly message: string;
-};
+export const ScriptDiagnostic = Schema.Struct({
+	code: Schema.String,
+	severity: Schema.Literals(['error', 'warning']),
+	line: Schema.Number,
+	column: Schema.Number,
+	message: Schema.String
+});
+export type ScriptDiagnostic = typeof ScriptDiagnostic.Type;
 
 /** Input to `TypingPort.check_script`: either an inline Code Mode script or a private `.ts` module graph. */
-export type ScriptCheckInput = {
+export const ScriptCheckInput = Schema.Struct({
 	/** Inline TypeScript body (empty when checking `moduleFiles`). */
-	readonly code: string;
+	code: Schema.String,
 	/** Virtual `.d.ts` declarations for this actor's `CodeModeTools<Scope>`, `inputs` or private module globals. */
-	readonly scopeDts: string;
+	scopeDts: Schema.String,
 	/** Named `@input:` heredoc blocks declared on the `inputs` global. */
-	readonly inputNames?: readonly string[];
+	inputNames: Schema.optionalKey(Schema.Array(Schema.String)),
 	/** The type of the value an inline script was given as `input`, beside the scope's `CodeModeInput`. */
-	readonly inputType?: string;
+	inputType: Schema.optionalKey(Schema.String),
 	/** Private `.ts` module files (`[name, source]`) to check as a module graph instead of wrapping an inline script. */
-	readonly moduleFiles?: readonly (readonly [string, string])[];
-	/** The names index written from the manifest, for a workspace whose release carries none. */
-	readonly fallbackNames?: string;
-};
+	moduleFiles: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.String, Schema.String])))
+});
+export type ScriptCheckInput = typeof ScriptCheckInput.Type;
 
 /** Outcome of `TypingPort.check_script`: stripped ES2024 JavaScript + warnings, or static diagnostics. */
-export type ScriptCheckResult =
-	| { readonly ok: true; readonly js: string; readonly warnings: readonly ScriptDiagnostic[] }
-	| { readonly ok: false; readonly diagnostics: readonly ScriptDiagnostic[] };
+export const ScriptCheckResult = Schema.Union([
+	Schema.Struct({
+		ok: Schema.Literal(true),
+		js: Schema.String,
+		warnings: Schema.Array(ScriptDiagnostic)
+	}),
+	Schema.Struct({ ok: Schema.Literal(false), diagnostics: Schema.Array(ScriptDiagnostic) })
+]);
+export type ScriptCheckResult = typeof ScriptCheckResult.Type;
 
 /** Input to `TypingPort.describe_types`: resolve one or more TypeScript type expressions under `preamble`. */
-export type TypeDescribeInput = {
+export const TypeDescribeInput = Schema.Struct({
 	/** Virtual `.d.ts` / import preamble (actor-scoped `CodeModeTools<Scope>` and `@norbital-ai/fuselage` imports). */
-	readonly preamble: string;
+	preamble: Schema.String,
 	/** TypeScript type expressions to evaluate (e.g. `"Row<'orders'>"`, `"CodeModeActInput<'orders.create'>"`). */
-	readonly expressions: readonly string[];
-	/** The names index written from the manifest, for a workspace whose release carries none. */
-	readonly fallbackNames?: string;
-};
+	expressions: Schema.Array(Schema.String)
+});
+export type TypeDescribeInput = typeof TypeDescribeInput.Type;
 
 /** One resolved type expression from `TypingPort.describe_types`. */
-export type DescribedType =
-	| { readonly ok: true; readonly type: string; readonly docs: string }
-	| { readonly ok: false; readonly error: string };
+export const DescribedType = Schema.Union([
+	Schema.Struct({ ok: Schema.Literal(true), type: Schema.String, docs: Schema.String }),
+	Schema.Struct({ ok: Schema.Literal(false), error: Schema.String })
+]);
+export type DescribedType = typeof DescribedType.Type;
 
 /**
  * The typing port handed to a Fuselage release (`HostPorts.typing`). Every host (Colony, `fuselage-server`, the test kit)

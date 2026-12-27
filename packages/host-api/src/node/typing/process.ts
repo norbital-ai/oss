@@ -23,6 +23,7 @@ export class TypingError extends Schema.TaggedError<TypingError>()('TypingError'
 	reason: Schema.Literals(['refused', 'limit', 'unopened', 'stopped', 'failed']),
 	message: Schema.String
 }) {}
+/** What `cause` says, as the type service's failure: `cause` itself when it is one. */
 export const typingFailed = (cause: unknown) =>
 	cause instanceof TypingError
 		? cause
@@ -138,7 +139,6 @@ const usageOf = async (pid: number): Promise<Usage> => {
 };
 
 export type Engine = {
-	readonly pid: number;
 	readonly api: API;
 	/** The real folder behind `MAPPER`; none where components cannot be read. */
 	readonly mapper: string | undefined;
@@ -234,7 +234,6 @@ export const startEngine = Effect.fn('hostApi.types.start')(function* () {
 		if (pid === undefined) return yield* notStarted('it has no process');
 		const api = new API({ pipe: socket });
 		return {
-			pid,
 			api,
 			mapper: reader === undefined ? undefined : mapper,
 			ask: (work) =>

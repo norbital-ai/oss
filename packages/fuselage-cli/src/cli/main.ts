@@ -8,6 +8,7 @@ import { readFileSync, realpathSync, statSync, watch } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CheckDiagnostic } from '@norbital-ai/host-api';
+import { diagnose } from './check.ts';
 import { dev, tethered } from './dev.ts';
 import { host_file_of } from '@norbital-ai/host-api/node';
 import { platformCommand } from './platform.ts';
@@ -53,10 +54,6 @@ const json = Flag.Boolean('json').pipe(
 	Flag.withDescription('a job: the errors also as one JSON line on stderr'),
 	Flag.withDefault(false)
 );
-const noTypes = Flag.Boolean('no-types').pipe(
-	Flag.withDescription('skip the entire type stage (TS/Svelte types, Svelte warnings, assertion lint)'),
-	Flag.withDefault(false)
-);
 const noTsTypes = Flag.Boolean('no-ts-types').pipe(
 	Flag.withDescription(
 		'leave out the type errors, which a host asks of its own type service, and leave it the names index in .norbital/names.ts'
@@ -75,20 +72,16 @@ const reported = (json: boolean) => (error: AuthorErrors) =>
  * `fuselage check`: every author error of every stage in one run, then one type check over the workspace's own
  * `node_modules`: discover → bundle → evaluate → manifest → names → seed decode → schema and migration history → types. Run it before a commit and in CI. Exit 0 ok, 1 author errors, 2 tool failure.
  */
-const checkCommand = Command.make('check', { dir, json, noTypes, noTsTypes }, ({ dir, json, noTypes, noTsTypes }) =>
+const checkCommand = Command.make('check', { dir, json, noTsTypes }, ({ dir, json, noTsTypes }) =>
 	Effect.gen(function* () {
-		const { diagnose } = yield* Effect.tryPromise({
-			try: () => import('./check.ts'),
-			catch: (cause) => new ToolFailure({ message: 'The workspace checker could not load.', cause })
-		});
-		const result = yield* diagnose(resolve(dir), { types: !noTypes, tsTypes: !noTsTypes });
+		const result = yield* diagnose(resolve(dir), { tsTypes: !noTsTypes });
 		if (result.errors.length > 0)
 			return yield* Effect.fail(
 				authorErrors(result.errors)
 			);
 		for (const advice of result.advice) yield* Console.log(`note ${advice.code} ${advice.message}`);
 		yield* Console.log(
-			`ok (${result.stages.join(' → ')}${noTypes || noTsTypes ? '' : ' → types'})`
+			`ok (${result.stages.join(' → ')}${noTsTypes ? '' : ' → types'})`
 		);
 	}).pipe(Effect.catchTag('AuthorErrors', reported(json)))
 );

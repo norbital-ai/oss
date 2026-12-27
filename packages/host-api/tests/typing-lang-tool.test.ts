@@ -8,9 +8,12 @@ import type { Authority } from '../src/authority.ts';
 import type { HostTool, HostToolContext } from '../src/tools.ts';
 import { typesClient, type Source, type Types } from '../src/node/typing/client.ts';
 import { folderSources, installed } from '../src/node/typing/folder.ts';
-import { diagnosticText, lang_tool, located, packageText } from '../src/node/typing/lang-tool.ts';
+import { diagnosticText, lang_tool, located } from '../src/node/typing/lang-tool.ts';
+import { packageText } from '../src/node/typing/packages.ts';
 import { TypingError } from '../src/node/typing/process.ts';
-import { fuselage, modules, TSCONFIG } from './support/typing.ts';
+import { fuselage, modules, ownStore, TSCONFIG } from './support/typing.ts';
+
+ownStore();
 
 class ToolFailure extends Schema.TaggedError<ToolFailure>()('Test.LangToolFailure', {
 	cause: Schema.Defect()
@@ -213,37 +216,6 @@ describe('workspace_lang', () => {
 				total: 0,
 				next: null
 			});
-		})
-	);
-	it.effect("answers a guessed module with the ones its package's manifest exports", () =>
-		Effect.gen(function* () {
-			const guessed = setup(true, {
-				answers: {
-					type: () =>
-						Effect.succeed({
-							diagnostics: [
-								{
-									path: '.norbital/lang-probe.ts',
-									line: 1,
-									column: 1,
-									code: 2307,
-									category: 'error',
-									message:
-										"Cannot find module '@acme/kit/tables' or its corresponding type declarations."
-								}
-							],
-							near: ['@acme/kit', '@acme/kit/table']
-						})
-				}
-			});
-			expect(
-				yield* guessed.call({ op: 'type', type: ["typeof import('@acme/kit/tables')"] })
-			).toMatchObject(
-				answered({
-					code: 'invalid_type',
-					hint: 'No such module. @acme/kit exports exactly: @acme/kit, @acme/kit/table.'
-				})
-			);
 		})
 	);
 	it.effect(

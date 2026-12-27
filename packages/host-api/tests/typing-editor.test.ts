@@ -3,7 +3,9 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { typesClient } from '../src/node/typing/client.ts';
-import { editor, modules, places, TSCONFIG, type Files } from './support/typing.ts';
+import { editor, modules, ownStore, places, TSCONFIG, type Files } from './support/typing.ts';
+
+ownStore();
 
 const GOOD = {
 	'src/total.ts':

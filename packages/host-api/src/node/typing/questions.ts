@@ -2,6 +2,12 @@
 import { Schema } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import type { CheckDiagnostic } from '../../diagnostic.ts';
+import {
+	DescribedType,
+	ScriptCheckInput,
+	ScriptCheckResult,
+	TypeDescribeInput
+} from '../../typing.ts';
 import { PackageSet } from './packages.ts';
 import { TypingError } from './process.ts';
 
@@ -99,14 +105,6 @@ const ScriptWorkspace = Schema.Struct({
 /** A workspace as its scripts see it. */
 export type ScriptWorkspace = typeof ScriptWorkspace.Type;
 
-const ScriptDiagnostic = Schema.Struct({
-	code: Schema.String,
-	severity: Schema.Literals(['error', 'warning']),
-	line: Schema.Number,
-	column: Schema.Number,
-	message: Schema.String
-});
-
 /** An answer, and the CPU its asker owes for it and for what they did not stay for. */
 const metered = <S extends Schema.Top>(answer: S) =>
 	Schema.Struct({ answer, cpuMs: Schema.Number });
@@ -152,49 +150,16 @@ export const Questions = RpcGroup.make(
 		success: metered(Schema.Array(LangDiagnostic)),
 		error: TypingError
 	}),
-	/** Checks an inline script (types and safety rules, answering its JavaScript) or a private `.ts` module graph. */
+	/** Checks an inline script (its types, answering its JavaScript) or a private `.ts` module graph. */
 	Rpc.make('check', {
-		payload: {
-			workspace: ScriptWorkspace,
-			input: Schema.Struct({
-				code: Schema.String,
-				scopeDts: Schema.String,
-				inputNames: Schema.optionalKey(Schema.Array(Schema.String)),
-				inputType: Schema.optionalKey(Schema.String),
-				moduleFiles: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
-				fallbackNames: Schema.optionalKey(Schema.String)
-			})
-		},
-		success: metered(
-			Schema.Union([
-				Schema.Struct({
-					ok: Schema.Literal(true),
-					js: Schema.String,
-					warnings: Schema.Array(ScriptDiagnostic)
-				}),
-				Schema.Struct({ ok: Schema.Literal(false), diagnostics: Schema.Array(ScriptDiagnostic) })
-			])
-		),
+		payload: { workspace: ScriptWorkspace, input: ScriptCheckInput },
+		success: metered(ScriptCheckResult),
 		error: TypingError
 	}),
 	/** Resolves type expressions under one preamble. */
 	Rpc.make('describe', {
-		payload: {
-			workspace: ScriptWorkspace,
-			input: Schema.Struct({
-				preamble: Schema.String,
-				expressions: Schema.Array(Schema.String),
-				fallbackNames: Schema.optionalKey(Schema.String)
-			})
-		},
-		success: metered(
-			Schema.Array(
-				Schema.Union([
-					Schema.Struct({ ok: Schema.Literal(true), type: Schema.String, docs: Schema.String }),
-					Schema.Struct({ ok: Schema.Literal(false), error: Schema.String })
-				])
-			)
-		),
+		payload: { workspace: ScriptWorkspace, input: TypeDescribeInput },
+		success: metered(Schema.Array(DescribedType)),
 		error: TypingError
 	})
 );

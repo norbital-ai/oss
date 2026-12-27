@@ -2,7 +2,7 @@
 // A workspace in a folder of this machine, as the type service is asked about it. Its packages are filed when they are
 // first seen, and again when what is installed has changed.
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
@@ -40,17 +40,20 @@ const stampOf = async (modules: string) => {
 /** What tells one installation from another: every package's manifest, and what lies in those built on this machine. */
 export const installation = (modules: string) =>
 	Effect.tryPromise({ try: () => stampOf(modules), catch: typingFailed });
-/** Marks a set's folders as used, and removes those of the store that no set has used for two weeks. */
-const sweep = async (store: string, { folders }: PackageSet) => {
+/** Marks a set's folders as used, and removes the folders and the sets that nobody has used for two weeks. */
+const sweep = async (store: string, sets: string, { folders }: PackageSet) => {
 	const now = new Date();
 	await Promise.all(folders.map((folder) => utimes(join(store, folder), now, now)));
-	await Promise.all(
-		(await readdir(store)).map(async (entry) => {
-			const at = join(store, entry);
-			if (now.getTime() - (await stat(at)).mtimeMs > UNUSED)
-				await rm(at, { recursive: true, force: true });
-		})
-	);
+	for (const kept of [store, sets])
+		await Promise.all(
+			(await readdir(kept)).map(async (entry) => {
+				const at = join(kept, entry),
+					// (another process may have removed or renamed it by now)
+					seen = statSync(at, { throwIfNoEntry: false });
+				if (seen !== undefined && now.getTime() - seen.mtimeMs > UNUSED)
+					await rm(at, { recursive: true, force: true });
+			})
+		);
 };
 const Filed = Schema.fromJsonString(
 	Schema.Struct({ stamp: Schema.String, at: Schema.Number, set: PackageSet })
@@ -82,8 +85,8 @@ export const installed = Effect.fn('hostApi.types.installed')(function* (
 	const set = filed?.set ?? (yield* filePackages(modules, store));
 	yield* Effect.tryPromise({
 		try: async () => {
-			await sweep(store, set);
 			await mkdir(sets, { recursive: true });
+			await sweep(store, sets, set);
 			const next = `${file}.${randomUUID()}`;
 			await writeFile(next, JSON.stringify({ stamp, at, set }));
 			await rename(next, file);
@@ -141,7 +144,7 @@ export const workspaceFiles = Effect.fn('hostApi.types.files')(function* (
 				texts.map(async (path) => [path, await readFile(join(root, path), 'utf8')] as const)
 			);
 		},
-		catch: (cause) => (cause instanceof TypingError ? cause : typingFailed(cause))
+		catch: typingFailed
 	});
 	return new Map([...read, ...(names === undefined ? [] : [[NAMES_INDEX, names] as const])]);
 });
@@ -163,7 +166,7 @@ export const folderSources = () => {
 	>();
 	return (id: string, files: ReadonlyMap<string, string>, packages: PackageSet): Source => {
 		const last = bases.get(id),
-			same = last !== undefined && last.packages.folders.join() === packages.folders.join(),
+			same = last !== undefined && JSON.stringify(last.packages) === JSON.stringify(packages),
 			changed = same ? changedFiles(last.files, files) : new Map<string, null>();
 		const base =
 			same && changed.size * 2 < files.size

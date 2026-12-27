@@ -7,11 +7,19 @@
  */
 import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 import { createRequire } from 'node:module';
-import { type CheckDiagnostic, NAMES_INDEX } from '@norbital-ai/host-api';
+import { NAMES_INDEX } from '@norbital-ai/host-api';
+import {
+	folderSources,
+	installed,
+	typeErrors,
+	typesClient,
+	workspaceFiles
+} from '@norbital-ai/host-api/node';
 import { sha256_hex } from '@norbital-ai/store';
 import { check } from '../compiler/check/index.ts';
 import { FRESH, type Kept, keptAnswers } from '../compiler/check/kept.ts';
 import { Finding } from '../compiler/check/rules.ts';
+import { lintAssertions } from '../test/assertions.ts';
 import { asserted } from '../test/lint.ts';
 import { ToolFailure } from './build.ts';
 
@@ -20,16 +28,10 @@ const typeDiagnostics = Effect.fn('fuselage.typeDiagnostics')(function* (
 	root: string,
 	files: ReadonlyMap<string, string>
 ) {
-	const { folderSources, installed, typeErrors, typesClient } = yield* node;
 	const types = yield* typesClient();
 	const source = folderSources()(root, files, yield* installed(`${root}/node_modules`));
 	return typeErrors(yield* types.errors(source));
 }, Effect.scoped);
-/** (a build needs neither: loaded only when a check asks) */
-const node = Effect.tryPromise({
-	try: () => import('@norbital-ai/host-api/node'),
-	catch: (cause) => new ToolFailure({ message: `the type check: ${String(cause)}` })
-});
 /** The Svelte compiler's own shape, as far as the check reads it (the workspace's version, decoded once). */
 const SvelteWarnings = Schema.Struct({
 	warnings: Schema.Array(
@@ -83,15 +85,8 @@ const svelteWarnings = Effect.fn('fuselage.svelteWarnings')(function* (
 	);
 });
 /** The type-assertion lint (`test/assertions.ts`) over the authored modules: each cast or non-null assertion an error. */
-const assertionDiagnostics = Effect.fn('fuselage.assertionDiagnostics')(function* (
-	files: ReadonlyMap<string, string>,
-	kept: Kept
-) {
-	const { lintAssertions } = yield* Effect.tryPromise({
-		try: () => import('../test/assertions.ts'),
-		catch: (cause) => new ToolFailure({ message: `the assertion lint: ${String(cause)}` })
-	});
-	return [...files]
+const assertionDiagnostics = (files: ReadonlyMap<string, string>, kept: Kept) =>
+	[...files]
 		.filter(([rel]) => asserted(rel))
 		.flatMap(([rel, text]) =>
 			kept.answer(Findings, ['assertions', rel, sha256_hex(text)], () =>
@@ -103,7 +98,6 @@ const assertionDiagnostics = Effect.fn('fuselage.assertionDiagnostics')(function
 				}))
 			)
 		);
-});
 /**
  * The type stage over a checked workspace, `names` its names index. A host whose own service gives the type errors leaves
  * them out here (`tsTypes: false`) and takes the index from `.norbital/names.ts` to ask it with.
@@ -115,16 +109,12 @@ export const types = Effect.fn('fuselage.types')(function* (
 ) {
 	const fs = yield* FileSystem.FileSystem,
 		path = yield* Path.Path;
-	const none: { readonly errors: readonly CheckDiagnostic[]; readonly advice: readonly CheckDiagnostic[] } =
-		{ errors: [], advice: [] };
-	if (!(yield* fs.exists(path.join(root, 'tsconfig.json')))) return none;
 	if (!tsTypes) yield* fs.writeFileString(path.join(root, NAMES_INDEX), names);
-	const { workspaceFiles } = yield* node;
 	const files = yield* workspaceFiles(root, names);
 	return {
 		errors: [
 			...(tsTypes ? yield* typeDiagnostics(root, files) : []),
-			...(yield* assertionDiagnostics(files, kept))
+			...assertionDiagnostics(files, kept)
 		],
 		advice: yield* svelteWarnings(root, files, kept)
 	};
@@ -134,14 +124,12 @@ export const types = Effect.fn('fuselage.types')(function* (
 /** Every diagnostic of `root`: the compiler's checks, then (once they pass far enough to name the models) the types. */
 export const diagnose = Effect.fn('fuselage.diagnose')(function* (
 	root: string,
-	options: { readonly types?: boolean; readonly tsTypes?: boolean } = {}
+	options: { readonly tsTypes: boolean }
 ) {
 	const { kept, save } = yield* keptAnswers(root);
 	const { stages, errors, advice, names } = yield* check(root, { kept });
 	const typed =
-		names === undefined || options.types === false
-			? undefined
-			: yield* types(root, names, { ...options, kept });
+		names === undefined ? undefined : yield* types(root, names, { ...options, kept });
 	if (typed !== undefined) yield* save;
 	return {
 		stages,

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // One service for every workspace: it checks scripts and source by turns, each person's own copy apart, ends what takes too
 // much, and shows nobody a file that is not theirs.
-import { rmSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
@@ -9,7 +9,20 @@ import type { ScriptCheckResult } from '../src/typing.ts';
 import { typesClient } from '../src/node/typing/client.ts';
 import { installed, localStore } from '../src/node/typing/folder.ts';
 import { typing_port } from '../src/node/typing/port.ts';
-import { editor, fuselage, modules, places, scripts, TSCONFIG, written } from './support/typing.ts';
+import { TypingError } from '../src/node/typing/process.ts';
+import { twice } from '../src/node/typing/service.ts';
+import {
+	editor,
+	fuselage,
+	modules,
+	ownStore,
+	places,
+	scripts,
+	TSCONFIG,
+	written
+} from './support/typing.ts';
+
+ownStore();
 
 const SCOPE = [
 	'type CodeModeInput = { readonly files: readonly [] };',
@@ -225,6 +238,29 @@ describe('two workspaces of two releases, four people', () => {
 	);
 });
 
+it.effect('a question is given up when it ends two compilers in a row, not two at two times', () =>
+	Effect.gen(function* () {
+		const ended = new Map<string, number>();
+		let stops = 0;
+		const ask = twice(
+			ended,
+			'question',
+			Effect.suspend(() =>
+				stops-- > 0
+					? Effect.fail(new TypingError({ reason: 'stopped', message: 'The compiler stopped.' }))
+					: Effect.succeed('answer')
+			)
+		);
+		for (const at of ['once', 'and again', 'and again']) {
+			stops = 1;
+			expect([at, yield* ask]).toEqual([at, 'answer']);
+		}
+		stops = 2;
+		expect(yield* Effect.flip(ask)).toMatchObject({ reason: 'stopped' });
+		expect(yield* Effect.flip(ask)).toMatchObject({ reason: 'limit' });
+	})
+);
+
 describe('one workspace cannot', () => {
 	/** A neighbour with a package and a component of its own, both open, and what it would say. */
 	const neighbour = Effect.gen(function* () {
@@ -361,7 +397,7 @@ describe('one workspace cannot', () => {
 			expect(places(yield* one.errors())).toEqual(['src/Card.svelte:2:2322']);
 			one.edit({ 'tsconfig.json': files['tsconfig.json'].replace('"strict":true', '"strict":false') });
 			yield* one.errors();
-			expect(yield* Effect.exit(Effect.sync(() => rmSync(ran)))).toMatchObject({ _tag: 'Failure' });
+			expect(existsSync(ran)).toBe(false);
 		})
 	);
 });

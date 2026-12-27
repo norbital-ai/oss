@@ -16,7 +16,7 @@ import {
 	NO_COMPONENTS,
 	SHIMS
 } from '@norbital-ai/host-api/node/typing/process';
-import { Deferred, Effect, FileSystem, Logger, RcMap, Schema, Semaphore, Stream } from 'effect';
+import { Deferred, Effect, Fiber, FileSystem, Logger, RcMap, Schema, Semaphore, Stream } from 'effect';
 import { names } from '../compiler/check/index.ts';
 import { keptAnswers } from '../compiler/check/kept.ts';
 import { EDITOR_NAMES } from '../compiler/names.ts';
@@ -78,7 +78,7 @@ const components = Effect.fnUntraced(function* (root: string) {
 		(child) => Effect.sync(() => child.kill())
 	);
 	const waiting = new Map<string | number, Deferred.Deferred<unknown, ReaderFailed>>();
-	yield* texts(child.stdout).pipe(
+	const reading = yield* texts(child.stdout).pipe(
 		Stream.mapEffect((answer) => Schema.decodeUnknownEffect(Answered)(answer)),
 		Stream.runForEach(({ id, result, error }) => {
 			const asked = waiting.get(id);
@@ -88,14 +88,6 @@ const components = Effect.fnUntraced(function* (root: string) {
 				? Deferred.succeed(asked, result)
 				: Deferred.fail(asked, failed(error.message));
 		}),
-		// what still waits is told when it ends
-		Effect.ensuring(
-			Effect.suspend(() =>
-				Effect.forEach(waiting.values(), (asked) =>
-					Deferred.fail(asked, failed('The reader of components stopped.'))
-				)
-			)
-		),
 		Effect.forkScoped
 	);
 	let last = 0;
@@ -103,7 +95,13 @@ const components = Effect.fnUntraced(function* (root: string) {
 		const answer = yield* Deferred.make<unknown, ReaderFailed>();
 		waiting.set(++last, answer);
 		child.stdin.write(text({ id: last, method, params }));
-		return yield* Deferred.await(answer);
+		return yield* Effect.raceFirst(
+			Deferred.await(answer),
+			Effect.andThen(
+				Fiber.await(reading),
+				Effect.fail(failed('The reader of components stopped.'))
+			)
+		);
 	});
 	yield* ask('initialize', { positionEncodings: ['utf-8'] });
 	return ask;

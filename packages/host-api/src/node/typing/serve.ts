@@ -41,7 +41,7 @@ const taken = Effect.gen(function* () {
 
 Effect.gen(function* () {
 	mkdirSync(store, { recursive: true });
-	const { compiler: _, idleMs: idleFor, ...questions } = yield* makeService({
+	const { idleMs: idleFor, ...questions } = yield* makeService({
 		// the compiler finds nothing in a folder that is named through a link
 		store: realpathSync(store),
 		...(memory === undefined ? {} : { memoryMiB: Number(memory) })

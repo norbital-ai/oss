@@ -6,7 +6,7 @@ import type { TypingError } from './process.ts';
 import type { ScriptWorkspace } from './questions.ts';
 import { refusal } from './scripts.ts';
 
-/** The Promise and AbortSignal port (`HOST_API` 5) of the workspace a release serves. */
+/** The Promise and AbortSignal port (`HOST_API` 6) of the workspace a release serves. */
 export const typing_port = (
 	types: Pick<Types, 'check' | 'describe'>,
 	workspace: Effect.Effect<ScriptWorkspace | null, TypingError>,

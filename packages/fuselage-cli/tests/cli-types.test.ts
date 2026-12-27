@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // `fuselage check`'s type stage: the whole program's diagnosis over the
-// workspace on disk, every package (svelte2tsx's shims' `svelte` included) from the workspace's own `node_modules`.
+// workspace on disk, every package (the component shims' `svelte` included) from the workspace's own `node_modules`.
 import {
 	cpSync,
 	mkdirSync,
@@ -39,32 +39,50 @@ const CONFIG = {
 
 /** The names of a workspace that declares none. */
 const NO_NAMES = 'export {};\n';
+/** An empty workspace and how to write in it, gone when its test ends. */
+const workspace = Effect.acquireRelease(
+	Effect.sync(() => mkdtempSync(join(tmpdir(), 'norbital-types-'))),
+	(dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
+).pipe(
+	Effect.map((root) => ({
+		root,
+		write: (file: string, text: string) => {
+			mkdirSync(dirname(join(root, file)), { recursive: true });
+			writeFileSync(join(root, file), text);
+		}
+	}))
+);
 
 it.live('without the type errors, the names index is left for whoever asks for them', () =>
 	Effect.gen(function* () {
-		const root = yield* Effect.acquireRelease(
-			Effect.sync(() => mkdtempSync(join(tmpdir(), 'norbital-front-'))),
-			(dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
-		);
+		const { root, write } = yield* workspace;
 		mkdirSync(join(root, '.norbital'));
-		writeFileSync(join(root, 'tsconfig.json'), JSON.stringify(CONFIG));
+		write('tsconfig.json', JSON.stringify(CONFIG));
 		expect(yield* types(root, NO_NAMES, { tsTypes: false })).toEqual({ errors: [], advice: [] });
 		expect(readFileSync(join(root, NAMES_INDEX), 'utf8')).toBe(NO_NAMES);
 	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+);
+
+it.live('a workspace without a tsconfig.json is held to the generated options', () =>
+	Effect.gen(function* () {
+		const { root, write } = yield* workspace;
+		mkdirSync(join(root, 'node_modules'));
+		symlinkSync(SVELTE, join(root, 'node_modules', 'svelte'));
+		write('.norbital/tsconfig.json', JSON.stringify({ ...CONFIG, include: ['../src/**/*.ts'] }));
+		write('src/main.ts', "const n: number = 'many';\nconst strict: string = null;\n");
+		const { errors } = yield* types(root, NO_NAMES);
+		expect(errors.map(({ code, path, line }) => `${path}:${line}:${code}`)).toEqual([
+			'src/main.ts:1:types/TS2322',
+			'src/main.ts:2:types/TS2322'
+		]);
+	}).pipe(Effect.provide(NodeServices.layer))
 );
 
 it.live(
 	"checks .ts files and components against the workspace's own svelte, writing nothing",
 	() =>
 		Effect.gen(function* () {
-			const root = yield* Effect.acquireRelease(
-				Effect.sync(() => mkdtempSync(join(tmpdir(), 'norbital-types-'))),
-				(dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true }))
-			);
-			const write = (file: string, text: string) => {
-				mkdirSync(dirname(join(root, file)), { recursive: true });
-				writeFileSync(join(root, file), text);
-			};
+			const { root, write } = yield* workspace;
 			// a second physical copy of svelte, the workspace's: the shims must type against it, not Fuselage's
 			const svelte = join(root, 'node_modules', 'svelte');
 			cpSync(SVELTE, svelte, {

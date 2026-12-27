@@ -6,6 +6,7 @@ import { Effect, Option, Order, Predicate, Record, Schema } from 'effect';
 import type { Authority } from '../../authority.ts';
 import type { HostTool } from '../../tools.ts';
 import type { Source, Types } from './client.ts';
+import { packageText } from './packages.ts';
 import { TypingError } from './process.ts';
 import type { LangCompletion, LangDiagnostic, LangPosition, LangType } from './questions.ts';
 
@@ -106,8 +107,6 @@ const invalidInput = (input: Schema.Json) => {
 };
 /** An answer's text stays in every later step's context: a long one is cut, and a narrower question answers the rest. */
 const TEXT_LIMIT = 4_000;
-/** Text naming an installed package by its folder: the package and module only, as an import of it would. */
-export const packageText = (text: string) => text.replace(/[^\s"'`(]*node_modules\//g, '');
 /**
  * A diagnostic's text as the model reads it (`packageText`): whole up to `chars`, past that its head and its tail, since
  * a type error's chain names what failed first and ends in why.
@@ -195,8 +194,7 @@ const described = (hidden: Hidden, found: Described | null) => {
 		...given({ name, type: type && clip(type) }),
 		docs: clip(docs),
 		...given({ at: at && located(at) }),
-		...(members.length === 0 ? {} : { members: members.slice(0, 200).map(packageText) }),
-		...(members.length > 200 ? { members_omitted: members.length - 200 } : {})
+		...(members.length === 0 ? {} : { members: members.map(packageText) })
 	};
 };
 

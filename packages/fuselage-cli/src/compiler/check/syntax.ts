@@ -42,7 +42,8 @@ const parsed = (path: string, code: string, offset: number): Script => {
 		ok: read.errors.length === 0
 	};
 };
-const read = (path: string, text: string): Syntax => {
+/** One text as the rules read it. */
+export const read = (path: string, text: string): Syntax => {
 	const component = path.endsWith('.svelte');
 	let digest: string | undefined,
 		lines: readonly string[] | undefined,

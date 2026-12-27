@@ -3,7 +3,8 @@
 // no findings. Includes the type-assertion rules (no `!` and no `as` cast except `as const`) plus P0/P1 reliability and
 // Effect workflow guardrails, with reasoned allow-comment support:
 // `// fuselage-check:allow <rule> -- <reason>` or `// repository-health:allow <rule> -- <reason>`.
-import { parseSync, type ESTree, type ParseResult } from 'vite';
+import type { ESTree, ParseResult } from 'vite';
+import { read } from '../compiler/check/syntax.ts';
 
 /** Each rule and what its finding says. */
 const MESSAGES = {
@@ -30,8 +31,6 @@ const MESSAGES = {
 };
 type Rule = keyof typeof MESSAGES;
 
-/** A component's script tag and its code; a quoted attribute (`generics="T extends Set<string>"`) may hold a `>`. */
-const SCRIPT = /(<script\b(?:"[^"]*"|'[^']*'|[^>"'])*>)([\s\S]*?)<\/script>/g;
 const TEST_PATH = /(^|\/)tests\/|\.(test|spec)\.[cm]?[jt]s$/;
 /** One directive a line: the rule and its reason, which may not wrap. */
 const ALLOW_DIRECTIVE =
@@ -371,32 +370,34 @@ const brokenInSource = (node: ESTree.Node, usesEffect: boolean): Rule | undefine
 	}
 };
 
-const lineOf = (text: string, at: number): number => text.slice(0, at).split('\n').length;
-
 const rulesAllowed = (comment: string): readonly string[] =>
 	[...comment.matchAll(ALLOW_DIRECTIVE)].map((match) => match[1] ?? '');
 
 /** Whether a comment allows a rule at an offset: on its line, in the comment-only lines right above it, or in `block`. */
-const allowances = (code: string, comments: ParseResult['comments']) => {
+const allowances = (
+	code: string,
+	comments: ParseResult['comments'],
+	lineOf: (at: number) => number
+) => {
 	// the rules each line a comment touches allows, and the code read so far with its comments blanked
 	const allowed = new Map<number, readonly string[]>();
 	let bare = '';
 	let line = 1;
-	const read = (part: string) => {
+	const pass = (part: string) => {
 		bare += part;
 		line += part.split('\n').length - 1;
 	};
 	for (const { start, end, value } of comments) {
-		read(code.slice(bare.length, start));
+		pass(code.slice(bare.length, start));
 		const first = line;
-		read(code.slice(start, end).replace(/[^\n]/g, ' '));
+		pass(code.slice(start, end).replace(/[^\n]/g, ' '));
 		const rules = rulesAllowed(value);
 		for (let at = first; at <= line; at++)
 			allowed.set(at, [...(allowed.get(at) ?? []), ...rules]);
 	}
 	const lines = (bare + code.slice(bare.length)).split('\n');
 	return (rule: Rule, at: number, block?: ESTree.Span): boolean => {
-		const line = lineOf(code, at);
+		const line = lineOf(at);
 		if (allowed.get(line)?.includes(rule)) return true;
 		if (
 			block !== undefined &&
@@ -420,14 +421,8 @@ export const lintAssertions = (
 	const normalizedPath = path.replaceAll('\\', '/');
 	const isTestFile = TEST_PATH.test(normalizedPath);
 	const isSvelte = normalizedPath.endsWith('.svelte');
-	const scripts = isSvelte
-		? [...text.matchAll(SCRIPT)].map((match) => ({
-				code: match[2] ?? '',
-				offset: match.index + (match[1] ?? '').length
-			}))
-		: [{ code: text, offset: 0 }];
-	return scripts.flatMap(({ code, offset }) => {
-		const { program, comments } = parseSync(path, code, { lang: 'ts' });
+	const { scripts, lineOf } = read(path, text);
+	return scripts.flatMap(({ code, offset, program, comments }) => {
 		const usesEffect = program.body.some(
 			(statement) =>
 				statement.type === 'ImportDeclaration' && EFFECT_MODULE.test(statement.source.value)
@@ -443,14 +438,18 @@ export const lintAssertions = (
 		};
 		visit(program);
 		if (broken.length === 0) return [];
-		const isAllowed = allowances(code, comments);
+		const isAllowed = allowances(
+			code,
+			comments,
+			(at) => lineOf(offset + at) - lineOf(offset) + 1
+		);
 		return broken
 			.filter(
 				({ node, rule }) =>
 					!isAllowed(rule, node.start, node.type === 'CatchClause' ? node.body : undefined)
 			)
 			.map(({ node, rule }) => ({
-				line: lineOf(text, offset + node.start),
+				line: lineOf(offset + node.start),
 				message: MESSAGES[rule]
 			}));
 	});

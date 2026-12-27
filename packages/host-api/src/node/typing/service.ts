@@ -54,7 +54,8 @@ export type ServiceOptions = {
 };
 
 const CONFIG = `${ROOT}/tsconfig.types.json`;
-const DEFAULT_TSCONFIG = JSON.stringify({ compilerOptions: COMPILER_OPTIONS });
+/** What a workspace without a `tsconfig.json` is read with: the generated one, as its own would extend it. */
+const DEFAULT_TSCONFIG = JSON.stringify({ extends: './.norbital/tsconfig.json' });
 const EMPTY = 'export {};\n';
 const FUSELAGE = '@norbital-ai/fuselage';
 /** The declarations scripts need, in one file (`fuselage/scripts/script-types.ts`). */
@@ -129,7 +130,7 @@ type Check = {
 	readonly todo: string[];
 	readonly files: Map<string, Checked>;
 	readonly hashes: ReadonlyMap<string, string>;
-	program: readonly LangDiagnostic[] | undefined;
+	readonly program: readonly LangDiagnostic[] | undefined;
 };
 type Opened = {
 	readonly snapshot: Snapshot;
@@ -208,6 +209,37 @@ const scriptConfig = (entries: readonly string[], options: Readonly<Record<strin
 		},
 		files: entries.map((rel) => `${ROOT}/${rel}`)
 	});
+
+const byEnding = ({ reason }: TypingError) => reason === 'limit' || reason === 'stopped';
+/**
+ * Asks, and once more when its compiler ended, since another question may have left it little room. What ended two in a
+ * row is not asked again under the same `key`, which stands for all it read; `ended` counts them.
+ */
+export const twice = <A>(
+	ended: Map<string, number>,
+	key: string,
+	ask: Effect.Effect<A, TypingError>
+): Effect.Effect<A, TypingError> => {
+	const counted = ask.pipe(
+		Effect.tap(() => Effect.sync(() => ended.delete(key))),
+		Effect.tapError((error) =>
+			Effect.sync(() => {
+				if (byEnding(error)) keep(ended, key, (ended.get(key) ?? 0) + 1, LIMIT.kept);
+			})
+		)
+	);
+	return Effect.suspend(() =>
+		(ended.get(key) ?? 0) > 1
+			? Effect.fail(
+					new TypingError({
+						reason: 'limit',
+						message:
+							'These types stopped the type check twice: they take more time or memory than it has. Write simpler ones.'
+					})
+				)
+			: counted
+	).pipe(Effect.retry({ times: 1, while: byEnding }));
+};
 
 export const makeService = Effect.fn('hostApi.types.service')(function* ({
 	store,
@@ -337,41 +369,6 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 			if (failed || used.memoryMiB > memoryMiB) yield* stop;
 			return yield* exit;
 		}).pipe(Effect.onInterrupt(() => stop));
-	/**
-	 * `ask` in turn, and once more when its compiler ended, since another question may have left it little room. What ended
-	 * two is not asked again under the same `key`, which stands for all it read.
-	 */
-	const twice = <A>(
-		{ id, key, first = false }: { readonly id: string; readonly key: string; readonly first?: boolean },
-		ask: Effect.Effect<A, TypingError>
-	) => {
-		const once = Effect.suspend(() =>
-			(ended.get(key) ?? 0) > 1
-				? Effect.fail(
-						new TypingError({
-							reason: 'limit',
-							message:
-								'These types stopped the type check twice: they take more time or memory than it has. Write simpler ones.'
-						})
-					)
-				: inTurn(id, first, ask)
-		);
-		const byEnding = ({ reason }: TypingError) => reason === 'limit' || reason === 'stopped';
-		return once.pipe(
-			Effect.catchIf(byEnding, (error) => {
-				if ((ended.get(key) ?? 0) > 1) return Effect.fail(error);
-				keep(ended, key, (ended.get(key) ?? 0) + 1, LIMIT.kept);
-				return once.pipe(
-					Effect.tapError((error) =>
-						Effect.sync(() => {
-							if (byEnding(error) && (ended.get(key) ?? 0) < 2)
-								keep(ended, key, 2, LIMIT.kept);
-						})
-					)
-				);
-			})
-		);
-	};
 
 	// ── bases and copies ──
 
@@ -576,13 +573,13 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 			unread
 		};
 	};
-	/** The next files of a check, for as long as one turn lasts; whether more are left. */
+	/** The next files of a check, for as long as one turn lasts; its errors once none is left. */
 	const some = async (on: Held, copy: Copy, key: string, every: boolean) => {
 		const base = baseOf(on, copy),
 			started = performance.now();
 		const at = on.checks.get(key) ?? (await checked(base, copy, key)),
 			{ snapshot, unread } = at;
-		on.checks.set(key, at);
+		await keep(on.checks, key, at, LIMIT.copies)?.snapshot.dispose();
 		const project = projectOf(snapshot),
 			s = language(project);
 		const check = cut.get(key) ?? (await plan(project, copy, base, every));
@@ -618,24 +615,32 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 			if (!refusedFile) ended.delete(again);
 			check.todo.shift();
 		}
-		if (check.todo.length > 0) return true;
+		if (check.todo.length > 0) return undefined;
 		// (these are said after every file is looked at, the one that is too much as well)
 		const beyond = [...check.files.values()].some(({ found }) =>
 			found.some(({ message }) => message === TOO_MUCH)
 		);
-		check.program ??= located([
-			...(await project.program.getConfigFileParsingDiagnostics()),
-			...(beyond ? [] : await project.program.getGlobalDiagnostics())
-		]);
+		const program =
+			check.program ??
+			located([
+				...(await project.program.getConfigFileParsingDiagnostics()),
+				...(beyond ? [] : await project.program.getGlobalDiagnostics())
+			]);
 		states.set(copy.id, {
 			packages: base.packages,
 			configuration: configurationOf(check.hashes),
 			files: check.files,
-			program: check.program
+			program
 		});
+		cut.delete(key);
 		on.checks.delete(key);
 		await snapshot.dispose();
-		return false;
+		return [
+			...[...check.files]
+				.sort(([a], [b]) => (a < b ? -1 : 1))
+				.flatMap(([, { found }]) => found),
+			...program
+		].slice(0, LIMIT.diagnostics);
 	};
 	const errors = (copy: Copy, every: boolean) =>
 		Effect.gen(function* () {
@@ -644,24 +649,14 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 				copy.id,
 				false,
 				question(copy.id, LIMIT.questionMs, (on) => some(on, copy, key, every))
+			).pipe(
+				// what ends a compiler here is one file, which is told from the others by asking for it twice
+				Effect.catchIf(byEnding, () => Effect.succeed(undefined))
 			);
-			// what ends a compiler here is one file, which is told from the others by asking for it twice
-			while (
-				yield* piece.pipe(
-					Effect.catchIf(
-						({ reason }) => reason === 'limit' || reason === 'stopped',
-						() => Effect.succeed(true)
-					)
-				)
-			);
-			const check = cut.get(key);
-			cut.delete(key);
-			return [
-				...[...(check?.files ?? [])]
-					.sort(([a], [b]) => (a < b ? -1 : 1))
-					.flatMap(([, { found }]) => found),
-				...(check?.program ?? [])
-			].slice(0, LIMIT.diagnostics);
+			for (;;) {
+				const found = yield* piece;
+				if (found !== undefined) return found;
+			}
 		});
 
 	// ── the questions ──
@@ -676,9 +671,14 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 		answered(
 			copy.id,
 			twice(
-				{ id: copy.id, key: digest(keyOf(copy), said) },
-				question(copy.id, LIMIT.questionMs, async (on) =>
-					work(language(projectOf(await copyOf(on, copy))))
+				ended,
+				digest(keyOf(copy), said),
+				inTurn(
+					copy.id,
+					false,
+					question(copy.id, LIMIT.questionMs, async (on) =>
+						work(language(projectOf(await copyOf(on, copy))))
+					)
 				)
 			)
 		);
@@ -696,14 +696,9 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 			});
 	const script = <A>(
 		{ id, fuselage, types }: ScriptWorkspace,
-		fallbackNames: string | undefined,
 		asked: ScriptQuestion<A>
 	) => {
-		const own = new Map([
-				...(fallbackNames === undefined ? [] : [[NAMES_INDEX, fallbackNames] as const]),
-				...types,
-				...asked.files
-			]),
+		const own = new Map([...types, ...asked.files]),
 			entries = asked.entries.filter((rel) => own.has(rel)),
 			config = scriptConfig(entries, asked.options);
 		const work = question(id, LIMIT.scriptMs, async (on) => {
@@ -719,14 +714,8 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 		});
 		return answered(
 			id,
-			twice(
-				{ id, first: true, key: digest(fuselage, config, ...[...own].flat()) },
-				work
-			).pipe(
-				Effect.catchIf(
-					({ reason }) => reason === 'limit' || reason === 'stopped',
-					() => Effect.succeed(asked.tooMuch)
-				)
+			twice(ended, digest(fuselage, config, ...[...own].flat()), inTurn(id, true, work)).pipe(
+				Effect.catchIf(byEnding, () => Effect.succeed(asked.tooMuch))
 			)
 		);
 	};
@@ -747,8 +736,9 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 			answered(
 				id,
 				twice(
-					{ id, key: digest('open', name) },
-					question(id, LIMIT.questionMs, (on) => open(on, name, base))
+					ended,
+					digest('open', name),
+					inTurn(id, false, question(id, LIMIT.questionMs, (on) => open(on, name, base)))
 				)
 			),
 		hover: at<LangHover | null>(SpanMapFeature.Hover, null, (s, file, offset) =>
@@ -808,14 +798,16 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 					answer(baseOf(on, copy).names)
 				)
 			);
-			return answered(copy.id, twice({ id: copy.id, key: digest(keyOf(copy), text) }, work));
+			return answered(
+				copy.id,
+				twice(ended, digest(keyOf(copy), text), inTurn(copy.id, false, work))
+			);
 		},
 		errors: ({ copy, every }: { copy: Copy; every: boolean }) =>
 			answered(copy.id, errors(copy, every)),
 		check: ({ workspace, input }: { workspace: ScriptWorkspace; input: ScriptCheckInput }) =>
 			script(
 				workspace,
-				input.fallbackNames,
 				input.moduleFiles === undefined
 					? scriptQuestion(input)
 					: modulesQuestion(input.scopeDts, input.moduleFiles)
@@ -823,17 +815,7 @@ export const makeService = Effect.fn('hostApi.types.service')(function* ({
 		describe: ({ workspace, input }: { workspace: ScriptWorkspace; input: TypeDescribeInput }) =>
 			input.expressions.length === 0
 				? Effect.succeed({ answer: [], cpuMs: 0 })
-				: script(workspace, input.fallbackNames, typesQuestion(input)),
-		idleMs: () => (busy ? 0 : performance.now() - last),
-		/** The compiler that runs now, and what it holds. */
-		compiler: () =>
-			held === undefined
-				? undefined
-				: {
-						pid: held.engine.pid,
-						memoryMiB: used.memoryMiB,
-						bases: held.bases.size,
-						copies: held.copies.size
-					}
+				: script(workspace, typesQuestion(input)),
+		idleMs: () => (busy ? 0 : performance.now() - last)
 	};
 });

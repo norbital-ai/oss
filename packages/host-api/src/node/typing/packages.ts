@@ -9,7 +9,7 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, symlink, writeFile } fr
 import { dirname, join, posix, relative } from 'node:path';
 import { Effect, Predicate, Schema } from 'effect';
 import { parseSync } from 'rolldown/utils';
-import { typingFailed } from './process.ts';
+import { typingFailed, type TypingError } from './process.ts';
 
 /** An installed `node_modules`, filed: the folder of each package it holds, and all folders those lead to. */
 export const PackageSet = Schema.Struct({
@@ -18,6 +18,9 @@ export const PackageSet = Schema.Struct({
 	folders: Schema.Array(Schema.String)
 });
 export type PackageSet = typeof PackageSet.Type;
+
+/** Text naming an installed package by its folder: the package and module only, as an import of it would. */
+export const packageText = (text: string) => text.replace(/[^\s"'`(]*node_modules\//g, '');
 
 /** What a compiler reads whole. */
 const READ = /\.(?:[mc]?ts|tsx|json|svelte)$/;
@@ -161,33 +164,36 @@ const read = async (name: string, dir: string) => {
 };
 
 /** Every package under `modules`, those nested in others too, each knowing what the names in it lead to. */
-const walked = async (modules: string) => {
+const walked = Effect.fnUntraced(function* (modules: string) {
 	/** `node_modules` folder → its packages. */
 	const at = new Map<string, Map<string, Found>>();
 	const pending: { readonly found: Found; readonly named: ReadonlySet<string>; readonly above: readonly string[] }[] = [];
-	const enter = async (folder: string, above: readonly string[]): Promise<void> => {
-		const here = new Map<string, Found>(),
-			packages = await packagesIn(folder),
-			reach = [folder, ...above];
-		at.set(folder, here);
-		const one = async ([name, dir]: [string, string]) => {
-			if (!existsSync(join(dir, 'package.json'))) return;
-			const { named, ...found } = await read(name, dir),
-				nested = join(dir, 'node_modules'),
-				own = existsSync(nested),
-				made = { ...found, needs: new Map<string, Found>() };
-			here.set(name, made);
-			pending.push({ found: made, named, above: own ? [nested, ...reach] : reach });
-			if (own) await enter(nested, reach);
-		};
-		const line = packages.values();
-		await Promise.all(
-			Array.from({ length: AT_ONCE }, async () => {
-				for (const next of line) await one(next);
-			})
-		);
-	};
-	await enter(modules, []);
+	const enter = (folder: string, above: readonly string[]): Effect.Effect<void, TypingError> =>
+		Effect.gen(function* () {
+			const here = new Map<string, Found>(),
+				packages = yield* Effect.tryPromise({ try: () => packagesIn(folder), catch: typingFailed }),
+				reach = [folder, ...above];
+			at.set(folder, here);
+			yield* Effect.forEach(
+				packages,
+				([name, dir]) =>
+					Effect.gen(function* () {
+						if (!existsSync(join(dir, 'package.json'))) return;
+						const { named, ...found } = yield* Effect.tryPromise({
+								try: () => read(name, dir),
+								catch: typingFailed
+							}),
+							nested = join(dir, 'node_modules'),
+							own = existsSync(nested),
+							made = { ...found, needs: new Map<string, Found>() };
+						here.set(name, made);
+						pending.push({ found: made, named, above: own ? [nested, ...reach] : reach });
+						if (own) yield* enter(nested, reach);
+					}),
+				{ concurrency: AT_ONCE, discard: true }
+			);
+		});
+	yield* enter(modules, []);
 	const lookup = (name: string, above: readonly string[]) => {
 		for (const folder of above) {
 			const found = at.get(folder)?.get(name);
@@ -203,7 +209,7 @@ const walked = async (modules: string) => {
 				if (other !== undefined && other !== found) found.needs.set(each, other);
 			}
 	return { top: at.get(modules) ?? new Map<string, Found>(), all: pending.map(({ found }) => found) };
-};
+});
 
 /**
  * Each package's folder name. Packages that name each other in a circle are named together: by all their contents, and by
@@ -279,35 +285,36 @@ const fill = (found: Found, folders: ReadonlyMap<Found, string>) => async (folde
 };
 
 /** Files the packages installed in `modules` into `store`, those it lacks only. */
-export const filePackages = (modules: string, store: string) =>
-	Effect.tryPromise({
-		try: async (): Promise<PackageSet> => {
-			const { top, all } = await walked(modules),
-				folders = named(all),
-				reached = new Set<Found>();
-			const reach = (found: Found): void => {
-				if (reached.has(found)) return;
-				reached.add(found);
-				for (const other of found.needs.values()) reach(other);
-			};
-			for (const found of top.values()) reach(found);
-			await mkdir(store, { recursive: true });
-			const line = reached.values();
-			await Promise.all(
-				Array.from({ length: AT_ONCE }, async () => {
-					for (const found of line)
-						await appears(join(store, folders.get(found) ?? ''), fill(found, folders));
-				})
-			);
-			return {
-				names: Object.fromEntries(
-					[...top].map(([name, found]) => [name, folders.get(found) ?? '']).sort()
-				),
-				folders: [...new Set([...reached].map((found) => folders.get(found) ?? ''))].sort()
-			};
-		},
-		catch: typingFailed
-	});
+export const filePackages = Effect.fnUntraced(function* (
+	modules: string,
+	store: string
+): Effect.fn.Return<PackageSet, TypingError> {
+	const { top, all } = yield* walked(modules),
+		folders = named(all),
+		reached = new Set<Found>();
+	const reach = (found: Found): void => {
+		if (reached.has(found)) return;
+		reached.add(found);
+		for (const other of found.needs.values()) reach(other);
+	};
+	for (const found of top.values()) reach(found);
+	yield* Effect.tryPromise({ try: () => mkdir(store, { recursive: true }), catch: typingFailed });
+	yield* Effect.forEach(
+		reached,
+		(found) =>
+			Effect.tryPromise({
+				try: () => appears(join(store, folders.get(found) ?? ''), fill(found, folders)),
+				catch: typingFailed
+			}),
+		{ concurrency: AT_ONCE, discard: true }
+	);
+	return {
+		names: Object.fromEntries(
+			[...top].map(([name, found]) => [name, folders.get(found) ?? '']).sort()
+		),
+		folders: [...new Set([...reached].map((found) => folders.get(found) ?? ''))].sort()
+	};
+});
 
 /** The modules a package exports, when `message` is of an import that names none of them. */
 export const modulesOf = (store: string, names: PackageSet['names'], message: string): readonly string[] => {

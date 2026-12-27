@@ -30,7 +30,9 @@ import { namesIndex, writeTypeSetup } from '../names.ts';
 import { seedPack } from '../seed.ts';
 import { migrationFileRules, prepare_migrations, type MigrationMode } from '../migrations.ts';
 import { FRESH, type Kept } from './kept.ts';
-import { Finding } from './rules.ts';
+import { messageRules } from './messages.ts';
+import { performanceRules } from './performance.ts';
+import { checkAdvice, checkRules, Finding } from './rules.ts';
 import { sourceRules } from './source.ts';
 import { workspaceEntry } from '../artifact/client-boundary.ts';
 
@@ -302,10 +304,6 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 
 	if (parts.diagnostics) {
 		stage('rules');
-		const { checkRules, checkAdvice } = yield* Effect.tryPromise({
-			try: () => import('./rules.ts'),
-			catch: (cause) => new EvalError({ cause })
-		});
 		const where = (role: string, name: string) =>
 			files.find((f) => f.role === role && f.name === name)?.path ?? `src (${role} ${name})`;
 		errors.push(...checkRules(m, bodies, where));
@@ -322,15 +320,7 @@ const workspace = Effect.fn('fuselage.workspace')(function* (
 					yield* fs.readFileString(join(src, entry))
 				);
 		errors.push(...sourceRules(m, sources, files, over));
-		const { messageRules } = yield* Effect.tryPromise({
-			try: () => import('./messages.ts'),
-			catch: (cause) => new EvalError({ cause })
-		});
 		errors.push(...messageRules(files, sources, m, over));
-		const { performanceRules } = yield* Effect.tryPromise({
-			try: () => import('./performance.ts'),
-			catch: (cause) => new EvalError({ cause })
-		});
 		errors.push(...performanceRules(m, sources, over));
 		const migrationsDir = join(root, 'migrations');
 		if (yield* fs.exists(migrationsDir)) {

@@ -34,12 +34,13 @@ export type Source = {
 
 const IDLE_MINUTES = 10;
 const program = () => fileURLToPath(import.meta.resolve('@norbital-ai/host-api/node/typing/serve'));
-/** This user's service, of this version of its program: another has its own. */
+/** This user's service, of this store, this version of its program and the compiler it pins: another has its own. */
 const localFolder = () => {
-	const hash = createHash('sha256').update(process.version),
-		from = dirname(program());
-	for (const name of readdirSync(from).sort())
-		if (name.endsWith('.js')) hash.update(readFileSync(join(from, name)));
+	const hash = createHash('sha256').update(process.version).update(localStore()),
+		from = dirname(program()),
+		own = readdirSync(from).filter((name) => name.endsWith('.js'));
+	for (const name of [...own.sort(), '../../typing.js', '../../../package.json'])
+		hash.update(readFileSync(join(from, name)));
 	return join(
 		process.env['NORBITAL_TYPES'] ?? tmpdir(),
 		// (short: a socket's path may not be over some hundred characters)

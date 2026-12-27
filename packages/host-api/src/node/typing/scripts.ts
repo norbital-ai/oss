@@ -11,6 +11,7 @@ import {
 	type ScriptDiagnostic,
 	type TypeDescribeInput
 } from '../../typing.ts';
+import { packageText } from './packages.ts';
 import { ROOT } from './process.ts';
 import { aliases, type Language } from './view.ts';
 
@@ -42,9 +43,6 @@ const TOO_MUCH = refusal(
 /** Where a check's names stand: in the declarations it is given, narrowed to who asks, or in the workspace's own file. */
 const namesIn = (declarations: string) => (/\binterface Names \{/.test(declarations) ? SCOPE : NAMES_INDEX);
 
-/** Text without where packages are kept. */
-const placeless = (text: string) => text.replace(/[^\s"'`(]*node_modules\//g, '');
-
 export const modulesQuestion = (
 	scopeDts: string,
 	modules: readonly (readonly [string, string])[]
@@ -69,7 +67,7 @@ export const modulesQuestion = (
 						severity: 'error',
 						line: d.line,
 						column: d.column,
-						message: `${name}:${d.line}:${d.column} ${placeless(d.message).slice(0, 500)}`
+						message: `${name}:${d.line}:${d.column} ${packageText(d.message).slice(0, 500)}`
 					}))
 				};
 		}
@@ -98,9 +96,9 @@ export const typesQuestion = (input: TypeDescribeInput): ScriptQuestion<readonly
 					: errors.filter((d) => d.line >= alias.from && d.line <= alias.to);
 			const found = own.length > 0 ? undefined : await alias?.takes();
 			if (found === undefined) {
-				const said = own.map((d) => placeless(d.message)).join('; ');
+				const said = own.map((d) => packageText(d.message)).join('; ');
 				out.push({ ok: false, error: said || `Could not resolve type '${expression}'.` });
-			} else out.push({ ok: true, type: placeless(found.type), docs: found.docs });
+			} else out.push({ ok: true, type: packageText(found.type), docs: found.docs });
 		}
 		return out;
 	}
@@ -143,7 +141,7 @@ export const scriptQuestion = (input: ScriptCheckInput): ScriptQuestion<ScriptCh
 					// (the wrapper's own first and last lines are none of the script's)
 					line: Math.min(Math.max(line - 1, 1), lines),
 					column,
-					message: placeless(message).slice(0, MESSAGE_CHARS)
+					message: packageText(message).slice(0, MESSAGE_CHARS)
 				}))
 			};
 		}

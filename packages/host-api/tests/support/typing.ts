@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, vi } from '@effect/vitest';
 import { Effect } from 'effect';
 import { folderScripts, folderSources, installed } from '../../src/node/typing/folder.ts';
 import type { Source, Types } from '../../src/node/typing/client.ts';
@@ -12,6 +13,11 @@ import type { LangDiagnostic, LangPosition } from '../../src/node/typing/questio
 export type Files = Readonly<Record<string, string>>;
 const INSTALLED = fileURLToPath(new URL('../../../../node_modules', import.meta.url));
 
+/** Files what a test file's packages are in a store of the run's own: made-up ones never reach this user's. */
+export const ownStore = () => {
+	beforeAll(() => void vi.stubEnv('XDG_CACHE_HOME', realpathSync(process.env['NORBITAL_TYPES'] ?? tmpdir())));
+	afterAll(() => void vi.unstubAllEnvs());
+};
 /** A folder with these files, gone when its test ends. */
 export const written = (files: Files) =>
 	Effect.acquireRelease(

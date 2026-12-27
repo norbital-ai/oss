@@ -10,13 +10,14 @@ import { written, type Files } from './support/typing.ts';
 
 const manifest = (name: string, more: object = {}) =>
 	JSON.stringify({ name, version: '1.0.0', types: './index.d.ts', ...more });
+const EXPORTS = { exports: { '.': './index.d.ts' } };
 /** `app` names `row`, which names `unit`. */
 const BASE: Files = {
 	'app/package.json': manifest('app'),
 	'app/index.d.ts': "import type { Row } from 'row';\nexport declare const rows: readonly Row[];\n",
 	'app/index.js': 'export const rows = [];\n',
 	'app/README.md': 'One.\n',
-	'row/package.json': manifest('row'),
+	'row/package.json': manifest('row', EXPORTS),
 	'row/index.d.ts': "export type Row = import('unit').Unit;\nexport * from './lib/more.js';\n",
 	'row/lib/more.d.ts': 'export type More = 1;\n',
 	'row/test/case.ts': 'export const one = 1;\n',
@@ -43,14 +44,10 @@ const against = Effect.fnUntraced(function* (more: Files) {
 
 describe('one folder for packages', () => {
 	it.live.each<readonly [string, Files]>([
-		['of another version', { 'row/package.json': manifest('row', { version: '1.0.1', scripts: { a: 'b' } }) }],
+		['of another version', { 'row/package.json': manifest('row', { ...EXPORTS, version: '1.0.1', scripts: { a: 'b' } }) }],
 		['whose JavaScript differs', { 'app/index.js': 'export const rows = [1];\n' }],
 		['whose documents differ', { 'app/README.md': 'Two.\n' }],
-		['whose tests differ, which nothing leads to', {
-			'row/package.json': manifest('row'),
-			'row/index.d.ts': BASE['row/index.d.ts'] ?? '',
-			'app/more.md': ''
-		}]
+		['whose tests differ, which nothing leads to', { 'row/test/case.ts': 'export const one = 2;\n' }]
 	])('%s', ([, more]) =>
 		Effect.gen(function* () {
 			expect(yield* against(more)).toEqual([]);
@@ -60,7 +57,7 @@ describe('one folder for packages', () => {
 	it.live.each<readonly [string, Files, readonly string[]]>([
 		['a declaration', { 'unit/index.d.ts': 'export type Unit = string;\n' }, ['app', 'row', 'unit']],
 		['a file another one names', { 'row/lib/more.d.ts': 'export type More = 2;\n' }, ['app', 'row']],
-		['what it exports', { 'unit/package.json': manifest('unit', { exports: { '.': './index.d.ts' } }) }, ['app', 'row', 'unit']],
+		['what it exports', { 'unit/package.json': manifest('unit', EXPORTS) }, ['app', 'row', 'unit']],
 		['a manifest inside it', { 'row/lib/package.json': '{ "type": "commonjs" }' }, ['app', 'row']],
 		['that a JavaScript file is there at all', { 'row/lib/other.js': '' }, ['app', 'row']],
 		['a package of its own inside it', {

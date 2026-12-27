@@ -2,7 +2,7 @@
 
 ## Mechanisms only
 
-- Committed tests prove core mechanisms with small synthetic inputs (no `timeout`, `setTimeout`, spawned CLI/vitest/tsgo or builds inside tests; no certifying seeded legal/business values; no live vendor/LLM/browser probes — probes stay uncommitted in `.tmp/`).
+- Committed tests prove core mechanisms with small synthetic inputs (no `timeout`, `setTimeout`, spawned CLI/vitest/tsrs or builds inside tests; no certifying seeded legal/business values; no live vendor/LLM/browser probes — probes stay uncommitted in `.tmp/`).
 - **Not tests:** specific UI regressions (just fix), copy/classes/markup/screenshots, mounting `.svelte` in templates (UI package owns generic controls), absence of retired APIs, source greps, verbatim CLI help, runtime translation sweeps, echoed config, benchmarks, or giant seed matrices (test each crossed mechanism once).
 
 ## Boundaries & authoring
