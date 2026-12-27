@@ -579,7 +579,7 @@ const ready = initialize_shell_assets(import.meta.url);
 Promise.all([ready, load_active_locale(${key(workspaceSettings.locale)}, locale_loaders)]).then(([, locales]) => mount_shell(document.getElementById('fuselage'), { ready, workspace_name: ${key(title)}, public_routes: ${key([...public_routes])}, manifest: ${key(shell)}, pages: { ${pages.join(', ')} },
 	sessions: { ${sessions.map((s, i) => `${key(s.name)}: S${i}`).join(', ')} },
 	messages: { ...base },
-	locales,
+	locales, locale_loaders,
 	integration_uis: { ${integration_uis.join(', ')} }, representations: { ${reps.join(', ')} }, custom_fields: { ${custom_fields.join(', ')} } })).catch((cause) => {
 	const status = document.querySelector('#fuselage-loading p');
 	if (status !== null) { status.textContent = 'The workspace could not finish loading. Reload to try again.'; status.setAttribute('role', 'alert'); }

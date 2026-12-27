@@ -1,6 +1,6 @@
 import { DateTime, Effect, Option, Result, Schema } from 'effect';
 import type { PermittedQuery } from '../../page/page-fuselage.ts';
-import { page_reads, readValue } from '../../page/read-value.ts';
+import { page_reads, readValue, row_text } from '../../page/read-value.ts';
 import { view_client } from '../../page/view-client.ts';
 import { read_wire } from '../../protocol/read-answer.ts';
 import type { Running } from '../../decl/ctx.ts';
@@ -84,7 +84,8 @@ const publicServerContext = (boot: PublicBoot, now: string, lookup: Lookup) => {
 		actor: boot.actor,
 		policies: boot.policies,
 		locale: boot.workspace.locale,
-		t: (key, vars) => message_text(boot.messages, key, vars)
+		t: (key, vars) => message_text(boot.messages, key, vars),
+		text: row_text(boot.workspace.locale)
 	};
 	const views = view_client({ ...page, native_act: unavailable, native_query: <A>(read: WireRead, schema: Schema.Decoder<A>) => {
 		if (read.m !== 'query' && read.m !== 'view' && read.m !== 'aggregate' && read.m !== 'history')

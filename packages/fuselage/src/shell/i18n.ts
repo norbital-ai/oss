@@ -40,15 +40,14 @@ export function chosenLocale(workspace: string): string {
 		() => workspace
 	);
 }
-/** Refreshes the browser cache then reloads every localized component. */
-export const setLocale = (locale: string): Effect.Effect<void> =>
+/** Keeps the viewer's choice in this browser, where `chosenLocale` reads it. */
+export const storeLocale = (locale: string): Effect.Effect<void> =>
 	Effect.try({
 		try: () => localStorage.setItem(CHOICE, locale),
 		catch: (cause) => ({ _tag: 'LocaleStorageFailed' as const, cause })
 	}).pipe(
 		Effect.tapError((error) => Effect.logWarning('Failed to persist locale preference', error)),
-		Effect.catch(() => Effect.void),
-		Effect.andThen(Effect.sync(() => location.reload()))
+		Effect.catch(() => Effect.void)
 	);
 
 /** Handle text keeps repeated separators and leading/trailing whitespace exactly as authored. */

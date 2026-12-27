@@ -37,6 +37,8 @@ type FieldKindInfo =
 	| ({
 			readonly kind: 'text';
 			readonly many?: true;
+			/** Its translations are kept in `fus_i18n`. */
+			readonly translate?: true;
 			readonly of?: string;
 			readonly period_of?: never;
 			readonly metric?: never;
@@ -222,6 +224,8 @@ export type ModelInfo = {
 	/** The primary key's columns: `id`, or the declared key fields. */
 	key: readonly string[];
 	search: readonly string[];
+	/** The text fields kept in every language of the workspace (`translate`): their translations are in `fus_i18n`. */
+	translated: readonly string[];
 	record_label?: {
 		readonly expression: string;
 		readonly paths: readonly string[];
@@ -277,6 +281,8 @@ export type Catalog = {
 
 export const SEARCH_COLUMN = 'fus_search';
 export const RECORD_LABEL_COLUMN = 'fus_record_label';
+/** The hidden translations of a model's `translate` fields: `{ "<field>": { "of": "zh", "en": "…" } }`. */
+export const I18N_COLUMN = 'fus_i18n';
 /** The platform embedding `search.semantic` keeps, and the probe name that reads it. */
 export const EMBEDDING_COLUMN = 'fus_embedding',
 	SEMANTIC = '$semantic';
@@ -300,7 +306,7 @@ type KindSpecBase = {
 /** A field kind literal as the catalog reads it: a table's `FieldSpec` and the browser exposure's alike. */
 export type KindSpec = KindSpecBase &
 	(
-		| { readonly kind: 'text'; readonly format?: string }
+		| { readonly kind: 'text'; readonly format?: string; readonly translate?: true }
 		| {
 				readonly kind:
 					| 'int'
@@ -366,7 +372,12 @@ export const KindSpec: Schema.Codec<KindSpec> = /* @__PURE__ */ (() => {
 	const Str = Schema.optionalKey(Schema.String);
 	const base = { optional: Bool, many: Bool };
 	return Schema.Union([
-		Schema.Struct({ kind: Schema.Literal('text'), ...base, format: Str }),
+		Schema.Struct({
+			kind: Schema.Literal('text'),
+			...base,
+			format: Str,
+			translate: Schema.optionalKey(Schema.Literal(true))
+		}),
 		Schema.Struct({
 			kind: Schema.Literals([
 				'int',
@@ -548,6 +559,7 @@ export function field_info(name: string, k: KindSpec, extra: FieldInfoOverrides 
 				...base(nativeMany ? 'text[]' : 'text'),
 				kind: 'text',
 				...(nativeMany ? { many: true } : {}),
+				...(k.translate === true ? { translate: true } : {}),
 				...(extra.of === undefined ? {} : { of: extra.of }),
 				...fmt
 			};
@@ -735,6 +747,9 @@ export function catalog_of(
 						...(spec?.search?.text ?? []),
 						...(expression === undefined ? [] : [RECORD_LABEL_COLUMN])
 					],
+					translated: [...f.values()].flatMap((field) =>
+						field.kind === 'text' && field.translate === true ? [field.name] : []
+					),
 					...(spec?.label_link === undefined ? {} : { label_link: spec.label_link }),
 					...(record_label === undefined ? {} : { record_label }),
 					indexes: spec?.search?.indexes ?? {},

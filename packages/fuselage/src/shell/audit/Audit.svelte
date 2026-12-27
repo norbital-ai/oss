@@ -236,7 +236,8 @@ sits under the table there. -->
 		'updated_at',
 		'updated_by',
 		'fus_search',
-		'fus_embedding'
+		'fus_embedding',
+		'fus_i18n'
 	]);
 	const Change = Schema.Struct({
 		model: Schema.String,

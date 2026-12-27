@@ -75,6 +75,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 	} from './form-state.svelte.js';
 	import { claimSectionField } from './section.svelte';
 	import { fuselage_of } from '../client/context.js';
+	import { translation } from '../i18n.js';
 	import { use_field_label, use_field_help } from '../model/context.js';
 
 	let {
@@ -149,6 +150,12 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		return form.register_derive(name, derive);
 	});
 	const deriveState = $derived(form?.derive_state(name));
+	/** The saved text in the reader's language: none beside a text being changed, or one written in that language. */
+	const translated = $derived(
+		form === undefined || dense || form.field_dirty(name)
+			? undefined
+			: translation(form.row['$i18n'], name, fuselage.locale)
+	);
 	const derivedControl = $derived.by(() => {
 		if (form === undefined || deriveState === undefined || deriveState.status === 'inactive')
 			return undefined;
@@ -170,6 +177,16 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 		};
 	});
 </script>
+
+{#snippet beside()}
+	{#if translated !== undefined}
+		<p class="text-meta flex min-w-0 items-start gap-1.5" data-field-translation>
+			<Glyph name="languages" class="mt-0.5 size-3.5 shrink-0" />
+			<span class="sr-only">{t('translated')}</span>
+			<span class="min-w-0 wrap-anywhere whitespace-pre-wrap">{translated}</span>
+		</p>
+	{/if}
+{/snippet}
 
 {#if form === undefined}
 	<p class="text-xs text-destructive">Field "{name}" is outside a Form.</p>
@@ -233,6 +250,7 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 				{address}
 			/>
 		{/if}
+		{@render beside()}
 		{#if form.mode !== 'view' && form.spec.readonly !== true}
 			<!-- a value the person's policies never let them change reads as one; only a reason that may pass is said -->
 			{#each [...new Set( [...form.restrictions(name).filter((reason) => reason !== 'no_grant'), ...(field.reason === undefined ? [] : [field.reason])] )] as reason (reason)}<p
@@ -284,5 +302,6 @@ Readonly, it is a label over the value as copyable text (or a `view` snippet): n
 				on_address={address === undefined ? undefined : (a) => form.set(address, a)}
 			/>
 		{/if}
+		{@render beside()}
 	</FieldControl>
 {/if}

@@ -1,3 +1,5 @@
+import { Predicate } from 'effect';
+
 /** The kit's own chrome strings. English by default. The enclosing surface sets the viewer's text once. */
 export const UI_TEXT = {
 	close: 'Close',
@@ -48,6 +50,9 @@ export const UI_TEXT = {
 	invalid: 'Invalid value',
 	noAccess: 'No access',
 	redacted: 'Redacted',
+	original: 'Original',
+	showOriginal: 'Show the original',
+	translated: 'Translation',
 	not_found: 'Not found or no access',
 	recordUnavailable: 'Could not load',
 	field: 'Field',
@@ -321,3 +326,21 @@ export const ui_text_for = (locale: string): Partial<Record<UiTextKey, string>> 
 /** The kit's model-view messages in a locale. English uses the calling component's fallback. */
 export const ui_messages_for = (locale: string): Readonly<Record<string, string>> =>
 	locale.toLowerCase().startsWith('zh') ? viewZh : {};
+
+/** A field's kept translation in the reader's language (`zh-SG` reads `zh`), from a row's `$i18n`; none, `undefined`. */
+export function translation(kept: unknown, field: string, locale = 'en'): string | undefined {
+	const texts = Predicate.isObject(kept) ? kept[field] : undefined;
+	if (!Predicate.isObject(texts)) return undefined;
+	const text = texts[locale] ?? texts[locale.split('-')[0] ?? locale];
+	return typeof text === 'string' ? text : undefined;
+}
+/** A row as its reader reads it: each translated field but the `staged` ones in their language; the same row when none is. */
+export function in_language<R extends object>(row: R, locale?: string, staged: object = {}): R {
+	const kept = '$i18n' in row ? row.$i18n : undefined;
+	if (!Predicate.isObject(kept)) return row;
+	const texts = Object.keys(kept).flatMap((field) => {
+		const text = field in staged ? undefined : translation(kept, field, locale);
+		return text === undefined ? [] : [[field, text] as const];
+	});
+	return texts.length === 0 ? row : { ...row, ...Object.fromEntries(texts) };
+}

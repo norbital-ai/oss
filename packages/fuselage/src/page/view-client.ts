@@ -1,6 +1,6 @@
 // Native controls share the page transport without choosing an unrelated result type or exposing native reads to authors.
 import { Array as Arr, Effect, Result, Schema, SchemaGetter } from 'effect';
-import { KindSchema, type Value } from '@norbital-ai/store/kind';
+import { FieldSpec, type Value } from '@norbital-ai/store/kind';
 import type { Json } from '@norbital-ai/store';
 import type {
 	ModelExposure,
@@ -60,7 +60,7 @@ const isList = (value: Json | undefined): value is readonly Json[] => Array.isAr
 const refused = (message: string): never => {
 	throw new ReadFailed({ code: 'protocol', message });
 };
-const kindText = Schema.encodeSync(KindSchema);
+const kindText = Schema.encodeSync(FieldSpec);
 const sameKind = (left: Parameters<typeof kindText>[0], right: Parameters<typeof kindText>[0]) =>
 	JSON.stringify(kindText(left)) === JSON.stringify(kindText(right));
 

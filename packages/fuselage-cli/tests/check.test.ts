@@ -416,6 +416,29 @@ describe('fuselage check', () => {
 				.map((f) => f.message.split(':')[1]?.trim())
 		).toEqual(['due_on', 'starts_at']);
 	});
+	it('refuses a translated text that is unique, or in a workspace of one language (model/translate)', () => {
+		const text = { kind: 'text', translate: true } as const;
+		const m: EngineManifest = {
+			...emptyManifest,
+			workspace: { ...emptyManifest.workspace, languages: ['en', 'zh'] },
+			models: {
+				jobs: {
+					description: 'jobs',
+					record_label: 'record.title',
+					unique: [{ fields: ['code'] }],
+					fields: { title: text, code: text }
+				}
+			}
+		};
+		const refused = (m: EngineManifest) =>
+			checkRules(m, { automations: [] }, (_r, n) => n)
+				.filter((f) => f.code === 'model/translate')
+				.map((f) => f.message.split(';')[0]);
+		expect(refused(m)).toEqual(['code: a unique text names one record in every language']);
+		expect(refused({ ...m, workspace: emptyManifest.workspace })).toEqual(
+			expect.arrayContaining(['title: the workspace has one language'])
+		);
+	});
 	it('checks a custom search index: its width, its rerank page, its name and its vector field (model/range)', () => {
 		const index = { description: 'x', input: {}, metric: 'l2' as const };
 		const m: EngineManifest = {

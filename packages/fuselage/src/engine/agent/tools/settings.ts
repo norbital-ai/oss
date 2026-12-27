@@ -30,7 +30,7 @@ const limitsSpending = (input: Json): boolean => {
 	const holds = (value: Json | undefined, keys: readonly string[]) =>
 		isObj(value) && keys.some((key) => Object.hasOwn(value, key));
 	return (
-		holds(input, ['monthly', 'member', 'policies']) ||
+		holds(input, ['monthly', 'member', 'translation', 'policies']) ||
 		holds(isObj(input) ? input['system'] : undefined, ['monthly', 'task'])
 	);
 };

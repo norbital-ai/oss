@@ -752,7 +752,7 @@ export const liveHub = (
 			const read = Effect.fn('Live.read')(function* (items: readonly ReadIR[]) {
 				const snapshots = new Map<string, ReadSnapshot>();
 				const values = yield* reader
-					.run(items, { as: 'caller', authority: conn.authority }, b)
+					.run(items, { as: 'caller', authority: conn.authority, i18n: true }, b)
 					.pipe(Effect.provideService(ReadSnapshots, snapshots), read_first);
 				if (values.length !== items.length)
 					return yield* Effect.fail(

@@ -511,7 +511,7 @@ export const AgentModels = Schema.Struct({
 	mcp: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
 	/**
 	 * An administrator's: every model the System 2 provider lists, System 1's (`deciders`), the runtime settings, this
-	 * month's spend (USD) and the policy names.
+	 * month's spend (USD), what of it translating records cost (`null` where no field is translated) and the policy names.
 	 */
 	admin: Schema.optionalKey(
 		Schema.Struct({
@@ -519,6 +519,7 @@ export const AgentModels = Schema.Struct({
 			deciders: AiCatalogSchema,
 			settings: AgentSettings,
 			spent: Schema.Number,
+			translation_spent: Schema.NullOr(Schema.Number),
 			policies: Schema.Array(Schema.String)
 		})
 	)

@@ -175,7 +175,7 @@ describe('the agent UI actions', () => {
 			Effect.scoped(
 				Effect.gen(function* () {
 					const { t, route, agent, act, transcript } = yield* setup();
-					yield* saveAgentSettings(t.db, { monthly: null, member: null, policies: {}, models: ['fast'], system1: null, system2: null, system: SYSTEM_AGENTS });
+					yield* saveAgentSettings(t.db, { monthly: null, member: null, translation: null, policies: {}, models: ['fast'], system1: null, system2: null, system: SYSTEM_AGENTS });
 					const start = yield* act('ann', 'sys_conversation.start', {});
 					const c = started(start);
 					expect((yield* agent.conversation(c)).model).toBe('default');

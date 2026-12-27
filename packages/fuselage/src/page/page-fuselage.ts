@@ -41,7 +41,8 @@ import type {
 	FileSyncName,
 	ReadSyncName,
 	Is,
-	ReadableName
+	ReadableName,
+	RowTranslations
 } from '../decl/names.ts';
 import type { StartInput } from '../decl/runtime/facilities.ts';
 import type { FileRef, Id, Instant, Json, PlainDate, RequestId } from '../decl/values.ts';
@@ -287,6 +288,15 @@ export interface PageFuselage extends Writer<Running, ProtocolFailed> {
 		// a key picked at run time takes any values
 		vars?: IsUnion<K> extends true ? { readonly [name: string]: string | number } : MessageValues<K>
 	): string;
+	/**
+	 * A row's field in the reader's language: the translation kept of a `translate` field, or the value itself when there
+	 * is none (yet). `row.title` stays the original, which is what to copy, print and save.
+	 * @example <h2>{ctx.text(job, 'title')}</h2>
+	 */
+	text<R extends { readonly id: string; readonly $i18n?: RowTranslations }, F extends keyof R & string>(
+		row: R,
+		field: F
+	): string | R[F];
 	/**
 	 * On-page sign-in: `send_code` texts or emails a six-digit code; `verify` signs the viewer in (a newcomer joins where
 	 * the workspace declares `signup`) and reloads the page. A refusal is a `Refusal`. ui's

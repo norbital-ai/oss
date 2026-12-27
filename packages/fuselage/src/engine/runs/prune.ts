@@ -15,6 +15,7 @@ import { Chain } from '../write/sql.ts';
 import { retainedBackfills } from '../sync/backfill.ts';
 import { enqueue } from './queue.ts';
 import { runPiece } from './rows.ts';
+import { queueTranslations } from './translation.ts';
 import { iso } from './time.ts';
 import { RETENTION_PASS_KEY, retentionState, type Retention } from './retention.ts';
 
@@ -90,6 +91,7 @@ export const makePruner = Effect.fn('Runs.pruning')(function* () {
 			ORDER BY created_at LIMIT ${HINT_BATCH} FOR UPDATE SKIP LOCKED`);
 		const cleared = msg(cleanup, `UPDATE sys_message m SET meta = m.meta - 'learned'
 			FROM expired_hints h WHERE m.id = h.id`, '1 AS changed');
+		queueTranslations(m, cleanup, iso(now));
 		const { selected, deleted, more, expired } = yield* nativeCommit(db.write, live.publish, cleanup,
 			Schema.Struct({ ...CapturedResult.fields, selected: Schema.Number, deleted: Schema.Number, more: Schema.Boolean, expired: Schema.Number }),
 			`(SELECT count(*)::int FROM ${cleared}) AS expired,

@@ -1960,6 +1960,7 @@ describe('spend cap overLimit with in-flight turn cost', () => {
 	};
 	const baseSettings: AgentSettings = {
 		monthly: 5,
+		translation: null,
 		member: 2,
 		policies: { vip: 10 },
 		models: [],

@@ -1,3 +1,4 @@
+import { I18N_COLUMN } from '@norbital-ai/store';
 import { Effect, Schema } from 'effect';
 import type { TenantDbShape } from './db/tenant-db.ts';
 
@@ -31,6 +32,8 @@ export const expireAudit = (db: TenantDbShape, operation: string) =>
 		})
 		.pipe(Effect.map((rows) => rows.length > 0));
 
+/** What an anonymised record's earlier revisions lose: its purged fields, and any translation raw SQL left there. */
+const PURGED = `(fus_history_purge_fields(h.meta->>'schema',p.collection,p.purge)||'${I18N_COLUMN}'::text)`;
 /** Recovery history is retained until each overlapping operation is acknowledged or explicitly expired. */
 export const drainAuditErases = Effect.fn('Audit.eraseHistory')(function* (db: TenantDbShape) {
 	if (
@@ -59,12 +62,12 @@ export const drainAuditErases = Effect.fn('Audit.eraseHistory')(function* (db: T
 removed AS (DELETE FROM fus_history h USING ready p
 	WHERE p.mode='remove' AND fus_history_matches(h.collection,h.meta,p.collection) AND h.record=p.record AND h.revision<=p.revision
 	AND NOT (p.keep_marker AND h.revision=p.revision) RETURNING h.record),
-sanitised AS (UPDATE fus_history h SET changes=h.changes-fus_history_purge_fields(h.meta->>'schema',p.collection,p.purge) FROM ready p
+sanitised AS (UPDATE fus_history h SET changes=h.changes-${PURGED} FROM ready p
 	WHERE p.mode='anonymise' AND fus_history_matches(h.collection,h.meta,p.collection) AND h.record=p.record AND h.revision<p.revision
-	AND h.changes ?| fus_history_purge_fields(h.meta->>'schema',p.collection,p.purge) AND (h.changes-fus_history_purge_fields(h.meta->>'schema',p.collection,p.purge)<>'{}'::jsonb OR h.cause='erased') RETURNING h.record),
+	AND h.changes ?| ${PURGED} AND (h.changes-${PURGED}<>'{}'::jsonb OR h.cause='erased') RETURNING h.record),
 empty AS (DELETE FROM fus_history h USING ready p
 	WHERE p.mode='anonymise' AND fus_history_matches(h.collection,h.meta,p.collection) AND h.record=p.record AND h.revision<p.revision
-	AND h.cause<>'erased' AND h.changes ?| fus_history_purge_fields(h.meta->>'schema',p.collection,p.purge) AND h.changes-fus_history_purge_fields(h.meta->>'schema',p.collection,p.purge)='{}'::jsonb RETURNING h.record),
+	AND h.cause<>'erased' AND h.changes ?| ${PURGED} AND h.changes-${PURGED}='{}'::jsonb RETURNING h.record),
 finished AS (DELETE FROM fus_audit_erase p USING ready r
 	WHERE p.operation=r.operation AND p.collection=r.collection AND p.record=r.record AND p.mode=r.mode RETURNING p.record)
 SELECT count(*)::int AS n FROM finished`,

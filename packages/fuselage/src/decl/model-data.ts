@@ -1,6 +1,6 @@
 // Native compiled model metadata. The authoring module imports only its types; executable codecs stay off the guest edge.
 import { Predicate, Record as EffectRecord, Result, Schema } from 'effect';
-import { FieldData } from './field-data.ts';
+import { FieldData, ModelFieldData } from './field-data.ts';
 import { ExprSchema, COMPUTED_KINDS, computed_expr, SYSTEM_COLUMNS } from '@norbital-ai/store';
 import { column_layers, exclude_fields, LAYER_MAX_DEPTH, type ExposureSpec, type ModelParts, type ModelSpec, type QueryLayers, type SearchIndexSpec, type SyncEntry } from './model.ts';
 import type { RelationshipSpec } from './names.ts';
@@ -41,7 +41,7 @@ const SystemTableData = Schema.Struct({
 /** Native storage metadata shares the canonical kind and expression codecs; author literals retain their narrower checks. */
 export const ModelData = Schema.Struct({
 	...ModelMetadata,
-	fields: ModelFields,
+	fields: Schema.Record(Schema.String, ModelFieldData),
 	key: Schema.optionalKey(ModelStrings),
 	unique: Schema.optionalKey(Schema.Array(Schema.Struct({
 		fields: ModelStrings, where: Schema.optionalKey(Schema.JsonObject),
@@ -134,7 +134,7 @@ const SourceIndexData = Schema.Union([
 const SourceModelData = Schema.Struct({
 	...ModelMetadata,
 	fields: Schema.Record(Schema.String, Schema.Union([
-		FieldData,
+		ModelFieldData,
 		Schema.Struct({ kind: Schema.Literals(COMPUTED_KINDS), computed: Schema.String, scale: Schema.optionalKey(Schema.Number) })
 	])),
 	constraints: Schema.optionalKey(ConstraintData),

@@ -599,6 +599,7 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Spent this month': '本月花费',
 	'Monthly limit (USD)': '每月上限（美元）',
 	'Monthly limit per member (USD)': '每位成员每月上限（美元）',
+	'Monthly limit for translating records (USD)': '记录翻译每月上限（美元）',
 	'No limit': '无上限',
 	'System agents': '系统智能体',
 	'Monthly limit for system agents (USD)': '系统智能体每月上限（美元）',
@@ -1827,6 +1828,9 @@ export const SHELL_ZH: { readonly [key: string]: string } = {
 	'Open in the Bulletin': '在改进看板中打开',
 	'Open the Bulletin': '打开改进看板',
 	'The monthly AI limit is reached': '已达到月度 AI 消费上限',
+	'The monthly translation limit is reached': '已达到记录翻译的月度上限',
+	'Records show their original text until next month. The limit is USD {limit}.':
+		'下个月之前，记录显示原文。上限为 USD {limit}。',
 	'AI spend passed {threshold}% of the monthly limit': '本月 AI 消费已超过月度上限的 {threshold}%',
 	'Spent in {month} (UTC): USD {spent} of USD {limit} ({pct}%).':
 		'{month}（UTC）已花费 USD {spent} / USD {limit}（{pct}%）。',

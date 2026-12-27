@@ -50,7 +50,7 @@ export const viewReads = Effect.fn('Live.viewReads')(function* (
 	authority: Authority,
 	bindings: Bindings
 ) {
-	const options = readOptions({ as: 'caller', authority }, bindings);
+	const options = readOptions({ as: 'caller', authority, i18n: true }, bindings);
 	const out = new Map<string, Reads>();
 	for (const leaf of leaves(read)) {
 		if (leaf.kind === 'read' && leaf.search !== undefined && /^\/semantic(\s|$)/.test(leaf.search)) continue;

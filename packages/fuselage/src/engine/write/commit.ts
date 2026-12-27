@@ -28,6 +28,7 @@ import {
 	null_row_sql,
 	schema_objects,
 	EMBEDDING_COLUMN,
+	I18N_COLUMN,
 	RECORD_LABEL_COLUMN,
 	SEARCH_COLUMN,
 	type Catalog
@@ -47,6 +48,7 @@ import {
 	timerCurrent
 } from '../runs/timers.ts';
 import { is_zone } from '../../decl/zones.ts';
+import { queueWrittenTexts } from '../runs/translation.ts';
 import { syncOutboxPiece } from '../sync/write.ts';
 import { purgeProposals } from '../approvals/erase.ts';
 import {
@@ -1127,6 +1129,7 @@ export const compileCommit = Effect.fn('Fuselage.compileCommit')(function* (
 					: 'effectp'
 		);
 	if (first && x.runs.length > 0) enqueue(c, x.runs, { when: GATED, conflict: 'replace' });
+	queueWrittenTexts(m, c, x.now, new Set(pieces.map((piece) => piece.table)));
 	if ((x.notices?.length ?? 0) > 0)
 		noticeInsert(
 			c,
@@ -1390,9 +1393,10 @@ export function compile_outcome_record(
 	);
 }
 
-/** Columns history never keeps: the generated search document, the platform embedding and the record label. */
+/** Columns history never keeps: the generated search document, the translations, the platform embedding and the record label. */
 const UNHISTORIED_COLUMNS: readonly string[] = [
 	SEARCH_COLUMN,
+	I18N_COLUMN,
 	EMBEDDING_COLUMN,
 	RECORD_LABEL_COLUMN
 ];
@@ -1480,7 +1484,8 @@ function erasePieces(c: Chain, erasures: readonly Erasure[], operation: string |
 			);
 			continue;
 		}
-		const historicalFields = `fus_history_purge_fields(h.meta->>'schema',${literal(e.model)},${fields})`;
+		// with them goes any translation raw SQL left there
+		const historicalFields = `(fus_history_purge_fields(h.meta->>'schema',${literal(e.model)},${fields})||${literal(I18N_COLUMN)}::text)`;
 		// each record's history by its key
 		const keys = `ARRAY(SELECT id::uuid FROM jsonb_array_elements_text(${c.p(e.ids)}::jsonb) id WHERE id ~* '${UUID_PATTERN.source}')`;
 		const at = `fus_history_matches(h.collection,h.meta,${literal(e.model)}) AND h.record = ANY(${keys}) AND h.changes ?| ${historicalFields}

@@ -484,6 +484,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 				notices = yield* WorkspaceNotices;
 			yield* saveAgentSettings(t.db, {
 				monthly: 10,
+				translation: null,
 				member: null,
 				policies: {},
 				models: [],
@@ -565,7 +566,7 @@ layer(workspace, { excludeTestServices: true })('a workspace’s notices', (it) 
 			expect((yield* boss.bulletin.improvement(request.id)).thread.status).toBe('open');
 			const t = yield* TestWorkspace;
 			yield* saveAgentSettings(t.db, {
-				monthly: null, member: null, policies: {}, models: [], system1: null, system2: null,
+				monthly: null, member: null, translation: null, policies: {}, models: [], system1: null, system2: null,
 				system: { ...SYSTEM_AGENTS, monthly: 0 }
 			});
 			expect(yield* Effect.isFailure(boss.bulletin.assignImprovement(request.id))).toBe(true);

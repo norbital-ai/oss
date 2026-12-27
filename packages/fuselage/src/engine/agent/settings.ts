@@ -5,7 +5,7 @@
 // `strong`) route distinctly instead of flattening to one model.
 import { Context, Effect, Layer, Option, Schema, Stream } from 'effect';
 import { FacilityFailure } from '@norbital-ai/host-api';
-import { AgentSettings, SYSTEM_AGENTS } from '../../protocol/shell-schemas.ts';
+import { AgentSettings, SYSTEM_AGENTS, TRANSLATION_USD } from '../../protocol/shell-schemas.ts';
 import { sql } from '../db/sql.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
@@ -18,6 +18,7 @@ export const AGENT_KEY = 'agent';
 const NONE: AgentSettings = {
 	monthly: null,
 	member: null,
+	translation: TRANSLATION_USD,
 	policies: {},
 	models: [],
 	system1: null,
@@ -46,9 +47,14 @@ export const saveAgentSettings = (db: TenantDbShape, s: AgentSettings) =>
 		)
 	);
 
+const MONTH_SPEND = `'agent.spend.' || to_char(date_trunc('month', now() AT TIME ZONE 'UTC'), 'YYYY-MM')`;
 /** The current UTC month's bucket of non-chat AI spend: the workspace's, or the `member`'s (a SQL value) when not null. */
-const spendBucket = (member: string) =>
-	`'agent.spend.' || to_char(date_trunc('month', now() AT TIME ZONE 'UTC'), 'YYYY-MM') || coalesce('.m.' || ${member}::text, '')`;
+const spendBucket = (member: string) => `${MONTH_SPEND} || coalesce('.m.' || ${member}::text, '')`;
+/** What of the workspace's bucket translating records cost. */
+const TRANSLATION_SPEND = `${MONTH_SPEND} || '.translation'`;
+/** Adds `$1` USD to a bucket. */
+const addTo = (bucket: string) => `INSERT INTO sys_config (key, value) VALUES (${bucket}, ($1::float8)::text)
+	ON CONFLICT (key) DO UPDATE SET value = ((coalesce(nullif(sys_config.value, ''), '0')::float8) + $1::float8)::text`;
 
 /** Atomically records non-chat AI facility spend (`infer_facility`, `sys_1`, `embed`) in the current UTC month bucket. */
 export const recordSpend = Effect.fn('Agents.recordSpend')(function* (
@@ -57,15 +63,19 @@ export const recordSpend = Effect.fn('Agents.recordSpend')(function* (
 	member: string | null = null
 ) {
 	for (const bucket of member === null ? [null] : [null, member])
-		yield* db.write(
-			sql(
-				`INSERT INTO sys_config (key, value) VALUES (${spendBucket('$2')}, ($1::float8)::text)
-				ON CONFLICT (key) DO UPDATE SET value = ((coalesce(nullif(sys_config.value, ''), '0')::float8) + $1::float8)::text`,
-				costUsd,
-				bucket
-			)
-		);
+		yield* db.write(sql(addTo(spendBucket('$2')), costUsd, bucket));
 });
+/** Counts what translating records cost, beside the workspace's bucket `AdminAi` charges. */
+export const recordTranslation = (db: TenantDbShape, costUsd: number) =>
+	db.write(sql(addTo(TRANSLATION_SPEND), costUsd));
+/** What translating records cost this calendar month (UTC). */
+export const translationSpent = (db: TenantDbShape) =>
+	db.value(
+		Schema.Number,
+		sql(
+			`SELECT coalesce((SELECT nullif(value, '')::float8 FROM sys_config WHERE key = ${TRANSLATION_SPEND}), 0)::float8`
+		)
+	);
 
 /** What replies and AI facilities cost this calendar month (UTC): the workspace's, and `member`'s own (sub-agents included). */
 export const spent = (db: TenantDbShape, member: string | null) =>

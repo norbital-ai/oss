@@ -1016,6 +1016,7 @@ describe('spending caps', () => {
 	it('a member gets the most generous cap among their policies, else the default', () => {
 		const s = {
 			monthly: null,
+			translation: null,
 			member: 5,
 			policies: { rep: 2, lead: 20 },
 			models: [],

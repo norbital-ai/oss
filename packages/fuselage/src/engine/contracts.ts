@@ -96,8 +96,11 @@ export type Bindings = {
 	today: string;
 	tz: string;
 };
-/** Who reads: a caller's Authority (scoped to the queries it holds), or the workspace (the transform: unscoped). */
-export type Reader = { as: 'caller'; authority: Authority } | { as: 'workspace' };
+/**
+ * Who reads: a caller's Authority (scoped to the queries it holds), or the workspace (the transform: unscoped). A page's
+ * reads ask for `i18n`: each row carries the translations of its texts (`$i18n`). All other code reads what was written.
+ */
+export type Reader = { as: 'caller'; authority: Authority; i18n?: true } | { as: 'workspace' };
 // ── changes: everything one act's statement writes besides the engine's bookkeeping ──
 /** A row's stored values in wire form: a decimal as its exact text; dates and instants as ISO strings. */
 export type RowData = { readonly [field: string]: Json };

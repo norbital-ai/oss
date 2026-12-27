@@ -18,6 +18,7 @@ export {
 	SEARCH_COLUMN,
 	RECORD_LABEL_COLUMN,
 	EMBEDDING_COLUMN,
+	I18N_COLUMN,
 	SEMANTIC,
 	index_column,
 	SYSTEM_COLUMNS,
@@ -29,6 +30,7 @@ export {
 	exposure_of
 } from './catalog.ts';
 export { q, literal } from './sql.ts';
+export { untranslated } from './schema/i18n.ts';
 export type { Cursor } from './cursor.ts';
 export {
 	argument_list,

@@ -98,6 +98,13 @@ class FakeSource {
 }
 /** What the next boots wait for. */
 let booting: Promise<void> | undefined;
+/** The viewer's own row once a test names their language, and the views that read it. */
+let language: string | undefined;
+const personalViews: string[] = [];
+const personal = (locale: string): Json => ({
+	sys_user: { rows: [{ id: 'u1', revision: 1, name: 'Ada', preferences: { locale } }], next: null, total: 1 },
+	sys_workspace: { rows: [], next: null, total: 0 }
+});
 /** Pages whose read waits, with the answer it gets on `release`. */
 const waiting = new Map<string, (() => void)[]>();
 const release = (name: string) => {
@@ -117,10 +124,12 @@ const fetchFixture: typeof globalThis.fetch = async (input, init) => {
 		await new Response(init?.body).text()
 	);
 	for (const { view, read } of body.add ?? []) {
+		const own = language !== undefined && JSON.stringify(read).includes('"sys_user"');
+		if (own) personalViews.push(view);
 		const value: Json =
 			read.m === 'inbox'
 				? { rows: [], unread: 0, requests: [] }
-				: { rows: [], next: null, total: 0 };
+				: own ? personal(language ?? 'en') : { rows: [], next: null, total: 0 };
 		const answer = () => source?.push({ t: 'answer', view, v: 1, value });
 		const held = [...waiting].find(([name]) => JSON.stringify(read).includes(`"${name}"`));
 		if (held === undefined) queueMicrotask(answer);
@@ -146,6 +155,9 @@ afterEach(async () => {
 	waiting.clear();
 	booting = undefined;
 	clients.length = 0;
+	language = undefined;
+	personalViews.length = 0;
+	localStorage.removeItem('fuselage.locale');
 	swap(original.EventSource);
 	document.head.querySelector('meta[name="fuselage-base"]')?.remove();
 	history.replaceState(null, '', original.url);
@@ -170,7 +182,10 @@ const open = (href: string) => {
 	if (link === undefined) throw new Error(`No link to ${href}`);
 	link.click();
 };
-const mountShell = async (Page: typeof NamedPage | typeof ClientPage = NamedPage) => {
+const mountShell = async (
+	Page: typeof NamedPage | typeof ClientPage = NamedPage,
+	locale_loaders?: ShellMountConfig['locale_loaders']
+) => {
 	await page.viewport(1280, 800);
 	history.replaceState(null, '', `${BASE}/app/sales/orders`);
 	const target = document.createElement('div');
@@ -179,6 +194,7 @@ const mountShell = async (Page: typeof NamedPage | typeof ClientPage = NamedPage
 	const close = mount_shell(target, {
 		manifest,
 		fetch: fetchFixture,
+		...(locale_loaders === undefined ? {} : { locale_loaders }),
 		pages: { 'sales/orders': loads, 'sales/customers': loads, 'stock/bins': loads, 'kiosk/door/clock': loads }
 	});
 	cleanup = async () => {
@@ -318,4 +334,24 @@ it('a skeleton fades where it stood over content that is there at once, and one 
 	expect(content?.y).toBe(stood?.y);
 	expect(after).toEqual(content);
 	expect((await harness(false)).left).toBeUndefined();
+});
+
+it('another language is shown without loading the app again: the same page, its texts fetched once', async () => {
+	language = 'en';
+	let loads = 0;
+	await mountShell(NamedPage, {
+		zh: async () => {
+			loads++;
+			return { default: {} };
+		}
+	});
+	await expect.element(page.getByRole('button', { name: 'Open account menu' })).toBeVisible();
+	await expect.poll(() => personalViews.length).toBeGreaterThan(0);
+	language = 'zh';
+	source?.push({ t: 'answer', view: personalViews.at(-1) ?? '', v: 2, value: personal(language) });
+	await expect.element(page.getByRole('button', { name: '打开账号菜单' })).toBeVisible();
+	await expect.poll(showing).toEqual({ orders: 1 });
+	expect(location.pathname).toBe(`${BASE}/app/sales/orders`);
+	expect(document.querySelectorAll('[data-layout="app-media-header"]')).toHaveLength(1);
+	expect(loads).toBe(1);
 });

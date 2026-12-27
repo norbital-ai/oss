@@ -252,6 +252,14 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 				`${f}: text field compared against closed literal(s) (${listed}); declare it { kind: 'enum', values: [${listed}] }`
 			);
 		}
+		const unique = new Set([
+			...(spec.key ?? []),
+			...(spec.unique ?? []).flatMap((u) => u.fields),
+			...(spec.indexes ?? []).flatMap((index) =>
+				index.unique === true ? index.on.map((on) => (typeof on === 'string' ? on : on.lower)) : []
+			),
+			...(spec.no_overlap ?? []).flatMap((rule) => rule.key)
+		]);
 		for (const [f, k] of Object.entries(spec.fields)) {
 			const range = (message: string) => at('model/range', 'model', model, `${f}: ${message}`);
 			// an arc's `{ model, id }` is stored as `{ collection, id }` only in its own columns: inside an inline value
@@ -274,6 +282,13 @@ function modelRules({ m, bodies, at }: RuleContext): void {
 				!(Number.isInteger(k.max) && Number(k.max) > 0)
 			)
 				range('text max is a positive integer');
+			if ('translate' in k) {
+				const refused = (message: string) => at('model/translate', 'model', model, `${f}: ${message}`);
+				if ((m.workspace.languages ?? []).length < 2)
+					refused('the workspace has one language; declare another in +workspace.ts or remove translate');
+				if (unique.has(f))
+					refused('a unique text names one record in every language; remove translate or the constraint');
+			}
 			if (k.kind === 'file' && !(size_bytes(String(k.max)) > 0))
 				range('file max is a positive size');
 			// a precision the kind cannot hold (a JS manifest or a cast: tsc refuses it in a declaration)

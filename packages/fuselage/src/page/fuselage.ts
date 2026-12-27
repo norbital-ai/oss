@@ -77,7 +77,7 @@ import {
 import { canonical, sha256_hex, to_hex } from '@norbital-ai/store/hash';
 import type { PermittedQuery, ReadPermissions } from './page-fuselage.ts';
 import { SAVED_UNREAD, UNFINISHED, failure_words, in_words } from './failure-words.ts';
-import { memoReadValue, page_reads } from './read-value.ts';
+import { memoReadValue, page_reads, row_text } from './read-value.ts';
 import { read_wire, type ReadCatalog } from '../protocol/read-answer.ts';
 import {
 	act_output,
@@ -1817,6 +1817,7 @@ export const create_fuselage = (config: FuselageConfig) =>
 			locale: config.locale,
 			t: (key: string, vars?: Readonly<Record<string, string | number>>) =>
 				message_text(config.messages, key, vars),
+			text: row_text(config.locale),
 			get closed() {
 				return connState._tag === 'closed' ? connState.release : null;
 			},
