@@ -319,15 +319,16 @@ const nextOf = ({ response, calls }: Said, background: boolean) => {
 	return background ? 'collect' : 'answer';
 };
 
-/** A turn never settles on silence: an empty reply is answered visibly, and one of reasoning alone kept (the panel shows it). */
+/** A turn never settles on silence: an empty reply is asked for its words, then answered visibly; one of reasoning alone is kept (the panel shows it). */
 const answerSilence = Effect.fnUntraced(function* (
 	{ conv }: Step,
 	partial: MessageRow | null,
 	reasoning: string
 ) {
-	const { agent } = yield* Turn;
+	const { agent, state } = yield* Turn;
 	if (reasoning !== '') yield* reply(partial, { text: '', toolCalls: [], reasoning }, null);
 	else if (partial !== null) yield* agent.store.discard(partial);
+	if (state.silent() === 'ask') return yield* systemRow(NUDGE.silent);
 	yield* giveUp(conv, FIXED.empty, 'emptyReply');
 });
 /** What an answer teaches the next conversation; a turn with a failed call teaches nothing. */

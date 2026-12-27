@@ -140,13 +140,15 @@ export function modelDetail(
 	];
 }
 
-/** The currency a model's money is in: a type says only that it is an amount. */
+/** The money of a model that is not in the workspace's currency (`turnFacts` names that one), and what it is in. */
 const currencyText = (m: EngineManifest, model: string, fields: readonly string[]): readonly string[] =>
 	[
 		...Map.groupBy(
 			fields.flatMap((field) => {
 				const currency = currencyOf(m, model, field);
-				return currency === undefined ? [] : [{ field, said: 'field' in currency ? `each row's ${currency.field}` : currency.code }];
+				return currency === undefined || ('code' in currency && currency.code === m.workspace.currency)
+					? []
+					: [{ field, said: 'field' in currency ? `each row's ${currency.field}` : currency.code }];
 			}),
 			({ said }) => said
 		)
@@ -327,6 +329,15 @@ export function modelCard(m: EngineManifest, a: Authority, name: string, shapes:
 
 const modelOf = (callable: string) => callable.slice(0, callable.lastIndexOf('.'));
 
+/** What a row holds in lists and objects of its own (an invoice's lines): a search looks in none of it, and finding nothing would say it had. */
+const UNSEARCHED: ReadonlySet<string> = new Set(['json', 'object', 'custom']);
+const searchText = (m: EngineManifest, model: string, fields: readonly string[]): readonly string[] => {
+	const text = m.models[model]?.search?.text ?? [],
+		spec = layered(m).models[model]?.fields ?? {},
+		beyond = fields.filter((field) => !text.includes(field) && UNSEARCHED.has(spec[field]?.kind ?? ''));
+	return text.length === 0 ? [] : [`$search${beyond.length === 0 ? '' : ` (not ${beyond.join(', ')})`}`];
+};
+
 /** A model on one line: a row of each query, as `rowTexts` has them, its writes and what they do not set, and its money. */
 const modelLine = (
 	m: EngineManifest,
@@ -343,7 +354,7 @@ const modelLine = (
 		limits = never.length === 0 ? '' : never.length > set.length ? ` (${set.length === 0 ? 'no field of its own' : `only ${set.join(', ')}`})` : ` (none sets ${never.join(', ')})`;
 	return [
 		`${model} ${rows.length === 0 ? 'no query' : rows.join('; ')}`,
-		...(rows.length === 0 || (m.models[model]?.search?.text ?? []).length === 0 ? [] : ['$search']),
+		...(rows.length === 0 ? [] : searchText(m, model, readable)),
 		writes === undefined ? 'read-only' : `writes ${writes.map((callable) => callable.slice(model.length + 1)).join(', ')}${limits}`,
 		...currencyText(m, model, readable)
 	].join(' · ');
@@ -453,7 +464,7 @@ const SECTIONS = [
 	['type:', 'Row types the models below share'],
 	[
 		'model:',
-		"Models (model, the name of a query = a row of it, exactly: where, order_by and aggregate name its fields alone; every row, joined too, has id and revision, and without Kept only the times it names. $search: found by words, where: { $search: words }; the others by their own text fields. Only the listed writes are there: update is ctx.update.<model>"
+		"Models (model, the name of a query = a row of it, exactly: where, order_by and aggregate name its fields alone; every row, joined too, has id and revision, and without Kept only the times it names. $search: found by words, where: { $search: words }, but for those in the fields after not: read them before saying none; the others by their own text fields. Only the listed writes are there: update is ctx.update.<model>"
 	],
 	['native:', 'Native operations'],
 	['automation:', 'Automations'],

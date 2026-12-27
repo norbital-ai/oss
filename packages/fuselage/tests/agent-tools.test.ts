@@ -99,6 +99,7 @@ import {
 	readPaths,
 	sweeping,
 	syncsFor,
+	turnFacts,
 	workspaceScope
 } from '../src/engine/agent/tools/helpers.ts';
 import { describeWorkspace } from '../src/engine/agent/tools/describe.ts';
@@ -1036,7 +1037,7 @@ describe('fewer calls for the common paths', () => {
 			expect(reads).toHaveLength(2);
 		})
 	);
-	it.effect('the catalogue says what currency money is in', () =>
+	it.effect('what currency money is in: a model says only what differs from the workspace', () =>
 		Effect.gen(function* () {
 			const x = yield* ctx(
 				{},
@@ -1059,7 +1060,33 @@ describe('fewer calls for the common paths', () => {
 				}
 			);
 			const listed = (yield* catalogue(x)).index['model:tasks'];
-			expect(listed).toContain(' · fee in SGD · amount in each row\'s currency');
+			expect(listed).toContain(" · amount in each row's currency");
+			// the workspace's own is told beside the time, where an answer is written: a joined row stands on another line
+			expect(listed).not.toContain('fee in');
+			expect(turnFacts(x.engine, x.authority, x.bindings)).toContain('Money is in SGD unless');
+		})
+	);
+	it.effect("a row's times are said on the clock of the person who asks", () =>
+		Effect.gen(function* () {
+			const x = yield* ctx({}),
+				at = { now: '2026-12-27T17:30:00.000Z', today: '2026-12-28', tz: 'Asia/Singapore' },
+				told = (tz: string, theirs?: string) =>
+					turnFacts({ ...x.engine, manifest: { ...manifest, workspace: { ...manifest.workspace, tz } } }, x.authority, at, theirs);
+			expect(told('Asia/Singapore')).toContain('Say times in Asia/Singapore (+08:00 now): rows hold them in UTC.');
+			expect(told('Asia/Singapore', 'America/New_York')).toContain('Say times in America/New_York (-05:00 now)');
+			expect(told('UTC')).toContain('Say times in UTC, as rows hold them.');
+		})
+	);
+	it.effect('a searchable model names what its search does not look in', () =>
+		Effect.gen(function* () {
+			const tasks = required(manifest.models.tasks);
+			const of = (fields: typeof tasks.fields) =>
+				Effect.gen(function* () {
+					const x = yield* ctx({}, { manifest: { ...manifest, models: { tasks: { ...tasks, fields, search: { text: ['title'] } } } } });
+					return (yield* catalogue(x)).index['model:tasks'];
+				});
+			expect(yield* of({ title: { kind: 'text' }, lines: { kind: 'json' } })).toContain(' · $search (not lines) · ');
+			expect(yield* of({ title: { kind: 'text' } })).toContain(' · $search · ');
 		})
 	);
 	it.effect("describe_workspace answers a name's card, and reads nothing for it", () =>

@@ -90,6 +90,7 @@ export class TurnState {
 	#phase: TurnPhase = { _tag: 'Open' };
 	#cached = 0;
 	#stalls = { count: 0, coached: false };
+	#asked = false;
 	/** Whom the turn acts for: the newest input's sender. */
 	as: As | null;
 	mode: 'agent' | 'plan' | 'compact' = 'agent';
@@ -201,6 +202,12 @@ export class TurnState {
 			this.#cached = 0;
 			this.files.length = 0;
 		} else this.compaction = { ...this.compaction, _tag: 'Failed' };
+	}
+	/** The model thought and wrote no answer: it is asked for one, once a turn. */
+	silent(): 'ask' | 'fail' {
+		const next = this.#asked ? 'fail' : 'ask';
+		this.#asked = true;
+		return next;
 	}
 	/** The provider went silent or dropped its stream: ask again a few times, once for smaller calls if it was writing one. */
 	stall(writingCall: boolean): 'fail' | 'again' | 'smaller' {

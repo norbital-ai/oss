@@ -2732,7 +2732,7 @@ describe('in-app turns', () => {
 						expect(toolNames(ai.requests[0])).not.toContain('run_tool');
 						expect(toolNames(ai.requests[0])).not.toContain('task_read');
 						expect(toolNames(ai.requests[0])).not.toContain('task_stop');
-						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(22843);
+						expect(firstTurnBytes(required(ai.requests[0]))).toBeLessThanOrEqual(23110);
 						// the Code Mode API rides the system prompt; the skill tool is direct
 						expect(ai.requests[0]?.system).toContain('declare const ctx: {');
 						expect(toolNames(ai.requests[0])).toContain('skill');
@@ -2743,7 +2743,7 @@ describe('in-app turns', () => {
 						// a skill is procedure, not authority: every actor may load every workspace skill
 						expect(toolNames(ai.requests[1])).toContain('skill');
 						expect(bobCatalogue).toContain('- pricing — ');
-						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(22763);
+						expect(firstTurnBytes(required(ai.requests[1]))).toBeLessThanOrEqual(23030);
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
@@ -4453,6 +4453,37 @@ describe('a turn never settles silently', () => {
 					}).pipe(Effect.provide(fixture.context));
 				})
 			)
+	);
+
+	it.live('a reply of thinking alone is asked for its words once, and a second one is answered visibly', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const silent: Step = () =>
+					answer({
+						content: '',
+						reasoning: 'There are three quotes.',
+						tool_calls: [],
+						finish: 'stop',
+						usage: { input: 1, output: 1 }
+					});
+				const fixture = yield* setup([silent, say('Three quotes.'), silent, silent]);
+				return yield* Effect.gen(function* () {
+					const { ai, agent, user } = fixture;
+					const root = yield* user('root', { admin: true });
+					const c = yield* agent.start({ owner: root });
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'How many quotes?' });
+					yield* agent.drain(c);
+					expect(JSON.stringify(required(ai.requests[1]).messages)).toContain('without a word to the person');
+					expect(visible(yield* agent.transcript(c))).toEqual([
+						expect.objectContaining({ text: 'Three quotes.' })
+					]);
+					yield* agent.post({ conversation: c, as: { member: root }, text: 'And invoices?' });
+					yield* agent.drain(c);
+					expect(ai.requests).toHaveLength(4);
+					expect(visible(yield* agent.transcript(c)).at(-1)?.text).toBe(FIXED.empty);
+				}).pipe(Effect.provide(fixture.context));
+			})
+		)
 	);
 });
 

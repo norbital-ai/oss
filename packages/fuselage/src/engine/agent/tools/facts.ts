@@ -4,7 +4,7 @@
 import { Effect } from 'effect';
 import type { Json } from '../../../decl/values.ts';
 import { exposed } from '../../access/authority.ts';
-import type { Authority } from '../../contracts.ts';
+import type { Authority, Bindings } from '../../contracts.ts';
 import { layered, type EngineManifest } from '../../manifest.ts';
 import { isList, isObj } from '../json.ts';
 import { clip } from '../schema.ts';
@@ -42,9 +42,10 @@ const STAMPS: ReadonlySet<string> = new Set([
 type Asked = {
 	readonly model: string;
 	readonly query: string;
-	/** Its states and options, and the fields that hold a day or an instant. */
+	/** Its states and options, and the fields that hold a day, an instant or a period. */
 	readonly options: readonly string[];
 	readonly days: readonly string[];
+	readonly periods: readonly string[];
 	/** The row it shows, and how the note calls it. */
 	readonly row: {
 		readonly called: 'yours' | 'newest';
@@ -90,7 +91,8 @@ const askedOf = (m: EngineManifest, a: Authority, model: string, query: string):
 		model,
 		query,
 		options: of('state', 'enum', 'currency'),
-		days: [...of('date', 'instant'), ...fields.filter((field) => field === 'created_at')],
+		days: [...of('date', 'instant', 'period'), ...fields.filter((field) => field === 'created_at')],
+		periods: of('period'),
 		row: rowOf(
 			m,
 			a,
@@ -122,13 +124,24 @@ const valuesLine = (field: string, rows: readonly Json[]): string => {
 		.map(([value, count]) => `${value === null ? '(none)' : String(value)} ${count}`);
 	return `${field}: ${told.join(', ')}${counted.length > VALUES ? ', …' : ''}`;
 };
-const spanLine = (field: string, totals: { readonly [key: string]: Json }): readonly string[] => {
+/** The days a field spans, a period by its starts, and whether the last of them is behind: a state read alone does not say so. */
+const spanLine = (
+	field: string,
+	totals: { readonly [key: string]: Json },
+	{ now, today }: Bindings,
+	period: boolean
+): readonly string[] => {
 	const at = (end: 'min' | 'max') => {
 		const ends = totals[end];
 		return isObj(ends) ? ends[field] : undefined;
 	};
 	const [from, to] = [at('min'), at('max')];
-	return typeof from === 'string' && typeof to === 'string' ? [`${field}: ${from} to ${to}`] : [];
+	if (typeof from !== 'string' || typeof to !== 'string') return [];
+	const behind = to.length === today.length ? to < today : Date.parse(to) < Date.parse(now);
+	// (a period that began may still run)
+	return [
+		`${field}: ${period ? 'starts ' : ''}${from} to ${to}${!behind || STAMPS.has(field) ? '' : period ? ', none upcoming' : ', all past'}`
+	];
 };
 /** A row without what it leaves empty. */
 const filled = (row: Json | undefined): string =>
@@ -183,7 +196,7 @@ const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
 		{ concurrency: 'unbounded' }
 	);
 	return new Map(
-		asked.map(({ model, options, days, row }): readonly [string, readonly string[]] => {
+		asked.map(({ model, options, days, periods, row }): readonly [string, readonly string[]] => {
 			const total = pageOf(totals, model),
 				count = Number(total['count'] ?? 0);
 			if (count === 0) return [model, ['empty, 0 rows: no need to read it']];
@@ -192,7 +205,7 @@ const rowFacts = Effect.fn('AgentTool.rowFacts')(function* (
 				[
 					`${count} ${count === 1 ? 'row' : 'rows'}`,
 					...options.map((field, at) => valuesLine(field, rowsOf(counts[at], model))),
-					...days.flatMap((field) => spanLine(field, total)),
+					...days.flatMap((field) => spanLine(field, total, x.bindings, periods.includes(field))),
 					`${row.called}: ${filled(rowsOf(one, model)[0])}`
 				]
 			];

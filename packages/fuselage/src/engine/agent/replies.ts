@@ -9,6 +9,7 @@ export const NUDGE = {
 			? "Your turn was interrupted and has resumed. The person's request is still open: their last message above."
 			: `Your turn was interrupted and has resumed. The person's request is still open: "${said.length > 2000 ? `${said.slice(0, 2000)}…` : said}".`;
 	},
+	silent: 'You ended without a word to the person. Write the answer now, from what you have read.',
 	replayed:
 		'Not run: the same call was made before the turn resumed and may have taken effect. Check whether it did; if not, call it again.',
 	cutTool:

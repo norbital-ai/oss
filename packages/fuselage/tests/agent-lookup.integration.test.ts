@@ -46,6 +46,8 @@ const manifest = Result.getOrThrow(
 					code: { kind: 'text' },
 					status: { kind: 'enum', values: ['open', 'closed'] },
 					placed_on: { kind: 'date' },
+					due: { kind: 'instant', optional: true },
+					hire: { kind: 'period', of: 'date', optional: true },
 					left: { kind: 'decimal', scale: 2 }
 				}
 			}
@@ -61,7 +63,7 @@ const manifest = Result.getOrThrow(
 			},
 			orders: {
 				queries: { default: { orders: { fields: 'all' }, 'orders.product': { fields: ['name'] } } },
-				create: { columns: { orders: ['code', 'status', 'placed_on', 'left', 'product', 'spare'] } }
+				create: { columns: { orders: ['code', 'status', 'placed_on', 'due', 'hire', 'left', 'product', 'spare'] } }
 			}
 		},
 		integrations: {},
@@ -182,8 +184,8 @@ it.live(
 					untyped({
 						'products.create': [{ id: product, name: 'Resin' }],
 						'orders.create': [
-							{ code: 'A-1', status: 'open', placed_on: '2026-09-01', left: '5.00', product },
-							{ code: 'A-2', status: 'open', placed_on: '2026-09-03', left: '0.00', product }
+							{ code: 'A-1', status: 'open', placed_on: '2026-09-01', due: '2026-09-25T09:00:00Z', hire: { from: '2026-09-02', to: null }, left: '5.00', product },
+							{ code: 'A-2', status: 'open', placed_on: '2026-09-03', due: '2026-09-25T11:00:00Z', hire: { from: '2026-09-04', to: '2026-12-01' }, left: '0.00', product }
 						]
 					})
 				);
@@ -202,11 +204,14 @@ it.live(
 				for (const line of [
 					'orders: What a customer ordered. 2 rows',
 					'status: open 2',
-					'placed_on: 2026-09-01 to 2026-09-03',
+					'placed_on: 2026-09-01 to 2026-09-03, all past\n',
+					// an hour ahead is not past, and what began may still run
+					/due: 2026-09-25T09:00:00\S* to 2026-09-25T11:00:00\S*\n/,
+					'hire: starts 2026-09-02 to 2026-09-04, none upcoming\n',
 					'left "Not yet paid"',
 					'open "Waiting for goods"'
 				])
-					expect(note).toContain(line);
+					expect(note).toMatch(line);
 				// a label that says no more than its name is left out, and a question tells no writes
 				expect(note).not.toContain('placed_on "Placed"');
 				// what a row holds is the catalogue's to say, once; here one stands, its joined link no bare id

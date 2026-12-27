@@ -1,5 +1,5 @@
 import { Validator } from '@cfworker/json-schema';
-import { Effect, Option, Result, Schema } from 'effect';
+import { DateTime, Effect, Option, Result, Schema } from 'effect';
 import { FacilityFailure, pixelSize, type PortFailure, ToolView } from '@norbital-ai/host-api';
 import { sha256_hex } from '@norbital-ai/store';
 import { FOLDER_NOTES, role_at } from '../../../decl/layout.ts';
@@ -477,12 +477,18 @@ export function callablesFor(m: EngineManifest, a: Authority): Map<string, Spec>
 	return acts;
 }
 
-/** The step's facts, in the closing note (the system prompt names the identity): the time, and an envoy's sender. */
+/**
+ * The step's facts, in the closing note (the system prompt names the identity): what a row read just now does not say of
+ * itself (that its day is behind, whose clock its times are on, what its amounts are in), and an envoy's sender.
+ */
 export function turnFacts(e: Engine, a: Authority, b: Bindings, tz?: string): string {
 	const x = a.actor,
-		wtz = e.manifest.workspace.tz;
+		{ tz: wtz, currency } = e.manifest.workspace,
+		zone = tz ?? wtz,
+		offset = DateTime.zonedOffsetIso(DateTime.makeZonedUnsafe(b.now, { timeZone: zone }));
 	return (
-		`Now: ${localTime(b.now, wtz)} (${wtz}, ${b.now}; the day begins ${midnight(b.today, wtz)})${tz === undefined || tz === wtz ? '' : `; theirs ${localTime(b.now, tz)} (${tz})`}.` +
+		`Now: ${localTime(b.now, wtz)} (${wtz}, ${b.now}; the day begins ${midnight(b.today, wtz)})${tz === undefined || tz === wtz ? '' : `; theirs ${localTime(b.now, tz)} (${tz})`}. An earlier date is past, not upcoming or current, whatever a state says. Say times in ${zone}${zone === 'UTC' ? ', as rows hold them' : ` (${offset} now): rows hold them in UTC`}.` +
+		(currency === undefined ? '' : ` Money is in ${currency} unless its line or row says else.`) +
 		(x.kind === 'envoy'
 			? ` The newest message is from ${x.sender}${x.linked === undefined ? '' : `, linked to ${x.linked.email ?? x.linked.id} (member id ${x.linked.id})`}.`
 			: '')
