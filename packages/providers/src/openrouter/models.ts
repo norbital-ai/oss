@@ -32,7 +32,10 @@ export type ModelCatalogue = {
 	readonly unread: boolean;
 	/** The routing slugs of the providers that stop, and stop billing, when a stream is cancelled; empty off OpenRouter. */
 	readonly cancellable: readonly string[];
-	/** The agent-capable chat models a `cancellable` provider serves; every agent-capable one off OpenRouter. */
+	/**
+	 * The agent-capable chat models; none while OpenRouter's page is unread. Its listing does not say who serves a model:
+	 * one that no `cancellable` provider serves is refused when it is called.
+	 */
 	readonly stoppable: ReadonlySet<string>;
 };
 const Listing = Schema.Struct({ data: Schema.Array(Model) });
@@ -176,8 +179,7 @@ const listed = (model: Model): AiModel => {
 };
 /**
  * What a listing can run, by system: `sys_2` (the agent) takes text and images, answers text, calls tools, has a known
- * window and is served by a provider that stops when its reply is stopped; `sys_1` (structured decisions) takes text and
- * images and answers to a JSON schema. A model whose listing reports none of that is not offered; nor are `:free`
+ * window; `sys_1` (structured decisions) takes text and images and answers to a JSON schema. A model whose listing reports none of that is not offered; nor are `:free`
  * variants (their prompts may be logged) or `:batch` ones (no stream).
  */
 export const ai_models = (catalogue: ModelCatalogue) => ({

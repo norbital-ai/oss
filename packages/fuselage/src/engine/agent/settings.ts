@@ -164,24 +164,17 @@ export const allowedModel = (s: AgentSettings, model: string) => {
 	return first === undefined || s.models.includes(model) ? model : first;
 };
 
-type ModelListing = { readonly models: readonly { readonly id: string }[]; readonly default?: string };
-
 /**
- * Resolves a model class (`'fast'`, `'default'`, `'strong'`) against administrator settings and catalogs.
- * Returns `undefined` when no catalog-listed override applies so callers pick their own fallback.
+ * The administrator's model for a class (`'fast'`, `'default'`, `'strong'`), when the catalog lists it. `undefined`
+ * leaves the class to the host's own model.
  */
 export const resolveModelClass = (
 	model: string,
 	s: AgentSettings,
-	catalog: ModelListing | undefined,
-	deciders?: ModelListing
+	catalog: { readonly models: readonly { readonly id: string }[] } | undefined
 ): string | undefined => {
 	const picks =
-		model === 'fast'
-			? [s.system1, deciders?.default, ...(deciders?.models ?? []).map(({ id }) => id)]
-			: model === 'strong'
-				? [s.strong, s.system2]
-				: [s.system2];
+		model === 'fast' ? [s.system1] : model === 'strong' ? [s.strong, s.system2] : [s.system2];
 	const listed = new Set(catalog?.models.map(({ id }) => id));
 	return picks.find((id) => id != null && listed.has(id)) ?? undefined;
 };
@@ -194,8 +187,8 @@ export const upstream = Effect.mapError(
 /**
  * The host's AI under the administrator's picks and monthly spend caps:
  * - decisions (`ask`) run on `system1` when listed;
- * - model classes route distinctly: `'fast'` -> `system1` (or host decider model in catalog) -> `'fast'`,
- *   `'default'` -> `system2` -> `'default'`, `'strong'` -> `strong` -> `system2` -> `'strong'`;
+ * - model classes route distinctly: `'fast'` -> `system1` -> `'fast'`, `'default'` -> `system2` -> `'default'`,
+ *   `'strong'` -> `strong` -> `system2` -> `'strong'`; a class left is the host's own model;
  * - named models go as is;
  * - all `ask`, `infer`, and `embed` calls enforce workspace/member monthly spend caps, and non-chat calls
  *   (`sys_1`, `infer_facility`) record their USD cost in the monthly spend bucket.
@@ -226,22 +219,18 @@ export const AdminAi = Layer.effect(
 						upstream,
 						Effect.andThen(notices.spending)
 					);
-		const listing = (listed: typeof ai.catalog) =>
-			listed.pipe(
-				Effect.tapCause(Effect.logWarning),
-				Effect.catch(() => Effect.succeed({ models: [], default: '' }))
-			);
 		const resolveClass = Effect.fn('AdminAi.resolveClass')(function* (
 			model: string,
 			s: AgentSettings
 		) {
-			const picked = model === 'fast' || s.system2 !== null || (model === 'strong' && s.strong != null);
+			const picked =
+				model === 'fast' ? s.system1 !== null : s.system2 !== null || (model === 'strong' && s.strong != null);
 			if (!picked || !ai.models.includes(model)) return model;
-			const catalog = yield* listing(ai.catalog);
-			const direct = resolveModelClass(model, s, catalog);
-			if (direct !== undefined) return direct;
-			if (model !== 'fast' || !Ai.hasSystem1(ai)) return model;
-			return resolveModelClass(model, s, catalog, yield* listing(ai.deciders)) ?? model;
+			const catalog = yield* ai.catalog.pipe(
+				Effect.tapCause(Effect.logWarning),
+				Effect.orElseSucceed(() => undefined)
+			);
+			return resolveModelClass(model, s, catalog) ?? model;
 		});
 		const ask: typeof ai.ask = (request, model) =>
 			Effect.gen(function* () {

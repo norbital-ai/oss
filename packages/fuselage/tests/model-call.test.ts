@@ -198,21 +198,22 @@ describe("the administrator's System 1 and System 2", () => {
 				)
 			).toEqual(['fast-1', 'mid-2', 'opus-3', 'custom/explicit']);
 
-			// Without strong override, strong falls back to system2; without system1 pick, fast uses host decider in catalog
+			// Without strong override, strong falls back to system2; without system1 pick, fast is the host's own, whatever a
+			// provider happens to list first
 			expect(
 				yield* runWith(
 					{ system1: null, system2: 'mid-2' },
-					{ deciders: ['jev', 'fast-host'], catalog: ['fast-host', 'mid-2'] }
-				)
-			).toEqual(['fast-host', 'mid-2', 'mid-2', 'custom/explicit']);
-
-			// When no decider is in the chat catalog, fast stays 'fast' (never flattened to system2)
-			expect(
-				yield* runWith(
-					{ system1: null, system2: 'mid-2' },
-					{ deciders: ['jev'], catalog: ['mid-2'] }
+					{ deciders: ['jev', 'newest-1'], catalog: ['newest-1', 'mid-2'] }
 				)
 			).toEqual(['fast', 'mid-2', 'mid-2', 'custom/explicit']);
+
+			// A system1 pick that only decides cannot chat: fast is the host's own
+			expect(
+				yield* runWith(
+					{ system1: 'jev', system2: null },
+					{ deciders: ['jev', 'newest-1'], catalog: ['newest-1'] }
+				)
+			).toEqual(['fast', 'default', 'strong', 'custom/explicit']);
 		})
 	);
 });
