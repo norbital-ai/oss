@@ -323,6 +323,10 @@ declare module '../../src/index.ts' {
 					default: {
 						products: { fields: 'all' };
 					};
+					sourced: {
+						products: { fields: readonly ['name', 'source'] };
+						'products.source': { fields: readonly ['name', 'state', 'status'] };
+					};
 				};
 				update: {
 					columns: { products: readonly ['commission_factor'] };
@@ -518,6 +522,7 @@ declare module '../../src/index.ts' {
 		};
 		layers: {
 			orders: { 'orders.customer': 'customers'; 'orders.lines': 'order_lines' };
+			products: { 'products.source': 'sys_integration' };
 		};
 		models: {
 			customers: {

@@ -23,6 +23,7 @@ import {
 	driver_of,
 	type IntegrationSpec
 } from '../../decl/runtime/integration.ts';
+import type { ConnectionStatus } from '../../decl/runtime/connection.ts';
 import { Instant, type Json } from '../../decl/values.ts';
 import { under } from '../../protocol/wire.ts';
 import {
@@ -172,7 +173,9 @@ export type LinkManager = {
 	readonly close: Effect.Effect<void>;
 };
 const PROVIDER = 'provider';
-const DURABLE = new Set<LinkStatus['state']>(['connected', 'unpaired', 'error']);
+/** Whether the row keeps a link's state: not while it is opening, pairing or coming back. */
+const isDurable = (status: LinkStatus): status is Extract<LinkStatus, { readonly state: 'connected' | 'unpaired' | 'error' }> =>
+	status.state === 'connected' || status.state === 'unpaired' || status.state === 'error';
 const REPLACED =
 	'Another host opened this account, so this link stopped. Pair it again here to take it back.';
 const fenced = (instance: string) => new Fenced({ instance, message: REPLACED });
@@ -183,6 +186,7 @@ const DAY = 86_400_000;
 const RECONCILE_GAP_MS = 3_600_000;
 /** `sys_config`: when a link last began to reconcile, so a line that outlives its generations still does so once a day. */
 const reconciledKey = (instance: string) => `links.reconciled:${instance}`;
+const isDatabase = (definition: IntegrationSpec) => driver_name(definition) === 'sqlserver';
 const isRequest = (definition: IntegrationSpec) => driver_of(definition).request !== undefined;
 const unavailable = (reason: string) => FuselageError.make('unavailable', 'facility', reason);
 const gone = (instance: string) =>
@@ -349,15 +353,10 @@ export const integration_links = (
 		): InstanceStatus => {
 			const providers = offered(x.definition, x.personal);
 			const stored = Schema.decodeUnknownOption(LinkStatusSchema)(x.status);
-			const verified =
-				driver_name(x.definition) !== 'sqlserver' ||
-				(Predicate.isObject(x.status) && x.status['databaseVerified'] === true);
 			const base: LinkStatus =
 				held !== undefined
 					? held.status
-					: Option.isSome(stored) &&
-						  DURABLE.has(stored.value.state) &&
-						  (stored.value.state !== 'connected' || verified)
+					: Option.isSome(stored) && isDurable(stored.value)
 						? stored.value
 						: { state: 'unpaired' };
 			const about = base.state === 'connected' ? base.about : undefined;
@@ -426,7 +425,7 @@ export const integration_links = (
 							view(held.instance, { ...held, active: true, status: null, stored: false }, held)
 						).pipe(Effect.asVoid)
 			);
-		const status = (instance: string, patch: { readonly [key: string]: Json }) =>
+		const status = (instance: string, patch: ConnectionStatus) =>
 			h.enter(writeStatus(instance, patch));
 		const testSync = (instance: string) =>
 			h.admit(Effect.flatMap(Syncs, (syncs) => syncs.test(instance)));
@@ -449,12 +448,11 @@ export const integration_links = (
 					)
 				),
 				Effect.tap(() =>
-					status(instance, { state: 'connected', databaseVerified: true, error: null, code: null })
+					status(instance, { state: 'connected', error: null, code: null })
 				),
 				Effect.tapError((refused) =>
 					status(instance, {
 						state: 'error',
-						databaseVerified: false,
 						code: 'databaseTestFailed',
 						error: refused.message
 					})
@@ -524,8 +522,9 @@ export const integration_links = (
 				held.status = decoded;
 				if (decoded.state !== 'pairing') held.pairing = null;
 				yield* moved(held);
-				if (!DURABLE.has(decoded.state)) return;
-				const durable = {
+				// a database that signed in is not connected yet: `verifyDatabase` says when it is
+				if (!isDurable(decoded) || (decoded.state === 'connected' && isDatabase(held.definition))) return;
+				const durable: ConnectionStatus = {
 					state: decoded.state,
 					account: 'account' in decoded ? (decoded.account ?? null) : null,
 					error: decoded.state === 'error' ? decoded.error : null,
@@ -1315,7 +1314,7 @@ export const integration_links = (
 							const { provider: _, import_start: _start, ...rest } = body;
 							const current = live.get(instance);
 							if (
-								driver_name(x.definition) !== 'sqlserver' &&
+								!isDatabase(x.definition) &&
 								current !== undefined &&
 								current.provider.id === provider.id &&
 								!current.replaced
@@ -1353,14 +1352,9 @@ export const integration_links = (
 								)
 							);
 							const next = yield* linked(instance);
-							const database = driver_name(x.definition) === 'sqlserver';
+							const database = isDatabase(x.definition);
 							if (database)
-								yield* status(instance, {
-									state: 'unpaired',
-									databaseVerified: false,
-									error: null,
-									code: null
-								});
+								yield* status(instance, { state: 'unpaired', error: null, code: null });
 							yield* next.calls.pair(rest).pipe(
 								Effect.andThen(persist(next, new Map([[PROVIDER, provider.id]]))),
 								Effect.andThen(
@@ -1403,7 +1397,6 @@ export const integration_links = (
 						yield* h.credentials.write(instance, loaded.epoch, wipe(loaded.values.keys()));
 						yield* status(instance, {
 							state: 'unpaired',
-							databaseVerified: false,
 							account: null,
 							error: null,
 							code: wasPaired ? 'disconnected' : null,
@@ -1418,7 +1411,7 @@ export const integration_links = (
 					Effect.gen(function* () {
 						const x = yield* row(instance);
 						if (x === undefined) return yield* Effect.fail(gone(instance));
-						if (driver_name(x.definition) === 'sqlserver')
+						if (isDatabase(x.definition))
 							return yield* verifyDatabase(
 								instance,
 								transient(instance, (held) => held.calls.test(input))
@@ -1650,7 +1643,6 @@ export const LinksLive = Layer.effect(
 	Links,
 	Effect.gen(function* () {
 		const drivers = yield* Drivers;
-		const context = yield* Effect.context<TenantDb | Manifest | Live | Wake | Logs>();
 		return {
 			open: (instance: string) =>
 				drivers.changed(instance).pipe(Effect.mapError((error) => unavailable(error.reason))),
@@ -1659,9 +1651,7 @@ export const LinksLive = Layer.effect(
 				drivers.changed(instance).pipe(Effect.tapCause(Effect.logWarning), Effect.ignore),
 			typing: drivers.typing,
 			send: drivers.send,
-			request: drivers.request,
-			status: (instance: string, patch: { readonly [key: string]: Json }) =>
-				writeStatus(instance, patch).pipe(Effect.provideContext(context))
+			request: drivers.request
 		};
 	})
 );

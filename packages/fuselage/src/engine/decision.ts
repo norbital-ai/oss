@@ -24,13 +24,13 @@ import {
 	FacilityFailure,
 	Port,
 	REFERENCE,
-	type Unavailable,
 	uuidv7
 } from '@norbital-ai/host-api';
 import {
 	type Authority,
 	type Bindings,
-	type FacilityError
+	type FacilityError,
+	port_failure
 } from './contracts.ts';
 import type { EngineManifest } from './manifest.ts';
 import { type TenantDbShape } from './db/tenant-db.ts';
@@ -169,7 +169,7 @@ export const decide = Effect.fn('Decisions.decide')(function* (
 ) {
 	const started = yield* Clock.currentTimeMillis;
 	const result = yield* Effect.result(ask(ai, request, ms));
-	const event = Result.isSuccess(result) ? result.success : wireFailure(result.failure);
+	const event = Result.isSuccess(result) ? result.success : port_failure(result.failure);
 	const origin = yield* Origin,
 		// a decision outside any run or turn is its own invocation, its two lines one
 		invocation = origin.invocation ?? uuidv7();
@@ -423,11 +423,3 @@ export const unwritableFile = <F extends { readonly id: string; readonly owner: 
 		return files.find((file) => !own(file) && !readable.has(file.id));
 	}).pipe(Effect.withSpan('Decisions.unwritableFile'));
 
-const wireFailure = (error: FacilityFailure | Unavailable): FacilityError =>
-	error._tag === 'Unavailable'
-		? { kind: 'unavailable', facility: error.facility, reason: error.reason }
-		: {
-				kind: error.kind,
-				message: error.message,
-				...(error.status === undefined ? {} : { status: error.status })
-			};

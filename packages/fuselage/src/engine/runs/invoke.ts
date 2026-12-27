@@ -1,4 +1,5 @@
 import { madeBy, madeByCaller, originOfRun } from '../log.ts';
+import { logPage } from '../log-read.ts';
 import { teamGraph, teamPolicies } from '../identity/graph.ts';
 import { membershipModels } from '../identity/teams.ts';
 import { Authorities } from '../identity/actor.ts';
@@ -20,6 +21,7 @@ import type { InferTool } from '../agent/ai.ts';
 import { automationBrowserProfile } from '../agent/browser.ts';
 import type { InferMessageMeta } from '../agent/infer-turns.ts';
 import { infer_facility } from '../agent/infer.ts';
+import { mcpConnections } from '../agent/mcp.ts';
 import { SaidContent, StepContent } from '../agent/schema.ts';
 import { type AiMessage, Port, type PortFailure, type ToolBehavior } from '@norbital-ai/host-api';
 import { readInferTool } from '../agent/tools.ts';
@@ -55,6 +57,7 @@ import { bindingsAt } from '../query/reader.ts';
 import { Activation, AgentHost, Automations, Callables, Facilities, Guest, Identity, Live, Manifest, Reads, Turns, Wake,
  type AutomationExecution, type AutomationJob, type AutomationRequest, type CrossCall, type FacilityCall, type ScheduleIntent, acts_json } from '../services.ts';
 
+import { mayUpdate } from '../write/act.ts';
 import { Chain, makeReadGuards, noticeInsert } from '../write/sql.ts';
 import { chunked } from '../write/commit.ts';
 import { effectOf, next_due } from './queue.ts';
@@ -64,7 +67,7 @@ import { parseGrainSeconds, timerCurrent } from './timers.ts';
 import { scheduleChanges, scheduleKey, scheduleWrite, scheduleConflict, staleSchedule } from './schedules.ts';
 import { iso } from './time.ts';
 type Starter = Holder;
-const EFFECTS = new Set(['act', 'schedule', 'unschedule', 'notify', 'send', 'request', 'progress']);
+const EFFECTS = new Set(['act', 'schedule', 'unschedule', 'notify', 'send', 'request', 'sync_control', 'progress']);
 /** A `TransientFile` as a crossing carries it: its bytes in the call's `bins`. */
 const TransientAttachment = Schema.Struct({
 	name: Schema.String,
@@ -181,6 +184,7 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 	const crypto = yield* SecureRandom.SecureRandom;
 	const newId = crypto.uuidV7();
 	const parking = makeParking();
+	const mcp = yield* mcpConnections(db, LIMITS.callMs.tool);
 	const members = new Authorities(m, activation.release);
 	/**
 	 * A message's or notice's attachments with the run's bytes (`TransientFile`: `{ name, mime, bytes: { $bin } }`) stored
@@ -958,12 +962,47 @@ export const AutomationsLive = Layer.effect(Automations, Effect.gen(function* ()
 							case 'request': {
 								if (call.to === null)
 									return cross_failure('invalid_input', 'ctx.request names its connection or instance');
+								const { to } = call;
 								return yield* instanceRequest(
-									{ manifest: m, db, links: drivers },
-									call.to,
+									{
+										manifest: m,
+										db,
+										links: drivers,
+										tool: (asked) => mcp.request(to, asked, authority)
+									},
+									to,
 									call.operation
 								);
 							}
+							case 'sync_control': {
+								yield* checkStarter();
+								const { model, sync, input } = call;
+								const outcome = yield* calls.sync_control({
+									id: stableId('sync', keyOf('sync_control', `${model}.${sync}`, input)),
+									model,
+									sync,
+									input,
+									authority,
+									bindings: b
+								});
+								return { ok: true, value: outcome };
+							}
+							case 'logs.list':
+								return {
+									ok: true,
+									value: yield* logPage(
+										{
+											logs,
+											db,
+											manages: (connection) =>
+												mayUpdate({ manifest: m, db, guest }, 'sys_integration', connection, authority, b).pipe(
+													Effect.map((may) => may === true)
+												)
+										},
+										authority,
+										call.read
+									)
+								};
 							case 'file.emit':
 								return cross_failure('unsupported', 'file.emit is only available in file sync exports.');
 							default: {

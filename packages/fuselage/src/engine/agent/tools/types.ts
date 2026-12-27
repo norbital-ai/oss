@@ -120,7 +120,7 @@ export type ToolContext = {
 	delegation: boolean;
 	/** A sub-agent's turn: it reads and writes as the person does; plans, sub-agents, approvals and settings are its main agent's. */
 	child: boolean;
-	mcp: McpConnections;
+	mcp: Pick<McpConnections, 'tools' | 'call'>;
 	/** The host's runtime log (`logs`, `automation_runs { id }`). */
 	logs: LogsShape;
 	mcpTools: readonly McpTool[];

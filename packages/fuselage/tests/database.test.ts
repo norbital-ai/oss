@@ -35,7 +35,8 @@ const db = TenantDb.typed({
 						owner: null,
 						active: true,
 						configuration: {},
-						status: null
+						status: null,
+						state: 'unpaired'
 					}
 				],
 				affected: 0

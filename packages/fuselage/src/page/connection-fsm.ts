@@ -1,10 +1,9 @@
 // Connection lifecycle finite-state machine shared by connection cards, Settings and Envoys.
 // Every card resolves deterministically to one phase, one status badge and one primary CTA button, lists only its page's
 // kind of integration, and summarizes a connected account's health from what the host already keeps.
-import { Option, Schema } from 'effect';
-import { InstanceState, type InstanceStatus } from '@norbital-ai/host-api';
+import type { InstanceStatus } from '@norbital-ai/host-api';
+import type { ConnectionState, ConnectionStatus } from '../decl/runtime/connection.ts';
 import type { IntegrationScope } from '../decl/runtime/integration.ts';
-import type { Json } from '../decl/values.ts';
 import type { SyncHealth } from '../engine/sync/health-schema.ts';
 import type { IntegrationOffer } from '../protocol/schema.ts';
 import type { Delivery } from '../shell/settings/data.ts';
@@ -64,21 +63,6 @@ export type ConnectionSnapshot = {
 	readonly cta: ConnectionCta;
 };
 
-const StoredStatusSchema = Schema.Struct({
-	state: Schema.optionalKey(InstanceState),
-	account: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	code: Schema.optionalKey(Schema.NullOr(Schema.String)),
-	error: Schema.optionalKey(Schema.NullOr(Schema.String))
-});
-/** Decoded subset of `sys_integration.status` used before the live host status arrives. */
-export type StoredStatus = typeof StoredStatusSchema.Type;
-
-/** Decodes the durable `sys_integration.status` JSON column for flicker-free initial rendering. */
-export function decodeStoredStatus(raw: Json | null | undefined): StoredStatus | null {
-	if (raw === null || raw === undefined) return null;
-	return Option.getOrNull(Schema.decodeUnknownOption(StoredStatusSchema)(raw));
-}
-
 /** Inputs to `resolveConnectionState` combining durable row state, live status and local UI flags. */
 export type ConnectionFsmInput =
 	| {
@@ -95,7 +79,7 @@ export type ConnectionFsmInput =
 			readonly active?: boolean | undefined;
 			readonly status: InstanceStatus | null;
 			/** Fallback durable status from the `sys_integration` row while live status loads. */
-			readonly storedStatus?: StoredStatus | null | undefined;
+			readonly storedStatus?: ConnectionStatus | null | undefined;
 			readonly busy?: boolean | undefined;
 			readonly error?: string | null | undefined;
 			/** `false` when the host has no available provider for this integration. */
@@ -294,20 +278,6 @@ export function listedConnections(
 	return [...new Set(candidates)].filter((name) => own.has(name));
 }
 
-// what `sys_integration.status` keeps beside its link state: when that state began, and its syncs' worst health with
-// when each failing sync began failing (`engine/sync/read.ts` settle)
-const StoredHealthSchema = Schema.Struct({
-	since: Schema.optionalKey(Schema.String),
-	health: Schema.optionalKey(
-		Schema.Struct({
-			state: Schema.Literals(['ready', 'attention']),
-			code: Schema.optionalKey(Schema.String),
-			message: Schema.optionalKey(Schema.String)
-		})
-	),
-	failing: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
-});
-
 /** One health fact's value: the card formats instants in the viewer's locale. */
 export type HealthValue =
 	| { readonly kind: 'instant'; readonly at: string }
@@ -336,7 +306,7 @@ export type ConnectionHealth = {
 /** What a connected account's health is read from; nothing here is tracked for the card alone. */
 export type ConnectionHealthInput = {
 	/** The row's durable `sys_integration.status`: when its link state began, its syncs' `health` and `failing`. */
-	readonly stored: Json | null | undefined;
+	readonly stored: ConnectionStatus | null;
 	/** The live link status, once the host answered. */
 	readonly live: InstanceStatus | null;
 	/** Its outbound deliveries over the last day, where the page reads them (an administrator's Settings). */
@@ -350,10 +320,7 @@ export type ConnectionHealthInput = {
  * been connected. Its facts hold only what is known: a sync's facts once it has read, written or failed.
  */
 export function connectionHealth(input: ConnectionHealthInput): ConnectionHealth {
-	const stored =
-		input.stored === null || input.stored === undefined
-			? null
-			: Option.getOrNull(Schema.decodeUnknownOption(StoredHealthSchema)(input.stored));
+	const { stored } = input;
 	const since = input.live?.since ?? stored?.since ?? null;
 	const health = stored?.health;
 	const failingSince =
@@ -432,3 +399,86 @@ export function connectionHealth(input: ConnectionHealthInput): ConnectionHealth
 }
 
 const fact = (group: HealthGroup, label: string, value: HealthValue): HealthFact => ({ group, label, value });
+
+/** What is wrong with a connected account, as its badge says it; none while it is fine. */
+export const troubleOf = (
+	line: HealthLine,
+	t: (key: string) => string,
+	ago: (at: string) => string
+): string | null => {
+	switch (line.kind) {
+		case 'sync_failing':
+			return t('Sync failing · {when}').replace('{when}', ago(line.since));
+		case 'sync_review':
+			return t('Needs review');
+		case 'sends_failed':
+			return t('{count} failed to send in the last day').replace('{count}', String(line.count));
+		case 'sends_retrying':
+			return t('{count} retrying to send').replace('{count}', String(line.count));
+		case 'sent':
+		case 'healthy':
+			return null;
+	}
+};
+
+/** One connection as a page reads it. */
+export type ConnectionRow = {
+	readonly id: string;
+	readonly name: string;
+	readonly state: ConnectionState;
+	readonly status: ConnectionStatus | null;
+};
+/** How one connection stands, in words, with what its details list. */
+export type ConnectionStanding = {
+	readonly id: string;
+	readonly name: string;
+	readonly phase: ConnectionPhase;
+	readonly label: string;
+	readonly tone: ConnectionTone;
+	readonly facts: readonly HealthFact[];
+};
+const standingOf = (
+	{ id, name, state, status }: ConnectionRow,
+	t: (key: string) => string,
+	ago: (at: string) => string
+): ConnectionStanding => {
+	const { phase, label, tone, detail } = resolveConnectionState({
+		installed: true,
+		active: state !== 'paused',
+		status: null,
+		storedStatus: status
+	});
+	if (phase !== 'connected')
+		return {
+			id,
+			name,
+			phase,
+			label: t(label),
+			tone,
+			facts: detail === null ? [] : [fact('connection', 'Error', { kind: 'text', text: detail })]
+		};
+	const { line, tone: health, facts } = connectionHealth({ stored: status, live: null }),
+		trouble = troubleOf(line, t, ago);
+	return { id, name, phase, label: trouble ?? t(label), tone: trouble === null ? tone : health, facts };
+};
+/**
+ * What one badge says of every connection of an integration: the broken one first, then a live one that needs a look, then
+ * one never signed in beside one that is. A connection somebody paused is no trouble beside a live one.
+ */
+export function connectionsStanding(
+	rows: readonly ConnectionRow[],
+	t: (key: string) => string,
+	ago: (at: string) => string
+): Pick<ConnectionStanding, 'label' | 'tone'> & { readonly each: readonly ConnectionStanding[] } {
+	const each = rows.map((row) => standingOf(row, t, ago)),
+		live = each.filter(({ phase }) => phase === 'connected');
+	const { label, tone } =
+		each.find((one) => one.tone === 'destructive') ??
+		live.find((one) => one.tone === 'warning') ??
+		(live.length > 0 && each.some(({ phase }) => phase === 'not_connected' || phase === 'disconnected')
+			? { label: t('Needs review'), tone: 'warning' as const }
+			: undefined) ??
+		live[0] ??
+		each[0] ?? { label: t('Not connected'), tone: 'neutral' as const };
+	return { label, tone, each };
+}

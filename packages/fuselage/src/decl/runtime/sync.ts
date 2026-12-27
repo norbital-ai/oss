@@ -5,7 +5,9 @@
 // the inbox, id map, version guard, outbox, retries, rate, rollback and health. Bodies are typed from the generated
 // names, so `S` (the sync's name) finds the sync's own data (`with`, `schema`, `context`) in them.
 import { attached, type Body, type GeneratorBody } from '../body.ts';
-import type { BodyReturn, Clock, Eff, LocalizedMessage, NoticeMsg, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
+import type { Health } from './connection.ts';
+import type { BodyReturn, Clock, Committed, Eff, LocalizedMessage, NoticeMsg, Refuse, SnapshotQuery, WorkspaceQuery } from '../ctx.ts';
+import type { ActConflict, ActRefused, ActUnknown } from '../errors/act.ts';
 import type { ReadFailed } from '../errors/read.ts';
 import type { ConvertSource, FacilityFailure, Unavailable } from '@norbital-ai/host-api';
 import type { Checked, Exact, Given, InputFields, InputOf, ValidInputs } from '../fields.ts';
@@ -16,7 +18,10 @@ import type {
 	InstanceId,
 	IntegrationName,
 	AuthoredModelName,
+	Is,
+	ModelName,
 	PolicyName,
+	ReadSyncName,
 	Row,
 	WritableField
 } from '../names.ts';
@@ -47,7 +52,7 @@ export type FileSyncInput<M, S> = (
 	}
 ) & { readonly context?: SyncData<M, S> extends { context: infer F } ? InputOf<F> : {} };
 /**
- * Native controls (a page's `sync_control`, the view toolbar, the agent's `sync` tool) accept a transfer for a file sync,
+ * Native controls (a page's or a run's `sync_control`, the view toolbar, the agent's `sync` tool) accept a transfer for a file sync,
  * or an optional connection/partition for a remote "Sync now". They are not automations: `run` and `schedule` cannot
  * start them. File imports need the caller's create/update grants, templates and exports its read grants; "Sync now"
  * needs a readable model and `capabilities: { syncs: ['<model>.<sync>'] }`, or administrator authority. Periodic reads
@@ -56,6 +61,27 @@ export type FileSyncInput<M, S> = (
 export type SyncControlInput<M, S> = SyncData<M, S> extends { with: 'file' }
 	? FileSyncInput<M, S>
 	: { readonly instance?: Given<Id<'sys_integration'>>; readonly partition?: string };
+
+/**
+ * `ctx.sync_control` (automations and model effects): a remote sync's "Sync now", for one connection or all of them. The
+ * run it queues is `<model>.sync.<name>`, one link of this run's chain; needs `capabilities: { syncs: ['<model>.<sync>'] }`.
+ * @example
+ * yield* ctx.sync_control('sales_orders', 'kingdee', { instance: kingdee.id });
+ */
+export interface SyncControl {
+	<const M extends string, const S extends string>(
+		model: Is<M, ModelName>,
+		sync: Is<S, ReadSyncName<M>>,
+		input: NoInfer<SyncControlInput<M, S>>
+	): Eff<
+		Committed<{
+			readonly id: Id<'sys_run'>;
+			readonly ids: readonly Id<'sys_run'>[];
+			readonly automation: `${M}.sync.${S}`;
+		}>,
+		ActRefused | ActConflict | ActUnknown
+	>;
+}
 
 // ── rows ──
 type SyncValues<M> = { readonly [P in WritableField<M>]?: ColumnValue<M, P> };
@@ -72,13 +98,6 @@ export type SyncRow<M> = SyncValues<M> & {
 	readonly $version?: string;
 	readonly $deleted?: true;
 };
-/** A sync's health as `read` reports it: `attention` raises the instance's status (and any automation watching it). */
-export type Health = {
-	readonly state: 'ready' | 'attention';
-	readonly code?: string;
-	readonly message?: string;
-};
-
 // ── ctx ──
 type Failure = FacilityFailure | Unavailable;
 type RequestOn<D> = [RequesterOf<D>] extends [never]

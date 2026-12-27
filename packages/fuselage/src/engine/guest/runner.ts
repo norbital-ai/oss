@@ -41,6 +41,7 @@ import type { EngineManifest } from '../manifest.ts';
 import { decode_acts } from '../callables/parse.ts';
 import { lower_read as workspaceRead } from '../query/engine.ts';
 import type { ReadIR } from '../../protocol/reads.ts';
+import { LogsRead } from '../../protocol/workspace-client.ts';
 import {
 	Activation,
 	Guest,
@@ -133,6 +134,15 @@ const lower = (
 					to: args.length >= 2 ? yield* decode(Schema.String, args[0]) : null,
 					operation: args.length >= 2 ? (args[1] ?? null) : (args[0] ?? null)
 				};
+			case 'sync_control':
+				return {
+					_tag: 'sync_control',
+					model: yield* decode(Schema.String, args[0]),
+					sync: yield* decode(Schema.String, args[1]),
+					input: args[2] ?? {}
+				};
+			case 'logs.list':
+				return { _tag: 'logs.list', read: yield* decode(LogsRead, args[0] ?? {}) };
 			case 'notify':
 				return { _tag: 'notify', notices: args[0] ?? null, ...(bins.length === 0 ? {} : { bins }) };
 			// `ctx.send(to, message)` in an automation; a sync body's `ctx.send(message)` goes through its instance (`to` null)

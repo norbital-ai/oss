@@ -3,7 +3,7 @@ import { typing_port, type Types } from '@norbital-ai/host-api/node';
 import { Effect } from 'effect';
 import type { Authority } from '../../src/engine/contracts.ts';
 import type { EngineManifest } from '../../src/engine/manifest.ts';
-import { buildCodeModeScopeDts, rowType } from '../../src/engine/agent/code-mode-scope.ts';
+import { buildCodeModeScopeDts } from '../../src/engine/agent/code-mode-scope.ts';
 import { toldQueries } from '../../src/engine/agent/tools/catalogue.ts';
 import { callablesFor, readPaths, syncsFor, workspaceScope } from '../../src/engine/agent/tools/helpers.ts';
 import { rowKey, rowTexts } from '../../src/engine/agent/tools/rows.ts';
@@ -15,7 +15,9 @@ const DECLARED = {
 	'@norbital-ai/host-api/build/facilities': ['Point'],
 	'@norbital-ai/fuselage/build/decl/zones': ['ZoneValue'],
 	'@norbital-ai/fuselage/build/decl/values': ['DatePeriod', 'InstantPeriod', 'Vector', 'CurrencyCode'],
-	'@norbital-ai/fuselage/build/decl/names': ['InstanceId<D extends string>'],
+	'@norbital-ai/fuselage/build/decl/names': ['InstanceId<D extends string>', 'IntegrationName'],
+	'@norbital-ai/fuselage/build/decl/runtime/connection': ['ConnectionStatus'],
+	'@norbital-ai/fuselage/build/decl/runtime/integration': ['StoredConfigurationOf<D>'],
 	'@norbital-ai/fuselage': ['Id<M extends string>', 'PlainDate', 'Instant', 'FileRef', 'Json']
 } as const;
 
@@ -54,11 +56,13 @@ export const rowsUnlike = Effect.fnUntraced(function* (checker: Types, m: Engine
 		),
 		'type Decimal = string;',
 		'type Kept = { created_at: Instant; updated_at: Instant; created_by: Id<"sys_user"> | null; updated_by: Id<"sys_user"> | null };',
+		'type Configured = { [D in IntegrationName]: { integration: D; configuration: StoredConfigurationOf<D> } }[IntegrationName];',
 		...[...shared].map(([name, text]) => `type ${name} = ${spelled(text)};`),
-		// every row has `id` and `revision`, which the heading says once
-		"type Told<T> = T extends string | number | boolean | null ? T : T extends FileRef ? FileRef : T extends readonly (infer E)[] ? Told<E>[] : T extends { readonly id: unknown; readonly revision: unknown } ? { [K in Exclude<keyof T, 'id' | 'revision'>]: Told<T[K]> } : { [K in keyof T]: Told<T[K]> };",
+		// every row has `id` and `revision`, which the heading says once, and may carry its approval and syncs under `$` names
+		"type Said<T> = T extends { readonly id: unknown; readonly revision: unknown } ? 'id' | 'revision' : never;",
+		"type Told<T> = T extends string | number | boolean | null ? T : T extends FileRef ? FileRef : T extends readonly (infer E)[] ? Told<E>[] : { [K in keyof T as Exclude<K, Said<T> | `$${string}`>]: Told<T[K]> };",
 		'type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? ([keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : false) : false) : false) : false;',
-		...told.map(({ model, query, text }, at) => `const _${at}: Same<Told<${spelled(text)}>, Told<${rowType(model, query)}>> = true; // ${model}.${query}`),
+		...told.map(({ model, query, text }, at) => `const _${at}: Same<Told<${spelled(text)}>, Told<QueryRow<${JSON.stringify(model)}, ${JSON.stringify(query)}>>> = true; // ${model}.${query}`),
 		'return 0;'
 	].join('\n');
 	const scope = workspaceScope(m, a, callablesFor(m, a), a.automations, syncsFor(m, a));

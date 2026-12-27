@@ -1,10 +1,11 @@
 // `mcp`: a call of a tool of the MCP servers the workspace's administrator added. One tool of the model's own for all of
 // them, whatever they hold: the catalogue names each server on one line, and `describe_workspace` answers what a server
 // or a tool of it takes.
-import { Predicate } from 'effect';
+import { Effect, Predicate } from 'effect';
 import type { Json } from '../../../decl/values.ts';
-import { isList, isObj } from '../json.ts';
-import type { McpTool } from '../mcp.ts';
+import type { ToolAnswer } from '../ai.ts';
+import { isObj } from '../json.ts';
+import { type McpTool, toolAnswer } from '../mcp.ts';
 import type { McpServerLine } from './catalogue.ts';
 import type { Consent } from './consent.ts';
 import { mcpTool } from './definitions.ts';
@@ -75,36 +76,31 @@ export function mcpReport(all: readonly McpTool[], asked: string): string {
 	].join('\n');
 }
 
-const textOf = (part: Json): string =>
-	isObj(part) && part['type'] === 'text' && typeof part['text'] === 'string' ? part['text'] : '';
-/** What a server said failed inside a successful transport response. */
-const failureIn = ({ content = [] }: { readonly [key: string]: Json }): string => {
-	const reasons = isList(content) ? content.map((part) => textOf(part).slice(0, 512).trim()) : [];
-	return (
-		reasons.find((reason) => reason !== '') ??
-		'The MCP tool reported failure. Check its effects before retrying.'
-	);
-};
+/** Calls a tool with input its server's own schema admits; `hold` is the person's yes, where the tool asks for one. */
+export const useTool = Effect.fnUntraced(function* (
+	x: ToolContext,
+	tool: McpTool,
+	given: Json | undefined,
+	hold: (input: Json) => ToolAnswer | undefined
+) {
+	if (!Predicate.isObject(tool.input)) return err(`${tool.name} of ${tool.label} declares no input.`);
+	const input = validatorFor(x.validators, tool.input)(given);
+	if (typeof input === 'string') return err(`${input}\n${toolCard(tool)}`);
+	if (!isObj(input)) return err('input is an object.');
+	const held = tool.ask ? hold(input) : undefined;
+	if (held) return held;
+	const answer = toolAnswer(tool, yield* x.mcp.call(tool, input, x.authority));
+	if (answer.ok) return ok(answer.value);
+	return err(answer.error.kind === 'unavailable' ? answer.error.reason : answer.error.message);
+});
 
 export function bindMcp(x: ToolContext, add: AddTool, consent: Consent): void {
 	if (x.mode !== 'agent' || x.child || x.mcpTools.length === 0) return;
 	add(mcpTool, function* (asked) {
 		const tool = named(x.mcpTools, asked.server, asked.tool);
 		if (typeof tool === 'string') return err(tool);
-		if (!Predicate.isObject(tool.input)) return err(`${tool.name} of ${tool.label} declares no input.`);
-		const input = validatorFor(x.validators, tool.input)(asked.input);
-		if (typeof input === 'string') return err(`${input}\n${toolCard(tool)}`);
-		if (!isObj(input)) return err('input is an object.');
-		const held = tool.ask
-			? consent.hold(mcpTool.name, { ...asked, input }, 'call an MCP tool that asks first')
-			: undefined;
-		if (held) return held;
-		const reply = yield* x.mcp.call(tool, input, x.authority);
-		if ('sign_in' in reply)
-			return err(
-				`${tool.label} takes each person's own sign-in. Give the person this link to sign in, then call it again: ${reply.sign_in}`
-			);
-		const { result } = reply;
-		return isObj(result) && result['isError'] === true ? err(failureIn(result)) : ok(result);
+		return yield* useTool(x, tool, asked.input, (input) =>
+			consent.hold(mcpTool.name, { ...asked, input }, 'call an MCP tool that asks first')
+		);
 	});
 }

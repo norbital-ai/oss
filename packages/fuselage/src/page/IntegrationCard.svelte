@@ -11,10 +11,12 @@
 	import type { ComponentProps, Snippet } from 'svelte';
 	import { fork } from '@norbital-ai/ui/effect';
 	import { watch } from '@norbital-ai/ui/behaviors';
-	import { Button, confirm_action, format, Icon, Popover, Spinner } from '@norbital-ai/ui';
+	import { Button, confirm_action, Icon, Spinner } from '@norbital-ai/ui';
 	import { Stack, Surface } from '@norbital-ai/ui/layout';
-	import type { Json } from '../decl/values.ts';
+	import type { ConnectionStatus } from '../decl/runtime/connection.ts';
 	import type { InstanceState, InstanceStatus, ProviderChoice } from '@norbital-ai/host-api';
+	import ConnectionMark from './ConnectionMark.svelte';
+	import HealthFacts from './HealthFacts.svelte';
 	import IntegrationSetup from './IntegrationSetup.svelte';
 	import Setup from '../shell/integration/Setup.svelte';
 	import type { IntegrationClient } from './integrations.ts';
@@ -22,13 +24,9 @@
 	import type { Delivery } from '../shell/settings/data.ts';
 	import {
 		connectionHealth,
-		decodeStoredStatus,
 		resolveConnectionState,
-		type ConnectionAction,
-		type ConnectionTone,
-		type HealthGroup,
-		type HealthLine,
-		type HealthValue
+		troubleOf,
+		type ConnectionAction
 	} from './connection-fsm.ts';
 	import { shell_zh, time_ago } from '../shell/i18n.ts';
 	import {
@@ -85,7 +83,7 @@
 		/** Durable `sys_integration` row; `null` when not yet installed. */
 		instance: {
 			readonly id: string;
-			readonly status: Json | null;
+			readonly status: ConnectionStatus | null;
 			readonly active?: boolean;
 		} | null;
 		/** The installed instance's client, by its id: setup, pairing and health go through it. */
@@ -126,21 +124,6 @@
 		customT ?? ((key: string) => (locale.toLowerCase().startsWith('zh') ? (shell_zh()[key] ?? key) : key))
 	);
 
-	const BADGE_CLASS: { readonly [tone in ConnectionTone]: string } = {
-		neutral: 'border-tone-neutral-border bg-tone-neutral-bg text-tone-neutral-text',
-		info: 'border-tone-info-border bg-tone-info-bg text-tone-info-text',
-		success: 'border-tone-success-border bg-tone-success-bg text-tone-success-text',
-		warning: 'border-tone-warning-border bg-tone-warning-bg text-tone-warning-text',
-		destructive: 'border-tone-destructive-border bg-tone-destructive-bg text-tone-destructive-text'
-	};
-	const DOT_CLASS: { readonly [tone in ConnectionTone]: string } = {
-		neutral: 'bg-muted-foreground/60',
-		info: 'bg-info animate-pulse',
-		success: 'bg-success',
-		warning: 'bg-warning',
-		destructive: 'bg-destructive'
-	};
-
 	const say = $derived(sayOf(t, locale));
 
 	type SyncRead =
@@ -166,40 +149,7 @@
 			)
 		);
 	}
-	const HEALTH_GROUPS: readonly { readonly group: HealthGroup; readonly title: string }[] = [
-		{ group: 'connection', title: 'Connection' },
-		{ group: 'sync', title: 'Sync' },
-		{ group: 'sends', title: 'Sends in the last day' }
-	];
 	const ago = (at: string): string => time_ago(at, locale);
-	/** What is wrong with a connected account, as its badge says it; none while it is fine. */
-	const troubleOf = (line: HealthLine): string | null => {
-		switch (line.kind) {
-			case 'sync_failing':
-				return t('Sync failing · {when}').replace('{when}', ago(line.since));
-			case 'sync_review':
-				return t('Needs review');
-			case 'sends_failed':
-				return t('{count} failed to send in the last day').replace('{count}', String(line.count));
-			case 'sends_retrying':
-				return t('{count} retrying to send').replace('{count}', String(line.count));
-			case 'sent':
-			case 'healthy':
-				return null;
-		}
-	};
-	const valueOf = (value: HealthValue): string => {
-		switch (value.kind) {
-			case 'instant':
-				return format({ kind: 'instant' }, value.at, { locale });
-			case 'count':
-				return String(value.count);
-			case 'seconds':
-				return t('{seconds} s').replace('{seconds}', String(value.seconds));
-			case 'text':
-				return t(value.text);
-		}
-	};
 	let made = $state<string | null>(null);
 	watch(
 		() => instance?.id ?? null,
@@ -210,7 +160,7 @@
 	);
 	const id = $derived(instance?.id ?? made);
 	const setupClient = $derived(id === null ? null : client(id));
-	const storedStatus = $derived(decodeStoredStatus(instance?.status));
+	const storedStatus = $derived(instance?.status ?? null);
 
 	type OperationState =
 		| { readonly _tag: 'idle' }
@@ -443,17 +393,6 @@
 	}
 </script>
 
-{#snippet statusBadge(label: string, tone: ConnectionTone, phase: string)}
-	<span
-		class="inline-flex shrink-0 items-center gap-1.5 rounded-badge border px-2 py-0.5 text-xs font-medium {BADGE_CLASS[tone]}"
-		data-connector-state={phase}
-		role="status"
-	>
-		<span class="size-1.5 rounded-full {DOT_CLASS[tone]}" aria-hidden="true"></span>
-		<span>{t(label)}</span>
-	</span>
-{/snippet}
-
 {#snippet card(source: IntegrationSetupProps | null)}
 	{@const status = source?.status ?? null}
 	{@const effectiveProviders =
@@ -549,53 +488,32 @@
 						</p>
 						{#if health !== null}
 							<!-- connected, the badge says how it is doing and opens the rest: one mark, not a badge and a line -->
-							{@const trouble = troubleOf(health.line)}
-							{@const tone = trouble === null ? snapshot.tone : health.tone}
-							<Popover.Root
-								on_open_change={(opened) => {
-									if (opened) readSync();
-								}}
+							{@const trouble = troubleOf(health.line, t, ago)}
+							<ConnectionMark
+								tone={trouble === null ? snapshot.tone : health.tone}
+								label={trouble ?? t(snapshot.label)}
+								hint={t('Health details')}
+								on_open={readSync}
+								data-connector-state={snapshot.phase}
+								data-connection-health={health.tone}
 							>
-								<!-- a badge keeps its box on a touch screen; its 36px reaches out around it, as a checkbox's does -->
-								<Popover.Trigger
-									class="relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-badge border px-2 py-0.5 text-xs font-medium outline-hidden [--hit-target:0px] before:absolute before:inset-x-0 before:top-1/2 before:h-9 before:-translate-y-1/2 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:before:content-[''] {BADGE_CLASS[tone]}"
-									aria-label={`${trouble ?? t(snapshot.label)} · ${t('Health details')}`}
-									data-connector-state={snapshot.phase}
-									data-connection-health={health.tone}
-								>
-									<span class="size-1.5 rounded-full {DOT_CLASS[tone]}" aria-hidden="true"></span>
-									<span>{trouble ?? t(snapshot.label)}</span>
-								</Popover.Trigger>
-							<Popover.Content align="start" class="w-72 max-w-[calc(100vw-2rem)] p-3" data-connection-health-details>
-									<Stack gap="md">
-										{#each HEALTH_GROUPS as { group, title } (group)}
-											{@const facts = health.facts.filter((fact) => fact.group === group)}
-											{#if facts.length > 0}
-												<Stack gap="xs">
-													<h4 class="text-overline">{t(title)}</h4>
-													<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-														{#each facts as fact (fact.label)}
-															<dt class="text-muted-foreground">{t(fact.label)}</dt>
-															<dd class="line-clamp-3 text-right break-words text-foreground tabular-nums">
-																{valueOf(fact.value)}
-															</dd>
-														{/each}
-													</dl>
-												</Stack>
-											{/if}
-										{/each}
-										{#if syncRead._tag === 'loading'}
-											<p role="status" aria-busy="true" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-												<Spinner class="size-3.5" />{t('Loading…')}
-											</p>
-										{:else if syncRead._tag === 'failed'}
-											<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{t(syncRead.message)}</p>
-										{/if}
-									</Stack>
-								</Popover.Content>
-							</Popover.Root>
+								<Stack gap="md">
+									<HealthFacts facts={health.facts} {t} {locale} />
+									{#if syncRead._tag === 'loading'}
+										<p role="status" aria-busy="true" class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+											<Spinner class="size-3.5" />{t('Loading…')}
+										</p>
+									{:else if syncRead._tag === 'failed'}
+										<p role="alert" class="line-clamp-3 text-xs break-words text-destructive">{t(syncRead.message)}</p>
+									{/if}
+								</Stack>
+							</ConnectionMark>
 						{:else}
-							{@render statusBadge(snapshot.label, snapshot.tone, snapshot.phase)}
+							<ConnectionMark
+								tone={snapshot.tone}
+								label={t(snapshot.label)}
+								data-connector-state={snapshot.phase}
+							/>
 						{/if}
 					</div>
 					{#if snapshot.phase === 'connected' && snapshot.account !== null && snapshot.account !== ''}

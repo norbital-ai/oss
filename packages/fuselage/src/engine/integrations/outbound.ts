@@ -518,7 +518,7 @@ function makeOutbound(cfg: OutboundConfig) {
 						at: '$1',
 						where: `q.direction = 'outbound' AND q.integration IS NOT NULL AND q.message IS NOT NULL AND q.conversation IS NOT NULL
 							AND EXISTS (SELECT 1 FROM sys_integration i WHERE i.id = q.integration AND i.active
-								AND (q.status = 'sending' OR i.status ->> 'state' = 'connected'))
+								AND (q.status = 'sending' OR i.state = 'connected'))
 							AND ${RELEASED('q')}
 							AND NOT EXISTS (SELECT 1 FROM sys_message p WHERE p.integration = q.integration AND p.direction = 'outbound' AND p.status IN ('queued', 'sending') AND p.seq < q.seq AND p.conversation = q.conversation)`,
 						order: 'q.seq',

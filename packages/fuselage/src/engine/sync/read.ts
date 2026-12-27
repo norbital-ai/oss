@@ -17,6 +17,7 @@
 import { Clock, Effect, Option, Predicate, Schema, Semaphore, Struct } from 'effect';
 import { canonical, database_value, q, sha256_hex } from '@norbital-ai/store';
 import { madeByConnection } from '../log.ts';
+import { Health as ReadHealth } from '../../decl/runtime/connection.ts';
 import { driver_of } from '../../decl/runtime/integration.ts';
 import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
@@ -53,9 +54,7 @@ const PASS_PAGES = 20;
 /** Syncs of one connection its timer reads at once. */
 const PASS_READS = 6;
 const HealthSchema = Schema.Struct({
-	state: Schema.Literals(['ready', 'attention']),
-	code: Schema.optionalKey(Schema.String),
-	message: Schema.optionalKey(Schema.String),
+	...ReadHealth.fields,
 	/** On `sys_sync` alone: the slots this read has failed in a row, and when the next one may read again. */
 	failures: Schema.optionalKey(Schema.Number),
 	retry_at: Schema.optionalKey(Schema.String),
@@ -954,7 +953,7 @@ export function makeRead(e: SyncEngine) {
 	const settle = Effect.fn('Syncs.settle')(function* (
 		definition: string,
 		instance: string,
-		observed: Readonly<Record<string, string | null>> = {},
+		observed: Readonly<Record<string, string>> = {},
 		unread: ReadonlyMap<string, Health> = new Map()
 	) {
 		const seen = yield* observe(definition);
@@ -975,11 +974,8 @@ export function makeRead(e: SyncEngine) {
 			const sync = key.slice(0, key.indexOf('\u0000'));
 			if (h?.since !== undefined && !(failing[sync] !== undefined && failing[sync] <= h.since)) failing[sync] = h.since;
 		}
-		const prev =
-			Predicate.isObject(inst.status) && Predicate.isObject(inst.status['health'])
-				? inst.status['health']
-				: READY;
-		const before = Predicate.isObject(inst.status) ? (inst.status['failing'] ?? {}) : {};
+		const prev = inst.status?.health ?? READY,
+			before = inst.status?.failing ?? {};
 		const changed = canonical(prev) !== canonical(next) || canonical(before) !== canonical(failing);
 		const tells = Object.keys(observed).length > 0;
 		if (!changed && !tells) return;
@@ -1050,9 +1046,7 @@ export function makeRead(e: SyncEngine) {
 		i.integration === definition &&
 		(i.definition.driver !== 'sqlserver' ||
 			e.links.unpaced ||
-			(Predicate.isObject(i.status) &&
-				i.status['state'] === 'connected' &&
-				i.status['databaseVerified'] === true));
+			i.state === 'connected');
 	/** Each definition's instances and their sync states as last read, with the write count read before them. */
 	const seen = new Map<
 		string,
@@ -1486,61 +1480,11 @@ export function makeRead(e: SyncEngine) {
 		if (decoded.rows.length === 0)
 			yield* commitChunk(x, partition, state, { rows: [], cursor: state.cursor, more: false }, []);
 	});
-	/** Clears `sys_sync` cursors and health for `instance` (or a single `sync`), clears caches, and wakes reads. */
-	const reset = Effect.fn('Syncs.reset')(function* (instance: string, sync?: string) {
-		const [inst] = yield* instancesOf(m, db, { ids: [instance] });
-		if (inst === undefined)
-			return yield* Effect.fail(
-				FuselageError.make('not_found', 'decode', `No integration instance '${instance}'.`)
-			);
-		const matching = [...syncs_of(m).values()].filter(
-			(s) => s.definition === inst.integration && s.read && (sync === undefined || s.name === sync)
-		);
-		if (sync !== undefined && matching.length === 0)
-			return yield* Effect.fail(
-				FuselageError.make('not_found', 'decode', `'${instance}' has no remote read sync '${sync}'.`)
-			);
-		const c = new Chain();
-		capturePiece(
-			c,
-			'sync_reset',
-			'sys_sync',
-			`UPDATE sys_sync SET cursor = NULL, phase = 'read', health = NULL, version = version + 1
-			WHERE instance = ${c.p(instance)}${sync === undefined ? '' : ` AND sync = ${c.p(sync)}`}`,
-			{ returning: 'sync' }
-		);
-		const answer = yield* nativeCommit(
-			db.write,
-			e.live.publish,
-			c,
-			Schema.Struct({ ...CapturedResult.fields, reset: Schema.Number }),
-			'(SELECT count(*)::int FROM sync_reset) AS reset'
-		);
-		seen.delete(inst.integration);
-		for (const s of matching) {
-			known.delete(s.name);
-			stamps.delete(readKey(s, instance, ''));
-			for (const partition of partitionsOf(s, inst)) {
-				const k = readKey(s, instance, partition);
-				queries.delete(k);
-				lastRead.delete(k);
-			}
-		}
-		if (sync === undefined) yield* e.status(instance, { health: READY, failing: {}, observed: {} });
-		else yield* settle(inst.integration, instance, { [sync]: null });
-		for (const s of matching) {
-			if (!eligible(inst, s.definition)) continue;
-			for (const partition of partitionsOf(s, inst))
-				yield* enqueue_read(s.name, { instance, partition }, { cause: 'provider' });
-		}
-		return { reset: answer.reset };
-	});
 	return {
 		run,
 		pass,
 		rests,
 		page,
-		reset,
 		/** This generation's last read of `instance`, newer than `last_read_at` when it found nothing. */
 		lastReadOf: (instance: string) =>
 			Math.max(

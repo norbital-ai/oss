@@ -756,6 +756,10 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 					? error
 					: FuselageError.make('invalid_input', 'decode', String(error))
 		});
+		// a run's own start is a link of its chain, as its schedules are
+		const depth = r.authority.run === undefined ? 0 : r.authority.run.depth + 1;
+		if (depth > LIMITS.writeDepth)
+			return refused('overflow', `Runs chain at most ${LIMITS.writeDepth} deep.`);
 		// the starter: a sync runs as them; an automation run records them as its trigger and runs as the system
 		const starter = starterOf(r.authority),
 			trigger = triggerOf(r.authority, r.agent ?? r.authority.agent, r.bindings.now);
@@ -773,7 +777,7 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 				input: run.input,
 				due_at: due,
 				cause: 'start' as const,
-				depth: 0,
+				depth,
 				actor,
 				starter,
 				trigger
@@ -818,9 +822,10 @@ function makeCallables(config: CallablesConfig): CallablesShape {
 		return yield* queue({ ...r, runs });
 	});
 	const sync_control = Effect.fn('Callables.sync_control')(function* (r: SyncControlRequest) {
-		if (r.authority.actor.kind !== 'member')
-			return refused('forbidden', 'Only members may use manual sync controls.');
 		const entry = m.exposures[r.model]?.syncs?.[r.sync];
+		// a file's transfer is a person's; a remote sync's "Sync now" also a run's that holds it
+		if (r.authority.actor.kind !== 'member' && (r.authority.run === undefined || entry?.with === 'file'))
+			return refused('forbidden', 'Only members and automations may use manual sync controls.');
 		if (entry === undefined) return refused('not_found', 'This model has no such sync.');
 		const automation = `${r.model}.sync.${r.sync}`;
 		if (!(yield* mayStart(automation, r))) return refused('rate_limited', RATE_LIMITED);

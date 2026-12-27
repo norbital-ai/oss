@@ -9,6 +9,7 @@ import type { UiContext } from '@norbital-ai/ui';
 export type { PageFuselage } from './page-fuselage.ts';
 export type { PageSnapshotHost } from './fuselage.ts';
 export { file_ref } from './file-ref.ts';
+export { default as ConnectionBadge } from './ConnectionBadge.svelte';
 export { default as Connections } from './Connections.svelte';
 export { default as IntegrationSetup } from './IntegrationSetup.svelte';
 export type { IntegrationOffer } from '../protocol/schema.ts';

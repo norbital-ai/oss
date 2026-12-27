@@ -46,16 +46,21 @@ function historical_descriptor(value: Json): Json {
 		descriptor['shape'] = historical_descriptor(value['shape']);
 	return descriptor;
 }
-const ComputedHistoryKind = Schema.Struct({
-	kind: Schema.Literals(['text', 'int', 'decimal', 'money', 'bool', 'date', 'instant']),
-	scale: Schema.optionalKey(Schema.Number)
-});
+const ComputedHistoryKind = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal('enum'), values: Schema.NonEmptyArray(Schema.String) }),
+	Schema.Struct({
+		kind: Schema.Literals(['text', 'int', 'decimal', 'money', 'bool', 'date', 'instant']),
+		scale: Schema.optionalKey(Schema.Number)
+	})
+]);
 const computedHistoryKind = (spec: typeof ComputedHistoryKind.Type): FieldSpec => {
 	switch (spec.kind) {
 		case 'decimal':
 			return { kind: 'decimal', scale: spec.scale ?? 2, optional: true };
 		case 'text':
 			return { kind: 'text', optional: true };
+		case 'enum':
+			return { kind: 'enum', values: spec.values, optional: true };
 		case 'int':
 			return { kind: 'int', optional: true };
 		case 'money':

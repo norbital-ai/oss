@@ -451,15 +451,19 @@ export const KindSpec: Schema.Codec<KindSpec> = /* @__PURE__ */ (() => {
 		Schema.Struct({ kind: Schema.Literal('record'), ...base, of: Nested })
 	]);
 })();
-const COMPUTED_KIND_LITERALS = Schema.Literals([
-	'text',
-	'int',
-	'decimal',
-	'money',
-	'bool',
-	'date',
-	'instant'
-]);
+/**
+ * A computed field: the kind its expression answers (an `enum` with the words it may be), and `how`, the expression as its
+ * author wrote it or as it compiled.
+ */
+export const computed_field = <How extends Schema.Struct.Fields>(how: How) =>
+	Schema.Union([
+		Schema.Struct({ kind: Schema.Literal('enum'), values: Schema.Array(Schema.String), ...how }),
+		Schema.Struct({
+			kind: Schema.Literals(['text', 'int', 'decimal', 'money', 'bool', 'date', 'instant']),
+			scale: Schema.optionalKey(Schema.Number),
+			...how
+		})
+	]);
 /** What the catalog reads of a table: its fields and computed fields, its key and audit columns, and its search. */
 const CatalogStrings = Schema.Array(Schema.String);
 const CatalogIndex = Schema.Struct({
@@ -472,7 +476,7 @@ export const CatalogTable = Schema.Struct({
 	fields: Schema.Record(Schema.String, KindSpec),
 	record_label: Schema.optional(Schema.String),
 	label_link: Schema.optional(Schema.Struct({ model: Schema.String, record: Schema.String, targets: CatalogStrings })),
-	computed: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ kind: COMPUTED_KIND_LITERALS }))),
+	computed: Schema.optional(Schema.Record(Schema.String, computed_field({}))),
 	key: Schema.optional(Schema.Union([Schema.Literals(['uuid', 'text', 'identity']), Schema.NonEmptyArray(Schema.String)])),
 	audit: Schema.optional(Schema.Literal(true)),
 	through: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ table: Schema.String, from: Schema.String, to: Schema.String }))),
@@ -674,7 +678,7 @@ export function catalog_of(
 		for (const [n, k] of Object.entries(spec.fields))
 			if (k.kind !== 'ref' || k.many === true) f.set(n, field_info(n, k));
 		for (const [n, c] of Object.entries(spec.computed ?? {}))
-			f.set(n, field_info(n, { kind: c.kind }, { computed: true }));
+			f.set(n, field_info(n, c, { computed: true }));
 		fields.set(name, f);
 		one.set(name, new Map());
 		many.set(name, new Map());

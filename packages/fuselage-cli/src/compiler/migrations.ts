@@ -230,8 +230,8 @@ const runtimeTriggers = (
 
 /**
  * Re-derive each column a Fuselage release derives otherwise (a generated column's expression, a column the database
- * keeps) on an existing table, the columns new to it, each index on them and their backfills, and each index it adds:
- * an unchanged schema snapshot cannot see them. Dropped before created, in rank order; a generated column reading a
+ * keeps) on an existing table, the columns new to it, each index on them and their backfills, and each index it adds or
+ * no longer keeps: an unchanged schema snapshot cannot see them. Dropped before created, in rank order; a generated column reading a
  * backfilled one is added after the backfill, so each row is computed once and the table rewritten once, leaving none
  * of the row versions the backfill replaced.
  */
@@ -267,7 +267,12 @@ const derivedColumns = (
 		o.rank === 'column' && o.deps.slice(1).some((c) => filled.has(`${o.table}.${c}`))
 			? RANK.backfill + 0.5
 			: RANK[o.rank];
+	const before = kindLines('index', held);
+	const wanted = kindLines('index', declared);
 	return [
+		...[...kindLines('index', replayed).keys()]
+			.filter((name) => before.has(name) && !wanted.has(name))
+			.map((name) => `drop index if exists ${q(name)}`),
 		...rebuilt.flatMap((o) =>
 			o.rank === 'column' && o.drop !== null && now.has(`${o.table}.${o.deps[0] ?? ''}`) ? [o.drop] : []
 		),

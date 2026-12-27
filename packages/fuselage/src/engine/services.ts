@@ -7,6 +7,7 @@
 import { Context } from 'effect';
 import type { Effect, Option, PubSub, Scope, Stream } from 'effect';
 import type { Json } from '../decl/values.ts';
+import type { LogsRead } from '../decl/workspace-client.ts';
 import type { FacilityMember } from '../decl/runtime/facility-members.ts';
 import type {
 	AiModel,
@@ -832,11 +833,6 @@ export type LinksShape = {
 		to: string,
 		on: boolean
 	) => Effect.Effect<void, FacilityFailure | Unavailable>;
-	/** A link's durable status onto the instance row, when it changed. */
-	readonly status: (
-		instance: string,
-		patch: { readonly [key: string]: Json }
-	) => Effect.Effect<void, EngineError>;
 	/** A provider's refusal of the message is `SendRefused` (permanent or retried). */
 	readonly send: (
 		instance: string,
@@ -913,6 +909,10 @@ export type CrossCall =
 	| ({ readonly _tag: 'send'; readonly to: string | null; readonly message: Json } & Bins)
 	/** `ctx.request`: `to` is the automation's target, `null` in a sync or integration body (its instance). */
 	| { readonly _tag: 'request'; readonly to: string | null; readonly operation: Json }
+	/** `ctx.sync_control`: a remote sync's "Sync now". */
+	| { readonly _tag: 'sync_control'; readonly model: string; readonly sync: string; readonly input: Json }
+	/** `ctx.logs.list`. */
+	| { readonly _tag: 'logs.list'; readonly read: LogsRead }
 	/** `ctx.progress` (automations only). */
 	| { readonly _tag: 'progress'; readonly progress: Json }
 	/** `scan.checkpoint`: durable checkpoint + chunk-scoped readGuard reset at each 2-arg `ctx.query.<model>(read, onBatch)` boundary. */

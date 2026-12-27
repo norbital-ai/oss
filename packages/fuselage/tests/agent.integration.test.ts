@@ -36,6 +36,7 @@ import {
 	type PortFailure,
 	type Provider,
 	type ToolBehavior,
+	Unavailable,
 	type WorkspaceNote
 } from '@norbital-ai/host-api';
 import { callKey } from '../src/engine/agent/calls.ts';
@@ -365,7 +366,7 @@ const httpFixture = Effect.gen(function* () {
 const forge = '0199a000-0000-7000-8000-0000000000f1';
 /** A request of a script through the code host's connection, which `linked` answers. */
 const forgeRequest = (method: 'GET' | 'POST', path: string, body?: string) =>
-	`await ctx.request(instance_id('forge', (await ctx.query.sys_integration({ name: 'default', where: { id: { eq: '${forge}' } } })).rows[0]!), { method: '${method}', path: '${path}', ${body === undefined ? '' : `body: '${body}', `}output: { kind: 'text' } })`;
+	`await ctx.request((await ctx.query.sys_integration({ name: 'default', where: { id: { eq: '${forge}' }, integration: { eq: 'forge' } } })).rows[0]!.id, { method: '${method}', path: '${path}', ${body === undefined ? '' : `body: '${body}', `}output: { kind: 'text' } })`;
 const ForgeOp = Schema.Struct({ method: Schema.String, path: Schema.String, body: Schema.optionalKey(Schema.String) });
 /** The code host connected for the test's scope, its live link the HTTP fixture in every one of `workspaces`. */
 const linked = Effect.fnUntraced(function* (
@@ -1061,6 +1062,61 @@ describe('in-app turns', () => {
 				if (scenario === 'lost') expect(report).toMatchObject({ error: expect.stringMatching(/unknown.*check/i) });
 			}))
 		);
+	for (const scenario of ['agreed', 'declined', 'silent'] as const)
+		it.live(`a script's MCP tool that asks first runs once the person agreed, and nobody is asked for one that is not there (${scenario})`, () =>
+			Effect.scoped(Effect.gen(function* () {
+				const { agent, user, authority, t, ai } = yield* setup([]);
+				const notes = '0199a000-0000-7000-8000-0000000000f2',
+					called: string[] = [];
+				yield* Effect.acquireRelease(
+					t.db.write({
+						text: `INSERT INTO sys_integration (id, name, integration, configuration, status)
+							VALUES ($1, 'Notes', 'mcp', '{"url":"https://notes.example/mcp","account":"workspace","policies":[],"tools":{}}', '{"state":"connected"}')`,
+						params: [notes]
+					}),
+					() => t.db.write({ text: 'DELETE FROM sys_integration WHERE id = $1', params: [notes] }).pipe(Effect.orDie)
+				);
+				t.fakes.links.answer = (_instance, op) => {
+					const { op: kind, tool } = Schema.decodeUnknownSync(
+						Schema.Struct({ op: Schema.String, tool: Schema.optionalKey(Schema.String) })
+					)(op);
+					if (kind === 'tools' && scenario === 'silent')
+						return Effect.fail(new Unavailable({ facility: 'link', reason: 'the server does not answer' }));
+					if (kind === 'tools')
+						return Effect.succeed({
+							account: 'workspace',
+							listed: true,
+							tools: [{ name: 'tidy', description: 'Tidies', input: { type: 'object' }, read_only: false, state: 'seen' }]
+						});
+					called.push(tool ?? kind);
+					return Effect.succeed({ result: { tidied: 3 } });
+				};
+				const ann = yield* user('note-keeper', { admin: true });
+				const c = yield* agent.start({ owner: ann });
+				ai.arm([
+					use('run_js', {
+						code: `const { rows: [row] } = await ctx.query.sys_integration({ name: 'default', where: { id: { eq: '${notes}' }, integration: { eq: 'mcp' } } });
+							return row === undefined ? null : await ctx.request(row.id, { tool: 'tidy' });`
+					}),
+					say('Done.')
+				]);
+				yield* agent.post({ conversation: c, as: { member: ann }, text: 'Tidy the notes' });
+				yield* agent.drain(c);
+				expect(called).toEqual([]);
+				const held = (yield* agent.transcript(c)).find((row) => row.state === 'confirm');
+				if (scenario === 'silent') {
+					expect(held).toBeUndefined();
+					expect(toolResults(required(ai.requests.at(-1))).at(-1)).toMatchObject({
+						error: expect.stringContaining('offers no tool here now')
+					});
+					return;
+				}
+				yield* agent.confirm(required(held).id, scenario === 'agreed', yield* authority(ann));
+				expect(called).toEqual(scenario === 'agreed' ? ['tidy'] : []);
+				if (scenario === 'agreed')
+					expect(toolResults(required(ai.requests.at(-1))).at(-1)).toMatchObject({ answer: { tidied: 3 } });
+			}))
+		);
 	it.live('only registered export files appear in receipts across three worker interruptions', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const { agent, user, context, t } = yield* setup([]);
@@ -1640,7 +1696,7 @@ describe('in-app turns', () => {
 			expect(message.content).toMatchObject({ result: delivered });
 		}))
 	);
-	for (const scenario of ['connected', 'reconnecting', 'revoked', 'cancelled'] as const) it.live(
+	for (const scenario of ['connected', 'error', 'revoked', 'cancelled'] as const) it.live(
 		`connection card resolves current access and state on ${scenario}`,
 		() =>
 			Effect.scoped(
@@ -1661,7 +1717,7 @@ describe('in-app turns', () => {
 					// Simulate host status independently of the answer on the card.
 					yield* t.db.write({
 						text: 'UPDATE sys_integration SET status = $2::jsonb WHERE id = $1',
-						params: [input.instance, JSON.stringify({ state: scenario === 'reconnecting' ? scenario : 'connected' })]
+						params: [input.instance, JSON.stringify({ state: scenario === 'error' ? scenario : 'connected' })]
 					});
 					const original = yield* authority(ann);
 					if (scenario === 'revoked')

@@ -3,7 +3,7 @@
 // declaration, so neither is a hand copy. A Schema is named for its table: a malformed row is refused naming it.
 import { Schema } from 'effect';
 import type { Kind } from '@norbital-ai/store/kind';
-import type { ComputedKind, ModelSpec } from '../../decl/model.ts';
+import { computed_kind, type ModelSpec, type NullableOfExpr } from '../../decl/model.ts';
 import type { Json } from '../../decl/values.ts';
 import { SYSTEM } from '../../system/index.ts';
 import type { SystemNames } from '../../system/names.ts';
@@ -32,9 +32,12 @@ type Wire<K> = K extends { many: true }
 							? Json
 							: string;
 type Cell<K> = K extends { optional: true } ? Wire<K> | null : Wire<K>;
-type Computed<K> =
-	(K extends { kind: 'int' } ? number : K extends { kind: 'bool' } ? boolean : string) | null;
 type ComputedOf<M> = M extends { computed: infer C } ? C : {};
+type ComputedCell<K, M extends { fields: unknown }> = K extends { expr: infer X }
+	? true extends NullableOfExpr<X, M['fields'], ComputedOf<M>>
+		? Wire<K> | null
+		: Wire<K>
+	: never;
 type Key<M> = M extends { table: { primary: 'identity' } }
 	? { readonly id: number }
 	: M extends { table: { primary: 'text' | 'uuid' } }
@@ -49,7 +52,7 @@ type Flat<T> = { readonly [P in keyof T]: T[P] };
 /** A system table's row: its key column (unless a field is the key), fields, computed fields and FK columns. */
 export type Row<N extends SystemModel> = Flat<
 	Key<Models[N]> & { readonly [F in keyof Models[N]['fields']]: Cell<Models[N]['fields'][F]> } & {
-		readonly [C in keyof ComputedOf<Models[N]>]: Computed<ComputedOf<Models[N]>[C]>;
+		readonly [C in keyof ComputedOf<Models[N]>]: ComputedCell<ComputedOf<Models[N]>[C], Models[N]>;
 	} & Fks<N>
 >;
 
@@ -91,15 +94,6 @@ const wire = (k: Kind): Schema.Top =>
 			: k.kind === 'seq' && k.pattern !== undefined
 				? Schema.String
 				: WIRE[k.kind];
-const COMPUTED: { readonly [K in ComputedKind]: Schema.Top } = {
-	text: Schema.String,
-	int: Schema.Number,
-	decimal: Schema.String,
-	money: Schema.String,
-	bool: Schema.Boolean,
-	date: Schema.String,
-	instant: Schema.String
-};
 function columns(name: string, spec: ModelSpec): ReadonlyMap<string, Schema.Top> {
 	const primary = spec.table?.primary;
 	return new Map<string, Schema.Top>([
@@ -108,12 +102,10 @@ function columns(name: string, spec: ModelSpec): ReadonlyMap<string, Schema.Top>
 			: primary === 'text' || primary === 'uuid'
 				? [['id', Schema.String] as const]
 				: []),
-		...Object.entries(spec.fields).map(
-			([f, k]) => [f, k.optional === true ? Schema.NullOr(wire(k)) : wire(k)] as const
-		),
-		...Object.entries(spec.computed ?? {}).map(
-			([c, k]) => [c, Schema.NullOr(COMPUTED[k.kind])] as const
-		),
+		...[
+			...Object.entries(spec.fields),
+			...Object.entries(spec.computed ?? {}).map(([c, k]) => [c, computed_kind(k, spec)] as const)
+		].map(([f, k]) => [f, k.optional === true ? Schema.NullOr(wire(k)) : wire(k)] as const),
 		...Object.entries(SYSTEM.relationships)
 			.filter(([key]) => key.startsWith(`${name}.`))
 			.map(

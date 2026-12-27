@@ -16,7 +16,7 @@ import type { GuestShape } from '../services.ts';
 import { prepareSend, sendPiece } from '../conversations/outbound.ts';
 import { stableId } from '../conversations/store.ts';
 import { parse_rate } from '../access/rate.ts';
-import { type DatabaseRequest, ImportStart, InstanceState, Port } from '@norbital-ai/host-api';
+import { type DatabaseRequest, ImportStart, InstanceState, Port, type PortFailure } from '@norbital-ai/host-api';
 import { canonical } from '@norbital-ai/store';
 import { KindSchema } from '@norbital-ai/store/kind';
 import type { EngineManifest } from '../manifest.ts';
@@ -31,10 +31,12 @@ import {
 	type DriverContract,
 	type IntegrationSpec
 } from '../../decl/runtime/integration.ts';
+import { ConnectionState, ConnectionStatus } from '../../decl/runtime/connection.ts';
 import { SYSTEM } from '../../system/index.ts';
 import {
 	LIMITS,
 	cross_failure,
+	port_failure,
 	type Bindings,
 	type CrossAnswer,
 	type EngineActor,
@@ -293,7 +295,8 @@ export type Instance = {
 	owner: string | null;
 	active: boolean;
 	configuration: Json;
-	status: Json;
+	status: ConnectionStatus | null;
+	state: ConnectionState;
 };
 const InstanceSchema = Schema.Struct({
 	id: Schema.String,
@@ -302,7 +305,8 @@ const InstanceSchema = Schema.Struct({
 	owner: Schema.NullOr(Schema.String),
 	active: Schema.Boolean,
 	configuration: Schema.Json,
-	status: Schema.Json
+	status: Schema.NullOr(ConnectionStatus),
+	state: ConnectionState
 });
 export const instancesOf = (
 	manifest: EngineManifest,
@@ -311,7 +315,7 @@ export const instancesOf = (
 ) =>
 	db
 		.rows(InstanceSchema, {
-			text: `SELECT id, name, integration, owner, active, configuration, status FROM sys_integration WHERE ${'ids' in where ? 'id IN (SELECT jsonb_array_elements_text($1::jsonb))' : 'integration = $1'} ORDER BY id`,
+			text: `SELECT id, name, integration, owner, active, configuration, status, state FROM sys_integration WHERE ${'ids' in where ? 'id IN (SELECT jsonb_array_elements_text($1::jsonb))' : 'integration = $1'} ORDER BY id`,
 			params: ['ids' in where ? JSON.stringify(where.ids) : where.integration]
 		})
 		.pipe(
@@ -447,7 +451,7 @@ export const restore_instance = Effect.fn('Integrations.restore_instance')(
 );
 
 /** Every change of a connection's state passes here, so here it is logged. */
-export const writeStatus = (instance: string, patch: { readonly [key: string]: Json }) =>
+export const writeStatus = (instance: string, patch: ConnectionStatus) =>
 	Effect.gen(function* () {
 		const manifest = yield* Manifest,
 			db = yield* TenantDb,
@@ -458,9 +462,9 @@ export const writeStatus = (instance: string, patch: { readonly [key: string]: J
 			at = new Date(yield* Clock.currentTimeMillis).toISOString(),
 			p = c.p(patch),
 			base = `coalesce(i.status, '{}'::jsonb) || ${p}::jsonb`;
-		// Concurrent feeds own separate entries. Merge under the row lock and remove only the reset feed.
-		const merged = Predicate.isObject(patch.observed) && Object.keys(patch.observed).length > 0
-			? `${base} || jsonb_build_object('observed', jsonb_strip_nulls(coalesce(i.status -> 'observed', '{}'::jsonb) || (${p}::jsonb -> 'observed')))`
+		// Concurrent feeds own separate entries: merged under the row lock.
+		const merged = patch.observed !== undefined && Object.keys(patch.observed).length > 0
+			? `${base} || jsonb_build_object('observed', coalesce(i.status -> 'observed', '{}'::jsonb) || (${p}::jsonb -> 'observed'))`
 			: base;
 		const since = `CASE WHEN ${p}::jsonb -> 'state' IS NOT NULL AND i.status -> 'state' IS DISTINCT FROM ${p}::jsonb -> 'state' THEN jsonb_build_object('since', ${c.p(at)}::text) ELSE '{}'::jsonb END`;
 		capturePiece(c,
@@ -577,6 +581,8 @@ type RequestConfig = {
 	manifest: EngineManifest;
 	db: TenantDbShape;
 	links: Drivers['Service'];
+	/** Calls one of an MCP server's tools as the caller may; a sync's or an integration's body has none to call. */
+	tool?: (op: Json) => Effect.Effect<CrossAnswer, PortFailure | EngineError>;
 };
 /** When an instance's next request may start (its `rate`), and until when its provider asked us to wait (`Retry-After`). */
 type Pace = { next: number; blocked: number };
@@ -611,11 +617,15 @@ export const instanceRequest = (
 		const instance = yield* known ??
 			instancesOf(cfg.manifest, cfg.db, { ids: [to] }).pipe(Effect.map(([first]) => first));
 		if (instance === undefined) return cross_failure('invalid_input', `No integration instance '${to}'.`);
-		const kind = requestKind(instance.definition);
-		if (kind === undefined)
+		const kind = requestKind(instance.definition),
+			offers = driver_of(instance.definition).tools !== undefined,
+			tool = offers ? cfg.tool : undefined;
+		if (kind === undefined && tool === undefined)
 			return cross_failure(
 				'invalid_input',
-				`'${to}' is a ${driver_name(instance.definition)} instance; it takes no request.`
+				offers
+					? `'${to}' is an MCP server that offers no tool here now.`
+					: `'${to}' is a ${driver_name(instance.definition)} instance; it takes no request.`
 			);
 		// a member's own account answers only its definition's bodies (they pass `known`), never an automation
 		if (instance.owner !== null && known === undefined)
@@ -628,6 +638,12 @@ export const instanceRequest = (
 				ok: false,
 				error: { kind: 'unavailable', facility: `request ${to}`, reason: `'${to}' is paused` }
 			};
+		if (tool !== undefined)
+			return yield* tool(op).pipe(
+				Effect.catchTag(['Unavailable', 'FacilityFailure'], (error) =>
+					Effect.succeed<CrossAnswer>({ ok: false, error: port_failure(error) })
+				)
+			);
 		const decode: Effect.Effect<DatabaseRequest | typeof HttpOp.Type, FuselageError> =
 			kind === 'database'
 				? validate_database_request(op)

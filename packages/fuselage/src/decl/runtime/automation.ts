@@ -48,6 +48,7 @@ import type {
 	RunTrigger,
 	Schedule,
 	ScheduleTrigger,
+	RunLogs,
 	Send,
 	TimeTrigger,
 	Unschedule,
@@ -56,6 +57,7 @@ import type {
 	Written
 } from './facilities.ts';
 import type { AutomationInputFields, AutomationInputOf, ValidAutomationInputs } from './automation-input.ts';
+import type { SyncControl } from './sync.ts';
 
 type Macro = '@yearly' | '@annually' | '@monthly' | '@weekly' | '@daily' | '@hourly';
 type Fields<S, N extends unknown[] = [0]> = S extends `${string} ${infer R}`
@@ -354,6 +356,8 @@ type RunCtx<A, Tools extends boolean> = Omit<Clock, 'actor'> &
 		notify: Notify;
 		send: Send;
 		request: Request;
+		sync_control: SyncControl;
+		logs: RunLogs;
 		web: Web;
 		files: Files;
 		/** This run's own browser tab; it closes when the run's scope ends. */

@@ -443,6 +443,8 @@ const lift = (call: Call, raw: unknown): unknown => {
 				send: cross('send'),
 				progress: cross('progress'),
 				request: cross('request', 'facility'),
+				sync_control: cross('sync_control', 'act'),
+				logs: { list: cross('logs.list', 'read') },
 				web: { read: facility('web.read') },
 				files: {
 					meta: facility('files.meta'), get: facility('files.get'), url: facility('files.url'),

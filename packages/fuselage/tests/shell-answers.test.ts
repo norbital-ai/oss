@@ -221,7 +221,7 @@ const settings = {
 			listen: null,
 			classifier: null,
 			active: true,
-			status: { state: 'ready' },
+			status: { state: 'connected' },
 			configuration: { from: 'a@example.test' },
 			revision: 1,
 			delivery: {

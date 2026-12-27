@@ -364,5 +364,6 @@ it('distinguishes services sharing a transport while preserving personal provide
 	const names = ['mcp', 'inventory', 'dispatch'].map((name) => connectionLabel(name, transport));
 	expect(new Set(names).size).toBe(3);
 	expect(names[0]).toBe('MCP server');
+	expect(connectionLabel('whatsapp')).toBe('WhatsApp');
 	expect(connectionLabel('personal_whatsapp', { driver: 'whatsapp', scope: 'personal' })).toBe('WhatsApp');
 });

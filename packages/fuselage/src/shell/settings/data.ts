@@ -6,6 +6,7 @@ import { FuselageError } from '../../protocol/errors.ts';
 import type { SecretsShape } from '../../engine/secrets.ts';
 import type { EngineManifest } from '../../engine/manifest.ts';
 import type { Authority } from '../../engine/contracts.ts';
+import { ConnectionStatus } from '../../decl/runtime/connection.ts';
 import type { Json } from '../../decl/values.ts';
 import {
 	allows_personal,
@@ -60,7 +61,7 @@ const InstanceRow = Schema.Struct({
 	active: Schema.Boolean,
 	listen: Schema.NullOr(ListeningScope),
 	classifier: Schema.NullOr(ClassifierConfigSchema),
-	status: Schema.Json,
+	status: Schema.NullOr(ConnectionStatus),
 	configuration: Schema.Json,
 	revision: Schema.Number
 });
@@ -131,7 +132,7 @@ export type Settings = {
 		active: boolean;
 		listen: ListeningScope | null;
 		classifier: ClassifierConfig | null;
-		status: Json;
+		status: ConnectionStatus | null;
 		configuration: Json;
 		/** The row's revision as read: a delete is guarded by it. */
 		revision: number;

@@ -261,6 +261,8 @@ describe('source edits on the panel', () => {
 		});
 	});
 	it('names what a memory lookup looked for: its question, else its dates', () => {
+		expect(stepView('request', { to: 'notes', op: { tool: 'archive_note', input: { id: 1 } } })).toMatchObject({ verb: 'Archive note' });
+		expect(stepView('request', { to: 'erp', op: { method: 'POST', path: '/orders' } })).toMatchObject({ verb: 'Sent a request', target: '/orders' });
 		expect(stepView('memory', { search: 'payment terms' })).toMatchObject({ verb: 'Looked in memory for', target: 'payment terms' });
 		expect(stepView('memory', { updated: { from: '2026-12-01', to: '2026-12-07' } })).toMatchObject({
 			target: '2026-12-01 – 2026-12-07'

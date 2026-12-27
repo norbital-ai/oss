@@ -10,7 +10,7 @@ import type {
 	Written as WrittenSchema
 } from '../protocol/schema.ts';
 import type { FuselageError } from '../protocol/errors.ts';
-import { HOST_LIMITS, type FacilityFailure, type Unavailable } from '@norbital-ai/host-api';
+import { HOST_LIMITS, type FacilityFailure, type PortFailure, type Unavailable } from '@norbital-ai/host-api';
 import type { MessageValues } from '../decl/errors/refusal.ts';
 import type { Json } from '../decl/values.ts';
 import type { Pred } from '@norbital-ai/store';
@@ -313,6 +313,15 @@ export const cross_failure = (code: string, message: string): CrossAnswer => ({
 	ok: false,
 	error: { kind: 'fuselage', code, message }
 });
+/** A port's failure as it crosses to a guest. */
+export const port_failure = (error: PortFailure): FacilityError =>
+	error._tag === 'Unavailable'
+		? { kind: 'unavailable', facility: error.facility, reason: error.reason }
+		: {
+				kind: error.kind,
+				message: error.message,
+				...(error.status === undefined ? {} : { status: error.status })
+			};
 export type GuestOutcome =
 	| { kind: 'ok'; output: Json }
 	/**

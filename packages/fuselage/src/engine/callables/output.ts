@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect';
 import { default_fields } from '@norbital-ai/store';
 import type { OutputKind } from '@norbital-ai/store/kind';
 import type { Json } from '@norbital-ai/store';
-import { nullable_of_expr } from '../../decl/model.ts';
+import { computed_kind } from '../../decl/model.ts';
 import { kind_output, output_value, type OutputContract, type OutputValueContract, type OutputField } from '../../protocol/output-contract.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { catalog_of } from '../access/pred.ts';
@@ -41,27 +41,9 @@ export function output_contract(manifest: EngineManifest, output: OutputKind | u
 						};
 						if (relation.optional === true) member = { kind: 'nullable', value: member };
 					} else if (declared !== undefined) member = resolve(declared);
-					else if (computed !== undefined) {
-						const computedKind = ((): OutputKind => {
-							switch (computed.kind) {
-								case 'decimal':
-									return { kind: 'decimal', scale: computed.scale ?? 0 };
-								case 'text':
-									return { kind: 'text' };
-								case 'int':
-									return { kind: 'int' };
-								case 'money':
-									return { kind: 'money' };
-								case 'bool':
-									return { kind: 'bool' };
-								case 'date':
-									return { kind: 'date' };
-								case 'instant':
-									return { kind: 'instant' };
-							}
-						})();
-						member = resolve(computedKind);
-						if (model === undefined || nullable_of_expr(computed.expr, model)) member = { kind: 'nullable', value: member };
+					else if (computed !== undefined && model !== undefined) {
+						const { optional, ...one } = computed_kind(computed, model);
+						member = optional === true ? { kind: 'nullable', value: resolve(one) } : resolve(one);
 					} else if (name === 'revision') member = resolve({ kind: 'int' });
 					else if (name === 'created_at' || name === 'updated_at') member = resolve({ kind: 'instant' });
 					else if (name === 'created_by' || name === 'updated_by') member = { kind: 'nullable', value: identity('sys_user') };

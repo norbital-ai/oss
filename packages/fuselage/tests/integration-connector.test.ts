@@ -17,8 +17,11 @@ import type { InstanceStatus, LinkStatus, ProviderChoice } from '@norbital-ai/ho
 import type { IntegrationClient } from '../src/page/integrations.ts';
 import IntegrationCard from '../src/page/IntegrationCard.svelte';
 import type { ConnectionDetailsProps } from '../src/shell/integration/setup.ts';
+import ConnectionBadge from '../src/page/ConnectionBadge.svelte';
 import {
 	connectionHealth,
+	connectionsStanding,
+	type ConnectionRow,
 	listedConnections,
 	resolveConnectionState
 } from '../src/page/connection-fsm.ts';
@@ -534,4 +537,78 @@ it('a card shows no health until it is connected', async () => {
 	});
 	await vi.waitFor(() => expect(phase(el)).toBe('not_connected'));
 	expect(el.querySelector('[data-connection-health]')).toBeNull();
+});
+
+const connection = (id: string, more: Partial<ConnectionRow> = {}): ConnectionRow => ({
+	id,
+	name: id,
+	state: 'connected',
+	status: { state: 'connected', since: '2026-12-01T00:00:00.000Z' },
+	...more
+});
+const failing = connection('failing', {
+	status: {
+		state: 'connected',
+		health: { state: 'attention', message: 'Login refused' },
+		failing: { 'orders.sync.erp': '2026-12-27T00:00:00.000Z' }
+	}
+});
+const unpaired = connection('unpaired', { state: 'unpaired', status: null }),
+	broken = connection('broken', { state: 'error', status: { state: 'error', error: 'Host not found' } }),
+	paused = connection('paused', { state: 'paused' });
+
+it('one badge says the worst of an integration’s connections, and passes over a paused one beside a live one', () => {
+	const said = (...rows: readonly ConnectionRow[]) => {
+		const { label, tone } = connectionsStanding(rows, (key) => key, () => '1 day ago');
+		return [label, tone];
+	};
+	expect(said()).toEqual(['Not connected', 'neutral']);
+	expect(said(connection('a'))).toEqual(['Connected', 'success']);
+	expect(said(connection('a'), paused)).toEqual(['Connected', 'success']);
+	expect(said(paused)).toEqual(['Paused', 'warning']);
+	expect(said(unpaired)).toEqual(['Not connected', 'neutral']);
+	expect(said(connection('a'), unpaired)).toEqual(['Needs review', 'warning']);
+	expect(said(connection('a'), failing)).toEqual(['Sync failing · 1 day ago', 'destructive']);
+	expect(said(connection('a'), broken)).toEqual(['Error', 'destructive']);
+	expect(connectionsStanding([broken], (key) => key, () => '').each[0]?.facts).toEqual([
+		{ group: 'connection', label: 'Error', value: { kind: 'text', text: 'Host not found' } }
+	]);
+});
+
+it('a page’s badge reads its integration’s connections, opens their details, and is not there for who may not read them', async () => {
+	const asked: unknown[] = [];
+	const badge = async (rows: readonly ConnectionRow[] | undefined, grant = true) => {
+		const target = document.createElement('div');
+		document.body.append(target);
+		const ctx = {
+			locale: 'en',
+			catalog: grant ? { sys_integration: {} } : {},
+			query: {
+				sys_integration: (request: unknown) => {
+					asked.push(request);
+					return { current: rows === undefined ? undefined : { rows }, loading: rows === undefined, error: undefined };
+				}
+			}
+		};
+		const view = mount(ConnectionBadge, {
+			target,
+			props: { ctx, of: 'whatsapp', name: 'ERP', note: 'Last night’s figures' }
+		});
+		views.push(() => unmount(view));
+		await settle();
+		return target;
+	};
+	const well = await badge([connection('Head office')]);
+	expect(well.textContent).toContain('ERP · Connected');
+	expect(asked).toEqual([
+		{ name: 'default', where: { integration: { eq: 'whatsapp' }, owner: { is_null: true } } }
+	]);
+	const ill = await badge([broken]);
+	required(ill.querySelector<HTMLButtonElement>('[data-connection-badge="whatsapp"]')).click();
+	await settle();
+	const details = required(document.querySelector('[data-connection-health-details]')).textContent;
+	expect(details).toContain('Host not found');
+	expect(details).toContain('Last night’s figures');
+	expect((await badge([connection('a')], false)).textContent?.trim()).toBe('');
+	expect((await badge(undefined)).querySelector('.animate-pulse')).not.toBeNull();
 });

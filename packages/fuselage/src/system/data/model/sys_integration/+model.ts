@@ -1,12 +1,14 @@
 // An integration instance: one external account of one definition (a number, a mailbox, a bot, a database, a calendar
 // account). Every account is a durable runtime row; `owner` makes it personal (sync only).
-// `status` is the host's (durable transitions only; `status.failing` names each sync failing and since when); `epoch` is
-// the host's link fence and never readable. `listen` is an optional connection-level capture scope (`ListeningScope`) on
+// `state` is how it stands in one word (`ConnectionState`), worked out of `active` and the host's `status`, which keeps
+// the details (`ConnectionStatus`: durable transitions only); `epoch` is the host's link fence and never readable.
+// `listen` is an optional connection-level capture scope (`ListeningScope`) on
 // conversation integrations: messages outside it are not ingested. A member owns at most one instance of each definition.
 // Envoys attach through `sys_envoy_channel` so one paired conversation channel may serve multiple scoped envoys.
 // Managed through ordinary grants (admins bypass them): the engine checks each write against its definition
 // (`engine/integrations/instances.ts`).
 import { bind_system_model } from '../../../../decl/model.ts';
+import { ConnectionState } from '../../../../decl/runtime/connection.ts';
 
 export default bind_system_model('sys_integration')({
 	description: 'An integration instance: one external account of one integration definition.',
@@ -24,6 +26,11 @@ export default bind_system_model('sys_integration')({
 		/** What gets through a conversation integration (`ClassifierConfig`), for its envoys and automations alike; null lets everything through. */
 		classifier: { kind: 'json', optional: true },
 		status: { kind: 'json', optional: true },
+		state: {
+			kind: 'enum',
+			values: ConnectionState.literals,
+			computed: "active ? coalesce(json_text(status, 'state'), 'unpaired') : 'paused'"
+		},
 		epoch: { kind: 'text', optional: true },
 		revision: { kind: 'int', default: 1 },
 		/** The last committed edit; host status transitions leave it, so a sync's initialization generation follows edits only. */
@@ -40,6 +47,7 @@ export default bind_system_model('sys_integration')({
 				'name',
 				'owner',
 				'active',
+				'state',
 				'configuration',
 				'import_start',
 				'listen',

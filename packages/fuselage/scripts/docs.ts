@@ -67,8 +67,8 @@ const CONTRACT: { readonly [role: string]: { readonly [namespace: string]: reado
 	},
 	sync: { fuselage: ['sync', 'SyncCtx', 'SyncRow', 'Finding'] },
 	integration: {
-		fuselage: ['integration', 'IntegrationLiteral', 'Integration', 'InstanceId', 'instance_id', 'is_instance'],
-		'fuselage/page': ['Connections', 'IntegrationSetup']
+		fuselage: ['integration', 'IntegrationLiteral', 'Integration', 'InstanceId', 'ConnectionState', 'ConnectionStatus'],
+		'fuselage/page': ['ConnectionBadge', 'Connections', 'IntegrationSetup']
 	},
 	page: {
 		fuselage: ['app', 'group'],

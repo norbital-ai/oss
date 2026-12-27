@@ -26,7 +26,7 @@
 		t: (key: string) => string;
 	} = $props();
 	/** What the request's one line says, or nobody need read. */
-	const SHOWN: ReadonlySet<string> = new Set(['method', 'path', 'op', 'table', 'output']);
+	const SHOWN: ReadonlySet<string> = new Set(['tool', 'method', 'path', 'op', 'table', 'output']);
 	const request = $derived(call.name === 'request' ? object_of(call.input) : null);
 	const change = $derived(call.name === 'signed_in' ? siteChange(object_of(call.input)) : null);
 	const labels = $derived.by(() => {
@@ -77,14 +77,14 @@
 		{/each}
 	</ul>
 {:else if request !== null}
-	{@const { method, target } = requestOf(request)}
+	{@const { tool, method, target } = requestOf(request)}
 	{@const op = object_of(request['op'])}
 	<div class="space-y-1.5 px-3 py-2 text-xs" data-confirm-request>
 		{#if labels !== null}
 			<p class="font-medium text-foreground wrap-anywhere">{labels('sys_integration', text_of(request['to']))}</p>
 		{/if}
 		<div class="flex min-w-0 items-center gap-2 font-mono">
-			<Badge variant="outline" class="shrink-0">{method}</Badge>
+			<Badge variant="outline" class={tool === '' ? 'shrink-0' : 'min-w-0'}>{tool || method}</Badge>
 			<span class="min-w-0 truncate text-foreground" title={target}>{target}</span>
 		</div>
 		{#if Object.keys(op).some((part) => !SHOWN.has(part))}

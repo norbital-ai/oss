@@ -4,6 +4,7 @@
 // the implementation in `runtime.ts` and the Svelte components that run it on the ui edge.
 import { Schema, type Effect } from 'effect';
 import type { FileRef } from '@norbital-ai/store/kind';
+import { ConnectionStatus } from '../decl/runtime/connection.ts';
 import { IntegrationScope, type Attachment } from '../decl/runtime/integration.ts';
 import { ClassifierConfigSchema } from '../decl/message-import.ts';
 import { ListeningScope } from '../engine/integrations/scope.ts';
@@ -385,7 +386,7 @@ export const SettingsAnswer: Schema.Decoder<Settings> = Schema.Struct({
 				active: Schema.Boolean,
 				listen: Schema.NullOr(ListeningScope),
 				classifier: Schema.NullOr(ClassifierConfigSchema),
-				status: Schema.Json,
+				status: Schema.NullOr(ConnectionStatus),
 				configuration: Schema.Json,
 				revision: Schema.Number,
 				delivery: Schema.Struct({

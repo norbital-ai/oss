@@ -24,6 +24,7 @@ export {
 	SYSTEM_COLUMNS,
 	SYSTEM_COLUMN_SET,
 	KindSpec,
+	computed_field,
 	CatalogTable,
 	CatalogExposure,
 	DEFAULT_QUERY,
@@ -93,8 +94,6 @@ export { database_value, cells, comparable } from './read/values.ts';
 export { type Binder, type OwnPredOptions, own_pred_sql } from './write/predicate.ts';
 export { FieldSpec } from './lang/kind.ts';
 export {
-	COMPUTED_KINDS,
-	type ComputedKind,
 	type Expr,
 	ExprSchema,
 	TableSpec,

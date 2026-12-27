@@ -1068,9 +1068,10 @@ export const schema_objects = Effect.fn('Store.schema_objects')(function* (
 				}
 			}
 		}
-		const translated = Object.entries(t.spec.fields).flatMap(([name, k]) =>
-			'translate' in k ? [name] : []
-		);
+		// by name: a snapshot does not keep the order its fields were declared in
+		const translated = Object.entries(t.spec.fields)
+			.flatMap(([name, k]) => ('translate' in k ? [name] : []))
+			.toSorted();
 		if (translated.length > 0) {
 			// platform-managed: a host fills it after commit; the database removes a field's translations with its text
 			const I18N = q(I18N_COLUMN);

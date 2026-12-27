@@ -19,11 +19,13 @@ import { layered } from '../../manifest.ts';
 import type { FacilityCall } from '../../services.ts';
 import { browserProfile, signsIn } from '../browser.ts';
 import { isObj } from '../json.ts';
+import { toolAsked } from '../mcp.ts';
 import { type Consent, memberId } from './consent.ts';
 import { browserTool, convertTool, filesTool, geoTool, requestTool, signedInTool, viewPageTool, webTool } from './definitions.ts';
 import { canRead, recordFile, storeFile } from './files.ts';
 import { attach, err, type Handling, ok, reachesWeb, told } from './helpers.ts';
 import { withFiles } from './host.ts';
+import { useTool } from './mcp.ts';
 import { type AddTool, CallBytes, type ToolContext } from './types.ts';
 
 const PLANNING = 'Plan mode changes nothing: put it in the plan.';
@@ -204,23 +206,34 @@ export function bindRequest(x: ToolContext, add: AddTool, consent: Consent): voi
 	const { db, drivers, manifest } = x.engine,
 		{ authority: a } = x;
 	if (drivers?.available !== true || !reachesWeb(x)) return;
-	if (!Object.values(layered(manifest).integrations).some((one) => requestKind(one) !== undefined)) return;
+	const tools = x.mode === 'agent' && !x.child ? x.mcpTools : [];
+	if (tools.length === 0 && !Object.values(layered(manifest).integrations).some((one) => requestKind(one) !== undefined))
+		return;
 	add(requestTool, function* ({ to, op }) {
+		const offered = tools.filter((tool) => tool.instance === to);
+		if (offered.length > 0) {
+			const asked = toolAsked(offered, op);
+			return typeof asked === 'string'
+				? err(asked)
+				: yield* useTool(x, asked.tool, asked.input, () =>
+						consent.hold(requestTool.name, { to, op }, 'call an MCP tool that asks first')
+					);
+		}
+		const [one] = yield* instancesOf(manifest, db, { ids: [to] }),
+			may = one?.owner === null ? a.admin || one.definition.http?.lend === true : one?.owner === memberId(a),
+			theirs = may ? one : undefined;
 		const reads = isObj(op) && READS.has(op['method'] ?? op['op']);
 		if (!reads) {
 			if (x.mode !== 'agent') return err(PLANNING);
 			if (x.child) return err('Subagents send nothing: return what you found to the main agent.');
-			const held = consent.hold(requestTool.name, { to, op }, 'send a request through a connection');
+			// what cannot be sent is refused below, and nobody is asked
+			const held =
+				theirs === undefined || requestKind(theirs.definition) === undefined
+					? undefined
+					: consent.hold(requestTool.name, { to, op }, 'send a request through a connection');
 			if (held !== undefined) return held;
 		}
-		const theirs = instancesOf(manifest, db, { ids: [to] }).pipe(
-			Effect.map(([one]) => {
-				if (one === undefined) return undefined;
-				const may = one.owner === null ? a.admin || one.definition.http?.lend === true : one.owner === memberId(a);
-				return may ? one : undefined;
-			})
-		);
-		const answer = yield* instanceRequest({ manifest, db, links: drivers }, to, op, theirs);
+		const answer = yield* instanceRequest({ manifest, db, links: drivers }, to, op, Effect.succeed(theirs));
 		return !reads && !answer.ok && (answer.error.kind === 'upstream' || answer.error.kind === 'timeout')
 			? err(`${UNKNOWN} ${answer.error.message}`)
 			: yield* answerOf(answer);

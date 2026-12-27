@@ -646,7 +646,7 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 	);
 
 	it.live(
-		'5. Orphan-safe sys_sync_row + Schema.TaggedError message + where.in (2,500 items) + Syncs.reset',
+		'5. Orphan-safe sys_sync_row + Schema.TaggedError message + where.in (2,500 items)',
 		() =>
 			Effect.gen(function* () {
 				const f = yield* buildFixture();
@@ -721,29 +721,13 @@ describe('Unified Stream & High-Load Sync Fuzz Suite', () => {
 					message: 'SQL Server target database mismatch'
 				});
 
-				// Syncs.reset clears cursor + health cleanly
-				const resetRes = yield* f.syncs.reset('erp').pipe(Effect.provide(f.context));
-				expect(resetRes.reset).toBeGreaterThanOrEqual(2);
-				const resetRows = yield* f.db.rows(
-					Schema.Struct({ cursor: Schema.Json, health: Schema.Json }),
-					{ text: `SELECT cursor, health FROM sys_sync WHERE instance = 'erp'`, params: [] }
-				);
-				for (const r of resetRows) {
-					expect(r.cursor).toBeNull();
-					expect(r.health).toBeNull();
-				}
-
 				// where.in with 2,500 items works in 1 crossing; 10,001 items still rejected!
 				yield* f.createRows('projects', [
 					{ code: 'P-00000' },
 					{ code: 'P-02499' }
 				]);
 				const okRunId = yield* startAuto(f, 'big_in_lookup', { count: 2500 });
-				// the file's first drain also fires the two syncs this fixture makes fail
-				expect((yield* Effect.flip(f.t.run_due())).runs.map((run) => run.automation).sort()).toEqual([
-					'sheets.sync.stuck_paginate',
-					'sheets.sync.tagged_err'
-				]);
+				yield* f.t.run_due();
 				const okView = Option.getOrUndefined(
 					yield* f.runs.view(f.adminAuth, okRunId).pipe(Effect.provide(f.context))
 				);

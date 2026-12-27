@@ -165,7 +165,7 @@ import {
 	type TourPlanStreamEvent
 } from './tour.ts';
 import { signsIn } from '../engine/agent/browser.ts';
-import { logPage, runLog } from '../engine/log.ts';
+import { logPage, runLog } from '../engine/log-read.ts';
 import { auditLine, AuditRead, LogsRead } from '../protocol/workspace-client.ts';
 import { alertsState, saveAlertSettings } from '../engine/notifications/workspace.ts';
 import { WorkspaceAlerts } from '../protocol/shell-schemas.ts';
@@ -283,10 +283,6 @@ const SyncRetire = Schema.Struct({
 		Schema.NonEmptyString,
 		Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isMaxLength(250))
 	])
-});
-const SyncReset = Schema.Struct({
-	instance: Schema.NonEmptyString,
-	sync: Schema.optionalKey(Schema.NonEmptyString)
 });
 const RunId = Schema.Struct({ id: Schema.String });
 /** The workspace's logo (`null`, an `https:` URL or a `data:image/…` URL). */
@@ -1992,11 +1988,6 @@ WHERE u.id = $1`,
 				if (auth.actor.kind !== 'member')
 					return refused('forbidden', 'A member must retire a write.', 403);
 				return json({ value: yield* syncs.retire(instance, id, auth.actor.id) });
-			}
-			case 'POST /instance-sync-reset': {
-				const { instance, sync } = yield* requestBody(request, SyncReset);
-				yield* manageInstance(auth, instance);
-				return json({ value: yield* syncs.reset(instance, sync) });
 			}
 			case 'POST /audit/query': {
 				if (!auth.admin || auth.actor.kind !== 'member')

@@ -330,7 +330,9 @@ describe('fuselage check', () => {
 					policies: ['staff'],
 					on: [
 						{ model: 'sys_user', verbs: ['create', 'update'] },
-						{ model: 'sys_invitation', verbs: ['create'] }
+						{ model: 'sys_invitation', verbs: ['create'] },
+						// a computed field and a link are stored, so a write is judged by them too
+						{ model: 'sys_integration', where: { state: { eq: 'error' }, owner: { is_null: true } }, enters: true }
 					]
 				},
 				lost: {

@@ -4,7 +4,7 @@
 // which of its tools a turn is offered (none the administrator has not seen, none they turned off), and which of those
 // ask the person first (every tool that may change something, unless the administrator allowed it). A task nobody
 // attends has no person to ask or to sign in: it uses the workspace's account only, and no tool that asks.
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Option, Predicate, Schema } from 'effect';
 import {
 	type Fenced,
 	McpLinkAnswer,
@@ -15,7 +15,7 @@ import {
 	Unavailable
 } from '@norbital-ai/host-api';
 import type { Json } from '../../decl/values.ts';
-import type { Authority } from '../contracts.ts';
+import type { Authority, CrossAnswer } from '../contracts.ts';
 import type { TenantDbShape } from '../db/tenant-db.ts';
 import type { EngineError } from '../errors.ts';
 import { Drivers } from '../ports.ts';
@@ -73,7 +73,7 @@ const connected = (db: TenantDbShape) =>
 	db
 		.rows(Row, {
 			text: `SELECT id::text AS id, name, configuration FROM sys_integration
-				WHERE integration = 'mcp' AND owner IS NULL AND active AND status->>'state' = 'connected'
+				WHERE integration = 'mcp' AND owner IS NULL AND state = 'connected'
 				ORDER BY name, id`,
 			params: []
 		})
@@ -94,6 +94,8 @@ const connected = (db: TenantDbShape) =>
 				})
 			)
 		);
+
+type Server = Effect.Success<ReturnType<typeof connected>>[number];
 
 /** The servers `authority` may use. */
 export const mcpServers = (
@@ -116,40 +118,50 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 	const drivers = yield* Drivers;
 	const ask = (instance: string, server: string, op: McpLinkRequest) =>
 		drivers.request(instance, op).pipe(Port.call(`mcp:${server}.${op.op}`, wallMs));
-	const tools = Effect.fn('Mcp.tools')(function* (authority: Authority) {
-		const servers = (yield* connected(db)).filter(({ configuration }) =>
-			granted(authority, configuration)
+	/** The servers `authority` may use, `only` one of them or each. */
+	const reached = (authority: Authority, only?: string) =>
+		connected(db).pipe(
+			Effect.map((servers) =>
+				servers.filter(
+					({ instance, configuration }) =>
+						(only === undefined || instance === only) && granted(authority, configuration)
+				)
+			)
 		);
+	/** A server's tools its administrator has not turned off, as the server lists them now. */
+	const listed = Effect.fnUntraced(function* ({ instance, server, label, configuration }: Server) {
+		const { tools } = yield* ask(instance, server, { op: 'tools' }).pipe(
+			Effect.flatMap(Schema.decodeUnknownEffect(McpLinkTools))
+		);
+		return tools.flatMap((tool): McpTool[] => {
+			const rule = ruleOf(configuration.tools[tool.name], tool);
+			return rule === 'off'
+				? []
+				: [
+						{
+							instance,
+							server,
+							label,
+							name: tool.name,
+							description: tool.description,
+							input: tool.input,
+							ask: rule === 'ask'
+						}
+					];
+		});
+	});
+	const tools = Effect.fn('Mcp.tools')(function* (authority: Authority) {
 		const lists = yield* Effect.forEach(
-			servers,
-			Effect.fnUntraced(function* ({ instance, server, label, configuration }) {
+			yield* reached(authority),
+			(server) =>
 				// a server that does not answer is left out of this turn, with its failure logged
-				const listed = yield* ask(instance, server, { op: 'tools' }).pipe(
-					Effect.flatMap(Schema.decodeUnknownEffect(McpLinkTools)),
+				listed(server).pipe(
 					Effect.tapCause(Effect.logWarning),
-					Effect.option
-				);
-				if (Option.isNone(listed)) return [];
-				return listed.value.tools.flatMap((tool): McpTool[] => {
-					const rule = ruleOf(configuration.tools[tool.name], tool);
-					return rule === 'off' || (rule === 'ask' && unattended(authority))
-						? []
-						: [
-								{
-									instance,
-									server,
-									label,
-									name: tool.name,
-									description: tool.description,
-									input: tool.input,
-									ask: rule === 'ask'
-								}
-							];
-				});
-			}),
+					Effect.orElseSucceed((): McpTool[] => [])
+				),
 			{ concurrency: 4 }
 		);
-		return lists.flat();
+		return lists.flat().filter((tool) => !tool.ask || !unattended(authority));
 	});
 	/**
 	 * Calls a tool for `authority`. The row is read again: a grant, a choice or the connection itself may have changed
@@ -179,6 +191,70 @@ export const mcpConnections = Effect.fn('Mcp.connections')(function* (
 			Effect.mapError(() => unavailable(tool.server, `${tool.name} answered something unreadable`))
 		);
 	});
-	return { tools, call };
+	/**
+	 * `ctx.request(<a server's id>, { tool, input })` in a run: no person is there to be asked, so a tool that asks one is
+	 * refused, whoever's write the run follows.
+	 */
+	const request = Effect.fn('Mcp.request')(function* (
+		instance: string,
+		op: Json,
+		authority: Authority
+	): Effect.fn.Return<CrossAnswer, PortFailure | EngineError> {
+		const [server] = yield* reached(authority, instance);
+		if (server === undefined)
+			return yield* unavailable(instance, 'the server is not connected, its settings name none of these policies, or each person signs in to it themselves');
+		const offered = yield* listed(server).pipe(
+			Effect.catchTag('SchemaError', () => unavailable(server.server, 'its list of tools is unreadable'))
+		);
+		const asked = toolAsked(offered, op);
+		// the compiler holds the request's shape, so this is a tool the server no longer offers, or its administrator turned off
+		if (typeof asked === 'string') return yield* unavailable(server.server, asked);
+		if (asked.tool.ask)
+			return yield* unavailable(server.server, `${asked.tool.name} asks a person first, and none attends this run`);
+		return toolAnswer(asked.tool, yield* call(asked.tool, asked.input, authority));
+	});
+	return { tools, call, request };
 });
 export type McpConnections = Effect.Success<ReturnType<typeof mcpConnections>>;
+
+const ToolRequest = Schema.Struct({
+	tool: Schema.String,
+	input: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json))
+});
+/** The one of a server's tools a `ctx.request` names, with its input; why there is none otherwise. */
+export const toolAsked = (
+	offered: readonly McpTool[],
+	op: Json
+): { readonly tool: McpTool; readonly input: { readonly [key: string]: Json } } | string => {
+	const asked = Schema.decodeUnknownOption(ToolRequest)(op, { onExcessProperty: 'error' }),
+		tool = Option.isNone(asked) ? undefined : offered.find(({ name }) => name === asked.value.tool);
+	return Option.isNone(asked) || tool === undefined
+		? `An MCP server's request is { tool, input? }, the tool one of: ${offered.map(({ name }) => name).join(', ') || 'none it offers'}.`
+		: { tool, input: asked.value.input ?? {} };
+};
+const Failed = Schema.Struct({ isError: Schema.Literal(true) });
+const Part = Schema.Struct({ text: Schema.String });
+/** What a server said failed inside a successful transport response. */
+const failureIn = (result: Json): string => {
+	const parts = Predicate.isObject(result) && Array.isArray(result['content']) ? result['content'] : [];
+	return (
+		parts
+			.filter(Schema.is(Part))
+			.map(({ text }) => text.slice(0, 512).trim())
+			.find((reason) => reason !== '') ?? 'The MCP tool reported failure. Check its effects before retrying.'
+	);
+};
+/** A tool's reply as a request answers it: what the tool says failed, and a sign-in that is missing, fail the request. */
+export const toolAnswer = (tool: McpTool, reply: McpLinkAnswer): CrossAnswer =>
+	'sign_in' in reply
+		? {
+				ok: false,
+				error: {
+					kind: 'unavailable',
+					facility: `mcp:${tool.server}`,
+					reason: `${tool.label} takes each person's own sign-in. Give the person this link to sign in, then call it again: ${reply.sign_in}`
+				}
+			}
+		: Schema.is(Failed)(reply.result)
+			? { ok: false, error: { kind: 'upstream', message: failureIn(reply.result) } }
+			: { ok: true, value: reply.result };

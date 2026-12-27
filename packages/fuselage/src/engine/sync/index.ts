@@ -34,6 +34,7 @@ import {
 } from '../services.ts';
 import type { EngineManifest } from '../manifest.ts';
 import type { SyncEntry } from '../../decl/model.ts';
+import type { ConnectionStatus } from '../../decl/runtime/connection.ts';
 import type { Json } from '../../decl/values.ts';
 import type { WebhookDelivery } from '../../decl/runtime/integration.ts';
 import type { CronEntry, WorkspaceFault } from '@norbital-ai/host-api';
@@ -183,11 +184,6 @@ export type SyncsShape = {
 		id: string | readonly string[],
 		actor: string
 	) => Effect.Effect<{ readonly retired: number }, EngineError>;
-	/** Clears sync read cursors/health for an instance (or one sync) so it re-snapshots cleanly on the next run. */
-	readonly reset: (
-		instance: string,
-		sync?: string
-	) => Effect.Effect<{ readonly reset: number }, EngineError>;
 	/** The definition's `test` body for a paired instance: fails with the body's failure; no body passes. */
 	readonly test: (instance: string) => Effect.Effect<void, EngineError>;
 	/**
@@ -214,7 +210,7 @@ export type SyncEngine = {
 	/** A patch onto the instance's `status` (its health), when it changed. */
 	readonly status: (
 		instance: string,
-		patch: { readonly [key: string]: Json }
+		patch: ConnectionStatus
 	) => Effect.Effect<void, EngineError>;
 	/** A write that failed for good, told to the workspace's people (a read's run tells its own). */
 	readonly failed: WorkspaceNoticesShape['failed'];
@@ -383,7 +379,6 @@ export const SyncsLive = Layer.effect(
 				return { replayed: answer.replayed };
 			}),
 			invalidate: reading.invalidate,
-			reset: reading.reset,
 			page: reading.page,
 			hint: hinting.hint,
 			test: Effect.fn('Syncs.test')(function* (instance: string) {

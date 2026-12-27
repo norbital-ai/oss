@@ -3,7 +3,7 @@
 // equal to the SDK's own `QueryRow`.
 import { query_fields, query_of } from '@norbital-ai/store';
 import type { Kind } from '@norbital-ai/store/kind';
-import { nullable_of_expr } from '../../../decl/model.ts';
+import { computed_kind } from '../../../decl/model.ts';
 import { catalog_of } from '../../access/pred.ts';
 import { layered, layers, type EngineManifest } from '../../manifest.ts';
 import { queryLayers, relationsBelow } from './helpers.ts';
@@ -12,9 +12,15 @@ import { queryLayers, relationsBelow } from './helpers.ts';
 const EVERY_ROW = ['id', 'revision'] as const;
 /** Who made and last changed a row, and when: `Kept` where a row has all four. */
 export const KEPT = ['created_at', 'updated_at', 'created_by', 'updated_by'] as const;
+/** What a connection's row has by its integration: `Configured` where it has both. */
+const CONFIGURED = ['integration', 'configuration'] as const;
 /** The types a row's text names, each as the catalogue's heading says it; one names only those after it. */
 const ROW_TYPES = {
 	Kept: '{ created_at, updated_at: Instant; created_by, updated_by: Id<"sys_user"> | null }',
+	Configured: '{ integration: IntegrationName; configuration: as that integration declares it }',
+	ConnectionStatus:
+		'{ state?, since?, account?, code?, error?: string; health?: { state: "ready" | "attention"; code?, message?: string }; failing?, observed?: { [sync]: ISO text } }',
+	IntegrationName: 'a declared one, or "mcp"',
 	DatePeriod: '{ from: PlainDate; to: PlainDate | null }',
 	InstantPeriod: '{ start: Instant; end: Instant | null }',
 	PlainDate: '"2026-01-31"',
@@ -137,6 +143,8 @@ const kindText = (kind: Kind, writing: Writing): string => {
 	return kind.optional === true ? `${many} | null` : many;
 };
 
+/** What the SDK types a connection's own columns as, beyond their kinds. */
+const CONNECTION: { readonly [column: string]: string } = { integration: 'IntegrationName', status: 'ConnectionStatus | null' };
 /** A model's own column as its type: a stored field, a computed one, a link, or who made and last changed the row, and when. */
 const columnText = (m: EngineManifest, model: string, field: string, writing: Writing): string | undefined => {
 	const all = layered(m),
@@ -145,9 +153,9 @@ const columnText = (m: EngineManifest, model: string, field: string, writing: Wr
 		stored = spec?.fields[field],
 		computed = spec?.computed?.[field];
 	if (link !== undefined) return kindText({ kind: 'ref', ...link }, writing);
+	if (model === 'sys_integration' && CONNECTION[field] !== undefined) return CONNECTION[field];
 	if (stored !== undefined) return kindText(stored, writing);
-	if (spec !== undefined && computed !== undefined)
-		return `${computed.kind === 'text' ? 'string' : PLAIN[computed.kind]}${nullable_of_expr(computed.expr, spec) ? ' | null' : ''}`;
+	if (spec !== undefined && computed !== undefined) return kindText(computed_kind(computed, spec), writing);
 	if (field === 'id') return `Id<${JSON.stringify(model)}>`;
 	if (field === 'created_at' || field === 'updated_at') return 'Instant';
 	return field === 'created_by' || field === 'updated_by' ? 'Id<"sys_user"> | null' : undefined;
@@ -167,10 +175,13 @@ function rowText(m: EngineManifest, { model, query }: Read, noted: (about: strin
 			joins = relationsBelow(paths, path),
 			held = level === undefined ? [] : query_fields(level).filter((field) => !joins.includes(field)),
 			kept = KEPT.every((field) => held.includes(field)),
+			// (a joined connection is not told apart by its integration)
+			configured = path === 'sys_integration' && CONFIGURED.every((field) => held.includes(field)),
 			// (a message has an id and no revision: such a row names its own)
 			said: ReadonlySet<string> = new Set([
 				...(EVERY_ROW.every((field) => held.includes(field)) ? EVERY_ROW : []),
-				...(kept ? KEPT : [])
+				...(kept ? KEPT : []),
+				...(configured ? CONFIGURED : [])
 			]),
 			own = held.flatMap((field) => {
 				if (said.has(field)) return [];
@@ -185,7 +196,7 @@ function rowText(m: EngineManifest, { model, query }: Read, noted: (about: strin
 				return [keyText(relation), relationships[`${of}.${relation}`] === undefined ? listOf(row) : `${row} | null`] as const;
 			});
 		// a joined row has fewer fields than its model's own: its name says so
-		return noted(path === model ? of : `joined_${of}`, `${kept ? 'Kept & ' : ''}${objectText([...own, ...joined])}`);
+		return noted(path === model ? of : `joined_${of}`, `${kept ? 'Kept & ' : ''}${configured ? 'Configured & ' : ''}${objectText([...own, ...joined])}`);
 	};
 	return at(model);
 }

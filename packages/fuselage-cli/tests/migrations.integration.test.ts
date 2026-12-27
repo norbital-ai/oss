@@ -158,6 +158,34 @@ describe('committed workspace migrations', () => {
 			})
 		).pipe(Effect.provide(NodeServices.layer))
 	);
+	it.live('what keeps translations is the same in whatever order its texts are declared, so the next migration leaves it alone', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const directory = yield* root;
+				const marked: EngineManifest = {
+					...initial,
+					workspace: { ...initial.workspace, languages: ['en', 'zh'] },
+					models: {
+						entry: {
+							description: 'An entry',
+							record_label: 'record.title',
+							fields: { title: { kind: 'text', translate: true }, about: { kind: 'text', translate: true } }
+						}
+					}
+				};
+				yield* prepare_migrations(directory, marked, { kind: 'generate' });
+				yield* prepare_migrations(
+					directory,
+					{ ...marked, models: { ...marked.models, ...{ extra: initial.models['entry'] ?? expect.fail('the fixture has an entry') } } },
+					{ kind: 'generate' }
+				);
+				const { files } = yield* read_migrations(join(directory, 'migrations'));
+				expect(files).toHaveLength(2);
+				expect(files[0]?.sql).toContain('fus_i18n');
+				expect(files[1]?.sql).not.toContain('"entry"');
+			})
+		).pipe(Effect.provide(NodeServices.layer))
+	);
 	it.live('test checkpoints retain committed backfills through transitions and resets', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
@@ -332,7 +360,7 @@ describe('committed workspace migrations', () => {
 				})
 			).pipe(Effect.provide(NodeServices.layer))
 	);
-	it.live('build re-creates the native triggers a Fuselage release changed so replay verifies', () =>
+	it.live('build re-creates the native triggers a Fuselage release changed and drops the index it retired, so replay verifies', () =>
 		Effect.scoped(
 			Effect.gen(function* () {
 				const fs = yield* FileSystem.FileSystem;
@@ -356,7 +384,9 @@ describe('committed workspace migrations', () => {
 					migration_objects
 				);
 				// the previous release: row locks in the per-row trigger's argument, no statement triggers
-				const sql = fresh.file.sql
+				const sql = `${fresh.file.sql}
+create index "entry__ix__retired" on "entry" ("status");
+`
 					.replace(/^create trigger store_statement_rules_\w+ .*;\n/gm, '')
 					.replace(`on "entry" for each row execute function store_row_rules('{`, `on "entry" for each row execute function store_row_rules('{"locks":["closed"],`);
 				expect(sql).not.toBe(fresh.file.sql);
@@ -388,6 +418,7 @@ describe('committed workspace migrations', () => {
 				const runtime = bundle.files[1]?.sql ?? '';
 				expect(runtime).toContain('drop trigger if exists "store_row_rules" on "entry"');
 				expect(runtime).toContain('create trigger store_statement_rules_update after update on "entry"');
+				expect(runtime).toContain('drop index if exists "entry__ix__retired"');
 				// held history, built again: nothing duplicated, the proof stands
 				yield* prepare_migrations(directory, locked, { kind: 'generate' });
 				expect((yield* read_migrations(source)).files).toHaveLength(2);

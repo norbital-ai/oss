@@ -3,6 +3,7 @@
 import { Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
 import type { Eff, NoticeMsg } from '../ctx.ts';
+import type { ReadFailed } from '../errors.ts';
 import type { OutputOf } from '../body.ts';
 import type {
 	BrowserSnapshot,
@@ -45,6 +46,7 @@ import type {
 	Vector,
 	Zone
 } from '../values.ts';
+import type { LogLine, LogsRead } from '../workspace-client.ts';
 import type { ConversationOf, RequestOf, RequestResult, SendInput } from './integration.ts';
 import type { AutomationInputOf } from './automation-input.ts';
 import type {
@@ -250,7 +252,7 @@ export type Notice = {
 	to: readonly Recipient[];
 	/**
 	 * The channels beyond the inbox and push: `'email'` (the host's transactional mail) and active workspace-owned
-	 * conversation instances (runtime `sys_integration` rows with `owner: null`, wrapped with `instance_id`) that send
+	 * conversation instances (the `id` of a `sys_integration` row read by its `integration`, `owner: null`) that send
 	 * the notice to each staff recipient's matching `sys_user` handle.
 	 */
 	via?: readonly ('email' | InstanceId<ConversationDefinition>)[];
@@ -308,16 +310,17 @@ export type Browser = {
 type Attaching<P> = P extends { attachments?: readonly FileRef[] }
 	? Omit<P, 'attachments'> & { attachments?: readonly (FileRef | TransientFile)[] }
 	: P;
-type SendPayload<N> =
-	IsUnion<N> extends true
-		? 'error: send names one connection'
-		: [ConversationOf<IntegrationOf<N>>] extends [never]
-			? 'error: this integration carries no conversation; send goes through a conversation instance'
-			: Attaching<SendInput<IntegrationOf<N>>>;
+/** Those of `D` that carry no conversation. */
+type Silent<D> = D extends unknown ? ([ConversationOf<D>] extends [never] ? D : never) : never;
+type SendPayload<N> = [Silent<IntegrationOf<N>>] extends [never]
+	? IsUnion<ConversationOf<IntegrationOf<N>>> extends true
+		? 'error: send names connections of one kind, chat or email'
+		: Attaching<SendInput<IntegrationOf<N>>>
+	: 'error: this integration carries no conversation; send goes through a conversation instance';
 /**
  * `ctx.send` (automations and model effects; a sync `write` sends through its own instance): queues a message through
- * one conversation instance (the outbox delivers it after the run's write commits); a union-typed target is a type
- * error, and a member's personal instance refuses at run time. The returned `sys_message` id is queue admission, not
+ * one conversation instance (the outbox delivers it after the run's write commits); a target that may be a chat or a
+ * mailbox is a type error, and a member's personal instance refuses at run time. The returned `sys_message` id is queue admission, not
  * provider acceptance: keep it on the business record. An unpaired account keeps the message queued without spending
  * attempts, and pairing releases the queue, after a host restart too; order holds per account and conversation. Read
  * the message's status and `sent_at` under an explicit query grant before recording delivery or a Sent timestamp. A
@@ -325,7 +328,8 @@ type SendPayload<N> =
  * a retried run may repeat its committed sends. A confirmed send joins the conversation, so a reply continues it. The
  * payload is `SendInput<'<integration>'>` of the instance's definition.
  * @example
- * yield* ctx.send(instance_id('whatsapp', account), { to: manager_phone, text: summary });
+ * const { rows: [desk] } = yield* ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'whatsapp' }, state: { eq: 'connected' } } });
+ * if (desk !== undefined) yield* ctx.send(desk.id, { to: manager_phone, text: summary });
  */
 export type Send = <const N extends string>(
 	to: Is<N, InstanceId>,
@@ -339,10 +343,16 @@ type RequestPayload<N, O> =
 			: RequestOf<IntegrationOf<N>, O>;
 /**
  * `ctx.request` (automations, model effects and Norbius's scripts; a remote sync or pairing test requests through its own instance): a live
- * request through one `http` or `sqlserver` instance, an HTTP op (its path under the definition's base URL) or a
- * structured database program, with the credential host-side; it fails with a `FacilityFailure`, or `Unavailable`
- * while the instance is unpaired. Decode the provider's answer once. A later write of a row read before the request
- * carries that row's observed revision to its write. The op is `RequestOf<'<integration>'>` of the instance's definition.
+ * request through one `http`, `sqlserver` or `mcp` instance: an HTTP op (its path under the definition's base URL), a
+ * structured database program or one of an MCP server's tools, with the credential host-side; it fails with a
+ * `FacilityFailure`, or `Unavailable` while the instance is unpaired. Decode the provider's answer once. A later write of
+ * a row read before the request carries that row's observed revision to its write. The op is
+ * `RequestOf<'<integration>'>` of the instance's definition, which the row's own type names. In a run,
+ * an MCP server is one on the workspace's account whose settings name one of the run's policies, and a tool of it that
+ * asks a person first is refused: an administrator allows it on the connection.
+ * @example
+ * const { rows: [notes] } = yield* ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'mcp' }, name: { eq: 'Notes' } } });
+ * if (notes?.state === 'connected') yield* ctx.request(notes.id, { tool: 'search', input: { query: 'minutes' } });
  */
 export interface Request {
 	<const N extends string, const O extends InputKind = { kind: 'json' }>(
@@ -350,6 +360,17 @@ export interface Request {
 		op: RequestPayload<N, O>
 	): Eff<RequestResult<IntegrationOf<N>, O>, Failure>;
 }
+/**
+ * `ctx.logs` (automations and model effects): the log of a connection this run's policies may update, newest first, by its
+ * id or its name: what it read, sent and failed at, and who changed it. Any other fails (`ReadFailed`).
+ * @example
+ * const { rows } = yield* ctx.logs.list({ connection: kingdee.id, level: 'error', limit: 5 });
+ */
+export type RunLogs = {
+	list(
+		read: LogsRead & { readonly connection: string }
+	): Eff<{ readonly rows: readonly LogLine[]; readonly next: string | null }, ReadFailed>;
+};
 /** `ctx.web` (automations, model effects and Norbius's scripts): reads a public page's text; refuses private, loopback and link-local addresses. */
 export type Web = { read: Call<[url: string, options?: { raw?: boolean }], WebPage> };
 

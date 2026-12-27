@@ -217,8 +217,8 @@ export const connectionLabel = (
 	offer?: { readonly driver: string; readonly custom?: boolean; readonly scope?: 'personal' | 'workspace' },
 	t: (key: string) => string = (key) => key
 ) => {
-	if (offer === undefined || offer.custom) return t(humanise_word(name));
-	return offer.scope === 'personal' ? driverLabel(offer.driver, t) : t(BRANDS[name] ?? humanise_word(name));
+	if (offer?.custom) return t(humanise_word(name));
+	return offer?.scope === 'personal' ? driverLabel(offer.driver, t) : t(BRANDS[name] ?? humanise_word(name));
 };
 /** A sensible default Iconify mark for a driver when no provider icon is supplied. */
 export const driverIcon = (driver: string): string => DRIVER_ICONS[driver] ?? 'lucide:plug';

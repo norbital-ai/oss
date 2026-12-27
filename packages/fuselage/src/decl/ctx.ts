@@ -17,10 +17,12 @@ import type {
 	ExposureSpecOf,
 	FieldName,
 	HasSemantic,
+	Connected,
 	HeavyField,
 	IndexInput,
 	IndexName,
 	InstantField,
+	IntegrationName,
 	Is,
 	LayerColumn,
 	LayerField,
@@ -29,7 +31,9 @@ import type {
 	ModelName,
 	NamesPart,
 	OmittableOnInsert,
+	LinkedId,
 	OneRels,
+	OneTarget,
 	QueryName,
 	OwnedFk,
 	OwnedInverse,
@@ -300,15 +304,16 @@ type RowLevel<
 	P extends string,
 	D extends string,
 	T = PathModel<C, P>,
+	I = Id<T & string>,
 	S extends string = Joined extends true ? Exclude<SubLayer<ReadPath<C, N>, P>, OmittedAt<X, D>> : never
 > = Simplify<
-	{ readonly id: Id<T & string> } & {
+	{ readonly id: I } & {
 		readonly [
 			F in Exclude<QueryField<C, P, N>, S | 'id' | OmittedAt<X, D>> & (keyof Columns<T> | keyof OneRels<T>)
 		]: ColumnValue<T, F>;
 	} & {
 		readonly [Q in S]: Q extends keyof OneRels<T>
-			? RowLevel<C, N, X, Joined, `${P}.${Q}`, `${D}${Q}.`> | null
+			? RowLevel<C, N, X, Joined, `${P}.${Q}`, `${D}${Q}.`, OneTarget<T, Q>, LinkedId<T, Q>> | null
 			: readonly RowLevel<C, N, X, Joined, `${P}.${Q}`, `${D}${Q}.`>[];
 	}
 >;
@@ -318,19 +323,29 @@ type RowLevel<
  * @example
  * type Order = QueryRow<'orders', 'list'>;
  */
-export type QueryRow<C extends string, N = 'default', X = never> = N extends unknown
-	? RowLevel<C, N, X, true, C, ''> & RowState<C>
+export type QueryRow<C extends string, N = 'default', X = never, D = IntegrationName> = N extends unknown
+	? Connected<C, RowLevel<C, N, X, true, C, ''>, D> & RowState<C>
 	: never;
+/** The integrations a read of connections names in its `where`; each there is when it names none. */
+type IntegrationsOf<R> = R extends { readonly where: { readonly integration: infer W } }
+	? W extends { readonly eq: infer D extends IntegrationName }
+		? D
+		: W extends { readonly in: readonly (infer D extends IntegrationName)[] }
+			? D
+			: IntegrationName
+	: IntegrationName;
 /** A row as it stood at an instant, or as a write leaves it: the query's own fields, no join. */
-type FlatRow<C extends string, N, X> = N extends unknown ? RowLevel<C, N, X, false, C, ''> & RowState<C> : never;
+type FlatRow<C extends string, N, X, D> = N extends unknown
+	? Connected<C, RowLevel<C, N, X, false, C, ''>, D> & RowState<C>
+	: never;
 /** What the database works out for a row, which one still being written has no value of: numbers, roll-ups, computed fields. */
 type WorkedOut<C> = Exclude<FieldName<C>, WritableField<C>>;
 type Omitted<R> = R extends { readonly omit: readonly (infer X)[] } ? X & string : never;
 type RowOfRead<C extends string, R extends ReadBase<C>> = 'as_of' extends keyof R
 	? R['as_of'] extends 'approved' | undefined
-		? QueryRow<C, R['name'], Omitted<R>>
-		: FlatRow<C, R['name'], Omitted<R> | (R['as_of'] extends 'write' ? WorkedOut<C> : never)>
-	: QueryRow<C, R['name'], Omitted<R>>;
+		? QueryRow<C, R['name'], Omitted<R>, IntegrationsOf<R>>
+		: FlatRow<C, R['name'], Omitted<R> | (R['as_of'] extends 'write' ? WorkedOut<C> : never), IntegrationsOf<R>>
+	: QueryRow<C, R['name'], Omitted<R>, IntegrationsOf<R>>;
 /**
  * A first page's `total`: every row the read matches (scope, `where`, text search), its `limit` aside. A later page
  * (`after`) has none: it reads the same rows past its cursor, so the first page's count stands.

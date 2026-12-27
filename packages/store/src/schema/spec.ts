@@ -4,6 +4,7 @@
 // `SchemaSpec` checks that every name a relation or an index uses exists.
 import { Predicate, Schema } from 'effect';
 import * as ReadonlyArray from 'effect/Array';
+import { computed_field } from '../catalog.ts';
 import { FieldSpec, type Kind } from '../lang/kind.ts';
 
 const Bool = Schema.optionalKey(Schema.Literal(true));
@@ -16,17 +17,6 @@ export const WhereLiteral = Schema.declare((u: unknown): u is object => Predicat
 	identifier: 'WhereLiteral'
 });
 
-/** The kinds a computed field's expression may produce. */
-export const COMPUTED_KINDS = [
-	'text',
-	'int',
-	'decimal',
-	'money',
-	'bool',
-	'date',
-	'instant'
-] as const;
-export type ComputedKind = (typeof COMPUTED_KINDS)[number];
 type E = Expr;
 /** A computed expression: an operator tree over the table's own fields. */
 export type Expr =
@@ -178,10 +168,7 @@ export const TableSpec = Schema.Struct({
 		)
 	),
 	computed: Schema.optionalKey(
-		Schema.Record(
-			Schema.String,
-			Schema.Struct({ kind: Schema.Literals(COMPUTED_KINDS), scale: Num, expr: ExprSchema })
-		)
+		Schema.Record(Schema.String, computed_field({ expr: ExprSchema }))
 	),
 	search: Schema.optionalKey(
 		Schema.Struct({

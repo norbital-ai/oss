@@ -249,7 +249,7 @@ export function makeDeliver(e: SyncEngine) {
 					.map(([name]) => name)
 	);
 	const ready = (parameter: string) =>
-		`(i.integration NOT IN (SELECT jsonb_array_elements_text(${parameter}::jsonb)) OR (i.status ->> 'state' = 'connected' AND i.status -> 'databaseVerified' = 'true'::jsonb))`;
+		`(i.integration NOT IN (SELECT jsonb_array_elements_text(${parameter}::jsonb)) OR i.state = 'connected')`;
 	const schedule = Effect.fn('Syncs.scheduleWrite')(function* (at: string) {
 		const c = new Chain();
 		enqueueDrain(c, SYNC_DELIVER, c.p(at));

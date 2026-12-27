@@ -121,8 +121,8 @@ const NOTES: { readonly [path: string]: string } = {
 /** Whether the step holds the member of `ctx` at a path (`runs.stop`). */
 type Held = (path: string) => boolean;
 const REQUEST = `/**
- * A live request through a connection, one of the integrations that take requests: ctx.request(instance_id("<its integration>", row), op), row one of ctx.query.sys_integration.
- * op: { method, path (under the connection's address), query?, headers?, body?, output: { kind: "json" } }, or a database's { op: "read", table: { schema, name }, columns, where?, max_rows }. The person confirms each that changes something.
+ * A live request through a connection: ctx.request(row.id, op), row one of ctx.query.sys_integration({ name: "default", where: { integration: { eq: "<its integration>" } } }), whose state is "connected".
+ * op: { method, path (under the connection's address), query?, headers?, body?, output: { kind: "json" } }, a database's { op: "read", table: { schema, name }, columns, where?, max_rows }, or an MCP server's { tool, input }. The person confirms each that changes something.
  */
 ctx.request(to: InstanceId, op: object): Promise<Json>;`;
 const parametersOf = ({ parameters }: ToolCall, said: (parameter: ToolCall['parameters'][number]) => string) =>
@@ -192,8 +192,8 @@ const LEDGERS = ['history', 'approvals', 'runs', 'logs', 'audit'];
 const PARTS: { readonly [name: string]: { readonly use: string; readonly ask?: string } } = {
 	settings: { use: 'workspace settings, members invited, notices' },
 	sync_control: {
-		use: 'refreshing or resetting a sync',
-		ask: 'Does the request ask to refresh or reset a sync with an outside system?'
+		use: 'refreshing a sync now',
+		ask: 'Does the request ask to refresh a sync with an outside system?'
 	},
 	web: { use: 'reading a public page', ask: 'Does the request need a public web page?' },
 	browser: {

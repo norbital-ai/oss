@@ -1,7 +1,7 @@
 // Type corpus for the built-in layer (`src/system/**`): workspace code names the system models as it names its
 // own, typed by their declarations; the engine's private models (sessions, challenges, config) are no model.
 import type { CreateInput, UpdateInput } from '../../src/decl/ctx.ts';
-import type { ModelName, ColumnValue, ReadField, SystemName } from '../../src/decl/names.ts';
+import type { IntegrationName, ModelName, ColumnValue, ReadField, SystemName } from '../../src/decl/names.ts';
 import type { Id, Json } from '../../src/decl/values.ts';
 import type { Where } from '../../src/decl/where.ts';
 import './registry.ts';
@@ -34,7 +34,7 @@ is<
 	Eq<
 		Flat<CreateInput<'sys_integration'>>,
 		{
-			readonly integration: string;
+			readonly integration: IntegrationName;
 			readonly name: string;
 			readonly owner?: Id<'sys_user'> | null;
 			readonly listen?: Json;

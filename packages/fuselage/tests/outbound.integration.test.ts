@@ -1,3 +1,4 @@
+import { writeStatus } from '../src/engine/integrations/instances.ts';
 import { with_accounts } from './support/accounts.ts';
 import { with_envoys } from './support/envoys.ts';
 import { expect, it, vi } from '@effect/vitest';
@@ -58,7 +59,7 @@ for (const waiting of ['uncertain', 'queued']) it.live(`a late receipt resolves 
 		const due = t.clock.now(), provider_id = 'accepted-7';
 		const timeline = [{ kind: 'queued' }];
 		if (waiting === 'queued') {
-			yield* Context.get(context, Links).status('desk', { state: 'connected', idempotent_sends: true });
+			yield* writeStatus('desk', { state: 'connected', idempotent_sends: true }).pipe(Effect.provideContext(context));
 			timeline.push({ kind: 'deferred' });
 		}
 		const accepted: string[] = [];
@@ -231,7 +232,7 @@ it.live('keeps an unpaired send untouched across days and outbound service recre
 			expect(yield* row()).toEqual(before);
 			expect(reads).not.toHaveBeenCalled();
 			expect(t.fakes.links.sent).toEqual([]);
-			yield* Context.get(context, Links).status('waiting', { state: 'connected' });
+			yield* writeStatus('waiting', { state: 'connected' }).pipe(Effect.provideContext(context));
 			yield* second.resume('waiting');
 			yield* t.run_due();
 			const delivered = yield* row();

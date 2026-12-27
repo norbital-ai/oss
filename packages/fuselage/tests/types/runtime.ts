@@ -297,7 +297,7 @@ automation({
 		yield* ctx.schedule('nightly', { force: true });
 		// @ts-expect-error B6 an email message through a chat connection
 		yield* ctx.send(whatsapp_account, { to: ['a@b.co'], subject: 'x' });
-		// @ts-expect-error B7 a union-typed connection
+		// @ts-expect-error B7 a connection that is a chat or a mailbox
 		yield* ctx.send(either, { to: '+65', text: 'x' });
 		// @ts-expect-error B8 an unknown connection
 		yield* ctx.request(billing_account, { method: 'GET', path: 'x', output: { kind: 'text' } });

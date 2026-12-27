@@ -1,7 +1,7 @@
 // Native compiled model metadata. The authoring module imports only its types; executable codecs stay off the guest edge.
 import { Predicate, Record as EffectRecord, Result, Schema } from 'effect';
 import { FieldData, ModelFieldData } from './field-data.ts';
-import { ExprSchema, COMPUTED_KINDS, computed_expr, SYSTEM_COLUMNS } from '@norbital-ai/store';
+import { ExprSchema, computed_field, computed_expr, SYSTEM_COLUMNS } from '@norbital-ai/store';
 import { column_layers, exclude_fields, LAYER_MAX_DEPTH, type ExposureSpec, type ModelParts, type ModelSpec, type QueryLayers, type SearchIndexSpec, type SyncEntry } from './model.ts';
 import type { RelationshipSpec } from './names.ts';
 
@@ -58,9 +58,7 @@ export const ModelData = Schema.Struct({
 	no_overlap: Schema.optionalKey(Schema.Array(Schema.Struct({
 		key: ModelStrings, period: Schema.String, where: Schema.optionalKey(Schema.JsonObject), name: Schema.optionalKey(Schema.String)
 	}))),
-	computed: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
-		kind: Schema.Literals(COMPUTED_KINDS), scale: Schema.optionalKey(Schema.Number), expr: ExprSchema
-	}))),
+	computed: Schema.optionalKey(Schema.Record(Schema.String, computed_field({ expr: ExprSchema }))),
 	search: Schema.optionalKey(Schema.Struct({
 		text: ModelStrings,
 		semantic: Schema.optionalKey(Schema.Struct({ fields: ModelStrings, model: Schema.String, dim: Schema.Number })),
@@ -135,7 +133,7 @@ const SourceModelData = Schema.Struct({
 	...ModelMetadata,
 	fields: Schema.Record(Schema.String, Schema.Union([
 		ModelFieldData,
-		Schema.Struct({ kind: Schema.Literals(COMPUTED_KINDS), computed: Schema.String, scale: Schema.optionalKey(Schema.Number) })
+		computed_field({ computed: Schema.String })
 	])),
 	constraints: Schema.optionalKey(ConstraintData),
 	indexes: Schema.optionalKey(Schema.Record(Schema.String, SourceIndexData)),
@@ -233,14 +231,14 @@ function model_parts(name: string, literal: typeof SourceModelData.Type): ModelP
 	const relationships: { [key: string]: RelationshipSpec } = {};
 	const text_field = (field: string) => ['text', 'enum', 'state', 'currency'].includes(fields[field]?.kind ?? '');
 	for (const [field, kind] of Object.entries(fields)) {
-		if ('computed' in kind)
+		if ('computed' in kind) {
+			const { computed: expression, ...own } = kind;
 			computed[field] = {
-				kind: kind.kind,
-				expr: Result.getOrThrowWith(Result.try(() => computed_expr(kind.computed, text_field)), (error) =>
-					new Error(`model '${name}': field '${field}': ${error instanceof Error ? error.message : String(error)}`)),
-				...(kind.scale === undefined ? {} : { scale: kind.scale })
+				...own,
+				expr: Result.getOrThrowWith(Result.try(() => computed_expr(expression, text_field)), (error) =>
+					new Error(`model '${name}': field '${field}': ${error instanceof Error ? error.message : String(error)}`))
 			};
-		else if (kind.kind !== 'ref') own[field] = kind;
+		} else if (kind.kind !== 'ref') own[field] = kind;
 		else if (kind.many === true) {
 			const { on_delete, owned, inverse, where, ...value } = kind;
 			if (on_delete !== undefined || owned === true || inverse !== undefined)

@@ -15,6 +15,7 @@
 	} from '@norbital-ai/ui';
 	import { Inline, Stack } from '@norbital-ai/ui/layout';
 	import type { PersonalIntegrationName, WorkspaceIntegrationName } from '../decl/names.ts';
+	import { ConnectionStatus } from '../decl/runtime/connection.ts';
 	import IntegrationCard from './IntegrationCard.svelte';
 	import { listedConnections } from './connection-fsm.ts';
 	import ConnectionDetails from '../shell/integration/ConnectionDetails.svelte';
@@ -161,7 +162,7 @@
 		integration: Schema.String,
 		owner: Schema.NullOr(Schema.String),
 		active: Schema.Boolean,
-		status: Schema.NullOr(Schema.Json),
+		status: Schema.NullOr(ConnectionStatus),
 		import_start: Schema.NullOr(Schema.Json),
 		listen: Schema.NullOr(Schema.Json),
 		classifier: Schema.NullOr(Schema.Json),

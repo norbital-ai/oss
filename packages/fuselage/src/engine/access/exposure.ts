@@ -4,7 +4,7 @@ import type { ActionGrant, ModelExposure, Fields } from '@norbital-ai/ui';
 import type { Authority } from '../contracts.ts';
 import type { EngineManifest } from '../manifest.ts';
 import { relations as manifestRelations } from '../manifest.ts';
-import { nullable_of_expr, type LayerColumns } from '../../decl/model.ts';
+import { computed_kind, type LayerColumns } from '../../decl/model.ts';
 import { FieldsSchema } from '../../protocol/public-page.ts';
 import { SYSTEM } from '../../system/index.ts';
 import { grantedArms, historyArms, queriesOf, recordQueries, sync_owned, viewQuery } from './authority.ts';
@@ -76,11 +76,7 @@ export const read_catalog = Effect.fn('fuselage.read_catalog')(function* (m: Eng
 		}
 		const fields = yield* fieldsOf([
 			...Object.entries(model.fields),
-			...Object.entries(model.computed ?? {}).map(([name, computed]) => [name, {
-				kind: computed.kind,
-				...(computed.kind === 'decimal' ? { scale: computed.scale ?? 0 } : {}),
-				...(nullable_of_expr(computed.expr, model) ? { optional: true } : {})
-			}] as const),
+			...Object.entries(model.computed ?? {}).map(([name, computed]) => [name, computed_kind(computed, model)] as const),
 			...relations,
 			...(!info.fields.has('id') ? [] : [['id', { kind: 'ref', to: info.name }] as const]),
 			...(info.audit !== true ? [] : [
@@ -399,17 +395,7 @@ export const exposure = Effect.fn('fuselage.exposure')(function* (
 		// a computed field reads like a stored one (a model `label` may name one), its kind the expression's
 		const fields = [
 			...Object.entries(model.fields).map(([f, k]) => [f, sumOf(m, c, k)] as const),
-			...Object.entries(model.computed ?? {}).map(
-				([f, x]) =>
-					[
-						f,
-						{
-							kind: x.kind,
-							...(x.kind === 'decimal' ? { scale: x.scale ?? 0 } : {}),
-							...(nullable_of_expr(x.expr, model) ? { optional: true as const } : {})
-						}
-					] as const
-			)
+			...Object.entries(model.computed ?? {}).map(([f, x]) => [f, computed_kind(x, model)] as const)
 		].filter(([f]) => readable(f) || written.has(f));
 		const relations = (yield* Effect.forEach(
 			Object.entries(m.relationships),

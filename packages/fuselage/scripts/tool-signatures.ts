@@ -237,22 +237,22 @@ const client = Object.fromEntries(
 		]);
 	})
 );
-/** The source's own `Instant`, `PlainDate` and `instance_id`, as one line a script starts with: it imports nothing. */
+/** The source's own `Instant` and `PlainDate`, as one line a script starts with: it imports nothing. */
 const ENTRY = '\0values',
 	bundle = await rolldown({
 		input: ENTRY,
 		plugins: [{
 			name: 'values',
 			resolveId: (id) => (id === ENTRY ? id : undefined),
-			load: (id) => (id === ENTRY ? `export { Instant, PlainDate } from ${JSON.stringify(path('../../store/src/values.ts'))}; export { instance_id } from ${JSON.stringify(path('decl/runtime/instance.ts'))};` : undefined)
+			load: (id) => (id === ENTRY ? `export { Instant, PlainDate } from ${JSON.stringify(path('../../store/src/values.ts'))}` : undefined)
 		}],
 		external: ['effect'],
 		treeshake: { moduleSideEffects: false }
 	});
 const [chunk] = (await bundle.generate({ format: 'iife', name: 'values', minify: true })).output;
 await bundle.close();
-const values = chunk.code.trim().replace(/^var values=/, 'const { Instant, PlainDate, instance_id } = ');
-if (/[\n]|effect/.test(values) || !values.startsWith('const {')) throw new Error(`Instant, PlainDate and instance_id are no longer one line of their own: ${values}`);
+const values = chunk.code.trim().replace(/^var values=/, 'const { Instant, PlainDate } = ');
+if (/[\n]|effect/.test(values) || !values.startsWith('const {')) throw new Error(`Instant and PlainDate are no longer one line of their own: ${values}`);
 const text = `// Generated from src/decl/code-mode.ts by scripts/tool-signatures.ts. Do not edit.
 /** One way to call a member of \`ctx\`: what it takes and what it answers. */
 export type ToolCall = {
@@ -263,7 +263,7 @@ export type ToolCall = {
 export const CLIENT_MEMBERS: { readonly [member: string]: readonly ToolCall[] } = ${JSON.stringify(client, null, '\t')};
 /** What \`ctx\` answers that no workspace's models change. */
 export const CLIENT_ANSWERS = ${JSON.stringify(answers, null, '\t')} as const;
-/** The source's own \`Instant\`, \`PlainDate\` and \`instance_id\`, for a script, which imports nothing. */
+/** The source's own \`Instant\` and \`PlainDate\`, for a script, which imports nothing. */
 export const VALUES = ${JSON.stringify(values)};
 `;
 if (!existsSync(OUT) || readFileSync(OUT, 'utf8') !== text) writeFileSync(OUT, text);

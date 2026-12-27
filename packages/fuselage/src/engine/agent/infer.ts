@@ -5,7 +5,7 @@
 //   request takes are read in batches that carry the draft; the last is checked.
 import { FacilityFailure, type PortFailure, Unavailable } from '@norbital-ai/host-api';
 import { Clock, Effect, Schema } from 'effect';
-import type { CrossAnswer } from '../contracts.ts';
+import { type CrossAnswer, port_failure } from '../contracts.ts';
 import type { Ai } from '../ports.ts';
 import type { FacilityCall } from '../services.ts';
 import { type InferTool, MODEL_FILES, MODEL_FILES_TEXT, type ModelFile } from './ai.ts';
@@ -206,17 +206,7 @@ const infer = Effect.fnUntraced(function* (
 	return yield* Effect.raceFirst(answering, stall(inference));
 });
 
-const failed = (error: PortFailure): CrossAnswer => ({
-	ok: false,
-	error:
-		error._tag === 'Unavailable'
-			? { kind: 'unavailable', facility: error.facility, reason: error.reason }
-			: {
-					kind: error.kind,
-					message: error.message,
-					...(error.status === undefined ? {} : { status: error.status })
-				}
-});
+const failed = (error: PortFailure): CrossAnswer => ({ ok: false, error: port_failure(error) });
 /**
  * The facility over a host's AI port. Arguments that do not decode fail; whatever else keeps an inference from its
  * answer is the answer's own error.

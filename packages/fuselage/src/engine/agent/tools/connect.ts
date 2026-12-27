@@ -1,6 +1,7 @@
 // `connect`: opens one of the workspace's own forms, or pairs an account, on a card the person finishes.
 import { Effect, Schema } from 'effect';
 import { type SystemUiRequest, workspaceChoice } from '../../../protocol/system-ui.ts';
+import { ConnectionState } from '../../../decl/runtime/connection.ts';
 import type { Authority } from '../../contracts.ts';
 import { integrationChoices } from '../../integrations/instances.ts';
 import { layered } from '../../manifest.ts';
@@ -15,8 +16,7 @@ const ConnectionRow = Schema.Struct({
 	id: Schema.String,
 	integration: Schema.String,
 	owner: Schema.NullOr(Schema.String),
-	active: Schema.Boolean,
-	state: Schema.NullOr(Schema.String),
+	state: ConnectionState,
 	error: Schema.NullOr(Schema.String)
 });
 
@@ -32,7 +32,7 @@ export const connectionFact = Effect.fnUntraced(function* (
 ) {
 	if (a.actor.kind !== 'member') return;
 	const [row] = yield* e.db.rows(ConnectionRow, {
-		text: `SELECT id, integration, owner, active, status->>'state' AS state, status->>'error' AS error
+		text: `SELECT id, integration, owner, state, status->>'error' AS error
 			FROM sys_integration WHERE id = $1 AND (owner = $2 OR (owner IS NULL AND $3))
 			AND ($4::text IS NULL OR integration = $4)`,
 		params: [
@@ -47,8 +47,8 @@ export const connectionFact = Effect.fnUntraced(function* (
 		instance: row.id,
 		integration: row.integration,
 		owner: row.owner ?? 'workspace',
-		state: !row.active ? 'paused' : (row.state ?? 'unpaired'),
-		...(row.active && row.state === 'error' && row.error !== null ? { error: row.error } : {})
+		state: row.state,
+		...(row.state === 'error' && row.error !== null ? { error: row.error } : {})
 	};
 });
 
@@ -110,9 +110,7 @@ export function bindConnect(x: ToolContext, add: AddTool, member: string): void 
 		if (existing !== undefined) {
 			const fact = yield* connectionFact(e, a, existing, i.integration);
 			if (!fact) return err('Connection unavailable.');
-			return fact.state === 'connected' || fact.state === 'reconnecting'
-				? ok(fact)
-				: pairing(fact.instance, fact.integration);
+			return fact.state === 'connected' ? ok(fact) : pairing(fact.instance, fact.integration);
 		}
 		if ('instance' in i || i.owner === undefined)
 			return err('give integration and owner (me or workspace), or instance');

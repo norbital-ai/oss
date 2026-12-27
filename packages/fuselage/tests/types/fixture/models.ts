@@ -394,7 +394,10 @@ export const products = model('products', {
 		price: { kind: 'decimal', scale: 2, optional: true },
 		commission_factor: { kind: 'decimal', scale: 4, optional: true }
 	},
-	queries: { default: { fields: 'all' } },
+	queries: {
+		default: { fields: 'all' },
+		sourced: { fields: ['name'], source: { fields: ['name', 'state', 'status'] } }
+	},
 	update: { fields: ['commission_factor'] }
 });
 

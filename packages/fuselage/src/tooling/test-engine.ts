@@ -72,7 +72,7 @@ import {
 	uuidv7
 } from '@norbital-ai/host-api';
 import { ReadFailed } from '../decl/errors/read.ts';
-import { nullable_of_expr } from '../decl/model.ts';
+import { computed_kind } from '../decl/model.ts';
 import type {
 	AutomationName,
 	FileSyncName,
@@ -586,15 +586,6 @@ const nativeAnswers = (manifest: EngineManifest) => {
 			? input_schema({ kind: 'ref', to: model }).pipe(Schema.decodeTo(Schema.String))
 			: Schema.String;
 	};
-	const computedKinds = {
-		text: input_schema({ kind: 'text' }),
-		int: input_schema({ kind: 'int' }),
-		decimal: input_schema({ kind: 'money' }),
-		money: input_schema({ kind: 'money' }),
-		bool: input_schema({ kind: 'bool' }),
-		date: input_schema({ kind: 'date' }),
-		instant: input_schema({ kind: 'instant' })
-	};
 	/** A field's native codec on `model`: a ref's id (or arc), its declared kind, a computed value or a system column. */
 	const fieldCodec = (model: string, name: string): Schema.Decoder<unknown> => {
 		const spec = m.models[model];
@@ -613,12 +604,7 @@ const nativeAnswers = (manifest: EngineManifest) => {
 			return relation.optional ? Schema.NullOr(codec) : codec;
 		}
 		if (declared !== undefined) return kind(declared);
-		if (computed !== undefined) {
-			const value = computedKinds[computed.kind];
-			return spec === undefined || nullable_of_expr(computed.expr, spec)
-				? Schema.NullOr(value)
-				: value;
-		}
+		if (computed !== undefined && spec !== undefined) return kind(computed_kind(computed, spec));
 		if (name === 'revision') return Schema.Int;
 		if (name === 'created_at' || name === 'updated_at') return input_schema({ kind: 'instant' });
 		if (name === 'created_by' || name === 'updated_by') return Schema.NullOr(identity('sys_user'));

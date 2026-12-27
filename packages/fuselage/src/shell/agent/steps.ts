@@ -64,12 +64,13 @@ const datesIn = (a: JsonObject) =>
 		.map((ends) => ends.filter((end) => end !== '').join(' – '))
 		.find((range) => range !== '') ?? '';
 
-/** A request through a connection (`ctx.request`) in short: its method or operation, and the path or table it is for. */
+/** A request through a connection (`ctx.request`) in short: the MCP tool it calls, or its method or operation and the path or table it is for. */
 export const requestOf = (a: JsonObject) => {
 	const op = object_of(a['op']),
 		table = object_of(op['table']),
 		method = text_of(op['method']) || text_of(op['op']);
 	return {
+		tool: text_of(op['tool']),
 		method,
 		sends: !['', 'GET', 'values', 'read'].includes(method) && !method.startsWith('cdc_'),
 		target: text_of(op['path']) || [table['schema'], table['name']].map(text_of).filter((part) => part !== '').join('.')
@@ -211,7 +212,8 @@ const VIEWS: { readonly [tool: string]: View } = {
 	mcp: (a) => ({ icon: 'lucide:plug-zap', verb: humanise(text_of(a['tool'])), target: handle_words(text_of(a['server'])) }),
 	view_page: reads('lucide:app-window', 'Viewed a page', (a) => text_of(object_of(a['workspace'])['path'])),
 	request: (a) => {
-		const { sends, target } = requestOf(a);
+		const { tool, sends, target } = requestOf(a);
+		if (tool !== '') return { icon: 'lucide:plug-zap', verb: humanise(tool), target };
 		return { icon: 'lucide:plug', verb: sends ? 'Sent a request' : 'Read from a connection', target };
 	},
 	// one that names no file is read by its trace (`scriptView`)

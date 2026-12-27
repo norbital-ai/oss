@@ -110,8 +110,7 @@ function structuredClone<T>(value: T): T;`;
 
 /** The SDK's own values a page imports, which a script finds declared. */
 const SDK_VALUES = `const Instant: typeof Sdk.Instant;
-const PlainDate: typeof Sdk.PlainDate;
-const instance_id: typeof Sdk.instance_id;`;
+const PlainDate: typeof Sdk.PlainDate;`;
 /** The SDK's own types a workspace's source imports, which a script names as they are. */
 const SDK_TYPES = `type Cursor = Sdk.Cursor;
 type Decimal = Sdk.Decimal;
@@ -187,10 +186,6 @@ export function callInput(named: string, scope: WorkspaceScope): CallInput | und
 				call: (input) => `ctx.query.${model}(${input})`
 			};
 }
-
-/** The type of a row of `query`, for the checker to spell out, less what every row may carry of its approval and syncs. */
-export const rowType = (model: string, query: string): string =>
-	`Omit<${SDK}.QueryRow<${JSON.stringify(model)}, ${JSON.stringify(query)}>, \`$\${string}\`>`;
 
 /** The types the reference names of what `ctx` answers, for a script to name too. */
 const ANSWER_TYPES = Object.entries({

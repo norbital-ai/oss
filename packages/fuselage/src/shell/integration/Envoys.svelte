@@ -23,7 +23,6 @@
 		type UiContext
 	} from '@norbital-ai/ui';
 	import { Cluster, Grid, Inline, Stack } from '@norbital-ai/ui/layout';
-	import { decodeStoredStatus } from '../../page/connection-fsm.ts';
 	import IntegrationCard from '../../page/IntegrationCard.svelte';
 	import IntegrationSetup from '../../page/IntegrationSetup.svelte';
 	import {
@@ -134,8 +133,8 @@
 			.map((instance): ChannelOption => {
 				const offer = offerOf(instance.integration);
 				const driver = offer?.driver ?? instance.integration;
-				const stored = decodeStoredStatus(instance.status);
-				const account = stored?.state === 'connected' && stored.account ? stored.account : null;
+				const { status } = instance;
+				const account = status?.state === 'connected' && status.account ? status.account : null;
 				const peers = peerNamesOn(instance.id);
 				const parts = [
 					peers.length > 0 ? t('Share channel') : t('Existing workspace connection'),
@@ -414,7 +413,7 @@
 			}
 			const connected =
 				option.kind === 'existing' &&
-				decodeStoredStatus(option.instance.status)?.state === 'connected';
+				option.instance.status?.state === 'connected';
 			return {
 				instanceId: integrationId,
 				connected,
@@ -883,8 +882,7 @@
 							{@const channel = instanceOf(binding.integration)}
 							{@const offer = channel === undefined ? undefined : offerOf(channel.integration)}
 							{@const driver = offer?.driver ?? channel?.integration ?? 'chat'}
-							{@const stored = decodeStoredStatus(channel?.status)}
-							{@const connected = stored?.state === 'connected'}
+							{@const connected = channel?.status?.state === 'connected'}
 							{@const peers = peerNamesOn(binding.integration, envoy.id)}
 							{@const claims = peerClaimsFor(binding)}
 							{@const draftScope = currentScopeOf(binding)}
@@ -908,8 +906,8 @@
 													{connected ? t('Connected') : t('Not connected')}
 												</Badge>
 											</div>
-											{#if connected && stored?.account}
-												<p class="truncate text-meta">{stored.account}</p>
+											{#if connected && channel?.status?.account}
+												<p class="truncate text-meta">{channel.status.account}</p>
 											{/if}
 											{#if peers.length > 0}
 												<p class="text-xs text-muted-foreground">

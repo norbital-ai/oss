@@ -51,7 +51,7 @@ it('gives a script the workspace SDK and nothing beside it', () => {
 	expect(api.split('\n').at(-1)).toBe(
 		`// Beside ctx a script has ${SCRIPT_VALUES.join(', ')} and ES2025: nothing else is there.`
 	);
-	expect(SCRIPT_VALUES).toEqual(expect.arrayContaining(['input', 'Instant', 'PlainDate', 'instance_id', 'crypto', 'structuredClone']));
+	expect(SCRIPT_VALUES).toEqual(expect.arrayContaining(['input', 'Instant', 'PlainDate', 'crypto', 'structuredClone']));
 	for (const { name, caller } of fixedTools('staff', false, { source: true, delegation: true }))
 		if (caller === 'direct') expect(api, name).not.toMatch(new RegExp(`\\b${name}\\(input`));
 });

@@ -22,6 +22,7 @@ import type {
 	Checked,
 	Exact,
 	InputKind,
+	InputOf,
 	Simplify,
 	ValidInput,
 	ValidInputs,
@@ -70,8 +71,8 @@ export type HandleKind = (typeof HANDLE_KINDS)[number];
  * what it pushes; `oauth`, the host may run an OAuth grant with the definition's `oauth` client; `personal`, a member's
  * own account syncs (never sends a message, never an envoy; a sync `write` may write back to it); `call`, what
  * `ctx.request` takes through a pushing driver's standing link (its provider's own API under its sign-in); `tools`,
- * whose tools its instances lend the agent (an MCP server's): such a connection serves no app, so every workspace
- * offers it, and server code reaches nothing through it.
+ * whose tools its instances lend the agent and, as `{ tool, input }`, `ctx.request` (an MCP server's): every workspace
+ * offers such a connection.
  */
 export const DriverContract = Schema.Struct({
 	read: Schema.Literals(['cursor', 'deliveries', 'items']),
@@ -280,6 +281,14 @@ interface DatabaseRequester {
 	(op: DatabaseRequest): Eff<DatabaseResult, FacilityFailure | Unavailable>;
 }
 
+/** One tool of an MCP server by its name, with the input that tool takes: `describe_workspace 'mcp:<server>'` lists them. */
+export type ToolCall = { readonly tool: string; readonly input?: { readonly [name: string]: Json } };
+/** What an MCP server's tool answers: its parts in order, and the same as data where the tool gives it. */
+export type ToolResult = {
+	readonly content: readonly { readonly type: string; readonly text?: string }[];
+	readonly structuredContent?: Json;
+};
+
 // ── a definition's derived types ──
 type Part<S, K extends string> = S extends { [P in K]: infer V } ? V : {};
 type DriverIn<S> = S extends { driver: infer D } ? D : never;
@@ -290,7 +299,9 @@ type RequestIn<S> =
 		? R
 		: Contract<DriverIn<S>> extends { call: infer R }
 			? R
-			: never;
+			: Contract<DriverIn<S>> extends { tools: infer R }
+				? R
+				: never;
 // distributive over the request kind: no kind (a conversation driver) is no request
 type Requester<S, R = RequestIn<S>> = R extends 'http'
 	? HttpRequester
@@ -320,22 +331,28 @@ export type DriverReadOf<D> = ReadMode<DriverOf<D>>;
 export type ConversationOf<D> = KindIn<IntegrationSpecOf<D>>;
 /** What a send through an instance of definition `D` takes. */
 export type SendInput<D> = Outgoing<ConversationOf<D>>;
-/** What `ctx.request` takes through an instance of definition `D`: an HTTP op or a database statement. */
+/** What `ctx.request` takes through an instance of definition `D`: an HTTP op, a database statement or an MCP server's tool. */
 export type RequestOf<D, O = InputKind, R = RequestIn<IntegrationSpecOf<D>>> = R extends 'http'
 	? HttpOp<O>
 	: R extends 'database'
 		? DatabaseRequest
-		: never;
+		: R extends 'mcp'
+			? ToolCall
+			: never;
 /** What `ctx.request` answers through an instance of definition `D`. */
 export type RequestResult<D, O = InputKind, R = RequestIn<IntegrationSpecOf<D>>> = R extends 'http'
 	? ValueOf<O>
 	: R extends 'database'
 		? DatabaseResult
-		: never;
+		: R extends 'mcp'
+			? ToolResult
+			: never;
 /** A sync body's `ctx.request` through the instance it runs for: an HTTP requester, a database requester, or `never` (a conversation driver). */
 export type RequesterOf<D> = Requester<IntegrationSpecOf<D>>;
 /** An instance's decoded configuration for definition `D`: every defaulted field present, an `optional` one without a default absent or null. */
 export type ConfigurationOf<D> = ConfigurationIn<IntegrationSpecOf<D>>;
+/** A connection's configuration as its row holds it: a field added to definition `D` since it was saved is still absent. */
+export type StoredConfigurationOf<D> = InputOf<Part<IntegrationSpecOf<D>, 'configuration'>>;
 
 /**
  * Whose instances of an integration are: the workspace's (`owner = null`: one shared account an administrator sets up) or

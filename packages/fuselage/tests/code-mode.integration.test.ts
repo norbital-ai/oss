@@ -428,10 +428,9 @@ describe('code-mode static script & result linter', () => {
 			[`return (await ctx.files.put(new TextEncoder().encode('a'), { name: 'a.txt', mime: 'text/plain' })).id;`, true],
 			[`return await ctx.files.put('a', { name: 'a.txt', mime: 'text/plain' });`, false],
 			// a request names a connection by its row
-			[
-				`const [row] = (await ctx.query.sys_integration({ name: 'default' })).rows; return row === undefined ? null : await ctx.request(instance_id('desk', row), { method: 'GET', path: '/a', output: { kind: 'json' } });`,
-				false
-			],
+			[`const { rows: [row] } = await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'mcp' } } }); return row?.state === 'connected' ? await ctx.request(row.id, { tool: 'search', input: { words: 'a' } }) : row?.status?.error;`, true],
+			[`const { rows: [row] } = await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'mcp' } } }); return row === undefined ? null : await ctx.request(row.id, { method: 'GET', path: '/a', output: { kind: 'json' } });`, false],
+			[`return (await ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'no_such' } } })).rows;`, false],
 			[`return await ctx.request('019ef5bc-9b31-70a5-b2d8-600000000001', { method: 'GET', path: '/a', output: { kind: 'json' } });`, false]
 		] as const)
 			expect((await lint(code)).ok, code).toBe(ok);

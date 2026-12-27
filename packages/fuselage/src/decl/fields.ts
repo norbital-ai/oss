@@ -260,6 +260,8 @@ type PlainFieldValue<K> = K extends { kind: 'text'; format: 'zone' }
 														? number
 														: K extends { kind: 'json'; shape: infer S }
 															? ValueOf<S>
+															: K extends { kind: 'json'; holds: infer V }
+																? V
 															: K extends { kind: 'json' }
 																? Json
 																: K extends { kind: 'file' }

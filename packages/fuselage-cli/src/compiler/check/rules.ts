@@ -721,6 +721,7 @@ const namesActor = (v: unknown, except?: string): boolean =>
 		Object.values(v).some((x) => namesActor(x, except)));
 
 function automationRules({ m, bodies, at }: RuleContext): void {
+	const relationships = { ...SYSTEM.relationships, ...m.relationships };
 	for (const [name, a] of Object.entries(m.automations)) {
 		// a run holds exactly its declared policies: at least one, each declared
 		const policies: readonly unknown[] = Array.isArray(a.policies) ? a.policies : [];
@@ -788,7 +789,7 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 				if (Predicate.isObject(v) && typeof v['var'] === 'string') {
 					return `where cannot reference variable '${v['var']}'; only static local stored fields are allowed`;
 				}
-				if (spec !== undefined && spec.fields[k] === undefined && m.relationships[`${model}.${k}`] === undefined && !SYSTEM_COLUMNS.includes(k)) {
+				if (spec !== undefined && spec.fields[k] === undefined && spec.computed?.[k] === undefined && relationships[`${model}.${k}`] === undefined && !SYSTEM_COLUMNS.includes(k)) {
 					return `where names '${k}', which is not a local stored field of '${model}'`;
 				}
 				if (Predicate.isObject(v)) {
@@ -897,7 +898,7 @@ function automationRules({ m, bodies, at }: RuleContext): void {
 			}
 			if (on.changed !== undefined) {
 				for (const f of on.changed) {
-					if (modelSpec.fields[f] === undefined && m.relationships[`${on.model}.${f}`] === undefined)
+					if (modelSpec.fields[f] === undefined && relationships[`${on.model}.${f}`] === undefined)
 						at('automation/write', 'automation', name, `on.changed: '${f}' is not a field of '${on.model}'`);
 				}
 			}

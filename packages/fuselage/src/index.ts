@@ -22,7 +22,6 @@ export { sync } from './decl/runtime/sync.ts';
 export type { SyncChange, SyncWriteAck } from './decl/runtime/sync.ts';
 export { id_of, new_id } from './decl/id.ts';
 export { model } from './decl/model.ts';
-export { instance_id, is_instance } from './decl/runtime/instance.ts';
 export { integration } from './decl/runtime/integration.ts';
 
 export type { Actor } from './decl/access/actor.ts';
@@ -157,7 +156,8 @@ export type {
 	RequestOf,
 	SendInput
 } from './decl/runtime/integration.ts';
-export type { Finding, Health, SyncControlInput, SyncCtx, SyncRow } from './decl/runtime/sync.ts';
+export type { ConnectionState, ConnectionStatus, Health } from './decl/runtime/connection.ts';
+export type { Finding, SyncControlInput, SyncCtx, SyncRow } from './decl/runtime/sync.ts';
 export type { DatabaseRequest, DatabaseResult } from '@norbital-ai/host-api';
 export type { CustomFieldView, RecordView } from './shell/runtime.ts'; // a representation's and a custom field's view props
 

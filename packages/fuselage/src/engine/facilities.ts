@@ -16,7 +16,7 @@ import {
 	uuidv7
 } from '@norbital-ai/host-api';
 import type { Json } from '../decl/values.ts';
-import { LIMITS, cross_failure, facility_wall_ms, type CrossAnswer } from './contracts.ts';
+import { LIMITS, cross_failure, facility_wall_ms, port_failure, type CrossAnswer } from './contracts.ts';
 import type { EngineManifest } from './manifest.ts';
 import { TenantDb, type TenantDbShape } from './db/tenant-db.ts';
 import { Ai, Browser, Convert, Files, Geo, Images, WebRead } from './ports.ts';
@@ -61,17 +61,7 @@ export const EmbedInputs = Schema.Array(
 const answered = (value: Json): CrossAnswer => ({ ok: true, value });
 /** `ctx.ai.sys_2.task` outside a queued run. */
 export const TASK_NEEDS_RUN = cross_failure('invalid_input', 'ctx.ai.sys_2.task starts in a queued run only.');
-const wireError = (error: PortFailure): CrossAnswer => ({
-	ok: false,
-	error:
-		error._tag === 'Unavailable'
-			? { kind: 'unavailable', facility: error.facility, reason: error.reason }
-			: {
-					kind: error.kind,
-					message: error.message,
-					...(error.status === undefined ? {} : { status: error.status })
-				}
-});
+const wireError = (error: PortFailure): CrossAnswer => ({ ok: false, error: port_failure(error) });
 const decode = <A>(schema: Schema.Decoder<A>, value: unknown, message: string) =>
 	Schema.decodeUnknownEffect(schema)(value).pipe(Effect.mapError(() => FacilityFailure.invalid(message)));
 const databaseFailure = (error: unknown) =>

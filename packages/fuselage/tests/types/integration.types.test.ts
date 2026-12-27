@@ -1,13 +1,13 @@
 // Connections are integration declarations; model syncs own their adapters. Checked, never executed.
 import { Effect } from 'effect';
 import { expectTypeOf } from '@effect/vitest';
-import { instance_id, integration, is_instance, model, policy, sync, workspace } from '../../src/index.ts';
+import { integration, model, policy, sync, workspace } from '../../src/index.ts';
 import type {
 	IntegrationName,
 	PersonalIntegrationName,
 	WorkspaceIntegrationName
 } from '../../src/decl/names.ts';
-import type { AutomationCtx, Id, InputOf, InstanceId, StartInput, SyncRow, Where } from '../../src/index.ts';
+import type { AutomationCtx, ConnectionState, ConnectionStatus, Id, InputOf, InstanceId, Row, StartInput, SyncRow, Where } from '../../src/index.ts';
 import type { Attachment, CalendarEvent } from '../../src/decl/runtime/integration.ts';
 import type { SyncKey } from '../../src/decl/names.ts';
 import type { IntegrationSpecOf, StoredRow } from '../../src/decl/names.ts';
@@ -141,16 +141,45 @@ declare const whatsapp: InstanceId<'whatsapp'>;
 declare const support_mail: InstanceId<'support_mail'>;
 declare const erp: InstanceId<'erp'>;
 declare const kingdee: InstanceId<'kingdee'>;
-declare const instance: StoredRow<'sys_integration'>;
-if (is_instance('whatsapp', instance))
-	expectTypeOf(instance.id).toEqualTypeOf<InstanceId<'whatsapp'>>();
-expectTypeOf(instance_id('kingdee', instance)).toEqualTypeOf<InstanceId<'kingdee'>>();
+// a row read by its integration is that integration's: its id takes that integration's requests, its configuration is typed
+Effect.gen(function* () {
+	const { rows } = yield* ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'kingdee' } } });
+	const [ledger] = rows;
+	if (ledger === undefined) return;
+	expectTypeOf(ledger.id).toEqualTypeOf<InstanceId<'kingdee'>>();
+	expectTypeOf(ledger.state).toEqualTypeOf<ConnectionState>();
+	expectTypeOf(ledger.status).toEqualTypeOf<ConnectionStatus | null>();
+	expectTypeOf<Extract<Row<'sys_integration'>, { integration: 'kingdee' }>['id']>().toEqualTypeOf<InstanceId<'kingdee'>>();
+	// a joined connection is of the integration its link is held to
+	const { rows: [product] } = yield* ctx.query.products({ name: 'sourced' });
+	expectTypeOf(product?.source).toEqualTypeOf<
+		{ readonly id: InstanceId<'kingdee'>; readonly revision: number; readonly name: string; readonly state: ConnectionState; readonly status: ConnectionStatus | null } | null | undefined
+	>();
+	const channels = yield* ctx.query.sys_integration({
+		name: 'default',
+		where: { integration: { in: ['whatsapp', 'support_mail'] } }
+	});
+	const [channel] = channels.rows;
+	if (channel?.integration === 'whatsapp') yield* ctx.send(channel.id, { to: '+6590000000', text: 'x' });
+	// chats take one message, whichever of them it is
+	const chats = yield* ctx.query.sys_integration({ name: 'default', where: { integration: { in: ['whatsapp', 'telegram'] } } });
+	yield* Effect.forEach(chats.rows, (chat) => ctx.send(chat.id, { to: '+6590000000', text: 'x' }));
+	const mixed = yield* ctx.query.sys_integration({ name: 'default', where: { integration: { in: ['whatsapp', 'erp'] } } });
+	// @ts-expect-error -- one of them carries no conversation
+	yield* Effect.forEach(mixed.rows, (one) => ctx.send(one.id, { to: '+6590000000', text: 'x' }));
+	// @ts-expect-error -- no integration of that name
+	yield* ctx.query.sys_integration({ name: 'default', where: { integration: { eq: 'kingde' } } });
+	// @ts-expect-error -- a connection is never found by a state it cannot have
+	yield* ctx.query.sys_integration({ name: 'default', where: { state: { eq: 'reconnecting' } } });
+	expectTypeOf(yield* ctx.logs.list({ connection: ledger.id, level: 'error' })).toHaveProperty('rows');
+	// @ts-expect-error -- a run reads one connection's log, never the whole
+	yield* ctx.logs.list({ level: 'error' });
+});
 Effect.gen(function* () {
 	expectTypeOf(yield* ctx.send(whatsapp, { to: '+6590000000', text: 'x' })).toEqualTypeOf<
 		Id<'sys_message'>
 	>();
 	yield* ctx.send(support_mail, { to: ['a@b.co'], subject: 'x', text: 'y' });
-	yield* ctx.send(instance_id('whatsapp', instance), { to: '+6590000000', text: 'x' });
 	expectTypeOf(
 		yield* ctx.request(erp, { method: 'GET', path: 'n', output: { kind: 'int' } })
 	).toEqualTypeOf<number>();

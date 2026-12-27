@@ -6,8 +6,8 @@
 // literal, so no type reads its own file. Cross-model names (an inverse, a roll-up, a FK in `record_label`) are checked by `Verify`.
 // `split_model` turns a literal into the engine's three manifest parts: storage, relationships, exposure; `layer_models`
 // resolves each declared layer path (`'orders.lines.product'`) to the model behind it.
-import type { CatalogExposure, ComputedKind, Expr, KindSpec, SYSTEM_COLUMNS } from '@norbital-ai/store';
-export type { ComputedKind } from '@norbital-ai/store';
+import type { CatalogExposure, Expr, KindSpec, SYSTEM_COLUMNS } from '@norbital-ai/store';
+import type { Kind } from '@norbital-ai/store/kind';
 import type { ConstraintData, ModelData, SyncData } from './model-data.ts';
 import { Predicate, Result, Schema } from 'effect';
 import { attached, type Body, type GeneratorBody } from './body.ts';
@@ -53,15 +53,17 @@ import type { EmbeddingModelName } from './runtime/names.ts';
 import type { Json, Vector } from './values.ts';
 import type { StaticWhere, Where } from './where.ts';
 
-type ComputedField = {
-	readonly kind: ComputedKind;
+type ComputedField = (
+	| { readonly kind: 'text' | 'int' | 'decimal' | 'money' | 'bool' | 'date' | 'instant'; readonly scale?: number }
+	/** One of the words `values` names: the expression answers no other. */
+	| { readonly kind: 'enum'; readonly values: readonly string[] }
+) & {
 	/**
 	 * CEL over the row's own fields (`lower(email)`, `'Trial ' + string(trial_no)`), stored as a generated column. Its
 	 * functions: `string`, `pad(int, digits)` (zero-padded text, `pad(7, 3)` → `'007'`), `lower`, `upper`, `trim`,
 	 * `size`, `round`, `plus_days`, `start_of`, `json_text`, `substring`, `regex_replace`, `coalesce`.
 	 */
 	readonly computed: string;
-	readonly scale?: number;
 };
 
 type AnyNullable<Xs, F, C, Seen> = Xs extends readonly unknown[]
@@ -205,6 +207,20 @@ export function nullable_of_expr(
 	};
 	return visit(expr, new Set());
 }
+/** What a computed field reads as: its own kind, `optional` where its expression can answer SQL NULL. */
+export function computed_kind({ expr, ...own }: NonNullable<ModelSpec['computed']>[string], model: ModelSpec): Kind {
+	const kind =
+		own.kind === 'enum' ? own : own.kind === 'decimal' ? { kind: own.kind, scale: own.scale ?? 0 } : PLAIN[own.kind];
+	return nullable_of_expr(expr, model) ? { ...kind, optional: true } : kind;
+}
+const PLAIN = {
+	text: { kind: 'text' },
+	int: { kind: 'int' },
+	money: { kind: 'money' },
+	bool: { kind: 'bool' },
+	date: { kind: 'date' },
+	instant: { kind: 'instant' }
+} as const;
 
 // ── storage: positions checked against the literal's own fields ──
 type NonBtree =
@@ -253,7 +269,11 @@ type FieldsIn<M> = {
 type ComputedIn<M> = {
 	[
 		P in keyof DeclaredFields<M> as DeclaredFields<M>[P] extends { computed: unknown } ? P : never
-	]: DeclaredFields<M>[P] extends { kind: infer K } ? { kind: K } : never;
+	]: DeclaredFields<M>[P] extends { kind: 'enum'; values: infer V }
+		? { kind: 'enum'; values: V }
+		: DeclaredFields<M>[P] extends { kind: infer K }
+			? { kind: K }
+			: never;
 };
 /** The literal's stored fields without its refs: what kinds, defaults and own-row predicates are checked against. */
 type OwnFields<F> = {

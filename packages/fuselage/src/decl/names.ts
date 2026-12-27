@@ -7,6 +7,8 @@ import type { BuiltinFields } from './builtin-fields.ts';
 import type { KeyFor, Simplify, ValueOf } from './fields.ts';
 import type { ExposureSpec, ModelSpec, NullableOfExpr } from './model.ts';
 import type { RelationshipData } from './model-data.ts';
+import type { ConnectionStatus } from './runtime/connection.ts';
+import type { StoredConfigurationOf } from './runtime/integration.ts';
 import type { CurrencyCode, Id, RecordRef, Zone } from './values.ts';
 
 /** Augmented by the index's text: `declare module '@norbital-ai/fuselage' { interface Names { … } }`. */
@@ -58,7 +60,31 @@ export type RelationshipSpec = typeof RelationshipData.Type;
 // The built-in layer (`src/system/**`): its models are declared as a workspace's are and its index holds the same
 // three parts. Its models are the exposed system models; its private models (sys_session, sys_challenge,
 // sys_config) declare no `read`, so no author position names them.
-type SystemModels = SystemNames['models'];
+type SystemModels = Omit<SystemNames['models'], 'sys_integration'> & {
+	readonly sys_integration: ConnectionModel<SystemNames['models']['sys_integration']>;
+};
+// a connection is of one of the integrations there are, so naming another is a mistake wherever one is named; what its
+// `status` holds is the engine's own
+type ConnectionModel<M extends { fields: object }> = Omit<M, 'fields'> & {
+	readonly fields: Omit<M['fields'], 'integration' | 'status'> & {
+		readonly integration: { readonly kind: 'enum'; readonly values: readonly IntegrationName[] };
+		readonly status: { readonly kind: 'json'; readonly optional: true; readonly holds: ConnectionStatus };
+	};
+};
+/**
+ * A connection's row as its integration makes it, one arm for each of `D`: its `id` is what `ctx.request` and `ctx.send`
+ * take, and its `configuration` the one that integration declares. Another model's row is as it is.
+ */
+export type Connected<C, T, D = IntegrationName> = C extends 'sys_integration'
+	? D extends IntegrationName
+		? Simplify<{ readonly [P in keyof T]: P extends keyof Connection<D> ? Connection<D>[P] : T[P] }>
+		: never
+	: T;
+type Connection<D extends IntegrationName> = {
+	readonly id: InstanceId<D>;
+	readonly integration: D;
+	readonly configuration: StoredConfigurationOf<D>;
+};
 /** A built-in layer model: a system model's, or one of the engine's private models. */
 export type SystemModelName = keyof SystemModels & string;
 /** The built-in models whose ids are any text (a team a seed names, a stored file), where every other model's is a uuid. */
@@ -145,7 +171,8 @@ type ComputedOf<M> =
 		? { [P in keyof C]: ComputedEntry<C, P, FieldsOf<M>> }
 		: {};
 type ComputedEntry<C, P extends keyof C, F> = C[P] extends { kind: infer K; expr: infer X }
-	? { kind: K } & (true extends NullableOfExpr<X, F, C> ? { optional: true } : {})
+	? { kind: K } & (C[P] extends { values: infer V } ? { values: V } : {}) &
+			(true extends NullableOfExpr<X, F, C> ? { optional: true } : {})
 	: never;
 
 /** A name parameter's check. Name parameters are constrained to `string` and checked through `Is<N, Names>`: while a
@@ -251,6 +278,10 @@ type FkValue<R, Targets = TargetsOf<R>> =
 type InstanceRef<R> = R extends { where: { integration: { eq: infer D extends string } } }
 	? InstanceId<D>
 	: Id<'sys_integration'>;
+/** The id of the row `M`'s link `R` joins: a connection's is of the integration the link is held to. */
+export type LinkedId<M, R extends keyof OneRels<M>> = OneTarget<M, R> extends 'sys_integration'
+	? InstanceRef<OneRels<M>[R]>
+	: Id<OneTarget<M, R>>;
 export type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
 
 // ── columns ──
@@ -528,7 +559,7 @@ type ColumnValues<M, P extends PropertyKey, Rels = OneRels<M>> = {
  * @see ReadAnswer
  * @see WriteInput
  */
-export type Row<C, O = 'default'> = RowOf<C, O> & RowState<C>;
+export type Row<C, O = 'default'> = Connected<C, RowOf<C, O>> & RowState<C>;
 /** Each translated field's texts by language, and the language it was written in: `{ title: { of: 'zh', en: '…' } }`. */
 export type RowTranslations = { readonly [field: string]: { readonly [language: string]: string } };
 /** What a read, the caller's or the workspace's, attaches to each root row of model `C` beside its fields, whatever it selects. */

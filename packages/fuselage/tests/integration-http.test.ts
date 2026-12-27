@@ -30,7 +30,8 @@ describe("an instance's ctx.request answer", () => {
 								owner: null,
 								active,
 								configuration: {},
-								status: null
+								status: null,
+								state: active ? 'unpaired' : 'paused'
 							}
 						],
 						affected: 0

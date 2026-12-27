@@ -303,7 +303,7 @@ export const sharedConnections = (
 	filter: { provider?: string | undefined; instance?: string; envoy?: string } = {}
 ) => ({
 	text: `SELECT i.id, i.name, i.integration,
-		CASE WHEN NOT i.active THEN 'paused' ELSE coalesce(i.status->>'state','unpaired') END AS state,
+		i.state,
 		coalesce((SELECT array_agg(ec.envoy::text ORDER BY ec.envoy) FROM sys_envoy_channel ec
 			WHERE ec.integration = i.id AND ec.active), ARRAY[]::text[]) AS envoys
 		FROM sys_integration i WHERE i.owner IS NULL

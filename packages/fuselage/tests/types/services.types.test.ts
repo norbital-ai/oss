@@ -234,7 +234,7 @@ is<Eq<RunsShape['fire'], (id: string, slot: string) => Effect.Effect<CronFired, 
 is<Eq<DeadlinesShape['announce'], (notLaterThan: string) => Effect.Effect<void>>>();
 
 // ── links, syncs, outbound ──
-is<Eq<keyof LinksShape, 'open' | 'close' | 'changed' | 'typing' | 'status' | 'send' | 'request'>>();
+is<Eq<keyof LinksShape, 'open' | 'close' | 'changed' | 'typing' | 'send' | 'request'>>();
 is<Eq<Answer<LinksShape['typing']>, Effect.Effect<void, FacilityFailure | Unavailable>>>();
 is<
 	Eq<keyof OutboundShape, 'deliver' | 'resume' | 'reference' | 'delivered' | 'activate' | 'handlers'>
@@ -273,7 +273,7 @@ is<
 is<
 	Eq<
 		Exclude<CrossCall['_tag'], FacilityCall['_tag']>,
-		'read' | 'act' | 'schedule' | 'unschedule' | 'notify' | 'send' | 'request' | 'progress' | 'scan.checkpoint' | 'file.emit'
+		'read' | 'act' | 'schedule' | 'unschedule' | 'notify' | 'send' | 'request' | 'sync_control' | 'logs.list' | 'progress' | 'scan.checkpoint' | 'file.emit'
 	>
 >();
 is<

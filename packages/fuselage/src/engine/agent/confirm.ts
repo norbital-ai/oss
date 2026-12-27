@@ -24,7 +24,7 @@ import {
 	type MessageRow
 } from './schema.ts';
 import { catalogue, connectionFact } from './tools.ts';
-import { mcpTool } from './tools/definitions.ts';
+import { mcpTool, requestTool } from './tools/definitions.ts';
 import type { Jobs } from './tools/jobs.ts';
 import { CallOrigin } from './tools/types.ts';
 import { sharedConnections } from './tools/describe.ts';
@@ -214,8 +214,8 @@ const runSaved = Effect.fnUntraced(function* (
 	const authority = yield* agent.resolve(right === 'administrator' ? { member } : as);
 	if (authority === null || !stillHolds(authority, card)) return { whole: STALE };
 	const conv = yield* agent.store.conversation(conversation);
-	// (an MCP server's tools are read afresh for a call of one)
-	if (card.target.name !== mcpTool.name)
+	// (an MCP server's tools are read afresh for a call that may be of one)
+	if (card.target.name !== mcpTool.name && card.target.name !== requestTool.name)
 		state.mcpTools = { for: authority.key, tools: [] };
 	const { mcp, work } = yield* openTools(agent, conversation, state);
 	const add: Jobs['add'] = (label, effect, o) => work.add(label, effect, { ...o, detach: true });

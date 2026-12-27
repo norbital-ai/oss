@@ -1,7 +1,7 @@
 // `ctx.runs`, `ctx.logs` and `ctx.audit` in a script: the page's own members (`WorkspaceClient`), by the same readers.
 import { Option } from 'effect';
 import { auditLine } from '../../../protocol/workspace-client.ts';
-import { logPage } from '../../log.ts';
+import { logPage } from '../../log-read.ts';
 import { lowerRuns } from '../../runs/rows.ts';
 import { consentOf } from './consent.ts';
 import { auditEventTool, auditTool, logsTool, runsTool, stopRunTool } from './definitions.ts';

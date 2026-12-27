@@ -242,7 +242,7 @@ export type Attended<A extends AgentRuntime = AgentRuntime> = {
 	readonly id: string;
 	readonly turn: string;
 	readonly state: TurnState;
-	readonly mcp: McpConnections;
+	readonly mcp: Pick<McpConnections, 'tools' | 'call'>;
 	readonly work: Jobs;
 };
 /** The claimed turn, for everything its steps run. */

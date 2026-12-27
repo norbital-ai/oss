@@ -399,6 +399,8 @@ const EXPECTED: { [table: string]: Shape } = {
 			configuration: 'jsonb not null default {}',
 			import_start: 'jsonb',
 			status: 'jsonb',
+			state:
+				"text generated always as (((case when active then coalesce((status ->> 'state'), 'unpaired'::text) else 'paused'::text end))::text) stored",
 			epoch: 'text',
 			revision: 'int not null default 1',
 			updated_at: 'timestamptz not null default now()',
