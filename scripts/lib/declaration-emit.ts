@@ -27,10 +27,12 @@ import ts from 'typescript';
  * `ui` has real ones. `svelte-package` writes `__sveltets_Render<any>` into every
  * component's `$$bindings` type, which no amount of source discipline removes, and two hand-written
  * modules use `any[]` as the top of the array lattice while walking arbitrary form paths. Fuselage's type file for
- * scripts holds copies of Effect's own declarations, which have some.
+ * scripts holds copies of Effect's own declarations, which have some, and `host-api` holds the declarations the Svelte
+ * compiler writes a component against.
  */
 const declarationAnyAllowances: Readonly<Record<string, ReadonlyArray<string>>> = {
 	fuselage: ['script-types.d.ts'],
+	'host-api': ['svelte/*.d.ts'],
 	ui: ['**/*.svelte.d.ts', 'utils/index.d.ts', 'form/path.d.ts']
 };
 

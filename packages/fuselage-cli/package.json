@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/fuselage-cli",
-	"version": "0.0.133",
+	"version": "0.0.134",
 	"description": "Fuselage's tooling: the compiler, the `fuselage` command (check, build, test, dev, seed, platform, templates) and the test kit.",
 	"type": "module",
 	"sideEffects": false,
@@ -54,7 +54,6 @@
 		"@sveltejs/vite-plugin-svelte": "^7.3.2",
 		"@tailwindcss/vite": "4.3.5",
 		"tailwindcss": "4.3.5",
-		"typescript": "catalog:",
 		"vite": "catalog:"
 	},
 	"peerDependencies": {
@@ -64,7 +63,8 @@
 	"devDependencies": {
 		"@types/node": "^26.6.11",
 		"effect": "catalog:",
-		"svelte": "catalog:"
+		"svelte": "catalog:",
+		"typescript": "catalog:"
 	},
 	"repository": {
 		"type": "git",

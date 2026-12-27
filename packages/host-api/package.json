@@ -1,6 +1,6 @@
 {
 	"name": "@norbital-ai/host-api",
-	"version": "0.0.53",
+	"version": "0.0.54",
 	"description": "The Host API: the versioned contract between a host and a Fuselage release \u2014 HOST_API version, port types, boundary Schemas, a conformance kit and the Node port implementations every host shares (`./node`).",
 	"type": "module",
 	"sideEffects": false,
@@ -43,12 +43,10 @@
 		"svelte-check-native": "2.2.1",
 		"tsrs": "7.1.0"
 	},
-	"peerDependencies": {
-		"svelte": "^5.0.0"
-	},
 	"devDependencies": {
 		"@effect/vitest": "catalog:",
 		"@types/node": "^26.6.11",
+		"svelte": "catalog:",
 		"vitest": "5.1.2"
 	},
 	"repository": {
