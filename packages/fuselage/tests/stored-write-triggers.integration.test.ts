@@ -173,6 +173,15 @@ layer(workspace)('write triggers an earlier release stored', (it) => {
 					[ENDED, 'succeeded', carried[1]?.trigger],
 					[OVERFLOWED, 'succeeded', carried[2]?.trigger]
 				]);
+				// a holder reads the run, not which records it started from: they may not read them all
+				const holder = { ...admin, admin: false, automations: ['heard'] };
+				expect(
+					(yield* runList(t.db, holder, { limit: 10, automation: 'heard' })).rows.map((run) => [run.id, run.trigger])
+				).toEqual([
+					[QUEUED, { kind: 'system', cause: 'write', changes: [{ model: 'notes', verb: 'create' }, { model: 'notes', verb: 'create' }] }],
+					[ENDED, { kind: 'system', cause: 'write', changes: [{ model: 'notes', verb: 'delete' }], by }],
+					[OVERFLOWED, carried[2]?.trigger]
+				]);
 				// a second migration finds nothing to carry
 				yield* TestDb.migrate(t.db, layered(manifest));
 				expect(yield* stored).toEqual(carried);

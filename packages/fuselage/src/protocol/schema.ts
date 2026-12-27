@@ -1,7 +1,7 @@
 // The wire's Schemas: every body and live frame of `/__fuselage/*`, the callables that are not a model's,
 // the integration offers, a sign-in code's request, and `norbital.template.json`. A body is
 // decoded once where it enters (the host's request, the client's answer); every wire type is its Schema's own.
-import { Effect, Option, Schema, SchemaTransformation } from 'effect';
+import { Effect, Option, Schema, SchemaTransformation, Struct } from 'effect';
 import { isArray } from 'effect/Array';
 import {
 	PAPER_SIZES,
@@ -109,55 +109,52 @@ export const TriggerBySchema = Schema.Union([
 ]);
 /** On a trigger: someone not signed in caused the run, so a claim takes it after everyone else's due work. */
 const VisitorMark = Schema.optionalKey(Schema.Literal(true));
-const SystemTrigger = [
-	Schema.Struct({
-		kind: Schema.Literal('system'),
-		cause: Schema.Literal('cron'),
-		zone: Schema.String,
-		at: Schema.String
-	}),
-	Schema.Struct({
-		kind: Schema.Literal('system'),
-		cause: Schema.Literal('effect'),
-		model: Schema.String,
-		verb: Schema.Literals(['create', 'update', 'delete']),
-		records: Schema.Array(Schema.String),
-		visitor: VisitorMark,
-		by: Schema.optionalKey(TriggerBySchema)
-	}),
-	Schema.Struct({
-		kind: Schema.Literal('system'),
-		cause: Schema.Literal('write'),
-		changes: Schema.Array(
-			Schema.Struct({
-				model: Schema.String,
-				verb: Schema.Literals(['create', 'update', 'delete']),
-				id: Schema.String,
-				refs: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
-			})
-		),
-		overflow: Schema.optionalKey(Schema.Literal(true)),
-		visitor: VisitorMark,
-		by: Schema.optionalKey(TriggerBySchema)
-	}),
-	Schema.Struct({
-		kind: Schema.Literal('system'),
-		cause: Schema.Literal('time'),
-		model: Schema.String,
-		field: Schema.String,
-		records: Schema.Array(Schema.String),
-		offset: Schema.String,
-		at: Schema.String
-	}),
-	Schema.Struct({
-		kind: Schema.Literal('system'),
-		cause: Schema.Literal('schedule'),
-		key: Schema.NullOr(Schema.String),
-		at: Schema.String,
-		visitor: VisitorMark,
-		by: Schema.optionalKey(TriggerBySchema)
-	})
-] as const;
+const CronTrigger = Schema.Struct({
+	kind: Schema.Literal('system'),
+	cause: Schema.Literal('cron'),
+	zone: Schema.String,
+	at: Schema.String
+});
+const EffectTrigger = Schema.Struct({
+	kind: Schema.Literal('system'),
+	cause: Schema.Literal('effect'),
+	model: Schema.String,
+	verb: Schema.Literals(['create', 'update', 'delete']),
+	records: Schema.Array(Schema.String),
+	visitor: VisitorMark,
+	by: Schema.optionalKey(TriggerBySchema)
+});
+const Change = Schema.Struct({
+	model: Schema.String,
+	verb: Schema.Literals(['create', 'update', 'delete']),
+	id: Schema.String,
+	refs: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+});
+const WriteTrigger = Schema.Struct({
+	kind: Schema.Literal('system'),
+	cause: Schema.Literal('write'),
+	changes: Schema.Array(Change),
+	overflow: Schema.optionalKey(Schema.Literal(true)),
+	visitor: VisitorMark,
+	by: Schema.optionalKey(TriggerBySchema)
+});
+const TimeTrigger = Schema.Struct({
+	kind: Schema.Literal('system'),
+	cause: Schema.Literal('time'),
+	model: Schema.String,
+	field: Schema.String,
+	records: Schema.Array(Schema.String),
+	offset: Schema.String,
+	at: Schema.String
+});
+const ScheduleTrigger = Schema.Struct({
+	kind: Schema.Literal('system'),
+	cause: Schema.Literal('schedule'),
+	key: Schema.NullOr(Schema.String),
+	at: Schema.String,
+	visitor: VisitorMark,
+	by: Schema.optionalKey(TriggerBySchema)
+});
 /** An automation run's trigger (`RunTrigger`, `sys_run.trigger`). */
 export const RunTriggerSchema = Schema.Union([
 	Schema.Struct({
@@ -166,9 +163,17 @@ export const RunTriggerSchema = Schema.Union([
 		agent: Schema.optionalKey(Schema.Struct({ conversation: Schema.String })),
 		visitor: VisitorMark
 	}),
-	...SystemTrigger
+	CronTrigger,
+	EffectTrigger,
+	WriteTrigger,
+	TimeTrigger,
+	ScheduleTrigger
 ]);
-/** A run's trigger as the run ledger answers it (`RunTriggerView`). */
+const RecordsShown = Schema.optionalKey(Schema.Array(Schema.String));
+/**
+ * A run's trigger as the run ledger answers it (`RunTriggerView`). The records it started from are named to an
+ * administrator alone: whoever else reads the run may not read them all.
+ */
 export const RunTriggerViewSchema = Schema.Union([
 	Schema.Struct({
 		kind: Schema.Literal('person'),
@@ -176,7 +181,15 @@ export const RunTriggerViewSchema = Schema.Union([
 		name: Schema.NullOr(Schema.String),
 		agent: Schema.optionalKey(Schema.Struct({ conversation: Schema.String }))
 	}),
-	...SystemTrigger
+	CronTrigger,
+	EffectTrigger.mapFields(Struct.assign({ records: RecordsShown })),
+	WriteTrigger.mapFields(
+		Struct.assign({
+			changes: Schema.Array(Change.mapFields(Struct.assign({ id: Schema.optionalKey(Schema.String) })))
+		})
+	),
+	TimeTrigger.mapFields(Struct.assign({ records: RecordsShown })),
+	ScheduleTrigger
 ]);
 /** A driver's name: one of Fuselage's kinds or one a definition declares. */
 export const Driver = Schema.String;

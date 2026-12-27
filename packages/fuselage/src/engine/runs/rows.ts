@@ -1,6 +1,6 @@
 import { actor_ref } from '../access/actor.ts';
 // Native run rows share one stored projection, caller visibility and captured image shape.
-import { Effect, Schema } from 'effect';
+import { Effect, Schema, Struct } from 'effect';
 import { canonical } from '@norbital-ai/store';
 import { EngineActorSchema, RunTriggerSchema } from '../../protocol/schema.ts';
 import type { Json } from '../../decl/values.ts';
@@ -153,20 +153,31 @@ export type RunView =
 	  } & Unshown);
 export const RUN_VIEW_COLUMNS = `id, automation, cause, state, due_at::text AS due_at, started_at::text AS alive_at, finished_at::text AS finished_at, progress, output, error, attempts, results, input, actor, starter, trigger,
 	(SELECT coalesce(u.name, u.email) FROM sys_user u WHERE u.id::text = coalesce(trigger->'actor'->>'id', trigger->'actor'->>'member')) AS trigger_name`;
-const triggerView = (row: RunImageRow): RunTriggerView | null =>
-	row.trigger?.kind === 'person'
-		? {
-				kind: 'person',
-				ref: actor_ref(row.trigger.actor),
-				name: row.trigger_name,
-				...(row.trigger.agent === undefined ? {} : { agent: row.trigger.agent })
-			}
-		: row.trigger;
-const viewBase = (row: RunImageRow): RunViewBase => ({
+const triggerView = ({ admin }: Authority, { trigger, trigger_name }: RunImageRow): RunTriggerView | null => {
+	if (trigger?.kind === 'person')
+		return {
+			kind: 'person',
+			ref: actor_ref(trigger.actor),
+			name: trigger_name,
+			...(trigger.agent === undefined ? {} : { agent: trigger.agent })
+		};
+	if (admin || trigger === null) return trigger;
+	switch (trigger.cause) {
+		case 'effect':
+			return Struct.omit(trigger, ['records']);
+		case 'time':
+			return Struct.omit(trigger, ['records']);
+		case 'write':
+			return { ...trigger, changes: trigger.changes.map(Struct.pick(['model', 'verb'])) };
+		default:
+			return trigger;
+	}
+};
+const viewBase = (authority: Authority, row: RunImageRow): RunViewBase => ({
 	id: row.id,
 	automation: row.automation,
 	cause: row.cause,
-	trigger: triggerView(row),
+	trigger: triggerView(authority, row),
 	status: row.state,
 	due_at: storedInstant(row.due_at),
 	alive_at: row.state === 'running' && row.alive_at !== null ? storedInstant(row.alive_at) : null,
@@ -185,9 +196,9 @@ const viewBase = (row: RunImageRow): RunViewBase => ({
  * brief or summary view, or `null` when they see nothing of it.
  */
 function shortView(authority: Authority, row: RunImageRow, brief: boolean): RunView | 'full' | null {
-	if (canInspectRun(authority, row)) return brief ? { ...viewBase(row), detail: 'brief', error: row.error } : 'full';
+	if (canInspectRun(authority, row)) return brief ? { ...viewBase(authority, row), detail: 'brief', error: row.error } : 'full';
 	return row.actor === actor_ref(authority.actor)
-		? { ...viewBase(row), detail: 'summary', error: row.error === null ? null : { code: row.error.code } }
+		? { ...viewBase(authority, row), detail: 'summary', error: row.error === null ? null : { code: row.error.code } }
 		: null;
 }
 export function run_view(authority: Authority, row: RunViewRow, brief = false): RunView | null {
@@ -195,7 +206,7 @@ export function run_view(authority: Authority, row: RunViewRow, brief = false): 
 	return view !== 'full'
 		? view
 		: {
-				...viewBase(row),
+				...viewBase(authority, row),
 				detail: 'full',
 				error: row.error,
 				...(row.output === null ? {} : { result: row.output }),
