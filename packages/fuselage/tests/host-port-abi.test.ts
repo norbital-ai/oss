@@ -116,7 +116,6 @@ describe('fromAbi', () => {
 			const closed: string[] = [];
 			const snapshot = (profile: string) => ({ url: `https://${profile}.example`, title: profile, text: profile });
 			const port: BrowserPort = {
-				async open() {},
 				async navigate(profile) {
 					return snapshot(profile);
 				},

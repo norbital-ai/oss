@@ -257,9 +257,9 @@ const web = (input: unknown): NonNullable<Serving['web']> => {
 	return { read: call(input, port.read, Schema.Struct({ url: Schema.String, title: Schema.NullOr(Schema.String), text: Schema.String, content_type: Schema.optionalKey(Schema.String), sha256: Schema.optionalKey(Schema.String), pages: Schema.optionalKey(Schema.Number), html: Schema.optionalKey(Schema.String), links: Schema.optionalKey(Schema.Array(Schema.String)) })) };
 };
 const browser = (input: unknown): NonNullable<Serving['browser']> => {
-	const port = decode(Schema.Struct({ open: Callback, close: Callback, navigate: Callback, snapshot: Callback, act: Callback, evaluate: Callback, screenshot: Callback, download: Callback, open_workspace: Schema.optionalKey(Callback), sign_ins: Schema.optionalKey(Callback) }))(input);
+	const port = decode(Schema.Struct({ close: Callback, navigate: Callback, snapshot: Callback, act: Callback, evaluate: Callback, screenshot: Callback, download: Callback, open_workspace: Schema.optionalKey(Callback), sign_ins: Schema.optionalKey(Callback) }))(input);
 	return {
-		open: complete(input, port.open), close: complete(input, port.close),
+		close: complete(input, port.close),
 		navigate: call(input, port.navigate, BrowserSnapshotSchema), snapshot: call(input, port.snapshot, BrowserSnapshotSchema), act: call(input, port.act, BrowserSnapshotSchema),
 		evaluate: call(input, port.evaluate, Schema.Json), screenshot: call(input, port.screenshot, Schema.Uint8Array), download: call(input, port.download, Downloaded),
 		...(port.open_workspace === undefined ? {} : { open_workspace: call(input, port.open_workspace, BrowserSnapshotSchema) }),

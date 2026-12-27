@@ -34,7 +34,6 @@ describe('browser profiles', () => {
 		Effect.gen(function* () {
 			let closed = 0;
 			const port: BrowserPort = {
-				open: async () => {},
 				navigate: async () => page('https://a.test/'),
 				snapshot: async () => page(),
 				act: async () => page(),
@@ -62,7 +61,6 @@ describe('browser profiles', () => {
 		Effect.gen(function* () {
 			const calls: string[] = [];
 			const port: BrowserPort = {
-				open: async () => void calls.push('open'),
 				navigate: async () => {
 					calls.push('navigate');
 					return page('https://a.test/');

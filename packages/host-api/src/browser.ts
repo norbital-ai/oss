@@ -1,4 +1,4 @@
-// The browsing facility the agent's `browser_*` tools drive: the host's headless browser, one profile per person or run.
+// The browsing facility `ctx.browser` and `ctx.signed_in` drive: the host's headless browser, one profile per person or run.
 import { Schema } from 'effect';
 import type { Actor, AgentMark } from './authority.ts';
 import type { Downloaded } from './facilities.ts';
@@ -69,13 +69,12 @@ export type BrowserCaller = {
 	readonly agent?: AgentMark;
 };
 /**
- * The browsing facility the built-in `browser_*` tools drive. Each `profile` names a browser, whose sign-ins and site data
+ * The browsing facility `ctx.browser` and `ctx.signed_in` drive. Each `profile` names a browser, whose sign-ins and site data
  * are kept between calls, and a tab of it: a person's and one conversation (`person_browser_profile`,
  * `signed_in_browser_profile`), or an automation's and one run (`BROWSER_RUN_PROFILE`). Pages answer as text with a ref on every control; a PDF answers its extracted text, page by page.
  */
 export interface BrowserPort {
-	/** Open the profile's isolated tab. A failed open is an error, and close must release any partial resources. */
-	open(profile: string, signal: AbortSignal): Promise<void>;
+	/** Open an address, or move in the history, in the profile's own tab. */
 	navigate(
 		profile: string,
 		to: BrowserTarget,

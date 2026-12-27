@@ -727,7 +727,7 @@ describe('native question and browser boundaries', () => {
 				{ mode: 'plan' as const }
 			])
 				expect(yield* offered(over)).toBe(false);
-			// an older host names no sites
+			// a preview's host names no sites
 			expect(yield* offered({}, browsing())).toBe(false);
 		})
 	);

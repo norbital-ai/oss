@@ -43,9 +43,6 @@ it.live('a run drives its own tab through the host port and the tab closes when 
 				return page;
 			};
 			const host = Browser.fromAbi({
-				open: async () => {
-					seen.push('open');
-				},
 				navigate: async (profile, to) => {
 					seen.push(`navigate ${'url' in to ? to.url : to.go}`);
 					const page = { url: 'url' in to ? to.url : 'about:blank', title: 'Item', text: 'Price 10' };

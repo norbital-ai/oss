@@ -70,9 +70,6 @@ export const bare_host = (db: TenantDbShape, options: { readonly guest?: GuestPr
 		Convert.fromAbi(off),
 		Render.fromAbi(off),
 		Browser.fromAbi({
-			open: async (profile) => {
-				pages.set(profile, { url: 'about:blank', title: null, text: '' });
-			},
 			navigate: async (profile, to) => {
 				const url = 'url' in to ? to.url : to.go;
 				browser_probe.calls.push({ profile, url });
