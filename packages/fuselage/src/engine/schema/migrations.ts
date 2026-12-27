@@ -38,7 +38,7 @@ import { type DbError, impact_text, type MigrationImpact, type Rows, type Sql } 
 import type { EngineManifest } from '../manifest.ts';
 import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { audit_triggers } from './audit.ts';
-import { engineOwned, engineOwns, seq_counter_objects, source_objects } from './engine.ts';
+import { engineOwned, engineOwns, platform_data_objects, seq_counter_objects, source_objects } from './engine.ts';
 import { history_schema_objects } from './history.ts';
 import { engineBeside, fingerprint, readAppliedRecord, schema_slice, type AppliedSchemaRecord, type SchemaSlice } from './plan.ts';
 import { reconcileTimers } from '../runs/timers.ts';
@@ -88,7 +88,8 @@ export const migration_objects = (schema: SchemaSpec): Effect.Effect<readonly Sc
 				...history,
 				...audit_triggers(schema.tables),
 				...seq_counter_objects(schema.tables),
-				...workspace_settings_objects(schema.tables)
+				...workspace_settings_objects(schema.tables),
+				...platform_data_objects(schema.tables)
 			])
 		: Effect.succeed(seq_counter_objects(schema.tables));
 

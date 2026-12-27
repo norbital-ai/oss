@@ -20,7 +20,7 @@ import { FuselageError, from_store } from '../../protocol/errors.ts';
 import { tables_of } from '../../protocol/catalog.ts';
 import { message_text } from '../../decl/errors/refusal.ts';
 import type { RuleMeta } from './refusal.ts';
-import { engineObjects, seq_counter_objects } from './engine.ts';
+import { engineObjects, platform_data_objects, seq_counter_objects } from './engine.ts';
 import { audit_triggers } from './audit.ts';
 import { history_schema_objects } from './history.ts';
 
@@ -54,7 +54,8 @@ export const engineBeside = (s: SchemaSlice): Effect.Effect<readonly SchemaObjec
 		...history,
 		...audit_triggers(s.tables),
 		...seq_counter_objects(s.tables),
-		...workspace_settings_objects(s.tables)
+		...workspace_settings_objects(s.tables),
+		...platform_data_objects(s.tables)
 	]);
 
 const AppliedEnvelope = Schema.Struct({

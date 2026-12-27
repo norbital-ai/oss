@@ -51,6 +51,35 @@ export const seq_counter_objects = (tables: SchemaSpec['tables']): readonly Sche
 		})
 	);
 
+/**
+ * What the rows a workspace already holds need when a platform table gains a column: `fuselage build --migrations`
+ * writes the step between adding the column and requiring it. A step hangs on the column it fills, so a workspace that
+ * has the column never sees it. It stays here for good, because a workspace may skip releases, and reads only columns
+ * that are never dropped, because a migration drops before it fills. New values for a column that stays have nothing
+ * to hang on: put them in a new column.
+ */
+const PLATFORM_DATA: readonly { readonly table: string; readonly column: string; readonly sql: string }[] = [
+	{
+		table: 'sys_notification',
+		column: 'source',
+		sql: `update "sys_notification" set "source" = 'workspace' where "id" like 'event:%' or "id" like 'alert:%'`
+	}
+];
+export const platform_data_objects = (tables: SchemaSpec['tables']): readonly SchemaObject[] =>
+	PLATFORM_DATA.flatMap(({ table, column, sql }) =>
+		tables[table]?.fields[column] === undefined
+			? []
+			: [{
+					id: `backfill:${table}.${column}`,
+					rank: 'backfill' as const,
+					table,
+					deps: [column],
+					derived: true as const,
+					drop: null,
+					create: [sql]
+				}]
+	);
+
 const REGISTRY = (): readonly Private[] => [
 	{
 		name: 'fus_history_register',

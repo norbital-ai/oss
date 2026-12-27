@@ -28,6 +28,7 @@ import {
 } from '../../fuselage/src/engine/schema/migrations.ts';
 import { source_objects } from '../../fuselage/src/engine/schema/engine.ts';
 import { audit_triggers } from '../../fuselage/src/engine/schema/audit.ts';
+import { schema_slice } from '../../fuselage/src/engine/schema/plan.ts';
 import { history_schema_objects } from '../../fuselage/src/engine/schema/history.ts';
 import { PgliteDb } from '@norbital-ai/host-api/node';
 import { TenantDb, type TenantDbShape } from '../../fuselage/src/engine/db/tenant-db.ts';
@@ -471,6 +472,49 @@ describe('committed workspace migrations', () => {
 				yield* db.write({ text: "update client set name='Basalt Twine' where id=$1", params: [CLIENT] });
 				expect(yield* read).toEqual([{ label: 'Basalt Twine · V1', found: false, revision: 1 }]);
 				yield* prepare_migrations(directory, labelled, { kind: 'verify' });
+			})
+		).pipe(Effect.provide(NodeServices.layer))
+	);
+	it.live('a platform column new to a workspace is filled from the rows it holds, once, with no SQL to paste', () =>
+		Effect.scoped(
+			Effect.gen(function* () {
+				const directory = yield* root;
+				const source = join(directory, 'migrations');
+				const now = schema_slice(initial);
+				const { sys_notification } = now.tables;
+				if (sys_notification === undefined) return yield* Effect.die('the platform holds no notices');
+				const { source: added, ...fields } = sys_notification.fields;
+				expect(added).toBeDefined();
+				// the release before: notices that do not say who is speaking
+				const before = { ...now, tables: { ...now.tables, sys_notification: { ...sys_notification, fields } } };
+				yield* prepare_migrations(directory, before, { kind: 'generate' });
+				const [first] = (yield* read_migrations(source)).files;
+				if (first === undefined) return yield* Effect.die('initial migration missing');
+				const db = TenantDb.typed(PgliteDb.make(yield* TestDb.open()));
+				yield* db.write({ text: executable(first), params: [] });
+				yield* db.write({
+					text: "insert into sys_notification(id,recipient,title,at) values ('event:1:ana','{}','Update tonight',now()), ('n1','{}','Order approved',now())",
+					params: []
+				});
+				yield* prepare_migrations(directory, initial, { kind: 'generate' });
+				const { files } = yield* read_migrations(source);
+				const next = files[1];
+				if (files.length !== 2 || next === undefined) return yield* Effect.die('one migration was due');
+				const at = (text: string) => next.sql.indexOf(text);
+				expect(at('add column "source"')).toBeGreaterThan(-1);
+				expect(at('update "sys_notification" set "source"')).toBeGreaterThan(at('add column "source"'));
+				expect(at('alter column "source" set not null')).toBeGreaterThan(at('update "sys_notification" set "source"'));
+				yield* db.write({ text: executable(next), params: [] });
+				expect(yield* db.rows(Schema.Struct({ id: Schema.String, source: Schema.String }), {
+					text: 'select id, source from sys_notification order by id',
+					params: []
+				})).toEqual([{ id: 'event:1:ana', source: 'workspace' }, { id: 'n1', source: 'app' }]);
+				// a workspace that has had the step is asked for nothing more, and a new one has no rows to fill
+				yield* prepare_migrations(directory, initial, { kind: 'generate' });
+				expect((yield* read_migrations(source)).files).toHaveLength(2);
+				yield* prepare_migrations(directory, initial, { kind: 'verify' });
+				const fresh = yield* generate(null, now, { number: 1, name: 'initial' }, migration_objects);
+				expect(fresh.file.sql).not.toContain('update "sys_notification"');
 			})
 		).pipe(Effect.provide(NodeServices.layer))
 	);

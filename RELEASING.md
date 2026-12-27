@@ -18,6 +18,8 @@ own Fuselage release until its author raises it, and a workspace moves when its 
    one of them, `packages/fuselage/toolchain.json` and `bun.lock`.
 2. Write `changelog/<version>.md`: a `breaking: true|false` header, then what the release changes for a workspace.
    `breaking: true` means a workspace's source must change to take it, and the entry says how.
+   A new column of a platform table fills the rows workspaces already hold with a step in `PLATFORM_DATA`
+   (`packages/fuselage/src/engine/schema/engine.ts`), never with SQL in the entry for people to paste.
 3. Run `bun run check`. Its last step, `publication:check`, packs every public archive from a clean copy of the source, refuses
    a product package off the release version, a stale `bun.lock` or a missing changelog entry, then installs the
    archives together in an empty graph and imports every export.
