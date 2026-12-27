@@ -7,6 +7,7 @@ import { Port } from '@norbital-ai/host-api';
 import type { Json } from '../src/decl/values.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
 import { agentSettings, saveAgentSettings } from '../src/engine/agent/settings.ts';
+import { recoverAudit } from '../src/engine/audit-operation.ts';
 import type { ActOutcome, Authority } from '../src/engine/contracts.ts';
 import { translateRun } from '../src/engine/integrations/translate.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
@@ -385,6 +386,8 @@ layer(workspace, { excludeTestServices: true })('translate', (it) => {
 
 				committed(yield* act('erase', { target: id, set: { title: 'ACME-7' } }));
 				expect(yield* kept(id)).toEqual({});
+				// a purge waits until the audit store has every write of the record
+				yield* recoverAudit(t.db).pipe(Effect.provide(context));
 				const left = yield* history;
 				for (const [en, zh] of WORDS.slice(0, 3)) {
 					expect(left).not.toContain(en);
@@ -421,9 +424,7 @@ layer(workspace, { excludeTestServices: true })('translate', (it) => {
 					})
 				).toBe(1);
 				// the month passes
-				yield* sql(
-					`UPDATE sys_config SET key = 'agent.spend.2000-01.translation' WHERE key LIKE 'agent.spend.%.translation'`
-				);
+				yield* sql(`DELETE FROM sys_config WHERE key LIKE 'agent.spend.%.translation'`);
 				expect(yield* run).toEqual({ translated: 2 });
 				expect(yield* kept(first)).toMatchObject({ summary: { zh: '已换新锁' } });
 				expect(yield* kept(second)).toEqual({ title: { of: 'en', zh: '大门铰链断裂' } });

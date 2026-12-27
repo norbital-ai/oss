@@ -434,9 +434,9 @@ describe('fuselage check', () => {
 			checkRules(m, { automations: [] }, (_r, n) => n)
 				.filter((f) => f.code === 'model/translate')
 				.map((f) => f.message.split(';')[0]);
-		expect(refused(m)).toEqual(['code: a unique text names one record in every language']);
+		expect(refused(m)).toEqual(['jobs: code: a unique text names one record in every language']);
 		expect(refused({ ...m, workspace: emptyManifest.workspace })).toEqual(
-			expect.arrayContaining(['title: the workspace has one language'])
+			expect.arrayContaining(['jobs: title: the workspace has one language'])
 		);
 	});
 	it('checks a custom search index: its width, its rerank page, its name and its vector field (model/range)', () => {

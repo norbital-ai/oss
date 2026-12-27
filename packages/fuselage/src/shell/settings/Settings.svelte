@@ -726,6 +726,7 @@
 												type="number"
 												min="0"
 												step="0.01"
+												aria-label={t('Monthly limit for translating records (USD)')}
 												placeholder={t('No limit')}
 												value={a.translation}
 												oninput={(e: Event & { currentTarget: HTMLInputElement }) =>

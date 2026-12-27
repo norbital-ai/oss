@@ -11,10 +11,10 @@ import { requestEvidence, sequenceRanges } from '../src/engine/agent/request.ts'
 it('bounds fixed operations and serialized context across audiences', () => {
 	const names = new Set<string>();
 	for (const [audience, parent, child] of [
-		['staff', [11087, 11673, 13013, 13599], [6566, 6566, 8492, 8492]],
+		['staff', [11160, 11746, 13086, 13672], [6640, 6640, 8566, 8566]],
 		['member', [6670, 7256, 6670, 7256], [5644, 5644, 5644, 5644]],
 		['channel', [6625, 7211, 6625, 7211], [6017, 6017, 6017, 6017]],
-		['system', [6335, 6921, 8261, 8847], [5727, 5727, 7653, 7653]]
+		['system', [6409, 6995, 8335, 8921], [5801, 5801, 7727, 7727]]
 	] as const) {
 		for (const nested of [false, true]) {
 			for (const [index, limit] of (nested ? child : parent).entries()) {
@@ -37,8 +37,8 @@ it('bounds fixed operations and serialized context across audiences', () => {
 	// the whole of `ctx`, for a step that holds every member of it
 	const WRITES = ['write', 'run', 'sync_control', 'approvals.decide'];
 	for (const [client, held, limit] of [
-		['writes', () => true, 10428],
-		['reads', (path: string) => !WRITES.includes(path), 8471]
+		['writes', () => true, 10500],
+		['reads', (path: string) => !WRITES.includes(path), 8543]
 	] as const)
 		expect(Buffer.byteLength(codeModeApi(held)), client).toBeLessThanOrEqual(limit);
 });

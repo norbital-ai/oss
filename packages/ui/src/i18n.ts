@@ -1,6 +1,7 @@
+// The kit's own chrome strings, English by default, and a row's texts in its reader's language.
 import { Predicate } from 'effect';
 
-/** The kit's own chrome strings. English by default. The enclosing surface sets the viewer's text once. */
+/** The enclosing surface sets the viewer's text once. */
 export const UI_TEXT = {
 	close: 'Close',
 	expand: 'Expand',

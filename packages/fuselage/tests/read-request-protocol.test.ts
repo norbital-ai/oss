@@ -102,7 +102,7 @@ describe('native /q read requests', () => {
 						run: (batch, reader) =>
 							Effect.sync(() => {
 								batches.push(batch);
-								expect(reader).toEqual({ as: 'caller', authority: rep });
+								expect(reader).toEqual({ as: 'caller', authority: rep, i18n: true });
 								return values;
 							})
 					}
