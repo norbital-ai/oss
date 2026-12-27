@@ -169,6 +169,7 @@ it.effect('the declaration functions are documented, and spec parameters list th
 	expect(fns).toEqual([
 		'app',
 		'automation',
+		'classifier_keeps_out',
 		'classifier_of',
 		'classifier_verdicts',
 		'compile',

@@ -88,11 +88,3 @@ export function parseCsv(source: string): string[][] {
 	if (row.length === 0) rows.pop();
 	return rows;
 }
-
-/** A spreadsheet serial day as ISO: a date, a date and time, or a time of day. */
-export function serialDate(serial: number, date1904: boolean): string {
-	const ms = Math.round((serial + (date1904 ? 1462 : 0) - 25569) * 86_400_000);
-	const iso = new Date(ms).toISOString().slice(0, 19);
-	if (serial < 1) return iso.slice(11);
-	return Number.isInteger(serial) ? iso.slice(0, 10) : iso;
-}

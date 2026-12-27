@@ -10,7 +10,6 @@ import type { RelationshipData } from './model-data.ts';
 import type { CurrencyCode, Id, RecordRef, Zone } from './values.ts';
 
 /** Augmented by the index's text: `declare module '@norbital-ai/fuselage' { interface Names { … } }`. */
-// biome-ignore lint/suspicious/noEmptyInterface: augmentation target
 export interface Names {}
 
 /** What the compiler writes into `Names`. Every part is optional: an absent part means "none declared". */
@@ -293,27 +292,10 @@ type OwnColumns<M> = [M] extends [never]
 export type FieldName<M> = (keyof OwnColumns<M> | keyof OneRels<M>) & string;
 /** Own and computed fields of `M` of kind `K`. */
 type OfKind<M, K> = KeyFor<OwnColumns<M>, K>;
-type NotBtree =
-	| { kind: 'json' | 'file' | 'point' | 'vector' | 'period' | 'custom' | 'sum' | 'count' }
-	| { many: true };
-/** A field a btree index, `key` or `unique` may name: scalar fields and FKs. */
-export type BtreeField<M> = Exclude<FieldName<M>, OfKind<M, NotBtree>>;
-/** A btree field that is never null (`key`). */
-export type RequiredBtreeField<M> = Exclude<
-	BtreeField<M>,
-	| OfKind<M, { optional: true }>
-	| {
-			[F in keyof OneRels<M>]: OneRels<M>[F] extends { optional: true } ? F : never;
-	  }[keyof OneRels<M>]
->;
 /** The `text` fields of model `M`. */
 export type TextField<M> = OfKind<M, { kind: 'text' }>;
-/** The `period` fields of model `M`. */
-export type PeriodField<M> = OfKind<M, { kind: 'period' }>;
 /** The `file` fields of model `M`: what `ctx.upload` names as `'<c>.<field>'`. */
 export type FileField<M> = OfKind<M, { kind: 'file' }>;
-/** The `vector` fields of model `M`. */
-export type VectorField<M> = OfKind<M, { kind: 'vector' }>;
 /** Date fields and date-period bounds (`due_on`, `effective_range.from`, `effective_range.to`) of model `M`. */
 export type DateField<M> = {
 	[K in keyof Columns<M> & string]: Columns<M>[K] extends { kind: 'date' }
@@ -360,14 +342,8 @@ type ZonePathOf<M> =
 type ZonePathIndex = { [M in TargetName]: ZonePathOf<M> };
 /** A zone field on `M` or reached through up to two single-target refs (`time_zone`, `owner.time_zone`, `employment_id.entity_id.time_zone`). */
 export type ZonePath<M> = M extends TargetName ? ZonePathIndex[M] : never;
-/** The fields of `M` a text search reads: `text` and `enum`. */
-export type SearchableField<M> = OfKind<M, { kind: 'text' | 'enum' }>;
 /** Fields a read returns only when its `select` names them (a `get` returns them too): json, custom and file. */
 export type HeavyField<M> = OfKind<M, { kind: 'json' | 'custom' | 'file' }>;
-/** A roll-up path: `<many-relation>.<child field>`. */
-export type RelPath<M> = {
-	[R in keyof ManyRels<M> & string]: `${R}.${FieldName<ManyRels<M>[R]>}`;
-}[keyof ManyRels<M> & string];
 export type WritableField<M> = WritableFieldOf<M>;
 type WritableFieldOf<M, F = FieldsOf<M>, Keys extends keyof F & string = keyof F & string> = (
 	| { [P in Keys]: F[P] extends { kind: 'seq' | 'sum' | 'count' } ? never : P }[Keys]

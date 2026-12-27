@@ -51,12 +51,8 @@ const ModelPick = Schema.NullOr(Schema.String).pipe(
 export const AgentSettings = Schema.Struct({
 	monthly: Schema.NullOr(Usd),
 	member: Schema.NullOr(Usd),
-	translation: Schema.NullOr(Usd).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed(TRANSLATION_USD))
-	),
-	policies: Schema.Record(Schema.String, Usd).pipe(
-		Schema.withDecodingDefaultKey(Effect.succeed({}))
-	),
+	translation: Schema.NullOr(Usd),
+	policies: Schema.Record(Schema.String, Usd),
 	models: Schema.Array(Schema.String),
 	system1: ModelPick,
 	system2: ModelPick,
@@ -65,7 +61,7 @@ export const AgentSettings = Schema.Struct({
 		automations: Schema.Boolean,
 		monthly: Schema.NullOr(Usd),
 		task: Schema.NullOr(Usd)
-	}).pipe(Schema.withDecodingDefaultKey(Effect.succeed(SYSTEM_AGENTS)))
+	})
 });
 export type AgentSettings = typeof AgentSettings.Type;
 

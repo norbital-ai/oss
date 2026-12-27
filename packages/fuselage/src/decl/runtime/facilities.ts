@@ -1,6 +1,6 @@
 // What server code may cause beyond its own write: runs, notices, and the automation-only I/O
 // facilities. Each answers an Effect; a facility fails with `FacilityFailure` or `Unavailable` (`../errors.ts`).
-import { Effect, Schema } from 'effect';
+import { Schema } from 'effect';
 import type { Actor } from '../access/actor.ts';
 import type { Eff, NoticeMsg } from '../ctx.ts';
 import type { OutputOf } from '../body.ts';
@@ -473,7 +473,7 @@ export const IngestIndexSchema = Schema.Struct({
 	tables: Schema.Number,
 	images: Schema.Array(Schema.String),
 	/** The PDF pages read for their text that hold none. */
-	no_text: Schema.Array(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])))
+	no_text: Schema.Array(Schema.Number)
 });
 export type IngestIndex = typeof IngestIndexSchema.Type;
 export const IngestSheetSchema = Schema.Struct({

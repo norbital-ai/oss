@@ -12,7 +12,6 @@ import { CapturedResult, nativeCommit } from '../src/engine/db/captured.ts';
 import { Chain, noticeInsert } from '../src/engine/write/sql.ts';
 import { enqueue } from '../src/engine/runs/queue.ts';
 import { EffectInput } from '../src/engine/runs/input.ts';
-import { engineObjects } from '../src/engine/schema/engine.ts';
 import type { Authority, MemberActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
@@ -658,7 +657,7 @@ describe('notifications from durable model effects', () => {
 			}))
 		);
 
-	it.live('alerts an approver who saved only a channel while alerts were opt-in; one who turns them off later stays off', () =>
+	it.live('alerts an approver who saved only a channel', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const sent: TransportMessage[] = [];
 			const transport: Transport['Service'] = {
@@ -667,35 +666,15 @@ describe('notifications from durable model effects', () => {
 					return { provider_id: `${message._tag}-${sent.length}` };
 				})
 			};
-			const quiet = '0199a000-0000-7000-8000-000000000025';
 			const f = yield* setup('function* () {}', undefined, transport);
 			yield* f.t.db.write({
 				text: `UPDATE sys_user SET email = 'saved-approver@acme.io' WHERE id = $1`,
 				params: [recipient]
 			});
 			yield* f.t.db.write({
-				text: `INSERT INTO sys_user(id,name,email,kind,team,admin) VALUES ($1,'Quiet Reviewer','quiet@acme.io','staff','reviewers',false)`,
-				params: [quiet]
-			});
-			// an earlier engine kept alerts opt-in: saving only a channel stored them off
-			yield* f.t.db.write({
-				text: 'ALTER TABLE fus_notification_preferences ALTER COLUMN approvals SET DEFAULT false',
-				params: []
-			});
-			yield* f.t.db.write({
 				text: `INSERT INTO fus_notification_preferences(member,channel) VALUES ($1,'email')`,
 				params: [recipient]
 			});
-			// every schema apply re-asserts the engine's own tables
-			const preferences = engineObjects().find((object) => object.id === 'engine:fus_notification_preferences');
-			if (preferences === undefined) throw new Error('The engine registers no fus_notification_preferences');
-			const apply = Effect.forEach(preferences.create, (text) => f.t.db.write({ text, params: [] }), { discard: true });
-			yield* apply;
-			yield* f.t.db.write({
-				text: `INSERT INTO fus_notification_preferences(member,channel,approvals) VALUES ($1,'email',false)`,
-				params: [quiet]
-			});
-			yield* apply;
 			const saved = (yield* f.writes.acts(one_act(f.request('saved-alert-order', author)))).outcome;
 			if (saved.kind !== 'pending_approval') throw new Error(JSON.stringify(saved));
 			yield* f.t.run_due();

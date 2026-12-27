@@ -14,7 +14,7 @@ import {
 	type Incoming
 } from '../chat/adapter.ts';
 import { decode, decodeJson } from '../chat/http.ts';
-import { blobOf, same, str, type Obj } from '../util.ts';
+import { blobOf, same, str } from '../util.ts';
 
 const API = 'https://api.telegram.org';
 const BotSchema = Schema.Struct({ id: Schema.Number, username: Schema.optionalKey(Schema.String) });
@@ -253,14 +253,11 @@ export function telegram(o: { readonly api?: string } = {}): ProviderDef {
 /** Media the link downloads through the Bot API before it emits the event (its bytes become a `bin`). */
 export type TelegramMedia = { fileId: string; name: string; mime: string; bytes?: number };
 
-function parseUpdate(
+/** One Bot API update (`message` or `edited_message`) as the link takes it, or `null` for updates it ignores. */
+export function parseUpdate(
 	update: unknown,
 	bot: Bot | null
-): {
-	message: Incoming;
-	invocation: 'direct' | 'mention' | 'reply' | 'ambient';
-	media: TelegramMedia | null;
-} | null {
+): { message: Incoming; media: TelegramMedia | null } | null {
 	const decoded = Update(update);
 	if (decoded._tag === 'None') return null;
 	const edited = decoded.value.edited_message !== undefined;
@@ -282,7 +279,6 @@ function parseUpdate(
 	const invocation = group ? invocationOf(msg, text, bot) : 'direct';
 	return {
 		media,
-		invocation,
 		message: {
 			// a Bot API message id is per chat, so the chat is part of the provider id
 			id: `${chatId}:${msg.message_id}`,
@@ -297,34 +293,6 @@ function parseUpdate(
 			mentioned: invocation === 'mention',
 			replied_to: invocation === 'reply',
 			...(edited ? { version: new Date((msg.edit_date ?? msg.date) * 1000).toISOString() } : {})
-		}
-	};
-}
-
-/** One Bot API update → the wire message (`message` or `edited_message`), or `null` for updates the link ignores. */
-export function telegramUpdate(
-	update: unknown,
-	bot: Bot | null
-): { message: Obj; media: TelegramMedia | null } | null {
-	const parsed = parseUpdate(update, bot);
-	if (parsed === null) return null;
-	const { media, message, invocation } = parsed;
-	return {
-		media,
-		message: {
-			id: message.id,
-			thread: message.thread,
-			sent_at: message.sent_at,
-			text: message.text,
-			group: message.group ?? false,
-			...(message.title === undefined ? {} : { title: message.title }),
-			from: message.from,
-			reply_to: message.reply_to ?? null,
-			invocation,
-			...(message.version === undefined ? {} : { version: message.version }),
-			// named before its bytes: a file getFile refuses (over 20 MB) or a failed download stays on the message
-			attachments:
-				media === null ? [] : [{ name: media.name, mime: media.mime, bytes: media.bytes ?? 0 }]
 		}
 	};
 }

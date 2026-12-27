@@ -29,7 +29,6 @@ const IDENTITY_REFUSALS = [
 	'not_found',
 	'rate_limited',
 	'expired',
-	'last_admin',
 	'active',
 	'check',
 	'invalid_code',

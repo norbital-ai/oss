@@ -12,7 +12,6 @@ import { TestDb } from '../../fuselage-cli/src/test/database.ts';
 import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
 import {
-	assign_team,
 	invite,
 	inviteMany,
 	resendInvitation
@@ -78,7 +77,12 @@ const fixture = Effect.gen(function* () {
 		mail,
 		public_url: 'https://acme.example'
 	});
-	const founder = (yield* founder_bootstrap(h, 'boss@acme.example')).user;
+	const founder = (yield* founder_bootstrap(h, 'boss@acme.example')).user,
+		external = randomUUID();
+	yield* db.write({
+		text: `INSERT INTO sys_user (id, email, name, kind) VALUES ($1, 'e@x.example', 'Ext', 'external')`,
+		params: [external]
+	});
 	const authorities = new Authorities(m, 'r1');
 	const as = Effect.fnUntraced(function* (user: string) {
 		const authority = yield* authorities.member(db, 'bootstrap', user);
@@ -105,7 +109,7 @@ const fixture = Effect.gen(function* () {
 		outbox,
 		mail,
 		lastCode,
-		external: randomUUID()
+		external
 	};
 });
 class AdministrationFixture extends Context.Service<
@@ -118,44 +122,20 @@ const AdministrationFixtureLive = Layer.effect(AdministrationFixture, fixture).p
 
 layer(AdministrationFixtureLive)('identity administration', (it) => {
 	describe('team choices', () => {
-		it.effect('accepts a team on file and refuses forged ids and non-administrators', () =>
-			Effect.gen(function* () {
-				const { db, h, founder, as, external } = yield* AdministrationFixture;
-				const boss = yield* as(founder);
-				expect(yield* assign_team(h, boss, founder, 'Sales')).toBeNull();
-				expect(yield* Effect.flip(assign_team(h, boss, founder, 'sales'))).toMatchObject({
-					_tag: 'IdentityRefusal',
-					code: 'not_found'
-				});
-				expect(yield* Effect.flip(assign_team(h, boss, founder, 'forged'))).toMatchObject({
-					_tag: 'IdentityRefusal',
-					code: 'not_found'
-				});
-				expect((yield* as(founder)).policies).toEqual(['sales', 'finance']);
-				yield* db.write({
-					text: `INSERT INTO sys_user (id, email, name, kind) VALUES ($1, 'e@x.example', 'Ext', 'external')`,
-					params: [external]
-				});
-				expect(
-					yield* Effect.flip(assign_team(h, yield* as(external), founder, 'Field'))
-				).toMatchObject({ _tag: 'IdentityRefusal', code: 'forbidden' });
-				yield* assign_team(h, boss, founder, null);
-			})
-		);
-
 		it.effect(
 			'resolves the team and its hierarchy without inherited parent grants',
 			() =>
 				Effect.gen(function* () {
-					const { h, founder, as, one } = yield* AdministrationFixture;
-					const boss = yield* as(founder);
-					expect(yield* assign_team(h, boss, founder, 'Region')).toBeNull();
+					const { db, founder, as } = yield* AdministrationFixture;
+					const assign = (team: string | null) =>
+						db.write({ text: 'UPDATE sys_user SET team = $2 WHERE id = $1', params: [founder, team] });
+					yield* assign('Region');
 					const member = yield* as(founder);
 					if (member.actor.kind !== 'member') throw new Error('Expected native member');
 					expect(member.actor.team_path).toEqual(['Region', 'Ops']);
 					expect(member.policies).toEqual(['sales']);
 					expect(member.teamTree).toEqual(expect.arrayContaining(['Region', 'Depot']));
-					yield* assign_team(h, boss, founder, null);
+					yield* assign(null);
 				})
 		);
 	});

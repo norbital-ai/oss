@@ -72,11 +72,11 @@ const holds = (text: string, word: string): boolean => {
  * message whose `addressed` is true, and let it in.
  */
 export const classifier_verdicts = (
-	config: ClassifierConfig | null,
+	config: ClassifierConfig,
 	texts: readonly string[],
 	{ going }: { readonly going: boolean }
 ): readonly ('in' | 'out' | 'open')[] => {
-	const { let_in = [], keep_out = [], guidance } = config ?? {},
+	const { let_in = [], keep_out = [], guidance } = config,
 		only = let_in.length > 0 && guidance === undefined;
 	let through = going;
 	return texts.map((text) => {
@@ -87,6 +87,44 @@ export const classifier_verdicts = (
 		}
 		return only && !through ? 'out' : 'open';
 	});
+};
+
+/** In a chat, how long what follows a message that got through goes with it, and how long a question waits for its answer. */
+export const EXCHANGE_QUESTION_MS = 30 * 60_000;
+
+/** One message as `classifier_keeps_out` reads it: these columns of its `sys_message` row, with the subject in a mail's `text`. */
+export type ClassifierMessage = {
+	/** What it says. */
+	readonly text: string | null;
+	/** When it was sent, or `null` when unknown. */
+	readonly sent_at: string | null;
+	/** When it was stored: its time without `sent_at`. */
+	readonly created_at: string;
+	/** Whether Fuselage let it in, or `null` before it was asked. */
+	readonly addressed: boolean | null;
+};
+
+/**
+ * Whether a connection's words keep `message` out, for an automation that reads older messages by itself: the rule
+ * Fuselage has for a new one. `earlier` are the messages of its conversation before it, oldest first. What follows one that
+ * got through goes with it, for half an hour in a chat and always in a mail thread (`email`). One Fuselage let in stays in.
+ */
+export const classifier_keeps_out = (
+	config: ClassifierConfig,
+	message: ClassifierMessage,
+	{ earlier, email }: { readonly earlier: readonly ClassifierMessage[]; readonly email: boolean }
+): boolean => {
+	let out = false,
+		/** When a message of the conversation last got through. */
+		through: number | undefined;
+	for (const one of [...earlier, message]) {
+		const at = Date.parse(one.sent_at ?? one.created_at),
+			going = through !== undefined && (email || at - through <= EXCHANGE_QUESTION_MS),
+			[verdict] = classifier_verdicts(config, [one.text ?? ''], { going });
+		out = one.addressed !== true && verdict === 'out';
+		if (!out) through = at;
+	}
+	return out;
 };
 
 /** Minimal account slice (`sys_integration`) checked by `message_import_allows` and `message_import_where`. */

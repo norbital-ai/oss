@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { HOST_API_VERSION, SUPPORTED_HOST_API_VERSIONS, supports } from '../src/version.ts';
 
 describe('a host serves supported HOST_API versions', () => {
-	it('accepts v2 to v6 and refuses other versions and invalid numbers', () => {
+	it('accepts the versions it lists and refuses other versions and invalid numbers', () => {
 		expect(SUPPORTED_HOST_API_VERSIONS).toEqual([6]);
 		expect(HOST_API_VERSION).toBe(6);
 		for (const version of SUPPORTED_HOST_API_VERSIONS) expect(supports(version)).toBe(true);

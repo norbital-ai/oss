@@ -292,8 +292,6 @@ type AutomationFor<S, Body> = S extends { mode: 'call' }
 // ── the run's input and ctx ──
 /** What `run` receives: the declared input (a triggered run without one receives `{}`). */
 export type RunInput<S> = Simplify<S extends { input: infer I } ? AutomationInputOf<I> : {}>;
-/** What `run` returns: the declared output. */
-export type RunOutput<S> = S extends { output: infer O } ? ValueOf<O> : void;
 
 /**
  * `run`'s ctx: reads (`ctx.query`), writes (`ctx.create`, `ctx.update`, `ctx.delete`, `ctx.transaction`), timers (`ctx.schedule` / `ctx.unschedule`), and facilities as

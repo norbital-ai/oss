@@ -90,7 +90,7 @@ describe("the administrator's System 1 and System 2", () => {
 				read: (statements) =>
 					Effect.succeed(
 						statements.map(() => ({
-							rows: [{ value: JSON.stringify({ monthly: null, member: null, models: [], ...settings }) }],
+							rows: [{ value: JSON.stringify({ monthly: null, member: null, translation: null, policies: {}, models: [], system: SYSTEM_AGENTS, ...settings }) }],
 							affected: 1
 						}))
 					),
@@ -163,10 +163,12 @@ describe("the administrator's System 1 and System 2", () => {
 											value: JSON.stringify({
 												monthly: null,
 												member: null,
+												translation: null,
 												policies: {},
 												models: [],
 												system1: null,
 												system2: null,
+												system: SYSTEM_AGENTS,
 												...settings
 											})
 										}

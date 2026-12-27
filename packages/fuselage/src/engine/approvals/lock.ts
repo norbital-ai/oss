@@ -64,7 +64,7 @@ const eligible = (team: string, id: string, ref: string, previewBy: string) =>
 					AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(a.route -> '__fuselagePriorSigners', '[]'::jsonb)) ps WHERE (ps -> 'signers') ? ${id}::text)))
 			AND EXISTS (SELECT 1 FROM jsonb_array_elements(${gates_sql(step_sql('a'))}) WITH ORDINALITY AS gate(g, ord)
 				WHERE (gate.g -> 'teams' ?| ARRAY(SELECT jsonb_array_elements_text(${team}::jsonb)) OR gate.g -> 'users' ? ${id}::text)
-				AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int), 0) < coalesce((gate.g ->> 'required')::int, 1)
+				AND coalesce(jsonb_array_length(a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int), 0) < (gate.g ->> 'required')::int
 				AND NOT coalesce((a.route -> '__fuselageGateSigners' -> (gate.ord - 1)::int) ? ${id}::text, false)))
 			OR (a.state = 'ChangesRequested' AND ${previewBy}::text IS NULL AND a.requestor = ${ref}), false)`;
 /** The actor's own team and member id, as `eligible` compares them (static identities have neither). */

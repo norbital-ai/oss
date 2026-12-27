@@ -49,8 +49,6 @@ export type Edge<C, F> = Columns<C>[F & keyof Columns<C>] extends { states: infe
 type EdgeStates<S, Keys extends keyof S & string = keyof S & string> = {
 	[X in Keys]: S[X] extends { to: readonly (infer T extends string)[] } ? `${X}->${T}` : never;
 }[Keys];
-/** The fields a write grant's layer `P` may admit: those the model's `create` or `update` declares there. */
-export type WriteField<C, O extends 'create' | 'update', P = C> = LayerColumn<C, O, P>;
 
 // ── approval flows ──
 /**

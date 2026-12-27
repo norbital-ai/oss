@@ -98,7 +98,6 @@ const hostContext = (
 			shown.push({ name: `${name}-${shown.length + 1}.${kind}`, ...file });
 		},
 		keep: (file) => kept.push(file),
-		scoped_requests: true,
 		request: (integration, request, signal) =>
 			Effect.runPromise(viaConnection(x, integration, request), { signal })
 	};

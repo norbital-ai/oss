@@ -17,7 +17,6 @@ export type HostApiByVersion = {
 
 /** Declarative protocol adapter for one HOST_API major version: past it, a host drives every release the same. */
 export type HostProtocolAdapter<V extends SupportedHostApiVersion> = {
-	readonly version: V;
 	readonly decode: (raw: unknown) => HostApiByVersion[V];
 	readonly adapt: (api: HostApiByVersion[V]) => HostApi;
 };

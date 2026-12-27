@@ -147,7 +147,6 @@ const Outbox = Schema.Struct({
 	image: Schema.Record(Schema.String, Schema.Json),
 	writer: Schema.NullOr(Schema.String),
 	key: Schema.String,
-	unverified: Schema.Boolean,
 	retry: Schema.NullOr(Schema.String),
 	batch: Schema.NullOr(Schema.String),
 	requests: Schema.NullOr(Schema.Array(Schema.String)),
@@ -753,7 +752,7 @@ export function makeDeliver(e: SyncEngine) {
 				for (const row of readyRows) pending.set(row.id, { row, status: 'dead',
 					message: 'Delivery is uncertain. Reconcile the records with the provider before retrying or retiring this write.' });
 			};
-			if (http ? first.unverified : first.batch !== null) return hold();
+			if (!http && first.batch !== null) return hold();
 			if (first.batch !== null && first.batch !== batch) {
 				// Another member may still be waiting for its backoff or lease. Never retry just the due subset.
 				const [rest] = yield* db.rows(Schema.Struct({ at: Schema.NullOr(Schema.String) }), {
@@ -842,7 +841,7 @@ export function makeDeliver(e: SyncEngine) {
 		});
 		const runUnits = Effect.gen(function* () {
 			// Claim admission already selects a single head per replica. A retry keeps its original boundaries.
-			for (const [key, members] of Map.groupBy(rows, (r) => r.unverified ? r.id : r.batch ?? r.sync)) {
+			for (const [key, members] of Map.groupBy(rows, (r) => r.batch ?? r.sync)) {
 				const size = syncs_of(m).get(key)?.batch ?? members.length;
 				for (let i = 0; i < members.length; i += size) waiting.push(members.slice(i, i + size));
 			}
@@ -875,10 +874,8 @@ export function makeDeliver(e: SyncEngine) {
 					WHERE r.sync = q.sync AND r.instance = q.instance AND r.record = q.record)`;
 				capturePiece(claims, 'claimed', 'sys_outbox', claimSql('sync', {
 						at,
-						// An empty object marks a new claim before any dispatch. Older builds left no such evidence.
 						// A change settles the ones before it that never landed, so it carries their fields as its own.
-						set: `result = CASE WHEN q.delivery_op IS NULL THEN '{}'::jsonb ELSE q.result END,
-							delivery_op = coalesce(q.delivery_op, CASE WHEN q.op = 'delete' THEN 'delete'
+						set: `delivery_op = coalesce(q.delivery_op, CASE WHEN q.op = 'delete' THEN 'delete'
 							WHEN ${missing} THEN 'create' ELSE 'update' END),
 							preserve_local = q.preserve_local OR (q.op <> 'create' AND ${missing})
 								OR (q.op = 'create' AND NOT (${missing})),
@@ -898,7 +895,7 @@ export function makeDeliver(e: SyncEngine) {
 					Schema.Struct({ ...CapturedResult.fields, rows: Schema.Array(Outbox) }),
 					`(SELECT coalesce(jsonb_agg(to_jsonb(row) ORDER BY row.seq), '[]'::jsonb) FROM (
 				SELECT o.seq, o.id::text, o.sync, o.instance::text, o.model, o.record, o.op, o.delivery_op, o.record_revision, o.changed, o.image,
-					o.writer::text, o.key, o.result IS NULL AS unverified, o.result->>'retry' AS retry, o.result->>'batch' AS batch,
+					o.writer::text, o.key, o.result->>'retry' AS retry, o.result->>'batch' AS batch,
 					o.result->'requests' AS requests, o.attempts, o.preserve_local, o.claimed_at::text, r.id::text AS replica_id, r.remote_id, r.remote_version, r.acked_revision
 				FROM claimed o LEFT JOIN LATERAL (SELECT r.id, r.remote_id, r.remote_version, r.acked_revision FROM sys_sync_row r
 					WHERE r.sync = o.sync AND r.instance = o.instance AND r.record = o.record OFFSET 0) r ON true) row) AS rows`);

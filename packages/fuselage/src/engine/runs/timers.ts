@@ -1029,43 +1029,6 @@ export const dispatchTimers = Effect.fn('Runs.dispatchTimers')(function* (
 
 // ── Reconcile at release cutover / migration / seed ──
 
-// A pre-generation run can survive cutover only for records that still produce that exact occurrence.
-// Recover it from the current source, including final offsets that have no future timer left.
-function recoverPending(tr: CompiledTimeTrigger, tz: string): Sql {
-	const c = new Chain();
-	const source = c.p(tr.hash);
-	const at = "(s.trigger->>'at')::timestamptz";
-	const anchor = `(${atExpr(tr, 'r')}+o.step::interval)`;
-	const zone = zoneLookupExpr(tr, 'r', c);
-	const fallback = () => c.shared('ws_tz', tz);
-	const occurrence = tr.every
-		? everyLateral(tr, tr.every, anchor, zone, at, fallback)
-		: `CROSS JOIN LATERAL (SELECT ${instantExpr(tr, anchor, "'0 days'::interval", zone, fallback)} AS instant) occ`;
-	const offsets = c.p(tr.offsets.map((o) => ({ raw: o.raw, step: o.pgInterval })));
-	return {
-		text: `WITH valid AS (
-			SELECT s.id, r.id::text AS row_id FROM sys_run s
-			CROSS JOIN LATERAL jsonb_array_elements_text(s.trigger->'records') v(row_id)
-			JOIN ${q(tr.model)} r ON r.id=v.row_id::${tr.key}
-			JOIN jsonb_to_recordset(${offsets}::jsonb) o(raw text,step text) ON o.raw=s.trigger->>'offset'
-			${occurrence}
-			WHERE s.state IN ('queued','running') AND s.cause='time' AND NOT s.trigger ? '_epochs'
-			AND s.automation=${c.p(tr.automation)} AND s.trigger->>'model'=${c.p(tr.model)}
-			AND s.trigger->>'field'=${c.p(tr.at)} AND (${whereSql(tr, 'r', c)}) AND occ.instant=${at}
-		), added AS (
-			INSERT INTO fus_timer_epoch (trigger,row_id,epoch)
-			SELECT DISTINCT ${source}::text,row_id,pg_current_xact_id()::text::bigint FROM valid
-			ON CONFLICT DO NOTHING RETURNING row_id,epoch
-		), recovered AS (
-			SELECT v.id, jsonb_object_agg(v.row_id,coalesce(a.epoch,e.epoch)::text) AS epochs
-			FROM valid v LEFT JOIN added a USING(row_id)
-			LEFT JOIN fus_timer_epoch e ON e.trigger=${source} AND e.row_id=v.row_id GROUP BY v.id
-		) UPDATE sys_run s SET trigger=s.trigger || jsonb_build_object('_source',${source}::text,'_epochs',r.epochs)
-		FROM recovered r WHERE s.id=r.id`,
-		params: c.params
-	};
-}
-
 /**
  * Reconciles `fus_timer` to the manifest's current time triggers and dynamic-zone crons, in one transaction:
  * - deletes timers for removed or changed trigger hashes
@@ -1101,21 +1064,10 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 		)
 	);
 
-	// Retire removed trigger hashes and scope pending keys from releases before target-local schedules.
-	// Carry write triggers from releases up to 0.0.99 (`model`, `verb`, `records`) to `changes`, history included.
-	// Keep this a single statement for workspaces with no timers to arm.
+	// Retire removed trigger hashes. A single statement for workspaces with no timers to arm.
 	const drop: Sql = {
 		text: `WITH expired AS (
 			DELETE FROM fus_timer_epoch WHERE trigger NOT IN (SELECT jsonb_array_elements_text($3::jsonb))
-		), scoped AS (
-			UPDATE sys_run SET key='fuselage.schedule:' || automation || ':' || encode(sha256(convert_to(key,'UTF8')),'hex')
-			WHERE state='queued' AND cause='schedule' AND key IS NOT NULL AND attempts=0
-			AND (trigger->>'key'=key OR (trigger->>'cause'='effect' AND NOT starts_with(key,'fuselage.schedule:' || automation || ':')))
-		), carried AS (
-			UPDATE sys_run SET trigger=(trigger - '{model,verb,records}'::text[]) || jsonb_build_object('changes', (
-				SELECT coalesce(jsonb_agg(jsonb_build_object('model',trigger->'model','verb',trigger->'verb','id',r.id) ORDER BY r.at),'[]'::jsonb)
-				FROM jsonb_array_elements(trigger->'records') WITH ORDINALITY r(id,at)))
-			WHERE trigger->>'cause'='write' AND trigger ? 'records'
 		) DELETE FROM fus_timer
 			WHERE (kind = 'time' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($1::jsonb))))
 			   OR (kind = 'cron' AND NOT ((automation || ':' || trigger) IN (SELECT jsonb_array_elements_text($2::jsonb))))`,
@@ -1175,7 +1127,6 @@ export const reconcileTimers = Effect.fn('Runs.reconcileTimers')(function* (
 				ON CONFLICT (trigger,row_id) DO NOTHING`,
 			params: []
 		});
-		for (const tr of compiled.time) arms.push(recoverPending(tr, m.workspace.tz));
 	}
 	// the drop and every arm commit together: a failure part-way never leaves a trigger disarmed
 	if (arms.length === 0) yield* db.write(drop);

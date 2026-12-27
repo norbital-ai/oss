@@ -1777,40 +1777,6 @@ describe('durable model sync', () => {
 				})
 			)
 	);
-	for (const driver of ['http', 'calendar'] as const)
-		it.live(
-			`quarantines a pre-upgrade HTTP handoff with no fingerprint while sending fresh work via ${driver}`,
-			() =>
-				Effect.scoped(
-					Effect.gen(function* () {
-						const fixture =
-							driver === 'http'
-								? manifest
-								: {
-										...manifest,
-										integrations: { crm: { description: 'Personal calendar', driver } }
-									};
-						const f = yield* setupFor(fixture, source);
-						yield* f.act('create', [{ name: 'Legacy' }]);
-						yield* f.t.db.write({
-							text: `UPDATE sys_outbox SET status='sending', attempts=1, claimed_at=$1::timestamptz,
-						delivery_op='create', result=NULL`,
-							params: [f.t.clock.now()]
-						});
-						f.t.clock.advance('6min');
-						yield* f.act('create', [{ name: 'New' }]);
-						yield* f.handler('sync.deliver');
-						expect(f.calls.map((op) => op.body?.name)).toEqual(['New']);
-						expect(yield* f.syncs.dead_letters('crm')).toMatchObject([
-							{ message: expect.stringMatching(/reconcile/i) }
-						]);
-						yield* f.syncs.replay('crm').pipe(Effect.provide(f.context));
-						yield* f.handler('sync.deliver');
-						expect(f.calls).toHaveLength(1);
-						expect(yield* f.syncs.health('crm')).toMatchObject({ pending: 0, dead: 1 });
-					})
-				)
-		);
 	it.live(
 		'advances an opted-in observation after a successful quiet read, independently of row changes',
 		() =>

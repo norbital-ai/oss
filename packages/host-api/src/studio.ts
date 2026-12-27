@@ -269,8 +269,6 @@ export const StudioChangeSet = Schema.Struct({
 	title: Schema.String,
 	state: Schema.Literals(['open', 'merged']),
 	opened_by: Schema.String,
-	/** Historical draft owner on earlier hosts. Shared changes use contributors for attribution. */
-	active_owner: Schema.optionalKey(Schema.String),
 	contributors: Schema.Array(Schema.String),
 	branch: Schema.String,
 	base: Schema.String,

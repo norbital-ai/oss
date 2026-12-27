@@ -432,7 +432,8 @@ const built = Effect.gen(function* () {
 		handle: 'norbital-test',
 		name: 'Test',
 		schema: fingerprint(schema_slice(workspace)),
-		client: { entry: 'app.js', css: [] },
+		timers: 'fixture',
+		client: { entry: 'app.js', css: [], immutable: [], public_routes: [], has_embeds: false },
 		pages: {},
 		hashes: {
 			manifest: sha256_hex(manifestText),

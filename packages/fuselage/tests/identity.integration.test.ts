@@ -11,16 +11,13 @@ import { TenantDb } from '../src/engine/db/tenant-db.ts';
 import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
 import {
 	acceptInvitation,
-	assign_team,
 	authenticateKey,
 	keyUsed,
-	deactivate,
 	inspectInvitation,
 	invite,
 	issueKey,
 	revokeKey,
-	rotateKey,
-	setAdmin
+	rotateKey
 } from '../src/engine/identity/members.ts';
 import {
 	authenticate,
@@ -511,49 +508,7 @@ layer(IdentityFixtureLive)((it) => {
 						text: "UPDATE sys_team SET parent = NULL, revision = revision + 1 WHERE id = 'Sales'",
 						params: []
 					});
-					expect(yield* Effect.flip(assign_team(h, boss, invited, 'sales'))).toMatchObject({
-						code: 'not_found'
-					});
-					expect(yield* Effect.flip(assign_team(h, boss, invited, 'forged'))).toMatchObject({
-						code: 'not_found'
-					});
-					expect(yield* one('SELECT team FROM sys_user WHERE id = $1', invited)).toEqual([
-						{ team: 'Sales' }
-					]);
 					expect((yield* as(founder)).key).toBe((yield* as(founder)).key);
-				})
-		);
-
-		it.effect(
-			'the last active admin cannot be demoted, even by two concurrent demotions; admin ⇒ staff',
-			() =>
-				Effect.gen(function* () {
-					const { db, h, as, one, external } = yield* IdentityFixture;
-					const boss = yield* as(founder);
-					expect(yield* Effect.flip(setAdmin(h, boss, founder, false))).toMatchObject({
-						code: 'last_admin'
-					});
-					expect(yield* setAdmin(h, boss, invited, true)).toBeNull();
-					const results = yield* Effect.all(
-						[setAdmin(h, boss, founder, false), setAdmin(h, boss, invited, false)],
-						{ concurrency: 'unbounded', mode: 'result' }
-					);
-					expect(results.filter(Result.isSuccess)).toHaveLength(1);
-					expect(
-						yield* one('SELECT count(*)::int AS n FROM sys_user WHERE admin AND active')
-					).toEqual([{ n: 1 }]);
-					yield* db.write({
-						text: 'UPDATE sys_user SET admin = true WHERE id = $1',
-						params: [founder]
-					});
-					// Lifecycle history stores UUID record ids, including these directly inserted identity fixtures.
-					yield* db.write({
-						text: `INSERT INTO sys_user (id, name, kind) VALUES ($1, 'Vendor', 'external')`,
-						params: [external]
-					});
-					expect(yield* Effect.flip(setAdmin(h, yield* as(founder), external, true))).toMatchObject(
-						{ code: 'check' }
-					);
 				})
 		);
 
@@ -608,6 +563,10 @@ layer(IdentityFixtureLive)((it) => {
 		it.effect('preview-as is admin-only and clears the administrator flag', () =>
 			Effect.gen(function* () {
 				const { db, as, authorities, external } = yield* IdentityFixture;
+				yield* db.write({
+					text: `INSERT INTO sys_user (id, name, kind) VALUES ($1, 'Vendor', 'external')`,
+					params: [external]
+				});
 				const boss = yield* as(founder);
 				const p = yield* preview_as(boss, authorities, db, 'bootstrap', founder);
 				expect(p.authority.admin).toBe(false);
@@ -633,12 +592,6 @@ layer(IdentityFixtureLive)((it) => {
 						actor: `member:${invited}`,
 						changes: expect.objectContaining({ email: 'rep@acme.example' })
 					});
-					expect(history).toContainEqual({
-						collection: 'sys_user',
-						op: 'update',
-						actor: `member:${founder}`,
-						changes: { admin: true }
-					});
 					expect(
 						yield* one(
 							`SELECT op FROM fus_history WHERE collection = 'sys_invitation' AND changes->>'email' = 'rep@acme.example'`
@@ -647,20 +600,5 @@ layer(IdentityFixtureLive)((it) => {
 				})
 		);
 
-		it.effect('deactivation removes push subscriptions and refuses a new session', () =>
-			Effect.gen(function* () {
-				const { db, h, as, one } = yield* IdentityFixture;
-				const boss = yield* as(founder);
-				yield* db.write({
-					text: `INSERT INTO fus_push_subscriptions (id, "user", endpoint, keys) VALUES ('p1', $1, 'https://push', '{}')`,
-					params: [invited]
-				});
-				expect(yield* deactivate(h, boss, invited)).toBeNull();
-				expect(yield* one('SELECT count(*)::int AS n FROM fus_push_subscriptions')).toEqual([
-					{ n: 0 }
-				]);
-				expect(yield* Effect.flip(mint(h, invited))).toMatchObject({ code: 'not_found' });
-			})
-		);
 	});
 });

@@ -1,9 +1,9 @@
-// Member administration: invitations, the admin flag with its `last_admin` guard, (de)activation,
-// member team selection and API keys. Policies are source declarations; teams are `sys_team` rows.
+// Member administration: invitations, self sign-up, sessions, email changes and API keys, and the rules of a
+// `sys_user.update` (`prepareSysUserUpdates`).
 import type { Json } from '../../decl/values.ts';
 import { audited, auditActor } from '../audit-operation.ts';
 import { Audit } from '../audit.ts';
-import { type AuditActor, DbError, type Lock } from '@norbital-ai/host-api';
+import { type AuditActor, DbError } from '@norbital-ai/host-api';
 import { randomBytes } from 'node:crypto';
 import { same_secret } from '../crypto.ts';
 import { under } from '../../protocol/wire.ts';
@@ -35,14 +35,11 @@ import {
 } from './session.ts';
 import { accessSettings } from './settings.ts';
 const DAY = 24 * 3600000;
-/** Serializes every change to who is an active admin, so the count assert sees the other writer. */
-const ADMINS: Lock = { advisory: ['sys_user.admins'] };
 function write<A extends typeof CapturedResult.Type>(
 	h: IdentityHost,
 	s: IdentityStatement,
 	schema: Schema.Decoder<A>,
-	select = '',
-	lock?: Lock
+	select = ''
 ): Effect.Effect<A, EngineError> {
 	return Effect.gen(function* (): Effect.fn.Return<A, EngineError> {
 		const text = s.sql('1').text;
@@ -72,7 +69,7 @@ function write<A extends typeof CapturedResult.Type>(
 				payload: { parameters: safe }
 			},
 			nativeCommit(
-				(statement) => h.db.write(statement, lock),
+				h.db.write,
 				h.publication,
 				s,
 				schema,
@@ -469,64 +466,6 @@ export const setSignup = Effect.fn('Fuselage.setSignup')(function* (
 	yield* nativeCommit(h.db.write, h.publication, s, CapturedResult);
 	return null;
 });
-const setFlag = Effect.fn('Fuselage.setFlag')(function* (
-	h: IdentityHost,
-	auth: Authority,
-	user: string,
-	flag: 'admin' | 'active',
-	value: boolean
-) {
-	yield* requireAdmin(auth);
-	const s = new IdentityStatement(),
-		u = s.p(user),
-		now = yield* h.now;
-	const keep = value
-		? 'true'
-		: `EXISTS (SELECT 1 FROM sys_user WHERE admin AND active AND id <> ${u})`;
-	identityPiece(
-		s,
-		'changed',
-		'sys_user',
-		`UPDATE sys_user SET ${flag} = ${s.p(value)}, revision = revision + 1
-	WHERE id = ${u} AND (NOT (admin AND active) OR ${keep})`
-	);
-	identityHistory(s, 'sys_user', 'changed', now, by(auth), h.writes, writerOf(auth).depth);
-	if (flag === 'active' && !value) {
-		s.cte(
-			'push',
-			`DELETE FROM fus_push_subscriptions WHERE "user" = ${u} AND EXISTS (SELECT 1 FROM changed)`
-		);
-		s.cte(
-			'agent_notify',
-			`DELETE FROM fus_conversation_notify WHERE member = ${u} AND EXISTS (SELECT 1 FROM changed)`
-		);
-		capturePiece(
-			s,
-			'sessions',
-			'sys_session',
-			`DELETE FROM sys_session WHERE "user" = ${u} AND EXISTS (SELECT 1 FROM changed)`
-		);
-	}
-	const result = yield* write(
-		h,
-		s,
-		Schema.Struct({ ...CapturedResult.fields, found: Schema.Boolean }),
-		`EXISTS (SELECT 1 FROM sys_user WHERE id = ${u}) AS found`,
-		ADMINS
-	);
-	if (result.captured.some((row) => row.model === 'sys_user')) return null;
-	return yield* Effect.fail(
-		result.found
-			? refuse('last_admin', 'The workspace must keep an active administrator.')
-			: refuse('not_found', 'No such member.')
-	);
-});
-export const setAdmin = (h: IdentityHost, auth: Authority, user: string, admin: boolean) =>
-	setFlag(h, auth, user, 'admin', admin);
-export const deactivate = (h: IdentityHost, auth: Authority, user: string) =>
-	setFlag(h, auth, user, 'active', false);
-export const reactivate = (h: IdentityHost, auth: Authority, user: string) =>
-	setFlag(h, auth, user, 'active', true);
 /**
  * Signs a member out of every browser and app at once, a lost one included, and stops its push notices. They stay a
  * member: a new code signs them in again.
@@ -848,92 +787,6 @@ export const confirmEmailChange = Effect.fn('Fuselage.confirmEmailChange')(funct
 	if (!result.captured.some((row) => row.model === 'sys_user'))
 		return yield* Effect.fail(refuse('not_found', 'No such member.'));
 	return { email: pending.value.email };
-});
-export const assign_team = Effect.fn('Fuselage.assign_team')(function* (
-	h: IdentityHost,
-	auth: Authority,
-	user: string,
-	team: string | null
-) {
-	yield* requireAdmin(auth);
-	const s = new IdentityStatement();
-	identityPiece(
-		s,
-		'u',
-		'sys_user',
-		`UPDATE sys_user SET team = ${s.p(team)}, revision = revision + 1 WHERE id = ${s.p(user)}`
-	);
-	const now = yield* h.now;
-	identityHistory(s, 'sys_user', 'u', now, by(auth), h.writes, writerOf(auth).depth);
-	const result = yield* write(h, s, CapturedResult).pipe(Effect.mapError(noTeam(team)));
-	if (!result.captured.some((row) => row.model === 'sys_user'))
-		return yield* Effect.fail(refuse('not_found', 'No such member.'));
-	return null;
-});
-/**
- * Sets a member's conversation handles: the mobile number a private envoy knows them by on WhatsApp (international
- * form, stored as `+` and its digits), their Telegram handle, their Slack member id (`U…`/`W…`) and Discord user id (its
- * digits). A key left out keeps its value; `null` or `''` clears it. A number another member holds is refused.
- */
-export const setHandles = Effect.fn('Fuselage.setHandles')(function* (
-	h: IdentityHost,
-	auth: Authority,
-	user: string,
-	input: {
-		phone?: string | null;
-		telegram?: string | null;
-		slack?: string | null;
-		discord?: string | null;
-	}
-) {
-	yield* requireAdmin(auth);
-	const typed = input.phone?.trim() ?? '';
-	const phone = typed === '' ? null : parse_address(typed);
-	if (typed !== '' && phone?.kind !== 'phone')
-		return yield* Effect.fail(
-			refuse('check', 'Enter a mobile number with its country code (+65 8123 4567).')
-		);
-	const telegram = input.telegram?.trim().replace(/^@/, '') || null;
-	const slack = input.slack?.trim().replace(/^@/, '').toUpperCase() || null,
-		discord = input.discord?.trim().replace(/^@/, '') || null;
-	if (slack !== null && !/^[UW][A-Z0-9]{2,}$/.test(slack))
-		return yield* Effect.fail(
-			refuse('check', 'Enter a Slack member id (U…), from their profile’s “Copy member ID”.')
-		);
-	if (discord !== null && !/^\d{15,25}$/.test(discord))
-		return yield* Effect.fail(
-			refuse('check', 'Enter a Discord user id (its digits), from “Copy User ID”.')
-		);
-	const s = new IdentityStatement();
-	const set = [
-		...(input.phone === undefined ? [] : [`phone = ${s.p(phone?.value ?? null)}`]),
-		...(input.telegram === undefined ? [] : [`telegram = ${s.p(telegram)}`]),
-		...(input.slack === undefined ? [] : [`slack = ${s.p(slack)}`]),
-		...(input.discord === undefined ? [] : [`discord = ${s.p(discord)}`])
-	];
-	if (set.length === 0) return yield* Effect.fail(refuse('check', 'Nothing to change.'));
-	return yield* Effect.gen(function* () {
-		identityPiece(
-			s,
-			'u',
-			'sys_user',
-			`UPDATE sys_user SET ${set.join(', ')}, revision = revision + 1 WHERE id = ${s.p(user)}`
-		);
-		const now = yield* h.now;
-		identityHistory(s, 'sys_user', 'u', now, by(auth), h.writes, writerOf(auth).depth);
-		const result = yield* write(h, s, CapturedResult);
-		if (!result.captured.some((row) => row.model === 'sys_user'))
-			return yield* Effect.fail(refuse('not_found', 'No such member.'));
-		return null;
-	}).pipe(
-		Effect.catch((e) =>
-			Effect.gen(function* () {
-				if (e instanceof DbError && e.sqlstate === '23505')
-					return yield* Effect.fail(refuse('check', 'Another member has this mobile number.'));
-				return yield* Effect.fail(e);
-			})
-		)
-	);
 });
 // ── API keys: `nbk_<prefix>_<secret>`, stored as SHA-256, shown once ──
 const secret = () => randomBytes(32).toString('base64url');

@@ -26,7 +26,6 @@ export const ReadCatalog = Schema.Struct({
 	}))))
 });
 export type ReadCatalog = typeof ReadCatalog.Type;
-export const NO_READS: ReadCatalog = { models: {}, queries: {} };
 type Codec = Schema.Codec<Value, Json>;
 type Field = Codec | Schema.optionalKey<Codec>;
 /** One path of a query: the model there, every field a read may name, those the query shows and those a list shows. */

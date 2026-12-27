@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Option, Result, Schema } from 'effect';
 import {
+	classifier_keeps_out,
 	classifier_of,
 	files_of,
 	handle_key,
@@ -195,6 +196,32 @@ describe('classifier_of', () => {
 				expect(yield* classifier_of(value)).toEqual({ enabled: true });
 		})
 	);
+});
+
+describe('classifier_keeps_out', () => {
+	const words = { enabled: true, let_in: ['quote'], keep_out: ['sale'] },
+		said = (text: string, minute: number, addressed: boolean | null = null) => ({
+			text,
+			sent_at: null,
+			created_at: `2026-06-10T08:${String(minute).padStart(2, '0')}:00.000Z`,
+			addressed
+		}),
+		out = (message: ReturnType<typeof said>, earlier: ReturnType<typeof said>[] = [], email = false) =>
+			classifier_keeps_out(words, message, { earlier, email });
+	it('lets in what follows a message that got through, for half an hour in a chat and always in a mail thread', () => {
+		const quote = said('A quote, please', 0);
+		expect(out(said('For 40 chairs', 0))).toBe(true);
+		expect(out(quote)).toBe(false);
+		expect(out(said('For 40 chairs', 30), [quote])).toBe(false);
+		expect(out(said('For 40 chairs', 31), [quote])).toBe(true);
+		expect(out(said('By Friday', 50), [quote, said('For 40 chairs', 25)])).toBe(false);
+		expect(out(said('For 40 chairs', 59), [quote], true)).toBe(false);
+	});
+	it('keeps in what Fuselage let in, and lets nothing in after a message the words keep out', () => {
+		expect(out(said('Big sale', 0, true))).toBe(false);
+		expect(out(said('Morning', 1), [said('Hello', 0, true)])).toBe(false);
+		expect(out(said('Morning', 1), [said('Big sale on every quote', 0)])).toBe(true);
+	});
 });
 
 describe('handle_key & files_of', () => {

@@ -19,7 +19,7 @@ import { Authorities, preview_as } from '../src/engine/identity/actor.ts';
 import { memberAs } from '../src/engine/agent/schema.ts';
 import { instance_messages } from '../src/shell/integration/messages.ts';
 import { saveAgentSettings, SYSTEM_AGENTS } from '../src/engine/agent/settings.ts';
-import { xlsxCells, xlsxSheets } from '../src/engine/files/xlsx.ts';
+import { xlsxCells } from '../src/engine/files/xlsx.ts';
 import { respond_system_1, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { teams_sql } from './support/teams.ts';
 
@@ -342,7 +342,6 @@ describe('read_file on an xlsx', () => {
 			'xl/worksheets/lab.xml':
 				'<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>L*</t></is></c><c r="B1"><v>31.05</v></c></row></sheetData></worksheet>'
 		});
-		expect(xlsxSheets(book)).toEqual(['Data', 'Lab data']);
 		expect(xlsxCells(book)).toEqual([['name', null, 'ok'], [], ['Acme & Co', 12.5, true]]);
 		expect(xlsxCells(book, 1)).toEqual([['L*', 31.05]]);
 		expect(() => xlsxCells(book, 2)).toThrow('worksheet 2 does not exist');
@@ -361,7 +360,6 @@ describe('read_file on an xlsx', () => {
 			'xl/worksheets/notes.xml':
 				'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Public sample</t></is></c></row></sheetData></worksheet>'
 		});
-		expect(xlsxSheets(book)).toEqual(['Work & hours', 'Notes']);
 		expect(xlsxCells(book)).toEqual([
 			['Employee', null, 'Hours'],
 			[],

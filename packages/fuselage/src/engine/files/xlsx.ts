@@ -91,25 +91,16 @@ function xlsxEntries(zip: Uint8Array): Map<string, () => string> {
 
 const attr = (xml: string, name: string) =>
 	new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(xml)?.[1];
-function worksheetRefs(read: (name: string) => string): { name: string; path: string }[] {
+function worksheetPaths(read: (name: string) => string): string[] {
 	const rels = [
 		...read('xl/_rels/workbook.xml.rels').matchAll(/<(?:[\w.-]+:)?Relationship\b([^>]*?)\/?\s*>/g)
 	].map((m) => ({ id: attr(m[0], 'Id'), target: attr(m[0], 'Target') }));
 	return [...read('xl/workbook.xml').matchAll(/<(?:[\w.-]+:)?sheet\b([^>]*?)\/?\s*>/g)].map(
 		(m, i) => {
-			const name = attr(m[0], 'name') ?? `Sheet ${i + 1}`;
 			const target = rels.find((r) => r.id === attr(m[0], '[\\w.-]+:id'))?.target;
-			return {
-				name: unxml(name),
-				path: target?.replace(/^\/?(xl\/)?/, 'xl/') ?? `xl/worksheets/sheet${i + 1}.xml`
-			};
+			return target?.replace(/^\/?(xl\/)?/, 'xl/') ?? `xl/worksheets/sheet${i + 1}.xml`;
 		}
 	);
-}
-
-export function xlsxSheets(zip: Uint8Array): string[] {
-	const entries = xlsxEntries(zip);
-	return worksheetRefs((name) => entries.get(name)?.() ?? '').map((sheet) => sheet.name);
 }
 
 /** The built-in number formats that show a date and those that show a time (22 shows both); 27 to 36 and 50 to 58 are the East Asian ones. */
@@ -148,11 +139,9 @@ const XLSX_LIMITS = { rows: 1_048_576, columns: 16_384, cells: 2_000_000 } as co
 export function xlsxCells(zip: Uint8Array, sheet = 0): (Cell | Dated)[][] {
 	const entries = xlsxEntries(zip);
 	const read = (name: string) => entries.get(name)?.() ?? '';
-	const refs = worksheetRefs(read);
-	const selected = Number.isInteger(sheet) && sheet >= 0 ? refs[sheet] : undefined;
-	if (selected === undefined)
+	const path = Number.isInteger(sheet) && sheet >= 0 ? worksheetPaths(read)[sheet] : undefined;
+	if (path === undefined)
 		throw new Error(`worksheet ${sheet} does not exist`);
-	const path = selected.path;
 	const shared = [
 		...read('xl/sharedStrings.xml').matchAll(
 			/<(?:[\w.-]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?si>/g

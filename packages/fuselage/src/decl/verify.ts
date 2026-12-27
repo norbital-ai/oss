@@ -1,6 +1,6 @@
 // The `__verify` line. What a model literal cannot see, because it lives in another model (an inverse
 // declared by another model's ref, a roll-up over a relation back, a FK named in `record_label`), is checked once over the whole
-// generated names index: `.norbital/names.ts` ends with `export const __verify: Check<Verify> = true;`, which fails tsc
+// generated names index: it ends with `export const __verify: Check<Verify> = true;`, which fails the type check
 // with every message below. A model's own ref fields check their target and inverse in `model()`.
 import type {
 	Columns,

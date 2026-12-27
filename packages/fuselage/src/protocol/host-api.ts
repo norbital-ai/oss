@@ -806,7 +806,6 @@ const links = Effect.fn('fuselage.hostApi.links')(function* (host: LinkHost) {
 	);
 	const manager = Context.get(context, LinkManagerService);
 	const linked: WorkspaceLinks = {
-		resumes: true,
 		port: {
 			send: (instance, message, signal, attachments) =>
 				raw(manager.port.send(instance, message, attachments?.map(({ url, ...attachment }) => ({

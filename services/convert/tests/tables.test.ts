@@ -12,7 +12,7 @@ import { Effect, Schema } from 'effect';
 import { ingester } from '../src/ingest.ts';
 import { order, stream } from '../src/readers/pdf.ts';
 import type { Word } from '../src/readers/trace.ts';
-import { parseCsv, serialDate, typed } from '../src/sheets.ts';
+import { parseCsv, typed } from '../src/sheets.ts';
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 const ingest = ingester();
@@ -276,5 +276,4 @@ test('csv and tsv: delimiter sniffed, quotes, typed values, header detected; jso
 	assert.deepEqual(tsv.json, { sheets: [{ name: 'n', columns: ['A', 'B'], rows: [[1, 2], [3, 'a\tb']] }] });
 	const json = await data('a.json', 'application/json', new TextEncoder().encode('{"a":[1,"x",null,true]}'));
 	assert.deepEqual([json.json, json.images], [{ a: [1, 'x', null, true] }, []]);
-	assert.deepEqual([serialDate(46325, false), serialDate(0.5, false), serialDate(44863.25, true)], ['2026-10-30', '12:00:00', '2026-10-30T06:00:00']);
 });

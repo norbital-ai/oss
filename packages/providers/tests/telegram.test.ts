@@ -2,7 +2,7 @@ import { Effect, Schema } from 'effect';
 // Telegram: the Bot API update codec, pairing (getMe + setWebhook on this instance's URL, again on each open), the
 // secret-token refusal, inbound with media, and the sendMessage shape.
 import { describe, expect, it } from '@effect/vitest';
-import { telegram, telegramUpdate } from '../src/telegram/index.ts';
+import { parseUpdate, telegram } from '../src/telegram/index.ts';
 import { required, fakeFetch, file, HOOK, host, json, signal } from './kit.ts';
 
 const bot = { id: 42, username: 'DeskBot' };
@@ -18,69 +18,70 @@ const tg = (message: object, edited = false) => ({
 
 describe('Telegram updates', () => {
 	it('a DM is direct; the chat is part of the provider id', () => {
-		const got = required(telegramUpdate(tg({ chat: { id: 5, type: 'private' }, text: 'hello' }), bot));
+		const got = required(parseUpdate(tg({ chat: { id: 5, type: 'private' }, text: 'hello' }), bot));
 		expect(got.message).toMatchObject({
 			id: '5:7',
 			thread: '5',
 			group: false,
-			invocation: 'direct',
+			mentioned: false,
+			replied_to: false,
 			text: 'hello',
 			from: { handle: '5', name: 'Ana' }
 		});
 	});
 	it('a group names itself by its chat title, and the name reaches the decoded message', () => {
-		const got = required(telegramUpdate(
+		const got = required(parseUpdate(
 			tg({ chat: { id: -9, type: 'supergroup', title: 'Site crew' }, text: 'hi' }),
 			bot
 		));
 		expect(got.message).toMatchObject({ group: true, title: 'Site crew' });
 		expect(
-			required(telegramUpdate(tg({ chat: { id: 5, type: 'private' }, text: 'hi' }), bot)).message
+			required(parseUpdate(tg({ chat: { id: 5, type: 'private' }, text: 'hi' }), bot)).message
 		).not.toHaveProperty('title');
 	});
 	it('in a group: an @mention, a bot command for us, a reply to our message address the bot; anything else is ambient', () => {
 		const group = { chat: { id: -9, type: 'supergroup' } };
 		expect(
-			required(telegramUpdate(
+			required(parseUpdate(
 				tg({
 					...group,
 					text: 'hey @deskbot status?',
 					entities: [{ type: 'mention', offset: 4, length: 8 }]
 				}),
 				bot
-			)).message['invocation']
-		).toBe('mention');
+			)).message
+		).toMatchObject({ mentioned: true, replied_to: false });
 		expect(
-			required(telegramUpdate(
+			required(parseUpdate(
 				tg({
 					...group,
 					text: '/status@DeskBot',
 					entities: [{ type: 'bot_command', offset: 0, length: 15 }]
 				}),
 				bot
-			)).message['invocation']
-		).toBe('mention');
+			)).message
+		).toMatchObject({ mentioned: true, replied_to: false });
 		expect(
-			required(telegramUpdate(
+			required(parseUpdate(
 				tg({ ...group, text: 'yes', reply_to_message: { message_id: 3, from: { id: 42 } } }),
 				bot
-			)).message['invocation']
-		).toBe('reply');
+			)).message
+		).toMatchObject({ mentioned: false, replied_to: true });
 		expect(
-			required(telegramUpdate(
+			required(parseUpdate(
 				tg({ ...group, text: 'yes', reply_to_message: { message_id: 3, from: { id: 8 } } }),
 				bot
-			)).message['invocation']
-		).toBe('ambient');
+			)).message
+		).toMatchObject({ mentioned: false, replied_to: false });
 		expect(
-			required(telegramUpdate(
+			required(parseUpdate(
 				tg({ ...group, text: 'hey @other', entities: [{ type: 'mention', offset: 4, length: 6 }] }),
 				bot
-			)).message['invocation']
-		).toBe('ambient');
+			)).message
+		).toMatchObject({ mentioned: false, replied_to: false });
 	});
 	it('an edit carries its edit time as the version; a topic is its own conversation; media is named for the adapter to fetch', () => {
-		const got = required(telegramUpdate(
+		const got = required(parseUpdate(
 			tg(
 				{
 					chat: { id: -9, type: 'supergroup' },
@@ -100,13 +101,13 @@ describe('Telegram updates', () => {
 			version: new Date(1_790_000_060_000).toISOString()
 		});
 		expect(got.media).toEqual({ fileId: 'big', name: 'photo-big.jpg', mime: 'image/jpeg' });
-		expect(telegramUpdate({ update_id: 1, callback_query: {} }, bot)).toBeNull();
+		expect(parseUpdate({ update_id: 1, callback_query: {} }, bot)).toBeNull();
 	});
 });
 
 describe('Telegram kinds', () => {
 	const of = (message: object) =>
-		required(telegramUpdate(tg({ chat: { id: 5, type: 'private' }, ...message }), bot));
+		required(parseUpdate(tg({ chat: { id: 5, type: 'private' }, ...message }), bot));
 	it('every file a bot receives is named for the link to fetch, with what it says of itself', () => {
 		expect(of({ voice: { file_id: 'v', duration: 2, file_size: 900 } }).media).toEqual({
 			fileId: 'v',
@@ -140,7 +141,7 @@ describe('Telegram kinds', () => {
 		);
 	});
 	it('a kind with no file and no text says what it holds', () => {
-		const text = (message: object) => of(message).message['text'];
+		const text = (message: object) => of(message).message.text;
 		expect(text({ contact: { phone_number: '+65', first_name: 'Ana', last_name: 'Tan' } })).toBe(
 			'Ana Tan +65'
 		);

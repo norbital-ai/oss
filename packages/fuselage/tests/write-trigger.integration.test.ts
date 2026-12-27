@@ -1,15 +1,16 @@
 // An automation listening to a system model's writes: an accepted invitation creates the `sys_user`, and the
 // automation runs once after that commit, as the system identity with its policies, with what was written. An identity
-// write made inside a run chains one deeper, so a listener rewriting the user it heard stops at the depth limit. A
+// write made inside a run chains one deeper, so a listener rewriting what it heard stops at the depth limit. A
 // listener follows the same change filter as an effect: a roll-up that moves no stored field queues nothing. A batch
 // window keeps every model and verb it held, a delete its references, and past the limit nothing but `overflow`.
 import { expect, it, layer } from '@effect/vitest';
 import { Context, Effect, Layer, Result, Schema } from 'effect';
 import { decode_projected_manifest } from '../src/engine/manifest.ts';
 import { founder_bootstrap } from '../src/engine/identity/session.ts';
-import { setHandles } from '../src/engine/identity/members.ts';
+import { invite, resendInvitation } from '../src/engine/identity/members.ts';
 import { compile_authority } from '../src/engine/access/authority.ts';
-import { LIMITS } from '../src/engine/contracts.ts';
+import { LIMITS, type Authority } from '../src/engine/contracts.ts';
+import { runList } from '../src/engine/runs/rows.ts';
 import { HostIdentity, Callables } from '../src/engine/services.ts';
 import type { Json } from '../src/decl/values.ts';
 import { manifest as orders } from './engine-fixture.ts';
@@ -54,15 +55,15 @@ const manifest = Result.getOrThrow(
 			},
 			// At the depth limit the refusal check must also work with both kinds of listener.
 			burst: {
-				description: 'Groups changes to members',
+				description: 'Groups changes to invitations',
 				policies: ['staff'],
-				on: [{ model: 'sys_user', verbs: ['update'] }],
+				on: [{ model: 'sys_invitation', verbs: ['update'], changed: ['expires_at'] }],
 				batch: '0s'
 			},
 			echo: {
-				description: 'Rewrites the member it heard',
+				description: 'Sends the invitation it heard again',
 				policies: ['staff'],
-				on: [{ model: 'sys_user', verbs: ['update'] }]
+				on: [{ model: 'sys_invitation', verbs: ['update'], changed: ['expires_at'] }]
 			}
 		},
 		custom_fields: {},
@@ -141,6 +142,20 @@ layer(workspace)('write triggers', (it) => {
 			expect(yield* ids('SELECT coalesce(array_agg("user" ORDER BY "user"), \'{}\') FROM profiles')).toEqual(
 				[`write:sys_user:create:${boss}`, `write:sys_user:create:${rep}`].sort()
 			);
+			// an administrator reads which records a run started from; a holder of the automation, who may not read them, does not
+			const holder = (yield* t.as(t.admin)).authority,
+				page = { limit: 10, automation: 'provision' };
+			const heard = (authority: Authority) =>
+				runList(t.db, authority, page).pipe(Effect.map(({ rows }) => rows.map(({ trigger }) => trigger)));
+			expect(yield* heard(holder)).toContainEqual({
+				kind: 'system',
+				cause: 'write',
+				changes: [{ model: 'sys_user', verb: 'create', id: rep }]
+			});
+			expect(yield* heard({ ...holder, admin: false, automations: ['provision'] })).toEqual([
+				{ kind: 'system', cause: 'write', changes: [{ model: 'sys_user', verb: 'create' }] },
+				{ kind: 'system', cause: 'write', changes: [{ model: 'sys_user', verb: 'create' }] }
+			]);
 			// the accepting member could not have written it
 			expect(
 				yield* call(repJar, '/__fuselage/act', { acts: { 'profiles.create': [{ user: 'self' }] }, issued_at: t.clock.now() }, {
@@ -193,12 +208,15 @@ layer(workspace)('write triggers', (it) => {
 					text: `SELECT depth, state, error->>'code' AS code FROM sys_run WHERE automation = 'echo' ORDER BY depth DESC, due_at DESC LIMIT 1`,
 					params: []
 				});
-			// the listener's body: every run it gets rewrites the same member, as that run (a person starts the chain)
+			const { id } = yield* invite(h, admin, { email: 'again@acme.example' });
+			// the listener's body: every run it gets sends the same invitation again, as that run (a person starts the chain)
 			let run: number | undefined, refused: unknown;
 			for (let hop = 0; hop < 20; hop++) {
-				const wrote = yield* Effect.result(setHandles(h, run === undefined ? admin : { ...admin, run: { depth: run, holder: { actor: admin.actor, policies: [], admin: true, teamTree: [] } } }, boss, {
-					telegram: `hop${hop}`
-				}));
+				// (a later moment moves the invitation's end)
+				t.clock.advance('1s');
+				const wrote = yield* Effect.result(
+					resendInvitation(h, run === undefined ? admin : { ...admin, run: { depth: run, holder: { actor: admin.actor, policies: [], admin: true, teamTree: [] } } }, id)
+				);
 				if (Result.isFailure(wrote)) {
 					refused = wrote.failure;
 					break;

@@ -61,7 +61,7 @@ export type InferOptions = {
 	load?: (fileId: string) => Effect.Effect<readonly ModelFile[], PortFailure>;
 	/** What `run_js` runs in, over the draft of an inference that has one (`initial`, or multiple file batches). */
 	guest?: GuestIsolates['Service'];
-	/** Optional unified TypeScript 7 typing port for those scripts. */
+	/** Optional typing port for those scripts. */
 	typeService?: TypingPort;
 	wallMs?: number;
 	/** Lower reasoning effort for fast structured utility inferences (e.g. `filter.describe`). */

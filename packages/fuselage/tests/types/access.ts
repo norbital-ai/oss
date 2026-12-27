@@ -6,7 +6,8 @@ import { policy, workspace } from '../../src/index.ts';
 import type { Actor } from '../../src/index.ts';
 import './registry.ts';
 import type { CreateVerdict, UpdateVerdict } from '../../src/decl/ctx.ts';
-import type { Edge, Grant, WriteField } from '../../src/decl/access/policy.ts';
+import type { Edge, Grant } from '../../src/decl/access/policy.ts';
+import type { LayerColumn } from '../../src/decl/names.ts';
 import type { LimitKey } from '../../src/decl/runtime/app.ts';
 import type { Id } from '../../src/decl/values.ts';
 
@@ -15,9 +16,9 @@ const is = <T extends true>(..._proof: T extends true ? [] : never): void => {};
 
 is<Eq<Edge<'orders', 'status'>, 'draft->submitted' | 'submitted->ordered' | 'submitted->draft'>>();
 // a write grant's root columns are the model's declared root columns; a layer is its own path, never a column
-is<Eq<WriteField<'orders', 'create'>, 'customer' | 'note' | 'due'>>();
-is<Eq<WriteField<'orders', 'update'>, 'status' | 'note' | 'due' | 'placed_at'>>();
-is<Eq<WriteField<'orders', 'create', 'orders.lines'>, 'item' | 'qty' | 'price'>>();
+is<Eq<LayerColumn<'orders', 'create', 'orders'>, 'customer' | 'note' | 'due'>>();
+is<Eq<LayerColumn<'orders', 'update', 'orders'>, 'status' | 'note' | 'due' | 'placed_at'>>();
+is<Eq<LayerColumn<'orders', 'create', 'orders.lines'>, 'item' | 'qty' | 'price'>>();
 // no declared queries: no `'<model>.<query>'` limit keys
 is<Eq<Extract<LimitKey, `orders.${string}`>, never>>();
 is<Eq<'queries' extends keyof Grant<'notices'> ? 1 : 0, 1>>();

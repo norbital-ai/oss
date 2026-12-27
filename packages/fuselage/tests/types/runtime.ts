@@ -2,8 +2,7 @@
 // is a planted mistake; a clean tsc proves every valid line compiles and every mistake is refused at its literal.
 import { app, automation, group, id_of, msg, secrets, sync, workspace } from '../../src/index.ts';
 import type { Actor, CurrencyCode, FileRef, Id, InstanceId, Instant, Row } from '../../src/index.ts';
-import type { RunInput, RunOutput } from '../../src/decl/runtime/automation.ts';
-import type { SkillFrontmatter } from '../../src/decl/runtime/agent.ts';
+import type { RunInput } from '../../src/decl/runtime/automation.ts';
 import type { StartInput } from '../../src/decl/runtime/facilities.ts';
 import type { MessageValues, PlainMessageKey } from '../../src/decl/ctx.ts';
 import type { SyncCtx } from '../../src/decl/runtime/sync.ts';
@@ -28,12 +27,10 @@ is<Eq<'errors.braces' extends PlainMessageKey ? 1 : 0, 1>>();
 msg('errors.braces');
 // @ts-expect-error braces that hold no name take no value
 msg('errors.shape', { detail: 'not a list', ' name, value ': '' });
-// ── run inputs and outputs, from the literal ──
+// ── run inputs, from the literal ──
 is<Eq<RunInput<typeof rt.follow_up.spec>, { readonly ids: readonly Id<'orders'>[] }>>(); // declared input
 is<Eq<RunInput<typeof rt.render.spec>, { readonly order: Id<'orders'> }>>(); // declared input
 is<Eq<RunInput<typeof rt.nightly.spec>, {}>>(); // cron: nothing
-is<Eq<RunOutput<typeof rt.nightly.spec>, number>>();
-is<Eq<RunOutput<typeof rt.render.spec>, FileRef>>();
 is<Eq<StartInput<'products.sync.ledger'>, never>>(); // sync control is separate from automation starts
 const mixed = automation({
 	...rt.follow_up.spec,
@@ -353,13 +350,6 @@ automation({
 		yield* ctx.ai.sys_2.infer({ mode: 'single', prompt: 'x', initial: {} });
 	}
 });
-
-// ── skills ──
-const skill: SkillFrontmatter = { description: 'Quote a customer' };
-// @ts-expect-error SK1 a skill's frontmatter is its description only
-const skill2: SkillFrontmatter = { description: 'x', tools: ['read'] };
-void skill;
-void skill2;
 
 // ── file syncs: parsed records, context, findings, related rows and document exports ──
 sync('notice_notes', 'sheet', {

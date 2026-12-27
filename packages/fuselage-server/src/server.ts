@@ -99,19 +99,19 @@ const refuse = (message: string) => new ServerError({ code: 'invalid_spec', mess
 
 /** Exhaustive compile-time-checked protocol dispatch across all supported HOST_API major versions. */
 const HOST_PROTOCOLS = {
-	6: { version: 6, decode: host_api_v6, adapt: (api) => api }
+	6: { decode: host_api_v6, adapt: (api) => api }
 } as const satisfies HostProtocolRegistry;
+/** The versions a refusal names. */
+const SERVED = SUPPORTED_HOST_API_VERSIONS.join(', ');
 
-const dispatchProtocol = (raw: unknown, supported: string): HostApi => {
+const dispatchProtocol = (raw: unknown): HostApi => {
 	const version = host_api_version(raw);
 	if (version === undefined)
 		throw refuse(
-			`The release did not declare a HOST_API version; this server serves HOST_API ${supported}`
+			`The release did not declare a HOST_API version; this server serves HOST_API ${SERVED}`
 		);
 	if (!supports(version))
-		throw refuse(
-			`The release speaks HOST_API ${version}; this server serves HOST_API ${supported}`
-		);
+		throw refuse(`The release speaks HOST_API ${version}; this server serves HOST_API ${SERVED}`);
 	const protocol = HOST_PROTOCOLS[version];
 	return protocol.adapt(protocol.decode(raw));
 };
@@ -211,10 +211,9 @@ export const ServerLive = (options: ServeOptions) =>
 				Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ArtifactHeader))),
 				Effect.mapError(() => refuse(`${options.artifact} holds no built release; run fuselage build`))
 			);
-			const supported = SUPPORTED_HOST_API_VERSIONS.join(', ');
 			if (!supports(header.host_api))
 				return yield* refuse(
-					`The release speaks HOST_API ${header.host_api}; this server serves HOST_API ${supported}`
+					`The release speaks HOST_API ${header.host_api}; this server serves HOST_API ${SERVED}`
 				);
 			// the release's own Fuselage, as the workspace installed its pin
 			const fuselage = join(options.workspace, 'node_modules', '@norbital-ai', 'fuselage', 'build');
@@ -225,8 +224,7 @@ export const ServerLive = (options: ServeOptions) =>
 			const api = yield* Effect.try({
 				try: () =>
 					dispatchProtocol(
-						typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod,
-						supported
+						typeof mod === 'object' && mod !== null && 'HOST_API' in mod ? mod.HOST_API : mod
 					),
 				catch: (cause) =>
 					cause instanceof ServerError

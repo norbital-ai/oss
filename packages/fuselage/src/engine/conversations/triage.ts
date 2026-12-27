@@ -27,7 +27,12 @@ import type { Json } from '../../decl/values.ts';
 import { FuselageError } from '../../protocol/errors.ts';
 import { envoyName } from '../agent/context.ts';
 import { FileRef } from '../agent/schema.ts';
-import { classifier_verdicts, type ClassifierConfig } from '../../decl/message-import.ts';
+import {
+	classifier_of,
+	classifier_verdicts,
+	EXCHANGE_QUESTION_MS,
+	type ClassifierConfig
+} from '../../decl/message-import.ts';
 import { keyedSerial } from '../agent/throttle.ts';
 import { CapturedResult, capturePiece, nativeCommit } from '../db/captured.ts';
 import { TenantDb, type TenantDbShape } from '../db/tenant-db.ts';
@@ -37,8 +42,6 @@ import { envoySpec, type EnvoySpec } from '../envoys/spec.ts';
 import type { EngineError } from '../errors.ts';
 import { conversationOf, definitionOf } from '../integrations/instances.ts';
 import {
-	classifierConfigOf,
-	classifierEnabled,
 	classifierGuidance,
 	decodeListeningScope,
 	resolveEnvoyBinding,
@@ -82,7 +85,6 @@ import {
 
 const BATCH_LIMIT = 50;
 const EXCHANGE_MS = 10 * 60_000;
-const EXCHANGE_QUESTION_MS = 30 * 60_000;
 
 type Action = 'respond' | 'wait' | 'ignore';
 
@@ -194,7 +196,7 @@ const SettledCommit = Schema.Struct({
 
 /** What the channel's words settle of `rows`, oldest first: `letIn` got through on a word, `out` stays in the history. */
 const settledByWords = (
-	config: ClassifierConfig | null,
+	config: ClassifierConfig,
 	rows: readonly (typeof UnsettledRow.Type)[],
 	going: boolean
 ) => {
@@ -623,8 +625,8 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 				});
 			return;
 		}
-		const classifier = classifierConfigOf(conv.classifier);
-		if (!classifierEnabled(classifier)) {
+		const classifier = yield* classifier_of(conv.classifier);
+		if (!classifier.enabled) {
 			yield* commitOutcome({
 				conversation,
 				now,
@@ -714,8 +716,8 @@ export const channelTriage = Effect.fn('ChannelTriage.make')(function* (cfg: Tri
 			return { pending: 0 };
 		}
 		const moreBacklog = arrived.length >= BATCH_LIMIT;
-		const classifier = classifierConfigOf(conv.classifier);
-		if (!classifierEnabled(classifier)) {
+		const classifier = yield* classifier_of(conv.classifier);
+		if (!classifier.enabled) {
 			yield* commitOutcome({
 				conversation,
 				now,

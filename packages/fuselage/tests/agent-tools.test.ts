@@ -6533,7 +6533,6 @@ describe('host web search', () => {
 								Schema.Struct({ instance: Schema.optionalKey(Schema.String) })
 							)(input)
 						};
-						expect(context.scoped_requests).toBe(true);
 						const answer = await context.request?.('forge', request, signal);
 						return { status: answer?.status ?? null };
 					},

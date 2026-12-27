@@ -131,7 +131,14 @@ const publicFixture = Effect.fnUntraced(function* () {
 		handle: 'norbital-public',
 		name: 'Public fixture',
 		schema: fingerprint(schema_slice(publicManifest)),
-		client: { entry: '', css: [] },
+		timers: 'fixture',
+		client: {
+			entry: '',
+			css: [],
+			immutable: [],
+			public_routes: ['app/site/home'],
+			has_embeds: false
+		},
 		pages: {
 			'app/site/home': {
 				entry: 'assets/site.js',
@@ -343,7 +350,8 @@ it.live('reads lazily, decodes artifact files once and refuses a changed digest'
 			handle: 'norbital-fixture',
 			name: 'Fixture',
 			schema: fingerprint(schema_slice(manifest)),
-			client: { entry: '', css: [] },
+			timers: 'fixture',
+			client: { entry: '', css: [], immutable: [], public_routes: [], has_embeds: false },
 			pages: {},
 			hashes: {
 				manifest: sha256_hex(text),
@@ -385,7 +393,8 @@ it.live('refuses a different contract and validates the current contract schema'
 					name: 'Pinned',
 					// an older engine's system layer fingerprints the same manifest differently
 					schema: sha256_hex('an older system layer'),
-					client: { entry: '', css: [] },
+					timers: 'fixture',
+					client: { entry: '', css: [], immutable: [], public_routes: [], has_embeds: false },
 					pages: {},
 					hashes: {
 						manifest: sha256_hex(text),

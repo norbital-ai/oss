@@ -467,10 +467,6 @@ describe('automation delivery contract', () => {
 			const at = '2026-03-04T01:00:01.000Z';
 			t.clock.advance('61s');
 			yield* dispatchTimers(t.manifest, t.db, () => 0, Date.parse(at));
-			yield* t.db.write({
-				text: "UPDATE sys_run SET trigger=trigger-'_epochs'-'_source' WHERE cause='time'", params: []
-			});
-			yield* t.db.write({ text: 'DELETE FROM fus_timer_epoch', params: [] });
 			yield* reconcileTimers(t.manifest, t.db, at);
 			const id = yield* t.db.value(Schema.String, { text: "SELECT id FROM sys_run WHERE cause='time'", params: [] });
 			yield* t.db.write({

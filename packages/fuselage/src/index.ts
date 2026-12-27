@@ -78,7 +78,7 @@ export type {
 	Row,
 	StoredRow
 } from './decl/names.ts';
-/** For the generated `.norbital/names.ts` only: its declarations' compile-time verdict. */
+/** For the generated names index only: its declarations' compile-time verdict. */
 export type { Check, Verify } from './decl/verify.ts';
 export { Decimal, Instant, PlainDate, PlainTime, is_zone } from './decl/values.ts';
 export type {
@@ -162,6 +162,7 @@ export type { DatabaseRequest, DatabaseResult } from '@norbital-ai/host-api';
 export type { CustomFieldView, RecordView } from './shell/runtime.ts'; // a representation's and a custom field's view props
 
 export {
+	classifier_keeps_out,
 	classifier_of,
 	classifier_verdicts,
 	files_of,
@@ -170,6 +171,7 @@ export {
 	message_import_where,
 	parse_import_start,
 	type ClassifierConfig,
+	type ClassifierMessage,
 	type FilesOfOptions,
 	type ImportStart,
 	type MessageAttachment,

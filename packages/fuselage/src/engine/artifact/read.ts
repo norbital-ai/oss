@@ -35,14 +35,14 @@ export const ArtifactJson = Schema.Struct({
 	/** The schema fingerprint `plan`/`apply_migrations` record. */
 	schema: Schema.String,
 	/** Deterministic digest of declared time triggers and dynamic-zone crons (used by hosts to detect timer-only releases). */
-	timers: Schema.optionalKey(Schema.String),
+	timers: Schema.String,
 	client: Schema.Struct({
 		entry: Schema.String,
 		css: Schema.Array(Schema.String),
 		/** Compiler-fingerprinted files that may retain the same URL across releases. */
-		immutable: Schema.optionalKey(Schema.Array(Schema.String)),
-		public_routes: Schema.optionalKey(Schema.Array(Schema.String)),
-		has_embeds: Schema.optionalKey(Schema.Boolean)
+		immutable: Schema.Array(Schema.String),
+		public_routes: Schema.Array(Schema.String),
+		has_embeds: Schema.Boolean
 	}),
 	/**
 	 * Public routes (`app/<app>/<page>`, `kiosk/<kiosk>/<page>`) carry their own browser entry and CSS and a private,
@@ -239,7 +239,7 @@ export const read_artifact = Effect.fn('fuselage.readArtifact')(function* (
 			handle,
 			name,
 			schema,
-			...(timers === undefined ? {} : { timers }),
+			timers,
 			client,
 			pages,
 			hashes

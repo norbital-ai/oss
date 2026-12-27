@@ -413,7 +413,7 @@ live while shown: `x` names the category, `y` the numbers (`count`, `sum.amount`
 												<Rule
 													{...(rule.axis === 'y'
 														? { y: rule.value }
-														: { x: rule.value as unknown as number })}
+														: { x: rule.value })}
 													stroke={ruleStroke(rule.tone)}
 													stroke-width={1}
 													stroke-opacity={0.8}

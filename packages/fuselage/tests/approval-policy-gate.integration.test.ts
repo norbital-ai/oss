@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, layer } from '@effect/vitest';
 import { Effect, Layer, Option } from 'effect';
 import type { Json } from '../src/decl/values.ts';
-import type { Authority, EngineActor } from '../src/engine/contracts.ts';
+import type { EngineActor } from '../src/engine/contracts.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { APPROVAL, compile_authority } from '../src/engine/access/authority.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
@@ -496,62 +496,6 @@ layer(workspace)('approval { policy } gates and teams_holding', (it) => {
 				now: t.clock.now()
 			});
 			expect(secondGate).toMatchObject({ kind: 'decided', status: 'Approved' });
-		})
-	);
-
-	// What 0.0.28 and before stored: a `kind`, one approver left implicit, and each `all` gate's approvers copied out.
-	it.effect('a request stored in the earlier flow shape reads, locks, decides and rolls back as it did', () =>
-		Effect.gen(function* () {
-			const { t, approvals, financeA, financeB, legal, create, update } = yield* fixture;
-			const store = (id: string, route: Json) =>
-				t.db.write({ text: 'UPDATE fus_approvals SET route = $2::jsonb WHERE id = $1::uuid', params: [id, route] });
-			const gates = [
-				{ name: 'Finance policy', teams: ['finance_a', 'finance_b'], users: [], required: 1 },
-				{ name: 'Legal explicit', teams: ['legal_team'], users: [], required: 1 }
-			];
-			const earlier = {
-				kind: 'steps',
-				steps: [
-					{ name: 'Joint sign-off', teams: ['finance_a', 'finance_b', 'legal_team'], users: [], all: gates },
-					{ name: 'Finance review', teams: ['finance_a'], users: [] }
-				],
-				superseded_by: [],
-				__fuselageGateSigners: [[financeBId], []]
-			};
-			const steps = [
-				{ name: 'Joint sign-off', all: gates },
-				{ name: 'Finance review', teams: ['finance_a'], users: [], required: 1 }
-			];
-			const decide = (request_id: string, decision: 'approve' | 'reject', authority: Authority, reason?: string) =>
-				approvals.decide({ request_id, decision, authority, now: t.clock.now(), ...(reason === undefined ? {} : { reason }) });
-			const view = (id: string) =>
-				Effect.map(approvals.view(id, financeA, (refs) => Effect.succeed(refs.map(() => true))), Option.getOrThrow);
-
-			const open = yield* create('Earlier claim', 'parallel_mixed');
-			if (open.kind !== 'pending_approval') throw new Error(open.kind);
-			yield* store(open.request_id, earlier);
-			const [record] = open.records;
-			if (record === undefined) throw new Error('Missing claim');
-			expect(yield* view(open.request_id)).toMatchObject({ status: 'Pending', step: 0, steps });
-			expect(yield* update(record.id, record.revision, { title: 'Edited' })).toMatchObject({ kind: 'refused' });
-			// Finance signed its gate before the release: Legal's is the one left
-			expect((yield* decide(open.request_id, 'approve', financeB)).kind).toBe('refused');
-			expect(yield* decide(open.request_id, 'approve', legal)).toMatchObject({ kind: 'decided', status: 'Pending' });
-			expect(yield* view(open.request_id)).toMatchObject({ status: 'Pending', step: 1, steps });
-			expect(yield* decide(open.request_id, 'approve', financeA)).toMatchObject({ kind: 'decided', status: 'Approved' });
-			expect((yield* view(open.request_id)).log.map(({ move, step }) => [move, step])).toEqual([
-				['request', 0], ['approve', 0], ['approve', 1]
-			]);
-
-			const rejected = yield* create('Earlier claim, rejected', 'parallel_mixed');
-			if (rejected.kind !== 'pending_approval') throw new Error(rejected.kind);
-			yield* store(rejected.request_id, earlier);
-			expect(yield* decide(rejected.request_id, 'reject', legal, 'No')).toEqual({
-				kind: 'decided', request_id: rejected.request_id, status: 'Rejected', skipped: []
-			});
-			expect((yield* view(rejected.request_id)).log.at(-1)).toMatchObject({
-				move: 'reject', reason: 'No', rolled_back: [{ model: 'claims', action: 'removed' }]
-			});
 		})
 	);
 

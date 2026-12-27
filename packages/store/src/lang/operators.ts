@@ -36,7 +36,6 @@ export type FilterOp = (typeof FILTER_OPS)[number];
 export const FILTER_CMP_OPS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'] as const;
 
 /** A scalar comparison operator name. */
-export type FilterCmpOp = (typeof FILTER_CMP_OPS)[number];
 
 /** Equality and list-membership filter operators. */
 export const FILTER_EQUALITY_OPS = ['eq', 'ne', 'in', 'not_in'] as const;

@@ -541,4 +541,45 @@ layer(workspace)('shell administration', (it) => {
 				).toBeUndefined();
 			})
 	);
+
+	it.effect(
+		'two administrators deactivated at once leave one; the other loses every session and its push notices',
+		() =>
+			Effect.gen(function* () {
+				const t = yield* TestWorkspace;
+				const boss = yield* t.as(yield* t.sign_in('boss@acme.example'));
+				yield* t.sign_in('rep-new@acme.example');
+				yield* t.db.write({ text: 'UPDATE sys_user SET admin = true WHERE id = $1', params: [repId] });
+				yield* t.db.write({
+					text: `INSERT INTO fus_push_subscriptions (id, "user", endpoint, keys) SELECT id, id, 'https://push/' || id, '{}' FROM sys_user WHERE admin AND active`,
+					params: []
+				});
+				const admins = (yield* settings(admin)).members.filter((member) => member.admin);
+				expect(admins).toHaveLength(2);
+				const ended = yield* Effect.forEach(
+					admins,
+					({ id, revision }) => {
+						const act: Readonly<Record<string, Json>> = {
+							'sys_user.update': [{ target: { id, revision }, set: { active: false } }]
+						};
+						return Effect.result(boss.wire_act(act));
+					},
+					{ concurrency: 'unbounded' }
+				);
+				expect(ended.filter(Result.isSuccess)).toHaveLength(1);
+				const left = yield* t.db.rows(
+					Schema.Struct({ active: Schema.Boolean, sessions: Schema.Number, push: Schema.Number }),
+					{
+						text: `SELECT active, (SELECT count(*)::int FROM sys_session s WHERE s."user" = u.id) AS sessions,
+							(SELECT count(*)::int FROM fus_push_subscriptions p WHERE p."user" = u.id) AS push
+						FROM sys_user u WHERE admin ORDER BY active`,
+						params: []
+					}
+				);
+				expect(left).toEqual([
+					{ active: false, sessions: 0, push: 0 },
+					{ active: true, sessions: expect.any(Number), push: 1 }
+				]);
+			})
+	);
 });

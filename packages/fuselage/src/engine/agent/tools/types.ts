@@ -154,7 +154,7 @@ export type ToolContext = {
 	inlineMs?: number | undefined;
 	/** Resolved concrete model ID for OpenCode model-policy tool routing (`workspace_patch` vs `workspace_edit`+`workspace_write`). */
 	model?: string | undefined;
-	/** The host's unified TypeScript 7 typing port for Code Mode linting and pre-code type queries. */
+	/** The host's typing port for Code Mode linting and pre-code type queries. */
 	typeService?: TypingPort | undefined;
 	setPlan(body: string): Effect.Effect<void, EngineError>;
 	/** A sub-agent's question for its delegating agent: its turn ends on it, and the delegating agent's `task` with its `task_id` resumes it. */

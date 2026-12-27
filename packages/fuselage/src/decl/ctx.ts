@@ -89,11 +89,6 @@ export type { Cursor };
 export type Page<T> = { readonly rows: readonly T[]; readonly next: Cursor | null };
 /** The relations a view nests: the one-level layers the root's `default` query declares (`'<C>.<rel>'`). */
 type SelectRel<C> = SubLayer<ReadPath<C>, C & string>;
-/** A model's import key as values; exists only where the model declares `key`. */
-export type KeyValues<C> =
-	NamesPart<'models'> extends { [P in C & string]: { key: readonly (infer K)[] } }
-		? { readonly [P in K & string]: ColumnValue<C, P> }
-		: never;
 /** Historical evidence retains its schema version and archived wire values. */
 export type Revision = typeof import('../protocol/record-contracts.ts').HistoryRevisionSchema.Type;
 /** The fields every query `C` declares reads. */

@@ -8,7 +8,6 @@ import { JobResult, TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import type { Json } from '../src/decl/values.ts';
 import { Chain, digestOf } from '../src/engine/write/sql.ts';
 import { scheduleChanges, scheduleConflict, scheduleKey, scheduleWrite } from '../src/engine/runs/schedules.ts';
-import { reconcileTimers } from '../src/engine/runs/timers.ts';
 import type { EngineManifest } from '../src/engine/manifest.ts';
 import { WebRead } from '../src/engine/ports.ts';
 
@@ -307,20 +306,6 @@ describe('keyed schedule contract', () => {
 			t.clock.advance('180s');
 			yield* t.run_due();
 			expect(yield* notes()).toEqual(['keyed:x:replacement:' + at]);
-		}))
-	);
-
-	it.live('scopes already queued keys on upgrade exactly once', () =>
-		Effect.scoped(Effect.gen(function* () {
-			const { t, start, queued } = yield* fixture();
-			yield* start('keyed', { key: 'next', at: '2026-09-25T10:03:00.000Z' });
-			yield* t.run_due();
-			yield* t.db.write({ text: "UPDATE sys_run SET key='next' WHERE state='queued'", params: [] });
-			for (let pass = 0; pass < 2; pass++)
-				yield* reconcileTimers(t.manifest, t.db, '2026-09-25T10:00:00.000Z');
-			yield* start('keyed', { key: 'next', op: 'cancel' });
-			yield* t.run_due();
-			expect(yield* queued('keyed')).toEqual([]);
 		}))
 	);
 

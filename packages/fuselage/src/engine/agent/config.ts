@@ -125,7 +125,7 @@ export type AgentConfig = AgentPorts & {
 		readonly [modelClass: string]: number;
 	};
 	wall_ms?: number;
-	/** The host's unified TypeScript 7 typing port for Code Mode linting and pre-code type queries. */
+	/** The host's typing port for Code Mode linting and pre-code type queries. */
 	typeService?: TypingPort;
 	/** The host's `AgentPorts.turns`: told how many turns run, it keeps the generation open while any does. */
 	turns?: (running: number) => void;

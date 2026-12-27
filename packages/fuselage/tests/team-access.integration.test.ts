@@ -5,7 +5,7 @@ import { canApprove } from '../src/engine/approvals/route.ts';
 import { Automations, HostIdentity } from '../src/engine/services.ts';
 import { TestWorkspace } from '../../fuselage-cli/src/test/index.ts';
 import { Authorities } from '../src/engine/identity/actor.ts';
-import { assign_team, invite, issueKey } from '../src/engine/identity/members.ts';
+import { invite, issueKey } from '../src/engine/identity/members.ts';
 import { decode_identity, load_pack, source_of, type Pack } from '../src/engine/write/pack.ts';
 import { Chain, noticeInsert } from '../src/engine/write/sql.ts';
 import { manifest } from './catalogue-fixture.ts';
@@ -143,24 +143,12 @@ layer(TestWorkspace.layer({ manifest: source }))('team rows', (it) => {
 		})
 	);
 
-	it.effect('affiliation, invitations and API keys admit only a team on file', () =>
+	it.effect('invitations and API keys admit only a team on file', () =>
 		Effect.gen(function* () {
 			const t = yield* TestWorkspace,
 				h = yield* HostIdentity,
 				authorities = new Authorities(t.manifest, 'source-one');
-			const member = t.member([]),
-				admin = (yield* t.as(t.admin)).authority;
-			expect(yield* assign_team(h, admin, member.id, 'sales-id')).toBeNull();
-			for (const handle of ['Sales', 'toString'])
-				expect(
-					yield* Effect.flip(assign_team(h, admin, member.id, handle))
-				).toMatchObject({
-					code: 'not_found'
-				});
-			const [row] = yield* t.db.read([
-				{ text: 'SELECT team FROM sys_user WHERE id = $1', params: [member.id] }
-			]);
-			expect(row?.rows).toEqual([{ team: 'sales-id' }]);
+			const admin = (yield* t.as(t.admin)).authority;
 			expect(
 				yield* Effect.flip(
 					invite(h, admin, { email: 'person@example.test', team: 'copied-label' })

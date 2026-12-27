@@ -10,7 +10,6 @@ export type Page<T = Row> = { rows: readonly T[]; next: string | null; total?: n
  * `names` from the workspace's generated index, and `of`, `columns`, `values`, `record` and ids are then checked per
  * model. Unfilled (a host, ui's own tests), any name and any row goes.
  */
-// biome-ignore lint/suspicious/noEmptyInterface: augmentation target
 export interface Workspace {}
 type Loose = {
 	models: {

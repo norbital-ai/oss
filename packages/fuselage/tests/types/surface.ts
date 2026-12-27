@@ -1,20 +1,9 @@
 // Type corpus for the declaration surface: `messages`, models and their derived names.
 // Each `@ts-expect-error` line is a planted mistake; a clean tsc proves both the passes and the rejections.
 import { messages, model } from '../../src/index.ts';
-import type { InstanceId } from '../../src/index.ts';
 import type { LocaleErrors } from '../../src/decl/verify.ts';
 import './registry.ts';
-import type {
-	BtreeField,
-	FileField,
-	PeriodField,
-	RelPath,
-	RequiredBtreeField,
-	SearchableField,
-	TextField,
-	VectorField
-} from '../../src/decl/names.ts';
-import type { KeyValues } from '../../src/decl/ctx.ts';
+import type { FileField, TextField } from '../../src/decl/names.ts';
 import type { OutputOf } from '../../src/decl/body.ts';
 import type { State } from '../../src/decl/access/policy.ts';
 
@@ -64,34 +53,6 @@ model('semantic_case', { description: 'x', record_label: "record.body", fields: 
 
 // ── signature helpers ──
 is<Eq<State<'orders'>, 'draft' | 'submitted' | 'ordered'>>();
-is<Eq<PeriodField<'sites'>, 'open'>>();
 is<Eq<FileField<'sites'>, 'photos'>>();
-is<Eq<VectorField<'orders'>, 'colour'>>();
 is<Eq<TextField<'notices'>, 'message_id' | 'subject'>>();
-is<
-	Eq<
-		SearchableField<'customers'>,
-		| 'name'
-		| 'email'
-		| 'tier'
-		| 'tags'
-		| 'name_upper'
-		| 'email_lower'
-		| 'email_label'
-		| 'email_default'
-		| 'email_chain'
-	>
->();
-is<Eq<RelPath<'orders'>, `lines.${'item' | 'qty' | 'price' | 'amount' | 'order'}`>>();
-is<Eq<'due' extends BtreeField<'orders'> ? 1 : 0, 1>>();
-is<Eq<'total' extends BtreeField<'orders'> ? 1 : 0, 0>>(); // a roll-up is not indexable
-is<Eq<'due' extends RequiredBtreeField<'orders'> ? 1 : 0, 0>>(); // optional
-is<Eq<'customer' extends RequiredBtreeField<'orders'> ? 1 : 0, 1>>(); // a required FK
-is<
-	Eq<
-		KeyValues<'notices'>,
-		{ readonly inbox: InstanceId<'support_mail'>; readonly message_id: string }
-	>
->();
-is<Eq<KeyValues<'orders'>, never>>(); // no `key`
 is<Eq<OutputOf<{ output: { kind: 'int' } }>, number>>();

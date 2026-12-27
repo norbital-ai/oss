@@ -2,12 +2,11 @@
 // around it. One in-process workspace through the test kit (PGlite, so every statement and guest run shares one thread:
 // the worst case for interference) and its real routes: `/live` opened as a page opens it, its frames timed as they
 // arrive. Each scenario runs with the option (`on`), without it (`off`) and without it again (`off'`), in turn and in a
-// fresh order each time, so `off' − off` is the machine's own noise and `on − off` is the option's cost; `call` judges the
-// same rows by a request of its own once they are in, as a page did before the option.
+// fresh order each time, so `off' − off` is the machine's own noise and `on − off` is the option's cost.
 import { parseArgs } from 'node:util';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import { Context, Deferred, Effect, Layer, Runtime, Schema, Scope, Stream } from 'effect';
-import { route_fixture, act_reply, q_reply, type FixtureRoute } from '../tests/support/route-fixture.ts';
+import { route_fixture, act_reply, type FixtureRoute } from '../tests/support/route-fixture.ts';
 import { teams_sql } from '../tests/support/teams.ts';
 import { program } from '../../fuselage-cli/src/test/guest.ts';
 import { TestWorkspace, type WorkspaceServices } from '../../fuselage-cli/src/test/index.ts';
@@ -239,10 +238,10 @@ const quantile = (values: readonly number[], q: number) => {
 	return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? Number.NaN;
 };
 const round = (n: number) => Math.round(n * 100) / 100;
-const MODES = ['off', 'on', "off'", 'call'] as const;
+const MODES = ['off', 'on', "off'"] as const;
 type Mode = (typeof MODES)[number];
 type Series = Record<Mode, number[]>;
-const series = (): Series => ({ off: [], on: [], "off'": [], call: [] });
+const series = (): Series => ({ off: [], on: [], "off'": [] });
 /** One row of the report: each mode's p50 and p95, and the paired difference to `off` (its median) beside the noise. */
 const line = (s: Series) => {
 	const paired = (mode: Mode) =>
@@ -256,8 +255,7 @@ const line = (s: Series) => {
 		off_p95: round(quantile(s.off, 0.95)),
 		on_p95: round(quantile(s.on, 0.95)),
 		on_minus_off: round(paired('on')),
-		noise: round(paired("off'")),
-		call_minus_off: round(paired('call'))
+		noise: round(paired("off'"))
 	};
 };
 
@@ -330,11 +328,6 @@ const scenario = (policy: 'simple' | 'deep', samples: number) =>
 				yield* edit;
 				yield* settle;
 				const mine = yield* open(viewer, asks);
-				// as 0.0.27 judged: a call of its own, the moment the rows are in
-				if (mode === 'call')
-					yield* q_reply(route, clerk.authority, {
-						reads: [{ m: 'view', a: [VIEWS['orders'] ?? null], permissions: true }]
-					}).pipe(Effect.forkScoped({ startImmediately: true }));
 				// another member's page opens while these rows are judged, at any moment of it
 				yield* moment;
 				const theirs = yield* open(other, false);

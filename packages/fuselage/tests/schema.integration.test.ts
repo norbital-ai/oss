@@ -74,17 +74,6 @@ describe('next schema on PGlite', () => {
 				expect(u?.rows).toEqual([{ name: 'Ada' }]);
 			})
 	);
-	it.live('a private table nothing reads any more goes with the next apply, and is no drift before it', () =>
-		Effect.gen(function* () {
-			yield* setup();
-			yield* exec('create table fus_host_nonce (key text primary key, at timestamptz not null)');
-			yield* migrate(slice());
-			const [t] = yield* db.read([
-				{ text: `select to_regclass('fus_host_nonce') is null as gone`, params: [] }
-			]);
-			expect(t?.rows).toEqual([{ gone: true }]);
-		})
-	);
 	it.live('computes every operator immutably and emits JSON values', () =>
 		Effect.gen(function* () {
 			yield* setup();

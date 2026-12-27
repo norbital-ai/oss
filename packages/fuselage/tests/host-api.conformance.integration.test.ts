@@ -214,7 +214,8 @@ const built = async (at: string, m: EngineManifest, migrations?: string): Promis
 		handle: 'acme',
 		name: 'Acme',
 		schema: fingerprint(schema_slice(m)),
-		client: { entry: 'index.js', css: [] },
+		timers: 'fixture',
+		client: { entry: 'index.js', css: [], immutable: [], public_routes: [], has_embeds: false },
 		pages: {},
 		hashes: {
 			manifest: sha256_hex(manifestText),

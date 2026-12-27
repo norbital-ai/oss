@@ -249,7 +249,7 @@ export type HostPorts = {
 	readonly images: ImagesPort;
 	/** The confined bundler for the agent's file runs; `off`, `run_js` runs inline code only. */
 	readonly bundler: BundlerPort | Off;
-	/** The host's unified TypeScript 7 typing service for Code Mode script checks and pre-code SDK type inspection; `off` disables it. */
+	/** The host's typing service for Code Mode script checks and pre-code SDK type inspection; `off` disables it. */
 	readonly typing: TypingPort | Off;
 	readonly convert: ConvertPort | Off;
 	/** The host's headless browser printing a record's print route (`ctx.convert.record`); `off`, that call is unavailable. */
@@ -509,11 +509,6 @@ export type WorkspaceBranch = {
 export type WorkspaceLinks = {
 	/** Relayed, not interpreted: hand it to `activate` as `links`; its failures are the release's own. */
 	readonly port: LinksPort;
-	/**
-	 * This release takes up a line its host kept (`Link.resumed`): the host may close these links while the lines stay
-	 * connected. Without it, closed links are lines hung up.
-	 */
-	readonly resumes?: true;
 	/** Reopens every active, paired instance this host's providers serve. */
 	resume(options: Signal): Promise<void>;
 	/** Closes every link; status streams end. The host then ends its pool. */
@@ -567,7 +562,6 @@ export type CarriedMigration = typeof CarriedMigration.Type;
 /**
  * HOST_API v6, the contract a release built on this package answers: the boundary a host drives it through, Promise +
  * AbortSignal calls with Schema JSON answers, so hosts and releases on different module graphs interoperate.
- * v6 takes no `HostPorts.mcp`: an MCP server is a connection, reached through `HostPorts.links` like any other.
  */
 export type HostApiV6 = {
 	readonly version: 6;

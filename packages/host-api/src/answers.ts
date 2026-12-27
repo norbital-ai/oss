@@ -14,18 +14,16 @@ export const ArtifactHeader = Schema.Struct({
 	name: Schema.String,
 	/** The schema fingerprint the release's migrations record. */
 	schema: Schema.String,
-	/** Digest of the manifest's compiled time triggers and dynamic-zone crons (absent on releases before time triggers). */
-	timers: Schema.optionalKey(Schema.String),
-	/** An optional compiler proof: immutable public files and declared public SSR routes. */
-	client: Schema.optionalKey(
-		Schema.Struct({
-			immutable: Schema.optionalKey(Schema.Array(Schema.String)),
-			public_routes: Schema.optionalKey(Schema.Array(Schema.String)),
-			has_embeds: Schema.optionalKey(Schema.Boolean)
-		})
-	),
+	/** Digest of the manifest's compiled time triggers and dynamic-zone crons. */
+	timers: Schema.String,
+	/** What the compiler proved: the immutable public files, the public SSR routes and whether an app declares `embed`. */
+	client: Schema.Struct({
+		immutable: Schema.Array(Schema.String),
+		public_routes: Schema.Array(Schema.String),
+		has_embeds: Schema.Boolean
+	}),
 	/** The client tree's digest, the graph a served document runs (`ShellMeta.client`). */
-	hashes: Schema.optionalKey(Schema.Struct({ client: Schema.String })),
+	hashes: Schema.Struct({ client: Schema.String }),
 	/** The release digest: its descriptor and every tree it carries. */
 	hash: Schema.String
 });

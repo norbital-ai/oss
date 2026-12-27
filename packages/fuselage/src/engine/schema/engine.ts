@@ -194,16 +194,7 @@ const REGISTRY = (): readonly Private[] => [
 		rank: 'table',
 		why: "a member's transactional notification channel (email or SMS) and whether approval requests and workspace alerts reach them there (on unless turned off)",
 		sql: [
-			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default true, alerts boolean not null default true, updated_at timestamptz not null default now())`,
-			'alter table fus_notification_preferences add column if not exists alerts boolean not null default true',
-			// once, while the column still defaults off: alerts were opt-in then, so a stored `false` was that default
-			`do $$ begin
-	if (select pg_get_expr(d.adbin, d.adrelid) from pg_attrdef d join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
-		where d.adrelid = 'fus_notification_preferences'::regclass and a.attname = 'approvals') = 'false' then
-		update fus_notification_preferences set approvals = true where not approvals;
-		alter table fus_notification_preferences alter column approvals set default true;
-	end if;
-end $$`
+			`create table if not exists fus_notification_preferences (member text primary key references sys_user(id) on delete cascade, channel text not null default 'email' check (channel in ('email', 'sms')), approvals boolean not null default true, alerts boolean not null default true, updated_at timestamptz not null default now())`
 		]
 	},
 	{
@@ -213,12 +204,6 @@ end $$`
 		sql: [
 			`create table if not exists fus_conversation_notify (conversation text not null references sys_conversation(id) on delete cascade, member text not null references sys_user(id) on delete cascade, channel text not null check (channel in ('email', 'sms')), created_at timestamptz not null default now(), primary key (conversation, member))`
 		]
-	},
-	{
-		name: 'fus_host_nonce',
-		rank: 'table',
-		why: 'nothing reads it: dropped from the databases an earlier release made it in, which it would otherwise leave adrift of their migrations',
-		sql: ['drop table if exists fus_host_nonce']
 	},
 	{
 		name: 'fus_credential',

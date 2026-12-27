@@ -13,7 +13,6 @@ import {
 	classifierConfigOf,
 	classifierEnabled,
 	classifierGuidance,
-	decodeClassifierConfig,
 	matchesListeningScope,
 	normalizeClassifierConfig,
 	normalizeListeningScope,
@@ -173,7 +172,7 @@ describe('channel auto-processing config helpers', () => {
 		expect(normalizeClassifierConfig({ enabled: false, guidance: 'Ignored' })).toEqual({
 			enabled: false
 		});
-		expect(Option.isNone(decodeClassifierConfig({ mode: 'smart' }))).toBe(true);
+		expect(classifierConfigOf({ mode: 'smart' })).toBeNull();
 		expect(classifierEnabled({ enabled: false })).toBe(false);
 		expect(classifierGuidance({ enabled: false, guidance: 'Keep' })).toBeUndefined();
 		expect(classifierGuidance({ enabled: true, guidance: '  Keep invoices  ' })).toBe('Keep invoices');
@@ -187,13 +186,13 @@ describe('channel auto-processing config helpers', () => {
 
 	it('matches whole words and phrases in any case, and characters written without spaces', () => {
 		const words = { enabled: true, let_in: ['purchase order', '报价'], keep_out: ['sale'] };
-		const said = (config: ClassifierConfig | null, ...texts: string[]) =>
+		const said = (config: ClassifierConfig, ...texts: string[]) =>
 			classifier_verdicts(config, texts, { going: true });
 		expect(
 			said(words, 'Our Purchase  Order is attached', '请报价四十把椅子', 'Big SALE on every purchase order')
 		).toEqual(['in', 'in', 'out']);
 		expect(said(words, 'Who is in sales?')).toEqual(['open']);
-		expect(said(null, 'Big sale')).toEqual(['open']);
+		expect(said({ enabled: true }, 'Big sale')).toEqual(['open']);
 	});
 
 	it('lets in what follows a let-in message when only words decide, and leaves it to the guidance when there is any', () => {
@@ -560,7 +559,7 @@ describe('unified 2-way channel pipeline, anti-loop, and steerable system agent 
 
 				// 8. Turning off automation system agents causes ctx.ai.sys_2.task to fail with catchable Unavailable
 				yield* t.db.write({
-					text: `INSERT INTO sys_config (key, value) VALUES ('agent', '{"monthly":null,"member":null,"policies":{},"models":[],"system1":null,"system2":null,"system":{"improve":false,"automations":false,"policies":[],"monthly":10,"task":1}}'::jsonb)
+					text: `INSERT INTO sys_config (key, value) VALUES ('agent', '{"monthly":null,"member":null,"translation":null,"policies":{},"models":[],"system1":null,"system2":null,"system":{"automations":false,"monthly":10,"task":1}}'::jsonb)
 						ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
 					params: []
 				});

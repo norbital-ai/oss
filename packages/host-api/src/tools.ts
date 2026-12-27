@@ -63,8 +63,6 @@ export type HostToolContext = {
 	keep?(file: Downloaded): void;
 	/** The conversation files the call named in `files`, by name, for a `files` tool. */
 	files?: readonly (readonly [name: string, bytes: Uint8Array])[];
-	/** The signer enforces instance selection before sending and identifies the grant in its response. */
-	readonly scoped_requests?: true;
 	/**
 	 * One request through an active connection of `integration` (the actor's own, or a workspace connection
 	 * granted by `http.lend` or administration). With several, the caller must select an eligible `instance`.
@@ -101,8 +99,6 @@ export type HostTool = {
 	name: string;
 	description: string;
 	input: Json;
-	/** Its answer's JSON Schema. Only a release before Fuselage 0.0.127 reads it: there an inference's scripts are typed by it. */
-	readonly output?: Json;
 	/** Declared once here; the release does not infer behavior from the operation's name. */
 	readonly behavior: ToolBehavior;
 	/** How a call reads in the panel; without it the panel names the tool and its `query`, `url`, `name`, `id` or `text`. */

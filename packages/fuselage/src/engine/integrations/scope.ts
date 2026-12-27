@@ -307,15 +307,8 @@ export const scopeNeedsDirectory = (scope: ListeningScope | null | undefined): b
 
 // ── what gets through a channel (`sys_integration.classifier`) ──
 
-export const decodeClassifierConfig = (
-	value: unknown
-): Option.Option<ClassifierConfig | null> =>
-	value === null || value === undefined
-		? Option.some(null)
-		: Schema.decodeUnknownOption(ClassifierConfigSchema)(value);
-
 export const classifierConfigOf = (value: unknown): ClassifierConfig | null =>
-	Option.getOrElse(decodeClassifierConfig(value), () => null);
+	Option.getOrNull(Schema.decodeUnknownOption(ClassifierConfigSchema)(value));
 
 export const normalizeClassifierConfig = (
 	config: ClassifierConfig | null | undefined

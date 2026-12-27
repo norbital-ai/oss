@@ -16,7 +16,6 @@ export {
 	FILTER_OP_LABELS,
 	filter_op_label,
 	filter_ops_for_kind,
-	type FilterCmpOp,
 	type FilterOp,
 	type FilterOpsOptions
 } from './operators.ts';
@@ -558,7 +557,6 @@ type Entry<K extends FieldKind> = {
 	readonly json?: (spec: KindOf<K>) => Json;
 	readonly view: (spec: KindOf<K>, context: KindView) => JsonSchema;
 	readonly describe?: (spec: KindOf<K>, context: KindDescription) => Json;
-	readonly label?: (spec: KindOf<K>, many: string) => string;
 	readonly signature?: (spec: KindOf<K>) => string;
 	readonly traits: Traits;
 };
@@ -668,16 +666,15 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 		schema: (k) => Schema.Literals(k.values), json: (k) => ({ enum: [...k.values] }),
 		view: (k, { common }) => ({ ...common, type: 'string', enum: k.values }),
 		describe: (k, { optional }) => `enum ${k.values.join(' | ')}${optional}`,
-		label: (k, many) => `enum ${k.values.join(' | ')}${many}`, traits: PLAIN
+		traits: PLAIN
 	},
 	state: {
 		schema: (k) => Schema.Literals(Object.keys(k.states)),
 		view: (k, { common }) => ({ ...common, type: 'string', enum: Object.keys(k.states) }),
-		label: (k) => `state ${Object.keys(k.states).join(' | ')}`, traits: PLAIN
+		traits: PLAIN
 	},
 	seq: {
 		schema: (k) => (k.pattern === undefined ? Schema.Int : Schema.String),
-		label: (k, many) => `seq${k.pattern === undefined ? '' : ` ${JSON.stringify(k.pattern)}`}${many}`,
 		view: (_k, { common }) => ({ ...common, type: 'string' }), traits: PLAIN
 	},
 	json: {
@@ -711,7 +708,6 @@ export const KIND: { readonly [K in FieldKind]: Entry<K> } = {
 	file: {
 		schema: () => FileInput,
 		view: (_k, { common }) => ({ ...common, type: 'object' }),
-		label: (_k, many) => `file id${many}`,
 		traits: OPAQUE
 	},
 	point: {
@@ -798,8 +794,6 @@ const jsonOf = <K extends FieldKind>(kind: K, spec: KindOf<K>): Json => KIND[kin
 const viewOf = <K extends FieldKind>(kind: K, spec: KindOf<K>, context: KindView): JsonSchema => KIND[kind].view(spec, context);
 const descriptionOf = <K extends FieldKind>(kind: K, spec: KindOf<K>, context: KindDescription): Json =>
 	KIND[kind].describe?.(spec, context) ?? `${kind}${context.optional}`;
-const labelOf = <K extends FieldKind>(kind: K, spec: KindOf<K>, many: string): string =>
-	KIND[kind].label?.(spec, many) ?? `${kind}${many}`;
 const signatureOf = <K extends FieldKind>(kind: K, spec: KindOf<K>): string => KIND[kind].signature?.(spec) ?? kind;
 /** A renderer owns structure/visibility; the shared kind entry owns its schema projection. */
 export const view_schema = (spec: Kind, context: KindView): JsonSchema => viewOf(spec.kind, spec, context);
@@ -813,8 +807,6 @@ export function describe_kind(spec: Kind, custom: (name: string) => Kind | undef
 	}
 	return descriptionOf(spec.kind, spec, { optional, custom, project: (kind) => describe_kind(kind, custom) });
 }
-/** A stored field's compact label; relationship targets remain the owning catalogue's responsibility. */
-export const kind_label = (spec: Kind): string => labelOf(spec.kind, spec, spec.many === true ? ' (list)' : '');
 /** The compact argument spelling used by declaration signatures. */
 export const kind_signature = (spec: Kind): string => signatureOf(spec.kind, spec);
 /** A kind's model-facing JSON Schema. Opaque kinds stay unconstrained; codecs still validate submitted values. */

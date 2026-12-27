@@ -1,5 +1,5 @@
 // fuselage-server serves a built release through HOST_API: a fixture workspace's kit release checkpoint on the oss
-// checkout's own (`build/host-api.js`), and on modules that speak each version a host still serves.
+// checkout's own (`build/host-api.js`), and refuses a module that speaks a version it does not serve.
 import { symlinkSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';

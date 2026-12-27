@@ -1,7 +1,7 @@
 import { syncNoticeReader } from '../src/engine/notifications/rows.ts';
 import { renderNoticeForLocale } from '../src/engine/notifications/i18n.ts';
 import { describe, expect, it } from 'vitest';
-import { groupNotices, hasNoticeUrl, noticeAge, noticeSegments } from '../src/shell/notices.ts';
+import { groupNotices, hasNoticeUrl, noticeAge } from '../src/shell/notices.ts';
 import { SHELL_ZH } from '../src/shell/i18n-zh.ts';
 import { notice_path, notice_target, notice_url } from '../src/protocol/wire.ts';
 import type { NoticeRow } from '../src/protocol/schema.ts';
@@ -88,16 +88,9 @@ describe('notice links and inline URL parsing', () => {
 			label: 'View alerts'
 		});
 	});
-	it('extracts inline http(s) URLs without trailing punctuation', () => {
-		const text = 'Check https://app.norbital.ai/orders/42, then see https://docs.norbital.ai/help.';
-		expect(hasNoticeUrl(text)).toBe(true);
-		expect(noticeSegments(text)).toEqual([
-			{ kind: 'text', text: 'Check ' },
-			{ kind: 'link', text: 'https://app.norbital.ai/orders/42', href: 'https://app.norbital.ai/orders/42' },
-			{ kind: 'text', text: ', then see ' },
-			{ kind: 'link', text: 'https://docs.norbital.ai/help', href: 'https://docs.norbital.ai/help' },
-			{ kind: 'text', text: '.' }
-		]);
+	it('finds an http(s) URL inside a sentence', () => {
+		expect(hasNoticeUrl('Check https://app.norbital.ai/orders/42, then reply.')).toBe(true);
+		expect(hasNoticeUrl('Check order 42, then reply.')).toBe(false);
 	});
 });
 describe('a notice’s age', () => {
