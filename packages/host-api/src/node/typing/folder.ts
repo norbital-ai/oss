@@ -120,7 +120,7 @@ export const workspaceFiles = Effect.fn('hostApi.types.files')(function* (
 ) {
 	const read = yield* Effect.tryPromise({
 		try: async () => {
-			// the heavy and derived folders sit at the root; everything else is the workspace's own
+			// the heavy and derived folders sit at the root, but for what a test run keeps in a `node_modules` of its own
 			const paths = SETUP.filter((path) => existsSync(join(root, path)));
 			for (const entry of await readdir(root, { withFileTypes: true }))
 				if (SKIPPED.has(entry.name)) continue;
@@ -129,9 +129,10 @@ export const workspaceFiles = Effect.fn('hostApi.types.files')(function* (
 					for (const inner of await readdir(join(root, entry.name), {
 						recursive: true,
 						withFileTypes: true
-					}))
-						if (inner.isFile())
-							paths.push(relative(root, join(inner.parentPath, inner.name)).split(sep).join('/'));
+					})) {
+						const path = relative(root, join(inner.parentPath, inner.name)).split(sep).join('/');
+						if (inner.isFile() && !path.includes('/node_modules/')) paths.push(path);
+					}
 			const texts = paths.filter((path) => TEXT.test(path)).sort(),
 				sizes = await Promise.all(texts.map(async (path) => (await stat(join(root, path))).size)),
 				bytes = sizes.reduce((sum, size) => sum + size, 0);

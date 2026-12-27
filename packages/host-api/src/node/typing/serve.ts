@@ -8,9 +8,9 @@ import { parseArgs } from 'node:util';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import * as NodeSocketServer from '@effect/platform-node/NodeSocketServer';
 import { Effect, Exit, Layer, Schedule } from 'effect';
-import { RpcSerialization, RpcServer } from 'effect/rpc';
+import { RpcServer } from 'effect/rpc';
 import { answers } from './process.ts';
-import { Questions } from './questions.ts';
+import { Questions, wire } from './questions.ts';
 import { makeService } from './service.ts';
 
 const { socket, store, memory, idle } = parseArgs({
@@ -51,7 +51,7 @@ Effect.gen(function* () {
 		Layer.provide(Questions.toLayer(questions)),
 		Layer.provide(RpcServer.layerProtocolSocketServer),
 		Layer.provide(NodeSocketServer.layer({ path: own })),
-		Layer.provide(RpcSerialization.layerNdjson),
+		Layer.provide(wire),
 		Layer.build
 	);
 	const mine = fileAt(own);

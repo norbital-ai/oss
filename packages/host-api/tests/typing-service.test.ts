@@ -7,7 +7,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
 import type { ScriptCheckResult } from '../src/typing.ts';
 import { typesClient } from '../src/node/typing/client.ts';
-import { installed, localStore } from '../src/node/typing/folder.ts';
+import { installed, localStore, workspaceFiles } from '../src/node/typing/folder.ts';
 import { typing_port } from '../src/node/typing/port.ts';
 import { TypingError } from '../src/node/typing/process.ts';
 import { twice } from '../src/node/typing/service.ts';
@@ -217,6 +217,20 @@ describe('two workspaces of two releases, four people', () => {
 			yield* round;
 			expect(yield* Fiber.join(doomed)).toMatchObject({ reason: 'limit' });
 			yield* round;
+		})
+	);
+
+	it.live('are answered of a workspace of many megabytes, and nothing installed below its root is sent', () =>
+		Effect.gen(function* () {
+			const root = yield* written({
+				'seed/rows.json': JSON.stringify(`律${'x'.repeat(20 * 1024 ** 2)}`),
+				'src/wrong.ts': 'export const wrong: string = 1;\n',
+				'tests/one/node_modules/.vite/kept.js': ''
+			});
+			const files = yield* workspaceFiles(root, undefined);
+			expect([...files.keys()]).toEqual(['seed/rows.json', 'src/wrong.ts']);
+			const one = editor(yield* typesClient(), 'a', Object.fromEntries(files), yield* modules());
+			expect(places(yield* one.errors())).toEqual(['src/wrong.ts:1:2322']);
 		})
 	);
 

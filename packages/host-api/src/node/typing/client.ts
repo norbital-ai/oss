@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as NodeSocket from '@effect/platform-node/NodeSocket';
 import { Cause, Data, Effect, Layer, Predicate, Schedule, Scope } from 'effect';
-import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc';
+import { RpcClient, type RpcClientError } from 'effect/rpc';
 import type { ScriptCheckInput, TypeDescribeInput } from '../../typing.ts';
 import { localStore } from './folder.ts';
 import { answers, typingFailed, TypingError } from './process.ts';
@@ -17,7 +17,8 @@ import {
 	Questions,
 	type Base,
 	type LangPosition,
-	type ScriptWorkspace
+	type ScriptWorkspace,
+	wire
 } from './questions.ts';
 
 /** A workspace's files as someone has them. */
@@ -114,7 +115,7 @@ export const typesClient = Effect.fn('hostApi.types.client')(function* ({
 		const context = yield* Layer.build(
 			RpcClient.layerProtocolSocket({ retryPolicy: Schedule.spaced('50 millis') }).pipe(
 				Layer.provide(NodeSocket.layerNet({ path: socket ?? join(folder ?? '', 'socket') })),
-				Layer.provide(RpcSerialization.layerNdjson)
+				Layer.provide(wire)
 			)
 		);
 		return yield* RpcClient.make(Questions).pipe(Effect.provideContext(context));

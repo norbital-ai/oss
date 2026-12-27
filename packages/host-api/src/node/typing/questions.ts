@@ -1,6 +1,7 @@
+/// <reference types="node" />
 // What the type service is asked, and what it answers: the one list both ends of its socket are made from.
-import { Schema } from 'effect';
-import { Rpc, RpcGroup } from 'effect/rpc';
+import { Layer, Schema } from 'effect';
+import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import type { CheckDiagnostic } from '../../diagnostic.ts';
 import {
 	DescribedType,
@@ -114,6 +115,30 @@ const asked = <const Tag extends string, S extends Schema.Top>(tag: Tag, answer:
 		success: metered(answer),
 		error: TypingError
 	});
+
+const NEWLINE = 10;
+const lines = RpcSerialization.makeNdjson({ maxBufferSize: 'unbounded' });
+/**
+ * How both ends write to the socket: a line of JSON a message. A workspace is one line of many megabytes and comes in
+ * thousands of pieces, and Effect's reader goes over all it holds at every piece: it is given them once the line has ended.
+ */
+export const wire = Layer.succeed(RpcSerialization.RpcSerialization)({
+	...lines,
+	makeUnsafe: (options) => {
+		const reader = lines.makeUnsafe(options);
+		let held: Uint8Array[] = [];
+		return {
+			...reader,
+			decode: (data) => {
+				held.push(typeof data === 'string' ? Buffer.from(data) : data);
+				if (held.at(-1)?.includes(NEWLINE) !== true) return [];
+				const whole = Buffer.concat(held);
+				held = [];
+				return reader.decode(whole);
+			}
+		};
+	}
+});
 
 export const Questions = RpcGroup.make(
 	Rpc.make('open', {
