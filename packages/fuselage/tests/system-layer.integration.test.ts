@@ -253,7 +253,7 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 		"binds a runtime envoy only on a workspace conversation instance via sys_envoy_channel; validates listen scope; preserves definition and owner; deletes ordinary runtime accounts",
 		() =>
 			Effect.gen(function* () {
-				const { read, run, created } = yield* SystemFixture;
+				const { db, read, run, created } = yield* SystemFixture;
 				const erp = yield* created({
 					integration: 'erp',
 					name: 'Ledger',
@@ -293,6 +293,18 @@ describe('sys_integration: ordinary acts and the engine transform', () => {
 						input: [{ envoy: '0199a000-0000-7000-8000-0000000000ff', integration: 'desk' }]
 					})
 				).toMatchObject({ kind: 'refused', field: 'envoy' });
+				// an unpaired channel refuses an envoy until connected
+				expect(
+					yield* run({
+						model: 'sys_envoy_channel',
+						verb: 'create',
+						input: [{ envoy: deskEnvoy, integration: 'desk' }]
+					})
+				).toMatchObject({ kind: 'refused', field: 'integration' });
+				yield* db.write({
+					text: `UPDATE sys_integration SET status = '{"state":"connected"}'::jsonb WHERE id = 'desk'`,
+					params: []
+				});
 				expect(
 					yield* run({
 						model: 'sys_envoy_channel',

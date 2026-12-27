@@ -119,7 +119,7 @@ const Fixture = Layer.unwrap(
 						id: 'notes',
 						name: 'Notes',
 						integration: 'mcp',
-						configuration: { url: 'https://notes.example/mcp', account: 'workspace', policies: ['keeper'] }
+						configuration: { url: 'https://notes.example/mcp', policies: ['keeper'] }
 					}
 				]
 			}
@@ -149,7 +149,6 @@ layer(Fixture, { excludeTestServices: true })('a connection from workspace code'
 			return Effect.succeed(
 				kind === 'tools'
 					? {
-							account: 'workspace',
 							listed: true,
 							tools: [tool('search', true), tool('erase', false), tool('broken', true)]
 						}

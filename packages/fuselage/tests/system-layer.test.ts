@@ -410,7 +410,7 @@ const EXPECTED: { [table: string]: Shape } = {
 			fus_search:
 				"tsvector generated always as (fus_search_document(coalesce(fus_record_label_sys_integration_HASH(name), ''))) stored"
 		},
-		unique: ['(owner, integration) where (owner is not null)'],
+		unique: ["(owner, integration) where (integration is distinct from 'personal_mcp'::text and owner is not null)"],
 		indexes: ['(owner)', 'using gin (fus_search)'],
 		fks: ['(owner) references sys_user (id) on delete restrict on update restrict'],
 		checks: [
@@ -962,6 +962,7 @@ describe('the built-in layer is compiled as a workspace is', () => {
 					'email:email:workspace',
 					'mcp:mcp:workspace',
 					'personal_email:email:personal',
+					'personal_mcp:mcp:personal',
 					'personal_whatsapp:whatsapp:personal',
 					'slack:slack:workspace',
 					'telegram:telegram:workspace',

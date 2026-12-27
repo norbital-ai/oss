@@ -49,7 +49,7 @@ const fixes = (badge?: number): HostSurface => ({
 	key: 'fixes',
 	label: 'Fixes',
 	icon: 'lucide:wrench',
-	segment: 'fixes',
+	segment: 'workspace/fixes',
 	...(badge === undefined ? {} : { badge })
 });
 
@@ -142,7 +142,7 @@ const pills = () =>
 	);
 
 it('shows what waits on a host surface, and reads it again once the person leaves its pages', async () => {
-	const { asked } = shown('/fixes', bootOf([fixes(120)]), [fixes(1)]);
+	const { asked } = shown('/workspace/fixes', bootOf([fixes(120)]), [fixes(1)]);
 	await expect.poll(pills).toEqual(['99+']);
 	await page.getByRole('button', { name: 'More', exact: true }).click();
 	await expect.poll(pills).toEqual(['99+', '99+']);
@@ -157,10 +157,10 @@ it('hides the account-menu Feedback button when a host surface declares feedback
 		...bootOf([{ ...fixes(1), feedback: true }]),
 		workspace: { name: 'Acme', locale: 'en', tz: 'UTC', feedback: true as const }
 	};
-	shown('/fixes', boot, [{ ...fixes(1), feedback: true }]);
+	shown('/workspace/fixes', boot, [{ ...fixes(1), feedback: true }]);
 	await expect.poll(pills).toEqual(['1']);
 	await page.getByRole('button', { name: 'Open account menu' }).click();
-	await expect.element(page.getByTestId('workspace-notifications-settings')).toBeVisible();
+	await expect.element(page.getByTestId('workspace-personal-settings')).toBeVisible();
 	await expect.element(page.getByRole('button', { name: 'Feedback' })).not.toBeInTheDocument();
 });
 
@@ -174,7 +174,7 @@ const notice = (id: string): NoticeRow => ({
 	read: false
 });
 it('reads it again as a notice arrives, once for a burst', async () => {
-	const { asked, inbox, inboxes } = shown('/fixes', bootOf([fixes(1)]), [fixes(2)]);
+	const { asked, inbox, inboxes } = shown('/workspace/fixes', bootOf([fixes(1)]), [fixes(2)]);
 	await expect.poll(pills).toEqual(['1']);
 	await expect.poll(() => inboxes.size).toBeGreaterThan(0);
 	await expect

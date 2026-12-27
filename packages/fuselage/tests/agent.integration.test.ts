@@ -1638,11 +1638,11 @@ describe('in-app turns', () => {
 					})
 				)
 		);
-	it.live('resuming channel setup reads just the active bindings of the selected envoy', () =>
+	it.live('resuming channel setup reads active bindings of the workspace channels for that provider', () =>
 		Effect.scoped(Effect.gen(function* () {
 			const record = randomUUID(), other = randomUUID();
 			const { agent, user, authority, t } = yield* setup([
-				use('connect', { request: { capability: 'channel.create', record } }), say('Checked.')
+				use('connect', { request: { capability: 'integration.create', integration: 'telegram' } }), say('Checked.')
 			]);
 			const ann = yield* user('channel-admin', { admin: true });
 			yield* t.db.write({ text: "INSERT INTO sys_envoy(id,name) VALUES ($1,'Front desk'),($2,'Other')", params: [record, other] });
@@ -1652,7 +1652,7 @@ describe('in-app turns', () => {
 			const held = required((yield* agent.transcript(c)).find((row) => row.state === 'confirm'));
 			yield* t.db.write({
 				text: `INSERT INTO sys_integration(id,name,integration,status) VALUES
-					('live','Live','telegram','{"state":"connected"}'),('former','Former','telegram',null),('elsewhere','Other','telegram',null)`,
+					('live','Live','telegram','{"state":"connected"}'),('former','Former','telegram',null),('elsewhere','Other','whatsapp',null)`,
 				params: []
 			});
 			yield* t.db.write({
@@ -1665,7 +1665,10 @@ describe('in-app turns', () => {
 			const delivered = toolResults(required(sharedAi.requests.at(-1))).at(-1);
 			expect(delivered).toEqual({
 				resumed: true,
-				workspaceConnections: [{ id: 'live', name: 'Live', integration: 'telegram', state: 'connected', envoys: [record] }]
+				workspaceConnections: [
+					{ id: 'former', name: 'Former', integration: 'telegram', state: 'unpaired', envoys: [] },
+					{ id: 'live', name: 'Live', integration: 'telegram', state: 'connected', envoys: [record] }
+				]
 			});
 			expect(message.content).toMatchObject({ result: delivered });
 		}))

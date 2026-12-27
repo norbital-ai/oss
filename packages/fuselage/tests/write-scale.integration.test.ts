@@ -508,13 +508,13 @@ it.live(
 				update: { trips: 3, statements: 4, scanned: 18, fetched: 18, audit: 2 },
 				delete: { trips: 3, statements: 4, scanned: 18, fetched: 19, audit: 2 },
 				held: { trips: 5, statements: 8, scanned: 28, fetched: 27, audit: 2 },
-				approve: { trips: 7, statements: 7, scanned: 20, fetched: 42, audit: 2 },
+				approve: { trips: 8, statements: 8, scanned: 32, fetched: 42, audit: 2 },
 				bulk: { trips: 5, statements: 8, scanned: 22, fetched: 76, audit: 2 },
 				revise: { trips: 3, statements: 4, scanned: 18, fetched: 18, audit: 2 },
-				start: { trips: 3, statements: 5, scanned: 3, fetched: 3, audit: 2 },
-				fire: { trips: 2, statements: 2, scanned: 3, fetched: 19, audit: 0 },
-				zone: { trips: 3, statements: 4, scanned: 17, fetched: 24, audit: 2 },
-				move: { trips: 3, statements: 4, scanned: 17, fetched: 31, audit: 2 }
+				start: { trips: 4, statements: 6, scanned: 6, fetched: 3, audit: 2 },
+				fire: { trips: 2, statements: 2, scanned: 6, fetched: 19, audit: 0 },
+				zone: { trips: 3, statements: 4, scanned: 20, fetched: 24, audit: 2 },
+				move: { trips: 3, statements: 4, scanned: 20, fetched: 31, audit: 2 }
 			});
 		}),
 	120_000

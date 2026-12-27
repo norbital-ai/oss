@@ -110,31 +110,12 @@ it('account menu renders the multi-language Globe picker for declared languages 
 		}
 	});
 	try {
-		// the host's own origin renders the switcher inside an isolated iframe; this workspace never sees the list
-		const switcherTrigger = page.getByRole('button', { name: 'Acme: Switch workspace' });
-		await expect.element(switcherTrigger).toBeVisible();
+		// the host's own origin is a direct top-level link in the same window; no workspace switcher iframe exists
+		const switcherLink = page.getByRole('link', { name: 'Acme: Switch workspace' });
+		await expect.element(switcherLink).toBeVisible();
+		expect(switcherLink.element().getAttribute('href')).toBe(switchBase);
+		expect(switcherLink.element().getAttribute('target')).toBeNull();
 		expect(document.querySelector('iframe[title="Switch workspace"]')).toBeNull();
-		await switcherTrigger.click();
-		const frame = document.querySelector('iframe[title="Switch workspace"]');
-		if (!(frame instanceof HTMLIFrameElement)) throw new Error('Missing switcher iframe');
-		expect(frame.getAttribute('referrerpolicy')).toBe('origin');
-		const frameUrl = new URL(frame.src);
-		expect(`${frameUrl.origin}${frameUrl.pathname}`).toBe(switchBase);
-		expect(frameUrl.searchParams.get('embed')).toBe('1');
-		expect(frameUrl.searchParams.get('theme')).toBe('system');
-		expect(frameUrl.searchParams.get('lang')).toBe('en');
-		// close messages from any other origin are ignored; the host origin closes the popover
-		window.dispatchEvent(
-			new MessageEvent('message', { data: 'norbital:switcher:close', origin: 'https://evil.test' })
-		);
-		await new Promise(requestAnimationFrame);
-		expect(document.querySelector('iframe[title="Switch workspace"]')).not.toBeNull();
-		window.dispatchEvent(
-			new MessageEvent('message', { data: 'norbital:switcher:close', origin: location.origin })
-		);
-		await expect
-			.poll(() => document.querySelector('iframe[title="Switch workspace"]'))
-			.toBeNull();
 		await page.getByRole('button', { name: 'Open account menu' }).click();
 		const langButton = page.getByRole('button', { name: 'Switch language' });
 		await expect.element(langButton).toBeVisible();

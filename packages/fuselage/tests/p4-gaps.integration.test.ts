@@ -390,11 +390,11 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 					expect(pushed()).toHaveLength(2);
 					expect(pushed()).toEqual(
 						expect.arrayContaining([
-							expect.objectContaining({ subscription: web, title: 'Logged', path: '/inbox' }),
+							expect.objectContaining({ subscription: web, title: 'Logged', path: '/personal/approvals' }),
 							expect.objectContaining({
 								subscription: { kind: 'apns', endpoint: token, keys },
 								title: 'Logged',
-								path: '/inbox'
+								path: '/personal/approvals'
 							})
 						])
 					);
@@ -438,12 +438,12 @@ layer(workspace, { excludeTestServices: true })('p4 gaps', (it) => {
 					const next = sseEvents(required(response.body ?? undefined));
 					// the notice missed since the last event replays; the one before it does not
 					const missed = yield* next;
-					expect(missed.data).toEqual({ id: 'mid', title: 'Missed', body: null, path: '/inbox' });
+					expect(missed.data).toEqual({ id: 'mid', title: 'Missed', body: null, path: '/personal/approvals' });
 					expect(Date.parse(missed.id ?? '')).toBe(Date.parse('2020-01-02T00:00:00Z'));
 					// an automation's notice reaches the open stream as it commits (a colleague's write: it leaves out its writer)
 					yield* act(yield* user('gus'), 'quotes.create', [{ title: 'Desk' }]);
 					yield* t.run_due();
-					expect((yield* next).data).toMatchObject({ title: 'Logged', body: null, path: '/inbox' });
+					expect((yield* next).data).toMatchObject({ title: 'Logged', body: null, path: '/personal/approvals' });
 				})
 		);
 	});

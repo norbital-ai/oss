@@ -41,8 +41,8 @@ describe('the device environment', () => {
 				})
 			)
 		).toEqual([
-			{ id: 'c', title: 'T c', body: null, path: '/inbox?record=jobs/1' },
-			{ id: 'd', title: 'T d', body: null, path: '/inbox' }
+			{ id: 'c', title: 'T c', body: null, path: '/personal/approvals?record=jobs/1' },
+			{ id: 'd', title: 'T d', body: null, path: '/personal/approvals' }
 		]);
 		expect(inboxNotices({ rows: [{ id: 1 }, row('a')] })).toEqual([row('a')]);
 		expect(inboxNotices('not an answer')).toEqual([]);
@@ -51,7 +51,7 @@ describe('the device environment', () => {
 	it.live('drives a shell environment for a signed-in member within its scope', () =>
 		Effect.gen(function* () {
 			vi.stubGlobal('document', { visibilityState: 'hidden', querySelector: () => null });
-			vi.stubGlobal('location', { href: 'https://acme.example/inbox' });
+			vi.stubGlobal('location', { href: 'https://acme.example/personal/approvals' });
 			const shown: DeviceNotice[] = [],
 				stored: PushBody[] = [];
 			let open: ((path: string) => void) | undefined;
@@ -98,14 +98,14 @@ describe('the device environment', () => {
 				rows: [row('b', false, { model: 'jobs', id: '1' }), row('a')]
 			});
 			yield* Effect.promise(() => vi.waitFor(() => expect(shown).toHaveLength(1)));
-			expect(shown).toEqual([{ id: 'b', title: 'T b', body: null, path: '/inbox?record=jobs/1' }]);
+			expect(shown).toEqual([{ id: 'b', title: 'T b', body: null, path: '/personal/approvals?record=jobs/1' }]);
 			expect(stored).toEqual([{ kind: 'apns', endpoint, keys }]);
 			expect(start).toHaveBeenCalledWith({ url: 'https://acme.example/__fuselage/notices' });
 			// a visible page shows its own toast instead
 			vi.stubGlobal('document', { visibilityState: 'visible' });
 			yield* Queue.offer(answers, { rows: [row('c'), row('b'), row('a')] });
-			open?.('/inbox?record=jobs/1');
-			expect(navigate).toHaveBeenCalledWith('/inbox?record=jobs/1');
+			open?.('/personal/approvals?record=jobs/1');
+			expect(navigate).toHaveBeenCalledWith('/personal/approvals?record=jobs/1');
 			const late = open;
 			yield* environment.sign_out;
 			yield* environment.sign_out;
@@ -146,7 +146,7 @@ describe('the device environment', () => {
 			);
 			vi.stubGlobal('PushManager', class {});
 			vi.stubGlobal('atob', (value: string) => Buffer.from(value, 'base64').toString('latin1'));
-			vi.stubGlobal('location', { href: 'https://acme.example/inbox' });
+			vi.stubGlobal('location', { href: 'https://acme.example/personal/approvals' });
 			vi.stubGlobal('document', {
 				visibilityState: 'hidden',
 				querySelector: () => null,
