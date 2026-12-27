@@ -86,10 +86,10 @@ split/inline `<LogInspector>`.
 </script>
 
 <script lang="ts">
-	import { Effect } from 'effect';
+	import { Effect, Stream } from 'effect';
 	import { untrack } from 'svelte';
-	import { watch } from '../behaviors/index.js';
-	import { fork } from '../effect/index.js';
+	import { use_debounce, watch } from '../behaviors/index.js';
+	import { observe } from '../effect/index.js';
 	import { words_of } from '../client/context.js';
 	import { resolve } from '../filter/catalog.js';
 	import FilterSummary from '../filter/FilterSummary.svelte';
@@ -166,40 +166,32 @@ split/inline `<LogInspector>`.
 	let rootWidth = $state(1024);
 	let scrolledAway = $state(false);
 	let frozenRows = $state<readonly LogViewerEntry[] | null>(null);
-	let nowMs = $state(Date.now());
 
 	const wide = $derived(rootWidth >= 896);
 
-	// 300ms Effect-managed search debounce (auto-interrupted on each keystroke or unmount).
+	// 300ms canceling debounce (auto-cleared on each keystroke or unmount).
+	const runSearch = use_debounce((next: string) => {
+		debouncedQuery = next;
+		on_search?.(next.trim());
+	}, 300);
+
 	watch(
 		() => query,
 		(next) => {
 			if (next === debouncedQuery) return;
-			fork(
-				Effect.sleep('300 millis').pipe(
-					Effect.tap(() =>
-						Effect.sync(() => {
-							debouncedQuery = next;
-							on_search?.(next.trim());
-						})
-					)
-				)
-			);
+			runSearch(next);
 		}
 	);
 
-	// Update relative timestamp reference every 30s only while Relative format is active.
-	watch(
-		() => timeFormat,
-		(fmt) => {
-			if (fmt !== 'relative') return;
-			nowMs = Date.now();
-			const timer = setInterval(() => {
-				nowMs = Date.now();
-			}, 30_000);
-			return () => clearInterval(timer);
-		}
+	// Update relative timestamp reference every 30s via Effect Stream only while Relative format is active.
+	const relativeClock = observe(() =>
+		timeFormat === 'relative'
+			? Stream.fromEffect(Effect.sync(() => Date.now())).pipe(
+					Stream.concat(Stream.tick('30 seconds').pipe(Stream.map(() => Date.now())))
+				)
+			: null
 	);
+	const nowMs = $derived(relativeClock.current ?? Date.now());
 
 	// Freeze live rows while the user has paused Live or scrolled away from the active edge.
 	const liveEnabled = $derived(live !== undefined);
@@ -512,7 +504,7 @@ split/inline `<LogInspector>`.
 				type="text"
 				placeholder={search_placeholder ?? t('logSearchPlaceholder').replace('{n}', String(displayRows.length))}
 				aria-label={t('search')}
-				class="h-full min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground"
+				class="h-full min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground [@media(pointer:coarse)]:text-base"
 				data-log-search
 			/>
 			{#if query !== ''}

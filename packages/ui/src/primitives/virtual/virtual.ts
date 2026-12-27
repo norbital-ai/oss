@@ -1,4 +1,4 @@
-// The window math of every long list and 2D grid (Table, Board, EventCalendar, LogLines, Combobox,
+// The window math of every long list and 2D grid (Table, Board, EventCalendar, LogViewer, Combobox,
 // CommandMenu, Transcript, HRMS MonthBoard): pure, over fixed strides or measured item sizes, so it is
 // tested without a DOM.
 

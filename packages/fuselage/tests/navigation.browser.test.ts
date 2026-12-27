@@ -35,7 +35,7 @@ it('a preview shows application modules without account, search or workspace con
 				key: 'settings',
 				label: 'Settings',
 				icon: null,
-				href: '/settings/organization',
+				href: '/workspace/organization/general',
 				active: false
 			}
 		]

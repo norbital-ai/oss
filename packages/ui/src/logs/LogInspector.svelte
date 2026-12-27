@@ -5,9 +5,12 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 <script lang="ts">
 	import type { UiContext } from '../client/contract.js';
 	import { create_clipboard } from '../behaviors/index.js';
+	import { words_of } from '../client/context.js';
 	import StructuredData from '../kinds/structured-data.svelte';
 	import Icon from '../primitives/icon/iconify.svelte';
 	import { cn, ui_text } from '../primitives/utils.js';
+	import { msg } from '../text/messages.js';
+	import { toast } from '../toast/toast.svelte.js';
 	import {
 		formatLogTime,
 		tagOf,
@@ -46,6 +49,7 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 	} = $props();
 
 	const t = ui_text();
+	const words = $derived(words_of(ctx));
 	const locale = $derived(ctx.ui.kinds.locale ?? 'en');
 	const tone = $derived(toneOf(entry));
 	const tag = $derived(tagOf(entry));
@@ -55,6 +59,15 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 		entry.payload === undefined ? '' : JSON.stringify(entry.payload, null, 2)
 	);
 	const jsonClipboard = create_clipboard({ text: () => jsonText });
+	const valueClipboard = create_clipboard({
+		text: () => '',
+		on_copy: (ok) => {
+			if (!ok) {
+				copiedKey = null;
+				toast.error(msg(words, 'table.copyFailed'));
+			}
+		}
+	});
 
 	const TONE_BADGE: Record<LogTone, string> = {
 		info: 'bg-muted text-muted-foreground',
@@ -64,17 +77,8 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 	};
 
 	function copyValue(key: string, value: string): void {
-		const write = typeof navigator !== 'undefined' ? navigator.clipboard?.writeText : undefined;
-		if (write === undefined) return;
-		void write.call(navigator.clipboard, value).then(
-			() => {
-				copiedKey = key;
-				setTimeout(() => {
-					if (copiedKey === key) copiedKey = null;
-				}, 1500);
-			},
-			() => {}
-		);
+		copiedKey = key;
+		void valueClipboard.copy(value);
 	}
 </script>
 
@@ -181,11 +185,11 @@ Structured inspection pane for a single `LogViewerEntry`, displaying its badge, 
 									type="button"
 									class="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
 									aria-label={t('copy')}
-									title={copiedKey === item.key ? t('copied') : t('copy')}
+									title={copiedKey === item.key && valueClipboard.copied ? t('copied') : t('copy')}
 									onclick={() => copyValue(item.key, copyTarget)}
 								>
 									<Icon
-										icon={copiedKey === item.key ? 'lucide:check' : 'lucide:copy'}
+										icon={copiedKey === item.key && valueClipboard.copied ? 'lucide:check' : 'lucide:copy'}
 										class="size-3"
 									/>
 								</button>
